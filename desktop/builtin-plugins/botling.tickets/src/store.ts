@@ -12,7 +12,7 @@ import { CARD_COUNT_LIMIT, CARD_LIMIT, CARD_NAME, REPORT_MD_LIMIT, REPORT_TOTAL_
 import { reportCards, reportMdSections } from "./report-md-sections";
 import { errno, readFile, sameFile } from "./files";
 import { cardFile, cardPath, readLiveCardFile } from "./card-file";
-import { LIVE_SOURCE_MAX, parseLiveSource } from "../../../plugin-sdk/live-source";
+import { LIVE_SOURCE_MAX, LIVE_VIEW_SOURCES, parseLiveSource } from "../../../plugin-sdk/live-source";
 
 const idSchema = z.string().regex(/^T-(?:0[1-9]|[1-9][0-9]{1,8})$/);
 // Control characters other than tab and line breaks, refused in the user's text and the coordinator's answer alike.
@@ -105,10 +105,17 @@ const liveSource = z.string().max(LIVE_SOURCE_MAX).refine(text => {
   try { parseLiveSource(text); return true; } catch { return false; }
 });
 /**
- * Where the ticket's running job writes its progress, named once by its worker (`step … --watch`); the app reads it while
- * the ticket is shown. Kept until another `--watch` replaces it or `--watch off` clears it.
+ * Where one of the ticket's running jobs writes its progress, named once by its worker (`step … --watch`) for question
+ * `q`; the app reads it while the ticket is shown and `q` is open.
  */
 const watchSchema = z.strictObject({ source: liveSource, q: questionNumber, at: stamp });
+/**
+ * The ticket's watched sources, oldest first, each once (runs side by side: one `--watch` per run). A `--watch` adds to
+ * them; `--watch off` clears them. A ticket written before several sources has one object here: it reads as a list of one
+ * (and is written as a list on its next change).
+ */
+const watchesSchema = z.preprocess(value => value === undefined || Array.isArray(value) ? value : [value],
+  z.array(watchSchema).min(1).max(LIVE_VIEW_SOURCES).refine(rows => new Set(rows.map(row => row.source)).size === rows.length));
 
 /**
  * The live progress card a worker drew for question `q` (`step … --card FILE`): the view shows it in place of the default
@@ -142,7 +149,7 @@ const ticketSchema = z.strictObject({
   origin: originSchema.nullable(),
   topic: topicName,
   steps: z.array(stepSchema).max(40),
-  watch: watchSchema.optional(),
+  watch: watchesSchema.optional(),
   card: cardSchema.optional(),
   assigned: assignment.nullable(),
   reportPath: z.string().nullable(),
@@ -563,19 +570,43 @@ function workingQuestion(ticket: Ticket, q?: number) {
 }
 
 /**
- * `watch`: a live source for the app to read (contract/live-source.ts), or null to clear the one the ticket has. `card`: an
- * HTML file in the project (absolute, or relative to it) the view shows as the live progress, or null to clear it.
+ * `watch`: live sources for the app to read (contract/live-source.ts), added to the ticket's (a source it has already is
+ * moved to this question), or null to clear them; `{ clear: true, add }` clears them and then adds `add` (`--watch off
+ * --watch B`). `card`: an HTML file in the project (absolute, or relative to it) the view shows as the live progress, or
+ * null to clear it.
  */
-export type StepOptions = { q?: number; assigned?: NonNullable<Ticket["assigned"]>; watch?: string | null; card?: string | null };
+export type WatchChange = string | readonly string[] | null | Readonly<{ clear: true; add: readonly string[] }>;
+export type StepOptions = { q?: number; assigned?: NonNullable<Ticket["assigned"]>; watch?: WatchChange; card?: string | null };
+
+/** The ticket's sources after `change` for question `q` at `at`; a source of an answered question is let go. Throws past the limit. */
+function watchesAfter(ticket: Ticket, change: Exclude<WatchChange, null>, q: number, at: string): Ticket["watch"] {
+  const { clear, add } = typeof change === "string" ? { clear: false, add: [change] }
+    : "clear" in change ? change : { clear: false, add: change };
+  const open = (row: { q: number }) => (row.q === 1 ? ticket.answer : ticket.questions[row.q - 2]?.answer) === null;
+  const before = (ticket.watch ?? []).filter(open);
+  const next = clear ? [] : [...before];
+  for (const source of new Set(add)) {
+    const i = next.findIndex(row => row.source === source);
+    // Named again for the same question: left as it was (a repeated step changes nothing); for another, moved to it.
+    if (i >= 0) { if (next[i]!.q !== q) next[i] = { source, q, at }; }
+    else next.push(before.find(row => row.source === source && row.q === q) ?? { source, q, at });
+  }
+  if (next.length > LIVE_VIEW_SOURCES) {
+    throw new Error(`A ticket watches at most ${LIVE_VIEW_SOURCES} sources; clear them with --watch off first (--watch off --watch A --watch B sets them anew).`);
+  }
+  return next.length ? watchesSchema.parse(next) : undefined;
+}
 
 /**
  * A progress step for a question; with `assigned`, also the worker and task the coordinator gave the ticket; with
- * `watch`, where the job of this question writes its progress (null clears it).
+ * `watch`, where the jobs of this question write their progress (added to the ticket's; null clears them all).
  */
 export function addStep(folder: string, id: string, step: string, note: string, options: StepOptions = {}) {
   const q = options.q === undefined ? undefined : questionNumber.parse(options.q);
   const worker = options.assigned === undefined ? undefined : assignment.parse(options.assigned);
-  if (typeof options.watch === "string") parseLiveSource(options.watch);
+  const watch = options.watch;
+  const adding = watch === null || watch === undefined ? [] : typeof watch === "string" ? [watch] : "clear" in watch ? watch.add : watch;
+  for (const source of adding) parseLiveSource(source);
   const entry = stepSchema.parse({ step, note, at: now() });
   return changeTicket(folder, id, (ticket, root) => {
     const number = workingQuestion(ticket, q);
@@ -588,12 +619,13 @@ export function addStep(folder: string, id: string, step: string, note: string, 
       ticket.assigned = worker;
       ticket.updatedAt = entry.at;
     }
-    if (options.watch === null && ticket.watch) {
-      delete ticket.watch;
-      ticket.updatedAt = entry.at;
-    } else if (typeof options.watch === "string" && (options.watch !== ticket.watch?.source || number !== ticket.watch.q)) {
-      ticket.watch = watchSchema.parse({ source: options.watch, q: number, at: entry.at });
-      ticket.updatedAt = entry.at;
+    if (watch !== undefined) {
+      const next = watch === null ? undefined : watchesAfter(ticket, watch, number, entry.at);
+      if (JSON.stringify(next) !== JSON.stringify(ticket.watch)) {
+        if (next) ticket.watch = next;
+        else delete ticket.watch;
+        ticket.updatedAt = entry.at;
+      }
     }
     if (options.card === null && ticket.card) {
       delete ticket.card;

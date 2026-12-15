@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { LIVE_TAIL_BYTES, parseLiveSource } from "../../../plugin-sdk/live-source";
 import { HTML_RENDER_BASE_STYLE } from "../../../src/contract/html-render-style";
 import { LIVE_CARD_LIMIT } from "./card-file";
+import type { WatchChange } from "./store";
 import { CARD_LINES, CARD_MAX_HEIGHT, CARD_THEME_VARS } from "./live-card";
 import { ANSWER_LIMIT, CITE_LIMIT, SECTION_LIMIT } from "./model";
 import { PREVIEW_PAGE, PREVIEW_PAGES, PREVIEW_WIDTH } from "./preview";
@@ -27,7 +28,8 @@ export const help = `Usage: node ticket.mjs [--project DIR] <command>
                                         --worker NAME --task-id ID when it assigns one
   step T-01 2/5 "Job 3537 sent" --watch ssh:HOST:~/runs/3537/train.log
                                         Also name the log or JSON file a long run
-                                        writes; the tab shows its progress live
+                                        writes; the tab shows its progress live;
+                                        repeat --watch for runs side by side
   step T-01 2/5 "Job 3537 sent" --card .bot/tickets/T-01/progress.html
                                         Also show your own HTML file as that live
                                         progress, fed each reading of --watch
@@ -57,15 +59,17 @@ oldest open one; the tab shows it as that question's progress. The coordinator a
   the progress it finds (steps x/y, a percent, a tqdm bar, JSON fields, line charts of
   numbers the log repeats). Each --watch adds a source that stays on the panel and is
   read until cleared: repeat --watch for runs side by side, and for the next run in turn
-  give --watch off --watch NEW so the finished one stops being read.
+  give --watch off --watch NEW so the finished one stops being read (--watch off alone
+  clears them all).
   Each reading sees only that tail, so earlier lines of a long log are out of reach. To
   show a run's whole history, have the run also write a small JSON file with all its
   numbers so far and watch that file.
 
 --card FILE
   An HTML file in the project (path absolute or relative to the project) the tab shows
-  in place of its own drawing, posting each --watch reading into it. It is read when
-  named: run step … --card FILE again after editing the file. --card off clears it.
+  in place of its own drawing, posting each --watch source's reading into it. It is
+  read when named: run step … --card FILE again after editing the file. --card off
+  clears it.
   Shown while the question it was named for is open, with or without --watch.
 
 The card file
@@ -73,12 +77,16 @@ The card file
   <script> and <style>, data: images and fonts, no network. At most ${KiB(LIVE_CARD_LIMIT)}.
   It is as wide as the progress area; its height follows its content (at most
   ${CARD_MAX_HEIGHT} px). An uncaught error shows the app's own drawing instead.
-  botling.onData(fn) calls fn(d) with the latest reading now and on every new one;
-  botling.data is the latest reading. The frame is kept between readings, so what the
+  botling.onData(fn) calls fn(d) once per source with its latest reading now, and again
+  for each source on every new reading; keep what you draw by d.source.
+  botling.readings is the latest reading of each source, in d.sources order;
+  botling.data is the last one posted. The frame is kept between readings, so what the
   card keeps in variables stays while the ticket stays open; opened again, it starts
-  afresh from the current tail.
+  afresh from the current tails.
   d = {
-    source:   the --watch text, or null
+    source:   the --watch text this reading is about, or null (no --watch)
+    label:    its short name, unique among the ticket's sources (ocr-v2/eval.log), or null
+    sources:  all the ticket's --watch sources, in order
     status:   "ok" | "waiting" (not read yet) | "approve" (the user has not allowed
               the host yet) | "error" (the last read failed) | "none" (no --watch)
     error:    the last read's error, or null
@@ -157,7 +165,7 @@ const removed: Record<string, string> = {
 
 export type Command =
   | { command: "list" }
-  | { command: "step"; id: string; step: string; note: string; q?: number; assigned?: { worker: string; taskId: string }; watch?: string | null; card?: string | null }
+  | { command: "step"; id: string; step: string; note: string; q?: number; assigned?: { worker: string; taskId: string }; watch?: WatchChange; card?: string | null }
   | { command: "report"; id: string; q?: number; preview?: "dark" | "light" }
   | { command: "answer"; id: string; q?: number; text: string; cites: string[] };
 
@@ -167,7 +175,7 @@ export function parseCommand(args: string[]): { project?: string; help: boolean;
     args, allowPositionals: true,
     options: {
       project: { type: "string" }, help: { type: "boolean" }, q: { type: "string" },
-      worker: { type: "string" }, "task-id": { type: "string" }, cite: { type: "string", multiple: true }, watch: { type: "string" }, card: { type: "string" },
+      worker: { type: "string" }, "task-id": { type: "string" }, cite: { type: "string", multiple: true }, watch: { type: "string", multiple: true }, card: { type: "string" },
       preview: { type: "boolean" }, theme: { type: "string" },
     },
   });
@@ -180,8 +188,11 @@ export function parseCommand(args: string[]): { project?: string; help: boolean;
   }
   if (cite !== undefined && command !== "answer") throw new Error("--cite goes with answer.");
   if (values.watch !== undefined && command !== "step") throw new Error("--watch goes with step.");
-  if (values.watch !== undefined && values.watch !== "off") parseLiveSource(values.watch);
-  const watch = values.watch === undefined ? {} : { watch: values.watch === "off" ? null : values.watch };
+  const sources = (values.watch ?? []).filter(source => source !== "off"), off = values.watch?.includes("off") === true;
+  for (const source of sources) parseLiveSource(source);
+  const watch = values.watch === undefined ? {} : {
+    watch: off ? (sources.length ? { clear: true as const, add: sources } : null) : sources.length === 1 ? sources[0]! : sources,
+  };
   if (values.card !== undefined && command !== "step") throw new Error("--card goes with step.");
   if (values.card !== undefined && !values.card.trim()) throw new Error("--card takes the path of an HTML file in the project, or off.");
   const card = values.card === undefined ? {} : { card: values.card === "off" ? null : values.card };

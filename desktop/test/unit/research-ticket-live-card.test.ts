@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LiveReading } from "../../src/contract/live-source";
 import { offlinePolicy } from "../../src/contract/html-render";
 import {
-  CARD_BOOT, CARD_CSP, CARD_FIRST_HEIGHT, CARD_LINES, CARD_MAX_HEIGHT, CARD_RETRIES, CARD_SANDBOX, LiveCards, cardData, cardDocument, lastJson, liveCard,
+  CARD_BOOT, CARD_CSP, CARD_FIRST_HEIGHT, CARD_LINES, CARD_MAX_HEIGHT, CARD_RETRIES, CARD_SANDBOX, LiveCards, cardData, cardDocument, cardPosts, lastJson, liveCard,
   themeOf, type CardTheme,
 } from "../../builtin-plugins/botling.tickets/src/live-card";
 
@@ -84,6 +84,18 @@ describe("what a post carries", () => {
     expect(cardData(reading(undefined, { status: "error", error: "ssh failed" }), THEME)).toMatchObject({ status: "error", error: "ssh failed" });
   });
 
+  it("one post per source of the ticket, in order, each with its short name and the list of all; one \"none\" post with none", () => {
+    const V2 = "ssh:h:~/runs/ocr-v2/train.log", V3 = "ssh:h:~/runs/ocr-v3/train.log";
+    const posts = cardPosts([reading(["v2 a"], { source: V2 }), reading(["v3 a"], { source: V3, status: "approve" })], THEME);
+    expect(posts.map(post => [post.source, post.label, post.lines, post.status])).toEqual([
+      [V2, "ocr-v2/train.log", ["v2 a"], "ok"], [V3, "ocr-v3/train.log", ["v3 a"], "approve"],
+    ]);
+    for (const post of posts) expect(post.sources).toEqual([V2, V3]);
+    expect(cardPosts([], THEME)).toEqual([cardData(null, THEME)]);
+    expect(cardData(null, THEME)).toMatchObject({ source: null, label: null, sources: [] });
+    expect(cardData(reading(["a"]), THEME)).toMatchObject({ label: "run.log", sources: ["ssh:h:/run.log"] });
+  });
+
   it("JSON: the whole tail, else its last JSON line, else null", () => {
     expect(lastJson(['{"a":1}'])).toEqual({ a: 1 });
     expect(lastJson(["[1,", "2]"])).toEqual([1, 2]);
@@ -121,7 +133,7 @@ describe("the card's messages", () => {
     const { card, child, posted } = mounted();
     from(child, { type: "botling.card-ready" });
     expect(posted).not.toHaveBeenCalled();
-    card.push(reading(["a", "b"]));
+    card.push([reading(["a", "b"])]);
     expect(posted).toHaveBeenCalledTimes(1);
     expect(posted.mock.calls[0]![0]).toMatchObject({ type: "botling.live", lines: ["a", "b"] });
     expect(posted.mock.calls[0]![1]).toBe("*");
@@ -129,6 +141,20 @@ describe("the card's messages", () => {
     expect(posted).toHaveBeenCalledTimes(2);
     card.repaint({ mode: "dark", vars: {} });
     expect(posted.mock.calls[2]![0]).toMatchObject({ theme: { mode: "dark" }, lines: ["a", "b"] });
+    card.dispose();
+  });
+
+  it("posts each source of a push, and all of them again on ready and on a theme change", () => {
+    const { card, child, posted } = mounted();
+    card.push([reading(["a"], { source: "/r/v2.log" }), reading(["b"], { source: "/r/v3.log" })]);
+    expect(posted.mock.calls.map(([post]) => [(post as { source: string }).source, (post as { lines: string[] }).lines])).toEqual([["/r/v2.log", ["a"]], ["/r/v3.log", ["b"]]]);
+    from(child, { type: "botling.card-ready" });
+    expect(posted).toHaveBeenCalledTimes(4);
+    expect(posted.mock.calls.slice(2).map(([post]) => (post as { source: string }).source)).toEqual(["/r/v2.log", "/r/v3.log"]);
+    card.repaint({ mode: "dark", vars: {} });
+    expect(posted.mock.calls.slice(4).map(([post]) => [(post as { source: string }).source, (post as { theme: CardTheme }).theme.mode])).toEqual([["/r/v2.log", "dark"], ["/r/v3.log", "dark"]]);
+    card.push([]);
+    expect(posted.mock.calls.at(-1)![0]).toMatchObject({ source: null, status: "none", sources: [] });
     card.dispose();
   });
 
@@ -157,7 +183,7 @@ describe("the card's messages", () => {
     from(child, { type: "botling.card-error", message: "again" });
     expect(onFail).toHaveBeenCalledTimes(1);
     expect(onFail).toHaveBeenCalledWith("x is not defined");
-    card.push(reading(["a"]));
+    card.push([reading(["a"])]);
     expect(posted).not.toHaveBeenCalled();
     card.dispose();
   });
@@ -173,7 +199,7 @@ describe("the view's cards", () => {
     const changed = vi.fn();
     const cards = new LiveCards(load, () => THEME, changed);
     expect(cards.element("T-01", named)).toBeNull();
-    cards.push("T-01", reading(["a"]));
+    cards.push("T-01", [reading(["a"])]);
     await flush();
     expect(changed).toHaveBeenCalledTimes(1);
     const frame = cards.element("T-01", named)!;
@@ -182,7 +208,7 @@ describe("the view's cards", () => {
     const posted = vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
     from(frame.contentWindow, { type: "botling.card-ready" });
     expect(posted.mock.calls[0]![0]).toMatchObject({ lines: ["a"] });
-    cards.push("T-01", reading(["a", "b"]));
+    cards.push("T-01", [reading(["a", "b"])]);
     expect(cards.element("T-01", named)).toBe(frame);
     expect(load).toHaveBeenCalledTimes(1);
     expect(posted.mock.calls.at(-1)![0]).toMatchObject({ lines: ["a", "b"] });
@@ -239,7 +265,7 @@ describe("the card's boot script", () => {
   function boot() {
     const listeners = new Map<string, (event: unknown) => void>();
     const parent = { postMessage: vi.fn() };
-    const page = {} as { botling?: { onData(f: (d: unknown) => void): void; readonly data: unknown } };
+    const page = {} as { botling?: { onData(f: (d: unknown) => void): void; readonly data: unknown; readonly readings: unknown[] } };
     const root = document.createElement("html");
     const doc = { documentElement: root, body: null };
     const Observer = class { observe() {} };
@@ -279,6 +305,34 @@ describe("the card's boot script", () => {
     expect(parent.postMessage).toHaveBeenLastCalledWith({ type: "botling.card-error", message: "bad card" }, "*");
     listeners.get("DOMContentLoaded")!({});
     expect(parent.postMessage).toHaveBeenLastCalledWith({ type: "botling.card-ready" }, "*");
+  });
+
+  it("keeps the latest post of each source watched now: a late onData gets each, and a source no longer listed is let go", () => {
+    const { page, parent, message } = boot();
+    const post = (source: string | null, sources: string[], line: string) => ({ ...data, source, sources, lines: [line] });
+    const a = post("/a.log", ["/a.log", "/b.log"], "a1"), b = post("/b.log", ["/a.log", "/b.log"], "b1");
+    message(parent, a);
+    message(parent, b);
+    const late = vi.fn();
+    page.botling!.onData(late);
+    expect(late.mock.calls.map(([d]) => d)).toEqual([a, b]);
+    expect(page.botling!.readings).toEqual([a, b]);
+    expect(page.botling!.data).toBe(b);
+    // In the order of d.sources, whatever order the posts came in.
+    const b2 = post("/b.log", ["/a.log", "/b.log"], "b2"), a2 = post("/a.log", ["/a.log", "/b.log"], "a2");
+    message(parent, b2);
+    message(parent, a2);
+    expect(page.botling!.readings).toEqual([a2, b2]);
+    const onlyB = post("/b.log", ["/b.log"], "b2");
+    message(parent, onlyB);
+    expect(page.botling!.readings).toEqual([onlyB]);
+    // a comes back after b now, yet it is listed first.
+    const a3 = post("/a.log", ["/a.log", "/b.log"], "a3");
+    message(parent, a3);
+    expect(page.botling!.readings).toEqual([a3, onlyB]);
+    const none = post(null, [], "");
+    message(parent, none);
+    expect(page.botling!.readings).toEqual([none]);
   });
 });
 
@@ -331,16 +385,16 @@ describe("the view's cards across draws and failures", () => {
     };
     fail();
     // A failed read or one waiting for approval does not load it again; a good one does, and the card is back.
-    cards.push("T-01", reading(["a"], { status: "error", error: "ssh" }));
+    cards.push("T-01", [reading(["a"], { status: "error", error: "ssh" })]);
     await flush();
     expect(load).toHaveBeenCalledTimes(1);
     for (let i = 1; i <= CARD_RETRIES; i++) {
-      cards.push("T-01", reading(["a", String(i)]));
+      cards.push("T-01", [reading(["a", String(i)])]);
       await flush();
       expect(load).toHaveBeenCalledTimes(1 + i);
       fail();
     }
-    cards.push("T-01", reading(["b"]));
+    cards.push("T-01", [reading(["b"])]);
     await flush();
     expect(load).toHaveBeenCalledTimes(1 + CARD_RETRIES);
     expect(cards.element("T-01", named)).toBeNull();

@@ -33,12 +33,20 @@ export type LiveTail = Readonly<{
   error?: string | null;
 }>;
 
+/**
+ * One live source of a question as its card draws it: the source text (`--watch`; empty for a push of the program part),
+ * its short name (shown when known), what it said last, and the points kept from all it said (metrics.ts `feed`).
+ */
+export type LiveSlot = Readonly<{ source: string; label: string | null; live: LiveTail; history: History | null }>;
+
 /** Lines of the live tail the open card shows. */
 export const LIVE_LINES = 6;
 /** A running question whose last step is older than this says 久未更新 (the research board's lanes use the same). */
 export const STALE_MS = 2 * 3_600_000;
 /** Steps still to come drawn one per row; more are summed up in one row. */
 const TODO_ROWS = 3;
+/** Sparklines the folded line shows, one per source; more are summed up as 「+N」. */
+export const LINE_SPARKS = 2;
 
 const MINUTE = 60_000;
 const parse = (step: string) => step.split("/").map(Number) as [number, number];
@@ -137,6 +145,8 @@ export type ProgressView = Readonly<{
   live: LiveTail | null;
   /** The points kept from every send of the live source (metrics.ts `feed`); absent, read from `live`'s lines alone. */
   history?: History | null;
+  /** The question's live sources, in their `--watch` order; given, they are drawn in place of `live` and `history`. */
+  sources?: readonly LiveSlot[] | null;
   /**
    * A card from elsewhere for a running question's live area (later: the worker's own live progress card, its HTML
    * shown by the app in a sandboxed frame). Given, it takes the place of the default area (the cells and the live tail)
@@ -216,10 +226,13 @@ function etaNode(state: Progress, now: number) {
 }
 
 /**
- * Questions (`T-xx:n`) whose live slot shows the raw log instead of its charts. Module state: kept for as long as the
- * panel's page is loaded, across its mounts and redraws; a reload forgets it.
+ * Live slots (`slotKey`) that show the raw log instead of their charts. Module state: kept for as long as the panel's page
+ * is loaded, across its mounts and redraws; a reload forgets it.
  */
 const rawKeys = new Set<string>();
+
+/** A live slot's own key: the question's `T-xx:n`, and its source when it has one. The allow button sends it (`pg-allow`). */
+export const slotKey = (key: string, source: string) => source ? key + "\n" + source : key;
 
 /** The text a node shows and its tooltip, set only when they change. */
 function show(node: HTMLElement, text: string | null | undefined, title = text) {
@@ -233,17 +246,20 @@ function show(node: HTMLElement, text: string | null | undefined, title = text) 
  * focus): 即時, what the worker runs, a read error, when the source was last read (「剛剛讀取」: the app's read, not the
  * log's last write), the allow button while the host is not allowed, and, with charts, the raw-log toggle.
  */
-function syncHead(slot: HTMLElement, key: string, live: LiveTail, charts: boolean, now: number) {
+function syncHead(slot: HTMLElement, key: string, from: LiveSlot, charts: boolean, now: number) {
+  const live = from.live;
   let head = slot.querySelector<HTMLElement>(".pg-live-head");
   if (!head) {
     head = el("div", "pg-live-head");
     const read = el("span", "pg-read");
     read.append(el("time"), "讀取");
     read.title = "Botling 上次讀這個進度來源的時間（不是 log 最後寫入的時間）";
-    head.append(el("i", "pg-dot"), el("span", "lbl", "即時"), el("span", "reading clip"), el("span", "pg-err clip"),
-      el("span", "gap"), read);
+    head.append(el("i", "pg-dot"), el("span", "lbl", "即時"), el("span", "src clip"), el("span", "reading clip"),
+      el("span", "pg-err clip"), el("span", "gap"), read);
     slot.prepend(head);
   }
+  // Which source this is (its file or run name; the full source on hover), so two runs side by side tell apart.
+  show(head.querySelector<HTMLElement>(".src")!, from.label, from.source);
   show(head.querySelector<HTMLElement>(".reading")!, live.reading);
   show(head.querySelector<HTMLElement>(".pg-err")!, live.error ? "讀取失敗：" + live.error : null);
   const read = head.querySelector<HTMLElement>(".pg-read")!, time = read.querySelector("time")!;
@@ -295,9 +311,9 @@ function rawState(toggle: HTMLElement, on: boolean) {
  * Brings `slot` to what the live source says, in place: the head, one chart per repeated number (charts already drawn
  * move to their new points), and the newest lines of the log, shown when nothing repeats or on the raw-log toggle.
  */
-function fillLive(slot: HTMLElement, key: string, live: LiveTail, history: History | null, now: number) {
-  const series = chartable(history), lines = live.lines.slice(-LIVE_LINES);
-  const head = syncHead(slot, key, live, series.length > 0, now);
+function fillLive(slot: HTMLElement, key: string, from: LiveSlot, now: number) {
+  const series = chartable(from.history), lines = from.live.lines.slice(-LIVE_LINES);
+  const head = syncHead(slot, key, from, series.length > 0, now);
   let box = slot.querySelector<HTMLElement>(".pg-charts");
   if (series.length) {
     if (!box) {
@@ -317,42 +333,74 @@ function fillLive(slot: HTMLElement, key: string, live: LiveTail, history: Histo
 /** Whether the live source says anything the slot shows. */
 const says = (live: LiveTail | null): live is LiveTail => !!live && (live.lines.length > 0 || !!live.reading || !!live.approve || !!live.error);
 
-/** The live slot, or null when the live source says nothing. */
-function liveSlot(key: string, live: LiveTail | null, history: History | null, now: number) {
-  if (!says(live)) return null;
+/** A source's live slot (its own head, charts and log), or null when it says nothing. */
+function liveSlot(key: string, from: LiveSlot, now: number) {
+  if (!says(from.live)) return null;
   const slot = el("div", "pg-live");
-  fillLive(slot, key, live, history, now);
+  slot.dataset.source = from.source;
+  fillLive(slot, slotKey(key, from.source), from, now);
   return slot;
 }
 
 /** The points of `live`'s lines alone, when no history was kept for it. */
 const historyOf = (live: LiveTail | null) => live ? feed(null, live.lines) : null;
 
-/** The folded line's sparkline of the first repeated number, or null. */
-const sparkOf = (history: History | null) => {
-  const first = chartable(history)[0];
-  return first ? spark(first) : null;
+/** The sources a card draws: `sources`, or `live` (with `history`) as one source without a name. */
+const slotsOf = (view: Pick<ProgressView, "live" | "history" | "sources">): readonly LiveSlot[] =>
+  view.sources ?? (view.live ? [{ source: "", label: null, live: view.live, history: view.history ?? historyOf(view.live) }] : []);
+
+/** A source's short name cut to what tells it apart: its first folder (`ocr-v2/eval.log` → `ocr-v2`), else the file's name. */
+const runTag = (label: string) => {
+  const parts = label.split("/");
+  return parts.length > 1 ? parts[0]! : label.replace(/\.[A-Za-z0-9]{1,8}$/, "") || label;
 };
 
 /**
- * Puts `live` (and the points kept from it, `history`) into the card of question `key` (`T-xx:n`) under `root` in place,
- * without a redraw: open, the live slot appears, changes (its charts move to the new points) or goes, and the 最新 cell
- * follows; folded, its sparkline does. An answered card, one with a custom live area, or none, is left alone (its next
- * draw reads the live map).
+ * The folded line's sparklines: each source's first repeated number, up to LINE_SPARKS, named by its source when there
+ * is more than one; the rest as 「+N」 (their names and latest values on hover).
  */
-export function patchLive(root: ParentNode, key: string, live: LiveTail | null, history = historyOf(live), now = Date.now()) {
+function sparksOf(slots: readonly LiveSlot[]): HTMLElement[] {
+  const named = slots.length > 1;
+  const shown = slots.flatMap(from => {
+    const first = chartable(from.history)[0];
+    return first ? [{ from, first }] : [];
+  });
+  const nodes = shown.slice(0, LINE_SPARKS).map(({ from, first }) => {
+    const node = spark(first);
+    node.dataset.source = from.source;
+    if (named && from.label) {
+      // Compact, as there are several: the run's tag (its distinguishing folder, or file name), the line and the value;
+      // the full name and the number's name are on hover.
+      node.classList.add("named");
+      node.prepend(el("span", "src", runTag(from.label)));
+      node.title = from.label + " · " + node.title;
+    }
+    return node;
+  });
+  const rest = shown.slice(LINE_SPARKS);
+  if (rest.length) {
+    const more = el("span", "pg-more", "+" + rest.length);
+    more.title = rest.map(({ from, first }) => (from.label ? from.label + " · " : "") + first.name + " " + first.points.at(-1)!.yText).join("\n");
+    nodes.push(more);
+  }
+  return nodes;
+}
+
+/**
+ * Puts `sources` (each source's tail and the points kept from it) into the card of question `key` (`T-xx:n`) under `root`
+ * in place, without a redraw: open, each source's live slot appears, changes (its charts move to the new points) or goes,
+ * in their order, and the 最新 cell follows; folded, its sparklines do. An answered card, one with a custom live area, or
+ * none, is left alone (its next draw reads the live map).
+ */
+export function patchLive(root: ParentNode, key: string, sources: readonly LiveSlot[], now = Date.now()) {
   const card = [...root.querySelectorAll<HTMLElement>(".pg:not(.done)")].find(node => node.dataset.key === key);
   if (!card) return;
-  const put = (old: Element | null, next: HTMLElement | null, into: Element | null) => {
-    if (old && next) old.replaceWith(next);
-    else if (old) old.remove();
-    else if (next) into?.append(next);
-  };
   if (!card.classList.contains("open")) {
-    const line = card.querySelector(".pg-line"), old = line?.querySelector(".pg-spark") ?? null, next = sparkOf(history);
-    if (old && next) old.replaceWith(next);
-    else if (old) old.remove();
-    else if (next) line?.querySelector(".pg-note")?.before(next);
+    const line = card.querySelector(".pg-line");
+    if (!line) return;
+    for (const old of line.querySelectorAll(".pg-spark, .pg-more")) old.remove();
+    const note = line.querySelector(".pg-note");
+    if (note) note.before(...sparksOf(sources));
     return;
   }
   const body = card.querySelector(".pg-body");
@@ -362,12 +410,32 @@ export function patchLive(root: ParentNode, key: string, live: LiveTail | null, 
     area = el("div", "pg-now");
     body.prepend(area);
   }
-  const slot = area.querySelector<HTMLElement>(".pg-live");
-  if (slot && says(live)) fillLive(slot, key, live, history, now);
-  else put(slot, liveSlot(key, live, history, now), area);
+  // Each source's slot is changed where it is (a focused button keeps its focus); a new one goes after the one before it.
+  const slots = () => [...area!.querySelectorAll<HTMLElement>(":scope > .pg-live")];
+  const kept = new Set<HTMLElement>();
+  let before: Element | null = area.querySelector(":scope > .pg-kv");
+  for (const from of sources) {
+    if (!says(from.live)) continue;
+    let slot = slots().find(node => !kept.has(node) && (node.dataset.source ?? "") === from.source);
+    if (slot) fillLive(slot, slotKey(key, from.source), from, now);
+    else {
+      slot = liveSlot(key, from, now)!;
+      if (before) before.after(slot);
+      else area.prepend(slot);
+    }
+    kept.add(slot);
+    before = slot;
+  }
+  for (const slot of slots()) if (!kept.has(slot)) slot.remove();
   // The 最新 cell follows the push as well.
-  put(area.querySelector(".pg-kv .c-best"), live?.best ? cell("c-best", "最新", live.best) : null, area.querySelector(".pg-kv"));
+  const best = bestOf(sources), old = area.querySelector(".pg-kv .c-best");
+  if (old && best) old.replaceWith(cell("c-best", "最新", best));
+  else if (old) old.remove();
+  else if (best) area.querySelector(".pg-kv")?.append(cell("c-best", "最新", best));
 }
+
+/** The 最新 cell's phrase: the first source that has one. */
+const bestOf = (sources: readonly LiveSlot[]) => sources.find(from => from.live.best)?.live.best ?? null;
 
 const ICON = { done: "check", now: null, todo: null } as const;
 
@@ -416,7 +484,7 @@ export function drawProgress(view: ProgressView) {
   const steps = view.steps, last = steps.at(-1);
   const state = progressOf(steps, view.answeredAt);
   const stale = !state.done && !!last && now - time(last.at) > STALE_MS;
-  const history = state.done ? null : view.history ?? historyOf(view.live);
+  const sources = state.done ? [] : slotsOf(view);
   const card = el("div", "pg" + (view.open ? " open" : "") + (state.done ? " done" : "") + (stale ? " stale" : ""));
   card.dataset.key = view.key;
   // The line is the toggle; its words are its name (no aria-label over them: the time left and the step are read).
@@ -437,9 +505,8 @@ export function drawProgress(view: ProgressView) {
       const eta = state.done ? null : etaNode(state, now);
       if (eta) head.append(eta);
       else if (state.took !== null) head.append(el("span", "pg-eta", "用時 " + span(state.took)));
-      // A live source's first repeated number, as a sparkline with its latest value.
-      const line = state.done ? null : sparkOf(history);
-      if (line) head.append(line);
+      // Each live source's first repeated number, as a sparkline with its latest value.
+      head.append(...sparksOf(sources));
       const note = el("span", "pg-note clip", shortNote(last.note));
       note.title = last.note;
       head.append(note);
@@ -481,13 +548,15 @@ export function drawProgress(view: ProgressView) {
     }
     strip.append(stepCell, cell("c-used", state.done ? "用時" : "已用", used));
     if (!state.done) strip.append(cell("c-eta", "預估", etaNode(state, now)));
-    const best = state.done ? null : view.live?.best;
+    const best = bestOf(sources);
     if (best) strip.append(cell("c-best", "最新", best));
     if (state.done) strip.append(cell("c-upd", "答於", stamp(view.answeredAt!)));
     area.append(strip);
   }
-  const slot = state.done || area.classList.contains("custom") ? null : liveSlot(view.key, view.live, history, now);
-  if (slot) area.append(slot);
+  if (!area.classList.contains("custom")) for (const from of sources) {
+    const slot = liveSlot(view.key, from, now);
+    if (slot) area.append(slot);
+  }
   if (!area.childElementCount) area.remove();
   const list = el("ol", "pg-steps");
   steps.forEach((step, index) => {
