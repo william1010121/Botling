@@ -129,14 +129,39 @@ describe("a worker whose own Monitor runs, as drawn", () => {
 });
 
 
-it("opens a four-worker job and the full wall separately from the rail disclosure", () => {
+describe("a job with many workers, as drawn", () => {
   const group = { id: "build", title: "Build" };
   const team = bot({ id: "team", subagentRows: ["a", "b", "c", "d"].map((id) => row({ id, group })) });
-  const list = railWorkers(team, [team], NOW, marks);
-  const html = renderToStaticMarkup(createElement(RailWorkerList, {
-    botId: team.id, list, name: team.name, now: NOW, lang: "en", actions: { ...actions, onOverview() {} },
+  const draw = (open: boolean) => renderToStaticMarkup(createElement(RailWorkerList, {
+    botId: team.id, name: team.name, now: NOW, lang: "en", actions,
+    list: railWorkers(team, [team], NOW, { ...marks, jobsOpen: new Set(open ? ["team|build"] : []) }),
   }));
-  expect(html).toContain('title="Overview of Build: all 4 workers"');
-  expect(html).toContain('title="Overview of all 4 workers"');
-  expect(html).toContain('class="rail-wk-fold" aria-expanded="false"');
+  it("one segmented bar; its row is the one button that unfolds it in the column; no overview button or grid mark", () => {
+    const out = draw(false);
+    expect(out).toContain('<span class="rail-wk-jobline"><span class="rail-wk-name">Build</span><span class="rail-wk-seg" aria-hidden="true">');
+    expect(out).not.toContain("rail-wk-pips");
+    expect(out).toContain('class="rail-wk-row rail-wk-job" data-state="running"');
+    expect(out.match(/<button /g)).toHaveLength(1);
+    expect(out).toContain('<button type="button" class="rail-wk-open" aria-expanded="false" aria-label="Show the 4 workers of Build, ');
+    for (const gone of ["rail-wk-all", "rail-wk-go", "rail-wk-fold", "rail-wk-foot", "Overview"]) expect(out).not.toContain(gone);
+  });
+  it("opened in the column, its first workers are listed under it, then 'N more'", () => {
+    const out = draw(true);
+    expect(out).toContain('aria-expanded="true" aria-label="Fold Build, ');
+    expect(out.match(/class="rail-wk-row running"/g)).toHaveLength(3);
+    expect(out).toContain(">1 more<");
+  });
+  it("a click on the row toggles the job (its key), nothing else", () => {
+    const toggled: string[] = [];
+    const list = railWorkers(team, [team], NOW, marks);
+    const job = list.items.find((entry) => entry.kind === "job");
+    expect(job?.kind === "job" && job.key).toBe("team|build");
+    // The row's click is actions.onToggleJob(job.key): the element tree, not the markup, carries the handler.
+    const tree = RailWorkerList({ botId: team.id, list, name: team.name, now: NOW, lang: "en", actions: { ...actions, onToggleJob: (key) => toggled.push(key) } });
+    const jobEl = (tree.props.children as unknown[]).flat().find((child) => (child as { props?: { job?: unknown } })?.props?.job) as { type: (p: unknown) => { props: { children: unknown[] } }; props: unknown };
+    const rendered = jobEl.type(jobEl.props);
+    const rowEl = (rendered.props.children as { props: { children: { props: { onClick: () => void } } } }[])[0];
+    rowEl.props.children.props.onClick();
+    expect(toggled).toEqual(["team|build"]);
+  });
 });
