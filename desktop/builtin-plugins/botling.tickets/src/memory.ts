@@ -96,14 +96,15 @@ export function placeMemory(storage: Storage | undefined, botId: string, current
 export const PROGRESS_KEY = "progressOpen:";
 
 /**
- * Whether the user last opened or folded a ticket's progress, kept per ticket: one choice made while a question runs
- * (`run`), one made on an answered question (`done`). A running question is open and an answered one folded unless
- * the user chose otherwise, so a question folds by itself when it is answered, and stays open once the user opens it
- * again. A click before the storage answers wins for that ticket; a failing storage keeps the choices for this mount.
+ * Whether the user opened or folded a ticket's progress: one choice per ticket for its running question (`run`), and the
+ * answered questions the user opened (`done`, their numbers). A running question is open and an answered one folded
+ * unless the user chose otherwise, so a question folds by itself when it is answered and stays open once the user opens
+ * it again. A click before the storage answers wins for that ticket; a failing storage keeps the choices for this mount.
+ * Each write drops the tickets `known()` no longer lists.
  */
-export type ProgressChoice = { run?: boolean; done?: boolean };
+export type ProgressChoice = { run?: boolean; done?: number[] };
 
-export function progressMemory(storage: Storage | undefined, botId: string, loaded: () => void) {
+export function progressMemory(storage: Storage | undefined, botId: string, loaded: () => void, known: () => Iterable<string>) {
   const key = PROGRESS_KEY + botId;
   const choices = new Map<string, ProgressChoice>(), touched = new Set<string>();
   Promise.resolve().then(() => storage?.get(key)).then(value => {
@@ -114,19 +115,26 @@ export function progressMemory(storage: Storage | undefined, botId: string, load
       const { run, done } = raw as Record<string, unknown>;
       const choice: ProgressChoice = {};
       if (typeof run === "boolean") choice.run = run;
-      if (typeof done === "boolean") choice.done = done;
+      if (Array.isArray(done)) choice.done = done.filter((n): n is number => Number.isInteger(n) && n > 0);
       choices.set(id, choice);
       changed = true;
     }
     if (changed) loaded();
   }, () => { /* not kept: the defaults */ });
-  /** Whether ticket `id`'s progress is open, for a running (`done` false) or an answered question. */
-  const open = (id: string, done: boolean) => choices.get(id)?.[done ? "done" : "run"] ?? !done;
-  /** The user clicked: flips it and writes every ticket's choices. */
-  function toggle(id: string, done: boolean) {
-    const next = !open(id, done);
-    choices.set(id, { ...choices.get(id), [done ? "done" : "run"]: next });
+  /** Whether question `n` of ticket `id` shows its progress open, running (`done` false) or answered. */
+  const open = (id: string, n: number, done: boolean) =>
+    done ? choices.get(id)?.done?.includes(n) ?? false : choices.get(id)?.run ?? true;
+  /** The user clicked: flips it and writes the choices of the tickets that still exist. */
+  function toggle(id: string, n: number, done: boolean) {
+    const choice = { ...choices.get(id) };
+    if (done) {
+      const rest = (choice.done ?? []).filter(m => m !== n);
+      choice.done = open(id, n, true) ? rest : [...rest, n];
+    } else choice.run = !open(id, n, false);
+    choices.set(id, choice);
     touched.add(id);
+    const live = new Set(known());
+    for (const ticket of choices.keys()) if (!live.has(ticket)) choices.delete(ticket);
     const value = Object.fromEntries(choices);
     Promise.resolve().then(() => storage?.set(key, value)).catch(() => { /* kept for this mount only */ });
   }

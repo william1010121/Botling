@@ -96,8 +96,8 @@ export type QaHost = Readonly<{
   full: Set<string>;
   /** Whether 「更早的 N 題」 is open, by ticket id. */
   older: Set<string>;
-  /** Whether a ticket's progress is open (running or answered question), and the user's click (memory.ts `progressMemory`). */
-  progress: Readonly<{ open(id: string, done: boolean): boolean; toggle(id: string, done: boolean): void }>;
+  /** Whether a question's progress is open (running or answered), and the user's click (memory.ts `progressMemory`). */
+  progress: Readonly<{ open(id: string, n: number, done: boolean): boolean; toggle(id: string, n: number, done: boolean): void }>;
   /** Steps seen per `T-xx:n` at the last draw (this mount): a new one makes the progress dot pulse once. */
   seen: Map<string, number>;
   /** The live slot's content for question `n` of ticket `id`, or null (hidden). */
@@ -160,8 +160,8 @@ function stepsBlock(host: QaHost, ticket: Row, question: Asked) {
   host.seen.set(key, steps.length);
   return drawProgress({
     key, n: question.n, steps, answeredAt: question.answer?.at ?? null,
-    open: host.progress.open(ticket.id, done),
-    toggle: () => { host.progress.toggle(ticket.id, done); host.redraw(); },
+    open: host.progress.open(ticket.id, question.n, done),
+    toggle: () => { host.progress.toggle(ticket.id, question.n, done); host.redraw(); },
     pulse: seen !== undefined && steps.length > seen,
     waiting: ticket.queued ? "已分派，等待 worker 空出名額" : ticket.assigned ? "已指派，等待首次回報" : "等待主 bot 分派",
     worker: done ? null : ticket.assigned?.worker ?? null, taskId: done ? null : ticket.assigned?.taskId ?? null,

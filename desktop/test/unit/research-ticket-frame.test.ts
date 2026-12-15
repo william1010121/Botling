@@ -10,7 +10,7 @@ import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { declarations, parseCssRules } from "../helpers/css-rules";
 import { type ReportMarks, jumpTo, reportDocument, reportFrame } from "../../builtin-plugins/botling.tickets/src/report-frame";
 import { citeState, reportMarks, sectionTitles } from "../../builtin-plugins/botling.tickets/src/qa";
-import { LIVE_LINES, ago, drawProgress, progressOf, span } from "../../builtin-plugins/botling.tickets/src/progress";
+import { LABEL_CHARS, LIVE_LINES, ago, drawProgress, left, progressOf, shortNote, span } from "../../builtin-plugins/botling.tickets/src/progress";
 import { desktop } from "../helpers";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
@@ -90,11 +90,11 @@ it("keeps the report mounted through progress and topic edits and draws the app 
       expect(root.querySelector("iframe")).toBe(frame);
       expect(removed.some(node => node === frame || node.contains(frame))).toBe(false);
 
-      expect(root.querySelector(".pg-line")?.textContent).toContain("步驟 1/3");
+      expect(root.querySelector(".pg-kv .c-step")?.textContent).toContain("1/3");
       expect(root.querySelector(".pg-line .worker")?.textContent).toBe("Worker");
       expect(root.querySelector(".note-by time")?.getAttribute("datetime")).toBe(rows[0].updatedAt);
-      // A running question's progress is open: its steps, the worker and the task id under them.
-      expect(root.querySelector(".pg-meta .task")?.textContent).toBe("w-5");
+      // A running question's progress is open: its steps, and the worker with its task id on hover.
+      expect(root.querySelector(".pg-line .worker")?.getAttribute("title")).toContain("w-5");
       // The step written since the last draw pulses the dot once.
       expect(root.querySelector(".pg-dot.pulse")).not.toBeNull();
       rows = [{ ...rows[0]!, steps: [...rows[0]!.steps, { step: "3/3", note: "Final comparison", at: "2026-12-12T06:34:00Z" }] }];
@@ -175,7 +175,7 @@ type Storage = { get(key: string): Promise<unknown>; set(key: string, value: unk
 /** The values one storage key was given, in order (the fold and the last place share the plugin's storage). */
 const sets = (set: { mock: { calls: unknown[][] } }, key: string) => set.mock.calls.filter(([name]) => name === key).map(([, value]) => value);
 
-async function mountPanel(rows: Ticket[], respond: (method: string, params: Params) => unknown = () => null, storage?: Storage, botId = "project", now?: string) {
+async function mountPanel(rows: Ticket[], respond: (method: string, params: Params) => unknown = () => null, storage?: Storage, botId = "project", now?: string, extra: object = {}) {
   vi.useFakeTimers(now === undefined ? undefined : { now: new Date(now) });
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   const bundle = join(desktop, "out", "builtin-plugins", "botling.tickets", "dist", "web.js");
@@ -185,7 +185,7 @@ async function mountPanel(rows: Ticket[], respond: (method: string, params: Para
   const call = vi.fn(async (method: string, params: Params) => respond(method, params) ?? (method === "list" ? [...rows] : null));
   let dispose = () => {};
   activate({
-    context: { botId }, host: { call }, ...(storage ? { storage } : {}),
+    context: { botId }, host: { call }, ...(storage ? { storage } : {}), ...extra,
     panels: { register: (_id: string, mount: (root: HTMLElement) => () => void) => { dispose = mount(root); } },
   });
   await vi.advanceTimersByTimeAsync(0);
@@ -813,8 +813,8 @@ it("asks again on the same ticket: the question walks 已送出 → 已答, and 
     rows[0] = { ...rows[0]!, steps: [...rows[0]!.steps, { step: "1/2", note: "拆解偏差來源", at: "2026-12-12T00:04:00Z", q: 2 }] };
     await vi.advanceTimersByTimeAsync(2500);
     expect(q(2).querySelector(".flowline .on")!.textContent).toBe("研究中");
-    expect(q(2).querySelector(".pg-line")!.textContent).toContain("拆解偏差來源");
-    expect(q(2).querySelector(".pg-line")!.textContent).not.toContain("建議先排除暖機樣本");
+    expect(q(2).querySelector(".pg-steps")!.textContent).toContain("拆解偏差來源");
+    expect(q(2).querySelector(".pg-steps")!.textContent).not.toContain("建議先排除暖機樣本");
     expect(find(".upd").textContent).toBe("報告更新中 · Q2");
     expect(root.querySelector("iframe")).toBe(frame);
 
@@ -1139,10 +1139,53 @@ it("reads a question's bar and time left from the pace of its steps, and gives n
   expect(progressOf([step("2/4", 0), step("2/4", 6)], null).until).toBeNull();
   expect(progressOf([step("1/4", 6), step("2/4", 0)], null).until).toBeNull();
   expect(progressOf([step("1/4", 0), step("2/4", 6)], at(30))).toMatchObject({ done: true, fraction: 1, until: null, took: 30 * 60_000 });
+  // A new total restarts the pace: the worker's 1/5 after the coordinator's 1/4 is timed from 1/5, and a total that
+  // just changed (4/5 → 5/7) gives no time left until a second step of the new plan; the time used counts from the first.
+  expect(progressOf([step("1/4", 0), step("1/5", 1), step("2/5", 7)], null)).toMatchObject({
+    until: Date.UTC(2026, 11, 12, 1, 25), since: Date.UTC(2026, 11, 12, 1, 0), fraction: 0.4 });
+  expect(progressOf([step("1/5", 0), step("4/5", 6), step("5/7", 8)], null)).toMatchObject({ at: 5, total: 7, until: null });
+  expect(progressOf([step("4/5", 6), step("5/7", 8), step("6/7", 10)], null).until).toBe(Date.UTC(2026, 11, 12, 1, 12));
+  expect([left(Date.parse(at(20)), Date.parse(at(12))), left(Date.parse(at(12)) + 30_000, Date.parse(at(12))), left(Date.parse(at(12)), Date.parse(at(13)))])
+    .toEqual([{ text: "剩約 8 分", late: false }, { text: "即將完成", late: false }, { text: "超過預估", late: true }]);
   expect([30_000, 12 * 60_000, 65 * 60_000, 120 * 60_000].map(span)).toEqual(["不到 1 分", "12 分", "1 小時 5 分", "2 小時"]);
   const now = Date.UTC(2026, 11, 12, 2, 0);
   expect([30_000, 3 * 60_000, 2 * 3_600_000, 4 * 86_400_000].map(ms => ago(new Date(now - ms).toISOString(), now)))
     .toEqual(["剛剛", "3 分鐘前", "2 小時前", "4 天前"]);
+  // A step's label is its first sentence, cut to LABEL_CHARS characters.
+  expect(shortNote("job 3538 完成 10,000 步。ebfd 訓練前後皆 308,992 bits")).toBe("job 3538 完成 10,000 步");
+  const long = shortNote("交給 worker：凍結 v3b，只加 zero-init 文字殘差分支，網頁截圖訓練並評估");
+  expect(Array.from(long)).toHaveLength(LABEL_CHARS);
+  expect(long.endsWith("…")).toBe(true);
+});
+
+it("draws a step as a short label with an icon, its full note on hover and on a click, and the line named by its own words", () => {
+  const note = "20 頁均選 QP0，平均仍為 0.11331 bpp。Oracle 將 LPIPS 增幅壓到 +0.00012，等待分頁 CER。";
+  const steps = [
+    { step: "4/5", note: "job 3538 完成", at: "2026-12-15T09:04:08Z", q: 1 },
+    { step: "5/7", note: "加測 job 3539", at: "2026-12-15T09:06:02Z", q: 1 },
+    { step: "6/7", note, at: "2026-12-15T09:08:37Z", q: 1 },
+  ];
+  const view = { key: "T-02:1", n: 1, steps, answeredAt: null, open: true, toggle: () => {}, pulse: false, waiting: "",
+    worker: "w", taskId: "t", queued: false, live: null, now: Date.parse("2026-12-15T09:10:30Z") };
+  const card = drawProgress(view);
+  const rows = [...card.querySelectorAll<HTMLElement>(".pg-step")];
+  expect(rows[0]!.querySelector(".pg-ic.done svg")).not.toBeNull();
+  expect(rows[0]!.querySelector(".pg-ic")!.textContent).toBe("");
+  expect(rows[1]!.querySelector(".pg-retotal")!.getAttribute("aria-label")).toBe("總步數 5 → 7");
+  const current = rows[2]!;
+  expect(current.classList.contains("now")).toBe(true);
+  expect(current.querySelector(".note")!.textContent).toBe(shortNote(note));
+  expect(current.title).toBe(note);
+  expect(current.querySelector<HTMLElement>(".full")!.hidden).toBe(true);
+  current.click();
+  expect(current.querySelector<HTMLElement>(".full")!.hidden).toBe(false);
+  expect(current.querySelector(".full")!.textContent).toBe(note);
+  // The toggle carries no aria-label over its words (the time left and the step are read out); folded it says them.
+  const folded = drawProgress({ ...view, open: false }).querySelector(".pg-line")!;
+  expect(folded.hasAttribute("aria-label")).toBe(false);
+  expect(folded.textContent).toContain("6/7");
+  expect(folded.textContent).toContain("即將完成");
+  expect(folded.querySelector(".pg-note")!.textContent).toBe(shortNote(note));
 });
 
 it("draws the live slot under an open question's steps only when a live source says something", () => {
@@ -1193,7 +1236,7 @@ it("folds a question's progress to one line per ticket, folds it again once answ
     line().click();
     expect(root.querySelector(".pg-body")).toBeNull();
     expect(line().getAttribute("aria-expanded")).toBe("false");
-    expect(line().textContent).toContain("步驟 2/4");
+    expect(line().textContent).toContain("2/4");
     await vi.advanceTimersByTimeAsync(0);
     expect(kept.get("progressOpen:project")).toEqual({ "T-01": { run: false } });
     line().click();
@@ -1212,15 +1255,67 @@ it("folds a question's progress to one line per ticket, folds it again once answ
     const done = find(".q.latest .pg");
     expect(done.classList.contains("done")).toBe(true);
     expect(done.classList.contains("open")).toBe(false);
-    expect(line().textContent).toContain("3 個步驟");
+    expect(line().textContent).toContain("3 步");
     expect(line().textContent).toContain("用時 30 分");
     expect(line().querySelector(".worker")).toBeNull();
     line().click();
     expect([...root.querySelectorAll(".pg-step")].map(step => step.className.replace("pg-step ", ""))).toEqual(["done", "done", "done"]);
     await vi.advanceTimersByTimeAsync(0);
-    expect(kept.get("progressOpen:project")).toEqual({ "T-01": { run: true, done: true } });
+    expect(kept.get("progressOpen:project")).toEqual({ "T-01": { run: true, done: [1] } });
     first.dispose();
     second = await mountPanel(rows, () => null, storage, "project", "2026-12-12T01:25:00Z");
     expect(second.find(".q.latest .pg").classList.contains("open")).toBe(true);
   } finally { if (second) second.dispose(); else first.dispose(); }
+});
+
+it("keeps each answered question's progress fold apart, drops gone tickets from the stored folds, and patches a live push in place", async () => {
+  const kept = new Map<string, unknown>([["progressOpen:project", { "T-01": { done: [2] }, "T-09": { run: false } }]]);
+  const storage = { get: vi.fn(async (key: string) => kept.get(key)), set: vi.fn(async (key: string, value: unknown) => { kept.set(key, value); }) };
+  const step = (value: string, q: number, minute: number) => ({ step: value, note: "步驟 " + value, at: `2026-12-12T00:${String(minute).padStart(2, "0")}:00Z`, q });
+  const rows = [row("T-01", {
+    answer: answer("一"), assigned: { worker: "Codex", taskId: "job" },
+    questions: [question({ answer: answer("二") }), question({ text: "第三題" })],
+    steps: [step("1/2", 1, 1), step("2/2", 1, 2), step("1/2", 2, 4), step("2/2", 2, 5), step("1/3", 3, 7), step("2/3", 3, 9)],
+  })];
+  const handlers = new Map<string, (data: unknown) => void>();
+  const on = (name: string, handler: (data: unknown) => void) => { handlers.set(name, handler); return () => handlers.delete(name); };
+  const { root, dispose } = await mountPanel(rows, () => null, storage, "project", "2026-12-12T00:10:00Z", { on });
+  const q = (n: number) => [...root.querySelectorAll<HTMLElement>(".q")].find(node => node.querySelector(".qn")?.textContent === "Q" + n)!;
+  try {
+    // Q2 (answered, latest) was opened before; Q3 runs, open by default.
+    expect(q(2).querySelector(".pg")!.classList.contains("open")).toBe(true);
+    expect(q(3).querySelector(".pg")!.classList.contains("open")).toBe(true);
+    // Opening Q1's answered progress leaves Q2's as it is; the write drops T-09, which is gone.
+    q(1).click();
+    q(1).querySelector<HTMLButtonElement>(".pg-line")!.click();
+    expect(q(1).querySelector(".pg")!.classList.contains("open")).toBe(true);
+    q(2).querySelector<HTMLButtonElement>(".pg-line")!.click();
+    expect(q(2).querySelector(".pg")!.classList.contains("open")).toBe(false);
+    expect(q(1).querySelector(".pg")!.classList.contains("open")).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept.get("progressOpen:project")).toEqual({ "T-01": { done: [1] } });
+
+    // A live push fills the open running card's slot in place (no redraw), replaces it, and clears it.
+    const card = q(3).querySelector(".pg")!;
+    const push = handlers.get("live")!;
+    push({ key: "T-01:3", tail: { lines: ["[arm 1/24] BA 75.8"], at: "2026-12-12T00:09:50Z", reading: "run.py", best: "BA 75.8" } });
+    expect(q(3).querySelector(".pg")).toBe(card);
+    expect(card.querySelector(".pg-live pre")!.textContent).toBe("[arm 1/24] BA 75.8");
+    expect(card.querySelector(".pg-kv .c-best .v")!.textContent).toBe("BA 75.8");
+    push({ key: "T-01:3", tail: { lines: ["[arm 2/24] BA 76.3"], at: null } });
+    expect(card.querySelectorAll(".pg-live")).toHaveLength(1);
+    expect(card.querySelector(".c-best")).toBeNull();
+    expect(card.querySelector(".pg-live pre")!.textContent).toBe("[arm 2/24] BA 76.3");
+    // Pushes for an answered question or of the wrong shape change nothing; a redraw keeps the latest tail.
+    push({ key: "T-01:2", tail: { lines: ["x"], at: null } });
+    push({ key: "T-01:3", tail: { lines: [1], at: null } });
+    push({ key: "../x", tail: null });
+    expect(q(2).querySelector(".pg-live")).toBeNull();
+    expect(card.querySelector(".pg-live pre")!.textContent).toBe("[arm 2/24] BA 76.3");
+    q(3).querySelector<HTMLButtonElement>(".pg-line")!.click();
+    q(3).querySelector<HTMLButtonElement>(".pg-line")!.click();
+    expect(q(3).querySelector(".pg-live pre")!.textContent).toBe("[arm 2/24] BA 76.3");
+    push({ key: "T-01:3", tail: null });
+    expect(q(3).querySelector(".pg-live")).toBeNull();
+  } finally { dispose(); }
 });

@@ -3,7 +3,7 @@ import type { Origin, Ticket } from "./store";
 import { TEXT_LIMIT, TYPES, VIEW, sectionLabel, ticketState } from "./model";
 import { menus } from "./menu";
 import { type Place, foldMemory, placeMemory, progressMemory } from "./memory";
-import { type LiveTail, tickProgress } from "./progress";
+import { type LiveTail, patchLive, tickProgress } from "./progress";
 import { jumpTo, reportFrame } from "./report-frame";
 import { button, divider, el, gap, heading, icon, ident, separator, stateLabel, stamp, svgIcon } from "./dom";
 import { drawQa, questionDelivery, questionsOf, reportMarks, sectionItems, stageOf, stateItems } from "./qa";
@@ -17,7 +17,22 @@ type Ccb = {
   host: { call(method: string, input: object): Promise<unknown> };
   /** The frame's per-device shell storage (panel-page.ts `ccb.storage`, shell/storage.ts), this plugin's namespace only. */
   storage?: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<unknown> };
+  /** What the plugin's program part pushes (`ui.emit`; panel-page.ts `ccb.on`). */
+  on?(name: string, handler: (data: unknown) => void): () => void;
 };
+
+/** A live push as the program part sends it (`ui.emit("live", …)`): question `key` (`T-xx:n`) and its tail, or null to clear. */
+export function readLive(data: unknown): { key: string; tail: LiveTail | null } | null {
+  if (!data || typeof data !== "object") return null;
+  const { key, tail } = data as Record<string, unknown>;
+  if (typeof key !== "string" || !/^T-\d{1,9}:\d{1,3}$/.test(key)) return null;
+  if (tail === null) return { key, tail: null };
+  if (!tail || typeof tail !== "object") return null;
+  const { lines, at, reading, best } = tail as Record<string, unknown>;
+  const text = (value: unknown) => typeof value === "string" ? value : null;
+  if (!Array.isArray(lines) || !lines.every(line => typeof line === "string")) return null;
+  return { key, tail: { lines: lines.slice(-50), at: text(at), reading: text(reading), best: text(best) } };
+}
 
 /** How long the first draw waits for the stored fold and place, so an open tree or another ticket does not flash first. */
 const RAIL_WAIT_MS = 100;
@@ -44,10 +59,17 @@ export function activate(ccb: Ccb) {
     const folds = new Set<string>();
     // Steps seen per question at the last draw (a new one pulses the progress dot), and each ticket's progress fold.
     const seen = new Map<string, number>();
-    const progressFolds = progressMemory(ccb.storage, botId, () => { if (!disposed && loaded) draw(); });
-    // The live slot under an open question's steps, by `T-xx:n` (progress.ts `LiveTail`). Nothing fills it yet: a live
-    // source sets an entry and calls draw(); a missing entry hides the slot.
+    const progressFolds = progressMemory(ccb.storage, botId, () => { if (!disposed && loaded) draw(); }, () => tickets.map(row => row.id));
+    // The live slot under an open question's steps, by `T-xx:n` (progress.ts `LiveTail`); a missing entry hides it. The
+    // program part pushes it (`ui.emit("live", { key, tail })`), and the open card is patched in place, with no redraw.
     const live = new Map<string, LiveTail>();
+    const stopLive = ccb.on?.("live", data => {
+      const push = readLive(data);
+      if (!push || disposed) return;
+      if (push.tail) live.set(push.key, push.tail);
+      else live.delete(push.key);
+      patchLive(qa, push.key, push.tail);
+    });
     const current = () => tickets.find(ticket => ticket.id === selected);
     const visible = () => showSolved ? tickets : tickets.filter(ticket => ticket.state !== "已解");
     const draft = (): Draft => drafts.get(selected) ?? { text: "", type: current()?.type ?? TYPES[0], fork: null };
@@ -698,6 +720,7 @@ export function activate(ccb: Ccb) {
       disposed = true;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", shown);
+      stopLive?.();
       window.removeEventListener("resize", resize);
       menu.dispose();
       root.replaceChildren();

@@ -1,7 +1,9 @@
-// One question's progress, drawn like the chat's 「已處理 · N 個步驟」 row: folded to one line (the step it is on, a bar
-// and the time left when the steps' pace gives one), or open with every step (done, now, still to come) and the live
-// slot under them. A click toggles it; web.ts keeps the choice per ticket (memory.ts `progressMemory`). The live look
-// (a dot that pulses when a new step arrives, 「N 分鐘前」 that keeps counting) follows the research board's cards.
+// One question's progress as a live card, after the research board's 任務線 rows (research-board lanes-view.js / css.js:
+// the status chip, the 輪次 / 最佳 / ETA cells with small labels, 「N 分鐘前」, a dot that pulses on news). Folded, the card
+// is one line: the chip, step x/y with its bar, the time left and the latest step. Open, it has the cells, the latest
+// step as its main line, every step on a timeline (done, now, still to come; a step that changed the total says so) and
+// the live slot. A click toggles it; web.ts keeps the choice per ticket (memory.ts `progressMemory`). The ages, the time
+// used and the time left keep moving between polls (`tickProgress`).
 import type { Ticket } from "./store";
 import { el, stamp, svgIcon } from "./dom";
 
@@ -9,7 +11,7 @@ export type Step = Ticket["steps"][number];
 
 /**
  * What a live source says about the worker on one open question, for the slot under the steps. Nothing fills it yet
- * (the live source is a separate change); `null`, or no lines and no `reading`, hides the slot.
+ * (the live source is a separate change); `null`, or no lines, no `reading` and no `best`, hides the slot.
  */
 export type LiveTail = Readonly<{
   /** The newest lines of the worker's log, oldest first, one clean line each; the slot shows the last LIVE_LINES. */
@@ -18,16 +20,21 @@ export type LiveTail = Readonly<{
   at: string | null;
   /** What the worker is reading or running now, one line, when known. */
   reading?: string | null;
+  /** The most telling number so far, one short phrase (「Paddle CER 10.6%」), shown as the card's 最新 cell. */
+  best?: string | null;
 }>;
 
-/** Lines of the live tail the open view shows. */
+/** Lines of the live tail the open card shows. */
 export const LIVE_LINES = 6;
+/** A running question whose last step is older than this says 久未更新 (the research board's lanes use the same). */
+export const STALE_MS = 2 * 3_600_000;
 /** Steps still to come drawn one per row; more are summed up in one row. */
 const TODO_ROWS = 3;
 
 const MINUTE = 60_000;
 const parse = (step: string) => step.split("/").map(Number) as [number, number];
 const time = (iso: string | null | undefined) => iso ? Date.parse(iso) : NaN;
+const clock = (ms: number) => new Date(ms).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 export type Progress = {
   /** The step the question is on (the last one written) and the total it gave, 0 / 0 before any step. */
@@ -36,27 +43,31 @@ export type Progress = {
   /** How far the bar is, 0 to 1: the last step over its total, 1 once answered. */
   fraction: number;
   done: boolean;
-  /** When the question should be done (ms since 1970), from the pace of its steps so far; null when they give none. */
+  /** When its first step was written (ms since 1970), or null. */
+  since: number | null;
+  /**
+   * When the question should be done, from the pace of the steps written since the total last changed (a new total
+   * restarts the count, so a re-planned run is not timed by the old plan); null when that run has fewer than two steps.
+   */
   until: number | null;
   /** From its first step to its answer, ms; null when not answered or unknown. */
   took: number | null;
 };
 
-/**
- * The bar and the time left of a question's steps. The pace is the time from its first step to its last over the steps
- * between them, so it needs two steps with different numbers; the steps still to come (the last step's total minus its
- * number) at that pace, counted from the last step, give `until`.
- */
+/** The bar, the time used and the time left of a question's steps. */
 export function progressOf(steps: readonly Step[], answeredAt: string | null): Progress {
   const first = steps[0], last = steps.at(-1);
   const done = answeredAt !== null;
-  if (!first || !last) return { at: 0, total: 0, fraction: done ? 1 : 0, done, until: null, took: null };
-  const [x0] = parse(first.step), [x, y] = parse(last.step);
-  const t0 = time(first.at), t = time(last.at);
+  if (!first || !last) return { at: 0, total: 0, fraction: done ? 1 : 0, done, since: null, until: null, took: null };
+  const [x, y] = parse(last.step);
+  let start = steps.length - 1;
+  while (start > 0 && parse(steps[start - 1]!.step)[1] === y) start--;
+  const [x0] = parse(steps[start]!.step);
+  const t0 = time(steps[start]!.at), t = time(last.at), since = time(first.at);
   const pace = x > x0 && t > t0 ? (t - t0) / (x - x0) : NaN;
   const until = !done && y > x && Number.isFinite(pace) ? t + (y - x) * pace : null;
-  const took = done && t0 <= time(answeredAt) ? time(answeredAt) - t0 : null;
-  return { at: x, total: y, fraction: done ? 1 : Math.min(1, x / y), done, until, took };
+  const took = done && since <= time(answeredAt) ? time(answeredAt) - since : null;
+  return { at: x, total: y, fraction: done ? 1 : Math.min(1, x / y), done, since: Number.isFinite(since) ? since : null, until, took };
 }
 
 /** A length of time in words: 「不到 1 分」, 「12 分」, 「1 小時 5 分」. */
@@ -79,27 +90,27 @@ export function ago(iso: string, now = Date.now()) {
   return hours < 24 ? hours + " 小時前" : Math.floor(hours / 24) + " 天前";
 }
 
-/** The time left before `until` in words, and whether it is already past. */
+/** The time left before `until` in words (「剩約 8 分」, 「即將完成」), and whether it is already past. */
 export function left(until: number, now = Date.now()) {
   const ms = until - now;
-  return ms > 0 ? { text: "剩約 " + span(ms), late: false } : { text: "超過預估", late: true };
+  if (ms <= 0) return { text: "超過預估", late: true };
+  return { text: ms < MINUTE ? "即將完成" : "剩約 " + span(ms), late: false };
 }
 
-/** Brings every 「N 分鐘前」 and 「剩約 N 分」 under `root` up to `now` without a redraw (the poll calls it each tick). */
+/** Brings every age, time used and time left under `root` up to `now` without a redraw (the poll calls it each tick). */
 export function tickProgress(root: ParentNode, now = Date.now()) {
-  for (const node of root.querySelectorAll<HTMLElement>("[data-ago]")) {
-    const text = ago(node.dataset.ago!, now);
-    if (node.textContent !== text) node.textContent = text;
-  }
+  const put = (node: HTMLElement, text: string) => { if (node.textContent !== text) node.textContent = text; };
+  for (const node of root.querySelectorAll<HTMLElement>("[data-ago]")) put(node, ago(node.dataset.ago!, now));
+  for (const node of root.querySelectorAll<HTMLElement>("[data-since]")) put(node, span(now - Number(node.dataset.since)));
   for (const node of root.querySelectorAll<HTMLElement>("[data-until]")) {
     const { text, late } = left(Number(node.dataset.until), now);
-    if (node.textContent !== text) node.textContent = text;
+    put(node, text);
     node.classList.toggle("late", late);
   }
 }
 
 export type ProgressView = Readonly<{
-  /** `T-xx:n`: names the open view for aria-controls. */
+  /** `T-xx:n`: names the open card for aria-controls. */
   key: string;
   n: number;
   steps: readonly Step[];
@@ -109,7 +120,7 @@ export type ProgressView = Readonly<{
   toggle(): void;
   /** A new step came since the last draw: the dot pulses once. */
   pulse: boolean;
-  /** What the line says before any step (「已指派，等待首次回報」); the worker and the queue, while open. */
+  /** What the card says before any step (「已指派，等待首次回報」); the worker and the queue, while open. */
   waiting: string;
   worker: string | null;
   taskId: string | null;
@@ -118,6 +129,52 @@ export type ProgressView = Readonly<{
   now?: number;
 }>;
 
+/** Characters a step's short label keeps; the full note is its tooltip and opens under the step on a click. */
+export const LABEL_CHARS = 22;
+
+/** A step's note cut to one short label: its first sentence, at most LABEL_CHARS characters. */
+export function shortNote(note: string) {
+  const first = note.split(/[。；;\n]/)[0]!.trim() || note.trim();
+  const chars = Array.from(first);
+  return chars.length > LABEL_CHARS ? chars.slice(0, LABEL_CHARS - 1).join("").trimEnd() + "…" : first;
+}
+
+/** An age that keeps counting: 「3 分鐘前」. */
+function agoNode(iso: string, now: number, cls = "pg-ago") {
+  const node = el("time", cls, ago(iso, now));
+  node.dataset.ago = iso;
+  node.dateTime = iso;
+  node.title = new Date(iso).toLocaleString();
+  return node;
+}
+
+/** One cell of the card's strip, as a lane's 輪次 / 最佳 / ETA: a small label over a large value (or —). */
+function cell(cls: string, label: string, value: Node | string | null) {
+  const node = el("span", "pg-cell " + cls + (value === null ? " nil" : ""));
+  const shown = el("span", "v");
+  shown.append(value ?? el("i", "pg-nil", "—"));
+  node.append(el("em", "", label), shown);
+  return node;
+}
+
+function bar(fraction: number) {
+  const node = el("span", "pg-bar"), fill = el("i");
+  fill.style.width = Math.round(fraction * 100) + "%";
+  node.append(fill);
+  node.title = Math.round(fraction * 100) + "%";
+  return node;
+}
+
+function etaNode(state: Progress, now: number) {
+  if (state.until === null) return null;
+  const { text, late } = left(state.until, now);
+  const node = el("span", late ? "pg-eta late" : "pg-eta", text);
+  node.dataset.until = String(Math.round(state.until));
+  node.title = "依這一輪步驟的速度估計，約 " + clock(state.until) + " 完成";
+  return node;
+}
+
+/** The live slot's content, or null when the live source says nothing. */
 function liveSlot(live: LiveTail | null, now: number) {
   const lines = live?.lines.slice(-LIVE_LINES) ?? [];
   if (!live || (!lines.length && !live.reading)) return null;
@@ -129,114 +186,152 @@ function liveSlot(live: LiveTail | null, now: number) {
     reading.title = live.reading;
     head.append(reading);
   }
-  if (live.at) {
-    const when = el("time", "pg-ago", ago(live.at, now));
-    when.dataset.ago = live.at;
-    when.dateTime = live.at;
-    head.append(el("span", "gap"), when);
-  }
+  if (live.at) head.append(el("span", "gap"), agoNode(live.at, now));
   slot.append(head);
   if (lines.length) slot.append(el("pre", "", lines.join("\n")));
   return slot;
 }
 
-function stepRow(cls: "done" | "now" | "todo", number: string, note: string, at?: string) {
+/**
+ * Puts `live` into the open card of question `key` (`T-xx:n`) under `root` in place, without a redraw: the slot appears,
+ * changes or goes. A folded or answered card, or none, is left alone (its next draw reads the live map).
+ */
+export function patchLive(root: ParentNode, key: string, live: LiveTail | null, now = Date.now()) {
+  const card = [...root.querySelectorAll<HTMLElement>(".pg.open:not(.done)")].find(node => node.dataset.key === key);
+  const body = card?.querySelector(".pg-body");
+  if (!body) return;
+  const put = (old: Element | null, next: HTMLElement | null, into: Element | null) => {
+    if (old && next) old.replaceWith(next);
+    else if (old) old.remove();
+    else if (next) into?.append(next);
+  };
+  put(body.querySelector(".pg-live"), liveSlot(live, now), body);
+  // The 最新 cell follows the push as well.
+  put(body.querySelector(".pg-kv .c-best"), live?.best ? cell("c-best", "最新", live.best) : null, body.querySelector(".pg-kv"));
+}
+
+const ICON = { done: "check", now: null, todo: null } as const;
+
+/** One step on the timeline: its icon, number and short label; a click shows its full note under it. */
+function stepRow(cls: "done" | "now" | "todo", number: string, note: string, at?: string, retotal?: string) {
   const row = el("li", "pg-step " + cls);
   const mark = el("span", "pg-ic " + cls);
   mark.setAttribute("aria-label", cls === "done" ? "完成" : cls === "now" ? "進行中" : "還沒開始");
-  if (cls === "done") mark.textContent = "•";
-  row.append(mark, el("span", "n", number), el("span", "note", note));
-  if (at) row.append(stamp(at));
+  const icon = ICON[cls];
+  if (icon) mark.append(svgIcon(icon, 13));
+  const label = shortNote(note);
+  const text = el("span", "note clip", label);
+  row.append(mark, el("span", "n", number), text);
+  if (retotal) {
+    const tag = el("span", "pg-retotal");
+    tag.append(svgIcon("refresh", 12));
+    tag.title = retotal;
+    tag.setAttribute("aria-label", retotal);
+    row.append(tag);
+  } else row.append(el("span"));
+  row.append(at ? stamp(at) : el("span"));
+  if (label !== note.trim()) {
+    row.title = note;
+    row.classList.add("more");
+    const full = el("p", "full", note);
+    full.hidden = true;
+    row.append(full);
+    row.onclick = () => { full.hidden = !full.hidden; row.classList.toggle("shown", !full.hidden); };
+  }
   return row;
 }
 
-/** The progress block of one question: the line that toggles, and the open view under it. */
+/** The status chip, as a lane's: 研究中 / 已答 / 等待 / 排隊中. */
+function chip(state: Progress, hasSteps: boolean, queued: boolean, pulse: boolean) {
+  const kind = state.done ? "done" : queued || !hasSteps ? "waiting" : "running";
+  const node = el("span", "pg-chip " + kind);
+  // Its dot is the card's live mark: it pulses once on a new step, as a research board card's on a refresh.
+  node.append(el("i", "pg-dot" + (kind === "waiting" ? " wait" : "") + (pulse ? " pulse" : "")),
+    state.done ? "已答" : queued ? "排隊中" : hasSteps ? "研究中" : "等待");
+  return node;
+}
+
+/** The progress card of one question: its line (the toggle) and, open, its cells, timeline and live slot. */
 export function drawProgress(view: ProgressView) {
   const now = view.now ?? Date.now();
-  const state = progressOf(view.steps, view.answeredAt);
-  const last = view.steps.at(-1);
-  const block = el("div", "pg" + (view.open ? " open" : "") + (state.done ? " done" : ""));
-  const line = el("button", "pg-line");
-  line.type = "button";
-  line.onclick = view.toggle;
-  line.setAttribute("aria-expanded", String(view.open));
+  const steps = view.steps, last = steps.at(-1);
+  const state = progressOf(steps, view.answeredAt);
+  const stale = !state.done && !!last && now - time(last.at) > STALE_MS;
+  const card = el("div", "pg" + (view.open ? " open" : "") + (state.done ? " done" : "") + (stale ? " stale" : ""));
+  card.dataset.key = view.key;
+  // The line is the toggle; its words are its name (no aria-label over them: the time left and the step are read).
+  const head = el("button", "pg-line");
+  head.type = "button";
+  head.onclick = view.toggle;
+  head.setAttribute("aria-expanded", String(view.open));
   const bodyId = "pg-" + view.key.replace(/[^A-Za-z0-9_-]/g, "-");
-  line.setAttribute("aria-controls", bodyId);
-  const chev = svgIcon("chevronRight", 12);
+  head.setAttribute("aria-controls", bodyId);
+  head.title = (view.open ? "收起" : "展開") + " Q" + view.n + " 的進度";
+  const chev = svgIcon("chevronRight", 13);
   chev.classList.add("chev");
-  line.append(chev);
-  if (state.done) {
-    const ok = el("span", "pg-ok");
-    ok.append(svgIcon("check", 13));
-    line.append(ok);
-  } else line.append(el("i", "pg-dot" + (last ? "" : " wait") + (view.pulse ? " pulse" : "")));
-  let label = "Q" + view.n + " 進度";
-  if (last) {
-    const words = state.done ? view.steps.length + " 個步驟" : "步驟 " + last.step;
-    const bar = el("span", "pg-bar");
-    const fill = el("i");
-    fill.style.width = Math.round(state.fraction * 100) + "%";
-    bar.append(fill);
-    bar.title = Math.round(state.fraction * 100) + "%";
-    line.append(el("span", "pg-num", words), bar);
-    label += "：" + words;
-    if (state.until !== null) {
-      const { text, late } = left(state.until, now);
-      const eta = el("span", late ? "pg-eta late" : "pg-eta", text);
-      eta.dataset.until = String(Math.round(state.until));
-      eta.title = "依目前步驟的速度估計，預計 " + new Date(state.until).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) + " 完成";
-      line.append(eta);
-    } else if (state.took !== null) line.append(el("span", "pg-eta", "用時 " + span(state.took)));
-    const note = el("span", "pg-note clip", last.note);
-    line.append(note);
-    if (!state.done) {
-      const when = el("time", "pg-ago", ago(last.at, now));
-      when.dataset.ago = last.at;
-      when.dateTime = last.at;
-      when.title = "最新一步寫於 " + new Date(last.at).toLocaleString();
-      line.append(when);
-    }
-  } else {
-    line.append(el("span", "pg-note clip", view.waiting));
-    label += "：" + view.waiting;
+  head.append(chev, chip(state, !!last, view.queued, view.pulse));
+  if (!view.open) {
+    // Folded: one line, as a lane row: x/y, the bar, the time left (or used), the latest step's short label.
+    if (last) {
+      head.append(el("span", "pg-num", state.done ? steps.length + " 步" : last.step), bar(state.fraction));
+      const eta = state.done ? null : etaNode(state, now);
+      if (eta) head.append(eta);
+      else if (state.took !== null) head.append(el("span", "pg-eta", "用時 " + span(state.took)));
+      const note = el("span", "pg-note clip", shortNote(last.note));
+      note.title = last.note;
+      head.append(note);
+    } else head.append(el("span", "pg-note clip", view.waiting));
+  } else if (!state.done && view.worker) {
+    const worker = el("span", "worker clip", view.worker);
+    worker.title = view.worker + (view.taskId ? " · task_id " + view.taskId : "");
+    head.append(worker);
   }
-  if (!state.done && view.queued) {
-    const queued = el("span", "state queued");
-    queued.append(svgIcon("queue", 13), "排隊中");
-    line.append(queued);
+  head.append(el("span", "gap"));
+  if (stale) {
+    const mark = el("span", "pg-stale", "久未更新");
+    mark.title = "研究中，但超過 2 小時沒有新步驟";
+    head.append(mark);
   }
-  if (!state.done && view.worker) line.append(el("span", "worker clip", view.worker));
-  line.title = (view.open ? "收起 " : "展開 ") + label;
-  line.setAttribute("aria-label", line.title);
-  block.append(line);
-  if (!view.open) return block;
+  if (last && !state.done) head.append(agoNode(last.at, now));
+  card.append(head);
+  if (!view.open) return card;
 
   const body = el("div", "pg-body");
   body.id = bodyId;
+  if (last) {
+    // Numbers as cells, not sentences: 步驟 (with its bar), 已用 / 用時, 預估 (running), 最新 (from a live source only).
+    const strip = el("div", "pg-kv");
+    const stepCell = cell("c-step", "步驟", state.done ? steps.length + " 步" : last.step);
+    stepCell.append(bar(state.fraction));
+    let used: HTMLElement | null = null;
+    if (state.done && state.took !== null) used = el("span", "", span(state.took));
+    else if (!state.done && state.since !== null) {
+      used = el("span", "", span(now - state.since));
+      used.dataset.since = String(state.since);
+    }
+    strip.append(stepCell, cell("c-used", state.done ? "用時" : "已用", used));
+    if (!state.done) strip.append(cell("c-eta", "預估", etaNode(state, now)));
+    const best = state.done ? null : view.live?.best;
+    if (best) strip.append(cell("c-best", "最新", best));
+    if (state.done) strip.append(cell("c-upd", "答於", stamp(view.answeredAt!)));
+    body.append(strip);
+  }
   const list = el("ol", "pg-steps");
-  view.steps.forEach((step, index) => {
-    const current = !state.done && index === view.steps.length - 1;
-    list.append(stepRow(current ? "now" : "done", step.step, step.note, step.at));
+  steps.forEach((step, index) => {
+    const current = !state.done && index === steps.length - 1;
+    const before = index ? parse(steps[index - 1]!.step)[1] : null, total = parse(step.step)[1];
+    list.append(stepRow(current ? "now" : "done", step.step, step.note, step.at,
+      before !== null && before !== total ? "總步數 " + before + " → " + total : undefined));
   });
   if (!state.done && last) {
     const todo = Array.from({ length: Math.max(0, state.total - state.at) }, (_, i) => state.at + i + 1);
     for (const number of todo.slice(0, TODO_ROWS)) list.append(stepRow("todo", number + "/" + state.total, ""));
     if (todo.length > TODO_ROWS) list.append(stepRow("todo", "", "還有 " + (todo.length - TODO_ROWS) + " 步"));
   }
-  if (!view.steps.length) list.append(stepRow("now", "", view.waiting));
+  if (!steps.length) list.append(stepRow("now", "", view.waiting));
   body.append(list);
   const slot = state.done ? null : liveSlot(view.live, now);
   if (slot) body.append(slot);
-  if (!state.done && view.worker) {
-    const meta = el("div", "pg-meta");
-    meta.append(svgIcon("workers", 13), el("span", "clip", view.worker));
-    if (view.taskId) {
-      const task = el("span", "task clip", view.taskId);
-      task.title = "任務識別碼";
-      meta.append(task);
-    }
-    body.append(meta);
-  }
-  block.append(body);
-  return block;
+  card.append(body);
+  return card;
 }
