@@ -127,7 +127,7 @@ describe("a ticket's watch", () => {
     expect(sources(await addStep(folder, id, "4/5", "v3 only", { watch: { clear: true, add: ["runs/c.log"] } }))).toEqual(["runs/c.log"]);
     const full = Array.from({ length: LIVE_VIEW_SOURCES }, (_, i) => `runs/${i}.log`);
     expect(sources(await addStep(folder, id, "4/5", "many", { watch: { clear: true, add: full } }))).toEqual(full);
-    expect(() => addStep(folder, id, "4/5", "one more", { watch: "runs/x.log" })).toThrow(`at most ${LIVE_VIEW_SOURCES}`);
+    await expect(addStep(folder, id, "4/5", "one more", { watch: "runs/x.log" })).rejects.toThrow(`at most ${LIVE_VIEW_SOURCES}`);
     expect(sources(listTickets(folder)[0]!)).toEqual(full);
   });
 

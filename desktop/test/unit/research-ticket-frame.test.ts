@@ -1505,7 +1505,8 @@ it("draws one live slot per --watch source, named by its run, asks once for a ho
     // Folded: one sparkline per source, each named by its run.
     root.querySelector<HTMLButtonElement>(".pg-line")!.click();
     const sparks = [...root.querySelectorAll<HTMLElement>(".pg-line .pg-spark")];
-    expect(sparks.map(spark => [spark.querySelector(".src")!.textContent, spark.querySelector("b")!.textContent])).toEqual([["ocr-v2/eval.log", "16.5%"], ["ocr-v3/eval.log", "26.5%"]]);
+    expect(sparks.map(spark => [spark.querySelector(".src")!.textContent, spark.querySelector("b")!.textContent])).toEqual([["ocr-v2", "16.5%"], ["ocr-v3", "26.5%"]]);
+    expect(sparks.map(spark => spark.title.split(" · ")[0])).toEqual(["ocr-v2/eval.log", "ocr-v3/eval.log"]);
     readings = [ok(V2, 20, 4), ok(V3, 30, 4)];
     await vi.advanceTimersByTimeAsync(5_000);
     expect([...root.querySelectorAll(".pg-line .pg-spark b")].map(node => node.textContent)).toEqual(["15.5%", "25.5%"]);

@@ -349,6 +349,12 @@ const historyOf = (live: LiveTail | null) => live ? feed(null, live.lines) : nul
 const slotsOf = (view: Pick<ProgressView, "live" | "history" | "sources">): readonly LiveSlot[] =>
   view.sources ?? (view.live ? [{ source: "", label: null, live: view.live, history: view.history ?? historyOf(view.live) }] : []);
 
+/** A source's short name cut to what tells it apart: its first folder (`ocr-v2/eval.log` → `ocr-v2`), else the file's name. */
+const runTag = (label: string) => {
+  const parts = label.split("/");
+  return parts.length > 1 ? parts[0]! : label.replace(/\.[A-Za-z0-9]{1,8}$/, "") || label;
+};
+
 /**
  * The folded line's sparklines: each source's first repeated number, up to LINE_SPARKS, named by its source when there
  * is more than one; the rest as 「+N」 (their names and latest values on hover).
@@ -363,7 +369,10 @@ function sparksOf(slots: readonly LiveSlot[]): HTMLElement[] {
     const node = spark(first);
     node.dataset.source = from.source;
     if (named && from.label) {
-      node.prepend(el("span", "src", from.label));
+      // Compact, as there are several: the run's tag (its distinguishing folder, or file name), the line and the value;
+      // the full name and the number's name are on hover.
+      node.classList.add("named");
+      node.prepend(el("span", "src", runTag(from.label)));
       node.title = from.label + " · " + node.title;
     }
     return node;

@@ -262,7 +262,14 @@ main>.bar { padding: 0 18px; gap: 6px; }
 .pg-spark path { fill: none; stroke: var(--purple); stroke-width: 1.6; stroke-linejoin: round; }
 .pg-spark .name { font-size: 13px; color: var(--faint); }
 .pg-spark b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
-.pg-spark .src { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12.5px "SF Mono",Menlo,monospace; color: var(--muted); }
+/* Several sources: a sparkline each, named by its run's tag (the number's name on hover); on a line too short for them all,
+   the little lines go first and the tag and latest value stay, so the runs still tell apart. */
+.pg-line { container-type: inline-size; }
+.pg-spark.named { gap: 6px; }
+.pg-spark.named .name { display: none; }
+.pg-spark.named svg { width: 40px; }
+.pg-spark .src { max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12.5px "SF Mono",Menlo,monospace; color: var(--muted); }
+@container (max-width: 780px) { .pg-spark.named svg { display: none; } }
 .pg-more { flex: none; font-size: 12.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .pg-dot.pulse,.pg-live-head .pg-dot,.pg-ic.now::before,.pg-bar>i,.pg-line .chev,.pg-canvas .line,.pg-canvas .area,.pg-pt,.pg-pt.new { animation: none; transition: none; } }
 .older { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding: 3px 8px; justify-content: flex-start; width: 100%; }
@@ -389,7 +396,7 @@ main>.bar { padding: 0 18px; gap: 6px; }
   .pg-line .pg-bar { width: 56px; }
   .pg-line .worker,.pg-line .pg-ago { display: none; }
   .pg-kv { gap: 8px 20px; }
-  .pg-line .pg-spark svg,.pg-line .pg-spark .src { display: none; }
+  .pg-line .pg-spark svg { display: none; }
   .pg-charts { grid-template-columns: minmax(0,1fr); padding-inline: 10px; }
   .pg-step { grid-template-columns: 18px 36px minmax(0,1fr) auto; }
   .pg-step time { display: none; }
