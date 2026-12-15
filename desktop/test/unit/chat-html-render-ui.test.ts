@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
+import { keepFrames } from "../../../Web/src/component-frames";
 import { sent } from "../../../Web/src/bridge";
 import { htmlRenderCard, setHtmlRenderCard } from "../../../Web/src/html-render-card";
 import { inlineVisualKeys } from "../../../Web/src/inline-visual-frame";
@@ -197,6 +198,27 @@ function reply(text: string, htmlRenders: MessageView["htmlRenders"] = [ref]) {
 const tag = (id = ref.id) => `<render id="${id}"/>`;
 const bodyParts = (bubble: HTMLElement) => [...bubble.children].map(node =>
   node.matches(".chat-html-render") ? "chart" : node.textContent?.trim());
+
+it("replaces a failed chart when the same streamed reply redraws with a readable document", async () => {
+  let available = false;
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, async (bot, message, id) =>
+    available && bot === "bot" && message === "placement" && id === ref.id ? "PCFkb2N0eXBlIGh0bWw+" : null);
+  const initial = reply(tag());
+  document.body.append(initial);
+  await Promise.resolve();
+  const failed = initial.querySelector("iframe");
+  expect(failed).not.toBeNull();
+  expect(JSON.parse((failed as HTMLIFrameElement & { ccbData: string }).ccbData).html).toBeNull();
+
+  available = true;
+  const redraw = keepFrames(initial, reply(tag() + "\nMore"));
+  if (redraw !== initial) initial.replaceWith(redraw);
+  await Promise.resolve();
+  const loaded = redraw.querySelector("iframe");
+  expect(JSON.parse((loaded as HTMLIFrameElement & { ccbData: string }).ccbData).html).toBe("PCFkb2N0eXBlIGh0bWw+");
+  expect(loaded).not.toBe(failed);
+  expect(keepFrames(redraw, reply(tag() + "\nMore text")).querySelector("iframe")).toBe(loaded);
+});
 
 it("places multiple charts among text and puts unplaced attachments above the reply", () => {
   const second = { id: "2".repeat(64), title: "Costs" };
