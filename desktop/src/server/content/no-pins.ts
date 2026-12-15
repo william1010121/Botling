@@ -108,6 +108,8 @@ export async function convertRows(host: NoPinsHost): Promise<Converted> {
       const found = read.get(planned.id);
       if (!found) continue;
       const row = rowOf(found);
+      // Kept as the CS-02 recheck, though no other writer touches an old-format row (nothing makes one since 2026-12-15
+      // and this runs once at start), so no test can change one in between: mutant n7 is equivalent.
       if (isSourceRow(row) || row.pin !== planned.pin || row.path !== planned.path) continue;
       const named = namesOf.all(row.id);
       if (!named.length) {

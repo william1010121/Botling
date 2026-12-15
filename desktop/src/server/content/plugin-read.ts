@@ -56,8 +56,13 @@ const sameSig = (a: { size: bigint; mtimeNs: bigint; ino: bigint }, b: MessageOf
  * Copies the file the server named to `partial` (created, never replaced) through one descriptor opened without
  * following a link, only when it is the file the server checked (same signature) and only when it still has that
  * signature after the copy: a file rewritten while it is copied is refused, never half old and half new.
+ * `onChunk` (tests only) runs after each chunk is written, with the bytes copied so far.
  */
-async function copyChecked(file: MessageOf<"content.file">, partial: string): Promise<void> {
+export async function copyChecked(
+  file: MessageOf<"content.file">,
+  partial: string,
+  onChunk?: (copied: number) => void | Promise<void>,
+): Promise<void> {
   const changed = () => new Error(messageForFailure("changed"));
   let source: FileHandle;
   try { source = await open(file.path, constants.O_RDONLY | constants.O_NOFOLLOW); } catch { throw changed(); }
@@ -73,7 +78,9 @@ async function copyChecked(file: MessageOf<"content.file">, partial: string): Pr
         if (bytesRead === 0) break;
         await out.write(buffer, 0, bytesRead);
         at += bytesRead;
+        await onChunk?.(at);
       }
+      // Kept though the signature check below also catches it (size is part of the signature; mutant p3 is equivalent).
       if (at !== file.sig.size) throw changed();
     } finally {
       await out.close();

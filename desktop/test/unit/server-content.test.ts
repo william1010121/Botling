@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { StreamId } from "../../src/protocol";
+import { serveContentFile } from "../../src/server/content/serve-file";
 import { ContentService, contentLineHook, finishedLine, namedFiles, pathOfFileRef, sourceContentId, type LineLike } from "../../src/server/content";
 import { EventTap, TxScope } from "../../src/server/effects";
 import { appendEntries, ensureStream } from "../../src/server/log";
@@ -215,6 +216,26 @@ describe("a line shows its file as it is now (no kept copy)", () => {
     symlinkSync(join(dataDir, "server.db"), file);
     expect(existsSync(join(dataDir, "server.db"))).toBe(true);
     expect(await open(id, posted.entry.seq)).toMatchObject({ t: "content.gone", reason: "denied" });
+  });
+
+  it("a source replaced by a link to another ordinary file: main is handed the target's real path, and serves its bytes", async () => {
+    const file = join(media, "swapped.png");
+    writeFileSync(file, bytes("before", 300));
+    const id = idOf(file);
+    const posted = await postLine(line("m1", `![p](${file})`));
+    await posted.ready;
+    const other = join(media, "elsewhere.png");
+    const otherBytes = bytes("elsewhere", 900);
+    writeFileSync(other, otherBytes);
+    rmSync(file);
+    symlinkSync(other, file);
+    const opened = await open(id, posted.entry.seq);
+    expect(opened).toMatchObject({ t: "content.file", path: realpathSync.native(other) });
+    if (opened.t !== "content.file") return;
+    // Main opens the path without following a link: a path with the link left in it would answer changed.
+    const served = await serveContentFile(opened, new Request("x:"));
+    expect(served.status).toBe(200);
+    expect(Buffer.from(await served.arrayBuffer()).equals(otherBytes)).toBe(true);
   });
 
   it("two files with the same bytes keep two rows: rewriting one never shows in the other's line", async () => {

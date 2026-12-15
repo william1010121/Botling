@@ -5,7 +5,8 @@
 //   reference names a content row, and every row is its source's (no copy is ever made: no pins folder); every
 //   content.ready entry is matched by its rows. Recovery at start then changes nothing.
 // - Migration: the child runs recovery at start over a store seeded with old kept copies. Killed anywhere, no pin file
-//   is gone while a row still names one; the next start finishes the job, and the one after it does nothing.
+//   is gone while a row still names one; the next start finishes the job, and the one after it does nothing. Half the
+//   runs are killed 0-20 ms after the rows committed, and at least half of those must land before the removal finished.
 //
 // Knobs (environment): V3_CONTENT_CRASH_RUNS=20, V3_CONTENT_MIGRATE_CRASH_RUNS=12, V3_CONTENT_CRASH_DIR=<folder>
 // (default: the OS temp folder).
@@ -26,7 +27,8 @@ const STREAM = "bot:crash" as StreamId;
 const root = mkdtempSync(join(process.env.V3_CONTENT_CRASH_DIR || tmpdir(), "botling-content-crash-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-function childRun(script: string, dataDir: string, mediaDir: string, mode: string, killAfterMs: number) {
+/** Runs the child and kills it `killAfterMs` after it says `killOn`. */
+function childRun(script: string, dataDir: string, mediaDir: string, mode: string, killAfterMs: number, killOn = "ready") {
   return new Promise<{ acked: Set<number>; announced: Set<number>; said: Set<string>; stderr: string; signal: string | null }>((resolve, reject) => {
     const child = spawn(process.execPath, ["--no-warnings", script, dataDir, mediaDir, mode], { stdio: ["ignore", "pipe", "pipe"] });
     const acked = new Set<number>();
@@ -43,7 +45,7 @@ function childRun(script: string, dataDir: string, mediaDir: string, mode: strin
         const line = buffer.slice(0, newline);
         buffer = buffer.slice(newline + 1);
         said.add(line);
-        if (line === "ready") timer = setTimeout(() => child.kill("SIGKILL"), killAfterMs);
+        if (line === killOn) timer = setTimeout(() => child.kill("SIGKILL"), killAfterMs);
         else if (line.startsWith("ack ")) acked.add(Number(line.slice(4)));
         else if (line.startsWith("announced ")) announced.add(Number(line.slice(10)));
       }
@@ -143,15 +145,18 @@ describe(`content references survive SIGKILL (${RUNS} runs)`, () => {
 describe(`the move off kept copies survives SIGKILL (${MIGRATE_RUNS} runs)`, () => {
   it("never removes a pin a row still names; the next start finishes; the one after does nothing", async () => {
     const script = buildChild();
-    const summary: Array<{ run: number; killedAfter: string; pinsLeft: number }> = [];
+    const summary: Array<{ run: number; aimed: boolean; killedAfter: string; pinsLeft: number }> = [];
     for (let run = 1; run <= MIGRATE_RUNS; run++) {
       const dataDir = join(root, `migrate-${run}`, "data");
       const mediaDir = join(root, `migrate-${run}`, "media");
       const seeding = await openServerStore(dataDir);
       const kept = await seedKeptCopies(seeding, dataDir, mediaDir, 600);
       await seeding.close();
-      const killAfterMs = Math.floor(Math.random() * 400);
-      const { said, stderr, signal } = await childRun(script, dataDir, mediaDir, "migrate", killAfterMs);
+      // Odd runs aim at the window that matters (rows committed, copies not all removed yet): 0-20 ms after the child
+      // says "converted". Even runs kill anywhere in the first 400 ms after start (also before or during the commit).
+      const aimed = run % 2 === 1;
+      const killAfterMs = aimed ? Math.floor(Math.random() * 21) : Math.floor(Math.random() * 400);
+      const { said, stderr, signal } = await childRun(script, dataDir, mediaDir, "migrate", killAfterMs, aimed ? "converted" : "ready");
       expect(stderrOf(stderr), `run ${run}`).toBe("");
       expect(signal).toBe("SIGKILL");
 
@@ -179,7 +184,7 @@ describe(`the move off kept copies survives SIGKILL (${MIGRATE_RUNS} runs)`, () 
         expect([after.converted, after.gone, (await after.removing)?.pinFiles, (await after.removing)?.lineMediaFolders], `run ${run}: the start after`).toEqual([0, 0, 0, 0]);
         await service.close();
         const killedAfter = said.has("removed") ? "removed" : said.has("converted") ? "converted" : said.has("ready") ? "ready" : "start";
-        summary.push({ run, killedAfter, pinsLeft });
+        summary.push({ run, aimed, killedAfter, pinsLeft });
       } finally {
         db.close();
         await store.close();
@@ -187,5 +192,8 @@ describe(`the move off kept copies survives SIGKILL (${MIGRATE_RUNS} runs)`, () 
       rmSync(join(root, `migrate-${run}`), { recursive: true, force: true });
     }
     console.log(`no-pins crash runs: ${JSON.stringify(summary)}`);
+    // At least half the aimed runs were killed between the commit and the last removal (not after "removed").
+    const aimedRuns = summary.filter((r) => r.aimed);
+    expect(aimedRuns.filter((r) => r.killedAfter === "converted").length, JSON.stringify(aimedRuns)).toBeGreaterThanOrEqual(Math.ceil(aimedRuns.length / 2));
   }, Math.max(120_000, MIGRATE_RUNS * 15_000));
 });
