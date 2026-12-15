@@ -8,7 +8,7 @@
   "engines": { "ccb": "^2.7.0" },
   "ccb": {
     "kernel": 1,
-    "permissions": ["bots", "files"],
+    "permissions": ["bots", "files", "exec"],
     "host": "dist/host.mjs",
     "web": "dist/web.js",
     "contributes": {

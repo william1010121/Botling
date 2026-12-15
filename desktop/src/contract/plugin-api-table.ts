@@ -21,10 +21,13 @@ import { ENGINES_API } from "./plugin-api/engines";
 import { KEYBINDINGS_API } from "./plugin-api/keybindings";
 import { HOOKS_API } from "./plugin-api/hooks";
 import { REPLY_TAGS_API } from "./plugin-api/replyTags";
+import { LIVE_API } from "./plugin-api/live";
 import type { ApiAccess } from "./plugin-api/define";
 
 export { CARDS_ACCESS } from "./plugin-api/cards";
 export type { ApiAccess } from "./plugin-api/define";
+/** What `live.watch` answers (the host's `api.live`), for Web/host, which may import only this file of the contract. */
+export type { LiveProgress, LiveReading } from "./live-source";
 
 /** The rows by area. Each area's keys start with `<area>.` (so no two areas can hold the same method). */
 export const PLUGIN_API_AREAS = {
@@ -49,6 +52,7 @@ export const PLUGIN_API_AREAS = {
   keybindings: KEYBINDINGS_API,
   hooks: HOOKS_API,
   replyTags: REPLY_TAGS_API,
+  live: LIVE_API,
 } as const;
 
 type Areas = typeof PLUGIN_API_AREAS;
@@ -78,6 +82,7 @@ export const PLUGIN_API_TABLE = Object.assign(
   KEYBINDINGS_API,
   HOOKS_API,
   REPLY_TAGS_API,
+  LIVE_API,
 ) as Record<ApiMethodName, ApiAccess>;
 
 // Types only. The host may use these signatures without loading the core's schemas.
