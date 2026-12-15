@@ -326,7 +326,7 @@ describe("C3: what the app says about a bot's @ goes to the head that wrote the 
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
 
-  it("the same words @'d by codex, then (after a user line) by claude: news of the first @'s worker, coming late, goes to codex", async () => {
+  it("the same words @'d by codex, then (after a user line) by claude: news of the first @'s workers, coming late, goes to codex", async () => {
     const h = fixture();
     const started = (id: string) => h.math.onWorkerOutput({ kind: "subagentStarted", id, description: "errata", type: "claude-worker", prompt: "Errata.",
       background: true, execution: { run: 1, ownerSessionId: null, threadId: null, turnId: null } });
@@ -341,6 +341,7 @@ describe("C3: what the app says about a bot's @ goes to the head that wrote the 
       h.conversations.receiveBotMention(h.line, h.sender);
       await vi.waitFor(() => expect(h.math.turn?.callIn).toBe(FLUX));
       started("W1");
+      started("W1b");
       await answer("開始做勘誤稿。");
       await vi.waitFor(() => expect(h.woken).toHaveLength(1));
       const later = toSwiftDate(Date.now() + 1000);
@@ -354,9 +355,11 @@ describe("C3: what the app says about a bot's @ goes to the head that wrote the 
       await vi.waitFor(() => expect(h.woken).toHaveLength(2));
       report("W1");
       await answer("第一份勘誤稿好了。", "app");
+      report("W1b");
+      await answer("", "app"); // no words: codex is told its worker ended without an answer
       report("W2");
       await answer("第二份勘誤稿好了。", "app");
-      expect(h.woken.map((wake) => wake.engine)).toEqual(["codex", "claude", "codex", "claude"]);
+      expect(h.woken.map((wake) => wake.engine)).toEqual(["codex", "claude", "codex", "codex", "claude"]);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
 
