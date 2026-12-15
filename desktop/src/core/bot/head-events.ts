@@ -184,7 +184,9 @@ export class HeadEvents {
     if (item.kind === "request") { this.noteRequest(item.request); return; }
     // The coordinator's own model call (a subagent's, an init or a monitor is none): its session is warm from here on. A Codex or
     // Antigravity worker's items come through `onWorkerOutput`, never here, so they do not count either.
-    if (capabilitiesOf(this.engine).promptCacheWindow && (item.kind === "delta" || item.kind === "assistantText" || item.kind === "usage" || item.kind === "result" || (item.kind === "toolUse" && item.parent === null))) this.host.headRun.modelCalled();
+    const modelCall = item.kind === "delta" || item.kind === "assistantText" || item.kind === "usage" || item.kind === "result"
+      || (item.kind === "toolUse" && item.parent === null);
+    if (modelCall && capabilitiesOf(this.engine).promptCacheWindow) this.host.headRun.modelCalled();
     this.settleSessionSchedules();
     // claude retrying the API is no step (1.x's `noteProgress(of:)` skips it).
     if (item.kind === "connectionTrouble") {
