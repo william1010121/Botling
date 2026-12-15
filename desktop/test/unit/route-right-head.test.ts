@@ -21,8 +21,9 @@ import { MaintainerDesk } from "../../src/core/maintainer";
 import { ComponentLibrary } from "../../src/core/components/library";
 import { parseRoutine } from "../../src/core/routines";
 import { saveProjectRow } from "../../src/core/projects";
-import type { ChatRecord } from "../../src/core/store/records";
+import { toSwiftDate, type ChatRecord } from "../../src/core/store/records";
 import { tempDir } from "../helpers";
+import { botInternals } from "../helpers/typed-fakes";
 
 /** A BotContext with only the given members (own properties shadow the real getters, which would reach a `Bot`). */
 function ctxWith(parts: Record<string, unknown>): BotContext {
@@ -321,6 +322,40 @@ describe("C3: what the app says about a bot's @ goes to the head that wrote the 
       h.conversations.callInFollowUp(FLUX, h.math, "請交勘誤稿", { id: "N1", role: "bot", text: "勘誤稿好了。", date: 2 });
       h.conversations.callInFollowUpMissed(FLUX, h.math, "另一件事", "it stopped");
       expect(h.woken.map((wake) => wake.engine)).toEqual(["codex", "claude"]);
+    } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+  });
+
+  it("the same words @'d by codex, then (after a user line) by claude: news of the first @'s worker, coming late, goes to codex", async () => {
+    const h = fixture();
+    const started = (id: string) => h.math.onWorkerOutput({ kind: "subagentStarted", id, description: "errata", type: "claude-worker", prompt: "Errata.",
+      background: true, execution: { run: 1, ownerSessionId: null, threadId: null, turnId: null } });
+    const answer = async (text: string, origin?: string) => {
+      await vi.waitFor(() => expect(h.math.turn?.open && (!origin || h.math.turn.origin === origin)).toBe(true));
+      const turn = h.math.turn!;
+      turn.reply.text = text;
+      h.math.finishTurn(turn, "done");
+    };
+    const report = (id: string) => expect(botInternals(h.math).workerReport(`<app_task_result task_id="${id}" run="1">done</app_task_result>`, id, 1)).toBe(true);
+    try {
+      h.conversations.receiveBotMention(h.line, h.sender);
+      await vi.waitFor(() => expect(h.math.turn?.callIn).toBe(FLUX));
+      started("W1");
+      await answer("開始做勘誤稿。");
+      await vi.waitFor(() => expect(h.woken).toHaveLength(1));
+      const later = toSwiftDate(Date.now() + 1000);
+      h.sender.add({ id: "U1", role: "user", text: "再問一次", date: later });
+      const again: ChatRecord = { id: "R2", role: "bot", text: ASK, date: later, engine: "claude" };
+      h.sender.add(again);
+      h.conversations.receiveBotMention(again, h.sender);
+      await vi.waitFor(() => expect(h.math.turn?.callIn).toBe(FLUX));
+      started("W2");
+      await answer("再開一份。");
+      await vi.waitFor(() => expect(h.woken).toHaveLength(2));
+      report("W1");
+      await answer("第一份勘誤稿好了。", "app");
+      report("W2");
+      await answer("第二份勘誤稿好了。", "app");
+      expect(h.woken.map((wake) => wake.engine)).toEqual(["codex", "claude", "codex", "claude"]);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
 
