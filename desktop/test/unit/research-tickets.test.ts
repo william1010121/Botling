@@ -376,8 +376,11 @@ it("refuses shared request ids, extra keys and too many questions in a stored fi
   save([{ ...one, state: "待審視" }]);
   expect(() => listTickets(folder)).toThrow(/invalid/);
   const answered = { answer: { text: "好", at, cites: [] } };
-  save([{ ...one, questions: Array.from({ length: 100 }, () => question(answered)) }]);
+  // A stored ticket holds at most 101 questions (one converted from the 100 replies of the format before).
+  save([{ ...one, questions: Array.from({ length: 101 }, () => question(answered)) }]);
   expect(() => listTickets(folder)).toThrow(/invalid/);
+  save([{ ...one, questions: Array.from({ length: 100 }, () => question(answered)) }, two]);
+  expect(listTickets(folder)[0]?.questions).toHaveLength(100);
   save([{ ...one, questions: Array.from({ length: 99 }, () => question(answered)) }, two]);
   expect(listTickets(folder)[0]?.questions).toHaveLength(99);
   await expect(askQuestion(folder, ask("T-01", "再一題"))).rejects.toThrow(/T-01 已有 100 題，請改開子工單/);
