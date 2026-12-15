@@ -1225,7 +1225,7 @@ it("draws the live slot under an open question's steps only when a live source s
   expect(custom.querySelector(".pg-kv, .pg-live")).toBeNull();
   expect(custom.querySelector(".pg-line .pg-chip")!.textContent).toBe("研究中");
   expect(custom.querySelector(".pg-steps .pg-step.now")).not.toBeNull();
-  patchLive(custom, "T-01:1", { lines: ["more"], at: null, best: "BA 76.3" });
+  patchLive(custom, "T-01:1", [{ source: "", label: null, live: { lines: ["more"], at: null, best: "BA 76.3" }, history: null }]);
   expect(custom.querySelector(".pg-live, .c-best")).toBeNull();
   expect(custom.querySelector(".pg-now")!.firstElementChild).toBe(own);
   const answered = drawProgress({ ...base, answeredAt: AT, custom: own });
@@ -1407,14 +1407,14 @@ it("reads the shown ticket's --watch source while its questions are on screen, a
   });
   const rows = [row("T-01", {
     assigned: { worker: "Codex", taskId: "job" }, steps: [{ step: "2/4", note: "評估", at: "2026-12-12T00:05:00Z", q: 1 }],
-    watch: { source: "ssh:howard-32:~/r/eval.log", q: 1, at: "2026-12-12T00:05:00Z" },
+    watch: [{ source: "ssh:howard-32:~/r/eval.log", q: 1, at: "2026-12-12T00:05:00Z" }],
   })];
   const approval = { host: "howard-32", command: "# Botling live source: ssh howard-32 tail -c 65536 (read only)", folder: "/p" };
   let reading: unknown = { source: "ssh:howard-32:~/r/eval.log", status: "approve", progress: null, error: null, readAt: null, approval };
   const requestApproval = vi.fn(async () => ({ allowed: true }));
   const lines = (i: number) => [`[page ${i}/20] CER 1${i}.5%`, `[page ${i + 1}/20] CER 1${i + 1}.5%`];
   const progress = (i: number) => ({ kind: "tail", current: null, total: null, percent: null, detail: "eval_cer.py", lines: lines(i) });
-  const { root, call, dispose } = await mountPanel(rows, method => method === "live" ? { "T-01": reading } : null,
+  const { root, call, dispose } = await mountPanel(rows, method => method === "live" ? { "T-01": [reading] } : null,
     undefined, "project", "2026-12-12T00:10:00Z", { requestApproval });
   try {
     // The first look runs at once (before the list is in); the next, 5 s on, names the shown ticket.
@@ -1452,6 +1452,119 @@ it("reads the shown ticket's --watch source while its questions are on screen, a
   }
 });
 
+it("draws one live slot per --watch source, named by its run, asks once for a host two sources share, and folds to a sparkline each", async () => {
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private readonly callback: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.callback([{ isIntersecting: true }]); }
+    disconnect() {}
+  });
+  const V2 = "ssh:howard-32:~/runs/ocr-v2/eval.log", V3 = "ssh:howard-32:~/runs/ocr-v3/eval.log";
+  const at = "2026-12-12T00:05:00Z";
+  const rows = [row("T-01", {
+    assigned: { worker: "Codex", taskId: "job" }, steps: [{ step: "2/4", note: "兩個 run 平行評估", at, q: 1 }],
+    watch: [{ source: V2, q: 1, at }, { source: V3, q: 1, at }],
+  })];
+  const approval = { host: "howard-32", command: "# Botling live source: ssh howard-32 tail -c 65536 (read only)", folder: "/p" };
+  const approve = (source: string): LiveReading => ({ source, status: "approve", progress: null, error: null, readAt: null, approval });
+  const ok = (source: string, base: number, i: number): LiveReading => {
+    const tail = Array.from({ length: i + 2 }, (_, k) => `[page ${k + 1}/20] CER ${base - k}.5%`);
+    return { source, status: "ok", error: null, readAt: Date.parse("2026-12-12T00:09:00Z"), approval: null, tail,
+      progress: { kind: "tail", current: null, total: null, percent: null, detail: "eval.py", lines: tail.slice(-2) } };
+  };
+  let readings: LiveReading[] = [approve(V2), approve(V3)];
+  let answer!: (value: { allowed: boolean }) => void;
+  const requestApproval = vi.fn(() => new Promise<{ allowed: boolean }>(resolve => { answer = resolve; }));
+  const { root, dispose } = await mountPanel(rows, method => method === "live" ? { "T-01": readings } : null,
+    undefined, "project", "2026-12-12T00:10:00Z", { requestApproval });
+  try {
+    await vi.advanceTimersByTimeAsync(5_000);
+    // A slot per source, in the --watch order, each named by its run; each has the allow button for the host.
+    const slots = () => [...root.querySelectorAll<HTMLElement>(".pg-now > .pg-live")];
+    expect(slots().map(slot => slot.querySelector(".pg-live-head .src")!.textContent)).toEqual(["ocr-v2/eval.log", "ocr-v3/eval.log"]);
+    expect(slots().map(slot => slot.querySelector<HTMLElement>(".pg-live-head .src")!.title)).toEqual([V2, V3]);
+    const buttons = root.querySelectorAll<HTMLButtonElement>(".pg-live .pg-allow");
+    expect(buttons).toHaveLength(2);
+    // Pressing both asks the app's sheet once for the host; nor does a reading that still says "approve" after the
+    // user allowed it show the button again.
+    buttons[0]!.click();
+    buttons[1]!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requestApproval).toHaveBeenCalledTimes(1);
+    answer({ allowed: true });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(root.querySelector(".pg-allow")).toBeNull();
+    root.querySelectorAll<HTMLButtonElement>(".pg-allow").forEach(button => button.click());
+    expect(requestApproval).toHaveBeenCalledTimes(1);
+    // Read: each source's own chart, kept apart.
+    for (const i of [1, 2, 3]) {
+      readings = [ok(V2, 20, i), ok(V3, 30, i)];
+      await vi.advanceTimersByTimeAsync(5_000);
+    }
+    expect(slots()).toHaveLength(2);
+    expect(slots().map(slot => slot.querySelector('.pg-chart[data-metric="CER"] .pg-chart-head .v')!.textContent)).toEqual(["16.5%", "26.5%"]);
+    // Folded: one sparkline per source, each named by its run.
+    root.querySelector<HTMLButtonElement>(".pg-line")!.click();
+    const sparks = [...root.querySelectorAll<HTMLElement>(".pg-line .pg-spark")];
+    expect(sparks.map(spark => [spark.querySelector(".src")!.textContent, spark.querySelector("b")!.textContent])).toEqual([["ocr-v2", "16.5%"], ["ocr-v3", "26.5%"]]);
+    expect(sparks.map(spark => spark.title.split(" · ")[0])).toEqual(["ocr-v2/eval.log", "ocr-v3/eval.log"]);
+    readings = [ok(V2, 20, 4), ok(V3, 30, 4)];
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect([...root.querySelectorAll(".pg-line .pg-spark b")].map(node => node.textContent)).toEqual(["15.5%", "25.5%"]);
+    // One source cleared (`--watch off --watch V3`): its slot goes on the next draw.
+    root.querySelector<HTMLButtonElement>(".pg-line")!.click();
+    rows[0] = { ...rows[0]!, watch: [{ source: V3, q: 1, at }] };
+    readings = [ok(V3, 30, 5)];
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(slots().map(slot => slot.querySelector(".pg-live-head .src")!.textContent)).toEqual(["eval.log"]);
+  } finally {
+    dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows the allow button again after the user refuses, and after an allowed host asks again once it was read", async () => {
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private readonly callback: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.callback([{ isIntersecting: true }]); }
+    disconnect() {}
+  });
+  const SOURCE = "ssh:howard-32:~/r/eval.log", at = "2026-12-12T00:05:00Z";
+  const rows = [row("T-01", { assigned: { worker: "Codex", taskId: "job" }, steps: [{ step: "2/4", note: "評估", at, q: 1 }], watch: [{ source: SOURCE, q: 1, at }] })];
+  const approval = { host: "howard-32", command: "# Botling live source: ssh howard-32 tail -c 65536 (read only)", folder: "/p" };
+  const approve: LiveReading = { source: SOURCE, status: "approve", progress: null, error: null, readAt: null, approval };
+  const ok: LiveReading = { source: SOURCE, status: "ok", error: null, readAt: Date.parse("2026-12-12T00:09:00Z"), approval: null, tail: ["[page 1/20] CER 9.5%"],
+    progress: { kind: "tail", current: null, total: null, percent: null, detail: "eval.py", lines: ["[page 1/20] CER 9.5%"] } };
+  let reading = approve, allowed = false;
+  const requestApproval = vi.fn(async () => ({ allowed }));
+  const { root, dispose } = await mountPanel(rows, method => method === "live" ? { "T-01": [reading] } : null,
+    undefined, "project", "2026-12-12T00:10:00Z", { requestApproval });
+  const button = () => root.querySelector<HTMLButtonElement>(".pg-live .pg-allow");
+  try {
+    await vi.advanceTimersByTimeAsync(5_000);
+    // Refused: the next reading (still "approve") shows the button again, and a press asks again.
+    button()!.click();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(requestApproval).toHaveBeenCalledTimes(1);
+    expect(button()).not.toBeNull();
+    expect(root.querySelector(".pg-live-head .reading")!.textContent).not.toBe("已允許，讀取中…");
+    // Allowed, then read: a later "approve" (the user took it back) shows the button again.
+    allowed = true;
+    button()!.click();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(requestApproval).toHaveBeenCalledTimes(2);
+    expect(button()).toBeNull();
+    reading = ok;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(button()).toBeNull();
+    reading = approve;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(button()!.textContent).toBe("允許讀取 howard-32");
+  } finally {
+    dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("draws the worker's own card in place of the live area, feeds it every reading's tail, keeps it across draws and themes, and falls back on a failure", async () => {
   vi.stubGlobal("IntersectionObserver", class {
     constructor(private readonly callback: (entries: { isIntersecting: boolean }[]) => void) {}
@@ -1461,14 +1574,14 @@ it("draws the worker's own card in place of the live area, feeds it every readin
   const card = { path: ".bot/tickets/T-01/progress.html", q: 1, at: "2026-12-12T00:06:00Z" };
   let rows = [row("T-01", {
     assigned: { worker: "Codex", taskId: "job" }, steps: [{ step: "2/4", note: "評估", at: "2026-12-12T00:05:00Z", q: 1 }],
-    watch: { source: "/r/eval.log", q: 1, at: "2026-12-12T00:05:00Z" }, card,
+    watch: [{ source: "/r/eval.log", q: 1, at: "2026-12-12T00:05:00Z" }], card,
   })];
   // The app reads the log's last 64 KB: the tail has every page so far, the parsed progress only the last two lines.
   const tail = (n: number) => Array.from({ length: n }, (_, i) => `[page ${i + 1}/20] CER 1${i}.5%`);
   let reading: LiveReading = { source: "/r/eval.log", status: "ok", error: null, readAt: Date.parse("2026-12-12T00:09:00Z"), approval: null,
     progress: { kind: "steps", current: 4, total: 20, percent: 20, detail: "eval_cer.py", lines: tail(4).slice(-2) }, tail: tail(4) };
   const html = vi.fn(() => ({ path: card.path, at: card.at, html: "<p id=own>card</p>" }));
-  const { root, call, dispose } = await mountPanel(rows, (method, params) => method === "live" ? { "T-01": reading }
+  const { root, call, dispose } = await mountPanel(rows, (method, params) => method === "live" ? { "T-01": [reading] }
     : method === "card" && params.id === "T-01" ? html() : method === "list" ? [...rows] : null,
     undefined, "project", "2026-12-12T00:10:00Z");
   try {

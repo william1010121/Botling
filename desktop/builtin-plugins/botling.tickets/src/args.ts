@@ -1,6 +1,7 @@
 // The ticket CLI's command line (bin/ticket.mjs, src/cli.ts), apart so a test reads it without running a command.
 import { parseArgs } from "node:util";
 import { parseLiveSource } from "../../../plugin-sdk/live-source";
+import type { WatchChange } from "./store";
 
 export const help = `Usage: node ticket.mjs [--project DIR] <command>
   list                                  List the project's tickets with their state
@@ -10,11 +11,14 @@ export const help = `Usage: node ticket.mjs [--project DIR] <command>
   step T-01 2/5 "Job 3537 sent" --watch ssh:HOST:~/runs/3537/train.log
                                         Also name where the job writes its progress
                                         (a log or JSON file: a path, or ssh:HOST:PATH);
-                                        the app shows it live; --watch off clears it
+                                        the app shows it live; repeat --watch for runs
+                                        side by side (each adds one); --watch off
+                                        clears them (off --watch B: only B)
   step T-01 2/5 "Job 3537 sent" --card .bot/tickets/T-01/progress.html
                                         Also show this HTML file (in the project) as
                                         the live progress; the app pushes each reading
-                                        of --watch into it; --card off clears it
+                                        of --watch into it, one post per source (d.source,
+                                        d.label, d.sources); --card off clears it
   report T-01                           Attach .bot/tickets/T-01/report.md (with its
                                         cards/*.html; else report.html); prints the
                                         section ids it added, changed or removed
@@ -33,7 +37,7 @@ const removed: Record<string, string> = {
 
 export type Command =
   | { command: "list" }
-  | { command: "step"; id: string; step: string; note: string; q?: number; assigned?: { worker: string; taskId: string }; watch?: string | null; card?: string | null }
+  | { command: "step"; id: string; step: string; note: string; q?: number; assigned?: { worker: string; taskId: string }; watch?: WatchChange; card?: string | null }
   | { command: "report"; id: string; q?: number }
   | { command: "answer"; id: string; q?: number; text: string; cites: string[] };
 
@@ -43,7 +47,7 @@ export function parseCommand(args: string[]): { project?: string; help: boolean;
     args, allowPositionals: true,
     options: {
       project: { type: "string" }, help: { type: "boolean" }, q: { type: "string" },
-      worker: { type: "string" }, "task-id": { type: "string" }, cite: { type: "string", multiple: true }, watch: { type: "string" }, card: { type: "string" },
+      worker: { type: "string" }, "task-id": { type: "string" }, cite: { type: "string", multiple: true }, watch: { type: "string", multiple: true }, card: { type: "string" },
     },
   });
   if (values.help) return { project: values.project, help: true };
@@ -55,8 +59,11 @@ export function parseCommand(args: string[]): { project?: string; help: boolean;
   }
   if (cite !== undefined && command !== "answer") throw new Error("--cite goes with answer.");
   if (values.watch !== undefined && command !== "step") throw new Error("--watch goes with step.");
-  if (values.watch !== undefined && values.watch !== "off") parseLiveSource(values.watch);
-  const watch = values.watch === undefined ? {} : { watch: values.watch === "off" ? null : values.watch };
+  const sources = (values.watch ?? []).filter(source => source !== "off"), off = values.watch?.includes("off") === true;
+  for (const source of sources) parseLiveSource(source);
+  const watch = values.watch === undefined ? {} : {
+    watch: off ? (sources.length ? { clear: true as const, add: sources } : null) : sources.length === 1 ? sources[0]! : sources,
+  };
   if (values.card !== undefined && command !== "step") throw new Error("--card goes with step.");
   if (values.card !== undefined && !values.card.trim()) throw new Error("--card takes the path of an HTML file in the project, or off.");
   const card = values.card === undefined ? {} : { card: values.card === "off" ? null : values.card };

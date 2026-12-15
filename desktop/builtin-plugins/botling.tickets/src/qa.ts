@@ -4,8 +4,7 @@
 // Sub-tickets follow the question they were opened from. Design: .bot/artifacts/ticket-topic/mock/index.html.
 import type { Answer, Origin, Question, Section, Ticket } from "./store";
 import { type State, sectionLabel } from "./model";
-import { type LiveTail, drawProgress } from "./progress";
-import type { History } from "./metrics";
+import { type LiveSlot, drawProgress } from "./progress";
 import { type ReportMarks, sectionHeading } from "./report-frame";
 import { button, divider, el, heading, icon, stamp, stateLabel, svgIcon } from "./dom";
 
@@ -101,10 +100,8 @@ export type QaHost = Readonly<{
   progress: Readonly<{ open(id: string, n: number, done: boolean): boolean; toggle(id: string, n: number, done: boolean): void }>;
   /** Steps seen per `T-xx:n` at the last draw (this mount): a new one makes the progress dot pulse once. */
   seen: Map<string, number>;
-  /** The live slot's content for question `n` of ticket `id`, or null (hidden). */
-  live(id: string, n: number): LiveTail | null;
-  /** The points kept from every push of that live source (metrics.ts `feed`), or null. */
-  history(id: string, n: number): History | null;
+  /** The live sources of question `n` of ticket `id` (a slot each, in order), with the points kept from each; none: hidden. */
+  live(id: string, n: number): readonly LiveSlot[];
   /** The worker's own live card for question `n` (live-card.ts `LiveCards.slot`), drawn in place of the live area, or null. */
   card(id: string, n: number): HTMLElement | null;
   redraw(): void;
@@ -170,8 +167,7 @@ function stepsBlock(host: QaHost, ticket: Row, question: Asked) {
     pulse: seen !== undefined && steps.length > seen,
     waiting: ticket.queued ? "已分派，等待 worker 空出名額" : ticket.assigned ? "已指派，等待首次回報" : "等待主 bot 分派",
     worker: done ? null : ticket.assigned?.worker ?? null, taskId: done ? null : ticket.assigned?.taskId ?? null,
-    queued: !done && !!ticket.queued, live: done ? null : host.live(ticket.id, question.n),
-    history: done ? null : host.history(ticket.id, question.n),
+    queued: !done && !!ticket.queued, live: null, sources: done ? [] : host.live(ticket.id, question.n),
     custom: done ? null : host.card(ticket.id, question.n),
   });
 }
