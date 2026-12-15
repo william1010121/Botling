@@ -985,7 +985,8 @@ describe("remote v1 page: relay refusals", () => {
       vi.advanceTimersByTime(100);
       const runStart = Date.now();
       // Refused once a second from here on: revoked once the run has lasted 10 s, not before.
-      while (conn.connState !== "revoked" && FakeSocket.made.length < 100) { refuse(); if (conn.connState !== "revoked") vi.advanceTimersByTime(900); }
+      const revoked = (): boolean => conn.connState === "revoked";
+      while (!revoked() && FakeSocket.made.length < 100) { refuse(); if (!revoked()) vi.advanceTimersByTime(900); }
       expect(Date.now() - runStart).toBeGreaterThanOrEqual(10_000);
       expect(Date.now() - runStart).toBeLessThan(12_000);
       expect(conn.connState).toBe("revoked");
