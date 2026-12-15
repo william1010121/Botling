@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { LIVE_TAIL_BYTES, parseLiveSource } from "../../../plugin-sdk/live-source";
-import { HTML_RENDER_BASE_STYLE } from "../../../src/contract/html-render-style";
+import { HTML_RENDER_BASE_STYLE } from "../../../plugin-sdk/research-tickets";
 import { LIVE_CARD_LIMIT } from "./card-file";
 import type { WatchChange } from "./store";
 import { CARD_LINES, CARD_MAX_HEIGHT, CARD_THEME_VARS } from "./live-card";
@@ -115,9 +115,10 @@ section that changes later is marked 已更新 in the tab.
 --preview draws the saved report.md and its cards as the tab draws them, ${PREVIEW_WIDTH} px wide, in
 the dark theme (--theme light: the light one), without attaching anything. It prints the
 PNG files (.bot/tickets/T-01/preview-1.png, …; one per ${PREVIEW_PAGE} px of report, at most
-${PREVIEW_PAGES}) and the cards that are missing or too large. It runs Google Chrome or another
-Chromium browser headless (BOTLING_CHROME names one): no window opens. It also prints the
-report's length in characters and the numbers shown more than once, with where.
+${PREVIEW_PAGES}) and the cards that are missing or too large. It needs Google Chrome or another
+Chromium browser on this machine (BOTLING_CHROME names one) and runs it headless: no window
+opens. Without one it stops with an error; the report can still be attached. It also prints
+the report's length in characters and the numbers shown more than once, with where.
 
 The report: .bot/tickets/T-01/report.md
   Markdown, drawn in the tab as a reply in Chat (headings, lists, tables, code, bold;

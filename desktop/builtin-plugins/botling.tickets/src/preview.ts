@@ -6,9 +6,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { HTML_PREVIEW_WIDTH } from "../../../src/contract/html-render";
+import { HTML_PREVIEW_WIDTH } from "../../../plugin-sdk/research-tickets";
 import { bodyChars, repeatLines, repeatedNumbers } from "./report-facts";
-import { readReportDraft } from "./store";
+import { projectRoot, readMdReport, ticketOf } from "./store";
 
 /** The report's width in the preview: the width the app previews a chat card at. */
 export const PREVIEW_WIDTH = HTML_PREVIEW_WIDTH;
@@ -55,12 +55,14 @@ export type Preview = {
  * draw removed). Throws when there is no report.md or no browser to draw with.
  */
 export async function previewReport(folder: string, id: string, theme: "dark" | "light" = "dark", chrome = findChrome()): Promise<Preview> {
-  const draft = readReportDraft(folder, id);
-  if (!draft) throw new Error(`Save .bot/tickets/${id}/report.md first; --preview draws it with its cards.`);
+  // The saved report.md and its cards as the tab would draw them (one missing or past a limit: null), attached or not.
+  const root = projectRoot(folder), ticket = ticketOf(root, id).id;
+  const draft = readMdReport(root, ticket, false);
+  if (!draft) throw new Error(`Save .bot/tickets/${ticket}/report.md first; --preview draws it with its cards.`);
   if (!chrome) throw new Error("report --preview draws with Google Chrome or another Chromium browser, and found none (BOTLING_CHROME names one).");
   const script = readFileSync(join(__dirname, "preview-page.js"), "utf8");
   const cards = Object.fromEntries(draft.cards);
-  const dir = join(folder, ".bot", "tickets", id);
+  const dir = join(root, ".bot", "tickets", ticket);
   const work = mkdtempSync(join(tmpdir(), "botling-ticket-preview-"));
   const flags = (height: number) => ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check",
     "--mute-audio", `--user-data-dir=${join(work, "profile")}`, `--window-size=${PREVIEW_WIDTH},${height}`, "--virtual-time-budget=3000"];
@@ -86,7 +88,7 @@ export async function previewReport(folder: string, id: string, theme: "dark" | 
     for (let n = count + 1; existsSync(join(dir, `preview-${n}.png`)); n++) rmSync(join(dir, `preview-${n}.png`));
     const missingCards = [...draft.cards].filter(([, card]) => card === null).map(([name]) => `cards/${name}.html`);
     return {
-      id, theme, width: PREVIEW_WIDTH, height, images, missingCards, cutOff: height > PREVIEW_PAGE * PREVIEW_PAGES,
+      id: ticket, theme, width: PREVIEW_WIDTH, height, images, missingCards, cutOff: height > PREVIEW_PAGE * PREVIEW_PAGES,
       bodyChars: bodyChars(draft.text), repeatedNumbers: repeatLines(repeatedNumbers(draft.text, draft.cards)),
     };
   } finally {
