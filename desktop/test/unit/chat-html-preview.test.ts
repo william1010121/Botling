@@ -13,8 +13,7 @@ it("prepares the same offline chart document and returns height, diagnostics and
   });
   const live = () => true;
   const result = await previewChatHtml({ html: '<link href="https://example.com/"><p>Chart</p>' }, "light", live);
-  expect(captureHtmlPreview).toHaveBeenLastCalledWith(expect.stringContaining("default-src 'none'"), "light", expect.anything(), live,
-    undefined, { bothThemes: true });
+  expect(captureHtmlPreview).toHaveBeenLastCalledWith(expect.stringContaining("default-src 'none'"), "light", expect.anything(), live);
   const document = vi.mocked(captureHtmlPreview).mock.lastCall?.[0];
   expect(document).toContain("--fg:");
   expect(document).toContain("<p>Chart</p>");

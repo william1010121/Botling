@@ -61,43 +61,6 @@ async function svgGrowth(page: Page): Promise<number> {
 
 type Measurement = Awaited<ReturnType<typeof measurePreview>>;
 
-/** Whether the page is dark now, and each element's opaque background (large ones only) and its own text's color. */
-function pageColors(page: Page) {
-  return page.evaluate(() => {
-    const opaque = (color: string) => !!color && color !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(color);
-    const root = document.documentElement.getBoundingClientRect();
-    const quarter = root.width * root.height / 4;
-    const elements = [document.body, ...Array.from(document.body.querySelectorAll<HTMLElement>("*"))];
-    const filled = new Set<Element>();
-    const colors = elements.map(element => {
-      const style = getComputedStyle(element);
-      const box = element.getBoundingClientRect();
-      if (opaque(style.backgroundColor)) filled.add(element);
-      const background = opaque(style.backgroundColor) && box.width * box.height >= quarter ? style.backgroundColor : "";
-      const ownText = Array.from(element.childNodes).some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim());
-      // Text on the page itself: no filled box under it, so the theme's page color is behind it.
-      let onPage = ownText;
-      for (let up: Element | null = element; onPage && up; up = up.parentElement) if (filled.has(up)) onPage = false;
-      return { background, text: onPage ? style.color : "" };
-    });
-    return { dark: matchMedia("(prefers-color-scheme: dark)").matches, colors };
-  });
-}
-
-/** Colors that stay the same when the theme flips: a fixed page-sized background, or fixed text drawn on the page. */
-function fixedColors(before: Awaited<ReturnType<typeof pageColors>>, after: Awaited<ReturnType<typeof pageColors>>) {
-  if (before.colors.length !== after.colors.length) return "";
-  const fixed = (key: "background" | "text") => before.colors
-    .filter((color, index) => color[key] && color[key] === after.colors[index]![key]).map(color => color[key]);
-  const backgrounds = fixed("background"), texts = fixed("text");
-  if (!backgrounds.length && !texts.length) return "";
-  const parts = [
-    ...(backgrounds.length ? [`${backgrounds.length} large background(s) (${backgrounds[0]})`] : []),
-    ...(texts.length ? [`${texts.length} text color(s) on the page (${texts[0]})`] : []),
-  ];
-  return `Hard-coded colors look the same in light and dark: ${parts.join(", ")}. Take them from the theme variables (--fg, --fg-2, --surface, --bg) so the card reads in both.`;
-}
-
 function frameWarnings(measurement: Measurement, width: number) {
   const warnings = [...measurement.warnings];
   if (measurement.width > width) warnings.push(`Content overflows the ${width}px preview (${measurement.width}px wide).`);
@@ -107,7 +70,7 @@ function frameWarnings(measurement: Measurement, width: number) {
 }
 
 async function screenshot(chromium: BrowserType, server: BrowserServer, html: string, theme: PreviewTheme,
-  diagnostics: PreviewDiagnostics, live: () => boolean, bothThemes: boolean): Promise<PreviewCapture> {
+  diagnostics: PreviewDiagnostics, live: () => boolean): Promise<PreviewCapture> {
   const started = Date.now();
   const browser = await chromium.connect(server.wsEndpoint(), { timeout: renderLimit });
   const context = await browser.newContext({
@@ -182,30 +145,6 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
   }
   const taken = tabs.length ? shots.length : 1;
   if (stop) warn(`Tab preview stopped at ${stop} after ${taken} of ${total} tab states. Heights cover captured states only.`);
-  // The other theme: the last state shown again, and the colors that did not change with it.
-  if (bothThemes && !late()) {
-    if (!live()) throw new Error("Preview scope expired.");
-    const before = await pageColors(page);
-    const other = before.dark ? "light" : "dark";
-    await page.emulateMedia({ colorScheme: other });
-    const after = await pageColors(page);
-    const fixed = fixedColors(before, after);
-    if (fixed) warn(fixed);
-    const tab = runs[taken - 1];
-    const { height } = await measurePreview(page, tab);
-    const crop = Math.max(1, Math.min(Number.isSafeInteger(height) ? height : 1, HTML_RESERVED_HEIGHT_MAX));
-    if (!live()) throw new Error("Preview scope expired.");
-    const png = await page.screenshot({
-      animations: "disabled", timeout: renderLimit, clip: { x: 0, y: 0, width: HTML_PREVIEW_WIDTH, height: crop },
-    });
-    if (png.length > shotLimit) throw new Error("Preview exceeds image size limit.");
-    if (single) {
-      shots.push({ label: before.dark ? "dark" : "light", height: screenshotHeight, png: single.toString("base64") });
-      single = undefined;
-    }
-    if (bytes + png.length > shotsLimit) warn(`The ${other} theme is left out of the sheet: it would pass the ${shotsLimit / 1024 / 1024} MB screenshot budget.`);
-    else shots.push({ label: tab ? `${tab.label} · ${other}` : other, height: crop, png: png.toString("base64") });
-  } else if (bothThemes) warn(`The other light/dark theme was not captured: the ${captureBudget / 1000} s time budget ran out.`);
   if (!live()) throw new Error("Preview scope expired.");
   const grown = await svgGrowth(page).catch(() => 1);
   if (grown > 1.1) {
@@ -241,9 +180,8 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
 
 let queue: Promise<unknown> = Promise.resolve();
 
-/** `bothThemes`: also shoot the last state in the other light/dark theme (beside the first in one sheet) and warn about colors that did not change. */
 export function captureHtmlPreview(html: string, theme: PreviewTheme, diagnostics: PreviewDiagnostics,
-  live: () => boolean, load = loadRuntime, options: { bothThemes?: boolean } = {}): Promise<PreviewCapture> {
+  live: () => boolean, load = loadRuntime): Promise<PreviewCapture> {
   const result = queue.then(async () => {
     if (!live()) throw new Error("Preview scope expired.");
     const { chromium, errors } = load();
@@ -260,7 +198,7 @@ export function captureHtmlPreview(html: string, theme: PreviewTheme, diagnostic
       throw new Error("Sandboxed Chromium is unavailable. Install Chrome or configure BOTLING_HTML_CHROMIUM on the Botling host.");
     }
     try {
-      return await within(screenshot(chromium, server, html, theme, diagnostics, live, options.bothThemes === true), renderLimit);
+      return await within(screenshot(chromium, server, html, theme, diagnostics, live), renderLimit);
     } finally {
       await within(server.close(), exitLimit).catch(() => within(server.kill(), exitLimit));
     }

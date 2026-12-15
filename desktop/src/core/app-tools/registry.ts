@@ -172,7 +172,7 @@ const htmlPreviewImage: Record<AppToolProvider, string> = {
   agy: "If the result names an offloaded PNG file URI, open its absolute path with native read_file. ",
 };
 const htmlPreviewForm = (engine: AppToolProvider): ToolForm => ({
-  description: "Preview offline HTML or SVG before html_render. Inspect the PNG and fix warnings. Captures every tab once at 728px (up to 12 states), the last one again in the other light/dark theme, and checks each at 360px. " +
+  description: "Preview offline HTML or SVG before html_render. Inspect the PNG and fix warnings. Captures every tab once at 728px (up to 12 states) and checks each at 360px. " +
     `The preview width is fixed at ${HTML_PREVIEW_WIDTH}px; there is no width argument. ` +
     "Returns the tallest 728px contentHeight, each state's height and console diagnostics. " +
     htmlPreviewImage[engine] + htmlSource + htmlLayout,
