@@ -149,9 +149,11 @@ export class HeadEvents {
 
   // ---- Moved from `Bot` ----
   /** Claude started a turn of its own (a background subagent told it something; `app`: the other head's words it answers). */
-  backgroundTurn(head: AgentHead, origin: "background" | "app" = "background", taskId?: string | null): Turn {
+  backgroundTurn(head: AgentHead, origin: "background" | "app" = "background", taskId?: string | null, graphicMode = false): Turn {
     // While tidying, the app's own turns (a Codex worker's report on the memory file) are the tidy's.
     const turn = this.newTurn(this.tidying ? "tidy" : origin, "", null);
+    // The head gave a report turn graphic mode's rule (it never passes Delivery.compose): its reply is marked the same way.
+    if (graphicMode) turn.graphicMode = true;
     if (this.tidying) turn.onReply = (text) => this.tidyFollowUp?.(text);
     Object.assign(turn, this.host.workers.pluginBehind(taskId));
     turn.head = head;
@@ -206,7 +208,7 @@ export class HeadEvents {
     if (item.kind === "backgroundTurn") {
       // A Codex worker's report: the app's own turn on the coordinator, which claude-style turns start on their first line.
       if (!this.turn && !this.ignoreResults) {
-        const turn = this.backgroundTurn(head, "background", item.taskId);
+        const turn = this.backgroundTurn(head, "background", item.taskId, item.graphicMode === true);
         // The app's worker id is authoritative even when the report is not a hand-off.
         if (item.taskId) turn.ended.push(item.taskId, ...(item.otherTaskIds ?? []));
         this.relayIfCallInWork(turn, item.taskId, "report", item.run);

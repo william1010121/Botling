@@ -1,4 +1,4 @@
-import { HtmlPreviewOutput } from "../../src/core/app-tools/html-preview";
+import { HtmlPreviewOutput, previewChatHtml } from "../../src/core/app-tools/html-preview";
 // The app tools each coordinator gets, pinned byte for byte (provider-layer plan, step 1). The goldens in
 // test/fixtures/app-tools/ are what the three engines were given before the tools came from one registry: Claude's
 // in-process MCP server, the agy bridge (its constant and what a bridge with workers lists), and Codex's dynamic tools.
@@ -96,6 +96,24 @@ describe("app tools, byte for byte", () => {
     } finally { await bridge.close(); }
   });
 
+  it("html_preview over the agy bridge: an unknown argument comes back named, as an MCP error result (no Arguments unwrapping added)", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "botling-visual-tools-"));
+    dirs.push(cwd);
+    const bridge = new AgyMcpBridge(cwd, cwd, undefined, undefined, undefined, undefined, undefined,
+      [], undefined, async (_tool, args) => previewChatHtml(args, "dark", () => true));
+    const endpoint = await bridge.start();
+    const call = async (args: unknown) => (await (await fetch(endpoint.url, { method: "POST", body: JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "html_preview", arguments: args } }) })).json()).result;
+    try {
+      const wide = await call({ html: "<p>x</p>", width: 780 });
+      expect(wide.isError).toBe(true);
+      expect(wide.content[0].text).toMatch(/^unknown argument\(s\): width; html_preview takes only html/);
+      const wrapped = await call({ Arguments: { html: "<p>x</p>" } });
+      expect(wrapped.isError).toBe(true);
+      expect(wrapped.content[0].text).toMatch(/^unknown argument\(s\): Arguments; /);
+    } finally { await bridge.close(); }
+  });
+
   it("only coordinators can discover models, with exactly one engine parameter", () => {
     for (const engine of ["claude", "agy", "codex"] as const) {
       expect(workerAppTools(engine).map(tool => tool.name)).not.toContain("app_list_models");
@@ -155,6 +173,6 @@ describe("app tools, byte for byte", () => {
   it("Codex's dynamic tools and their signature", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("53d71f7b37d455696c8d2a1b18fdcf994a5ab672f304866f9c9da06e76640dd2");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("8155eaabaff99814c4ca15457250310f2295e056917352c3ce069bb3282961fb");
   });
 });

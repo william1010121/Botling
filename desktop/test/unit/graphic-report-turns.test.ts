@@ -123,6 +123,7 @@ describe("Bot side", () => {
       prompts: (e, heads) => botPrompts({ profile, engine: e, heads }),
       emit() {}, log() {}, idleMs: 600000, approvalTimeoutMs: 1000, interruptGraceMs: 10 });
     bots.push(b);
+    vi.spyOn(b.workers, "relayIfCallInWork").mockImplementation(() => {});
     return b;
   }
 

@@ -250,14 +250,3 @@ it('read_file schema advertises offset and limit and tool works with them',async
  await expect(b.invoke('read_file',args)).rejects.toThrow('No matching');
  const bad={path:'f.txt',offset:0};b.grant('botling_read_file',bad);await expect(b.invoke('read_file',bad)).rejects.toThrow(/offset/);
 });
-it('html_preview over the bridge: an unknown argument comes back named, as an MCP error result (no Arguments unwrapping added)',async()=>{
- const cwd=mkdtempSync(join(tmpdir(),'botling-agy-mcp-'));mkdirSync(join(cwd,'private-profile'));
- const {previewChatHtml}=await import('../../src/core/app-tools/html-preview');
- const b=new AgyMcpBridge(cwd,join(cwd,'private-profile'),undefined,undefined,undefined,undefined,undefined,[],undefined,async(_tool,args)=>previewChatHtml(args,'dark',()=>true));bridges.push(b);
- const endpoint=await b.start();
- const call=async(args:any)=>{const r=await fetch(endpoint.url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'html_preview',arguments:args}})});return (await r.json() as any).result;};
- const wide=await call({html:'<p>x</p>',width:780});
- expect(wide.isError).toBe(true);expect(wide.content[0].text).toMatch(/^unknown argument\(s\): width; html_preview takes only html/);
- const wrapped=await call({Arguments:{html:'<p>x</p>'}});
- expect(wrapped.isError).toBe(true);expect(wrapped.content[0].text).toMatch(/^unknown argument\(s\): Arguments; /);
-});
