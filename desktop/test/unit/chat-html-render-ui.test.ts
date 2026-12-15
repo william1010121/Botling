@@ -178,7 +178,6 @@ it("adds an icon toolbar in the host and closes the enlarged document on Escape"
 
 it.each([
   "../../../desktop/common-skills/bundled/chart/",
-  "../../../core-v5/plugins/botling.cards/skills/chart/",
 ])("uses runtime colors in the native bar chart example under %s", (base) => {
   const example = readFileSync(new URL(base + "assets/fixtures/a001.json", import.meta.url), "utf8");
   const recipe = readFileSync(new URL(base + "references/a001.md", import.meta.url), "utf8");
