@@ -20,6 +20,9 @@ import { CARD_LIMIT } from "../../builtin-plugins/botling.tickets/src/card-file"
 import { addStep, answerQuestion, createTicket, listTickets, readCard } from "../../builtin-plugins/botling.tickets/src/store";
 import { tempDir } from "../helpers";
 
+// openSync is spied on (a folder checked before the open); an ES module namespace cannot be, so a plain copy stands in.
+vi.mock("node:fs", async original => ({ ...await original<typeof fs>() }));
+
 const LOG = "runs/train.log";
 const CARD = ".bot/tickets/T-01/progress.html";
 const HTML = "<div id=chart></div><script>botling.onData(d => chart.textContent = d.lines.length)</script>";
