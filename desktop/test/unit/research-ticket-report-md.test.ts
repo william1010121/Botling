@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { build } from "esbuild";
+import { execFileSync } from "node:child_process";
 import { beforeAll, expect, it, vi } from "vitest";
 import { desktop, tempDir } from "../helpers";
 import { cssBlocks, frameTokens, pickRules, scopeCardCss } from "../../builtin-plugins/botling.tickets/src/report-css";
@@ -14,15 +14,16 @@ import { reportFrame, jumpTo } from "../../builtin-plugins/botling.tickets/src/r
 type Frame = typeof import("../../builtin-plugins/botling.tickets/src/report-md-frame");
 let frame: Frame;
 
-// The module imports the chat's CSS as text and the app's tokens by the plugin's alias (build.json): bundled as the plugin is.
+// The module imports the chat's CSS as text and the app's tokens by the plugin's alias (build.json): bundled as the plugin is,
+// by esbuild in a child node process (esbuild refuses to load under jsdom).
 beforeAll(async () => {
   const outfile = join(tempDir("report-md-frame"), "frame.mjs");
-  const root = resolve(desktop, "..");
-  await build({
+  const options = {
     entryPoints: [join(desktop, "builtin-plugins/botling.tickets/src/report-md-frame.ts")], bundle: true, format: "esm",
     platform: "browser", outfile, nodePaths: [join(desktop, "node_modules")], loader: { ".css": "text" },
-    alias: { "tickets-theme": join(root, "Web/src/tokens.css") }, logLevel: "silent",
-  });
+    alias: { "tickets-theme": resolve(desktop, "../Web/src/tokens.css") }, logLevel: "error",
+  };
+  execFileSync(process.execPath, ["-e", `require("esbuild").buildSync(${JSON.stringify(options)})`], { cwd: desktop, stdio: "pipe" });
   frame = await import(/* @vite-ignore */ pathToFileURL(outfile).href);
 }, 60_000);
 
