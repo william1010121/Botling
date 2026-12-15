@@ -187,8 +187,10 @@ describe("the switch, the deadline and the busy limit", () => {
 
   it("takes one running and one waiting capture from outside; a third is told Botling is busy", async () => {
     const pending: Array<() => void> = [];
+    let held = true;
     const capture = vi.fn(() => new Promise<{ contentHeight: number; screenshotHeight: number; png: Buffer }>((resolve) => {
-      pending.push(() => resolve({ contentHeight: 1, screenshotHeight: 1, png }));
+      const done = () => resolve({ contentHeight: 1, screenshotHeight: 1, png });
+      if (held) pending.push(done); else done();
     }));
     const { made } = tools({ capture: capture as never });
     const first = made.call("html_preview", { html: "<p>1</p>" });
@@ -196,6 +198,7 @@ describe("the switch, the deadline and the busy limit", () => {
     await vi.waitFor(() => expect(capture).toHaveBeenCalledTimes(2));
     const third = await made.call("html_preview", { html: "<p>3</p>" });
     expect(textOf(third)).toMatch(/busy/);
+    held = false;
     for (const done of pending) done();
     expect((await first).isError).toBeUndefined();
     expect((await second).isError).toBeUndefined();

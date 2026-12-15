@@ -44,7 +44,7 @@ describe("who may call the endpoint", () => {
     const tools = fakeTools();
     const { port } = await start(tools);
     const call = rpc("tools/call", { name: "html_preview", arguments: {} });
-    for (const authorization of [null, "", `Bearer ${"f".repeat(64)}`, `bearer ${token}`, token, `Bearer ${token} `, `Bearer ${token.slice(0, 63)}`]) {
+    for (const authorization of [null, "", `Bearer ${"f".repeat(64)}`, `bearer ${token}`, token, `Bearer  ${token}`, `Bearer ${token.slice(0, 63)}`]) {
       const reply = await send(port, { headers: { authorization }, body: call });
       expect(reply.status, String(authorization)).toBe(401);
       expect(reply.body).not.toContain(token);
