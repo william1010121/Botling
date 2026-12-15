@@ -2,7 +2,8 @@ import type { TicketWorkerCapacity } from "../../../plugin-sdk/research-tickets"
 import type { Origin, Ticket } from "./store";
 import { TEXT_LIMIT, TYPES, VIEW, sectionLabel, ticketState } from "./model";
 import { menus } from "./menu";
-import { type Place, foldMemory, placeMemory } from "./memory";
+import { type Place, foldMemory, placeMemory, progressMemory } from "./memory";
+import { type LiveTail, tickProgress } from "./progress";
 import { jumpTo, reportFrame } from "./report-frame";
 import { button, divider, el, gap, heading, icon, ident, separator, stateLabel, stamp, svgIcon } from "./dom";
 import { drawQa, questionDelivery, questionsOf, reportMarks, sectionItems, stageOf, stateItems } from "./qa";
@@ -41,6 +42,12 @@ export function activate(ccb: Ccb) {
     const toggled = new Set<string>(), full = new Set<string>(), older = new Set<string>();
     const drafts = new Map<string | null, Draft>();
     const folds = new Set<string>();
+    // Steps seen per question at the last draw (a new one pulses the progress dot), and each ticket's progress fold.
+    const seen = new Map<string, number>();
+    const progressFolds = progressMemory(ccb.storage, botId, () => { if (!disposed && loaded) draw(); });
+    // The live slot under an open question's steps, by `T-xx:n` (progress.ts `LiveTail`). Nothing fills it yet: a live
+    // source sets an entry and calls draw(); a missing entry hides the slot.
+    const live = new Map<string, LiveTail>();
     const current = () => tickets.find(ticket => ticket.id === selected);
     const visible = () => showSolved ? tickets : tickets.filter(ticket => ticket.state !== "已解");
     const draft = (): Draft => drafts.get(selected) ?? { text: "", type: current()?.type ?? TYPES[0], fork: null };
@@ -398,10 +405,10 @@ export function activate(ccb: Ccb) {
       const children = tickets.filter(row => row.parentId === ticket.id);
       const parent = ticket.parentId ? tickets.find(row => row.id === ticket.parentId) : undefined;
       drawQa({
-        box: rows, report: reportTicket === ticket.id ? reportSource : undefined, toggled, full, older, menu,
+        box: rows, report: reportTicket === ticket.id ? reportSource : undefined, toggled, full, older,
+        progress: progressFolds, seen, live: (id, n) => live.get(id + ":" + n) ?? null,
         redraw: draw, open, jump, fork,
         retry: (id, requestId) => void retry(id, requestId),
-        steps: (row, n) => historyItems(row, n),
       }, ticket, children, parent);
       drawReportHead(ticket);
       boardBox.classList.toggle("has-report", !!ticket.reportPath);
@@ -677,11 +684,20 @@ export function activate(ccb: Ccb) {
     window.addEventListener("resize", resize);
     draw();
     void refresh();
-    const timer = window.setInterval(() => { if (!document.hidden && !refreshing) void refresh(); }, 2500);
+    // Each tick also moves 「N 分鐘前」 and the time left on, so a page between two steps still shows it is live.
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      tickProgress(qa);
+      if (!refreshing) void refresh();
+    }, 2500);
+    // Back from a hidden window or tab: read at once rather than on the next tick.
+    const shown = () => { if (!document.hidden) void refresh(); };
+    document.addEventListener("visibilitychange", shown);
     return () => {
       place.close();
       disposed = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", shown);
       window.removeEventListener("resize", resize);
       menu.dispose();
       root.replaceChildren();

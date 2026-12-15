@@ -10,6 +10,7 @@ import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { declarations, parseCssRules } from "../helpers/css-rules";
 import { type ReportMarks, jumpTo, reportDocument, reportFrame } from "../../builtin-plugins/botling.tickets/src/report-frame";
 import { citeState, reportMarks, sectionTitles } from "../../builtin-plugins/botling.tickets/src/qa";
+import { LIVE_LINES, ago, drawProgress, progressOf, span } from "../../builtin-plugins/botling.tickets/src/progress";
 import { desktop } from "../helpers";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
@@ -89,19 +90,17 @@ it("keeps the report mounted through progress and topic edits and draws the app 
       expect(root.querySelector("iframe")).toBe(frame);
       expect(removed.some(node => node === frame || node.contains(frame))).toBe(false);
 
-      expect(root.querySelector(".steps")?.textContent).toContain("步驟 1/3");
-      expect(root.querySelector(".steps")?.textContent).toContain("Worker");
+      expect(root.querySelector(".pg-line")?.textContent).toContain("步驟 1/3");
+      expect(root.querySelector(".pg-line .worker")?.textContent).toBe("Worker");
       expect(root.querySelector(".note-by time")?.getAttribute("datetime")).toBe(rows[0].updatedAt);
-      expect(root.textContent).not.toContain("w-5");
-      button("查看 Q1 的進度與分派資訊").click();
-      const details = root.querySelector("details")!;
-      expect(details.open).toBe(false);
-      expect(details.textContent).toContain("w-5");
-      details.open = true;
+      // A running question's progress is open: its steps, the worker and the task id under them.
+      expect(root.querySelector(".pg-meta .task")?.textContent).toBe("w-5");
+      // The step written since the last draw pulses the dot once.
+      expect(root.querySelector(".pg-dot.pulse")).not.toBeNull();
       rows = [{ ...rows[0]!, steps: [...rows[0]!.steps, { step: "3/3", note: "Final comparison", at: "2026-12-12T06:34:00Z" }] }];
       await vi.advanceTimersByTimeAsync(2500);
-      expect(root.querySelector("details")?.open).toBe(true);
-      expect(root.querySelector("#pop")?.textContent).toContain("Final comparison");
+      expect(root.querySelector(".pg-steps")?.textContent).toContain("Final comparison");
+      expect(root.querySelector(".pg-dot.pulse")).not.toBeNull();
       button("展開閱讀報告").click();
       expect(root.querySelector("nav")?.hidden).toBe(true);
       expect(root.querySelector<HTMLElement>("#composer-slot")?.hidden).toBe(true);
@@ -176,8 +175,8 @@ type Storage = { get(key: string): Promise<unknown>; set(key: string, value: unk
 /** The values one storage key was given, in order (the fold and the last place share the plugin's storage). */
 const sets = (set: { mock: { calls: unknown[][] } }, key: string) => set.mock.calls.filter(([name]) => name === key).map(([, value]) => value);
 
-async function mountPanel(rows: Ticket[], respond: (method: string, params: Params) => unknown = () => null, storage?: Storage, botId = "project") {
-  vi.useFakeTimers();
+async function mountPanel(rows: Ticket[], respond: (method: string, params: Params) => unknown = () => null, storage?: Storage, botId = "project", now?: string) {
+  vi.useFakeTimers(now === undefined ? undefined : { now: new Date(now) });
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   const bundle = join(desktop, "out", "builtin-plugins", "botling.tickets", "dist", "web.js");
   const { activate } = await import(/* @vite-ignore */ bundle);
@@ -617,8 +616,8 @@ it("shows even exact engine names as worker text when assignments lack an engine
   try {
     for (const ticket of rows) {
       item(ticket.id, ".ticket-row");
-      expect(root.querySelector(".steps .engine-mark")).toBeNull();
-      expect(find(".steps .worker").textContent).toBe(ticket.assigned?.worker);
+      expect(root.querySelector(".pg-line .engine-mark")).toBeNull();
+      expect(find(".pg-line .worker").textContent).toBe(ticket.assigned?.worker);
     }
   } finally { dispose(); }
 });
@@ -703,8 +702,8 @@ it("retains unresolved descendants, filter and folds, lists sub-tickets under th
     expect(find("#pop").textContent).toContain("T-03");
     expect(find("#pop").textContent).not.toContain("T-01");
     item("T-03");
-    expect(find(".steps").textContent).toContain("Codex helper");
-    expect(root.querySelector(".steps [data-engine]")).toBeNull();
+    expect(find(".pg-line").textContent).toContain("Codex helper");
+    expect(root.querySelector(".pg-line [data-engine]")).toBeNull();
     click("切換檢視 · 問題樹");
     item("未解聚焦");
     expect([...root.querySelectorAll(".lane h2")].map(title => title.textContent)).toEqual(["待我審視1", "規劃中0", "執行中2"]);
@@ -814,8 +813,8 @@ it("asks again on the same ticket: the question walks 已送出 → 已答, and 
     rows[0] = { ...rows[0]!, steps: [...rows[0]!.steps, { step: "1/2", note: "拆解偏差來源", at: "2026-12-12T00:04:00Z", q: 2 }] };
     await vi.advanceTimersByTimeAsync(2500);
     expect(q(2).querySelector(".flowline .on")!.textContent).toBe("研究中");
-    expect(q(2).querySelector(".steps")!.textContent).toContain("拆解偏差來源");
-    expect(q(2).querySelector(".steps")!.textContent).not.toContain("建議先排除暖機樣本");
+    expect(q(2).querySelector(".pg-line")!.textContent).toContain("拆解偏差來源");
+    expect(q(2).querySelector(".pg-line")!.textContent).not.toContain("建議先排除暖機樣本");
     expect(find(".upd").textContent).toBe("報告更新中 · Q2");
     expect(root.querySelector("iframe")).toBe(frame);
 
@@ -1127,4 +1126,101 @@ it("handles the narrow list, a failed first or later question, an uncertain resu
     click("返回工單列表");
     expect(find("nav").hidden).toBe(false);
   } finally { dispose(); }
+});
+
+it("reads a question's bar and time left from the pace of its steps, and gives none it cannot know", () => {
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 12, 1, minute)).toISOString();
+  const step = (value: string, minute: number) => ({ step: value, note: "n", at: at(minute), q: 1 });
+  expect(progressOf([], null)).toMatchObject({ at: 0, total: 0, fraction: 0, until: null, took: null });
+  // One step gives no pace; two do: 6 minutes a step, two steps left after 01:06.
+  expect(progressOf([step("1/4", 0)], null)).toMatchObject({ at: 1, total: 4, fraction: 0.25, until: null });
+  expect(progressOf([step("1/4", 0), step("2/4", 6)], null).until).toBe(Date.UTC(2026, 11, 12, 1, 18));
+  expect(progressOf([step("1/4", 0), step("4/4", 6)], null)).toMatchObject({ fraction: 1, until: null });
+  expect(progressOf([step("2/4", 0), step("2/4", 6)], null).until).toBeNull();
+  expect(progressOf([step("1/4", 6), step("2/4", 0)], null).until).toBeNull();
+  expect(progressOf([step("1/4", 0), step("2/4", 6)], at(30))).toMatchObject({ done: true, fraction: 1, until: null, took: 30 * 60_000 });
+  expect([30_000, 12 * 60_000, 65 * 60_000, 120 * 60_000].map(span)).toEqual(["不到 1 分", "12 分", "1 小時 5 分", "2 小時"]);
+  const now = Date.UTC(2026, 11, 12, 2, 0);
+  expect([30_000, 3 * 60_000, 2 * 3_600_000, 4 * 86_400_000].map(ms => ago(new Date(now - ms).toISOString(), now)))
+    .toEqual(["剛剛", "3 分鐘前", "2 小時前", "4 天前"]);
+});
+
+it("draws the live slot under an open question's steps only when a live source says something", () => {
+  const steps = [{ step: "1/3", note: "讀資料", at: AT, q: 1 }];
+  const base = {
+    key: "T-01:1", n: 1, steps, answeredAt: null, open: true, toggle: () => {}, pulse: false, waiting: "",
+    worker: "Codex", taskId: "job", queued: false, live: null,
+  };
+  expect(drawProgress(base).querySelector(".pg-live")).toBeNull();
+  expect(drawProgress({ ...base, live: { lines: [], at: null } }).querySelector(".pg-live")).toBeNull();
+  const lines = Array.from({ length: LIVE_LINES + 2 }, (_, i) => "line " + i);
+  const slot = drawProgress({ ...base, live: { lines, at: AT, reading: "run.py --seed 3" } }).querySelector(".pg-live")!;
+  expect(slot.querySelector("pre")!.textContent).toBe(lines.slice(-LIVE_LINES).join("\n"));
+  expect(slot.querySelector(".reading")!.textContent).toBe("run.py --seed 3");
+  expect(slot.querySelector("time")!.dataset.ago).toBe(AT);
+  // Only what is being read still shows the slot; folded or answered, there is none.
+  expect(drawProgress({ ...base, live: { lines: [], at: null, reading: "run.py" } }).querySelector(".pg-live pre")).toBeNull();
+  expect(drawProgress({ ...base, live: { lines: [], at: null, reading: "run.py" } }).querySelector(".pg-live")).not.toBeNull();
+  expect(drawProgress({ ...base, open: false, live: { lines, at: AT } }).querySelector(".pg-live")).toBeNull();
+  expect(drawProgress({ ...base, answeredAt: AT, live: { lines, at: AT } }).querySelector(".pg-live")).toBeNull();
+});
+
+it("folds a question's progress to one line per ticket, folds it again once answered, and keeps its times moving between steps", async () => {
+  const kept = new Map<string, unknown>();
+  const storage = { get: vi.fn(async (key: string) => kept.get(key)), set: vi.fn(async (key: string, value: unknown) => { kept.set(key, value); }) };
+  const rows = [row("T-01", { assigned: { worker: "Codex", taskId: "job" }, steps: [
+    { step: "1/4", note: "讀資料", at: "2026-12-12T00:50:00Z", q: 1 }, { step: "2/4", note: "重跑基準", at: "2026-12-12T00:56:00Z", q: 1 },
+  ] })];
+  const first = await mountPanel(rows, () => null, storage, "project", "2026-12-12T01:00:00Z");
+  const { root, find } = first;
+  const line = () => find(".pg-line");
+  let second: Awaited<ReturnType<typeof mountPanel>> | undefined;
+  try {
+    // Running: open, with every step (done, now, still to come), the time left at the steps' pace and the last step's age.
+    expect(find(".q.open-q .pg").classList.contains("open")).toBe(true);
+    expect(line().getAttribute("aria-expanded")).toBe("true");
+    expect([...root.querySelectorAll(".pg-step")].map(step => step.className.replace("pg-step ", "")))
+      .toEqual(["done", "now", "todo", "todo"]);
+    const eta = find(".pg-eta");
+    expect(eta.textContent).toBe("剩約 8 分");
+    expect(find(".pg-line .pg-ago").textContent).toBe("4 分鐘前");
+    // A minute of polls with nothing new moves both on, in place.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(find(".pg-eta")).toBe(eta);
+    expect(eta.textContent).toBe("剩約 7 分");
+    expect(find(".pg-line .pg-ago").textContent).toBe("5 分鐘前");
+
+    line().click();
+    expect(root.querySelector(".pg-body")).toBeNull();
+    expect(line().getAttribute("aria-expanded")).toBe("false");
+    expect(line().textContent).toContain("步驟 2/4");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept.get("progressOpen:project")).toEqual({ "T-01": { run: false } });
+    line().click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept.get("progressOpen:project")).toEqual({ "T-01": { run: true } });
+    // A redraw with no new step does not pulse; a new step does.
+    expect(root.querySelector(".pg-dot.pulse")).toBeNull();
+    rows[0] = { ...rows[0]!, steps: [...rows[0]!.steps, { step: "3/4", note: "比較", at: "2026-12-12T01:01:00Z", q: 1 }] };
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(root.querySelector(".pg-dot.pulse")).not.toBeNull();
+    expect(find(".pg").classList.contains("open")).toBe(true);
+
+    // Answered: it folds by itself to the done line; opening it again is kept for this ticket's answered questions.
+    rows[0] = { ...rows[0]!, answer: { ...answer("答案"), at: "2026-12-12T01:20:00Z" } };
+    await vi.advanceTimersByTimeAsync(2500);
+    const done = find(".q.latest .pg");
+    expect(done.classList.contains("done")).toBe(true);
+    expect(done.classList.contains("open")).toBe(false);
+    expect(line().textContent).toContain("3 個步驟");
+    expect(line().textContent).toContain("用時 30 分");
+    expect(line().querySelector(".worker")).toBeNull();
+    line().click();
+    expect([...root.querySelectorAll(".pg-step")].map(step => step.className.replace("pg-step ", ""))).toEqual(["done", "done", "done"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept.get("progressOpen:project")).toEqual({ "T-01": { run: true, done: true } });
+    first.dispose();
+    second = await mountPanel(rows, () => null, storage, "project", "2026-12-12T01:25:00Z");
+    expect(second.find(".q.latest .pg").classList.contains("open")).toBe(true);
+  } finally { if (second) second.dispose(); else first.dispose(); }
 });

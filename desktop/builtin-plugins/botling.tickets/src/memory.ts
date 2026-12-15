@@ -91,3 +91,44 @@ export function placeMemory(storage: Storage | undefined, botId: string, current
     },
   };
 }
+
+/** The key prefix of the progress folds; the project's bot id follows (ticket ids are per project). */
+export const PROGRESS_KEY = "progressOpen:";
+
+/**
+ * Whether the user last opened or folded a ticket's progress, kept per ticket: one choice made while a question runs
+ * (`run`), one made on an answered question (`done`). A running question is open and an answered one folded unless
+ * the user chose otherwise, so a question folds by itself when it is answered, and stays open once the user opens it
+ * again. A click before the storage answers wins for that ticket; a failing storage keeps the choices for this mount.
+ */
+export type ProgressChoice = { run?: boolean; done?: boolean };
+
+export function progressMemory(storage: Storage | undefined, botId: string, loaded: () => void) {
+  const key = PROGRESS_KEY + botId;
+  const choices = new Map<string, ProgressChoice>(), touched = new Set<string>();
+  Promise.resolve().then(() => storage?.get(key)).then(value => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return;
+    let changed = false;
+    for (const [id, raw] of Object.entries(value as Record<string, unknown>)) {
+      if (touched.has(id) || !/^T-\d{1,9}$/.test(id) || !raw || typeof raw !== "object") continue;
+      const { run, done } = raw as Record<string, unknown>;
+      const choice: ProgressChoice = {};
+      if (typeof run === "boolean") choice.run = run;
+      if (typeof done === "boolean") choice.done = done;
+      choices.set(id, choice);
+      changed = true;
+    }
+    if (changed) loaded();
+  }, () => { /* not kept: the defaults */ });
+  /** Whether ticket `id`'s progress is open, for a running (`done` false) or an answered question. */
+  const open = (id: string, done: boolean) => choices.get(id)?.[done ? "done" : "run"] ?? !done;
+  /** The user clicked: flips it and writes every ticket's choices. */
+  function toggle(id: string, done: boolean) {
+    const next = !open(id, done);
+    choices.set(id, { ...choices.get(id), [done ? "done" : "run"]: next });
+    touched.add(id);
+    const value = Object.fromEntries(choices);
+    Promise.resolve().then(() => storage?.set(key, value)).catch(() => { /* kept for this mount only */ });
+  }
+  return { open, toggle };
+}
