@@ -66,11 +66,11 @@ function coordinator(root: string, directory = folder(), worktree?: string, bund
 function worker(root: string, worktree?: string) {
   const options = fake<BotOptions>({
     htmlPreviewTheme: () => "light",
-    profile: fake<BotOptions["profile"]>({ folder: root, memoryPath: ".bot/memory.md", role: "project" }),
+    profile: fake<BotOptions["profile"]>({ folder: root, memoryPath: ".bot/memory.md", role: "bot" }),
     worktree: () => worktree ? { cwd: worktree, addDirs: [] } : null,
   });
   const host = fake<Bot>({ options, shuttingDown: false });
-  host.owner = host;
+  Object.assign(host, { owner: host });
   const workers = new BotWorkers(host, new BotContext(host));
   vi.mocked(captureHtmlPreview).mockResolvedValue({ contentHeight: 90, screenshotHeight: 90, png: Buffer.alloc(1) });
   return {
