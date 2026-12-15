@@ -18,7 +18,7 @@ export function ReportWriterRow({ client, settings, change, modelBotId, codexMod
   const save = (next: SettingsView["reportWriter"]) => void change({ key: "reportWriter", value: next });
   const fixed = engine === "claude" ? CLAUDE_MODELS : engine === "codex" && discovery?.status !== "ready" ? codexModels.map(entry => ({ id: entry.id, label: entry.name })) : undefined;
   return (
-    <Row label="Report writer" hint="Writes research tickets’ reports and cards from the workers’ data. Used again within an hour; a change applies to the next new writer.">
+    <Row label="Report writer" hint="Writes research tickets’ reports and cards from the workers’ data. The same writer goes on for an hour after its last job; a change here starts a new one.">
       <span title={ENGINE_NAMES[engine]} aria-hidden="true"><EngineMark engine={engine} /></span>
       <select aria-label="Report writer's engine" title={ENGINE_NAMES[engine]} value={engine}
         onChange={event => save({ engine: event.target.value as EngineId, model: null, effort: null })}>

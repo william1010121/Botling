@@ -1,12 +1,13 @@
 // The research tickets' report writer: an app_handoff in REPORT_WRITER_GROUP runs on the Report writer setting, and
-// while the project's last writer was at work within REPORT_WRITER_KEEP_MS the handoff is that writer's next run.
+// while the project's last writer was at work within REPORT_WRITER_KEEP_MS on the engine, model and effort the setting
+// resolves to now, the handoff is that writer's next run (user decision 2026-12-15: a changed setting starts a new writer).
 import { expect, it } from "vitest";
 import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { DEFAULT_REPORT_WRITER, REPORT_WRITER_GROUP, REPORT_WRITER_KEEP_MS } from "../../src/contract/research-tickets";
 import { SettingsChange } from "../../src/contract/views-settings";
 import { applySetting, launchSettings, readSettings, settingsView, writeSettings } from "../../src/core/settings";
-import { WorkerCore, type CoordinatorPort, type RunHandle, type WorkerAdapter, type WorkerAdapterKind, type WorkerCoreFactory, type WorkerLedgerRecord } from "../../src/core/worker-core";
+import { WorkerCore, type CoordinatorPort, type RunHandle, type WorkerCoreOptions, type WorkerAdapter, type WorkerAdapterKind, type WorkerCoreFactory, type WorkerLedgerRecord } from "../../src/core/worker-core";
 import { Bot } from "../../src/core/bot";
 import { AgyWorkers } from "../../src/core/agent/agy-workers";
 import { ClaudeWorkers } from "../../src/core/agent/claude-workers";
@@ -37,7 +38,8 @@ class Adapter implements WorkerAdapter {
   end(id: string) { this.handles.get(id)!.emit({ type: "end", end: { how: "normal", finalText: "report", error: null, detail: "success" } }); }
 }
 
-function setup(writer: { engine: Engine; model: string | null; effort?: string | null } | undefined, ack: "none" | "checkpoint" = "none", answer: "taken" | "busy" = "taken") {
+function setup(writer: { engine: Engine; model: string | null; effort?: string | null } | undefined, ack: "none" | "checkpoint" = "none", answer: "taken" | "busy" = "taken",
+  more: Partial<WorkerCoreOptions> = {}) {
   let time = 1_000_000;
   const adapters = { claude: new Adapter("claude"), agy: new Adapter("agy") };
   const port: CoordinatorPort = { ack, deliver: () => answer };
@@ -45,7 +47,7 @@ function setup(writer: { engine: Engine; model: string | null; effort?: string |
   const core = new WorkerCore({
     store: { load: () => [], save() {} }, port, sink: { item() {} }, adapters: [adapters.claude, adapters.agy],
     ownerSessionId: () => "owner", log() {}, now: () => time, newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`,
-    processStartTime: () => "t", reportWriter: () => writer,
+    processStartTime: () => "t", reportWriter: () => writer, ...more,
   });
   const handoff = async (args: Record<string, unknown>) => { const route = core.route(args); return core.handoff(route.kind, route.args); };
   return { core, adapters, handoff, later: (ms: number) => { time += ms; } };
@@ -109,6 +111,29 @@ it("starts a new writer when the setting's engine changed or the last report is 
   held.adapters.agy.end(c.task_id);
   const d = await held.handoff(writerJob("two"));
   expect(d.task_id).not.toBe(c.task_id);
+});
+
+it("starts a new writer at once when the model or effort changes; Default and the model it resolves to are one choice", async () => {
+  const writer: { engine: Engine; model: string | null; effort: string | null } = { engine: "agy", model: null, effort: null };
+  const s = setup(writer, "none", "taken", { workerPreset: () => ({ model: "gemini-pro", effort: "medium" }) });
+  const a = await s.handoff(writerJob("one"));
+  s.adapters.agy.end(a.task_id);
+  // Antigravity's worker default is gemini-pro at medium: naming them is no change.
+  Object.assign(writer, { model: "gemini-pro", effort: "medium" });
+  expect(await s.handoff(writerJob("two"))).toMatchObject({ task_id: a.task_id, run: 2, continued: true });
+  s.adapters.agy.end(a.task_id);
+  writer.model = "gemini-flash";
+  const b = await s.handoff(writerJob("three"));
+  expect(b.task_id).not.toBe(a.task_id);
+  expect(b.continued).toBeUndefined();
+  s.adapters.agy.end(b.task_id);
+  writer.effort = "high";
+  const c = await s.handoff(writerJob("four"));
+  expect(c.task_id).not.toBe(b.task_id);
+  expect(s.adapters.agy.runs.at(-1)).toMatchObject({ id: c.task_id, run: 1, model: "gemini-flash", effort: "high" });
+  s.adapters.agy.end(c.task_id);
+  // Unchanged since: the newest writer goes on.
+  expect(await s.handoff(writerJob("five"))).toMatchObject({ task_id: c.task_id, run: 2, continued: true });
 });
 
 it("keeps the Report writer setting in settings.json, Antigravity by default", () => {

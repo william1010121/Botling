@@ -5,7 +5,8 @@ export const RESEARCH_TICKETS_VIEW = "botling.tickets.tab";
 export const RESEARCH_TICKETS_FOLDER = ".bot/tickets";
 /**
  * app_handoff's `group` that makes a worker the project's report writer: it runs on the Report writer setting, and a
- * handoff to it while the last writer was used within REPORT_WRITER_KEEP_MS continues that writer (core/worker-core).
+ * handoff to it while the last writer was used within REPORT_WRITER_KEEP_MS, on the same engine, model and effort,
+ * continues that writer (core/worker-core); a changed setting starts a new one.
  */
 export const REPORT_WRITER_GROUP = "report-writer";
 export const REPORT_WRITER_KEEP_MS = 60 * 60_000;

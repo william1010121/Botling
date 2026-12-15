@@ -156,6 +156,8 @@ export function settleAtLoad(record: WorkerLedgerRecord, by: "restart" | "crash"
 }
 
 const firstText = (...values: unknown[]) => values.find((value): value is string => typeof value === "string" && !!value.trim());
+/** The engine, model and effort a report writer runs on (`WorkerCore.reportWriterChoice`). */
+type WriterChoice = { engine: Engine; model: string | null; effort: string | null };
 /** A handoff to the project's report writer (app_handoff's `group`, research tickets). */
 export const isReportWriter = (args: { group?: unknown }) => firstText(args.group)?.trim() === REPORT_WRITER_GROUP;
 
@@ -600,14 +602,29 @@ export class WorkerCore implements WorkerHost {
   }
 
   /**
-   * One report writer per project: a handoff to it while the last one (on the same engine) was at work within
-   * REPORT_WRITER_KEEP_MS is that writer's next run, so it keeps what it read and wrote. Null: a new writer starts
-   * (none recent, moved, its report not settled yet, or it cannot take words now).
+   * The Report writer setting as a writer runs on it now: a null model or effort is the engine's worker default
+   * (`workerDefault`), a model is named as its adapter names it, so "Default" and that same model are one choice.
    */
-  private async continueReportWriter(args: HandoffArgs, instructions: string): Promise<HandoffResult | null> {
+  private reportWriterChoice(): WriterChoice | null {
+    const writer = this.options.reportWriter?.();
+    if (!writer) return null;
+    const fallback = this.workerDefault(writer.engine);
+    return { engine: writer.engine, model: writer.model ? this.modelId(writer.engine, writer.model) : fallback?.model ?? null,
+      effort: writer.effort ?? fallback?.effort ?? null };
+  }
+
+  /**
+   * One report writer per project: a handoff to it while the last one was at work within REPORT_WRITER_KEEP_MS, on
+   * the engine, model and effort the setting resolves to now (user decision 2026-12-15: a changed setting starts a new
+   * writer at once), is that writer's next run, so it keeps what it read and wrote. Null: a new writer starts (none
+   * recent, the setting changed, moved, its report not settled yet, or it cannot take words now).
+   */
+  private async continueReportWriter(choice: WriterChoice | null, instructions: string): Promise<HandoffResult | null> {
     if (this.options.workflow) return null;
-    const last = [...this.records.values()].filter(r => r.group === REPORT_WRITER_GROUP && this.visible(r) && !r.owner && r.engine === args.engine).at(-1);
+    const last = [...this.records.values()].filter(r => r.group === REPORT_WRITER_GROUP && this.visible(r) && !r.owner).at(-1);
     if (!last) return null;
+    const ran = last.engineData.reportWriter as { engine?: unknown; model?: unknown; effort?: unknown } | undefined;
+    if (!choice || !ran || ran.engine !== choice.engine || ran.model !== choice.model || ran.effort !== choice.effort) return null;
     const used = last.status === "running" ? this.now() : last.endedAt ?? last.createdAt;
     if (this.now() - used > REPORT_WRITER_KEEP_MS) return null;
     try { this.requirePriorReport(last); } catch { return null; }
@@ -638,8 +655,9 @@ export class WorkerCore implements WorkerHost {
     if (startedBy && !by) throw new Error("A worker's starter must be a plugin name and a hash. Nothing was started.");
     // Only the report writer's handoff waits here: every other one makes its record before its first await (a Codex
     // coordinator's receipt is read at once).
+    const writerChoice = !by && isReportWriter(args) ? this.reportWriterChoice() : null;
     if (!by && isReportWriter(args)) {
-      const again = await this.continueReportWriter(args, given);
+      const again = await this.continueReportWriter(writerChoice, given);
       if (again) return again;
     }
     // A plugin's instructions say who sent them, as its messages do (after the size check: the largest legal instructions stay legal).
@@ -665,6 +683,8 @@ export class WorkerCore implements WorkerHost {
     };
     const group = this.options.workflow?.group ?? firstText(args.group)?.trim().slice(0, 80);
     if (group) r.group = group;
+    // What the setting resolved to when this writer was made: continueReportWriter compares the setting with it.
+    if (writerChoice) r.engineData.reportWriter = writerChoice;
     if (by) r.startedBy = by;
     this.records.set(r.id, r);
     if (receipt.usesDefault !== undefined) this.receipts.set(r, receipt);
