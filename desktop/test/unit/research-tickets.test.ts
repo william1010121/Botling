@@ -158,6 +158,7 @@ it("reads the CLI's command line and refuses an option that does not belong to t
   expect(parseCommand(["report", "T-01", "--q", "3"]).run).toEqual({ command: "report", id: "T-01", q: 3 });
   expect(parseCommand(["list"]).run).toEqual({ command: "list" });
   expect(parseCommand(["--help"])).toEqual({ project: undefined, help: true });
+  expect(parseCommand(["step", "--help"])).toEqual({ project: undefined, help: true, topic: "step" });
   const refused: [string[], RegExp][] = [
     [["state", "T-01", "待審視"], /state was removed/],
     [["review", "T-01", "done"], /review was removed/],
