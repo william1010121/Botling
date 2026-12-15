@@ -104,8 +104,8 @@ describe.each(["codex", "agy", "claude"] as const)("a worker hosted by a %s bot,
 
 describe("a moved worker's report and notes reach the owner's head of its engine, else the owner's main head", () => {
   // The owner was created on codex; the user made claude its main head (the user, 2026-12-15: 「早就換人了」).
-  async function heard(engine: "codex" | "agy" | "claude", answerWith: "claude" | null) {
-    const f = fixture(engine, { engines: ["codex", "claude"], answerWith });
+  async function heard(engine: "codex" | "agy" | "claude", answerWith: "claude" | null, engines: ("codex" | "agy" | "claude")[] = ["codex", "claude"]) {
+    const f = fixture(engine, { engines, answerWith });
     opened.push(f.core);
     const owner = f.bots.get(OTHER)!;
     expect(owner.engine).toBe("codex");
@@ -129,7 +129,10 @@ describe("a moved worker's report and notes reach the owner's head of its engine
     expect(await heard("codex", "claude")).toEqual(["owner:codex", "owner:codex"]);
   });
 
-  it("no main head chosen: as before, the created head (codex) hears an Antigravity worker", async () => {
-    expect(await heard("agy", null)).toEqual(["owner:codex", "owner:codex"]);
+  // No main head chosen: `resolvePrimary` (the app's default, else the first engine in ENGINES order). Heads codex and
+  // antigravity: codex, as before this change, for a worker of an engine it lacks (claude). (With codex and claude heads the
+  // first engine is claude: the report already went there since route-right-head; only the note went to codex.)
+  it("no main head chosen: as before, codex (the first of codex and antigravity) hears a Claude worker", async () => {
+    expect(await heard("claude", null, ["codex", "agy"])).toEqual(["owner:codex", "owner:codex"]);
   });
 });
