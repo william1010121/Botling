@@ -5,7 +5,10 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { UsageView, type BotView } from "../contract";
 import type { DispatchResources, ResourcePoint } from "../dispatch-resources";
 import type { Client } from "./client";
-import { burnOf, ENGINES, nearestReading, processCounts, projectedUse, scrubStep, soonestGroup, windowLength, type Burn, type BurnPoint, type Engine } from "./dispatch-model";
+import {
+  averagePace, burnOf, chartSpan, ENGINES, highUse, nearestReading, paceLine, processCounts, projectedUse, scrubStep, soonestGroup, stepPoints, windowLength,
+  type Burn, type BurnPoint, type Engine,
+} from "./dispatch-model";
 import { EngineMark, engineNames } from "./engine-mark";
 import { Icon } from "./icons";
 import { clock, startOfDay } from "./worker-panel";
@@ -232,33 +235,41 @@ function windowTip(window: QuotaWindow, label: string, now: number, zh: boolean,
 
 const CHART_H = 104, PAD = { top: 12, bottom: 16, left: 2, right: 4 };
 
-/** The main window's use since its start (solid), where the last hour's pace takes it by the reset (dashed), scrubbed by hover or ← →. */
+/**
+ * The main window's use since its start (solid steps, held to now), where the last hour's pace takes it by the reset (dashed;
+ * with the window's average pace faint beside it), scrubbed by hover or ← →. With no reset time, the readings alone.
+ */
 type ShowTip = (at: { clientX: number; clientY: number } | null, body?: ReactNode) => void;
 
 function QuotaChart({ window, now, zh, name, showTip }: { window: QuotaWindow; now: number; zh: boolean; name: string; showTip: ShowTip }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [cursor, setCursor] = useState<number | null>(null);
   const picked = useRef<number | null>(null);
-  const t1 = window.resetsAt;
   const points = window.points;
   const last = points.at(-1);
   const label = zh ? `${name} ${window.label}用量圖，滑過或按 ← → 看每個時間點` : `${name} ${window.label} use; hover or press ← → for each moment`;
-  if (window.used === null || t1 === null || t1 <= now) {
-    return <div ref={ref} className="qc-chart empty" role="img" aria-label={label}>
-      <span>{window.missing ?? (window.used === null ? verdictOf(window, now, zh).text : zh ? "沒有重置時間，不畫用量圖" : "No reset time to chart against")}</span></div>;
+  if (window.used === null) {
+    return <div ref={ref} className="qc-chart empty" role="img" aria-label={label}><span>{window.missing ?? verdictOf(window, now, zh).text}</span></div>;
   }
-  const t0 = Math.min(now - 60_000, window.length ? t1 - window.length : points[0]?.at ?? now - HOUR);
+  const { from: t0, to: t1, reset: hasReset } = chartSpan(window.resetsAt, window.length, points, now);
+  /** Ahead of now is drawn only against a reset; without one the cursor stays on the readings. */
+  const limit = hasReset ? t1 : now;
   const inner = Math.max(1, width - PAD.left - PAD.right);
   const x = (at: number) => PAD.left + (Math.min(Math.max(at, t0), t1) - t0) / (t1 - t0) * inner;
   const y = (used: number) => PAD.top + (1 - Math.min(Math.max(used, 0), 1)) * (CHART_H - PAD.top - PAD.bottom);
   const f = (value: number) => value.toFixed(1);
   const shown = points.filter(point => point.at >= t0);
   const burn = window.burn;
-  const projection = last && burn.kind === "rate" ? (() => {
+  const projection = hasReset && last && burn.kind === "rate" ? (() => {
     const warn = burn.beforeReset && burn.outAt !== null;
     const end = warn ? burn.outAt! : t1;
     return { warn, end, used: warn ? 1 : projectedUse(last, burn.perMs, t1) };
   })() : null;
+  // The week's average pace, faint beside the last hour's (only when the main line is that recent pace and the start is known).
+  const average = projection && last ? averagePace(last, window.length ? t0 : null) : null;
+  const second = average !== null && last ? paceLine(last, average, t1) : null;
+  const before = points.filter(point => point.at < t0).at(-1);
+  const stepped = stepPoints(before ? [{ at: t0, used: before.used }, ...shown] : shown, now);
   const tAt = (clientX: number) => {
     const box = ref.current?.getBoundingClientRect();
     return box ? t0 + (clientX - box.left - PAD.left) / inner * (t1 - t0) : now;
@@ -277,25 +288,27 @@ function QuotaChart({ window, now, zh, name, showTip }: { window: QuotaWindow; n
           : `Since the one before (${clock(previous.at)}): ${delta >= 0.005 ? "+" + pct(delta) + "%" : "no change"}`) : zh ? "第 1 筆讀數" : "First reading"}</div>
       </> };
     }
-    if (burn.kind !== "rate") return { at, used: last.used, body: <>
+    if (burn.kind !== "rate" || !projection) return { at, used: last.used, body: <>
       <div className="tt"><b>{when(at, now, zh)}</b></div>
       <div className="tk">{zh ? "讀數太少，還不能推算" : "Too few readings to project"}</div>
       <div className="tk">{basisTitle(window, zh)}</div>
     </> };
     const used = projectedUse(last, burn.perMs, at);
-    const outcome = projection!.warn ? (zh ? `照這個速度 ${when(burn.outAt!, now, zh)} 用完，比重置早 ${span(t1 - burn.outAt!, zh)}`
+    const outcome = projection.warn ? (zh ? `照這個速度 ${when(burn.outAt!, now, zh)} 用完，比重置早 ${span(t1 - burn.outAt!, zh)}`
       : `At this pace it runs out ${when(burn.outAt!, now, zh)}, ${span(t1 - burn.outAt!, zh)} before the reset`)
       : burn.perMs <= 0 ? (zh ? `目前沒在用，維持 ${pct(last.used)}%` : `Not in use; stays at ${pct(last.used)}%`)
-      : zh ? `照這個速度撐到 ${when(t1, now, zh)} 重置，約剩 ${100 - pct(projection!.used)}%`
-      : `At this pace it lasts to the reset ${when(t1, now, zh)}, ~${100 - pct(projection!.used)}% left`;
+      : zh ? `照這個速度撐到 ${when(t1, now, zh)} 重置，約剩 ${100 - pct(projection.used)}%`
+      : `At this pace it lasts to the reset ${when(t1, now, zh)}, ~${100 - pct(projection.used)}% left`;
     return { at, used, body: <>
       <div className="tt"><b>{when(at, now, zh)}</b><span className="tk">{zh ? "推算" : "Projected"}</span></div>
       <div className="row">{zh ? "約" : "About"} <b>{pct(used)}%</b>{used >= 1 ? (zh ? "（已用完）" : " (used up)") : ""} · {basisText(window, zh)}</div>
-      <div className={projection!.warn ? "tw" : "tg"}>{outcome}</div>
+      {average !== null && <div className="tk">{zh ? `照${window.weekly ? "本週" : "這段"}平均速度：約 ${pct(projectedUse(last, average, at))}%`
+        : `At the ${window.weekly ? "week" : "window"}'s average pace: ~${pct(projectedUse(last, average, at))}%`}</div>}
+      <div className={projection.warn ? "tw" : "tg"}>{outcome}</div>
     </> };
   };
   const place = (at: number, pointer?: { clientX: number; clientY: number }) => {
-    const value = valueAt(Math.min(Math.max(at, t0), t1));
+    const value = valueAt(Math.min(Math.max(at, t0), limit));
     picked.current = value.at;
     setCursor(value.at);
     const box = ref.current?.getBoundingClientRect();
@@ -308,8 +321,8 @@ function QuotaChart({ window, now, zh, name, showTip }: { window: QuotaWindow; n
     : zh ? `撐到重置 · 剩 ${100 - pct(projection.used)}%` : `Lasts · ${100 - pct(projection.used)}% left`) : "";
   const labelWidth = endLabel.length * (zh ? 10.5 : 6.2) + 8;
   const labelX = end ? Math.max(PAD.left + 2, Math.min(end.x - 8 - labelWidth, width - PAD.right - labelWidth)) : 0;
-  const labelY = end ? (projection!.warn ? end.y + 15 : Math.max(PAD.top + 10, end.y - 8)) : 0;
-  const line = shown.map((point, i) => `${i ? "L" : "M"}${f(x(point.at))},${f(y(point.used))}`).join(" ");
+  const labelY = end ? (projection.warn ? end.y + 15 : Math.max(PAD.top + 10, end.y - 8)) : 0;
+  const line = stepped.map((point, i) => `${i ? "L" : "M"}${f(x(point.at))},${f(y(point.used))}`).join(" ");
   return <div ref={ref} className={"qc-chart" + (current ? " hover" : "")} tabIndex={0} role="img" aria-label={label}
     onPointerMove={event => place(tAt(event.clientX), event)} onPointerLeave={leave} onBlur={leave}
     onPointerDown={event => { event.currentTarget.setPointerCapture?.(event.pointerId); place(tAt(event.clientX), event); }}
@@ -326,12 +339,15 @@ function QuotaChart({ window, now, zh, name, showTip }: { window: QuotaWindow; n
       <line className="full" x1={PAD.left} x2={width - PAD.right} y1={f(y(1))} y2={f(y(1))} />
       <line className="full" x1={PAD.left} x2={width - PAD.right} y1={f(y(0))} y2={f(y(0))} />
       <text x={PAD.left + 2} y={f(y(1) - 3)}>100%</text>
-      <line className="reset" x1={f(x(t1))} x2={f(x(t1))} y1={PAD.top - 4} y2={f(y(0))} />
+      {hasReset && <line className="reset" x1={f(x(t1))} x2={f(x(t1))} y1={PAD.top - 4} y2={f(y(0))} />}
       <line className="nowl" x1={f(x(now))} x2={f(x(now))} y1={PAD.top} y2={f(y(0))} />
       <text x={PAD.left} y={CHART_H - 3}>{weekday(t0, zh)}</text>
       <text className="nowt" x={f(x(now))} y={CHART_H - 3} textAnchor="middle">{zh ? "現在" : "Now"}</text>
-      <text x={width - PAD.right} y={CHART_H - 3} textAnchor="end">{zh ? `${weekday(t1, zh)} ${clock(t1)} 重置` : `Resets ${weekday(t1, zh)} ${clock(t1)}`}</text>
-      {shown.length >= 2 && <><path className="area" d={`${line} L${f(x(shown.at(-1)!.at))},${f(y(0))} L${f(x(shown[0]!.at))},${f(y(0))} Z`} /><path className="ln" d={line} /></>}
+      {hasReset ? <text x={width - PAD.right} y={CHART_H - 3} textAnchor="end">{zh ? `${weekday(t1, zh)} ${clock(t1)} 重置` : `Resets ${weekday(t1, zh)} ${clock(t1)}`}</text>
+        : <text x={width - PAD.right} y={CHART_H - 3} textAnchor="end">{zh ? "沒有重置時間" : "No reset time"}</text>}
+      {stepped.length >= 2 && <><path className="area" d={`${line} L${f(x(stepped.at(-1)!.at))},${f(y(0))} L${f(x(stepped[0]!.at))},${f(y(0))} Z`} />
+        <path className="ln" d={line} /></>}
+      {second && <path className="proj2" d={`M${f(x(second.from.at))},${f(y(second.from.used))} L${f(x(second.to.at))},${f(y(second.to.used))}`} />}
       {projection && last && end && <path className={"proj" + (projection.warn ? " warn" : "")} d={`M${f(x(last.at))},${f(y(last.used))} L${f(end.x)},${f(end.y)}`} />}
       {(shown.length <= 6 ? shown : shown.slice(-1)).map(point => <circle key={point.at} className="dot" cx={f(x(point.at))} cy={f(y(point.used))} r={shown.length <= 6 ? 2.6 : 2.8} />)}
       {projection && end && <>
@@ -429,7 +445,7 @@ function QuotaCard({ engine, windows, now, zh, running, previous, retries, retry
       {engine === "codex" && retries > 0 && <span className="dispatch-429" title={`Codex 429 · ${retryText}`} aria-label={`Codex 429 · ${retryText}`}><Icon name="clock" size={10} />429</span>}
       <span className="qrun" title={zh ? `執行中的 ${engineNames[engine]} worker` : `Running ${engineNames[engine]} workers`}>
         <span className="wk-s running" aria-hidden="true" />{previous}{running}</span></div>
-    <div className="qc-big" data-tone={verdict.tone}><b>{used === null ? "–" : pct(used)}<small>%</small></b><span className="k">{zh ? "已用" : "used"}</span>
+    <div className="qc-big" data-tone={highUse(used) ? "warn" : verdict.tone}><b>{used === null ? "–" : pct(used)}<small>%</small></b><span className="k">{zh ? "已用" : "used"}</span>
       <span className="wname">{windowName}</span></div>
     <div className="qc-sub">{used === null ? "" : <>{zh ? "剩 " : ""}<strong>{100 - pct(used)}%</strong>{zh ? "" : " left"} · </>}
       {main.missing && used === null ? "" : resetText(main, now, zh)}</div>

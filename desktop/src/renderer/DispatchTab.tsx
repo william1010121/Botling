@@ -266,8 +266,11 @@ function ZoomTimeline({ lanes, now, zh, cut, limit, note, rows }: {
   const animation = useRef(0);
   const drag = useRef<{ x: number; moved: boolean } | null>(null);
   const swallowClick = useRef(false);
+  /** Ends the drag in progress; a release outside the window sends no pointerup, so the next move with no button down ends it too. */
+  const endDrag = useRef<((done: { type: string; clientX: number }) => void) | null>(null);
+  const unlisten = useRef<(() => void) | null>(null);
 
-  useEffect(() => () => cancelAnimationFrame(animation.current), []);
+  useEffect(() => () => { cancelAnimationFrame(animation.current); unlisten.current?.(); }, []);
 
   const show = (next: Range, animate = true) => {
     const { view: from, domain: within } = live.current;
@@ -334,7 +337,8 @@ function ZoomTimeline({ lanes, now, zh, cut, limit, note, rows }: {
     const track = trackBox(), element = box.current;
     if (!track || !element) return;
     const held = drag.current;
-    if (held) {
+    if (held && event.buttons === 0) endDrag.current?.({ type: "pointercancel", clientX: event.clientX });
+    else if (held) {
       if (!held.moved && Math.abs(event.clientX - held.x) > 4) { held.moved = true; element.classList.add("selecting"); }
       if (held.moved) {
         const x1 = Math.max(track.left, Math.min(held.x, event.clientX)), x2 = Math.min(track.right, Math.max(held.x, event.clientX));
@@ -353,10 +357,15 @@ function ZoomTimeline({ lanes, now, zh, cut, limit, note, rows }: {
   };
   const pointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || !onTrack(event.target)) return;
+    unlisten.current?.();
     drag.current = { x: event.clientX, moved: false };
-    const up = (done: PointerEvent) => {
+    const detach = () => {
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
+      endDrag.current = unlisten.current = null;
+    };
+    const up = (done: { type: string; clientX: number }) => {
+      detach();
       const held = drag.current;
       drag.current = null;
       box.current?.classList.remove("selecting");
@@ -372,6 +381,8 @@ function ZoomTimeline({ lanes, now, zh, cut, limit, note, rows }: {
     };
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
+    endDrag.current = up;
+    unlisten.current = detach;
   };
   const keyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey || (event.target instanceof Element && event.target.closest(".tl-menu, input, textarea"))) return;

@@ -205,6 +205,49 @@ export function scrubStep(points: readonly BurnPoint[], from: number, delta: num
   return next < 0 ? points[0]!.at : next >= points.length ? Math.max(target, now + 1) : points[next]!.at;
 }
 
+/** A share used from which the quota shows orange whatever its readings say (the old ring's rule). */
+export const HIGH_USE = 0.8;
+export const highUse = (used: number | null) => used !== null && used >= HIGH_USE;
+
+/**
+ * The quota chart's time span: the window from its start to its reset; with no reset time, its readings (at least the last
+ * hour) up to a little after now, so the history still shows.
+ */
+export function chartSpan(resetsAt: number | null, length: number | null, points: readonly BurnPoint[], now: number): { from: number; to: number; reset: boolean } {
+  if (resetsAt !== null && resetsAt > now) return { from: Math.min(now - 60_000, length ? resetsAt - length : points[0]?.at ?? now - HOUR), to: resetsAt, reset: true };
+  const from = Math.min(now - HOUR, points[0]?.at ?? now);
+  return { from, to: now + Math.max(5 * 60_000, (now - from) * 0.06), reset: false };
+}
+
+/**
+ * The history as steps: a reading holds until the next one (readings are kept only when the share changes), and the last
+ * one up to `now`, so a long quiet gap stays flat instead of looking like slow, steady use.
+ */
+export function stepPoints(points: readonly BurnPoint[], now: number): BurnPoint[] {
+  const out: BurnPoint[] = [];
+  for (const [i, point] of points.entries()) {
+    if (i && point.at > points[i - 1]!.at) out.push({ at: point.at, used: points[i - 1]!.used });
+    out.push(point);
+  }
+  const last = points.at(-1);
+  if (last && now > last.at) out.push({ at: now, used: last.used });
+  return out;
+}
+
+/**
+ * A dashed line ahead at `perMs` from the last reading (as the burn rate's own line): to 100% when that comes before `until`
+ * (the reset), else to `until`.
+ */
+export function paceLine(last: BurnPoint, perMs: number, until: number): { from: BurnPoint; to: BurnPoint } {
+  const out = perMs > 0 ? last.at + (1 - last.used) / perMs : Infinity;
+  const at = Math.max(last.at, Math.min(out, until));
+  return { from: last, to: { at, used: projectedUse(last, perMs, at) } };
+}
+
+/** The window's average pace since it started (share per ms) at its last reading; null when its start is not known. */
+export const averagePace = (last: BurnPoint, start: number | null): number | null =>
+  start === null ? null : Math.max(0, last.used / Math.max(last.at - start, 60_000));
+
 /** How long a window lasts, from its name ("5-hour", "Weekly", "Daily"); null when the name does not say. */
 export function windowLength(label: string): number | null {
   if (/week/i.test(label) || label === "本週") return 7 * 24 * HOUR;

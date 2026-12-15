@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { BotView, SubagentRowView } from "../../src/contract";
-import { axisOf, burnOf, clampRange, concurrency, isZoomed, laneSide, MIN_SPAN, nearestReading, orderLanes, panRange, peakIn, PRESETS, presetOf,
-  presetRange, processCounts, projectedUse, projectsOf, rangeAxis, results, ROWS_KEPT, rowsMayBeCut, scopeOf, scrubStep, soonestGroup, stepAt, taskText, tickStep,
-  todayLanes, windowLength, zoomAround } from "../../src/renderer/dispatch-model";
+import { averagePace, axisOf, burnOf, chartSpan, clampRange, concurrency, highUse, isZoomed, laneSide, MIN_SPAN, nearestReading, orderLanes, paceLine, panRange,
+  peakIn, PRESETS, presetOf, presetRange, processCounts, projectedUse, projectsOf, rangeAxis, results, ROWS_KEPT, rowsMayBeCut, scopeOf, scrubStep, soonestGroup,
+  stepAt, stepPoints, taskText, tickStep, todayLanes, windowLength, zoomAround } from "../../src/renderer/dispatch-model";
 
 const MIN = 60_000;
 const NOW = new Date(2026, 11, 15, 15, 42).getTime();
@@ -159,6 +159,51 @@ describe("quota chart", () => {
     expect(scrubStep(sparse, NOW + 30 * MIN, -step, NOW)).toBe(NOW + 30 * MIN - step);
     expect(scrubStep(sparse, NOW + 3 * MIN, -step, NOW)).toBeCloseTo(NOW - 2.4 * MIN); // back into the past: placed on the nearest reading
     expect(scrubStep([], NOW - 60 * MIN, -step, NOW)).toBe(NOW - 60 * MIN - step);
+  });
+  it("turns the share orange from 80% used, whatever the readings say", () => {
+    expect(highUse(null)).toBe(false);
+    expect(highUse(0.79)).toBe(false);
+    expect(highUse(0.8)).toBe(true);
+    expect(highUse(1)).toBe(true);
+  });
+  it("spans the window to its reset, and with no reset time still the readings up to a little past now", () => {
+    const week = 7 * 24 * 60 * MIN;
+    expect(chartSpan(NOW + 60 * MIN, week, points, NOW)).toEqual({ from: NOW + 60 * MIN - week, to: NOW + 60 * MIN, reset: true });
+    // No length: from the first reading, and never later than a minute before now.
+    expect(chartSpan(NOW + 60 * MIN, null, points, NOW)).toEqual({ from: NOW - 30 * MIN, to: NOW + 60 * MIN, reset: true });
+    expect(chartSpan(NOW + 60 * MIN, null, [], NOW).from).toBe(NOW - 60 * MIN);
+    // No reset time: every reading kept (the history is not lost), at least the last hour, a margin after now.
+    const old = [{ at: NOW - 300 * MIN, used: 0.1 }, ...points];
+    expect(chartSpan(null, week, old, NOW)).toEqual({ from: NOW - 300 * MIN, to: NOW + 18 * MIN, reset: false });
+    expect(chartSpan(null, null, points, NOW)).toEqual({ from: NOW - 60 * MIN, to: NOW + 5 * MIN, reset: false });
+    expect(chartSpan(NOW - MIN, null, points, NOW).reset).toBe(false);
+  });
+  it("draws the history as steps held to now, since readings are kept only when the share changes", () => {
+    expect(stepPoints([], NOW)).toEqual([]);
+    expect(stepPoints([{ at: NOW - 10 * MIN, used: 0.4 }], NOW)).toEqual([{ at: NOW - 10 * MIN, used: 0.4 }, { at: NOW, used: 0.4 }]);
+    expect(stepPoints(points, NOW)).toEqual([
+      { at: NOW - 30 * MIN, used: 0.1 },
+      { at: NOW - 20 * MIN, used: 0.1 }, { at: NOW - 20 * MIN, used: 0.15 },
+      { at: NOW - 5 * MIN, used: 0.15 }, { at: NOW - 5 * MIN, used: 0.2 },
+      { at: NOW, used: 0.2 },
+    ]);
+    // A reading at now adds no flat tail.
+    expect(stepPoints([{ at: NOW, used: 0.5 }], NOW)).toEqual([{ at: NOW, used: 0.5 }]);
+  });
+  it("draws the window's average pace from the last reading, to 100% or to the reset", () => {
+    const last = { at: NOW, used: 0.5 };
+    // Half used over 50 hours since the start: 1% an hour.
+    const average = averagePace(last, NOW - 50 * 60 * MIN)!;
+    expect(average * 60 * MIN).toBeCloseTo(0.01);
+    expect(averagePace(last, null)).toBeNull();
+    expect(averagePace({ at: NOW, used: 0.2 }, NOW)! * MIN).toBeCloseTo(0.2); // a start at the reading counts as a minute
+    expect(paceLine(last, average, NOW + 10 * 60 * MIN)).toEqual({ from: last, to: { at: NOW + 10 * 60 * MIN, used: expect.closeTo(0.6) } });
+    // It runs out before the reset: the line ends at 100%.
+    const out = paceLine(last, average, NOW + 100 * 60 * MIN);
+    expect(out.to.at).toBeCloseTo(NOW + 50 * 60 * MIN);
+    expect(out.to.used).toBeCloseTo(1);
+    // Not in use: flat to the reset.
+    expect(paceLine(last, 0, NOW + 60 * MIN).to).toEqual({ at: NOW + 60 * MIN, used: 0.5 });
   });
   it("reads a window's length from its name", () => {
     expect(windowLength("Weekly")).toBe(7 * 24 * 60 * MIN);

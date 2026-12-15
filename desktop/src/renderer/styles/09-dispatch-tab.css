@@ -89,9 +89,9 @@
   font-size: 10.5px; font-style: normal; cursor: help;
 }
 .qc-chart { position: relative; height: 104px; margin: 2px -2px 0; border-radius: 6px; cursor: crosshair; touch-action: none; }
-.qc-chart.empty { display: grid; place-items: center; cursor: default; font-size: 11.5px; color: var(--faint); background: color-mix(in srgb, var(--chip) 40%, transparent); }
+.qc-chart.empty { display: grid; place-items: center; cursor: default; font-size: 11.5px; color: var(--faint); background: color-mix(in srgb, var(--border) 30%, transparent); }
 .qc-chart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.qc-chart .future { fill: color-mix(in srgb, var(--chip) 60%, transparent); }
+.qc-chart .future { fill: color-mix(in srgb, var(--border) 45%, transparent); }
 .qc-chart .grid { stroke: var(--line); stroke-width: 1; }
 .qc-chart .full { stroke: var(--border); stroke-width: 1; }
 .qc-chart .reset { stroke: var(--strong-line); stroke-width: 1; stroke-dasharray: 2 2; }
@@ -100,6 +100,7 @@
 .qc-chart .ln { fill: none; stroke: var(--blue); stroke-width: 1.6; stroke-linejoin: round; }
 .qc-chart .proj { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
 .qc-chart .proj.warn { stroke: var(--orange); }
+.qc-chart .proj2 { fill: none; stroke: var(--faint); stroke-width: 1; stroke-dasharray: 2 3; opacity: .7; }
 .qc-chart .dot { fill: var(--blue); stroke: var(--side); stroke-width: 1.5; }
 .qc-chart .end { fill: var(--green); stroke: var(--side); stroke-width: 1.5; }
 .qc-chart .end-halo { fill: color-mix(in srgb, var(--green) 22%, transparent); }
@@ -122,7 +123,7 @@
 .qc-bar.pickable { cursor: pointer; }
 .qc-bar:hover { background: var(--hover); }
 .qc-bar .k { color: var(--soft-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
-.qc-bar .bt { position: relative; height: 6px; border-radius: 3px; background: var(--chip); overflow: hidden; }
+.qc-bar .bt { position: relative; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
 .qc-bar .bt i { position: absolute; top: 0; bottom: 0; }
 .qc-bar .bt .u { left: 0; background: var(--blue); border-radius: 3px; }
 .qc-bar .bt .p { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--muted) 55%, transparent) 0 2px, transparent 2px 4px); }
