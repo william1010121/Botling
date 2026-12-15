@@ -63,7 +63,11 @@ case "$command" in
     chmod 700 "$log_dir"
     (umask 077; touch "$log")
     chmod 600 "$log"
-    if loaded; then launchctl bootout "$domain/$label"; fi
+    if loaded; then
+      launchctl bootout "$domain/$label"
+      # bootout returns before launchd has dropped the job; bootstrap too soon fails with "5: Input/output error".
+      for _ in 1 2 3 4 5 6 7 8 9 10; do loaded || break; sleep 0.5; done
+    fi
     cat >"$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
