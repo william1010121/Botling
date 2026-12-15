@@ -465,8 +465,10 @@ export const SubagentRowView = z.strictObject({
    * handed it off (id `t:<turn>`, titled by the user's message). The left column merges a bot's workers of one job.
    */
   group: z.strictObject({ id: z.string().max(300), title: z.string().max(200) }).optional(),
-  /** Its bot handed it off on a model or effort other than its default for that engine: what it ran with, and the default (the row's icon). */
-  pick: z.strictObject({ ...WorkerChoiceView.shape, default: WorkerChoiceView }).optional(),
+  /** Its bot handed it off on a model or effort other than its default for that engine, or on another engine than the user's default worker (`engine` on both): what it ran with, and the default (the row's icon). */
+  pick: z.strictObject({
+    ...WorkerChoiceView.shape, engine: Engine.optional(), default: z.strictObject({ ...WorkerChoiceView.shape, engine: Engine.optional() }),
+  }).optional(),
   /** A worker on a satellite (R16): the row's host badge (icon + `<machine>/<folder>`) and its offline / gone state. */
   satellite: SatelliteHostView.optional(),
 });

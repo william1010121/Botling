@@ -21,7 +21,7 @@ import { fromPromise } from "../effect/from-promise";
 import type { HeadItem, WorkerDependency } from "../agent/codex";
 import { movedTaskError, type WorkerHost, type WorkerInfo, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
 import type { Engine } from "../heads";
-import { defaultWorkerRoute, workerDefaultFor, workerPick, type WorkerChoice } from "../../contract/worker-default-model";
+import { defaultWorkerRoute, leftDefaultNote, workerDefaultFor, workerPick, type EngineChoice, type WorkerChoice } from "../../contract/worker-default-model";
 import { CHECKPOINT_OUTCOMES, checkpointRefusal, MAX_EVIDENCE } from "./checkpoint-text";
 import { receiptHost, refuseHostHandoff, ROUTE_MODEL_EFFORT, routeHost, type HandoffArgs, type HandoffRequest, type RecoverResult, type WorkerAdapter } from "./adapter";
 import { classifyRun, ENGINE_NAMES, INTERRUPTED_REPORT } from "./classify";
@@ -111,8 +111,14 @@ export interface WorkerCoreOptions {
   note?(note: WorkerNote, text: string): boolean;
 }
 
-/** What a new worker runs with, and whether that is the bot's default (`WorkerCore.choiceReceipt`). */
-export type ChoiceReceipt = WorkerChoice & { usesDefault: boolean; default?: WorkerChoice };
+/**
+ * What a new worker runs with, and whether that is the bot's default (`WorkerCore.choiceReceipt`). Off the default it names
+ * the default it left and says why it matters (`defaultNote`); off the user's default worker's engine it also names that
+ * engine (`engine`, `default.engine`) and the chosen engine's own default (`engineDefault`).
+ */
+export type ChoiceReceipt = WorkerChoice & {
+  engine?: Engine; usesDefault: boolean; default?: WorkerChoice & { engine?: Engine }; engineDefault?: WorkerChoice; defaultNote?: string;
+};
 export interface HandoffResult extends Partial<ChoiceReceipt> { accepted: true; task_id: string; run: number; host?: string } // host: R13 receiptHost
 export interface MessageArgs { task_id?: unknown; run?: unknown; message?: unknown }
 export interface MessageResult { task_id: string; run: number; status: "steered" | "accepted" }
@@ -518,8 +524,23 @@ export class WorkerCore implements WorkerHost {
     if (!preset || !fallback) return {};
     const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
     const used = { model: this.modelId(engine, text(given.model) ?? preset.model), effort: text(given.effort) ?? preset.effort };
+    const userDefault = this.userDefaultWorker();
+    // Another engine than the user's default worker's leaves that default whatever its model (the Math bot's agy workers
+    // ran on agy's own preset under a route to Codex and were told usesDefault: true).
+    if (userDefault && userDefault.engine !== engine) {
+      return { engine, ...used, usesDefault: false, default: userDefault, engineDefault: fallback,
+        defaultNote: leftDefaultNote({ engine, ...used }, userDefault, fallback) };
+    }
     const pick = workerPick(used, fallback);
-    return { ...used, usesDefault: !pick, ...(pick ? { default: pick.default } : {}) };
+    if (!pick) return { ...used, usesDefault: true };
+    return { ...used, usesDefault: false, default: pick.default, defaultNote: leftDefaultNote({ engine, ...used }, { engine, ...pick.default }) };
+  }
+
+  /** The user's default worker: the engine the app's worker route sends a handoff that names none to, on that engine's default; null without a preset. */
+  userDefaultWorker(): EngineChoice | null {
+    const engine = defaultWorkerRoute(this.options.adapters[0]!.engine, this.options.workerRoute?.()).engine;
+    const choice = this.workerDefault(engine);
+    return choice ? { engine, ...choice } : null;
   }
 
   /** The receipt `handoff` gave the worker `taskId` (the same one its row's pick came from); {} when it gave none. */
@@ -590,7 +611,8 @@ export class WorkerCore implements WorkerHost {
     const engine = prepared.engine ?? adapter.engine;
     // A plugin's worker and the component editor are not the bot's choice: no receipt, no pick on its row.
     const receipt: Partial<ChoiceReceipt> = by || kind === "component-editor" ? {} : this.choiceReceipt(engine, prepared.engineData ?? {});
-    const pick = receipt.default ? { model: receipt.model ?? null, effort: receipt.effort ?? null, default: receipt.default } : undefined;
+    const pick = receipt.default
+      ? { ...(receipt.engine ? { engine: receipt.engine } : {}), model: receipt.model ?? null, effort: receipt.effort ?? null, default: receipt.default } : undefined;
     const r: WorkerLedgerRecord = {
       v: 3, id: this.options.newId?.() ?? randomUUID(), engine, adapter: kind, name: request.name, instructions,
       type: request.type, ownerSessionId: this.options.ownerSessionId(), run: 0, status: "new", report: noReport(), conversationId: null,
