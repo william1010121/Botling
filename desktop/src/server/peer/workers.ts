@@ -442,6 +442,7 @@ export class SatelliteWorkers {
         return next;
       },
       note: (note) => this.noted(note),
+      watchRuns: false,
     });
     owner.cores.set(id, core);
     return core;

@@ -92,7 +92,8 @@ export function agentReportNote(input: { engine: Engine; title: string; from: st
  * What an owner does with a note from an agent it owns that another bot runs (app_notify_owner): the <app_worker_note>
  * tail, answered with the agent tags instead of app_send_message.
  */
-export function agentNoteTail(input: { kind: "report" | "question"; host: string; agentId: string }): string {
+export function agentNoteTail(input: { kind: "report" | "question"; host: string; agentId: string; stillRunning?: true }): string {
+  if (input.stillRunning) return `The app sent this, not the agent you own (it runs on ${input.host}): the run is still going with no report yet. Check whether it is alive or stuck (its last activity and step above). If it looks fine, reply with only <no-reply/>; otherwise tell the user in a sentence what is wrong. ${agentTagsHelp(input.agentId)}`;
   return input.kind === "question"
     ? `An agent you own (it runs on ${input.host}) is still at work and asks you this; it is not its final report. Answer it with <agent-message to="${input.agentId}">your answer</agent-message> (your words join its run under way). If only the user can answer, ask the user, then pass their answer on the same way.`
     : `Interim news from an agent you own (it runs on ${input.host}) that is still at work, not its final report. Act on it if it helps now; tell the user only if it matters to them or needs their decision, otherwise reply with only <no-reply/>. ${agentTagsHelp(input.agentId)}`;
