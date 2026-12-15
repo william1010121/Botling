@@ -66,9 +66,33 @@ it("runs the report writer on its own choice, whatever the coordinator named", a
   await handoff({ instructions: "research", group: "T-01", engine: "claude", model: "opus" });
   expect(adapters.claude.runs).toMatchObject([{ model: "opus" }]);
   // Null model and effort: the engine's own worker default.
-  const plain = setup({ ...DEFAULT_REPORT_WRITER });
+  const plain = setup({ engine: "agy", model: null, effort: null });
   await plain.handoff(writerJob("T-02 Q1", { model: "named" }));
   expect(plain.adapters.agy.runs).toMatchObject([{ model: null, effort: undefined }]);
+});
+
+it("runs a bot's writer on Neon Low, on a named Neon variant for one handoff, and on Neon Low for any other name (user decision 2026-12-16)", async () => {
+  const s = setup({ ...DEFAULT_REPORT_WRITER });
+  const low = await s.handoff(writerJob("T-01 Q1"));
+  expect(s.adapters.agy.runs.at(-1)).toMatchObject({ id: low.task_id, model: "gemini-4-neon-low", effort: undefined });
+  s.adapters.agy.end(low.task_id);
+  // The user asks for a better redo: the coordinator names High; a different choice, so a new writer at once.
+  const high = await s.handoff(writerJob("T-01 Q1 redo", { model: " gemini-4-neon-high ", effort: "low" }));
+  expect(high.task_id).not.toBe(low.task_id);
+  expect(high.continued).toBeUndefined();
+  expect(s.adapters.agy.runs.at(-1)).toMatchObject({ id: high.task_id, run: 1, model: "gemini-4-neon-high", effort: undefined });
+  s.adapters.agy.end(high.task_id);
+  // High again within the hour: the same writer goes on.
+  expect(await s.handoff(writerJob("T-01 Q2", { model: "gemini-4-neon-high" }))).toMatchObject({ task_id: high.task_id, run: 2, continued: true });
+  s.adapters.agy.end(high.task_id);
+  // Another engine or model falls back to Neon Low on Antigravity (fail closed, not passed through): a new writer again.
+  const other = await s.handoff(writerJob("T-02 Q1", { engine: "claude", model: "opus" }));
+  expect(other.task_id).not.toBe(high.task_id);
+  expect(s.adapters.claude.runs).toEqual([]);
+  expect(s.adapters.agy.runs.at(-1)).toMatchObject({ id: other.task_id, run: 1, model: "gemini-4-neon-low" });
+  s.adapters.agy.end(other.task_id);
+  // Naming Low is the default: the Low writer goes on.
+  expect(await s.handoff(writerJob("T-02 Q2", { model: "gemini-4-neon-low" }))).toMatchObject({ task_id: other.task_id, run: 2, continued: true });
 });
 
 it("continues the project's writer within the hour, and starts a new one after it", async () => {
@@ -175,8 +199,9 @@ it("starts a new writer when the last one cannot take the job now (its next run 
   expect(three.continued).toBeUndefined();
 });
 
-it("runs a bot's writer on Antigravity with its default model and effort (no setting, user decision 2026-12-15)", () => {
-  expect(DEFAULT_REPORT_WRITER).toEqual({ engine: "agy", model: null, effort: null });
+it("runs a bot's writer on Antigravity, Gemini 4 Neon Low unless a Neon variant is named (no setting, user decisions 2026-12-15, 2026-12-16)", () => {
+  expect(DEFAULT_REPORT_WRITER).toEqual({ engine: "agy", model: "gemini-4-neon-low", effort: null,
+    models: ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"] });
 });
 
 // A Codex coordinator's own Codex workers are made in its session (a task id chosen there); the writer goes through the core.
