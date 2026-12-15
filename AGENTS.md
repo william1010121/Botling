@@ -21,7 +21,7 @@
 - **Adapter:** `main-v3/renderer-adapter.ts`, `adapter-entries.ts`, `adapter-types.ts` turn the server's `protocol` streams back into the `contract` events the renderer expects.
 - Path of one command: renderer (`contract`) → preload → `main/main.ts` → main-v3 adapter / `server-client` → unix socket → `server/` (`protocol`) → Core (`contract`) → `core/bot/*`, `core/agent/*`.
 - **Where a UI-visible feature usually has to be wired:** `Web/src` or `src/renderer` (UI), `src/contract` (command/event type), `src/server/intents` (route), Core (`src/core/server.ts`, `core/bot/*`), and, for a new event, `src/protocol` plus the main-v3 adapter. Chat files have two handlers: `main-v3/content-protocol.ts` first, then the 2.x `chatFile()` in `main/main.ts` for files the server has not indexed.
-- Not live in the app: `core-v5/` (the app, build and CI do not use it); `desktop/src/remote/`, `desktop/web-remote/`, `relay/` (Remote v1, off by default, `docs/remote-v1.md`); `core/main.ts` (the stand-alone core process used only by `botling run` and the stdio test harness).
+- Not live in the app: `desktop/src/remote/`, `desktop/web-remote/`, `relay/` (Remote v1, off by default, `docs/remote-v1.md`); `core/main.ts` (the stand-alone core process used only by `botling run` and the stdio test harness). (`core-v5/` was removed from main on 2026-12-15; it is kept as the tag `archive/core-v5-2026-12-15`.)
 
 ## Desktop app (`desktop/`)
 
