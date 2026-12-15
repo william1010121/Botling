@@ -1232,6 +1232,9 @@ it("fits the frame to what its measurer says, stops content that grows with the 
   expect(fitted).toHaveBeenCalledTimes(1);
   height(500);
   expect(fitted).toHaveBeenCalledTimes(1);
+  // A negative height is no height: nothing is fitted.
+  height(-1);
+  expect(fitted).toHaveBeenCalledTimes(1);
   // Two late images: each growth is followed.
   height(700); height(760);
   expect(frame.style.height).toBe("760px");
