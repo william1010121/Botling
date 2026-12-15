@@ -1343,3 +1343,94 @@ it("keeps each answered question's progress fold apart, drops gone tickets from 
     expect(q(3).querySelector(".pg-live")).toBeNull();
   } finally { dispose(); }
 });
+
+it("draws a live log's repeated numbers as charts, moves them in place as readings come, and keeps the raw log a click away", async () => {
+  const rows = [row("T-01", { assigned: { worker: "Codex", taskId: "job" }, steps: [{ step: "2/4", note: "評估", at: "2026-12-12T00:05:00Z", q: 1 }] })];
+  const handlers = new Map<string, (data: unknown) => void>();
+  const on = (name: string, handler: (data: unknown) => void) => { handlers.set(name, handler); return () => handlers.delete(name); };
+  const { root, dispose } = await mountPanel(rows, () => null, undefined, "project", "2026-12-12T00:10:00Z", { on });
+  const lines = Array.from({ length: 5 }, (_, i) => `2026-12-12 00:0${i}:00 [page ${i + 1}/20] CER 1${i}.5%`);
+  const push = (two: string[]) => handlers.get("live")!({ key: "T-01:1", tail: { lines: two, at: "2026-12-12T00:09:00Z" } });
+  try {
+    // Two lines a push, as the app reads a log: no chart before MIN_POINTS points, the text tail instead.
+    push(lines.slice(0, 2));
+    expect(root.querySelector(".pg-chart")).toBeNull();
+    expect(root.querySelector(".pg-live pre")!.textContent).toBe(lines.slice(0, 2).join("\n"));
+    expect(root.querySelector(".pg-raw")).toBeNull();
+    push(lines.slice(1, 3));
+    const chart = root.querySelector<HTMLElement>('.pg-chart[data-metric="CER"]')!;
+    expect(chart.querySelector(".pg-chart-head .v")!.textContent).toBe("12.5%");
+    expect(chart.querySelector(".pg-chart-head .at")!.textContent).toBe("page 3/20");
+    expect([...chart.querySelectorAll(".pg-y")].map(node => node.textContent)).toEqual(["12.5%", "10.5%"]);
+    expect([...chart.querySelectorAll(".pg-x span")].map(node => node.textContent)).toEqual(["page 1/20", "page 20"]);
+    expect([...chart.querySelectorAll(".pg-hits i")].map(node => node.getAttribute("title")))
+      .toEqual(["page 1/20 · CER 10.5%", "page 2/20 · CER 11.5%", "page 3/20 · CER 12.5%"]);
+    // The next reading moves the same chart: its line, latest value and dot; no date or time became a point or a chart.
+    push(lines.slice(2, 4));
+    expect(root.querySelector('.pg-chart[data-metric="CER"]')).toBe(chart);
+    expect(chart.querySelector(".pg-chart-head .v")!.textContent).toBe("13.5%");
+    expect(chart.querySelectorAll(".pg-hits i")).toHaveLength(4);
+    expect(chart.dataset.count).toBe("4");
+    expect(chart.querySelector(".pg-pt")!.classList.contains("new")).toBe(true);
+    expect([...root.querySelectorAll(".pg-chart")].map(node => (node as HTMLElement).dataset.metric)).toEqual(["CER"]);
+    // The raw log is one click away and stays so across readings; folded, a sparkline with the latest value.
+    root.querySelector<HTMLButtonElement>(".pg-raw")!.click();
+    expect(root.querySelector(".pg-live")!.classList.contains("raw")).toBe(true);
+    push(lines.slice(3, 5));
+    expect(root.querySelector(".pg-live")!.classList.contains("raw")).toBe(true);
+    expect(root.querySelector(".pg-raw")!.getAttribute("aria-pressed")).toBe("true");
+    expect(root.querySelector(".pg-live pre")!.textContent).toBe(lines.slice(3, 5).join("\n"));
+    root.querySelector<HTMLButtonElement>(".pg-line")!.click();
+    expect(root.querySelector(".pg-line .pg-spark b")!.textContent).toBe("14.5%");
+    push([...lines.slice(4), "2026-12-12 00:05:00 [page 6/20] CER 9.5%"]);
+    expect(root.querySelector(".pg-line .pg-spark b")!.textContent).toBe("9.5%");
+    root.querySelector<HTMLButtonElement>(".pg-line")!.click();
+    expect(root.querySelector(".pg-chart .pg-chart-head .v")!.textContent).toBe("9.5%");
+    expect(root.querySelectorAll(".pg-chart .pg-hits i")).toHaveLength(6);
+  } finally { dispose(); }
+});
+
+it("reads the shown ticket's --watch source while its questions are on screen, and asks for an unallowed host only on a click", async () => {
+  const observers: ((entries: { isIntersecting: boolean }[]) => void)[] = [];
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private readonly callback: (entries: { isIntersecting: boolean }[]) => void) { observers.push(callback); }
+    observe() { this.callback([{ isIntersecting: true }]); }
+    disconnect() {}
+  });
+  const rows = [row("T-01", {
+    assigned: { worker: "Codex", taskId: "job" }, steps: [{ step: "2/4", note: "評估", at: "2026-12-12T00:05:00Z", q: 1 }],
+    watch: { source: "ssh:howard-32:~/r/eval.log", q: 1, at: "2026-12-12T00:05:00Z" },
+  })];
+  const approval = { host: "howard-32", command: "# Botling live source: ssh howard-32 tail -c 65536 (read only)", folder: "/p" };
+  let reading: unknown = { source: "ssh:howard-32:~/r/eval.log", status: "approve", progress: null, error: null, readAt: null, approval };
+  const requestApproval = vi.fn(async () => ({ allowed: true }));
+  const lines = (i: number) => [`[page ${i}/20] CER 1${i}.5%`, `[page ${i + 1}/20] CER 1${i + 1}.5%`];
+  const progress = (i: number) => ({ kind: "tail", current: null, total: null, percent: null, detail: "eval_cer.py", lines: lines(i) });
+  const { root, call, dispose } = await mountPanel(rows, method => method === "live" ? { "T-01": reading } : null,
+    undefined, "project", "2026-12-12T00:10:00Z", { requestApproval });
+  try {
+    // The first look runs at once (before the list is in); the next, 5 s on, names the shown ticket.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(call).toHaveBeenCalledWith("live", expect.objectContaining({ botId: "project", ids: ["T-01"] }));
+    // Not allowed yet: a button in the slot, no sheet until it is pressed.
+    expect(requestApproval).not.toHaveBeenCalled();
+    const allow = root.querySelector<HTMLButtonElement>(".pg-live .pg-allow")!;
+    expect(allow.textContent).toBe("允許讀取 howard-32");
+    allow.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requestApproval).toHaveBeenCalledWith(expect.objectContaining({ botId: "project", command: approval.command, folder: "/p" }));
+    // Allowed: each 5 s reading's two lines add to the same chart.
+    for (const i of [1, 2, 3]) {
+      reading = { source: "ssh:howard-32:~/r/eval.log", status: "ok", progress: progress(i), error: null, readAt: Date.parse("2026-12-12T00:09:00Z"), approval: null };
+      await vi.advanceTimersByTimeAsync(5_000);
+    }
+    expect(root.querySelector(".pg-allow")).toBeNull();
+    expect(root.querySelector(".pg-live-head .reading")!.textContent).toBe("eval_cer.py");
+    expect(root.querySelector('.pg-chart[data-metric="CER"] .pg-chart-head .v')!.textContent).toBe("14.5%");
+    expect(root.querySelectorAll('.pg-chart[data-metric="CER"] .pg-hits i')).toHaveLength(4);
+  } finally {
+    dispose();
+    vi.unstubAllGlobals();
+    expect(observers.length).toBeGreaterThan(0);
+  }
+});

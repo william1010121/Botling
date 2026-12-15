@@ -231,6 +231,8 @@ main>.bar { padding: 0 18px; gap: 6px; }
    large and highlighted, the axes labelled with the values as written; the raw log one click away (.pg-raw). */
 .pg-raw { flex: none; width: 26px; height: 26px; padding: 0; display: inline-grid; place-items: center; border-radius: 7px; color: var(--faint); }
 .pg-raw:hover { background: var(--hover); color: var(--text); }
+.pg-allow { flex: none; height: 26px; padding: 0 10px; border-radius: 7px; font-size: 13px; color: var(--purple); border: 1px solid color-mix(in srgb,var(--purple) 35%,transparent); background: color-mix(in srgb,var(--purple) 10%,transparent); }
+.pg-allow:hover { background: color-mix(in srgb,var(--purple) 18%,transparent); }
 .pg-raw[aria-pressed="true"] { color: var(--purple); background: color-mix(in srgb,var(--purple) 12%,transparent); }
 .pg-charts { display: grid; grid-template-columns: repeat(auto-fit,minmax(260px,1fr)); gap: 12px 28px; padding: 12px 14px 10px; }
 .pg-live.raw .pg-charts,.pg-live:not(.raw) .pg-charts~pre { display: none; }
@@ -240,7 +242,7 @@ main>.bar { padding: 0 18px; gap: 6px; }
 .pg-chart-head .at { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .pg-chart-head .v { flex: none; margin-left: auto; font-size: 20px; font-weight: 600; color: var(--purple); font-variant-numeric: tabular-nums; }
 .pg-plot { display: grid; grid-template-columns: auto minmax(0,1fr); grid-template-rows: 86px auto; column-gap: 8px; row-gap: 3px; }
-.pg-yax { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; padding: 0; font: 12.5px/14px "SF Mono",Menlo,monospace; color: var(--faint); }
+.pg-yax { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; font-size: 12.5px; line-height: 14px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .pg-canvas { position: relative; min-width: 0; }
 .pg-canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .pg-canvas .grid { fill: none; stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 4; }

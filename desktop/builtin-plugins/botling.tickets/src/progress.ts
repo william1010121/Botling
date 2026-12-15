@@ -24,6 +24,8 @@ export type LiveTail = Readonly<{
   reading?: string | null;
   /** The most telling number so far, one short phrase (「Paddle CER 10.6%」), shown as the card's 最新 cell. */
   best?: string | null;
+  /** A host the user has not allowed the app to read yet: the slot shows an allow button (it sends `pg-allow`). */
+  approve?: string | null;
 }>;
 
 /** Lines of the live tail the open card shows. */
@@ -222,6 +224,14 @@ function liveHead(key: string, live: LiveTail, charts: boolean, now: number) {
   }
   head.append(el("span", "gap"));
   if (live.at) head.append(agoNode(live.at, now));
+  if (live.approve) {
+    // The panel (web.ts) asks on the app's sheet; nothing is read before the user allows it.
+    const allow = el("button", "pg-allow", "允許讀取 " + live.approve);
+    allow.type = "button";
+    allow.title = "允許 Botling 在工單顯示時唯讀這台主機上的進度檔";
+    allow.onclick = () => allow.dispatchEvent(new CustomEvent("pg-allow", { bubbles: true, detail: key }));
+    head.append(allow);
+  }
   if (charts) {
     const raw = rawKeys.has(key);
     const toggle = el("button", "pg-raw");
@@ -269,7 +279,7 @@ function fillLive(slot: HTMLElement, key: string, live: LiveTail, history: Histo
 
 /** The live slot, or null when the live source says nothing. */
 function liveSlot(key: string, live: LiveTail | null, history: History | null, now: number) {
-  if (!live || (!live.lines.length && !live.reading)) return null;
+  if (!live || (!live.lines.length && !live.reading && !live.approve)) return null;
   const slot = el("div", "pg-live");
   fillLive(slot, key, live, history, now);
   return slot;
@@ -313,7 +323,7 @@ export function patchLive(root: ParentNode, key: string, live: LiveTail | null, 
     body.prepend(area);
   }
   const slot = area.querySelector<HTMLElement>(".pg-live");
-  if (slot && live && (live.lines.length || live.reading)) fillLive(slot, key, live, history, now);
+  if (slot && live && (live.lines.length || live.reading || live.approve)) fillLive(slot, key, live, history, now);
   else put(slot, liveSlot(key, live, history, now), area);
   // The 最新 cell follows the push as well.
   put(area.querySelector(".pg-kv .c-best"), live?.best ? cell("c-best", "最新", live.best) : null, area.querySelector(".pg-kv"));

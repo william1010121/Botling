@@ -11,10 +11,13 @@ const HIT_POINTS = 120;
 
 type Place = { left: number; top: number };
 
-/** Where each point sits, in % of the plot: x over the first x to the axis end (the written end, as page 20 of 20). */
-function places(series: Series): Place[] {
+/**
+ * Where each point sits, in % of the plot: x over the first x to the axis end (the written end, as page 20 of 20, so the
+ * line shows how far the run got), or to the last point (`toEnd` false: the sparkline).
+ */
+function places(series: Series, toEnd = true): Place[] {
   const points = series.points;
-  const x0 = points[0]!.x, x1 = Math.max(points.at(-1)!.x, series.xMax ?? -Infinity);
+  const x0 = points[0]!.x, x1 = Math.max(points.at(-1)!.x, toEnd ? series.xMax ?? -Infinity : -Infinity);
   const ys = points.map(point => point.y);
   const low = Math.min(...ys), high = Math.max(...ys);
   return points.map(point => ({
@@ -128,7 +131,7 @@ export function updateChart(figure: HTMLElement, series: Series, animate = true)
  * dropping those whose series is gone.
  */
 export function syncCharts(box: HTMLElement, list: readonly Series[]) {
-  const old = new Map([...box.children].map(node => [(node as HTMLElement).dataset.metric, node as HTMLElement]));
+  const old = new Map([...box.children].map(node => [(node as HTMLElement).dataset.metric ?? "", node as HTMLElement] as const));
   list.forEach((series, i) => {
     const figure = old.get(series.name);
     old.delete(series.name);
@@ -148,7 +151,7 @@ export function spark(series: Series) {
   svg.setAttribute("aria-hidden", "true");
   const path = document.createElementNS(SVG, "path");
   path.setAttribute("vector-effect", "non-scaling-stroke");
-  path.setAttribute("d", lineOf(places(series)));
+  path.setAttribute("d", lineOf(places(series, false)));
   svg.append(path);
   const latest = series.points.at(-1)!;
   node.append(svg, el("span", "name", series.name), el("b", "", latest.yText));
