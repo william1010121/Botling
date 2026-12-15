@@ -113,6 +113,8 @@ function expandHtml(label: string, mount: () => HTMLElement | null): void {
 
 function showHtml(card: HTMLElement, name: string, info: ComponentInfo, key: string, title: string, html: string | null, bad: (() => HTMLButtonElement) | null): void {
   if (!card.isConnected) return;
+  // A failed read must not pin the error frame across streamed redraws. Keep pending and loaded cards stable.
+  if (!html) inlineVisualKeys.delete(card);
   const data = JSON.stringify({ title, html });
   const component = componentElement(name, info, data, null, key);
   const frame = component?.querySelector("iframe");
