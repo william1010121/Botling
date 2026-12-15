@@ -19,6 +19,8 @@ import { hostKind, type ApprovalAnswerer, type HostFacts, type StartupHost } fro
 import type { BackgroundKind } from "../background-tasks";
 import type { Bot, Status } from "../bot";
 import { COMPONENT_USAGE_TOOL, LIST_MODELS_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
+import { HTML_PREVIEW_TOOL } from "../../contract/html-render";
+import { RESEARCH_TICKETS_FOLDER } from "../../contract/research-tickets";
 import { isBrowserTool } from "../../browser-bot";
 import { runBrowserTool } from "../browser-tools";
 import { CallInWorkBook, type CallInRelay, type TurnEnd } from "../call-in-work";
@@ -405,8 +407,24 @@ export class BotWorkers {
     if (name === LIST_MODELS_TOOL) return this.routedTools.models(args, caller, to => workerDefaultFor(this.engine, route(), to, workerPreset(to, this.presets)));
     if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller, readOnly: !!this.owner.profile.workflow });
     if (name === COMPONENT_USAGE_TOOL) return this.componentUsage(args, caller);
+    if (name === HTML_PREVIEW_TOOL && caller === "worker") return this.workerPreview(args);
     if (!isBrowserTool(name)) throw new Error(`Unknown app tool ${name}.`);
     return runBrowserTool(name, args, { botId: this.owner.profile.id, folder: this.owner.profile.folder });
+  }
+
+  /**
+   * A worker's html_preview (2026-12-15: a ticket worker checks its report cards as it draws them). It only draws: nothing is
+   * attached to a reply, so no turn has to be current. Files come from the same places as the coordinator's, plus the
+   * project's research tickets, whose report cards a worker writes.
+   */
+  private async workerPreview(args: Record<string, unknown>): Promise<unknown> {
+    const { previewChatHtml } = await import("../app-tools/html-preview");
+    const project = this.profile.folder;
+    const workspace = args.file === undefined ? undefined : {
+      project, artifacts: this.ctx.paths.artifacts, worktree: this.owner.options.worktree?.()?.cwd,
+      shared: [join(project, RESEARCH_TICKETS_FOLDER)],
+    };
+    return previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", () => !this.shuttingDown, workspace, this.options.bundledSkillsRoot);
   }
 
   /** app_component_usage: list available components (when name is omitted, "" or "*"), or return one component's whole usage (its about.md). */

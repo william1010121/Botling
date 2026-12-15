@@ -10,6 +10,7 @@ import { captureHtmlPreview } from "../../src/core/app-tools/html-preview-browse
 import type { Bot } from "../../src/core/bot";
 import { BotContext } from "../../src/core/bot/context";
 import { BotHead } from "../../src/core/bot/head";
+import { BotWorkers } from "../../src/core/bot/workers";
 import type { AgentHead, BotOptions, Turn } from "../../src/core/bot/types";
 import { tempDir } from "../helpers";
 import { fake } from "../helpers/typed-fakes";
@@ -60,6 +61,53 @@ function coordinator(root: string, directory = folder(), worktree?: string, bund
       { title: "Local", requestId: "chart", height: 1, ...args }, "coordinator"),
   };
 }
+
+/** One of the bot's app-managed workers calling html_preview (workers.ts `workerPreview`), as every engine hands it to the bot. */
+function worker(root: string, worktree?: string) {
+  const options = fake<BotOptions>({
+    htmlPreviewTheme: () => "light",
+    profile: fake<BotOptions["profile"]>({ folder: root, memoryPath: ".bot/memory.md", role: "project" }),
+    worktree: () => worktree ? { cwd: worktree, addDirs: [] } : null,
+  });
+  const host = fake<Bot>({ options, shuttingDown: false });
+  host.owner = host;
+  const workers = new BotWorkers(host, new BotContext(host));
+  vi.mocked(captureHtmlPreview).mockResolvedValue({ contentHeight: 90, screenshotHeight: 90, png: Buffer.alloc(1) });
+  return {
+    preview: (args: Record<string, unknown>) => workers.botTool("html_preview", args, "worker"),
+    render: (args: Record<string, unknown>) => workers.botTool("html_render", { title: "Card", requestId: "card", ...args }, "worker"),
+  };
+}
+
+it("lets a worker preview its research-ticket cards under .bot/tickets, and nothing else hidden there (2026-12-15)", async () => {
+  const project = folder();
+  const cards = join(project, ".bot/tickets/T-07/cards");
+  mkdirSync(cards, { recursive: true });
+  writeFileSync(join(cards, "kpi.html"), "<p>Kept 13 GB</p>");
+  for (const tree of [undefined, folder()]) {
+    vi.mocked(captureHtmlPreview).mockClear();
+    const tools = worker(project, tree);
+    await tools.preview({ file: join(cards, "kpi.html") });
+    expect(vi.mocked(captureHtmlPreview).mock.lastCall?.[0]).toBe(renderDocument("<p>Kept 13 GB</p>"));
+    expect(vi.mocked(captureHtmlPreview).mock.lastCall?.[1]).toBe("light");
+  }
+  const tools = worker(project);
+  // The rest of .bot, a hidden folder inside the tickets and a protected name stay out of reach.
+  for (const dir of [".bot", ".bot/tickets/T-07/.hidden", ".bot/tickets/T-07/credentials"]) {
+    mkdirSync(join(project, dir), { recursive: true });
+    writeFileSync(join(project, dir, "x.html"), "<p>private</p>");
+  }
+  vi.mocked(captureHtmlPreview).mockClear();
+  for (const dir of [".bot", ".bot/tickets/T-07/.hidden", ".bot/tickets/T-07/credentials"]) {
+    await expect(tools.preview({ file: join(project, dir, "x.html") })).rejects.toThrow(/unavailable/);
+  }
+  // A worker only previews: it has no reply to attach a card to.
+  await expect(tools.render({ html: "<p>x</p>" })).rejects.toThrow(/Unknown app tool/);
+  expect(captureHtmlPreview).not.toHaveBeenCalled();
+  // The coordinator's own preview did not gain the tickets folder.
+  await expect(coordinator(project).preview({ file: join(cards, "kpi.html") })).rejects.toThrow(/unavailable/);
+  expect(captureHtmlPreview).not.toHaveBeenCalled();
+});
 
 it("previews an absolute HTML file from the calling bot's folder", async () => {
   const root = folder();

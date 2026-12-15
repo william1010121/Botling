@@ -1,8 +1,8 @@
 // The app tools, defined once (provider-layer plan 4.1). A coordinator steers its workers and the app through these
 // tools: app_handoff, app_send_message, app_cancel_task, the report tools (app_task_checkpoint, app_reconcile_report),
 // routines (app_routines, every engine) and monitors. A worker gets one tool of its own, app_notify_owner (`workerAppTools`): a note to the bot that
-// started it while it keeps working. Coordinators and workers alike get the browser tools; the Note tools (app_note_*)
-// go to every coordinator, their three read tools to workers too. Each engine gets them over its own transport: Claude's in-process MCP server (head.ts
+// started it while it keeps working. Coordinators and workers alike get the browser tools and html_preview (a worker's form
+// names no html_render); the Note tools (app_note_*) go to every coordinator, their three read tools to workers too. Each engine gets them over its own transport: Claude's in-process MCP server (head.ts
 // `appMcp`) and the agy bridge (agy-mcp.ts `AgyMcpBridge.tools`) take MCP tools, Codex takes dynamic tools on
 // `thread/start` (codex.ts `MANAGED_TOOLS`).
 //
@@ -151,14 +151,18 @@ interface AppToolDef { name: AppToolName; forms: Partial<Record<AppToolProvider,
 /** The routines detail only Claude's description of app_routines has (the other engines' prompts keep it: prompt-arch/words.ts `routinesRule`). */
 const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a sub bot's: .bot/sub-bots/<id>/routines.cron), one per line: \"minute hour day month weekday Name: prompt or @file\"; this tool lists, pauses and cancels them too. A script you start wakes you by appending \"@once Alert: what happened\" to that file; kind=watch is the line \"*/10 * * * * Name: !command\". More: the app-actions skill (botling.note).";
 
-const htmlLayout = [
-  `The chat frame is as wide as the reply's text column (about 360px on phones, up to about ${HTML_COLUMN_WIDEST}px on the board); ` +
-    `html_preview previews at ${HTML_PREVIEW_WIDTH}px. Leave html/body and the outer element transparent with no outer card, border, banner title, or side padding.`,
+/** How a card lays out, wherever it is drawn (Chat or a ticket report): every sentence after the one about the frame's width. */
+const htmlCardLayout = [
+  "Leave html/body and the outer element transparent with no outer card, border, banner title, or side padding.",
   "Do not cap the width or center the outer element.",
   "Use fluid widths and fixed pixel plot heights. Let content set the page height. Avoid vh and height:100%. Avoid scaling a fixed viewBox to width. Keep labels readable at 13–16px.",
   "Use theme vars " +
     "--fg, --fg-2, --fg-3, --surface, --border, --grid, --axis, --popover, --c1…--c8, --pos, --neg, --warn, --r, --font, --mono.",
 ].join(" ");
+const htmlLayout = `The chat frame is as wide as the reply's text column (about 360px on phones, up to about ${HTML_COLUMN_WIDEST}px on the board); ` +
+  `html_preview previews at ${HTML_PREVIEW_WIDTH}px. ${htmlCardLayout}`;
+/** The same layout for a worker, which draws no chat card: its cards sit in a text column such as a ticket report's. */
+const htmlWorkerLayout = `A card is as wide as the text column it is placed in; html_preview previews at ${HTML_PREVIEW_WIDTH}px. ${htmlCardLayout}`;
 const htmlSource = "Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. ";
 /**
  * html_preview per engine: one shared text plus how that engine gets the PNG (CS-18: each sentence only where it holds).
@@ -176,6 +180,18 @@ const htmlPreviewForm = (engine: AppToolProvider): ToolForm => ({
     `The preview width is fixed at ${HTML_PREVIEW_WIDTH}px; there is no width argument. ` +
     "Returns the tallest 728px contentHeight, each state's height and console diagnostics. " +
     htmlPreviewImage[engine] + htmlSource + htmlLayout,
+  params: ["html", "file"],
+});
+/**
+ * html_preview as an app-managed worker has it (user decision 2026-12-15: ticket workers draw and check report cards as the
+ * chat does). Workers have no html_render, so nothing here names it (CS-18); the measurements and image are the coordinator's.
+ */
+const htmlPreviewWorkerForm = (engine: AppToolProvider): ToolForm => ({
+  description: "Preview offline HTML or SVG as the app draws it, such as a card file you are writing. Inspect the PNG and fix warnings. " +
+    "Captures every tab once at 728px (up to 12 states) and checks each at 360px. " +
+    `The preview width is fixed at ${HTML_PREVIEW_WIDTH}px; there is no width argument. ` +
+    "Returns the tallest 728px contentHeight, each state's height and console diagnostics. " +
+    htmlPreviewImage[engine] + htmlSource + htmlWorkerLayout,
   params: ["html", "file"],
 });
 const htmlRenderForm: ToolForm = {
@@ -427,11 +443,18 @@ export function supportsHtmlReplies(provider: AppToolProvider): boolean {
   return HTML_VISUAL_TOOLS.every(name => PROVIDER_TOOLS[provider].includes(name));
 }
 
-/** The tools an app-managed worker gets (never a coordinator): app_notify_owner, the browser tools and the Note read tools. */
-export const WORKER_APP_TOOLS: readonly AppToolName[] = ["app_notify_owner", ...BROWSER_TOOL_NAMES, ...NOTE_READ_TOOL_NAMES];
+/**
+ * The tools an app-managed worker gets (never a coordinator): app_notify_owner, the browser tools, the Note read tools and
+ * html_preview in its worker form (2026-12-15: a ticket worker checks its report cards as it draws them; html_render stays the coordinator's).
+ */
+export const WORKER_APP_TOOLS: readonly AppToolName[] = ["app_notify_owner", ...BROWSER_TOOL_NAMES, ...NOTE_READ_TOOL_NAMES, HTML_PREVIEW_TOOL];
+/** A worker's own form of a tool, where it differs from the coordinator's. */
+const WORKER_FORMS: Partial<Record<AppToolName, Record<AppToolProvider, ToolForm>>> = {
+  [HTML_PREVIEW_TOOL]: { claude: htmlPreviewWorkerForm("claude"), codex: htmlPreviewWorkerForm("codex"), agy: htmlPreviewWorkerForm("agy") },
+};
 
-const render = (provider: AppToolProvider, names: readonly AppToolName[], options: AppToolOptions): McpTool[] => names.map((name) => {
-  const form = APP_TOOLS.find((tool) => tool.name === name)!.forms[provider];
+const render = (provider: AppToolProvider, names: readonly AppToolName[], options: AppToolOptions, worker = false): McpTool[] => names.map((name) => {
+  const form = (worker ? WORKER_FORMS[name]?.[provider] : undefined) ?? APP_TOOLS.find((tool) => tool.name === name)!.forms[provider];
   if (!form) throw new Error(`${provider} has no form of ${name}`);
   // R13: `host` (and the places sentence) only for a head that may name one now (CS-18); off, the tool is as before.
   const params = options.satellites ? form.params : form.params.filter((param) => param !== "host");
@@ -483,7 +506,7 @@ export function appTools(provider: AppToolProvider, options: AppToolOptions = {}
 
 /** The tools a provider's app-managed worker gets, as MCP lists them (Claude's worker `appMcp`, the agy worker bridge). */
 export function workerAppTools(provider: AppToolProvider): McpTool[] {
-  return render(provider, WORKER_APP_TOOLS, {});
+  return render(provider, WORKER_APP_TOOLS, {}, true);
 }
 
 /** The same tools in Codex's dynamic-tool form. */

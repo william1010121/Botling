@@ -10,15 +10,40 @@ import { DELEGATION_CAPS, delegationPolicy } from "../prompts/delegation";
 import type { AppLanguage, CommandTool, HeadsSettings, ResultPublishing } from "./types";
 export { DELEGATION_CAPS, delegationPolicy };
 
+// The visual mode's sentences, shared by Chat's visual replies and the research-ticket report (user decision 2026-12-15: a
+// ticket worker gets the same visual mode Chat gets). Each rule below joins them; a sentence that names a tool or a part only
+// one surface has stays in that rule alone (CS-18).
+const visualTables = (cards: string) =>
+  `Put numbers, comparisons, flows and timelines in ${cards} rather than Markdown tables, even when a table would do; a table inside a card is fine.`;
+const VISUAL_FREE_FORM = "Design layout and style freely to fit the content.";
+const VISUAL_THEME = "Take colors from the theme variables so each card reads in both light and dark; never hard-code a page background.";
+const VISUAL_CODE_IN_TEXT = "keep code and commands in text so they can be copied.";
+
 /** Per-turn, so an already running session can change modes without replacing its system prompt. */
 export const GRAPHIC_REPLY_RULE = [
   "For this reply only, when html_render is available: the user turned on visual replies, and this note overrides the reply rules about tables and charts.",
-  "Put numbers, comparisons, flows and timelines in html_render cards rather than Markdown tables, even when a table would do; a table inside a card is fine.",
+  visualTables("html_render cards"),
   'The form is yours: as many html_render cards as the content needs, each on its own <render id="ID"/> line wherever it helps,',
-  "or the whole reply as one card. Design layout and style freely to fit the content.",
-  "Take colors from the theme variables so each card reads in both light and dark; never hard-code a page background.",
+  `or the whole reply as one card. ${VISUAL_FREE_FORM}`,
+  VISUAL_THEME,
   '<link rel="stylesheet" href="botling-kit.css"> is an optional toolbox (theme variables, CSS-only tabs, ready parts), never a template: mix it with your own CSS or skip it.',
-  "Check each card with html_preview before html_render. A decision still ends with a <choices> block in text; keep code and commands in text so they can be copied.",
+  `Check each card with html_preview before html_render. A decision still ends with a <choices> block in text; ${VISUAL_CODE_IN_TEXT}`,
+].join(" ");
+
+/**
+ * The same visual mode for a research-ticket report, always on for report work rather than following Chat's visual-replies
+ * switch (the user reads a report in the tickets tab, not as a reply, and wants its numbers drawn). The tickets skill
+ * (builtin-plugins/botling.tickets/skills/research-tickets/SKILL.md) carries it word for word; a test holds the two together.
+ * A report card is a file drawn without scripts and without botling-kit.css, so those sentences stay Chat's.
+ */
+export const GRAPHIC_REPORT_RULE = [
+  "The report is drawn like a Chat reply with visual replies on.",
+  visualTables("cards"),
+  'The form is yours: as many cards as the content needs, each a file cards/NAME.html on its own <render file="cards/NAME.html"/> line wherever it helps.',
+  VISUAL_FREE_FORM,
+  VISUAL_THEME,
+  "A report card is one file drawn without scripts: inline <style> and SVG, images only as data: URLs.",
+  `When html_preview is available, check each card with it as you draw it (file: the card's absolute path), then the whole report with report --preview. Outside the cards, ${VISUAL_CODE_IN_TEXT}`,
 ].join(" ");
 
 /** `AppLanguage.promptName`: its name as bots are told it. */
