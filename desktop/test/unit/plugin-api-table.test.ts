@@ -131,7 +131,8 @@ describe("the areas (one table file and one handler file each)", () => {
   const areas = Object.keys(PLUGIN_API_AREAS);
 
   it("has an area for every host area of app-features.ts, and no other", () => {
-    const hostAreas = FEATURE_AREAS.filter((area) => area.side === "host").map((area) => area.id.replace(/^api\./, ""));
+    // api.tickets.* are the tickets plugin's own methods, answered in requests.ts, not rows of this table.
+    const hostAreas = FEATURE_AREAS.filter((area) => area.side === "host" && area.id !== "api.tickets").map((area) => area.id.replace(/^api\./, ""));
     expect([...areas].sort()).toEqual([...hostAreas].sort());
   });
 

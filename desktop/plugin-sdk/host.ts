@@ -25,3 +25,4 @@ export type {
   WorkspaceChange,
 } from "../../Web/host/src/api";
 export type { ApiArgs, ApiMethodName, ApiParams, ApiResult } from "../../Web/host/src/api-table";
+export type { LiveProgress, LiveReading } from "./live-source";
