@@ -7,7 +7,7 @@ import { join } from "node:path";
 const gate = vi.hoisted(() => ({ workers: true }));
 vi.mock("../../src/core/agent/agy-capabilities", () => ({ agyWorkerRuntimeEnabled: () => gate.workers }));
 import { AgyAcpHead, AGY_REPLY_REMINDER } from "../../src/core/agent/agy-acp-head";
-import { CodexSession, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
+import { CodexHead, CodexSession, CodexThreads, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
 import { GRAPHIC_REPLY_RULE } from "../../src/core/prompt-arch/words";
 import { ruleAsNote } from "../../src/core/prompt-arch/notes";
 import { Bot } from "../../src/core/bot";
@@ -99,6 +99,13 @@ describe("Codex report turn", () => {
     expect(output.reply_rule).toBe(RULE);
     expect(output).toMatchObject({ status: "failed" });
     expect(turns).toEqual([expect.objectContaining({ kind: "backgroundTurn", graphicMode: true })]);
+  });
+
+  it("CodexHead hands the bot's hook to its session (the session reads it, not a copy taken at start)", () => {
+    const hook = () => true;
+    const head = new CodexHead({ command: "never-spawned", cwd: "/tmp/bot", sessionId: "s", resume: false, threads: new CodexThreads(tempDir("graphic-codex-threads")),
+      instructions: "", workerInstructions: null, graphicMode: hook }, { onItem() {}, onExit() {} });
+    expect(head.session.config.graphicMode).toBe(hook);
   });
 
   it("graphic mode off, or no hook: the output is the plain report, no mark", () => {
