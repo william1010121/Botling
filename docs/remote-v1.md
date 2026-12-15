@@ -197,6 +197,27 @@ node out/remote/agent.cjs devices | revoke <device id>
 `init` accepts only `wss://` or `ws://` to loopback. Nothing starts the agent or the relay automatically; no
 setting enables them.
 
+### Start the agent on its own (macOS, launchd)
+
+`desktop/scripts/remote-agent.sh` keeps `agent.cjs run` going as a launchd user agent (`com.botling.remote-agent`,
+`~/Library/LaunchAgents/com.botling.remote-agent.plist`, `gui/$UID`, `RunAtLoad` + `KeepAlive`, restarts at most
+every 10 s). The app is not involved: it does not start, stop or watch the agent.
+
+```sh
+cd desktop && npm run build                       # out/remote/agent.cjs (the app's copy is inside app.asar; node can't read it)
+D="$HOME/Library/Application Support/Botling 3/server"   # the packaged app's botlingd folder
+node out/remote/agent.cjs init --server-data "$D" --name "Studio Mac" --relay wss://<relay>/ws   # once
+scripts/remote-agent.sh install                   # writes the plist and loads it (replaces an installed copy)
+scripts/remote-agent.sh status [--lines 50]       # loaded / running (pid, last exit) and the log's tail
+scripts/remote-agent.sh uninstall                 # unloads it and removes the plist; log and devices stay
+```
+
+`install` takes `--server-data <dir>` (`$BOTLING_SERVER_DATA_DIR`), `--agent <agent.cjs>` (`$BOTLING_REMOTE_AGENT`,
+default this checkout's `out/remote/agent.cjs`) and `--node <node>` (`$BOTLING_REMOTE_NODE`, default `node` on PATH;
+Node ≥ 22.13 for `node:sqlite`), writes them as absolute paths, and refuses until `init` has written
+`<server data>/remote-v1/host.json`. Output goes to `~/Library/Logs/Botling/remote-agent.log` (0600, folder 0700).
+After a rebuild, `launchctl kickstart -k gui/$UID/com.botling.remote-agent` restarts the agent on the new file.
+
 ## Tests
 
 | file | covers |
