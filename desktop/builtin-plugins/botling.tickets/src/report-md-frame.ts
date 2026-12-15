@@ -1,8 +1,8 @@
 // The Markdown report (report.md and its cards) drawn as a reply in the chat is: the chat's own Markdown (Web/src/markdown.ts,
 // with its CJK bold rule, chips and tables) and its CSS, and each card where its line is, with the chat's html_render
-// defaults (theme variables, light and dark). It goes in the same scriptless frame as report.html (report-frame.ts): one
-// document, cleaned by the same rules, under the same policy. A card cannot be a frame of its own there (no script could
-// size it), so each is a declarative shadow root: its styles stay its own and it is as tall as what it holds.
+// defaults (theme variables, light and dark). It goes in the same frame as report.html (report-frame.ts): one document,
+// cleaned by the same rules, under the same policy (no script but the frame's own measurer). A card is not a frame of its
+// own there, but a declarative shadow root: its styles stay its own and it is as tall as what it holds.
 import type MarkdownIt from "markdown-it";
 import { createMarkdown } from "../../../../Web/src/markdown";
 import { HTML_RENDER_BASE_STYLE } from "../../../src/contract/html-render-style";
@@ -10,7 +10,7 @@ import chatPage from "../../../../Web/src/chat/01-page-and-messages.css";
 import chatCards from "../../../../Web/src/chat/06-markdown-cards.css";
 import tokens from "tickets-theme";
 import { CARD_NAME, reportRules } from "./report-md";
-import { CSP, type ReportMarks, cleanDocument, markStyle } from "./report-frame";
+import { type ReportMarks, cleanDocument, markStyle, reportHead } from "./report-frame";
 import { declarationOf, frameTokens, pickRules, scopeCardCss } from "./report-css";
 
 const escape = (text: string) => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
@@ -154,10 +154,7 @@ export function reportMdDocument(text: string, cards: ReadonlyMap<string, string
       slot.append(root);
     } else slot.replaceWith(missingNote(doc, `cards/${name}.html`));
   }
-  return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${CSP}">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>${reportMdCss()}</style>${markStyle(marks)}</head>${doc.body.outerHTML}</html>`;
+  return `<!doctype html><html lang="zh-Hant"><head>${reportHead()}<style>${reportMdCss()}</style>${markStyle(marks)}</head>${doc.body.outerHTML}</html>`;
 }
 
 /** A Markdown report as the host sends it (store.ts `ReportMd`). */

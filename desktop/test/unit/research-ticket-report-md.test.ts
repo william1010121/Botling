@@ -9,7 +9,7 @@ import { beforeAll, expect, it, vi } from "vitest";
 import { desktop, tempDir } from "../helpers";
 import { cssBlocks, frameTokens, pickRules, scopeCardCss } from "../../builtin-plugins/botling.tickets/src/report-css";
 import { sectionTitles } from "../../builtin-plugins/botling.tickets/src/qa";
-import { reportFrame, jumpTo } from "../../builtin-plugins/botling.tickets/src/report-frame";
+import { CSP, FIT_SCRIPT, reportFrame } from "../../builtin-plugins/botling.tickets/src/report-frame";
 
 type Frame = typeof import("../../builtin-plugins/botling.tickets/src/report-md-frame");
 let frame: Frame;
@@ -50,11 +50,15 @@ it("cleans every card as the report frame cleans report.html and keeps the frame
   const text = "## 結果 {#s1}\n\n<render file=\"cards/bad.html\"/>\n\n<script>alert(1)</script> <img src=x onerror=alert(1)>\n";
   const html = frame.reportMdDocument(text, new Map([["bad", hostile]]));
   const node = reportFrame("", [], html);
-  expect(node.getAttribute("sandbox")).toBe("");
+  // Scripts only (an opaque origin, never same origin); the policy runs the frame's measurer and nothing of the report's.
+  expect(node.getAttribute("sandbox")).toBe("allow-scripts");
   expect(node.srcdoc).toBe(html);
   const doc = parse(html);
   const csp = doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content")?.split("; ");
   expect(csp).toEqual(expect.arrayContaining(["default-src 'none'", "frame-src 'none'", "form-action 'none'", "img-src data:"]));
+  expect(doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content")).toBe(CSP);
+  expect([...doc.querySelectorAll("script")].map(script => script.textContent)).toEqual([FIT_SCRIPT]);
+  expect(html).not.toContain("leak");
   // The report's own Markdown shows raw HTML as text.
   expect(doc.querySelector("main script, main img")).toBeNull();
   expect(doc.querySelector("main")?.textContent).toContain("<script>alert(1)</script>");
@@ -245,10 +249,11 @@ it("reads a Markdown report and asks again only for cards whose hash changed", a
 });
 
 it("jumps to a Markdown section as to a report.html one", () => {
-  const node = reportFrame("", [], frame.reportMdDocument("## 一 {#s1}\n\n文字\n", new Map()));
-  document.body.append(node);
-  const location = { href: "" };
-  Object.defineProperty(node, "contentWindow", { value: { location } });
-  expect(jumpTo(node, "s1", next => next())).toBe(true);
-  expect(location.href).toBe("about:srcdoc#s1");
+  const html = frame.reportMdDocument("## 一 {#s1}\n\n文字\n", new Map());
+  const doc = parse(html);
+  // The section the measurer looks up by id, the measurer itself, and the outline it sets.
+  expect(doc.querySelector("section#s1.report-section")).not.toBeNull();
+  expect([...doc.querySelectorAll("script")].map(script => script.textContent)).toEqual([FIT_SCRIPT]);
+  expect(FIT_SCRIPT).toContain("getElementById(d.id)");
+  expect(doc.querySelector("style[data-ticket-marks]")?.textContent).toContain(":target,[data-ticket-hit]{outline");
 });

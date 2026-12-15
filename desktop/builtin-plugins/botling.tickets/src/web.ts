@@ -5,7 +5,7 @@ import { menus } from "./menu";
 import { type Place, foldMemory, placeMemory, progressMemory } from "./memory";
 import { tickProgress } from "./progress";
 import { liveView } from "./live-view";
-import { jumpTo, reportFrame } from "./report-frame";
+import { type ReportView, reportFrame, watchReport } from "./report-frame";
 import { type CardCache, loadReport } from "./report-md-frame";
 import { button, divider, el, gap, heading, icon, ident, separator, stateLabel, stamp, svgIcon } from "./dom";
 import { drawQa, questionDelivery, questionsOf, reportMarks, sectionItems, stageOf, stateItems } from "./qa";
@@ -63,6 +63,8 @@ export function activate(ccb: Ccb) {
     // `quote` was the first question's bubble; the questions now sit in the page and scroll with it.
     const scroll = { top: 0, quote: 0 };
     let navigated = false, saved: Place | null = null;
+    // A stored scroll offset still to reach (restoreScroll), and the shown report frame's sizing and jumps.
+    let restoring: number | null = null, view: ReportView | null = null;
     const place = placeMemory(ccb.storage, botId, () => ({ id: selected, focus, reading, top: Math.round(scroll.top), quote: Math.round(scroll.quote) }));
     const placeRead = place.read.then(stored => {
       saved = stored;
@@ -130,6 +132,7 @@ export function activate(ccb: Ccb) {
       input.value = draft().text;
       status.textContent = "";
       messages.scrollTop = scroll.top = scroll.quote = 0;
+      restoring = null;
     }
 
     /** Opens the stored place once: its ticket if it still exists, else that view's default. Returns whether one was stored. */
@@ -144,6 +147,8 @@ export function activate(ccb: Ccb) {
 
     function restoreScroll() {
       messages.scrollTop = scroll.top;
+      // Taken again each time the report's frame grows, until the user scrolls, presses or picks something.
+      restoring = scroll.top || null;
       list.querySelector("[aria-current=true]")?.scrollIntoView?.({ block: "nearest" });
     }
 
@@ -374,24 +379,19 @@ export function activate(ccb: Ccb) {
     }
 
     function jump(section: string) {
-      showReport();
-      jumpTo(report.querySelector("iframe"), section);
+      restoring = null;
+      view?.jump(section);
     }
 
-    // The report frame is one view tall below the questions. Until the page is scrolled to its end (or the frame's top
-    // reached the view's top), a wheel over the frame scrolls the page, not the report inside it; a click brings it up.
-    function holdReport() {
-      const frame = report.querySelector("iframe");
-      if (!frame) return report.classList.remove("held");
-      const atEnd = messages.scrollTop + messages.clientHeight >= messages.scrollHeight - 2;
-      const atTop = frame.getBoundingClientRect().top <= messages.getBoundingClientRect().top + 1;
-      report.classList.toggle("held", !atEnd && !atTop);
+    /** The report's frame, as tall as its content (report-frame.ts `watchReport`): the page is the one scroll area. */
+    function showFrame(frame: HTMLIFrameElement) {
+      view?.stop();
+      // A redrawn report (a new answer's marks) starts as tall as the one it replaces: the page keeps the reader's place.
+      const old = report.querySelector("iframe")?.style.height;
+      if (old) frame.style.height = old;
+      view = watchReport(frame, messages, () => { if (restoring !== null) messages.scrollTop = restoring; });
+      report.replaceChildren(frame);
     }
-    function showReport() {
-      messages.scrollTo?.({ top: messages.scrollHeight, behavior: "smooth" });
-      holdReport();
-    }
-    report.onclick = () => { if (report.classList.contains("held")) showReport(); };
 
     function drawReportHead(ticket: TicketRow) {
       const title = el("span", "line report-title");
@@ -512,7 +512,6 @@ export function activate(ccb: Ccb) {
       else composer.prepend(status);
       drawComposer();
       menu.render();
-      holdReport();
       place.remember();
     }
 
@@ -549,8 +548,8 @@ export function activate(ccb: Ccb) {
           // Read the marks after the await: a poll may have brought a newer answer for this ticket meanwhile.
           const marks = reportMarks(current() ?? ticket), marked = JSON.stringify(marks), key = loaded?.key ?? null;
           if (key !== reportKey || marked !== reportMarked) {
-            report.replaceChildren(loaded ? reportFrame(loaded.source, marks, loaded.srcdoc(marks)) : el("p", "no-report", "找不到已附上的報告。"));
-            holdReport();
+            if (loaded) showFrame(reportFrame(loaded.source, marks, loaded.srcdoc(marks)));
+            else report.replaceChildren(el("p", "no-report", "找不到已附上的報告。"));
             const titled = key !== reportKey;
             reportSource = loaded?.source ?? null;
             reportKey = key;
@@ -689,9 +688,14 @@ export function activate(ccb: Ccb) {
       });
     }
 
-    for (const type of ["pointerdown", "keydown", "wheel"]) shell.addEventListener(type, () => { if (loaded) navigated = true; }, true);
+    for (const type of ["pointerdown", "keydown", "wheel"]) shell.addEventListener(type, () => { if (loaded) navigated = true; restoring = null; }, true);
     // Only a scroll the user makes moves the kept offsets: a hidden or redrawn panel reads 0 and must not store that.
-    messages.onscroll = () => { scroll.top = messages.scrollTop; place.remember(); holdReport(); };
+    // A stored offset the page cannot reach yet (the report is still loading) is not a scroll the user made.
+    messages.onscroll = () => {
+      if (restoring !== null && messages.scrollTop < restoring) return;
+      scroll.top = messages.scrollTop;
+      place.remember();
+    };
     input.oninput = () => { drafts.set(selected, { ...draft(), text: input.value }); resizeInput(); };
     input.onkeydown = event => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
@@ -710,7 +714,6 @@ export function activate(ccb: Ccb) {
       }
       menu.place();
       resizeInput();
-      holdReport();
     }
     window.addEventListener("resize", resize);
     draw();
@@ -730,6 +733,7 @@ export function activate(ccb: Ccb) {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", shown);
       lives.dispose();
+      view?.stop();
       window.removeEventListener("resize", resize);
       menu.dispose();
       root.replaceChildren();

@@ -345,3 +345,10 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
 ## L-038 · A new or changed plugin declaration updates every test row, golden and pinned expectation that lists plugins or declarations, in the same commit
 - Status: folded → CS-04 (2026-12-15: the same mistake, a change whose expectations live in other tests found only after the merge) · rule text: CS-04 in [`code-standards.md`](code-standards.md) · Tags: test, components
 - Evidence: 2 line(s) on 2 day(s), last 2026-12-15 ([archive](lessons-evidence.md))
+
+## L-039 · A frame nested in a sandboxed plugin panel stays opaque: measure it with a hash-pinned script and postMessage
+- Rule: before planning to read or size a child frame from a plugin panel (`contentDocument`, same-origin auto-height), check the panel's own sandbox: the panel runs in `sandbox="allow-scripts"` (`PLUGIN_SANDBOX`, `desktop/src/renderer/plugin-sandbox-frame.tsx`) and sandbox flags pass down, so a nested frame with `allow-same-origin` still has an opaque origin and `contentDocument === null`. Give the child `sandbox="allow-scripts"` only, a CSP `script-src 'sha256-…'` that allows just your own measurer script (placed after the CSP `<meta>`, the content's scripts and `on*` attributes still stripped), and have the parent accept its `postMessage` only when `event.source === frame.contentWindow` and `event.origin === "null"`, with the value checked (finite, non-negative, clamped).
+- Why: the Tickets report frame's auto-height was planned as same-origin and could not work in the app (the panel's sandbox made the nested frame opaque); it was found only while implementing, and the report had to be redesigned around a hashed measurer.
+- Tags: web, ui
+- Status: open · days 1 of 3 (2026-12-16)
+- Evidence: 1 line(s) on 1 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
