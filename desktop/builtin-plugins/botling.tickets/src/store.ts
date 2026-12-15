@@ -11,7 +11,7 @@ import { type ParsedSection, reportSections } from "./sections";
 import { CARD_COUNT_LIMIT, CARD_LIMIT, CARD_NAME, REPORT_MD_LIMIT, REPORT_TOTAL_LIMIT } from "./report-md";
 import { reportCards, reportMdSections } from "./report-md-sections";
 import { errno, readFile, sameFile } from "./files";
-import { cardFile, cardPath, readCardFile as readLiveCardFile } from "./card-file";
+import { cardFile, cardPath, readLiveCardFile } from "./card-file";
 import { LIVE_SOURCE_MAX, parseLiveSource } from "../../../plugin-sdk/live-source";
 
 const idSchema = z.string().regex(/^T-(?:0[1-9]|[1-9][0-9]{1,8})$/);
@@ -680,6 +680,12 @@ function readReportFile(root: string, id: string, name = reportName, limit = rep
   return readFile(join(dir.path, name), limit, sameDirectory(root, id, dir.identity, "Report directory changed."));
 }
 
+/** The live progress card of ticket `id` (`step … --card`) with its HTML, or null; throws when its file cannot be read. */
+export function readCard(folder: string, id: string): { path: string; q: number; at: string; html: string } | null {
+  const root = projectRoot(folder), card = ticketOf(root, id).card;
+  return card ? { ...card, html: readLiveCardFile(root, card.path) } : null;
+}
+
 /** A card file of the Markdown report (`cards/<name>.html`), or null when it or the cards folder is missing. */
 function readCardFile(root: string, id: string, name: string) {
   if (!CARD_NAME.test(name)) throw new Error("Expected a card name of letters, digits, _ or -.");
@@ -741,17 +747,6 @@ function ticketOf(root: string, id: string) {
   const ticket = tickets ? findTicket(tickets, id) : readTicket(root, idSchema.parse(id));
   if (!ticket) throw new Error("Unknown ticket.");
   return ticket;
-}
-
-/**
- * The live progress card of ticket `id` (`step … --card`): its HTML, where it is and when it was named; null when the ticket
- * has none. Throws when the file is gone, too large, not a regular file or outside the project (the view draws the default).
- */
-export function readCard(folder: string, id: string): { path: string; q: number; at: string; html: string } | null {
-  const root = projectRoot(folder);
-  const ticket = ticketOf(root, id);
-  if (!ticket.card) return null;
-  return { ...ticket.card, html: readLiveCardFile(root, ticket.card.path) };
 }
 
 /** The attached report: report.md with its cards when it is there, else report.html as text; null before `report`. */

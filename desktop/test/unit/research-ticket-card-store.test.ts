@@ -1,10 +1,11 @@
 // A worker's live progress card, outside the browser: the CLI's --card, the ticket's card (a file that must stay inside the
-// project folder, at most CARD_LIMIT, read through one checked descriptor), the program part's "card" and "live" (a
+// project folder, at most LIVE_CARD_LIMIT, read through one checked descriptor), the program part's "card" and "live" (a
 // source's tail once per answer, a ticket with a card first), and the core's `tail` lines (cleaned, the newest that fit an
 // even share of LIVE_TAILS_BYTES, so the answer fits a frame). The path and size checks are a boundary: each has a test
 // that fails when it is removed.
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import * as fs from "node:fs";
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -16,9 +17,9 @@ import { LiveSources } from "../../src/core/live-sources/service";
 import { TABLE_HANDLERS } from "../../src/core/plugins/handlers";
 import { parseCommand } from "../../builtin-plugins/botling.tickets/src/args";
 import { activate, shownCard } from "../../builtin-plugins/botling.tickets/src/host";
-import { CARD_LIMIT } from "../../builtin-plugins/botling.tickets/src/card-file";
+import { LIVE_CARD_LIMIT } from "../../builtin-plugins/botling.tickets/src/card-file";
 import { addStep, answerQuestion, createTicket, listTickets, readCard } from "../../builtin-plugins/botling.tickets/src/store";
-import { tempDir } from "../helpers";
+import { desktop, tempDir } from "../helpers";
 
 // openSync is spied on (a folder checked before the open); an ES module namespace cannot be, so a plain copy stands in.
 vi.mock("node:fs", async original => ({ ...await original<typeof fs>() }));
@@ -109,14 +110,14 @@ describe("a ticket's card", () => {
     expect(listTickets(folder)[0]!.card!.path).toBe("cards/p.html");
   });
 
-  it("is a regular file of at most CARD_LIMIT, never a link itself or a FIFO (refused without blocking)", async () => {
+  it("is a regular file of at most LIVE_CARD_LIMIT, never a link itself or a FIFO (refused without blocking)", async () => {
     // The cap is the frame's: a card JSON-escaped must fit a 256 KiB frame (written out, not read from the constant).
-    expect(CARD_LIMIT).toBe(128 * 1024);
+    expect(LIVE_CARD_LIMIT).toBe(128 * 1024);
     const { folder, id } = await project();
     const big = join(folder, ".bot/tickets", id, "big.html");
-    writeFileSync(big, "x".repeat(CARD_LIMIT));
+    writeFileSync(big, "x".repeat(LIVE_CARD_LIMIT));
     expect((await addStep(folder, id, "3/5", "n", { card: relative(folder, big) })).card!.path).toBe(`.bot/tickets/${id}/big.html`);
-    writeFileSync(big, "x".repeat(CARD_LIMIT + 1));
+    writeFileSync(big, "x".repeat(LIVE_CARD_LIMIT + 1));
     await expect(addStep(folder, id, "3/5", "n", { card: relative(folder, big) })).rejects.toThrow("size limit");
     expect(() => readCard(folder, id)).toThrow("size limit");
     symlinkSync(join(folder, CARD), join(folder, "link.html"));
@@ -124,7 +125,10 @@ describe("a ticket's card", () => {
     mkdirSync(join(folder, "dir.html"));
     await expect(addStep(folder, id, "3/5", "n", { card: "dir.html" })).rejects.toThrow();
     execFileSync("mkfifo", [join(folder, "fifo.html")]);
-    await expect(addStep(folder, id, "3/5", "n", { card: "fifo.html" })).rejects.toThrow("not a regular file");
+    // Through the CLI in a child with a timeout: an open that blocked on the FIFO would hang this test's own process.
+    const cli = join(desktop, "out", "builtin-plugins", "botling.tickets", "bin", "ticket.mjs");
+    await expect(promisify(execFile)(process.execPath, [cli, "--project", folder, "step", id, "3/5", "n", "--card", "fifo.html"], { timeout: 3000 }))
+      .rejects.toThrow("not a regular file");
   });
 
   it("is checked again when read: a file swapped for a link, or its folder swapped for a link out, is refused", async () => {
@@ -178,7 +182,7 @@ describe("the tab's program part: card and live", () => {
     expect(await call("card", { id })).toBeNull();
     await addStep(folder, id, "3/5", "n", { card: CARD });
     expect(await call("card", { id })).toMatchObject({ path: CARD, html: HTML });
-    writeFileSync(join(folder, CARD), "x".repeat(CARD_LIMIT + 1));
+    writeFileSync(join(folder, CARD), "x".repeat(LIVE_CARD_LIMIT + 1));
     await expect(call("card", { id })).rejects.toThrow("size limit");
     await answerQuestion(folder, id, { q: 1, text: "好了。" });
     expect(await call("card", { id })).toBeNull();

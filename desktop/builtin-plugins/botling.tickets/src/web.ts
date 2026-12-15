@@ -3,11 +3,8 @@ import type { Origin, Ticket } from "./store";
 import { TEXT_LIMIT, TYPES, VIEW, sectionLabel, ticketState } from "./model";
 import { menus } from "./menu";
 import { type Place, foldMemory, placeMemory, progressMemory } from "./memory";
-import { type LiveTail, patchLive, tickProgress } from "./progress";
-import { type History, feed } from "./metrics";
-import { allowHost, liveTickets } from "./live";
-import { LiveCards, themeOf } from "./live-card";
-import type { LiveReading } from "../../../plugin-sdk/live-source";
+import { tickProgress } from "./progress";
+import { liveView } from "./live-view";
 import { jumpTo, reportFrame } from "./report-frame";
 import { type CardCache, loadReport } from "./report-md-frame";
 import { button, divider, el, gap, heading, icon, ident, separator, stateLabel, stamp, svgIcon } from "./dom";
@@ -27,19 +24,6 @@ type Ccb = {
   /** Asks the user on the app's approval sheet (panel-page.ts `ccb.requestApproval`). */
   requestApproval?(ask: { botId: string; command: string; folder: string; card?: string; detail?: string }): Promise<{ allowed?: boolean } | undefined>;
 };
-
-/** A live push as the program part sends it (`ui.emit("live", …)`): question `key` (`T-xx:n`) and its tail, or null to clear. */
-export function readLive(data: unknown): { key: string; tail: LiveTail | null } | null {
-  if (!data || typeof data !== "object") return null;
-  const { key, tail } = data as Record<string, unknown>;
-  if (typeof key !== "string" || !/^T-\d{1,9}:\d{1,3}$/.test(key)) return null;
-  if (tail === null) return { key, tail: null };
-  if (!tail || typeof tail !== "object") return null;
-  const { lines, at, reading, best } = tail as Record<string, unknown>;
-  const text = (value: unknown) => typeof value === "string" ? value : null;
-  if (!Array.isArray(lines) || !lines.every(line => typeof line === "string")) return null;
-  return { key, tail: { lines: lines.slice(-50), at: text(at), reading: text(reading), best: text(best) } };
-}
 
 /** How long the first draw waits for the stored fold and place, so an open tree or another ticket does not flash first. */
 const RAIL_WAIT_MS = 100;
@@ -62,7 +46,7 @@ export function activate(ccb: Ccb) {
     let reportTicket: string | null = null, reportSource: string | null | undefined, reportMarked = "";
     // What the drawn report was read from (report.html's text, or report.md with its card hashes); the cards read so far.
     let reportKey: string | null | undefined;
-    const reportCards: CardCache = new Map();
+    const cards: CardCache = new Map();
     // Questions folded or unfolded against the default, answers shown in full, and open 「更早的 N 題」 (this mount only).
     const toggled = new Set<string>(), full = new Set<string>(), older = new Set<string>();
     const drafts = new Map<string | null, Draft>();
@@ -70,58 +54,7 @@ export function activate(ccb: Ccb) {
     // Steps seen per question at the last draw (a new one pulses the progress dot), and each ticket's progress fold.
     const seen = new Map<string, number>();
     const progressFolds = progressMemory(ccb.storage, botId, () => { if (!disposed && loaded) draw(); }, () => tickets.map(row => row.id));
-    // The live slot under an open question's steps, by `T-xx:n` (progress.ts `LiveTail`); a missing entry hides it. The
-    // program part pushes it (`ui.emit("live", { key, tail })`), and the open card is patched in place, with no redraw.
-    const live = new Map<string, LiveTail>();
-    // The points read from every reading of a question's log (metrics.ts): each carries only the newest lines.
-    const histories = new Map<string, History>();
-    // The worker's own card for a ticket (`step … --card`, live-card.ts), fed every reading of its `--watch` source.
-    const cards = new LiveCards(id => call("card", { id }) as Promise<{ path: string; at: string; html: string } | null>,
-      () => themeOf(), () => { if (!disposed && loaded) draw(); });
-    const same = (a: LiveTail | undefined, b: LiveTail) => !!a && a.at === b.at && a.reading === b.reading
-      && a.best === b.best && a.approve === b.approve && a.error === b.error && a.lines.join("\n") === b.lines.join("\n");
-    function setLive(key: string, tail: LiveTail | null) {
-      if (tail && same(live.get(key), tail)) return;
-      if (tail) {
-        live.set(key, tail);
-        histories.set(key, feed(histories.get(key) ?? null, tail.lines));
-      } else {
-        live.delete(key);
-        histories.delete(key);
-      }
-      patchLive(qa, key, tail, histories.get(key) ?? null);
-    }
-    const stopLive = ccb.on?.("live", data => {
-      const push = readLive(data);
-      if (push && !disposed) setLive(push.key, push.tail);
-    });
     const current = () => tickets.find(ticket => ticket.id === selected);
-    // The shown ticket's `--watch` source (live.ts): read every 5 s while its questions are on screen, then drawn as a push
-    // is. A host the user has not allowed yet shows an allow button in the slot (progress.ts `pg-allow`), never a sheet.
-    const approvals = new Map<string, LiveReading>();
-    const watchReadings = (readings: Record<string, LiveReading> | null) => {
-      if (disposed || !readings || typeof readings !== "object") return;
-      // A source two shown tickets watch carries its tail on one of them only (host.ts): the others take it from there.
-      const tails = new Map(Object.values(readings).flatMap(one => one?.tail?.length ? [[one.source, one.tail] as const] : []));
-      for (const [id, read] of Object.entries(readings)) {
-        const reading = read.tail?.length || !tails.has(read.source) ? read : { ...read, tail: tails.get(read.source) };
-        const watch = tickets.find(row => row.id === id)?.watch;
-        if (!watch) continue;
-        cards.push(id, reading);
-        const key = id + ":" + watch.q;
-        approvals.delete(key);
-        if (reading.status === "approve" && reading.approval && ccb.requestApproval) {
-          approvals.set(key, reading);
-          setLive(key, { lines: [], at: null, approve: reading.approval.host });
-        } else if (reading.progress || (reading.status === "error" && reading.error)) {
-          // A failed read keeps what the last good read showed and says why the newest one failed.
-          const last = live.get(key), error = reading.status === "error" ? reading.error : null;
-          const at = reading.readAt === null ? last?.at ?? null : new Date(reading.readAt).toISOString();
-          setLive(key, reading.progress ? { lines: reading.tail?.length ? reading.tail : reading.progress.lines, at, reading: reading.progress.detail, error }
-            : { lines: last?.lines ?? [], at, reading: last?.reading ?? null, best: last?.best, error });
-        }
-      }
-    };
     const visible = () => showSolved ? tickets : tickets.filter(ticket => ticket.state !== "已解");
     const draft = (): Draft => drafts.get(selected) ?? { text: "", type: current()?.type ?? TYPES[0], fork: null };
     // The fold and, per project, the last ticket, view, reading mode and scroll (memory.ts); a click, or any press, key, wheel or draft, before an answer wins.
@@ -174,9 +107,13 @@ export function activate(ccb: Ccb) {
     branch.prepend(svgIcon("fork", 14));
     acts.append(again, branch);
     ask.append(acts, forkTag);
-    const dock = el("div");
-    dock.hidden = true;
-    qa.append(rows, ask, dock);
+    qa.append(rows, ask);
+    // The live slots, the --watch readings and the worker's own card of the shown ticket (live-view.ts).
+    const lives = liveView({
+      botId, qa, call, on: ccb.on?.bind(ccb), requestApproval: ccb.requestApproval?.bind(ccb),
+      ticket: id => tickets.find(row => row.id === id), redraw: () => { if (loaded) draw(); },
+      watched: () => { const ticket = current(); return ticket?.watch ? [ticket.id] : []; },
+    });
     form.append(input, tools);
     composer.append(form);
     main.append(header, lanes, empty, messages, composer);
@@ -479,19 +416,11 @@ export function activate(ccb: Ccb) {
       qa.hidden = reading;
       const children = tickets.filter(row => row.parentId === ticket.id);
       const parent = ticket.parentId ? tickets.find(row => row.id === ticket.parentId) : undefined;
-      // A card is shown while the question it was named for is open; its frame is moved across the draw, not reloaded.
-      const card = ticket.card && questionsOf(ticket)[ticket.card.q - 1]?.answer === null ? ticket.card : null;
-      cards.keep(new Set(card ? [ticket.id] : []));
-      cards.park(dock);
-      drawQa({
+      lives.draw(ticket, parts => drawQa({
         box: rows, report: reportTicket === ticket.id ? reportSource : undefined, toggled, full, older,
-        progress: progressFolds, seen, live: (id, n) => live.get(id + ":" + n) ?? null,
-        history: (id, n) => histories.get(id + ":" + n) ?? null,
-        card: (id, n) => card && id === ticket.id && n === card.q ? cards.slot(id, card) : null,
-        redraw: draw, open, jump, fork,
+        progress: progressFolds, seen, ...parts, redraw: draw, open, jump, fork,
         retry: (id, requestId) => void retry(id, requestId),
-      }, ticket, children, parent);
-      cards.place(rows);
+      }, ticket, children, parent));
       drawReportHead(ticket);
       boardBox.classList.toggle("has-report", !!ticket.reportPath);
       if (ticket.reportPath) {
@@ -598,7 +527,7 @@ export function activate(ccb: Ccb) {
         const ticket = current();
         if (!ticket?.reportPath) return;
         try {
-          const loaded = await loadReport(call, ticket.id, reportCards);
+          const loaded = await loadReport(call, ticket.id, cards);
           if (disposed || reportTicket !== ticket.id) return;
           // Read the marks after the await: a poll may have brought a newer answer for this ticket meanwhile.
           const marks = reportMarks(current() ?? ticket), marked = JSON.stringify(marks), key = loaded?.key ?? null;
@@ -765,13 +694,6 @@ export function activate(ccb: Ccb) {
       resizeInput();
     }
     window.addEventListener("resize", resize);
-    const stopWatch = typeof IntersectionObserver === "function"
-      ? liveTickets(call, qa, () => { const ticket = current(); return ticket?.watch ? [ticket.id] : []; }, watchReadings)
-      : () => {};
-    qa.addEventListener("pg-allow", event => {
-      const reading = approvals.get((event as CustomEvent<string>).detail);
-      if (reading && ccb.requestApproval) void allowHost(ccb.requestApproval.bind(ccb), botId, reading).catch(() => false);
-    });
     draw();
     void refresh();
     // Each tick also moves 「N 分鐘前」 and the time left on, so a page between two steps still shows it is live.
@@ -783,18 +705,12 @@ export function activate(ccb: Ccb) {
     // Back from a hidden window or tab: read at once rather than on the next tick.
     const shown = () => { if (!document.hidden) void refresh(); };
     document.addEventListener("visibilitychange", shown);
-    // The app's theme switches <html data-theme> (panel-page.ts): the cards get it with their last data and draw again.
-    const themes = new MutationObserver(() => cards.repaint());
-    themes.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => {
       place.close();
       disposed = true;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", shown);
-      stopLive?.();
-      stopWatch();
-      themes.disconnect();
-      cards.dispose();
+      lives.dispose();
       window.removeEventListener("resize", resize);
       menu.dispose();
       root.replaceChildren();

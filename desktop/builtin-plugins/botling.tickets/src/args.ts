@@ -2,7 +2,7 @@
 import { parseArgs } from "node:util";
 import { LIVE_TAIL_BYTES, parseLiveSource } from "../../../plugin-sdk/live-source";
 import { HTML_RENDER_BASE_STYLE } from "../../../src/contract/html-render-style";
-import { CARD_LIMIT } from "./card-file";
+import { LIVE_CARD_LIMIT } from "./card-file";
 import { CARD_LINES, CARD_MAX_HEIGHT, CARD_THEME_VARS } from "./live-card";
 import { ANSWER_LIMIT, CITE_LIMIT, SECTION_LIMIT } from "./model";
 import { CARD_COUNT_LIMIT, CARD_LIMIT as REPORT_CARD_LIMIT, REPORT_MD_LIMIT, REPORT_TOTAL_LIMIT } from "./report-md";
@@ -66,7 +66,7 @@ oldest open one; the tab shows it as that question's progress. The coordinator a
 
 The card file
   Runs in a sandboxed frame that allows scripts and nothing else, offline: inline
-  <script> and <style>, data: images and fonts, no network. At most ${KiB(CARD_LIMIT)}.
+  <script> and <style>, data: images and fonts, no network. At most ${KiB(LIVE_CARD_LIMIT)}.
   It is as wide as the progress area; its height follows its content (at most
   ${CARD_MAX_HEIGHT} px). An uncaught error shows the app's own drawing instead.
   botling.onData(fn) calls fn(d) with the latest reading now and on every new one;
