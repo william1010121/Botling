@@ -161,9 +161,10 @@ export class BotHead {
   endFresh() { this.startedFresh = false; }
 
   /**
-   * When claude's own coordinator last made a model call (ms): its prompt cache (1-hour TTL) is warm only for WARM_WINDOW_MS after it.
-   * It lives in `session` (so head.json keeps it and a restart or core swap hands it over with the session); a new session clears it.
-   * Null: not known (a session from an older head.json), which forces nothing.
+   * When the coordinator itself last made a model call (ms), on every engine: its session's prompt cache is warm only for WARM_WINDOW_MS
+   * after it (Claude's has a 1-hour TTL). It lives in `session` (so head.json keeps it and a restart or core swap hands it over with
+   * the session); a new session clears it. Null: not known (a session from an older head.json, or one Codex or Antigravity ran before
+   * their clock was kept), which forces nothing.
    */
   get lastModelAt(): number | null { return this.session.lastModelAt ?? null; }
   /** Puts the model clock to `at` (null forgets it); `modelCalled` is the live transition, this one is for a restore and for tests. */
@@ -177,15 +178,43 @@ export class BotHead {
     if (now - this.lastModelSavedAt >= 60_000 || now < this.lastModelSavedAt) { this.lastModelSavedAt = now; this.store.saveHead(this.session); }
   }
   /**
-   * The claude session's prompt cache is cold: its last model call is older than the warm window, so resuming would write the whole
+   * The session's prompt cache is cold: its last model call is older than the warm window, so resuming would send the whole
    * conversation again at the full price. The one exception, kept narrow: a session handed over by a restart or a core swap (`adopted`: a
    * cut-off turn or its workers were in flight) is resumed as it is while the cache's real TTL has not passed; past CACHE_TTL_MS nothing
-   * of it is warm, so even that starts afresh. Unknown age (null) forces nothing.
+   * of it is warm, so even that starts afresh. Unknown age (null) forces nothing. Never cold while the session holds work only it can
+   * reach (`sessionHoldsWork`): a new one would lose it.
    */
   cacheCold(adopted = this.adoptedSession): boolean {
     if (!capabilitiesOf(this.engine).promptCacheWindow || !this.session.started || this.briefing || this.lastModelAt === null) return false;
-    return Date.now() - this.lastModelAt > (adopted ? CACHE_TTL_MS : WARM_WINDOW_MS);
+    if (Date.now() - this.lastModelAt <= (adopted ? CACHE_TTL_MS : WARM_WINDOW_MS)) return false;
+    return !this.sessionHoldsWork();
   }
+
+  /**
+   * Work that lives in this session and that a new session could not reach. A coordinator whose workers run in its head (the Codex
+   * thread, the Antigravity ACP head) sees only its own conversation's workers (`sessionScoped`), so the session is kept while one of
+   * them (by the member's ledger) is at work, owes its report (pending or being handed over), or waits for the restart's next head to
+   * resume it (interrupted by the restart whose hand-over no head has taken yet, or in the old journal's hand-over). A Claude worker
+   * is its own process and seen from any session: nothing is held. CS-19 shortcut: a report already delivered (waiting for a
+   * checkpoint decision), an unresolved one and a crash's interruption hold nothing, so a stuck record never pins a session for good.
+   */
+  sessionHoldsWork(): boolean {
+    if (capabilitiesOf(this.engine).workersRunIn !== "head") return false;
+    if (this.restartWorkerRecords?.some((w) => w.wasActive || w.reportPending)) return true;
+    const owner = this.session.sessionId.toLowerCase();
+    const since = this.restartWorkersSince;
+    for (const r of this.host.workers.workerViews.values()) {
+      if ((r.ownerSessionId ?? "").toLowerCase() !== owner) continue;
+      if (r.status === "running" || r.status === "new" || r.report.state === "pending" || r.report.state === "dispatching") return true;
+      if (since !== undefined && r.status === "interrupted" && r.interruptedBy === "restart" && (r.endedAt ?? 0) >= since) return true;
+    }
+    return false;
+  }
+
+  /** The head an idle sleep (not a quit) is ending now: its exit ends the session on every engine (`head-events.ts` `onExit`). */
+  private sleepingHead: AgentHead | undefined;
+  /** Whether `head` is exiting because the bot went to sleep while idle (a quit's tidy is no sleep: it keeps what the engine keeps). */
+  sleptHead(head: AgentHead): boolean { return this.sleepingHead === head; }
 
   /** A session handed over by the old core is resumed as it is once (a cut-off turn goes on exactly where it stopped). */
   adoptedSession = false;
@@ -552,9 +581,13 @@ export class BotHead {
       if (reply !== null && !isPlainOK(reply)) this.log(`its tidy reply was not a plain OK: ${reply.slice(0, 200)}`);
     }
     if (this.head === head && head.running) {
-      head.finish();
-      const exited = await Promise.race([head.exited.then(() => true), sleep(5_000).then(() => false)]);
-      if (!exited) await head.terminate(1_000);
+      // An idle sleep, not a quit (shutdown sleeps too): the exit it causes ends the session on every engine, as Claude's always did.
+      if (!this.shuttingDown) this.sleepingHead = head;
+      try {
+        head.finish();
+        const exited = await Promise.race([head.exited.then(() => true), sleep(5_000).then(() => false)]);
+        if (!exited) await head.terminate(1_000);
+      } finally { this.sleepingHead = undefined; }
     }
     this.tidyEnd();
     this.updated();

@@ -73,7 +73,8 @@ describe("ENGINE_CAPABILITIES members that replaced engine-name comparisons in c
     "workersRunIn (workers.ts, restart.ts, head.ts, turn-control.ts)": { member: (e) => ENGINE_CAPABILITIES[e].workersRunIn === "head", was: (e) => e === "codex" || e === "agy" },
     "nativeSubagents (restart.ts nativeChildren, turn-control.ts reportFinished, workers.ts label)": { member: (e) => ENGINE_CAPABILITIES[e].nativeSubagents, was: (e) => e === "claude" },
     "launchPromptFixed (head.ts, restart.ts freshSessionAsked)": { member: (e) => ENGINE_CAPABILITIES[e].launchPromptFixed, was: (e) => e === "claude" },
-    "promptCacheWindow (head.ts cacheCold)": { member: (e) => ENGINE_CAPABILITIES[e].promptCacheWindow, was: (e) => e === "claude" },
+    // User decision 2026-12-15: every engine starts a new session after the warm window, as Claude did (bot-cold-resume.test.ts).
+    "promptCacheWindow (head.ts cacheCold, head-events.ts model clock)": { member: (e) => ENGINE_CAPABILITIES[e].promptCacheWindow, was: () => true },
     "launchCarriesUserRules (workers.ts claudeOptions)": { member: (e) => ENGINE_CAPABILITIES[e].launchCarriesUserRules, was: (e) => e === "claude" },
     "restartReconcilesWorkers (restart.ts blocked)": { member: (e) => ENGINE_CAPABILITIES[e].restartReconcilesWorkers, was: (e) => e !== "agy" },
     "reportTurnFollowsTidy (head.ts maintenance)": { member: (e) => ENGINE_CAPABILITIES[e].reportTurnFollowsTidy, was: (e) => e === "codex" },
