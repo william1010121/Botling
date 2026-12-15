@@ -121,7 +121,7 @@ const STORE = { url: "https://raw.githubusercontent.com/william1010121/botling-p
 const keys = (value: object) => Object.keys(value).sort();
 const SETTINGS_KEYS = [
   "agyAcpPath", "agyBypassPermissions", "agyPermissionSessions", "agyWorkerEffort", "agyWorkerModel", "appTheme", "botColors", "botLook", "chatAvatarSize", "chatStyle", "claudeAutoCompactWindow", "claudeBypassPermissions",
-  "claudeWorkerLimit", "codexBypassPermissions", "codexConfigFile", "codexWorkers", "codexWorkersFollow", "componentEditorModel", "developerMode", "developerProject", "effectiveLanguage", "engineDefaults", "idleBots",
+  "claudeWorkerLimit", "codexBypassPermissions", "codexConfigFile", "codexWorkers", "codexWorkersFollow", "componentEditorModel", "developerMode", "developerProject", "effectiveLanguage", "engineDefaults", "htmlMcp", "idleBots",
   "language", "mainTabs", "pinnedBots", "pinnedSubBots", "railCollapsed", "reportTheme", "resultPublishing", "rightPanelCollapsed", "rightPanelPinned", "shortcuts", "stallReminderMinutes", "subagentEffort",
   "subagentHourCache", "subagentModel", "tabLayouts", "titleBar", "updateCheck",
 ];
@@ -129,7 +129,8 @@ const settingsPick = (result: any) => ({ keys: keys(result), botLook: result.bot
 const botState = { graphicMode: false, botId: "<uuid>", engines: ["claude"], primary: null, primaryEffective: "claude", model: null, effort: null, efforts: { claude: null, codex: null, agy: null }, subagentModel: null, subagentEffort: null, codexModel: null, agyModel: null, codexWorkers: null, agyWorkerModel: null, agyWorkerEffort: null };
 
 const rows: Row[] = [
-  { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated"] },
+  // Activation also starts the Gemini app connection (core/outside-mcp, always on); once it listens, every window hears settings.updated.
+  { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated", "settings.updated"] },
   { type: "workflow.start", cmd: () => ({ type: "workflow.start", botId: MISSING_BOT, requestId: PROJECT, goal: "Compare" }), err: NO_BOT, events: [] },
   { type: "workflow.control", cmd: () => ({ type: "workflow.control", botId: MISSING_BOT, subBotId: PROJECT, action: "stop" }), err: NO_BOT, events: [] },
   { type: "chat.snapshot", cmd: () => ({ type: "chat.snapshot" }), events: [],
