@@ -508,10 +508,6 @@ export class CoreCommands {
     if (change.key === "defaultPrimaryEngine" || change.key === "defaultEngines") for (const bot of this.host.bots.values()) bot.views.appPrimaryChanged();
     if (change.key === "claudeWorkerLimit") for (const bot of this.host.bots.values()) bot.views.claudeWorkerLimitChanged();
     if (change.key === "language" || change.key === "botLook" || change.key === "claudeWorkerLimit") this.host.plugins.appSettingsChanged();
-    // The Gemini app connection starts or stops in the background; every window hears again once it has.
-    if (change.key === "htmlMcp") {
-      void this.outsideMcp.sync().catch(() => undefined).then(() => this.host.event({ type: "settings.updated", settings: this.settingsNow() }));
-    }
     const view = this.settingsNow();
     this.host.event({ type: "settings.updated", settings: view });
     return view;

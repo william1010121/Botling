@@ -465,8 +465,11 @@ export class Core {
     }
     marks.lap("memory watch");
     startWorkflowCleanup(this);
-    // Listens only when the Gemini app connection is on in settings.json (off by default).
-    void this.coreCommands.outsideMcp.sync().catch((error) => this.log(`Gemini app connection: ${(error as Error).message}`));
+    // The Gemini app connection is always ready: listen on 127.0.0.1 and write the shim and html-mcp.json; a Settings page
+    // already open hears once it has (it showed "Starting…").
+    void this.coreCommands.outsideMcp.sync()
+      .then(() => this.event({ type: "settings.updated", settings: this.coreCommands.settingsNow() }))
+      .catch((error) => this.log(`Gemini app connection: ${(error as Error).message}`));
     startAgyWorkerMaintenance(this, options.dataDir, {
       books: id => this.bots.get(id)?.members.map(member => member.workers.workerViews),
       registered: (profile, id) => !!this.agents.byHostBot(profile, id),

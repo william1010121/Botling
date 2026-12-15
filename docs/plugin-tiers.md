@@ -32,7 +32,7 @@ Actively maintained, refined, and evolved alongside the Botling core.
 ### Local entry point for other apps (Tier 1, core, loopback only)
 | Surface | Scope |
 |---|---|
-| Gemini app connection (`desktop/src/core/outside-mcp/`) | A Streamable-HTTP MCP endpoint on `127.0.0.1` that offers `html_preview` and `html_render` to the Gemini Mac app's Local MCP (through the stdio shim `~/.local/bin/botling-html-mcp`) and to Gemini CLI. Approved by the owner on 2026-12-15 by asking for the feature. Off by default (Settings → Engine setup → Gemini app); while off nothing listens. Bearer token, Host must be this listener, any Origin refused. It is not a revival of the removed HTTPS bridge: nothing listens beyond this Mac. Design and limits: `docs/gemini-html-mcp.md`. |
+| Gemini app connection (`desktop/src/core/outside-mcp/`) | A Streamable-HTTP MCP endpoint on `127.0.0.1` that offers `html_preview` and `html_render` to the Gemini Mac app's Local MCP (through the stdio shim `~/.local/bin/botling-html-mcp`) and to Gemini CLI. Approved by the owner on 2026-12-15 by asking for the feature. Always ready while Botling runs (no switch; Settings → Engine setup → Gemini app shows the command and output folder). Bearer token, Host must be this listener, any Origin refused. It is not a revival of the removed HTTPS bridge: nothing listens beyond this Mac. Design and limits: `docs/gemini-html-mcp.md`. |
 
 ## Tier 2 — Maintenance-Frozen (10 built-in plugins)
 

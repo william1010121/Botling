@@ -1,6 +1,6 @@
-// The Gemini app connection as a whole (core/outside-mcp/service.ts + install.ts): off by default (nothing listens, no
-// files), on writes the shim and html-mcp.json and listens, off removes the json and stops, and the stdio shim forwards
-// Gemini's lines to the endpoint (run when sh and curl are there).
+// The Gemini app connection as a whole (core/outside-mcp/service.ts + install.ts): always ready (no switch; an old
+// `htmlMcpEnabled` key is ignored), starting writes the shim and html-mcp.json and listens, closing removes the json and
+// stops, and the stdio shim forwards Gemini's lines to the endpoint (run when sh and curl are there).
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -8,7 +8,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OutsideMcpService } from "../../src/core/outside-mcp/service";
-import { OutsideMcpServer } from "../../src/core/outside-mcp/server";
 
 let home: string, settingsFile: string;
 const services: OutsideMcpService[] = [];
@@ -41,37 +40,36 @@ function list(port: number, token: string): Promise<number> {
   });
 }
 
-it("is off by default: nothing listens and no file is written", async () => {
-  const listen = vi.spyOn(OutsideMcpServer.prototype, "listen");
-  for (const raw of [null, {}, { htmlMcpEnabled: "true" }, { htmlMcpEnabled: 1 }]) {
+it("starts without any setting, and an old settings file's htmlMcpEnabled key (even false) is ignored", async () => {
+  for (const raw of [null, {}, { htmlMcpEnabled: false }, { htmlMcpEnabled: true }]) {
     if (raw === null) rmSync(settingsFile, { force: true }); else setSettings(raw);
     const service = make();
     await service.sync();
-    expect(service.view()).toMatchObject({ enabled: false, listening: false });
+    expect(service.view()).toMatchObject({ listening: true, problem: null });
+    expect(service.view()).not.toHaveProperty("enabled");
+    const { port, token } = connection(service);
+    expect(await list(port, token)).toBe(200);
+    await service.close();
   }
-  expect(listen).not.toHaveBeenCalled();
-  expect(existsSync(join(home, ".local"))).toBe(false);
 });
 
-it("on: writes the shim (0755) and html-mcp.json (0600) and listens; off: removes the json and stops listening", async () => {
-  setSettings({ htmlMcpEnabled: true });
+it("start writes the shim (0755) and html-mcp.json (0600) and listens; close removes the json and stops listening", async () => {
   const service = make();
   await service.sync();
-  expect(service.view()).toMatchObject({ enabled: true, listening: true, command: join(home, ".local", "bin", "botling-html-mcp"), problem: null });
+  expect(service.view()).toMatchObject({ listening: true, command: join(home, ".local", "bin", "botling-html-mcp"), problem: null });
   expect(mode(service.paths.shim)).toBe(0o755);
   expect(mode(service.paths.config)).toBe(0o600);
   const { port, token } = connection(service);
   expect(await list(port, token)).toBe(200);
-  setSettings({});
-  await service.sync();
+  await service.close();
+  expect(service.view().listening).toBe(false);
   expect(existsSync(service.paths.config)).toBe(false);
   expect(existsSync(service.paths.shim)).toBe(true);
   await expect(list(port, token)).rejects.toMatchObject({ code: "ECONNREFUSED" });
 });
 
 const tools = spawnSync("sh", ["-c", "command -v curl && command -v sed && command -v tail"], { encoding: "utf8" });
-it.runIf(process.platform !== "win32" && tools.status === 0)("the shim forwards each JSON-RPC line, and answers with the request's id when off", async () => {
-  setSettings({ htmlMcpEnabled: true });
+it.runIf(process.platform !== "win32" && tools.status === 0)("the shim forwards each JSON-RPC line, and answers with the request's id once Botling has quit", async () => {
   const service = make();
   await service.sync();
   const run = (input: string) => new Promise<string[]>((resolve, reject) => {
@@ -93,8 +91,7 @@ it.runIf(process.platform !== "win32" && tools.status === 0)("the shim forwards 
   const call = JSON.parse(lines[1]!);
   expect(call.id).toBe("call-2");
   expect(call.result.content[1]).toEqual({ type: "image", mimeType: "image/png", data: png.toString("base64") });
-  setSettings({});
-  await service.sync();
+  await service.close();
   const off = await run(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" }) + "\n");
   expect(JSON.parse(off[0]!)).toMatchObject({ id: 7, error: { code: -32000, message: expect.stringMatching(/not running/) } });
 });
