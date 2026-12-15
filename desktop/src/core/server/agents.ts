@@ -495,14 +495,15 @@ export class CoreAgents {
   }
 
   /** A worker another bot owns sent a note from its run under way (its host's `workerNote`): handed to the owner now, never kept. */
-  private agentNoted(host: HostFacts, n: { nativeId: string; run: number; kind: "report" | "question"; name: string; message: string; files: string[] }) {
+  private agentNoted(host: HostFacts, n: { nativeId: string; run: number; kind: "report" | "question"; name: string; message: string; files: string[]; stillRunning?: true }) {
     const record = this.agents.byNative(host.botId, host.engine, n.nativeId);
     const owner = record && !this.host.removed.has(record.owner.botId) ? this.host.bots.get(record.owner.botId) : undefined;
     if (!record || !owner) { this.host.log(`agent note from ${host.botId} for ${n.nativeId}: no owner to take it`); return; }
     const name = record.summary.description || n.name;
-    const text = workerNoteText({ id: record.id, run: n.run, kind: n.kind, name, message: n.message, files: n.files }, agentNoteTail({ kind: n.kind, host: this.agentBotName(record.host.botId), agentId: record.id }));
+    const still = n.stillRunning ? { stillRunning: true as const } : {};
+    const text = workerNoteText({ id: record.id, run: n.run, kind: n.kind, name, message: n.message, files: n.files, ...still }, agentNoteTail({ kind: n.kind, host: this.agentBotName(record.host.botId), agentId: record.id, ...still }));
     // To the owner's head of the worker's engine when it has one, else its main head (never merely the head it was created with).
-    if (!owner.workerNote({ kind: n.kind, name, message: n.message, files: n.files }, text, record.engine)) this.host.log(`agent note for ${record.id}: its owner could not take it now`);
+    if (!owner.workerNote({ kind: n.kind, name, message: n.message, files: n.files, ...still }, text, record.engine)) this.host.log(`agent note for ${record.id}: its owner could not take it now`);
   }
 
   /** The owner's app turn with the report (its status file brought up to date first). Stays undelivered when the owner cannot run. */

@@ -75,8 +75,11 @@ export const NOTE_LIMIT = 20_000;
 export const NOTE_FILES_MAX = 20;
 const NOTE_PATH_MAX = 1_000;
 
-/** A worker's note to its owner: the worker's task, the run under way, and what it says. */
-export interface WorkerNote { id: string; run: number; engine: Engine; kind: WorkerNoteKind; name: string; message: string; files: string[] }
+/**
+ * A worker's note to its owner: the worker's task, the run under way, and what it says. `stillRunning`: the app wrote it,
+ * not the worker (its run has gone `STILL_RUNNING_MS` without a report: `stillRunningMessage`).
+ */
+export interface WorkerNote { id: string; run: number; engine: Engine; kind: WorkerNoteKind; name: string; message: string; files: string[]; stillRunning?: true }
 
 /** The sentence after the note's tag: what the owner does with it (never treated as the worker's final report). */
 export const NOTE_TAIL: Record<WorkerNoteKind, string> = {
@@ -84,17 +87,41 @@ export const NOTE_TAIL: Record<WorkerNoteKind, string> = {
   question: "A worker that is still running asks you this; it is not its final report. Answer it with app_send_message to its task_id (your words join its run under way). If only the user can answer, ask the user, then pass their answer on the same way.",
 };
 
+/** A run at work this long since it started, or since its owner last heard of it, gets the app's still-running note (and again each time after). */
+export const STILL_RUNNING_MS = 45 * 60_000;
+
+/** The sentence after the app's still-running note: the owner checks the worker, and speaks only when something is wrong. */
+export const STILL_RUNNING_TAIL = "The app sent this, not the worker: the run is still going with no report yet. Check whether it is alive or stuck (its last activity and step above). If it looks fine, reply with only <no-reply/>; otherwise tell the user in a sentence what is wrong.";
+
+const span = (ms: number) => {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
+};
+
+/**
+ * The app's still-running note: how long the run has gone, how long an approval card of its has waited for the user (null:
+ * none waits), its last activity (null: none seen) and its last step (a tool's title).
+ */
+export function stillRunningMessage(f: { elapsedMs: number; idleMs: number | null; step: string | null; approvalMs?: number | null }): string {
+  const step = f.step?.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim().slice(0, 200);
+  const activity = f.idleMs === null ? "no activity seen since it started" : `last activity ${span(f.idleMs)} ago`;
+  const approval = f.approvalMs === null || f.approvalMs === undefined ? "" : `; waiting for the user's approval for ${span(f.approvalMs)}`;
+  return `Still running after ${span(f.elapsedMs)}, no report yet${approval}; ${activity}${step ? `; last step: ${step}` : ""}.`;
+}
+
 const attr = (value: string) => value.replaceAll("&", "&amp;").replaceAll("\"", "&quot;").replaceAll("<", "&lt;");
 
 /** The <app_worker_note> message the owner reads (`tail`: what to do with it; default NOTE_TAIL). */
-export function workerNoteText(n: Pick<WorkerNote, "id" | "run" | "kind" | "name" | "message" | "files">, tail = NOTE_TAIL[n.kind]): string {
+export function workerNoteText(n: Pick<WorkerNote, "id" | "run" | "kind" | "name" | "message" | "files" | "stillRunning">, tail = n.stillRunning ? STILL_RUNNING_TAIL : NOTE_TAIL[n.kind]): string {
   const files = n.files.length ? `\nFiles: ${n.files.join(", ")}` : "";
-  return `<app_worker_note task_id="${attr(n.id)}" run="${n.run}" kind="${n.kind}" name="${attr(n.name)}">\n${`${n.message}${files}`.replaceAll("<", "&lt;")}\n</app_worker_note>\n${tail}`;
+  const from = n.stillRunning ? ' from="app"' : "";
+  return `<app_worker_note task_id="${attr(n.id)}" run="${n.run}" kind="${n.kind}"${from} name="${attr(n.name)}">\n${`${n.message}${files}`.replaceAll("<", "&lt;")}\n</app_worker_note>\n${tail}`;
 }
 
 /** The owner's chat line for a note (a relay line, not the user's). */
-export function workerNoteLine(n: Pick<WorkerNote, "kind" | "name" | "message" | "files">): string {
+export function workerNoteLine(n: Pick<WorkerNote, "kind" | "name" | "message" | "files" | "stillRunning">): string {
   const files = n.files.length ? `\n${n.files.join("\n")}` : "";
+  if (n.stillRunning) return `Worker "${n.name}": ${n.message}`;
   return `${n.kind === "question" ? "Question" : "Note"} from worker "${n.name}": ${n.message}${files}`;
 }
 

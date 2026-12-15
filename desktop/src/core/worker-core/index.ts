@@ -6,7 +6,7 @@ export { classifyRun, ENGINE_NAMES, INTERRUPTED_REPORT, NO_REPORT, NO_RESULT, ST
 export { costDelta, RunAccounting, runCounter } from "./accounting";
 export {
   deniedNote, ownedWorkerReport, REPORT_LIMIT, REPORT_TAIL, reportPayload, reportTag, wireStatus, withDeniedNote, workerReportText,
-  NOTE_TAIL, parseWorkerNote, workerNoteLine, workerNoteText,
+  NOTE_TAIL, parseWorkerNote, STILL_RUNNING_MS, STILL_RUNNING_TAIL, stillRunningMessage, workerNoteLine, workerNoteText,
   type AckPolicy, type ReportRef, type WorkerNote, type WorkerNoteKind, type WorkerReport,
 } from "./report";
 export { RunPipeline, type ControlEvent, type PipelineHooks, type PipelineIds } from "./pipeline";

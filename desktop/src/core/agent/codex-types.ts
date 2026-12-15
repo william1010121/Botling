@@ -45,7 +45,7 @@ export type HeadItem =
   /** A run report of a worker another bot owns (workers.ts `setWorkerOwner`): the app routes it to that bot, never to this coordinator. */
   | { kind: "workerReport"; id: string; run: number; engine: "claude" | "codex" | "agy"; status: string; report: string }
   /** A worker another bot owns sent a note (app_notify_owner): the app routes it to that bot, never to this coordinator. */
-  | { kind: "workerNote"; id: string; run: number; engine: "claude" | "codex" | "agy"; noteKind: "report" | "question"; name: string; message: string; files: string[] }
+  | { kind: "workerNote"; id: string; run: number; engine: "claude" | "codex" | "agy"; noteKind: "report" | "question"; name: string; message: string; files: string[]; stillRunning?: true }
   /** A monitored command ended: its step (from an earlier turn) is done. */
   | { kind: "monitorState"; record: CommandMonitor }
   | { kind: "monitorEnded"; id: string; output: string; failed: boolean }
