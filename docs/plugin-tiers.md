@@ -29,6 +29,11 @@ Actively maintained, refined, and evolved alongside the Botling core.
 |---|---|
 | SSH-managed remote `botlingd` | The Mac's `botlingd` (the primary) installs the same-version `botlingd` on Linux machines the user owns over SSH, runs it there as a service, and starts workers on them through `app_handoff` `host` (user decisions 2026-12-01: real cross-machine use with no Tailscale; 2026-12-15: design P, satellites run workers only). Design: `docs/remote-server-ssh.md`. Only this surface moves back to Tier 1; the stacks below stay out. |
 
+### Local entry point for other apps (Tier 1, core, loopback only)
+| Surface | Scope |
+|---|---|
+| Gemini app connection (`desktop/src/core/outside-mcp/`) | A Streamable-HTTP MCP endpoint on `127.0.0.1` that offers `html_preview` and `html_render` to the Gemini Mac app's Local MCP (through the stdio shim `~/.local/bin/botling-html-mcp`) and to Gemini CLI. Approved by the owner on 2026-12-15 by asking for the feature. Off by default (Settings → Engine setup → Gemini app); while off nothing listens. Bearer token (256-bit, new on every start), Host must be this listener, any Origin refused. It is not a revival of the removed HTTPS bridge: nothing listens beyond this Mac. Design and limits: `docs/gemini-html-mcp.md`. |
+
 ## Tier 2 — Maintenance-Frozen (10 built-in plugins)
 
 Keep building cleanly and passing existing tests. **Severe regression and security bugfixes only — no new features, no cross-app UI micro-tuning, and no new core/shell hooks added solely for Tier 2.**

@@ -3,8 +3,8 @@ import { readHtmlRender } from "../app-tools/html-render-store";
 // settings view and `changeSetting`, and the two fields they own (`shownChat`, `snapshotHeld`). What it borrows from `Core` is the narrow
 // `CommandsHost` below, used as `host.<member>` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
 import type { Core } from "../server";
-import { join } from "node:path";
-import { rmSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { rmSync, statSync } from "node:fs";
 import { agyPermissionSessions, changeAgyPermissions } from "../agent/agy-permissions";
 import { discoveryFailure } from "../agent/model-discovery";
 import { agyRuntimeStatus, validateAgyRuntimePath } from "../agy-runtime-settings";
@@ -28,6 +28,14 @@ import { type ShownChat } from "../workspace";
 import { ExternalMcpService } from "../external-mcp-service";
 import { agentContributions } from "../plugins/agent-contributions";
 import { pluginMcpServers } from "../agent/engine-layer";
+import { OutsideMcpService } from "../outside-mcp/service";
+
+/** A folder the user typed for the Gemini app connection: absolute and an existing folder, else refused before saving. */
+function existingFolder(path: string): void {
+  let ok = false;
+  try { ok = isAbsolute(path) && statSync(path).isDirectory(); } catch { ok = false; }
+  if (!ok) throw new ContractError("bad_request", "Choose an existing folder (an absolute path).");
+}
 
 /** What `CoreCommands` borrows from `Core`: exactly these members (`Core` passes itself; the type is the narrow interface). Grouped by the collaborator each belongs to. */
 export type CommandsHost = Readonly<Pick<Core,
@@ -108,6 +116,15 @@ type PendingCodexDefaults = { fastOnly: boolean; remaining: string[] };
 
 export class CoreCommands {
   constructor(private readonly host: CommandsHost) {}
+  private madeOutsideMcp?: OutsideMcpService;
+  /** The Gemini app connection (Settings > Engine setup; core/outside-mcp): made on first use, listening only while turned on. */
+  get outsideMcp(): OutsideMcpService {
+    return (this.madeOutsideMcp ??= new OutsideMcpService({
+      settingsFile: Layout.settings(this.host.options.dataDir), bundledSkillsRoot: this.host.options.skills?.bundledRoot, log: (line) => this.host.log(line),
+    }));
+  }
+  /** Botling quits: stop listening and remove this run's connection files (nothing when it was never made). */
+  closeOutsideMcp(): Promise<void> { return this.madeOutsideMcp?.close() ?? Promise.resolve(); }
   private madeExternalMcp?: ExternalMcpService;
   private get externalMcp(): ExternalMcpService {
     return (this.madeExternalMcp ??= new ExternalMcpService({
@@ -403,7 +420,7 @@ export class CoreCommands {
 
   settingsNow(): SettingsView {
     return { ...settingsView(readSettings(Layout.settings(this.host.options.dataDir)), this.host.language()), agyPermissionSessions: agyPermissionSessions(),
-      claudeAutoCompactWindow: claudeAutoCompactWindow(), codexConfigFile: codexConfigFile() };
+      claudeAutoCompactWindow: claudeAutoCompactWindow(), codexConfigFile: codexConfigFile(), htmlMcp: this.outsideMcp.view() };
   }
 
   /**
@@ -449,6 +466,7 @@ export class CoreCommands {
     const before = readSettings(file, codexChange || change.key === "workerRoute");
     const developerBefore = this.host.developerProject();
     if (change.key === "agyAcpPath" && change.value?.trim()) validateAgyRuntimePath(change.value.trim(), this.host.options.dataDir);
+    if ((change.key === "htmlMcpOutputDir" || change.key === "htmlMcpReadRoot") && change.value?.trim()) existingFolder(change.value.trim());
     const next = applySetting(before, change);
     let pending = codexChange ? this.pendingCodexDefaults(before) : null;
     if (codexChange) {
@@ -490,6 +508,10 @@ export class CoreCommands {
     if (change.key === "defaultPrimaryEngine" || change.key === "defaultEngines") for (const bot of this.host.bots.values()) bot.views.appPrimaryChanged();
     if (change.key === "claudeWorkerLimit") for (const bot of this.host.bots.values()) bot.views.claudeWorkerLimitChanged();
     if (change.key === "language" || change.key === "botLook" || change.key === "claudeWorkerLimit") this.host.plugins.appSettingsChanged();
+    // The Gemini app connection starts or stops in the background; every window hears again once it has.
+    if (change.key === "htmlMcp") {
+      void this.outsideMcp.sync().catch(() => undefined).then(() => this.host.event({ type: "settings.updated", settings: this.settingsNow() }));
+    }
     const view = this.settingsNow();
     this.host.event({ type: "settings.updated", settings: view });
     return view;
