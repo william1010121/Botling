@@ -1,4 +1,4 @@
-import { HtmlPreviewOutput } from "../../src/core/app-tools/html-preview";
+import { HtmlPreviewOutput, previewChatHtml } from "../../src/core/app-tools/html-preview";
 // The app tools each coordinator gets, pinned byte for byte (provider-layer plan, step 1). The goldens in
 // test/fixtures/app-tools/ are what the three engines were given before the tools came from one registry: Claude's
 // in-process MCP server, the agy bridge (its constant and what a bridge with workers lists), and Codex's dynamic tools.
@@ -36,9 +36,21 @@ describe("app tools, byte for byte", () => {
     const engines = ["claude", "codex", "agy"] as const;
     for (const tool of [name, preview]) {
       const descriptions = engines.map(engine => appTools(engine).find(entry => entry.name === tool)?.description);
-      expect(new Set(descriptions).size).toBe(1);
-      expect(descriptions[0]).not.toContain("KPI tiles");
-      expect(descriptions[0]).toContain("exactly one of html (inline) or file");
+      // html_render is one shared form; html_preview adds one engine-only sentence (how its image arrives, CS-18).
+      if (tool === name) expect(new Set(descriptions).size).toBe(1);
+      for (const description of descriptions) {
+        expect(description).not.toContain("KPI tiles");
+        expect(description).toContain("exactly one of html (inline) or file");
+      }
+    }
+    const previewOf = (engine: typeof engines[number]) => appTools(engine).find(entry => entry.name === preview)!.description;
+    for (const engine of engines) {
+      // Every engine: the width is fixed, so no model sends a width argument (agy did: width=780, refused twice).
+      expect(previewOf(engine)).toContain("The preview width is fixed at 728px; there is no width argument.");
+      // Only agy gets the PNG through a file (capabilities.ts toolResultImages: false).
+      expect(previewOf(engine).includes("offloaded PNG")).toBe(engine === "agy");
+      // Only Codex calls it as tools.html_preview inside exec code mode.
+      expect(previewOf(engine).includes("tools.html_preview")).toBe(engine === "codex");
     }
     for (const engine of engines) {
       expect(workerAppTools(engine).some(tool => tool.name === name || tool.name === preview)).toBe(false);
@@ -81,6 +93,24 @@ describe("app tools, byte for byte", () => {
       expect(JSON.parse(result.content[0].text)).toMatchObject({
         width: 728, contentHeight: 382, console: ["warning: labels overflow"],
       });
+    } finally { await bridge.close(); }
+  });
+
+  it("html_preview over the agy bridge: an unknown argument comes back named, as an MCP error result (no Arguments unwrapping added)", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "botling-visual-tools-"));
+    dirs.push(cwd);
+    const bridge = new AgyMcpBridge(cwd, cwd, undefined, undefined, undefined, undefined, undefined,
+      [], undefined, async (_tool, args) => previewChatHtml(args, "dark", () => true));
+    const endpoint = await bridge.start();
+    const call = async (args: unknown) => (await (await fetch(endpoint.url, { method: "POST", body: JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "html_preview", arguments: args } }) })).json()).result;
+    try {
+      const wide = await call({ html: "<p>x</p>", width: 780 });
+      expect(wide.isError).toBe(true);
+      expect(wide.content[0].text).toMatch(/^unknown argument\(s\): width; html_preview takes only html/);
+      const wrapped = await call({ Arguments: { html: "<p>x</p>" } });
+      expect(wrapped.isError).toBe(true);
+      expect(wrapped.content[0].text).toMatch(/^unknown argument\(s\): Arguments; /);
     } finally { await bridge.close(); }
   });
 
@@ -143,6 +173,6 @@ describe("app tools, byte for byte", () => {
   it("Codex's dynamic tools and their signature", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("53d71f7b37d455696c8d2a1b18fdcf994a5ab672f304866f9c9da06e76640dd2");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("8155eaabaff99814c4ca15457250310f2295e056917352c3ce069bb3282961fb");
   });
 });

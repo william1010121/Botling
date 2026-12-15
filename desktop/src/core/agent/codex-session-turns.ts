@@ -28,6 +28,8 @@ import { workspaceRead } from "../app-tools/read";
 import { appRoutinesCall } from "../routines";
 import { bounded, isActive as monitorActive, MONITOR_OUTPUT_LIMIT, monitorPayload, monitorSummary, type CommandMonitor } from "./monitors";
 import { toSwiftDate } from "../store/records";
+import { ruleAsNote } from "../prompt-arch/notes";
+import { GRAPHIC_REPLY_RULE } from "../prompt-arch/words";
 import { minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
 import { activeReportRefs, activeReportState, codexReportPayload, type CodexReport } from "./codex-report";
 import { STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type ReportRef, type WorkerReport } from "../worker-core";
@@ -248,14 +250,18 @@ export class CodexSessionTurns {
     this.report = activeReportState(reports);
     this.turn = { id: null, waitingSteers: [], interruptAsked: false, interruptSent: false, said: [] };
     const payloads = reports.map(each => codexReportPayload(each, this.core.get(each.id)!));
+    // This turn never passes the bot's Delivery.compose, and Codex refuses `input` beside `toolOutput`: graphic mode's
+    // per-turn rule rides first in the tool output itself, read as the turn goes out.
+    const graphic = this.config.graphicMode?.() === true;
+    const output = payloads.length === 1 ? payloads[0] : { reports: payloads };
     const params: Record<string, unknown> = {
       threadId: this.threadId, input: [], environments: [],
-      toolOutput: { name: "app_task_result", namespace: null, output: JSON.stringify(payloads.length === 1 ? payloads[0] : { reports: payloads }, null, 2) },
+      toolOutput: { name: "app_task_result", namespace: null, output: JSON.stringify(graphic ? { reply_rule: ruleAsNote(GRAPHIC_REPLY_RULE), ...output } : output, null, 2) },
     };
     this.turnSettings(params);
     this.nextReviewer(params);
     const otherTaskIds = reports.slice(1).map(each => each.id);
-    const started = this.item({ kind: "backgroundTurn", taskId: report.id, run: report.run, ...(otherTaskIds.length ? { otherTaskIds } : {}) });
+    const started = this.item({ kind: "backgroundTurn", taskId: report.id, run: report.run, ...(otherTaskIds.length ? { otherTaskIds } : {}), ...(graphic ? { graphicMode: true as const } : {}) });
     this.out.push(started, this.request("turn/start", params, { kind: "turn" }));
     this.flushExternal();
     return "queued";

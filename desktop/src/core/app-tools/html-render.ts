@@ -19,6 +19,33 @@ type Source = { html?: string; file?: string };
 const oneSource = ({ html, file }: Source) => (html === undefined) !== (file === undefined);
 export const HtmlPreviewArgs = z.strictObject(sources).refine(oneSource);
 
+/** Shown per unknown key at most; the rest are counted. */
+const UNKNOWN_KEYS_SHOWN = 5;
+/** Characters of one unknown key shown. */
+const UNKNOWN_KEY_CHARS = 40;
+/** JSON quotes C0 controls; this escapes C1, Unicode line breaks and bidi controls too (as `Delivery` quotes chat lines). */
+const UNSAFE = /[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+
+/** A key the model sent (outside text, L-004): one clean line, capped; bare when plainly an identifier, else JSON-quoted and escaped. */
+function keyName(key: string): string {
+  if (/^[A-Za-z0-9_$-]{1,40}$/.test(key)) return key;
+  const chars = Array.from(key);
+  const cut = chars.length > UNKNOWN_KEY_CHARS ? `${chars.slice(0, UNKNOWN_KEY_CHARS).join("")}…` : key;
+  return JSON.stringify(cut).replace(UNSAFE, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/**
+ * The arguments a tool call was refused for. Unknown keys are named (the strict schema still refuses them: agy sent
+ * `width` and was told only that it needs html or file); any other failure keeps the tool's own sentence (`fallback`).
+ */
+export function htmlArgsError(error: z.ZodError, takes: string, fallback: string): string {
+  const keys = error.issues.flatMap(issue => issue.code === "unrecognized_keys" ? issue.keys : []);
+  if (!keys.length) return fallback;
+  const shown = keys.slice(0, UNKNOWN_KEYS_SHOWN).map(keyName).join(", ");
+  const more = keys.length > UNKNOWN_KEYS_SHOWN ? ` (+${keys.length - UNKNOWN_KEYS_SHOWN} more)` : "";
+  return `unknown argument(s): ${shown}${more}; ${takes}`;
+}
+
 export const HtmlRenderArgs = z.strictObject({
   requestId: z.string().regex(HTML_REQUEST_ID),
   ...sources,
@@ -207,8 +234,10 @@ export function renderDocument(source: string | Source, workspace?: HtmlWorkspac
 export function attachHtmlRender(directory: string, messageId: string, refs: readonly HtmlRenderRef[], input: unknown,
   workspace?: HtmlWorkspace, kit?: KitOptions): HtmlRenderRef {
   const args = HtmlRenderArgs.safeParse(input);
-  if (!args.success) throw new Error("html_render requires a valid requestId, title, and exactly one of html (inline HTML) or file (absolute local path). " +
-    "Height, if supplied, must be an integer in CSS pixels.");
+  if (!args.success) throw new Error(htmlArgsError(args.error,
+    "html_render takes only requestId, title, height and html (inline HTML) or file (absolute local path), exactly one.",
+    "html_render requires a valid requestId, title, and exactly one of html (inline HTML) or file (absolute local path). " +
+    "Height, if supplied, must be an integer in CSS pixels."));
   const { requestId, title, height } = args.data;
   const id = createHash("sha256").update(JSON.stringify([messageId, requestId])).digest("hex");
   const previous = refs.find(ref => ref.id === id);

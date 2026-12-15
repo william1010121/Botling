@@ -23,9 +23,11 @@ export async function previewChatHtml(input: unknown, theme: PreviewTheme, live:
   workspace?: HtmlWorkspace, bundledSkillsRoot?: string): Promise<HtmlPreviewOutput> {
   // Loaded on first use, not at import: agent heads import this file on botlingd's startup path, and html-render.ts loads
   // parse5 and KaTeX (startup-budget.test.ts). Nothing is checked before this await.
-  const { HtmlPreviewArgs, renderDocument } = await import("./html-render");
+  const { HtmlPreviewArgs, htmlArgsError, renderDocument } = await import("./html-render");
   const parsed = HtmlPreviewArgs.safeParse(input);
-  if (!parsed.success) throw new Error("html_preview requires exactly one of html (inline HTML) or file (absolute local path).");
+  if (!parsed.success) throw new Error(htmlArgsError(parsed.error,
+    "html_preview takes only html (inline HTML) or file (absolute local path), exactly one.",
+    "html_preview requires exactly one of html (inline HTML) or file (absolute local path)."));
   const diagnostics: PreviewDiagnostics = { console: [], pageErrors: [], blockedRequests: 0 };
   const html = renderDocument(parsed.data, workspace, { bundledSkillsRoot, warnings: diagnostics.console });
   const { captureHtmlPreview } = await import("./html-preview-browser");

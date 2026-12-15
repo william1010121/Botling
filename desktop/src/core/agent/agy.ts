@@ -27,6 +27,11 @@ export interface AgyConfig {
   routines?: (args: Record<string, unknown>) => unknown;
   processStarted?: (pid: number) => void;
   canStartReport?: () => boolean;
+  /**
+   * Graphic mode for a turn this head starts itself (a worker's report, which never passes the bot's `Delivery.compose`):
+   * the bot's graphic mode is on and this head can render HTML. Read as that turn goes out; absent: off.
+   */
+  graphicMode?: () => boolean;
   prefixArgs?: string[];
   cwd: string;
   /** More folders the file tools may use: the project's `.bot` when the session starts in an app worktree. */
