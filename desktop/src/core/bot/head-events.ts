@@ -188,7 +188,7 @@ export class HeadEvents {
     // Antigravity worker's items come through `onWorkerOutput`, never here, so they do not count either.
     const modelCall = item.kind === "delta" || item.kind === "assistantText" || item.kind === "usage" || item.kind === "result"
       || (item.kind === "toolUse" && item.parent === null);
-    if (modelCall && capabilitiesOf(this.engine).promptCacheWindow) this.host.headRun.modelCalled();
+    if (modelCall && capabilitiesOf(this.engine).idleSessionEnds) this.host.headRun.modelCalled();
     this.settleSessionSchedules();
     // claude retrying the API is no step (1.x's `noteProgress(of:)` skips it).
     if (item.kind === "connectionTrouble") {
@@ -602,6 +602,8 @@ export class HeadEvents {
       this.options.ledger.forget(head.pid);
     }
     this.drained(head);
+    // Taken from any head's exit (also one that is no longer the head), so the idle sleep's mark never outlives it.
+    const sleptExit = this.host.headRun.takeSlept(head);
     if (head !== this.head) return;
     // Gone because of the network (or gone while waiting for it): its session and the subagents still
     // at work are picked up again when the network is back (1.x's `lostToNetwork`).
@@ -615,9 +617,10 @@ export class HeadEvents {
     // `ensureHead`). Nothing is replayed. A head that exits before that answer for another reason (a crash, a failed start) is not
     // a refusal: the recovery stays and the next message resumes the same thread.
     const resumeRefused = exit.resumeRefused === true && !exit.expected && !this.shuttingDown && !lostToNetwork;
-    // An idle sleep ended it (not a quit, a cancel or a restart): its session ends with it, unless work only that session can reach
-    // still lives in it (a head-hosted worker at work or owing its report: `sessionHoldsWork`), which keeps it as before.
-    const slept = exit.expected && this.host.headRun.sleptHead(head) && !this.host.headRun.sessionHoldsWork();
+    // An idle sleep ended it (not a quit, a cancel or a restart): on an engine whose idle session ends (`idleSessionEnds`), its
+    // session ends with it, unless work only that session can reach still lives in it (`sessionHoldsWork`); then the branches below
+    // keep it only where they always did (agy, or during a restart's recovery).
+    const slept = exit.expected && sleptExit && capabilitiesOf(this.engine).idleSessionEnds && !this.host.headRun.sessionHoldsWork();
     this.detach();
     this.progress.retryingEnded();
     this.progress.codexRetryEnded();
@@ -672,7 +675,9 @@ export class HeadEvents {
       // Ended to start again before a message: the same session goes on (`--resume`).
       this.host.restartEnded();
     } else if (!slept && ((this.restartRecovery && !(exit.expected && this.engine === "claude")) || (exit.expected && this.engine === "agy"))) {
-      // agy resumes by its actual conversation ID after a cancel or a quit (the next wake past the warm window starts afresh: `cacheCold`).
+      // Kept for the next wake: agy after a cancel or a quit (it resumes by its actual conversation ID; past the warm window the next
+      // wake starts afresh: `cacheCold`), and any engine but Claude during a restart's recovery. A sleep that ends the session
+      // (`slept`) is not kept; one whose session still holds work (`sessionHoldsWork`) is.
       this.briefingDue();
     } else if (exit.expected) {
       // It went to sleep: the next wake is a new session, briefed from memory.md and the chat, on every engine (user decision

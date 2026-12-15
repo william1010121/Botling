@@ -185,7 +185,7 @@ export class BotHead {
    * reach (`sessionHoldsWork`): a new one would lose it.
    */
   cacheCold(adopted = this.adoptedSession): boolean {
-    if (!capabilitiesOf(this.engine).promptCacheWindow || !this.session.started || this.briefing || this.lastModelAt === null) return false;
+    if (!capabilitiesOf(this.engine).idleSessionEnds || !this.session.started || this.briefing || this.lastModelAt === null) return false;
     if (Date.now() - this.lastModelAt <= (adopted ? CACHE_TTL_MS : WARM_WINDOW_MS)) return false;
     return !this.sessionHoldsWork();
   }
@@ -194,12 +194,15 @@ export class BotHead {
    * Work that lives in this session and that a new session could not reach. A coordinator whose workers run in its head (the Codex
    * thread, the Antigravity ACP head) sees only its own conversation's workers (`sessionScoped`), so the session is kept while one of
    * them (by the member's ledger) is at work, owes its report (pending or being handed over), or waits for the restart's next head to
-   * resume it (interrupted by the restart whose hand-over no head has taken yet, or in the old journal's hand-over). A Claude worker
+   * resume it (interrupted by the restart whose hand-over no head has taken yet, or in the old journal's hand-over). The coordinator's
+   * own turn the restart cut off (`restartProviderTurn`, not yet taken up by a head) holds it too: only this thread can continue it
+   * (`restartCoordinatorRead`), and a new thread would drop the queued message as "Restart continuation paused". A Claude worker
    * is its own process and seen from any session: nothing is held. CS-19 shortcut: a report already delivered (waiting for a
    * checkpoint decision), an unresolved one and a crash's interruption hold nothing, so a stuck record never pins a session for good.
    */
   sessionHoldsWork(): boolean {
     if (capabilitiesOf(this.engine).workersRunIn !== "head") return false;
+    if (this.restartProviderTurn) return true;
     if (this.restartWorkerRecords?.some((w) => w.wasActive || w.reportPending)) return true;
     const owner = this.session.sessionId.toLowerCase();
     const since = this.restartWorkersSince;
@@ -211,10 +214,17 @@ export class BotHead {
     return false;
   }
 
-  /** The head an idle sleep (not a quit) is ending now: its exit ends the session on every engine (`head-events.ts` `onExit`). */
+  /**
+   * The head an idle sleep (not a quit) is ending: its exit ends the session (`head-events.ts` `onExit`). It stays set until that exit
+   * takes it, even past `sleep()`'s own wait (an Antigravity head reports its exit up to ACP_EXIT_DEADLINE_MS after `terminate`).
+   */
   private sleepingHead: AgentHead | undefined;
-  /** Whether `head` is exiting because the bot went to sleep while idle (a quit's tidy is no sleep: it keeps what the engine keeps). */
-  sleptHead(head: AgentHead): boolean { return this.sleepingHead === head; }
+  /** Whether `head` is exiting because the bot went to sleep while idle (a quit's tidy is no sleep: it keeps what the engine keeps); clears it. */
+  takeSlept(head: AgentHead): boolean {
+    if (this.sleepingHead !== head) return false;
+    this.sleepingHead = undefined;
+    return true;
+  }
 
   /** A session handed over by the old core is resumed as it is once (a cut-off turn goes on exactly where it stopped). */
   adoptedSession = false;
@@ -592,7 +602,10 @@ export class BotHead {
         head.finish();
         const exited = await Promise.race([head.exited.then(() => true), sleep(5_000).then(() => false)]);
         if (!exited) await head.terminate(1_000);
-      } finally { this.sleepingHead = undefined; }
+      } finally {
+        // A head still running has not reported its exit yet: that exit takes the mark (`takeSlept`) when it comes.
+        if (this.sleepingHead === head && !head.running) this.sleepingHead = undefined;
+      }
     }
     this.tidyEnd();
     this.updated();
