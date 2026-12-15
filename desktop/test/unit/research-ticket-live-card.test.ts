@@ -25,7 +25,7 @@ describe("the card's frame and document", () => {
     const card = liveCard("<p>x</p>", { theme: THEME });
     expect(CARD_SANDBOX).toBe("allow-scripts");
     expect(card.element.getAttribute("sandbox")).toBe("allow-scripts");
-    expect(card.element.sandbox.contains("allow-same-origin")).toBe(false);
+    expect(card.element.getAttribute("sandbox")!.split(/\s+/)).not.toContain("allow-same-origin");
     expect(card.element.getAttribute("referrerpolicy")).toBe("no-referrer");
     expect(card.element.style.height).toBe(CARD_FIRST_HEIGHT + "px");
     card.dispose();
