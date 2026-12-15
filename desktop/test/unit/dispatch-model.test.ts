@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BotView, SubagentRowView } from "../../src/contract";
 import { axisOf, burnOf, clampRange, concurrency, isZoomed, laneSide, MIN_SPAN, nearestReading, orderLanes, panRange, peakIn, PRESETS, presetOf,
-  presetRange, processCounts, projectedUse, projectsOf, rangeAxis, results, ROWS_KEPT, rowsMayBeCut, scopeOf, soonestGroup, stepAt, taskText, tickStep,
+  presetRange, processCounts, projectedUse, projectsOf, rangeAxis, results, ROWS_KEPT, rowsMayBeCut, scopeOf, scrubStep, soonestGroup, stepAt, taskText, tickStep,
   todayLanes, windowLength, zoomAround } from "../../src/renderer/dispatch-model";
 
 const MIN = 60_000;
@@ -146,6 +146,19 @@ describe("quota chart", () => {
     expect(projectedUse({ at: NOW, used: 0.5 }, 0.1 / (60 * MIN), NOW + 60 * MIN)).toBeCloseTo(0.6);
     expect(projectedUse({ at: NOW, used: 0.9 }, 0.5 / (60 * MIN), NOW + 60 * MIN)).toBe(1);
     expect(projectedUse({ at: NOW, used: 0.5 }, 0.1 / (60 * MIN), NOW - 60 * MIN)).toBe(0.5);
+  });
+  it("moves the cursor by keyboard at least one reading in the past, however far apart the readings are", () => {
+    // Readings are kept only when the share changes: five hours of nothing, then two close together.
+    const sparse = [{ at: NOW - 300 * MIN, used: 0.1 }, { at: NOW - 20 * MIN, used: 0.3 }, { at: NOW - 10 * MIN, used: 0.35 }];
+    const step = 5.4 * MIN;
+    expect(scrubStep(sparse, NOW - 10 * MIN, -step, NOW)).toBe(NOW - 10 * MIN - step); // lands nearer the one before
+    expect(scrubStep(sparse, NOW - 20 * MIN, -step, NOW)).toBe(NOW - 300 * MIN); // a fixed step would snap back to NOW - 20
+    expect(scrubStep(sparse, NOW - 300 * MIN, -step, NOW)).toBe(NOW - 300 * MIN); // the first reading is the edge
+    expect(scrubStep(sparse, NOW - 300 * MIN, step, NOW)).toBe(NOW - 20 * MIN);
+    expect(scrubStep(sparse, NOW - 10 * MIN, step, NOW)).toBe(NOW + 1); // past the last reading: ahead of now
+    expect(scrubStep(sparse, NOW + 30 * MIN, -step, NOW)).toBe(NOW + 30 * MIN - step);
+    expect(scrubStep(sparse, NOW + 3 * MIN, -step, NOW)).toBeCloseTo(NOW - 2.4 * MIN); // back into the past: placed on the nearest reading
+    expect(scrubStep([], NOW - 60 * MIN, -step, NOW)).toBe(NOW - 60 * MIN - step);
   });
   it("reads a window's length from its name", () => {
     expect(windowLength("Weekly")).toBe(7 * 24 * 60 * MIN);

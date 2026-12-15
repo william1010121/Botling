@@ -27,7 +27,8 @@
 .dispatch-stat + .dispatch-stat { border-left: 1px solid var(--line); padding-left: 14px; }
 .dispatch-stat .k { flex-shrink: 0; color: var(--muted); white-space: nowrap; }
 .dispatch-stat .k2 { color: var(--muted); white-space: nowrap; }
-.dispatch-stat.sub { min-height: 34px; font-size: 12px; gap: 8px; }
+/* Swap and free space wrap to a second line when their column is too narrow (a main area just over 760px). */
+.dispatch-stat.sub { min-height: 34px; font-size: 12px; gap: 4px 8px; flex-wrap: wrap; }
 .dispatch-stat .v { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
 .dispatch-stat .v small { font-weight: 400; font-size: 11.5px; color: var(--faint); }
 .dispatch-stat .num { width: 64px; justify-content: flex-end; }
@@ -315,7 +316,6 @@
 @container dispatch (max-width: 760px) {
   .dispatch-mac .dispatch-panel { grid-template-columns: minmax(0, 1fr); }
   .dispatch-stat + .dispatch-stat { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); }
-  .dispatch-stat.sub { flex-wrap: wrap; }
   .dispatch-tl { --who: 118px; }
   .dispatch-botag, .dispatch-limit, .dispatch-rlabel, .dispatch-pres .dispatch-rbar { display: none; }
   .dispatch-rbar { width: 120px; }

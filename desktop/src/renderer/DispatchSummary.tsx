@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { UsageView, type BotView } from "../contract";
 import type { DispatchResources, ResourcePoint } from "../dispatch-resources";
 import type { Client } from "./client";
-import { burnOf, ENGINES, nearestReading, processCounts, projectedUse, soonestGroup, windowLength, type Burn, type BurnPoint, type Engine } from "./dispatch-model";
+import { burnOf, ENGINES, nearestReading, processCounts, projectedUse, scrubStep, soonestGroup, windowLength, type Burn, type BurnPoint, type Engine } from "./dispatch-model";
 import { EngineMark, engineNames } from "./engine-mark";
 import { Icon } from "./icons";
 import { clock, startOfDay } from "./worker-panel";
@@ -318,7 +318,7 @@ function QuotaChart({ window, now, zh, name, showTip }: { window: QuotaWindow; n
       if (event.key === "Escape") { event.currentTarget.blur(); return; }
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
-      place((picked.current ?? now) + (event.key === "ArrowLeft" ? -1 : 1) * (t1 - t0) / (event.shiftKey ? 7 : 56));
+      place(scrubStep(shown.length ? shown : points, picked.current ?? now, (event.key === "ArrowLeft" ? -1 : 1) * (t1 - t0) / (event.shiftKey ? 7 : 56), now));
     }}>
     {width > 0 && <svg viewBox={`0 0 ${width} ${CHART_H}`} aria-hidden="true">
       <rect className="future" x={f(x(now))} y={PAD.top} width={f(Math.max(0, x(t1) - x(now)))} height={CHART_H - PAD.top - PAD.bottom} />

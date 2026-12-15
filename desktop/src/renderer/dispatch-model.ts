@@ -191,6 +191,20 @@ export function nearestReading(points: readonly BurnPoint[], at: number): { poin
 /** Where a window's share used is headed at `at`, from its last reading at the burn rate (at most 1). */
 export const projectedUse = (last: BurnPoint, perMs: number, at: number) => Math.min(1, last.used + perMs * Math.max(0, at - last.at));
 
+/**
+ * Where ← or → moves the quota chart's cursor from `from` (a reading's time, or a moment ahead of `now`): by `delta` ms, but
+ * in the past on to the next reading at least, since readings are kept only when the share changes and can lie hours apart
+ * (a fixed step would snap back to the same one); past the last reading, on into what lies ahead of `now`.
+ */
+export function scrubStep(points: readonly BurnPoint[], from: number, delta: number, now: number): number {
+  const target = from + delta;
+  if (target > now || !points.length || !delta) return target;
+  const here = from <= now ? nearestReading(points, from)!.index : points.length;
+  if (nearestReading(points, target)!.index !== here) return target;
+  const next = here + Math.sign(delta);
+  return next < 0 ? points[0]!.at : next >= points.length ? Math.max(target, now + 1) : points[next]!.at;
+}
+
 /** How long a window lasts, from its name ("5-hour", "Weekly", "Daily"); null when the name does not say. */
 export function windowLength(label: string): number | null {
   if (/week/i.test(label) || label === "本週") return 7 * 24 * HOUR;
