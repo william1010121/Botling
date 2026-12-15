@@ -10,6 +10,7 @@ Measures whether a bot's system prompt makes a bot answer the way the product wa
 | `build-cases.mjs` | builds the case set from the chat files of the data folder (`projects.json`, `projects/<id>/chat.json`) |
 | `score.mjs` | the scorer: a reply's text in, features out (cards, numeric bullets, tables, `<choices>`, language share, length, shape); `judge`, `aggregate` |
 | `run.mjs` | the runner: cases through `claude -p` with no tools, a budget ledger (`mayStart`, fails closed), resumable |
+| `html-stub.mjs` | a stand-in for `html_preview` and `html_render` over MCP stdio (`run.mjs --html-tools`): the variant's own tool descriptions, fixed answers, nothing drawn |
 | `private.mjs` | `DATA_DIR` and `assertPrivate`: refuses to write cases or results anywhere git would pick them up |
 | `data/` | **not in git** (`.gitignore`: `bench/*/data/`): `cases.json`, `cases.review.txt`, runs (`run1/`: `samples.jsonl`, `ledger.json`, `report.md`) |
 
@@ -52,6 +53,13 @@ it is killed after `--idle` seconds (default 25) without a streamed token (a sta
 take the spend over `--budget`; a rerun with the same `--out` continues (finished calls are kept in `samples.jsonl`). Two variants
 whose prompt for a bot is the same text share the samples; `name=checkout@salt` makes independent samples of the same text (an A/A
 replicate: the noise floor between two runs of one prompt).
+
+Visual replies (the A1 cases of the prompt-conflicts audit): `--html-tools` gives the model Claude's `html_preview` and `html_render` as the
+variant's checkout describes them, answered by `html-stub.mjs`, and a case with `"graphic": true` starts its turn with the app's visual-replies
+note (`GRAPHIC_REPLY_RULE`, as `bot/delivery.ts` adds it). The expected shapes are `visual` (an html_render card, placed with a `<render>` line or
+attached by a call, and no Markdown table) and `plain` (the control with the note off: no card). `--setting-sources project` leaves the user's
+`~/.claude/CLAUDE.md` out, as the app's heads do; use it for language cases. Where `desktop/node_modules` is missing (the deps volume is not
+mounted), build the texts elsewhere with `--dump-texts <file>` (same `--cases`, `--variant` and `--data`) and run here with `--texts <file>`.
 
 ## What it measures, and what it does not
 

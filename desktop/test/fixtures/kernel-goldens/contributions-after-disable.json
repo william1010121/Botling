@@ -32,7 +32,7 @@
     "plugin": "botling.cards",
     "id": "botling.cards.skill",
     "slot": "actions.tags",
-    "line": "Custom chat cards, interactive components, or Board dashboards (only when the user explicitly asks): load the cards skill (botling.cards) before using <show>, <component>, or <suggest-component>.",
+    "line": "Custom chat cards, interactive components, or Board dashboards: when the user asks for one, or a listed component fits a status or progress update; load the cards skill (botling.cards) before <show>, <component>, or <suggest-component>.",
     "roles": [
       "main",
       "manager",

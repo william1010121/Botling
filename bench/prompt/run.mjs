@@ -6,6 +6,11 @@
 //
 // A call is killed after --idle seconds without a streamed token (a stalled stream) or --timeout seconds in all, and tried again up to --attempts times.
 // --cwd runs claude in that folder (default <out>/cwd, inside the repo when --out is: claude then tells the model its working folder and git status, and haiku talks about them).
+// --html-tools gives the model Claude's html_preview and html_render as the variant's checkout describes them, answered by html-stub.mjs (no app, nothing drawn),
+// so "when html_render is available" holds; a case with "graphic": true starts its turn with the app's visual-replies note. A reply's render calls
+// are kept in the sample (renderCalls). --setting-sources (default user) picks the claude settings that apply; "project" leaves ~/.claude/CLAUDE.md out.
+// --dump-texts <file> writes each variant's texts (and its graphic note, html tools and worker-note frame) and stops; --texts <file> runs on them
+// without building (dump-prompt.mjs needs desktop/node_modules: build where they are, run claude where it is).
 // --tools-note adds one line after the bot's instructions (TOOLS_NOTE): the run has no tools, answer from the chat; its samples are kept apart.
 // --control is the other setting: no note at all, so the prompt alone decides what the model says. A reply that is a made-up tool call (the run has no tools) is asked again, up to --attempts (default 8 here), so every variant ends with about the same number of scored runs;
 //   the asks are counted per variant (`toolRetries` in results.json and the report), and a case still answering with a tool call after the last try keeps it as a `toolAttempt`.
@@ -31,8 +36,8 @@ import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import { aggregate, scoreReply } from "./score.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { aggregate, scoreReply, shapeOf } from "./score.mjs";
 import { bundle, parseArgs as dumpArgs } from "../../desktop/scripts/dump-prompt.mjs";
 import { DATA_DIR, assertPrivate } from "./private.mjs";
 
@@ -51,6 +56,8 @@ export function lostCostOf(finishedCosts, model) {
 /** The one line the bench adds after the bot's own instructions when --tools-note is on: the run has no tools, so a model that reaches for them (haiku does, in most status cases) answers from the chat instead. The same for every variant. */
 export const TOOLS_NOTE = "\n\n[Test harness: this session has no tools; nothing can be read or run. Answer from the conversation above and what you already know.]";
 const sha = (s) => createHash("sha256").update(s).digest("hex");
+/** Where a saved worker-note frame (--dump-texts) holds the note's own words. */
+export const NOTE_SLOT = "@@BENCH_NOTE_MESSAGE@@";
 
 /**
  * The ledger's guard: may one more call start? Only when the spend so far plus every call in flight and this one, each at 1.5 times the
@@ -146,15 +153,32 @@ export function parseVariants(list) {
   });
 }
 
+/** The html_render calls of a call's stream (`--html-tools`): tool_use blocks of the assistant's messages, each counted once. */
+export function renderCallsOf(out) {
+  let n = 0;
+  for (const line of String(out).split("\n")) {
+    if (!line.startsWith("{")) continue;
+    try {
+      const o = JSON.parse(line);
+      if (o?.type === "assistant") n += (o.message?.content ?? []).filter((b) => b?.type === "tool_use" && /(^|__)html_render$/.test(b.name ?? "")).length;
+    } catch { /* a partial line */ }
+  }
+  return n;
+}
+
 /** The features of a sample, read again from its text with today's scorer (a scorer change then applies to the samples already paid for). */
-const rescored = (s) => (typeof s.text === "string" ? scoreReply(s.text) : s.features);
+const rescored = (s) => {
+  if (typeof s.text !== "string") return s.features;
+  const f = scoreReply(s.text);
+  return s.renderCalls ? { ...f, renderCalls: s.renderCalls, shape: shapeOf({ ...f, renderCalls: s.renderCalls }) } : f;
+};
 
 function table(agg, title, engine = "claude") {
   const cols = engine === "codex"
     ? ["cases", "runs", "toolAttempts", "passPct", "showRecallPct", "showJsonPct", "falseShowPct", "falseCardPct", "choicesPct", "tablePct", "bulletsPct", "same3Pct", "langMatchPct", "artifactPct", "meanChars", "medianChars"]
     : engine === "agy"
       ? ["cases", "runs", "toolAttempts", "passPct", "falseCardPct", "falseShowPct", "choicesPct", "tablePct", "bulletsPct", "same3Pct", "langMatchPct", "artifactPct", "monitorPct", "meanChars", "medianChars"]
-      : ["cases", "runs", "toolAttempts", "passPct", "cardRecallPct", "falseCardPct", "showPct", "choicesPct", "tablePct", "bulletsPct", "same3Pct", "langMatchPct", "meanChars", "medianChars"];
+      : ["cases", "runs", "toolAttempts", "passPct", "cardRecallPct", "falseCardPct", "showPct", "choicesPct", "tablePct", "renderPct", "bulletsPct", "same3Pct", "langMatchPct", "meanChars", "medianChars"];
   const rows = [`### ${title}`, "", `| class | ${cols.join(" | ")} |`, `|---|${cols.map(() => "---").join("|")}|`];
   for (const [k, v] of Object.entries(agg)) rows.push(`| ${k} | ${cols.map((c) => v[c] ?? "–").join(" | ")} |`);
   return rows.join("\n");
@@ -170,7 +194,10 @@ async function main() {
   if (!["claude", "codex", "agy"].includes(engine)) { process.stderr.write(`--engine must be claude, codex or agy, not "${engine}"\n`); process.exit(2); }
   const runs = Number(opt("runs", 3)), model = opt("model", "opus"), effort = opt("effort", "medium");
   const concurrency = Number(opt("concurrency", 4)), budget = Number(opt("budget", 50)), idleMs = Number(opt("idle", 25)) * 1000, totalMs = Number(opt("timeout", 150)) * 1000, attempts = Number(opt("attempts", args.includes("--control") ? 8 : 4)), retryFailed = args.includes("--retry-failed");
-  const dry = args.includes("--dry"), toolsNote = args.includes("--tools-note"), control = args.includes("--control");
+  const dry = args.includes("--dry"), toolsNote = args.includes("--tools-note"), control = args.includes("--control"), htmlTools = args.includes("--html-tools");
+  // --setting-sources: which claude settings apply (default "user", as before). "project" with the bench's own cwd leaves the user's
+  // ~/.claude/CLAUDE.md out, as the app's heads do (--setting-sources project,local): a "reply in Chinese" there decides every language case.
+  const settingSources = opt("setting-sources", "user");
   if (toolsNote && control) { process.stderr.write("--tools-note and --control are two different settings: pick one\n"); process.exit(2); }
   const only = opt("only") ? new Set(opt("only").split(",")) : null;
   const variants = parseVariants(all("variant"));
@@ -189,17 +216,56 @@ async function main() {
   // 1. The system text of every (variant, bot), from the variant's own prompt code.
   const data = opt("data");
   const texts = new Map(); // `${variant}|${botId}` -> { text, sha, framing }
-  for (const v of variants) {
-    const built = await bundle(v.root);
-    try {
-      const framing = built.module.framing();
-      for (const botId of [...new Set(cases.map((c) => c.botId))]) {
-        const o = { ...dumpArgs([botId, "--engine", engine, ...(data ? ["--data", data] : []), "--root", v.root, ...(v.layout ? ["--layout", v.layout] : [])]), mode: "json" };
-        const r = await built.module.run(o);
-        if (r.error) throw new Error(`${v.name}: bot ${botId}: ${r.error}`);
-        texts.set(`${v.name}|${botId}`, { text: r.prompts.system, sha: sha(r.prompts.system).slice(0, 16), framing });
-      }
-    } finally { built.cleanup(); }
+  if (opt("texts")) {
+    // --texts: the texts a --dump-texts run wrote (on a machine that has the dependencies to build them), with the graphic note,
+    // the html tools and a worker note framed around a placeholder (NOTE_SLOT) instead of the framing functions.
+    const saved = JSON.parse(readFileSync(resolve(opt("texts")), "utf8"));
+    for (const v of variants) for (const botId of new Set(cases.map((c) => c.botId))) {
+      const t = saved.variants?.[v.name]?.[botId];
+      if (!t) throw new Error(`--texts has no text for ${v.name} / ${botId}`);
+      const note = (n) => {
+        if (typeof t.noteFrame !== "string" || !t.noteFrame.includes(NOTE_SLOT)) throw new Error(`--texts has no worker-note framing for ${v.name}`);
+        return t.noteFrame.replace(NOTE_SLOT, () => n.message);
+      };
+      texts.set(`${v.name}|${botId}`, { text: t.text, sha: sha(t.text).slice(0, 16), framing: { graphicNote: t.graphicNote, htmlTools: t.htmlTools, note } });
+    }
+  } else {
+    for (const v of variants) {
+      const built = await bundle(v.root);
+      try {
+        const framing = built.module.framing();
+        for (const botId of [...new Set(cases.map((c) => c.botId))]) {
+          const o = { ...dumpArgs([botId, "--engine", engine, ...(data ? ["--data", data] : []), "--root", v.root, ...(v.layout ? ["--layout", v.layout] : [])]), mode: "json" };
+          const r = await built.module.run(o);
+          if (r.error) throw new Error(`${v.name}: bot ${botId}: ${r.error}`);
+          texts.set(`${v.name}|${botId}`, { text: r.prompts.system, sha: sha(r.prompts.system).slice(0, 16), framing });
+        }
+      } finally { built.cleanup(); }
+    }
+  }
+  if (opt("dump-texts")) {
+    // --dump-texts: write the texts (and the graphic note and html tools of each variant) for a --texts run elsewhere, and stop.
+    const file = assertPrivate(resolve(opt("dump-texts")));
+    const variantsOut = {};
+    for (const [key, t] of texts) {
+      const [name, botId] = key.split("|");
+      const noteFrame = t.framing.note({ id: "00000000-0000-4000-8000-000000000000", run: 1, kind: "report", name: "worker", message: NOTE_SLOT, files: [] });
+      (variantsOut[name] ??= {})[botId] = { text: t.text, graphicNote: t.framing.graphicNote ?? null, htmlTools: t.framing.htmlTools ?? null, noteFrame };
+    }
+    writeFileSync(file, JSON.stringify({ variants: variantsOut }, null, 1));
+    process.stdout.write(`wrote ${texts.size} texts to ${file}\n`);
+    return;
+  }
+  // --html-tools: Claude's html_preview and html_render as the variant's checkout describes them, served by a stand-in (html-stub.mjs).
+  const mcpOf = new Map();
+  if (htmlTools) for (const v of variants) {
+    const tools = texts.get(`${v.name}|${cases[0].botId}`).framing.htmlTools;
+    if (!tools?.length) throw new Error(`${v.name}: its checkout gives no html tools`);
+    const toolsFile = join(out, `html-tools-${v.name}.json`), config = join(out, `mcp-${v.name}.json`);
+    writeFileSync(toolsFile, JSON.stringify(tools));
+    const stub = join(fileURLToPath(new URL(".", import.meta.url)), "html-stub.mjs");
+    writeFileSync(config, JSON.stringify({ mcpServers: { botling: { type: "stdio", command: process.execPath, args: [stub, toolsFile] } } }));
+    mcpOf.set(v.name, { config, sha: sha(JSON.stringify(tools)).slice(0, 12) });
   }
 
   // 2. The jobs: one per (prompt text, case, run, salt); variants with the same text share them.
@@ -208,9 +274,11 @@ async function main() {
   for (const v of variants) for (const c of cases) {
     const t = texts.get(`${v.name}|${c.botId}`);
     for (let run = 0; run < runs; run++) {
-      const key = sha(`${t.sha}|${c.id}|${run}|${v.salt}|${model}|${effort}${engine !== "claude" ? `|${engine}` : ""}${toolsNote ? "|note" : ""}${control ? "|ctl" : ""}${opt("cwd") ? "|cwd" : ""}`).slice(0, 20);
+      const mcp = mcpOf.get(v.name);
+      const graphic = c.graphic ? `|graphic:${sha(t.framing.graphicNote ?? "").slice(0, 12)}` : "";
+      const key = sha(`${t.sha}|${c.id}|${run}|${v.salt}|${model}|${effort}${engine !== "claude" ? `|${engine}` : ""}${toolsNote ? "|note" : ""}${control ? "|ctl" : ""}${opt("cwd") ? "|cwd" : ""}${mcp ? `|html:${mcp.sha}` : ""}${graphic}${settingSources !== "user" ? `|ss:${settingSources}` : ""}`).slice(0, 20);
       plan.push({ variant: v.name, caseId: c.id, run, key });
-      if (!jobs.has(key)) jobs.set(key, { key, c, run, system: toolsNote ? t.text + TOOLS_NOTE : t.text, promptSha: t.sha, framing: t.framing });
+      if (!jobs.has(key)) jobs.set(key, { key, c, run, system: toolsNote ? t.text + TOOLS_NOTE : t.text, promptSha: t.sha, framing: t.framing, mcp });
     }
   }
   // Ordered by case and run, not by variant, so a run stopped at the budget has every variant for the cases it reached.
@@ -242,8 +310,11 @@ async function main() {
       inflight++;
       const { c, framing } = job;
       const sid = sessionOf(c, framing);
-      const prompt = c.message.kind === "note" ? framing.note({ id: "00000000-0000-4000-8000-000000000000", run: 1, kind: "report", name: c.message.name ?? "worker", message: c.message.text, files: [] }) : c.message.text;
-      const base = ["-p", "--model", model, "--effort", effort, "--tools", "", "--append-system-prompt", job.system, "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands"];
+      const said = c.message.kind === "note" ? framing.note({ id: "00000000-0000-4000-8000-000000000000", run: 1, kind: "report", name: c.message.name ?? "worker", message: c.message.text, files: [] }) : c.message.text;
+      // A case of a user who turned on visual replies: the turn starts with the app's note, as bot/delivery.ts writes it.
+      const prompt = c.graphic ? `${framing.graphicNote}\n\n${said}` : said;
+      const base = ["-p", "--model", model, "--effort", effort, "--tools", "", "--append-system-prompt", job.system, "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", settingSources, "--strict-mcp-config", "--disable-slash-commands",
+        ...(job.mcp ? ["--mcp-config", job.mcp.config, "--allowedTools", "mcp__botling__html_preview,mcp__botling__html_render"] : [])];
       const argv = sid ? [...base, "--resume", sid, "--fork-session", prompt] : [...base, prompt];
       let sample = null;
       let lost = 0, toolRetries = 0;
@@ -256,7 +327,8 @@ async function main() {
           spent += cost; maxCost = Math.max(maxCost, cost); finishedCosts.push(cost);
           // The control: a made-up tool call is no answer to score; ask again (the cost stays in the sample's `lostEstimate`, so a rerun counts it).
           if (control && attempt < attempts - 1 && scoreReply(parsed.result).toolAttempt) { toolRetries++; lost += cost; continue; }
-          sample = { key: job.key, ok: true, model, caseId: c.id, run: job.run, promptSha: job.promptSha, text: parsed.result, cost, ms: Date.now() - t0, features: scoreReply(parsed.result), usage: parsed.usage ?? null };
+          const renderCalls = job.mcp ? renderCallsOf(r.out) : 0;
+          sample = { key: job.key, ok: true, model, caseId: c.id, run: job.run, promptSha: job.promptSha, text: parsed.result, cost, ms: Date.now() - t0, features: scoreReply(parsed.result), usage: parsed.usage ?? null, ...(renderCalls ? { renderCalls } : {}) };
         } else {
           // A killed call reports no cost: it is counted at the mean of the finished calls (lostCostOf) so the ledger errs on the high side.
           const cost = costOf(parsed, lostCostOf(finishedCosts, model)); spent += cost; lost += cost; // kept in the sample's lostEstimate, so a rerun counts it too

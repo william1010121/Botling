@@ -12,9 +12,11 @@ export { DELEGATION_CAPS, delegationPolicy };
 
 /** Per-turn, so an already running session can change modes without replacing its system prompt. */
 export const GRAPHIC_REPLY_RULE = [
-  "For this reply only, when html_render is available: the user prefers visual replies, so reach for HTML whenever a picture, table, flow, comparison or timeline makes the answer clearer.",
+  "For this reply only, when html_render is available: the user turned on visual replies, and this note overrides the reply rules about tables and charts.",
+  "Put numbers, comparisons, flows and timelines in html_render cards rather than Markdown tables, even when a table would do; a table inside a card is fine.",
   'The form is yours: as many html_render cards as the content needs, each on its own <render id="ID"/> line wherever it helps,',
   "or the whole reply as one card. Design layout and style freely to fit the content.",
+  "Take colors from the theme variables so each card reads in both light and dark; never hard-code a page background.",
   '<link rel="stylesheet" href="botling-kit.css"> is an optional toolbox (theme variables, CSS-only tabs, ready parts), never a template: mix it with your own CSS or skip it.',
   "Check each card with html_preview before html_render. A decision still ends with a <choices> block in text; keep code and commands in text so they can be copied.",
 ].join(" ");
