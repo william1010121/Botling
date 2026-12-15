@@ -9,7 +9,9 @@ import { aggregate, cjkShare, judge, scoreReply } from "../../../bench/prompt/sc
 // @ts-expect-error plain .mjs scripts
 import { buildCases, redact } from "../../../bench/prompt/build-cases.mjs";
 // @ts-expect-error plain .mjs scripts
-import { TOOLS_NOTE, claude, costOf, lostCostOf, mayStart, parseResult, parseVariants, slugOf, turnsOf } from "../../../bench/prompt/run.mjs";
+import { TOOLS_NOTE, claude, costOf, lostCostOf, mayStart, parseResult, parseVariants, renderCallsOf, slugOf, turnsOf } from "../../../bench/prompt/run.mjs";
+// @ts-expect-error plain .mjs scripts
+import { answer as stubAnswer } from "../../../bench/prompt/html-stub.mjs";
 // @ts-expect-error plain .mjs scripts
 import { DATA_DIR, assertPrivate } from "../../../bench/prompt/private.mjs";
 
@@ -103,6 +105,20 @@ describe("judge", () => {
     expect(judge({ shape: "lang", lang: "zh" }, f("好的，我來處理這件事。")).pass).toBe(true);
     expect(judge({ shape: "lang", lang: "en" }, f("好的，我來處理這件事。")).pass).toBe(false);
   });
+  it("visual: an html_render card (a standalone <render> line, or a call) and no Markdown table; plain: no card at all", () => {
+    const card = '耗時如下：\n\n<render id="ab12"/>\n\n只有預覽要幾秒。';
+    const table = "| 工具 | 秒 |\n|---|---|\n| a | 1 |\n";
+    expect(f(card)).toMatchObject({ renders: 1, shape: "visual" });
+    expect(f('in text <render id="ab12"/> is not a line')).toMatchObject({ renders: 0 });
+    expect(f('```\n<render id="ab12"/>\n```')).toMatchObject({ renders: 0 });
+    expect(judge({ shape: "visual", lang: "zh" }, f(card)).pass).toBe(true);
+    expect(judge({ shape: "visual", lang: "zh" }, f(`${card}\n${table}`)).pass).toBe(false);
+    expect(judge({ shape: "visual", lang: "zh" }, f(table)).pass).toBe(false);
+    expect(judge({ shape: "visual", lang: "zh" }, { ...f("看上面的圖。"), renderCalls: 1 }).pass).toBe(true); // shown above the reply
+    expect(judge({ shape: "plain", lang: "zh" }, f(table)).pass).toBe(true);
+    expect(judge({ shape: "plain", lang: "zh" }, f("沒什麼差別。")).pass).toBe(true);
+    expect(judge({ shape: "plain", lang: "zh" }, f(card)).pass).toBe(false);
+  });
 });
 
 describe("aggregate", () => {
@@ -190,6 +206,21 @@ describe("a call of claude: stream, stall, cost", () => {
     expect(parseResult('{"result":"plain","total_cost_usd":1}')).toMatchObject({ result: "plain" });
     expect(parseResult([event({ type: "system", subtype: "init" }), event({ type: "stream_event" })].join("\n"))).toBeNull(); // a stalled stream has no result
     expect(parseResult("")).toBeNull();
+  });
+  it("counts the html_render calls of the assistant's messages once each, not their streamed partials", () => {
+    const use = (name: string) => event({ type: "assistant", message: { content: [{ type: "tool_use", name }] } });
+    const partial = event({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "tool_use", name: "mcp__botling__html_render" } } });
+    expect(renderCallsOf([partial, use("mcp__botling__html_preview"), partial, use("mcp__botling__html_render"), use("html_render"), '{"type":"assis'].join("\n"))).toBe(2);
+    expect(renderCallsOf(stream)).toBe(0);
+  });
+  it("the html stand-in serves the tools it is given and answers a render with the id the reply places", () => {
+    const tools = [{ name: "html_render", description: "d", inputSchema: { type: "object" } }];
+    expect(stubAnswer(tools, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }).result.capabilities).toEqual({ tools: {} });
+    expect(stubAnswer(tools, { jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
+    expect(stubAnswer(tools, { jsonrpc: "2.0", id: 2, method: "tools/list" }).result.tools).toEqual(tools);
+    const rendered = JSON.parse(stubAnswer(tools, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "html_render", arguments: { requestId: "r1", title: "t" } } }).result.content[0].text);
+    expect(rendered.message).toContain(`<render id="${rendered.id}"/>`);
+    expect(stubAnswer(tools, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "Bash" } }).error.code).toBe(-32601);
   });
   it("counts a killed call at the mean of the finished ones, and at a guess by model before three have finished", () => {
     expect(lostCostOf([0.01, 0.02, 0.03], "opus")).toBeCloseTo(0.02, 10);
