@@ -259,7 +259,7 @@ export class BotWorkers {
     const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra, ...satellite.adapters], workflow: workflowWorkerPolicy(this.owner.profile, this.options.agents),
       advertisedModel: (engine, id) => this.routedTools.advertised(engine, id),
       workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
-      reportWriter: () => DEFAULT_REPORT_WRITER,
+      reportWriter: () => this.options.launch?.().reportWriter ?? DEFAULT_REPORT_WRITER,
       alternateWorkerDefaults: engine => alternateWorkerDefaults(engine, this.presets),
       workerPreset: engine => workerPreset(engine, this.presets),
       store: new WorkerLedger(this.workerLedgerFile, legacy),
