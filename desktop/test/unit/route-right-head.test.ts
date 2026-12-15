@@ -22,6 +22,7 @@ import { ComponentLibrary } from "../../src/core/components/library";
 import { parseRoutine } from "../../src/core/routines";
 import { saveProjectRow } from "../../src/core/projects";
 import { toSwiftDate, type ChatRecord } from "../../src/core/store/records";
+import { CallInWorkBook, type CallInWork } from "../../src/core/call-in-work";
 import { tempDir } from "../helpers";
 import { botInternals } from "../helpers/typed-fakes";
 
@@ -357,6 +358,16 @@ describe("C3: what the app says about a bot's @ goes to the head that wrote the 
       await answer("第二份勘誤稿好了。", "app");
       expect(h.woken.map((wake) => wake.engine)).toEqual(["codex", "claude", "codex", "claude"]);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+  });
+
+  it("a worker's route keeps the @ line it was started for, across a restart and an interrupted run", () => {
+    let saved: unknown;
+    const store = { load: () => saved, save: (work: Record<string, CallInWork>) => { saved = JSON.parse(JSON.stringify(work)); } };
+    new CallInWorkBook(store).link("W1", FLUX, "請交勘誤稿", undefined, 1, "R1");
+    const again = new CallInWorkBook(store);
+    expect(again.relay("W1", "report", 1)?.mention).toBe("R1");
+    again.continueInterrupted("W1", 1, 2);
+    expect(new CallInWorkBook(store).relay("W1", "report", 2)?.mention).toBe("R1");
   });
 
   it("a callee that did not answer (busy): the notice wakes codex", async () => {

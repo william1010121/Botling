@@ -470,7 +470,7 @@ export class BotWorkers {
   linkCallInWork(workerId: string, run?: number, interruptedRun?: number) {
     const turn = this.turn ?? this.owner.turn;
     if (turn?.open && turn.callIn && turn.callInAsked) {
-      this.callInWork.link(workerId, turn.callIn, turn.callInAsked, turn.callInBy, run);
+      this.callInWork.link(workerId, turn.callIn, turn.callInAsked, turn.callInBy, run, turn.callInMention);
     } else if (run !== undefined && interruptedRun !== undefined) {
       try { this.callInWork.continueInterrupted(workerId, interruptedRun, run); }
       catch (error) { this.log(`continued call-in route not saved: ${(error as Error).message}`); }
@@ -492,8 +492,8 @@ export class BotWorkers {
   private sendCallInFollowUp(relay: CallInRelay, end: TurnEnd, record: ChatRecord | null) {
     const told = this.callInWork.followUp(relay, end);
     if (!told) return;
-    if (told.kind === "reply" && record) this.owner.options.callInFollowUp?.(relay.caller, relay.asked, record, relay.by);
-    else if (told.kind === "noReply") this.owner.options.callInFollowUpMissed?.(relay.caller, relay.asked, told.why, relay.by);
+    if (told.kind === "reply" && record) this.owner.options.callInFollowUp?.(relay.caller, relay.asked, record, relay.by, relay.mention);
+    else if (told.kind === "noReply") this.owner.options.callInFollowUpMissed?.(relay.caller, relay.asked, told.why, relay.by, relay.mention);
     try { this.callInWork.finishReport(relay); }
     catch (error) { this.log(`call-in route not saved: ${(error as Error).message}`); }
   }
