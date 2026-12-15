@@ -59,7 +59,8 @@ it('validates and routes discovery IPC without changing bot settings',async()=>{
   expect(result, JSON.stringify(result)).toMatchObject({ok:true,result:{status:'ready',models:[{id:'runtime-model'}]}});
   const bot=core.bots.get(botId)!;
   const query=(args:Record<string,unknown>)=>bot.botTool('app_list_models',args,'coordinator');
-  await expect(query({engine:'agy'})).resolves.toEqual({engine:'agy', ...result.result});
+  // workerDefault (f84861c8a): what app_handoff runs an agy worker with when it names neither; a fresh bot sets none.
+  await expect(query({engine:'agy'})).resolves.toEqual({engine:'agy', workerDefault:{model:null,effort:null}, ...result.result});
   await expect(bot.botTool('app_list_models',{engine:'agy'},'worker')).rejects.toThrow('coordinator');
   for(const args of [{}, {engine:'constructor'}, {engine:'__proto__'}, {engine:'agy',command:'anything'}]) {
     await expect(query(args)).rejects.toThrow('Supply only engine');
