@@ -8,7 +8,7 @@
 // Lock: `<file>.lock` created with O_EXCL holding {pid, boot, at}. A lock whose holder process is
 // gone is stale and is broken. A lock held longer than `staleMs` by a live pid is also broken,
 // since no transaction here takes that long; pids can be reused, so `boot` identifies the run.
-import { constants, closeSync, fchmodSync, fsyncSync, fstatSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { constants, closeSync, fsyncSync, fstatSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { dirname, basename, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { ignore } from "../error-text";
@@ -27,21 +27,16 @@ function sleepSync(ms: number) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/**
- * The optional check verifies a caller's directory identity before staging and replacing. `mode` (default 0600) is set on
- * the staged file itself, so the umask does not change it.
- */
-export function writeFileAtomic(file: string, text: string | Uint8Array, checkDirectory?: () => void, mode?: number): void {
+/** The optional check verifies a caller's directory identity before staging and replacing. */
+export function writeFileAtomic(file: string, text: string, checkDirectory?: () => void): void {
   const dir = dirname(file);
   if (checkDirectory) checkDirectory();
   else mkdirSync(dir, { recursive: true });
   const temp = join(dir, `.${basename(file)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
-  const fd = openSync(temp, "wx", mode ?? 0o600);
+  const fd = openSync(temp, "wx", 0o600);
   try {
     try {
-      if (mode !== undefined) fchmodSync(fd, mode);
-      if (typeof text === "string") writeSync(fd, text);
-      else writeSync(fd, text);
+      writeSync(fd, text);
       fsyncSync(fd);
       if (checkDirectory) {
         checkDirectory();

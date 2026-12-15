@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Settings → Engine setup → Gemini app (GeminiConnectionSettings.tsx): the switch sends `htmlMcp`, the command to paste
-// shows only while on (with a copy icon), and a folder is saved with its icon button. Rendered in jsdom, no window opens.
+// shows only while on (with a copy icon), and the output folder is saved with its icon button. Rendered in jsdom, no window opens.
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -17,8 +17,7 @@ afterEach(async () => { await settingsShell.stop(); });
 const command = "/Users/me/.local/bin/botling-html-mcp";
 const view = (htmlMcp: Partial<NonNullable<SettingsView["htmlMcp"]>> = {}): SettingsView => ({
   ...settingsView({}),
-  htmlMcp: { enabled: false, listening: false, command, outputDir: "/Users/me/.local/share/botling/html-out", readRoot: "/Users/me/.local/share/botling/html-out",
-    savedOutputDir: null, savedReadRoot: null, problem: null, ...htmlMcp },
+  htmlMcp: { enabled: false, listening: false, command, outputDir: "/Users/me/.local/share/botling/html-out", savedOutputDir: null, problem: null, ...htmlMcp },
 });
 
 it("turns the connection on, then shows the command to paste with a copy icon, and saves a folder", async () => {

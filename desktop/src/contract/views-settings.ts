@@ -257,9 +257,7 @@ export const SettingsView = z.strictObject({
     /** The absolute command pasted into the Gemini app's Local MCP "Command" field. */
     command: z.string().max(4096),
     outputDir: z.string().max(4096),
-    readRoot: z.string().max(4096),
     savedOutputDir: z.string().max(4096).nullable(),
-    savedReadRoot: z.string().max(4096).nullable(),
     problem: z.string().max(2_000).nullable(),
   }).optional(),
   /** Phase 5b (2.0 only): main looks at GitHub Releases for a newer Botling 2 (once a day; off by default). */
@@ -311,7 +309,6 @@ export const SettingsChange = z.discriminatedUnion("key", [
   z.strictObject({ key: z.literal("htmlMcp"), value: z.boolean() }),
   /** An absolute folder (null: the default, ~/.local/share/botling/html-out). */
   z.strictObject({ key: z.literal("htmlMcpOutputDir"), value: z.string().max(4096).nullable() }),
-  z.strictObject({ key: z.literal("htmlMcpReadRoot"), value: z.string().max(4096).nullable() }),
   z.strictObject({ key: z.literal("railCollapsed"), value: z.boolean() }),
   z.strictObject({ key: z.literal("pinnedBots"), value: z.array(BotId).max(200) }),
   z.strictObject({ key: z.literal("idleBots"), value: z.array(BotId).max(200) }),

@@ -123,7 +123,7 @@ export class CoreCommands {
       settingsFile: Layout.settings(this.host.options.dataDir), bundledSkillsRoot: this.host.options.skills?.bundledRoot, log: (line) => this.host.log(line),
     }));
   }
-  /** Botling quits: stop listening and remove this run's connection files (nothing when it was never made). */
+  /** Botling quits: stop listening and remove html-mcp.json (nothing when it was never made). */
   closeOutsideMcp(): Promise<void> { return this.madeOutsideMcp?.close() ?? Promise.resolve(); }
   private madeExternalMcp?: ExternalMcpService;
   private get externalMcp(): ExternalMcpService {
@@ -466,7 +466,7 @@ export class CoreCommands {
     const before = readSettings(file, codexChange || change.key === "workerRoute");
     const developerBefore = this.host.developerProject();
     if (change.key === "agyAcpPath" && change.value?.trim()) validateAgyRuntimePath(change.value.trim(), this.host.options.dataDir);
-    if ((change.key === "htmlMcpOutputDir" || change.key === "htmlMcpReadRoot") && change.value?.trim()) existingFolder(change.value.trim());
+    if (change.key === "htmlMcpOutputDir" && change.value?.trim()) existingFolder(change.value.trim());
     const next = applySetting(before, change);
     let pending = codexChange ? this.pendingCodexDefaults(before) : null;
     if (codexChange) {
