@@ -9,7 +9,7 @@
 const RENDER_LINE = /^<render file="cards\/([A-Za-z0-9_-]+)\.html"\/>\s*$/;
 const SECTION_HEADING = /^#{1,6}\s.*\{#([A-Za-z][\w-]*)\}\s*$/;
 const SECTION_DETAILS = /^<details\s+id="([A-Za-z][\w-]*)"/;
-const NUMBER = /[+\-−]?\d[\d,]*(?:\.\d+)?(?:[kKM](?![A-Za-z]))?%?/g;
+const NUMBER = /[+\-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[kKM](?![A-Za-z]))?%?/g;
 const UNIT = /^\s?(?:ms|s|sec|秒|分鐘|小時|h|KB|MB|GB|KiB|MiB|GiB)(?![A-Za-z])/;
 const BARE = /^[+\-−]?\d[\d,]*(?:\.\d+)?%?$/;
 
