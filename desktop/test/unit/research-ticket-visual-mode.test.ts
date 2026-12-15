@@ -9,7 +9,7 @@ import { workerAppTools } from "../../src/core/app-tools/registry";
 import { desktop } from "../helpers";
 
 const skill = readFileSync(join(desktop, "builtin-plugins/botling.tickets/skills/research-tickets/SKILL.md"), "utf8");
-const sentences = (text: string) => text.split(/(?<=[.;]) /);
+const sentences = (text: string) => text.split(/(?<=\.) /);
 
 it("the tickets skill carries the report's visual mode word for word", () => {
   expect(skill.replace(/\s+/g, " ")).toContain(GRAPHIC_REPORT_RULE);

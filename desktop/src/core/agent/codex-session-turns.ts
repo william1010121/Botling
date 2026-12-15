@@ -515,7 +515,8 @@ export class CodexSessionTurns {
       : tool && isWorkflowTool(tool) ? this.config.workflow : true;
     const workflowCall = tool && (isWorkflowTool(tool) || isProjectWorkflowTool(tool));
     // A worker thread's html_preview only draws (its own form, codexWorkerTools); it is answered below like its browser calls.
-    const workerPreview = tool === HTML_PREVIEW_TOOL && params.threadId !== this.threadId;
+    // Only a thread this session runs a worker on: any other thread stays refused as before.
+    const workerPreview = tool === HTML_PREVIEW_TOOL && params.threadId !== this.threadId && this.threads.requester(params.threadId) !== null;
     const htmlCall = tool !== null && isHtmlVisualTool(tool) && !workerPreview;
     if ((workflowCall || htmlCall) && (!workflowAllowed || !this.turn?.id || params.turnId !== this.turn.id ||
       params.threadId !== this.threadId || this.turn.interruptAsked || this.stopped || this.finishing)) {
