@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { HTML_PREVIEW_WIDTH } from "../../../src/contract/html-render";
+import { bodyChars, repeatLines, repeatedNumbers } from "./report-facts";
 import { readReportDraft } from "./store";
 
 /** The report's width in the preview: the width the app previews a chat card at. */
@@ -43,7 +44,11 @@ function run(chrome: string, args: string[]) {
   });
 }
 
-export type Preview = { id: string; theme: "dark" | "light"; width: number; height: number; images: string[]; missingCards: string[]; cutOff: boolean };
+/** `bodyChars` and `repeatedNumbers`: report-facts.ts, printed beside the images. */
+export type Preview = {
+  id: string; theme: "dark" | "light"; width: number; height: number; images: string[]; missingCards: string[]; cutOff: boolean;
+  bodyChars: number; repeatedNumbers: string[];
+};
 
 /**
  * Draws the ticket's saved report.md (attached or not) into `.bot/tickets/<id>/preview-<n>.png` (older ones of a longer
@@ -80,7 +85,10 @@ export async function previewReport(folder: string, id: string, theme: "dark" | 
     }
     for (let n = count + 1; existsSync(join(dir, `preview-${n}.png`)); n++) rmSync(join(dir, `preview-${n}.png`));
     const missingCards = [...draft.cards].filter(([, card]) => card === null).map(([name]) => `cards/${name}.html`);
-    return { id, theme, width: PREVIEW_WIDTH, height, images, missingCards, cutOff: height > PREVIEW_PAGE * PREVIEW_PAGES };
+    return {
+      id, theme, width: PREVIEW_WIDTH, height, images, missingCards, cutOff: height > PREVIEW_PAGE * PREVIEW_PAGES,
+      bodyChars: bodyChars(draft.text), repeatedNumbers: repeatLines(repeatedNumbers(draft.text, draft.cards)),
+    };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

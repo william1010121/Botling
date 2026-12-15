@@ -19,6 +19,7 @@ import {
 import { ticketState } from "../../builtin-plugins/botling.tickets/src/model";
 import { parseCommand } from "../../builtin-plugins/botling.tickets/src/args";
 import { findChrome, previewPage } from "../../builtin-plugins/botling.tickets/src/preview";
+import { bodyChars, repeatLines, repeatedNumbers, tickValues } from "../../builtin-plugins/botling.tickets/src/report-facts";
 import { reportSections } from "../../builtin-plugins/botling.tickets/src/sections";
 import { reportMarks } from "../../builtin-plugins/botling.tickets/src/qa";
 
@@ -673,4 +674,37 @@ it("draws report --preview with a Chromium browser it finds (BOTLING_CHROME firs
   const page = previewPage("var x = '</script>';", { text: "</script><script>alert(1)</script>", cards: { a: "<b>x</b>" } });
   expect(page.match(/<\/script>/g)).toHaveLength(2);
   expect(page).toContain("\\u003c/script>\\u003cscript>alert(1)");
+});
+
+it("prints with report --preview the report's length and the result numbers it shows more than once, with where", () => {
+  const text = [
+    "**v3 is 4.02%** against 5.92%. {#x}",
+    "## Result {#s1}",
+    "",
+    "v3: 4.02% on 2,844 rows; p080 is 25.7%, chunk 512, on 12/8, 2026-12-08, T-01, `9.99%`, done in 676 ms.",
+    "",
+    '<render file="cards/kpi.html"/>',
+    "",
+    "## Pages {#s2}",
+    "",
+    "p080 again: 25.7%, and (2,844 rows); 676 ms.",
+    "```",
+    "9.99% in code",
+    "```",
+  ].join("\n");
+  const kpi = "<style>.a{width:4.02%}</style><b>4.02%</b><svg><text>0%</text><text>5%</text><text>10%</text><text>15%</text>"
+    + "<text>2%</text><circle><title>25.7%</title></circle><text>1.6</text><text>1.8</text><text>2.0</text></svg>";
+  // The body: no render lines, ids, Markdown marks or white space.
+  expect(bodyChars("## A {#s1}\n\n**ab** c\n\n<render file=\"cards/x.html\"/>\n- d | e")).toBe(6);
+  // Axis ticks: an even run, written either way.
+  expect([...tickValues(["0%", "5%", "10%", "15%", "4.02%", "1.6", "1.8", "2.0", "2.5"])].sort()).toEqual(["0%", "1.6", "1.8", "10%", "15%", "2.0", "5%"]);
+  const repeats = repeatedNumbers(text, new Map([["kpi", kpi], ["unused", "<b>4.02%</b>"]]));
+  // Ids, dates, settings, bare integers, code, styles, tooltips, ticks and an unplaced card are left out.
+  expect(repeats).toEqual([
+    { value: "4.02%", places: ["top", "s1", "cards/kpi.html"] },
+    { value: "2,844", places: ["s1", "s2"] },
+    { value: "25.7%", places: ["s1", "s2"] },
+    { value: "676", places: ["s1", "s2"] },
+  ]);
+  expect(repeatLines([{ value: "10.1%", places: ["s1", "s2", "s2", "cards/kpi.html"] }])).toEqual(["10.1% — s1, s2 ×2, cards/kpi.html"]);
 });

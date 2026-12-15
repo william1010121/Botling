@@ -116,7 +116,8 @@ section that changes later is marked 已更新 in the tab.
 the dark theme (--theme light: the light one), without attaching anything. It prints the
 PNG files (.bot/tickets/T-01/preview-1.png, …; one per ${PREVIEW_PAGE} px of report, at most
 ${PREVIEW_PAGES}) and the cards that are missing or too large. It runs Google Chrome or another
-Chromium browser headless (BOTLING_CHROME names one): no window opens.
+Chromium browser headless (BOTLING_CHROME names one): no window opens. It also prints the
+report's length in characters and the numbers shown more than once, with where.
 
 The report: .bot/tickets/T-01/report.md
   Markdown, drawn in the tab as a reply in Chat (headings, lists, tables, code, bold;
