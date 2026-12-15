@@ -58,6 +58,7 @@ export const FEATURE_AREAS: readonly FeatureArea[] = [
   area("host", "keybindings", "Keybindings", ["list", "set"]),
   area("host", "hooks", "Send and reply hooks", ["beforeSend", "afterReply"]),
   area("host", "replyTags", "Reply tags", ["on"]),
+  area("host", "live", "Live sources", ["watch", "unwatch"]),
   area("web", "composer", "Chat input box", ["insert", "getText", "addExtension", "showPopover", "mentionSource", "chips", "view", "element", "onKeyDown", "onPaste"]),
   area("web", "chatEdges", "Chat edges", ["register"]),
   area("web", "messages", "Chat messages (drawing)", ["use", "previewCard", "userText", "afterRender", "cardBar", "render", "media", "taskChip"]),
@@ -161,7 +162,7 @@ export const BUILTIN_FEATURES: Readonly<Record<string, readonly string[]>> = {
   [TERMINAL_PLUGIN]: [
     "api.bots.folder",
   ],
-  [TICKETS_PLUGIN]: ["api.bots.folder", "api.bots.list", "api.tickets.deliver", "api.tickets.workerCapacity"],
+  [TICKETS_PLUGIN]: ["api.bots.folder", "api.bots.list", "api.live.unwatch", "api.live.watch", "api.tickets.deliver", "api.tickets.workerCapacity"],
   "botling.usage": [
     "api.usage.view",
   ],

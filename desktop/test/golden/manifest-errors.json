@@ -16020,7 +16020,8 @@
           "ccb": {
             "permissions": [
               "bots",
-              "files"
+              "files",
+              "exec"
             ],
             "web": "dist/web.js",
             "host": "dist/host.mjs",
@@ -16036,7 +16037,8 @@
         "activation": "startup",
         "capabilities": [
           "bots",
-          "files"
+          "files",
+          "exec"
         ],
         "contributions": [
           {

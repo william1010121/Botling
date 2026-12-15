@@ -10,6 +10,7 @@ import {
   SECTION_LIMIT, SECTION_LOG, STATES, TEXT_LIMIT, TYPES, sectionLabel, ticketState, topicFor, type TopicRule,
 } from "./model";
 import { reportSections } from "./sections";
+import { LIVE_SOURCE_MAX, parseLiveSource } from "../../../plugin-sdk/live-source";
 
 const idSchema = z.string().regex(/^T-(?:0[1-9]|[1-9][0-9]{1,8})$/);
 // Control characters other than tab and line breaks, refused in the user's text and the coordinator's answer alike.
@@ -93,6 +94,15 @@ const sectionSchema = z.strictObject({
   rev,
   log: z.array(z.strictObject({ rev, q: questionNumber.nullable() })).min(1).max(SECTION_LOG),
 });
+/** A live source (`step … --watch`): checked by the same rules the app reads it by. */
+const liveSource = z.string().max(LIVE_SOURCE_MAX).refine(text => {
+  try { parseLiveSource(text); return true; } catch { return false; }
+});
+/**
+ * Where the ticket's running job writes its progress, named once by its worker (`step … --watch`); the app reads it while
+ * the ticket is shown. Kept until another `--watch` replaces it or `--watch off` clears it.
+ */
+const watchSchema = z.strictObject({ source: liveSource, q: questionNumber, at: stamp });
 /** Where a sub-ticket was opened from on its parent: one of its questions, or one section of its report. */
 const originSchema = z.union([
   z.strictObject({ q: questionNumber }),
@@ -120,6 +130,7 @@ const ticketSchema = z.strictObject({
   origin: originSchema.nullable(),
   topic: topicName,
   steps: z.array(stepSchema).max(40),
+  watch: watchSchema.optional(),
   assigned: assignment.nullable(),
   reportPath: z.string().nullable(),
   delivery: deliverySchema,
@@ -564,12 +575,17 @@ function workingQuestion(ticket: Ticket, q?: number) {
   return openQuestions(ticket)[0] ?? questionCount(ticket);
 }
 
-export type StepOptions = { q?: number; assigned?: NonNullable<Ticket["assigned"]> };
+/** `watch`: a live source for the app to read (contract/live-source.ts), or null to clear the one the ticket has. */
+export type StepOptions = { q?: number; assigned?: NonNullable<Ticket["assigned"]>; watch?: string | null };
 
-/** A progress step for a question; with `assigned`, also the worker and task the coordinator gave the ticket. */
+/**
+ * A progress step for a question; with `assigned`, also the worker and task the coordinator gave the ticket; with
+ * `watch`, where the job of this question writes its progress (null clears it).
+ */
 export function addStep(folder: string, id: string, step: string, note: string, options: StepOptions = {}) {
   const q = options.q === undefined ? undefined : questionNumber.parse(options.q);
   const worker = options.assigned === undefined ? undefined : assignment.parse(options.assigned);
+  if (typeof options.watch === "string") parseLiveSource(options.watch);
   const entry = stepSchema.parse({ step, note, at: now() });
   return changeTicket(folder, id, ticket => {
     const number = workingQuestion(ticket, q);
@@ -580,6 +596,13 @@ export function addStep(folder: string, id: string, step: string, note: string, 
     }
     if (worker && (worker.worker !== ticket.assigned?.worker || worker.taskId !== ticket.assigned.taskId)) {
       ticket.assigned = worker;
+      ticket.updatedAt = entry.at;
+    }
+    if (options.watch === null && ticket.watch) {
+      delete ticket.watch;
+      ticket.updatedAt = entry.at;
+    } else if (typeof options.watch === "string" && (options.watch !== ticket.watch?.source || number !== ticket.watch.q)) {
+      ticket.watch = watchSchema.parse({ source: options.watch, q: number, at: entry.at });
       ticket.updatedAt = entry.at;
     }
     return ticket;

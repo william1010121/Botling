@@ -1,6 +1,7 @@
 import type { ResearchTicketsApi } from "../../../plugin-sdk/research-tickets";
 import { join } from "node:path";
 import { z } from "zod";
+import { LIVE_VIEW_SOURCES, type LiveReading } from "../../../plugin-sdk/live-source";
 import { sectionLabel } from "./model";
 import {
   askQuestion, askSchema, claimDelivery, createTicket, finishDelivery, listTickets, readReport, reopenTicket, setTopic,
@@ -12,6 +13,9 @@ const Detail = Bot.extend({ id: z.string() });
 const Submit = Bot.extend({ submission: submissionSchema });
 const Ask = Bot.extend({ question: askSchema });
 const Retry = Detail.extend({ requestId: z.uuid().optional() });
+/** A shown ticket view's live progress: its own id (a lease key in the core) and the tickets it shows now. */
+const Live = Bot.extend({ view: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), ids: z.array(z.string().max(16)).max(LIVE_VIEW_SOURCES) });
+const LiveStop = Bot.extend({ view: Live.shape.view });
 /** Unsent tickets and questions one list call reconciles; the rest wait for the next poll. */
 const RECONCILE = 10;
 
@@ -34,6 +38,14 @@ export function originText(ticket: Ticket, parent: Ticket | undefined) {
     return `從 ${ticket.parentId} 報告 ${sectionLabel(origin.section)}${title ? `「${line(title)}」` : ""}（id ${origin.section}）分出`;
   }
   return `接續 ${ticket.parentId}`;
+}
+
+/** The live source a shown ticket's progress reads: its `--watch`, while the question it was named for is still open. */
+export function watchedSource(ticket: Ticket): string | null {
+  const watch = ticket.watch;
+  if (!watch) return null;
+  const answer = watch.q === 1 ? ticket.answer : ticket.questions[watch.q - 2]?.answer;
+  return answer === null ? watch.source : null;
 }
 
 /** The wake's first lines for question `n` of `ticket` (1: the ticket's own text). */
@@ -132,6 +144,31 @@ export function activate(api: ResearchTicketsApi) {
     api.ui.expose("reopen", async input => {
       const { botId, id } = Detail.parse(input);
       return reopenTicket(await project(botId), id);
+    }),
+    // The view calls this every few seconds while it is visible, with the tickets it shows; the app reads their sources.
+    // Sources come from the tickets' own data (a worker's --watch), never from the view.
+    api.ui.expose("live", async input => {
+      const { botId, view, ids } = Live.parse(input);
+      const rows = listTickets(await project(botId));
+      const watched = ids.flatMap(id => {
+        const ticket = rows.find(row => row.id === id);
+        const source = ticket ? watchedSource(ticket) : null;
+        return source ? [{ id, source }] : [];
+      });
+      const readings = await api.live.watch(botId, view, [...new Set(watched.map(row => row.source))]);
+      const bySource = new Map(readings.map(reading => [reading.source, reading]));
+      const out: Record<string, LiveReading> = {};
+      for (const { id, source } of watched) {
+        const reading = bySource.get(source);
+        if (reading) out[id] = reading;
+      }
+      return out;
+    }),
+    // Hidden (another tab, scrolled away, window minimized): nothing is read for this view any more.
+    api.ui.expose("liveStop", async input => {
+      const { view } = LiveStop.parse(input);
+      await api.live.unwatch(view);
+      return null;
     }),
     api.ui.expose("retry", async input => {
       const { botId, id, requestId } = Retry.parse(input);

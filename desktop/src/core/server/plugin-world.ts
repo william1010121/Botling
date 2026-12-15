@@ -13,6 +13,7 @@ import { usageView } from "../usage";
 import type { Plugins } from "../plugins";
 import { capabilitiesOf } from "../agent/capabilities";
 import { CoreTabs, type TabHost } from "../tabs/service";
+import { LiveSources } from "../live-sources/service";
 
 /**
  * The plugins that may start workers on Maintainer (the plugin library's bot). Every other plugin is refused there: its worker could rewrite plugins.
@@ -60,6 +61,16 @@ export class CorePluginWorld {
   constructor(private readonly host: PluginWorldHost) {}
   private madeTabs?: CoreTabs;
   get tabs(): CoreTabs { return (this.madeTabs ??= new CoreTabs(this.host)); }
+  private madeLive?: LiveSources;
+  /** Live sources views watch (`live.*`): a remote host reads only where the user allowed it, as a plugin's command. */
+  get live(): LiveSources {
+    return (this.madeLive ??= new LiveSources({
+      approval: (botId, command) => this.host.pluginBot(botId)?.cards.commandApproval(command) ?? null,
+      folder: (botId) => this.host.pluginBot(botId)?.profile.folder ?? null,
+    }));
+  }
+  /** Core shutdown: no live source is read again. */
+  stopLive(): void { this.madeLive?.dispose(); }
 
   /** What `new Plugins(...)` is given: read at the one point of the constructor where `Core` made it before this card. */
   pluginOptions(): ConstructorParameters<typeof Plugins>[0] {
@@ -103,6 +114,10 @@ export class CorePluginWorld {
             running: workers.filter(worker => worker.state === "running" && !worker.queued).length,
             queuedTaskIds: workers.filter(worker => worker.queued).map(worker => worker.id),
           };
+        },
+        live: {
+          watch: (owner, view, botId, sources) => this.live.watch(owner, view, botId, sources),
+          unwatch: (owner, view) => this.live.unwatch(owner, view),
         },
         deliverTicket: ({ bot: botId, text, context, requestId, retry }) => {
           const bot = this.host.pluginBot(botId);

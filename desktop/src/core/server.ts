@@ -721,6 +721,7 @@ export class Core {
     this.memoryWatch?.stop(); this.memoryWatch = null;
     if (this.waitingTimer) { clearTimeout(this.waitingTimer); this.waitingTimer = null; }
     this.madeSkills?.service.stop();
+    this.madePluginWorld?.stopLive();
     try { await this.madeCommands?.closeOutsideMcp(); } catch (error) { this.log(`Gemini app connection: ${(error as Error).message}`); }
     this.watchWorkspace(false);
     // (Optional: a core made without its constructor, as tests make one, has neither.)
