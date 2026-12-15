@@ -1522,6 +1522,49 @@ it("draws one live slot per --watch source, named by its run, asks once for a ho
   }
 });
 
+it("shows the allow button again after the user refuses, and after an allowed host asks again once it was read", async () => {
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private readonly callback: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.callback([{ isIntersecting: true }]); }
+    disconnect() {}
+  });
+  const SOURCE = "ssh:howard-32:~/r/eval.log", at = "2026-12-12T00:05:00Z";
+  const rows = [row("T-01", { assigned: { worker: "Codex", taskId: "job" }, steps: [{ step: "2/4", note: "評估", at, q: 1 }], watch: [{ source: SOURCE, q: 1, at }] })];
+  const approval = { host: "howard-32", command: "# Botling live source: ssh howard-32 tail -c 65536 (read only)", folder: "/p" };
+  const approve: LiveReading = { source: SOURCE, status: "approve", progress: null, error: null, readAt: null, approval };
+  const ok: LiveReading = { source: SOURCE, status: "ok", error: null, readAt: Date.parse("2026-12-12T00:09:00Z"), approval: null, tail: ["[page 1/20] CER 9.5%"],
+    progress: { kind: "tail", current: null, total: null, percent: null, detail: "eval.py", lines: ["[page 1/20] CER 9.5%"] } };
+  let reading = approve, allowed = false;
+  const requestApproval = vi.fn(async () => ({ allowed }));
+  const { root, dispose } = await mountPanel(rows, method => method === "live" ? { "T-01": [reading] } : null,
+    undefined, "project", "2026-12-12T00:10:00Z", { requestApproval });
+  const button = () => root.querySelector<HTMLButtonElement>(".pg-live .pg-allow");
+  try {
+    await vi.advanceTimersByTimeAsync(5_000);
+    // Refused: the next reading (still "approve") shows the button again, and a press asks again.
+    button()!.click();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(requestApproval).toHaveBeenCalledTimes(1);
+    expect(button()).not.toBeNull();
+    expect(root.querySelector(".pg-live-head .reading")!.textContent).not.toBe("已允許，讀取中…");
+    // Allowed, then read: a later "approve" (the user took it back) shows the button again.
+    allowed = true;
+    button()!.click();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(requestApproval).toHaveBeenCalledTimes(2);
+    expect(button()).toBeNull();
+    reading = ok;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(button()).toBeNull();
+    reading = approve;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(button()!.textContent).toBe("允許讀取 howard-32");
+  } finally {
+    dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("draws the worker's own card in place of the live area, feeds it every reading's tail, keeps it across draws and themes, and falls back on a failure", async () => {
   vi.stubGlobal("IntersectionObserver", class {
     constructor(private readonly callback: (entries: { isIntersecting: boolean }[]) => void) {}

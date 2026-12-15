@@ -318,6 +318,11 @@ describe("the card's boot script", () => {
     expect(late.mock.calls.map(([d]) => d)).toEqual([a, b]);
     expect(page.botling!.readings).toEqual([a, b]);
     expect(page.botling!.data).toBe(b);
+    // In the order of d.sources, whatever order the posts came in.
+    const b2 = post("/b.log", ["/a.log", "/b.log"], "b2"), a2 = post("/a.log", ["/a.log", "/b.log"], "a2");
+    message(parent, b2);
+    message(parent, a2);
+    expect(page.botling!.readings).toEqual([a2, b2]);
     const onlyB = post("/b.log", ["/b.log"], "b2");
     message(parent, onlyB);
     expect(page.botling!.readings).toEqual([onlyB]);

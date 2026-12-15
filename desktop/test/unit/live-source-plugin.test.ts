@@ -140,6 +140,16 @@ describe("a ticket's watch", () => {
     expect(next.watch).toEqual([expect.objectContaining({ source: "runs/b.log", q: 2 })]);
   });
 
+  it("moves a source named again for another open question to it, keeping it once and in its place", async () => {
+    const { folder, id } = await project();
+    await askQuestion(folder, { requestId: randomUUID(), text: "第二題", id });
+    const first = await addStep(folder, id, "1/3", "two runs", { watch: [LOG, "runs/b.log"] });
+    expect(first.watch!.map(watch => [watch.source, watch.q])).toEqual([[LOG, 1], ["runs/b.log", 1]]);
+    const moved = await addStep(folder, id, "1/2", "for Q2", { q: 2, watch: LOG });
+    expect(moved.watch!.map(watch => [watch.source, watch.q])).toEqual([[LOG, 2], ["runs/b.log", 1]]);
+    expect(watchedSources(moved)).toEqual([LOG, "runs/b.log"]);
+  });
+
   it("reads a ticket written with one source (before several) as a list of one, and writes it as a list on its next change", async () => {
     const { folder, id } = await project();
     await addStep(folder, id, "3/5", "job sent", { watch: LOG });
@@ -150,8 +160,9 @@ describe("a ticket's watch", () => {
     expect(listTickets(folder)[0]!.watch).toEqual([expect.objectContaining({ source: LOG, q: 1 })]);
     await addStep(folder, id, "4/5", "half way", { watch: "runs/b.log" });
     expect(JSON.parse(readFileSync(file, "utf8")).ticket.watch.map((watch: { source: string }) => watch.source)).toEqual([LOG, "runs/b.log"]);
-    // A list that names a source twice, or none, is not a ticket.
-    for (const watch of [[stored.ticket.watch, stored.ticket.watch], []]) {
+    // A list that names a source twice, none, or more than LIVE_VIEW_SOURCES is not a ticket.
+    const tooMany = Array.from({ length: LIVE_VIEW_SOURCES + 1 }, (_, i) => ({ ...stored.ticket.watch, source: `runs/${i}.log` }));
+    for (const watch of [[stored.ticket.watch, stored.ticket.watch], [], tooMany]) {
       writeFileSync(file, JSON.stringify({ ...stored, ticket: { ...stored.ticket, watch } }));
       expect(() => listTickets(folder)).toThrow("is invalid");
     }

@@ -131,7 +131,7 @@ addEventListener("unhandledrejection",e=>fail(e.reason));
 let sent=-1;const size=()=>{const h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==sent){sent=h;up({type:"botling.card-height",height:h});}};
 const look=new ResizeObserver(size);look.observe(document.documentElement);
 addEventListener("DOMContentLoaded",()=>{if(document.body)look.observe(document.body);size();up({type:"botling.card-ready"});});
-const now=()=>last&&last.source===null?[last]:[...latest.values()];
+const now=()=>!last?[]:last.source===null?[last]:Array.isArray(last.sources)?last.sources.map(String).filter(k=>latest.has(k)).map(k=>latest.get(k)):[...latest.values()];
 window.botling=Object.freeze({onData(f){if(typeof f!=="function")return;fns.push(f);for(const d of now())run(f,d);},get data(){return last;},get readings(){return now();}});
 })();`;
 
