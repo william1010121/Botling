@@ -10,7 +10,7 @@ import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { declarations, parseCssRules } from "../helpers/css-rules";
 import { type ReportMarks, jumpTo, reportDocument, reportFrame } from "../../builtin-plugins/botling.tickets/src/report-frame";
 import { citeState, reportMarks, sectionTitles } from "../../builtin-plugins/botling.tickets/src/qa";
-import { LABEL_CHARS, LIVE_LINES, ago, drawProgress, left, progressOf, shortNote, span } from "../../builtin-plugins/botling.tickets/src/progress";
+import { LABEL_CHARS, LIVE_LINES, ago, drawProgress, left, patchLive, progressOf, shortNote, span } from "../../builtin-plugins/botling.tickets/src/progress";
 import { desktop } from "../helpers";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
@@ -1151,11 +1151,15 @@ it("reads a question's bar and time left from the pace of its steps, and gives n
   const now = Date.UTC(2026, 11, 12, 2, 0);
   expect([30_000, 3 * 60_000, 2 * 3_600_000, 4 * 86_400_000].map(ms => ago(new Date(now - ms).toISOString(), now)))
     .toEqual(["剛剛", "3 分鐘前", "2 小時前", "4 天前"]);
-  // A step's label is its first sentence, cut to LABEL_CHARS characters.
+  // A step's label is its first sentence, cut near LABEL_CHARS characters but never inside a number or a word: a
+  // number stays whole as written, a word too long to finish is left out.
   expect(shortNote("job 3538 完成 10,000 步。ebfd 訓練前後皆 308,992 bits")).toBe("job 3538 完成 10,000 步");
-  const long = shortNote("交給 worker：凍結 v3b，只加 zero-init 文字殘差分支，網頁截圖訓練並評估");
-  expect(Array.from(long)).toHaveLength(LABEL_CHARS);
-  expect(long.endsWith("…")).toBe(true);
+  expect(shortNote("20 頁均選 QP0，平均仍為 0.11331 bpp。Oracle 將 LPIPS 增幅壓到 +0.00012")).toBe("20 頁均選 QP0，平均仍為 0.11331…");
+  expect(shortNote("交給 worker：凍結 v3b，只加 zero-init 文字殘差分支，網頁截圖訓練並評估")).toBe("交給 worker：凍結 v3b，只加 zero-init…");
+  expect(shortNote("結果放在 https://example.com/very/long/path/to/the/result 這頁")).toBe("結果放在…");
+  const plain = shortNote("一二三四五六七八九十".repeat(3));
+  expect(Array.from(plain)).toHaveLength(LABEL_CHARS);
+  expect(plain.endsWith("…")).toBe(true);
 });
 
 it("draws a step as a short label with an icon, its full note on hover and on a click, and the line named by its own words", () => {
@@ -1206,6 +1210,26 @@ it("draws the live slot under an open question's steps only when a live source s
   expect(drawProgress({ ...base, live: { lines: [], at: null, reading: "run.py" } }).querySelector(".pg-live")).not.toBeNull();
   expect(drawProgress({ ...base, open: false, live: { lines, at: AT } }).querySelector(".pg-live")).toBeNull();
   expect(drawProgress({ ...base, answeredAt: AT, live: { lines, at: AT } }).querySelector(".pg-live")).toBeNull();
+  // The live area (cells, then the live slot) comes first in the body, the steps under it; the bar says the step as written.
+  const card = drawProgress({ ...base, live: { lines, at: AT } });
+  expect(card.querySelector(".pg-body")!.firstElementChild!.className).toBe("pg-now");
+  expect([...card.querySelector(".pg-now")!.children].map(node => node.className)).toEqual(["pg-kv", "pg-live"]);
+  expect(card.querySelector(".pg-kv .pg-bar")!.getAttribute("title")).toBe("1/3");
+
+  // A custom card takes the live area's place under the same line and over the same steps; a live push leaves it alone.
+  // Answered, the default area is back.
+  const own = document.createElement("iframe");
+  const custom = drawProgress({ ...base, live: { lines, at: AT, best: "BA 75.8" }, custom: own });
+  expect(custom.querySelector(".pg-now.custom")!.firstElementChild).toBe(own);
+  expect(custom.querySelector(".pg-kv, .pg-live")).toBeNull();
+  expect(custom.querySelector(".pg-line .pg-chip")!.textContent).toBe("研究中");
+  expect(custom.querySelector(".pg-steps .pg-step.now")).not.toBeNull();
+  patchLive(custom, "T-01:1", { lines: ["more"], at: null, best: "BA 76.3" });
+  expect(custom.querySelector(".pg-live, .c-best")).toBeNull();
+  expect(custom.querySelector(".pg-now")!.firstElementChild).toBe(own);
+  const answered = drawProgress({ ...base, answeredAt: AT, custom: own });
+  expect(answered.querySelector(".pg-now.custom")).toBeNull();
+  expect(answered.querySelector(".pg-now .pg-kv")).not.toBeNull();
 });
 
 it("folds a question's progress to one line per ticket, folds it again once answered, and keeps its times moving between steps", async () => {

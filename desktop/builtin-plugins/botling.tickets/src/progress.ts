@@ -1,9 +1,9 @@
 // One question's progress as a live card, after the research board's 任務線 rows (research-board lanes-view.js / css.js:
 // the status chip, the 輪次 / 最佳 / ETA cells with small labels, 「N 分鐘前」, a dot that pulses on news). Folded, the card
-// is one line: the chip, step x/y with its bar, the time left and the latest step. Open, it has the cells, the latest
-// step as its main line, every step on a timeline (done, now, still to come; a step that changed the total says so) and
-// the live slot. A click toggles it; web.ts keeps the choice per ticket (memory.ts `progressMemory`). The ages, the time
-// used and the time left keep moving between polls (`tickProgress`).
+// is one line: the chip, step x/y with its bar, the time left and the latest step. Open, it has its live area (the cells
+// and the live slot, or a custom card in their place: `custom`) over every step on a timeline (done, now, still to come;
+// a step that changed the total says so). A click toggles it; web.ts keeps the choice per ticket (memory.ts
+// `progressMemory`). The ages, the time used and the time left keep moving between polls (`tickProgress`).
 import type { Ticket } from "./store";
 import { el, stamp, svgIcon } from "./dom";
 
@@ -126,17 +126,46 @@ export type ProgressView = Readonly<{
   taskId: string | null;
   queued: boolean;
   live: LiveTail | null;
+  /**
+   * A card from elsewhere for a running question's live area (later: the worker's own live progress card, its HTML
+   * shown by the app in a sandboxed frame). Given, it takes the place of the default area (the cells and the live tail)
+   * under the same line and above the same steps; null or absent draws the default.
+   */
+  custom?: HTMLElement | null;
   now?: number;
 }>;
 
 /** Characters a step's short label keeps; the full note is its tooltip and opens under the step on a click. */
 export const LABEL_CHARS = 22;
 
-/** A step's note cut to one short label: its first sentence, at most LABEL_CHARS characters. */
+/** How far past LABEL_CHARS a label runs on to end a number or word it would otherwise cut. */
+const LABEL_STRETCH = 10;
+
+/**
+ * A step's note cut to one short label, whatever its length (workers are not asked to write short notes): its first
+ * sentence, about LABEL_CHARS characters. It never cuts inside a number or a Latin word: a number is shown whole, as it
+ * was written (「0.11331 bpp」, never 「0.113…」); a word too long to finish is left out.
+ */
 export function shortNote(note: string) {
   const first = note.split(/[。；;\n]/)[0]!.trim() || note.trim();
   const chars = Array.from(first);
-  return chars.length > LABEL_CHARS ? chars.slice(0, LABEL_CHARS - 1).join("").trimEnd() + "…" : first;
+  if (chars.length <= LABEL_CHARS) return first;
+  // Part of one token: Latin letters, digits and what joins them (0.11331, 10,000, +0.00012, v3b, zero-init, 45%, 17:04).
+  const token = (i: number) => {
+    const c = chars[i];
+    if (c === undefined) return false;
+    if (c === ",") return /\d/.test(chars[i - 1] ?? "") && /\d/.test(chars[i + 1] ?? "");
+    return /[A-Za-z0-9._%+\-/:]/.test(c);
+  };
+  let end = LABEL_CHARS - 1;
+  if (token(end - 1) && token(end)) {
+    let after = end, before = end;
+    while (token(after)) after++;
+    while (before > 0 && token(before - 1)) before--;
+    end = after - end <= LABEL_STRETCH || before === 0 ? after : before;
+  }
+  if (end >= chars.length) return first;
+  return chars.slice(0, end).join("").replace(/[\s，,、：:（(]+$/u, "") + "…";
 }
 
 /** An age that keeps counting: 「3 分鐘前」. */
@@ -157,11 +186,12 @@ function cell(cls: string, label: string, value: Node | string | null) {
   return node;
 }
 
-function bar(fraction: number) {
+/** The bar of a step; its tooltip is the step as written (「6/7」), not a percentage. */
+function bar(fraction: number, step: string) {
   const node = el("span", "pg-bar"), fill = el("i");
-  fill.style.width = Math.round(fraction * 100) + "%";
+  fill.style.width = fraction * 100 + "%";
   node.append(fill);
-  node.title = Math.round(fraction * 100) + "%";
+  node.title = step;
   return node;
 }
 
@@ -194,20 +224,26 @@ function liveSlot(live: LiveTail | null, now: number) {
 
 /**
  * Puts `live` into the open card of question `key` (`T-xx:n`) under `root` in place, without a redraw: the slot appears,
- * changes or goes. A folded or answered card, or none, is left alone (its next draw reads the live map).
+ * changes or goes. A folded or answered card, one with a custom live area, or none, is left alone (its next draw reads
+ * the live map).
  */
 export function patchLive(root: ParentNode, key: string, live: LiveTail | null, now = Date.now()) {
   const card = [...root.querySelectorAll<HTMLElement>(".pg.open:not(.done)")].find(node => node.dataset.key === key);
   const body = card?.querySelector(".pg-body");
-  if (!body) return;
+  if (!body || body.querySelector(".pg-now.custom")) return;
+  let area = body.querySelector(".pg-now");
+  if (!area) {
+    area = el("div", "pg-now");
+    body.prepend(area);
+  }
   const put = (old: Element | null, next: HTMLElement | null, into: Element | null) => {
     if (old && next) old.replaceWith(next);
     else if (old) old.remove();
     else if (next) into?.append(next);
   };
-  put(body.querySelector(".pg-live"), liveSlot(live, now), body);
+  put(area.querySelector(".pg-live"), liveSlot(live, now), area);
   // The 最新 cell follows the push as well.
-  put(body.querySelector(".pg-kv .c-best"), live?.best ? cell("c-best", "最新", live.best) : null, body.querySelector(".pg-kv"));
+  put(area.querySelector(".pg-kv .c-best"), live?.best ? cell("c-best", "最新", live.best) : null, area.querySelector(".pg-kv"));
 }
 
 const ICON = { done: "check", now: null, todo: null } as const;
@@ -273,7 +309,7 @@ export function drawProgress(view: ProgressView) {
   if (!view.open) {
     // Folded: one line, as a lane row: x/y, the bar, the time left (or used), the latest step's short label.
     if (last) {
-      head.append(el("span", "pg-num", state.done ? steps.length + " 步" : last.step), bar(state.fraction));
+      head.append(el("span", "pg-num", state.done ? steps.length + " 步" : last.step), bar(state.fraction, last.step));
       const eta = state.done ? null : etaNode(state, now);
       if (eta) head.append(eta);
       else if (state.took !== null) head.append(el("span", "pg-eta", "用時 " + span(state.took)));
@@ -298,11 +334,18 @@ export function drawProgress(view: ProgressView) {
 
   const body = el("div", "pg-body");
   body.id = bodyId;
-  if (last) {
+  // The live area: what the question is doing now. The card's own (the cells and the live tail) by default, or a custom
+  // card in its place; the line above (fold, chip, time) and the steps below stay the panel's.
+  const area = el("div", "pg-now");
+  body.append(area);
+  if (view.custom && !state.done) {
+    area.classList.add("custom");
+    area.append(view.custom);
+  } else if (last) {
     // Numbers as cells, not sentences: 步驟 (with its bar), 已用 / 用時, 預估 (running), 最新 (from a live source only).
     const strip = el("div", "pg-kv");
     const stepCell = cell("c-step", "步驟", state.done ? steps.length + " 步" : last.step);
-    stepCell.append(bar(state.fraction));
+    stepCell.append(bar(state.fraction, last.step));
     let used: HTMLElement | null = null;
     if (state.done && state.took !== null) used = el("span", "", span(state.took));
     else if (!state.done && state.since !== null) {
@@ -314,8 +357,11 @@ export function drawProgress(view: ProgressView) {
     const best = state.done ? null : view.live?.best;
     if (best) strip.append(cell("c-best", "最新", best));
     if (state.done) strip.append(cell("c-upd", "答於", stamp(view.answeredAt!)));
-    body.append(strip);
+    area.append(strip);
   }
+  const slot = state.done || area.classList.contains("custom") ? null : liveSlot(view.live, now);
+  if (slot) area.append(slot);
+  if (!area.childElementCount) area.remove();
   const list = el("ol", "pg-steps");
   steps.forEach((step, index) => {
     const current = !state.done && index === steps.length - 1;
@@ -330,8 +376,6 @@ export function drawProgress(view: ProgressView) {
   }
   if (!steps.length) list.append(stepRow("now", "", view.waiting));
   body.append(list);
-  const slot = state.done ? null : liveSlot(view.live, now);
-  if (slot) body.append(slot);
   card.append(body);
   return card;
 }
