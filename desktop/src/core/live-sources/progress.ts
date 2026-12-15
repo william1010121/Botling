@@ -19,6 +19,30 @@ export function cleanLine(text: string, max = LINE_MAX): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
+/**
+ * A read's lines as LiveReading.tail carries them, oldest first: escapes and control characters out (tab kept), split at
+ * \r\n, \r (tqdm redraws with it) or \n, without the empty line after the last break.
+ */
+export function tailLines(text: string): string[] {
+  const lines = text.replace(ANSI, "").split(/\r\n|\r|\n/).map((line) => line.replace(CONTROLS, ""));
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
+const encoder = new TextEncoder();
+
+/** The newest of `lines` whose JSON array takes at most `bytes` (UTF-8, escapes, quotes and commas counted). */
+export function fitLines(lines: readonly string[], bytes: number): string[] {
+  let used = 2, start = lines.length;
+  while (start > 0) {
+    const cost = encoder.encode(JSON.stringify(lines[start - 1])).length + (start < lines.length ? 1 : 0);
+    if (used + cost > bytes) break;
+    used += cost;
+    start--;
+  }
+  return lines.slice(start);
+}
+
 const round = (value: number) => Math.round(value * 10) / 10;
 const ratio = (current: number, total: number) => round(Math.min(100, Math.max(0, (current / total) * 100)));
 

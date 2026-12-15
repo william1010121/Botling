@@ -1,8 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-  closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync,
-  readdirSync, readSync, realpathSync, type Stats,
-} from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, realpathSync, type Stats } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { withFileLock, writeFileAtomic } from "../../../plugin-sdk/storage";
@@ -13,6 +10,8 @@ import {
 import { type ParsedSection, reportSections } from "./sections";
 import { CARD_COUNT_LIMIT, CARD_LIMIT, CARD_NAME, REPORT_MD_LIMIT, REPORT_TOTAL_LIMIT } from "./report-md";
 import { reportCards, reportMdSections } from "./report-md-sections";
+import { errno, readFile, sameFile } from "./files";
+import { cardFile, cardPath, readLiveCardFile } from "./card-file";
 import { LIVE_SOURCE_MAX, parseLiveSource } from "../../../plugin-sdk/live-source";
 
 const idSchema = z.string().regex(/^T-(?:0[1-9]|[1-9][0-9]{1,8})$/);
@@ -110,6 +109,12 @@ const liveSource = z.string().max(LIVE_SOURCE_MAX).refine(text => {
  * the ticket is shown. Kept until another `--watch` replaces it or `--watch off` clears it.
  */
 const watchSchema = z.strictObject({ source: liveSource, q: questionNumber, at: stamp });
+
+/**
+ * The live progress card a worker drew for question `q` (`step … --card FILE`): the view shows it in place of the default
+ * live area and pushes the `--watch` readings into it. `at` changes on every `--card`, so the view loads the file again.
+ */
+const cardSchema = z.strictObject({ path: cardPath, q: questionNumber, at: stamp });
 /** Where a sub-ticket was opened from on its parent: one of its questions, or one section of its report. */
 const originSchema = z.union([
   z.strictObject({ q: questionNumber }),
@@ -138,6 +143,7 @@ const ticketSchema = z.strictObject({
   topic: topicName,
   steps: z.array(stepSchema).max(40),
   watch: watchSchema.optional(),
+  card: cardSchema.optional(),
   assigned: assignment.nullable(),
   reportPath: z.string().nullable(),
   delivery: deliverySchema,
@@ -262,8 +268,6 @@ export type Origin = z.infer<typeof originSchema>;
 export type Submission = z.infer<typeof submissionSchema>;
 export type Ask = z.infer<typeof askSchema>;
 const now = () => new Date().toISOString();
-const errno = (error: unknown) => (error as NodeJS.ErrnoException).code;
-const sameFile = (a: Stats, b: Stats | undefined) => a.dev === b?.dev && a.ino === b.ino;
 
 function directory(path: string, create: boolean) {
   if (create) {
@@ -292,30 +296,6 @@ function ticketDir(root: string, id: string, create: boolean) {
   return identity ? { path, identity } : null;
 }
 
-function readFile(path: string, limit: number, checkParent: () => void) {
-  checkParent();
-  let fd: number;
-  try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
-  catch (error) { if (errno(error) === "ENOENT") return null; throw error; }
-  try {
-    const opened = fstatSync(fd);
-    checkParent();
-    if (!opened.isFile() || !sameFile(opened, lstatSync(path, { throwIfNoEntry: false }))) {
-      throw new Error("Ticket file changed during open, or is not a regular file.");
-    }
-    if (opened.size > limit) throw new Error("Ticket file exceeds the size limit.");
-    // One byte past the size seen at open shows a file that grew while it was read.
-    const buffer = Buffer.alloc(opened.size + 1);
-    let used = 0;
-    while (used < buffer.length) {
-      const count = readSync(fd, buffer, used, buffer.length - used, null);
-      if (!count) break;
-      used += count;
-    }
-    if (used > opened.size) throw new Error("Ticket file changed during read.");
-    return new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, used));
-  } finally { closeSync(fd); }
-}
 
 function sameDirectory(root: string, id: string, identity: Stats, message: string) {
   return () => {
@@ -582,8 +562,11 @@ function workingQuestion(ticket: Ticket, q?: number) {
   return openQuestions(ticket)[0] ?? questionCount(ticket);
 }
 
-/** `watch`: a live source for the app to read (contract/live-source.ts), or null to clear the one the ticket has. */
-export type StepOptions = { q?: number; assigned?: NonNullable<Ticket["assigned"]>; watch?: string | null };
+/**
+ * `watch`: a live source for the app to read (contract/live-source.ts), or null to clear the one the ticket has. `card`: an
+ * HTML file in the project (absolute, or relative to it) the view shows as the live progress, or null to clear it.
+ */
+export type StepOptions = { q?: number; assigned?: NonNullable<Ticket["assigned"]>; watch?: string | null; card?: string | null };
 
 /**
  * A progress step for a question; with `assigned`, also the worker and task the coordinator gave the ticket; with
@@ -594,7 +577,7 @@ export function addStep(folder: string, id: string, step: string, note: string, 
   const worker = options.assigned === undefined ? undefined : assignment.parse(options.assigned);
   if (typeof options.watch === "string") parseLiveSource(options.watch);
   const entry = stepSchema.parse({ step, note, at: now() });
-  return changeTicket(folder, id, ticket => {
+  return changeTicket(folder, id, (ticket, root) => {
     const number = workingQuestion(ticket, q);
     const last = ticket.steps.at(-1);
     if (entry.step !== last?.step || entry.note !== last.note || number !== last.q) {
@@ -610,6 +593,16 @@ export function addStep(folder: string, id: string, step: string, note: string, 
       ticket.updatedAt = entry.at;
     } else if (typeof options.watch === "string" && (options.watch !== ticket.watch?.source || number !== ticket.watch.q)) {
       ticket.watch = watchSchema.parse({ source: options.watch, q: number, at: entry.at });
+      ticket.updatedAt = entry.at;
+    }
+    if (options.card === null && ticket.card) {
+      delete ticket.card;
+      ticket.updatedAt = entry.at;
+    } else if (typeof options.card === "string") {
+      // Checked and read once now, so the worker hears at once what is wrong with it.
+      const path = cardFile(root, options.card);
+      readLiveCardFile(root, path);
+      ticket.card = cardSchema.parse({ path, q: number, at: entry.at });
       ticket.updatedAt = entry.at;
     }
     return ticket;
@@ -685,6 +678,12 @@ function readReportFile(root: string, id: string, name = reportName, limit = rep
   const dir = ticketDir(root, id, false);
   if (!dir) return null;
   return readFile(join(dir.path, name), limit, sameDirectory(root, id, dir.identity, "Report directory changed."));
+}
+
+/** The live progress card of ticket `id` (`step … --card`) with its HTML, or null; throws when its file cannot be read. */
+export function readCard(folder: string, id: string): { path: string; q: number; at: string; html: string } | null {
+  const root = projectRoot(folder), card = ticketOf(root, id).card;
+  return card ? { ...card, html: readLiveCardFile(root, card.path) } : null;
 }
 
 /** A card file of the Markdown report (`cards/<name>.html`), or null when it or the cards folder is missing. */

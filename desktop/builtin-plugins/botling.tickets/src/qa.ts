@@ -105,6 +105,8 @@ export type QaHost = Readonly<{
   live(id: string, n: number): LiveTail | null;
   /** The points kept from every push of that live source (metrics.ts `feed`), or null. */
   history(id: string, n: number): History | null;
+  /** The worker's own live card for question `n` (live-card.ts `LiveCards.slot`), drawn in place of the live area, or null. */
+  card(id: string, n: number): HTMLElement | null;
   redraw(): void;
   open(id: string): void;
   jump(section: string): void;
@@ -170,6 +172,7 @@ function stepsBlock(host: QaHost, ticket: Row, question: Asked) {
     worker: done ? null : ticket.assigned?.worker ?? null, taskId: done ? null : ticket.assigned?.taskId ?? null,
     queued: !done && !!ticket.queued, live: done ? null : host.live(ticket.id, question.n),
     history: done ? null : host.history(ticket.id, question.n),
+    custom: done ? null : host.card(ticket.id, question.n),
   });
 }
 

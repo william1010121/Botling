@@ -43,25 +43,31 @@ const X_KEYS = /^(page|step|epoch|iter|iteration|round|batch|arm|trial|fold)$/i;
  * Words whose number is a name, a count or a setting, not a measure; also matched on a word's last `_` part, so job_id,
  * task_id and num_steps are too.
  */
-const NOT_MEASURES = /^(job|jobid|id|pid|uid|seed|gpu|gpus|cuda|rank|port|node|task|array|version|pages|steps|epochs|workers|threads)$/i;
+const NOT_MEASURES = /^(job|jobid|id|pid|uid|seed|gpu|gpus|cuda|rank|port|node|task|array|version|pages|steps|epochs|workers|threads|sample|samples|index|idx)$/i;
 const notMeasure = (word: string) => NOT_MEASURES.test(word) || NOT_MEASURES.test(word.split("_").at(-1) ?? "");
 /** Words that are never a value's name, as its key or its unit: small English words and log levels. */
 const NOT_NAMES = /^(of|on|in|at|to|from|for|with|and|or|by|per|after|before|the|an?|is|was|are|vs|INFO|DEBUG|WARN|WARNING|ERROR|TRACE|FATAL|CRITICAL|NOTICE)$/i;
-/** Units of time: a number with one (took 12.3s, 5 min) is a duration, not a measure. */
+/** Units of time: a number with one (took 12.3s, 5 min) is a duration, not a measure, unless its key measures time. */
 const TIME_UNITS = /^(s|sec|secs|seconds?|ms|us|min|mins|minutes?|h|hr|hrs|hours?)$/i;
+/** Keys that measure a time (latency 20ms, step_time 0.4s, p99: 31ms); also matched on a word's last `_` part. */
+const TIMED = /^(latency|lat|delay|rtt|ping|time|ttft|tpot|p\d{2,3})$/i;
+const timed = (word: string) => TIMED.test(word) || TIMED.test(word.split("_").at(-1) ?? "");
 const MONTH = "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?";
 const CLOCK = "\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,]\\d+)?)?";
 /**
  * Dates and times, taken out of a line before it is read: 2026-12-15 (with a time and zone), 12/15/2026, Dec 15 (2026),
- * 15 Dec 2026, and times (17:04, 17:04:12.5).
+ * 15 Dec 2026, March 2026 (in any case), and times (17:04, 17:04:12.5); also dotted numbers (IP addresses with a port,
+ * versions: 10.0.0.1:8080, 1.2.3), which are names.
  */
 const STAMP = new RegExp([
+  `\\b\\d+(?:\\.\\d+){2,}(?::\\d+)?\\b`,
   `\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}(?:[T\\s]+${CLOCK}(?:Z|[+-]\\d{2}:?\\d{2})?)?`,
   `\\b\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{4}\\b`,
   `\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?\\b`,
   `\\b\\d{1,2}\\s+${MONTH}(?:,?\\s+\\d{4})?\\b`,
+  `\\b${MONTH},?\\s+\\d{4}\\b`,
   `\\b${CLOCK}(?![\\d.])`,
-].join("|"), "g");
+].join("|"), "gi");
 /** A word (letters first: loss, val_loss, it/s, v3b) or a number with its % and an 「/ end」 (14/20). */
 const TOKEN = /([A-Za-z_][A-Za-z0-9_.\-/@]*)|([-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?)(%?)(?:\s*\/\s*(\d+))?/g;
 
@@ -112,12 +118,16 @@ export function readLine(line: string): Reading | null {
       return;
     }
     const spaced = !!next?.word && /^\s*$/.test(gap(token, next));
-    if (spaced && TIME_UNITS.test(next!.word!)) {
-      next!.used = true;
-      return;
-    }
     // The word before (loss 0.31, acc: 91.2%) names it; a name, a count or a setting (job 48213, seed 3) drops it.
     const key = before?.word && !before.used && keyGap(before, token) && !NOT_NAMES.test(before.word) ? before : null;
+    if (spaced && TIME_UNITS.test(next!.word!)) {
+      next!.used = true;
+      // A time its key measures (latency 20ms) is kept with its unit; any other (took 12.3s) is a duration.
+      if (!key || !timed(key.word!) || values.some(value => value.name === key.word)) return;
+      key.used = true;
+      values.push({ name: key.word!, y: token.num, yText: token.text + gap(token, next!) + next!.text });
+      return;
+    }
     if (key && notMeasure(key.word!)) {
       key.used = true;
       return;

@@ -5,7 +5,7 @@ import { LIVE_VIEW_SOURCES, type LiveReading } from "../../../plugin-sdk/live-so
 import { sectionLabel } from "./model";
 import { CARD_NAME } from "./report-md";
 import {
-  askQuestion, askSchema, claimDelivery, createTicket, finishDelivery, listTickets, readReport, readReportCard, reopenTicket, setTopic,
+  askQuestion, askSchema, claimDelivery, createTicket, finishDelivery, listTickets, readCard, readReport, readReportCard, reopenTicket, setTopic,
   solveTicket, submissionSchema, topicName, type Ticket,
 } from "./store";
 
@@ -47,6 +47,14 @@ export function watchedSource(ticket: Ticket): string | null {
   if (!watch) return null;
   const answer = watch.q === 1 ? ticket.answer : ticket.questions[watch.q - 2]?.answer;
   return answer === null ? watch.source : null;
+}
+
+/** The live progress card a shown ticket draws (its `--card`), while the question it was named for is still open. */
+export function shownCard(ticket: Ticket): NonNullable<Ticket["card"]> | null {
+  const card = ticket.card;
+  if (!card) return null;
+  const answer = card.q === 1 ? ticket.answer : ticket.questions[card.q - 2]?.answer;
+  return answer === null ? card : null;
 }
 
 /** The wake's first lines for question `n` of `ticket` (1: the ticket's own text). */
@@ -155,6 +163,7 @@ export function activate(api: ResearchTicketsApi) {
     api.ui.expose("live", async input => {
       const { botId, view, ids } = Live.parse(input);
       const rows = listTickets(await project(botId));
+      const hasCard = (id: string) => { const ticket = rows.find(row => row.id === id); return !!ticket && shownCard(ticket) !== null; };
       const watched = ids.flatMap(id => {
         const ticket = rows.find(row => row.id === id);
         const source = ticket ? watchedSource(ticket) : null;
@@ -163,11 +172,26 @@ export function activate(api: ResearchTicketsApi) {
       const readings = await api.live.watch(botId, view, [...new Set(watched.map(row => row.source))]);
       const bySource = new Map(readings.map(reading => [reading.source, reading]));
       const out: Record<string, LiveReading> = {};
-      for (const { id, source } of watched) {
+      // A source two shown tickets watch carries its tail on the first only (the answer must fit a frame); a ticket with a
+      // card goes first, as its card draws from the tail.
+      const order = [...watched].sort((a, b) => Number(hasCard(b.id)) - Number(hasCard(a.id)));
+      const tailed = new Set<string>();
+      for (const { id, source } of order) {
         const reading = bySource.get(source);
-        if (reading) out[id] = reading;
+        if (!reading) continue;
+        const { tail, ...rest } = reading;
+        out[id] = tail && !tailed.has(source) ? { ...rest, tail } : rest;
+        tailed.add(source);
       }
       return out;
+    }),
+    // The worker's live progress card of a shown ticket (`step … --card`), read from the project when the view needs it:
+    // null without one (or once its question is answered); a file gone, too large or outside the project throws.
+    api.ui.expose("card", async input => {
+      const { botId, id } = Detail.parse(input);
+      const folder = await project(botId);
+      const ticket = listTickets(folder).find(row => row.id === id);
+      return ticket && shownCard(ticket) ? readCard(folder, id) : null;
     }),
     // Hidden (another tab, scrolled away, window minimized): nothing is read for this view any more.
     api.ui.expose("liveStop", async input => {
