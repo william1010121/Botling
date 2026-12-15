@@ -49,6 +49,8 @@ export interface Live {
   /** When the run last sent any event, and the title of its last tool step (the still-running note's facts). */
   activeAt?: number;
   step?: string;
+  /** When its approval cards began to wait for the user (read only while `approvals` has one). */
+  approvalSince?: number;
   /** The still-running clock (`watch`): due `STILL_RUNNING_MS` after the start, the worker's own note or the last still-running note. */
   still?: NodeJS.Timeout;
 }
@@ -56,6 +58,9 @@ export interface Live {
 const then = <T, U>(value: Maybe<T>, next: (value: T) => Maybe<U>): Maybe<U> => (value instanceof Promise ? value.then(next) : next(value));
 /** Exported as `whenDone`: a module that exports a name `then` is a thenable and `import()` would call it. */
 export { then as whenDone };
+
+/** Events that are not the worker's own activity (the still-running note's "last activity"). */
+const QUIET_EVENTS: ReadonlySet<WorkerEvent["type"]> = new Set(["userText", "connectionLost", "permissionCancelled", "usage", "rateLimits"]);
 
 export const noReport = (): WorkerLedgerRecord["report"] => ({ state: "none", text: null, status: null, attempts: 0 });
 
@@ -406,7 +411,8 @@ export class WorkerLives {
 
   onEvent(id: string, live: Live, event: WorkerEvent) {
     if (this.closed || this.lives.get(id) !== live || live.done) return;
-    if (event.type !== "userText") live.activeAt = this.now();
+    // Signs the worker itself is working (never the app's or the connection's: a steer, a lost link, usage, limits, a withdrawn card).
+    if (!QUIET_EVENTS.has(event.type)) live.activeAt = this.now();
     if (event.type === "toolUse") live.step = event.title || event.tool;
     if (live.starting) { live.held.push(event); return; }
     live.pipeline.feed(event);
@@ -426,6 +432,7 @@ export class WorkerLives {
       }
       case "permission":
         if (live.approvals.has(event.nativeId)) { this.options.log(`worker ${r.id}: duplicate approval ${event.nativeId} ignored`); return; }
+        if (live.approvals.size === 0) live.approvalSince = this.now();
         live.approvals.set(event.nativeId, structuredClone(event.input));
         this.emit({
           kind: "permission", requestId: workerRequestId(r.id, live.run, event.nativeId), tool: event.tool, summary: event.summary, input: { ...event.input }, workerId: r.id,

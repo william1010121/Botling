@@ -98,11 +98,15 @@ const span = (ms: number) => {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
 };
 
-/** The app's still-running note: how long the run has gone, its last activity (null: none seen) and its last step (a tool's title). */
-export function stillRunningMessage(f: { elapsedMs: number; idleMs: number | null; step: string | null }): string {
+/**
+ * The app's still-running note: how long the run has gone, how long an approval card of its has waited for the user (null:
+ * none waits), its last activity (null: none seen) and its last step (a tool's title).
+ */
+export function stillRunningMessage(f: { elapsedMs: number; idleMs: number | null; step: string | null; approvalMs?: number | null }): string {
   const step = f.step?.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim().slice(0, 200);
   const activity = f.idleMs === null ? "no activity seen since it started" : `last activity ${span(f.idleMs)} ago`;
-  return `Still running after ${span(f.elapsedMs)}, no report yet; ${activity}${step ? `; last step: ${step}` : ""}.`;
+  const approval = f.approvalMs === null || f.approvalMs === undefined ? "" : `; waiting for the user's approval for ${span(f.approvalMs)}`;
+  return `Still running after ${span(f.elapsedMs)}, no report yet${approval}; ${activity}${step ? `; last step: ${step}` : ""}.`;
 }
 
 const attr = (value: string) => value.replaceAll("&", "&amp;").replaceAll("\"", "&quot;").replaceAll("<", "&lt;");

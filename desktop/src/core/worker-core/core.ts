@@ -705,7 +705,10 @@ export class WorkerCore implements WorkerHost {
   /** The run has gone `STILL_RUNNING_MS` with no report (lives.ts `watch`): its owner is woken to check on it. */
   private stillRunning(r: WorkerLedgerRecord, live: Live): void {
     const now = this.now();
-    const message = stillRunningMessage({ elapsedMs: now - (live.since ?? r.runStartedAt ?? now), idleMs: live.activeAt === undefined ? null : now - live.activeAt, step: live.step ?? null });
+    const message = stillRunningMessage({
+      elapsedMs: now - (live.since ?? r.runStartedAt ?? now), idleMs: live.activeAt === undefined ? null : now - live.activeAt, step: live.step ?? null,
+      approvalMs: live.approvals.size > 0 && live.approvalSince !== undefined ? now - live.approvalSince : null,
+    });
     const note: WorkerNote = { id: r.id, run: r.run, engine: r.engine, name: r.name, kind: "report", message, files: [], stillRunning: true };
     if (!this.toOwner(r, note)) this.options.log(`worker ${r.id} run ${r.run}: still-running note not taken by its owner`);
   }

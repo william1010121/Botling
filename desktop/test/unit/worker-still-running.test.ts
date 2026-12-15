@@ -24,6 +24,7 @@ class FakeAdapter implements WorkerAdapter {
   readonly kind = "claude-process" as const;
   readonly engine = "claude" as const;
   readonly steersRunning = true;
+  reattaches = false;
   handles = new Map<string, RunHandle>();
   start(record: Readonly<WorkerLedgerRecord>, _words: string, run: RunHandle) { this.handles.set(record.id, run); }
   steer() { return true; }
@@ -35,15 +36,18 @@ class FakeAdapter implements WorkerAdapter {
 
 const MIN = 60_000;
 
-function setup(options: { take?: boolean; watchRuns?: boolean } = {}) {
+function setup(options: { take?: boolean; watchRuns?: boolean; maxRunning?: number; store?: MemoryStore; restart?: boolean; reattaches?: boolean } = {}) {
   const adapter = new FakeAdapter();
+  adapter.reattaches = options.reattaches ?? false;
   const port: CoordinatorPort = { ack: "none", deliver: () => "taken" };
   const items: HeadItem[] = [];
   const notes: { note: WorkerNote; text: string }[] = [];
   const logs: string[] = [];
   let n = 0;
   const core = new WorkerCore({
-    store: new MemoryStore(), port, sink: { item: (item) => items.push(item) }, adapters: [adapter], ownerSessionId: () => "coord", log: (line) => logs.push(line),
+    store: options.store ?? new MemoryStore(), port,
+    ...(options.maxRunning ? { maxRunning: () => options.maxRunning! } : {}),
+    ...(options.restart ? { closeReason: () => "restart" as const, restarted: () => new Set(options.store?.records.map((r) => r.id) ?? []) } : {}), sink: { item: (item) => items.push(item) }, adapters: [adapter], ownerSessionId: () => "coord", log: (line) => logs.push(line),
     newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`, now: () => Date.now(), processStartTime: () => "t",
     note: (note, text) => { notes.push({ note, text }); return options.take ?? true; },
     ...(options.watchRuns === undefined ? {} : { watchRuns: options.watchRuns }),
@@ -141,6 +145,78 @@ describe("the still-running note", () => {
     expect(satellite.notes).toEqual([]);
   });
 
+  it("an approval card waiting for the user is named; the app's and the link's events are not the worker's activity", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const { core, adapter, notes } = setup();
+    const { task_id } = await core.handoff("claude-process", { instructions: "Deploy", name: "Deployer" });
+    const run = adapter.handles.get(task_id)!;
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    run.emit({ type: "toolUse", id: "t1", tool: "Bash", title: "git push", detail: "", input: {} });
+    await vi.advanceTimersByTimeAsync(23 * MIN);
+    run.emit({ type: "permission", nativeId: "p1", tool: "Bash", summary: "git push", input: {} });
+    await vi.advanceTimersByTimeAsync(5 * MIN);
+    run.emit({ type: "permission", nativeId: "p2", tool: "Bash", summary: "git tag", input: {} });
+    run.emit({ type: "permissionCancelled", nativeId: "p2" });
+    run.emit({ type: "connectionLost" });
+    run.emit({ type: "usage", tokens: { input: 1, output: 1, cacheWrite: 0, cacheRead: 0 }, cost: 0.01 });
+    run.emit({ type: "rateLimits", engine: "claude", limits: {} });
+    await core.message({ task_id, message: "Go on" });
+    await vi.advanceTimersByTimeAsync(7 * MIN);
+    expect(notes.map((n) => n.note.message)).toEqual(["Still running after 45 min, no report yet; waiting for the user's approval for 12 min; last activity 7 min ago; last step: git push."]);
+    // Answered: the next note names no approval.
+    expect(core.answer(`worker:${task_id}:1:p1`, true, {})).toBe(true);
+    await vi.advanceTimersByTimeAsync(45 * MIN);
+    expect(notes[1]!.note.message).toBe("Still running after 1 h 30 min, no report yet; last activity 52 min ago; last step: git push.");
+  });
+
+  it("the owner's words (app_send_message, or the host's own) do not start the clock again", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const { core, notes } = setup();
+    const { task_id } = await core.handoff("claude-process", { instructions: "Import", name: "Importer" });
+    await vi.advanceTimersByTimeAsync(20 * MIN);
+    expect(await core.message({ task_id, message: "Use SQLite" })).toMatchObject({ status: "steered", run: 1 });
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    expect(await core.sendToWorker(task_id, "And Postgres later")).toMatchObject({ ok: true, how: "steered", run: 1 });
+    await vi.advanceTimersByTimeAsync(15 * MIN);
+    expect(notes.map((n) => n.note.message)).toEqual(["Still running after 45 min, no report yet; no activity seen since it started."]);
+  });
+
+  it("time spent waiting for a worker slot does not count: the clock starts when the run does", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const { core, adapter, notes } = setup({ maxRunning: 1 });
+    const first = await core.handoff("claude-process", { instructions: "a", name: "First" });
+    const second = await core.handoff("claude-process", { instructions: "b", name: "Second" });
+    expect(adapter.handles.has(second.task_id)).toBe(false);
+    await vi.advanceTimersByTimeAsync(STILL_RUNNING_MS);
+    expect(notes.map((n) => n.note.name)).toEqual(["First"]);
+    await vi.advanceTimersByTimeAsync(5 * MIN);
+    adapter.handles.get(first.task_id)!.emit({ type: "end", end: { how: "normal", finalText: "Done.", error: null, detail: "success" } });
+    // The freed slot starts the waiting run at once (its gate is free: no await in between).
+    expect(adapter.handles.has(second.task_id)).toBe(true);
+    await vi.advanceTimersByTimeAsync(STILL_RUNNING_MS - 1);
+    expect(notes.map((n) => n.note.name)).toEqual(["First"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(notes.map((n) => [n.note.name, n.note.message])).toEqual([
+      ["First", "Still running after 45 min, no report yet; no activity seen since it started."],
+      ["Second", "Still running after 45 min, no report yet; no activity seen since it started."],
+    ]);
+  });
+
+  it("a run taken up again after a restart (reattach) is watched as the same run", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const store = new MemoryStore();
+    const before = setup({ store, restart: true, reattaches: true });
+    const { task_id } = await before.core.handoff("claude-process", { instructions: "Import", name: "Importer" });
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    await before.core.close();
+    const after = setup({ store, restart: true, reattaches: true });
+    expect(after.core.get(task_id)).toMatchObject({ status: "interrupted", run: 1 });
+    expect(await after.core.reattach(task_id)).toMatchObject({ ok: true, run: 1 });
+    await vi.advanceTimersByTimeAsync(STILL_RUNNING_MS);
+    expect(before.notes).toEqual([]);
+    expect(after.notes.map((n) => [n.note.run, n.note.message])).toEqual([[1, "Still running after 45 min, no report yet; no activity seen since it started."]]);
+  });
+
   it("a closed core notes nothing more", async () => {
     vi.useFakeTimers({ now: 0 });
     const { core, notes } = setup();
@@ -153,6 +229,7 @@ describe("the still-running note", () => {
   it("its words: one clean line, hours shown past an hour; the chat line and the moved owner's tail", () => {
     expect(stillRunningMessage({ elapsedMs: 135 * MIN, idleMs: 0, step: "a\u0007b c" })).toBe("Still running after 2 h 15 min, no report yet; last activity 0 min ago; last step: a b c.");
     expect(stillRunningMessage({ elapsedMs: 120 * MIN, idleMs: null, step: null })).toBe("Still running after 2 h, no report yet; no activity seen since it started.");
+    expect(stillRunningMessage({ elapsedMs: 50 * MIN, idleMs: 3 * MIN, step: null, approvalMs: 3 * MIN })).toBe("Still running after 50 min, no report yet; waiting for the user's approval for 3 min; last activity 3 min ago.");
     expect(workerNoteLine({ kind: "report", name: "Importer", message: "Still running after 45 min.", files: [], stillRunning: true })).toBe('Worker "Importer": Still running after 45 min.');
     const tail = agentNoteTail({ kind: "report", host: "Main", agentId: "agent-1", stillRunning: true });
     expect(tail).toContain("The app sent this, not the agent you own (it runs on Main)");
