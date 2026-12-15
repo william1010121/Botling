@@ -34,6 +34,8 @@ import { parseWorkerNote, stillRunningMessage, wireStatus, workerNoteText, type 
 import { reportOwed, workerState, type WorkerStatus } from "./status";
 import { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
 import { REPORT_WRITER_GROUP, REPORT_WRITER_KEEP_MS } from "../../contract/research-tickets";
+import { Effort, ModelId } from "../../contract/model-discovery";
+import { isClaudeModel } from "../../contract/claude-model";
 
 // Allow Antigravity's 1.5 s graceful stop and 2 s forced stop, plus time to verify the process group.
 const QUIT_CLEANUP_WAIT_MS = 6_000;
@@ -73,7 +75,10 @@ export interface WorkerCoreOptions {
   /** IDs returned by this bot's last successful discovery of the destination engine. */
   advertisedModel?: (engine: Engine, id: string) => boolean;
   workerRoute?: () => { engine: Engine; model: string | null; effort?: string | null } | undefined;
-  /** What a handoff in the REPORT_WRITER_GROUP runs on (a bot: DEFAULT_REPORT_WRITER). Absent: such a handoff is like any other. */
+  /**
+   * The Report writer setting (a bot: settings.json `reportWriter`, else DEFAULT_REPORT_WRITER): what a handoff in the
+   * REPORT_WRITER_GROUP runs on. Absent: such a handoff is like any other.
+   */
   reportWriter?: () => { engine: Engine; model: string | null; effort?: string | null } | undefined;
   /** Destination preferences used when the route inherits its model or an awake Codex adapter needs fresh defaults. */
   alternateWorkerDefaults?: (engine: Engine) => { model: string | null; effort: string | null; headModel?: string | null };
@@ -591,9 +596,44 @@ export class WorkerCore implements WorkerHost {
     return { kind: adapter.kind, configured, alternateDefaults, args: routedArgs };
   }
 
-  /** The report writer runs on `reportWriter`, whatever engine, model or effort the coordinator named. */
+  /**
+   * What this report writer's handoff runs on: the Report writer setting's engine whatever the coordinator named, and
+   * the model and effort it named for this one handoff when it knows them (user decision 2026-12-16: the user asks in
+   * chat for a better redo, e.g. Neon High), else the setting's. A model or effort it does not know falls back to the
+   * setting's, never through.
+   */
+  private reportWriterFor(args: HandoffArgs): { engine: Engine; model: string | null; effort: string | null } | undefined {
+    const writer = this.options.reportWriter?.();
+    if (!writer) return undefined;
+    const named = firstText(args.model)?.trim();
+    const model = named && this.knownWriterModel(writer.engine, named, writer.model) ? named : writer.model;
+    const effort = firstText(args.effort)?.trim();
+    const efforts: readonly string[] = writer.engine === "claude" ? Effort.options : Effort.exclude(["max"]).options;
+    return { engine: writer.engine, model, effort: effort && efforts.includes(effort) ? effort : writer.effort ?? null };
+  }
+
+  /**
+   * A model the writer's engine is known to take: one the coordinator's model list advertised, a sibling of the
+   * setting's model that differs only in its effort suffix (gemini-4-neon-low → gemini-4-neon-high), a Claude model
+   * name, or one Codex's own resolver knows.
+   */
+  private knownWriterModel(engine: Engine, id: string, setting: string | null): boolean {
+    if (!ModelId.safeParse(id).success) return false;
+    if (id === setting || this.isAdvertisedModel(engine, id)) return true;
+    const suffix = /-([a-z]+)$/;
+    const [mine, theirs] = [suffix.exec(id), setting ? suffix.exec(setting) : null];
+    if (mine && theirs && Effort.safeParse(mine[1]).success && Effort.safeParse(theirs[1]).success
+      && id.slice(0, mine.index) === setting!.slice(0, theirs.index)) return true;
+    if (engine === "claude") return isClaudeModel(id);
+    if (engine !== "codex") return false;
+    const adapter = this.options.adapters.find(candidate => candidate.engine === engine && candidate.kind !== "component-editor");
+    try { return !!adapter?.resolveModel && "model" in adapter.resolveModel({}, id, known => this.isAdvertisedModel(engine, known)); }
+    catch { return false; }
+  }
+
+  /** The report writer runs on `reportWriterFor`: the setting's engine, a model or effort the coordinator named only when known. */
   private asReportWriter(args: HandoffArgs): HandoffArgs {
-    const writer = isReportWriter(args) ? this.options.reportWriter?.() : undefined;
+    const writer = isReportWriter(args) ? this.reportWriterFor(args) : undefined;
     if (!writer) return args;
     const routed: HandoffArgs = { ...args, engine: writer.engine };
     delete routed.model;
@@ -602,11 +642,12 @@ export class WorkerCore implements WorkerHost {
   }
 
   /**
-   * `reportWriter` as a writer runs on it now: a null model or effort is the engine's worker default
+   * `reportWriterFor(args)` as a writer runs on it now: a null model or effort is the engine's worker default
    * (`workerDefault`), a model is named as its adapter names it, so "Default" and that same model are one choice.
+   * Idempotent on routed args (their model is already the writer's), so `route` and `handoff` agree.
    */
-  private reportWriterChoice(): WriterChoice | null {
-    const writer = this.options.reportWriter?.();
+  private reportWriterChoice(args: HandoffArgs): WriterChoice | null {
+    const writer = this.reportWriterFor(args);
     if (!writer) return null;
     const fallback = this.workerDefault(writer.engine);
     return { engine: writer.engine, model: writer.model ? this.modelId(writer.engine, writer.model) : fallback?.model ?? null,
@@ -615,7 +656,7 @@ export class WorkerCore implements WorkerHost {
 
   /**
    * One report writer per project: a handoff to it while the last one was at work within REPORT_WRITER_KEEP_MS, on
-   * the engine, model and effort `reportWriter` resolves to now (user decision 2026-12-15: a different choice starts a
+   * the engine, model and effort this handoff's writer resolves to (user decision 2026-12-15: a different choice starts a
    * new writer at once), is that writer's next run, so it keeps what it read and wrote. Null: a new writer starts (none
    * recent, the choice changed, moved, its report not settled yet, or it cannot take words now).
    */
@@ -654,7 +695,7 @@ export class WorkerCore implements WorkerHost {
     if (startedBy && !by) throw new Error("A worker's starter must be a plugin name and a hash. Nothing was started.");
     // Only the report writer's handoff waits here: every other one makes its record before its first await (a Codex
     // coordinator's receipt is read at once).
-    const writerChoice = !by && isReportWriter(args) ? this.reportWriterChoice() : null;
+    const writerChoice = !by && isReportWriter(args) ? this.reportWriterChoice(args) : null;
     if (!by && isReportWriter(args)) {
       const again = await this.continueReportWriter(writerChoice, given);
       if (again) return again;
@@ -682,7 +723,7 @@ export class WorkerCore implements WorkerHost {
     };
     const group = this.options.workflow?.group ?? firstText(args.group)?.trim().slice(0, 80);
     if (group) r.group = group;
-    // What `reportWriter` resolved to when this writer was made: continueReportWriter compares the current one with it.
+    // What this handoff's writer resolved to when it was made: continueReportWriter compares the current one with it.
     if (writerChoice) r.engineData.reportWriter = writerChoice;
     if (by) r.startedBy = by;
     this.records.set(r.id, r);

@@ -235,6 +235,19 @@ describe("Settings' model, effort and permission choices", () => {
       await choose(select(host, "Component editor's model"), "__custom__");
       await type(host.querySelector<HTMLInputElement>('input[aria-label="Component editor\'s model: custom model id"]')!, "claude-opus-5-5", "Enter");
       expect(sent.at(-1)).toMatchObject({ change: { key: "componentEditorModel", value: "claude-opus-5-5" } });
+      // The report writer beside it: Antigravity on Gemini 4 Neon Low until changed (user decision 2026-12-16); a new
+      // engine starts on that engine's defaults, and back on Antigravity it is Neon Low again.
+      expect(select(host, "Report writer's engine").value).toBe("agy");
+      expect(select(host, "Report writer's model").value).toBe("gemini-4-neon-low");
+      await choose(select(host, "Report writer's engine"), "claude");
+      expect(sent.at(-1)).toMatchObject({ change: { key: "reportWriter", value: { engine: "claude", model: null, effort: null } } });
+      await choose(select(host, "Report writer's model"), "opus");
+      expect(sent.at(-1)).toMatchObject({ change: { key: "reportWriter", value: { engine: "claude", model: "opus", effort: null } } });
+      await choose(select(host, "Report writer's engine"), "codex");
+      expect(sent.at(-1)).toMatchObject({ change: { key: "reportWriter", value: { engine: "codex", model: null, effort: null } } });
+      await choose(select(host, "Report writer's engine"), "agy");
+      expect(sent.at(-1)).toMatchObject({ change: { key: "reportWriter", value: { engine: "agy", model: "gemini-4-neon-low", effort: null } } });
+      expect(select(host, "Report writer's model").value).toBe("gemini-4-neon-low");
       // The guide and hints name no model version.
       expect(host.textContent).not.toMatch(/Opus 5\.5|opus\[1m\]/);
     } finally { await done(); }

@@ -181,6 +181,7 @@ const BotModel = z.string().refine(isClaudeModel, { message: "not a Claude model
 export const HeldBotColor = z.strictObject({ avatar: z.string().max(40), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/) });
 export const WorkerRoute = z.strictObject({ engine: Engine, model: ModelId.nullable(), effort: Effort.nullable().optional() })
   .refine(route => route.engine === "claude" || route.effort !== "max", "Unsupported worker effort.");
+export type WorkerRoute = z.infer<typeof WorkerRoute>;
 export const WorkerRoutes = z.strictObject({ claude: WorkerRoute.optional(), codex: WorkerRoute.optional(), agy: WorkerRoute.optional() });
 export type WorkerRoutes = z.infer<typeof WorkerRoutes>;
 
@@ -223,6 +224,8 @@ export const SettingsView = z.strictObject({
   /** Read-only, the top-level model, effort and service tier of ~/.codex/config.toml (what workers use while following it). */
   codexConfigFile: z.strictObject({ model: z.string().max(200).nullable(), effort: z.string().max(40).nullable(), fast: z.boolean().nullable() }).nullable().optional(),
   componentEditorModel: BotModel,
+  /** The research tickets' report writer (an app_handoff in the REPORT_WRITER_GROUP): its engine, model and effort; null model or effort: that engine's worker default. */
+  reportWriter: WorkerRoute,
   /** Engines and models: what a new bot starts with, the primary a bot without its own follows, and what "Apply to all bots" writes. */
   engineDefaults: z.strictObject({
     engines: z.array(Engine).min(1).max(3),
@@ -295,6 +298,7 @@ export const SettingsChange = z.discriminatedUnion("key", [
   z.strictObject({ key: z.literal("agyWorkerModel"), value: ModelId.nullable() }),
   z.strictObject({ key: z.literal("agyWorkerEffort"), value: Effort.nullable() }),
   z.strictObject({ key: z.literal("componentEditorModel"), value: BotModel }),
+  z.strictObject({ key: z.literal("reportWriter"), value: WorkerRoute }),
   z.strictObject({ key: z.literal("defaultEngines"), value: z.array(Engine).min(1).max(3) }),
   z.strictObject({ key: z.literal("defaultPrimaryEngine"), value: Engine.nullable() }),
   z.strictObject({ key: z.literal("defaultEngineModel"), value: z.strictObject({ engine: Engine, model: ModelId.nullable() }) }),
