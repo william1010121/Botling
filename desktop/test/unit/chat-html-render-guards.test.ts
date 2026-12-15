@@ -103,15 +103,18 @@ it("refuses a chart whose turn is replaced while html-render.ts loads (CS-02)", 
   expect(readdirSync(directory)).toEqual([]);
 });
 
-it("gives only the active coordinator a preview and expires it when its turn changes", async () => {
+it("gives the coordinator a preview of its active turn, and hands a worker's to the bot's workers", async () => {
   const head = fake<AgentHead>({ running: true });
-  const host = fake<Bot>({ turn: fake<Turn>({ head, open: true, origin: "user" }) });
+  const botTool = vi.fn(async () => "drawn for the worker");
+  const host = fake<Bot>({ turn: fake<Turn>({ head, open: true, origin: "user" }), botTool });
   const options = fake<BotOptions>({ htmlPreviewTheme: () => "light" });
   const subject = new BotHead(host, fake<BotContext>({ options }));
   subject.attach(head);
   const input = { html: "<p>Chart</p>" };
   const capture = vi.mocked(previewChatHtml);
-  await expect(subject["botTool"](head, "html_preview", input, "worker")).rejects.toThrow(/current coordinator/);
+  // 2026-12-15: a worker previews its own cards (workers.ts workerPreview), outside the coordinator's turn; html_render stays refused (above).
+  await expect(subject["botTool"](head, "html_preview", input, "worker")).resolves.toBe("drawn for the worker");
+  expect(botTool).toHaveBeenCalledWith("html_preview", input, "worker");
   expect(capture).not.toHaveBeenCalled();
   capture.mockImplementationOnce(async (_input, theme, live) => {
     expect(theme).toBe("light");

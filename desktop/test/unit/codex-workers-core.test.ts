@@ -503,6 +503,26 @@ it("checks Codex tab tool calls against the caller turn, role and advertised inv
   refused(invoke("plugin-thread", "pt1", "tab_read"));
 });
 
+it("passes a Codex worker thread's html_preview to the bot as the worker's, and still refuses its html_render (2026-12-15)", () => {
+  const h = session();
+  h.coordinatorTurn();
+  const invoke = (threadId: string, turnId: string, tool: string) => h.take(h.s.receive(JSON.stringify({
+    method: "item/tool/call", id: ++rpc, params: { threadId, turnId, tool, arguments: { file: "/p/.bot/tickets/T-07/cards/kpi.html" }, callId: `html-${rpc}` },
+  })));
+  h.worker();
+  expect(invoke("w1", "wt1", "html_preview").all[0]).toMatchObject({ kind: "browser", tool: "html_preview", worker: true });
+  const render = invoke("w1", "wt1", "html_render");
+  expect(render.writes[0].result.success).toBe(false);
+  expect(render.all.some(output => output.kind === "browser")).toBe(false);
+  // A thread this session runs no worker on is neither the coordinator nor a worker: its preview stays refused.
+  const stranger = invoke("stranger-thread", "st1", "html_preview");
+  expect(stranger.writes[0].result.success).toBe(false);
+  expect(stranger.all.some(output => output.kind === "browser")).toBe(false);
+  // The coordinator's own preview is unchanged: its turn's call, not a worker's.
+  expect(invoke(COORD, "t1", "html_preview").all[0]).toMatchObject({ kind: "browser", tool: "html_preview" });
+  expect(invoke(COORD, "t1", "html_preview").all[0]).not.toMatchObject({ worker: true });
+});
+
 it("refuses a stale offer without opening an empty Codex turn", () => {
   const h = session();
   const report = { id: "already-consumed", run: 1, engine: "codex", status: "done", text: "Old evidence" } as const;

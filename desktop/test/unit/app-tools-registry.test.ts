@@ -53,7 +53,19 @@ describe("app tools, byte for byte", () => {
       expect(previewOf(engine).includes("tools.html_preview")).toBe(engine === "codex");
     }
     for (const engine of engines) {
-      expect(workerAppTools(engine).some(tool => tool.name === name || tool.name === preview)).toBe(false);
+      // A worker previews (a ticket report's cards, 2026-12-15) but attaches nothing: its html_preview names no html_render (CS-18),
+      // keeps the engine's own image sentence, and leaves the coordinator's form as it was.
+      const workerTools = workerAppTools(engine);
+      expect(workerTools.some(tool => tool.name === name)).toBe(false);
+      const workerPreview = workerTools.find(tool => tool.name === preview)!;
+      expect(workerPreview.inputSchema).toEqual(appTools(engine).find(entry => entry.name === preview)!.inputSchema);
+      expect(workerPreview.description).not.toContain("html_render");
+      expect(workerPreview.description).not.toContain("chat frame");
+      expect(workerPreview.description).toContain("The preview width is fixed at 728px; there is no width argument.");
+      expect(workerPreview.description).toContain("Use theme vars --fg");
+      expect(workerPreview.description.includes("offloaded PNG")).toBe(engine === "agy");
+      expect(workerPreview.description.includes("tools.html_preview")).toBe(engine === "codex");
+      expect(previewOf(engine)).toContain("before html_render");
       expect(appTools(engine, { workflow: true, workflowPlanning: true }).some(tool => tool.name === name || tool.name === preview)).toBe(false);
     }
     const cwd = mkdtempSync(join(tmpdir(), "botling-visual-tools-"));

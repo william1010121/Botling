@@ -73,6 +73,8 @@ export class BotHead {
   private add(record: ChatRecord, options?: { archive?: boolean }) { this.host.add(record, options); }
   private begin(turn: Turn, head?: AgentHead) { this.host.begin(turn, head); }
   private async botTool(head: AgentHead, name: BotToolName, args: Record<string, unknown>, caller?: ToolCaller): Promise<unknown> {
+    // A worker's preview only draws (no reply to attach to): its own files, answered by the bot's workers (workers.ts).
+    if (name === HTML_PREVIEW_TOOL && caller === "worker") return this.host.botTool(name, args, caller);
     if (isHtmlVisualTool(name)) {
       // The call belongs to the turn current when it arrives. html-render.ts (parse5, KaTeX) is loaded on the first chart tool
       // call, not at startup (startup-budget.test.ts); live() runs after that await, so a turn that ended or was replaced

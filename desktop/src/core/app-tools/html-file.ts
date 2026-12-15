@@ -7,7 +7,12 @@ import { PREVIEW_TYPES } from "../../contract/preview-policy";
 import { protectedPath } from "./read";
 
 type Element = DefaultTreeAdapterTypes.Element;
-export type HtmlWorkspace = { project: string; artifacts: string; worktree?: string };
+/**
+ * Where a local HTML file may come from: the working folder (the worktree, else the project), and inside the project its
+ * `artifacts` folder and any of `shared` (folders under the project's hidden .bot that this caller may read too: a worker's
+ * research-ticket cards, `.bot/tickets`), though those sit in hidden or other folders.
+ */
+export type HtmlWorkspace = { project: string; artifacts: string; worktree?: string; shared?: readonly string[] };
 class FileError extends Error {}
 const unavailable = () => new FileError("Local HTML file or asset unavailable. Use regular files inside this bot's workspace without links.");
 const tooLarge = () => new FileError("HTML source exceeds 48 KiB or its offline snapshot exceeds 128 KiB.");
@@ -21,7 +26,7 @@ function locate(file: string, workspace: HtmlWorkspace) {
   if (!isAbsolute(file) || file.split(sep).includes("..") || !/\.(?:html?|svg)$/i.test(file)) {
     throw new FileError("file must be an absolute .html, .htm or .svg path without '..'.");
   }
-  const { project, artifacts, worktree } = workspace;
+  const { project, artifacts, worktree, shared = [] } = workspace;
   const working = worktree ?? project;
   for (const folder of new Set([working, project])) {
     if (!folder || !isAbsolute(folder)) continue;
@@ -29,9 +34,10 @@ function locate(file: string, workspace: HtmlWorkspace) {
     const root = below(folder, file) ? folder : canonical;
     if (!below(root, file) || !lstatSync(folder).isDirectory()) continue;
     const rel = relative(root, file);
-    const artifact = folder === project && below(project, artifacts) && below(artifacts, join(project, rel));
-    if (folder !== working && !artifact) continue;
-    const local = artifact ? relative(artifacts, join(project, rel)) : rel;
+    // The project's own folder this file is in, if any: the rest of the path is checked from there.
+    const base = folder === project ? [artifacts, ...shared].find(dir => below(project, dir) && below(dir, join(project, rel))) : undefined;
+    if (folder !== working && !base) continue;
+    const local = base ? relative(base, join(project, rel)) : rel;
     if (protectedPath(local)) continue;
     if (local.split(sep).some(part => part.startsWith("."))) continue;
     return join(canonical, rel);

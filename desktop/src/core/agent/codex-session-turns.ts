@@ -20,7 +20,7 @@ import { movedTaskError, type WorkerInfo, type WorkerOwner, type WorkerSendResul
 import { type ComponentEditorAdapter } from "./component-editor";
 import { codexWorkerTools } from "./codex-types";
 import { isProjectWorkflowTool, isWorkflowTool } from "../../contract/workflow";
-import { isHtmlVisualTool } from "../../contract/html-render";
+import { HTML_PREVIEW_TOOL, isHtmlVisualTool } from "../../contract/html-render";
 import { isBotTool, LIST_MODELS_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import { workflowPlanningTool } from "../app-tools/registry";
@@ -32,7 +32,7 @@ import { ruleAsNote } from "../prompt-arch/notes";
 import { GRAPHIC_REPLY_RULE } from "../prompt-arch/words";
 import { minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
 import { activeReportRefs, activeReportState, codexReportPayload, type CodexReport } from "./codex-report";
-import { STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type ReportRef, type WorkerReport } from "../worker-core";
+import { isReportWriter, STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type ReportRef, type WorkerReport } from "../worker-core";
 /** What `CodexSessionTurns` borrows from `CodexSession`: its shared state, its views and the RPC half. */
 export interface CodexTurnsHost {
   readonly config: CodexConfig;
@@ -514,7 +514,10 @@ export class CodexSessionTurns {
     const workflowAllowed = tool && isProjectWorkflowTool(tool) ? this.config.projectWorkflow
       : tool && isWorkflowTool(tool) ? this.config.workflow : true;
     const workflowCall = tool && (isWorkflowTool(tool) || isProjectWorkflowTool(tool));
-    const htmlCall = tool !== null && isHtmlVisualTool(tool);
+    // A worker thread's html_preview only draws (its own form, codexWorkerTools); it is answered below like its browser calls.
+    // Only a thread this session runs a worker on: any other thread stays refused as before.
+    const workerPreview = tool === HTML_PREVIEW_TOOL && params.threadId !== this.threadId && this.threads.requester(params.threadId) !== null;
+    const htmlCall = tool !== null && isHtmlVisualTool(tool) && !workerPreview;
     if ((workflowCall || htmlCall) && (!workflowAllowed || !this.turn?.id || params.turnId !== this.turn.id ||
       params.threadId !== this.threadId || this.turn.interruptAsked || this.stopped || this.finishing)) {
       const error = htmlCall ? "HTML attachments require the current coordinator reply." : "Workflow tools require the current coordinator turn.";
@@ -628,7 +631,8 @@ export class CodexSessionTurns {
           defaultModel = workerModelOrHead(route.alternateDefaults?.model, this.config.model);
           Object.assign(route.args, { [RESOLVED_WORKER_DEFAULTS]: { model: defaultModel, effort: defaultEffort } });
         }
-        if (route.kind !== "codex-thread" || this.core.inPluginTurn) {
+        // The report writer goes through the core's own handoff too: it may continue the last writer (another task_id than one chosen here).
+        if (route.kind !== "codex-thread" || this.core.inPluginTurn || isReportWriter(route.args)) {
           return awaitWorkerTool(async () => ({ ...await this.core.handoff(route.kind, route.args), status: "accepted", engine: route.args.engine }));
         }
         args = route.args;
