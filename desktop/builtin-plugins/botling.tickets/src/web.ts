@@ -4,6 +4,7 @@ import { TEXT_LIMIT, TYPES, VIEW, sectionLabel, ticketState } from "./model";
 import { menus } from "./menu";
 import { type Place, foldMemory, placeMemory } from "./memory";
 import { jumpTo, reportFrame } from "./report-frame";
+import { type CardCache, loadReport } from "./report-md-frame";
 import { button, divider, el, gap, heading, icon, ident, separator, stateLabel, stamp, svgIcon } from "./dom";
 import { drawQa, questionDelivery, questionsOf, reportMarks, sectionItems, stageOf, stateItems } from "./qa";
 import { type TicketRow, board, capacityItems, historyItems, topicCounts, tree } from "./views";
@@ -37,6 +38,9 @@ export function activate(ccb: Ccb) {
     let narrow = innerWidth <= 840, focus = false, listing = true, collapsed = false, reading = false, showSolved = false;
     let loaded = false, busy = false, disposed = false, refreshing = false, refreshAgain = false;
     let reportTicket: string | null = null, reportSource: string | null | undefined, reportMarked = "";
+    // What the drawn report was read from (report.html's text, or report.md with its card hashes); the cards read so far.
+    let reportKey: string | null | undefined;
+    const cards: CardCache = new Map();
     // Questions folded or unfolded against the default, answers shown in full, and open 「更早的 N 題」 (this mount only).
     const toggled = new Set<string>(), full = new Set<string>(), older = new Set<string>();
     const drafts = new Map<string | null, Draft>();
@@ -408,7 +412,7 @@ export function activate(ccb: Ccb) {
       if (ticket.reportPath) {
         if (reportTicket !== ticket.id) {
           reportTicket = ticket.id;
-          reportSource = undefined;
+          reportSource = reportKey = undefined;
           reportMarked = "";
           report.className = "frame";
           report.replaceChildren(el("p", "no-report", "正在載入報告…"));
@@ -435,7 +439,7 @@ export function activate(ccb: Ccb) {
         reading = false;
         reportTicket = null;
         // Not kept for the next ticket: the answer's chips take their titles from this ticket's report only.
-        reportSource = undefined;
+        reportSource = reportKey = undefined;
         report.replaceChildren();
       }
       const listOnly = listing && tickets.length > 0 && narrow && !focus;
@@ -509,21 +513,22 @@ export function activate(ccb: Ccb) {
         const ticket = current();
         if (!ticket?.reportPath) return;
         try {
-          const html = await call("report", { id: ticket.id }) as string | null;
+          const loaded = await loadReport(call, ticket.id, cards);
           if (disposed || reportTicket !== ticket.id) return;
           // Read the marks after the await: a poll may have brought a newer answer for this ticket meanwhile.
-          const marks = reportMarks(current() ?? ticket), marked = JSON.stringify(marks);
-          if (html !== reportSource || marked !== reportMarked) {
-            report.replaceChildren(html ? reportFrame(html, marks) : el("p", "no-report", "找不到已附上的報告。"));
-            const titled = html !== reportSource;
-            reportSource = html;
+          const marks = reportMarks(current() ?? ticket), marked = JSON.stringify(marks), key = loaded?.key ?? null;
+          if (key !== reportKey || marked !== reportMarked) {
+            report.replaceChildren(loaded ? reportFrame(loaded.source, marks, loaded.srcdoc(marks)) : el("p", "no-report", "找不到已附上的報告。"));
+            const titled = key !== reportKey;
+            reportSource = loaded?.source ?? null;
+            reportKey = key;
             reportMarked = marked;
             // Chips of sections the ticket does not track yet take their titles from this report.
             if (titled) draw();
           }
         } catch {
           if (!disposed && reportTicket === ticket.id && !report.querySelector("iframe")) {
-            reportSource = undefined;
+            reportSource = reportKey = undefined;
             report.replaceChildren(el("p", "no-report", "無法讀取報告，稍後重試。"));
           }
         }

@@ -6,7 +6,8 @@ export const help = `Usage: node ticket.mjs [--project DIR] <command>
   step T-01 1/3 "Inspect baseline"       Record a progress step (on the open question,
                                         or --q N); the coordinator adds
                                         --worker NAME --task-id ID when it assigns one
-  report T-01                           Attach .bot/tickets/T-01/report.html; prints the
+  report T-01                           Attach .bot/tickets/T-01/report.md (with its
+                                        cards/*.html; else report.html); prints the
                                         section ids it added, changed or removed
   answer T-01 --q 2 "One sentence." --cite s3,s1
                                         Answer question 2 (at most 120 characters)

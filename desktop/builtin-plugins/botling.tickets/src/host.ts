@@ -2,8 +2,9 @@ import type { ResearchTicketsApi } from "../../../plugin-sdk/research-tickets";
 import { join } from "node:path";
 import { z } from "zod";
 import { sectionLabel } from "./model";
+import { CARD_NAME } from "./report-md";
 import {
-  askQuestion, askSchema, claimDelivery, createTicket, finishDelivery, listTickets, readReport, reopenTicket, setTopic,
+  askQuestion, askSchema, claimDelivery, createTicket, finishDelivery, listTickets, readReport, readReportCard, reopenTicket, setTopic,
   solveTicket, submissionSchema, topicName, type Ticket,
 } from "./store";
 
@@ -110,6 +111,10 @@ export function activate(api: ResearchTicketsApi) {
     api.ui.expose("report", async input => {
       const { botId, id } = Detail.parse(input);
       return readReport(await project(botId), id);
+    }),
+    api.ui.expose("reportCard", async input => {
+      const { botId, id, name } = Detail.extend({ name: z.string().regex(CARD_NAME) }).parse(input);
+      return readReportCard(await project(botId), id, name);
     }),
     api.ui.expose("submit", async input => {
       const { botId, submission } = Submit.parse(input);
