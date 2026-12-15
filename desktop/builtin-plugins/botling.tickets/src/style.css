@@ -232,6 +232,8 @@ main>.bar { padding: 0 18px; gap: 6px; }
 .pg-raw { flex: none; width: 26px; height: 26px; padding: 0; display: inline-grid; place-items: center; border-radius: 7px; color: var(--faint); }
 .pg-raw:hover { background: var(--hover); color: var(--text); }
 .pg-allow { flex: none; height: 26px; padding: 0 10px; border-radius: 7px; font-size: 13px; color: var(--purple); border: 1px solid color-mix(in srgb,var(--purple) 35%,transparent); background: color-mix(in srgb,var(--purple) 10%,transparent); }
+.pg-live-head .pg-err { font-size: 12.5px; color: var(--orange-text); }
+.pg-read { flex: none; font-size: 12.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .pg-allow:hover { background: color-mix(in srgb,var(--purple) 18%,transparent); }
 .pg-raw[aria-pressed="true"] { color: var(--purple); background: color-mix(in srgb,var(--purple) 12%,transparent); }
 .pg-charts { display: grid; grid-template-columns: repeat(auto-fit,minmax(260px,1fr)); gap: 12px 28px; padding: 12px 14px 10px; }
@@ -258,7 +260,7 @@ main>.bar { padding: 0 18px; gap: 6px; }
 .pg-spark path { fill: none; stroke: var(--purple); stroke-width: 1.6; stroke-linejoin: round; }
 .pg-spark .name { font-size: 13px; color: var(--faint); }
 .pg-spark b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
-@media (prefers-reduced-motion: reduce) { .pg-dot.pulse,.pg-live-head .pg-dot,.pg-ic.now::before,.pg-bar>i,.pg-line .chev,.pg-canvas .line,.pg-canvas .area,.pg-pt { animation: none; transition: none; } }
+@media (prefers-reduced-motion: reduce) { .pg-dot.pulse,.pg-live-head .pg-dot,.pg-ic.now::before,.pg-bar>i,.pg-line .chev,.pg-canvas .line,.pg-canvas .area,.pg-pt,.pg-pt.new { animation: none; transition: none; } }
 .older { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding: 3px 8px; justify-content: flex-start; width: 100%; }
 .qa-head .older { width: auto; flex: none; }
 .subq { margin-left: 18px; padding: 4px 6px; font-size: 13px; width: calc(100% - 18px); text-align: left; background: color-mix(in srgb,var(--purple) 6%,transparent); }

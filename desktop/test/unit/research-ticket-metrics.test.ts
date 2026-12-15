@@ -23,7 +23,20 @@ it("never makes a point of a date, a time, an id, a count or a setting", () => {
   expect(readLine("2026-12-15 17:04:12 | step 500/10000 | loss=0.4123")).toMatchObject({ axis: "step", x: 500, values: [{ name: "loss", yText: "0.4123" }] });
   expect(readLine("2026-12-15T09:08:37Z loss 0.3")?.values).toEqual([{ name: "loss", y: 0.3, yText: "0.3" }]);
   for (const line of ["[17:04:12] eval done", "ETA 00:05:12", "2026/12/15 09:00", "job 3538 完成 10,000 步", "seed 3 gpu 0 rank 1",
-    "Starting eval with 20 pages", "python eval_cer.py --pages 20", "", "沒有數字的一行"]) expect(readLine(line)).toBeNull();
+    "Starting eval with 20 pages", "python eval_cer.py --pages 20", "", "沒有數字的一行",
+    // Review 04abd47f: month-name and M/D/YYYY dates, ids by any name, words after a number that are not its unit,
+    // counts (x of y) and durations.
+    "Dec 15 17:04:12 host train: started", "job 48213 started on gpu 1", "Slurm job_id=4821 array 3", "task_id 7 run_id=12",
+    "processing file 3 of 10", "took 12.3s", "eval took 5 min", "12/15/2026 17:04 INFO started", "15 Dec 2026 ready",
+    "WARNING 3", "INFO 12"]) expect(readLine(line)).toBeNull();
+  expect(readLine("Dec 15 17:04:12 host train: loss=0.31")?.values).toEqual([{ name: "loss", y: 0.31, yText: "0.31" }]);
+  expect(readLine("15 Dec 2026 loss 0.3")?.values).toEqual([{ name: "loss", y: 0.3, yText: "0.3" }]);
+  expect(readLine("12/15/2026 17:04 INFO loss=0.3")?.values).toEqual([{ name: "loss", y: 0.3, yText: "0.3" }]);
+  expect(readLine("Run 2 of 5: bpp 0.11331")?.values).toEqual([{ name: "bpp", y: 0.11331, yText: "0.11331" }]);
+  expect(readLine("loss 0.3 after warmup")?.values).toEqual([{ name: "loss", y: 0.3, yText: "0.3" }]);
+  expect(readLine("top1 76.3 top5 93.1 f1 0.82")?.values.map(value => value.name)).toEqual(["top1", "top5", "f1"]);
+  // 「page 3 of 20」 is an x with its end.
+  expect(readLine("page 3 of 20: CER 10.6%")).toMatchObject({ axis: "page", x: 3, xMax: 20, xText: "page 3 of 20", values: [{ name: "CER" }] });
 });
 
 it("keeps the points across sends of the log's newest lines, skipping lines already read and replacing a point at a seen x", () => {
@@ -51,7 +64,7 @@ it("keeps the points across sends of the log's newest lines, skipping lines alre
 it("charts only the series with enough points, at most MAX_CHARTS, and keeps MAX_POINTS of each", () => {
   const short = feed(null, Array.from({ length: MIN_POINTS - 1 }, (_, i) => `step ${i + 1} loss ${i}`));
   expect(chartable(short)).toEqual([]);
-  const names = ["a", "b", "c", "d", "e"];
+  const names = ["alpha", "beta", "gamma", "delta", "eps"];
   const wide = feed(null, Array.from({ length: MIN_POINTS }, (_, i) => `step ${i + 1} ` + names.map(name => name + " " + i).join(" ")));
   expect(chartable(wide).map(series => series.name)).toEqual(names.slice(0, MAX_CHARTS));
   const long = feed(null, Array.from({ length: MAX_POINTS + 5 }, (_, i) => `step ${i + 1} loss ${i}`));

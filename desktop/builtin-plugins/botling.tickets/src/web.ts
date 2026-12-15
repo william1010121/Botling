@@ -71,7 +71,7 @@ export function activate(ccb: Ccb) {
     // The points read from every reading of a question's log (metrics.ts): each carries only the newest lines.
     const histories = new Map<string, History>();
     const same = (a: LiveTail | undefined, b: LiveTail) => !!a && a.at === b.at && a.reading === b.reading
-      && a.best === b.best && a.approve === b.approve && a.lines.join("\n") === b.lines.join("\n");
+      && a.best === b.best && a.approve === b.approve && a.error === b.error && a.lines.join("\n") === b.lines.join("\n");
     function setLive(key: string, tail: LiveTail | null) {
       if (tail && same(live.get(key), tail)) return;
       if (tail) {
@@ -101,9 +101,12 @@ export function activate(ccb: Ccb) {
         if (reading.status === "approve" && reading.approval && ccb.requestApproval) {
           approvals.set(key, reading);
           setLive(key, { lines: [], at: null, approve: reading.approval.host });
-        } else if (reading.progress) {
-          const at = reading.readAt === null ? null : new Date(reading.readAt).toISOString();
-          setLive(key, { lines: reading.progress.lines, at, reading: reading.progress.detail });
+        } else if (reading.progress || (reading.status === "error" && reading.error)) {
+          // A failed read keeps what the last good read showed and says why the newest one failed.
+          const last = live.get(key), error = reading.status === "error" ? reading.error : null;
+          const at = reading.readAt === null ? last?.at ?? null : new Date(reading.readAt).toISOString();
+          setLive(key, reading.progress ? { lines: reading.progress.lines, at, reading: reading.progress.detail, error }
+            : { lines: last?.lines ?? [], at, reading: last?.reading ?? null, best: last?.best, error });
         }
       }
     };

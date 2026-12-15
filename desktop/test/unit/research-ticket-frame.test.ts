@@ -1373,10 +1373,17 @@ it("draws a live log's repeated numbers as charts, moves them in place as readin
     expect(chart.dataset.count).toBe("4");
     expect(chart.querySelector(".pg-pt")!.classList.contains("new")).toBe(true);
     expect([...root.querySelectorAll(".pg-chart")].map(node => (node as HTMLElement).dataset.metric)).toEqual(["CER"]);
-    // The raw log is one click away and stays so across readings; folded, a sparkline with the latest value.
-    root.querySelector<HTMLButtonElement>(".pg-raw")!.click();
+    // The raw log is one click away and stays so across readings, on the same focused button; folded, a sparkline with
+    // the latest value. The head says when the app read the log, not when the log was written.
+    const head = root.querySelector(".pg-live-head")!, toggle = root.querySelector<HTMLButtonElement>(".pg-raw")!;
+    expect(head.querySelector(".pg-read")!.textContent).toBe("1 分鐘前讀取");
+    toggle.focus();
+    toggle.click();
     expect(root.querySelector(".pg-live")!.classList.contains("raw")).toBe(true);
     push(lines.slice(3, 5));
+    expect(root.querySelector(".pg-live-head")).toBe(head);
+    expect(root.querySelector(".pg-raw")).toBe(toggle);
+    expect(toggle.ownerDocument.activeElement).toBe(toggle);
     expect(root.querySelector(".pg-live")!.classList.contains("raw")).toBe(true);
     expect(root.querySelector(".pg-raw")!.getAttribute("aria-pressed")).toBe("true");
     expect(root.querySelector(".pg-live pre")!.textContent).toBe(lines.slice(3, 5).join("\n"));
@@ -1428,6 +1435,15 @@ it("reads the shown ticket's --watch source while its questions are on screen, a
     expect(root.querySelector(".pg-live-head .reading")!.textContent).toBe("eval_cer.py");
     expect(root.querySelector('.pg-chart[data-metric="CER"] .pg-chart-head .v')!.textContent).toBe("14.5%");
     expect(root.querySelectorAll('.pg-chart[data-metric="CER"] .pg-hits i')).toHaveLength(4);
+    // A failed read says why and keeps the last good read's chart and log.
+    reading = { source: "ssh:howard-32:~/r/eval.log", status: "error", progress: null, error: "ssh: connect timed out", readAt: null, approval: null };
+    await vi.advanceTimersByTimeAsync(5_000);
+    const error = root.querySelector<HTMLElement>(".pg-live-head .pg-err")!;
+    expect(error.hidden).toBe(false);
+    expect(error.textContent).toBe("讀取失敗：ssh: connect timed out");
+    expect(root.querySelector(".pg-live-head .reading")!.textContent).toBe("eval_cer.py");
+    expect(root.querySelector('.pg-chart[data-metric="CER"] .pg-chart-head .v')!.textContent).toBe("14.5%");
+    expect(root.querySelector(".pg-live pre")!.textContent).toBe(lines(3).join("\n"));
   } finally {
     dispose();
     vi.unstubAllGlobals();

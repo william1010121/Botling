@@ -39,10 +39,29 @@ const LAST_LINES = 50;
 
 /** Words naming an x when a number follows. */
 const X_KEYS = /^(page|step|epoch|iter|iteration|round|batch|arm|trial|fold)$/i;
-/** Words whose number is a name, a count or a setting, not a measure. */
-const NOT_MEASURES = /^(job|id|pid|seed|gpu|gpus|cuda|rank|port|node|task|version|pages|steps|epochs|workers|threads)$/i;
-/** Dates (2026-12-15, 2026/12/15, with a time) and times (17:04, 17:04:12.5). */
-const STAMP = /\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:[T\s]+\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\b\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?![\d.])/g;
+/**
+ * Words whose number is a name, a count or a setting, not a measure; also matched on a word's last `_` part, so job_id,
+ * task_id and num_steps are too.
+ */
+const NOT_MEASURES = /^(job|jobid|id|pid|uid|seed|gpu|gpus|cuda|rank|port|node|task|array|version|pages|steps|epochs|workers|threads)$/i;
+const notMeasure = (word: string) => NOT_MEASURES.test(word) || NOT_MEASURES.test(word.split("_").at(-1) ?? "");
+/** Words that are never a value's name, as its key or its unit: small English words and log levels. */
+const NOT_NAMES = /^(of|on|in|at|to|from|for|with|and|or|by|per|after|before|the|an?|is|was|are|vs|INFO|DEBUG|WARN|WARNING|ERROR|TRACE|FATAL|CRITICAL|NOTICE)$/i;
+/** Units of time: a number with one (took 12.3s, 5 min) is a duration, not a measure. */
+const TIME_UNITS = /^(s|sec|secs|seconds?|ms|us|min|mins|minutes?|h|hr|hrs|hours?)$/i;
+const MONTH = "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?";
+const CLOCK = "\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,]\\d+)?)?";
+/**
+ * Dates and times, taken out of a line before it is read: 2026-12-15 (with a time and zone), 12/15/2026, Dec 15 (2026),
+ * 15 Dec 2026, and times (17:04, 17:04:12.5).
+ */
+const STAMP = new RegExp([
+  `\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}(?:[T\\s]+${CLOCK}(?:Z|[+-]\\d{2}:?\\d{2})?)?`,
+  `\\b\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{4}\\b`,
+  `\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?\\b`,
+  `\\b\\d{1,2}\\s+${MONTH}(?:,?\\s+\\d{4})?\\b`,
+  `\\b${CLOCK}(?![\\d.])`,
+].join("|"), "g");
 /** A word (letters first: loss, val_loss, it/s, v3b) or a number with its % and an 「/ end」 (14/20). */
 const TOKEN = /([A-Za-z_][A-Za-z0-9_.\-/@]*)|([-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?)(%?)(?:\s*\/\s*(\d+))?/g;
 
@@ -65,31 +84,53 @@ export function readLine(line: string): Reading | null {
   const gap = (a: Token, b: Token) => text.slice(a.end, b.start);
   const keyGap = (a: Token, b: Token) => /^\s*[:=#]?\s*$/.test(gap(a, b));
   let axis: string | null = null, x: number | null = null, xText: string | null = null, xMax: number | null = null;
+  // 「x of y」: a count (file 3 of 10), or the end of an x (page 3 of 20).
+  const ofAfter = (i: number) => {
+    const of = list[i + 1], end = list[i + 2];
+    return of?.word?.toLowerCase() === "of" && end && !end.word && Number.isFinite(end.num) ? end : null;
+  };
   for (let i = 0; i + 1 < list.length && axis === null; i++) {
     const key = list[i]!, value = list[i + 1]!;
     if (key.word && X_KEYS.test(key.word) && !value.word && Number.isFinite(value.num) && keyGap(key, value)) {
+      const end = value.of === null ? ofAfter(i + 1) : null;
       axis = key.word.toLowerCase();
       x = value.num;
-      xMax = value.of;
-      xText = line.slice(key.start, value.end).replace(/\s+/g, " ");
+      xMax = value.of ?? end?.num ?? null;
+      xText = line.slice(key.start, (end ?? value).end).replace(/\s+/g, " ");
       key.used = value.used = true;
+      if (end) list[i + 2]!.used = end.used = true;
     }
   }
   const values: { name: string; y: number; yText: string }[] = [];
   list.forEach((token, i) => {
     if (token.used || token.word || token.of !== null || !Number.isFinite(token.num)) return;
     const next = list[i + 1], after = list[i + 2], before = list[i - 1];
-    let name: string | null = null;
-    // A word right after the number is its unit (0.11331 bpp, 20ms), unless it is the key of the number after it.
-    if (next?.word && !next.used && /^\s*$/.test(gap(token, next))
-      && (gap(token, next) === "" || !(after && !after.word && keyGap(next, after)))) {
-      name = next.word;
-      next.used = true;
-    } else if (before?.word && !before.used && keyGap(before, token)) {
-      name = before.word;
-      before.used = true;
+    // A count (3 of 10) and a duration (12.3s, 5 min) are not measures.
+    const end = ofAfter(i);
+    if (end) {
+      next!.used = end.used = true;
+      return;
     }
-    if (!name || NOT_MEASURES.test(name) || X_KEYS.test(name) || values.some(value => value.name === name)) return;
+    const spaced = !!next?.word && /^\s*$/.test(gap(token, next));
+    if (spaced && TIME_UNITS.test(next!.word!)) {
+      next!.used = true;
+      return;
+    }
+    // The word before (loss 0.31, acc: 91.2%) names it; a name, a count or a setting (job 48213, seed 3) drops it.
+    const key = before?.word && !before.used && keyGap(before, token) && !NOT_NAMES.test(before.word) ? before : null;
+    if (key && notMeasure(key.word!)) {
+      key.used = true;
+      return;
+    }
+    // A word right after it is its unit (0.11331 bpp, 20ms/step), unless it is the key of the number after it.
+    const unit = spaced && !next!.used && !NOT_NAMES.test(next!.word!)
+      && (gap(token, next!) === "" || !(after && !after.word && keyGap(next!, after))) ? next! : null;
+    // The key names it, but a label key with a digit (QP0 0.11331 bpp) gives way to a unit after the number.
+    const by = key && !(unit && /\d/.test(key.word!)) ? key : unit;
+    if (!by) return;
+    by.used = true;
+    const name = by.word!;
+    if (notMeasure(name) || X_KEYS.test(name) || values.some(value => value.name === name)) return;
     values.push({ name, y: token.num, yText: token.text });
   });
   return values.length ? { axis, x, xText, xMax, values } : null;

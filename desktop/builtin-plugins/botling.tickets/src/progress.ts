@@ -18,7 +18,10 @@ export type Step = Ticket["steps"][number];
 export type LiveTail = Readonly<{
   /** The newest lines of the worker's log, oldest first, one clean line each; the slot shows the last LIVE_LINES. */
   lines: readonly string[];
-  /** When the newest line was written (ISO), or null. */
+  /**
+   * When these lines were read (ISO), or null: the app's last read of the source (or the push), not the log's last
+   * write. The slot says 「N 分鐘前讀取」.
+   */
   at: string | null;
   /** What the worker is reading or running now, one line, when known. */
   reading?: string | null;
@@ -26,6 +29,8 @@ export type LiveTail = Readonly<{
   best?: string | null;
   /** A host the user has not allowed the app to read yet: the slot shows an allow button (it sends `pg-allow`). */
   approve?: string | null;
+  /** Why the last read failed, when it did (the lines are then the last good read's). */
+  error?: string | null;
 }>;
 
 /** Lines of the live tail the open card shows. */
@@ -210,46 +215,80 @@ function etaNode(state: Progress, now: number) {
   return node;
 }
 
-/** Questions (`T-xx:n`) whose live slot shows the raw log instead of its charts, for this mount. */
+/**
+ * Questions (`T-xx:n`) whose live slot shows the raw log instead of its charts. Module state: kept for as long as the
+ * panel's page is loaded, across its mounts and redraws; a reload forgets it.
+ */
 const rawKeys = new Set<string>();
 
-/** The live slot's first row: 即時, what the worker runs, the newest line's age and, with charts, the raw-log toggle. */
-function liveHead(key: string, live: LiveTail, charts: boolean, now: number) {
-  const head = el("div", "pg-live-head");
-  head.append(el("i", "pg-dot"), el("span", "lbl", "即時"));
-  if (live.reading) {
-    const reading = el("span", "reading clip", live.reading);
-    reading.title = live.reading;
-    head.append(reading);
+/** The text a node shows and its tooltip, set only when they change. */
+function show(node: HTMLElement, text: string | null | undefined, title = text) {
+  node.hidden = !text;
+  if (node.textContent !== (text ?? "")) node.textContent = text ?? "";
+  if (node.title !== (title ?? "")) node.title = title ?? "";
+}
+
+/**
+ * The live slot's first row, built once and brought up to date in place on each reading (so a focused button keeps its
+ * focus): 即時, what the worker runs, a read error, when the source was last read (「剛剛讀取」: the app's read, not the
+ * log's last write), the allow button while the host is not allowed, and, with charts, the raw-log toggle.
+ */
+function syncHead(slot: HTMLElement, key: string, live: LiveTail, charts: boolean, now: number) {
+  let head = slot.querySelector<HTMLElement>(".pg-live-head");
+  if (!head) {
+    head = el("div", "pg-live-head");
+    const read = el("span", "pg-read");
+    read.append(el("time"), "讀取");
+    read.title = "Botling 上次讀這個進度來源的時間（不是 log 最後寫入的時間）";
+    head.append(el("i", "pg-dot"), el("span", "lbl", "即時"), el("span", "reading clip"), el("span", "pg-err clip"),
+      el("span", "gap"), read);
+    slot.prepend(head);
   }
-  head.append(el("span", "gap"));
-  if (live.at) head.append(agoNode(live.at, now));
+  show(head.querySelector<HTMLElement>(".reading")!, live.reading);
+  show(head.querySelector<HTMLElement>(".pg-err")!, live.error ? "讀取失敗：" + live.error : null);
+  const read = head.querySelector<HTMLElement>(".pg-read")!, time = read.querySelector("time")!;
+  read.hidden = !live.at;
+  if (live.at) {
+    if (time.dataset.ago !== live.at) {
+      time.dataset.ago = time.dateTime = live.at;
+      time.title = new Date(live.at).toLocaleString();
+    }
+    const text = ago(live.at, now);
+    if (time.textContent !== text) time.textContent = text;
+  }
+  let allow = head.querySelector<HTMLButtonElement>(".pg-allow");
   if (live.approve) {
-    // The panel (web.ts) asks on the app's sheet; nothing is read before the user allows it.
-    const allow = el("button", "pg-allow", "允許讀取 " + live.approve);
-    allow.type = "button";
-    allow.title = "允許 Botling 在工單顯示時唯讀這台主機上的進度檔";
-    allow.onclick = () => allow.dispatchEvent(new CustomEvent("pg-allow", { bubbles: true, detail: key }));
-    head.append(allow);
-  }
-  if (charts) {
-    const raw = rawKeys.has(key);
-    const toggle = el("button", "pg-raw");
-    toggle.type = "button";
-    toggle.append(svgIcon("doc", 14));
-    toggle.setAttribute("aria-label", "原始紀錄");
-    toggle.setAttribute("aria-pressed", String(raw));
-    toggle.title = raw ? "回到圖表" : "看原始紀錄";
-    toggle.onclick = () => {
+    if (!allow) {
+      const button = allow = el("button", "pg-allow");
+      button.type = "button";
+      button.title = "允許 Botling 在工單顯示時唯讀這台主機上的進度檔";
+      // The panel (web.ts) asks on the app's sheet; nothing is read before the user allows it.
+      button.onclick = () => button.dispatchEvent(new CustomEvent("pg-allow", { bubbles: true, detail: key }));
+      head.append(button);
+    }
+    show(allow, "允許讀取 " + live.approve, allow.title);
+  } else allow?.remove();
+  let toggle = head.querySelector<HTMLButtonElement>(".pg-raw");
+  if (charts && !toggle) {
+    const button = toggle = el("button", "pg-raw");
+    button.type = "button";
+    button.append(svgIcon("doc", 14));
+    button.setAttribute("aria-label", "原始紀錄");
+    button.onclick = () => {
       const on = !rawKeys.delete(key);
       if (on) rawKeys.add(key);
-      toggle.setAttribute("aria-pressed", String(on));
-      toggle.title = on ? "回到圖表" : "看原始紀錄";
-      toggle.closest(".pg-live")?.classList.toggle("raw", on);
+      rawState(button, on);
+      button.closest(".pg-live")?.classList.toggle("raw", on);
     };
-    head.append(toggle);
-  }
+    head.append(button);
+  } else if (!charts) toggle?.remove();
+  if (toggle && charts) rawState(toggle, rawKeys.has(key));
   return head;
+}
+
+function rawState(toggle: HTMLElement, on: boolean) {
+  toggle.setAttribute("aria-pressed", String(on));
+  toggle.title = on ? "回到圖表" : "看原始紀錄";
 }
 
 /**
@@ -258,9 +297,7 @@ function liveHead(key: string, live: LiveTail, charts: boolean, now: number) {
  */
 function fillLive(slot: HTMLElement, key: string, live: LiveTail, history: History | null, now: number) {
   const series = chartable(history), lines = live.lines.slice(-LIVE_LINES);
-  const head = liveHead(key, live, series.length > 0, now), oldHead = slot.querySelector(".pg-live-head");
-  if (oldHead) oldHead.replaceWith(head);
-  else slot.prepend(head);
+  const head = syncHead(slot, key, live, series.length > 0, now);
   let box = slot.querySelector<HTMLElement>(".pg-charts");
   if (series.length) {
     if (!box) {
@@ -272,14 +309,17 @@ function fillLive(slot: HTMLElement, key: string, live: LiveTail, history: Histo
   let pre = slot.querySelector("pre");
   if (lines.length) {
     if (!pre) slot.append(pre = el("pre"));
-    pre.textContent = lines.join("\n");
+    if (pre.textContent !== lines.join("\n")) pre.textContent = lines.join("\n");
   } else pre?.remove();
   slot.classList.toggle("raw", series.length > 0 && rawKeys.has(key));
 }
 
+/** Whether the live source says anything the slot shows. */
+const says = (live: LiveTail | null): live is LiveTail => !!live && (live.lines.length > 0 || !!live.reading || !!live.approve || !!live.error);
+
 /** The live slot, or null when the live source says nothing. */
 function liveSlot(key: string, live: LiveTail | null, history: History | null, now: number) {
-  if (!live || (!live.lines.length && !live.reading && !live.approve)) return null;
+  if (!says(live)) return null;
   const slot = el("div", "pg-live");
   fillLive(slot, key, live, history, now);
   return slot;
@@ -323,7 +363,7 @@ export function patchLive(root: ParentNode, key: string, live: LiveTail | null, 
     body.prepend(area);
   }
   const slot = area.querySelector<HTMLElement>(".pg-live");
-  if (slot && live && (live.lines.length || live.reading || live.approve)) fillLive(slot, key, live, history, now);
+  if (slot && says(live)) fillLive(slot, key, live, history, now);
   else put(slot, liveSlot(key, live, history, now), area);
   // The 最新 cell follows the push as well.
   put(area.querySelector(".pg-kv .c-best"), live?.best ? cell("c-best", "最新", live.best) : null, area.querySelector(".pg-kv"));
