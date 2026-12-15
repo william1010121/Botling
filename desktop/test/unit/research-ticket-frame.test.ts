@@ -8,7 +8,8 @@ import { chromeIconPaths } from "../../src/contract/chrome-icon-paths";
 import { engineIcon } from "../../plugin-sdk/icons";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { declarations, parseCssRules } from "../helpers/css-rules";
-import { type ReportMarks, jumpTo, reportDocument, reportFrame } from "../../builtin-plugins/botling.tickets/src/report-frame";
+import { createHash } from "node:crypto";
+import { CSP, FIT_SCRIPT, FIT_SCRIPT_HASH, REPORT_MAX_HEIGHT, REPORT_SANDBOX, type ReportMarks, reportDocument, reportFrame, watchReport } from "../../builtin-plugins/botling.tickets/src/report-frame";
 import { citeState, reportMarks, sectionTitles } from "../../builtin-plugins/botling.tickets/src/qa";
 import { LABEL_CHARS, LIVE_LINES, ago, drawProgress, left, patchLive, progressOf, shortNote, span } from "../../builtin-plugins/botling.tickets/src/progress";
 import { desktop } from "../helpers";
@@ -28,12 +29,15 @@ it("renders offline charts in a scriptless sandbox and strips active or external
     <a id="outside" href="https://example.invalid/" target="_top">Outside</a>
     <a id="local" href="#plot">Chart</a><iframe src="https://example.invalid/"></iframe>`;
   const frame = reportFrame(input);
-  expect(frame.getAttribute("sandbox")).toBe("");
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
   expect(frame.srcdoc).toBe(reportDocument(input));
   const doc = new DOMParser().parseFromString(frame.srcdoc, "text/html");
   const csp = doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content")?.split("; ");
   expect(csp).toEqual(expect.arrayContaining(["default-src 'none'", "frame-src 'none'", "form-action 'none'", "img-src data:"]));
-  expect(doc.querySelector("script, base, link, iframe, [onclick], [srcset], [target]")).toBeNull();
+  // The report's own script is gone; the one left is the frame's measurer.
+  expect([...doc.querySelectorAll("script")].map(script => script.textContent)).toEqual([FIT_SCRIPT]);
+  expect(frame.srcdoc).not.toContain("leak");
+  expect(doc.querySelector("base, link, iframe, [onclick], [srcset], [target]")).toBeNull();
   expect(doc.querySelector('[http-equiv="refresh"], #outside[href]')).toBeNull();
   expect(doc.querySelector("#local")?.getAttribute("href")).toBe("#plot");
   expect(doc.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AA==");
@@ -108,7 +112,7 @@ it("keeps the report mounted through progress and topic edits and draws the app 
       button("展開閱讀報告").click();
       expect(root.querySelector("nav")?.hidden).toBe(true);
       expect(root.querySelector<HTMLElement>("#composer-slot")?.hidden).toBe(true);
-      expect(frame.getAttribute("sandbox")).toBe("");
+      expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
       button("回到工單").click();
       expect(root.querySelector("nav")?.hidden).toBe(false);
       expect(root.querySelector(".meta")?.textContent).toBe("工單T-01類型不懂的問題主題待歸類");
@@ -432,6 +436,41 @@ it("keeps the folded tree when the view is switched in a narrow window and the w
 
 type Panel = Awaited<ReturnType<typeof mountPanel>>;
 const scrollTo = (node: HTMLElement, top: number) => { node.scrollTop = top; node.dispatchEvent(new Event("scroll")); };
+
+/** A box for `getBoundingClientRect`. */
+const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 800, width: 800, height, x: 0, y: top, toJSON() {} }) as DOMRect;
+
+/** A message from a report frame's own window (an opaque origin says "null"), as the panel's window gets it. */
+function fromFrame(frame: HTMLIFrameElement, data: unknown, origin = "null", source: Window | null = frame.contentWindow) {
+  window.dispatchEvent(new MessageEvent("message", { data, origin, source }));
+}
+
+/**
+ * Runs the report frame's measurer (`FIT_SCRIPT`) on `doc`, as the frame would, with the frame's own names given in:
+ * returns what it posts to the panel, its message and load handlers, and its ResizeObserver callbacks.
+ */
+function runMeasurer(doc: Document, scrollY = 0) {
+  const posts: unknown[] = [], handlers = new Map<string, (event: unknown) => void>(), observed: Element[] = [];
+  let resized: (() => void) | undefined;
+  const parent = { postMessage: (message: unknown, target: string) => { expect(target).toBe("*"); posts.push(message); } };
+  class Observer { constructor(run: () => void) { resized = run; } observe(target: Element) { observed.push(target); } }
+  new Function("document", "parent", "addEventListener", "ResizeObserver", "scrollY", FIT_SCRIPT)(
+    doc, parent, (type: string, handler: (event: unknown) => void) => handlers.set(type, handler), Observer, scrollY);
+  return { posts, parent, observed, resize: () => resized!(), on: (type: string, event: unknown = {}) => handlers.get(type)!(event) };
+}
+
+/** A page whose scroll offset stops at its end: 200px past the view, plus the report frame's height once it has one. */
+function clampedScroll() {
+  const native = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
+  const offsets = new WeakMap<Element, number>();
+  const end = (node: Element) => 200 + (parseInt(node.querySelector<HTMLElement>(".frame iframe")?.style.height ?? "") || 0);
+  Object.defineProperty(Element.prototype, "scrollTop", {
+    configurable: true,
+    get(this: Element) { return offsets.get(this) ?? 0; },
+    set(this: Element, top: number) { offsets.set(this, Math.max(0, Math.min(top, this.id === "messages" ? end(this) : top))); },
+  });
+  return () => Object.defineProperty(Element.prototype, "scrollTop", native);
+}
 
 /** Chromium's scrolling: an element inside `[hidden]` (display:none) has no scroll offset and drops one written to it. */
 function chromiumScroll() {
@@ -864,23 +903,25 @@ it("asks again on the same ticket: the question walks 已送出 → 已答, and 
     // The report tags each section with the question that last changed it.
     const marked = root.querySelector("iframe")!;
     expect(marked).not.toBe(frame);
-    expect(marked.getAttribute("sandbox")).toBe("");
+    expect(marked.getAttribute("sandbox")).toBe("allow-scripts");
     const style = new DOMParser().parseFromString(marked.srcdoc, "text/html").querySelector("style[data-ticket-marks]")!.textContent!;
     expect(style).toContain('content:"Q2 更新"');
     expect(style).toContain('content:"Q2 新增"');
-    expect(style).toContain(":target{");
+    expect(style).toContain(":target,[data-ticket-hit]{");
     await vi.advanceTimersByTimeAsync(2500);
     expect(root.querySelector("iframe")).toBe(marked);
 
-    // A chip jumps the sandboxed report: only its #fragment changes, so nothing loads and the frame stays.
-    const hrefs: string[] = [];
-    const location = { set href(value: string) { hrefs.push(value); } };
-    vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get").mockReturnValue({ location } as unknown as Window);
+    // A chip asks the report where its section is, and the page scrolls there: the report is never navigated.
+    const posted = vi.spyOn(marked.contentWindow!, "postMessage").mockImplementation(() => {});
+    const page = find("#messages"), scrolls: ScrollToOptions[] = [];
+    page.scrollTo = ((options: ScrollToOptions) => { scrolls.push(options); }) as typeof page.scrollTo;
+    page.getBoundingClientRect = () => rect(0, 600);
+    marked.getBoundingClientRect = () => rect(400, 900);
     q(2).querySelector<HTMLElement>('.chip[data-section="s2"]')!.click();
-    expect(hrefs[0]).toBe("about:srcdoc#");
+    expect(posted.mock.calls).toEqual([[{ type: "botling.report-jump", id: "s2" }, "*"]]);
+    fromFrame(marked, { type: "botling.report-at", id: "s2", top: 300 });
+    expect(scrolls).toEqual([{ top: 690, behavior: "smooth" }]);
     expect(root.querySelector("iframe")).toBe(marked);
-    vi.restoreAllMocks();
-    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
 
     // A click unfolds an older question; reading mode hides the questions.
     q(1).click();
@@ -1035,7 +1076,7 @@ it("marks only well-formed section ids and tags in the report frame, and always 
   expect(css).toContain('[id="s1"]');
   expect(css).not.toContain('[id="s2"]');
   expect(css).not.toContain("display:none");
-  expect(css).toContain(":target{");
+  expect(css).toContain(":target,[data-ticket-hit]{");
   expect(reportDocument(html, [])).toBe(reportDocument(html));
   expect(style([])).not.toContain("[id=");
 });
@@ -1052,49 +1093,189 @@ it("marks the latest question's sections with their tag alone: the section looks
   expect(css).not.toContain("box-shadow");
 });
 
-it("lets the page scroll into the report: the report is not a small box that takes the rest of the board", async () => {
+it("grows the report frame to its content: the page is the one scroll area, and a click is the report's own", async () => {
   const report = '<section id="s1"><h2>一</h2><p>內容</p></section><section id="s2"><h2>二</h2></section>';
   const rows = [row("T-01", {
     reportPath: ".bot/tickets/T-01/report.html", answer: answer("答", [{ section: "s2", rev: 1 }]),
     sections: [section("s1", "一", [[1, 1]]), section("s2", "二", [[1, 1]])],
   })];
-  const { root, find, dispose } = await mountPanel(rows, method => method === "report" ? report : null);
+  const { root, find, click, dispose } = await mountPanel(rows, method => method === "report" ? report : null);
   try {
     await vi.advanceTimersByTimeAsync(0);
     const rules = parseCssRules(root.querySelector("style")!.textContent!);
-    // The board grows with what it holds (the page scrolls); the report's frame is as tall as the page's view, not the rest.
+    // The board grows with what it holds; nothing sizes the report to the view, and no rule holds the mouse off it.
     expect(declarations(rules, ".board.has-report").get("flex")).toBe("none");
     expect(declarations(rules, ".has-report .bot-column").get("flex")).toBe("none");
-    expect(declarations(rules, "#messages").get("container-type")).toBe("size");
-    expect(declarations(rules, ".frame").get("height")).toMatch(/100cqh/);
+    expect(declarations(rules, "#messages").get("overflow")).toBe("auto");
+    expect(declarations(rules, "#messages").has("container-type")).toBe(false);
     expect(declarations(rules, ".frame").get("flex")).toBe("none");
-    expect(declarations(rules, ".frame.held iframe").get("pointer-events")).toBe("none");
+    expect(declarations(rules, ".frame").has("height")).toBe(false);
+    expect(declarations(rules, ".frame iframe").has("height")).toBe(false);
+    expect(root.querySelector("style")!.textContent).not.toMatch(/cqh|\.held/);
+    expect(rules.some(rule => rule.selectors.some(selector => selector.includes(".frame")) && rule.decls.has("pointer-events"))).toBe(false);
 
-    const messages = find("#messages"), frame = find(".frame"), iframe = find(".frame iframe");
-    let top = 0;
-    const box = (y: number, height: number) => ({ top: y, bottom: y + height, left: 0, right: 800, width: 800, height, x: 0, y, toJSON() {} }) as DOMRect;
-    Object.defineProperty(messages, "clientHeight", { value: 600, configurable: true });
-    Object.defineProperty(messages, "scrollHeight", { value: 1400, configurable: true });
-    Object.defineProperty(messages, "scrollTop", { get: () => top, set: value => { top = value; }, configurable: true });
-    messages.getBoundingClientRect = () => box(0, 600);
-    iframe.getBoundingClientRect = () => box(850 - top, 550);
-    const scrolls: unknown[] = [];
-    messages.scrollTo = ((options: ScrollToOptions) => { scrolls.push(options); top = options.top!; messages.dispatchEvent(new Event("scroll")); }) as typeof messages.scrollTo;
-    messages.dispatchEvent(new Event("scroll"));
-    // Below the view: a wheel over it scrolls the page, not the report inside it.
-    expect(frame.classList.contains("held")).toBe(true);
-    // A click on it brings the report up; at the page's end the report scrolls on its own.
+    const frame = find(".frame"), iframe = find(".frame iframe") as HTMLIFrameElement;
+    expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+    // The measurer in the frame says the content's height: the frame takes it, and follows it both ways.
+    fromFrame(iframe, { type: "botling.report-height", height: 1799.4 });
+    expect(iframe.style.height).toBe("1800px");
+    fromFrame(iframe, { type: "botling.report-height", height: 2400 });
+    expect(iframe.style.height).toBe("2400px");
+    fromFrame(iframe, { type: "botling.report-height", height: 900 });
+    expect(iframe.style.height).toBe("900px");
+    // Only that frame's own window, from its opaque origin, with a finite height; a huge one is held to the most.
+    fromFrame(iframe, { type: "botling.report-height", height: 50 }, "null", window);
+    fromFrame(iframe, { type: "botling.report-height", height: 50 }, "null", null);
+    fromFrame(iframe, { type: "botling.report-height", height: 50 }, "https://example.invalid");
+    for (const height of [Number.NaN, Number.POSITIVE_INFINITY, -1, "50", null]) fromFrame(iframe, { type: "botling.report-height", height });
+    fromFrame(iframe, { type: "other", height: 50 });
+    fromFrame(iframe, null);
+    fromFrame(iframe, "botling.report-height");
+    expect(iframe.style.height).toBe("900px");
+    fromFrame(iframe, { type: "botling.report-height", height: 1e9 });
+    expect(iframe.style.height).toBe(REPORT_MAX_HEIGHT + "px");
+    fromFrame(iframe, { type: "botling.report-height", height: 900 });
+
+    // A click in the report selects text or follows its link: the page does not scroll for it and the frame is never held.
+    const page = find("#messages"), scrolls: ScrollToOptions[] = [];
+    page.scrollTo = ((options: ScrollToOptions) => { scrolls.push(options); }) as typeof page.scrollTo;
     frame.click();
-    expect(scrolls).toEqual([{ top: 1400, behavior: "smooth" }]);
+    page.dispatchEvent(new Event("scroll"));
+    // A position the frame says without being asked moves nothing.
+    fromFrame(iframe, { type: "botling.report-at", id: "s2", top: 300 });
+    expect(scrolls).toEqual([]);
     expect(frame.classList.contains("held")).toBe(false);
-    top = 300;
-    messages.dispatchEvent(new Event("scroll"));
-    expect(frame.classList.contains("held")).toBe(true);
-    // A chip's jump brings the report into view too.
-    find('.chip[data-section="s2"]').click();
-    expect(scrolls).toHaveLength(2);
-    expect(frame.classList.contains("held")).toBe(false);
+    // Reading mode keeps the content-tall frame; the page still scrolls.
+    click("展開閱讀報告");
+    expect(find(".qa").hidden).toBe(true);
+    expect(find(".frame iframe")).toBe(iframe);
+    expect(iframe.style.height).toBe("900px");
   } finally { dispose(); }
+});
+
+it("keeps the report frame sandboxed: scripts only (an opaque origin), and its policy runs the measurer alone", () => {
+  const frame = reportFrame('<h1>x</h1><script>parent.postMessage("leak","*")</script><p onclick="run()">y</p>');
+  expect(REPORT_SANDBOX).toBe("allow-scripts");
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(frame.getAttribute("sandbox")!.split(/\s+/)).toEqual(["allow-scripts"]);
+  // The policy names one script source, the measurer's own hash; nothing else runs, inline handlers neither.
+  const directives = new Map(CSP.split("; ").map(part => [part.split(" ")[0]!, part.split(" ").slice(1)]));
+  expect(directives.get("default-src")).toEqual(["'none'"]);
+  expect(directives.get("script-src")).toEqual([`'${FIT_SCRIPT_HASH}'`]);
+  expect(FIT_SCRIPT_HASH).toBe("sha256-" + createHash("sha256").update(FIT_SCRIPT, "utf8").digest("base64"));
+  for (const name of ["script-src-elem", "script-src-attr", "connect-src", "worker-src"]) expect(directives.has(name)).toBe(false);
+  expect(CSP).not.toMatch(/unsafe-eval|unsafe-hashes|strict-dynamic|\*/);
+  expect(directives.get("frame-src")).toEqual(["'none'"]);
+  expect(directives.get("form-action")).toEqual(["'none'"]);
+  expect(directives.get("base-uri")).toEqual(["'none'"]);
+  // The policy comes before the one script; the report's own script and handler are gone.
+  const doc = new DOMParser().parseFromString(frame.srcdoc, "text/html");
+  const meta = doc.querySelector('meta[http-equiv="Content-Security-Policy"]')!;
+  expect(meta.getAttribute("content")).toBe(CSP);
+  expect([...doc.querySelectorAll("script")].map(script => script.textContent)).toEqual([FIT_SCRIPT]);
+  expect(meta.compareDocumentPosition(doc.querySelector("script")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(doc.querySelector("[onclick]")).toBeNull();
+  expect(frame.srcdoc).not.toContain("leak");
+});
+
+it("measures the report in the frame and answers a jump from the panel only", () => {
+  const doc = new DOMParser().parseFromString(reportDocument('<section id="s1"><h2>A</h2></section><section id="s2"><h2>B</h2></section>'), "text/html");
+  let tall = 700;
+  doc.documentElement.getBoundingClientRect = () => rect(0, tall);
+  const frame = runMeasurer(doc, 40);
+  // It watches the root (and the body once there is one) and says the content's height on each change and on load.
+  expect(frame.observed).toEqual([doc.documentElement]);
+  frame.on("DOMContentLoaded");
+  expect(frame.observed).toEqual([doc.documentElement, doc.body]);
+  frame.resize();
+  tall = 820.5;
+  frame.on("load");
+  expect(frame.posts).toEqual([{ type: "botling.report-height", height: 700 }, { type: "botling.report-height", height: 820.5 }]);
+  // A body taller than its root (a report that holds its root at the frame's height) counts by the body.
+  Object.defineProperty(doc.body, "scrollHeight", { value: 1500, configurable: true });
+  frame.resize();
+  expect(frame.posts.at(-1)).toEqual({ type: "botling.report-height", height: 1500 });
+  // A jump: the section is outlined (the earlier one no longer) and its top, with the frame's own scroll, is said.
+  doc.getElementById("s2")!.getBoundingClientRect = () => rect(300, 100);
+  frame.on("message", { source: frame.parent, data: { type: "botling.report-jump", id: "s1" } });
+  frame.on("message", { source: frame.parent, data: { type: "botling.report-jump", id: "s2" } });
+  expect(frame.posts.slice(-2)).toEqual([{ type: "botling.report-at", id: "s1", top: 40 }, { type: "botling.report-at", id: "s2", top: 340 }]);
+  expect([...doc.querySelectorAll("[data-ticket-hit]")].map(node => node.id)).toEqual(["s2"]);
+  // Anyone but the panel, another kind, a missing section or an id that is no string: nothing.
+  const count = frame.posts.length;
+  frame.on("message", { source: {}, data: { type: "botling.report-jump", id: "s1" } });
+  frame.on("message", { source: frame.parent, data: { type: "other", id: "s1" } });
+  frame.on("message", { source: frame.parent, data: { type: "botling.report-jump", id: "s9" } });
+  frame.on("message", { source: frame.parent, data: { type: "botling.report-jump", id: ["s1"] } });
+  frame.on("message", { source: frame.parent, data: null });
+  expect(frame.posts).toHaveLength(count);
+  expect([...doc.querySelectorAll("[data-ticket-hit]")].map(node => node.id)).toEqual(["s2"]);
+});
+
+it("fits the frame to what its measurer says, stops content that grows with the frame itself, and jumps only when asked", () => {
+  const frame = reportFrame("<h1>x</h1>");
+  document.body.append(frame);
+  const page = document.createElement("div"), scrolls: ScrollToOptions[] = [];
+  page.scrollTo = ((options: ScrollToOptions) => { scrolls.push(options); }) as typeof page.scrollTo;
+  page.scrollTop = 250;
+  page.getBoundingClientRect = () => rect(50, 600);
+  frame.getBoundingClientRect = () => rect(-100, 3000);
+  const fitted = vi.fn();
+  const view = watchReport(frame, page, fitted);
+  const height = (value: number) => fromFrame(frame, { type: "botling.report-height", height: value });
+  height(500);
+  expect(frame.style.height).toBe("500px");
+  expect(fitted).toHaveBeenCalledTimes(1);
+  height(500);
+  expect(fitted).toHaveBeenCalledTimes(1);
+  // Two late images: each growth is followed.
+  height(700); height(760);
+  expect(frame.style.height).toBe("760px");
+  // A 100vh box: every fit grows it again by as much or more. It stops after a few steps instead of running away.
+  for (let step = 1; step <= 50; step++) height(760 + step * 40);
+  const stopped = parseInt(frame.style.height);
+  expect(stopped).toBeGreaterThan(760);
+  expect(stopped).toBeLessThan(1000);
+  // A new document in the frame is fitted afresh.
+  frame.dispatchEvent(new Event("load"));
+  height(300);
+  expect(frame.style.height).toBe("300px");
+
+  // A jump posts the section id to the frame alone; its answer scrolls the page to the section, 10px above it.
+  const posted = vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
+  expect(view.jump("s2")).toBe(true);
+  expect(posted.mock.calls).toEqual([[{ type: "botling.report-jump", id: "s2" }, "*"]]);
+  fromFrame(frame, { type: "botling.report-at", id: "s2", top: 1200 }, "null", window);
+  fromFrame(frame, { type: "botling.report-at", id: "s1", top: 1200 });
+  fromFrame(frame, { type: "botling.report-at", id: "s2", top: Number.NaN });
+  expect(scrolls).toEqual([]);
+  expect(view.jump("s2")).toBe(true);
+  fromFrame(frame, { type: "botling.report-at", id: "s2", top: 1200 });
+  expect(scrolls).toEqual([{ top: 250 + 1200 - 100 - 50 - 10, behavior: "smooth" }]);
+  // Answered once: the same answer again moves nothing. Never above the page's top.
+  fromFrame(frame, { type: "botling.report-at", id: "s2", top: 1200 });
+  expect(scrolls).toHaveLength(1);
+  view.jump("s1");
+  fromFrame(frame, { type: "botling.report-at", id: "s1", top: 0 });
+  expect(scrolls[1]).toEqual({ top: 90, behavior: "smooth" });
+  page.scrollTop = 0;
+  view.jump("s1");
+  fromFrame(frame, { type: "botling.report-at", id: "s1", top: 0 });
+  expect(scrolls[2]).toEqual({ top: 0, behavior: "smooth" });
+  // Only a section id is asked for.
+  posted.mockClear();
+  for (const id of ["", "2", "s1#x", "javascript:alert(1)", "a b", "../x", "s1?x"]) expect(view.jump(id)).toBe(false);
+  expect(posted).not.toHaveBeenCalled();
+  // Stopped, or the frame taken off the page: its messages count no more.
+  view.stop();
+  height(640);
+  expect(frame.style.height).toBe("300px");
+  const again = watchReport(frame, page);
+  frame.remove();
+  height(640);
+  expect(frame.style.height).toBe("300px");
+  expect(again.jump("s1")).toBe(false);
+  again.stop();
 });
 
 /** The elements the frame's 「Qn 新增／更新」 tags land on: the mark style's `::after` selectors, run in the document. */
@@ -1140,25 +1321,31 @@ it("tags each section with the question that last changed it, shades only the la
   expect(citeState(undefined, 1, true)).toEqual({ stale: true, removed: true, by: [] });
 });
 
-it("jumps the report by its #fragment only, cleared first so the same section flashes again", () => {
-  const hrefs: string[] = [];
-  let connected = true, queued: (() => void) | undefined;
-  const frame = { get isConnected() { return connected; }, contentWindow: { location: { set href(value: string) { hrefs.push(value); } } } } as unknown as HTMLIFrameElement;
-  expect(jumpTo(frame, "s2", next => { queued = next; })).toBe(true);
-  expect(hrefs).toEqual(["about:srcdoc#"]);
-  queued!();
-  expect(hrefs).toEqual(["about:srcdoc#", "about:srcdoc#s2"]);
-  // Only a section id: no other URL can be built from it.
-  for (const id of ["", "2", "s1#x", "javascript:alert(1)", "a b", "../x", "s1?x"]) expect(jumpTo(frame, id, next => next())).toBe(false);
-  expect(hrefs).toHaveLength(2);
-  // A frame replaced before the next paint is left alone; a missing or blocked frame is no error.
-  jumpTo(frame, "s3", next => { queued = next; });
-  connected = false;
-  queued!();
-  expect(hrefs).toEqual(["about:srcdoc#", "about:srcdoc#s2", "about:srcdoc#"]);
-  expect(jumpTo(null, "s1")).toBe(false);
-  const blocked = { contentWindow: { get location() { throw new Error("blocked"); } } } as unknown as HTMLIFrameElement;
-  expect(jumpTo(blocked, "s1")).toBe(false);
+it("brings back a stored scroll below the loading report once the frame has grown, unless the user moved first", async () => {
+  const kept = new Map<string, unknown>([["lastTicket:project", { id: "T-02", focus: false, reading: false, top: 900, quote: 0 }]]);
+  const storage = { get: vi.fn(async (key: string) => kept.get(key)), set: vi.fn(async (key: string, value: unknown) => { kept.set(key, value); }) };
+  const rows = [row("T-01"), row("T-02", { reportPath: ".bot/tickets/T-02/report.html" })];
+  const restore = clampedScroll();
+  const panel = await mountPanel(rows, method => method === "report" ? "<h1>Report</h1>" : null, storage);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const page = panel.find("#messages"), iframe = panel.find(".frame iframe") as HTMLIFrameElement;
+    expect(panel.find(".meta .id").textContent).toBe("T-02");
+    // Before the report has its height the page cannot reach 900: it stops short, and that is not stored as the place.
+    expect(page.scrollTop).toBe(200);
+    page.dispatchEvent(new Event("scroll"));
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept.get("lastTicket:project")).toMatchObject({ id: "T-02", top: 900 });
+    fromFrame(iframe, { type: "botling.report-height", height: 1500 });
+    expect(page.scrollTop).toBe(900);
+    // The user scrolls: a later growth of the report leaves the page where they put it.
+    page.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    scrollTo(page, 300);
+    fromFrame(iframe, { type: "botling.report-height", height: 2500 });
+    expect(iframe.style.height).toBe("2500px");
+    expect(page.scrollTop).toBe(300);
+  } finally { panel.dispose(); restore(); }
 });
 
 it("handles the narrow list, a failed first or later question, an uncertain result, and report recovery", async () => {
