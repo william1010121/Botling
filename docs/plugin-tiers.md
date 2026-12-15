@@ -37,7 +37,7 @@ Keep building cleanly and passing existing tests. **Severe regression and securi
 | Plugin | Scope |
 |---|---|
 | `botling.pin-area` | Pin 區 task card strip above chat. |
-| `botling.git` | App-managed git worktrees panel, review view, and Worktrees settings page. |
+| `botling.git` | App-managed git worktrees panel and Worktrees settings page. (`ReviewView` and the host's `review.*` are still in the tree but not shown: the Review tab was removed from the header.) |
 | `botling.terminal` | Bottom-panel `node-pty` / xterm.js terminal. |
 | `botling.whiteboard` | Main bot multi-bot whiteboard tab and `<whiteboard>` preview cards. |
 | `botling.component-studio` | `<suggest-component>` studio workflow with Maintainer. |
@@ -47,14 +47,18 @@ Keep building cleanly and passing existing tests. **Severe regression and securi
 | `botling.deps` | Read-only Plugin dependencies & App features board. |
 | `ccb-latex` | KaTeX math typesetting and composer formula preview. |
 
+Note (code health check, 2026-12-15): `botling.pin-area` (38 commits) and `botling.dev` (32 commits) were changed far more in the last 30 days than rule 2 allows for a frozen plugin. Moving them to Tier 1 or freezing them for real is waiting for the owner (rule 3); until then they stay listed here.
+
 ### Removed and obsolete distributed surfaces (not Tier 1 or Tier 2)
-These no longer exist in the tree (the stack was removed on 2026-11-27) and are **not** revived by the Tier 1 move above.
+The stack was removed on 2026-11-27 and is **not** revived by the Tier 1 move above.
 
 | Surface | Status |
 |---|---|
-| Mobile relay, phone bridge, HTTPS bridge, relay-based machines | Removed (`relay/`, `desktop/src/mobile-bridge/`, `desktop/src/mobile-relay/`). `docs/mobile-relay.md` is history. |
-| Remote workers over ssh or relay (`botling-agent`) | Removed (`desktop/src/remote/`). `docs/remote-workers.md` is history. |
+| Mobile relay, phone bridge, HTTPS bridge, relay-based machines | Removed (`desktop/src/mobile-bridge/`, `desktop/src/mobile-relay/`, and the old `relay/`). `docs/mobile-relay.md` is history. |
+| Remote workers over ssh or relay (`botling-agent`) | Removed (the old `desktop/src/remote/`). `docs/remote-workers.md` is history. |
 | Peer file fetch (`app_fetch`) | Removed (`desktop/src/protocol/fetch.ts`, `desktop/src/server/fetch/` no longer exist). |
+
+`relay/` and `desktop/src/remote/` exist again since 2026-12-14, but they hold **Remote v1** (a phone or second computer on the user's own relay), not the removed stack: off by default, verified only locally, and needing its own review before any real deployment (`docs/remote-v1.md`). It is not assigned to Tier 1 or Tier 2 yet (rule 3).
 
 Mobile over public HTTPS is a possible phase 2 of the remote server and needs its own security review first (`docs/remote-server-ssh.md`). Until that review is accepted it is not Tier 1.
 

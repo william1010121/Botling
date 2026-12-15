@@ -12,7 +12,18 @@
 
 - **Benchmarks:** each benchmark has its own folder `bench/<name>/` (code and README in git; private cases and results in `bench/<name>/data/`, gitignored). The prompt trigger bench is `bench/prompt/`; its README says how to run it.
 
-## 2.x desktop app (`desktop/`)
+## Architecture map (what runs today)
+
+`desktop/` is the one shipped app, Botling 3/4 (`package.json` 4.0.0, `"main": "out/main-v3/main.cjs"`). The 2.x folders are not a second app: they are layers of this one, all on the live path.
+- **Window:** `desktop/src/main-v3/main.ts:166` requires `../main/main`, so the 2.x `src/main/main.ts` is the window's Electron main; it reaches the server through `main-v3/server-client.ts`. Renderer: `src/renderer/main.tsx` (shell) and `src/renderer/chat-frame/entry.ts` (chat page, bundles `Web/src`).
+- **Server:** `botlingd` (`desktop/src/server/`) speaks the v3 `protocol` (streams, entries, slots, `server.db`); `server/intents/commands.ts` routes each command as intent, legacy, read or app.
+- **Core:** the 2.x Core runs inside `botlingd`: `desktop/src/server/botlingd-start.ts:182` `new Core({...})`, so `src/core/**` (bots, workers, engines in `core/agent/*`) is live and speaks the 2.x `contract`.
+- **Adapter:** `main-v3/renderer-adapter.ts`, `adapter-entries.ts`, `adapter-types.ts` turn the server's `protocol` streams back into the `contract` events the renderer expects.
+- Path of one command: renderer (`contract`) → preload → `main/main.ts` → main-v3 adapter / `server-client` → unix socket → `server/` (`protocol`) → Core (`contract`) → `core/bot/*`, `core/agent/*`.
+- **Where a UI-visible feature usually has to be wired:** `Web/src` or `src/renderer` (UI), `src/contract` (command/event type), `src/server/intents` (route), Core (`src/core/server.ts`, `core/bot/*`), and, for a new event, `src/protocol` plus the main-v3 adapter. Chat files have two handlers: `main-v3/content-protocol.ts` first, then the 2.x `chatFile()` in `main/main.ts` for files the server has not indexed.
+- Not live in the app: `core-v5/` (the app, build and CI do not use it); `desktop/src/remote/`, `desktop/web-remote/`, `relay/` (Remote v1, off by default, `docs/remote-v1.md`); `core/main.ts` (the stand-alone core process used only by `botling run` and the stdio test harness).
+
+## Desktop app (`desktop/`)
 
 - **Test budget (user decision 2026-11-16; updated 2026-11-26): run tests as little as possible; one full confirmation at the end.**
   - Final confirmation, once: after the branch is merged into main, one
