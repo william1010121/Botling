@@ -47,8 +47,6 @@ import { DispatchTab } from "./DispatchTab";
 import { DISPATCH_TAB } from "./main-tabs";
 import { MainRegion } from "./app/MainRegion";
 import { StoragePage, WorkerBar } from "./app/parts";
-import { WorkerOverview } from "./WorkerOverview";
-import { useWorkerOverview } from "./app/use-worker-overview";
 import { SideRegion } from "./app/SideRegion";
 import { SwitchBar } from "./app/SwitchBar";
 import { runPluginCommand } from "./rail-parts";
@@ -100,11 +98,8 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
     seeWorker, setWorkersMenu, workersMenuPending,
     setAskAbout, selectBot });
 
-  // The 4A worker wall in the chat's place (use-worker-overview.ts); a tab pick closes it.
-  const overview = useWorkerOverview({ client, store, bot, covered: !!watching || !!tab || storageOn || dispatchOn,
-    chooseTab: tabPicks.choose, setWhiteboardOn, setError });
   /** Shows a plugin tab for a bot, the Storage tab (`STORAGE_TAB`), or none (Chat), at once, and keeps it for next time. */
-  const chooseTab = overview.choose;
+  const chooseTab = tabPicks.choose;
   // Botling's own commands a plugin frame may run: a bot's chat (its Chat tab), one of a bot's results.
   const runBuiltin = useBuiltinRunner({ client, store, fail, setError, chooseTab, setWhiteboardOn, selectBot, dockNow: () => quoteNow.current });
   useOpenTabRequest(store, web, view, runBuiltin);
@@ -141,7 +136,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
         else selectBot(id);
       }} cameFrom={cameFrom} cameFlash={!!cameFrom && !!cameBack?.flash}
       pinnedSubBots={pinnedSubBots} setPinnedSubBots={setPinnedSubBots} newSubBot={newSubBot} setClosingSubBot={dialogs.setClosingSubBot}
-      tab={tab} boardTab={boardTab} dispatchOn={dispatchOn} dispatchOffered={dispatchOffered} overviewOn={overview.on} storageOn={storageOn} tabs={tabs} tabLayout={tabLayout}
+      tab={tab} boardTab={boardTab} dispatchOn={dispatchOn} dispatchOffered={dispatchOffered} storageOn={storageOn} tabs={tabs} tabLayout={tabLayout}
       setWhiteboardOn={setWhiteboardOn} chooseTab={chooseTab} />
   ) : null;
   const alerts = <Alerts client={client} view={view} bot={bot} chat={chat} fail={fail} />;
@@ -149,8 +144,6 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
     fail={fail} /> : null;
   const nativePage = dispatchOn && bot
     ? <DispatchTab client={client} view={view} bot={bot} openSubagent={openSubagent} openProject={(id) => { selectBot(id); chooseTab(id, DISPATCH_TAB); }} />
-    : overview.on && bot ? <WorkerOverview key={`${bot.id}/${overview.current?.job ?? ""}`} bot={bot} bots={view.bots} job={overview.current?.job ?? null} now={now} lang={lang}
-      load={overview.load} onOpen={openSubagent} onClose={overview.close} />
     : storageOn && bot ? <StoragePage client={client} bot={bot} lang={view.settings?.effectiveLanguage} onError={fail} /> : null;
   const errorBar = error && error !== bot?.problem ? <div className="banner bottom" role="alert">{error}</div> : null;
   const botCardButton = (bare: boolean) => panel ? (
@@ -175,9 +168,9 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
       chatBotId: store.selected ?? null, switchTrace: store.railTrace,
       query, setQuery, search, makingBot: dialogs.makingBot, setMakingBot: dialogs.setMakingBot, creating: dialogs.creating, viewedWorkers, settingsOpen: settings.settingsOpen,
       onOpenSettings: openSettings, onCreateBot: createBot,
-      onSelectBot: (botId) => { overview.close(); selectBot(botId); },
+      onSelectBot: (botId) => selectBot(botId),
       onAddProject: addProject, onToggleRail: toggleRail, onTogglePin: togglePin, onSetIdle: setIdle,
-      onMenu: (candidate, x, y) => dialogs.setMenu({ bot: candidate, x, y }), onOpenSubagent: openSubagent, onOpenOverview: overview.open, onSettleSubagent: settleSubagent,
+      onMenu: (candidate, x, y) => dialogs.setMenu({ bot: candidate, x, y }), onOpenSubagent: openSubagent, onSettleSubagent: settleSubagent,
       onAsked: () => { const maintainer = store.getView().bots.find(isMaintainer); if (maintainer) void store.select(maintainer.id); },
       onShowMain: () => { const main = view.bots.find((one) => one.role === "main"); if (main) void store.select(main.id); },
     }} />
