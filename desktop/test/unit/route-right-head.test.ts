@@ -344,6 +344,8 @@ describe("C3: what the app says about a bot's @ goes to the head that wrote the 
       started("W1b");
       await answer("開始做勘誤稿。");
       await vi.waitFor(() => expect(h.woken).toHaveLength(1));
+      // codex's reply to that wake, with no @: the follow-up chain ends there.
+      h.conversations.receiveBotMention({ id: "R1a", role: "bot", text: "好，等你。", date: 1, engine: "codex" }, h.sender);
       const later = toSwiftDate(Date.now() + 1000);
       h.sender.add({ id: "U1", role: "user", text: "再問一次", date: later });
       const again: ChatRecord = { id: "R2", role: "bot", text: ASK, date: later, engine: "claude" };
