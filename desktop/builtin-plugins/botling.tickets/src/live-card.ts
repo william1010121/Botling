@@ -8,12 +8,15 @@
 // any of the worker's markup. The app's frame guard refuses a frame navigating itself (main.ts `panelReportNavigation`).
 //
 // What the card gets (CardData, by postMessage; the injected `botling.onData(fn)` calls `fn` with it, now and on each
-// post): the source, its status, the last ≤ CARD_LINES lines of its tail (LiveReading.tail), the last JSON value in all of
-// the tail, the app's own parsed progress, when it was read, and the app's theme (also set on its <html> as `data-theme`
-// and the app's CSS variables).
+// post): one post per `--watch` source on every reading (a ticket can watch runs side by side), each with the source, its
+// short name and the list of all the ticket's sources, its status, the last ≤ CARD_LINES lines of its tail
+// (LiveReading.tail), the last JSON value in all of the tail, the app's own parsed progress, when it was read, and the
+// app's theme (also set on its <html> as `data-theme` and the app's CSS variables). A card keeps what it draws by
+// `d.source`; `botling.readings` is the latest post of each source now watched, in `d.sources` order.
 // It answers its height (auto height, as a chat html_render card) and any uncaught error: an error, or a card file that is
 // gone or too large, makes the view draw the default live area instead.
 import type { LiveProgress, LiveReading } from "../../../plugin-sdk/live-source";
+import { sourceLabels } from "./live";
 
 /** The card document's policy: offline (no fetch, frame, worker, form or base), inline script and style, data: images and fonts. */
 export const CARD_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; "
@@ -37,8 +40,12 @@ export type CardTheme = Readonly<{ mode: "light" | "dark"; vars: Readonly<Record
 export type CardData = Readonly<{
   type: "botling.live";
   version: 1;
-  /** The ticket's `--watch` (a path or ssh:HOST:PATH), or null when it has none. */
+  /** The `--watch` this post is about (a path or ssh:HOST:PATH), or null when the ticket has none. */
   source: string | null;
+  /** Its short name, unique among the ticket's sources (`ocr-v2/train.log`), or null with no source. */
+  label: string | null;
+  /** All the ticket's sources now, in their `--watch` order: a post comes for each on every reading. */
+  sources: readonly string[];
   /** ok: read at readAt; waiting: not read yet; approve: the user has not allowed the host yet; error: the last read failed; none: no --watch. */
   status: LiveReading["status"] | "none";
   error: string | null;
@@ -83,33 +90,49 @@ export function lastJson(rows: readonly string[]): unknown {
   return null;
 }
 
-/** What the card gets for `reading` (null: the ticket has no --watch, or no reading yet). */
-export function cardData(reading: LiveReading | null, theme: CardTheme): CardData {
+/**
+ * What the card gets for `reading` (null: the ticket has no --watch, or no reading yet), one of the ticket's `sources`
+ * (default: that one alone) named by `labels` (sourceLabels).
+ */
+export function cardData(reading: LiveReading | null, theme: CardTheme, sources: readonly string[] = reading ? [reading.source] : [],
+  labels: ReadonlyMap<string, string> = sourceLabels(sources)): CardData {
   const tail = Array.isArray(reading?.tail) ? reading.tail : null;
   const lines = tail === null ? [...(reading?.progress?.lines ?? [])] : tail.slice(-CARD_LINES);
+  const source = reading?.source ?? null;
   return {
     type: "botling.live", version: 1,
-    source: reading?.source ?? null, status: reading?.status ?? "none", error: reading?.error ?? null, readAt: reading?.readAt ?? null,
+    source, label: source === null ? null : labels.get(source) ?? source, sources: [...sources],
+    status: reading?.status ?? "none", error: reading?.error ?? null, readAt: reading?.readAt ?? null,
     lines, json: tail === null ? null : lastJson(tail), progress: reading?.progress ?? null, theme,
   };
 }
 
+/** The posts for one reading of a ticket's sources: one per source, in order; one "none" post when it has none. */
+export function cardPosts(readings: readonly LiveReading[], theme: CardTheme): CardData[] {
+  if (!readings.length) return [cardData(null, theme, [])];
+  const sources = readings.map(reading => reading.source), labels = sourceLabels(sources);
+  return readings.map(reading => cardData(reading, theme, sources, labels));
+}
+
 // Runs in the card before any of its own markup: `botling.onData`, the theme on <html>, its height and errors to the view.
 export const CARD_BOOT = `(()=>{
-const fns=[];let last=null;
+const fns=[];let last=null;const latest=new Map();
 const up=m=>parent.postMessage(m,"*");
 const fail=e=>up({type:"botling.card-error",message:String((e&&e.message)||e).slice(0,300)});
 const run=(f,d)=>{try{f(d)}catch(e){fail(e)}};
 const paint=t=>{if(!t||typeof t!=="object")return;const r=document.documentElement;
 r.dataset.theme=t.mode==="light"?"light":"dark";r.style.colorScheme=r.dataset.theme;
 for(const k of Object.keys(t.vars||{}))if(/^--[a-z-]+$/.test(k))r.style.setProperty(k,String(t.vars[k]));};
-addEventListener("message",e=>{if(e.source!==parent)return;const d=e.data;if(!d||d.type!=="botling.live")return;last=d;paint(d.theme);for(const f of fns.slice())run(f,d);});
+addEventListener("message",e=>{if(e.source!==parent)return;const d=e.data;if(!d||d.type!=="botling.live")return;last=d;
+const keep=Array.isArray(d.sources)?d.sources.map(String):[];for(const k of [...latest.keys()])if(!keep.includes(k))latest.delete(k);
+if(d.source!==null)latest.set(String(d.source),d);paint(d.theme);for(const f of fns.slice())run(f,d);});
 addEventListener("error",e=>fail(e.error||e.message));
 addEventListener("unhandledrejection",e=>fail(e.reason));
 let sent=-1;const size=()=>{const h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==sent){sent=h;up({type:"botling.card-height",height:h});}};
 const look=new ResizeObserver(size);look.observe(document.documentElement);
 addEventListener("DOMContentLoaded",()=>{if(document.body)look.observe(document.body);size();up({type:"botling.card-ready"});});
-window.botling=Object.freeze({onData(f){if(typeof f!=="function")return;fns.push(f);if(last)run(f,last);},get data(){return last;}});
+const now=()=>last&&last.source===null?[last]:[...latest.values()];
+window.botling=Object.freeze({onData(f){if(typeof f!=="function")return;fns.push(f);for(const d of now())run(f,d);},get data(){return last;},get readings(){return now();}});
 })();`;
 
 const attr = (text: string) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
@@ -135,9 +158,9 @@ export function cardDocument(html: string, theme: CardTheme): string {
 
 export interface LiveCard {
   readonly element: HTMLIFrameElement;
-  /** Posts `reading` into the card (kept, and posted again whenever the card (re)loads). */
-  push(reading: LiveReading | null): void;
-  /** The app's theme changed: posts the last reading again with it. */
+  /** Posts each of `readings` (a ticket's sources, in order) into the card; kept, and posted again whenever it (re)loads. */
+  push(readings: readonly LiveReading[]): void;
+  /** The app's theme changed: posts the last readings again with it. */
   repaint(theme: CardTheme): void;
   dispose(): void;
 }
@@ -155,7 +178,7 @@ export type CardOptions = Readonly<{
 /** A card's frame, sized by the card and fed by `push`. */
 export function liveCard(html: string, options: CardOptions): LiveCard {
   const win = options.win ?? window;
-  let theme = options.theme, data: CardData | null = null, failed = false;
+  let theme = options.theme, data: CardData[] = [], failed = false;
   const frame = document.createElement("iframe");
   frame.className = "pg-card";
   frame.setAttribute("sandbox", CARD_SANDBOX);
@@ -164,7 +187,7 @@ export function liveCard(html: string, options: CardOptions): LiveCard {
   // The frame's own look, so it fills its place wherever the view puts it: as wide as the area, no border, transparent.
   Object.assign(frame.style, { display: "block", width: "100%", border: "0", background: "transparent", height: CARD_FIRST_HEIGHT + "px" });
   frame.srcdoc = cardDocument(html, theme);
-  const post = () => { if (data && !failed) frame.contentWindow?.postMessage(data, "*"); };
+  const post = () => { if (!failed) for (const one of data) frame.contentWindow?.postMessage(one, "*"); };
   const onMessage = (event: MessageEvent) => {
     if (!frame.contentWindow || event.source !== frame.contentWindow || event.origin !== "null") return;
     const message = event.data as { type?: unknown; height?: unknown; message?: unknown } | null;
@@ -181,10 +204,10 @@ export function liveCard(html: string, options: CardOptions): LiveCard {
   win.addEventListener("message", onMessage);
   return {
     element: frame,
-    push(reading) { data = cardData(reading, theme); post(); },
+    push(readings) { data = cardPosts(readings, theme); post(); },
     repaint(next) {
       theme = next;
-      if (data) { data = { ...data, theme }; post(); }
+      if (data.length) { data = data.map(one => ({ ...one, theme })); post(); }
     },
     dispose() { win.removeEventListener("message", onMessage); },
   };
@@ -198,7 +221,7 @@ const move = (parent: Movable, frame: HTMLElement) => {
 };
 
 type Loaded = { path: string; at: string; html: string } | null;
-type Entry = { key: string; state: "loading" | "ready" | "failed"; card: LiveCard | null; reading: LiveReading | null; tries: number };
+type Entry = { key: string; state: "loading" | "ready" | "failed"; card: LiveCard | null; readings: readonly LiveReading[]; tries: number };
 
 /** Loads of a failed card again, each on the next good reading (the worker may have been writing the file). */
 export const CARD_RETRIES = 3;
@@ -220,7 +243,7 @@ export class LiveCards {
     if (entry && entry.key === key) return entry.state === "ready" ? entry.card!.element : null;
     this.drop(id);
     if (key === null) return null;
-    this.start(id, { key, state: "loading", card: null, reading: entry?.reading ?? null, tries: 0 });
+    this.start(id, { key, state: "loading", card: null, readings: entry?.readings ?? [], tries: 0 });
     return null;
   }
 
@@ -238,7 +261,7 @@ export class LiveCards {
           this.changed();
         },
       });
-      next.card.push(next.reading);
+      next.card.push(next.readings);
       next.state = "ready";
       this.changed();
     }, () => {
@@ -275,14 +298,15 @@ export class LiveCards {
     }
   }
 
-  push(id: string, reading: LiveReading | null) {
+  /** A new reading of ticket `id`'s sources (each one's, in order): posted into its card, one post per source. */
+  push(id: string, readings: readonly LiveReading[]) {
     const entry = this.cards.get(id);
     if (!entry) return;
-    entry.reading = reading;
-    if (entry.state === "failed" && reading?.status === "ok" && entry.tries < CARD_RETRIES) {
+    entry.readings = readings;
+    if (entry.state === "failed" && readings.some(reading => reading.status === "ok") && entry.tries < CARD_RETRIES) {
       entry.card?.dispose();
-      this.start(id, { key: entry.key, state: "loading", card: null, reading, tries: entry.tries + 1 });
-    } else entry.card?.push(reading);
+      this.start(id, { key: entry.key, state: "loading", card: null, readings, tries: entry.tries + 1 });
+    } else entry.card?.push(readings);
   }
 
   repaint() {

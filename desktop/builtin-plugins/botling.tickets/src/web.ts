@@ -112,7 +112,7 @@ export function activate(ccb: Ccb) {
     const lives = liveView({
       botId, qa, call, on: ccb.on?.bind(ccb), requestApproval: ccb.requestApproval?.bind(ccb),
       ticket: id => tickets.find(row => row.id === id), redraw: () => { if (loaded) draw(); },
-      watched: () => { const ticket = current(); return ticket?.watch ? [ticket.id] : []; },
+      watched: () => { const ticket = current(); return ticket?.watch?.length ? [ticket.id] : []; },
     });
     form.append(input, tools);
     composer.append(form);

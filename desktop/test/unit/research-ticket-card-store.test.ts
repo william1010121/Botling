@@ -189,15 +189,35 @@ describe("the tab's program part: card and live", () => {
     const other = await createTicket(folder, { requestId: randomUUID(), text: "另一張", type: "想測的想法", parentId: null });
     await addStep(folder, id, "3/5", "n", { watch: LOG });
     await addStep(folder, other.id, "1/5", "n", { watch: LOG });
-    const plain = await call("live", { view: "v1", ids: [id, other.id] }) as Record<string, LiveReading>;
+    const plain = await call("live", { view: "v1", ids: [id, other.id] }) as Record<string, LiveReading[]>;
     expect(watched.at(-1)).toEqual([LOG]);
-    expect(plain[id]!.tail).toEqual(["a", LOG]);
-    expect(plain[other.id]).not.toHaveProperty("tail");
-    expect(plain[other.id]).toMatchObject({ source: LOG, status: "ok" });
+    expect(plain[id]![0]!.tail).toEqual(["a", LOG]);
+    expect(plain[other.id]![0]).not.toHaveProperty("tail");
+    expect(plain[other.id]![0]).toMatchObject({ source: LOG, status: "ok" });
     await addStep(folder, other.id, "1/5", "n", { card: CARD });
-    const carded = await call("live", { view: "v1", ids: [id, other.id] }) as Record<string, LiveReading>;
-    expect(carded[other.id]!.tail).toEqual(["a", LOG]);
-    expect(carded[id]).not.toHaveProperty("tail");
+    const carded = await call("live", { view: "v1", ids: [id, other.id] }) as Record<string, LiveReading[]>;
+    expect(carded[other.id]![0]!.tail).toEqual(["a", LOG]);
+    expect(carded[id]![0]).not.toHaveProperty("tail");
+  });
+
+  it("live gives each of a ticket's sources in its --watch order, a shared one's tail once, and at most LIVE_VIEW_SOURCES in all", async () => {
+    const { folder, id, call, watched } = await host();
+    const other = await createTicket(folder, { requestId: randomUUID(), text: "另一張", type: "想測的想法", parentId: null });
+    await addStep(folder, id, "3/5", "n", { watch: ["runs/ocr-v2/train.log", LOG] });
+    await addStep(folder, other.id, "1/5", "n", { watch: LOG });
+    const both = await call("live", { view: "v1", ids: [id, other.id] }) as Record<string, LiveReading[]>;
+    expect(watched.at(-1)).toEqual(["runs/ocr-v2/train.log", LOG]);
+    expect(both[id]!.map(reading => [reading.source, reading.tail])).toEqual([["runs/ocr-v2/train.log", ["a", "runs/ocr-v2/train.log"]], [LOG, ["a", LOG]]]);
+    expect(both[other.id]!.map(reading => reading.source)).toEqual([LOG]);
+    expect(both[other.id]![0]).not.toHaveProperty("tail");
+    // Two tickets of LIVE_VIEW_SOURCES sources each: the view watches the first LIVE_VIEW_SOURCES (the core refuses more).
+    const many = (prefix: string) => Array.from({ length: LIVE_VIEW_SOURCES }, (_, i) => `${prefix}/${i}.log`);
+    await addStep(folder, id, "3/5", "n", { watch: { clear: true, add: many("a") } });
+    await addStep(folder, other.id, "1/5", "n", { watch: { clear: true, add: many("b") } });
+    const capped = await call("live", { view: "v1", ids: [id, other.id] }) as Record<string, LiveReading[]>;
+    expect(watched.at(-1)).toEqual(many("a"));
+    expect(capped[id]).toHaveLength(LIVE_VIEW_SOURCES);
+    expect(capped).not.toHaveProperty(other.id);
   });
 });
 

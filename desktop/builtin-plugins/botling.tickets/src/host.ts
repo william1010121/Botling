@@ -41,12 +41,10 @@ export function originText(ticket: Ticket, parent: Ticket | undefined) {
   return `接續 ${ticket.parentId}`;
 }
 
-/** The live source a shown ticket's progress reads: its `--watch`, while the question it was named for is still open. */
-export function watchedSource(ticket: Ticket): string | null {
-  const watch = ticket.watch;
-  if (!watch) return null;
-  const answer = watch.q === 1 ? ticket.answer : ticket.questions[watch.q - 2]?.answer;
-  return answer === null ? watch.source : null;
+/** The live sources a shown ticket's progress reads: its `--watch`es whose question is still open, oldest first. */
+export function watchedSources(ticket: Ticket): string[] {
+  return (ticket.watch ?? []).filter(watch => (watch.q === 1 ? ticket.answer : ticket.questions[watch.q - 2]?.answer) === null)
+    .map(watch => watch.source);
 }
 
 /** The live progress card a shown ticket draws (its `--card`), while the question it was named for is still open. */
@@ -159,29 +157,32 @@ export function activate(api: ResearchTicketsApi) {
       return reopenTicket(await project(botId), id);
     }),
     // The view calls this every few seconds while it is visible, with the tickets it shows; the app reads their sources.
-    // Sources come from the tickets' own data (a worker's --watch), never from the view.
+    // Sources come from the tickets' own data (a worker's --watch), never from the view. The answer: each ticket's
+    // readings, in its --watch order (a ticket with none is absent); at most LIVE_VIEW_SOURCES sources in all.
     api.ui.expose("live", async input => {
       const { botId, view, ids } = Live.parse(input);
       const rows = listTickets(await project(botId));
       const hasCard = (id: string) => { const ticket = rows.find(row => row.id === id); return !!ticket && shownCard(ticket) !== null; };
       const watched = ids.flatMap(id => {
         const ticket = rows.find(row => row.id === id);
-        const source = ticket ? watchedSource(ticket) : null;
-        return source ? [{ id, source }] : [];
+        return ticket ? watchedSources(ticket).map(source => ({ id, source })) : [];
       });
-      const readings = await api.live.watch(botId, view, [...new Set(watched.map(row => row.source))]);
+      const sources = [...new Set(watched.map(row => row.source))].slice(0, LIVE_VIEW_SOURCES);
+      const readings = await api.live.watch(botId, view, sources);
       const bySource = new Map(readings.map(reading => [reading.source, reading]));
-      const out: Record<string, LiveReading> = {};
+      const out: Record<string, LiveReading[]> = {};
       // A source two shown tickets watch carries its tail on the first only (the answer must fit a frame); a ticket with a
-      // card goes first, as its card draws from the tail.
-      const order = [...watched].sort((a, b) => Number(hasCard(b.id)) - Number(hasCard(a.id)));
+      // card goes first, as its card draws from the tail. Each ticket keeps its own --watch order.
+      const order = [...new Set(watched.map(row => row.id))].sort((a, b) => Number(hasCard(b)) - Number(hasCard(a)));
       const tailed = new Set<string>();
-      for (const { id, source } of order) {
-        const reading = bySource.get(source);
-        if (!reading) continue;
-        const { tail, ...rest } = reading;
-        out[id] = tail && !tailed.has(source) ? { ...rest, tail } : rest;
-        tailed.add(source);
+      for (const id of order) {
+        for (const { source } of watched.filter(row => row.id === id)) {
+          const reading = bySource.get(source);
+          if (!reading) continue;
+          const { tail, ...rest } = reading;
+          (out[id] ??= []).push(tail && !tailed.has(source) ? { ...rest, tail } : rest);
+          tailed.add(source);
+        }
       }
       return out;
     }),

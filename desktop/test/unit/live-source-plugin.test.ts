@@ -2,19 +2,21 @@
 // answer), the research tickets' `--watch` (CLI, store, the program part's "live" / "liveStop"), and the web side's
 // "only while visible" (plugin-sdk/live.ts, the tab's liveTickets) with a fake observer and clock.
 import { randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { LIVE_API } from "../../src/contract/plugin-api/live";
 import { PLUGIN_API_TABLE } from "../../src/contract/plugin-api-table";
-import type { LiveReading } from "../../src/contract/live-source";
+import { LIVE_VIEW_SOURCES, type LiveReading } from "../../src/contract/live-source";
 import { TABLE_HANDLERS } from "../../src/core/plugins/handlers";
 import { asked, needs } from "../../src/core/plugins/host-events";
 import type { InstalledPlugin } from "../../src/core/plugins/registry";
 import { requested, type RequestHost } from "../../src/core/plugins/requests";
 import { whileVisible, type VisibilityWorld } from "../../plugin-sdk/live";
 import { parseCommand } from "../../builtin-plugins/botling.tickets/src/args";
-import { activate, watchedSource } from "../../builtin-plugins/botling.tickets/src/host";
-import { allowHost, liveTickets } from "../../builtin-plugins/botling.tickets/src/live";
-import { addStep, answerQuestion, createTicket, listTickets } from "../../builtin-plugins/botling.tickets/src/store";
+import { activate, watchedSources } from "../../builtin-plugins/botling.tickets/src/host";
+import { allowHost, liveTickets, sourceLabels } from "../../builtin-plugins/botling.tickets/src/live";
+import { addStep, answerQuestion, askQuestion, createTicket, listTickets } from "../../builtin-plugins/botling.tickets/src/store";
 import { tempDir } from "../helpers";
 
 const LOG = "ssh:howard-32:~/runs/3537/train.log";
@@ -85,6 +87,13 @@ describe("the ticket CLI's --watch", () => {
     expect(() => parseCommand(["report", "T-01", "--watch", LOG])).toThrow("--watch goes with step.");
     expect(() => parseCommand(["step", "T-01", "3/5", "n", "--watch", "ssh:-oProxyCommand=x:/a"])).toThrow("needs a host");
   });
+  it("repeats for runs side by side; off with sources sets them anew; every source is checked", () => {
+    const V3 = "ssh:howard-32:~/runs/ocr-v3/train.log";
+    expect(parseCommand(["step", "T-01", "3/5", "n", "--watch", LOG, "--watch", V3]).run).toMatchObject({ watch: [LOG, V3] });
+    expect(parseCommand(["step", "T-01", "3/5", "n", "--watch", "off", "--watch", V3]).run).toMatchObject({ watch: { clear: true, add: [V3] } });
+    expect(parseCommand(["step", "T-01", "3/5", "n", "--watch", V3, "--watch", "off"]).run).toMatchObject({ watch: { clear: true, add: [V3] } });
+    expect(() => parseCommand(["step", "T-01", "3/5", "n", "--watch", LOG, "--watch", "ssh:-x:/a"])).toThrow("needs a host");
+  });
 });
 
 async function project() {
@@ -94,24 +103,77 @@ async function project() {
 }
 
 describe("a ticket's watch", () => {
-  it("is kept across steps, replaced by another --watch, cleared by off; refused when invalid", async () => {
+  const sources = (ticket: { watch?: { source: string }[] }) => (ticket.watch ?? []).map(watch => watch.source);
+  it("is kept across steps, added to by another --watch, cleared by off; refused when invalid", async () => {
     const { folder, id } = await project();
     const first = await addStep(folder, id, "3/5", "job sent", { watch: LOG });
-    expect(first.watch).toMatchObject({ source: LOG, q: 1 });
-    expect((await addStep(folder, id, "4/5", "half way")).watch).toMatchObject({ source: LOG });
-    expect((await addStep(folder, id, "4/5", "half way", { watch: "runs/b.log" })).watch).toMatchObject({ source: "runs/b.log" });
+    expect(first.watch).toEqual([expect.objectContaining({ source: LOG, q: 1 })]);
+    expect(sources(await addStep(folder, id, "4/5", "half way"))).toEqual([LOG]);
+    expect(sources(await addStep(folder, id, "4/5", "half way", { watch: "runs/b.log" }))).toEqual([LOG, "runs/b.log"]);
     expect(() => addStep(folder, id, "4/5", "x", { watch: "ssh:-x:/a" })).toThrow("needs a host");
-    expect(listTickets(folder)[0]!.watch!.source).toBe("runs/b.log");
+    expect(() => addStep(folder, id, "4/5", "x", { watch: ["runs/c.log", "ssh:-x:/a"] })).toThrow("needs a host");
+    expect(sources(listTickets(folder)[0]!)).toEqual([LOG, "runs/b.log"]);
     expect((await addStep(folder, id, "5/5", "done", { watch: null })).watch).toBeUndefined();
+  });
+
+  it("names a source once, keeps its place, sets them anew after off, and holds at most LIVE_VIEW_SOURCES", async () => {
+    const { folder, id } = await project();
+    const two = await addStep(folder, id, "3/5", "two runs", { watch: [LOG, "runs/b.log", LOG] });
+    expect(sources(two)).toEqual([LOG, "runs/b.log"]);
+    // The same step again changes nothing (no new time on the ticket or its sources).
+    const again = await addStep(folder, id, "3/5", "two runs", { watch: ["runs/b.log", LOG] });
+    expect(again.watch).toEqual(two.watch);
+    expect(again.updatedAt).toBe(two.updatedAt);
+    expect(sources(await addStep(folder, id, "4/5", "v3 only", { watch: { clear: true, add: ["runs/c.log"] } }))).toEqual(["runs/c.log"]);
+    const full = Array.from({ length: LIVE_VIEW_SOURCES }, (_, i) => `runs/${i}.log`);
+    expect(sources(await addStep(folder, id, "4/5", "many", { watch: { clear: true, add: full } }))).toEqual(full);
+    expect(() => addStep(folder, id, "4/5", "one more", { watch: "runs/x.log" })).toThrow(`at most ${LIVE_VIEW_SOURCES}`);
+    expect(sources(listTickets(folder)[0]!)).toEqual(full);
+  });
+
+  it("moves a source named for a later question to it, and lets go of an answered question's sources on the next change", async () => {
+    const { folder, id } = await project();
+    await addStep(folder, id, "3/5", "job sent", { watch: [LOG, "runs/b.log"] });
+    await answerQuestion(folder, id, { q: 1, text: "約兩小時。" });
+    await askQuestion(folder, { requestId: randomUUID(), text: "再跑一次？", id });
+    const next = await addStep(folder, id, "1/2", "rerun", { q: 2, watch: "runs/b.log" });
+    expect(next.watch).toEqual([expect.objectContaining({ source: "runs/b.log", q: 2 })]);
+  });
+
+  it("reads a ticket written with one source (before several) as a list of one, and writes it as a list on its next change", async () => {
+    const { folder, id } = await project();
+    await addStep(folder, id, "3/5", "job sent", { watch: LOG });
+    const file = join(folder, ".bot", "tickets", id, "ticket.json");
+    const stored = JSON.parse(readFileSync(file, "utf8"));
+    stored.ticket.watch = stored.ticket.watch[0];
+    writeFileSync(file, JSON.stringify(stored));
+    expect(listTickets(folder)[0]!.watch).toEqual([expect.objectContaining({ source: LOG, q: 1 })]);
+    await addStep(folder, id, "4/5", "half way", { watch: "runs/b.log" });
+    expect(JSON.parse(readFileSync(file, "utf8")).ticket.watch.map((watch: { source: string }) => watch.source)).toEqual([LOG, "runs/b.log"]);
+    // A list that names a source twice, or none, is not a ticket.
+    for (const watch of [[stored.ticket.watch, stored.ticket.watch], []]) {
+      writeFileSync(file, JSON.stringify({ ...stored, ticket: { ...stored.ticket, watch } }));
+      expect(() => listTickets(folder)).toThrow("is invalid");
+    }
   });
 
   it("is read only while the question it was named for is open", async () => {
     const { folder, id } = await project();
-    const ticket = await addStep(folder, id, "3/5", "job sent", { watch: LOG });
-    expect(watchedSource(ticket)).toBe(LOG);
+    const ticket = await addStep(folder, id, "3/5", "job sent", { watch: [LOG, "runs/b.log"] });
+    expect(watchedSources(ticket)).toEqual([LOG, "runs/b.log"]);
     const answered = await answerQuestion(folder, id, { q: 1, text: "約兩小時。" });
-    expect(watchedSource(answered)).toBeNull();
-    expect(watchedSource({ ...ticket, watch: undefined })).toBeNull();
+    expect(watchedSources(answered)).toEqual([]);
+    expect(watchedSources({ ...ticket, watch: undefined })).toEqual([]);
+  });
+});
+
+describe("sourceLabels", () => {
+  it("names each source by its file, with the folders it takes to tell them apart, and the host when only that differs", () => {
+    const labels = (list: string[]) => [...sourceLabels(list).values()];
+    expect(labels(["ssh:howard-32:~/runs/ocr-v2/train.log", "ssh:howard-32:~/runs/ocr-v3/train.log"])).toEqual(["ocr-v2/train.log", "ocr-v3/train.log"]);
+    expect(labels(["runs/a.log", "/x/runs/b.log"])).toEqual(["a.log", "b.log"]);
+    expect(labels(["ssh:a:~/r/t.log", "ssh:b:~/r/t.log"])).toEqual(["a:r/t.log", "b:r/t.log"]);
+    expect(labels(["ssh:h:~/" + "x".repeat(80) + ".log"])[0]).toMatch(/^….{39}$/u);
   });
 });
 
@@ -140,9 +202,9 @@ describe("the tab's program part: live and liveStop", () => {
     expect(await call("live", { view: "v1", ids: [id] })).toEqual({});
     expect(watched).toEqual([["bot", "v1", []]]);
     await addStep(folder, id, "3/5", "job sent", { watch: LOG });
-    expect(await call("live", { view: "v1", ids: [id, "T-99"] })).toEqual({ [id]: reading(LOG) });
+    expect(await call("live", { view: "v1", ids: [id, "T-99"] })).toEqual({ [id]: [reading(LOG)] });
     expect(watched.at(-1)).toEqual(["bot", "v1", [LOG]]);
-    await expect(call("live", { view: "v1", ids: [id], sources: ["ssh:evil:/etc/passwd"] })).resolves.toEqual({ [id]: reading(LOG) });
+    await expect(call("live", { view: "v1", ids: [id], sources: ["ssh:evil:/etc/passwd"] })).resolves.toEqual({ [id]: [reading(LOG)] });
     expect(watched.at(-1)).toEqual(["bot", "v1", [LOG]]);
     await expect(call("live", { view: "../x", ids: [id] })).rejects.toThrow();
   });
@@ -225,13 +287,13 @@ describe("liveTickets (the tab's web side)", () => {
     const calls: [string, Record<string, unknown>][] = [];
     const call = async (method: string, params: object = {}) => {
       calls.push([method, params as Record<string, unknown>]);
-      return method === "live" ? { "T-01": reading(LOG) } : null;
+      return method === "live" ? { "T-01": [reading(LOG)] } : null;
     };
     const show = vi.fn();
     const stop = liveTickets(call, {} as Element, () => ["T-01"], show, { world: page.world });
     expect(calls).toEqual([]);
     page.onScreen(true);
-    await vi.waitFor(() => expect(show).toHaveBeenCalledWith({ "T-01": reading(LOG) }));
+    await vi.waitFor(() => expect(show).toHaveBeenCalledWith({ "T-01": [reading(LOG)] }));
     const view = calls[0]![1].view as string;
     expect(view).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
     expect(calls[0]).toEqual(["live", { view, ids: ["T-01"] }]);
@@ -255,7 +317,7 @@ describe("liveTickets (the tab's web side)", () => {
     page.onScreen(true);
     page.onScreen(false);
     expect(calls).toEqual(["live", "liveStop"]);
-    finish({ "T-01": reading(LOG) });
+    finish({ "T-01": [reading(LOG)] });
     await vi.waitFor(() => expect(calls).toEqual(["live", "liveStop", "liveStop"]));
     expect(show).not.toHaveBeenCalled();
   });
