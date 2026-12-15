@@ -234,8 +234,11 @@ export class BotHead {
     return null;
   }
   get canRenderHtml(): boolean { return this.htmlBlocked === null; }
-  /** Graphic mode for a turn the head starts itself (a worker's report; config `graphicMode`), as `Delivery.compose` decides it for the others. */
-  get graphicReplies(): boolean { return this.owner.settings.graphicMode && this.canRenderHtml; }
+  /**
+   * Graphic mode for a turn the head starts itself (a worker's report; config `graphicMode`), as `Delivery.compose` decides it for the others.
+   * Off while tidying: that report turn is the tidy's (`HeadEvents.backgroundTurn`), and compose gives a tidy turn no rule.
+   */
+  get graphicReplies(): boolean { return !this.tidying && this.owner.settings.graphicMode && this.canRenderHtml; }
 
   private planningHead?: AgentHead;
   /** Review R13: the head whose app_handoff has `host` (and so may be told the places, routed-tools.ts). */

@@ -160,6 +160,11 @@ describe("Bot side", () => {
     b.settings.graphicMode = true;
     expect(b.headRun.graphicReplies).toBe(b.headRun.canRenderHtml);
     expect(b.headRun.canRenderHtml).toBe(true);
+    // While tidying the report turn is the tidy's: no graphic rule, as Delivery.compose gives a tidy turn none.
+    b.headRun.tidyStart();
+    expect(b.headRun.graphicReplies).toBe(false);
+    b.headRun.tidyEnd();
+    expect(b.headRun.graphicReplies).toBe(true);
     vi.spyOn(b.headRun, "canRenderHtml", "get").mockReturnValue(false);
     expect(b.headRun.graphicReplies).toBe(false);
   });
