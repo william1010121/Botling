@@ -25,7 +25,23 @@ it("prepares the same offline chart document and returns height, diagnostics and
 
 it("refuses malformed and over-budget input before opening the browser", async () => {
   vi.mocked(captureHtmlPreview).mockClear();
-  await expect(previewChatHtml({ html: "<p>x</p>", path: "/tmp/x" }, "dark", () => true)).rejects.toThrow(/inline HTML/);
+  await expect(previewChatHtml({ html: "<p>x</p>", path: "/tmp/x" }, "dark", () => true)).rejects.toThrow(
+    "unknown argument(s): path; html_preview takes only html (inline HTML) or file (absolute local path), exactly one.");
+  // An unknown key is named, the source rule follows; the strict schema still refuses it (no key is dropped).
+  await expect(previewChatHtml({ html: "<p>x</p>", width: 780 }, "dark", () => true)).rejects.toThrow(/^unknown argument\(s\): width; /);
+  // Neither or both sources: the old wording.
+  for (const input of [{}, { html: "<p>x</p>", file: "/tmp/x.html" }]) {
+    await expect(previewChatHtml(input, "dark", () => true)).rejects.toThrow(
+      "html_preview requires exactly one of html (inline HTML) or file (absolute local path).");
+  }
+  // A key from the model reaches the message as one clean, capped line: controls and line breaks escaped, at most 5 keys.
+  const odd = { html: "<p>x</p>", ["a\nb\u202ec\u0007"]: 1, ["k".repeat(200)]: 1, w1: 1, w2: 1, w3: 1, w4: 1 };
+  const message = await previewChatHtml(odd, "dark", () => true).then(() => "", (error: Error) => error.message);
+  expect(message).not.toMatch(/[\n\r\u0000-\u001f\u007f-\u009f\u202e]/);
+  expect(message).toContain('"a\\nb\\u202ec\\u0007"');
+  expect(message).not.toContain("k".repeat(41));
+  expect(message).toContain("(+1 more)");
+  expect(message.length).toBeLessThan(400);
   await expect(previewChatHtml({ html: "字".repeat(HTML_INPUT_LIMIT) }, "dark", () => true)).rejects.toThrow(/48 KiB/);
   await expect(previewChatHtml({ html: "<meta http-equiv='Content-Security-Policy' content=\"default-src https:\">" }, "dark", () => true)).rejects.toThrow(/CSP/);
   expect(captureHtmlPreview).not.toHaveBeenCalled();

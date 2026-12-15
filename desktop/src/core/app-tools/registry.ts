@@ -160,12 +160,24 @@ const htmlLayout = [
     "--fg, --fg-2, --fg-3, --surface, --border, --grid, --axis, --popover, --c1…--c8, --pos, --neg, --warn, --r, --font, --mono.",
 ].join(" ");
 const htmlSource = "Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. ";
-const htmlPreviewForm: ToolForm = {
-  description: "Preview offline HTML or SVG before html_render. Inspect the PNG and fix warnings. Captures every tab once at 728px (up to 12 states) and checks each at 360px. " +
-    "Returns the tallest 728px contentHeight, each state's height and console diagnostics. " +
-    "If the result names an offloaded PNG file URI, open its absolute path with native read_file. " + htmlSource + htmlLayout,
-  params: ["html", "file"],
+/**
+ * html_preview per engine: one shared text plus how that engine gets the PNG (CS-18: each sentence only where it holds).
+ * agy: ACP offloads the MCP image to a file (capabilities.ts `toolResultImages: false`). Codex: in exec code mode the
+ * call returns one string, the content items joined by a newline (codex-head.ts `browser` reply: inputText, inputImage).
+ */
+const htmlPreviewImage: Record<AppToolProvider, string> = {
+  claude: "",
+  codex: "Inside exec code mode, await tools.html_preview(...) returns one string: the result JSON, a newline, then the PNG as a data URL; " +
+    "split it at the first newline, text() the first part and image() the second, and never print the whole string. ",
+  agy: "If the result names an offloaded PNG file URI, open its absolute path with native read_file. ",
 };
+const htmlPreviewForm = (engine: AppToolProvider): ToolForm => ({
+  description: "Preview offline HTML or SVG before html_render. Inspect the PNG and fix warnings. Captures every tab once at 728px (up to 12 states) and checks each at 360px. " +
+    `The preview width is fixed at ${HTML_PREVIEW_WIDTH}px; there is no width argument. ` +
+    "Returns the tallest 728px contentHeight, each state's height and console diagnostics. " +
+    htmlPreviewImage[engine] + htmlSource + htmlLayout,
+  params: ["html", "file"],
+});
 const htmlRenderForm: ToolForm = {
   description: 'Attach an offline snapshot of HTML or SVG to the current reply. Call html_preview first and inspect the result. ' +
     'Place it with a standalone <render id="ID"/> line. Unreferenced charts appear above the reply. ' +
@@ -243,7 +255,7 @@ const APP_TOOLS: readonly AppToolDef[] = [
     agy: { description: "Needs no user approval card. Acknowledge an uncertain report as received, or retry only its delivery. Never replays the worker task.",
       params: ["task_id", "run", "action"], required: ["task_id", "run", "action"] },
   } },
-  { name: HTML_PREVIEW_TOOL, forms: { claude: htmlPreviewForm, codex: htmlPreviewForm, agy: htmlPreviewForm } },
+  { name: HTML_PREVIEW_TOOL, forms: { claude: htmlPreviewForm("claude"), codex: htmlPreviewForm("codex"), agy: htmlPreviewForm("agy") } },
   { name: HTML_RENDER_TOOL, forms: { claude: htmlRenderForm, codex: htmlRenderForm, agy: htmlRenderForm } },
   { name: "app_list_models", forms: { claude: listModelsForm, codex: listModelsForm, agy: listModelsForm } },
   { name: "app_routines", forms: routinesForms() },
