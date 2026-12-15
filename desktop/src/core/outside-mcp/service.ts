@@ -1,7 +1,7 @@
-// The Gemini app connection (Settings > Engine setup > Gemini app): off by default, and while off nothing listens and no
-// html-mcp.json exists. settings.json keys: `htmlMcpEnabled` (on only for a literal true) and `htmlMcpOutputDir` (an
-// absolute folder; absent: ~/.local/share/botling/html-out). Turning it on (or starting Botling with it on) listens on
-// 127.0.0.1 and writes the files in install.ts; turning it off (or quitting) stops listening and removes html-mcp.json.
+// The Gemini app connection (Settings > Engine setup > Gemini app): always ready while Botling runs (owner decision
+// 2026-12-15, no switch). Starting Botling listens on 127.0.0.1 and writes the files in install.ts; quitting stops
+// listening and removes html-mcp.json. settings.json key: `htmlMcpOutputDir` (an absolute folder; absent:
+// ~/.local/share/botling/html-out). An old `htmlMcpEnabled` key is ignored.
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -10,9 +10,8 @@ import { OutsideHtmlTools } from "./html-tools";
 import { htmlMcpPaths, removeConnection, writeConnection, type HtmlMcpPaths } from "./install";
 import { OutsideMcpServer } from "./server";
 
-export type HtmlMcpSettings = { enabled: boolean; outputDir: string | null };
+export type HtmlMcpSettings = { outputDir: string | null };
 export type HtmlMcpView = {
-  enabled: boolean;
   listening: boolean;
   /** The absolute command to paste into Gemini's Local MCP "Command" field. */
   command: string;
@@ -22,11 +21,10 @@ export type HtmlMcpView = {
   problem: string | null;
 };
 
-/** The connection's settings from settings.json (a missing or odd value is the default: off). */
+/** The connection's settings from settings.json (a missing or odd value is the default). */
 export function htmlMcpSettings(raw: RawSettings): HtmlMcpSettings {
   const dir = raw.htmlMcpOutputDir;
   return {
-    enabled: raw.htmlMcpEnabled === true,
     outputDir: typeof dir === "string" && isAbsolute(dir.trim()) ? dir.trim() : null,
   };
 }
@@ -67,7 +65,6 @@ export class OutsideMcpService {
   view(): HtmlMcpView {
     const settings = this.settings();
     return {
-      enabled: settings.enabled,
       listening: !!this.server,
       command: this.paths.shim,
       outputDir: settings.outputDir ?? this.paths.defaultOutput,
@@ -76,7 +73,7 @@ export class OutsideMcpService {
     };
   }
 
-  /** Bring the listener in line with settings.json (one step at a time, so a quick off-on never listens twice). */
+  /** Start listening unless closed (one step at a time, so a start and a close never overlap). Botling's start calls it. */
   sync(): Promise<void> {
     const next = this.chain.then(() => this.step());
     this.chain = next.catch(() => undefined);
@@ -90,7 +87,7 @@ export class OutsideMcpService {
   }
 
   private async step(): Promise<void> {
-    const wanted = !this.closed && this.settings().enabled;
+    const wanted = !this.closed;
     if (wanted === !!this.server) return;
     if (!wanted) { await this.stop(); this.problem = null; return; }
     const tools = new OutsideHtmlTools({ outputDir: () => this.outputDir(), bundledSkillsRoot: this.options.bundledSkillsRoot, capture: this.options.capture });

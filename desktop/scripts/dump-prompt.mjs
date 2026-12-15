@@ -126,10 +126,20 @@ import { composeClaudeWorker, composeSummarizer } from ${core("prompt-arch")};
 import { DEFAULT_ORCHESTRATION_RULES } from ${core("orchestration/default-rules")};
 import { MAIN_BOT_ID, MAINTAINER_ID } from ${core("store/records")};
 import { NOTE_TAIL, REPORT_TAIL, workerNoteText, workerReportText } from ${core("worker-core/report")};
+import { GRAPHIC_REPLY_RULE } from ${core("prompt-arch/words")};
+import { ruleAsNote } from ${core("prompt-arch/notes")};
+import { appTools } from ${core("app-tools/registry")};
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, relative } from "node:path";
 
-export function framing() { return { noteTail: NOTE_TAIL, reportTail: REPORT_TAIL.none, note: (n) => workerNoteText(n), report: (w) => workerReportText(w, REPORT_TAIL.none) }; }
+export function framing() {
+  return {
+    noteTail: NOTE_TAIL, reportTail: REPORT_TAIL.none, note: (n) => workerNoteText(n), report: (w) => workerReportText(w, REPORT_TAIL.none),
+    // A turn of a user who turned on visual replies starts with this note (bot/delivery.ts), and Claude's html tools as the app gives them.
+    graphicNote: ruleAsNote(GRAPHIC_REPLY_RULE),
+    htmlTools: appTools("claude").filter((t) => t.name === "html_preview" || t.name === "html_render"),
+  };
+}
 
 export function profilesOf(dataDir) {
   // Not loadProfiles: it makes the main bot folder (mkdirSync), and this tool only reads. The same list, without that call.

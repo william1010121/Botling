@@ -1,7 +1,7 @@
 // The files the Gemini Mac app's "Local MCP" connection needs, all under ~/.local (the folder the Gemini app's default
 // sandbox lets a Local MCP command use):
-//   ~/.local/bin/botling-html-mcp          the stdio shim Gemini starts (sh + curl, 0755); left in place when turned off
-//   ~/.local/share/botling/html-mcp.json   {port, token, url} (0600): written when turned on, removed when turned off
+//   ~/.local/bin/botling-html-mcp          the stdio shim Gemini starts (sh + curl, 0755); left in place when Botling quits
+//   ~/.local/share/botling/html-mcp.json   {port, token, url} (0600): written when Botling starts, removed when it quits
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -31,16 +31,16 @@ const shQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
 /**
  * The stdio shim: for each JSON-RPC line from Gemini it reads the port and token from html-mcp.json, sends the line to
  * Botling's loopback endpoint with curl, and prints the one-line answer. A notification (HTTP 202) prints nothing. When
- * Botling is closed or the connection is off, a request gets a JSON-RPC error with its id, so Gemini shows why.
+ * Botling is closed, a request gets a JSON-RPC error with its id, so Gemini shows why.
  */
 export function shimScript(config: string): string {
   return `#!/bin/sh
 # Botling HTML (MCP over stdio). Written by Botling: Settings > Engine setup > Gemini app.
-# Forwards each JSON-RPC line to Botling on 127.0.0.1. Needs Botling open with the connection on.
+# Forwards each JSON-RPC line to Botling on 127.0.0.1. Needs Botling open.
 CONF=${shQuote(config)}
 CURL=/usr/bin/curl
 [ -x "$CURL" ] || CURL=curl
-OFF="Botling is not running, or its Gemini app connection is off (Botling: Settings > Engine setup)."
+OFF="Botling is not running. Open Botling, then retry."
 fail() {
   id=$(printf '%s' "$1" | sed -nE 's/.*"id"[[:space:]]*:[[:space:]]*("[^"]*"|-?[0-9]+).*/\\1/p')
   [ -n "$id" ] && printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"%s"}}\\n' "$id" "$2"
@@ -57,7 +57,7 @@ while IFS= read -r line || [ -n "$line" ]; do
   case "$code" in
     200) printf '%s\\n' "$out" | sed '$d' ;;
     202) ;;
-    401) fail "$line" "Botling refused the key. Turn the Gemini app connection off and on in Botling, then retry." ;;
+    401) fail "$line" "Botling refused the key. Quit and reopen Botling, then retry." ;;
     *) fail "$line" "$OFF" ;;
   esac
 done

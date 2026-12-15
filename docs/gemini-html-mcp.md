@@ -7,8 +7,9 @@ Description, Command, "Allow full file access").
 
 ## Set up
 
-1. Botling: Settings → Engine setup → **Gemini app** → turn on **Gemini app connection (Local MCP)**.
-2. Copy the command shown there (copy icon). It is `~/.local/bin/botling-html-mcp` as an absolute path, for example
+1. Nothing to turn on: the connection is always ready while Botling runs (owner decision 2026-12-15: 「拿掉，Botling 啟動就自動準備好」).
+   Each Botling start listens on `127.0.0.1` and writes the shim and the connection file.
+2. Botling: Settings → Engine setup → **Gemini app**. Copy the command shown there (copy icon). It is `~/.local/bin/botling-html-mcp` as an absolute path, for example
    `/Users/<you>/.local/bin/botling-html-mcp`.
 3. Gemini Mac app: Connectors → + Custom → Local MCP. Name `Botling HTML`, Description
    `Render offline HTML/SVG to PNG and files via Botling`, Command: paste. Leave "Allow full file access" off: the shim
@@ -35,7 +36,7 @@ Gemini.app (sandbox) ─ spawns ─> ~/.local/bin/botling-html-mcp   (/bin/sh + 
 ```
 
 Code: `desktop/src/core/outside-mcp/` — `server.ts` (loopback endpoint), `html-tools.ts` (the two tools),
-`install.ts` (shim and connection files), `service.ts` (the switch). UI: `desktop/src/renderer/GeminiConnectionSettings.tsx`.
+`install.ts` (shim and connection files), `service.ts` (start at Botling start, stop at quit). UI: `desktop/src/renderer/GeminiConnectionSettings.tsx`.
 
 ## Tools
 
@@ -55,14 +56,13 @@ User decision 2026-12-15: keep only these three protections; anything more was j
 
 - **Token.** The shim reads the port and token from `~/.local/share/botling/html-mcp.json` (0600) and sends
   `Authorization: Bearer <token>`; a missing or wrong token gets 401. One random token per Botling run. The json is
-  written when the switch goes on and removed when it goes off or Botling quits.
+  written when Botling starts and removed when it quits.
 - **No browser requests.** Any `Origin` header gets 403, and `Host` must be `127.0.0.1:<port>` or `localhost:<port>`.
 - **`name`.** Must match `^[A-Za-z0-9_-]{1,64}$`, so the caller never picks a folder or an extension.
 
-By design, not as extra defense: it listens on `127.0.0.1` only, and it is off by default (settings.json
-`htmlMcpEnabled` must be a literal `true`; while off nothing listens). `htmlMcp` and `htmlMcpOutputDir` are machine
-settings. The output folder is the user's own choice and is not checked beyond existing. Any program running as the
-same macOS user can read the json and call the endpoint. The shim (0755) stays when the switch is off; it then answers
+By design, not as extra defense: it listens on `127.0.0.1` only. There is no on/off switch (an old settings.json
+`htmlMcpEnabled` key is ignored). `htmlMcpOutputDir` is a machine setting. The output folder is the user's own choice and is not checked beyond existing. Any program running as the
+same macOS user can read the json and call the endpoint. The shim (0755) stays after Botling quits; it then answers
 "Botling is not running…" with the request's id. Each call answers within 20 s (Gemini gives up at about 25 s).
 
 ## Open risks

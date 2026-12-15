@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
-import { dumpPrompt, manifestOf, parseArgs, sectionsOf } from "../../scripts/dump-prompt.mjs";
+import { bundle, dumpPrompt, manifestOf, parseArgs, sectionsOf } from "../../scripts/dump-prompt.mjs";
 
 // desktop/scripts/dump-prompt.mjs: the exact system text of a bot, through the real CoreSend.prompts(), without writing under the data folder.
 const REPO = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
@@ -85,6 +85,15 @@ describe("dumpPrompt", () => {
     expect(out.settings.language).toBe("en");
     expect(snapshot(data)).toEqual(before);
     expect(Object.keys(before).sort()).toEqual(["projects.json", "settings.json"]);
+  }, 60_000);
+  it("frames a turn as the app does: the visual-replies note (bot/delivery.ts) and Claude's html tools, for the bench", async () => {
+    const built = await bundle(REPO);
+    try {
+      const framing = built.module.framing();
+      expect(framing.graphicNote).toMatch(/^\(App: For this reply only, when html_render is available/);
+      expect(framing.htmlTools.map((t: { name: string }) => t.name).sort()).toEqual(["html_preview", "html_render"]);
+      expect(framing.note({ id: "00000000-0000-4000-8000-000000000000", run: 1, kind: "report", name: "worker", message: "SLOT", files: [] })).toContain("SLOT");
+    } finally { built.cleanup(); }
   }, 60_000);
   it("answers an unknown bot with an error, still writing nothing", async () => {
     const before = snapshot(data);

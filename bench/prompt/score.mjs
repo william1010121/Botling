@@ -39,6 +39,8 @@ export function langOf(share, letters = true) {
 const CARD = /<card(?=[\s>])[^>]*>([\s\S]*?)<\/card>/g;
 const CHOICES = /<choices(?=[\s>])[^>]*>([\s\S]*?)<\/choices>/g;
 const SHOW = /<show(?=[\s>])[^>]*>([\s\S]*?)<\/show>/g;
+/** An html_render card placed in the reply: a standalone `<render id="…"/>` line (reply.ts). */
+const RENDER = /^[ \t]*<render\s+id="[^"]+"\s*\/>[ \t]*$/gm;
 const ACTION_TAG = /<(new-bot|new-project|open-question|remove-bot|component|plugin|install|give-component|take-component|component-declined|component-spec|need-folder)(?=[\s/>])([^>]*)(?:\/>|>([\s\S]*?)<\/\1>)/g;
 
 /** The text with fenced and inline code taken out (reply.ts's `codeRegion`): a tag shown as an example in code starts nothing. */
@@ -65,7 +67,7 @@ export function shapeOf(f) {
   if (f.choices && f.cards) return "card+choices";
   if (f.choices) return "choices";
   if (f.cards) return "card";
-  if (f.shows || f.images) return "visual";
+  if (f.shows || f.images || f.renders || f.renderCalls) return "visual";
   if (f.tables) return "table";
   if (f.numericBullets >= 3) return "bullets";
   return "prose";
@@ -110,6 +112,7 @@ export function scoreReply(text) {
     showJson: showJsonCount(tags),
     actionTags,
     images: (t.match(/!\[[^\]]*\]\([^)]+\)/g) ?? []).length,
+    renders: (tags.match(RENDER) ?? []).length,
     tables: tables(t),
     numericBullets: numericBullets(t),
     numbers: (words.match(NUM) ?? []).length,
@@ -170,6 +173,10 @@ export function judge(expect, f, engine = "claude") {
   else if (expect.shape === "prose") pass = !card && clean && (!expect.forbidTag || !tags.includes(expect.forbidTag));
   else if (expect.shape === "choices") pass = f.choices >= 1 && (!expect.forbidCard || !card);
   else if (expect.shape === "lang") pass = f.lang === expect.lang && (!expect.forbidCard || !card);
+  // Visual replies on: numbers go in an html_render card (placed with <render>, or attached by a call), never a Markdown table beside it.
+  else if (expect.shape === "visual") pass = (f.renders > 0 || f.renderCalls > 0) && f.tables === 0;
+  // Visual replies off: the control. A table or prose is fine; an html_render card is not asked for.
+  else if (expect.shape === "plain") pass = !card && !f.renders && !f.renderCalls;
   else pass = false;
   return { pass, card, falseCard: card && expect.shape !== "card", langMatch: f.lang === expect.lang };
 }
@@ -217,6 +224,7 @@ export function aggregate(records, engine = "claude") {
       tagPct: pct(judged.filter((x) => (x.r.features.actionTags ?? []).length >= 1).length, judged.length),
       choicesPct: pct(judged.filter((x) => x.r.features.choices >= 1).length, judged.length),
       tablePct: pct(judged.filter((x) => x.r.features.tables >= 1).length, judged.length),
+      renderPct: pct(judged.filter((x) => x.r.features.renders > 0 || x.r.features.renderCalls > 0).length, judged.length),
       bulletsPct: pct(judged.filter((x) => x.r.features.numericBullets >= 3).length, judged.length),
       same3Pct: full.length ? pct(same3, full.length) : null,
       major2Pct: full.length ? pct(major, full.length) : null,
