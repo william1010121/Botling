@@ -16,7 +16,7 @@ export const SETTINGS_GROUPS: { title: string; pages: (SettingsPage & { id: Core
     { id: "skills", title: "Skills", terms: "skills skill special shared common categories category bots pending apply idle ego-browser clean-flowchart 技能 共用 特殊 待套用" },
   ] },
   { title: "Connect", pages: [
-    { id: "setup", title: "Engine setup", terms: "doctor command-line tools claude codex antigravity install version login sign in check health acp runtime path verify" },
+    { id: "setup", title: "Engine setup", terms: "doctor command-line tools claude codex antigravity install version login sign in check health acp runtime path verify gemini mcp" },
     // R19: shown only while the experimental switch is on (Settings.tsx leaves it out otherwise).
     { id: "satellites", title: "Satellites", terms: "satellites ssh remote linux machine server botlingd host alias setup linger handoff 衛星機 遠端" },
     { id: "plugins", title: "Plugins", terms: "plugins extensions settings secrets commands panels" },

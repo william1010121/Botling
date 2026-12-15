@@ -465,6 +465,8 @@ export class Core {
     }
     marks.lap("memory watch");
     startWorkflowCleanup(this);
+    // Listens only when the Gemini app connection is on in settings.json (off by default).
+    void this.coreCommands.outsideMcp.sync().catch((error) => this.log(`Gemini app connection: ${(error as Error).message}`));
     startAgyWorkerMaintenance(this, options.dataDir, {
       books: id => this.bots.get(id)?.members.map(member => member.workers.workerViews),
       registered: (profile, id) => !!this.agents.byHostBot(profile, id),
@@ -716,6 +718,7 @@ export class Core {
     this.memoryWatch?.stop(); this.memoryWatch = null;
     if (this.waitingTimer) { clearTimeout(this.waitingTimer); this.waitingTimer = null; }
     this.madeSkills?.service.stop();
+    try { await this.madeCommands?.closeOutsideMcp(); } catch (error) { this.log(`Gemini app connection: ${(error as Error).message}`); }
     this.watchWorkspace(false);
     // (Optional: a core made without its constructor, as tests make one, has neither.)
     this.agentStatus?.close();

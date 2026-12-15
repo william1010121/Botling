@@ -2,6 +2,7 @@ import { DoctorSection } from "./Doctor";
 import { ShellOverlay } from "./ShellOverlay";
 import { SkillsSettings } from "./SkillsSettings";
 import { SatellitesSettings } from "./SatellitesSettings";
+import { GeminiConnection } from "./GeminiConnectionSettings";
 import { UpdateActions } from "./Updates";
 // The Settings window as a sheet over the app, in four groups (settings-pages.ts): App (General, Appearance,
 // Shortcuts), Bots (Models & workers, Permissions, Chat & reports), Connect (Engine setup, Plugins and their pages,
@@ -292,6 +293,7 @@ function EngineSetup({ client, settings, change }: { client: Client; settings: S
   return <>
     <DoctorSection client={client} />
     {settings && <AntigravityRuntime client={client} settings={settings} change={change} />}
+    {settings && <GeminiConnection settings={settings} change={change} />}
   </>;
 }
 
