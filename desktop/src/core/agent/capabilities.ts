@@ -55,8 +55,15 @@ export interface EngineCapabilities {
    * (`bot/head.ts:186-188`).
    */
   launchPromptFixed: boolean;
-  /** A session has a priced prompt cache with a warm window and a TTL (`bot/head.ts` `cacheCold`); only Claude's is tracked. */
-  promptCacheWindow: boolean;
+  /**
+   * A session past its warm window is not resumed: its last model call (the coordinator's, `bot/head-events.ts` `onItem`) is
+   * tracked, and the next wake after WARM_WINDOW_MS starts a new session briefed from memory.md and the chat (`bot/head.ts`
+   * `cacheCold`); an idle sleep ends the session too. Resuming a cold conversation resends all of it uncached (Claude: eeg,
+   * 2026-11-17; Antigravity: botling, one conversation resumed since 2026-11-18). Every engine has it (user decision 2026-12-15).
+   * An engine without it keeps its session through an idle sleep where `head-events.ts` `onExit` always kept it (`slept`).
+   * (Named `promptCacheWindow` until 2026-12-15, when it was Claude's only.)
+   */
+  idleSessionEnds: boolean;
   /** The launch config carries the user's allow rules and external MCP servers (`bot/workers.ts:324`, `head.ts:173`); the others launch without them. */
   launchCarriesUserRules: boolean;
   /** A restart can reconcile the workers that were at work (`bot/restart.ts:390`: Antigravity's cannot, so a restart with managed work pending is blocked). */
@@ -110,7 +117,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     pluginWorkers: true, // bot/workers.ts:297 (when claudeWorkersOn())
     nativeSubagents: true, // bot/restart.ts:378 (nativeChildren), turn-control.ts:565
     launchPromptFixed: true, // bot/head.ts:190 (only claude is told apart)
-    promptCacheWindow: true, // bot/head.ts:134 (cacheCold)
+    idleSessionEnds: true, // bot/head.ts cacheCold
     launchCarriesUserRules: true, // bot/workers.ts:324
     restartReconcilesWorkers: true, // bot/restart.ts:390 blocks only agy
     reportTurnFollowsTidy: false, // bot/head.ts:404 loops only for codex
@@ -144,7 +151,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     pluginWorkers: true, // bot/workers.ts:297, :301 (head session core)
     nativeSubagents: false, // bot/restart.ts:378 and turn-control.ts:565 are claude only
     launchPromptFixed: false, // bot/head.ts:186 "Codex refreshes its instructions on resume"
-    promptCacheWindow: false, // bot/head.ts:134
+    idleSessionEnds: true, // bot/head.ts cacheCold (user decision 2026-12-15: the same as Claude)
     launchCarriesUserRules: false, // bot/workers.ts:324
     restartReconcilesWorkers: true, // bot/restart.ts:390 blocks only agy
     reportTurnFollowsTidy: true, // bot/head.ts:404
@@ -178,7 +185,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     pluginWorkers: false, // bot/workers.ts:297 refuses
     nativeSubagents: false, // bot/restart.ts:378 and turn-control.ts:565 are claude only
     launchPromptFixed: false, // bot/head.ts:187 "agy is given them again on session/load"
-    promptCacheWindow: false, // bot/head.ts:134
+    idleSessionEnds: true, // bot/head.ts cacheCold (user decision 2026-12-15: the same as Claude)
     launchCarriesUserRules: false, // bot/workers.ts:324
     restartReconcilesWorkers: false, // bot/restart.ts:390
     reportTurnFollowsTidy: false, // bot/head.ts:404

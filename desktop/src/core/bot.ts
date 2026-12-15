@@ -341,7 +341,12 @@ export class Bot {
     }
     if (this.engine === "agy") {
       const saved = this.store.loadSettings().agyConversation;
-      if (typeof saved === "string" && /^[0-9a-f-]{36}$/i.test(saved)) { this.headRun.sessionResumed(saved); }
+      if (typeof saved === "string" && /^[0-9a-f-]{36}$/i.test(saved)) {
+        this.headRun.sessionResumed(saved);
+        // Its model clock as head.json last kept it for this conversation: past the warm window, the first wake starts afresh (`cacheCold`).
+        const { lastModelAt } = this.restarts.savedPromptHash(saved);
+        if (lastModelAt !== undefined) this.headRun.setModelClock(lastModelAt);
+      }
     }
     this.conductor = new Conductor(this.headsSettings);
     lap("specs, heads, conductor");
