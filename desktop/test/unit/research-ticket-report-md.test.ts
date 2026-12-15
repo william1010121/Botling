@@ -221,6 +221,9 @@ it("shows a formula KaTeX cannot typeset as its source, and draws the rest of th
   expect([...main.querySelectorAll(".katex-error")].map(error => error.getAttribute("title")!.split(" at ")[0])).toEqual([
     "Undefined control sequence: \\nosuch", "Undefined control sequence: \\bad", "Expected '\\right', got 'EOF'",
   ]);
+  // Only the attributes written: a quote in KaTeX's reason (which quotes the source) cannot end the title and add more.
+  for (const error of main.querySelectorAll(".katex-error")) expect(error.getAttributeNames()).toEqual(["class", "title"]);
+  expect(main.querySelectorAll(".katex-error")[1]!.getAttribute("title")).toContain("\"><img src=x>");
   expect(main.querySelector("img")).toBeNull();
   expect(doc.getElementById("s2")?.textContent).toContain("仍在。");
 });
@@ -319,6 +322,26 @@ it("reads a Markdown report and asks again only for cards whose hash changed", a
   expect(old!.srcdoc([])).toBeUndefined();
   reply = null;
   await expect(frame.loadReport(call, "T-01", cache)).resolves.toBeNull();
+});
+
+it("typesets a polled report again only when its text changed, each ticket's on its own", async () => {
+  const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+  const texts: Record<string, string> = { "T-01": "## 一 {#s1}\n\n$E=mc^2$\n", "T-02": "## 二 {#s1}\n\n$a^2$\n" };
+  const call = async (_method: string, input: object) => ({ format: "md", md: b64(texts[(input as { id: string }).id]!), cards: [] });
+  const cache = new Map<string, { hash: string; html: string }>();
+  const first = await frame.loadReport(call, "T-01", cache);
+  expect(first!.source).toBe(frame.renderReportMd(texts["T-01"]!));
+  // What the tab keeps for T-01's text is what the next poll of the same text gives, untouched.
+  const kept = [...cache.values()].find(entry => entry.html === first!.source)!;
+  kept.html = "<p>kept</p>";
+  expect((await frame.loadReport(call, "T-01", cache))!.source).toBe("<p>kept</p>");
+  expect((await frame.loadReport(call, "T-02", cache))!.source).toBe(frame.renderReportMd(texts["T-02"]!));
+  expect((await frame.loadReport(call, "T-01", cache))!.source).toBe("<p>kept</p>");
+  // A changed text is drawn again.
+  texts["T-01"] = "## 一 {#s1}\n\n$F=ma$\n";
+  const changed = await frame.loadReport(call, "T-01", cache);
+  expect(changed!.source).toBe(frame.renderReportMd(texts["T-01"]!));
+  expect(changed!.source).toContain("F=ma");
 });
 
 it("jumps to a Markdown section as to a report.html one", () => {

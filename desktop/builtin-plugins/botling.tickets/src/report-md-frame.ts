@@ -192,7 +192,10 @@ export const isReportMd = (value: unknown): value is ReportMdReply =>
 
 const fromBase64 = (text: string) => new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(text), char => char.charCodeAt(0)));
 
-/** The cards a tab holds, by ticket and name: a card is asked for again only when its hash changes. */
+/**
+ * The cards a tab holds, by ticket and name: a card is asked for again only when its hash changes. Each ticket's drawn
+ * report.md (`renderReportMd`) is kept beside them, by its text, so a poll of an unchanged report typesets nothing again.
+ */
 export type CardCache = Map<string, { hash: string; html: string }>;
 
 /**
@@ -218,7 +221,9 @@ export async function loadReport(call: (method: string, input: object) => Promis
     if (html !== null) cache.set(key, { hash, html });
     return [name, html] as const;
   })));
-  const source = renderReportMd(text);
+  const drawn = id + "\0report", last = cache.get(drawn);
+  const source = last?.hash === text ? last.html : renderReportMd(text);
+  cache.set(drawn, { hash: text, html: source });
   return {
     key: "md\0" + JSON.stringify([text, reply.cards, [...cards.values()].map(html => html !== null)]),
     source,
