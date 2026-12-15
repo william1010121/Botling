@@ -533,6 +533,11 @@ Layout:
   - 2026-12-12 | bad-merge | (no review file; `.bot/archive/2026-12.md` line 21830, diff of `045b75ff8`) the private ticket delivery request had no row in `plugin-requests-table.test.ts`, and `builtin-plugins.test.ts` still expected the old Terminal declaration; both found only in the final confirmation after the merge | fix `045b75ff8`, merge `2ba19432d`
   - 2026-12-15 | bad-merge | (no review file; commit message of `be4a361bf`) the manifest-errors and settings-slots DOM goldens never had `botling.tickets` (added in `5c9425c8d` on 2026-12-12); regenerated with the report plugin removal | fix `be4a361bf`, merge `0764f7ea1`
 
+## L-039 · A frame nested in a sandboxed plugin panel stays opaque: measure it with a hash-pinned script and postMessage
+- Status until 2026-12-16: open · days 1 of 3 (2026-12-16)
+- Evidence:
+  - 2026-12-16 | rework | (no review file; implementer's account on `bot/tickets-report-autoheight`) the Tickets report frame's same-origin auto-height was impossible because the panel's own `sandbox="allow-scripts"` passes down to the nested frame (`contentDocument === null`); replaced by a hash-pinned measurer and checked postMessage | fix `60f2ed95d`
+
 ## Watch list (seen once, not a lesson yet)
 
 - A resume of an already-settled worker run left its sidebar row dismissed: the same-run restart segment did not reopen the row, and only a review probe failed (`.bot/remote-test-logs/20261201-010505-63346-3025c239.log` PROBE-1, fix `d2fd529b3`, 2026-12-01). Becomes a lesson if a second reopen case is missed.
