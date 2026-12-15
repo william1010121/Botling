@@ -502,12 +502,13 @@ export class BotWorkers {
    * Show a worker note in the owner's chat and deliver it to the head: this one (its own worker), or for a worker moved here
    * from another bot (`engine`: the worker's engine) the head of that engine when the chat has it, else the main head (`headOr`).
    */
-  workerNote(note: Pick<WorkerNote, "kind" | "name" | "message" | "files"> & Partial<Pick<WorkerNote, "id" | "run">>, text: string, engine?: Engine): boolean {
+  workerNote(note: Pick<WorkerNote, "kind" | "name" | "message" | "files"> & Partial<Pick<WorkerNote, "id" | "run" | "stillRunning">>, text: string, engine?: Engine): boolean {
     const bot = this.options.primary ?? this.host;
     if (this.shuttingDown || this.problem || this.profile.problem || bot.shuttingDown) return false;
     try {
       bot.add({ id: newId(), role: "relay", text: workerNoteLine(note), date: toSwiftDate() });
-      this.owner.options.workerNoted?.({ ...(note.id ? { id: note.id } : {}), kind: note.kind, message: note.message });
+      // Plugins hear what a worker said, not the app's still-running note.
+      if (!note.stillRunning) this.owner.options.workerNoted?.({ ...(note.id ? { id: note.id } : {}), kind: note.kind, message: note.message });
       this.relayIfCallInWork(bot.deliverTo(engine ? bot.recordsBook.headOr(engine) : this.engine, text, null, { origin: "app", ...this.pluginBehind(note.id) }), note.id, "note", note.run);
       return true;
     } catch (error) { this.log(`worker note not delivered: ${(error as Error).message}`); return false; }
@@ -735,7 +736,7 @@ export class BotWorkers {
   /** A worker another bot owns sent a note: the registry hands it to the owner. */
   workerNoted(item: Extract<HeadItem, { kind: "workerNote" }>) {
     const port = this.options.agents;
-    if (port?.note) { port.note(this.hostFacts(), { nativeId: item.id, run: item.run, kind: item.noteKind, name: item.name, message: item.message, files: item.files }); return; }
+    if (port?.note) { port.note(this.hostFacts(), { nativeId: item.id, run: item.run, kind: item.noteKind, name: item.name, message: item.message, files: item.files, ...(item.stillRunning ? { stillRunning: true as const } : {}) }); return; }
     this.log(`worker ${item.id} sent a note for an owner, but there is no registry: it was dropped`);
   }
 

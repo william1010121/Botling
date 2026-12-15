@@ -4,6 +4,7 @@ import type { Ticket } from "./store";
 import { STATES, type State } from "./model";
 import { button, divider, el, heading, ident, stateLabel, svgIcon, updated } from "./dom";
 import { questionDelivery, questionsOf, stepsOf } from "./qa";
+import { shortNote } from "./progress";
 
 /** A ticket as the page holds it: its state is derived (model.ts `ticketState`), `queued` comes from the worker queue. */
 export type TicketRow = Ticket & { state: State; queued?: boolean };
@@ -132,9 +133,11 @@ export function historyItems(ticket: TicketRow, n?: number) {
   const steps = n === undefined ? ticket.steps : stepsOf(ticket, n);
   if (!steps.length) items.push(el("p", "caption", progressText(ticket, n)));
   const many = n === undefined && ticket.questions.length > 0;
+  // One short line a step; the whole note is its tooltip.
   for (const step of steps) {
-    const item = el("div", "step");
-    item.append(el("span", "id", (many ? "Q" + (step.q ?? 1) + " " : "") + step.step), el("span", "", step.note));
+    const item = el("div", "step short");
+    item.append(el("span", "id", (many ? "Q" + (step.q ?? 1) + " " : "") + step.step), el("span", "", shortNote(step.note)));
+    item.title = step.note;
     items.push(item);
   }
   if (ticket.assigned) {

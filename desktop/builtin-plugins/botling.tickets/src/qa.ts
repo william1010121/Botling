@@ -3,8 +3,9 @@
 // after the answer says 「已更新」). The open question walks 已送出 → 主 bot 收到 → 研究中 → 已答 with its steps.
 // Sub-tickets follow the question they were opened from. Design: .bot/artifacts/ticket-topic/mock/index.html.
 import type { Answer, Origin, Question, Section, Ticket } from "./store";
-import type { menus } from "./menu";
 import { type State, sectionLabel } from "./model";
+import { type LiveTail, drawProgress } from "./progress";
+import type { History } from "./metrics";
 import { type ReportMarks, sectionHeading } from "./report-frame";
 import { button, divider, el, heading, icon, stamp, stateLabel, svgIcon } from "./dom";
 
@@ -85,8 +86,6 @@ export function citeState(section: Section | undefined, rev: number, tracked = f
   return { stale: section.rev > rev || section.hash === null, removed: section.hash === null, by };
 }
 
-type Menu = ReturnType<typeof menus>;
-
 /** What the block needs from the panel, read at draw time. */
 export type QaHost = Readonly<{
   /** Where the rows go. The ask box is the panel's and sits after it, never redrawn here (it may hold the focus). */
@@ -98,13 +97,19 @@ export type QaHost = Readonly<{
   full: Set<string>;
   /** Whether 「更早的 N 題」 is open, by ticket id. */
   older: Set<string>;
-  menu: Readonly<Pick<Menu, "attach">>;
+  /** Whether a question's progress is open (running or answered), and the user's click (memory.ts `progressMemory`). */
+  progress: Readonly<{ open(id: string, n: number, done: boolean): boolean; toggle(id: string, n: number, done: boolean): void }>;
+  /** Steps seen per `T-xx:n` at the last draw (this mount): a new one makes the progress dot pulse once. */
+  seen: Map<string, number>;
+  /** The live slot's content for question `n` of ticket `id`, or null (hidden). */
+  live(id: string, n: number): LiveTail | null;
+  /** The points kept from every push of that live source (metrics.ts `feed`), or null. */
+  history(id: string, n: number): History | null;
   redraw(): void;
   open(id: string): void;
   jump(section: string): void;
   fork(origin: Origin): void;
   retry(id: string, requestId?: string): void;
-  steps(ticket: Row, n: number): HTMLElement[];
 }>;
 
 /** An answer's line. One without a line (converted from before) is in the report, or, with no report, has no words. */
@@ -146,17 +151,26 @@ function flow(host: QaHost, ticket: Row, question: Asked) {
   }
   const progress = el("div", "prog");
   progress.append(line);
-  const steps = stepsOf(ticket, question.n), last = steps.at(-1);
-  if (at > 0 && (last || ticket.assigned || ticket.queued)) {
-    const node = button("", null, "steps");
-    if (ticket.queued) node.append(stateLabel(ticket.state, true));
-    if (ticket.assigned) node.append(el("span", "worker clip", ticket.assigned.worker));
-    if (last) node.append(el("span", "num", "步驟 " + last.step), el("span", "clip", last.note));
-    else node.append(el("span", "clip", ticket.queued ? "已分派，等待 worker 空出名額" : "已指派，等待首次回報"));
-    node.append(svgIcon("chevronDown", 11));
-    progress.append(host.menu.attach(node, "steps:" + question.n, "查看 Q" + question.n + " 的進度與分派資訊", () => host.steps(ticket, question.n)));
-  }
+  const steps = stepsOf(ticket, question.n);
+  if (at > 0 && (steps.length || ticket.assigned || ticket.queued)) progress.append(stepsBlock(host, ticket, question));
   return progress;
+}
+
+/** A question's steps, folded to one line or open (progress.ts); an answered question's lose the worker and live slot. */
+function stepsBlock(host: QaHost, ticket: Row, question: Asked) {
+  const steps = stepsOf(ticket, question.n), key = ticket.id + ":" + question.n;
+  const done = !!question.answer, seen = host.seen.get(key);
+  host.seen.set(key, steps.length);
+  return drawProgress({
+    key, n: question.n, steps, answeredAt: question.answer?.at ?? null,
+    open: host.progress.open(ticket.id, question.n, done),
+    toggle: () => { host.progress.toggle(ticket.id, question.n, done); host.redraw(); },
+    pulse: seen !== undefined && steps.length > seen,
+    waiting: ticket.queued ? "已分派，等待 worker 空出名額" : ticket.assigned ? "已指派，等待首次回報" : "等待主 bot 分派",
+    worker: done ? null : ticket.assigned?.worker ?? null, taskId: done ? null : ticket.assigned?.taskId ?? null,
+    queued: !done && !!ticket.queued, live: done ? null : host.live(ticket.id, question.n),
+    history: done ? null : host.history(ticket.id, question.n),
+  });
 }
 
 function forkButton(host: QaHost, n: number) {
@@ -243,6 +257,11 @@ export function drawQa(host: QaHost, ticket: Row, children: Row[], parent: Ticke
       cites.className = "cites wide";
       cites.append(...answer.cites.map(cite => chip(host, ticket, question, cite, false)));
       row.append(cites);
+    }
+    if (stepsOf(ticket, question.n).length) {
+      const progress = el("div", "prog");
+      progress.append(stepsBlock(host, ticket, question));
+      row.append(progress);
     }
     return row;
   });

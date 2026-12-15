@@ -13,7 +13,7 @@ import { requested, type RequestHost } from "../../src/core/plugins/requests";
 import { whileVisible, type VisibilityWorld } from "../../plugin-sdk/live";
 import { parseCommand } from "../../builtin-plugins/botling.tickets/src/args";
 import { activate, watchedSource } from "../../builtin-plugins/botling.tickets/src/host";
-import { liveTickets } from "../../builtin-plugins/botling.tickets/src/live";
+import { allowHost, liveTickets } from "../../builtin-plugins/botling.tickets/src/live";
 import { addStep, answerQuestion, createTicket, listTickets } from "../../builtin-plugins/botling.tickets/src/store";
 import { tempDir } from "../helpers";
 
@@ -258,5 +258,29 @@ describe("liveTickets (the tab's web side)", () => {
     finish({ "T-01": reading(LOG) });
     await vi.waitFor(() => expect(calls).toEqual(["live", "liveStop", "liveStop"]));
     expect(show).not.toHaveBeenCalled();
+  });
+});
+
+describe("allowHost (the tab's allow button)", () => {
+  const approve: LiveReading = {
+    ...reading(LOG, "approve"), readAt: null,
+    approval: { host: "howard-32", command: "# Botling live source: ssh howard-32 tail -c 65536 (read only)", folder: "/p" },
+  };
+  it("asks the app's sheet once for a host to allow, with the bot, command and folder the reading names", async () => {
+    const ask = vi.fn(async () => ({ allowed: true }));
+    await expect(allowHost(ask, "bot-1", approve)).resolves.toBe(true);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({
+      botId: "bot-1", command: approve.approval!.command, folder: "/p", card: expect.stringContaining("howard-32"), detail: expect.stringContaining("唯讀"),
+    }));
+  });
+  it("is false, asking nothing, for a reading that needs no approval; false when the user does not allow it", async () => {
+    const ask = vi.fn(async () => ({ allowed: false }));
+    await expect(allowHost(ask, "b", reading(LOG))).resolves.toBe(false);
+    await expect(allowHost(ask, "b", { ...approve, approval: null })).resolves.toBe(false);
+    expect(ask).not.toHaveBeenCalled();
+    await expect(allowHost(ask, "b", approve)).resolves.toBe(false);
+    await expect(allowHost(async () => undefined, "b", approve)).resolves.toBe(false);
+    await expect(allowHost(async () => ({}), "b", approve)).resolves.toBe(false);
   });
 });
