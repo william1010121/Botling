@@ -14,7 +14,10 @@ export const ContentVariant = z.strictObject({
 });
 export type ContentVariant = z.infer<typeof ContentVariant>;
 
-/** A reference to file bytes: names them by hash, carries no token and no permission (§9A.2). */
+/**
+ * A reference to a file: names its source (§9A.2; since 2026-12-15 not a hash of its bytes, §9A.3), carries no token and no
+ * permission. A server since then writes only `pin: path` and `state: ready | gone`; the other values are older entries'.
+ */
 export const ContentRef = z.strictObject({
   owner: ServerId,
   id: ContentId,
@@ -54,9 +57,9 @@ export const ProtocolEntryEvent = z.discriminatedUnion("type", [
   /** After a rewind the owner skips the origin's slots `from`…`to` below its `floor` (§11.3, D12). */
   z.strictObject({ type: z.literal("cmd.skipped"), origin: Origin, originEpoch: OriginEpoch, target: Target, from: z.number().int().min(1), to: z.number().int().min(1) })
     .refine((skip) => skip.from <= skip.to, { message: "from must not be above to" }),
-  /** The hash and meta of a file a finished line named are ready (§9A.2). */
+  /** A file a finished line named is indexed (§9A.2): the line's reference to its source. */
   z.strictObject({ type: z.literal("content.ready"), botId: BotId, lineId: Id, url: z.string().min(1).max(8_000), ref: ContentRef }),
-  /** A `pin: path` file no longer matches its hash (§9A.3). */
+  /** A `pin: path` file no longer matched its hash (§9A.3 before 2026-12-15; no longer written). */
   z.strictObject({ type: z.literal("content.changed"), id: ContentId }),
   /** The owner made a variant of a content (M2, §9A.2): FEs add it to the reference's `meta.variants`. */
   z.strictObject({ type: z.literal("content.variant"), id: ContentId, variant: ContentVariant }),

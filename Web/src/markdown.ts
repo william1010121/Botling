@@ -134,9 +134,9 @@ let mediaSource: (url: string, line?: string) => string = (url) => url;
  * Where a picture or video is loaded from. The Swift app loads the page from file://, so a file://
  * URL (or a bare absolute path) loads as it is; a host whose page has an origin of its own (the
  * desktop app's botling-chat://chat) maps local ones to a URL it serves. The element's `data-url`
- * keeps the URL the bot wrote. `line`, the chat line showing it, lets the host show the picture as it
- * was when that line was posted, under a URL of its own (a file rewritten at the same path is not the
- * picture an earlier line already loaded).
+ * keeps the URL the bot wrote. `line`, the chat line showing it, gives each line's picture a URL of its
+ * own. Every line shows the file as it is now (no copy is kept, 2026-12-15); a deleted one becomes
+ * 「檔案已刪除」 (media-gone.ts).
  */
 export function setMediaSource(source: (url: string, line?: string) => string): void {
   mediaSource = source;

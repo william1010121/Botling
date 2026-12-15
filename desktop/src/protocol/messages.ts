@@ -206,9 +206,9 @@ export const ContentFound = msg("content.found", {
 export const ContentOpen = msg("content.open", {
   req: ReqId, owner: ServerId, id: LocalContentId, variant: z.string().min(1).max(100), entry: EntryRef,
 });
-/** The stat signature main re-checks before it streams a pinned file (§9A.3). Nanoseconds and inodes as decimal text. */
+/** The stat signature main re-checks before it streams a line's file as it is now (§9A.3). Nanoseconds and inodes as decimal text. */
 export const StatSignature = z.strictObject({ size: z.number().int().nonnegative(), mtimeNs: z.string().regex(/^[0-9]{1,24}$/), ino: z.string().regex(/^[0-9]{1,24}$/) });
-/** One SHA-256 per 1 MiB of a file, as the raw digests one after another in base64 (≤ 5,625 chunks in one frame). */
+/** One SHA-256 per 1 MiB of a file, as the raw digests one after another in base64 (≤ 5,625 chunks in one frame). No longer sent since 2026-12-15. */
 export const ChunkHashes = z.string().max(240_000).regex(/^[A-Za-z0-9+/]*={0,2}$/);
 export const CONTENT_CHUNK_BYTES = 1024 * 1024;
 export const ContentFile = msg("content.file", {

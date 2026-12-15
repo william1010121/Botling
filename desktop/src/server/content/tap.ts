@@ -1,5 +1,5 @@
 // The content index on the event tap (src/server/effects/tap.ts, M1 step 13): a finished line's entry and its content
-// references are written in the same transaction (`noteLine` in the tap's `lineStored` hook); pinning and hashing start
+// references are written in the same transaction (`noteLine` in the tap's `lineStored` hook); `content.ready` is appended
 // once that command committed (`TxScope.afterCommit`).
 import type { Entry } from "../../protocol";
 import type { Db } from "../store";

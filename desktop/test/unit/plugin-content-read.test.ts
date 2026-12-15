@@ -1,7 +1,7 @@
 // M5-08a: Plugin API `content.read(ref, offset, length)` across Web/host/src/api.ts, Core/Plugins, and
 // server/content/plugin-read.ts (local ContentService + peer PeerContent with LOCAL_WINDOW, D69).
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -79,7 +79,7 @@ interface Harness {
   cleanup: () => Promise<void>;
 }
 
-async function createHarness(options: { withContent?: boolean; forcePin?: "path" | "copy" | "clone" } = {}): Promise<Harness> {
+async function createHarness(options: { withContent?: boolean } = {}): Promise<Harness> {
   const root = mkdtempSync(join(tmpdir(), "plugin-content-read-"));
   const dataA = join(root, "server-a");
   const coreDir = tempDir("plugin-content-core");
@@ -92,7 +92,6 @@ async function createHarness(options: { withContent?: boolean; forcePin?: "path"
     store: storeA,
     dataDir: dataA,
     serverId: SERVER_A,
-    ...(options.forcePin ? { pin: { force: options.forcePin } } : {}),
   });
   const realRead = new PluginContentRead({
     serverId: SERVER_A,
@@ -195,8 +194,8 @@ describe("M5-08a: plugin API content.read(ref, offset, length)", () => {
     expect(pastEnd.byteLength).toBe(0);
   });
 
-  it("1b. a local path-pinned file changes on disk -> refused as changed", async () => {
-    const h = await createHarness({ forcePin: "path" });
+  it("1b. the file changes on disk -> the next read gets the bytes as they are now; deleted -> refused", async () => {
+    const h = await createHarness();
     cleanups.push(h.cleanup);
     const data = makeBytes("local-path-pin", 4096);
     const file = join(h.root, "big.mp4");
@@ -206,6 +205,8 @@ describe("M5-08a: plugin API content.read(ref, offset, length)", () => {
 
     expectSameBytes(await h.api.content.read(ref, 0, 512), data.subarray(0, 512));
     truncateSync(file, 100);
+    expectSameBytes(await h.api.content.read(ref, 0, 512), data.subarray(0, 100));
+    unlinkSync(file);
     await expect(h.api.content.read(ref, 0, 512)).rejects.toThrow("That file changed or is no longer there.");
   });
 

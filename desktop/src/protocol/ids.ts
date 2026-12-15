@@ -48,15 +48,18 @@ export const EntryHash = z.string().regex(/^[0-9a-f]{64}$/);
 /** The `prevHash` before the first entry of a stream incarnation. */
 export const GENESIS_HASH = "0".repeat(64);
 
-/** A content id: the SHA-256 of the exact bytes (§9A.2). */
+/**
+ * A content id (§9A.2). Since 2026-12-15 it names a source file, `sha256:` + the SHA-256 of "botling-content-source", NUL
+ * and its real path (server/content/source.ts), never its bytes: nothing may check bytes against it. Older entries hold
+ * ids that were hashes of bytes.
+ */
 export const ContentId = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 /**
- * The id of a pinned version whose hash is not ready yet (local socket only, M1 step 13). A line's `content_refs` are
- * written with its entry, before hashing ends (D44); `content.ready` later moves them to the `sha256:` id. Main may open
- * a pending pin meanwhile: its bytes were fixed when the line finished (a clone or copy), or it is a checked path.
+ * The id of a pinned version whose hash was not ready yet (local socket only, M1 step 13; servers before 2026-12-15).
+ * No server makes one now; an old one still opens through `content_aliases` until the move off kept copies drops it.
  */
 export const PendingContentId = z.string().regex(/^pending:[0-9a-f]{32}$/);
-/** What a local `content.open` may name: a content id, or a pin whose hash is still being taken. */
+/** What a local `content.open` may name: a content id, or an older server's pending id. */
 export const LocalContentId = z.union([ContentId, PendingContentId]);
 
 /** A hybrid logical clock for display order only; no safety rule reads it (§8.1). */

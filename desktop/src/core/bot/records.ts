@@ -1,7 +1,6 @@
 // BotRecords (M7-S46): the bot's chat log, component specs, persistence, unread count, and reactions.
 import { attachmentList, attachmentsFolder, keep } from "../attachments";
 import { applyingReaction, archiveLine, compareReactions, REACTION_PALETTE, type SeenReactions } from "../briefing";
-import { dropLineMedia } from "../chat-media";
 import { parseFeedback } from "../feedback";
 import { PAGE_COMPONENT } from "../page-preview";
 import { RELAY_PREFIX, SUB_BOT_RELAY_PREFIX } from "../prompts";
@@ -18,7 +17,6 @@ import { messageView, union } from "./view-functions";
 
 /** The Bot members used by the chat log. */
 export type RecordsHost = Readonly<Pick<Bot, "shuttingDown" | "emit" | "updated">> & {
-  readonly delivery: Readonly<Pick<Bot["delivery"], "lineMediaStore">>;
   readonly questions: Readonly<Pick<Bot["questions"], "refuseIfClosed">>;
   readonly deliverTo: (...args: Parameters<Bot["deliverTo"]>) => Pick<ReturnType<Bot["deliverTo"]>, "id" | "messageId">;
 };
@@ -232,7 +230,6 @@ export class BotRecords {
     if (at < 0) return;
     this.records.splice(at, 1);
     this.persist();
-    dropLineMedia(this.host.delivery.lineMediaStore, record.id);
     this.host.emit({ type: "message.removed", botId: this.id, messageId: record.id });
   }
 

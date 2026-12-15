@@ -11,7 +11,6 @@ import type { AgentHead, PresetTurnIds, Turn } from "./types";
 /** BotRecords: the chat log, its persistence and reactions. */
 export interface RecordsHost {
   readonly shuttingDown: boolean;
-  readonly delivery: { readonly lineMediaStore: string };
   readonly questions: { refuseIfClosed(): void };
   emit(event: Event): void;
   updated(): void;

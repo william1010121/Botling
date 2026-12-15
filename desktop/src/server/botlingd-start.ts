@@ -372,8 +372,9 @@ export const startContent = Effect.fn("Botlingd.startContent")(function* (s: Con
     setInterval(() => { void later.syncPlugins.get()(); }, PLUGIN_POLL_MS).unref()
   ), "plugin poll", (timer) => clearInterval(timer));
   const recovered = yield* fromPromise(() => content.recover());
-  marks.lap("content recover (hashes files still preparing)");
-  log(`content recovery: ${JSON.stringify(recovered)}`);
+  marks.lap("content recover (rows moved off kept copies)");
+  // The kept copies are removed in the background; the audit line `content: no-pins: removed …` says what was freed.
+  log(`content recovery: ${JSON.stringify({ converted: recovered.converted, gone: recovered.gone })}`);
   exports.start([...opened.entries()].map(([botId, directory]) => ({ botId, directory })));
   marks.lap("2.x exports compared and rewritten");
 });
