@@ -286,7 +286,7 @@ function directory(path: string, create: boolean) {
   return stat;
 }
 
-function projectRoot(folder: string) {
+export function projectRoot(folder: string) {
   if (!isAbsolute(folder)) throw new Error("Expected an absolute project folder.");
   const root = realpathSync.native(folder);
   if (!directory(root, false)) throw new Error("Project folder does not exist.");
@@ -737,10 +737,9 @@ function readCardFile(root: string, id: string, name: string) {
 
 /**
  * The Markdown report with every card it places (null: missing), refused past the limits of report-md.ts. `strict`
- * (attaching) refuses a card file it cannot read; the tab (`strict` false) draws one as missing, and one that would take
- * the report past its total.
+ * (attaching) refuses a card it cannot read; else (the tab, --preview) it is drawn as missing, as is one past the total.
  */
-function readMdReport(root: string, id: string, strict = true) {
+export function readMdReport(root: string, id: string, strict = true) {
   const text = readReportFile(root, id, reportMdName, REPORT_MD_LIMIT);
   if (text === null) return null;
   const names = reportCards(text);
@@ -774,7 +773,7 @@ const cardHash = (text: string) => createHash("sha256").update(text).digest("hex
  */
 export type ReportMd = { format: "md"; md: string; cards: { name: string; hash: string | null }[] };
 
-function ticketOf(root: string, id: string) {
+export function ticketOf(root: string, id: string) {
   const tickets = readStore(root);
   const ticket = tickets ? findTicket(tickets, id) : readTicket(root, idSchema.parse(id));
   if (!ticket) throw new Error("Unknown ticket.");

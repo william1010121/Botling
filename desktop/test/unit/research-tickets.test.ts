@@ -18,6 +18,8 @@ import {
 } from "../../builtin-plugins/botling.tickets/src/store";
 import { ticketState } from "../../builtin-plugins/botling.tickets/src/model";
 import { parseCommand } from "../../builtin-plugins/botling.tickets/src/args";
+import { findChrome, previewPage } from "../../builtin-plugins/botling.tickets/src/preview";
+import { bodyChars, repeatLines, repeatedNumbers, tickValues } from "../../builtin-plugins/botling.tickets/src/report-facts";
 import { reportSections } from "../../builtin-plugins/botling.tickets/src/sections";
 import { reportMarks } from "../../builtin-plugins/botling.tickets/src/qa";
 
@@ -158,6 +160,15 @@ it("reads the CLI's command line and refuses an option that does not belong to t
   expect(parseCommand(["report", "T-01", "--q", "3"]).run).toEqual({ command: "report", id: "T-01", q: 3 });
   expect(parseCommand(["list"]).run).toEqual({ command: "list" });
   expect(parseCommand(["--help"])).toEqual({ project: undefined, help: true });
+  expect(parseCommand(["step", "--help"])).toEqual({ project: undefined, help: true, topic: "step" });
+  expect(parseCommand(["report", "T-01", "--preview"]).run).toEqual({ command: "report", id: "T-01", preview: "dark" });
+  expect(parseCommand(["report", "T-01", "--preview", "--theme", "light"]).run).toEqual({ command: "report", id: "T-01", preview: "light" });
+  for (const [args, message] of [
+    [["step", "T-01", "1/2", "Note", "--preview"], /--preview goes with report/],
+    [["report", "T-01", "--theme", "light"], /--theme goes with report --preview/],
+    [["report", "T-01", "--preview", "--theme", "sepia"], /light or dark/],
+    [["report", "T-01", "--preview", "--q", "2"], /takes no --q/],
+  ] as [string[], RegExp][]) expect(() => parseCommand(args)).toThrow(message);
   const refused: [string[], RegExp][] = [
     [["state", "T-01", "待審視"], /state was removed/],
     [["review", "T-01", "done"], /review was removed/],
@@ -651,4 +662,49 @@ it("only lets the shipped tickets panel place its inline report iframe", () => {
     expect(panelReportNavigation("about:srcdoc", { ...panel, url: `botling-card://page/${token}` }, true, isTicketPanel)).toBe(false);
   }
   expect(panelReportNavigation("https://example.invalid", panel, true, isTicketPanel)).toBe(false);
+});
+
+it("draws report --preview with a Chromium browser it finds (BOTLING_CHROME first), the report inline in the page", () => {
+  const have = (...paths: string[]) => (path: string) => paths.includes(path);
+  expect(findChrome({ BOTLING_CHROME: "/opt/chrome", PATH: "/usr/bin" }, have("/opt/chrome", "/usr/bin/chromium"))).toBe("/opt/chrome");
+  expect(findChrome({ BOTLING_CHROME: "/opt/gone", PATH: "/usr/bin" }, have("/usr/bin/chromium"))).toBeNull();
+  expect(findChrome({ PATH: "/usr/bin:/snap/bin" }, have("/snap/bin/chromium"))).toBe("/snap/bin/chromium");
+  expect(findChrome({ PATH: "/usr/bin" }, have())).toBeNull();
+  // The worker's own text never ends the page's script: every < in the data is escaped, and the drawing script's own too.
+  const page = previewPage("var x = '</script>';", { text: "</script><script>alert(1)</script>", cards: { a: "<b>x</b>" } });
+  expect(page.match(/<\/script>/g)).toHaveLength(2);
+  expect(page).toContain("\\u003c/script>\\u003cscript>alert(1)");
+});
+
+it("prints with report --preview the report's length and the result numbers it shows more than once, with where", () => {
+  const text = [
+    "**v3 is 4.02%** against 5.92%. {#x}",
+    "## Result {#s1}",
+    "",
+    "v3: 4.02% on 2,844 rows; p080 is 25.7%, chunk 512, 1024, on 12/8, 2026-12-08, T-01, `9.99%`, done in 676 ms.",
+    "",
+    '<render file="cards/kpi.html"/>',
+    "",
+    "## Pages {#s2}",
+    "",
+    "p080 again: 25.7%, and (2,844 rows); 676 ms; chunk 512, 1024.",
+    "```",
+    "9.99% in code",
+    "```",
+  ].join("\n");
+  const kpi = "<style>.a{width:4.02%}</style><b>4.02%</b><svg><text>0%</text><text>5%</text><text>10%</text><text>15%</text>"
+    + "<text>2%</text><circle><title>25.7%</title></circle><text>1.6</text><text>1.8</text><text>2.0</text></svg>";
+  // The body: no render lines, ids, Markdown marks or white space.
+  expect(bodyChars("## A {#s1}\n\n**ab** c\n\n<render file=\"cards/x.html\"/>\n- d | e")).toBe(6);
+  // Axis ticks: an even run, written either way.
+  expect([...tickValues(["0%", "5%", "10%", "15%", "4.02%", "1.6", "1.8", "2.0", "2.5"])].sort()).toEqual(["0%", "1.6", "1.8", "10%", "15%", "2.0", "5%"]);
+  const repeats = repeatedNumbers(text, new Map([["kpi", kpi], ["unused", "<b>4.02%</b>"]]));
+  // Ids, dates, settings, bare integers, code, styles, tooltips, ticks and an unplaced card are left out.
+  expect(repeats).toEqual([
+    { value: "4.02%", places: ["top", "s1", "cards/kpi.html"] },
+    { value: "2,844", places: ["s1", "s2"] },
+    { value: "25.7%", places: ["s1", "s2"] },
+    { value: "676", places: ["s1", "s2"] },
+  ]);
+  expect(repeatLines([{ value: "10.1%", places: ["s1", "s2", "s2", "cards/kpi.html"] }])).toEqual(["10.1% — s1, s2 ×2, cards/kpi.html"]);
 });

@@ -4,5 +4,9 @@
   "bundles": [{
     "entry": "builtin-plugins/botling.tickets/src/cli.ts",
     "outfile": "bin/ticket.cjs"
+  }, {
+    "entry": "builtin-plugins/botling.tickets/src/preview-page.ts",
+    "outfile": "bin/preview-page.js",
+    "web": true
   }]
 }

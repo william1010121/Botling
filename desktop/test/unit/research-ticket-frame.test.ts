@@ -12,7 +12,10 @@ import { type ReportMarks, jumpTo, reportDocument, reportFrame } from "../../bui
 import { citeState, reportMarks, sectionTitles } from "../../builtin-plugins/botling.tickets/src/qa";
 import { LABEL_CHARS, LIVE_LINES, ago, drawProgress, left, patchLive, progressOf, shortNote, span } from "../../builtin-plugins/botling.tickets/src/progress";
 import { desktop } from "../helpers";
-import type { LiveReading } from "../../plugin-sdk/live-source";
+import { EXAMPLE_REPORT, helpFor } from "../../builtin-plugins/botling.tickets/src/args";
+import { CARD_LINES, CARD_THEME_VARS } from "../../builtin-plugins/botling.tickets/src/live-card";
+import { CARD_COUNT_LIMIT } from "../../builtin-plugins/botling.tickets/src/report-md";
+import { LIVE_TAIL_BYTES, type LiveReading } from "../../plugin-sdk/live-source";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
@@ -133,16 +136,38 @@ it("keeps the report mounted through progress and topic edits and draws the app 
   } finally { dispose(); }
 });
 
-it("asks the worker for a free-form offline page, with no fixed template and no other plugin's report rules", () => {
+it("teaches one report format (report.md with cards) and leaves each tool's details to its --help", () => {
   const folder = join(desktop, "builtin-plugins", "botling.tickets", "skills", "research-tickets");
-  expect(readdirSync(folder)).toEqual(["SKILL.md"]);
+  expect(readdirSync(folder).sort()).toEqual(["SKILL.md", "example"]);
+  // The example report the guide and report --help point to: its cards are the ones it places, drawn without scripts.
+  const example = join(folder, "example");
+  expect(EXAMPLE_REPORT).toBe(example);
+  const placed = [...readFileSync(join(example, "report.md"), "utf8").matchAll(/^<render file="cards\/([\w-]+\.html)"\/>$/gm)].map(match => match[1]);
+  expect(placed.length).toBeGreaterThan(0);
+  expect(readdirSync(join(example, "cards")).sort()).toEqual([...placed].sort());
+  for (const name of placed) expect(readFileSync(join(example, "cards", name!), "utf8")).not.toMatch(/<script|https?:/i);
   const skill = readFileSync(join(folder, "SKILL.md"), "utf8");
-  expect(skill).toMatch(/Design it freely in your own style/);
-  // Only what the ticket tab needs: the size the store reads, the sandbox's offline rule, the section ids it marks.
-  expect(skill).toContain("128 KiB");
-  expect(skill).toMatch(/no `<script>`/);
-  expect(skill).toMatch(/stable `id`/);
-  expect(skill).not.toMatch(/template|botling\.report|build-report|<details>|caption/i);
+  // What each tool is for, and where its details are.
+  for (const text of ["report.md", '<render file="cards/NAME.html"/>', "{#s1}", "--watch", "--card", "--preview", "step --help", "report --help"]) {
+    expect(skill).toContain(text);
+  }
+  // The older one-page format is still read but no longer taught, and no writing rules (length, tone, order).
+  expect(skill).not.toMatch(/report\.html|no `<script>`|Design it freely|answer first|concise|onData|128 KiB/);
+  expect(skill).not.toMatch(/template|botling\.report|build-report|caption/i);
+  // The details sit in the CLI's help, written from the limits the code holds.
+  expect(helpFor("step")).toContain("botling.onData(fn)");
+  expect(helpFor("step")).toContain(`last ${CARD_LINES} lines`);
+  expect(helpFor("step")).toContain(`${LIVE_TAIL_BYTES / 1024} KB`);
+  for (const name of CARD_THEME_VARS) expect(helpFor("step")).toContain(name);
+  expect(helpFor("report")).toContain('<render file="cards/NAME.html"/>');
+  expect(helpFor("report")).toContain(`${CARD_COUNT_LIMIT} cards`);
+  expect(helpFor("report")).toMatch(/--preview draws the saved report\.md[\s\S]*728 px wide/);
+  expect(helpFor("report")).not.toMatch(/360/);
+  expect(helpFor("report")).toContain(`${EXAMPLE_REPORT}/report.md`);
+  expect(skill).toContain("`example/report.md` beside this guide");
+  for (const name of ["--fg", "--c1", "--grid"]) expect(helpFor("report")).toContain(name);
+  expect(helpFor()).toContain("step --help");
+  expect(helpFor("list")).toBe(helpFor());
 });
 
 const AT = "2026-12-12T00:03:00Z";
