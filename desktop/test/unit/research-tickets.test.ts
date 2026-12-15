@@ -294,11 +294,12 @@ it("keeps one revision while a question is open, and marks a section saved again
 
 it("converts a ticket of the format before: Q1 answered only once it left 規劃中, 已解 only when every reply was done", () => {
   const at = "2026-12-12T00:01:00.000Z";
-  const base = { id: "T-01", requestId: randomUUID(), text: "μ", type: "不懂的問題", parentId: null, judgement: false, topic: "待歸類",
-    steps: [], assigned: null, reportPath: null, delivery: "sent", createdAt: at, updatedAt: at };
-  const reply = (stage: string) => ({ requestId: randomUUID(), text: "走 A", at, delivery: "sent", stage, from: "待審視", to: null,
-    answer: stage === "done" ? "好" : null, added: [], changed: [], updatedAt: at });
-  const convert = (values: object) => fromLegacy({ ...base, ...values } as Legacy);
+  type Reply = NonNullable<Legacy["reviews"]>[number];
+  const base: Omit<Legacy, "state"> = { id: "T-01", requestId: randomUUID(), text: "μ", type: "不懂的問題", parentId: null,
+    judgement: false, topic: "待歸類", steps: [], assigned: null, reportPath: null, delivery: "sent", createdAt: at, updatedAt: at };
+  const reply = (stage: Reply["stage"]): Reply => ({ requestId: randomUUID(), text: "走 A", at, delivery: "sent", stage, from: "待審視",
+    to: null, answer: stage === "done" ? "好" : null, added: [], changed: [], updatedAt: at });
+  const convert = (values: Pick<Legacy, "state"> & Partial<Legacy>) => fromLegacy({ ...base, ...values });
   const planned = convert({ state: "規劃中", reviews: [reply("done")] });
   expect(planned.answer).toBeNull();
   expect(ticketState(planned)).toBe("執行中");
