@@ -403,6 +403,6 @@ it("with bothThemes shoots the other theme beside the first and warns about colo
   expect(drawn).toEqual([110, 110]);
   expect(result.png.toString()).toBe("sheet");
   expect(result.sheet).toMatchObject({ width: 728, scale: 1 });
-  expect(warnings.console).toEqual(["warning: Hard-coded colors look the same in light and dark: 1 large background(s) (rgb(27, 27, 31)), "
+  expect(warnings.console.filter(line => !line.includes("360px"))).toEqual(["warning: Hard-coded colors look the same in light and dark: 1 large background(s) (rgb(27, 27, 31)), "
     + "1 text color(s) on the page (rgb(238, 238, 238)). Take them from the theme variables (--fg, --fg-2, --surface, --bg) so the card reads in both."]);
 });

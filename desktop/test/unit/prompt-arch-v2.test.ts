@@ -220,7 +220,7 @@ describe("what the sections say", () => {
 
   it("<reply> uses natural Markdown guidance with <choices> and no retired <card>, 3-sentence, or plain-prose rules", () => {
     const reply = section("reply");
-    expect(reply).toContain("Write naturally in Markdown (headings, lists, tables, code blocks; conclusion first for longer answers");
+    expect(reply).toContain("Write naturally in Markdown (headings, lists, tables unless an app note asks for visual replies, code blocks; conclusion first for longer answers");
     expect(reply).toContain("<choices>");
     expect(reply).toContain("Waiting on you");
     expect(reply).not.toContain("<card");

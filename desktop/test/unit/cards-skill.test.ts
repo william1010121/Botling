@@ -21,7 +21,7 @@ import type { DesktopLayer, SlotEntry } from "../../src/core/prompt-arch/types";
 import { withPluginSlots } from "../../src/core/prompts";
 import type { Engine } from "../../src/core/heads";
 
-const EXPECTED_SLOT_LINE = "Custom chat cards, interactive components, or Board dashboards: when the user asks for one, or a component on your list already fits a status or progress update; load the cards skill (botling.cards) before using <show>, <component>, or <suggest-component>.";
+const EXPECTED_SLOT_LINE = "Custom chat cards, interactive components, or Board dashboards: when the user asks for one, or a listed component fits a status or progress update; load the cards skill (botling.cards) before <show>, <component>, or <suggest-component>.";
 
 let built = "";
 beforeAll(async () => {
