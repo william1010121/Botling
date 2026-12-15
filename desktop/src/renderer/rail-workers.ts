@@ -13,7 +13,7 @@ import { formatDuration } from "../contract/duration";
 import { workerRowsOf } from "./worker-panel";
 
 export const RAIL_WORKERS_AT_MOST = 3;
-/** A job with this many workers (or more) opens the worker overview page when clicked, instead of unfolding in the column. */
+/** A job with this many workers (or more) shows one segmented bar instead of a dot per worker, and "done of" in its count. */
 export const RAIL_JOB_MANY = 4;
 
 export type Lang = "en" | "zh-Hant";
@@ -187,9 +187,7 @@ const WORDS = {
     ran: (t: string) => `ran ${t}`,
     fold: (name: string) => `Fold ${name}’s workers`, unfold: (name: string, n: number) => `Show ${name}’s ${n} worker${n === 1 ? "" : "s"}`,
     unread: (n: number) => `${n} finished, not viewed yet`, failedCount: (n: number) => `${n} failed`, workers: (n: number) => `${n} worker${n === 1 ? "" : "s"}`, sep: " · ",
-    doneOf: (done: number, n: number) => `${done}/${n} done`, overview: "Worker overview",
-    overviewOf: (title: string, n: number) => `Overview of ${title}: all ${n} workers`, overviewAll: (n: number) => `Overview of all ${n} workers`,
-    expandJob: (n: number) => `Unfold its ${n} workers here`,
+    doneOf: (done: number, n: number) => `${done}/${n} done`,
     openJob: (title: string, n: number) => `Show the ${n} workers of ${title}`, closeJob: (title: string) => `Fold ${title}`,
     ofSubBot: (name: string) => `of the sub bot ${name}`, moreLabel: (name: string, n: number) => `Show ${n} more of ${name}’s workers`,
   },
@@ -200,9 +198,7 @@ const WORDS = {
     ran: (t: string) => `跑了 ${t}`,
     fold: (name: string) => `折起 ${name} 的 worker`, unfold: (name: string, n: number) => `展開 ${name} 的 ${n} 個 worker`,
     unread: (n: number) => `${n} 個做完還沒看`, failedCount: (n: number) => `${n} 失敗`, workers: (n: number) => `${n} 個`, sep: "・",
-    doneOf: (done: number, n: number) => `${done}/${n} 做完`, overview: "Worker 統整",
-    overviewOf: (title: string, n: number) => `${title} 的統整頁：一次看 ${n} 個 worker`, overviewAll: (n: number) => `統整頁：一次看全部 ${n} 個 worker`,
-    expandJob: (n: number) => `在這裡展開 ${n} 個 worker`,
+    doneOf: (done: number, n: number) => `${done}/${n} 做完`,
     openJob: (title: string, n: number) => `展開 ${title} 的 ${n} 個 worker`, closeJob: (title: string) => `收合 ${title}`,
     ofSubBot: (name: string) => `sub bot ${name} 的`, moreLabel: (name: string, n: number) => `顯示 ${name} 其餘 ${n} 個 worker`,
   },
@@ -226,10 +222,10 @@ export function railJobMeta(job: RailJob, now: number, lang: string | null | und
   return [parts.failed, parts.rest].filter(Boolean).join(railWords(lang).sep);
 }
 
-/** A job with many workers: its click opens the overview page. */
+/** A job with many workers: one segmented bar in the column, and "done of" in its count. */
 export const railJobMany = (job: Pick<RailJob, "members">): boolean => job.members.length >= RAIL_JOB_MANY;
 
-/** How many of a job's workers are in each state (the column's progress bar and the overview's summary). */
+/** How many of a job's workers are in each state (the column's progress bar). */
 export function railJobCounts(members: readonly Pick<RailWorkerItem, "state">[]): Record<RailWorkerState, number> {
   const counts: Record<RailWorkerState, number> = { running: 0, done: 0, failed: 0, stopped: 0 };
   for (const item of members) counts[item.state] += 1;

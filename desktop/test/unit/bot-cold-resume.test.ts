@@ -47,6 +47,7 @@ import { CACHE_TTL_MS, WARM_WINDOW_MS } from "../../src/core/network-resume";
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
 import { CodexThreads } from "../../src/core/agent/codex";
+import { ENGINE_CAPABILITIES } from "../../src/core/agent/capabilities";
 import * as processTree from "../../src/core/process/kill-tree";
 import { tempDir } from "../helpers";
 
@@ -63,9 +64,9 @@ async function waitFor(what: string, ok: () => unknown) {
   throw new Error(`gave up waiting for ${what}`);
 }
 
-function rig(engine: "claude" | "codex" = "claude", sameFolder?: string, extra: Partial<BotOptions> = {}) {
+function rig(engine: "claude" | "codex" | "agy" = "claude", sameFolder?: string, extra: Partial<BotOptions> = {}, settings: Record<string, unknown> = {}) {
   const folder = sameFolder ?? tempDir("bot-cold-resume"), profile = mainProfile(folder); mkdirSync(profile.storeDir, { recursive: true });
-  writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine, model: "m", agyModel: "m", heads: { engines: [engine], answerWith: engine, codexModel: "m" } }));
+  writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine, model: "m", agyModel: "m", heads: { engines: [engine], answerWith: engine, codexModel: "m" }, ...settings }));
   const b = new Bot({ profile, deferStartup: true, ledger: { record() {}, forget() {} } as any,
     headConfig(_p, c) { return { ...c, command: "/never-spawn", cwd: folder, allowedTools: [] }; },
     agyConfig(_p, c) { return { ...c, transport: "acp", command: "/never-spawn" }; },
@@ -122,7 +123,8 @@ describe("the sleep after a restart's recovery", () => {
     expect(r.peek.briefing).toBe(false);
   });
 
-  it("Codex keeps its thread through a sleep after a restart's recovery (unchanged)", async () => {
+  // An expected exit that is no idle sleep (an engine switch, a cancel): unchanged. A sleep ends it now (the per-engine block below).
+  it("Codex keeps its thread through an expected exit that is no sleep during a restart's recovery", async () => {
     const r = rig("codex");
     r.peek.ensureHead();
     r.peek.session = { sessionId: randomUUID(), started: true };
@@ -225,13 +227,20 @@ describe("what counts as a model call", () => {
     });
   }
 
-  it("Codex never records one (its cache is not this rule's)", async () => {
-    const r = rig("codex");
-    r.peek.ensureHead();
-    await flush();
-    try { r.peek.onItem(fixture.heads[0], { kind: "assistantText", text: "hello" }); } catch { /* ignored */ }
-    expect(r.peek.headRun.lastModelAt).toBeNull();
-  });
+  // User decision 2026-12-15: Codex and Antigravity keep the same clock (their workers' items come through onWorkerOutput, not here).
+  for (const engine of ["codex", "agy"] as const) {
+    it(`${engine} records its coordinator's model call too, and an init still is none`, async () => {
+      const r = rig(engine);
+      r.peek.ensureHead();
+      await flush();
+      r.peek.headRun.setModelClock(null);
+      try { r.peek.onItem(fixture.heads[0], { kind: "init", sessionId: r.peek.session.sessionId }); } catch { /* ignored */ }
+      expect(r.peek.headRun.lastModelAt).toBeNull();
+      const before = Date.now();
+      try { r.peek.onItem(fixture.heads[0], { kind: "assistantText", text: "hello" }); } catch { /* ignored */ }
+      expect(r.peek.headRun.lastModelAt).toBeGreaterThanOrEqual(before);
+    });
+  }
 });
 
 // Item 1 of the invariant review (a Claude session is never reused once its prompt cache is past its TTL): the check sits where a new
@@ -553,4 +562,348 @@ it.each(["agy", "codex"] as const)("passes the filtered inventory to a cross-eng
   await core.handoff(adapter, { instructions: "Plugin work" }, { plugin: "demo", hash: "abcd1234" });
   expect(fixture.heads[0]!.config.extraTools).toEqual(tabs);
   expect(fixture.heads[1]!.config.extraTools).toEqual([]);
+});
+
+// User decision 2026-12-15 ("理論上他們就要是一樣的"): Codex and Antigravity heads start a new session after idle exactly as Claude's do.
+// Seen before it: the botling bot's Antigravity head had resumed one conversation since 2026-11-18 (2,800+ steps, ~62k input tokens a
+// call with 0 cache read), because agy kept its conversation through every sleep and the flag (then promptCacheWindow, now
+// idleSessionEnds) was Claude's only.
+describe("Codex and Antigravity: a new session after idle, the same rule as Claude's", () => {
+  const MIN = 60_000;
+  const T0 = Date.UTC(2026, 11, 15, 9, 0, 0);
+  const at = (minutes: number) => vi.setSystemTime(new Date(T0 + minutes * MIN));
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** A ledger record of one of the session's head-hosted workers (only the fields `sessionHoldsWork` reads matter). */
+  function worker(owner: string, status: string, report = "none", more: Record<string, unknown> = {}) {
+    return { v: 3, id: randomUUID(), engine: "codex", adapter: "codex-thread", name: "w", instructions: "x", type: null, ownerSessionId: owner, run: 1,
+      status, report: { state: report, text: null, status: null, attempts: 0 }, conversationId: null, processes: [], createdAt: 0, runStartedAt: 0,
+      endedAt: null, engineData: {}, ...more };
+  }
+
+  for (const engine of ["codex", "agy"] as const) {
+    describe(engine, () => {
+      /** A started session of `engine` with no head (as after a restart for a setting), its last model call `agoMs` ago. */
+      async function asleep(agoMs: number | null) {
+        const r = rig(engine);
+        await answered(r);
+        fixture.heads[0].running = false;
+        r.peek.headRun.detach();
+        const id = r.peek.session.sessionId;
+        r.peek.headRun.setModelClock(agoMs === null ? null : Date.now() - agoMs);
+        r.peek.briefing = false;
+        return { r, id };
+      }
+      const nextHead = async (r: ReturnType<typeof rig>, words: string) => {
+        r.b.send(words);
+        await waitFor("the message to reach the next head", () => fixture.heads[1]?.sent.length === 1);
+        return fixture.heads[1];
+      };
+
+      it("idle past the warm window: the next wake starts a new session with the wake briefing, not the old one", async () => {
+        const { r, id } = await asleep(WARM_WINDOW_MS + MIN);
+        const head = await nextHead(r, "after an hour");
+        expect(head.config.resume).toBe(false);
+        expect(head.config.sessionId).not.toBe(id);
+        expect(r.peek.briefing).toBe(false);
+        expect(r.peek.headRun.sessionHoldsWork()).toBe(false);
+      });
+
+      it("inside the warm window: the same session is resumed", async () => {
+        const { r, id } = await asleep(10 * MIN);
+        const head = await nextHead(r, "soon after");
+        expect(head.config.resume).toBe(true);
+        expect(head.config.sessionId).toBe(id);
+      });
+
+      it("a session handed over by a restart (a cut-off turn) is resumed past the warm window, inside the TTL", async () => {
+        const { r, id } = await asleep(WARM_WINDOW_MS + 5 * MIN);
+        r.peek.headRun.adoptedAs(true);
+        const head = await nextHead(r, "the cut-off turn goes on");
+        expect(head.config.resume).toBe(true);
+        expect(head.config.sessionId).toBe(id);
+      });
+
+      it("a handed-over session past the TTL starts afresh too", async () => {
+        const { r, id } = await asleep(CACHE_TTL_MS + MIN);
+        r.peek.headRun.adoptedAs(true);
+        const head = await nextHead(r, "long after the handover");
+        expect(head.config.resume).toBe(false);
+        expect(head.config.sessionId).not.toBe(id);
+      });
+
+      it("unknown age (a session from before its clock was kept): nothing is forced", async () => {
+        const { r, id } = await asleep(null);
+        const head = await nextHead(r, "unknown age");
+        expect(head.config.resume).toBe(true);
+        expect(head.config.sessionId).toBe(id);
+      });
+
+      it("a cold session one of whose head-hosted workers is still at work is resumed (a new one could not reach it)", async () => {
+        const { r, id } = await asleep(CACHE_TTL_MS + MIN);
+        r.peek.workers.workerViews.set("w", worker(id.toUpperCase(), "running"));
+        const head = await nextHead(r, "while it works");
+        expect(head.config.resume).toBe(true);
+        expect(head.config.sessionId).toBe(id);
+      });
+
+      it("another conversation's worker at work holds nothing: the cold session still starts afresh", async () => {
+        const { r, id } = await asleep(WARM_WINDOW_MS + MIN);
+        r.peek.workers.workerViews.set("w", worker(randomUUID(), "running"));
+        const head = await nextHead(r, "after an hour");
+        expect(head.config.resume).toBe(false);
+        expect(head.config.sessionId).not.toBe(id);
+      });
+
+      it("a head still running past the TTL is ended, and the message goes to a new session", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] }); at(0);
+        const r = rig(engine);
+        await answered(r);
+        // The live transition (an item with no turn open would be the head speaking on its own; onItem's stamp is tested above).
+        r.peek.headRun.modelCalled();
+        expect(r.peek.headRun.lastModelAt).toBe(T0);
+        const id = r.peek.session.sessionId;
+        at(CACHE_TTL_MS / MIN + 1);
+        const head = await nextHead(r, "after a long idle");
+        expect(fixture.heads[0].running).toBe(false);
+        expect(head.config.resume).toBe(false);
+        expect(head.config.sessionId).not.toBe(id);
+        expect(head.sent[0]).toContain("after a long idle");
+      });
+
+      it("a running head with workers pending is not cut off for a cold cache", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] }); at(0);
+        const r = rig(engine);
+        await answered(r);
+        r.peek.headRun.modelCalled();
+        r.peek.managedPending = true;
+        at(CACHE_TTL_MS / MIN + 1);
+        r.b.send("while it works");
+        await waitFor("the message to reach the same head", () => fixture.heads[0].sent.length === 2);
+        expect(fixture.heads.length).toBe(1);
+        expect(fixture.heads[0].running).toBe(true);
+      });
+
+      it("an idle sleep ends the session: the next wake is new even inside the warm window", async () => {
+        const r = rig(engine);
+        await answered(r);
+        const id = r.peek.session.sessionId;
+        r.peek.headRun.modelCalled();
+        await r.b.sleep({ tidyMs: 0 });
+        expect(r.peek.session.started).toBe(false);
+        expect(r.peek.briefing).toBe(true);
+        expect(r.peek.headRun.lastModelAt).toBeNull();
+        const head = await nextHead(r, "woken soon after");
+        expect(head.config.resume).toBe(false);
+        expect(head.config.sessionId).not.toBe(id);
+      });
+
+      it("a sleep during a restart's recovery ends the session too, and the recovery with it", async () => {
+        const r = rig(engine);
+        await answered(r);
+        const id = r.peek.session.sessionId;
+        r.peek.restarts.recoveryStarted();
+        await r.b.sleep({ tidyMs: 0 });
+        expect(r.peek.session.sessionId).not.toBe(id);
+        expect(r.peek.session.started).toBe(false);
+        expect(r.peek.restartRecovery).toBe(false);
+      });
+    });
+  }
+
+  describe("Antigravity's saved conversation", () => {
+    it("an idle sleep forgets it (agyConversation), and the next start is a new conversation", async () => {
+      const r = rig("agy");
+      await answered(r);
+      const id = r.peek.session.sessionId;
+      expect(r.peek.store.loadSettings().agyConversation).toBe(id);
+      await r.b.sleep({ tidyMs: 0 });
+      expect(r.peek.store.loadSettings().agyConversation).toBeUndefined();
+    });
+
+    it("a sleep while one of its workers still owes a report keeps the conversation (its report is reached only there)", async () => {
+      const r = rig("agy");
+      await answered(r);
+      const id = r.peek.session.sessionId;
+      r.peek.workers.workerViews.set("w", worker(id, "done", "pending"));
+      await r.b.sleep({ tidyMs: 0 });
+      expect(r.peek.session).toMatchObject({ sessionId: id, started: true });
+      expect(r.peek.briefing).toBe(false);
+      expect(r.peek.store.loadSettings().agyConversation).toBe(id);
+    });
+
+    it("an exit reported after sleep() stopped waiting (ACP's exit deadline) still ends the conversation", async () => {
+      const r = rig("agy");
+      await answered(r);
+      const id = r.peek.session.sessionId;
+      const h = fixture.heads[0];
+      // ACP: `running` stays true until reportExit, which may come after `terminate` has returned (ACP_EXIT_DEADLINE_MS).
+      h.finish = () => {};
+      await r.b.sleep({ tidyMs: 0 });
+      expect(h.running).toBe(true);
+      expect(r.peek.session).toMatchObject({ sessionId: id, started: true });
+      h.running = false;
+      h.handlers.onExit({ code: 0, signal: null, stderr: "", expected: true, silent: true });
+      expect(r.peek.session.sessionId).not.toBe(id);
+      expect(r.peek.session.started).toBe(false);
+      expect(r.peek.briefing).toBe(true);
+      expect(r.peek.store.loadSettings().agyConversation).toBeUndefined();
+      // The mark went with that exit: nothing is left for a later head.
+      expect(r.peek.headRun.takeSlept(h)).toBe(false);
+    });
+
+    it("an engine without idleSessionEnds keeps its conversation through an idle sleep, where onExit always kept it", async () => {
+      const r = rig("agy");
+      await answered(r);
+      const id = r.peek.session.sessionId;
+      ENGINE_CAPABILITIES.agy.idleSessionEnds = false;
+      try { await r.b.sleep({ tidyMs: 0 }); } finally { ENGINE_CAPABILITIES.agy.idleSessionEnds = true; }
+      expect(r.peek.session).toMatchObject({ sessionId: id, started: true });
+      expect(r.peek.briefing).toBe(false);
+      expect(r.peek.store.loadSettings().agyConversation).toBe(id);
+    });
+
+    it("a quit is no sleep: the conversation is kept for the next app start (its age decides there)", async () => {
+      const r = rig("agy", undefined, { quitTidyMs: 30 });
+      await answered(r);
+      const id = r.peek.session.sessionId;
+      await r.b.shutdown();
+      expect(r.peek.store.loadSettings().agyConversation).toBe(id);
+      expect(r.peek.session).toMatchObject({ sessionId: id, started: true });
+    });
+
+    /** A new core reading a conversation saved in bot.json, and head.json written for `headFor` with its clock `agoMs` ago. */
+    async function reopened(agoMs: number, headFor?: string) {
+      const saved = randomUUID();
+      const first = rig("agy");
+      await first.b.shutdown({ tidy: false });
+      first.peek.store.saveHead({ sessionId: headFor ?? saved, started: true, lastModelAt: Date.now() - agoMs });
+      fixture.heads.length = 0;
+      return { r: rig("agy", first.folder, {}, { agyConversation: saved }), saved };
+    }
+
+    it("the app starts on a conversation idle past the warm window: its clock comes from head.json, the first wake is new", async () => {
+      const { r, saved } = await reopened(3 * 60 * MIN);
+      expect(r.peek.session).toMatchObject({ sessionId: saved, started: true });
+      expect(r.peek.headRun.lastModelAt).toBeLessThan(Date.now() - WARM_WINDOW_MS);
+      r.b.send("the next morning");
+      await waitFor("the message to reach a head", () => fixture.heads[0]?.sent.length === 1);
+      expect(fixture.heads[0].config.resume).toBe(false);
+      expect(fixture.heads[0].config.sessionId).not.toBe(saved);
+      expect(r.peek.store.loadSettings().agyConversation).not.toBe(saved);
+    });
+
+    it("the app starts inside the warm window: the saved conversation is resumed", async () => {
+      const { r, saved } = await reopened(5 * MIN);
+      r.b.send("right after a relaunch");
+      await waitFor("the message to reach a head", () => fixture.heads[0]?.sent.length === 1);
+      expect(fixture.heads[0].config.resume).toBe(true);
+      expect(fixture.heads[0].config.sessionId).toBe(saved);
+    });
+
+    it("head.json of another conversation lends it no clock: unknown age, resumed as before", async () => {
+      const { r, saved } = await reopened(3 * 60 * MIN, randomUUID());
+      expect(r.peek.headRun.lastModelAt).toBeNull();
+      r.b.send("unknown age");
+      await waitFor("the message to reach a head", () => fixture.heads[0]?.sent.length === 1);
+      expect(fixture.heads[0].config.resume).toBe(true);
+      expect(fixture.heads[0].config.sessionId).toBe(saved);
+    });
+  });
+
+  // Each holding rule of `sessionHoldsWork`, and each CS-19 shortcut it names (a delivered or unresolved report and a crash's
+  // interruption hold nothing), on a cold session (past the TTL) of a head-hosted engine.
+  describe("sessionHoldsWork (what keeps a cold Codex or Antigravity session)", () => {
+    async function cold(engine: "codex" | "agy" | "claude" = "codex") {
+      vi.useFakeTimers({ toFake: ["Date"] }); at(0);
+      const r = rig(engine);
+      await answered(r);
+      r.peek.headRun.modelCalled();
+      at(CACHE_TTL_MS / MIN + 1);
+      return { r, id: r.peek.session.sessionId as string };
+    }
+    const cases: [string, (id: string) => Record<string, unknown>, boolean][] = [
+      ["a worker at work", (id) => worker(id, "running"), true],
+      ["a worker made but not started", (id) => worker(id, "new"), true],
+      ["a report waiting to be taken", (id) => worker(id, "done", "pending"), true],
+      ["a report being handed over", (id) => worker(id, "failed", "dispatching"), true],
+      ["a report already delivered (checkpoint decision pending)", (id) => worker(id, "done", "delivered"), false],
+      ["an unresolved report", (id) => worker(id, "done", "unresolved"), false],
+      ["an acknowledged report", (id) => worker(id, "done", "acknowledged"), false],
+      ["a worker a crash interrupted", (id) => worker(id, "interrupted", "none", { interruptedBy: "crash", endedAt: T0 }), false],
+    ];
+    for (const [name, make, holds] of cases) {
+      it(`${name}: ${holds ? "holds the session" : "holds nothing"}`, async () => {
+        const { r, id } = await cold();
+        expect(r.peek.headRun.cacheCold()).toBe(true);
+        r.peek.workers.workerViews.set("w", make(id));
+        expect(r.peek.headRun.sessionHoldsWork()).toBe(holds);
+        expect(r.peek.headRun.cacheCold()).toBe(!holds);
+      });
+    }
+
+    it("a worker the restart interrupted holds the session until a head takes the restart's hand-over", async () => {
+      const { r, id } = await cold();
+      r.peek.workers.workerViews.set("w", worker(id, "interrupted", "none", { interruptedBy: "restart", endedAt: T0 + 2 * MIN }));
+      expect(r.peek.headRun.sessionHoldsWork()).toBe(false);
+      r.peek.restarts.restartAdopted(undefined, T0 + MIN, undefined);
+      expect(r.peek.headRun.sessionHoldsWork()).toBe(true);
+      // One the restart did not interrupt (ended before it) holds nothing.
+      r.peek.restarts.restartAdopted(undefined, T0 + 3 * MIN, undefined);
+      expect(r.peek.headRun.sessionHoldsWork()).toBe(false);
+      r.peek.restarts.restartAdopted(undefined, T0 + MIN, undefined);
+      r.peek.restarts.restartResumed();
+      expect(r.peek.headRun.sessionHoldsWork()).toBe(false);
+    });
+
+    it("a worker a crash interrupted after the restart holds nothing, while the same record interrupted by the restart does", async () => {
+      const { r, id } = await cold();
+      // The restart's hand-over is still waiting, and the worker ended after it: only the cause tells the two apart.
+      r.peek.restarts.restartAdopted(undefined, T0 - MIN, undefined);
+      r.peek.workers.workerViews.set("w", worker(id, "interrupted", "none", { interruptedBy: "crash", endedAt: T0 }));
+      expect(r.peek.headRun.sessionHoldsWork()).toBe(false);
+      expect(r.peek.headRun.cacheCold()).toBe(true);
+      r.peek.workers.workerViews.set("w", worker(id, "interrupted", "none", { interruptedBy: "restart", endedAt: T0 }));
+      expect(r.peek.headRun.sessionHoldsWork()).toBe(true);
+    });
+
+    it("the coordinator's own turn the restart cut off holds the session until a head takes the hand-over", async () => {
+      const { r } = await cold();
+      r.peek.restarts.restartAdopted(undefined, undefined, "turn-1");
+      expect(r.peek.headRun.sessionHoldsWork()).toBe(true);
+      expect(r.peek.headRun.cacheCold()).toBe(false);
+      r.peek.restarts.restartResumed();
+      expect(r.peek.headRun.sessionHoldsWork()).toBe(false);
+      expect(r.peek.headRun.cacheCold()).toBe(true);
+    });
+
+    it("a cold Codex thread with the restart's cut-off turn is resumed with that turn, not replaced by a new thread", async () => {
+      const { r, id } = await cold();
+      fixture.heads[0].running = false;
+      r.peek.headRun.detach();
+      r.peek.restarts.restartAdopted(undefined, undefined, "turn-1");
+      r.b.send("after the restart");
+      await waitFor("the message to reach the next head", () => fixture.heads[1]?.sent.length === 1);
+      expect(fixture.heads[1].config.resume).toBe(true);
+      expect(fixture.heads[1].config.sessionId).toBe(id);
+      expect(fixture.heads[1].config.restartTurn).toBe("turn-1");
+    });
+
+    it("the old restart journal's hand-over holds it only while a worker there was at work or owed its report", async () => {
+      const { r } = await cold();
+      r.peek.restarts.restartAdopted([{ wasActive: false, reportPending: false }], undefined, undefined);
+      expect(r.peek.headRun.sessionHoldsWork()).toBe(false);
+      r.peek.restarts.restartAdopted([{ wasActive: true, reportPending: false }], undefined, undefined);
+      expect(r.peek.headRun.sessionHoldsWork()).toBe(true);
+      r.peek.restarts.restartAdopted([{ wasActive: false, reportPending: true }], undefined, undefined);
+      expect(r.peek.headRun.sessionHoldsWork()).toBe(true);
+    });
+
+    it("Claude's workers are their own processes, seen from any session: they hold nothing", async () => {
+      const { r, id } = await cold("claude");
+      r.peek.workers.workerViews.set("w", worker(id, "running"));
+      expect(r.peek.headRun.sessionHoldsWork()).toBe(false);
+      expect(r.peek.headRun.cacheCold()).toBe(true);
+    });
+  });
 });
