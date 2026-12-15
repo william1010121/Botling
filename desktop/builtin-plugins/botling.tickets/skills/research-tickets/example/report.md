@@ -1,13 +1,13 @@
 ## 結論 {#s1}
 
-**asr-b 比 asr-a 好，但電話錄音沒有進步。** 100 段中有 71 段變好；電話的退步，幾乎都來自 3 段。
+**1e-4 最好，但後段已經過擬合，應該在最低點停下；3e-4 中途發散。**
 
-<render file="cards/per-recording.html"/>
+<render file="cards/val-loss.html"/>
 
-## 錯字從哪裡來 {#s2}
+## 3e-4 為什麼發散 {#s2}
 
-會議錄音的詞只佔 18%，錯字卻佔了 40–47%。不過電話的錯字比例從 22% 升到 31%，這跟上面看到的 3 段退步有關：
+不是一下子爆掉：梯度在 loss 還在下降時就開始變大，幾百步後 loss 才跟著壞掉。1e-4 的梯度一直平穩。
 
-<render file="cards/error-sources.html"/>
+<render file="cards/before-divergence.html"/>
 
-**下一步：** 人工聽 c072、c079、c068 這 3 段的原音檔。
+**下一步：** 3e-4 加上梯度裁剪重跑一次。發散之前它的 val loss 一度低於 2e-4，可能比 1e-4 更快到同樣的水準。
