@@ -5,7 +5,7 @@
 // notice while sending); a decision tapped twice goes out once; two tabs keep their records apart and settle one once;
 // a refusal reads in the page's words; a message may be sent again only under its own key. Phone UI: each chat has its
 // own composer (a retired one's late events write and send nothing; words come back only to their own chat; a removed
-// host's never come back); composing blocks sending and says so; background reads at most once a second (fake clock);
+// host's never come back); refusals from the relay mark the device revoked only after at least three over at least 10 s; composing blocks sending and says so; background reads at most once a second (fake clock);
 // unchanged lines are not rebuilt; a line in view stays put when lines above it go (laid-out rows of 100 px); the page
 // follows the visual viewport; the shortcuts are Ctrl/Cmd+Enter. Without notices (a bot never opened, an open chat
 // the agent no longer follows): while the page is visible, each live host's bot list is read again `syncMs` after its
@@ -18,6 +18,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RemoteApp, type AppDeps, type RemoteChat } from "../../web-remote/src/app";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
+import { HostConnection as LiveConnection, type ConnState } from "../../web-remote/src/client";
 import { localLock, MemoryKeyValue, PageStore, type KeyValue, type LockFn } from "../../web-remote/src/store";
 
 interface Sent { op: string; args: Record<string, unknown>; answer: (result: CallResult) => void }
@@ -940,6 +941,60 @@ describe("remote v1 page: catching up without notices", () => {
       expect(lists()).toEqual([4, 5]);
       expect(one.ops("chat.read")).toHaveLength(studioReads);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+/** A WebSocket the test drives by hand: each `new` is one connection attempt. */
+class FakeSocket {
+  static made: FakeSocket[] = [];
+  private readonly handlers = new Map<string, Array<(event: { data?: unknown }) => void>>();
+  constructor(readonly url: string) { FakeSocket.made.push(this); }
+  addEventListener(type: string, handler: (event: { data?: unknown }) => void): void {
+    this.handlers.set(type, [...(this.handlers.get(type) ?? []), handler]);
+  }
+  send(): void {}
+  close(): void {}
+  emit(type: string, data?: unknown): void { for (const handler of this.handlers.get(type) ?? []) handler({ data }); }
+}
+
+describe("remote v1 page: relay refusals", () => {
+  it("quick refusals (a relay restarting) only reconnect; refusals over at least 10 s mark the device revoked", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    FakeSocket.made = [];
+    const states: ConnState[] = [];
+    const conn = new LiveConnection(pairing, { url: "ws://relay/ws", backoffMs: [100], onState: (state) => states.push(state) });
+    /** The relay refuses the newest attempt and closes it; the page waits out its backoff (≤ 100 ms) and tries again. */
+    const refuse = () => {
+      const socket = FakeSocket.made.at(-1)!;
+      socket.emit("message", JSON.stringify({ t: "error", code: "denied" }));
+      socket.emit("close");
+      vi.advanceTimersByTime(100);
+    };
+    try {
+      conn.start();
+      for (let i = 0; i < 5; i++) refuse();
+      expect(conn.connState).not.toBe("revoked");
+      expect(FakeSocket.made).toHaveLength(6);
+      vi.advanceTimersByTime(5_000);
+      // A join that goes through starts the run over: the refusals before it no longer count toward the 10 s.
+      FakeSocket.made.at(-1)!.emit("message", JSON.stringify({ t: "joined", peer: "p" }));
+      FakeSocket.made.at(-1)!.emit("close");
+      vi.advanceTimersByTime(100);
+      const runStart = Date.now();
+      // Refused once a second from here on: revoked once the run has lasted 10 s, not before.
+      const revoked = (): boolean => conn.connState === "revoked";
+      while (!revoked() && FakeSocket.made.length < 100) { refuse(); if (!revoked()) vi.advanceTimersByTime(900); }
+      expect(Date.now() - runStart).toBeGreaterThanOrEqual(10_000);
+      expect(Date.now() - runStart).toBeLessThan(12_000);
+      expect(conn.connState).toBe("revoked");
+      expect(states.at(-1)).toBe("revoked");
+      expect(await conn.call("bots.list")).toMatchObject({ ok: false, error: { code: "revoked" } });
+    } finally {
+      conn.stop();
+      vi.unstubAllGlobals();
       vi.useRealTimers();
     }
   });
