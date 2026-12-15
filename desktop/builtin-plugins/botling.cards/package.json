@@ -21,7 +21,7 @@
           "roles": ["main", "manager", "bot"],
           "requires": ["components"],
           "skill": "botling.cards:cards",
-          "line": "Custom chat cards, interactive components, or Board dashboards (only when the user explicitly asks): load the cards skill (botling.cards) before using <show>, <component>, or <suggest-component>."
+          "line": "Custom chat cards, interactive components, or Board dashboards: when the user asks for one, or a component on your list already fits a status or progress update; load the cards skill (botling.cards) before using <show>, <component>, or <suggest-component>."
         }
       ]
     }

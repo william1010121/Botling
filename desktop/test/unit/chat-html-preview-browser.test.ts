@@ -172,7 +172,8 @@ function cardRuntime(html: string) {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(foreign<CanvasRenderingContext2D>(canvas));
   const toDataURL = vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,c2hlZXQ=");
   const warnings = diagnostics();
-  return { page, labels, drawn, warnings, box, toDataURL, capture: () => captureHtmlPreview(html, "light", warnings, () => true, load) };
+  return { page, labels, drawn, warnings, box, toDataURL,
+    capture: (options = {}) => captureHtmlPreview(html, "light", warnings, () => true, load, options) };
 }
 
 // The kit's CSS, as checkVisibility sees it: a .bt-panel shows when its group's radio of the same position is checked.
@@ -383,4 +384,25 @@ it("only warns for phone overflow on a document without tabs", async () => {
   expect((await capture()).contentHeight).toBe(110);
   expect(page.screenshot).toHaveBeenCalledOnce();
   expect(warnings.console).toContainEqual(expect.stringContaining("360px"));
+});
+
+it("with bothThemes shoots the other theme beside the first and warns about colors that do not change with it", async () => {
+  const { page, labels, drawn, warnings, capture } = cardRuntime(`<div id="fixed" style="background-color: rgb(27, 27, 31)">Fixed</div>
+    <span id="ink" style="color: rgb(238, 238, 238)">Fixed text</span><span id="themed" style="color: rgb(28, 28, 31)">Themed</span>`);
+  let dark = false;
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: dark && query.includes("dark") }));
+  const emulateMedia = vi.fn(async ({ colorScheme }: { colorScheme: "light" | "dark" }) => {
+    dark = colorScheme === "dark";
+    document.getElementById("themed")!.style.color = dark ? "rgb(237, 237, 240)" : "rgb(28, 28, 31)";
+  });
+  Object.assign(page, { emulateMedia });
+  const result = await capture({ bothThemes: true });
+  expect(emulateMedia).toHaveBeenCalledWith({ colorScheme: "dark" });
+  expect(page.screenshot).toHaveBeenCalledTimes(2);
+  expect(labels).toEqual(["728px · light", "728px · dark"]);
+  expect(drawn).toEqual([110, 110]);
+  expect(result.png.toString()).toBe("sheet");
+  expect(result.sheet).toMatchObject({ width: 728, scale: 1 });
+  expect(warnings.console).toEqual(["warning: Hard-coded colors look the same in light and dark: 1 large background(s) (rgb(27, 27, 31)), "
+    + "1 text color(s) on the page (rgb(238, 238, 238)). Take them from the theme variables (--fg, --fg-2, --surface, --bg) so the card reads in both."]);
 });

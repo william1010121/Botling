@@ -233,7 +233,7 @@ describe("what the sections say", () => {
 
   it.each(["claude", "codex", "agy"] as const)("gives %s the same chart selection and estimate rules", (engine) => {
     const reply = section("reply", textOf("manager", { engine }));
-    expect(reply).toContain("Chart a trend or comparison only when a table cannot show it at a glance.");
+    expect(reply).toContain("Unless an app note says the user prefers visual replies, chart a trend or comparison only when a table cannot show it at a glance.");
     expect(reply).toContain("Put the same numbers in a table or a chart, not in both.");
     expect(reply).toContain("check `html_preview` before `html_render`");
     expect(reply).not.toMatch(/fenced `(?:plotly|block)`/);
@@ -243,8 +243,8 @@ describe("what the sections say", () => {
     expect(reply).not.toContain("references/a102.md");
   });
 
-  it("B8: the language of the user's latest message, the last message's for a turn the app started, the app language only as the fallback", () => {
-    expect(section("reply")).toContain("Reply in the language of the user's latest message (a turn the app started: of their last one), choice labels included");
+  it("B8: the language the user writes in, never the app's own composed text (choice answers), the app language only as the fallback", () => {
+    expect(section("reply")).toContain("Reply in the language the user writes in, choice labels included; text the app composed for them (choice answers, quoted replies, notes) does not change it. Before they have written, use the app language in <bot>.");
     expect(text).toContain("App language (fallback when the user has not written yet): English");
     expect(text).not.toContain("Reply in English by default");
     expect(textOf("manager").slice(textOf("manager").indexOf("\n<bot>\n"))).toMatch(/App language \(fallback[^)]*\): English/);

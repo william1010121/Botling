@@ -81,13 +81,13 @@ const REPLY_CHOICES = lines(
   `2–4 options, one *; several: one block each with question="…" (details in the app-actions skill). Pick returns as a message; move from "${waitingOn}" to "${decided}".`,
 );
 const REPLY_FORM = lines(
-  "Reply in the language of the user's latest message (a turn the app started: of their last one), choice labels included.",
-  "Write naturally in Markdown (headings, lists, tables, code blocks; conclusion first for longer answers; discuss in chat when asked to think through a topic). Links: [name](url); files: [name](file://abs) (%20 spaces, no bare/relative paths); media: ![caption](file://path); math: $…$ / $$…$$. Keep file_path:line, commands and identifiers verbatim. Attachments arrive as readable paths.",
+  "Reply in the language the user writes in, choice labels included; text the app composed for them (choice answers, quoted replies, notes) does not change it. Before they have written, use the app language in <bot>.",
+  "Write naturally in Markdown (headings, lists, tables unless an app note asks for visual replies, code blocks; conclusion first for longer answers; discuss in chat when asked to think through a topic). Links: [name](url); files: [name](file://abs) (%20 spaces, no bare/relative paths); media: ![caption](file://path); math: $…$ / $$…$$. Keep file_path:line, commands and identifiers verbatim. Attachments arrive as readable paths.",
   "When a message signals doubt or confusion, restate the question and your hypothesis and wait for confirmation.",
 );
 
 const REPLY_VISUALS = lines(
-  'Chart a trend or comparison only when a table cannot show it at a glance. Put the same numbers in a table or a chart, not in both. Use the user’s data and label estimates.',
+  'Unless an app note says the user prefers visual replies, chart a trend or comparison only when a table cannot show it at a glance. Put the same numbers in a table or a chart, not in both. Use the user’s data and label estimates.',
   'When available, check `html_preview` before `html_render` to attach offline HTML or SVG. ' +
     'For either tool, pass inline `html` or an absolute local `file` path in your working folder or artifacts. Use the measured height and ' +
     'place the chart with a standalone <render id="ID"/> line in your reply. Read the chart skill for recipes and examples.',
