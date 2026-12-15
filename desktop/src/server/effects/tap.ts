@@ -97,6 +97,8 @@ export class EventTap {
   /** An event that is not a snapshot waits: nothing is held back for coalescing. */
   private urgent = false;
   private readonly now: () => number;
+  /** Turns the engine began in this process and has not finished ("<botId>\0<turnId>"): recovery leaves them alone. */
+  private readonly begun = new Set<string>();
 
   constructor(private readonly options: EventTapOptions) {
     this.now = options.now ?? Date.now;
@@ -108,7 +110,18 @@ export class EventTap {
     return this.pending.length;
   }
 
+  /**
+   * True while turn `turnId` of `botId`, begun by the engine in this process, has not finished. Startup recovery runs
+   * after the engine has started (a restart continuation begins its turn while the core is made), so a `started` row
+   * can be one of this process's live turns, not a dead process's: interrupting it would drop its real finish.
+   */
+  begunHere(botId: string, turnId: string): boolean {
+    return this.begun.has(`${botId}\u0000${turnId}`);
+  }
+
   event(event: ContractEvent): void {
+    if (event.type === "turn.started") this.begun.add(`${event.botId}\u0000${event.turnId}`);
+    else if (event.type === "turn.finished") this.begun.delete(`${event.botId}\u0000${event.turnId}`);
     const seen = this.options.hooks?.eventSeen;
     if (seen) {
       try { seen(event); } catch (error) { this.options.log?.(`event tap: eventSeen failed (${error instanceof Error ? error.message : String(error)})`); }
