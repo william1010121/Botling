@@ -12,6 +12,9 @@ import { join } from "node:path";
 import { BotContext } from "../../src/core/bot/context";
 import { Bot as BotClass } from "../../src/core/bot";
 import { BotGroup } from "../../src/core/bot/group";
+import { BotGuests, type GuestHead, type GuestsHost } from "../../src/core/bot/guests";
+import type { Turn } from "../../src/core/bot/types";
+import { ReplyText } from "../../src/core/agent/stream";
 import { BotRecords, type RecordsHost } from "../../src/core/bot/records";
 import { BotRoutines, fromRoutineEngines, type RoutinesHost } from "../../src/core/bot/bot-routines";
 import { CoreWatch, type WatchHost } from "../../src/core/server/watch";
@@ -24,7 +27,7 @@ import { saveProjectRow } from "../../src/core/projects";
 import { toSwiftDate, type ChatRecord } from "../../src/core/store/records";
 import { CallInWorkBook, type CallInWork } from "../../src/core/call-in-work";
 import { tempDir } from "../helpers";
-import { botInternals } from "../helpers/typed-fakes";
+import { botInternals, fake } from "../helpers/typed-fakes";
 
 /** A BotContext with only the given members (own properties shadow the real getters, which would reach a `Bot`). */
 function ctxWith(parts: Record<string, unknown>): BotContext {
@@ -439,5 +442,81 @@ describe("C4: Maintainer's answer to a component ask goes to the head that asked
     const older = h.maintainer.askNote("clock", "a clock", false, h.bot);
     h.maintainer.decline(/id="([0-9a-f]{8})"/.exec(older)![1]!, "Not now.");
     expect(h.woken).toEqual(["codex", undefined]);
+  });
+});
+
+describe("C5: a bot @'d into another chat answers on the main head the user chose", () => {
+  type Status = Awaited<Turn["done"]>;
+  /** A head (`engine`) whose turns answer `reply` from that head when they begin; `busy`: it has a turn under way. */
+  function headOf(engine: string, { busy = false } = {}) {
+    const began: Turn[] = [];
+    const head: GuestHead & { engine: string; session: { sessionId: string } } = {
+      engine, session: { sessionId: `session-${engine}` },
+      turn: busy ? fake<Turn>({ id: "own" }) : null, queue: [], tidying: false, deferred: null, claimHold: null, problem: null,
+      turns: { close() {}, ignoreNext() {} },
+      newTurn() {
+        let resolve!: (status: Status) => void;
+        const done = new Promise<Status>((r) => { resolve = r; });
+        return fake<Turn>({ id: `${engine}-turn`, messageId: "m", open: true, sent: false, steps: [], reply: new ReplyText(), done, resolve });
+      },
+      begin(turn) { began.push(turn); turn.onReply?.(`from ${engine}`); },
+      next() {}, updated() {},
+    };
+    return { head, began };
+  }
+
+  /** A bot created on `created` whose heads are codex and claude and whose main head the user chose is `main`. */
+  function bot(created: string, main: string | null, { busy = [] as string[], partnerMade = true } = {}) {
+    const heads = Object.fromEntries(["codex", "claude"].map((engine) => [engine, headOf(engine, { busy: busy.includes(engine) })]));
+    const own = heads[created]!;
+    const host = fake<GuestsHost>({ ...own.head, records: [], shuttingDown: false, session: own.head.session, denialAsks: new Map(), approvals: new Map(), add() {} });
+    const made: string[] = [];
+    const owner = {
+      headsSettings: { engines: [created, ...["codex", "claude"].filter((engine) => engine !== created)], answerWith: main }, group: { appPrimary: () => null },
+      makePartner(engine: string) { made.push(engine); return heads[engine]!.head; },
+    };
+    const book = new BotGuests(host, ctxWith({
+      options: {}, engine: created, id: "math", profile: { name: "Math" }, owner, members: [host, ...Object.values(heads).filter((h) => h !== own).map((h) => h.head)],
+      botFor: (engine: string) => (engine === created ? host : partnerMade ? heads[engine]!.head : null),
+    }));
+    return { book, heads, made };
+  }
+
+  it("created on codex, main head claude: the guest turn runs on claude, carries the @ for its workers' news, and the answer is claude's", async () => {
+    const { book, heads } = bot("codex", "claude");
+    const answer = await book.groupTurn("@Math hi", 0, 1000, { callIn: "FLUX", asked: "hi", mention: "R1" });
+    expect(answer).toMatchObject({ kind: "reply", text: "from claude", engine: "claude" });
+    expect(heads.codex!.began).toEqual([]);
+    // What a worker started in this turn reads (`linkCallInWork`: the claude head's own turn), so its news goes back via claude.
+    expect(heads.claude!.began).toMatchObject([{ guest: true, callIn: "FLUX", callInAsked: "hi", callInMention: "R1" }]);
+  });
+
+  it("the claude head not made yet: it is made for the guest turn", async () => {
+    const { book, heads, made } = bot("codex", "claude", { partnerMade: false });
+    expect(await book.groupTurn("@Math hi", 0, 1000)).toMatchObject({ kind: "reply", engine: "claude" });
+    expect(made).toEqual(["claude"]);
+    expect(heads.claude!.began).toHaveLength(1);
+  });
+
+  it("the main head the user chose is the created one (codex), or none was chosen: codex answers, as before", async () => {
+    for (const main of ["codex", null]) {
+      const { book, heads } = bot("codex", main);
+      expect(await book.groupTurn("@Math hi", 0, 1000)).toMatchObject({ kind: "reply", engine: "codex" });
+      expect(heads.claude!.began).toEqual([]);
+    }
+  });
+
+  it("whether it takes a guest now, or must wait, is the main head's state, not the created head's", async () => {
+    expect(bot("codex", "claude", { busy: ["codex"] }).book.takesGuest).toBe(true);
+    expect(bot("codex", "claude", { busy: ["claude"] }).book.takesGuest).toBe(false);
+    expect(await bot("codex", "claude", { busy: ["claude"] }).book.groupTurn("@Math hi", 0, 1000)).toEqual({ kind: "busy" });
+  });
+
+  it("its own chat's copy of the call-in keeps the session of the head that answered", () => {
+    const { book } = bot("codex", "claude");
+    const kept: ChatRecord[] = [];
+    (book as unknown as { host: { add(record: ChatRecord): void } }).host.add = (record) => { kept.push(record); };
+    book.keepCallIn("Called into flux's chat with @: hi", 0, { id: "x", role: "bot", text: "from claude", date: 1, engine: "claude" });
+    expect(kept[1]).toMatchObject({ engine: "claude", session: "session-claude" });
   });
 });

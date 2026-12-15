@@ -2,7 +2,7 @@
 import { ContractError, type Event, type MessageView, type ResultOf } from "../../contract";
 import { attachmentsFolder, keep } from "../attachments";
 import type { Bot } from "../bot";
-import type { Engine } from "../heads";
+import { resolvePrimary, type Engine } from "../heads";
 import { savedQuestions } from "../questions";
 import type { HeadState } from "../store/bot-store";
 import { isOpenQuestion, newId, toSwiftDate, type ChatRecord } from "../store/records";
@@ -41,6 +41,9 @@ export interface GuestsHost {
   readonly subagentRowBook: { rowsChanged(force?: boolean): void };
 }
 
+/** The head a guest turn runs on (`Bot` or the host itself): its own turn state, and how a turn begins and ends there. */
+export type GuestHead = Pick<GuestsHost, "turn" | "queue" | "tidying" | "deferred" | "claimHold" | "problem" | "turns" | "newTurn" | "begin" | "next" | "updated">;
+
 export class BotGuests {
   constructor(private readonly host: GuestsHost, private readonly ctx: BotContext) {}
 
@@ -58,21 +61,13 @@ export class BotGuests {
   private get records() { return this.host.records; }
   private get problem() { return this.host.problem; }
   private get shuttingDown() { return this.host.shuttingDown; }
-  private get tidying() { return this.host.tidying; }
-  private get deferred() { return this.host.deferred; }
-  private get queue() { return this.host.queue; }
-  private get claimHold() { return this.host.claimHold; }
   private get session() { return this.host.session; }
   private get denialAsks() { return this.host.denialAsks; }
   private get approvals() { return this.host.approvals; }
-  private get turn() { return this.host.turn; }
-  private get turns() { return this.host.turns; }
 
   private add(record: ChatRecord, options?: { archive?: boolean }) { return this.host.add(record, options); }
   private bumpUnread() { return this.host.bumpUnread(); }
-  private newTurn(origin: Origin, words: string, userId: string | null, ids?: PresetTurnIds): Turn { return this.host.newTurn(origin, words, userId, ids); }
   private updated() { return this.host.updated(); }
-  private begin(turn: Turn, head?: AgentHead) { return this.host.begin(turn, head); }
   private next() { return this.host.next(); }
   private refuseIfClosed() { return this.host.questions.refuseIfClosed(); }
   private persist(soon?: boolean) { return this.host.persist(soon); }
@@ -119,8 +114,13 @@ export class BotGuests {
    */
   async groupTurn(text: string, waitForMs: number, answerWithinMs: number, { callIn, asked, mention, by, onBegin, signal }: { callIn?: string; asked?: string; mention?: string; by?: "user"; onBegin?: () => void; signal?: AbortSignal } = {}): Promise<GuestAnswer> {
     if (this.options.primary) return this.options.primary.groupTurn(text, waitForMs, answerWithinMs, { callIn, asked, mention, by, onBegin, signal });
+    // The main head the user chose answers, not the head the bot was created with (the user, 2026-12-15: 「早就換人了」).
+    let engine: Engine;
+    let head: GuestHead;
+    try { ({ engine, head } = this.guestHead(true)); }
+    catch (error) { return { kind: "failed", why: (error as Error).message || "Its main head could not start." }; }
     const deadline = Date.now() + waitForMs;
-    while (this.turn || this.queue.length || this.tidying || this.guestTurn || this.deferred || this.claimHold) {
+    while (this.busyFor(head)) {
       if (this.shuttingDown) return { kind: "failed", why: "It was removed." };
       // Botling 3 M5-02b: `signal` (a call-in the host gave up, D51) ends the wait and the turn; 2.x passes none.
       if (signal?.aborted) return { kind: "failed", why: "cancelled" };
@@ -129,13 +129,12 @@ export class BotGuests {
     }
     if (this.shuttingDown) return { kind: "failed", why: "It was removed." };
     if (signal?.aborted) return { kind: "failed", why: "cancelled" };
-    const problem = this.problem ?? this.profile.problem;
+    const problem = this.problem ?? head.problem ?? this.profile.problem;
     if (problem) return { kind: "failed", why: problem };
     this.guestTurn = true;
-    const engine = this.engine;
     try {
       return await new Promise<GuestAnswer>((resolve) => {
-        const turn = this.newTurn("tidy", text, null);
+        const turn = head.newTurn("tidy", text, null);
         turn.guest = true;
         if (callIn) { turn.callIn = callIn; turn.callInAsked = asked ?? ""; if (mention) turn.callInMention = mention; if (by) turn.callInBy = by; }
         let settled = false;
@@ -143,11 +142,11 @@ export class BotGuests {
         const giveUp = (why: string) => {
           if (turn.open) {
             turn.open = false;
-            if (this.turn === turn) this.turns.close();
-            if (turn.callIn) this.updated();
+            if (head.turn === turn) head.turns.close();
+            if (turn.callIn) head.updated();
             turn.resolve("stopped");
             // Its reply, when it comes, belongs to nobody now.
-            if (turn.sent && turn.head?.running) { this.turns.ignoreNext(); turn.head.interrupt(); }
+            if (turn.sent && turn.head?.running) { head.turns.ignoreNext(); turn.head.interrupt(); }
           }
           settle({ kind: "failed", why });
         };
@@ -160,18 +159,35 @@ export class BotGuests {
         void turn.done.then((status) => settle(status === "done" ? { kind: "reply", text: turn.reply.text, steps: turn.steps.slice(-500), engine } : { kind: "failed", why: status === "failed" ? "It could not answer." : "It was stopped." }));
         if (signal?.aborted) { giveUp("cancelled"); return; }
         onBegin?.();
-        this.begin(turn);
+        head.begin(turn);
       });
     } finally {
       this.guestTurn = false;
-      if (!this.shuttingDown) this.next();
+      if (!this.shuttingDown) { head.next(); if (head !== this.host) this.next(); }
     }
+  }
+
+  /**
+   * The head a turn in another chat runs on: the main head the user chose (`resolvePrimary`: answerWith, then the app's
+   * default, then the first engine), made on demand when `make` (`makePartner`). Not one it can reach: the bot itself.
+   */
+  private guestHead(make: boolean): { engine: Engine; head: GuestHead } {
+    const owner = this.owner;
+    const engine = resolvePrimary(owner.headsSettings, owner.group.appPrimary());
+    if (engine === this.engine) return { engine, head: this.host };
+    const head = this.ctx.botFor(engine) ?? (make ? owner.makePartner(engine) : null);
+    return head ? { engine, head } : { engine: this.engine, head: this.host };
+  }
+
+  /** A turn in another chat would wait: `head` has a turn under way or waiting, or tidies; or this bot already takes one. */
+  private busyFor(head: GuestHead): boolean {
+    return !!(head.turn || head.queue.length || head.tidying || this.guestTurn || head.deferred || head.claimHold);
   }
 
   /** Free to take a turn in another chat now (`groupTurn` would not wait): no turn under way or waiting, not tidying. */
   get takesGuest(): boolean {
     if (this.options.primary) return this.options.primary.takesGuest;
-    return !this.shuttingDown && !(this.turn || this.queue.length || this.tidying || this.guestTurn || this.deferred || this.claimHold);
+    return !this.shuttingDown && !this.busyFor(this.guestHead(false).head);
   }
 
   /** A line in this chat that is not part of its own conversation (a guest's line, a group's lines): `Bot.post`. */
@@ -192,7 +208,8 @@ export class BotGuests {
     if (line.displays) copy.displays = line.displays;
     if (line.steps?.length) copy.steps = line.steps;
     if (line.engine) copy.engine = line.engine;
-    copy.session = this.session.sessionId;
+    // The session of the head that answered there (`line.engine`), else its own.
+    copy.session = ((line.engine ? this.members.find((bot) => bot.engine === line.engine) : undefined)?.session ?? this.session).sessionId;
     if (!copy.text && !copy.displays) return;
     this.add(copy);
   }

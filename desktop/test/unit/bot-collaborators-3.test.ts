@@ -55,7 +55,8 @@ describe("BotGuests over a GuestsHost", () => {
       subagentRowBook: { rowsChanged() { calls.push("rowsChanged"); } },
       ...over,
     };
-    const book = new BotGuests(host, ctxWith({ options: {}, engine: "claude", id: "bot-1", peers: [], members: [], profile: { name: "Bot" }, log() {}, emit: (event: Event) => emitted.push(event), ...ctx }));
+    const book = new BotGuests(host, ctxWith({ options: {}, engine: "claude", id: "bot-1", peers: [], members: [], profile: { name: "Bot" }, log() {},
+      owner: { headsSettings: { engines: ["claude"], answerWith: null }, group: { appPrimary: () => null } }, emit: (event: Event) => emitted.push(event), ...ctx }));
     return { book, approvals, added, calls, emitted };
   }
 
