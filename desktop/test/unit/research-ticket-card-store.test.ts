@@ -5,7 +5,8 @@
 // that fails when it is removed.
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIVE_TAILS_BYTES, LIVE_TAIL_BYTES, LIVE_VIEW_SOURCES, type LiveReading } from "../../src/contract/live-source";
@@ -91,7 +92,23 @@ describe("a ticket's card", () => {
     expect((await addStep(folder, id, "3/5", "n", { card: "alias/p.html" })).card!.path).toBe("cards/p.html");
   });
 
+  it("is refused when ticket.json was edited by hand to a path out of the project, absolute or with a control character", async () => {
+    const { folder, id } = await project();
+    await addStep(folder, id, "3/5", "n", { card: CARD });
+    const file = join(folder, ".bot/tickets", id, "ticket.json"), good = readFileSync(file, "utf8");
+    const edited = (path: string) => good.replace(JSON.stringify(CARD), JSON.stringify(path));
+    expect(edited("x")).not.toBe(good);
+    for (const path of ["../x.html", "/etc/x.html", "a\u0007.html", "./x.html", "a//x.html", ""]) {
+      writeFileSync(file, edited(path));
+      expect(() => listTickets(folder), JSON.stringify(path)).toThrow();
+    }
+    writeFileSync(file, edited("cards/p.html"));
+    expect(listTickets(folder)[0]!.card!.path).toBe("cards/p.html");
+  });
+
   it("is a regular file of at most CARD_LIMIT, never a link itself or a FIFO (refused without blocking)", async () => {
+    // The cap is the frame's: a card JSON-escaped must fit a 256 KiB frame (written out, not read from the constant).
+    expect(CARD_LIMIT).toBe(128 * 1024);
     const { folder, id } = await project();
     const big = join(folder, ".bot/tickets", id, "big.html");
     writeFileSync(big, "x".repeat(CARD_LIMIT));
@@ -120,7 +137,11 @@ describe("a ticket's card", () => {
     expect(() => readCard(folder, id)).toThrow();
     rmSync(join(folder, "cards"), { recursive: true });
     symlinkSync(outside, join(folder, "cards"));
+    // Its folder is checked before the open: the file outside is never opened.
+    const opened = vi.spyOn(fs, "openSync");
     expect(() => readCard(folder, id)).toThrow("outside the project folder");
+    expect(opened.mock.calls.map(([file]) => String(file))).not.toContain(join(folder, "cards/p.html"));
+    opened.mockRestore();
     rmSync(join(folder, "cards"));
     expect(() => readCard(folder, id)).toThrow("not there");
   });
@@ -239,6 +260,11 @@ describe("the core's tail lines", () => {
     });
     const answer = Array.from({ length: LIVE_VIEW_SOURCES }, (_, index) => reading(index));
     expect(handler.result.safeParse(answer).success).toBe(true);
+    // A tail line or a tail longer than a read is refused: the plugin's answer stays bounded whatever the core sends.
+    const one = { ...reading(0), tail: ["a"] };
+    expect(handler.result.safeParse([one]).success).toBe(true);
+    expect(handler.result.safeParse([{ ...one, tail: ["x".repeat(LIVE_TAIL_BYTES + 1)] }]).success).toBe(false);
+    expect(handler.result.safeParse([{ ...one, tail: Array.from({ length: LIVE_TAIL_BYTES + 1 }, () => "") }]).success).toBe(false);
     const frame = JSON.stringify({ id: "r".repeat(64), result: { result: answer } });
     expect(Buffer.byteLength(frame)).toBeLessThan(FRAME_LIMIT - 4096);
   });

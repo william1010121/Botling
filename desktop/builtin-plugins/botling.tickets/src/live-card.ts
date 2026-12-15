@@ -95,7 +95,7 @@ export function cardData(reading: LiveReading | null, theme: CardTheme): CardDat
 }
 
 // Runs in the card before any of its own markup: `botling.onData`, the theme on <html>, its height and errors to the view.
-const BOOT = `(()=>{
+export const CARD_BOOT = `(()=>{
 const fns=[];let last=null;
 const up=m=>parent.postMessage(m,"*");
 const fail=e=>up({type:"botling.card-error",message:String((e&&e.message)||e).slice(0,300)});
@@ -130,7 +130,7 @@ export function cardDocument(html: string, theme: CardTheme): string {
   return `<!doctype html><html lang="zh-Hant" data-theme="${theme.mode}"><head><meta charset="utf-8">`
     + `<meta http-equiv="Content-Security-Policy" content="${attr(CARD_CSP)}">`
     + `<meta name="viewport" content="width=device-width, initial-scale=1">`
-    + `<style data-botling>${themeCss(theme)}</style><script>${BOOT.replace(/<\//g, "<\\/")}</script></head>${html}`;
+    + `<style data-botling>${themeCss(theme)}</style><script>${CARD_BOOT.replace(/<\//g, "<\\/")}</script></head>${html}`;
 }
 
 export interface LiveCard {
@@ -190,13 +190,24 @@ export function liveCard(html: string, options: CardOptions): LiveCard {
   };
 }
 
+type Movable = HTMLElement & { moveBefore?(node: Node, child: Node | null): void };
+/** Into `parent` without reloading a frame where the page can (both in the page), else a plain append. */
+const move = (parent: Movable, frame: HTMLElement) => {
+  if (typeof parent.moveBefore === "function" && parent.isConnected && frame.isConnected) parent.moveBefore(frame, null);
+  else parent.append(frame);
+};
+
 type Loaded = { path: string; at: string; html: string } | null;
-type Entry = { key: string; state: "loading" | "ready" | "failed"; card: LiveCard | null; reading: LiveReading | null };
+type Entry = { key: string; state: "loading" | "ready" | "failed"; card: LiveCard | null; reading: LiveReading | null; tries: number };
+
+/** Loads of a failed card again, each on the next good reading (the worker may have been writing the file). */
+export const CARD_RETRIES = 3;
 
 /**
  * The view's cards by ticket id: `element` loads a ticket's card when it is new or named again (`--card` changes `at`),
  * and answers its frame once loaded, or null (the default live area: no card, loading, gone or failed). `changed` asks the
- * view to draw again when a card becomes ready or fails. A failed card stays failed until it is named again.
+ * view to draw again when a card becomes ready or fails. A failed card is loaded again on the next good reading, at most
+ * CARD_RETRIES times; then it stays failed until it is named again.
  */
 export class LiveCards {
   private readonly cards = new Map<string, Entry>();
@@ -209,7 +220,11 @@ export class LiveCards {
     if (entry && entry.key === key) return entry.state === "ready" ? entry.card!.element : null;
     this.drop(id);
     if (key === null) return null;
-    const next: Entry = { key, state: "loading", card: null, reading: entry?.reading ?? null };
+    this.start(id, { key, state: "loading", card: null, reading: entry?.reading ?? null, tries: 0 });
+    return null;
+  }
+
+  private start(id: string, next: Entry) {
     this.cards.set(id, next);
     this.load(id).then(loaded => {
       if (this.cards.get(id) !== next) return;
@@ -219,6 +234,7 @@ export class LiveCards {
         onFail: () => {
           if (this.cards.get(id) !== next) return;
           next.state = "failed";
+          next.card?.element.remove();
           this.changed();
         },
       });
@@ -230,14 +246,43 @@ export class LiveCards {
       next.state = "failed";
       this.changed();
     });
-    return null;
+  }
+
+  /** `element` in a holder the view puts where the card goes (`place` moves the frame in after the draw), or null. */
+  slot(id: string, card: { path: string; at: string } | null): HTMLElement | null {
+    if (!this.element(id, card)) return null;
+    const holder = document.createElement("div");
+    holder.dataset.liveCard = id;
+    return holder;
+  }
+
+  /**
+   * Before the view redraws: moves the shown frames into `dock` (hidden, still in the page), then `place` puts each in its
+   * holder. With `moveBefore` a frame keeps its page; without it, it reloads and the last data is posted again on ready.
+   */
+  park(dock: HTMLElement) {
+    for (const entry of this.cards.values()) {
+      const frame = entry.state === "ready" ? entry.card?.element : null;
+      if (frame?.isConnected && frame.parentElement !== dock) move(dock, frame);
+    }
+  }
+
+  place(root: ParentNode) {
+    for (const holder of root.querySelectorAll<HTMLElement>("[data-live-card]")) {
+      const entry = this.cards.get(holder.dataset.liveCard!);
+      const frame = entry?.state === "ready" ? entry.card?.element : null;
+      if (frame && frame.parentElement !== holder) move(holder, frame);
+    }
   }
 
   push(id: string, reading: LiveReading | null) {
     const entry = this.cards.get(id);
     if (!entry) return;
     entry.reading = reading;
-    entry.card?.push(reading);
+    if (entry.state === "failed" && reading?.status === "ok" && entry.tries < CARD_RETRIES) {
+      entry.card?.dispose();
+      this.start(id, { key: entry.key, state: "loading", card: null, reading, tries: entry.tries + 1 });
+    } else entry.card?.push(reading);
   }
 
   repaint() {
@@ -255,7 +300,9 @@ export class LiveCards {
   }
 
   private drop(id: string) {
-    this.cards.get(id)?.card?.dispose();
+    const card = this.cards.get(id)?.card;
+    card?.dispose();
+    card?.element.remove();
     this.cards.delete(id);
   }
 }

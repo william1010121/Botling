@@ -73,3 +73,19 @@ it("charts only the series with enough points, at most MAX_CHARTS, and keeps MAX
   expect(points[0]!.x).toBe(6);
   expect(chartable(null)).toEqual([]);
 });
+
+it("keeps a time its key measures with its unit, and never charts a month in any case, an address, a version or a sample", () => {
+  expect(readLine("latency 20ms")?.values).toEqual([{ name: "latency", y: 20, yText: "20ms" }]);
+  expect(readLine("step 40 step_time 0.41 s p99: 31 ms loss 0.2")?.values).toEqual([
+    { name: "step_time", y: 0.41, yText: "0.41 s" }, { name: "p99", y: 31, yText: "31 ms" }, { name: "loss", y: 0.2, yText: "0.2" }]);
+  // A duration stays one: its key does not measure a time.
+  for (const line of ["took 12.3s", "elapsed 5 min", "ETA 3 h", "eval took 20ms"]) expect(readLine(line)).toBeNull();
+  for (const line of ["march 2026", "Report for MARCH 2026", "march 15 done", "dec 15 17:04:12 host started", "Mar, 2026",
+    "connected to 10.0.0.12", "listening on 192.168.1.5:8080", "torch 2.5.1 cuda 12.4", "sample 3", "samples 1000", "idx 41"]) {
+    expect(readLine(line)).toBeNull();
+  }
+  expect(readLine("sample 3 loss 0.25 from 10.0.0.12:22")?.values).toEqual([{ name: "loss", y: 0.25, yText: "0.25" }]);
+  expect(readLine("march 2026 run: bpp 0.113")?.values).toEqual([{ name: "bpp", y: 0.113, yText: "0.113" }]);
+  // A throughput is not a sample number.
+  expect(readLine("throughput 812.5 samples/s")?.values).toEqual([{ name: "throughput", y: 812.5, yText: "812.5" }]);
+});

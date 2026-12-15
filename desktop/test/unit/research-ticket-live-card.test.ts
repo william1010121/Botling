@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LiveReading } from "../../src/contract/live-source";
 import { offlinePolicy } from "../../src/contract/html-render";
 import {
-  CARD_CSP, CARD_FIRST_HEIGHT, CARD_LINES, CARD_MAX_HEIGHT, CARD_SANDBOX, LiveCards, cardData, cardDocument, lastJson, liveCard,
+  CARD_BOOT, CARD_CSP, CARD_FIRST_HEIGHT, CARD_LINES, CARD_MAX_HEIGHT, CARD_RETRIES, CARD_SANDBOX, LiveCards, cardData, cardDocument, lastJson, liveCard,
   themeOf, type CardTheme,
 } from "../../builtin-plugins/botling.tickets/src/live-card";
 
@@ -231,5 +231,123 @@ describe("the view's cards", () => {
     await flush();
     expect(changed).not.toHaveBeenCalled();
     expect(cards.element("T-01", null)).toBeNull();
+  });
+});
+
+describe("the card's boot script", () => {
+  // jsdom never runs a srcdoc's scripts: the boot script runs here with its page's globals given to it.
+  function boot() {
+    const listeners = new Map<string, (event: unknown) => void>();
+    const parent = { postMessage: vi.fn() };
+    const page = {} as { botling?: { onData(f: (d: unknown) => void): void; readonly data: unknown } };
+    const root = document.createElement("html");
+    const doc = { documentElement: root, body: null };
+    const Observer = class { observe() {} };
+    new Function("parent", "addEventListener", "document", "ResizeObserver", "window", CARD_BOOT)(
+      parent, (name: string, listener: (event: unknown) => void) => listeners.set(name, listener), doc, Observer, page);
+    const message = (source: unknown, data: unknown) => listeners.get("message")!({ source, data });
+    return { parent, page, root, listeners, message };
+  }
+  const data = { type: "botling.live", lines: ["a"], theme: { mode: "light", vars: { "--text": "#111", "bad name": "x" } } };
+
+  it("takes data only from the view that holds it, and only of its own type", () => {
+    const { page, parent, root, message } = boot();
+    const seen = vi.fn();
+    page.botling!.onData(seen);
+    expect(seen).not.toHaveBeenCalled();
+    message({ postMessage() {} }, data);
+    message(null, data);
+    message(parent, { type: "other" });
+    expect(seen).not.toHaveBeenCalled();
+    expect(page.botling!.data).toBeNull();
+    expect(root.dataset.theme).toBeUndefined();
+    message(parent, data);
+    expect(seen).toHaveBeenCalledWith(data);
+    expect(page.botling!.data).toBe(data);
+    expect(root.dataset.theme).toBe("light");
+    expect(root.style.getPropertyValue("--text")).toBe("#111");
+    expect(parent.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("calls a late onData at once with the last data, and says when a handler throws", () => {
+    const { page, parent, message, listeners } = boot();
+    message(parent, data);
+    const late = vi.fn();
+    page.botling!.onData(late);
+    expect(late).toHaveBeenCalledWith(data);
+    page.botling!.onData(() => { throw new Error("bad card"); });
+    expect(parent.postMessage).toHaveBeenLastCalledWith({ type: "botling.card-error", message: "bad card" }, "*");
+    listeners.get("DOMContentLoaded")!({});
+    expect(parent.postMessage).toHaveBeenLastCalledWith({ type: "botling.card-ready" }, "*");
+  });
+});
+
+describe("the view's cards across draws and failures", () => {
+  const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+  const named = { path: ".bot/tickets/T-01/progress.html", at: "2026-12-15T01:00:00.000Z" };
+
+  it("put the frame in the draw's holder and move it across a redraw with moveBefore, never a new frame", async () => {
+    const cards = new LiveCards(async () => ({ ...named, html: "<p>card</p>" }), () => THEME, () => {});
+    expect(cards.slot("T-01", named)).toBeNull();
+    await flush();
+    const dock = document.createElement("div"), box = document.createElement("div");
+    document.body.append(dock, box);
+    const first = cards.slot("T-01", named)!;
+    expect(first.dataset.liveCard).toBe("T-01");
+    box.append(first);
+    cards.place(box);
+    const frame = first.querySelector("iframe")!;
+    expect(frame).toBe(cards.element("T-01", named));
+    // The next draw: parked aside, the old holder gone, then moved into the new one; moveBefore keeps its page.
+    const moved: Node[] = [];
+    const proto = HTMLElement.prototype as HTMLElement & { moveBefore?: (node: Node, child: Node | null) => void };
+    proto.moveBefore = function (this: HTMLElement, node: Node, child: Node | null) { moved.push(node); this.insertBefore(node, child); };
+    try {
+      cards.park(dock);
+      expect(frame.parentElement).toBe(dock);
+      const next = cards.slot("T-01", named)!;
+      box.replaceChildren(next);
+      cards.place(box);
+      expect(next.firstElementChild).toBe(frame);
+      expect(moved).toEqual([frame, frame]);
+    } finally { delete proto.moveBefore; }
+    // Dropped (the ticket is no longer shown): the frame leaves the page.
+    cards.keep(new Set());
+    expect(frame.isConnected).toBe(false);
+  });
+
+  it("load a failed card again on the next good reading, at most CARD_RETRIES times, then wait for a new --card", async () => {
+    const changed = vi.fn();
+    const load = vi.fn(async () => ({ ...named, html: "<p>card</p>" }));
+    const cards = new LiveCards(load, () => THEME, changed);
+    cards.element("T-01", named);
+    await flush();
+    const fail = () => {
+      const frame = cards.element("T-01", named)!;
+      document.body.append(frame);
+      from(frame.contentWindow, { type: "botling.card-error", message: "half written" });
+      expect(frame.isConnected).toBe(false);
+      expect(cards.element("T-01", named)).toBeNull();
+    };
+    fail();
+    // A failed read or one waiting for approval does not load it again; a good one does, and the card is back.
+    cards.push("T-01", reading(["a"], { status: "error", error: "ssh" }));
+    await flush();
+    expect(load).toHaveBeenCalledTimes(1);
+    for (let i = 1; i <= CARD_RETRIES; i++) {
+      cards.push("T-01", reading(["a", String(i)]));
+      await flush();
+      expect(load).toHaveBeenCalledTimes(1 + i);
+      fail();
+    }
+    cards.push("T-01", reading(["b"]));
+    await flush();
+    expect(load).toHaveBeenCalledTimes(1 + CARD_RETRIES);
+    expect(cards.element("T-01", named)).toBeNull();
+    cards.element("T-01", { ...named, at: "later" });
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2 + CARD_RETRIES);
+    expect(cards.element("T-01", { ...named, at: "later" })).not.toBeNull();
+    cards.dispose();
   });
 });
