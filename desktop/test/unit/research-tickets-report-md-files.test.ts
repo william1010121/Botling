@@ -197,6 +197,9 @@ it("refuses a card or a cards folder that is a symlink, or a folder swapped whil
   expect(readReport(folder, id)).toMatchObject({ cards: [{ name: "a", hash: null }] });
   fs.rmdirSync(join(dir, "cards", "a.html"));
   execFileSync("mkfifo", [join(dir, "cards", "a.html")]);
+  // First through the CLI in a child with a timeout: an open that blocked on the FIFO fails there rather than hanging
+  // this test's own process (the in-process read below is then never reached).
+  await expect(exec(process.execPath, [cli, "--project", folder, "report", id], { timeout: 3000 })).rejects.toThrow(/not a regular file/);
   expect(() => readReportCard(folder, id, "a")).toThrow(/not a regular file/);
   unlinkSync(join(dir, "cards", "a.html"));
   writeFileSync(join(dir, "cards", "a.html"), card("a"));
