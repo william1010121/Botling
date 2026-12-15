@@ -142,8 +142,9 @@ export class CoreBotOptions {
       siteToolsFolder: profile.id === this.host.maintainerId ? undefined : siteToolsFolder(options.dataDir, options.app?.dataDir),
       subBotRows: profile.role === "main" || profile.id === this.host.maintainerId ? undefined : () => this.lists.subBotRows(profile.id),
       components: this.host.components,
-      onRequests: (bot, requests) => workflowAwaitingReview(profile.workflow) ? requests :
-        this.host.maintainer.handle(bot, this.host.projectRequests(bot, requests)),
+      // `engine`: the head whose reply it was (a component's answer goes back to that head).
+      onRequests: (bot, requests, engine) => workflowAwaitingReview(profile.workflow) ? requests :
+        this.host.maintainer.handle(bot, this.host.projectRequests(bot, requests), engine),
       // What each turn used, by bot, and the subscriptions' limits (1.x's `record`, `note`).
       usage: (name, spent, tokens) => this.host.usage.record(spent, tokens, name),
       rateLimits: (engine, limits) => this.host.usage.note(engine, limits),

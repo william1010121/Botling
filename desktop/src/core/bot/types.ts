@@ -133,7 +133,7 @@ export interface BotOptions {
   /** The component library, command runs and pictures every bot shares (null: none). */
   components?: ComponentsContext | null;
   /** The requests in a reply (<component>, <plugin>, <install>, …) the app acts on; the rest come back (a notice says 2.0 cannot do them yet). */
-  onRequests?: (bot: Bot, requests: BotRequest[]) => BotRequest[];
+  onRequests?: (bot: Bot, requests: BotRequest[], engine?: Engine) => BotRequest[];
   /** What a turn spent (dollars, Claude's; Codex: 0) and used (tokens), by the bot's name (1.x's `onSpend`, `onTokens`). */
   usage?: (bot: string, spent: number, tokens: TokenUsage) => void;
   /** A subscription's limits as a head reported them (`onRateLimits`, `onCodexRateLimits`). */

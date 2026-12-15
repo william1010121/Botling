@@ -86,7 +86,7 @@ export function leftDefaultNote(used: EngineChoice, userDefault: EngineChoice, e
     ? `This worker runs on ${choiceText(used)} instead of the user's worker default (${choiceText(userDefault)}).`
     : `This worker runs on ${used.engine} (${choiceText(used)}${engineDefault ? `; ${used.engine}'s own worker default is ${choiceText(engineDefault)}` : ""}) ` +
       `instead of the user's default worker (${userDefault.engine}, ${choiceText(userDefault)}).`;
-  return `${left} Leave the user's worker defaults only when the user asked for it in this chat; otherwise omit engine, model and effort.`;
+  return `${left} Leave the user's worker defaults only when the user asked for it in this chat or in instructions the user saved; otherwise omit engine, model and effort.`;
 }
 
 const sameChoice = (a: string | null, b: string | null) => (a?.trim().toLowerCase() || null) === (b?.trim().toLowerCase() || null);

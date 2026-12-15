@@ -249,7 +249,8 @@ The chat up to that reply, oldest first:
 ${around}${steps}${seen}
 
 First write a test that shows this, then fix it.`;
-    developer.relay(report, { files: [...(screenshot ? [screenshot] : []), ...files], feedback: { about: name, words } });
+    // To the head that wrote the flagged reply when the developer project has it (else its primary head).
+    developer.relay(report, { files: [...(screenshot ? [screenshot] : []), ...files], feedback: { about: name, words }, engine: message.engine });
     const kept = (developer.lines().findLast((line) => line.role === "relay")?.attachments ?? []).map((file) => { try { return fileURLToPath(file.url); } catch { return file.url; } });
     appendFeedback(kept.length ? report + "\n\nAttachments:\n" + kept.map((path) => "- " + path).join("\n") : report, this.host.options.dataDir);
     chat.appNotice(`Sent to ${developer.profile.name} as feedback.`, undefined, undefined, { sourceID: developer.id });

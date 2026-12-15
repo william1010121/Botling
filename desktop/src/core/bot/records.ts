@@ -238,11 +238,19 @@ export class BotRecords {
   }
 
   /**
-   * Work handed over by the app (`Bot.relay`): a "Handed to you" line, and the words to the head with
-   * 1.x's relay prefix, as a message the reply answers.
+   * The head an app message about one head's line goes to: `engine` when this chat has that head (the one that wrote the
+   * reply, the @ or the ask), else this bot's own head (the primary), as `server/bad-chart.ts` picks the head that drew a chart.
    */
-  relay(text: string, { files = [], feedback, id }: { files?: string[]; feedback?: { about: string; words: string }; id?: string } = {}): ResultOf<"chat.send"> {
-    if (this.options.primary) return this.options.primary.relay(text, { files, id, ...(feedback ? { feedback } : {}) });
+  headOr(engine?: string | null): Engine {
+    return (engine ? this.members.find((bot) => bot.engine === engine)?.engine : undefined) ?? this.engine;
+  }
+
+  /**
+   * Work handed over by the app (`Bot.relay`): a "Handed to you" line, and the words to the head with
+   * 1.x's relay prefix, as a message the reply answers. `engine`: the head it is for (`headOr`).
+   */
+  relay(text: string, { files = [], feedback, id, engine }: { files?: string[]; feedback?: { about: string; words: string }; id?: string; engine?: string | null } = {}): ResultOf<"chat.send"> {
+    if (this.options.primary) return this.options.primary.relay(text, { files, id, engine, ...(feedback ? { feedback } : {}) });
     this.host.questions.refuseIfClosed();
     const words = text.trim();
     if (!words) throw new ContractError("bad_request", "Nothing to send.");
@@ -256,7 +264,7 @@ export class BotRecords {
     const prefix = this.profile.parent ? SUB_BOT_RELAY_PREFIX : RELAY_PREFIX;
     const attachments = kept.length ? `\n\n${attachmentList(kept.map((file) => file.path))}` : "";
     try {
-      const turn = this.host.deliverTo(this.engine, prefix + words + attachments, line.id, id ? { origin: "app" } : undefined);
+      const turn = this.host.deliverTo(this.headOr(engine), prefix + words + attachments, line.id, id ? { origin: "app" } : undefined);
       return { messageId: turn.messageId, turnId: turn.id };
     } catch (error) {
       if (id) this.remove(line);
@@ -264,13 +272,13 @@ export class BotRecords {
     }
   }
 
-  /** Something only the app says (no line in the chat): wakes it like a message (`Bot.appMessage`). */
+  /** Something only the app says (no line in the chat): wakes it like a message (`Bot.appMessage`); `engine`: the head it is for (`headOr`). */
   /** Its turn's id (null: not delivered: it cannot run now). */
-  appMessage(text: string): string | null {
-    if (this.options.primary) return this.options.primary.appMessage(text);
+  appMessage(text: string, engine?: string | null): string | null {
+    if (this.options.primary) return this.options.primary.appMessage(text, engine);
     const words = text.trim();
     if (!words || this.problem || this.profile.problem || this.host.shuttingDown) return null;
-    return this.host.deliverTo(this.engine, words, null, { origin: "app" }).id;
+    return this.host.deliverTo(this.headOr(engine), words, null, { origin: "app" }).id;
   }
 
   /** Marks the chat read when you are looking at it (`markRead`). */

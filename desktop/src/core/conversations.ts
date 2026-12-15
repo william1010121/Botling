@@ -495,7 +495,7 @@ export class Conversations {
         // A bot asked: wake it with the answer, once, so it is not left unaware of it.
         if (caller && posted && (caller.depth ?? 1) < MAX_FOLLOW_DEPTH) {
           this.followUps.set(chat.id, { depth: caller.depth ?? 1, until: Date.now() + 30 * 60_000 });
-          chat.appMessage(botAnswerNote({ callee: member.name, question: caller.body, answer: said.trim() ? said : "(no words: only what its line in the chat shows)" }));
+          chat.appMessage(botAnswerNote({ callee: member.name, question: caller.body, answer: said.trim() ? said : "(no words: only what its line in the chat shows)" }), this.askerHead(chat, caller.message));
         }
       }
       this.deps.refreshWaiting();
@@ -512,7 +512,7 @@ export class Conversations {
     if (!caller || (caller.depth ?? 1) >= MAX_FOLLOW_DEPTH) return false;
     const before = this.followUps.get(chat.id);
     this.followUps.set(chat.id, { depth: caller.depth ?? 1, until: Date.now() + 30 * 60_000 });
-    if (!chat.appMessage(botUnansweredNote({ callee: name, question: caller.body, why }))) {
+    if (!chat.appMessage(botUnansweredNote({ callee: name, question: caller.body, why }), this.askerHead(chat, caller.message))) {
       if (before) this.followUps.set(chat.id, before); else this.followUps.delete(chat.id);
       return false;
     }
@@ -542,7 +542,7 @@ export class Conversations {
     if (by) return;
     this.followUps.set(chat.id, { depth: 1, until: Date.now() + 30 * 60_000 });
     chat.appMessage(botFollowUpNote({ callee: member.name, question: asked, news: record.text, choices: record.choices?.map((choice) => choice.label)
-      ?? record.questions?.map((question) => `${question.question}: ${question.options.map((option) => option.label).join(" / ")}`) }));
+      ?? record.questions?.map((question) => `${question.question}: ${question.options.map((option) => option.label).join(" / ")}`) }), this.askerHead(chat, this.mentionOf(chat.id, callee.id, asked)));
   }
 
   /**
@@ -556,7 +556,20 @@ export class Conversations {
     chat.appNotice(`${name}'s worker for your @ ended, but ${name} sent no answer on it (${why}).`);
     if (by) return;
     this.followUps.set(chat.id, { depth: 1, until: Date.now() + 30 * 60_000 });
-    chat.appMessage(botFollowUpMissedNote({ callee: name, question: asked, why }));
+    chat.appMessage(botFollowUpMissedNote({ callee: name, question: asked, why }), this.askerHead(chat, this.mentionOf(chat.id, callee.id, asked)));
+  }
+
+  /**
+   * The head of `chat` that wrote the @ line `messageId`: what the app tells it about that @ (an answer, no answer, a
+   * follow-up) goes to that head; `Bot.appMessage` falls back to the primary when the chat no longer has it.
+   */
+  private askerHead(chat: Bot, messageId: string | undefined): string | undefined {
+    return messageId ? chat.lines().findLast((line) => line.id === messageId)?.engine : undefined;
+  }
+
+  /** The @ line (bot-mentions.json) by which `senderId`'s bot asked `recipientId` `body`, newest first: a follow-up's asker. */
+  private mentionOf(senderId: string, recipientId: string, body: string): string | undefined {
+    return this.mentionLog.records.findLast((entry) => entry.sender === senderId && entry.recipient === recipientId && entry.body === body)?.message;
   }
 
   /** Who answers in `chatId` now (null: nobody); `guest`, the bot that starts or stops answering there, is drawn again too. */

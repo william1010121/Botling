@@ -203,7 +203,7 @@ export const PLACES_DESCRIPTION = "Its result also lists places: the folders on 
   "(place, the folder's path there, and the engines it runs); only those are accepted.";
 
 const listModelsForm: ToolForm = {
-  description: "Query the selected engine's current runtime model catalog for this account, and workerDefault: the model and effort a worker on that engine runs with when app_handoff names that engine but no model or effort (the user's setting). The user's default worker is what app_handoff runs when it omits engine, model and effort; name a model only when the user asked for one in this chat, then choose by display name and pass its exact id as model with that engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
+  description: "Query the selected engine's current runtime model catalog for this account, and workerDefault: the model and effort a worker on that engine runs with when app_handoff names that engine but no model or effort (the user's setting). The user's default worker is what app_handoff runs when it omits engine, model and effort; name a model only when the user asked for one in this chat or in instructions the user saved, then choose by display name and pass its exact id as model with that engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
   params: ["engine"], required: ["engine"], satellites: PLACES_DESCRIPTION,
 };
 
@@ -222,7 +222,7 @@ const workflowPlanForm: ToolForm = {
  * needs something else" (CS-20).
  */
 export const HANDOFF_DEFAULTS = "Omit engine, model and effort to use the user's worker defaults for this bot; " +
-  "set any of them only when the user asked for it in this chat. ";
+  "set any of them only when the user asked for it in this chat or in instructions the user saved. ";
 /** What the handoff receipt says (core/worker-core `choiceReceipt`), the same in every form. */
 export const HANDOFF_RECEIPT = "The receipt names the model and effort used; usesDefault false means the worker left the user's defaults " +
   "(engine, model or effort), and default and defaultNote name the default it left. ";

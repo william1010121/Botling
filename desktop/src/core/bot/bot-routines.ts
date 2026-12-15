@@ -6,7 +6,7 @@
 import { dirname, join } from "node:path";
 import { ContractError, type ResultOf, type RoutineView } from "../../contract";
 import type { Bot } from "../bot";
-import type { Engine } from "../heads";
+import { isEngine, type Engine } from "../heads";
 import {
   appRoutinesCall, CronSchedule, DAILY_SUMMARY, RoutineFile, routine, ScheduledRoutineStore, dueTime, fromRoutineRuns, legacyRoutineLines, routineDivider, routinePrompt,
   routineStatus, routineTitle, scheduledRoutine, type Routine, type ScheduledRoutine,
@@ -49,6 +49,13 @@ export class BotRoutines {
   private routineFile: RoutineFile | null = null;
   scheduledStore: ScheduledRoutineStore | null = null;
   private routineRuns: Record<string, number> = {};
+  /**
+   * The head that wrote a routines.cron line, by job id (bot.json `routineEngines`), so the line wakes that head. A line
+   * carries no engine (the format stays crontab; Codex's lines are written by its workers or scripts), so the app notes
+   * it when it first sees the line: the one head at work then (its turn under way or a worker of its running). None, or
+   * more than one, or the primary: nothing is kept and the line wakes the primary, as every line older than this does.
+   */
+  private routineEngines: Record<string, Engine> = {};
   /** Its watch routines' last runs (bot.json `routineWatches`, by routine id as the view gives it), and those running now. */
   private routineWatches: Record<string, WatchState> = {};
   /** When each prompt routine last ran, kept when it runs (bot.json `routineLast`, by routine id as the view gives it); a watch keeps its own. */
@@ -79,6 +86,7 @@ export class BotRoutines {
     this.scheduledStore = new ScheduledRoutineStore(join(dirname(file), "scheduled-routines.json"));
     const settings = this.store.loadSettings();
     this.routineRuns = fromRoutineRuns(settings.routineRuns);
+    this.routineEngines = fromRoutineEngines(settings.routineEngines);
     this.routineWatches = fromRoutineWatches(settings.routineWatches);
     this.routineLast = fromRoutineLast(settings.routineLast);
     if (!this.readOnly && !this.profile.problem) {
@@ -206,10 +214,27 @@ export class BotRoutines {
     if (last === undefined) {
       this.routineRuns[job.id] = toSwiftDate(now);
       this.saveRoutineRuns();
+      const by = this.headAtWork();
+      if (by) {
+        this.routineEngines[job.id] = by;
+        if (!this.readOnly) this.store.saveSetting("routineEngines", this.routineEngines);
+      }
       return false;
     }
     const time = job.schedule.lastTimeToday(now, null);
     return time !== null && last < toSwiftDate(time);
+  }
+
+  /** The one head other than the primary at work now (`routineEngines`); undefined for none, several, or the primary. */
+  private headAtWork(): Engine | undefined {
+    const busy = this.ctx.members.filter((bot) => bot.working || bot.subagents.running.length > 0);
+    return busy.length === 1 && busy[0]!.engine !== this.engine ? busy[0]!.engine : undefined;
+  }
+
+  /** The head a routines.cron line wakes: the one that wrote it while this chat still has it, else the primary (undefined). */
+  private cronHead(job: Routine): Engine | undefined {
+    const by = job.once ? this.headAtWork() : Object.hasOwn(this.routineEngines, job.id) ? this.routineEngines[job.id] : undefined;
+    return by && this.ctx.members.some((bot) => bot.engine === by) ? by : undefined;
   }
 
   saveRoutineRuns() {
@@ -233,13 +258,13 @@ export class BotRoutines {
         let taken = false;
         try { taken = this.routineFile.takeOnce(job.id); } catch (error) { this.log(`routine ${job.id}: ${(error as Error).message}`); }
         if (!taken) continue;
-        this.runRoutine(`cron:${job.id}`.slice(0, 2_200), job, now);
+        this.runRoutine(`cron:${job.id}`.slice(0, 2_200), job, now, this.cronHead(job));
         ran = true;
         continue;
       }
       this.routineRuns[job.id] = toSwiftDate(now);
       this.saveRoutineRuns();
-      this.runRoutine(`cron:${job.id}`.slice(0, 2_200), job, now);
+      this.runRoutine(`cron:${job.id}`.slice(0, 2_200), job, now, this.cronHead(job));
       ran = true;
     }
     for (const job of scheduled) {
@@ -329,6 +354,12 @@ export class BotRoutines {
       for (const key of lost) delete this.routineLast[key];
       if (!this.readOnly) this.store.saveSetting("routineLast", this.routineLast);
     }
+    const ids = new Set(jobs.map((job) => job.id));
+    const unwritten = Object.keys(this.routineEngines).filter((id) => !ids.has(id));
+    if (unwritten.length) {
+      for (const id of unwritten) delete this.routineEngines[id];
+      if (!this.readOnly) this.store.saveSetting("routineEngines", this.routineEngines);
+    }
   }
 
   /** A divider with its time, then its prompt as a message nobody typed, to the selected head (`Bot.run`). */
@@ -338,4 +369,10 @@ export class BotRoutines {
     this.log(`routine "${routineTitle(job.task)}" runs`);
     this.deliverTo(engine, prompt, null, { origin: "app", routine: true });
   }
+}
+
+/** bot.json `routineEngines` as kept: job id → engine; anything else is dropped. */
+export function fromRoutineEngines(value: unknown): Record<string, Engine> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).filter((entry): entry is [string, Engine] => isEngine(entry[1])));
 }

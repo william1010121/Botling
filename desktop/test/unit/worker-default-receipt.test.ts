@@ -316,11 +316,11 @@ describe("the user's default worker wins unless the user asked (2026-12-15)", ()
       const handoff = tools.find(tool => tool.name === "app_handoff")!.description;
       expect(handoff.split(HANDOFF_DEFAULTS)).toHaveLength(2);
       expect(handoff.split(HANDOFF_RECEIPT)).toHaveLength(2);
-      expect(handoff).toContain("Omit engine, model and effort to use the user's worker defaults for this bot; set any of them only when the user asked for it in this chat.");
+      expect(handoff).toContain("Omit engine, model and effort to use the user's worker defaults for this bot; set any of them only when the user asked for it in this chat or in instructions the user saved.");
       for (const gone of ["clearly needs", "engine selects", "engine overrides", "configured worker provider"]) expect(handoff).not.toContain(gone);
       const models = tools.find(tool => tool.name === "app_list_models")!.description;
       expect(models).not.toContain("clearly needs");
-      expect(models).toContain("name a model only when the user asked for one in this chat");
+      expect(models).toContain("name a model only when the user asked for one in this chat or in instructions the user saved");
     }
   });
 
@@ -335,7 +335,7 @@ describe("the user's default worker wins unless the user asked (2026-12-15)", ()
       default: { engine: "codex", model: "gpt-6.3-astra", effort: "medium" }, engineDefault: { model: "gemini-pro-orchestrator-neon", effort: "medium" },
     });
     expect(result.defaultNote).toBe("This worker runs on agy (gemini-pro-orchestrator-neon, effort medium; agy's own worker default is gemini-pro-orchestrator-neon, effort medium) " +
-      "instead of the user's default worker (codex, gpt-6.3-astra, effort medium). Leave the user's worker defaults only when the user asked for it in this chat; otherwise omit engine, model and effort.");
+      "instead of the user's default worker (codex, gpt-6.3-astra, effort medium). Leave the user's worker defaults only when the user asked for it in this chat or in instructions the user saved; otherwise omit engine, model and effort.");
     const pick = store.records[0]!.engineData.pick;
     expect(pick).toEqual({ engine: "agy", model: "gemini-pro-orchestrator-neon", effort: "medium", default: { engine: "codex", model: "gpt-6.3-astra", effort: "medium" } });
     expect(SubagentRowView.shape.pick.safeParse(pick).success).toBe(true);
@@ -359,7 +359,7 @@ describe("the user's default worker wins unless the user asked (2026-12-15)", ()
     const result = await core.handoff(route.kind, route.args);
     expect(result).toMatchObject({ model: "opus", effort: "low", usesDefault: false, default: { model: "opus", effort: "high" } });
     expect(result.defaultNote).toBe("This worker runs on opus, effort low instead of the user's worker default (opus, effort high). " +
-      "Leave the user's worker defaults only when the user asked for it in this chat; otherwise omit engine, model and effort.");
+      "Leave the user's worker defaults only when the user asked for it in this chat or in instructions the user saved; otherwise omit engine, model and effort.");
   });
 
   it("omitting engine sends each head's worker to its route, on the route's model and effort, as the default", async () => {
@@ -385,7 +385,7 @@ describe("the user's default worker wins unless the user asked (2026-12-15)", ()
   it("leftDefaultNote without the chosen engine's own default names only the user's", () => {
     expect(leftDefaultNote({ engine: "agy", model: null, effort: null }, { engine: "codex", model: "gpt-6.3-astra", effort: "medium" }))
       .toBe("This worker runs on agy (the engine's default model, effort the engine's default) instead of the user's default worker (codex, gpt-6.3-astra, effort medium). " +
-        "Leave the user's worker defaults only when the user asked for it in this chat; otherwise omit engine, model and effort.");
+        "Leave the user's worker defaults only when the user asked for it in this chat or in instructions the user saved; otherwise omit engine, model and effort.");
   });
 
   it("the row's tooltip names both engines when the worker left the default worker's engine", () => {

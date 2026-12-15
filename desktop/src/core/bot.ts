@@ -409,7 +409,7 @@ export class Bot {
   }
 
   relay(text: string, options?: Parameters<BotRecords["relay"]>[1]): ResultOf<"chat.send"> { return this.recordsBook.relay(text, options); }
-  appMessage(text: string): string | null { return this.recordsBook.appMessage(text); }
+  appMessage(text: string, engine?: string | null): string | null { return this.recordsBook.appMessage(text, engine); }
 
   // ------------------------------------------------------------------------------------------
   // Turns in other chats (1.x's `groupTurn`, `post`, `keepCallIn`)

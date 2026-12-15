@@ -1,7 +1,7 @@
 [
  {
   "name": "app_handoff",
-  "description": "Start an app-managed worker in its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions. Omit engine, model and effort to use the user's worker defaults for this bot; set any of them only when the user asked for it in this chat. Use a model and effort offered by the selected engine. The receipt names the model and effort used; usesDefault false means the worker left the user's defaults (engine, model or effort), and default and defaultNote name the default it left. For Claude, subagent_type picks a .claude/agents definition. Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
+  "description": "Start an app-managed worker in its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions. Omit engine, model and effort to use the user's worker defaults for this bot; set any of them only when the user asked for it in this chat or in instructions the user saved. Use a model and effort offered by the selected engine. The receipt names the model and effort used; usesDefault false means the worker left the user's defaults (engine, model or effort), and default and defaultNote name the default it left. For Claude, subagent_type picks a .claude/agents definition. Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -148,7 +148,7 @@
  },
  {
   "name": "app_list_models",
-  "description": "Query the selected engine's current runtime model catalog for this account, and workerDefault: the model and effort a worker on that engine runs with when app_handoff names that engine but no model or effort (the user's setting). The user's default worker is what app_handoff runs when it omits engine, model and effort; name a model only when the user asked for one in this chat, then choose by display name and pass its exact id as model with that engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
+  "description": "Query the selected engine's current runtime model catalog for this account, and workerDefault: the model and effort a worker on that engine runs with when app_handoff names that engine but no model or effort (the user's setting). The user's default worker is what app_handoff runs when it omits engine, model and effort; name a model only when the user asked for one in this chat or in instructions the user saved, then choose by display name and pass its exact id as model with that engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
   "inputSchema": {
    "type": "object",
    "properties": {
