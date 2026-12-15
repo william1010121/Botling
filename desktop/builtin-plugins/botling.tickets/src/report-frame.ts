@@ -1,6 +1,29 @@
 import { SECTION_ID } from "./model";
 
-export const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'; frame-src 'none'";
+/**
+ * The one script the report frame runs (watchReport's other half): it says the content's height (the root's box, or the
+ * body's own height when the root is held at the frame's height) on load and on every change, and answers a jump: it
+ * outlines the section (`markStyle`'s `[data-ticket-hit]`) and says where its top is. It listens to the panel only.
+ */
+export const FIT_SCRIPT = "(()=>{const root=document.documentElement,up=m=>parent.postMessage(m,\"*\");"
+  + "const size=()=>{const b=document.body;up({type:\"botling.report-height\",height:Math.max(root.getBoundingClientRect().height,b?b.scrollHeight:0)})};"
+  + "const watch=new ResizeObserver(size);watch.observe(root);"
+  + "addEventListener(\"DOMContentLoaded\",()=>{if(document.body)watch.observe(document.body)});addEventListener(\"load\",size);"
+  + "addEventListener(\"message\",e=>{if(e.source!==parent)return;const d=e.data;"
+  + "if(!d||d.type!==\"botling.report-jump\"||typeof d.id!==\"string\")return;const t=document.getElementById(d.id);if(!t)return;"
+  + "for(const h of document.querySelectorAll(\"[data-ticket-hit]\"))h.removeAttribute(\"data-ticket-hit\");"
+  + "void t.offsetWidth;t.setAttribute(\"data-ticket-hit\",\"\");"
+  + "up({type:\"botling.report-at\",id:d.id,top:t.getBoundingClientRect().top+scrollY})})})();";
+/** `FIT_SCRIPT`'s hash (base64 SHA-256 of its text; a test computes it again). */
+export const FIT_SCRIPT_HASH = "sha256-dlLZ4q9MVFtO7gPNNQhgo/c+Mr4UKyaORjrbwywSW3Y=";
+/** The report document's policy: offline, its styles inline, and no script but `FIT_SCRIPT`. */
+export const CSP = `default-src 'none'; script-src '${FIT_SCRIPT_HASH}'; style-src 'unsafe-inline'; img-src data:; font-src data:; `
+  + "form-action 'none'; base-uri 'none'; frame-src 'none'";
+/** The head every report document starts with: its policy first, then the one script. */
+export const reportHead = () => `<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${CSP}">
+<meta name="viewport" content="width=device-width, initial-scale=1"><script>${FIT_SCRIPT}</script>
+`;
 const removed = "script, base, meta, link, iframe, frame, frameset, object, embed, portal, fencedframe, template, noscript, form, animate, set";
 
 /**
@@ -20,11 +43,12 @@ const HEADING_RULE = ` > ${HEADINGS}:not(${HEADINGS} ~ ${HEADINGS})::after`;
 /** The report template's link colour (the app's `--link` token in both themes); a report without it gets the app's blue. */
 const MARK_COLOR = "var(--link, #4C8DFF)";
 
-// Scriptless frame: the marks are plain CSS keyed by section id, appended after the report's own styles. A section the
-// host jumps to (the frame's #fragment, set from a citation chip) is outlined by `:target`.
+// The marks are plain CSS keyed by section id, appended after the report's own styles. A section the host jumps to from a
+// citation chip (`FIT_SCRIPT` sets the attribute), or a link in the report to its own `#id`, is outlined. The frame is as
+// tall as its content: no scrollbar of its own takes room from the text (one left from its first, short layout would).
 export function markStyle(marks: ReportMarks) {
-  let css = "html{scroll-behavior:smooth}"
-    + `:target{outline:2px solid ${MARK_COLOR}!important;outline-offset:-2px;border-radius:8px;scroll-margin-top:10px;`
+  let css = "html{scroll-behavior:smooth;scrollbar-width:none}"
+    + `:target,[data-ticket-hit]{outline:2px solid ${MARK_COLOR}!important;outline-offset:-2px;border-radius:8px;scroll-margin-top:10px;`
     + "animation:ticket-hit 1.8s ease-out both}"
     + `@keyframes ticket-hit{from{background:color-mix(in srgb,${MARK_COLOR} 30%,transparent)}`
     + `to{background:color-mix(in srgb,${MARK_COLOR} 10%,transparent)}}`;
@@ -57,38 +81,83 @@ export function cleanDocument(doc: Document) {
 export function reportDocument(html: string, marks: ReportMarks = []) {
   const doc = new DOMParser().parseFromString(html, "text/html");
   cleanDocument(doc);
-  return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${CSP}">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-${doc.head.innerHTML}${markStyle(marks)}</head>${doc.body.outerHTML}</html>`;
+  return `<!doctype html><html lang="zh-Hant"><head>${reportHead()}${doc.head.innerHTML}${markStyle(marks)}</head>${doc.body.outerHTML}</html>`;
 }
 
-/** The report in a frame with no permission at all (no script, no same origin): `srcdoc` is a whole document. */
+/**
+ * The frame's sandbox: scripts and nothing else, so an opaque origin (no same origin, forms, popups or top navigation), as the
+ * plugin's live cards (live-card.ts). Same origin would not help: the panel's own frame is sandboxed, and its flags pass down.
+ * The only script that runs is `FIT_SCRIPT`: the policy (`CSP`) allows it by its hash and nothing else; the report's own
+ * scripts are taken out (`cleanDocument`) and, were one left, refused.
+ */
+export const REPORT_SANDBOX = "allow-scripts";
+
+/** The report in a sandboxed frame (`REPORT_SANDBOX`): `srcdoc` is a whole document. */
 export function reportFrame(html: string, marks?: ReportMarks, srcdoc = reportDocument(html, marks)) {
   const frame = document.createElement("iframe");
   frame.title = "工單研究報告";
-  frame.setAttribute("sandbox", "");
+  frame.setAttribute("sandbox", REPORT_SANDBOX);
   frame.srcdoc = srcdoc;
   return frame;
 }
 
-type Schedule = (next: () => void) => void;
+/** Growths in a row, each at least the last, after which content is taken to follow the frame's own height (`100vh`). */
+const RUNAWAY = 4;
+/** The tallest the frame is made (a report is far shorter); a taller content scrolls inside it. */
+export const REPORT_MAX_HEIGHT = 200_000;
+/** Where a jump stops above a section. */
+const JUMP_MARGIN = 10;
+
+type FrameMessage = { type?: unknown; height?: unknown; id?: unknown; top?: unknown };
 
 /**
- * Scrolls the sandboxed report to section `id` and outlines it. The parent may set a cross-origin frame's location, and
- * `about:srcdoc#id` differs from the frame's own URL only in its fragment, so this is a same-document fragment navigation:
- * nothing loads, no script runs in the frame, and the main process's frame guard is not asked (it sees no navigation).
- * The fragment is cleared first, so a second click on the same section flashes it again.
+ * Keeps the report frame as tall as its content, so the page around it (`page`) is the one scroll area, and jumps the page to
+ * a section of it. `FIT_SCRIPT` in the frame says the content's height on load and whenever it changes (a late image or
+ * card, a wrap at a new width, a theme) and, asked for a section, outlines it and says where it is. Content that grows with
+ * the frame's own height (a `100vh` box) stops growing after a few steps; the frame then scrolls what is left. Only that
+ * frame's messages count, and only an answer to the jump asked for moves the page.
  */
-export function jumpTo(frame: HTMLIFrameElement | null | undefined, id: string, schedule: Schedule = next => requestAnimationFrame(next)) {
-  if (!frame || !SECTION_ID.test(id)) return false;
-  try {
-    const target = frame.contentWindow?.location;
-    if (!target) return false;
-    target.href = "about:srcdoc#";
-    schedule(() => {
-      try { if (frame.isConnected) frame.contentWindow!.location.href = "about:srcdoc#" + id; } catch { /* the frame was replaced */ }
-    });
-    return true;
-  } catch { return false; }
+export function watchReport(frame: HTMLIFrameElement, page: HTMLElement, fitted: () => void = () => {}, win: Window = window) {
+  let height = 0, grew = 0, streak = 0, stuck = false, asked: string | null = null;
+  const fit = (next: number) => {
+    if (next === height || stuck) return;
+    if (next > height && height > 0) {
+      streak = next - height >= grew ? streak + 1 : 1;
+      grew = next - height;
+      if (streak >= RUNAWAY) { stuck = true; return; }
+    } else streak = grew = 0;
+    height = next;
+    frame.style.height = next + "px";
+    fitted();
+  };
+  const onMessage = (event: MessageEvent) => {
+    if (!frame.isConnected || !frame.contentWindow || event.source !== frame.contentWindow || event.origin !== "null") return;
+    const message = event.data as FrameMessage | null;
+    if (!message || typeof message !== "object") return;
+    if (message.type === "botling.report-height") {
+      const next = message.height;
+      if (typeof next === "number" && Number.isFinite(next) && next >= 0) fit(Math.min(REPORT_MAX_HEIGHT, Math.ceil(next)));
+    } else if (message.type === "botling.report-at" && asked !== null && message.id === asked) {
+      asked = null;
+      const at = message.top;
+      if (typeof at !== "number" || !Number.isFinite(at)) return;
+      const top = page.scrollTop + frame.getBoundingClientRect().top - page.getBoundingClientRect().top + at - JUMP_MARGIN;
+      page.scrollTo?.({ top: Math.max(0, Math.round(top)), behavior: "smooth" });
+    }
+  };
+  win.addEventListener("message", onMessage);
+  // A new document in the frame (it is not replaced on a poll, but a reload starts it over) is fitted afresh.
+  const load = () => { height = grew = streak = 0; stuck = false; asked = null; };
+  frame.addEventListener("load", load);
+  return {
+    /** Asks the frame for section `id`; the page scrolls when it answers. False when `id` is no section id or the frame is gone. */
+    jump(id: string) {
+      if (!SECTION_ID.test(id) || !frame.isConnected || !frame.contentWindow) return false;
+      asked = id;
+      frame.contentWindow.postMessage({ type: "botling.report-jump", id }, "*");
+      return true;
+    },
+    stop() { win.removeEventListener("message", onMessage); frame.removeEventListener("load", load); },
+  };
 }
+export type ReportView = ReturnType<typeof watchReport>;
