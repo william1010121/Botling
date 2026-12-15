@@ -56,6 +56,9 @@ describe("startup recovery and a turn begun in this process", () => {
     expect(ends(store, "t-old")).toEqual(["turn.interrupted"]);
     expect(ends(store, "t-continued")).toEqual([]);
     expect(rowState(store, "t-continued")).toBe("started");
+    // Its live checkpoint stays too: a reconnecting window's snap shows its text, and a later crash interrupts it with it.
+    expect(read(store, (db) => db.prepare("SELECT liveTurnId, liveAt FROM bots WHERE botId = 'MAIN'").get()))
+      .toMatchObject({ liveTurnId: "t-continued", liveAt: expect.any(Number) });
 
     // The continuation finishes: its finish is in the log (the window closes the turn's bubble on it).
     after.engine.finish("t-continued", "done");
