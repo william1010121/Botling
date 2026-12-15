@@ -189,7 +189,7 @@ export class CoreTabs {
       if (oldChild) return row;
       const former = row.formerBotId ? this.bot(row.formerBotId) : undefined;
       if (former?.profile.parent === owner.id && former.profile.tab?.owner === owner.id && former.profile.tab.tabId === row.id) reused = former;
-      const chosen = engine ?? reused?.engine ?? owner.engine;
+      const chosen = engine ?? reused?.engine ?? owner.mainHead;
       this.checkEngine(chosen);
       const instructions = this.instructions(owner, source, view.bot?.instructions);
       const job = `Answer questions about ${JSON.stringify(botName(view.title))}.`;

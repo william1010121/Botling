@@ -73,7 +73,7 @@ export class CoreAgents {
     const profile = this.host.profiles.find((candidate) => candidate.id === id);
     const bot = this.host.bots.get(id);
     if (!profile || !bot || this.host.removed.has(id)) return null;
-    return { id, name: this.agentBotName(id), role: profile.role, parent: profile.parent ?? null, maintainer: id === this.host.maintainerId, problem: profile.problem, folder: profile.folder, engine: bot.engine, heads: bot.headEngines };
+    return { id, name: this.agentBotName(id), role: profile.role, parent: profile.parent ?? null, maintainer: id === this.host.maintainerId, problem: profile.problem, folder: profile.folder, engine: bot.engine, heads: bot.headEngines, main: bot.mainHead };
   }
 
   /** The registry as one bot's heads see it (a partner head shares its primary's). */

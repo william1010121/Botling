@@ -10,6 +10,7 @@ import { saveProjectRow } from "../../src/core/projects";
 import type { HostCommand } from "../../src/core/plugins/host-client";
 import { TabBotDeclaration } from "../../src/core/plugins/tab-declarations";
 import { tempDir } from "../helpers";
+import type { Engine } from "../../src/core/heads";
 
 const OWNER = "7A7A0000-0000-4000-8000-000000000001";
 const OTHER = "7A7A0000-0000-4000-8000-000000000002";
@@ -73,7 +74,7 @@ async function openFixture() {
     },
   };
   const open = () => new Core({
-    dataDir: dir, headConfig() { throw new Error("No provider needed."); }, emit() {}, deferStartup: true,
+    dataDir: dir, headConfig() { throw new Error("No provider needed."); }, codexConfig() { throw new Error("No provider needed."); }, emit() {}, deferStartup: true,
     mayRunServerPart: allowed, plugins: { node, hostScript: "host.mjs", sealer: null }, approvalTimeoutMs: 50, quitTidyMs: 0,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0,
   });
@@ -257,4 +258,30 @@ it("refuses stale or unauthorized tool calls before the host and rejects stale f
     await program.receive({ method: "tools.call", id: 441, params: { ...params, code: revision } });
     expect(handled).toHaveBeenCalledOnce();
   } finally { await core.shutdown(); }
+});
+
+describe("a dedicated tab bot's engine when none is named: the main head the user chose", () => {
+  /** The tab's owner as if created on codex, with heads codex and claude and main head `answerWith` (null: none chosen); the tab bot's engine. */
+  async function tabBotEngine(answerWith: Engine | null, engine?: Engine): Promise<Engine | undefined> {
+    const { core } = await openFixture();
+    try {
+      const owner = core.bots.get(OWNER)!;
+      Object.defineProperty(owner, "engine", { value: "codex" });
+      vi.spyOn(owner, "headsSettings", "get").mockReturnValue({ ...owner.headsSettings, engines: ["codex", "claude"], answerWith });
+      const row = await core.corePluginWorld.tabs.bind({ ...bind("own"), ...(engine ? { engine } : {}) });
+      return row.bot.mode === "own" ? core.bots.get(row.bot.botId)?.engine : undefined;
+    } finally { vi.restoreAllMocks(); await core.shutdown(); }
+  }
+
+  it("created on codex, main head claude: the tab bot runs on claude", async () => {
+    expect(await tabBotEngine("claude")).toBe("claude");
+  });
+
+  it("an engine named in the bind still wins over the main head", async () => {
+    expect(await tabBotEngine("claude", "codex")).toBe("codex");
+  });
+
+  it("no main head chosen: as before, the first engine (codex)", async () => {
+    expect(await tabBotEngine(null)).toBe("codex");
+  });
 });

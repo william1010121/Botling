@@ -15,9 +15,11 @@ export interface BotFacts {
   maintainer: boolean;
   problem: string | null;
   folder: string;
-  /** Its primary head, and every head it has. */
+  /** The head it was created with (its agents' owner/host refs name it), and every head it has. */
   engine: Engine;
   heads: Engine[];
+  /** The main head the user chose (`Bot.mainHead`): a new sub bot's engine when no other fits. */
+  main: Engine;
 }
 
 export type MoveTarget = { kind: "bot"; botId: string } | { kind: "newSubBot"; name: string; note?: string } | { kind: "back" };
@@ -83,14 +85,14 @@ export function planMove(rec: AgentRecord, to: MoveTarget, facts: MoveFacts): Mo
   if (claudeHandoff) {
     // The hand-off makes the sub bot under the bot that holds the subagent (the owner, for Claude).
     if (facts.owner.parent) return { refuse: "A sub bot cannot make another sub bot." };
-    return { mode: "handoff", to: { botId: "", engine: facts.owner.engine } };
+    return { mode: "handoff", to: { botId: "", engine: facts.owner.main } };
   }
   // Sub bots cannot make sub bots: one owned by a sub bot gets a sibling under the same project bot.
   const project = facts.project ?? null;
   if (!project) return { refuse: "Its project bot is gone." };
   if (project.problem) return { refuse: `${project.name} cannot run now: ${project.problem}` };
   // On the agent's own engine when the project bot has it, so a later host move (A4) can take it in.
-  const chosen = subBotEngine(rec.engine, { engine: project.engine, heads: project.heads });
+  const chosen = subBotEngine(rec.engine, { engine: project.main, heads: project.heads });
   return { mode: "owner", to: { botId: "", engine: chosen.engine }, makeSubBot: { parentId: project.id, name, engine: chosen.engine, note: chosen.note } };
 }
 

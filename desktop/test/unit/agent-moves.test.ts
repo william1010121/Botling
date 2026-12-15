@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { planMove, unmovable, type BotFacts, type MoveFacts, type MoveTarget } from "../../src/core/agent-moves";
 import type { AgentEngine, AgentRecord, AgentState } from "../../src/core/agent-registry";
 
-const bot = (id: string, more: Partial<BotFacts> = {}): BotFacts => ({ id, name: id, role: "manager", parent: null, maintainer: false, problem: null, folder: `/w/${id}`, engine: "claude", heads: ["claude"], ...more });
+const bot = (id: string, more: Partial<BotFacts> = {}): BotFacts => ({ id, name: id, role: "manager", parent: null, maintainer: false, problem: null, folder: `/w/${id}`, engine: "claude", heads: ["claude"], ...more, main: more.main ?? more.engine ?? "claude" });
 const project = bot("project", { engine: "codex", heads: ["codex", "claude"] });
 const other = bot("other", { role: "bot" });
 const subBot = bot("sub", { role: "bot", parent: "project", folder: "/w/project" });
@@ -117,5 +117,29 @@ describe("Claude", () => {
     expect(unmovable(record("claude", "running", false, subBot, subBot), { owner: subBot, pending: false, claudeOwnerMoves: false })).toMatch(/sub bot/);
     expect(unmovable(record("codex", "running", true, subBot, subBot), { owner: subBot, pending: false, claudeOwnerMoves: false })).toBeNull();
     expect(unmovable(record("codex", "lost", true), { owner: project, pending: false, claudeOwnerMoves: false })).toMatch(/host is gone/);
+  });
+});
+
+describe("a new sub bot's engine when no other fits: the main head the user chose, not the created one", () => {
+  // Created on codex; the user made claude the main head long ago (the user, 2026-12-15: 「早就換人了」).
+  const moved = bot("project", { engine: "codex", heads: ["codex", "claude"], main: "claude" });
+  const by = { owner: moved, project: moved };
+
+  it("an Antigravity agent (not one of the project's heads): the sub bot runs on claude, the main head", () => {
+    expect(plan(record("agy", "running", true), toNew, by)).toMatchObject({ makeSubBot: { engine: "claude", note: expect.stringMatching(/so the sub bot runs on Claude/) } });
+  });
+
+  it("an agent whose own engine the project has keeps it (codex stays codex)", () => {
+    expect(plan(record("codex", "running", true), toNew, by)).toMatchObject({ makeSubBot: { engine: "codex" } });
+  });
+
+  it("a Claude subagent's hand-off names the main head, not the created one", () => {
+    expect(plan(record("claude", "running", false), toNew, by)).toEqual({ mode: "handoff", to: { botId: "", engine: "claude" } });
+  });
+
+  it("no main head chosen beyond the created one: as before (codex)", () => {
+    const same = bot("project", { engine: "codex", heads: ["codex", "claude"] });
+    expect(plan(record("agy", "running", true), toNew, { owner: same, project: same })).toMatchObject({ makeSubBot: { engine: "codex" } });
+    expect(plan(record("claude", "running", false), toNew, { owner: same, project: same })).toEqual({ mode: "handoff", to: { botId: "", engine: "codex" } });
   });
 });
