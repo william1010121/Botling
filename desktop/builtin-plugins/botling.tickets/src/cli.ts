@@ -1,10 +1,10 @@
 import { resolve } from "node:path";
-import { help, parseCommand } from "./args";
+import { helpFor, parseCommand } from "./args";
 import { addStep, answerQuestion, attachReport, listTickets, withState } from "./store";
 
 async function main() {
   const parsed = parseCommand(process.argv.slice(2));
-  if (parsed.help) { process.stdout.write(help); return; }
+  if (parsed.help) { process.stdout.write(helpFor(parsed.topic)); return; }
   const project = resolve(parsed.project ?? process.cwd());
   const run = parsed.run!;
   let result: unknown;
