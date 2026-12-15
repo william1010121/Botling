@@ -62,9 +62,10 @@ export function reportMdCss() {
   pageCss = frameTokens(tokens)
     + ":root{color-scheme:dark}@media (prefers-color-scheme: light){:root{color-scheme:light}}"
     + "*{box-sizing:border-box}"
-    + `html{background:var(--bubble)}body{margin:0;padding:14px 18px 32px;color:var(--text);font:${font};`
+    // The panel's inset (its 「報告」 head's) is the report's: no side padding and no centred column of its own.
+    + `html{background:var(--bubble)}body{margin:0;padding:10px 0 32px;color:var(--text);font:${font};`
     + "-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}"
-    + "main.report-md{max-width:780px;margin:0 auto}"
+    + "main.report-md{margin:0}"
     + pickRules([chatPage, chatCards], [".markdown", ".chip", ".media"])
     + ".chip{cursor:default}"
     // Space before each section after the first, as between two paragraphs of a reply plus a little.
