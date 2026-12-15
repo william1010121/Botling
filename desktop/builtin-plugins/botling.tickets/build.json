@@ -1,5 +1,5 @@
 {
-  "loaders": { ".css": "text" },
+  "loaders": { ".css": "text", ".woff2": "base64" },
   "alias": { "tickets-theme": "../Web/src/tokens.css" },
   "bundles": [{
     "entry": "builtin-plugins/botling.tickets/src/cli.ts",
