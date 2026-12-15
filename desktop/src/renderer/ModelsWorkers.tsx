@@ -1,7 +1,7 @@
 // Settings → Models & workers: the one place for which model does what. Pick an engine (Claude | Codex | Antigravity)
 // and see only its defaults: a Bot head × Workers table of model and effort, with a short model guide; then what new
 // bots start with, one folded line for the bots that use their own settings (changed in each bot's panel), and the
-// special jobs (summaries, the component editor, the research tickets' report writer). The defaults reach bots as before: new bots
+// special jobs (summaries, the component editor). The defaults reach bots as before: new bots
 // start with them, and the workers' ones go to every bot when changed (server.ts).
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { BotSettingsView, BotView, PluginsView, SettingsChange, SettingsView } from "../contract";
@@ -12,7 +12,6 @@ import { CLAUDE_MODELS, claudeCustom, EFFORTS, effortChoices, modelEfforts, Segm
 import { botSettingsWords } from "./bot-settings-text";
 import { choiceLabel, defaultsChange, ENGINE_NAMES, ownChoices, tokensLabel, type EngineId } from "./bot-defaults";
 import { SummaryModelRow, type CodexModelOption } from "./chat-summaries";
-import { ReportWriterRow } from "./report-writer-row";
 import type { SettingsSection } from "./settings-pages";
 
 type Change = (next: SettingsChange) => Promise<boolean>;
@@ -126,7 +125,6 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
         <Row label="Component editor" hint="The maintainer’s plugin editor. Applies when the app next starts.">
           <SelectSetting label="Component editor's model" options={CLAUDE_MODELS} custom={claudeCustom} value={settings.componentEditorModel} onChange={(value) => { if (value) void change({ key: "componentEditorModel", value: value as SettingsView["componentEditorModel"] }); }} />
         </Row>
-        <ReportWriterRow client={client} settings={settings} change={change} modelBotId={modelBotId} codexModels={codexModels} />
       </Group>
     </div>
   );

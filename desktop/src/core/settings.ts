@@ -9,8 +9,7 @@ import { readFileSync } from "node:fs";
 import { writeFileAtomic } from "./durable/atomic";
 import type { SettingsChange, SettingsView } from "../contract";
 import { editTabLayouts, readTabLayouts } from "./tab-layout-settings";
-import { WorkerRoute, WorkerRoutes } from "../contract/views-settings";
-import { DEFAULT_REPORT_WRITER } from "../contract/research-tickets";
+import { WorkerRoutes } from "../contract/views-settings";
 import { normalizeOverrides } from "../contract/shortcuts";
 import { savedLanguage } from "./prompts";
 import { changeEngineDefaults, EFFORTS_BY_ENGINE, engineDefaultsFor, seedBotChoices } from "./engine-defaults";
@@ -61,12 +60,6 @@ export function satellitesSwitchOn(raw: RawSettings): boolean {
   return Object.hasOwn(raw, "experimentalSatellites") && raw.experimentalSatellites === true;
 }
 
-/** The research tickets' report writer (settings.json `reportWriter`); unset or unreadable: DEFAULT_REPORT_WRITER. */
-function reportWriter(raw: RawSettings): WorkerRoute {
-  const saved = WorkerRoute.safeParse(raw.reportWriter);
-  return saved.success ? saved.data : { ...DEFAULT_REPORT_WRITER };
-}
-
 /** What the Settings page shows (every value with its default filled in). */
 export function settingsView(raw: RawSettings, systemLanguage: (typeof LANGUAGES)[number] = "en"): SettingsView {
   const routes = WorkerRoutes.safeParse(raw.workerRoutes);
@@ -98,7 +91,6 @@ export function settingsView(raw: RawSettings, systemLanguage: (typeof LANGUAGES
     agyWorkerModel: text(raw.agyWorkerModelDefault)?.trim().slice(0, 200) ?? null,
     agyWorkerEffort: oneOf(EFFORTS_BY_ENGINE.agy, raw.agyWorkerEffortDefault),
     componentEditorModel: claudeModelOrNull(raw.componentEditorModel) ?? DEFAULT_COMPONENT_EDITOR_MODEL,
-    reportWriter: reportWriter(raw),
     engineDefaults: engineDefaultsFor(raw),
     resultPublishing: oneOf(RESULT_PUBLISHING, raw.resultPublishingChoice) ?? "artifactUnlessSensitive",
     stallReminderMinutes: stall !== null && stall >= 0 ? stall : 15,
@@ -226,7 +218,6 @@ export function applySetting(raw: RawSettings, change: SettingsChange): RawSetti
     // Antigravity takes low, medium or high only; another level is refused (kept as it was).
     case "agyWorkerEffort": if (change.value === null || (EFFORTS_BY_ENGINE.agy as readonly string[]).includes(change.value)) set("agyWorkerEffortDefault", change.value); break;
     case "componentEditorModel": set("componentEditorModel", change.value); break;
-    case "reportWriter": set("reportWriter", change.value); break;
     case "resultPublishing": set("resultPublishingChoice", change.value); break;
     case "stallReminderMinutes": set("stallReminderMinutes", change.value); break;
     case "rightPanelCollapsed": set("rightPanelCollapsed", change.value); break;
@@ -268,7 +259,7 @@ export function applySetting(raw: RawSettings, change: SettingsChange): RawSetti
  */
 export function launchSettings(raw: RawSettings) {
   // 1.x's `autoApprove` (AppSettings.autoApprovesSafeActions), on unless turned off; settings.json comes over from 1.x as it is.
-  return { ...(raw.workerRoutes ? { workerRoutes: settingsView(raw).workerRoutes } : {}), reportWriter: reportWriter(raw), subagentHourCache: settingsView(raw).subagentHourCache, defaultPrimaryEngine: engineDefaultsFor(raw).primary, autoMode: bool(raw.autoApprove, true),
+  return { ...(raw.workerRoutes ? { workerRoutes: settingsView(raw).workerRoutes } : {}), subagentHourCache: settingsView(raw).subagentHourCache, defaultPrimaryEngine: engineDefaultsFor(raw).primary, autoMode: bool(raw.autoApprove, true),
     claudeBypassPermissions: bool(raw.claudeBypassPermissions, false), codexBypassPermissions: bool(raw.codexBypassPermissions, false), agyBypassPermissions: bool(raw.agyBypassPermissions, false),
     // Antigravity's app-managed workers: the user's explicit choice above when there is one, else AGY_WORKERS_FULL_BY_DEFAULT; a value that is not a boolean is approval.
     agyWorkerBypassPermissions: raw.agyBypassPermissions === undefined || raw.agyBypassPermissions === null ? AGY_WORKERS_FULL_BY_DEFAULT : raw.agyBypassPermissions === true,

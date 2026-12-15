@@ -122,7 +122,7 @@ const keys = (value: object) => Object.keys(value).sort();
 const SETTINGS_KEYS = [
   "agyAcpPath", "agyBypassPermissions", "agyPermissionSessions", "agyWorkerEffort", "agyWorkerModel", "appTheme", "botColors", "botLook", "chatAvatarSize", "chatStyle", "claudeAutoCompactWindow", "claudeBypassPermissions",
   "claudeWorkerLimit", "codexBypassPermissions", "codexConfigFile", "codexWorkers", "codexWorkersFollow", "componentEditorModel", "developerMode", "developerProject", "effectiveLanguage", "engineDefaults", "htmlMcp", "idleBots",
-  "language", "mainTabs", "pinnedBots", "pinnedSubBots", "railCollapsed", "reportTheme", "reportWriter", "resultPublishing", "rightPanelCollapsed", "rightPanelPinned", "shortcuts", "stallReminderMinutes", "subagentEffort",
+  "language", "mainTabs", "pinnedBots", "pinnedSubBots", "railCollapsed", "reportTheme", "resultPublishing", "rightPanelCollapsed", "rightPanelPinned", "shortcuts", "stallReminderMinutes", "subagentEffort",
   "subagentHourCache", "subagentModel", "tabLayouts", "titleBar", "updateCheck",
 ];
 const settingsPick = (result: any) => ({ keys: keys(result), botLook: result.botLook, language: result.language, effectiveLanguage: result.effectiveLanguage, appTheme: result.appTheme, claudeWorkerLimit: result.claudeWorkerLimit });

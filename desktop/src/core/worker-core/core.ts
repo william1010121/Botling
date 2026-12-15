@@ -73,7 +73,7 @@ export interface WorkerCoreOptions {
   /** IDs returned by this bot's last successful discovery of the destination engine. */
   advertisedModel?: (engine: Engine, id: string) => boolean;
   workerRoute?: () => { engine: Engine; model: string | null; effort?: string | null } | undefined;
-  /** The Report writer setting: what a handoff in the REPORT_WRITER_GROUP runs on. Absent: such a handoff is like any other. */
+  /** What a handoff in the REPORT_WRITER_GROUP runs on (a bot: DEFAULT_REPORT_WRITER). Absent: such a handoff is like any other. */
   reportWriter?: () => { engine: Engine; model: string | null; effort?: string | null } | undefined;
   /** Destination preferences used when the route inherits its model or an awake Codex adapter needs fresh defaults. */
   alternateWorkerDefaults?: (engine: Engine) => { model: string | null; effort: string | null; headModel?: string | null };
@@ -591,7 +591,7 @@ export class WorkerCore implements WorkerHost {
     return { kind: adapter.kind, configured, alternateDefaults, args: routedArgs };
   }
 
-  /** The report writer runs on the Report writer setting, whatever engine, model or effort the coordinator named. */
+  /** The report writer runs on `reportWriter`, whatever engine, model or effort the coordinator named. */
   private asReportWriter(args: HandoffArgs): HandoffArgs {
     const writer = isReportWriter(args) ? this.options.reportWriter?.() : undefined;
     if (!writer) return args;
@@ -602,7 +602,7 @@ export class WorkerCore implements WorkerHost {
   }
 
   /**
-   * The Report writer setting as a writer runs on it now: a null model or effort is the engine's worker default
+   * `reportWriter` as a writer runs on it now: a null model or effort is the engine's worker default
    * (`workerDefault`), a model is named as its adapter names it, so "Default" and that same model are one choice.
    */
   private reportWriterChoice(): WriterChoice | null {
@@ -615,9 +615,9 @@ export class WorkerCore implements WorkerHost {
 
   /**
    * One report writer per project: a handoff to it while the last one was at work within REPORT_WRITER_KEEP_MS, on
-   * the engine, model and effort the setting resolves to now (user decision 2026-12-15: a changed setting starts a new
-   * writer at once), is that writer's next run, so it keeps what it read and wrote. Null: a new writer starts (none
-   * recent, the setting changed, moved, its report not settled yet, or it cannot take words now).
+   * the engine, model and effort `reportWriter` resolves to now (user decision 2026-12-15: a different choice starts a
+   * new writer at once), is that writer's next run, so it keeps what it read and wrote. Null: a new writer starts (none
+   * recent, the choice changed, moved, its report not settled yet, or it cannot take words now).
    */
   private async continueReportWriter(choice: WriterChoice | null, instructions: string): Promise<HandoffResult | null> {
     const last = [...this.records.values()].filter(r => r.group === REPORT_WRITER_GROUP && this.visible(r) && !r.owner).at(-1);
@@ -682,7 +682,7 @@ export class WorkerCore implements WorkerHost {
     };
     const group = this.options.workflow?.group ?? firstText(args.group)?.trim().slice(0, 80);
     if (group) r.group = group;
-    // What the setting resolved to when this writer was made: continueReportWriter compares the setting with it.
+    // What `reportWriter` resolved to when this writer was made: continueReportWriter compares the current one with it.
     if (writerChoice) r.engineData.reportWriter = writerChoice;
     if (by) r.startedBy = by;
     this.records.set(r.id, r);

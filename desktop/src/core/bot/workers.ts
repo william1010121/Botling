@@ -20,7 +20,7 @@ import type { BackgroundKind } from "../background-tasks";
 import type { Bot, Status } from "../bot";
 import { COMPONENT_USAGE_TOOL, LIST_MODELS_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
 import { HTML_PREVIEW_TOOL } from "../../contract/html-render";
-import { RESEARCH_TICKETS_FOLDER } from "../../contract/research-tickets";
+import { DEFAULT_REPORT_WRITER, RESEARCH_TICKETS_FOLDER } from "../../contract/research-tickets";
 import { isBrowserTool } from "../../browser-bot";
 import { runBrowserTool } from "../browser-tools";
 import { CallInWorkBook, type CallInRelay, type TurnEnd } from "../call-in-work";
@@ -259,7 +259,7 @@ export class BotWorkers {
     const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra, ...satellite.adapters], workflow: workflowWorkerPolicy(this.owner.profile, this.options.agents),
       advertisedModel: (engine, id) => this.routedTools.advertised(engine, id),
       workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
-      reportWriter: () => this.options.launch?.().reportWriter,
+      reportWriter: () => DEFAULT_REPORT_WRITER,
       alternateWorkerDefaults: engine => alternateWorkerDefaults(engine, this.presets),
       workerPreset: engine => workerPreset(engine, this.presets),
       store: new WorkerLedger(this.workerLedgerFile, legacy),
