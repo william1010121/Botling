@@ -326,6 +326,10 @@ describe("the card's boot script", () => {
     const onlyB = post("/b.log", ["/b.log"], "b2");
     message(parent, onlyB);
     expect(page.botling!.readings).toEqual([onlyB]);
+    // a comes back after b now, yet it is listed first.
+    const a3 = post("/a.log", ["/a.log", "/b.log"], "a3");
+    message(parent, a3);
+    expect(page.botling!.readings).toEqual([a3, onlyB]);
     const none = post(null, [], "");
     message(parent, none);
     expect(page.botling!.readings).toEqual([none]);
