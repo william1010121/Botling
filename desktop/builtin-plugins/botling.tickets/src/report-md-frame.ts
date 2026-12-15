@@ -2,8 +2,13 @@
 // with its CJK bold rule, chips and tables) and its CSS, and each card where its line is, with the chat's html_render
 // defaults (theme variables, light and dark). It goes in the same frame as report.html (report-frame.ts): one document,
 // cleaned by the same rules, under the same policy (no script but the frame's own measurer). A card is not a frame of its
-// own there, but a declarative shadow root: its styles stay its own and it is as tall as what it holds.
+// own there, but a declarative shadow root: its styles stay its own and it is as tall as what it holds. Math is the chat's
+// too (ccb-latex's delimiters), typeset here, before the frame: KaTeX's markup and its stylesheet, with the fonts the
+// formulas use inline, are plain HTML and CSS the policy already allows (style-src 'unsafe-inline', font-src data:).
+import katex from "katex";
 import type MarkdownIt from "markdown-it";
+import { mathPlugin } from "../../ccb-latex/src/math";
+import { mathCss } from "../../../src/chat-visual/lib/math";
 import { createMarkdown } from "../../../../Web/src/markdown";
 import { HTML_RENDER_BASE_STYLE } from "../../../src/contract/html-render-style";
 import chatPage from "../../../../Web/src/chat/01-page-and-messages.css";
@@ -16,11 +21,30 @@ import { declarationOf, frameTokens, pickRules, scopeCardCss } from "./report-cs
 const escape = (text: string) => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
 const MISSING = "無法載入這個視覺內容";
 
+/**
+ * One formula, typeset as the chat does (ccb-latex `renderMath`: HTML and MathML, `trust: false`, so no `\href`,
+ * `\htmlId`, `\htmlStyle` or `\includegraphics` adds a link, id, style or picture). TeX KaTeX cannot typeset shows as
+ * its source, in the chat's error colour, and the rest of the report is drawn.
+ */
+function typeset(tex: string, display: boolean) {
+  let html: string;
+  try {
+    html = katex.renderToString(tex, { displayMode: display, throwOnError: true, output: "htmlAndMathml", strict: "ignore", trust: false });
+  } catch (error) {
+    const reason = String((error as Error | null)?.message ?? error).replace(/^KaTeX parse error: /, "").slice(0, 300);
+    html = `<span class="katex-error" title="${escape(reason)}">${escape(tex)}</span>`;
+  }
+  return display ? `<div class="math-display">${html}</div>` : `<span class="math-inline">${html}</span>`;
+}
+
 let md: MarkdownIt | null = null;
 function markdown() {
   if (md) return md;
-  md = reportRules(createMarkdown());
+  // The chat's math rules (ccb-latex): `$…$`, `\(…\)`, `$$…$$`, `\[…\]`; code, prices and `\$` stay text.
+  md = reportRules(createMarkdown()).use(mathPlugin);
   const rules = md.renderer.rules;
+  rules.math_inline = (tokens, index) => typeset(tokens[index]!.content, false);
+  rules.math_display = (tokens, index) => typeset(tokens[index]!.content, true);
   // A details block with an id is its own section: the id goes on <details>, whose <summary> titles it.
   rules.report_section_open = (tokens, index) => {
     const meta = tokens[index]!.meta as { id: string; details?: boolean };
@@ -66,7 +90,7 @@ export function reportMdCss() {
     + `html{background:var(--bubble)}body{margin:0;padding:10px 0 32px;color:var(--text);font:${font};`
     + "-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}"
     + "main.report-md{margin:0}"
-    + pickRules([chatPage, chatCards], [".markdown", ".chip", ".media"])
+    + pickRules([chatPage, chatCards], [".markdown", ".chip", ".media", ".math-display", ".katex", ".katex-error"])
     + ".chip{cursor:default}"
     // Space before each section after the first, as between two paragraphs of a reply plus a little.
     + ".report-section{scroll-margin-top:10px}.markdown > .report-section ~ .report-section{margin-top:18px}"
@@ -154,7 +178,11 @@ export function reportMdDocument(text: string, cards: ReadonlyMap<string, string
       slot.append(root);
     } else slot.replaceWith(missingNote(doc, `cards/${name}.html`));
   }
-  return `<!doctype html><html lang="zh-Hant"><head>${reportHead()}<style>${reportMdCss()}</style>${markStyle(marks)}</head>${doc.body.outerHTML}</html>`;
+  const body = doc.body.outerHTML;
+  // KaTeX's rules and the fonts the formulas reach (woff2 as data: URLs), once, and only in a report that has math.
+  const math = mathCss(body);
+  return `<!doctype html><html lang="zh-Hant"><head>${reportHead()}<style>${reportMdCss()}</style>`
+    + `${math ? `<style data-report-math>${math}</style>` : ""}${markStyle(marks)}</head>${body}</html>`;
 }
 
 /** A Markdown report as the host sends it (store.ts `ReportMd`). */
