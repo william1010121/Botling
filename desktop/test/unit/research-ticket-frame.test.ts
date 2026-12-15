@@ -664,7 +664,7 @@ it("waits for a successful list before showing first use and recovers from the i
 it("retains unresolved descendants, filter and folds, lists sub-tickets under the questions, and matches only actual queue IDs", async () => {
   const rows = [
     row("T-01", { state: "待審視", assigned: { worker: "Codex", taskId: "real" } }),
-    row("T-02", { parentId: "T-01", state: "已解", judgement: true }),
+    row("T-02", { parentId: "T-01", state: "已解", judgement: true, answer: answer(null) }),
     row("T-03", { parentId: "T-02", assigned: { worker: "Codex helper", taskId: "job" } }),
     row("T-04", { topic: "__proto__", state: "執行中" }),
   ];
@@ -690,6 +690,8 @@ it("retains unresolved descendants, filter and folds, lists sub-tickets under th
     // The parent lists its sub-tickets (an old judgement child too) with their state; a click opens one.
     expect(find(".subq").textContent).toContain("T-02");
     expect(find(".subq .state").textContent).toBe("已解");
+    // An old judgement child has no report: its answer is not "in the report".
+    expect(find(".subq .qa-ans").textContent).toBe("沒有一行答案");
     find(".subq").click();
     expect(find(".meta").textContent).toContain("T-02");
     expect(find(".qa-head .origin").textContent).toContain("T-01");
@@ -973,7 +975,7 @@ it("derives the state from the questions; the user marks 已解, never while a q
 it("folds answered questions, keeps four rows in view behind 「更早的 N 題」, and shows a long answer in full on request", async () => {
   const long = "答".repeat(100);
   const rows = [row("T-01", {
-    answer: answer(null),
+    answer: answer(null), reportPath: ".bot/tickets/T-01/report.html",
     questions: Array.from({ length: 5 }, (_, i) => question({ text: "第 " + (i + 2) + " 題", answer: answer(i === 4 ? long : "短答 " + (i + 2)) })),
   })];
   const { root, find, item, dispose } = await mountPanel(rows);
@@ -1051,7 +1053,9 @@ it("tags each section with the question that last changed it, shades only the la
   expect(citeState(ticket.sections[0], 1)).toEqual({ stale: true, removed: false, by: [2] });
   expect(citeState(ticket.sections[0], 2)).toEqual({ stale: false, removed: false, by: [] });
   expect(citeState(ticket.sections[2], 1)).toEqual({ stale: true, removed: true, by: [] });
+  // A section the ticket does not know: nothing is known before it tracks sections; once it does, it left the report.
   expect(citeState(undefined, 1)).toEqual({ stale: false, removed: false, by: [] });
+  expect(citeState(undefined, 1, true)).toEqual({ stale: true, removed: true, by: [] });
 });
 
 it("jumps the report by its #fragment only, cleared first so the same section flashes again", () => {

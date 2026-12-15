@@ -93,15 +93,22 @@ it("refuses, in Traditional Chinese, a question that would take one ticket past 
   expect(refusal).not.toMatch(/512/);
   // Another ticket in the same project still takes questions.
   await expect(askQuestion(folder, ask(other.id, words))).resolves.toMatchObject({ id: other.id });
-  // The report's sections, each changed by 20 questions; every stored question still takes the largest legal answer;
-  // and the ticket still takes 40 of the longest steps and an assignment.
+  // The worst sections the ticket keeps: 100 (60 in the report, 40 removed), 120-character titles that cost six bytes a
+  // character on disk (`&#1;` is stored as \u0001), 20 revisions each. Then every stored question still takes the largest
+  // legal answer, and the ticket still takes 40 of the longest steps and an assignment.
   const report = join(folder, ".bot", "tickets", created.id, "report.html");
-  for (let q = 1; q <= 20; q++) {
-    writeFileSync(report, longReport(60, q));
+  const title = "&#1;".repeat(120);
+  const worst = (from: number, version: number) => Array.from({ length: 60 }, (_, n) =>
+    `<section id="${sectionId(from + n)}"><h2>${title}</h2><p>${version}</p></section>`).join("");
+  for (let q = 1; q <= 39; q++) {
+    writeFileSync(report, worst(q < 20 ? 0 : 40, q));
     await attachReport(folder, created.id, { q });
   }
-  expect(listTickets(folder)[0]?.sections.every(section => section.log.length === 20)).toBe(true);
-  const cites = Array.from({ length: 10 }, (_, n) => sectionId(n));
+  const kept = listTickets(folder)[0]!.sections;
+  expect(kept).toHaveLength(100);
+  expect(kept.filter(section => section.hash === null)).toHaveLength(40);
+  expect(kept.every(section => section.log.length === 20 && section.title === "\u0001".repeat(120))).toBe(true);
+  const cites = Array.from({ length: 10 }, (_, n) => sectionId(40 + n));
   for (let q = 1; q <= count + 1; q++) await answerQuestion(folder, created.id, { q, text: "\ud800".repeat(120), cites });
   for (let step = 1; step <= 40; step++) await addStep(folder, created.id, `${step}/40`, "\ud800".repeat(400));
   await addStep(folder, created.id, "40/40", "\ud800".repeat(400), { assigned: { worker: "w".repeat(100), taskId: "t".repeat(100) } });
@@ -190,6 +197,55 @@ it("reads a version 1 ticket file as one report, and rewrites it only on its fir
   // A build from before reads only version 1 and refuses the new file instead of writing over it.
   expect(readJson(ticketFile(folder, "T-01")).version).toBe(2);
   expect(listTickets(folder)[0]).toMatchObject({ text: "older", questions: [{}, {}, { text: "那現在還差哪裡？" }] });
+});
+
+it("reads a version 1 ticket with the 100 replies the format before allowed, answers the last, and takes no new question", async () => {
+  const folder = tempDir("ticket-files-100-replies");
+  const reply = (done: boolean) => ({ requestId: randomUUID(), text: "走 A", at, delivery: "sent", deliveryVersion: 1,
+    stage: done ? "done" : "sent", from: "待審視", to: null, answer: done ? "好" : null, added: [], changed: [], updatedAt: at });
+  const write = (id: string, row: object) => {
+    mkdirSync(join(folder, ".bot", "tickets", id), { recursive: true });
+    writeFileSync(ticketFile(folder, id), JSON.stringify({ version: 1, ticket: row }));
+  };
+  write("T-01", stored("T-01", { state: "執行中", reviews: [...Array.from({ length: 99 }, () => reply(true)), reply(false)] }));
+  expect(listTickets(folder)[0]?.questions).toHaveLength(100);
+  await expect(askQuestion(folder, ask("T-01"))).rejects.toThrow(/T-01 已有 100 題/);
+  await answerQuestion(folder, "T-01", { text: "最後一題" });
+  await addStep(folder, "T-01", "1/1", "On Q101", { q: 101 });
+  expect(() => addStep(folder, "T-01", "1/1", "No Q102", { q: 102 })).toThrow();
+  expect(readJson(ticketFile(folder, "T-01")).version).toBe(2);
+  expect(listTickets(folder)[0]).toMatchObject({ steps: [{ note: "On Q101", q: 101 }] });
+  expect(listTickets(folder)[0]?.questions[99]?.answer?.text).toBe("最後一題");
+  // More replies than the format before allowed is not a ticket it wrote.
+  write("T-02", stored("T-02", { reviews: Array.from({ length: 101 }, () => reply(true)) }));
+  expect(() => listTickets(folder)).toThrow(/T-02\/ticket\.json is invalid/);
+});
+
+it("records a converted ticket's first report naming no question, and a new ticket's first sections with their question", async () => {
+  const folder = tempDir("ticket-files-untracked");
+  const dir = join(folder, ".bot", "tickets", "T-01");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(ticketFile(folder, "T-01"), JSON.stringify({ version: 1, ticket: stored("T-01", { reportPath: ".bot/tickets/T-01/report.html" }) }));
+  const old = '<section id="s1"><h2>Old</h2><p>Before sections were tracked</p></section>';
+  writeFileSync(join(dir, "report.html"), old);
+  expect(listTickets(folder)[0]).toMatchObject({ untracked: true, sections: [] });
+  await attachReport(folder, "T-01");
+  // What the report held already gets no 「Qn 新增」; what comes later names its question.
+  expect(listTickets(folder)[0]?.sections).toMatchObject([{ id: "s1", rev: 1, log: [{ rev: 1, q: null }] }]);
+  expect(readJson(ticketFile(folder, "T-01")).ticket).not.toHaveProperty("untracked");
+  await askQuestion(folder, ask("T-01"));
+  writeFileSync(join(dir, "report.html"), old + '<section id="s2"><h2>New</h2></section>');
+  await attachReport(folder, "T-01");
+  expect(listTickets(folder)[0]?.sections.map(section => section.log)).toEqual([[{ rev: 1, q: null }], [{ rev: 1, q: 2 }]]);
+
+  // A new ticket whose first report has no section yet is tracked from the start.
+  const fresh = await createTicket(folder, ticket());
+  const report = join(folder, ".bot", "tickets", fresh.id, "report.html");
+  writeFileSync(report, "<h1>Plan</h1>");
+  await attachReport(folder, fresh.id);
+  writeFileSync(report, '<h1>Plan</h1><section id="s1"><h2>First</h2></section>');
+  await attachReport(folder, fresh.id);
+  expect(listTickets(folder)[1]?.sections).toMatchObject([{ id: "s1", log: [{ rev: 1, q: 1 }] }]);
 });
 
 it("resumes a move cut short at any point, and a reader sees the one-file store until it is done", async () => {
@@ -309,6 +365,12 @@ it("refuses a ticket file that is invalid, names another ticket, escapes by syml
 
   writeFileSync(path, good.replace(/"id": "T-02"/, '"id": "T-01"'));
   expect(() => listTickets(folder)).toThrow(/T-02\/ticket\.json is invalid/);
+  // A version 1 file naming another ticket too: a change to T-02 must never write T-01's file.
+  const first = readFileSync(ticketFile(folder, "T-01"), "utf8");
+  writeFileSync(path, JSON.stringify({ version: 1, ticket: stored("T-01") }));
+  expect(() => listTickets(folder)).toThrow(/T-02\/ticket\.json is invalid/);
+  await expect(setTopic(folder, "T-02", "外面")).rejects.toThrow(/T-02\/ticket\.json is invalid/);
+  expect(readFileSync(ticketFile(folder, "T-01"), "utf8")).toBe(first);
 
   writeFileSync(join(outside, "ticket.json"), good);
   unlinkSync(path);

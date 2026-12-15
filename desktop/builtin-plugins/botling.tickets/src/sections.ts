@@ -81,7 +81,10 @@ export function reportSections(html: string): ParsedSection[] {
     const titles = !!top?.candidate && HEADING.test(name) && !top.candidate.heading && !reading;
     if (top?.candidate && HEADING.test(name)) top.candidate.heading = true;
     if (RAW.has(name)) {
-      const end = html.toLowerCase().indexOf("</" + name, at);
+      // Searched without lowercasing the page: a lowercased copy can differ in length, and its index in the page.
+      const close = new RegExp("</" + name, "ig");
+      close.lastIndex = at;
+      const end = close.exec(html)?.index ?? -1;
       if (name === "title" || name === "textarea") text(at, end < 0 ? html.length : end);
       at = end < 0 ? html.length : end;
       continue;
@@ -101,14 +104,22 @@ export function reportSections(html: string): ParsedSection[] {
   finish();
   // The section a candidate's content counts for: the nearest enclosing one that is a section.
   const sectionOf = (candidate: Candidate | null) => { for (let at = candidate; at; at = at.outer) if (at.heading) return at; return null; };
+  // The sections nested in each one, in one walk (`all` is in document order).
+  const nested = new Map<Candidate, Candidate[]>();
+  for (const node of all) {
+    const owner = node.heading ? sectionOf(node.outer) : null;
+    if (!owner) continue;
+    const list = nested.get(owner);
+    if (list) list.push(node);
+    else nested.set(owner, [node]);
+  }
   const seen = new Set<string>();
   const sections: ParsedSection[] = [];
   for (const candidate of all) {
     if (!candidate.heading || seen.has(candidate.id)) continue;
     seen.add(candidate.id);
     let own = "", from = candidate.start;
-    const inner = all.filter(node => node !== candidate && node.heading && sectionOf(node.outer) === candidate);
-    for (const part of inner.sort((a, b) => a.start - b.start)) {
+    for (const part of nested.get(candidate) ?? []) {
       if (part.start < from) continue;
       own += html.slice(from, part.start);
       from = Math.max(from, part.end);

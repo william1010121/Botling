@@ -7,8 +7,12 @@ export const TEXT_LIMIT = 4000;
 export const ANSWER_LIMIT = 120;
 /** Answers written before one ticket was one report could be this long; they are kept as written. */
 export const LEGACY_ANSWER_LIMIT = 600;
-/** Questions on one ticket, the first (the ticket's own text) included. */
+/** Questions the user may ask on one ticket, the first (the ticket's own text) included. */
 export const QUESTION_LIMIT = 100;
+/** Questions one stored ticket may hold: one converted from 100 replies of the format before (its own text and them). */
+export const QUESTION_KEEP = 101;
+/** Replies a ticket of the format before could hold. */
+export const LEGACY_REPLY_LIMIT = 100;
 /** Report sections one answer may cite. */
 export const CITE_LIMIT = 10;
 /** Sections with an id and a heading one report may have; the ticket keeps at most SECTION_KEEP, removed ones included. */

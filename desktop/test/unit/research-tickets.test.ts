@@ -19,6 +19,7 @@ import {
 import { ticketState } from "../../builtin-plugins/botling.tickets/src/model";
 import { parseCommand } from "../../builtin-plugins/botling.tickets/src/args";
 import { reportSections } from "../../builtin-plugins/botling.tickets/src/sections";
+import { reportMarks } from "../../builtin-plugins/botling.tickets/src/qa";
 
 const PLUGIN = "botling.tickets";
 vi.mock("node:fs", async original => ({ ...await original<typeof fs>() }));
@@ -270,6 +271,47 @@ it("answers each question through the CLI in one line citing report sections, an
   expect(listTickets(folder)[0]?.answer?.cites).toEqual([{ section: "s1", rev: 2 }]);
   await command("answer", id, "--q", "3", "看 §1。", "--cite", "s1,s3");
   expect(listTickets(folder)[0]?.questions[1]?.answer?.cites).toEqual([{ section: "s1", rev: 3 }, { section: "s3", rev: 1 }]);
+});
+
+it("keeps one revision while a question is open, and marks a section saved again after its answer as a new 更新", async () => {
+  const folder = tempDir("ticket-revision-after-answer");
+  const { id } = await createTicket(folder, ticket());
+  const report = join(folder, ".bot", "tickets", id, "report.html");
+  const save = async (text: string, q?: number) => {
+    writeFileSync(report, `<section id="s1"><h2>A</h2><p>${text}</p></section>`);
+    await attachReport(folder, id, q === undefined ? {} : { q });
+    return listTickets(folder)[0]!;
+  };
+  await save("1");
+  expect(reportMarks(await save("2"))).toEqual([{ id: "s1", text: "Q1 新增", latest: false }]);
+  expect(listTickets(folder)[0]?.sections[0]).toMatchObject({ rev: 1, log: [{ rev: 1, q: 1 }] });
+  // Answered without citing it: a later save for Q1 is a change the user has not seen.
+  await answerQuestion(folder, id, { text: "見報告。" });
+  const after = await save("3", 1);
+  expect(after.sections[0]).toMatchObject({ rev: 2, log: [{ rev: 1, q: 1 }, { rev: 2, q: 1 }] });
+  expect(reportMarks(after)).toEqual([{ id: "s1", text: "Q1 更新", latest: false }]);
+});
+
+it("converts a ticket of the format before: Q1 answered only once it left 規劃中, 已解 only when every reply was done", () => {
+  const at = "2026-12-12T00:01:00.000Z";
+  const base = { id: "T-01", requestId: randomUUID(), text: "μ", type: "不懂的問題", parentId: null, judgement: false, topic: "待歸類",
+    steps: [], assigned: null, reportPath: null, delivery: "sent", createdAt: at, updatedAt: at };
+  const reply = (stage: string) => ({ requestId: randomUUID(), text: "走 A", at, delivery: "sent", stage, from: "待審視", to: null,
+    answer: stage === "done" ? "好" : null, added: [], changed: [], updatedAt: at });
+  const convert = (values: object) => fromLegacy({ ...base, ...values } as Legacy);
+  const planned = convert({ state: "規劃中", reviews: [reply("done")] });
+  expect(planned.answer).toBeNull();
+  expect(ticketState(planned)).toBe("執行中");
+  expect(convert({ state: "規劃中" }).answer).toBeNull();
+  expect(convert({ state: "執行中" }).answer).toBeNull();
+  expect(convert({ state: "執行中", reviews: [reply("sent")] }).answer).toEqual({ text: null, at, cites: [] });
+  expect(convert({ state: "已解", reviews: [reply("done")] })).toMatchObject({ solvedAt: at });
+  const unfinished = convert({ state: "已解", reviews: [reply("done"), reply("working")] });
+  expect(unfinished.solvedAt).toBeNull();
+  expect(ticketState(unfinished)).toBe("執行中");
+  // Only a ticket with a report from before sections were tracked waits for its first `report` to start tracking.
+  expect(convert({ state: "待審視", reportPath: ".bot/tickets/T-01/report.html" }).untracked).toBe(true);
+  expect(convert({ state: "待審視" })).not.toHaveProperty("untracked");
 });
 
 it("opens a sub-ticket from a question or a live report section, and lets only the user mark 已解, reopened by a new question", async () => {

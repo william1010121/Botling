@@ -6,8 +6,8 @@ import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { withFileLock, writeFileAtomic } from "../../../plugin-sdk/storage";
 import {
-  ANSWER_LIMIT, CITE_LIMIT, LEGACY_ANSWER_LIMIT, QUESTION_LIMIT, SECTION_ID, SECTION_KEEP, SECTION_LIMIT, SECTION_LOG,
-  STATES, TEXT_LIMIT, TYPES, sectionLabel, ticketState, topicFor, type TopicRule,
+  ANSWER_LIMIT, CITE_LIMIT, LEGACY_ANSWER_LIMIT, LEGACY_REPLY_LIMIT, QUESTION_KEEP, QUESTION_LIMIT, SECTION_ID, SECTION_KEEP,
+  SECTION_LIMIT, SECTION_LOG, STATES, TEXT_LIMIT, TYPES, sectionLabel, ticketState, topicFor, type TopicRule,
 } from "./model";
 import { reportSections } from "./sections";
 
@@ -52,7 +52,7 @@ const deliverySchema = z.enum(["pending", "sending", "sent", "failed", "uncertai
 /** A report section the worker gave a stable `id` (the web page marks it in the sandboxed frame by this id). */
 export const sectionId = z.string().regex(SECTION_ID);
 const rev = z.number().int().min(1).max(1_000_000);
-const questionNumber = z.number().int().min(1).max(QUESTION_LIMIT);
+const questionNumber = z.number().int().min(1).max(QUESTION_KEEP);
 const answerText = (limit: number) => z.string().trim().min(1).max(limit).refine(text => !controls.test(text));
 /** A section an answer cites, at the revision it had when the answer was written (a later one shows 「已更新」). */
 const citeSchema = z.strictObject({ section: sectionId, rev });
@@ -125,10 +125,15 @@ const ticketSchema = z.strictObject({
   delivery: deliverySchema,
   deliveryVersion: z.literal(1).optional(),
   answer: answerSchema.nullable(),
-  questions: z.array(questionSchema).max(QUESTION_LIMIT - 1),
+  questions: z.array(questionSchema).max(QUESTION_KEEP - 1),
   sections: z.array(sectionSchema).max(SECTION_KEEP).refine(rows => new Set(rows.map(row => row.id)).size === rows.length),
   /** When the user marked the ticket 已解; asking again or reopening clears it. */
   solvedAt: stamp.nullable(),
+  /**
+   * A ticket converted from the format before, with a report attached before sections were tracked: its next `report`
+   * records the sections it finds without naming a question (no 「Qn 新增」 on what was there already).
+   */
+  untracked: z.literal(true).optional(),
   createdAt: stamp,
   updatedAt: stamp,
 }).refine(ticket => ticket.reportPath === null || ticket.reportPath === `.bot/tickets/${ticket.id}/${reportName}`)
@@ -166,7 +171,7 @@ const legacyTicket = z.strictObject({
   reportPath: z.string().nullable(),
   delivery: deliverySchema,
   deliveryVersion: z.literal(1).optional(),
-  reviews: z.array(legacyReview).max(QUESTION_LIMIT - 1).optional(),
+  reviews: z.array(legacyReview).max(LEGACY_REPLY_LIMIT).optional(),
   createdAt: stamp,
   updatedAt: stamp,
 }).refine(ticket => ticket.reportPath === null || ticket.reportPath === `.bot/tickets/${ticket.id}/${reportName}`);
@@ -175,12 +180,13 @@ type LegacyTicket = z.infer<typeof legacyTicket>;
 /**
  * Reads a ticket of the old format as one report. Its text is Q1 and each reply Q(n+1). A reply marked done is answered
  * with its answer, and the sections it added or changed become its citations at revision 1. Q1 had no one-line answer:
- * it counts as answered once a reply follows it or the ticket was 待審視 or 已解. 已解 keeps its time as `solvedAt`. Each
- * step goes to the question asked last before it. Sections start untracked: the next `report` records them.
+ * it counts as answered once the ticket left 規劃中 and a reply follows it or it was 待審視 or 已解. 已解 keeps its time
+ * as `solvedAt` when every reply was done. Each step goes to the question asked last before it. Sections start
+ * untracked: the next `report` records them.
  */
 export function fromLegacy(old: LegacyTicket): Ticket {
   const { state, reviews = [], steps, ...kept } = old;
-  const answered = reviews.length > 0 || state === "待審視" || state === "已解";
+  const answered = state !== "規劃中" && (reviews.length > 0 || state === "待審視" || state === "已解");
   return {
     ...kept,
     origin: null,
@@ -195,7 +201,8 @@ export function fromLegacy(old: LegacyTicket): Ticket {
       } : null,
     })),
     sections: [],
-    solvedAt: state === "已解" ? old.updatedAt : null,
+    solvedAt: state === "已解" && reviews.every(review => review.stage === "done") ? old.updatedAt : null,
+    ...(old.reportPath !== null ? { untracked: true as const } : {}),
   };
 }
 
@@ -664,7 +671,8 @@ export type ReportChange = { id: string; q: number; added: string[]; changed: st
  * Attaches `report.html` and records what changed in it for question `q` (default: the oldest open question, else the
  * last). Each section is compared by the hash of its content: a new id is added at revision 1, a changed or removed
  * one gets the next revision. A section changed again for the same open question keeps its revision (its answer is
- * not written yet), unless an answer already cites that revision. The first record of a report attached before sections were tracked names no question.
+ * not written yet), unless an answer already cites that revision. The first record of a report attached before sections
+ * were tracked (a converted ticket, `untracked`) names no question.
  */
 export function attachReport(folder: string, id: string, options: { q?: number } = {}) {
   const q = options.q === undefined ? undefined : questionNumber.parse(options.q);
@@ -674,7 +682,8 @@ export function attachReport(folder: string, id: string, options: { q?: number }
     const parsed = reportSections(html);
     if (parsed.length > SECTION_LIMIT) throw new Error(`report.html has ${parsed.length} sections; at most ${SECTION_LIMIT}.`);
     const number = workingQuestion(ticket, q);
-    const owner = !ticket.sections.length && ticket.reportPath !== null ? null : number;
+    const owner = ticket.untracked ? null : number;
+    delete ticket.untracked;
     const pending = answerOf(ticket, number) === null;
     const result: ReportChange = { id: ticket.id, q: number, added: [], changed: [], removed: [], sections: parsed.length };
     const answers = [ticket.answer, ...ticket.questions.map(question => question.answer)];

@@ -74,9 +74,13 @@ function titlesOf(source: string | null | undefined) {
   return titled.map;
 }
 
-/** Whether a cited section changed (or left the report) after the answer cited it, and which questions changed it. */
-export function citeState(section: Section | undefined, rev: number) {
-  if (!section) return { stale: false, removed: false, by: [] as number[] };
+/**
+ * Whether a cited section changed (or left the report) after the answer cited it, and which questions changed it. A
+ * section the ticket does not know is gone from the report once the ticket tracks sections (`tracked`); before that
+ * (an answer converted from the format before) nothing is known about it.
+ */
+export function citeState(section: Section | undefined, rev: number, tracked = false) {
+  if (!section) return { stale: tracked, removed: tracked, by: [] as number[] };
   const by = [...new Set(section.log.filter(entry => entry.rev > rev && entry.q !== null).map(entry => entry.q!))];
   return { stale: section.rev > rev || section.hash === null, removed: section.hash === null, by };
 }
@@ -103,10 +107,13 @@ export type QaHost = Readonly<{
   steps(ticket: Row, n: number): HTMLElement[];
 }>;
 
+/** An answer's line. One without a line (converted from before) is in the report, or, with no report, has no words. */
+const answerWords = (ticket: Ticket, answer: Answer) => answer.text ?? (ticket.reportPath ? "答案在報告裡" : "沒有一行答案");
+
 function chip(host: QaHost, ticket: Ticket, question: Asked, cite: { section: string; rev: number }, folded: boolean) {
   const section = ticket.sections.find(row => row.id === cite.section);
   const title = section?.title || titlesOf(host.report).get(cite.section) || cite.section;
-  const { stale, removed, by } = citeState(section, cite.rev);
+  const { stale, removed, by } = citeState(section, cite.rev, ticket.sections.length > 0);
   const node = button("", () => host.jump(cite.section), "chip");
   node.dataset.section = cite.section;
   const first = section?.log[0];
@@ -167,7 +174,7 @@ function subRow(host: QaHost, child: Row, parent: Ticket) {
   line.append(el("span", "id", child.id), el("span", "qt clip", child.text));
   const answered = questionsOf(child).filter(question => question.answer).at(-1)?.answer;
   const last = child.steps.at(-1);
-  if (answered) line.append(el("span", "qa-ans clip", answered.text ?? "答案在報告裡"));
+  if (answered) line.append(el("span", "qa-ans clip", answerWords(child, answered)));
   else line.append(el("span", "clip muted grow", last ? "研究中 · 步驟 " + last.step + " " + last.note : questionDelivery({ ...child, n: 1 }) || "等待主 bot"));
   const origin = child.origin;
   if (origin && "section" in origin) {
@@ -211,7 +218,7 @@ export function drawQa(host: QaHost, ticket: Row, children: Row[], parent: Ticke
       row.title = "展開 Q" + question.n;
       row.onclick = event => { if (!(event.target as Element).closest("button")) flip(question); };
       cites.append(...answer.cites.map(cite => chip(host, ticket, question, cite, true)));
-      line.append(el("span", "qt clip", question.text), el("span", "qa-ans clip", answer.text ?? "答案在報告裡"), cites,
+      line.append(el("span", "qt clip", question.text), el("span", "qa-ans clip", answerWords(ticket, answer)), cites,
         forkButton(host, question.n), icon("chevronRight", "展開 Q" + question.n, () => flip(question)));
       row.append(number, line);
       return row;
@@ -225,7 +232,7 @@ export function drawQa(host: QaHost, ticket: Row, children: Row[], parent: Ticke
     ok.title = "已答";
     ok.append(svgIcon("check", 13));
     const shown = full.has(key(question));
-    const text = el("span", shown ? "words full" : "words", answer.text ?? "答案在報告裡");
+    const text = el("span", shown ? "words full" : "words", answerWords(ticket, answer));
     if (answer.text === null) text.classList.add("muted");
     words.append(ok, text);
     if ((answer.text?.length ?? 0) > LONG_ANSWER && !shown) {
