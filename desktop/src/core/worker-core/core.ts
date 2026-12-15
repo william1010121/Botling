@@ -620,7 +620,6 @@ export class WorkerCore implements WorkerHost {
    * recent, the setting changed, moved, its report not settled yet, or it cannot take words now).
    */
   private async continueReportWriter(choice: WriterChoice | null, instructions: string): Promise<HandoffResult | null> {
-    if (this.options.workflow) return null;
     const last = [...this.records.values()].filter(r => r.group === REPORT_WRITER_GROUP && this.visible(r) && !r.owner).at(-1);
     if (!last) return null;
     const ran = last.engineData.reportWriter as { engine?: unknown; model?: unknown; effort?: unknown } | undefined;

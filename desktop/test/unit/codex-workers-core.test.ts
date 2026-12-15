@@ -514,6 +514,10 @@ it("passes a Codex worker thread's html_preview to the bot as the worker's, and 
   const render = invoke("w1", "wt1", "html_render");
   expect(render.writes[0].result.success).toBe(false);
   expect(render.all.some(output => output.kind === "browser")).toBe(false);
+  // A thread this session runs no worker on is neither the coordinator nor a worker: its preview stays refused.
+  const stranger = invoke("stranger-thread", "st1", "html_preview");
+  expect(stranger.writes[0].result.success).toBe(false);
+  expect(stranger.all.some(output => output.kind === "browser")).toBe(false);
   // The coordinator's own preview is unchanged: its turn's call, not a worker's.
   expect(invoke(COORD, "t1", "html_preview").all[0]).toMatchObject({ kind: "browser", tool: "html_preview" });
   expect(invoke(COORD, "t1", "html_preview").all[0]).not.toMatchObject({ worker: true });

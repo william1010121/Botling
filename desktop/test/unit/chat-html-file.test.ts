@@ -76,6 +76,8 @@ function worker(root: string, worktree?: string) {
   return {
     preview: (args: Record<string, unknown>) => workers.botTool("html_preview", args, "worker"),
     render: (args: Record<string, unknown>) => workers.botTool("html_render", { title: "Card", requestId: "card", ...args }, "worker"),
+    /** The same call made as the coordinator's: its preview is the head's own, turn-bound one (head.ts), never the worker's. */
+    asCoordinator: (args: Record<string, unknown>) => workers.botTool("html_preview", args, "coordinator"),
   };
 }
 
@@ -104,8 +106,9 @@ it("lets a worker preview its research-ticket cards under .bot/tickets, and noth
   // A worker only previews: it has no reply to attach a card to.
   await expect(tools.render({ html: "<p>x</p>" })).rejects.toThrow(/Unknown app tool/);
   expect(captureHtmlPreview).not.toHaveBeenCalled();
-  // The coordinator's own preview did not gain the tickets folder.
+  // The coordinator's own preview did not gain the tickets folder, and a coordinator's call never takes the worker's path.
   await expect(coordinator(project).preview({ file: join(cards, "kpi.html") })).rejects.toThrow(/unavailable/);
+  await expect(tools.asCoordinator({ file: join(cards, "kpi.html") })).rejects.toThrow(/Unknown app tool/);
   expect(captureHtmlPreview).not.toHaveBeenCalled();
 });
 

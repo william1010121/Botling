@@ -24,11 +24,14 @@ class Adapter implements WorkerAdapter {
   runs: { id: string; run: number; words: string; model: unknown; effort: unknown }[] = [];
   steered: string[] = [];
   handles = new Map<string, RunHandle>();
+  /** While set, a run's start is still under way (the core holds the worker busy). */
+  gate: Promise<void> | null = null;
   constructor(readonly engine: Engine, readonly kind: WorkerAdapterKind = KINDS[engine]) {}
   prepare = (request: { model: string | null; args: { effort?: unknown } }) => ({ engineData: { model: request.model, effort: request.args.effort } });
   start(record: Readonly<WorkerLedgerRecord>, words: string, run: RunHandle) {
     this.runs.push({ id: record.id, run: run.run, words, model: record.engineData.model, effort: record.engineData.effort });
     this.handles.set(record.id, run);
+    return this.gate ?? undefined;
   }
   steer(_record: Readonly<WorkerLedgerRecord>, words: string) { this.steered.push(words); return true; }
   stop() { return { cleaned: true }; }
@@ -134,6 +137,43 @@ it("starts a new writer at once when the model or effort changes; Default and th
   s.adapters.agy.end(c.task_id);
   // Unchanged since: the newest writer goes on.
   expect(await s.handoff(writerJob("five"))).toMatchObject({ task_id: c.task_id, run: 2, continued: true });
+});
+
+it("counts the hour from the writer's last job, not from when it was made", async () => {
+  const { adapters, handoff, later } = setup({ engine: "agy", model: null });
+  const first = await handoff(writerJob("a long job"));
+  later(50 * 60_000);
+  adapters.agy.end(first.task_id);
+  // 80 minutes after it was made, 30 after its job ended.
+  later(30 * 60_000);
+  expect(await handoff(writerJob("next"))).toMatchObject({ task_id: first.task_id, run: 2, continued: true });
+});
+
+it("starts a new writer when the last one was moved to another bot", async () => {
+  const { core, adapters, handoff } = setup({ engine: "agy", model: null });
+  const first = await handoff(writerJob("one"));
+  adapters.agy.end(first.task_id);
+  expect(core.setWorkerOwner(first.task_id, { botId: "OTHER", name: "Other bot", agentId: "agent" })).toEqual({ ok: true });
+  const next = await handoff(writerJob("two"));
+  expect(next.task_id).not.toBe(first.task_id);
+  expect(next.continued).toBeUndefined();
+  expect(adapters.agy.runs.map(run => [run.id, run.words])).toEqual([[first.task_id, "one"], [next.task_id, "two"]]);
+});
+
+it("starts a new writer when the last one cannot take the job now (its next run still starting)", async () => {
+  const { adapters, handoff } = setup({ engine: "agy", model: null });
+  const first = await handoff(writerJob("one"));
+  adapters.agy.end(first.task_id);
+  let open!: () => void;
+  adapters.agy.gate = new Promise<void>(resolve => { open = resolve; });
+  // Two jobs at once: the first becomes its next run; while that run starts the writer is busy, so the second gets a new writer.
+  const both = Promise.all([handoff(writerJob("two")), handoff(writerJob("three"))]);
+  await Promise.resolve();
+  open();
+  const [two, three] = await both;
+  expect(two).toMatchObject({ task_id: first.task_id, run: 2, continued: true });
+  expect(three.task_id).not.toBe(first.task_id);
+  expect(three.continued).toBeUndefined();
 });
 
 it("keeps the Report writer setting in settings.json, Antigravity by default", () => {
