@@ -4,7 +4,7 @@ import { z } from "zod";
 import { LIVE_VIEW_SOURCES, type LiveReading } from "../../../plugin-sdk/live-source";
 import { sectionLabel } from "./model";
 import {
-  askQuestion, askSchema, claimDelivery, createTicket, finishDelivery, listTickets, readReport, reopenTicket, setTopic,
+  askQuestion, askSchema, claimDelivery, createTicket, finishDelivery, listTickets, readCard, readReport, reopenTicket, setTopic,
   solveTicket, submissionSchema, topicName, type Ticket,
 } from "./store";
 
@@ -46,6 +46,14 @@ export function watchedSource(ticket: Ticket): string | null {
   if (!watch) return null;
   const answer = watch.q === 1 ? ticket.answer : ticket.questions[watch.q - 2]?.answer;
   return answer === null ? watch.source : null;
+}
+
+/** The live progress card a shown ticket draws (its `--card`), while the question it was named for is still open. */
+export function shownCard(ticket: Ticket): NonNullable<Ticket["card"]> | null {
+  const card = ticket.card;
+  if (!card) return null;
+  const answer = card.q === 1 ? ticket.answer : ticket.questions[card.q - 2]?.answer;
+  return answer === null ? card : null;
 }
 
 /** The wake's first lines for question `n` of `ticket` (1: the ticket's own text). */
@@ -155,14 +163,29 @@ export function activate(api: ResearchTicketsApi) {
         const source = ticket ? watchedSource(ticket) : null;
         return source ? [{ id, source }] : [];
       });
-      const readings = await api.live.watch(botId, view, [...new Set(watched.map(row => row.source))]);
+      // The first shown ticket with a card gets its source's whole tail (one per call: the answer must fit a frame).
+      const carded = watched.find(row => {
+        const ticket = rows.find(item => item.id === row.id);
+        return !!ticket && shownCard(ticket) !== null;
+      });
+      const readings = await api.live.watch(botId, view, [...new Set(watched.map(row => row.source))], carded ? { tails: [carded.source] } : undefined);
       const bySource = new Map(readings.map(reading => [reading.source, reading]));
       const out: Record<string, LiveReading> = {};
       for (const { id, source } of watched) {
         const reading = bySource.get(source);
-        if (reading) out[id] = reading;
+        if (!reading) continue;
+        const { tail, ...rest } = reading;
+        out[id] = id === carded?.id && tail !== undefined ? { ...rest, tail } : rest;
       }
       return out;
+    }),
+    // The worker's live progress card of a shown ticket (`step … --card`), read from the project when the view needs it:
+    // null without one (or once its question is answered); a file gone, too large or outside the project throws.
+    api.ui.expose("card", async input => {
+      const { botId, id } = Detail.parse(input);
+      const folder = await project(botId);
+      const ticket = listTickets(folder).find(row => row.id === id);
+      return ticket && shownCard(ticket) ? readCard(folder, id) : null;
     }),
     // Hidden (another tab, scrolled away, window minimized): nothing is read for this view any more.
     api.ui.expose("liveStop", async input => {

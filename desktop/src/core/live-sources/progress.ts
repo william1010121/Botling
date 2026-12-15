@@ -1,7 +1,7 @@
 // How the app reads progress from a source's tail (contract/live-source.ts): pure functions, no I/O.
 // Tried on the newest line first, and on each line in this order: a JSON object, a tqdm bar, steps `x/y`, a percent.
 // A whole file that is one JSON object is read as JSON. Nothing recognized: the last two lines.
-import type { LiveProgress } from "../../contract/live-source";
+import { LIVE_TAIL_BYTES, type LiveProgress } from "../../contract/live-source";
 
 /** Lines looked at, newest first. */
 const SCAN_LINES = 200;
@@ -17,6 +17,25 @@ const CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
 export function cleanLine(text: string, max = LINE_MAX): string {
   const flat = text.replace(ANSI, "").replace(/\t/g, " ").replace(CONTROLS, "").replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+/** The most a tail may take in a watch's answer, JSON-escaped UTF-8 (LIVE_VIEW_TAILS): twice the bytes read. */
+export const TAIL_JSON_BYTES = 2 * LIVE_TAIL_BYTES;
+const jsonBytes = (text: string) => new TextEncoder().encode(JSON.stringify(text)).length;
+
+/**
+ * A source's tail as a card gets it (LiveReading.tail): escapes and control characters out; tab, line feed and carriage
+ * return (tqdm redraws with \r) kept. Text that escapes to more than TAIL_JSON_BYTES (bytes that were not UTF-8 become
+ * U+FFFD, three bytes each) loses its oldest lines until it fits.
+ */
+export function cleanTail(text: string): string {
+  let tail = text.replace(ANSI, "").replace(CONTROLS, "");
+  while (tail && jsonBytes(tail) > TAIL_JSON_BYTES) {
+    const cut = tail.slice(Math.ceil(tail.length / 8));
+    const line = cut.search(/\r\n|\r|\n/);
+    tail = line < 0 ? cut : cut.slice(line + 1);
+  }
+  return tail;
 }
 
 const round = (value: number) => Math.round(value * 10) / 10;

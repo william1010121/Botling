@@ -122,10 +122,11 @@ export interface BotlingApi {
    * A view calls `watch` with what it shows now (again every few seconds while visible: the set is held 15 s) and
    * `unwatch` when hidden; Botling reads each source every 5 s while watched (slower after failures). A remote host is
    * read only after the user allowed it in the bot's folder: until then the reading is "approve", and its `approval` is
-   * what the view passes to `ccb.requestApproval`.
+   * what the view passes to `ccb.requestApproval`. `options.tails` (at most one of `sources`): its reading also carries the
+   * source's whole tail (`tail`), for a progress card that draws from it.
    */
   live: {
-    watch(botId: string, view: string, sources: string[]): Promise<LiveReading[]>;
+    watch(botId: string, view: string, sources: string[], options?: { tails?: string[] }): Promise<LiveReading[]>;
     unwatch(view: string): Promise<void>;
   };
   /** Check and run commands the user approves for a bot. Needs "exec". */

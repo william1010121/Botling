@@ -2,7 +2,7 @@ import {
   closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync,
   readdirSync, readSync, realpathSync, type Stats,
 } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { withFileLock, writeFileAtomic } from "../../../plugin-sdk/storage";
 import {
@@ -20,6 +20,12 @@ export const topicName = z.string().trim().min(1).max(100);
 const stamp = z.iso.datetime();
 const reportName = "report.html";
 const reportLimit = 128 * 1024;
+/**
+ * A worker's live progress card (`step … --card FILE`): an HTML file in the project, read whole and shown by the view. As
+ * a report, it must fit a 256 KiB frame JSON-escaped, so it is capped at the report's size.
+ */
+export const CARD_LIMIT = reportLimit;
+const CARD_PATH_MAX = 1024;
 /**
  * Each ticket keeps its data in `.bot/tickets/T-xx/ticket.json`, and only one ticket's file is rewritten on a change, so the
  * project has no total limit. A ticket's file is capped here: its 100 largest legal CJK questions and their answers fit.
@@ -103,6 +109,14 @@ const liveSource = z.string().max(LIVE_SOURCE_MAX).refine(text => {
  * the ticket is shown. Kept until another `--watch` replaces it or `--watch off` clears it.
  */
 const watchSchema = z.strictObject({ source: liveSource, q: questionNumber, at: stamp });
+/** A card file as stored: relative to the project folder, `/`-separated, never `..`, absolute or holding a control character. */
+const cardPath = z.string().min(1).max(CARD_PATH_MAX)
+  .refine(path => !isAbsolute(path) && !path.split("/").some(part => part === ".." || part === "." || part === "") && !controls.test(path));
+/**
+ * The live progress card a worker drew for question `q` (`step … --card FILE`): the view shows it in place of the default
+ * live area and pushes the `--watch` readings into it. `at` changes on every `--card`, so the view loads the file again.
+ */
+const cardSchema = z.strictObject({ path: cardPath, q: questionNumber, at: stamp });
 /** Where a sub-ticket was opened from on its parent: one of its questions, or one section of its report. */
 const originSchema = z.union([
   z.strictObject({ q: questionNumber }),
@@ -131,6 +145,7 @@ const ticketSchema = z.strictObject({
   topic: topicName,
   steps: z.array(stepSchema).max(40),
   watch: watchSchema.optional(),
+  card: cardSchema.optional(),
   assigned: assignment.nullable(),
   reportPath: z.string().nullable(),
   delivery: deliverySchema,
@@ -575,8 +590,11 @@ function workingQuestion(ticket: Ticket, q?: number) {
   return openQuestions(ticket)[0] ?? questionCount(ticket);
 }
 
-/** `watch`: a live source for the app to read (contract/live-source.ts), or null to clear the one the ticket has. */
-export type StepOptions = { q?: number; assigned?: NonNullable<Ticket["assigned"]>; watch?: string | null };
+/**
+ * `watch`: a live source for the app to read (contract/live-source.ts), or null to clear the one the ticket has. `card`: an
+ * HTML file in the project (absolute, or relative to it) the view shows as the live progress, or null to clear it.
+ */
+export type StepOptions = { q?: number; assigned?: NonNullable<Ticket["assigned"]>; watch?: string | null; card?: string | null };
 
 /**
  * A progress step for a question; with `assigned`, also the worker and task the coordinator gave the ticket; with
@@ -587,7 +605,7 @@ export function addStep(folder: string, id: string, step: string, note: string, 
   const worker = options.assigned === undefined ? undefined : assignment.parse(options.assigned);
   if (typeof options.watch === "string") parseLiveSource(options.watch);
   const entry = stepSchema.parse({ step, note, at: now() });
-  return changeTicket(folder, id, ticket => {
+  return changeTicket(folder, id, (ticket, root) => {
     const number = workingQuestion(ticket, q);
     const last = ticket.steps.at(-1);
     if (entry.step !== last?.step || entry.note !== last.note || number !== last.q) {
@@ -603,6 +621,16 @@ export function addStep(folder: string, id: string, step: string, note: string, 
       ticket.updatedAt = entry.at;
     } else if (typeof options.watch === "string" && (options.watch !== ticket.watch?.source || number !== ticket.watch.q)) {
       ticket.watch = watchSchema.parse({ source: options.watch, q: number, at: entry.at });
+      ticket.updatedAt = entry.at;
+    }
+    if (options.card === null && ticket.card) {
+      delete ticket.card;
+      ticket.updatedAt = entry.at;
+    } else if (typeof options.card === "string") {
+      // Checked and read once now, so the worker hears at once what is wrong with it.
+      const path = cardFile(root, options.card);
+      readCardFile(root, path);
+      ticket.card = cardSchema.parse({ path, q: number, at: entry.at });
       ticket.updatedAt = entry.at;
     }
     return ticket;
@@ -678,6 +706,58 @@ function readReportFile(root: string, id: string) {
   const dir = ticketDir(root, id, false);
   if (!dir) return null;
   return readFile(join(dir.path, reportName), reportLimit, sameDirectory(root, id, dir.identity, "Report directory changed."));
+}
+
+/** Whether `path` (a real path) is `root` (a real path) or inside it. */
+function within(root: string, path: string) {
+  const rel = relative(root, path);
+  return rel === "" || (!rel.startsWith(".." + sep) && rel !== ".." && !isAbsolute(rel));
+}
+
+/**
+ * The project-relative path of a card file named on the command line (absolute, or relative to the project folder):
+ * its folder's real path must be inside the project's (`root`, real). Throws, saying why, for anything else.
+ */
+function cardFile(root: string, text: string) {
+  if (!text.trim() || text.length > CARD_PATH_MAX || controls.test(text)) throw new Error("--card takes the path of an HTML file in the project.");
+  const full = isAbsolute(text) ? text : join(root, text);
+  let folder: string;
+  try { folder = realpathSync.native(dirname(full)); }
+  catch { throw new Error(`--card: ${text} is not there.`); }
+  const real = join(folder, basename(full));
+  if (!within(root, folder) || real === root) throw new Error("--card takes a file inside the project folder.");
+  return cardPath.parse(relative(root, real).split(sep).join("/"));
+}
+
+/**
+ * A card file's text, through one opened descriptor (readFile: no symlink as the file itself, a regular file, at most
+ * CARD_LIMIT, the same file the path names); its folder is checked to be inside the project before the open and again
+ * after it. Null when it is not there.
+ */
+function readCardFile(root: string, path: string) {
+  const full = join(root, cardPath.parse(path));
+  const inside = () => {
+    let folder: string;
+    try { folder = realpathSync.native(dirname(full)); }
+    catch { throw new Error("The card's folder is not there."); }
+    if (!within(root, folder)) throw new Error("The card file is outside the project folder.");
+  };
+  const html = readFile(full, CARD_LIMIT, inside);
+  if (html === null) throw new Error(`The card file ${path} is not there.`);
+  return html;
+}
+
+/**
+ * The live progress card of ticket `id` (`step … --card`): its HTML, where it is and when it was named; null when the ticket
+ * has none. Throws when the file is gone, too large, not a regular file or outside the project (the view draws the default).
+ */
+export function readCard(folder: string, id: string): { path: string; q: number; at: string; html: string } | null {
+  const root = projectRoot(folder);
+  const tickets = readStore(root);
+  const ticket = tickets ? findTicket(tickets, id) : readTicket(root, idSchema.parse(id));
+  if (!ticket) throw new Error("Unknown ticket.");
+  if (!ticket.card) return null;
+  return { ...ticket.card, html: readCardFile(root, ticket.card.path) };
 }
 
 export function readReport(folder: string, id: string) {

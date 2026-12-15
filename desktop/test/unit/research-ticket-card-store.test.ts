@@ -1,0 +1,227 @@
+// A worker's live progress card, outside the browser: the CLI's --card, the ticket's card (a file that must stay inside the
+// project folder, at most CARD_LIMIT, read through one checked descriptor), the program part's "card" and "live" (the
+// whole tail only for the one shown ticket with a card), and the core's `tails` (cleaned, capped, one per watch, under a
+// frame). The path and size checks are a boundary: each has a test that fails when it is removed.
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LIVE_TAIL_BYTES, LIVE_VIEW_SOURCES, type LiveReading } from "../../src/contract/live-source";
+import { FRAME_LIMIT } from "../../src/protocol/frame";
+import { TAIL_JSON_BYTES, cleanTail } from "../../src/core/live-sources/progress";
+import { LiveSources } from "../../src/core/live-sources/service";
+import { TABLE_HANDLERS } from "../../src/core/plugins/handlers";
+import { parseCommand } from "../../builtin-plugins/botling.tickets/src/args";
+import { activate, shownCard } from "../../builtin-plugins/botling.tickets/src/host";
+import { CARD_LIMIT, addStep, answerQuestion, createTicket, listTickets, readCard } from "../../builtin-plugins/botling.tickets/src/store";
+import { tempDir } from "../helpers";
+
+const LOG = "runs/train.log";
+const CARD = ".bot/tickets/T-01/progress.html";
+const HTML = "<div id=chart></div><script>botling.onData(d => chart.textContent = d.lines.length)</script>";
+
+async function project() {
+  const folder = tempDir("ticket-card");
+  const ticket = await createTicket(folder, { requestId: randomUUID(), text: "CER 還要多久？", type: "想測的想法", parentId: null });
+  mkdirSync(join(folder, ".bot/tickets", ticket.id), { recursive: true });
+  writeFileSync(join(folder, CARD), HTML);
+  return { folder, id: ticket.id };
+}
+
+describe("the ticket CLI's --card", () => {
+  it("goes with step, takes a path or off, and refuses an empty one", () => {
+    expect(parseCommand(["step", "T-01", "3/5", "n", "--watch", LOG, "--card", CARD]).run).toEqual({ command: "step", id: "T-01", step: "3/5", note: "n", watch: LOG, card: CARD });
+    expect(parseCommand(["step", "T-01", "3/5", "n", "--card", "off"]).run).toMatchObject({ card: null });
+    expect(parseCommand(["step", "T-01", "3/5", "n"]).run).not.toHaveProperty("card");
+    expect(() => parseCommand(["report", "T-01", "--card", CARD])).toThrow("--card goes with step.");
+    expect(() => parseCommand(["step", "T-01", "3/5", "n", "--card", " "])).toThrow("--card takes the path");
+  });
+});
+
+describe("a ticket's card", () => {
+  it("is stored relative to the project, renamed again with a new time, cleared by off, and read whole", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { folder, id } = await project();
+      vi.setSystemTime(new Date("2026-12-15T01:00:00Z"));
+      const first = await addStep(folder, id, "3/5", "訓練中", { watch: LOG, card: CARD });
+      expect(first.card).toEqual({ path: CARD, q: 1, at: "2026-12-15T01:00:00.000Z" });
+      expect(readCard(folder, id)).toEqual({ ...first.card, html: HTML });
+      // Kept across steps; named again (the worker edited the file): a new time, so the view loads it again.
+      expect((await addStep(folder, id, "4/5", "half")).card).toEqual(first.card);
+      vi.setSystemTime(new Date("2026-12-15T01:05:00Z"));
+      expect((await addStep(folder, id, "4/5", "half", { card: join(folder, CARD) })).card).toEqual({ path: CARD, q: 1, at: "2026-12-15T01:05:00.000Z" });
+      expect((await addStep(folder, id, "4/5", "half", { card: null })).card).toBeUndefined();
+      expect(readCard(folder, id)).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("is shown only while the question it was named for is open", async () => {
+    const { folder, id } = await project();
+    const ticket = await addStep(folder, id, "3/5", "訓練中", { card: CARD });
+    expect(shownCard(ticket)).toEqual(ticket.card);
+    expect(shownCard(await answerQuestion(folder, id, { q: 1, text: "約兩小時。" }))).toBeNull();
+    expect(shownCard({ ...ticket, card: undefined })).toBeNull();
+  });
+
+  it("must be a file inside the project folder: no .., no absolute path outside, no folder link out of it", async () => {
+    const { folder, id } = await project();
+    const outside = tempDir("ticket-card-outside");
+    writeFileSync(join(outside, "x.html"), HTML);
+    const refused = [
+      [relative(folder, join(outside, "x.html")), "inside the project folder"],
+      [join(outside, "x.html"), "inside the project folder"],
+      ["../x.html", "inside the project folder"],
+      ["missing/x.html", "is not there"],
+      ["", "--card takes the path"],
+      ["a\u0007.html", "--card takes the path"],
+    ] as const;
+    symlinkSync(outside, join(folder, "linked"));
+    for (const [path, message] of [...refused, ["linked/x.html", "inside the project folder"] as const]) {
+      await expect(addStep(folder, id, "3/5", "n", { card: path }), path).rejects.toThrow(message);
+    }
+    expect(listTickets(folder)[0]!.card).toBeUndefined();
+    // A path through a link that stays inside is stored as the real place.
+    mkdirSync(join(folder, "cards"));
+    writeFileSync(join(folder, "cards/p.html"), HTML);
+    symlinkSync(join(folder, "cards"), join(folder, "alias"));
+    expect((await addStep(folder, id, "3/5", "n", { card: "alias/p.html" })).card!.path).toBe("cards/p.html");
+  });
+
+  it("is a regular file of at most CARD_LIMIT, never a link itself or a FIFO (refused without blocking)", async () => {
+    const { folder, id } = await project();
+    const big = join(folder, ".bot/tickets", id, "big.html");
+    writeFileSync(big, "x".repeat(CARD_LIMIT));
+    expect((await addStep(folder, id, "3/5", "n", { card: relative(folder, big) })).card!.path).toBe(`.bot/tickets/${id}/big.html`);
+    writeFileSync(big, "x".repeat(CARD_LIMIT + 1));
+    await expect(addStep(folder, id, "3/5", "n", { card: relative(folder, big) })).rejects.toThrow("size limit");
+    expect(() => readCard(folder, id)).toThrow("size limit");
+    symlinkSync(join(folder, CARD), join(folder, "link.html"));
+    await expect(addStep(folder, id, "3/5", "n", { card: "link.html" })).rejects.toThrow();
+    mkdirSync(join(folder, "dir.html"));
+    await expect(addStep(folder, id, "3/5", "n", { card: "dir.html" })).rejects.toThrow();
+    execFileSync("mkfifo", [join(folder, "fifo.html")]);
+    await expect(addStep(folder, id, "3/5", "n", { card: "fifo.html" })).rejects.toThrow("not a regular file");
+  });
+
+  it("is checked again when read: a file swapped for a link, or its folder swapped for a link out, is refused", async () => {
+    const { folder, id } = await project();
+    mkdirSync(join(folder, "cards"));
+    writeFileSync(join(folder, "cards/p.html"), HTML);
+    await addStep(folder, id, "3/5", "n", { card: "cards/p.html" });
+    expect(readCard(folder, id)!.html).toBe(HTML);
+    const outside = tempDir("ticket-card-swap");
+    writeFileSync(join(outside, "p.html"), "<p>secret</p>");
+    rmSync(join(folder, "cards/p.html"));
+    symlinkSync(join(outside, "p.html"), join(folder, "cards/p.html"));
+    expect(() => readCard(folder, id)).toThrow();
+    rmSync(join(folder, "cards"), { recursive: true });
+    symlinkSync(outside, join(folder, "cards"));
+    expect(() => readCard(folder, id)).toThrow("outside the project folder");
+    rmSync(join(folder, "cards"));
+    expect(() => readCard(folder, id)).toThrow("not there");
+  });
+});
+
+describe("the tab's program part: card and live", () => {
+  async function host() {
+    const { folder, id } = await project();
+    const exposed = new Map<string, (input: unknown) => Promise<unknown>>();
+    const watched: unknown[][] = [];
+    const api = {
+      subscriptions: [] as unknown[],
+      plugin: { dir: "/plugin" },
+      bots: { list: async () => [{ id: "bot", role: "manager" }], folder: async () => folder },
+      ui: { expose: (name: string, fn: (input: unknown) => Promise<unknown>) => { exposed.set(name, fn); return () => {}; } },
+      live: {
+        watch: async (bot: string, view: string, sources: string[], options?: { tails?: string[] }) => {
+          watched.push([sources, options]);
+          return sources.map((source): LiveReading => ({ source, status: "ok", progress: null, error: null, readAt: 1, approval: null, ...(options?.tails?.includes(source) ? { tail: "a\nb\n" } : {}) }));
+        },
+        unwatch: async () => {},
+      },
+      tickets: { workerCapacity: async () => null, deliver: async () => "sent" },
+    };
+    activate(api as never);
+    return { folder, id, call: (name: string, input: object) => exposed.get(name)!({ botId: "bot", ...input }), watched };
+  }
+
+  it("card answers the open question's card, null without one or once answered, and throws for a file gone bad", async () => {
+    const { folder, id, call } = await host();
+    expect(await call("card", { id })).toBeNull();
+    await addStep(folder, id, "3/5", "n", { card: CARD });
+    expect(await call("card", { id })).toMatchObject({ path: CARD, html: HTML });
+    writeFileSync(join(folder, CARD), "x".repeat(CARD_LIMIT + 1));
+    await expect(call("card", { id })).rejects.toThrow("size limit");
+    await answerQuestion(folder, id, { q: 1, text: "好了。" });
+    expect(await call("card", { id })).toBeNull();
+  });
+
+  it("live asks the whole tail only for the shown ticket with a card, and gives it only to that ticket", async () => {
+    const { folder, id, call, watched } = await host();
+    const other = await createTicket(folder, { requestId: randomUUID(), text: "另一張", type: "想測的想法", parentId: null });
+    await addStep(folder, id, "3/5", "n", { watch: LOG });
+    await addStep(folder, other.id, "1/5", "n", { watch: LOG });
+    const plain = await call("live", { view: "v1", ids: [id, other.id] }) as Record<string, LiveReading>;
+    expect(watched.at(-1)).toEqual([[LOG], undefined]);
+    expect(plain[id]).not.toHaveProperty("tail");
+    await addStep(folder, other.id, "1/5", "n", { card: CARD });
+    const carded = await call("live", { view: "v1", ids: [id, other.id] }) as Record<string, LiveReading>;
+    expect(watched.at(-1)).toEqual([[LOG], { tails: [LOG] }]);
+    expect(carded[other.id]!.tail).toBe("a\nb\n");
+    expect(carded[id]).not.toHaveProperty("tail");
+  });
+});
+
+describe("the core's whole tails", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  function service(text: () => string) {
+    return new LiveSources({ approval: () => ({ folder: "/p", approved: true }), folder: () => "/p", read: async () => text() });
+  }
+
+  it("answer a cleaned tail only for a source in tails, null before a read, and at most one", async () => {
+    const live = service(() => "\u001b[32mstep 1/4\u001b[0m\u0007\tok\r\n{\"cer\": 0.2}\n");
+    expect(live.watch("p", "v", "bot", [LOG, "b.log"], [LOG]).map(reading => reading.tail)).toEqual([null, undefined]);
+    await vi.advanceTimersByTimeAsync(0);
+    const [a, b] = live.watch("p", "v", "bot", [LOG, "b.log"], [LOG]);
+    expect(a!.tail).toBe("step 1/4\tok\r\n{\"cer\": 0.2}\n");
+    expect(b).not.toHaveProperty("tail");
+    expect(live.watch("p", "v", "bot", [LOG])[0]).not.toHaveProperty("tail");
+    expect(live.watch("p", "v", "bot", [LOG], ["other.log"])[0]).not.toHaveProperty("tail");
+    expect(() => live.watch("p", "v", "bot", [LOG, "b.log"], [LOG, "b.log"])).toThrow("at most 1 whole tail");
+    live.dispose();
+  });
+
+  it("keep a tail under TAIL_JSON_BYTES escaped, dropping its oldest lines", () => {
+    const bytes = (text: string) => Buffer.byteLength(JSON.stringify(text));
+    // 64 KiB less one of quotes escapes to just under the cap and is kept whole; one more is over and loses its start.
+    const quotes = "\"".repeat(LIVE_TAIL_BYTES - 1);
+    expect(cleanTail(quotes)).toBe(quotes);
+    expect(bytes(cleanTail(quotes + "\""))).toBeLessThanOrEqual(TAIL_JSON_BYTES);
+    const bad = Buffer.alloc(LIVE_TAIL_BYTES, 0xff).toString("utf8").replace(/(.{100})/g, "$1\n");
+    const cut = cleanTail(bad);
+    expect(bytes(cut)).toBeLessThanOrEqual(TAIL_JSON_BYTES);
+    expect(bad.endsWith(cut)).toBe(true);
+    expect(cut.length).toBeGreaterThan(LIVE_TAIL_BYTES / 4);
+  });
+
+  it("the handler takes at most one tail, passes it on, and its largest answer fits a frame", async () => {
+    const handler = TABLE_HANDLERS["live.watch"];
+    expect(handler.params.safeParse({ plugin: "p", bot: "b", view: "v", sources: [LOG], tails: [LOG] }).success).toBe(true);
+    expect(handler.params.safeParse({ plugin: "p", bot: "b", view: "v", sources: [LOG], tails: [LOG, "b"] }).success).toBe(false);
+    // Twenty readings at their longest (source, two lines, detail, error) and one tail at its JSON-escaped cap.
+    const reading = (index: number): LiveReading => ({
+      source: `ssh:h:/${String(index).padStart(1022, "x")}`.slice(0, 1024), status: "error",
+      progress: { kind: "tqdm", current: 1e12, total: 1e12, percent: 100, detail: "€".repeat(120), lines: ["€".repeat(200), "€".repeat(200)] },
+      error: "€".repeat(300), readAt: Date.now(), approval: { host: "h".repeat(255), command: "c".repeat(200), folder: "/".repeat(1024) },
+    });
+    const answer = Array.from({ length: LIVE_VIEW_SOURCES }, (_, index) => reading(index));
+    answer[0] = { ...answer[0]!, tail: cleanTail("\"".repeat(LIVE_TAIL_BYTES - 1)) };
+    expect(handler.result.safeParse(answer).success).toBe(true);
+    expect(handler.result.safeParse([{ ...answer[0]!, tail: "x".repeat(TAIL_JSON_BYTES + 1) }]).success).toBe(false);
+    expect(Buffer.byteLength(JSON.stringify({ id: "r".repeat(64), result: { result: answer } }))).toBeLessThan(FRAME_LIMIT - 4096);
+  });
+});

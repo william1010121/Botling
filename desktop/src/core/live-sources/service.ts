@@ -8,9 +8,9 @@
 // - A remote source reads only a host the user allowed in that bot's folder (the app's approval sheet, as cards' commands).
 //   That is checked before each read and again right before the spawn, after the only await (the ssh agent lookup), with
 //   the lease (CS-02); until then the reading is "approve" with what the view's `ccb.requestApproval` passes.
-import { liveApprovalCommand, LIVE_VIEW_SOURCES, parseLiveSource, type LiveReading, type LiveSource } from "../../contract/live-source";
+import { liveApprovalCommand, LIVE_VIEW_SOURCES, LIVE_VIEW_TAILS, parseLiveSource, type LiveReading, type LiveSource } from "../../contract/live-source";
 import { readSource } from "./fetch";
-import { cleanLine, readProgress } from "./progress";
+import { cleanLine, cleanTail, readProgress } from "./progress";
 
 export const POLL_MS = 5_000;
 /** The wait after 0, 1, 2, 3+ failed reads in a row. */
@@ -44,6 +44,8 @@ interface Poll {
   readonly text: string;
   readonly source: LiveSource;
   reading: LiveReading;
+  /** The last good read's text (cleanTail), for a watch that asks for it; null before one. */
+  tail: string | null;
   failures: number;
   timer: ReturnType<typeof setTimeout> | null;
   reading$: Promise<void> | null;
@@ -73,11 +75,13 @@ export class LiveSources {
   /**
    * `view` of plugin `owner` shows `sources` of `botId` now: its watch set is these (any it watched before and not now is
    * let go at once), each held for LEASE_MS. Answers each source's reading as it is now; a source not read yet, or shown
-   * again after its poll stopped, is read at once.
+   * again after its poll stopped, is read at once. A source also in `tails` (one of `sources`) answers its whole tail too
+   * (LiveReading.tail): a custom card draws from it.
    */
-  watch(owner: string, view: string, botId: string, sources: readonly string[]): LiveReading[] {
+  watch(owner: string, view: string, botId: string, sources: readonly string[], tails: readonly string[] = []): LiveReading[] {
     if (this.disposed) throw new Error("Live sources have stopped.");
     if (sources.length > LIVE_VIEW_SOURCES) throw new Error(`A view watches at most ${LIVE_VIEW_SOURCES} live sources.`);
+    if (tails.length > LIVE_VIEW_TAILS) throw new Error(`A view asks for at most ${LIVE_VIEW_TAILS} whole tail.`);
     const lease = `${owner}\n${view}`;
     const until = this.now() + LEASE_MS;
     const keys = new Set<string>();
@@ -90,7 +94,7 @@ export class LiveSources {
       if (!poll) {
         this.prune();
         if (this.polls.size >= POLL_LIMIT) return fresh(text, "error", "Too many live sources are watched now.");
-        poll = { key, botId, text, source, reading: fresh(text, "waiting"), failures: 0, timer: null, reading$: null, leases: new Map(), idleSince: this.now() };
+        poll = { key, botId, text, source, reading: fresh(text, "waiting"), tail: null, failures: 0, timer: null, reading$: null, leases: new Map(), idleSince: this.now() };
         this.polls.set(key, poll);
       }
       poll.leases.set(lease, until);
@@ -102,7 +106,10 @@ export class LiveSources {
     for (const key of this.views.get(lease) ?? []) if (!keys.has(key)) this.release(key, lease);
     if (keys.size) this.views.set(lease, keys);
     else this.views.delete(lease);
-    return readings.map((reading) => ({ ...reading }));
+    return readings.map((reading, index) => {
+      const poll = tails.includes(reading.source) ? this.polls.get(`${botId}\n${sources[index]}`) : undefined;
+      return poll ? { ...reading, tail: poll.tail } : { ...reading };
+    });
   }
 
   /** `view` of `owner` is hidden: every source it watched is let go now (a poll nobody else watches stops). */
@@ -197,6 +204,7 @@ export class LiveSources {
     catch (error) { run = Promise.reject(error); }
     poll.reading$ = run.then((text) => {
       poll.failures = 0;
+      poll.tail = cleanTail(text);
       poll.reading = { source: poll.text, status: "ok", progress: readProgress(text), error: null, readAt: this.now(), approval: null };
     }, (error: unknown) => {
       poll.failures += 1;

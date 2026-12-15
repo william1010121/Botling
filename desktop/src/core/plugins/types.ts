@@ -46,10 +46,10 @@ export interface PluginWorld {
   deliverTicket?(input: { bot: string; text: string; context: string; requestId: string; retry: boolean }): TicketDeliveryStatus;
   /**
    * Live sources (core/live-sources/service.ts, `live.watch` / `live.unwatch`): `view` of plugin `owner` shows these sources of
-   * the bot now (its watch set, renewed while visible); unwatch lets them all go.
+   * the bot now (its watch set, renewed while visible); unwatch lets them all go. `tails`: sources whose whole tail is answered.
    */
   live?: {
-    watch(owner: string, view: string, botId: string, sources: readonly string[]): LiveReading[];
+    watch(owner: string, view: string, botId: string, sources: readonly string[], tails: readonly string[]): LiveReading[];
     unwatch(owner: string, view: string): void;
   };
   /** Stops every turn a bot has under way, as its stop button does (null: no such bot). */

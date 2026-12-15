@@ -116,7 +116,7 @@ export class CorePluginWorld {
           };
         },
         live: {
-          watch: (owner, view, botId, sources) => this.live.watch(owner, view, botId, sources),
+          watch: (owner, view, botId, sources, tails) => this.live.watch(owner, view, botId, sources, tails),
           unwatch: (owner, view) => this.live.unwatch(owner, view),
         },
         deliverTicket: ({ bot: botId, text, context, requestId, retry }) => {
