@@ -427,6 +427,55 @@ describe("making a sub bot directly", () => {
   });
 });
 
+describe("a sub bot's engine when none is named or the worker's is not the bot's: the main head the user chose", () => {
+  /** The project bot as if created on codex, with heads codex and claude, its main head `answerWith` (null: none chosen). */
+  function onCodex(parent: Bot, answerWith: Engine | null) {
+    Object.defineProperty(parent, "engine", { value: "codex" });
+    vi.spyOn(parent, "headEngines", "get").mockReturnValue(["codex", "claude"]);
+    vi.spyOn(parent, "headsSettings", "get").mockReturnValue({ ...parent.headsSettings, engines: ["codex", "claude"], answerWith });
+  }
+  async function made(answerWith: Engine | null, request: { subagent: string; note: string; engine?: string }, workerEngine?: Engine) {
+    const h = fixture({ sub: false }), core = h.open();
+    const parent = bots(core).get(PROJECT)!;
+    onCodex(parent, answerWith);
+    if (workerEngine) {
+      vi.spyOn(parent, "findSubagent").mockReturnValue({ id: "w1", status: "completed", head: "claude", engine: workerEngine, description: "d", prompt: "p", result: "done", steps: [], threadId: null, run: null });
+      vi.spyOn(parent, "handoffMode").mockReturnValue("stop");
+    }
+    const notices: string[] = [];
+    vi.spyOn(parent, "appNotice").mockImplementation((text: string) => { notices.push(text); return "n"; });
+    vi.spyOn(parent, "queueNote").mockImplementation(() => {});
+    vi.spyOn(Bot.prototype, "relay").mockImplementation(() => ({ messageId: "m", turnId: "t" }));
+    try {
+      await core.subBotRequested(parent, { name: "Docs", ...request });
+      return { engines: [...bots(core).values()].filter((bot) => bot.profile.parent).map((bot) => bot.engine), notices };
+    } finally { vi.restoreAllMocks(); await core.shutdown(); }
+  }
+
+  it("<sub-bot> with no engine: created on codex, main head claude: claude", async () => {
+    expect((await made("claude", { subagent: "", note: "Write the README" })).engines).toEqual(["claude"]);
+  });
+
+  it("<sub-bot engine=\"codex\">: the named engine still wins over the main head", async () => {
+    expect((await made("claude", { subagent: "", note: "t", engine: "codex" })).engines).toEqual(["codex"]);
+  });
+
+  it("<sub-bot> with an engine that is not one: the main head, and the notice names it", async () => {
+    const r = await made("claude", { subagent: "", note: "t", engine: "gpt" });
+    expect(r.engines).toEqual(["claude"]);
+    expect(r.notices.join("\n")).toContain("so the sub bot runs on Claude");
+  });
+
+  it("no main head chosen: as before, the first engine (codex)", async () => {
+    expect((await made(null, { subagent: "", note: "t" })).engines).toEqual(["codex"]);
+  });
+
+  it("a moved worker whose engine the bot lacks (Antigravity): the main head; one it has (codex): its own", async () => {
+    expect((await made("claude", { subagent: "w1", note: "" }, "agy")).engines).toEqual(["claude"]);
+    expect((await made("claude", { subagent: "w1", note: "" }, "codex")).engines).toEqual(["codex"]);
+  });
+});
+
 describe("making a sub bot from a subagent", () => {
   type Found = NonNullable<ReturnType<Bot["findSubagent"]>>;
   const found = (over: Partial<Found> = {}): Found => ({ id: "toolu_1", status: "running", head: "claude", engine: "claude", description: "build settings", prompt: "Build the settings page", result: "", steps: [], threadId: null, run: null, ...over });

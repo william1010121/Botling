@@ -127,7 +127,7 @@ export function subBotDirectFirstMessage(input: { parentName: string; name: stri
   ].join("\n");
 }
 
-/** The engine a directly made sub bot runs on: the one asked for when the project bot has it, else the project bot's own. */
+/** The engine a directly made sub bot runs on: the one asked for when the project bot has it, else `parent.engine` (callers pass its main head, `Bot.mainHead`). */
 export function directSubBotEngine(asked: string | undefined, parent: { engine: Engine; heads: Engine[] }): { engine: Engine; note: string } {
   if (asked === "claude" || asked === "codex" || asked === "agy") return subBotEngine(asked, parent);
   return { engine: parent.engine, note: asked ? `"${asked}" is not an engine (claude, codex or agy), so the sub bot runs on ${engineName(parent.engine)}.` : "" };
@@ -164,7 +164,7 @@ export const engineName = (engine: Engine) => ENGINE_NAMES[engine];
 
 /**
  * The engine a sub bot runs on: the moved worker's own, so it continues as the same kind of agent, when its project bot
- * can use that engine (one of its heads); otherwise the project bot's own, and `note` says so.
+ * can use that engine (one of its heads); otherwise `parent.engine` (callers pass the project bot's main head), and `note` says so.
  */
 export function subBotEngine(workerEngine: Engine, parent: { engine: Engine; heads: Engine[] }): { engine: Engine; note: string } {
   if (workerEngine === parent.engine || parent.heads.includes(workerEngine)) return { engine: workerEngine, note: "" };

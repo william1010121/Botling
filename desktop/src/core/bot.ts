@@ -54,7 +54,7 @@ import type { ApprovalAnswerer } from "./agent-registry";
 import type { BotView, ChatMeta, ChatSnapshot, Event, MessageView, ResultOf, BotSettingsView, ResultView } from "../contract";
 import type { HeadExit } from "./agent/head";
 import type { HeadItem } from "./agent/codex";
-import { Conductor, readHeads, type AnswerTarget, type ConductorAction, type Engine, type Heads } from "./heads";
+import { Conductor, readHeads, resolvePrimary, type AnswerTarget, type ConductorAction, type Engine, type Heads } from "./heads";
 import type { CommandState, StreamItem } from "./agent/stream";
 import { archiveAll, type SeenReactions } from "./briefing";
 import type { BotPrompts } from "./prompts";
@@ -446,6 +446,8 @@ export class Bot {
   findSubagent(key: string) { return this.workers.findSubagent(key); }
 
   get headEngines(): Engine[] { return this.workers.headEngines; }
+  /** The main head the user chose (`resolvePrimary`: answerWith > the app's default > the first engine), not merely the engine it was created with. */
+  get mainHead(): Engine { return resolvePrimary(this.owner.headsSettings, this.owner.group.appPrimary()); }
 
   handoffMode(subagentId: string): "ask" | "steer" | "stop" { return this.workers.handoffMode(subagentId); }
 

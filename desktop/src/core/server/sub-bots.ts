@@ -107,7 +107,7 @@ export class CoreSubBots {
         waitMs: this.host.options.subBotWaitMs ?? SUB_BOT_WAIT_MS,
         pollMs: Math.min(500, Math.max(5, Math.floor((this.host.options.subBotWaitMs ?? SUB_BOT_WAIT_MS) / 10))),
       });
-      const chosen = subBotEngine(found.engine, { engine: bot.engine, heads: bot.headEngines });
+      const chosen = subBotEngine(found.engine, { engine: bot.mainHead, heads: bot.headEngines });
       const subId = this.makeSubBot(profile, name, `Continue the work moved out of a subagent: ${found.description || found.prompt.slice(0, 200)}`, token, chosen.engine);
       this.host.agents.succeed(profile.id, found.id, { kind: "subBot", botId: subId }, file);
       const progress = progressFile(profile.folder, token);
@@ -189,7 +189,7 @@ export class CoreSubBots {
     const refuse = (why: string) => { bot.appNotice(`No sub bot was made: ${why}`); bot.queueNote(noSubBotMade(why)); };
     if (!task) return refuse("it needs a task (the words inside the tag) or a subagent to move.");
     try {
-      const chosen = directSubBotEngine(request.engine, { engine: bot.engine, heads: bot.headEngines });
+      const chosen = directSubBotEngine(request.engine, { engine: bot.mainHead, heads: bot.headEngines });
       const subId = this.makeSubBot(profile, name, task.slice(0, 1_000), undefined, chosen.engine);
       const progress = progressFile(profile.folder, subId);
       mkdirSync(join(progress, ".."), { recursive: true });
