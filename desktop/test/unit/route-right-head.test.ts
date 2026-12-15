@@ -131,7 +131,8 @@ type Head = { engine: string; working: boolean; subagents: { running: unknown[] 
 const head = (engine: string): Head => ({ engine, working: false, subagents: { running: [] } });
 
 /** `created`: the engine the bot was made with; `main`: the main head the user chose (by default the created one). */
-function routines(heads: Head[], settings: Record<string, unknown> = {}, { created = "claude", main = created } = {}) {
+function routines(heads: Head[], settings: Record<string, unknown> = {}, { created = "claude", main }: { created?: string; main?: string } = {}) {
+  main ??= created;
   const folder = tempDir("route-head-routines");
   mkdirSync(join(folder, ".bot"), { recursive: true });
   const file = join(folder, ".bot", "routines.cron");
