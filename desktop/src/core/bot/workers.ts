@@ -498,14 +498,17 @@ export class BotWorkers {
     catch (error) { this.log(`call-in route not saved: ${(error as Error).message}`); }
   }
 
-  /** Show a worker note in the owner's chat and deliver it to the head. */
-  workerNote(note: Pick<WorkerNote, "kind" | "name" | "message" | "files"> & Partial<Pick<WorkerNote, "id" | "run">>, text: string): boolean {
+  /**
+   * Show a worker note in the owner's chat and deliver it to the head: this one (its own worker), or for a worker moved here
+   * from another bot (`engine`: the worker's engine) the head of that engine when the chat has it, else the main head (`headOr`).
+   */
+  workerNote(note: Pick<WorkerNote, "kind" | "name" | "message" | "files"> & Partial<Pick<WorkerNote, "id" | "run">>, text: string, engine?: Engine): boolean {
     const bot = this.options.primary ?? this.host;
     if (this.shuttingDown || this.problem || this.profile.problem || bot.shuttingDown) return false;
     try {
       bot.add({ id: newId(), role: "relay", text: workerNoteLine(note), date: toSwiftDate() });
       this.owner.options.workerNoted?.({ ...(note.id ? { id: note.id } : {}), kind: note.kind, message: note.message });
-      this.relayIfCallInWork(bot.deliverTo(this.engine, text, null, { origin: "app", ...this.pluginBehind(note.id) }), note.id, "note", note.run);
+      this.relayIfCallInWork(bot.deliverTo(engine ? bot.recordsBook.headOr(engine) : this.engine, text, null, { origin: "app", ...this.pluginBehind(note.id) }), note.id, "note", note.run);
       return true;
     } catch (error) { this.log(`worker note not delivered: ${(error as Error).message}`); return false; }
   }

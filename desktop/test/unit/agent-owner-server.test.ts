@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Core } from "../../src/core/server";
 import { Bot } from "../../src/core/bot";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
+import { foreign } from "../helpers/typed-fakes";
 import { coreAgentsInternals } from "../helpers/typed-fakes-a";
 import { fixture, messages, notices, OTHER, PROJECT, relays, rows, stubTurns, turns, W1, W2 } from "../agent-owner-fake";
 
@@ -99,4 +100,36 @@ describe.each(["codex", "agy", "claude"] as const)("a worker hosted by a %s bot,
     expect(f.registry.pendingMoves).toEqual([]);
   });
 
+});
+
+describe("a moved worker's report and notes reach the owner's head of its engine, else the owner's main head", () => {
+  // The owner was created on codex; the user made claude its main head (the user, 2026-12-15: 「早就換人了」).
+  async function heard(engine: "codex" | "agy" | "claude", answerWith: "claude" | null) {
+    const f = fixture(engine, { engines: ["codex", "claude"], answerWith });
+    opened.push(f.core);
+    const owner = f.bots.get(OTHER)!;
+    expect(owner.engine).toBe("codex");
+    const heads: string[] = [];
+    vi.spyOn(Bot.prototype, "deliverTo").mockImplementation(function (this: Bot, head) {
+      heads.push(`${this.id === OTHER ? "owner" : this.id}:${head}`);
+      return foreign<ReturnType<Bot["deliverTo"]>>({ id: `turn-${heads.length}`, messageId: "m", open: false, done: new Promise(() => {}) });
+    });
+    await f.core.moveAgent(PROJECT, W1, { kind: "bot", botId: OTHER });
+    const host = f.bots.get(PROJECT)!;
+    host.workers.workerReported({ kind: "workerReport", id: W1, run: 1, engine, status: "completed", report: "Found 3 endpoints." });
+    host.workers.workerNoted({ kind: "workerNote", id: W1, run: 1, engine, noteKind: "question", name: "Research the API", message: "Which version?", files: [] });
+    return heads;
+  }
+
+  it("an Antigravity worker, into a bot created on codex whose main head is claude: claude hears both", async () => {
+    expect(await heard("agy", "claude")).toEqual(["owner:claude", "owner:claude"]);
+  });
+
+  it("a Codex worker: the owner's codex head hears both (its own engine's head)", async () => {
+    expect(await heard("codex", "claude")).toEqual(["owner:codex", "owner:codex"]);
+  });
+
+  it("no main head chosen: as before, the created head (codex) hears an Antigravity worker", async () => {
+    expect(await heard("agy", null)).toEqual(["owner:codex", "owner:codex"]);
+  });
 });

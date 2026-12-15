@@ -481,7 +481,7 @@ export class Bot {
 
   private workerReport(text: string, workerId?: string, run?: number): boolean { return this.workers.workerReport(text, workerId, run); }
 
-  workerNote(note: Pick<WorkerNote, "kind" | "name" | "message" | "files"> & Partial<Pick<WorkerNote, "id" | "run">>, text: string): boolean { return this.workers.workerNote(note, text); }
+  workerNote(note: Pick<WorkerNote, "kind" | "name" | "message" | "files"> & Partial<Pick<WorkerNote, "id" | "run">>, text: string, engine?: Engine): boolean { return this.workers.workerNote(note, text, engine); }
 
   onWorkerOutput(item: HeadItem) { this.workers.onWorkerOutput(item); }
 

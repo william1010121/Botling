@@ -43,7 +43,8 @@ export function fakeHost(engine: Engine, ids: string[]): FakeHost {
   return host;
 }
 
-export function fixture(engine: Engine) {
+/** `other`: the heads of the bot it moves to (created on `engines[0]`; `answerWith`: the main head the user chose). */
+export function fixture(engine: Engine, other?: { engines: Engine[]; answerWith: Engine | null }) {
   const dir = tempDir(`agent-owner-${engine}`);
   const folder = tempDir(`agent-owner-${engine}-project`);
   mkdirSync(join(folder, ".bot"), { recursive: true });
@@ -53,6 +54,10 @@ export function fixture(engine: Engine) {
   const store = Layout.bot(dir, PROJECT);
   mkdirSync(join(store, "subagents"), { recursive: true });
   writeFileSync(join(store, "bot.json"), JSON.stringify({ engine, heads: { engines: [engine] } }));
+  if (other) {
+    mkdirSync(Layout.bot(dir, OTHER), { recursive: true });
+    writeFileSync(join(Layout.bot(dir, OTHER), "bot.json"), JSON.stringify({ engine: other.engines[0], heads: { engines: other.engines, answerWith: other.answerWith } }));
+  }
   const record = (id: string, description: string) => ({ id, description, prompt: `Do ${description}`, status: "running", background: true, startedAt: 800_000_000, type: `${engine}-worker`,
     execution: { run: 1, ownerSessionId: "coord", threadId: null, turnId: null }, stepCount: 0, toolCount: 0 });
   writeFileSync(join(store, "subagents.json"), JSON.stringify({ format: INDEX_FORMAT, subagents: [record(W1, "Research the API"), record(W2, "Write the client")] }));

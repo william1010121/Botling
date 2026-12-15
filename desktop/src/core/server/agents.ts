@@ -501,7 +501,8 @@ export class CoreAgents {
     if (!record || !owner) { this.host.log(`agent note from ${host.botId} for ${n.nativeId}: no owner to take it`); return; }
     const name = record.summary.description || n.name;
     const text = workerNoteText({ id: record.id, run: n.run, kind: n.kind, name, message: n.message, files: n.files }, agentNoteTail({ kind: n.kind, host: this.agentBotName(record.host.botId), agentId: record.id }));
-    if (!owner.workerNote({ kind: n.kind, name, message: n.message, files: n.files }, text)) this.host.log(`agent note for ${record.id}: its owner could not take it now`);
+    // To the owner's head of the worker's engine when it has one, else its main head (never merely the head it was created with).
+    if (!owner.workerNote({ kind: n.kind, name, message: n.message, files: n.files }, text, record.engine)) this.host.log(`agent note for ${record.id}: its owner could not take it now`);
   }
 
   /** The owner's app turn with the report (its status file brought up to date first). Stays undelivered when the owner cannot run. */
@@ -523,7 +524,7 @@ export class CoreAgents {
       turnId = owner.appMessage(agentReportNote({
         engine: record.engine, title: record.summary.description || "Agent", from: this.agentBotName(from), host: this.agentBotName(record.host.botId),
         run: report.run, status: record.state === "failed" ? "failed" : record.state === "stopped" ? "stopped" : "completed", report: record.summary.lastReport ?? "", agentId, statusFile,
-      }));
+      }), record.engine); // the owner's head of the worker's engine when it has one, else its main head (`headOr`)
     } finally { this.reportStarts = null; }
     if (!turnId) return;
     this.reportsHanded.add(key);
