@@ -60,7 +60,11 @@ async function buildPlugin(root, source, folder, nodePaths, browser) {
   const native = config.nativeModules ?? [];
   if (parts.host) await build({ ...shared, entryPoints: [join(source, "src/host.ts")], platform: "node", format: "esm", target: "node20", external: native, outfile: join(folder, parts.host) });
   for (const module of native) stageNativeModule(root, module, folder);
-  for (const bundle of config.bundles ?? []) await buildBundle(root, folder, bundle);
+  for (const bundle of config.bundles ?? []) {
+    // `web`: a browser script (one IIFE, minified) built with the plugin's alias and loaders, as its web part is.
+    if (bundle.web) await build({ ...shared, entryPoints: [join(root, bundle.entry)], format: "iife", target: browser, minify: true, outfile: join(folder, bundle.outfile) });
+    else await buildBundle(root, folder, bundle);
+  }
   copyDeclared(root, source, folder);
 }
 
@@ -88,7 +92,8 @@ export function stageNativeModule(root, name, pluginFolder) {
 }
 
 /**
- * A command of a plugin (build.json `bundles`: `{ entry, outfile, minify?, jsx?, cssAsText?, notices? }`, `entry` from desktop/): one
+ * A command of a plugin (build.json `bundles`: `{ entry, outfile, minify?, jsx?, cssAsText?, notices? }`, `entry` from desktop/; one with
+ * `web: true` is a browser script instead, built in buildPlugin): one
  * Node file, CJS, with its packages in it. `notices` names the file next to it that lists the licences of the packages bundled
  * (from esbuild’s metafile); a package with no licence text fails the build.
  */

@@ -761,6 +761,15 @@ export function readReport(folder: string, id: string): string | ReportMd | null
   return readReportFile(root, ticket.id);
 }
 
+/**
+ * The saved report.md and the cards it places, as the tab would draw them (a card that is missing or past a limit: null), for
+ * `report --preview`; attached or not. Null when there is no report.md.
+ */
+export function readReportDraft(folder: string, id: string): { text: string; cards: Map<string, string | null> } | null {
+  const root = projectRoot(folder);
+  return readMdReport(root, ticketOf(root, id).id, false);
+}
+
 /** One card file of an attached Markdown report, in base64 (null: missing). */
 export function readReportCard(folder: string, id: string, name: string) {
   const root = projectRoot(folder);

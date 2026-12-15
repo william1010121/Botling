@@ -18,6 +18,7 @@ import {
 } from "../../builtin-plugins/botling.tickets/src/store";
 import { ticketState } from "../../builtin-plugins/botling.tickets/src/model";
 import { parseCommand } from "../../builtin-plugins/botling.tickets/src/args";
+import { findChrome, previewPage } from "../../builtin-plugins/botling.tickets/src/preview";
 import { reportSections } from "../../builtin-plugins/botling.tickets/src/sections";
 import { reportMarks } from "../../builtin-plugins/botling.tickets/src/qa";
 
@@ -159,6 +160,14 @@ it("reads the CLI's command line and refuses an option that does not belong to t
   expect(parseCommand(["list"]).run).toEqual({ command: "list" });
   expect(parseCommand(["--help"])).toEqual({ project: undefined, help: true });
   expect(parseCommand(["step", "--help"])).toEqual({ project: undefined, help: true, topic: "step" });
+  expect(parseCommand(["report", "T-01", "--preview"]).run).toEqual({ command: "report", id: "T-01", preview: "dark" });
+  expect(parseCommand(["report", "T-01", "--preview", "--theme", "light"]).run).toEqual({ command: "report", id: "T-01", preview: "light" });
+  for (const [args, message] of [
+    [["step", "T-01", "1/2", "Note", "--preview"], /--preview goes with report/],
+    [["report", "T-01", "--theme", "light"], /--theme goes with report --preview/],
+    [["report", "T-01", "--preview", "--theme", "sepia"], /light or dark/],
+    [["report", "T-01", "--preview", "--q", "2"], /takes no --q/],
+  ] as [string[], RegExp][]) expect(() => parseCommand(args)).toThrow(message);
   const refused: [string[], RegExp][] = [
     [["state", "T-01", "待審視"], /state was removed/],
     [["review", "T-01", "done"], /review was removed/],
@@ -652,4 +661,16 @@ it("only lets the shipped tickets panel place its inline report iframe", () => {
     expect(panelReportNavigation("about:srcdoc", { ...panel, url: `botling-card://page/${token}` }, true, isTicketPanel)).toBe(false);
   }
   expect(panelReportNavigation("https://example.invalid", panel, true, isTicketPanel)).toBe(false);
+});
+
+it("draws report --preview with a Chromium browser it finds (BOTLING_CHROME first), the report inline in the page", () => {
+  const have = (...paths: string[]) => (path: string) => paths.includes(path);
+  expect(findChrome({ BOTLING_CHROME: "/opt/chrome", PATH: "/usr/bin" }, have("/opt/chrome", "/usr/bin/chromium"))).toBe("/opt/chrome");
+  expect(findChrome({ BOTLING_CHROME: "/opt/gone", PATH: "/usr/bin" }, have("/usr/bin/chromium"))).toBeNull();
+  expect(findChrome({ PATH: "/usr/bin:/snap/bin" }, have("/snap/bin/chromium"))).toBe("/snap/bin/chromium");
+  expect(findChrome({ PATH: "/usr/bin" }, have())).toBeNull();
+  // The worker's own text never ends the page's script: every < in the data is escaped, and the drawing script's own too.
+  const page = previewPage("var x = '</script>';", { text: "</script><script>alert(1)</script>", cards: { a: "<b>x</b>" } });
+  expect(page.match(/<\/script>/g)).toHaveLength(2);
+  expect(page).toContain("\\u003c/script>\\u003cscript>alert(1)");
 });

@@ -141,7 +141,7 @@ it("teaches one report format (report.md with cards) and leaves each tool's deta
   expect(readdirSync(folder)).toEqual(["SKILL.md"]);
   const skill = readFileSync(join(folder, "SKILL.md"), "utf8");
   // What each tool is for, and where its details are.
-  for (const text of ["report.md", '<render file="cards/NAME.html"/>', "{#s1}", "--watch", "--card", "step --help", "report --help"]) {
+  for (const text of ["report.md", '<render file="cards/NAME.html"/>', "{#s1}", "--watch", "--card", "--preview", "step --help", "report --help"]) {
     expect(skill).toContain(text);
   }
   // The older one-page format is still read but no longer taught, and no writing rules (length, tone, order).
@@ -154,6 +154,8 @@ it("teaches one report format (report.md with cards) and leaves each tool's deta
   for (const name of CARD_THEME_VARS) expect(helpFor("step")).toContain(name);
   expect(helpFor("report")).toContain('<render file="cards/NAME.html"/>');
   expect(helpFor("report")).toContain(`${CARD_COUNT_LIMIT} cards`);
+  expect(helpFor("report")).toMatch(/--preview draws the saved report\.md[\s\S]*728 px wide/);
+  expect(helpFor("report")).not.toMatch(/360/);
   for (const name of ["--fg", "--c1", "--grid"]) expect(helpFor("report")).toContain(name);
   expect(helpFor()).toContain("step --help");
   expect(helpFor("list")).toBe(helpFor());

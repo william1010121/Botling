@@ -5,6 +5,7 @@ import { HTML_RENDER_BASE_STYLE } from "../../../src/contract/html-render-style"
 import { LIVE_CARD_LIMIT } from "./card-file";
 import { CARD_LINES, CARD_MAX_HEIGHT, CARD_THEME_VARS } from "./live-card";
 import { ANSWER_LIMIT, CITE_LIMIT, SECTION_LIMIT } from "./model";
+import { PREVIEW_PAGE, PREVIEW_PAGES, PREVIEW_WIDTH } from "./preview";
 import { CARD_COUNT_LIMIT, CARD_LIMIT as REPORT_CARD_LIMIT, REPORT_MD_LIMIT, REPORT_TOTAL_LIMIT } from "./report-md";
 
 const KiB = (bytes: number) => `${bytes / 1024} KiB`;
@@ -33,6 +34,8 @@ export const help = `Usage: node ticket.mjs [--project DIR] <command>
   report T-01                           Attach .bot/tickets/T-01/report.md and its
                                         cards; prints the section ids it added,
                                         changed or removed
+  report T-01 --preview                 Draw the saved report as the tab shows it,
+                                        into PNG files to look at
   answer T-01 --q 2 "One sentence." --cite s3,s1
                                         Answer question 2 citing report sections
 <command> --help prints the details (step --help: --watch and the card's API;
@@ -91,10 +94,17 @@ ${wrap(CARD_THEME_VARS)}
 `;
 
 const reportHelp = `Usage: node ticket.mjs [--project DIR] report T-01 [--q N]
+       node ticket.mjs [--project DIR] report T-01 --preview [--theme light]
 Attaches the ticket's report and records which of its sections changed for question N,
 by default the oldest open one; prints the section ids added, changed and removed. Run
 it after every save of the report or a card: answers cite sections by id, and a cited
 section that changes later is marked 已更新 in the tab.
+
+--preview draws the saved report.md and its cards as the tab draws them, ${PREVIEW_WIDTH} px wide, in
+the dark theme (--theme light: the light one), without attaching anything. It prints the
+PNG files (.bot/tickets/T-01/preview-1.png, …; one per ${PREVIEW_PAGE} px of report, at most
+${PREVIEW_PAGES}) and the cards that are missing or too large. It runs Google Chrome or another
+Chromium browser headless (BOTLING_CHROME names one): no window opens.
 
 The report: .bot/tickets/T-01/report.md
   Markdown, drawn in the tab as a reply in Chat (headings, lists, tables, code, bold;
@@ -147,7 +157,7 @@ const removed: Record<string, string> = {
 export type Command =
   | { command: "list" }
   | { command: "step"; id: string; step: string; note: string; q?: number; assigned?: { worker: string; taskId: string }; watch?: string | null; card?: string | null }
-  | { command: "report"; id: string; q?: number }
+  | { command: "report"; id: string; q?: number; preview?: "dark" | "light" }
   | { command: "answer"; id: string; q?: number; text: string; cites: string[] };
 
 /** Reads the command line; refuses an option that does not belong to the command. `topic`: the command `--help` came with. */
@@ -157,6 +167,7 @@ export function parseCommand(args: string[]): { project?: string; help: boolean;
     options: {
       project: { type: "string" }, help: { type: "boolean" }, q: { type: "string" },
       worker: { type: "string" }, "task-id": { type: "string" }, cite: { type: "string", multiple: true }, watch: { type: "string" }, card: { type: "string" },
+      preview: { type: "boolean" }, theme: { type: "string" },
     },
   });
   if (values.help) return { project: values.project, help: true, ...(positionals[0] ? { topic: positionals[0] } : {}) };
@@ -173,6 +184,11 @@ export function parseCommand(args: string[]): { project?: string; help: boolean;
   if (values.card !== undefined && command !== "step") throw new Error("--card goes with step.");
   if (values.card !== undefined && !values.card.trim()) throw new Error("--card takes the path of an HTML file in the project, or off.");
   const card = values.card === undefined ? {} : { card: values.card === "off" ? null : values.card };
+  if (values.preview && command !== "report") throw new Error("--preview goes with report.");
+  if (values.theme !== undefined && !values.preview) throw new Error("--theme goes with report --preview.");
+  if (values.theme !== undefined && values.theme !== "light" && values.theme !== "dark") throw new Error("--theme is light or dark.");
+  if (values.preview && values.q !== undefined) throw new Error("--preview draws the saved report and takes no --q.");
+  const preview = values.preview ? { preview: values.theme === "light" ? "light" as const : "dark" as const } : {};
   if (values.q !== undefined && !["step", "report", "answer"].includes(command)) throw new Error("--q goes with step, report or answer.");
   if (values.q !== undefined && !/^[1-9]\d{0,2}$/.test(values.q)) throw new Error("--q takes a question number such as 2.");
   const q = values.q === undefined ? {} : { q: Number(values.q) };
@@ -181,7 +197,7 @@ export function parseCommand(args: string[]): { project?: string; help: boolean;
   if (command === "list" && positionals.length === 1) run = { command };
   else if (command === "step" && id && rest.length === 2 && rest[0] && rest[1]) {
     run = { command, id, step: rest[0], note: rest[1], ...q, ...(worker && taskId ? { assigned: { worker, taskId } } : {}), ...watch, ...card };
-  } else if (command === "report" && id && rest.length === 0) run = { command, id, ...q };
+  } else if (command === "report" && id && rest.length === 0) run = { command, id, ...q, ...preview };
   else if (command === "answer" && id && rest.length === 1 && rest[0]) run = { command, id, ...q, text: rest[0], cites: ids(cite) };
   if (!run) throw new Error(help);
   return { project: values.project, help: false, run };
