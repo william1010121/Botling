@@ -139,7 +139,7 @@ export function reportMdDocument(text: string, cards: ReadonlyMap<string, string
   cleanDocument(doc);
   // The chat's link chips open a URL there; here nothing opens, so they are words in a chip.
   for (const link of doc.querySelectorAll("a.chip")) link.removeAttribute("href");
-  for (const note of doc.querySelectorAll<HTMLElement>("p.report-card-missing")) missingNote(doc, note.dataset.path ?? "", note);
+  for (const note of doc.querySelectorAll<HTMLParagraphElement>("p.report-card-missing")) missingNote(doc, note.dataset.path ?? "", note);
   for (const slot of doc.querySelectorAll<HTMLElement>(".report-card")) {
     const name = slot.dataset.card ?? "";
     const html = CARD_NAME.test(name) ? cards.get(name) : null;
