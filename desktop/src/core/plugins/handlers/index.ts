@@ -23,6 +23,7 @@ import { enginesHandlers } from "./engines";
 import { keybindingsHandlers } from "./keybindings";
 import { hooksHandlers } from "./hooks";
 import { replyTagsHandlers } from "./replyTags";
+import { liveHandlers } from "./live";
 
 /** One handler per method of the whole table: a row in any area with no handler here does not compile. */
 export const TABLE_HANDLERS = {
@@ -47,6 +48,7 @@ export const TABLE_HANDLERS = {
   ...keybindingsHandlers,
   ...hooksHandlers,
   ...replyTagsHandlers,
+  ...liveHandlers,
 } satisfies Record<ApiMethodName, HandledMethod>;
 
 type Methods = typeof TABLE_HANDLERS;
@@ -76,4 +78,5 @@ export const HANDLER_AREAS = {
   keybindings: keybindingsHandlers,
   hooks: hooksHandlers,
   replyTags: replyTagsHandlers,
+  live: liveHandlers,
 } as const;

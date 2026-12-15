@@ -1,5 +1,6 @@
 // Plugin types of the core (moved out of index.ts, M7-S12): what the core lends the plugins (`PluginWorld`), the options of
 // `Plugins`, and the small shapes they use. index.ts re-exports every name.
+import type { LiveReading } from "../../contract/live-source";
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { type ApprovalAskView, type PluginsView, type PluginView, type ResultOf } from "../../contract";
@@ -43,6 +44,14 @@ export interface PluginWorld {
   send(botId: string, text: string, via: string | null, from?: string): { messageId: string };
   ticketWorkerCapacity?(botId: string): TicketWorkerCapacity;
   deliverTicket?(input: { bot: string; text: string; context: string; requestId: string; retry: boolean }): TicketDeliveryStatus;
+  /**
+   * Live sources (core/live-sources/service.ts, `live.watch` / `live.unwatch`): `view` of plugin `owner` shows these sources of
+   * the bot now (its watch set, renewed while visible); unwatch lets them all go.
+   */
+  live?: {
+    watch(owner: string, view: string, botId: string, sources: readonly string[]): LiveReading[];
+    unwatch(owner: string, view: string): void;
+  };
   /** Stops every turn a bot has under way, as its stop button does (null: no such bot). */
   interrupt(botId: string): Promise<boolean | null>;
   /** A line in the main bot's chat; with `actions`, buttons under it. */

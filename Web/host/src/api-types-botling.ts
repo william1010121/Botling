@@ -5,6 +5,7 @@ import type {
   MessageDecoration, NewBot, NoteAsset, NoteCardState, NoteComponent, NoteLocalized, NoteOutline, NoteParsed, NoteRoutePicks, NoteSave, Outgoing,
   PluginEventName, PluginEvents, PluginsApi, ReplyTag, RoutinesList, SessionsApi, StatusItem, StudioApi, UsageApi, WorkspaceApi,
 } from "./api-types";
+import type { LiveReading } from "../../../desktop/src/contract/plugin-api-table";
 import type { WORKSPACE_EVENT } from "./api-types";
 
 export interface BotlingApi {
@@ -116,6 +117,17 @@ export interface BotlingApi {
   studio: StudioApi;
   /** The tags this plugin declared in its manifest (`replyTags`), from bots' replies. */
   replyTags: { on(tag: string, fn: (tag: ReplyTag) => void): Dispose };
+  /**
+   * Live sources (a log or JSON file, local or `ssh:<host>:<path>`), read by Botling only while a view shows them. Needs "exec".
+   * A view calls `watch` with what it shows now (again every few seconds while visible: the set is held 15 s) and
+   * `unwatch` when hidden; Botling reads each source every 5 s while watched (slower after failures). A remote host is
+   * read only after the user allowed it in the bot's folder: until then the reading is "approve", and its `approval` is
+   * what the view passes to `ccb.requestApproval`.
+   */
+  live: {
+    watch(botId: string, view: string, sources: string[]): Promise<LiveReading[]>;
+    unwatch(view: string): Promise<void>;
+  };
   /** Check and run commands the user approves for a bot. Needs "exec". */
   approvals: {
     /**
