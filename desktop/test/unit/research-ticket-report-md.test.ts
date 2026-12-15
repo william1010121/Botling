@@ -9,7 +9,7 @@ import { beforeAll, expect, it, vi } from "vitest";
 import { desktop, tempDir } from "../helpers";
 import { cssBlocks, frameTokens, pickRules, scopeCardCss } from "../../builtin-plugins/botling.tickets/src/report-css";
 import { sectionTitles } from "../../builtin-plugins/botling.tickets/src/qa";
-import { CSP, FIT_SCRIPT, reportFrame } from "../../builtin-plugins/botling.tickets/src/report-frame";
+import { CSP, FIT_SCRIPT, FIT_SCRIPT_HASH, reportFrame } from "../../builtin-plugins/botling.tickets/src/report-frame";
 
 type Frame = typeof import("../../builtin-plugins/botling.tickets/src/report-md-frame");
 let frame: Frame;
@@ -20,7 +20,7 @@ beforeAll(async () => {
   const outfile = join(tempDir("report-md-frame"), "frame.mjs");
   const options = {
     entryPoints: [join(desktop, "builtin-plugins/botling.tickets/src/report-md-frame.ts")], bundle: true, format: "esm",
-    platform: "browser", outfile, nodePaths: [join(desktop, "node_modules")], loader: { ".css": "text" },
+    platform: "browser", outfile, nodePaths: [join(desktop, "node_modules")], loader: { ".css": "text", ".woff2": "base64" },
     alias: { "tickets-theme": resolve(desktop, "../Web/src/tokens.css") }, logLevel: "error",
   };
   execFileSync(process.execPath, ["-e", `require("esbuild").buildSync(${JSON.stringify(options)})`], { cwd: desktop, stdio: "pipe" });
@@ -157,6 +157,82 @@ it("draws the chat's Markdown with sections, cards where their lines are, and no
   expect(sectionTitles(frame.renderReportMd(text))).toEqual(new Map([["s1", "先講答案"], ["s1a", "細看"]]));
 });
 
+it("typesets math as the chat does, and leaves code, prices and an escaped dollar as written", () => {
+  const text = [
+    "## 結果 {#s1}", "", "能量 $E=mc^2$，又 \\(a+b\\)。", "", "$$\\int_0^1 x\\,dx$$", "", "\\[\\sum_i i\\]", "",
+    "`$x$` 與 $5 and $10，還有 \\$3。", "", "```", "$$y$$", "```", "",
+  ].join("\n");
+  const doc = parse(frame.reportMdDocument(text, new Map()));
+  const main = doc.querySelector("main.markdown")!;
+  const tex = (box: Element) => box.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+  expect([...main.querySelectorAll(".math-inline")].map(tex)).toEqual(["E=mc^2", "a+b"]);
+  expect([...main.querySelectorAll(".math-display")].map(tex)).toEqual(["\\int_0^1 x\\,dx", "\\sum_i i"]);
+  for (const box of main.querySelectorAll(".math-display")) expect(box.querySelector(".katex-display > .katex > .katex-html")).not.toBeNull();
+  expect(main.querySelector(".math-inline > .katex > .katex-html")).not.toBeNull();
+  // Not typeset: code, a price (Pandoc's rule, as the chat) and `\$`.
+  expect(main.querySelector("p code")?.textContent).toBe("$x$");
+  expect(main.querySelector("pre code")?.textContent).toBe("$$y$$\n");
+  expect(main.textContent).toContain("與 $5 and $10，還有 $3。");
+  expect(main.textContent).not.toContain("$E=mc^2$");
+});
+
+it("styles math only in a report that has some: KaTeX's rules and fonts inline, the policy and the one script unchanged", () => {
+  const plain = frame.reportMdDocument("## 結果 {#s1}\n\n沒有公式，$5 而已。\n", new Map());
+  expect(parse(plain).querySelector("style[data-report-math]")).toBeNull();
+  expect(plain).not.toContain("@font-face");
+  const html = frame.reportMdDocument("## 結果 {#s1}\n\n$\\mathbb{R}$ 與 $$\\int_0^1 x\\,dx$$\n", new Map());
+  const doc = parse(html);
+  const style = doc.querySelectorAll("style[data-report-math]");
+  expect(style).toHaveLength(1);
+  const css = style[0]!.textContent!;
+  expect(css).toContain(".katex{");
+  // Every font the formulas use is in the document (the frame loads nothing from outside), and only those.
+  const faces = [...css.matchAll(/@font-face\{[^}]*font-family:(\w+)[^}]*src:url\((data:font\/woff2;base64,[A-Za-z0-9+/=]{100,})\)/g)].map(m => m[1]);
+  expect(faces).toEqual(expect.arrayContaining(["KaTeX_Main", "KaTeX_Math", "KaTeX_AMS", "KaTeX_Size2"]));
+  expect(faces).not.toContain("KaTeX_Fraktur");
+  expect(css).not.toMatch(/url\((?!data:font\/woff2;base64,)/);
+  // The frame's own policy allows those fonts (font-src data:) and still no script but the measurer.
+  const policy = doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content");
+  expect(policy).toBe(CSP);
+  expect(policy?.split("; ")).toEqual(expect.arrayContaining(["default-src 'none'", `script-src '${FIT_SCRIPT_HASH}'`, "font-src data:"]));
+  expect([...doc.querySelectorAll("script")].map(script => script.textContent)).toEqual([FIT_SCRIPT]);
+  // The chat's own math rules come with the Markdown ones.
+  expect(frame.reportMdCss()).toContain(".math-display{");
+  expect(frame.reportMdCss()).toContain(".katex-error{");
+});
+
+it("lets no formula add a link, an id, a class, a style or a picture to the report", () => {
+  const text = "## 結果 {#s1}\n\n$\\href{#s1}{a}$ $\\url{#s1}$ $\\htmlId{s2}{b}$ $\\htmlClass{report-card}{c}$ "
+    + "$\\htmlStyle{position:fixed;inset:0}{d}$ $\\htmlData{ticket-hit=1}{e}$ $\\includegraphics{data:image/png;base64,AA==}$\n";
+  const doc = parse(frame.reportMdDocument(text, new Map()));
+  const main = doc.querySelector("main.markdown")!;
+  expect(main.querySelectorAll(".math-inline")).toHaveLength(7);
+  expect(main.querySelector("a, img, [data-ticket-hit], .katex .report-card")).toBeNull();
+  expect(doc.getElementById("s2")).toBeNull();
+  expect(main.querySelector('[style*="fixed"]')).toBeNull();
+});
+
+it("shows a formula KaTeX cannot typeset as its source, and draws the rest of the report", () => {
+  const text = "## 結果 {#s1}\n\n前 $\\nosuch{x}$ 與 $\\bad\"><img src=x>$ 後\n\n$$\\left( x$$\n\n## 下一節 {#s2}\n\n仍在。\n";
+  const doc = parse(frame.reportMdDocument(text, new Map()));
+  const main = doc.querySelector("main.markdown")!;
+  expect([...main.querySelectorAll(".katex-error")].map(error => error.textContent)).toEqual(["\\nosuch{x}", "\\bad\"><img src=x>", "\\left( x"]);
+  // KaTeX's reason is the title; neither it nor the source can end its attribute or add an element.
+  expect([...main.querySelectorAll(".katex-error")].map(error => error.getAttribute("title")!.split(" at ")[0])).toEqual([
+    "Undefined control sequence: \\nosuch", "Undefined control sequence: \\bad", "Expected '\\right', got 'EOF'",
+  ]);
+  // Only the attributes written: a quote in KaTeX's reason (which quotes the source) cannot end the title and add more.
+  for (const error of main.querySelectorAll(".katex-error")) expect(error.getAttributeNames()).toEqual(["class", "title"]);
+  expect(main.querySelectorAll(".katex-error")[1]!.getAttribute("title")).toContain("\"><img src=x>");
+  expect(main.querySelector("img")).toBeNull();
+  expect(doc.getElementById("s2")?.textContent).toContain("仍在。");
+});
+
+it("titles a section whose heading has a formula by the formula's TeX", () => {
+  const text = "## 界 $f(x)$ 的上限 {#s3}\n\n文字\n";
+  expect(sectionTitles(frame.renderReportMd(text))).toEqual(new Map([["s3", "界 f(x) 的上限"]]));
+});
+
 it("folds a details block, and one with an id is a section titled by its summary", () => {
   const text = "## 結果 {#s1}\n\n文字\n\n<details id=\"more\">\n<summary>更多</summary>\n\n### 內層 {#deep}\n\n內容\n</details>\n\n<details>\n\n不是段落\n</details>\n";
   const marks = [{ id: "more", text: "Q2 更新", latest: true }];
@@ -246,6 +322,26 @@ it("reads a Markdown report and asks again only for cards whose hash changed", a
   expect(old!.srcdoc([])).toBeUndefined();
   reply = null;
   await expect(frame.loadReport(call, "T-01", cache)).resolves.toBeNull();
+});
+
+it("typesets a polled report again only when its text changed, each ticket's on its own", async () => {
+  const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+  const texts: Record<string, string> = { "T-01": "## 一 {#s1}\n\n$E=mc^2$\n", "T-02": "## 二 {#s1}\n\n$a^2$\n" };
+  const call = async (_method: string, input: object) => ({ format: "md", md: b64(texts[(input as { id: string }).id]!), cards: [] });
+  const cache = new Map<string, { hash: string; html: string }>();
+  const first = await frame.loadReport(call, "T-01", cache);
+  expect(first!.source).toBe(frame.renderReportMd(texts["T-01"]!));
+  // What the tab keeps for T-01's text is what the next poll of the same text gives, untouched.
+  const kept = [...cache.values()].find(entry => entry.html === first!.source)!;
+  kept.html = "<p>kept</p>";
+  expect((await frame.loadReport(call, "T-01", cache))!.source).toBe("<p>kept</p>");
+  expect((await frame.loadReport(call, "T-02", cache))!.source).toBe(frame.renderReportMd(texts["T-02"]!));
+  expect((await frame.loadReport(call, "T-01", cache))!.source).toBe("<p>kept</p>");
+  // A changed text is drawn again.
+  texts["T-01"] = "## 一 {#s1}\n\n$F=ma$\n";
+  const changed = await frame.loadReport(call, "T-01", cache);
+  expect(changed!.source).toBe(frame.renderReportMd(texts["T-01"]!));
+  expect(changed!.source).toContain("F=ma");
 });
 
 it("jumps to a Markdown section as to a report.html one", () => {

@@ -122,8 +122,9 @@ the report's length in characters and the numbers shown more than once, with whe
 
 The report: .bot/tickets/T-01/report.md
   Markdown, drawn in the tab as a reply in Chat (headings, lists, tables, code, bold;
-  links show as chips and open nothing), in the app's light or dark theme. Other HTML
-  in it shows as text, except these lines:
+  math in $…$, $$…$$, \\(…\\) or \\[…\\] typeset as Chat typesets it; links show as chips
+  and open nothing), in the app's light or dark theme. Other HTML in it shows as text,
+  except these lines:
   ## Title {#s1}
     A section: a heading that ends in {#id} (a letter, then letters, digits, _ or -,
     at most 64). It runs to the next heading of its level or higher. Keep an id while

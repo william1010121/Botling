@@ -60,6 +60,8 @@ export function sectionTitles(html: string | null | undefined) {
   const titles = new Map<string, string>();
   if (!html) return titles;
   const doc = new DOMParser().parseFromString(html, "text/html");
+  // A typeset formula's text is its glyphs and its MathML twice over; a title says its TeX.
+  for (const math of doc.querySelectorAll(".katex")) math.replaceWith(math.querySelector('annotation[encoding="application/x-tex"]')?.textContent ?? "");
   for (const section of doc.querySelectorAll("[id]")) {
     const title = sectionHeading(section)?.textContent?.replace(/\s+/g, " ").trim();
     if (title && !titles.has(section.id)) titles.set(section.id, title);
