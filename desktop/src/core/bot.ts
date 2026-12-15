@@ -409,7 +409,7 @@ export class Bot {
   }
 
   relay(text: string, options?: Parameters<BotRecords["relay"]>[1]): ResultOf<"chat.send"> { return this.recordsBook.relay(text, options); }
-  appMessage(text: string): string | null { return this.recordsBook.appMessage(text); }
+  appMessage(text: string, engine?: string | null): string | null { return this.recordsBook.appMessage(text, engine); }
 
   // ------------------------------------------------------------------------------------------
   // Turns in other chats (1.x's `groupTurn`, `post`, `keepCallIn`)
@@ -428,7 +428,7 @@ export class Bot {
   get restartWorkersSince(): number | undefined { return this.restarts.restartWorkersSince; }
   set restartWorkersSince(v: number | undefined) { this.restarts.restartWorkersSince = v; }
 
-  groupTurn(text: string, waitForMs: number, answerWithinMs: number, options?: { callIn?: string; asked?: string; by?: "user"; onBegin?: () => void; signal?: AbortSignal }): Promise<GuestAnswer> {
+  groupTurn(text: string, waitForMs: number, answerWithinMs: number, options?: { callIn?: string; asked?: string; mention?: string; by?: "user"; onBegin?: () => void; signal?: AbortSignal }): Promise<GuestAnswer> {
     return this.guests.groupTurn(text, waitForMs, answerWithinMs, options);
   }
   get takesGuest(): boolean { return this.guests.takesGuest; }

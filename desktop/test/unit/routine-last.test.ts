@@ -26,7 +26,7 @@ it("a last-run record that cannot be saved never disturbs the run: the routine i
   const { BotRoutines } = await import("../../src/core/bot/bot-routines");
   const logs: string[] = [];
   const dispatched: string[] = [];
-  const ctx = { store: { saveSetting() { throw new Error("disk full"); } }, log: (line: string) => logs.push(line) };
+  const ctx = { store: { saveSetting() { throw new Error("disk full"); } }, log: (line: string) => logs.push(line), owner: { headsSettings: { engines: ["claude"], answerWith: "claude" }, group: { appPrimary: () => null } } };
   const routines = new BotRoutines({ readOnly: false } as never, ctx as never);
   routines.dispatchRoutine = ((job: { task: string }) => { dispatched.push(job.task); }) as never;
   expect(() => routines.runRoutine("cron:0 3 * * * Nightly: tidy", { id: "x", task: "Nightly: tidy" } as never, Date.now())).not.toThrow();

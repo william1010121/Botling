@@ -77,7 +77,7 @@ export class BotDecisions {
     const unavailable = new Set(["component", "plugin"]);
     const blocked = this.engine === "agy" ? requests.filter(request => unavailable.has(request.kind)) : [];
     const supported = requests.filter(request => !blocked.includes(request));
-    return [...blocked, ...(supported.length && this.options.onRequests ? this.options.onRequests(this.owner, supported) : supported)];
+    return [...blocked, ...(supported.length && this.options.onRequests ? this.options.onRequests(this.owner, supported, this.engine) : supported)];
   }
 
   /** Gives an open question a stable identity, and its options ids (`identifyDecision`). */

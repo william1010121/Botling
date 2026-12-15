@@ -14,7 +14,8 @@ import { ProcessLedger } from "../../src/core/process/ledger";
 import { launchSettings, readSettings } from "../../src/core/settings";
 import { mainProfile } from "../../src/core/store/workspace";
 import { SubagentRowView } from "../../src/contract";
-import { botWorkerPreset, workerDefaultFor, workerPick } from "../../src/contract/worker-default-model";
+import { botWorkerPreset, leftDefaultNote, workerDefaultFor, workerPick } from "../../src/contract/worker-default-model";
+import { appTools, HANDOFF_DEFAULTS, HANDOFF_RECEIPT } from "../../src/core/app-tools/registry";
 import { PickMark, pickTitle } from "../../src/renderer/worker-pick";
 import {
   WorkerCore, type CoordinatorPort, type RunHandle, type WorkerAdapter, type WorkerAdapterKind, type WorkerCoreOptions, type WorkerLedgerRecord, type WorkerStore,
@@ -171,7 +172,7 @@ describe("the receipt names what the worker launches with", () => {
     const route = core.route({ instructions: "do it", model: "sonnet" });
     const result = await core.handoff(route.kind, route.args);
     expect(result.usesDefault).toBe(false);
-    expect(core.receiptOf(result.task_id)).toEqual({ model: result.model, effort: result.effort, usesDefault: result.usesDefault, default: result.default });
+    expect(core.receiptOf(result.task_id)).toEqual({ model: result.model, effort: result.effort, usesDefault: result.usesDefault, default: result.default, defaultNote: result.defaultNote });
   });
 
   it("a short name as the default and the full id in the handoff are the same model", async () => {
@@ -278,5 +279,118 @@ describe("the worker row's pick icon", () => {
     expect(out).toContain('title="bot 指定：sonnet（預設 opus）"');
     expect(out).toContain("<svg");
     expect(renderToStaticMarkup(createElement(PickMark, { pick: undefined, className: "rail-wk-pick" }))).toBe("");
+  });
+});
+
+/** An adapter on any engine whose prepare keeps the handoff's model and effort (engineData), as ChoiceAdapter does for Claude. */
+class EngineAdapter implements WorkerAdapter {
+  constructor(readonly engine: "claude" | "codex" | "agy", readonly kind: WorkerAdapterKind) {}
+  readonly steersRunning = true;
+  prepare(request: Parameters<NonNullable<WorkerAdapter["prepare"]>>[0]) {
+    const effort = typeof request.args.effort === "string" ? request.args.effort : null;
+    return { engineData: { model: request.model, effort } };
+  }
+  start(_record: Readonly<WorkerLedgerRecord>, _words: string, _run: RunHandle) {}
+  stop() { return { cleaned: true }; }
+  answer() {}
+  recover() { return { state: "clean" as const }; }
+  async close() {}
+}
+
+const KINDS = { claude: "claude-process", codex: "codex-thread", agy: "agy-acp" } as const;
+const PRESETS = { claude: { model: "opus", effort: "high" }, codex: { model: "gpt-6.2-sol", effort: "high" }, agy: { model: "gemini-pro-orchestrator-neon", effort: "medium" } };
+type Engine = keyof typeof KINDS;
+/** A head on `coordinator` with workers on every engine, each engine's preset, and the app's worker route for that head. */
+function headOn(coordinator: Engine, workerRoute?: () => { engine: Engine; model: string | null; effort?: string | null } | undefined) {
+  const others = (Object.keys(KINDS) as Engine[]).filter(engine => engine !== coordinator);
+  return setup({
+    adapters: [coordinator, ...others].map(engine => new EngineAdapter(engine, KINDS[engine])),
+    workerPreset: engine => PRESETS[engine], ...(workerRoute ? { workerRoute } : {}),
+  });
+}
+
+describe("the user's default worker wins unless the user asked (2026-12-15)", () => {
+  it("every app_handoff form states the same defaults rule and receipt, and none keeps the 'task clearly needs' escape", () => {
+    for (const engine of ["claude", "codex", "agy"] as const) {
+      const tools = appTools(engine);
+      const handoff = tools.find(tool => tool.name === "app_handoff")!.description;
+      expect(handoff.split(HANDOFF_DEFAULTS)).toHaveLength(2);
+      expect(handoff.split(HANDOFF_RECEIPT)).toHaveLength(2);
+      expect(handoff).toContain("Omit engine, model and effort to use the user's worker defaults for this bot; set any of them only when the user asked for it in this chat or in instructions the user saved.");
+      for (const gone of ["clearly needs", "engine selects", "engine overrides", "configured worker provider"]) expect(handoff).not.toContain(gone);
+      const models = tools.find(tool => tool.name === "app_list_models")!.description;
+      expect(models).not.toContain("clearly needs");
+      expect(models).toContain("name a model only when the user asked for one in this chat or in instructions the user saved");
+    }
+  });
+
+  it("an agy head under a route to Codex that names agy: the receipt says it left the default worker and names both defaults", async () => {
+    // The Math bot, 2026-12-15: route agy → codex gpt-6.3-astra medium; the head passed engine "agy" and was told usesDefault: true.
+    const { core, store } = headOn("agy", () => ({ engine: "codex", model: "gpt-6.3-astra", effort: "medium" }));
+    const route = core.route({ instructions: "do it", engine: "agy" });
+    expect(route.args.engine).toBe("agy");
+    const result = await core.handoff(route.kind, route.args);
+    expect(result).toMatchObject({
+      engine: "agy", model: "gemini-pro-orchestrator-neon", effort: "medium", usesDefault: false,
+      default: { engine: "codex", model: "gpt-6.3-astra", effort: "medium" }, engineDefault: { model: "gemini-pro-orchestrator-neon", effort: "medium" },
+    });
+    expect(result.defaultNote).toBe("This worker runs on agy (gemini-pro-orchestrator-neon, effort medium; agy's own worker default is gemini-pro-orchestrator-neon, effort medium) " +
+      "instead of the user's default worker (codex, gpt-6.3-astra, effort medium). Leave the user's worker defaults only when the user asked for it in this chat or in instructions the user saved; otherwise omit engine, model and effort.");
+    const pick = store.records[0]!.engineData.pick;
+    expect(pick).toEqual({ engine: "agy", model: "gemini-pro-orchestrator-neon", effort: "medium", default: { engine: "codex", model: "gpt-6.3-astra", effort: "medium" } });
+    expect(SubagentRowView.shape.pick.safeParse(pick).success).toBe(true);
+    expect(core.receiptOf(result.task_id)).toMatchObject({ usesDefault: false, defaultNote: result.defaultNote });
+  });
+
+  it("a Claude head whose route stays on Claude that names codex: left the default worker; naming claude itself is the default", async () => {
+    const { core } = headOn("claude", () => ({ engine: "claude", model: null }));
+    const codex = core.route({ instructions: "do it", engine: "codex" });
+    expect(await core.handoff(codex.kind, codex.args)).toMatchObject({ engine: "codex", usesDefault: false, default: { engine: "claude", model: "opus", effort: "high" } });
+    const own = core.route({ instructions: "do it", engine: "claude" });
+    const result = await core.handoff(own.kind, own.args);
+    expect(result).toMatchObject({ model: "opus", effort: "high", usesDefault: true });
+    expect(result.engine).toBeUndefined();
+    expect(result.defaultNote).toBeUndefined();
+  });
+
+  it("a model or effort of its own on the default engine: defaultNote names the default it left", async () => {
+    const { core } = setup();
+    const route = core.route({ instructions: "do it", effort: "low" });
+    const result = await core.handoff(route.kind, route.args);
+    expect(result).toMatchObject({ model: "opus", effort: "low", usesDefault: false, default: { model: "opus", effort: "high" } });
+    expect(result.defaultNote).toBe("This worker runs on opus, effort low instead of the user's worker default (opus, effort high). " +
+      "Leave the user's worker defaults only when the user asked for it in this chat or in instructions the user saved; otherwise omit engine, model and effort.");
+  });
+
+  it("omitting engine sends each head's worker to its route, on the route's model and effort, as the default", async () => {
+    for (const coordinator of ["claude", "codex", "agy"] as const) {
+      for (const target of ["claude", "codex", "agy"] as const) {
+        const { core, store } = headOn(coordinator, () => ({ engine: target, model: `route-${target}`, effort: "medium" }));
+        const route = core.route({ instructions: "do it" });
+        expect(route.args.engine).toBe(target);
+        expect(route.kind).toBe(KINDS[target]);
+        const result = await core.handoff(route.kind, route.args);
+        expect(result).toMatchObject({ model: `route-${target}`, effort: "medium", usesDefault: true });
+        expect(store.records[0]!.engine).toBe(target);
+        expect(store.records[0]!.engineData.pick).toBeUndefined();
+      }
+      // No route: the worker stays on the head's engine with its preset, as the default.
+      const { core } = headOn(coordinator);
+      const route = core.route({ instructions: "do it" });
+      expect(route.args.engine).toBe(coordinator);
+      expect(await core.handoff(route.kind, route.args)).toMatchObject({ ...PRESETS[coordinator], usesDefault: true });
+    }
+  });
+
+  it("leftDefaultNote without the chosen engine's own default names only the user's", () => {
+    expect(leftDefaultNote({ engine: "agy", model: null, effort: null }, { engine: "codex", model: "gpt-6.3-astra", effort: "medium" }))
+      .toBe("This worker runs on agy (the engine's default model, effort the engine's default) instead of the user's default worker (codex, gpt-6.3-astra, effort medium). " +
+        "Leave the user's worker defaults only when the user asked for it in this chat or in instructions the user saved; otherwise omit engine, model and effort.");
+  });
+
+  it("the row's tooltip names both engines when the worker left the default worker's engine", () => {
+    const pick = { engine: "agy" as const, model: "gemini-x", effort: "medium", default: { engine: "codex" as const, model: "gpt-y", effort: "medium" } };
+    expect(pickTitle(pick, "zh-Hant")).toBe("bot 指定：Antigravity · gemini-x · 強度 medium（預設 Codex · gpt-y · 強度 medium）");
+    expect(pickTitle(pick, "en")).toBe("Bot chose: Antigravity · gemini-x · effort medium (default Codex · gpt-y · effort medium)");
   });
 });

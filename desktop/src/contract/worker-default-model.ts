@@ -65,8 +65,29 @@ export function workerDefaultFor(coordinator: Engine, route: Route | undefined, 
   return { model: routed.model ?? preset.model, effort: routed.effort ?? preset.effort };
 }
 
-/** A worker the bot started on a model or effort other than its default: what it ran with, and that default. */
-export type WorkerPick = WorkerChoice & { default: WorkerChoice };
+/** A worker's engine with its model and effort. */
+export type EngineChoice = WorkerChoice & { engine: Engine };
+
+/**
+ * A worker the bot started off its default: what it ran with, and that default. `engine` (on both) only when it left the
+ * engine the user's worker route sends to (the user's default worker); without it the pick is a model or effort on the same engine.
+ */
+export type WorkerPick = WorkerChoice & { engine?: Engine; default: WorkerChoice & { engine?: Engine } };
+
+const choiceText = (choice: WorkerChoice) => `${choice.model ?? "the engine's default model"}, effort ${choice.effort ?? "the engine's default"}`;
+
+/**
+ * The sentence the handoff receipt gives a head that left the user's default worker: what it runs on instead, the
+ * default it left (both defaults when it left the route's engine: the user's default worker and that engine's own), and
+ * the rule the app_handoff descriptions state (CS-20: the guard repeated where the choice lands).
+ */
+export function leftDefaultNote(used: EngineChoice, userDefault: EngineChoice, engineDefault?: WorkerChoice | null): string {
+  const left = used.engine === userDefault.engine
+    ? `This worker runs on ${choiceText(used)} instead of the user's worker default (${choiceText(userDefault)}).`
+    : `This worker runs on ${used.engine} (${choiceText(used)}${engineDefault ? `; ${used.engine}'s own worker default is ${choiceText(engineDefault)}` : ""}) ` +
+      `instead of the user's default worker (${userDefault.engine}, ${choiceText(userDefault)}).`;
+  return `${left} Leave the user's worker defaults only when the user asked for it in this chat or in instructions the user saved; otherwise omit engine, model and effort.`;
+}
 
 const sameChoice = (a: string | null, b: string | null) => (a?.trim().toLowerCase() || null) === (b?.trim().toLowerCase() || null);
 

@@ -31,7 +31,7 @@ describe("BotRecords over a RecordsHost", () => {
       },
       ...over,
     };
-    return { book: new BotRecords(host, ctxWith({ options: {}, engine: "claude", profile: { name: "Bot" } })), delivered };
+    return { book: new BotRecords(host, ctxWith({ options: {}, engine: "claude", profile: { name: "Bot" }, owner: { headsSettings: { engines: ["claude"], answerWith: "claude" }, group: { appPrimary: () => null } } })), delivered };
   }
 
   it("appMessage hands the words to the host as the app's own turn and returns its id", () => {

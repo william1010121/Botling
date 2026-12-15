@@ -299,7 +299,7 @@ export class BotGroup {
   startPresetTurn(spec: { ids: PresetTurnIds; words: string; userId: string | null; origin: "user" | "app"; engine?: Engine; routine?: boolean }): { turnId: string; done: Promise<Status> } {
     if (this.options.primary) return this.options.primary.group.startPresetTurn(spec);
     this.refuseIfClosed();
-    const turn = this.deliverTo(spec.engine ?? this.engine, spec.words, spec.userId, { origin: spec.origin, ids: spec.ids, released: true, ...(spec.routine ? { routine: true } : {}) });
+    const turn = this.deliverTo(spec.engine ?? resolvePrimary(this.headsSettings, this.appPrimary()), spec.words, spec.userId, { origin: spec.origin, ids: spec.ids, released: true, ...(spec.routine ? { routine: true } : {}) });
     return { turnId: turn.id, done: turn.done };
   }
 

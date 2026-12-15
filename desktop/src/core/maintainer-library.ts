@@ -313,6 +313,8 @@ export interface ComponentAsk {
   key: string;
   name: string;
   botId: string;
+  /** The head of that bot that asked (its reply's engine): Maintainer's answer goes to it (`Bot.appMessage` falls back to the primary). */
+  engine?: string;
   request: string;
   userAsked: string;
   stamp: string;

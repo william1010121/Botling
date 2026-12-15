@@ -133,7 +133,7 @@ export interface BotOptions {
   /** The component library, command runs and pictures every bot shares (null: none). */
   components?: ComponentsContext | null;
   /** The requests in a reply (<component>, <plugin>, <install>, …) the app acts on; the rest come back (a notice says 2.0 cannot do them yet). */
-  onRequests?: (bot: Bot, requests: BotRequest[]) => BotRequest[];
+  onRequests?: (bot: Bot, requests: BotRequest[], engine?: Engine) => BotRequest[];
   /** What a turn spent (dollars, Claude's; Codex: 0) and used (tokens), by the bot's name (1.x's `onSpend`, `onTokens`). */
   usage?: (bot: string, spent: number, tokens: TokenUsage) => void;
   /** A subscription's limits as a head reported them (`onRateLimits`, `onCodexRateLimits`). */
@@ -172,9 +172,9 @@ export interface BotOptions {
   /** The chat it is answering a call-in in now (null: none). */
   answeringIn?: () => string | null;
   /** Its reply on the news of a worker it started when called into `caller`'s chat with `asked` (`by`: "user" for the user's @, else a bot's): told back there (`callInFollowUp`). */
-  callInFollowUp?: (caller: string, asked: string, record: ChatRecord, by?: "user") => void;
+  callInFollowUp?: (caller: string, asked: string, record: ChatRecord, by?: "user", mention?: string) => void;
   /** Its turn on such a worker's report ended without a reply (`why`): that chat is told so (`callInFollowUpMissed`). */
-  callInFollowUpMissed?: (caller: string, asked: string, why: string, by?: "user") => void;
+  callInFollowUpMissed?: (caller: string, asked: string, why: string, by?: "user", mention?: string) => void;
   /** A worker at work sent it a note (app_notify_owner; `id`: the worker's task id): plugins listening hear it (`workerNote`). */
   workerNoted?: (note: { id?: string; kind: "report" | "question"; message: string }) => void;
   /** Its @s still being answered or waiting, said with its next turn (status only; null: none). */
@@ -293,6 +293,8 @@ export interface Turn {
   reportRetryDelayMs?: number;
   /** For a call-in: what it was asked there (a worker it starts reports back with it, `callInWork`). */
   callInAsked?: string;
+  /** For a bot's @: the id of the @ line in the asking chat (its follow-ups go to the head that wrote it). */
+  callInMention?: string;
   /** For a call-in: "user" when the user's @ called it in (not a bot's). */
   callInBy?: "user";
   /** Its turn on the report or note of a worker it started in a call-in: its reply goes back to that chat too. */

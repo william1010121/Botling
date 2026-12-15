@@ -117,8 +117,8 @@ export class BotGuests {
    * showing neither in this chat. Wakes it if asleep. While it is busy with its own chat it waits up to
    * `waitForMs`, then gives up (busy); once asked, it has `answerWithinMs` to reply.
    */
-  async groupTurn(text: string, waitForMs: number, answerWithinMs: number, { callIn, asked, by, onBegin, signal }: { callIn?: string; asked?: string; by?: "user"; onBegin?: () => void; signal?: AbortSignal } = {}): Promise<GuestAnswer> {
-    if (this.options.primary) return this.options.primary.groupTurn(text, waitForMs, answerWithinMs, { callIn, asked, by, onBegin, signal });
+  async groupTurn(text: string, waitForMs: number, answerWithinMs: number, { callIn, asked, mention, by, onBegin, signal }: { callIn?: string; asked?: string; mention?: string; by?: "user"; onBegin?: () => void; signal?: AbortSignal } = {}): Promise<GuestAnswer> {
+    if (this.options.primary) return this.options.primary.groupTurn(text, waitForMs, answerWithinMs, { callIn, asked, mention, by, onBegin, signal });
     const deadline = Date.now() + waitForMs;
     while (this.turn || this.queue.length || this.tidying || this.guestTurn || this.deferred || this.claimHold) {
       if (this.shuttingDown) return { kind: "failed", why: "It was removed." };
@@ -137,7 +137,7 @@ export class BotGuests {
       return await new Promise<GuestAnswer>((resolve) => {
         const turn = this.newTurn("tidy", text, null);
         turn.guest = true;
-        if (callIn) { turn.callIn = callIn; turn.callInAsked = asked ?? ""; if (by) turn.callInBy = by; }
+        if (callIn) { turn.callIn = callIn; turn.callInAsked = asked ?? ""; if (mention) turn.callInMention = mention; if (by) turn.callInBy = by; }
         let settled = false;
         const settle = (answer: GuestAnswer) => { if (!settled) { settled = true; clearTimeout(timer); resolve(answer); } };
         const giveUp = (why: string) => {

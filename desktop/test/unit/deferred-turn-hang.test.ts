@@ -315,7 +315,7 @@ it("backs off an API failure before retrying the report once and notifying its c
     await settle();
     expect(h.record()).toMatchObject({ state: "unresolved", attempts: 2, text: "Evidence 1" });
     expect(h.b.records.filter(row => row.role === "notice").map(row => row.text)).toContainEqual(expect.stringContaining(reportId(1)));
-    expect(missed).toHaveBeenCalledExactlyOnceWith("caller", "Review", expect.stringContaining("worker report delivery failed twice"), undefined);
+    expect(missed).toHaveBeenCalledExactlyOnceWith("caller", "Review", expect.stringContaining("worker report delivery failed twice"), undefined, undefined);
     expect(head.sent).toHaveLength(2);
   } finally {
     vi.unstubAllEnvs();

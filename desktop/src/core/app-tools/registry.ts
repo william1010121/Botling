@@ -203,7 +203,7 @@ export const PLACES_DESCRIPTION = "Its result also lists places: the folders on 
   "(place, the folder's path there, and the engines it runs); only those are accepted.";
 
 const listModelsForm: ToolForm = {
-  description: "Query the selected engine's current runtime model catalog for this account, and workerDefault: the model and effort this bot's workers on that engine run with when app_handoff omits them (the user's setting). Keep that default unless the task clearly needs another model or the user asked; then choose by display name and pass its exact id as model with the same engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
+  description: "Query the selected engine's current runtime model catalog for this account, and workerDefault: the model and effort a worker on that engine runs with when app_handoff names that engine but no model or effort (the user's setting). The user's default worker is what app_handoff runs when it omits engine, model and effort; name a model only when the user asked for one in this chat or in instructions the user saved, then choose by display name and pass its exact id as model with that engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
   params: ["engine"], required: ["engine"], satellites: PLACES_DESCRIPTION,
 };
 
@@ -215,6 +215,17 @@ const workflowPlanForm: ToolForm = {
   description: "Publish or revise the structured plan for user confirmation. Give each step a title, description and engine. End the turn after publishing.",
   params: ["steps"], required: ["steps"],
 };
+/**
+ * app_handoff's defaults rule, the same in every form (user decision 2026-12-15: the user's default worker is used unless
+ * the user asked for another). It replaces each form's own wording ("engine selects …" / "engine overrides it" / "Omit
+ * engine to use the configured worker provider"; the engine enum lists the engines, CS-18) and drops "unless the task clearly
+ * needs something else" (CS-20).
+ */
+export const HANDOFF_DEFAULTS = "Omit engine, model and effort to use the user's worker defaults for this bot; " +
+  "set any of them only when the user asked for it in this chat or in instructions the user saved. ";
+/** What the handoff receipt says (core/worker-core `choiceReceipt`), the same in every form. */
+export const HANDOFF_RECEIPT = "The receipt names the model and effort used; usesDefault false means the worker left the user's defaults " +
+  "(engine, model or effort), and default and defaultNote name the default it left. ";
 const APP_TOOLS: readonly AppToolDef[] = [
   { name: WORKFLOW_PLAN_TOOL, forms: { claude: workflowPlanForm, codex: workflowPlanForm, agy: workflowPlanForm } },
   { name: WORKFLOW_FINISH_TOOL, forms: { claude: workflowFinishForm, codex: workflowFinishForm, agy: workflowFinishForm } },
@@ -224,11 +235,11 @@ const APP_TOOLS: readonly AppToolDef[] = [
     schemas: { limit: { type: "integer", minimum: 1, maximum: APP_READ_PAGE_LIMIT, description: "File only. Maximum Unicode characters to return (default 4096)." } },
   } } },
   { name: "app_handoff", forms: {
-    claude: { description: "Start an app-managed worker on the configured provider in its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; engine selects claude, codex or agy for this task. Omit model and effort to use the user's worker defaults for this bot unless the task clearly needs something else or the user asked for one. Use a model and effort offered by that provider. A receipt with usesDefault names the model and effort used and whether they are those defaults. For Claude, subagent_type picks a .claude/agents definition. Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
+    claude: { description: "Start an app-managed worker in its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions. " + HANDOFF_DEFAULTS + "Use a model and effort offered by the selected engine. " + HANDOFF_RECEIPT + "For Claude, subagent_type picks a .claude/agents definition. Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
       params: ["name", "instructions", "group", "engine", "subagent_type", "model", "effort", "artifact", "host"], required: ["instructions"] },
-    agy: { description: "Assign an authorized task to an app-managed worker on the configured provider (engine overrides it for this task); engine identity cannot change on resume. Omit model and effort to use the user's worker defaults for this bot unless the task clearly needs something else or the user asked for one. Use a model and effort of the selected provider. A receipt with usesDefault names the model and effort used and whether they are those defaults. Returns task_id immediately. A correlated app_task_result arrives later. Does not grant tool permissions.",
+    agy: { description: "Assign an authorized task to an app-managed worker; engine identity cannot change on resume. " + HANDOFF_DEFAULTS + "Use a model and effort of the selected engine. " + HANDOFF_RECEIPT + "Returns task_id immediately. A correlated app_task_result arrives later. Does not grant tool permissions.",
       params: ["instructions", "name", "group", "engine", "model", "effort", "host"], required: ["instructions"] },
-    codex: { description: "Assign one independently accepted deliverable to an app-managed worker. Returns acceptance and task_id immediately, not a completed result. Continue other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn without waiting. The app delivers correlated app_task_result reports in later turns. A new handoff does not resolve the active report. Omit engine to use the configured worker provider, or select claude, codex or agy for this task. Omit model and effort to use the user's worker defaults for this bot unless the task clearly needs something else or the user asked for one. A receipt with usesDefault names the model and effort used and whether they are those defaults. Model and effort belong to the selected provider. Codex accepts model slugs and short names.",
+    codex: { description: "Assign one independently accepted deliverable to an app-managed worker. Returns acceptance and task_id immediately, not a completed result. Continue other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn without waiting. The app delivers correlated app_task_result reports in later turns. A new handoff does not resolve the active report. " + HANDOFF_DEFAULTS + HANDOFF_RECEIPT + "Model and effort belong to the selected provider. Codex accepts model slugs and short names.",
       params: ["instructions", "name", "group", "engine", "role", "isolated_git", "effort", "model", "host"], required: ["instructions"] },
   } },
   { name: "app_send_message", forms: {

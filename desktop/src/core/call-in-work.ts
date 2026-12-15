@@ -5,6 +5,8 @@ import { z } from "zod";
 const callInWork = z.object({
   caller: z.string(),
   asked: z.string(),
+  /** A bot's @: the @ line's id in the asking chat (routes saved before it have none). */
+  mention: z.string().optional(),
   until: z.number(),
   by: z.literal("user").optional(),
   run: z.number().int().positive().optional(),
@@ -39,11 +41,11 @@ export class CallInWorkBook {
   }
 
   /** Worker `workerId` was started in a call-in turn into `caller`'s chat, asked `asked` (`by`: "user" for the user's @): its news goes back there. */
-  link(workerId: string, caller: string, asked: string, by?: "user", run?: number) {
+  link(workerId: string, caller: string, asked: string, by?: "user", run?: number, mention?: string) {
     if (!by && run === undefined) return;
     const now = this.now();
     const active = Object.fromEntries(Object.entries(this.all()).filter(([, entry]) => entry.until > now));
-    this.cache = { ...active, [workerId]: { caller, asked, until: now + CALL_IN_WORK_MS, ...(by ? { by } : { run }) } };
+    this.cache = { ...active, [workerId]: { caller, asked, ...(mention ? { mention } : {}), until: now + CALL_IN_WORK_MS, ...(by ? { by } : { run }) } };
     this.store.save(this.cache);
   }
 
@@ -51,8 +53,8 @@ export class CallInWorkBook {
   continueInterrupted(workerId: string, interruptedRun: number, run: number) {
     const relay = this.relay(workerId, "report", interruptedRun);
     if (!relay || relay.by) return;
-    const { caller, asked, until } = relay;
-    const routes = { ...this.all(), [workerId]: { caller, asked, until, run } };
+    const { caller, asked, mention, until } = relay;
+    const routes = { ...this.all(), [workerId]: { caller, asked, ...(mention ? { mention } : {}), until, run } };
     this.store.save(routes);
     this.cache = routes;
   }

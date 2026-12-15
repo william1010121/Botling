@@ -13,6 +13,7 @@ import { axisOf, clampRange, concurrency, ENGINES, isZoomed, laneSide, MIN_SPAN,
 import { DispatchSummary, FloatTip, tipPlace, useWidth, type TipState } from "./DispatchSummary";
 import { EngineMark, engineNames } from "./engine-mark";
 import { SatelliteBadge } from "./satellite-badge";
+import { PickMark, pickTitle } from "./worker-pick";
 import { Icon } from "./icons";
 import type { WorkspaceView } from "./store";
 import { clock } from "./worker-panel";
@@ -137,7 +138,8 @@ function Tip({ lane, now, zh }: { lane: Lane; now: number; zh: boolean }) {
     <b>{row.title || "Worker"}</b> · {STATES[lane.status][zh ? 1 : 0]}{row.host ? ` · ${zh ? "在" : "on"} ${row.host.name}` : ""}
     <span className="dispatch-tip-task">{taskText(row)}</span>
     <span className="m">{lane.engine && <EngineMark engine={lane.engine} size={11} />}
-      <SatelliteBadge satellite={row.satellite} lang={zh ? "zh-Hant" : "en"} className="subagent-sat" />{facts}{wait && <><br />{wait}</>}</span>
+      <SatelliteBadge satellite={row.satellite} lang={zh ? "zh-Hant" : "en"} className="subagent-sat" />{facts}{wait && <><br />{wait}</>}
+      {row.pick && <><br />{pickTitle(row.pick, zh ? "zh-Hant" : "en")}</>}</span>
     <span className="open"><Icon name="arrowUpRight" size={11} />{zh ? "點一下開啟這個 worker" : "Click to open this worker"}</span>
   </span>;
 }
@@ -156,6 +158,7 @@ function LaneRow({ lane, axis, now, zh, tag, open, zoomed }: { lane: Lane; axis:
       <span className={`wk-s ${status}`} aria-hidden="true">{glyph(status)}</span>
       {lane.engine && <span className="dispatch-engine" title={engineNames[lane.engine]}><EngineMark engine={lane.engine} size={12} /></span>}
       <span className="wk-nm">{name}</span>
+      <PickMark pick={row.pick} lang={zh ? "zh-Hant" : "en"} className="wk-pick" />
       {tag && <span className="dispatch-botag">{tag}</span>}
     </span>
     <span className="track hit" style={{ "--tip-x": `${right}%` } as CSSProperties}>
