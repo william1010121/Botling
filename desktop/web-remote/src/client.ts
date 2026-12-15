@@ -20,7 +20,8 @@ export type CallResult<T = unknown> = { ok: true; result: T } | { ok: false; err
 const ACTIONS = new Set(["chat.send", "chat.choose", "chat.answer"]);
 const BACKOFF_MS = [1_000, 3_000, 10_000, 30_000];
 const CALL_TIMEOUT_MS = 30_000;
-const LIVENESS = { readyMs: 15_000, pingMs: 20_000, idleMs: 45_000, probeMs: 5_000, tickMs: 1_000 };
+// deniedMs: refusals count as a revocation only once they have gone on this long (a relay restart refuses for a moment).
+const LIVENESS = { readyMs: 15_000, pingMs: 20_000, idleMs: 45_000, probeMs: 5_000, tickMs: 1_000, deniedMs: 10_000 };
 
 export function parsePairLink(fragment: string): PairLink | null {
   const match = /(?:^#?|&)pair=([A-Za-z0-9_-]+)/.exec(fragment);
@@ -98,6 +99,8 @@ export class HostConnection {
   private counter = 0;
   private attempt = 0;
   private denied = 0;
+  /** When the current run of refusals began (0: none). */
+  private deniedSince = 0;
   private stopped = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly outstanding = new Map<string, Outstanding>();
@@ -234,15 +237,16 @@ export class HostConnection {
     let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null };
     try {
       msg = JSON.parse(text) as typeof msg;
-      if (msg.t === "joined") { this.joined = true; return; }
+      if (msg.t === "joined") { this.joined = true; this.denied = 0; this.deniedSince = 0; return; }
       if (msg.t === "pong") return;
-      if (msg.t === "error") { if (msg.code === "denied") this.denied++; return; }
+      if (msg.t === "error") { if (msg.code === "denied") { this.denied++; if (!this.deniedSince) this.deniedSince = Date.now(); } return; }
       if (msg.t !== "d" || !msg.d) return;
       inner = JSON.parse(msg.d) as typeof inner;
     } catch { return; }
     if (inner.t === "ready") {
       this.attempt = 0;
       this.denied = 0;
+      this.deniedSince = 0;
       this.setState("live");
       // Catch up: reads that were waiting go now; actions that were out when the line dropped were settled `unconfirmed`.
       for (const [id, call] of this.outstanding) if (!call.sent) this.transmit(id, call);
@@ -278,8 +282,9 @@ export class HostConnection {
       else call.sent = false; // a read is asked again after the reconnect
     }
     if (this.stopped) return;
-    // Three refusals in a row: the token is no longer on the host's list (revoked or expired).
-    if (this.denied >= 3) { this.revoke(); return; }
+    // At least three refusals in a row over at least `deniedMs`: the token is no longer on the host's list (revoked or
+    // expired). Quick refusals alone (a relay that just restarted and has no allow list yet) only reconnect.
+    if (this.denied >= 3 && Date.now() - this.deniedSince >= this.timing.deniedMs) { this.revoke(); return; }
     this.setState(this.attempt === 0 ? "connecting" : "offline");
     const delays = this.options.backoffMs ?? BACKOFF_MS;
     // Jittered (half to all of the step), so pages do not all come back at once after a relay restart.

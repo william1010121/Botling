@@ -65,7 +65,7 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
 - `agent pair [--bots id,id] [--project <folder>]` prints a one-time link `https://<relay>/#pair=<…>` valid 5 minutes.
   The secret is in the URL fragment (never sent to the relay as a path or query); the relay sees only its SHA-256 on
   the allow list. Use spends the offer.
-- The device gets its own random token (stored hashed on the host, 30-day expiry), scoped to listed bots or one
+- The device gets its own random token (stored hashed on the host, 180-day expiry), scoped to listed bots or one
   project folder. Scope is checked per call, per bot.
 - `agent revoke <device>` takes effect at once: the device record is re-read (file stamp) and re-checked **right
   before** every dispatch, at the relay's allow list (peer closed 4403), and a revoked token stays out after host or
