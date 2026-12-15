@@ -179,3 +179,120 @@ export function burnOf(points: readonly BurnPoint[], now: number, resetsAt: numb
   const beforeReset = resetsAt === null || outAt < resetsAt;
   return { kind: "rate", perMs, outAt: beforeReset ? outAt : null, beforeReset };
 }
+
+/** The reading nearest to `at` (the earlier one on a tie) and the one before it; null when there are none. */
+export function nearestReading(points: readonly BurnPoint[], at: number): { point: BurnPoint; previous: BurnPoint | null; index: number } | null {
+  if (!points.length) return null;
+  let index = 0;
+  for (let i = 1; i < points.length; i++) if (Math.abs(points[i]!.at - at) < Math.abs(points[index]!.at - at)) index = i;
+  return { point: points[index]!, previous: index ? points[index - 1]! : null, index };
+}
+
+/** Where a window's share used is headed at `at`, from its last reading at the burn rate (at most 1). */
+export const projectedUse = (last: BurnPoint, perMs: number, at: number) => Math.min(1, last.used + perMs * Math.max(0, at - last.at));
+
+/** How long a window lasts, from its name ("5-hour", "Weekly", "Daily"); null when the name does not say. */
+export function windowLength(label: string): number | null {
+  if (/week/i.test(label) || label === "本週") return 7 * 24 * HOUR;
+  if (/day|daily/i.test(label)) return 24 * HOUR;
+  const hours = /(\d+)\s*-?\s*(?:h\b|hour|小時)/i.exec(label);
+  return hours ? Number(hours[1]) * HOUR : null;
+}
+
+/** Antigravity's quota group to show first: the one with a window that runs out soonest at its pace, else the most used. */
+export function soonestGroup(windows: readonly { group: string; used: number | null; burn: Burn }[]): string | null {
+  let best: { group: string; outAt: number; used: number } | null = null;
+  for (const window of windows) {
+    const outAt = window.burn.kind === "rate" && window.burn.beforeReset && window.burn.outAt !== null ? window.burn.outAt : Infinity;
+    const used = window.used ?? -1;
+    if (!best || outAt < best.outAt || (outAt === best.outAt && used > best.used)) best = { group: window.group, outAt, used };
+  }
+  return best?.group ?? null;
+}
+
+// ---- the timeline's zoom (chart 1 and 2) ----
+
+export interface Range { from: number; to: number }
+/** The narrowest range the timeline zooms to. */
+export const MIN_SPAN = 10 * 60_000;
+
+/** `range` moved and shrunk to fit inside `domain`, at least `MIN_SPAN` wide (or the whole domain when that is narrower). */
+export function clampRange(range: Range, domain: Range): Range {
+  const whole = domain.to - domain.from;
+  const span = Math.min(whole, Math.max(MIN_SPAN, range.to - range.from));
+  const from = Math.max(domain.from, Math.min(range.from, domain.to - span));
+  return { from, to: from + span };
+}
+
+/** Zoom by `factor` (< 1 in, > 1 out) keeping `center` where it is on screen. */
+export function zoomAround(range: Range, factor: number, center: number, domain: Range): Range {
+  const span = (range.to - range.from) * factor;
+  const share = range.to > range.from ? (center - range.from) / (range.to - range.from) : 0.5;
+  return clampRange({ from: center - span * share, to: center - span * share + span }, domain);
+}
+
+/** Move the range by `delta` ms, keeping its width. */
+export const panRange = (range: Range, delta: number, domain: Range): Range =>
+  clampRange({ from: range.from + delta, to: range.to + delta }, domain);
+
+/** Whether `range` shows less than the whole domain (a minute of slack either side). */
+export const isZoomed = (range: Range, domain: Range) => range.from > domain.from + 60_000 || range.to < domain.to - 60_000;
+
+export type Preset = "hour" | "threeHours" | "today";
+export const PRESETS: readonly Preset[] = ["hour", "threeHours", "today"];
+/** The range menu's choices: the last hour, the last three hours (each with a little room after now), and the whole day. */
+export function presetRange(preset: Preset, now: number, domain: Range): Range {
+  if (preset === "hour") return clampRange({ from: now - 50 * 60_000, to: now + 10 * 60_000 }, domain);
+  if (preset === "threeHours") return clampRange({ from: now - 165 * 60_000, to: now + 15 * 60_000 }, domain);
+  return { ...domain };
+}
+/** The preset `range` is (within a minute), if any; "today" first. */
+export function presetOf(range: Range, now: number, domain: Range): Preset | null {
+  for (const preset of ["today", "hour", "threeHours"] as const) {
+    const candidate = presetRange(preset, now, domain);
+    if (Math.abs(candidate.from - range.from) < 60_000 && Math.abs(candidate.to - range.to) < 60_000) return preset;
+  }
+  return null;
+}
+
+/** The tick step for `span` ms over `px` pixels: a tick every 64 px at most, on a round number of minutes. */
+export function tickStep(span: number, px: number): number {
+  const most = Math.max(3, Math.floor(px / 64));
+  for (const minutes of [5, 10, 15, 30, 60, 120, 180]) if (span / (minutes * 60_000) <= most) return minutes * 60_000;
+  return 240 * 60_000;
+}
+
+/** The time axis over `range`: ticks on whole steps of the day, `x` in percent (clamped), `inside` for what lies in the range. */
+export function rangeAxis(range: Range, now: number, px: number) {
+  const step = tickStep(range.to - range.from, px);
+  const day = startOfDay(now);
+  const ticks: number[] = [];
+  for (let at = day + Math.ceil((range.from - day) / step) * step; at <= range.to; at += step) ticks.push(at);
+  const span = Math.max(1, range.to - range.from);
+  return { from: range.from, to: range.to, ticks, px, x: (at: number) => Math.min(100, Math.max(0, (at - range.from) / span * 100)),
+    inside: (at: number) => at >= range.from && at <= range.to };
+}
+
+/** The step in effect at `at` (the first one before the steps start). */
+export function stepAt(steps: readonly Step[], at: number): Step | null {
+  let found: Step | null = steps[0] ?? null;
+  for (const step of steps) { if (step.at <= at) found = step; else break; }
+  return found;
+}
+
+/** The most workers at once within `range` (steps that start before its end and last past its start). */
+export function peakIn(steps: readonly Step[], range: Range, now: number): number {
+  let peak = 0;
+  for (const [i, step] of steps.entries()) {
+    const end = steps[i + 1]?.at ?? now;
+    if (step.at < range.to && end > range.from && step.at <= now) peak = Math.max(peak, step.total);
+  }
+  return peak;
+}
+
+/** Which side of `range` a lane lies wholly outside of, if any (a running lane's `to` is now). */
+export function laneSide(lane: Pick<Lane, "from" | "to">, range: Range): "before" | "after" | null {
+  if (lane.to < range.from) return "before";
+  if (lane.from > range.to) return "after";
+  return null;
+}
