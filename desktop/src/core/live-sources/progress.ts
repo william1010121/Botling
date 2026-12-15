@@ -43,17 +43,23 @@ export function tqdmLine(line: string): Found | null {
   return { kind: "tqdm", current, total, percent, detail: detail || null };
 }
 
-// `41200/100000`, `41,200 / 100,000`, `step 3 of 10`; not part of a path, a date or a version (`a/1/2`, `2026/12/15`, `1.2/3`).
-const STEPS = /(?<![\w./:-])(\d{1,3}(?:,\d{3})+|\d{1,12})\s*(?:\/|\bof\b)\s*(\d{1,3}(?:,\d{3})+|\d{1,12})(?![\w/%.:-]|\.\d)/gi;
+// `41200/100000`, `41,200 / 100,000`, `step 3 of 10`; not part of a path, a date or a version (`a/1/2`, `2026/12/15`, `1.2/3`),
+// nor a month/day before a time (`[12/15 10:23:45]`).
+const STEPS = /(?<![\w./:-])(\d{1,3}(?:,\d{3})+|\d{1,12})\s*(?:\/|\bof\b)\s*(\d{1,3}(?:,\d{3})+|\d{1,12})(?![\w/%.:-]|\.\d)(?!\s+\d{1,2}:\d{2})/gi;
 
 export function stepsLine(line: string): Found | null {
-  let found: Found | null = null;
+  let found: Found | null = null, wrapped: Found | null = null;
   for (const match of line.matchAll(STEPS)) {
     const current = Number(match[1]!.replace(/,/g, "")), total = Number(match[2]!.replace(/,/g, ""));
-    // The last pair on the line wins (`epoch 3/10 step 400/1000`: the finer count).
-    if (total > 0 && current <= total) found = { kind: "steps", current, total, percent: ratio(current, total), detail: cleanLine(line, DETAIL_MAX) };
+    if (!(total > 0 && current <= total)) continue;
+    const pair: Found = { kind: "steps", current, total, percent: ratio(current, total), detail: cleanLine(line, DETAIL_MAX) };
+    // A pair alone in brackets (`saved (12/15)`) may be a date: it counts only when the line has no bare pair
+    // (`Epoch [3/10]`). Else the last pair wins (`epoch 3/10 step 400/1000`: the finer count).
+    const end = match.index + match[0].length;
+    if (/[([]/.test(line[match.index - 1] ?? "") && /[)\]]/.test(line[end] ?? "")) wrapped = pair;
+    else found = pair;
   }
-  return found;
+  return found ?? wrapped;
 }
 
 const PERCENT = /(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*%/g;

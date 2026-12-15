@@ -75,6 +75,8 @@ export interface SshTailOptions {
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
   adapter?: ProcessTreeAdapter;
+  /** Aborting ends the run (its whole process group) and rejects: the service's dispose, so shutdown leaves no ssh. */
+  signal?: AbortSignal;
 }
 
 const SSH_TIMEOUT_MS = 15_000;
@@ -86,6 +88,7 @@ export function sshTail(host: string, path: string, options: SshTailOptions = {}
   const args = sshTailArgv(host, path);
   const cap = LIVE_TAIL_BYTES + 4096;
   return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) { reject(new Error("Live sources have stopped.")); return; }
     let child: ReturnType<ProcessTreeAdapter["spawn"]>;
     try { child = adapter.spawn(ssh, args, { env: options.env ?? process.env }); }
     catch (error) { reject(new Error(`Could not start ssh: ${cleanLine((error as Error).message)}`)); return; }
@@ -94,6 +97,8 @@ export function sshTail(host: string, path: string, options: SshTailOptions = {}
     let failure: Error | undefined;
     const end = (why: Error) => { failure ??= why; void child.terminate({ graceMs: 500 }).catch(() => {}); };
     const timer = setTimeout(() => end(new Error(`ssh ${host} did not answer within ${Math.round(timeoutMs / 1000)} s.`)), timeoutMs);
+    const abort = () => end(new Error("Live sources have stopped."));
+    options.signal?.addEventListener("abort", abort, { once: true });
     child.child.stdout.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size > cap) end(new Error(`ssh ${host} sent more than ${cap} bytes.`));
@@ -105,6 +110,7 @@ export function sshTail(host: string, path: string, options: SshTailOptions = {}
     child.child.stdin.end();
     child.child.on("close", (code) => {
       clearTimeout(timer);
+      options.signal?.removeEventListener("abort", abort);
       if (failure) { reject(failure); return; }
       if (code !== 0) {
         const said = err.split(/\r?\n/).map((line) => cleanLine(line)).filter(Boolean).at(-1);
@@ -126,9 +132,9 @@ export async function agentEnv(): Promise<NodeJS.ProcessEnv> {
  * Reads one source. A remote one first looks up the ssh agent (the only await), then asks `allowed` (the user's
  * approval of the host, and that a view still watches) right before the spawn: false refuses it, nothing runs.
  */
-export async function readSource(source: LiveSource, folder: string, allowed: () => boolean, ssh: { program?: string; env?: () => Promise<NodeJS.ProcessEnv> } = {}): Promise<string> {
+export async function readSource(source: LiveSource, folder: string, allowed: () => boolean, ssh: { program?: string; env?: () => Promise<NodeJS.ProcessEnv> } = {}, signal?: AbortSignal): Promise<string> {
   if (source.kind === "file") return readFileTail(localPath(source.path, folder));
   const env = await (ssh.env ?? agentEnv)();
   if (!allowed()) throw new Error(`Reading over ssh ${source.host} is not allowed now.`);
-  return sshTail(source.host, source.path, { env, ...(ssh.program ? { ssh: ssh.program } : {}) });
+  return sshTail(source.host, source.path, { env, ...(ssh.program ? { ssh: ssh.program } : {}), ...(signal ? { signal } : {}) });
 }

@@ -9,7 +9,8 @@ import { liveApprovalCommand, LIVE_TAIL_BYTES, parseLiveSource } from "../../src
 import { localPath, readFileTail, readSource, remoteTailCommand, sshTail, sshTailArgv } from "../../src/core/live-sources/fetch";
 import { cleanLine, jsonObject, percentLine, readProgress, stepsLine, tqdmLine } from "../../src/core/live-sources/progress";
 import { FIXED_OPTIONS } from "../../src/server/satellites/ssh";
-import { tempDir } from "../helpers";
+import { LiveSources } from "../../src/core/live-sources/service";
+import { tempDir, until } from "../helpers";
 
 describe("parseLiveSource", () => {
   it("reads ssh:<host>:<path>, user@host, and a local path", () => {
@@ -66,7 +67,10 @@ describe("readProgress", () => {
   });
 
   it("does not take a date, a path, a version, or a count past its total for steps", () => {
-    for (const line of ["2026/12/15 10:00 started", "/data/12/15/run", "v1.2/3", "12/5 done", "0/0", "ratio 3/4.5"]) expect(stepsLine(line), line).toBeNull();
+    for (const line of ["2026/12/15 10:00 started", "/data/12/15/run", "v1.2/3", "12/5 done", "0/0", "ratio 3/4.5", "[12/15 10:23:45] Loading data", "12/15 9:05 started"]) expect(stepsLine(line), line).toBeNull();
+    // A bracketed pair that may be a date loses to a bare one, but still counts alone (`Epoch [3/10]`).
+    expect(stepsLine("checkpoint 3 of 10 saved (12/15)")).toMatchObject({ current: 3, total: 10 });
+    expect(stepsLine("Epoch [3/10], Step [100/600]")).toMatchObject({ current: 100, total: 600 });
   });
 
   it("reads a percent (the last one up to 100)", () => {
@@ -132,20 +136,42 @@ describe("a local file's tail", () => {
   });
 });
 
-/** A fake ssh that logs its argv (one per line) and prints the file `out`, or fails/sleeps as told. */
+/**
+ * A fake ssh that logs its argv (one per line) and prints the file `out`, or fails/sleeps as told. `sleep` leaves a
+ * background grandchild (its pid in `pid`), as a real ssh's ProxyCommand or ControlMaster can: only ending the whole
+ * process group ends it, not a signal to the ssh alone.
+ */
 function fakeSsh(mode: "ok" | "fail" | "sleep" | "flood" = "ok") {
   const dir = tempDir("live-ssh");
   const log = join(dir, "argv");
   const out = join(dir, "out");
+  const pid = join(dir, "pid");
   const body = {
     ok: `cat ${JSON.stringify(out)}`,
     fail: `echo "line one" >&2; echo "ssh: Could not resolve hostname howard-32" >&2; exit 255`,
-    sleep: `exec sleep 30`,
+    sleep: `sleep 30 >/dev/null 2>&1 &\necho $! > ${JSON.stringify(pid)}\nwait`,
     flood: `head -c ${LIVE_TAIL_BYTES + 10_000} /dev/zero`,
   }[mode];
   const ssh = join(dir, "ssh");
   writeFileSync(ssh, `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a" >> ${JSON.stringify(log)}; done\n${body}\n`, { mode: 0o755 });
-  return { ssh, log, out, argv: () => existsSync(log) ? readFileSync(log, "utf8").trimEnd().split("\n") : null };
+  return { ssh, log, out, pid, argv: () => existsSync(log) ? readFileSync(log, "utf8").trimEnd().split("\n") : null };
+}
+
+const alive = (pid: number) => {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+};
+
+/** The fake ssh's background grandchild: started, and then gone (else it is killed here and the test fails). */
+async function grandchild(fake: ReturnType<typeof fakeSsh>) {
+  const pid = await until(() => existsSync(fake.pid) ? Number(readFileSync(fake.pid, "utf8").trim()) || null : null, { what: "the fake ssh's grandchild" });
+  return {
+    pid,
+    gone: async () => {
+      try { await until(() => !alive(pid), { timeout: 3_000, what: `pid ${pid} to end` }); }
+      finally { if (alive(pid)) process.kill(pid, "SIGKILL"); }
+    },
+  };
 }
 
 describe("an ssh tail (fake ssh)", () => {
@@ -161,9 +187,31 @@ describe("an ssh tail (fake ssh)", () => {
     await expect(sshTail("howard-32", "/x", { ssh: fake.ssh })).rejects.toThrow("ssh howard-32 failed (exit 255): ssh: Could not resolve hostname howard-32");
   });
 
-  it("ends a run past its time, and one that sends too much", async () => {
-    await expect(sshTail("h", "/x", { ssh: fakeSsh("sleep").ssh, timeoutMs: 300 })).rejects.toThrow("did not answer");
+  it("ends a run past its time (its whole process group), and one that sends too much", async () => {
+    const slow = fakeSsh("sleep");
+    const run = sshTail("h", "/x", { ssh: slow.ssh, timeoutMs: 300 });
+    const child = await grandchild(slow);
+    await expect(run).rejects.toThrow("did not answer");
+    await child.gone();
     await expect(sshTail("h", "/x", { ssh: fakeSsh("flood").ssh })).rejects.toThrow("more than");
+  });
+
+  it("an abort ends a run under way (its whole process group): the service's dispose leaves no ssh", async () => {
+    const slow = fakeSsh("sleep");
+    const stop = new AbortController();
+    const run = sshTail("h", "/x", { ssh: slow.ssh, signal: stop.signal });
+    const child = await grandchild(slow);
+    stop.abort();
+    await expect(run).rejects.toThrow("stopped");
+    await child.gone();
+    await expect(sshTail("h", "/x", { ssh: slow.ssh, signal: stop.signal })).rejects.toThrow("stopped");
+
+    const again = fakeSsh("sleep");
+    const live = new LiveSources({ approval: () => ({ folder: "/", approved: true }), folder: () => "/", ssh: { program: again.ssh, env: async () => ({ PATH: process.env.PATH }) } });
+    live.watch("p", "v1", "bot", ["ssh:h:/x"]);
+    const read = await grandchild(again);
+    live.dispose();
+    await read.gone();
   });
 
   it("readSource asks `allowed` after the agent lookup, right before the spawn: false runs nothing", async () => {

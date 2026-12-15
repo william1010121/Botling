@@ -93,12 +93,32 @@ describe("when a source is read", () => {
     const { live, reads } = setup();
     live.watch("p", "v1", "bot", [LOG]);
     await settle();
-    await vi.advanceTimersByTimeAsync(LEASE_MS + 2 * POLL_MS);
-    const count = reads.length;
-    expect(count).toBeLessThanOrEqual(1 + LEASE_MS / POLL_MS);
+    // Reads at 0, 5 and 10 s; the tick at 15 s finds the lease run out and reads nothing.
+    await vi.advanceTimersByTimeAsync(LEASE_MS - 1);
+    expect(reads).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads).toHaveLength(3);
     expect(live.polling("bot", LOG)).toBe(false);
     await vi.advanceTimersByTimeAsync(10 * POLL_MS);
-    expect(reads).toHaveLength(count);
+    expect(reads).toHaveLength(3);
+  });
+
+  it("a read that ends after the lease ran out schedules nothing", async () => {
+    let finish!: (text: string) => void;
+    let count = 0;
+    const live = new LiveSources({
+      approval: () => ({ folder: "/proj", approved: true }),
+      folder: () => "/proj",
+      read: () => { count += 1; return new Promise<string>((resolve) => { finish = resolve; }); },
+    });
+    live.watch("p", "v1", "bot", [LOG]);
+    await vi.advanceTimersByTimeAsync(LEASE_MS + 1);
+    expect(live.polling("bot", LOG)).toBe(true); // the read is still under way
+    finish("step 9/10\n");
+    await settle();
+    expect(live.polling("bot", LOG)).toBe(false);
+    await vi.advanceTimersByTimeAsync(10 * POLL_MS);
+    expect(count).toBe(1);
   });
 
   it("a new watch set lets go of what the view no longer shows", async () => {

@@ -29,9 +29,10 @@ export interface LiveSourcesDeps {
   folder(botId: string): string | null;
   /**
    * Reads a source's tail; default `readSource` (the local file, or `tail -c` over ssh). `allowed` is asked again right
-   * before a remote read starts: false refuses it.
+   * before a remote read starts: false refuses it. `signal` aborts on dispose: a read under way ends (an ssh run's whole
+   * process group), so shutdown leaves nothing running.
    */
-  read?(source: LiveSource, folder: string, allowed: () => boolean): Promise<string>;
+  read?(source: LiveSource, folder: string, allowed: () => boolean, signal: AbortSignal): Promise<string>;
   /** The ssh program and agent env for the default read (tests: a fake ssh). */
   ssh?: { program?: string; env?: () => Promise<NodeJS.ProcessEnv> };
   now?(): number;
@@ -58,12 +59,14 @@ export class LiveSources {
   private readonly polls = new Map<string, Poll>();
   /** Lease key → the polls that view watches. */
   private readonly views = new Map<string, Set<string>>();
-  private readonly read: (source: LiveSource, folder: string, allowed: () => boolean) => Promise<string>;
+  private readonly read: (source: LiveSource, folder: string, allowed: () => boolean, signal: AbortSignal) => Promise<string>;
   private readonly now: () => number;
+  /** Aborted by dispose: every read under way ends. */
+  private readonly stopped = new AbortController();
   private disposed = false;
 
   constructor(private readonly deps: LiveSourcesDeps) {
-    this.read = deps.read ?? ((source, folder, allowed) => readSource(source, folder, allowed, deps.ssh));
+    this.read = deps.read ?? ((source, folder, allowed, signal) => readSource(source, folder, allowed, deps.ssh, signal));
     this.now = deps.now ?? Date.now;
   }
 
@@ -109,9 +112,10 @@ export class LiveSources {
     this.views.delete(lease);
   }
 
-  /** Every timer stops; nothing is read again. */
+  /** Every timer stops, every read under way ends (an ssh run's process group); nothing is read again. */
   dispose(): void {
     this.disposed = true;
+    this.stopped.abort();
     for (const poll of this.polls.values()) this.stop(poll);
     this.polls.clear();
     this.views.clear();
@@ -189,7 +193,7 @@ export class LiveSources {
       if (folder === null) { poll.reading = { ...poll.reading, status: "error", error: "No such bot.", approval: null }; this.schedule(poll, BACKOFF_MS.at(-1)!); return; }
     }
     let run: Promise<string>;
-    try { run = this.read(source, folder, allowed); }
+    try { run = this.read(source, folder, allowed, this.stopped.signal); }
     catch (error) { run = Promise.reject(error); }
     poll.reading$ = run.then((text) => {
       poll.failures = 0;
