@@ -1,11 +1,13 @@
-// The research tickets' report writer: an app_handoff in REPORT_WRITER_GROUP runs on the writer's own choice (a bot's:
-// DEFAULT_REPORT_WRITER), and
-// while the project's last writer was at work within REPORT_WRITER_KEEP_MS on the engine, model and effort that choice
-// resolves to now, the handoff is that writer's next run (user decision 2026-12-15: a different choice starts a new writer).
+// The research tickets' report writer: an app_handoff in REPORT_WRITER_GROUP runs on the Report writer setting (or on a
+// model or effort of its engine the coordinator names for that handoff, when known), and while the project's last
+// writer was at work within REPORT_WRITER_KEEP_MS on the engine, model and effort that handoff resolves to, it is that
+// writer's next run (user decisions 2026-12-15: a different choice starts a new writer; 2026-12-16: any engine).
 import { expect, it } from "vitest";
 import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { DEFAULT_REPORT_WRITER, REPORT_WRITER_GROUP, REPORT_WRITER_KEEP_MS } from "../../src/contract/research-tickets";
+import { SettingsChange } from "../../src/contract/views-settings";
+import { applySetting, launchSettings, readSettings, settingsView, writeSettings } from "../../src/core/settings";
 import { WorkerCore, type CoordinatorPort, type RunHandle, type WorkerCoreOptions, type WorkerAdapter, type WorkerAdapterKind, type WorkerCoreFactory, type WorkerLedgerRecord } from "../../src/core/worker-core";
 import { Bot } from "../../src/core/bot";
 import { AgyWorkers } from "../../src/core/agent/agy-workers";
@@ -25,6 +27,7 @@ class Adapter implements WorkerAdapter {
   handles = new Map<string, RunHandle>();
   /** While set, a run's start is still under way (the core holds the worker busy). */
   gate: Promise<void> | null = null;
+  resolveModel?: WorkerAdapter["resolveModel"];
   constructor(readonly engine: Engine, readonly kind: WorkerAdapterKind = KINDS[engine]) {}
   prepare = (request: { model: string | null; args: { effort?: unknown } }) => ({ engineData: { model: request.model, effort: request.args.effort } });
   start(record: Readonly<WorkerLedgerRecord>, words: string, run: RunHandle) {
@@ -43,11 +46,11 @@ class Adapter implements WorkerAdapter {
 function setup(writer: { engine: Engine; model: string | null; effort?: string | null } | undefined, ack: "none" | "checkpoint" = "none", answer: "taken" | "busy" = "taken",
   more: Partial<WorkerCoreOptions> = {}) {
   let time = 1_000_000;
-  const adapters = { claude: new Adapter("claude"), agy: new Adapter("agy") };
+  const adapters = { claude: new Adapter("claude"), agy: new Adapter("agy"), codex: new Adapter("codex") };
   const port: CoordinatorPort = { ack, deliver: () => answer };
   let n = 0;
   const core = new WorkerCore({
-    store: { load: () => [], save() {} }, port, sink: { item() {} }, adapters: [adapters.claude, adapters.agy],
+    store: { load: () => [], save() {} }, port, sink: { item() {} }, adapters: [adapters.claude, adapters.agy, adapters.codex],
     ownerSessionId: () => "owner", log() {}, now: () => time, newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`,
     processStartTime: () => "t", reportWriter: () => writer, ...more,
   });
@@ -57,10 +60,11 @@ function setup(writer: { engine: Engine; model: string | null; effort?: string |
 
 const writerJob = (words: string, more: Record<string, unknown> = {}) => ({ instructions: words, group: REPORT_WRITER_GROUP, ...more });
 
-it("runs the report writer on its own choice, whatever the coordinator named", async () => {
+it("runs the report writer on the Report writer setting's engine, whatever engine the coordinator named", async () => {
   const { adapters, handoff } = setup({ engine: "agy", model: "gemini-pro", effort: "high" });
-  await handoff(writerJob("T-01 Q1", { engine: "claude", model: "opus", effort: "low" }));
+  await handoff(writerJob("T-01 Q1", { engine: "claude", model: "opus" }));
   expect(adapters.claude.runs).toEqual([]);
+  // "opus" is no model Antigravity is known to take: the setting's.
   expect(adapters.agy.runs).toMatchObject([{ run: 1, words: "T-01 Q1", model: "gemini-pro", effort: "high" }]);
   // Another group, or none, is any other handoff.
   await handoff({ instructions: "research", group: "T-01", engine: "claude", model: "opus" });
@@ -71,13 +75,13 @@ it("runs the report writer on its own choice, whatever the coordinator named", a
   expect(plain.adapters.agy.runs).toMatchObject([{ model: null, effort: undefined }]);
 });
 
-it("runs a bot's writer on Neon Low, on a named Neon variant for one handoff, and on Neon Low for any other name (user decision 2026-12-16)", async () => {
+it("runs one handoff on a stronger model of the setting's engine the coordinator names, a new writer for it (user decision 2026-12-16)", async () => {
   const s = setup({ ...DEFAULT_REPORT_WRITER });
   const low = await s.handoff(writerJob("T-01 Q1"));
   expect(s.adapters.agy.runs.at(-1)).toMatchObject({ id: low.task_id, model: "gemini-4-neon-low", effort: undefined });
   s.adapters.agy.end(low.task_id);
-  // The user asks for a better redo: the coordinator names High; a different choice, so a new writer at once.
-  const high = await s.handoff(writerJob("T-01 Q1 redo", { model: " gemini-4-neon-high ", effort: "low" }));
+  // The user asks for a better redo: the coordinator names High (a sibling of the setting's model); a new writer at once.
+  const high = await s.handoff(writerJob("T-01 Q1 redo", { model: " gemini-4-neon-high " }));
   expect(high.task_id).not.toBe(low.task_id);
   expect(high.continued).toBeUndefined();
   expect(s.adapters.agy.runs.at(-1)).toMatchObject({ id: high.task_id, run: 1, model: "gemini-4-neon-high", effort: undefined });
@@ -85,14 +89,48 @@ it("runs a bot's writer on Neon Low, on a named Neon variant for one handoff, an
   // High again within the hour: the same writer goes on.
   expect(await s.handoff(writerJob("T-01 Q2", { model: "gemini-4-neon-high" }))).toMatchObject({ task_id: high.task_id, run: 2, continued: true });
   s.adapters.agy.end(high.task_id);
-  // Another engine or model falls back to Neon Low on Antigravity (fail closed, not passed through): a new writer again.
-  const other = await s.handoff(writerJob("T-02 Q1", { engine: "claude", model: "opus" }));
-  expect(other.task_id).not.toBe(high.task_id);
-  expect(s.adapters.claude.runs).toEqual([]);
-  expect(s.adapters.agy.runs.at(-1)).toMatchObject({ id: other.task_id, run: 1, model: "gemini-4-neon-low" });
-  s.adapters.agy.end(other.task_id);
-  // Naming Low is the default: the Low writer goes on.
-  expect(await s.handoff(writerJob("T-02 Q2", { model: "gemini-4-neon-low" }))).toMatchObject({ task_id: other.task_id, run: 2, continued: true });
+  // Named nothing: the setting's model again, so a new writer.
+  const back = await s.handoff(writerJob("T-02 Q1"));
+  expect(back.task_id).not.toBe(high.task_id);
+  expect(s.adapters.agy.runs.at(-1)).toMatchObject({ id: back.task_id, run: 1, model: "gemini-4-neon-low" });
+  s.adapters.agy.end(back.task_id);
+  // Naming the setting's own model is the same choice: that writer goes on.
+  expect(await s.handoff(writerJob("T-02 Q2", { model: "gemini-4-neon-low" }))).toMatchObject({ task_id: back.task_id, run: 2, continued: true });
+});
+
+it("falls back to the setting's model or effort for one the writer's engine is not known to take (fail closed)", async () => {
+  // Each job on a writer of its own (the last one ended an hour ago), so each shows the choice it resolved to.
+  const runner = (s: ReturnType<typeof setup>, engine: Engine) => async (args: Record<string, unknown>) => {
+    const started = await s.handoff(writerJob("job", args));
+    expect(started.continued).toBeUndefined();
+    s.adapters[engine].end(started.task_id);
+    s.later(REPORT_WRITER_KEEP_MS + 1);
+    return s.adapters[engine].runs.at(-1)!;
+  };
+  const known = new Set(["gemini-x"]);
+  const s = setup({ ...DEFAULT_REPORT_WRITER }, "none", "taken", { advertisedModel: (engine, id) => engine === "agy" && known.has(id) });
+  const agy = runner(s, "agy");
+  // Not a sibling of the setting's model, not advertised, of another engine, no model id at all, a suffix that is no effort.
+  for (const model of ["gemini-5-pro", "opus", "claude-opus-5-5", "gpt-5.5", "bad model!", "gemini-4-neon-ultra", "x".repeat(201)]) {
+    expect(await agy({ model })).toMatchObject({ model: "gemini-4-neon-low", effort: undefined });
+  }
+  // One the coordinator's app_list_models advertised is known.
+  expect(await agy({ model: "gemini-x" })).toMatchObject({ model: "gemini-x" });
+  // Efforts: Antigravity takes low to xhigh, not max, a made-up one or a number.
+  expect(await agy({ effort: "high" })).toMatchObject({ model: "gemini-4-neon-low", effort: "high" });
+  for (const effort of ["max", "huge", 3]) expect(await agy({ effort })).toMatchObject({ model: "gemini-4-neon-low", effort: undefined });
+  // A Claude setting takes Claude model names and max; an Antigravity id or a made-up effort falls back.
+  const c = setup({ engine: "claude", model: "sonnet", effort: "medium" });
+  const claude = runner(c, "claude");
+  expect(await claude({ model: "opus", effort: "max" })).toMatchObject({ model: "opus", effort: "max" });
+  expect(await claude({ model: "gemini-4-neon-high", effort: "nope" })).toMatchObject({ model: "sonnet", effort: "medium" });
+  expect(c.adapters.agy.runs).toEqual([]);
+  // A Codex setting takes what Codex's own resolver knows.
+  const x = setup({ engine: "codex", model: "gpt-5.5", effort: null });
+  x.adapters.codex.resolveModel = (_args, id) => id === "gpt-5.5-pro" || id === "gpt-5.5" ? { model: id, effort: undefined } : { error: "unknown" };
+  const codex = runner(x, "codex");
+  expect(await codex({ model: "gpt-5.5-pro" })).toMatchObject({ model: "gpt-5.5-pro" });
+  expect(await codex({ model: "gpt-unknown" })).toMatchObject({ model: "gpt-5.5" });
 });
 
 it("continues the project's writer within the hour, and starts a new one after it", async () => {
@@ -115,7 +153,7 @@ it("continues the project's writer within the hour, and starts a new one after i
   expect(fresh.continued).toBeUndefined();
 });
 
-it("starts a new writer when the choice's engine changed or the last report is not settled", async () => {
+it("starts a new writer when the setting's engine changed or the last report is not settled", async () => {
   // The setting is read on every handoff: moved from agy to claude, the agy writer is not continued.
   const writer: { engine: Engine; model: string | null } = { engine: "agy", model: null };
   const moving = setup(writer);
@@ -199,18 +237,29 @@ it("starts a new writer when the last one cannot take the job now (its next run 
   expect(three.continued).toBeUndefined();
 });
 
-it("runs a bot's writer on Antigravity, Gemini 4 Neon Low unless a Neon variant is named (no setting, user decisions 2026-12-15, 2026-12-16)", () => {
-  expect(DEFAULT_REPORT_WRITER).toEqual({ engine: "agy", model: "gemini-4-neon-low", effort: null,
-    models: ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"] });
+it("keeps the Report writer setting in settings.json, Antigravity on Gemini 4 Neon Low by default (user decision 2026-12-16)", () => {
+  expect(DEFAULT_REPORT_WRITER).toEqual({ engine: "agy", model: "gemini-4-neon-low", effort: null });
+  expect(settingsView({}).reportWriter).toEqual(DEFAULT_REPORT_WRITER);
+  expect(launchSettings({}).reportWriter).toEqual(DEFAULT_REPORT_WRITER);
+  // Any engine, model and effort the user picks.
+  for (const value of [{ engine: "claude", model: "opus", effort: "high" }, { engine: "codex", model: "gpt-5.5", effort: "xhigh" }, { engine: "agy", model: null, effort: null }] as const) {
+    const raw = applySetting({}, SettingsChange.parse({ key: "reportWriter", value }));
+    expect(settingsView(raw).reportWriter).toEqual(value);
+    expect(launchSettings(raw).reportWriter).toEqual(value);
+  }
+  expect(settingsView({ reportWriter: { engine: "nope" } }).reportWriter).toEqual(DEFAULT_REPORT_WRITER);
+  expect(SettingsChange.safeParse({ key: "reportWriter", value: { engine: "agy", model: null, effort: "max" } }).success).toBe(false);
 });
 
 // A Codex coordinator's own Codex workers are made in its session (a task id chosen there); the writer goes through the core.
 const PAIRS = [["claude", "agy"], ["codex", "agy"], ["agy", "agy"], ["codex", "codex"]] as const;
 for (const [coordinator, writerEngine] of PAIRS) it(`a ${coordinator} coordinator's app_handoff reaches the same ${writerEngine} writer`, async () => {
+  const file = join(tempDir("writer-settings"), "settings.json");
+  writeSettings(file, applySetting({}, { key: "reportWriter", value: { engine: writerEngine, model: "chosen", effort: null } }));
   const profile = mainProfile(tempDir("writer-owner"));
   mkdirSync(profile.storeDir, { recursive: true });
   const bot = new Bot({ profile, deferStartup: true, ledger: new ProcessLedger(join(profile.storeDir, "ledger.json")),
-    headConfig() { throw Error("unexpected spawn"); },
+    launch: () => launchSettings(readSettings(file)), headConfig() { throw Error("unexpected spawn"); },
     prompts: () => ({ system: "", codexWorkerSystem: "", headsRule: "", wake: "", tidy: "", handoff: "", resume: "" }), emit() {}, log() {},
     approvalTimeoutMs: 100, idleMs: 60000, interruptGraceMs: 10 });
   const engines = [coordinator, ...(["claude", "codex", "agy"] as const).filter(engine => engine !== coordinator)];
@@ -218,7 +267,7 @@ for (const [coordinator, writerEngine] of PAIRS) it(`a ${coordinator} coordinato
   const writer = adapters.find(adapter => adapter.engine === writerEngine)!;
   let core!: WorkerCore;
   const workerCore: WorkerCoreFactory = options => core = new WorkerCore({ ...options, adapters, store: { load: () => [], save() {} },
-    maxRunning: () => 100, reportWriter: () => ({ engine: writerEngine, model: "chosen", effort: null }) });
+    maxRunning: () => 100, reportWriter: () => launchSettings(readSettings(file)).reportWriter });
   const home = tempDir("writer-entry");
   let call: (args: Record<string, unknown>) => Promise<{ task_id: string; continued?: boolean }>;
   if (coordinator === "agy") {
