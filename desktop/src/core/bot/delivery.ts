@@ -12,7 +12,6 @@ import type { Event } from "../../contract";
 import { attachmentKind, imageMediaType, namesPath } from "../attachments";
 import { reactionIntro, reactionUpdate, recentChat, RECENT_LINES, seenReactions } from "../briefing";
 import type { Bot, Status } from "../bot";
-import { lineMediaCopy } from "../chat-media";
 import { displayName, isEngine, type Engine, type Heads } from "../heads";
 import type { BotPrompts } from "../prompts";
 import { readImagePaths } from "../read-images";
@@ -242,22 +241,13 @@ export class BotDelivery {
     });
   }
 
-  /** A file this bot's chat shows as an attachment (the chat origin serves only these). */
-  /** The chat's copies of the pictures its lines show (chat-media.ts): the main bot's store, whichever head wrote the line. */
-  get lineMediaStore(): string {
-    return (this.options.primary ?? this.host).store.directory;
-  }
-
   /**
-   * The file the chat origin serves for a file URL a line names, or null. `line`: the line showing it;
-   * its copy of the picture, as it was when it was posted, when it has one (chat-media.ts).
+   * The file the chat origin serves for a file URL a line names, or null: the file as it is now (since 2026-12-15 no
+   * line keeps a copy; Botling 3's server serves an indexed line's file the same way). `line`: the line showing it.
    */
   attachmentPath(url: string, line?: string): string | null {
     if (this.options.primary) return this.options.primary.attachmentPath(url, line);
-    const path = this.namedAttachmentPath(url);
-    if (!path || !line) return path;
-    const record = this.records.find((candidate) => candidate.id === line);
-    return (record && namesPath(record.text, path) && lineMediaCopy(this.lineMediaStore, line, path)) || path;
+    return this.namedAttachmentPath(url);
   }
 
   namedAttachmentPath(url: string): string | null {

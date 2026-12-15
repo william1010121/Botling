@@ -27,7 +27,8 @@ import { WEB } from "./protocol";
 import { WORKFLOW_PARENT_CHAT_QUERY } from "../../editor-host-wire";
 import { toShell, fromShell, onTransportDisconnect, nativeChat, installNativeShellCommands, setShortcutBindings } from "./transport";
 import { setMediaSource } from "../../../../Web/src/markdown";
-import { localMediaSource } from "../../contract/attachment-url";
+import { goneProbeURL, localMediaSource } from "../../contract/attachment-url";
+import { installDeletedMedia, setGoneProbe } from "../../../../Web/src/media-gone";
 import { applyPatch } from "../../../../Web/src/patch";
 import { setComponentTokens } from "../../../../Web/src/component-tokens";
 import type { ChatState } from "../../../../Web/src/types";
@@ -58,6 +59,9 @@ observeTraceEditor();
 // Local media comes from the currently shown chat's authenticated origin.
 let shownChat: string | undefined;
 setMediaSource((url, line) => localMediaSource(shownChat, url, line));
+// A local picture that fails to load asks the same origin whether its file was deleted (media-gone.ts).
+setGoneProbe(goneProbeURL);
+installDeletedMedia(document);
 installNativeShellCommands((id) => window.ccb?.runLocalCommand?.(id) ?? false);
 // Reload Chat Page: the drafts this tab kept come back (the chat itself comes back from the core
 // through the shell's next state). The one being typed is kept as the old document goes away, so the

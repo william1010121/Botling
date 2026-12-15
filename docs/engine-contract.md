@@ -79,3 +79,8 @@ instruction. It does not change the worker's sandbox or external MCP permissions
 - **Capability-gated prompts (`L-023`):** Prompt lines that mention an optional capability are included only when that engine declares the corresponding flag `true`. [review]
 - **Opportunistic convergence:** Do not schedule a big-bang rewrite of existing adapters (`desktop/src/core/agent/*`, `desktop/src/core/worker-core/adapter.ts`). Whenever an adapter is touched for a bugfix or feature, trim legacy divergence and move it closer to this contract. [aspiration]
 <!-- /rules -->
+
+Apps outside Botling are not engines. The Gemini app connection (`desktop/src/core/outside-mcp/`, `docs/gemini-html-mcp.md`)
+serves the same `renderDocument` / `captureHtmlPreview` the chat's `html_preview` and `html_render` use, over its own
+loopback transport with its own tool descriptions (no chat turn, no `<render>` attachment). It adds no `capabilities` flag
+and no engine branch in core.

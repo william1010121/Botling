@@ -226,6 +226,9 @@ export function applySetting(raw: RawSettings, change: SettingsChange): RawSetti
     case "developerMode": set("developerMode", change.value); break;
     case "updateCheck": set("updateCheckEnabled", change.value); break;
     case "experimentalSatellites": set("experimentalSatellites", change.value ? true : null); break;
+    // The Gemini app connection (core/outside-mcp/service.ts): on only as a literal true; the output folder is an absolute path or the default.
+    case "htmlMcp": set("htmlMcpEnabled", change.value ? true : null); break;
+    case "htmlMcpOutputDir": set("htmlMcpOutputDir", change.value?.trim() || null); break;
     case "botColors": set("botColors", botColors(change.value)); break;
     case "shortcuts": { const kept = normalizeOverrides(change.value); set("shortcutBindings", Object.keys(kept).length ? kept : null); break; }
     case "mainTab": {

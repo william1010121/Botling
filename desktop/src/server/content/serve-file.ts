@@ -1,13 +1,12 @@
 // How the server serves one local file to a reader: the headers, the byte ranges of a response (1.x `bytes=` rules),
-// a streaming preview response, and Botling 3's pinned content files (checked against their stat signature or chunk
-// hashes). Node only, no Electron: the Electron shell (main/main.ts, main-v3/content-protocol.ts) and the
+// a streaming preview response, and Botling 3's content files (a chat line's source as it is now, opened as the file
+// the server checked). Node only, no Electron: the Electron shell (main/main.ts, main-v3/content-protocol.ts) and the
 // daemon's plugin reads (content/plugin-read.ts) both call it.
-import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open, stat, type FileHandle } from "node:fs/promises";
+import { open, type FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { PREVIEW_CSP, PREVIEW_TYPES } from "../../contract/preview-policy";
-import { CONTENT_CHUNK_BYTES, type MessageOf } from "../../protocol";
+import type { MessageOf } from "../../protocol";
 
 type ContentFile = MessageOf<"content.file">;
 type GoneReason = MessageOf<"content.gone">["reason"];
@@ -76,14 +75,14 @@ export async function previewResponse(file: string, request: Request, options: S
 }
 
 const GONE_TEXT: Record<GoneReason, string> = {
-  changed: "This file changed after this message.",
-  deleted: "This file is no longer kept.",
+  changed: "This file changed while it was opened.",
+  deleted: "File deleted.",
   denied: "This file is not part of that message.",
   offline: "The machine that has this file is offline.",
   "too-large": "This file is too large to show.",
 };
 
-/** The answer for a reference that cannot be served: 410 (404 for `denied`), never other bytes. */
+/** The answer for a reference that cannot be served: 410 (404 for `denied`, 503 for `offline`), never other bytes. */
 export function goneResponse(reason: GoneReason): Response {
   return new Response(GONE_TEXT[reason], {
     status: reason === "denied" ? 404 : reason === "offline" ? 503 : 410,
@@ -91,87 +90,44 @@ export function goneResponse(reason: GoneReason): Response {
   });
 }
 
+/** Why a content response is a gone answer (`X-Botling-Content: gone; reason=…`), or null for bytes. */
+export function goneReason(response: Response): GoneReason | null {
+  const match = /^gone; reason=(changed|deleted|denied|offline|too-large)$/.exec(response.headers.get("x-botling-content") ?? "");
+  return match ? (match[1] as GoneReason) : null;
+}
+
 const sameSig = (a: { size: number | bigint; mtimeNs: bigint; ino: bigint }, b: ContentFile["sig"]) =>
   Number(a.size) === b.size && String(a.mtimeNs) === b.mtimeNs && String(a.ino) === b.ino;
 
-async function readFully(handle: FileHandle, buffer: Buffer, position: number): Promise<number> {
-  let done = 0;
-  while (done < buffer.length) {
-    const { bytesRead } = await handle.read(buffer, done, buffer.length - done, position + done);
-    if (bytesRead === 0) break;
-    done += bytesRead;
-  }
-  return done;
-}
-
-export class ContentChangedError extends Error {
-  constructor(readonly at: number) { super(`content changed (at byte ${at})`); this.name = "ContentChangedError"; }
-}
-
-/** Bytes start…end (inclusive) of a `pin: path` file, read by whole 1 MiB chunks and each checked before it is sent. */
-function verifiedStream(handle: FileHandle, file: ContentFile, start: number, end: number, onChanged?: () => void): ReadableStream<Uint8Array> {
-  const hashes = file.chunkHashes ? Buffer.from(file.chunkHashes, "base64") : null;
-  const size = file.sig.size;
-  let pos = start;
-  let closed = false;
-  const close = async () => { if (!closed) { closed = true; await handle.close().catch(() => {}); } };
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        if (pos > end) { await close(); controller.close(); return; }
-        const index = Math.floor(pos / CONTENT_CHUNK_BYTES);
-        const chunkStart = index * CONTENT_CHUNK_BYTES;
-        const length = Math.min(CONTENT_CHUNK_BYTES, size - chunkStart);
-        const buffer = Buffer.allocUnsafe(length);
-        const read = await readFully(handle, buffer, chunkStart);
-        if (read !== length) throw new ContentChangedError(chunkStart);
-        if (hashes) {
-          const expected = hashes.subarray(index * 32, index * 32 + 32);
-          if (expected.length !== 32 || !createHash("sha256").update(buffer).digest().equals(expected)) throw new ContentChangedError(chunkStart);
-        } else if (!sameSig(await handle.stat({ bigint: true }), file.sig)) {
-          throw new ContentChangedError(chunkStart);
-        }
-        const last = Math.min(end, chunkStart + length - 1);
-        controller.enqueue(buffer.subarray(pos - chunkStart, last - chunkStart + 1));
-        pos = last + 1;
-      } catch (error) {
-        await close();
-        if (error instanceof ContentChangedError) onChanged?.();
-        controller.error(error);
-      }
-    },
-    async cancel() { await close(); },
-  }, { highWaterMark: 0 });
-}
-
 export interface ServeContentOptions {
   csp?: string;
-  /** A chunk of a `pin: path` file did not match: the response ended with an error. */
-  onChanged?: () => void;
 }
 
 /**
- * Streams the pinned file the server named, with byte ranges answered exactly as `previewResponse` answers them.
- * Clones and copies live in the content store and are never rewritten: after the signature check they go through
- * `previewResponse` itself. A `pin: path` file goes through the same headers and range code with a checked body.
+ * Streams the file the server named (`content.open` checked it a moment ago: a line's source as it is now, a regular
+ * file not on the protected list), with byte ranges answered exactly as `previewResponse` answers them. The path is
+ * opened without following a link and read through that one descriptor; it is served only when the opened file is a
+ * regular file with the signature the server answered (CS-17: the file it checked). Otherwise `gone{deleted}` (it is
+ * gone, or not a file) or `gone{changed}` (rewritten or replaced in between: the caller may ask the server again).
+ * No check while it streams (CS-19): a file rewritten in place during a read sends what the descriptor reads, as 2.x.
  */
 export async function serveContentFile(file: ContentFile, request: Request, options: ServeContentOptions = {}): Promise<Response> {
-  if (file.pin !== "path") {
-    let now;
-    try { now = await stat(file.path, { bigint: true }); } catch { return goneResponse("deleted"); }
-    if (!now.isFile() || !sameSig(now, file.sig)) return goneResponse("deleted");
-    return previewResponse(file.path, request, { type: file.type, follow: false, csp: options.csp });
-  }
   let handle: FileHandle;
-  try { handle = await open(file.path, constants.O_RDONLY | constants.O_NOFOLLOW); } catch { options.onChanged?.(); return goneResponse("changed"); }
+  try {
+    handle = await open(file.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    return goneResponse((error as NodeJS.ErrnoException)?.code === "ENOENT" ? "deleted" : "changed");
+  }
   let streamed = false;
   try {
     const now = await handle.stat({ bigint: true });
-    if (!now.isFile() || !sameSig(now, file.sig)) { options.onChanged?.(); return goneResponse("changed"); }
-    const headers = await fileHeaders(handle, file.sig.size, file.type, options.csp);
-    return rangedResponse(request, file.sig.size, headers, (start, end) => {
+    if (!now.isFile()) return goneResponse("deleted");
+    if (!sameSig(now, file.sig)) return goneResponse("changed");
+    const size = Number(now.size);
+    const headers = await fileHeaders(handle, size, file.type, options.csp);
+    return rangedResponse(request, size, headers, (start, end) => {
       streamed = true;
-      return verifiedStream(handle, file, start, end, options.onChanged);
+      return Readable.toWeb(handle.createReadStream({ start, end, autoClose: true })) as ReadableStream<Uint8Array>;
     });
   } finally {
     if (!streamed) await handle.close();

@@ -22,7 +22,6 @@ describe("BotRecords over a RecordsHost", () => {
     const delivered: { head: string; words: string; userId: string | null; origin: string | undefined }[] = [];
     const host: RecordsHost = {
       shuttingDown: false,
-      delivery: { lineMediaStore: "/nowhere" },
       questions: { refuseIfClosed() {} },
       emit() {},
       updated() {},

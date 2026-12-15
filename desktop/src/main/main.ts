@@ -49,7 +49,7 @@ import { readLockHolder } from "../core/store/data-dir-lock";
 import { CardPages } from "./card-pages";
 import { COMPONENT_CSP, PANEL_CSP, tileNavigation, cardPreviewNavigation, panelReportNavigation } from "./card-page";
 import { PAGE_COMPONENT, previewFile } from "../core/preview-url";
-import { attachmentLine, attachmentTarget, cardImageToken } from "../contract/attachment-url";
+import { attachmentLine, attachmentTarget, cardImageToken, deletedProbeResponse, isGoneProbe } from "../contract/attachment-url";
 import { PROTOCOL_VERSION, type EventEnvelope, type ResultOf, type UpdateView } from "../contract";
 import { createMainCommandTable } from "./commands/registry";
 import { createPostHandler } from "./commands/post";
@@ -579,6 +579,11 @@ function createWindow() {
 
 const NO_SNIFF = { "X-Content-Type-Options": "nosniff" };
 
+/** Whether nothing is at `path` any more (a link to nothing counts as nothing). */
+function fileGone(path: string): boolean {
+  try { statSync(path); return false; } catch (error) { return (error as NodeJS.ErrnoException)?.code === "ENOENT"; }
+}
+
 /** A file of the chat origin: the page's own, a plugin's stylesheet (and its fonts), or an attachment or local picture/video the chat names. */
 async function chatFile(url: URL, request: Request): Promise<Response | null> {
   const path = url.pathname;
@@ -619,6 +624,8 @@ async function chatFile(url: URL, request: Request): Promise<Response | null> {
     const answer = await core.request({ type: "attachment.file", botId: attached.botId, ref: attached.ref, ...(line ? { line } : {}) });
     if (!answer.ok) return null;
     const { path: file, type } = answer.result as { path: string; type: string };
+    // The page asks why a picture or video failed (attachment-url.ts GONE_PROBE): deleted only when the file no longer exists.
+    if (isGoneProbe(url.searchParams)) return fileGone(file) ? deletedProbeResponse() : null;
     // Streamed, with byte ranges, so a video plays and seeks as in 1.x.
     try {
       return await previewResponse(file, request, { type, follow: true, csp: "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'" });

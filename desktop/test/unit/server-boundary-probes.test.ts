@@ -30,7 +30,7 @@ function linkedFile() {
 const head = () => new Request("x:", { method: "HEAD" });
 
 describe.skipIf(process.platform === "win32")("POSIX symlink handling", () => {
-  it("answers 410 changed when a path pin names a symlink to the signed file", async () => {
+  it("answers 410 changed when a line's source path is now a symlink to the signed file", async () => {
     const { target, link } = linkedFile();
     const response = await serveContentFile({ ...fileOf(target, "path"), path: link }, head());
     expect(response.status).toBe(410);
@@ -45,16 +45,17 @@ describe.skipIf(process.platform === "win32")("POSIX symlink handling", () => {
     expect(await response.text()).toBe(content);
   });
 
-  it("refuses clone and copy symlinks even when their target matches the pin signature", async () => {
+  it("refuses a symlink whatever pin an older server names, even when its target matches the signature", async () => {
     const { target, link } = linkedFile();
-    for (const pin of ["clone", "copy"] as const) {
-      const file = { ...fileOf(target, pin), path: link };
-      await expect(serveContentFile(file, head()), pin).rejects.toMatchObject({ code: "ELOOP" });
+    for (const pin of ["clone", "copy", "path"] as const) {
+      const response = await serveContentFile({ ...fileOf(target, pin), path: link }, new Request("x:"));
+      expect(response.status, pin).toBe(410);
+      expect(await response.text(), pin).not.toContain(content);
     }
   });
 });
 
-it("refuses directories as pinned content or previews", async () => {
+it("refuses directories as content or previews", async () => {
   const path = join(dir, "folder");
   mkdirSync(path);
   expect((await serveContentFile(fileOf(path, "copy"), head())).status).toBe(410);
@@ -62,7 +63,7 @@ it("refuses directories as pinned content or previews", async () => {
   expect((await previewResponse(path, head(), { follow: false })).status).toBe(404);
 });
 
-it("serves previews and pinned copies with the default CSP, nosniff and no-store", async () => {
+it("serves previews and content files with the default CSP, nosniff and no-store", async () => {
   expect(PREVIEW_CSP).toContain("sandbox allow-scripts");
   expect(PREVIEW_CSP).not.toContain("allow-same-origin");
 
@@ -78,7 +79,7 @@ it("serves previews and pinned copies with the default CSP, nosniff and no-store
   }
 });
 
-it("returns the exact range status, headers and bytes for copies and path pins", async () => {
+it("returns the exact range status, headers and bytes for content files", async () => {
   const path = join(dir, "range.txt");
   writeFileSync(path, content);
   const cases = [

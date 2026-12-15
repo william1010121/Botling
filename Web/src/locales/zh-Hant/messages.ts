@@ -4,6 +4,7 @@ import type { Word } from "../en";
 /** The chat page's words in Traditional Chinese, area `messages`: the keys of `../en/messages.ts`. */
 export const messages: Record<keyof typeof en, Word> = {
   "messages.attachmentMissing": "{name}（已移動或刪除）",
+  "messages.fileDeleted": "檔案已刪除",
   "messages.ignoreQuestion": "忽略",
   "messages.ignoreQuestionHint": "保留為通知，不回答或授權任何操作",
   "messages.ignoredQuestion": "通知 · 已忽略，未回答",

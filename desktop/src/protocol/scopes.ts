@@ -213,6 +213,8 @@ export const MACHINE_SETTINGS: ReadonlySet<SettingsChange["key"]> = new Set<Sett
   "claudeBypassPermissions", "codexBypassPermissions", "agyBypassPermissions", "agyAcpPath", "developerMode", "developerProject", "resultPublishing",
   // Lets bots hand work to the user's other machines (design P): only this machine's own window turns it on.
   "experimentalSatellites",
+  // Opens a loopback entry point for other apps on this Mac and picks the folder it writes to.
+  "htmlMcp", "htmlMcpOutputDir",
 ]);
 
 /** The scope this command needs (a machine-security `settings.set` needs `machine`). */

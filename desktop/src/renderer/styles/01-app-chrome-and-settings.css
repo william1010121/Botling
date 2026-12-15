@@ -555,6 +555,8 @@ button { font: inherit; color: inherit; }
 .satellite-folder-row { justify-content: flex-end; padding: 4px 0; }
 .settings-control input[type="text"].satellite-folder-label { width: 110px; }
 .settings-control input[type="text"].satellite-folder-path { width: 260px; }
+/* Settings → Engine setup → Gemini app: a folder field with its save icon (GeminiConnectionSettings.tsx). */
+.html-mcp-field { display: inline-flex; align-items: center; gap: 6px; }
 .satellite-form-actions { gap: 8px; }
 .satellite-form-actions .settings-done:disabled { opacity: 0.5; cursor: default; }
 .satellite-form-actions .settings-done { background: var(--blue); }

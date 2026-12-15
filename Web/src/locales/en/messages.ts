@@ -4,6 +4,7 @@ import type { Word } from "../en";
 
 export const messages = {
   "messages.attachmentMissing": "{name} (moved or deleted)",
+  "messages.fileDeleted": "File deleted",
   "messages.ignoreQuestion": "Ignore",
   "messages.ignoreQuestionHint": "Keep as a notification without answering or authorizing anything",
   "messages.ignoredQuestion": "Notification · ignored, not answered",
