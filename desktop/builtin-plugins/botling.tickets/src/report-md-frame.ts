@@ -31,7 +31,7 @@ function typeset(tex: string, display: boolean) {
   try {
     html = katex.renderToString(tex, { displayMode: display, throwOnError: true, output: "htmlAndMathml", strict: "ignore", trust: false });
   } catch (error) {
-    const reason = String((error as Error | null)?.message ?? error).replace(/^KaTeX parse error: /, "").slice(0, 300);
+    const reason = String((error as Error | null)?.message ?? error).replace(/^KaTeX parse error: /, "");
     html = `<span class="katex-error" title="${escape(reason)}">${escape(tex)}</span>`;
   }
   return display ? `<div class="math-display">${html}</div>` : `<span class="math-inline">${html}</span>`;

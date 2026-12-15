@@ -213,11 +213,14 @@ it("lets no formula add a link, an id, a class, a style or a picture to the repo
 });
 
 it("shows a formula KaTeX cannot typeset as its source, and draws the rest of the report", () => {
-  const text = "## 結果 {#s1}\n\n前 $\\nosuch{x}$ 與 $\\bad<img src=x>$ 後\n\n$$\\left( x$$\n\n## 下一節 {#s2}\n\n仍在。\n";
+  const text = "## 結果 {#s1}\n\n前 $\\nosuch{x}$ 與 $\\bad\"><img src=x>$ 後\n\n$$\\left( x$$\n\n## 下一節 {#s2}\n\n仍在。\n";
   const doc = parse(frame.reportMdDocument(text, new Map()));
   const main = doc.querySelector("main.markdown")!;
-  expect([...main.querySelectorAll(".katex-error")].map(error => error.textContent)).toEqual(["\\nosuch{x}", "\\bad<img src=x>", "\\left( x"]);
-  expect(main.querySelector(".katex-error")?.getAttribute("title")).toMatch(/nosuch/);
+  expect([...main.querySelectorAll(".katex-error")].map(error => error.textContent)).toEqual(["\\nosuch{x}", "\\bad\"><img src=x>", "\\left( x"]);
+  // KaTeX's reason is the title; neither it nor the source can end its attribute or add an element.
+  expect([...main.querySelectorAll(".katex-error")].map(error => error.getAttribute("title")!.split(" at ")[0])).toEqual([
+    "Undefined control sequence: \\nosuch", "Undefined control sequence: \\bad", "Expected '\\right', got 'EOF'",
+  ]);
   expect(main.querySelector("img")).toBeNull();
   expect(doc.getElementById("s2")?.textContent).toContain("仍在。");
 });
