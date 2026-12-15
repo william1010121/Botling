@@ -10,7 +10,7 @@ import { HISTORY_LIMIT, isOpenQuestion, newId, toSwiftDate, type ChatRecord } fr
 import { interruptedNote, markCutOffTasksTold, stopBackgroundTasks } from "../background-tasks";
 import { ContractError, type Event, type MessageView, type ResultOf } from "../../contract";
 import type { Bot } from "../bot";
-import type { Engine } from "../heads";
+import { resolvePrimary, type Engine } from "../heads";
 import type { BotContext } from "./context";
 import { NO_LONGER_NEEDED, type BotOptions, type StoredSpec } from "./types";
 import { messageView, union } from "./view-functions";
@@ -239,10 +239,12 @@ export class BotRecords {
 
   /**
    * The head an app message about one head's line goes to: `engine` when this chat has that head (the one that wrote the
-   * reply, the @ or the ask), else this bot's own head (the primary), as `server/bad-chart.ts` picks the head that drew a chart.
+   * reply, the @ or the ask), as `server/bad-chart.ts` picks the head that drew a chart; else the main head the user chose
+   * (`resolvePrimary`), never merely the head the bot was created with.
    */
   headOr(engine?: string | null): Engine {
-    return (engine ? this.members.find((bot) => bot.engine === engine)?.engine : undefined) ?? this.engine;
+    const owner = this.owner;
+    return (engine ? this.members.find((bot) => bot.engine === engine)?.engine : undefined) ?? resolvePrimary(owner.headsSettings, owner.group.appPrimary());
   }
 
   /**

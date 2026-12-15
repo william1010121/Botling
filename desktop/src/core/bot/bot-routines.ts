@@ -6,7 +6,7 @@
 import { dirname, join } from "node:path";
 import { ContractError, type ResultOf, type RoutineView } from "../../contract";
 import type { Bot } from "../bot";
-import { isEngine, type Engine } from "../heads";
+import { isEngine, resolvePrimary, type Engine } from "../heads";
 import {
   appRoutinesCall, CronSchedule, DAILY_SUMMARY, RoutineFile, routine, ScheduledRoutineStore, dueTime, fromRoutineRuns, legacyRoutineLines, routineDivider, routinePrompt,
   routineStatus, routineTitle, scheduledRoutine, type Routine, type ScheduledRoutine,
@@ -53,7 +53,7 @@ export class BotRoutines {
    * The head that wrote a routines.cron line, by job id (bot.json `routineEngines`), so the line wakes that head. A line
    * carries no engine (the format stays crontab; Codex's lines are written by its workers or scripts), so the app notes
    * it when it first sees the line: the one head at work then (its turn under way or a worker of its running). None, or
-   * more than one, or the primary: nothing is kept and the line wakes the primary, as every line older than this does.
+   * more than one, or the main head: nothing is kept and the line wakes the main head (`mainHead`), as every line older than this does.
    */
   private routineEngines: Record<string, Engine> = {};
   /** Its watch routines' last runs (bot.json `routineWatches`, by routine id as the view gives it), and those running now. */
@@ -225,13 +225,18 @@ export class BotRoutines {
     return time !== null && last < toSwiftDate(time);
   }
 
-  /** The one head other than the primary at work now (`routineEngines`); undefined for none, several, or the primary. */
+  /** The one head other than the main head at work now (`routineEngines`); undefined for none, several, or the main head. */
   private headAtWork(): Engine | undefined {
     const busy = this.ctx.members.filter((bot) => bot.working || bot.subagents.running.length > 0);
-    return busy.length === 1 && busy[0]!.engine !== this.engine ? busy[0]!.engine : undefined;
+    return busy.length === 1 && busy[0]!.engine !== this.mainHead() ? busy[0]!.engine : undefined;
   }
 
-  /** The head a routines.cron line wakes: the one that wrote it while this chat still has it, else the primary (undefined). */
+  /** The main head the user chose (`resolvePrimary`): what a routine with no head of its own wakes, not the head the bot was created with. */
+  private mainHead(): Engine {
+    return resolvePrimary(this.owner.headsSettings, this.owner.group.appPrimary());
+  }
+
+  /** The head a routines.cron line wakes: the one that wrote it while this chat still has it, else the main head (undefined). */
   private cronHead(job: Routine): Engine | undefined {
     const by = job.once ? this.headAtWork() : Object.hasOwn(this.routineEngines, job.id) ? this.routineEngines[job.id] : undefined;
     return by && this.ctx.members.some((bot) => bot.engine === by) ? by : undefined;
@@ -293,7 +298,7 @@ export class BotRoutines {
     const command = watchCommand(job.task);
     if (command) this.startWatch(key, job, command, engine);
     else {
-      this.dispatchRoutine(job, now, engine ?? this.engine);
+      this.dispatchRoutine(job, now, engine ?? this.mainHead());
       // A record that cannot be kept (a full disk) never disturbs the run itself: the routine was sent, the row only loses its time.
       try {
         this.routineLast[key] = { at: now, result: "sent" };
@@ -319,7 +324,7 @@ export class BotRoutines {
       let dispatch: (() => void) | undefined;
       if (wake) {
         try {
-          dispatch = this.host.group.prepareDelivery(engine ?? this.engine, watchPrompt(title, command, result, state.failingSince), null, { origin: "app", routine: true });
+          dispatch = this.host.group.prepareDelivery(engine ?? this.mainHead(), watchPrompt(title, command, result, state.failingSince), null, { origin: "app", routine: true });
         } catch (error) {
           // Nothing was handed to the router. Keep the streak, including its last actual attempt.
           state.wokeAt = previous?.wokeAt ?? null;

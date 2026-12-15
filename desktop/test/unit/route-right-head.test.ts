@@ -3,13 +3,17 @@
 // C1 a "not right" report goes to the head that wrote the flagged reply; C2 a routines.cron line wakes the head that wrote
 // it (old lines: the primary); C3 the answer, no answer and follow-ups of a bot's @ go to the head that wrote the @;
 // C4 Maintainer's answer to a component ask goes to the head that asked. Each falls back to the primary when the chat
-// does not have that head (`BotRecords.headOr`, as `server/bad-chart.ts` picks the head that drew a chart).
+// does not have that head (`BotRecords.headOr`, as `server/bad-chart.ts` picks the head that drew a chart). "The primary" is
+// the main head the user chose (`resolvePrimary`: answerWith, then the app's default), never merely the head the bot was
+// created with (the user, 2026-12-15: 「問題是在 codex 甚至不是 main head 吧。早就換人了」).
 import { describe, expect, it, vi } from "vitest";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BotContext } from "../../src/core/bot/context";
+import { Bot as BotClass } from "../../src/core/bot";
+import { BotGroup } from "../../src/core/bot/group";
 import { BotRecords, type RecordsHost } from "../../src/core/bot/records";
-import { BotRoutines, type RoutinesHost } from "../../src/core/bot/bot-routines";
+import { BotRoutines, fromRoutineEngines, type RoutinesHost } from "../../src/core/bot/bot-routines";
 import { CoreWatch, type WatchHost } from "../../src/core/server/watch";
 import { Core } from "../../src/core/server";
 import type { Bot, GuestAnswer } from "../../src/core/bot";
@@ -25,15 +29,21 @@ function ctxWith(parts: Record<string, unknown>): BotContext {
   return Object.create(BotContext.prototype, Object.fromEntries(Object.entries(parts).map(([key, value]) => [key, { value }])));
 }
 
-/** A chat whose primary head is `primary` and whose heads are `heads`: its records book and the heads its turns went to. */
-function chat(primary: string, heads: string[]) {
+/** The owner Bot a collaborator reads the main head from: its heads, the one the user chose (`answerWith`), no app default. */
+const ownerWith = (engines: string[], answerWith: string) => ({ headsSettings: { engines, answerWith }, group: { appPrimary: () => null } });
+
+/**
+ * A chat whose bot was created with `primary`, whose heads are `heads` and whose main head the user chose is `main` (by
+ * default the created one): its records book and the heads its turns went to.
+ */
+function chat(primary: string, heads: string[], main = primary) {
   const delivered: string[] = [];
   const lines: ChatRecord[] = [];
   const host: RecordsHost = {
     shuttingDown: false, questions: { refuseIfClosed() {} }, emit() {}, updated() {},
     deliverTo(head) { delivered.push(head); return { id: `turn-${delivered.length}`, messageId: "reply" }; },
   };
-  const book = new BotRecords(host, ctxWith({ options: {}, engine: primary, profile: { name: "botling" }, members: heads.map((engine) => ({ engine })) }));
+  const book = new BotRecords(host, ctxWith({ options: {}, engine: primary, profile: { name: "botling" }, members: heads.map((engine) => ({ engine })), owner: ownerWith(heads, main) }));
   book.add = (record: ChatRecord) => { lines.push(record); };
   return { book, delivered, lines };
 }
@@ -48,17 +58,56 @@ describe("BotRecords.appMessage and relay go to the head named (the shared mecha
     two.book.relay("handed to the primary");
     expect(two.delivered).toEqual(["claude", "codex", "codex", "claude", "codex"]);
   });
+
+  it("the fallback is the main head the user chose (claude), not the head the bot was created with (codex)", () => {
+    const moved = chat("codex", ["codex", "claude"], "claude");
+    moved.book.appMessage("no head named");
+    moved.book.appMessage("a head it lacks", "agy");
+    moved.book.relay("handed over, no head named");
+    expect(moved.delivered).toEqual(["claude", "claude", "claude"]);
+  });
+
+  it("a partner head's relay and appMessage hand the head they name on to the primary Bot", () => {
+    const forwarded: unknown[] = [];
+    const primary = {
+      relay(text: string, options: { engine?: string | null }) { forwarded.push(["relay", text, options.engine]); return { messageId: "m", turnId: "t" }; },
+      appMessage(text: string, engine?: string | null) { forwarded.push(["appMessage", text, engine]); return "t"; },
+    };
+    const host: RecordsHost = { shuttingDown: false, questions: { refuseIfClosed() {} }, emit() {}, updated() {}, deliverTo() { throw new Error("a partner hands it on"); } };
+    const partner = new BotRecords(host, ctxWith({ options: { primary }, engine: "claude", profile: { name: "botling" }, members: [] }));
+    partner.relay("report", { engine: "claude" });
+    partner.appMessage("note", "agy");
+    expect(forwarded).toEqual([["relay", "report", "claude"], ["appMessage", "note", "agy"]]);
+  });
+
+  it("Bot.appMessage hands the head it names to its records book", () => {
+    const seen: unknown[] = [];
+    const bot = { recordsBook: { appMessage: (text: string, engine?: string | null) => { seen.push([text, engine]); return "t"; } } };
+    expect(BotClass.prototype.appMessage.call(bot as unknown as BotClass, "wake", "codex")).toBe("t");
+    expect(seen).toEqual([["wake", "codex"]]);
+  });
+
+  it("a turn the server replays after a restart with no head named goes to the main head (claude), not the created one (codex)", () => {
+    const delivered: string[] = [];
+    const group = {
+      options: {}, refuseIfClosed() {}, headsSettings: { engines: ["codex", "claude"], answerWith: "claude" }, appPrimary: () => null,
+      deliverTo(head: string) { delivered.push(head); return { id: "t", done: Promise.resolve("done") }; },
+    };
+    BotGroup.prototype.startPresetTurn.call(group as unknown as BotGroup, { ids: { turnId: "t", messageId: "m" } as never, words: "Daily summary", userId: null, origin: "app", routine: true });
+    BotGroup.prototype.startPresetTurn.call(group as unknown as BotGroup, { ids: { turnId: "t2", messageId: "m2" } as never, words: "for codex", userId: null, origin: "app", engine: "codex" });
+    expect(delivered).toEqual(["claude", "codex"]);
+  });
 });
 
 describe("C1: a flagged reply's report goes to the head that wrote it", () => {
-  function report(developerHeads: string[]) {
+  function report(developerHeads: string[], { main = "codex", engine = "claude" as string | null } = {}) {
     const dataDir = tempDir("route-head-feedback");
-    const developer = chat("codex", developerHeads);
+    const developer = chat("codex", developerHeads, main);
     const watch = new CoreWatch({ options: { dataDir }, bot: () => null } as unknown as WatchHost);
     watch.developerProject = () => ({ relay: developer.book.relay.bind(developer.book), lines: () => developer.lines, profile: { name: "botling" }, id: "DEV" }) as unknown as Bot;
     const lines: ChatRecord[] = [
       { id: "u1", role: "user", text: "Draw it", date: 0 },
-      { id: "r1", role: "bot", text: "Here it is", date: 1, engine: "claude" },
+      { id: "r1", role: "bot", text: "Here it is", date: 1, ...(engine ? { engine } : {}) },
     ];
     const flagged = { lines: () => lines, profile: { name: "eeg" }, appNotice: vi.fn() } as unknown as Bot;
     expect(watch.reportFeedback("wrong chart", "r1", flagged, null, [])).toBe(true);
@@ -72,34 +121,43 @@ describe("C1: a flagged reply's report goes to the head that wrote it", () => {
   it("the developer project does not have it: its primary gets the report", () => {
     expect(report(["codex"])).toEqual(["codex"]);
   });
+
+  it("a reply with no known engine, in a project created on codex whose main head is now claude: claude gets the report", () => {
+    expect(report(["codex", "claude"], { main: "claude", engine: null })).toEqual(["claude"]);
+  });
 });
 
+type Head = { engine: string; working: boolean; subagents: { running: unknown[] } };
+const head = (engine: string): Head => ({ engine, working: false, subagents: { running: [] } });
+
+/** `created`: the engine the bot was made with; `main`: the main head the user chose (by default the created one). */
+function routines(heads: Head[], settings: Record<string, unknown> = {}, { created = "claude", main = created } = {}) {
+  const folder = tempDir("route-head-routines");
+  mkdirSync(join(folder, ".bot"), { recursive: true });
+  const file = join(folder, ".bot", "routines.cron");
+  writeFileSync(file, "# Routines\n");
+  const saved: Record<string, unknown> = { ...settings };
+  const delivered: string[] = [];
+  const woken: string[] = [];
+  const host = {
+    readOnly: false, problem: null, shuttingDown: false, notice() {}, add() {},
+    deliverTo(engine: string) { delivered.push(engine); return { id: "t", messageId: "m" }; },
+    group: { prepareDelivery: (engine: string) => () => { woken.push(engine); } },
+  } as unknown as RoutinesHost;
+  const ctx = ctxWith({
+    options: { emit() {}, ledger: { record() {}, forget() {} } }, engine: created, members: heads, id: "B", log() {},
+    owner: ownerWith(heads.map((h) => h.engine), main),
+    store: { loadSettings: () => saved, saveSetting(key: string, value: unknown) { saved[key] = value; } },
+    profile: { folder, role: "manager" }, paths: { routines: ".bot/routines.cron" },
+  });
+  const book = new BotRoutines(host, ctx);
+  book.setUpRoutines();
+  return { book, delivered, woken, saved, file, add: (line: string) => appendFileSync(file, `${line}\n`) };
+}
+/** A run time kept in bot.json `routineRuns` two minutes before `t0`: the line is known, and due at the next minute. */
+const ranBefore = (t0: number) => (t0 - Date.UTC(2001, 0, 1)) / 1000 - 120;
+
 describe("C2: a routines.cron line wakes the head that wrote it; older lines wake the primary", () => {
-  type Head = { engine: string; working: boolean; subagents: { running: unknown[] } };
-  const head = (engine: string): Head => ({ engine, working: false, subagents: { running: [] } });
-
-  function routines(heads: Head[], settings: Record<string, unknown> = {}) {
-    const folder = tempDir("route-head-routines");
-    mkdirSync(join(folder, ".bot"), { recursive: true });
-    const file = join(folder, ".bot", "routines.cron");
-    writeFileSync(file, "# Routines\n");
-    const saved: Record<string, unknown> = { ...settings };
-    const delivered: string[] = [];
-    const host = {
-      readOnly: false, problem: null, shuttingDown: false, notice() {}, add() {},
-      deliverTo(engine: string) { delivered.push(engine); return { id: "t", messageId: "m" }; },
-      group: { prepareDelivery: () => () => undefined },
-    } as unknown as RoutinesHost;
-    const ctx = ctxWith({
-      options: { emit() {}, ledger: { record() {}, forget() {} } }, engine: "claude", members: heads, id: "B", log() {},
-      store: { loadSettings: () => saved, saveSetting(key: string, value: unknown) { saved[key] = value; } },
-      profile: { folder, role: "manager" }, paths: { routines: ".bot/routines.cron" },
-    });
-    const book = new BotRoutines(host, ctx);
-    book.setUpRoutines();
-    return { book, delivered, saved, add: (line: string) => appendFileSync(file, `${line}\n`) };
-  }
-
   it("a line that appears while only the codex head works (its worker wrote it) wakes codex, and keeps doing so", () => {
     const claude = head("claude"), codex = head("codex");
     const r = routines([claude, codex]);
@@ -155,6 +213,64 @@ describe("C2: a routines.cron line wakes the head that wrote it; older lines wak
   });
 });
 
+describe("C2: the main head the user chose, and what bot.json keeps", () => {
+  const id = (line: string) => parseRoutine(line)!.id;
+
+  it("a bot created on codex whose main head is now claude: an ordinary routine wakes claude", () => {
+    const line = "* * * * * Daily: summary";
+    const t0 = Date.now();
+    const r = routines([head("codex"), head("claude")], { routineRuns: { [id(line)]: ranBefore(t0) } }, { created: "codex", main: "claude" });
+    appendFileSync(r.file, `${line}\n`);
+    r.book.checkRoutines(t0 + 61_000);
+    expect(r.delivered).toEqual(["claude"]);
+  });
+
+  it("a bot created on codex whose main head is now claude: a failing watch wakes claude", async () => {
+    const line = "* * * * * Disk: !exit 3";
+    const t0 = Date.now();
+    const r = routines([head("codex"), head("claude")], { routineRuns: { [id(line)]: ranBefore(t0) } }, { created: "codex", main: "claude" });
+    appendFileSync(r.file, `${line}\n`);
+    r.book.checkRoutines(t0 + 61_000);
+    await vi.waitFor(() => expect(r.woken).toEqual(["claude"]), { timeout: 10_000 });
+  });
+
+  it("two heads other than the main head at work when a line appears: nothing is kept, the main head wakes", () => {
+    const codex = head("codex"), agy = head("agy");
+    const r = routines([head("claude"), codex, agy]);
+    codex.subagents.running = [{ id: "W1" }];
+    agy.working = true;
+    const t0 = Date.now();
+    appendFileSync(r.file, "* * * * * Two: written while two heads worked\n");
+    r.book.checkRoutines(t0);
+    r.book.checkRoutines(t0 + 61_000);
+    expect(r.saved.routineEngines).toBeUndefined();
+    expect(r.delivered).toEqual(["claude"]);
+  });
+
+  it("the head kept in bot.json is read back when the bot starts again", () => {
+    const line = "* * * * * Kept: written by codex's worker";
+    const t0 = Date.now();
+    const r = routines([head("claude"), head("codex")], { routineRuns: { [id(line)]: ranBefore(t0) }, routineEngines: { [id(line)]: "codex" } });
+    appendFileSync(r.file, `${line}\n`);
+    r.book.checkRoutines(t0 + 61_000);
+    expect(r.delivered).toEqual(["codex"]);
+  });
+
+  it("a line taken out of routines.cron loses its kept head", () => {
+    const line = "* * * * * Gone: removed by the user";
+    const t0 = Date.now();
+    const r = routines([head("claude"), head("codex")], { routineRuns: { [id(line)]: ranBefore(t0) }, routineEngines: { [id(line)]: "codex" } });
+    r.book.checkRoutines(t0);
+    expect(r.saved.routineEngines).toEqual({});
+  });
+
+  it("bot.json routineEngines: only engines are read back", () => {
+    expect(fromRoutineEngines({ a: "codex", b: "gpt", c: 1, d: null, e: "claude", f: "agy" })).toEqual({ a: "codex", e: "claude", f: "agy" });
+    expect(fromRoutineEngines(["codex"])).toEqual({});
+    expect(fromRoutineEngines(null)).toEqual({});
+  });
+});
+
 describe("C3: what the app says about a bot's @ goes to the head that wrote the @", () => {
   const MATH = "6AC64E3A-C7D7-4000-8000-0000000000D1";
   const FLUX = "6AC64E3A-C7D7-4000-8000-0000000000D2";
@@ -191,6 +307,19 @@ describe("C3: what the app says about a bot's @ goes to the head that wrote the 
       h.conversations.callInFollowUp(FLUX, h.math, body, { id: "N1", role: "bot", text: "排版也好了。", date: 1 });
       h.conversations.callInFollowUpMissed(FLUX, h.math, body, "it stopped");
       expect(h.woken.map((wake) => wake.engine)).toEqual(["codex", "codex", "codex"]);
+    } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+  });
+
+  it("two @s to the same bot in other words, by codex then claude: a follow-up on the first goes to codex", async () => {
+    const h = fixture();
+    try {
+      h.sender.add({ id: "R2", role: "bot", text: "@Math 另一件事", date: 1, engine: "claude" });
+      const date = new Date().toISOString();
+      h.conversations.mentionLog.add({ message: "R1", sender: FLUX, recipient: MATH, body: "請交勘誤稿", date });
+      h.conversations.mentionLog.add({ message: "R2", sender: FLUX, recipient: MATH, body: "另一件事", date });
+      h.conversations.callInFollowUp(FLUX, h.math, "請交勘誤稿", { id: "N1", role: "bot", text: "勘誤稿好了。", date: 2 });
+      h.conversations.callInFollowUpMissed(FLUX, h.math, "另一件事", "it stopped");
+      expect(h.woken.map((wake) => wake.engine)).toEqual(["codex", "claude"]);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
 
@@ -231,6 +360,24 @@ describe("C4: Maintainer's answer to a component ask goes to the head that asked
     const h = desk();
     expect(h.maintainer.handle(h.bot, [{ kind: "component", name: "todo", request: "a todo list" }], "claude")).toEqual([]);
     await vi.waitFor(() => expect(h.woken).toEqual(["claude"]));
+  });
+
+  it("a reply's <component> reaches Maintainer with the head that wrote it (decisions → the core's bot options → MaintainerDesk.handle)", async () => {
+    const dir = tempDir("route-head-onrequests");
+    const folder = tempDir("route-head-onrequests-eeg");
+    mkdirSync(join(folder, ".bot"), { recursive: true });
+    const EEG = "6AC64E3A-C7D7-4000-8000-0000000000D3";
+    saveProjectRow(dir, { id: EEG, name: "eeg", folder, avatar: "cloud" });
+    const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true,
+      routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
+    try {
+      const bot = core.bots.get(EEG)!;
+      const handle = vi.spyOn(core.maintainer, "handle").mockReturnValue([]);
+      bot.decisions.handleRequests([{ kind: "component", name: "todo", request: "a todo list" }]);
+      expect(handle).toHaveBeenCalledTimes(1);
+      expect(handle.mock.calls[0]![2]).toBe(bot.engine);
+      expect(bot.engine).toBeTruthy();
+    } finally { vi.restoreAllMocks(); await core.shutdown(); }
   });
 
   it("Maintainer declines a new one the codex head asked for: codex hears it; an ask with no head named: the primary (undefined)", () => {
