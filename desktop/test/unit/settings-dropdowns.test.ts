@@ -235,6 +235,13 @@ describe("Settings' model, effort and permission choices", () => {
       await choose(select(host, "Component editor's model"), "__custom__");
       await type(host.querySelector<HTMLInputElement>('input[aria-label="Component editor\'s model: custom model id"]')!, "claude-opus-5-5", "Enter");
       expect(sent.at(-1)).toMatchObject({ change: { key: "componentEditorModel", value: "claude-opus-5-5" } });
+      // The report writer beside it: Antigravity on its defaults until changed; a new engine starts on that engine's defaults.
+      expect(select(host, "Report writer's engine").value).toBe("agy");
+      expect(select(host, "Report writer's model").value).toBe("");
+      await choose(select(host, "Report writer's engine"), "claude");
+      expect(sent.at(-1)).toMatchObject({ change: { key: "reportWriter", value: { engine: "claude", model: null, effort: null } } });
+      await choose(select(host, "Report writer's model"), "opus");
+      expect(sent.at(-1)).toMatchObject({ change: { key: "reportWriter", value: { engine: "claude", model: "opus", effort: null } } });
       // The guide and hints name no model version.
       expect(host.textContent).not.toMatch(/Opus 5\.5|opus\[1m\]/);
     } finally { await done(); }

@@ -1,4 +1,4 @@
-// The research-ticket worker gets Chat's visual mode (user decision 2026-12-15): the same guidance, word for word from the
+// The research tickets' report writer gets Chat's visual mode (user decision 2026-12-15): the same guidance, word for word from the
 // shared sentences in prompt-arch/words.ts, in the tickets skill it reads, and html_preview to check each card as it draws it
 // (registry.ts worker form, workers.ts `workerPreview`; the file containment is in chat-html-file.test.ts).
 import { readFileSync } from "node:fs";
@@ -7,12 +7,20 @@ import { expect, it } from "vitest";
 import { GRAPHIC_REPLY_RULE, GRAPHIC_REPORT_RULE } from "../../src/core/prompt-arch/words";
 import { workerAppTools } from "../../src/core/app-tools/registry";
 import { desktop } from "../helpers";
+import { REPORT_WRITER_GROUP } from "../../src/contract/research-tickets";
 
 const skill = readFileSync(join(desktop, "builtin-plugins/botling.tickets/skills/research-tickets/SKILL.md"), "utf8");
 const sentences = (text: string) => text.split(/(?<=\.) /);
 
-it("the tickets skill carries the report's visual mode word for word", () => {
-  expect(skill.replace(/\s+/g, " ")).toContain(GRAPHIC_REPORT_RULE);
+/** The skill's `## NAME` section. */
+const section = (name: string) => skill.split(/^## /m).find(part => part.startsWith(`${name}\n`)) ?? "";
+
+it("the tickets skill gives the report writer the report's visual mode word for word", () => {
+  expect(section("Report writer").replace(/\s+/g, " ")).toContain(GRAPHIC_REPORT_RULE);
+  // Research workers leave data; only the writer writes the report and its cards, and the coordinator names the writer by group.
+  expect(section("Research worker")).not.toContain("Drawn as Chat's visual replies");
+  expect(section("Research worker")).toContain(".bot/tickets/T-07/data/");
+  expect(section("Project coordinator")).toContain(`group: "${REPORT_WRITER_GROUP}"`);
 });
 
 it("the report's visual mode is Chat's, less what a report card cannot do (CS-18)", () => {

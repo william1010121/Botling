@@ -32,7 +32,7 @@ import { ruleAsNote } from "../prompt-arch/notes";
 import { GRAPHIC_REPLY_RULE } from "../prompt-arch/words";
 import { minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
 import { activeReportRefs, activeReportState, codexReportPayload, type CodexReport } from "./codex-report";
-import { STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type ReportRef, type WorkerReport } from "../worker-core";
+import { isReportWriter, STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type ReportRef, type WorkerReport } from "../worker-core";
 /** What `CodexSessionTurns` borrows from `CodexSession`: its shared state, its views and the RPC half. */
 export interface CodexTurnsHost {
   readonly config: CodexConfig;
@@ -631,7 +631,8 @@ export class CodexSessionTurns {
           defaultModel = workerModelOrHead(route.alternateDefaults?.model, this.config.model);
           Object.assign(route.args, { [RESOLVED_WORKER_DEFAULTS]: { model: defaultModel, effort: defaultEffort } });
         }
-        if (route.kind !== "codex-thread" || this.core.inPluginTurn) {
+        // The report writer goes through the core's own handoff too: it may continue the last writer (another task_id than one chosen here).
+        if (route.kind !== "codex-thread" || this.core.inPluginTurn || isReportWriter(route.args)) {
           return awaitWorkerTool(async () => ({ ...await this.core.handoff(route.kind, route.args), status: "accepted", engine: route.args.engine }));
         }
         args = route.args;

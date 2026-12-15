@@ -33,6 +33,7 @@ import type { LegacySources } from "./migrate";
 import { parseWorkerNote, stillRunningMessage, wireStatus, workerNoteText, type AckPolicy, type ReportRef, type WorkerNote, type WorkerReport } from "./report";
 import { reportOwed, workerState, type WorkerStatus } from "./status";
 import { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
+import { REPORT_WRITER_GROUP, REPORT_WRITER_KEEP_MS } from "../../contract/research-tickets";
 
 // Allow Antigravity's 1.5 s graceful stop and 2 s forced stop, plus time to verify the process group.
 const QUIT_CLEANUP_WAIT_MS = 6_000;
@@ -72,6 +73,8 @@ export interface WorkerCoreOptions {
   /** IDs returned by this bot's last successful discovery of the destination engine. */
   advertisedModel?: (engine: Engine, id: string) => boolean;
   workerRoute?: () => { engine: Engine; model: string | null; effort?: string | null } | undefined;
+  /** The Report writer setting: what a handoff in the REPORT_WRITER_GROUP runs on. Absent: such a handoff is like any other. */
+  reportWriter?: () => { engine: Engine; model: string | null; effort?: string | null } | undefined;
   /** Destination preferences used when the route inherits its model or an awake Codex adapter needs fresh defaults. */
   alternateWorkerDefaults?: (engine: Engine) => { model: string | null; effort: string | null; headModel?: string | null };
   /** This bot's worker model and effort on `engine` when a handoff names neither (its ⚙ choice, else its head's). Absent: no receipt. */
@@ -121,7 +124,8 @@ export interface WorkerCoreOptions {
 export type ChoiceReceipt = WorkerChoice & {
   engine?: Engine; usesDefault: boolean; default?: WorkerChoice & { engine?: Engine }; engineDefault?: WorkerChoice; defaultNote?: string;
 };
-export interface HandoffResult extends Partial<ChoiceReceipt> { accepted: true; task_id: string; run: number; host?: string } // host: R13 receiptHost
+// host: R13 receiptHost; continued: the report writer used within the hour took the job as its next run (same task_id).
+export interface HandoffResult extends Partial<ChoiceReceipt> { accepted: true; task_id: string; run: number; host?: string; continued?: true }
 export interface MessageArgs { task_id?: unknown; run?: unknown; message?: unknown }
 export interface MessageResult { task_id: string; run: number; status: "steered" | "accepted" }
 export interface CheckpointArgs { task_id?: unknown; run?: unknown; outcome?: unknown; evidence?: unknown; dependency_task_id?: unknown }
@@ -152,6 +156,8 @@ export function settleAtLoad(record: WorkerLedgerRecord, by: "restart" | "crash"
 }
 
 const firstText = (...values: unknown[]) => values.find((value): value is string => typeof value === "string" && !!value.trim());
+/** A handoff to the project's report writer (app_handoff's `group`, research tickets). */
+export const isReportWriter = (args: { group?: unknown }) => firstText(args.group)?.trim() === REPORT_WRITER_GROUP;
 
 export class WorkerCore implements WorkerHost {
   readonly workerHostKind: WorkerAdapterKind;
@@ -556,7 +562,7 @@ export class WorkerCore implements WorkerHost {
   route(args: HandoffArgs, coordinatorModel?: string | null) {
     const hosted = routeHost(this.options.adapters, args);
     if ("route" in hosted) return hosted.route;
-    args = hosted.args;
+    args = this.asReportWriter(hosted.args);
     const coordinator = this.options.adapters[0]!.engine;
     const fallback = defaultWorkerRoute(coordinator, this.options.workerRoute?.());
     const engine = args.engine === undefined ? fallback.engine : args.engine;
@@ -583,6 +589,36 @@ export class WorkerCore implements WorkerHost {
     return { kind: adapter.kind, configured, alternateDefaults, args: routedArgs };
   }
 
+  /** The report writer runs on the Report writer setting, whatever engine, model or effort the coordinator named. */
+  private asReportWriter(args: HandoffArgs): HandoffArgs {
+    const writer = isReportWriter(args) ? this.options.reportWriter?.() : undefined;
+    if (!writer) return args;
+    const routed: HandoffArgs = { ...args, engine: writer.engine };
+    delete routed.model;
+    delete routed.effort;
+    return { ...routed, ...(writer.model ? { model: writer.model } : {}), ...(writer.effort ? { effort: writer.effort } : {}) };
+  }
+
+  /**
+   * One report writer per project: a handoff to it while the last one (on the same engine) was at work within
+   * REPORT_WRITER_KEEP_MS is that writer's next run, so it keeps what it read and wrote. Null: a new writer starts
+   * (none recent, moved, its report not settled yet, or it cannot take words now).
+   */
+  private async continueReportWriter(args: HandoffArgs, instructions: string): Promise<HandoffResult | null> {
+    if (!isReportWriter(args) || this.options.workflow) return null;
+    const last = [...this.records.values()].filter(r => r.group === REPORT_WRITER_GROUP && this.visible(r) && !r.owner && r.engine === args.engine).at(-1);
+    if (!last) return null;
+    const used = last.status === "running" ? this.now() : last.endedAt ?? last.createdAt;
+    if (this.now() - used > REPORT_WRITER_KEEP_MS) return null;
+    try { this.requirePriorReport(last); } catch { return null; }
+    const sent = await this.sendToWorker(last.id, instructions, "coordinator");
+    if (!sent.ok) {
+      this.options.log(`report writer ${last.id} not continued (${sent.reason}): a new one starts`);
+      return null;
+    }
+    return { accepted: true, task_id: last.id, run: sent.run, continued: true };
+  }
+
   /** app_handoff: a new worker on `adapter`, its first run started. Throws the refusal (nothing recorded). */
   handoff(kind: WorkerAdapterKind, args: HandoffArgs, startedBy?: StartedBy): Promise<HandoffResult> {
     const refusal = this.options.workflow?.refuseStart();
@@ -600,6 +636,8 @@ export class WorkerCore implements WorkerHost {
     // Not from `args` (the coordinator's own words): only the host that checked the plugin passes who it is.
     const by = startedBy ? readStartedBy(startedBy) : null;
     if (startedBy && !by) throw new Error("A worker's starter must be a plugin name and a hash. Nothing was started.");
+    const again = by ? null : await this.continueReportWriter(args, given);
+    if (again) return again;
     // A plugin's instructions say who sent them, as its messages do (after the size check: the largest legal instructions stay legal).
     const instructions = by ? `${startedByLine(by)}\n\n${given}` : given;
     const named = firstText(args.name, args.description);

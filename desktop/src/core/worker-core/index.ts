@@ -23,7 +23,7 @@ export type { HandoffArgs, HandoffRequest, RecoverResult, WorkerAdapter } from "
 export { HEAD_HANDOFF, namesHost } from "./adapter";
 export { Satellites } from "./satellite";
 export {
-  CHECKPOINT_OUTCOMES, CLEANUP_FAILED_NOTE, settleAtLoad, UNRESOLVED_REPORT, WorkerCore, workerRequestId,
+  CHECKPOINT_OUTCOMES, CLEANUP_FAILED_NOTE, isReportWriter, settleAtLoad, UNRESOLVED_REPORT, WorkerCore, workerRequestId,
   type CheckpointArgs, type CheckpointResult, type CoordinatorPort, type HandoffResult, type MessageArgs, type MessageResult,
   type ReconcileArgs, type ReconcileResult, type WorkerCoreFactory, type WorkerCoreOptions, type WorkerSink,
 } from "./core";

@@ -1,0 +1,37 @@
+// Settings → Models & workers → Special jobs → Report writer: the engine, model and effort of the worker that writes
+// research tickets' reports (settings.json `reportWriter`; core/worker-core continues the same writer within the hour).
+import type { SettingsChange, SettingsView } from "../contract";
+import type { Client } from "./client";
+import { useModelDiscovery } from "./ModelPicker";
+import { CLAUDE_MODELS, claudeCustom, effortChoices, modelEfforts, ModelSelect, Row, SelectSetting } from "./settings-controls";
+import { ENGINE_NAMES, type EngineId } from "./bot-defaults";
+import { EngineMark } from "./engine-mark";
+import type { CodexModelOption } from "./chat-summaries";
+
+export function ReportWriterRow({ client, settings, change, modelBotId, codexModels }: {
+  client: Client; settings: SettingsView; change: (next: SettingsChange) => Promise<boolean>; modelBotId: string | null; codexModels: CodexModelOption[];
+}) {
+  const writer = settings.reportWriter;
+  const engine = writer.engine;
+  const discovery = useModelDiscovery(client, modelBotId ?? "", engine, !!modelBotId).result;
+  const efforts = effortChoices(engine, modelEfforts(discovery, writer.model));
+  const save = (next: SettingsView["reportWriter"]) => void change({ key: "reportWriter", value: next });
+  const fixed = engine === "claude" ? CLAUDE_MODELS : engine === "codex" && discovery?.status !== "ready" ? codexModels.map(entry => ({ id: entry.id, label: entry.name })) : undefined;
+  return (
+    <Row label="Report writer" hint="Writes research tickets’ reports and cards from the workers’ data. Used again within an hour; a change applies to the next new writer.">
+      <span title={ENGINE_NAMES[engine]} aria-hidden="true"><EngineMark engine={engine} /></span>
+      <select aria-label="Report writer's engine" title={ENGINE_NAMES[engine]} value={engine}
+        onChange={event => save({ engine: event.target.value as EngineId, model: null, effort: null })}>
+        {(["claude", "codex", "agy"] as const).map(id => <option key={id} value={id}>{ENGINE_NAMES[id]}</option>)}
+      </select>
+      <ModelSelect label="Report writer's model" blank="Default" discovery={discovery} options={fixed} value={writer.model}
+        custom={engine === "claude" ? claudeCustom : undefined}
+        onChange={model => {
+          const levels = modelEfforts(discovery, model);
+          save({ engine, model, effort: writer.effort && levels && !levels.includes(writer.effort) ? null : writer.effort ?? null });
+        }} />
+      <SelectSetting label="Report writer's effort" title="Effort" blank="Default" options={efforts} value={writer.effort ?? null}
+        disabled={!efforts.length} onChange={effort => save({ engine, model: writer.model, effort: (effort as SettingsView["reportWriter"]["effort"]) ?? null })} />
+    </Row>
+  );
+}
