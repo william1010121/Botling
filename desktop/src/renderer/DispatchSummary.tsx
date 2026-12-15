@@ -321,7 +321,7 @@ function QuotaChart({ window, now, zh, name, showTip }: { window: QuotaWindow; n
     : zh ? `撐到重置 · 剩 ${100 - pct(projection.used)}%` : `Lasts · ${100 - pct(projection.used)}% left`) : "";
   const labelWidth = endLabel.length * (zh ? 10.5 : 6.2) + 8;
   const labelX = end ? Math.max(PAD.left + 2, Math.min(end.x - 8 - labelWidth, width - PAD.right - labelWidth)) : 0;
-  const labelY = end ? (projection.warn ? end.y + 15 : Math.max(PAD.top + 10, end.y - 8)) : 0;
+  const labelY = projection && end ? (projection.warn ? end.y + 15 : Math.max(PAD.top + 10, end.y - 8)) : 0;
   const line = stepped.map((point, i) => `${i ? "L" : "M"}${f(x(point.at))},${f(y(point.used))}`).join(" ");
   return <div ref={ref} className={"qc-chart" + (current ? " hover" : "")} tabIndex={0} role="img" aria-label={label}
     onPointerMove={event => place(tAt(event.clientX), event)} onPointerLeave={leave} onBlur={leave}
