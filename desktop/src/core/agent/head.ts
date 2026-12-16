@@ -1,7 +1,7 @@
 import { HtmlPreviewOutput } from "../app-tools/html-preview";
 import { capabilitiesOf } from "./capabilities";
 import { ClaudeRequestTracker } from "../token-speed";
-import { BACKGROUND_CAP_HOOK, backgroundCapDecision, workerBackgroundDecision } from "./background-cap";
+import { BACKGROUND_CAP_HOOK, backgroundCapDecision } from "./background-cap";
 import { claudeAutoRiskSettings } from "./auto-risk-policy";
 import { siteToolsGuardDecision } from "../site-tools-guard";
 import { APP_WORKERS_OFF_TOOLS, ARTIFACT_TOOL, ENGINE_OFF_TOOLS } from "./engine-layer";
@@ -106,8 +106,6 @@ export interface HeadConfig {
   agentGuard?: string | null;
   /** The site tools folder this session may not write (every bot but Maintainer, and their workers; site-tools-guard.ts). */
   siteToolsGuard?: { folder: string } | null;
-  /** An app-managed worker: a background wait over 10 minutes is denied, not capped at 50 (background-cap.ts `workerBackgroundDecision`). */
-  workerBackground?: boolean;
 }
 
 /** One app tool as MCP's tools/list gives it. */
@@ -303,7 +301,7 @@ export class ClaudeHead implements HeadAdapter {
     const guard = !this.config.harmless && !!this.config.agentGuard;
     const app = !this.config.harmless && this.config.appMcp ? this.config.appMcp : null;
     const siteTools = !this.config.harmless && !!this.config.siteToolsGuard;
-    const bgCap = !this.config.harmless; // background waits: 50 minutes at most for a head, 10 for a worker (background-cap.ts)
+    const bgCap = !this.config.harmless; // background waits stay within 50 minutes (background-cap.ts)
     if (guard || app || siteTools || bgCap) {
       this.monitorInit = `monitor-policy-${randomUUID()}`;
       this.monitorInitTimer = setTimeout(() => this.failMonitorPolicy(), POLICY_INIT_TIMEOUT_MS);
@@ -368,8 +366,7 @@ export class ClaudeHead implements HeadAdapter {
       return;
     }
     if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === BACKGROUND_CAP_HOOK) {
-      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response:
-        (this.config.workerBackground ? workerBackgroundDecision : backgroundCapDecision)(message.request.input) } });
+      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: backgroundCapDecision(message.request.input) } });
       return;
     }
     if (message?.type === "control_request" && message.request?.subtype === "mcp_message") { void this.appMcp(message); return; }

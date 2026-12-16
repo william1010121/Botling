@@ -117,8 +117,6 @@ export function claudeWorkerLaunch(options: ClaudeAdapterOptions, r: Readonly<Wo
     model: claudeWorkerModel(options, r, base), effort: claudeWorkerEffort(options, r, base),
     appMcp: { server: CLAUDE_APP_SERVER, tools: [...(options.workerTools?.() ?? CLAUDE_WORKER_TOOLS), ...tabMcpTools(r.startedBy ? [] : options.tabTools?.(), true)] },
     agentGuard: CLAUDE_WORKER_GUARD,
-    // No background wait over 10 minutes (2026-12-16, the user): a long wait is handed back to the coordinator's watch (background-cap.ts).
-    workerBackground: true,
     ...(siteToolsFolder ? { siteToolsGuard: { folder: siteToolsFolder } } : {}),
     systemPrompt: workerSystemPrompt(options, def?.prompt ?? null, r.engineData.pluginStarted === true && (!def?.tools || def.tools.includes("Bash")) ? options.shotCommand?.() ?? null : null),
     // Monitor is off for workers (2026-11-18, the user): a `tail -f` Monitor never exits, so the run sat at "Monitor running". Also under a definition's own tools list.

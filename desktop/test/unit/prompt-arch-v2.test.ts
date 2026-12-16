@@ -1063,27 +1063,3 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     expect(directWork).toContain("read_file, write_file, run_command");
   });
 });
-
-// 2026-12-16 (the user): a worker hands a long wait back (prompt-arch-m6.test.ts); the coordinator watches it with an app_routines watch
-// every 5 minutes, one quick status query a run, and on the ALERT resumes that same worker and drops the watch.
-describe("the wait hand-back watch a coordinator with app workers is told", () => {
-  const sectionOf = (text: string, name: string) => text.slice(text.indexOf(`<${name}>\n`), text.indexOf(`\n</${name}>`));
-  const WATCH = ["wait hand-back", "app_routines kind=watch named after its task_id", "cron */5 * * * *", "shorter if the worker says it ends within minutes",
-    "a line starting ALERT once the job is done or failed", "exits 0 without one while it runs", "cancel the watch", "app_send_message that worker (its task_id) the result", "do not poll it yourself"];
-  it("is in <work> of every head with app workers, on every engine, and <state> says a watch's command is one quick status query", () => {
-    for (const engine of ["claude", "codex", "agy"] as const) for (const name of ALL_V2_ROLES) {
-      const text = textOf(name, { engine });
-      for (const part of WATCH) expect(sectionOf(text, "work"), `${engine} ${name}: ${part}`).toContain(part);
-      const state = sectionOf(text, "state");
-      for (const part of ["one quick status query", "not a loop or sleep", "killed at 120 s", "a timeout wakes you as a failure"]) expect(state, `${engine} ${name}: ${part}`).toContain(part);
-    }
-  });
-  it("is not told where there are no app workers or no app_routines (native subagents, Antigravity direct mode)", () => {
-    expect(textOf("manager", { claudeWorkers: false })).not.toContain("wait hand-back");
-    agyRuntime.enabled = false;
-    expect(textOf("manager", { engine: "agy" })).not.toContain("wait hand-back");
-  });
-  it("a Codex head's own monitors are told apart from the watch: sandboxed, no network", () => {
-    expect(sectionOf(textOf("manager", { engine: "codex" }), "work")).toContain("app_monitor_start / app_monitor_status / app_monitor_cancel run one sandboxed command (no network) that wakes you when it ends.");
-  });
-});
