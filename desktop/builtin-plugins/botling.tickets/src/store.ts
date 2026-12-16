@@ -712,7 +712,7 @@ export function setTopic(folder: string, id: string, topic: string) {
 }
 
 /** The user's own title of a ticket; it replaces any title and is never replaced by the model. */
-export function setTitle(folder: string, id: string, title: string) {
+export async function setTitle(folder: string, id: string, title: string) {
   const text = titleText.parse(title);
   return changeTicket(folder, id, ticket => {
     ticket.title = { text, by: "user" };
@@ -721,7 +721,7 @@ export function setTitle(folder: string, id: string, title: string) {
 }
 
 /** The model's title of a ticket, kept only when the ticket has none yet (checked here, under the lock, after the model call). */
-export function saveModelTitle(folder: string, id: string, title: string) {
+export async function saveModelTitle(folder: string, id: string, title: string) {
   const text = titleText.parse(title);
   return changeTicket(folder, id, ticket => {
     if (!ticket.title) ticket.title = { text, by: "model" };
