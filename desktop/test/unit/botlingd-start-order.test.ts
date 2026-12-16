@@ -144,9 +144,11 @@ describe("M7-S84: Botlingd start / stop order", () => {
       env: botlingdEnv(dataDir),
       outDir: join(desktop, "out"),
       // "start: <phase> took N ms" / "stop: <step> took N ms" (phase-clock.ts) appear only when a phase is slow: not part of the order.
-      // Nor are the "timing: <phase> N ms" lines of the startup phases (core/phase-marks.ts).
+      // Nor are the "timing: <phase> N ms" lines of the startup phases (core/phase-marks.ts), nor loop-timing.ts's
+      // "perf eventLoopLag" / "perf gc" records, written only when the loop stalls (a loaded test host).
       log: (line) => {
         if (line.startsWith("timing: ")) { timing.push(line); return; }
+        if (line.startsWith("perf ")) return;
         if (!/^(start|stop): .+ took \d+ ms$/.test(line)) mark(`log ${line.split(/[:,(]/)[0]}`);
       },
     });

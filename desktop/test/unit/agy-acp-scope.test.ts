@@ -122,7 +122,8 @@ it.each([
     const onExit = vi.fn();
     const forget = vi.fn();
     const startReplacement = vi.fn(() => { throw new Error("replacement reached"); });
-    const ctx = { requireEngineRoute() {}, owner: { engine: "agy" }, options: { ledger: { forget } } };
+    // `profile`: ensureHead refuses a broken Workflow bot's head (b14000913); this one is neither.
+    const ctx = { requireEngineRoute() {}, owner: { engine: "agy" }, profile: {}, options: { ledger: { forget } } };
     // Use real exit handlers up to the ledger boundary. The old head is detached
     // when its transport reaches terminal state, just as after a normal exit.
     // `headRun` is the bot's BotHead, as in `Bot`: onExit takes its idle-sleep mark (`takeSlept`, dc19ed398).
