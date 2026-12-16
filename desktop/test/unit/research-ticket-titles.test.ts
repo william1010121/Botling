@@ -63,12 +63,12 @@ it("a title the user set is never replaced by the model, also when the user rena
   expect(asked).toBe(0);
 
   const other = await createTicket(folder, submission("另一個問題"));
-  let answer!: (title: string) => void;
+  let answer: ((title: string) => void) | undefined;
   const titler = new Titler(() => new Promise<string>(resolve => { answer = resolve; }));
   const done = titler.want(folder, listTickets(folder));
   await new Promise<void>(resolve => { const wait = () => answer ? resolve() : setImmediate(wait); wait(); });
   await setTitle(folder, other.id, "使用者改的");
-  answer("模型標題");
+  answer!("模型標題");
   await done;
   expect(listTickets(folder).find(row => row.id === other.id)!.title).toEqual({ text: "使用者改的", by: "user" });
 });
