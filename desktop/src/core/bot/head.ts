@@ -77,7 +77,7 @@ export class BotHead {
       // meanwhile refuses, and no await falls between that check and the attach below (CS-02).
       const turn = this.turn;
       const { attachHtmlRender } = await import("../app-tools/html-render");
-      const live = () => caller !== "worker" && !this.readOnly && !this.shuttingDown && this.planningHead !== head &&
+      const live = () => caller !== "worker" && !this.readOnly && !this.shuttingDown &&
         this.head === head && this.turn === turn && turn?.open === true && turn.head === head && turn.origin !== "tidy";
       if (!turn || !live()) {
         throw new Error("HTML attachments require the current coordinator reply.");
