@@ -19,12 +19,17 @@ const VISUAL_FREE_FORM = "Design layout and style freely to fit the content.";
 const VISUAL_THEME = "Take colors from the theme variables so each card reads in both light and dark; never hard-code a page background.";
 const VISUAL_CODE_IN_TEXT = "keep code and commands in text so they can be copied.";
 
-/** Per-turn, so an already running session can change modes without replacing its system prompt. */
+/**
+ * Per-turn, so an already running session can change modes without replacing its system prompt. User decision 2026-12-17: the
+ * cards carry the answer and the text only supports them; design each card with care, one card or several as the content needs.
+ * No layout recipe or example: the shape is the model's (an example makes every card look the same).
+ */
 export const GRAPHIC_REPLY_RULE = [
   "For this reply only, when html_render is available: the user turned on visual replies, and this note overrides the reply rules about tables and charts.",
+  "The html_render cards carry the answer and the text around them only supports them, so design each card with care:",
+  'one card or several, as the content needs, each on its own <render id="ID"/> line wherever it helps, up to the whole reply as one card.',
+  VISUAL_FREE_FORM,
   visualTables("html_render cards"),
-  'The form is yours: as many html_render cards as the content needs, each on its own <render id="ID"/> line wherever it helps,',
-  `or the whole reply as one card. ${VISUAL_FREE_FORM}`,
   VISUAL_THEME,
   `Check each card with html_preview before html_render. A decision still ends with a <choices> block in text; ${VISUAL_CODE_IN_TEXT}`,
 ].join(" ");
