@@ -31,6 +31,7 @@ export const panels = {
   "chart.bad": "This chart is bad",
   "chart.badQuestion": "What's wrong with this chart?",
   "chart.badPlaceholder": "Optional: what to fix",
+  "chart.copyId": "Copy render ID",
   "chart.copyJSON": "Copy chart data",
   "chart.badJSON": "The chart data could not be read; showing it as written.",
   "chart.badShape": "This chart cannot be drawn; showing its data as written.",

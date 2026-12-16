@@ -247,6 +247,7 @@
   outline: 2px solid var(--blue); outline-offset: -2px;
 }
 .chat-html-render .md-plot-actions .flag:hover { background: var(--chip); }
+.chat-html-render .md-plot-actions .chart-copy-id.copied { color: var(--green); }
 .html-render-dialog {
   position: fixed; inset: 0; margin: auto;
   width: min(1100px, calc(100% - 48px)); max-height: calc(100% - 48px); padding: 0 24px 20px;

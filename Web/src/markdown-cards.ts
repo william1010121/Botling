@@ -105,26 +105,27 @@ async function writeClipboard(text: string): Promise<boolean> {
   }
 }
 
-function createCopyButton(getText: () => string, label: string): HTMLButtonElement {
+/** A copy button: copies `getText()` and shows ✓ (`.copied`) for 1.6 s. `glyphs` swaps its two icons (e.g. a toolbar's size). */
+export function createCopyButton(getText: () => string, label: string, glyphs = { copy: copyIconSvg, done: checkIconSvg }): HTMLButtonElement {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "md-card-btn md-card-copy";
   btn.setAttribute("aria-label", label);
   btn.title = label;
-  btn.innerHTML = copyIconSvg;
+  btn.innerHTML = glyphs.copy;
   let timer: ReturnType<typeof setTimeout> | null = null;
   btn.addEventListener("click", async () => {
     const ok = await writeClipboard(getText());
     if (!ok) return;
     btn.classList.add("copied");
     btn.dataset.copied = "true";
-    btn.innerHTML = checkIconSvg;
+    btn.innerHTML = glyphs.done;
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
       btn.classList.remove("copied");
       delete btn.dataset.copied;
-      btn.innerHTML = copyIconSvg;
+      btn.innerHTML = glyphs.copy;
     }, 1_600);
   });
   return btn;
