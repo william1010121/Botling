@@ -67,6 +67,7 @@ export class ComposerSubmit {
   private switchDraft(key: string): void { this.host["switchDraft"](key); }
   private setWords(): void { this.host["setWords"](); }
   private refreshMentions(): void { this.host["refreshMentions"](); }
+  private get recall() { return this.host["recall"]; }
 
   update(state: ChatState): void {
     this.setWords();
@@ -173,6 +174,8 @@ export class ComposerSubmit {
     if (lead) text = lead + text;
     if (chips.length) text = [text.trim() === "" ? "" : text, ...chips.map((chip) => chip.text)].filter(Boolean).join("\n\n");
     const to = this.answer ? typed?.id ?? this.answerPicks.get(this.answerChat)?.id ?? this.answer.chosen : undefined;
+    // Up brings it back as typed; a draft set aside by Up comes back once the message is accepted (the browse ends then).
+    const after = toggle ? "" : this.recall.sent(key ?? "", original, text);
     if (composerHost && key) {
       this.saveDraft();
       this.sending.add(key);
@@ -186,10 +189,12 @@ export class ComposerSubmit {
         for (const { entry, text } of chips) if (entry.chip.serialize() === text) this.removeChip(key, entry);
         if (buttonToggle) return;
         if (this.draftKey === key) {
-          if (this.text === original) { this.setText(""); this.saveDraft(); }
+          if (this.text === original) { this.recall.end(key); this.setText(after); this.saveDraft(); }
         } else if (this.drafts.get(key)?.text === original) {
-          this.drafts.delete(key);
-          post({ type: "draft", botID: key, text: "", cursor: 0 });
+          this.recall.end(key);
+          if (after) this.drafts.set(key, { text: after, cursor: after.length });
+          else this.drafts.delete(key);
+          post({ type: "draft", botID: key, text: after, cursor: after.length });
         }
         this.drawSubmissionStatus();
       };
@@ -221,7 +226,8 @@ export class ComposerSubmit {
     }
     post({ type: "send", text, ...(to ? { to } : {}) });
     for (const { entry } of chips) this.removeChip(key ?? "", entry);
-    this.setText("");
+    this.recall.end(key ?? "");
+    this.setText(after);
     this.saveDraft();
     return true;
   }
