@@ -30,6 +30,9 @@ const EXPECTED_START: string[] = [
   // every 6 h, then core/agent/agy-worker-storage.ts startAgyWorkerMaintenance (ebaa82737), its first sweep in a minute.
   "interval 21600000",
   "timeout 60000",
+  // core/outside-mcp (0bf302bee): the Gemini app connection is always ready, so activate's end listens on 127.0.0.1 and logs it.
+  "listen port",
+  "log core",
   "log recovery",
   // M7-09a (9d2c2160): the first read of the installed plugins keeps each plugin's web part as a content bundle, which
   // creates the folder. The summary rows (and their log line between) went with stage 3b-3a (a3b968bbb), so the folder now

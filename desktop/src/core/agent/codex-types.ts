@@ -105,9 +105,10 @@ export interface CodexConfig {
   asyncOutput?: (outputs: CodexOutput[]) => void;
   /**
    * Graphic mode for a turn this head starts itself (a worker's report, which never passes the bot's `Delivery.compose`):
-   * the bot's graphic mode is on and this head can render HTML. Read as that turn goes out; absent: off.
+   * the graphic reply rule as a note while the bot's graphic mode is on and this head can render HTML, null while off.
+   * Read as that turn goes out; absent: off. The bot hands the text in (core/agent does not import prompt-arch).
    */
-  graphicMode?: () => boolean;
+  graphicRule?: () => string | null;
   cwd: string;
   /**
    * Plugins' skill folders (engine-skills.ts): given to the app-server with `skills/extraRoots/set` before the first thread,

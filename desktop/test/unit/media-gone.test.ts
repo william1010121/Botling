@@ -22,6 +22,7 @@ class ProbeImage extends EventTarget {
   }
 }
 
+// CS-08: fixed delay kept — one macrotask turn drains the fake probe's queueMicrotask events (no race); the no-probe test asserts nothing happens.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const fail = (element: Element) => element.dispatchEvent(new Event("error"));
 

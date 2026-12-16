@@ -36,26 +36,27 @@ const asMs = (value: unknown): number | null => {
 };
 
 /** The wait a PreToolUse call asks for: a background Bash (`timeout`) or a Monitor (`timeout_ms`; persistent: no deadline). Null: it is no background wait. */
-function backgroundWait(input: any): { field: "timeout" | "timeout_ms"; asked: number | null; persistent: boolean } | null {
-  if (input?.hook_event_name !== "PreToolUse") return null;
-  const call = input.tool_input;
-  if (input.tool_name === "Bash" && isTrue(own(call, "run_in_background"))) return { field: "timeout", asked: asMs(own(call, "timeout")), persistent: false };
-  if (input.tool_name === "Monitor") return { field: "timeout_ms", asked: asMs(own(call, "timeout_ms")), persistent: isTrue(own(call, "persistent")) };
+function backgroundWait(input: unknown): { field: "timeout" | "timeout_ms"; asked: number | null; persistent: boolean } | null {
+  if (own(input, "hook_event_name") !== "PreToolUse") return null;
+  const call = own(input, "tool_input");
+  const tool = own(input, "tool_name");
+  if (tool === "Bash" && isTrue(own(call, "run_in_background"))) return { field: "timeout", asked: asMs(own(call, "timeout")), persistent: false };
+  if (tool === "Monitor") return { field: "timeout_ms", asked: asMs(own(call, "timeout_ms")), persistent: isTrue(own(call, "persistent")) };
   return null;
 }
 
 /** The hook's answer for a bot head: the same call with its wait capped (and a note for the model), or `{}` when nothing needs capping. */
-export function backgroundCapDecision(input: any): Record<string, unknown> {
+export function backgroundCapDecision(input: unknown): Record<string, unknown> {
   const wait = backgroundWait(input);
   if (!wait || wait.persistent || wait.asked === null || wait.asked <= BACKGROUND_WAIT_CAP_MS) return {};
   const { field, asked } = wait;
   return { hookSpecificOutput: { hookEventName: "PreToolUse",
-    updatedInput: { ...input.tool_input, [field]: BACKGROUND_WAIT_CAP_MS },
+    updatedInput: { ...(own(input, "tool_input") as Record<string, unknown>), [field]: BACKGROUND_WAIT_CAP_MS },
     additionalContext: `Botling capped this background wait at 50 minutes (${field} ${BACKGROUND_WAIT_CAP_MS} ms; you asked for ${asked} ms) so the prompt cache stays warm. If it ends at the cap and you still need the result, start the wait again.` } };
 }
 
 /** The hook's answer for an app-managed worker: a background wait over 10 minutes, unset or unreadable is denied; `{}` lets the call go on. */
-export function workerBackgroundDecision(input: any): Record<string, unknown> {
+export function workerBackgroundDecision(input: unknown): Record<string, unknown> {
   const wait = backgroundWait(input);
   if (!wait || (!wait.persistent && wait.asked !== null && wait.asked <= WORKER_BACKGROUND_LIMIT_MS)) return {};
   return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: WORKER_WAIT_DENIED } };

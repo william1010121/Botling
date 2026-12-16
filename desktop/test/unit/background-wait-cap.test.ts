@@ -55,7 +55,7 @@ describe("backgroundCapDecision", () => {
 });
 
 describe("workerBackgroundDecision (an app-managed worker)", () => {
-  const denied = (decision: any) => decision.hookSpecificOutput?.permissionDecision === "deny";
+  const denied = (decision: Record<string, unknown>) => (decision.hookSpecificOutput as { permissionDecision?: string } | undefined)?.permissionDecision === "deny";
   // The real case: a poll loop started in the background with no timeout (the CLI's 30 minutes).
   const poll = { command: "while squeue -j 3649 | grep -q 3649; do sleep 60; done", description: "Poll job 3649 until it finishes", run_in_background: true };
   it("is 10 minutes", () => expect(WORKER_BACKGROUND_LIMIT_MS).toBe(600_000));

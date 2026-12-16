@@ -29,6 +29,8 @@ import type { BotContext } from "./context";
 import type { Engine, Heads } from "../heads";
 import { CACHE_TTL_MS, WARM_WINDOW_MS, type Outage } from "../network-resume";
 import { isPlainOK, type BotPrompts } from "../prompts";
+import { ruleAsNote } from "../prompt-arch/notes";
+import { GRAPHIC_REPLY_RULE } from "../prompt-arch/words";
 import type { BotSettingsView } from "../../contract";
 import type { GraphicModeBlocked } from "../../contract/views-settings";
 import { markGraphicReply, newId, toSwiftDate, type ChatRecord } from "../store/records";
@@ -276,9 +278,11 @@ export class BotHead {
   }
   get canRenderHtml(): boolean { return this.htmlBlocked === null; }
   /**
-   * Graphic mode for a turn the head starts itself (a worker's report; config `graphicMode`), as `Delivery.compose` decides it for the others.
+   * Graphic mode for a turn the head starts itself (a worker's report; config `graphicRule`), as `Delivery.compose` decides it for the others.
    * Off while tidying: that report turn is the tidy's (`HeadEvents.backgroundTurn`), and compose gives a tidy turn no rule.
    */
+  /** Graphic mode's rule as a note for a turn a head starts itself (a worker's report), null while graphic replies are off. */
+  graphicRule(): string | null { return this.graphicReplies ? ruleAsNote(GRAPHIC_REPLY_RULE) : null; }
   get graphicReplies(): boolean { return !this.tidying && this.owner.settings.graphicMode && this.canRenderHtml; }
 
   private planningHead?: AgentHead;
@@ -401,7 +405,7 @@ export class BotHead {
       if (!this.options.agyConfig) throw new Error("Antigravity is not available here.");
       const config = this.options.agyConfig(this.profile, { command: "agy", projectWorkflow, extraTools,
         ...(workflow ? { workflow, workflowPlanning } : {}), cwd: tree?.cwd ?? this.profile.folder, ...(tree ? { addDirs: tree.addDirs } : {}), sessionId: start.sessionId, resume: start.resume,
-        bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => !this.turn && (!this.queue.length || !!this.settingsHold) && !this.draining && !this.shuttingDown, graphicMode: () => this.graphicReplies, });
+        bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => !this.turn && (!this.queue.length || !!this.settingsHold) && !this.draining && !this.shuttingDown, graphicRule: () => this.graphicRule(), });
       if (config.transport !== "acp") throw new ContractError("conflict", AGY_EXECUTION_BLOCKED);
       head = new AgyAcpHead(config, { onItem: item => this.onItem(head, item), onExit: exit => this.onExit(head, exit) }, undefined,
         { core: this.workerCore, sink: (item) => this.onWorkerOutput(item) });
@@ -422,7 +426,7 @@ export class BotHead {
       const restartTurn=this.restartProviderTurn;
       const restartRecovery=this.restartWorkersSince;
       this.host.restarts.restartResumed();
-      head = new CodexHead({...config, projectWorkflow, extraTools, tabToolStamp, graphicMode: () => this.graphicReplies, ...(workflow ? { workflow, workflowReviewPending, workflowPlanning } : {}),
+      head = new CodexHead({...config, projectWorkflow, extraTools, tabToolStamp, graphicRule: () => this.graphicRule(), ...(workflow ? { workflow, workflowReviewPending, workflowPlanning } : {}),
         browser: (name, args, caller) => this.botTool(head, name, args, caller), restartWorkers, restartRecovery, restartTurn, strictResume:this.restartRecovery && config.resume,
         workerCore: this.workerCore, workerSink: (item) => this.onWorkerOutput(item)}, { onItem: item => {
         this.onItem(head, item);

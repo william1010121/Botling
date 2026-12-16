@@ -1,7 +1,7 @@
 // The research tickets' report writer: an app_handoff in REPORT_WRITER_GROUP runs on the Report writer setting (or on a
 // model or effort of its engine the coordinator names for that handoff, when known), and while the project's last
 // writer was at work within REPORT_WRITER_KEEP_MS on the engine, model and effort that handoff resolves to, it is that
-// writer's next run (user decisions 2026-12-15: a different choice starts a new writer; 2026-12-16: any engine).
+// writer's next run (user decisions 2026-12-15: a different choice starts a new writer; 2026-12-16: every engine).
 import { expect, it } from "vitest";
 import { join } from "node:path";
 import { mkdirSync } from "node:fs";

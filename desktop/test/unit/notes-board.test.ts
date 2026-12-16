@@ -822,7 +822,8 @@ describe("the stylesheets: what the board's look depends on (parsed into rules; 
   it("your line is not restyled: no sticky row, no `.pinned` / `.ask-face` rule, no opaque ground band behind it (it is not in a board)", () => {
     expect(declared(boardRules).filter((text) => /sticky/.test(text))).toEqual([]);
     expect(selectorsOf(boardRules).filter((selector) => /\.pinned|\.ask-face|\.ask-avatar|\.ask-name|\.row\.user/.test(selector))).toEqual([]);
-    expect(selectorsOf(cssRules).filter((selector) => /\.pinned/.test(selector))).toEqual([]);
+    // `.command-waiting.pinned` is a pinned component's first-run wait (bc12c7406), not your line.
+    expect(selectorsOf(cssRules).filter((selector) => /\.pinned/.test(selector) && !selector.startsWith(".command-waiting"))).toEqual([]);
   });
 
   it("the board never makes columns: notes are rows stacked in the board; below 480px the padding is smaller", () => {
