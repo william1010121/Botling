@@ -6,6 +6,7 @@ import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir, until } from "../helpers";
 import { CoreHarness } from "../core-harness";
+import { projectProfile } from "../../src/core/store/workspace";
 
 const harnesses: CoreHarness[] = [];
 afterEach(async () => {
@@ -49,4 +50,15 @@ describe("a bot's folder that comes and goes", () => {
     const chat = await c.chat(BOT);
     expect(chat.messages.filter((m: any) => /^Routines:/.test(m.text ?? ""))).toEqual([]);
   }, 30_000);
+
+  it("a path that is a file, not a folder, is a problem; the same profile reads null once a folder is there", () => {
+    const dir = tempDir("folder-recheck-file");
+    const folder = join(dir, "NYCU");
+    writeFileSync(folder, "not a folder");
+    const profile = projectProfile(join(dir, "data"), { id: BOT, name: "NYCU", folder, avatar: "circle" });
+    expect(profile.problem).toMatch(/is not there/);
+    rmSync(folder);
+    mkdirSync(folder);
+    expect(profile.problem).toBeNull();
+  });
 });
