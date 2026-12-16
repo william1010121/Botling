@@ -73,7 +73,7 @@ button:disabled { cursor: default; }
 .eng { width: 14px; height: 14px; flex: none; }
 summary { list-style: none; cursor: pointer; }
 summary::-webkit-details-marker { display: none; }
-.idle[open] > summary > .icon:first-child, .elsewhere-fold[open] > summary > .icon:last-child, .worker-note[open] > summary > .icon:first-child { transform: rotate(90deg); }
+.idle[open] > summary > .icon:first-child, .elsewhere-fold[open] > summary > .icon:last-child { transform: rotate(90deg); }
 
 /* ---------- Tabs: icons only, counts as the desktop's badges ---------- */
 .tab { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--faint); position: relative; }
@@ -204,13 +204,18 @@ summary::-webkit-details-marker { display: none; }
 .ic-body .choice { border-color: var(--strong-line); }
 .ic-body .choice.recommended { border-color: var(--orange-line); }
 .ic-body .choice.picked { border-color: var(--accent-line); }
-.line.role-note { align-self: stretch; }
-.worker-note { border-radius: 10px; background: var(--notice); border: 1px solid var(--line); font-size: 13px; color: var(--muted); }
-.worker-note > summary { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 4px 10px; min-width: 0; }
-.worker-note > summary .icon { width: 13px; height: 13px; color: var(--faint); }
-.note-title { flex: none; max-width: 60%; color: var(--soft-text); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.note-preview { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--faint); }
-.worker-note > .text { padding: 0 12px 10px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+/* A relay line (a worker's note, work handed over): the desktop's faint frame (Web/src/chat .relay, .feedback-*), not a
+   bubble; a long worker note folded to its title and first line. */
+.line.role-relay { align-self: center; max-width: 92%; font-size: 13px; }
+.line.role-relay .bubble { background: none; border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.relay-note { display: flex; flex-direction: column; gap: 6px; white-space: normal; }
+.relay-title { color: var(--soft-text); font-weight: 600; }
+.relay-preview { padding-left: 10px; border-left: 3px solid var(--line); color: var(--text); white-space: pre-wrap; }
+.relay-toggle { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; min-height: 32px; color: var(--muted); font-size: 12px; }
+.relay-toggle .icon { width: 14px; height: 14px; }
+.relay-toggle.open .icon { transform: rotate(180deg); }
+.relay-full { font-size: 12px; border-top: 1px solid var(--line); padding-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.relay-full[hidden] { display: none; }
 .bubble.typing { display: flex; align-items: center; gap: 8px; padding: 8px 14px; font-size: 12.5px; color: var(--muted); white-space: normal; }
 .typing .dots { display: inline-flex; gap: 4px; }
 .typing .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); display: block; animation: blink 1.2s infinite; }
