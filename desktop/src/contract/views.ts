@@ -1,7 +1,6 @@
 // Chat views: the shapes of a bot, a message, a step, a subagent row and the like (moved out of index.ts, M7-S02a).
 import { HTML_RENDERS_PER_LINE, HtmlRenderRef } from "./html-render";
 import { z } from "zod";
-import { WorkflowCard } from "./workflow";
 import { ContractId } from "./editor-card";
 
 /**
@@ -355,7 +354,6 @@ export type WorkerCardView = z.infer<typeof WorkerCardView>;
 
 export const MessageView = z.strictObject({
   graphicMode: z.boolean().optional(),
-  workflow: WorkflowCard.optional(),
   id,
   role: z.enum(["user", "bot", "divider", "error", "relay", "notice"]),
   text: z.string().max(MESSAGE_TEXT_LIMIT * 4),

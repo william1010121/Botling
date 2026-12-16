@@ -1,6 +1,6 @@
 // Keep packaged builds on their bundled assets. An external renderer or preload directory is an
 // explicit developer launch option for source runs only.
-import { INLINE_VISUAL_URLS, WORKFLOW_PARENT_CHAT_QUERY } from "../editor-host-wire";
+import { INLINE_VISUAL_URLS, PASSIVE_CHAT_QUERY } from "../editor-host-wire";
 import { isAbsolute, join, resolve } from "node:path";
 import { statSync } from "node:fs";
 import { validateRendererDirectory } from "../../renderer-config.mjs";
@@ -16,7 +16,7 @@ export function allowInlineVisualNavigation(parentIsChat: boolean, parent: objec
   return parentIsChat && initiator === parent;
 }
 
-/** The native shell can embed the parent chat while the native editor displays its Workflow. */
+/** The native shell can embed the parent chat (passive) while the native editor displays a second chat beside it. */
 export function allowShellChatNavigation({ navigation, chatUrl, native, shell }: {
   navigation: { url: string; frame?: { parent: object | null } | null; initiator?: object | null };
   chatUrl: string; native: boolean; shell: object;
@@ -24,7 +24,7 @@ export function allowShellChatNavigation({ navigation, chatUrl, native, shell }:
   const { url, frame, initiator } = navigation;
   if (frame?.parent !== shell || (initiator != null && initiator !== shell)) return false;
   if (!native) return url === chatUrl || url.startsWith(`${chatUrl}?`);
-  return url.startsWith(`${chatUrl}?panel=`) || url === `${chatUrl}?${WORKFLOW_PARENT_CHAT_QUERY}`;
+  return url.startsWith(`${chatUrl}?panel=`) || url === `${chatUrl}?${PASSIVE_CHAT_QUERY}`;
 }
 
 export interface RendererFiles { directory: string; development: boolean }

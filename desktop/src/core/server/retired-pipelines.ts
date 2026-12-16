@@ -37,7 +37,7 @@ export function retirePipelines(dataDir: string, bots: ReadonlyMap<string, Pick<
       const key = `retired-pipeline:${run.id.toLowerCase()}`;
       // appNotice saves chat synchronously. The marker survives a retry after a partial migration.
       if (!bot.lines().some(line => line.moveNotice === key)) {
-        bot.appNotice(`Pipeline ${run.id} was stopped during the upgrade to Workflow. Use /workflow to start again.`,
+        bot.appNotice(`Pipeline ${run.id} was stopped during an app upgrade.`,
           undefined, undefined, { moveNotice: key });
       }
     }

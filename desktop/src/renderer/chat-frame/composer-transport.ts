@@ -1,4 +1,3 @@
-import { type WorkflowCoordinator, workflowGoal } from "../../contract/workflow";
 import { setComposerHost, DeliveryUncertain } from '../../../../Web/src/composer-host';
 import { fromShell, toShell, onTransportDisconnect, nativeChat } from './transport';
 import { UploadQueue } from './upload-queue';
@@ -118,10 +117,6 @@ fromShell(message => {
     selected = message.state.botID; queueMicrotask(render);
   }
 });
-let workflowDefault: { botID: string; choice: WorkflowCoordinator } | undefined;
-export function syncWorkflowDefault(botID: string, engine: WorkflowCoordinator["engine"] | undefined): void {
-  workflowDefault = engine ? { botID, choice: { engine, model: null, effort: null } } : undefined;
-}
 
 setComposerHost({
   modelSettings: botID => modelRequest(botID, 'settings'),
@@ -139,9 +134,7 @@ setComposerHost({
     if (uploads.blocked(action.botID) || attaching.has(action.botID) || picker) throw new Error('Finish or remove the pending attachments before sending.');
     if (sending.has(action.botID)) throw new Error('Still waiting for acceptance.');
     sending.add(action.botID);
-    const coordinator = workflowGoal(action.text) !== undefined && workflowDefault?.botID === action.botID
-      ? workflowDefault.choice : undefined;
-    try { await requests.request(coordinator ? { ...action, coordinator } : action, lateResult); } finally { sending.delete(action.botID); }
+    try { await requests.request(action, lateResult); } finally { sending.delete(action.botID); }
   },
   upload(file) {
     const botID = document.documentElement.dataset.chat;

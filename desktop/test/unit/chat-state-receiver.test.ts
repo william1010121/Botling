@@ -144,26 +144,19 @@ it("cancels queued history loading on a same-bot subagent delta and resets the w
 });
 
 
-it("updates a workflow card from live state deltas without replacing the composer or its draft", () => {
+it("draws a chat line left by the removed Workflow card as a plain notice with its text", () => {
   const receive = (message: ShellMessage) => window.dispatchEvent(new MessageEvent("message", { source: window.parent, origin: APP_ORIGIN, data: message }));
-  const parent = { ...bot, id: "workflow-parent" };
-  const coordinator = { ...bot, id: "workflow-child", parent: parent.id, workflow: { startedAt: 1 } };
-  const record = { id: "workflow-card", role: "notice" as const, time: "2026-12-01T00:00:00Z", text: "Compare",
-    workflow: { subBotId: coordinator.id, name: "Compare" } };
-  let approvals = 0;
+  const parent = { ...bot, id: "old-workflow-parent" };
+  // A line saved before 2026-12-16 still carries its `workflow` key; nothing reads it now.
+  const record = { id: "old-workflow-card", role: "notice" as const, time: "2026-12-01T00:00:00Z", text: "Compare results",
+    workflow: { subBotId: "old-coordinator", name: "Compare results" } };
   const channel = new ChatStateChannel(() => ({
-    ...chatState(parent, { botId: parent.id, running: null, live: [], messages: [record] },
-      new Date(), null, { bots: [{ ...coordinator, approvals }] }),
+    ...chatState(parent, { botId: parent.id, running: null, live: [], messages: [record] }, new Date(), null, { bots: [] }),
     libraryVersion: 1, resyncs: 1,
   }), receive);
   channel.flush();
-  const editor = document.querySelector<HTMLElement>(".composer .cm-editor")!;
-  const view = EditorView.findFromDOM(editor)!;
-  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "Draft survives" } });
-  expect(document.querySelector("[data-workflow-state=running]")).not.toBeNull();
-  approvals = 1;
-  channel.flush();
-  expect(document.querySelector("[data-workflow-state=waiting]")).not.toBeNull();
-  expect(document.querySelector(".composer .cm-editor")).toBe(editor);
-  expect(view.state.doc.toString()).toBe("Draft survives");
+  const row = document.querySelector('#messages [data-id="old-workflow-card"]');
+  expect(row?.textContent).toContain("Compare results");
+  expect(document.querySelector("[data-workflow-state], .workflow-bubble")).toBeNull();
 });
+

@@ -68,12 +68,10 @@ const hasHost = (tool: McpTool | undefined) => !!tool && Object.hasOwn((tool.inp
 describe("CS-18: host and places reach only a head that may name a host", () => {
   it("switch off (no `satellites` option): no engine's app_handoff has host, no app_list_models names places", () => {
     for (const provider of PROVIDERS) {
-      for (const options of [{}, { workflow: true }, { projectWorkflow: true }, { workflow: true, workflowPlanning: true }]) {
-        const tools = appTools(provider, options);
-        expect(hasHost(handoff(tools)), `${provider} ${JSON.stringify(options)}`).toBe(false);
-        expect(JSON.stringify(tools)).not.toContain(PLACES_DESCRIPTION);
-        expect(JSON.stringify(tools)).not.toContain(HOST_DESCRIPTION);
-      }
+      const tools = appTools(provider);
+      expect(hasHost(handoff(tools)), provider).toBe(false);
+      expect(JSON.stringify(tools)).not.toContain(PLACES_DESCRIPTION);
+      expect(JSON.stringify(tools)).not.toContain(HOST_DESCRIPTION);
     }
     // The tool sets made at load (what every head gets with the switch off) have neither.
     for (const tools of [CLAUDE_APP_TOOLS, AGY_APP_TOOLS, MANAGED_TOOLS as unknown as McpTool[]]) {
@@ -111,12 +109,6 @@ describe("CS-18: host and places reach only a head that may name a host", () => 
       expect(JSON.stringify(tools)).not.toContain(PLACES_DESCRIPTION);
     }
     expect(JSON.stringify(CLAUDE_WORKER_TOOLS)).not.toContain(HOST_DESCRIPTION);
-  });
-
-  it("a workflow planning turn (no app_handoff) never gets the places sentence", () => {
-    const planning = appTools("claude", { workflow: true, workflowPlanning: true });
-    expect(handoff(planning)).toBeUndefined();
-    expect(listModels(planning)!.description).not.toContain(PLACES_DESCRIPTION);
   });
 
   it("handoffOn: only a Claude head with botlingd's source and the switch on (Codex and agy heads have no adapter yet)", () => {

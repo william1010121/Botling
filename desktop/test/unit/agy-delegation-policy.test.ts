@@ -43,55 +43,23 @@ it('dispatches coordination tools and reconcile without an approval card',async(
  }finally{await bridge.close();rmSync(dir,{recursive:true,force:true});}
 });
 
-it("exposes a restricted Workflow planner on the ACP MCP transport and rejects mutation without approval", async () => {
+it('never mounts or routes the removed project workflow tool', async () => {
  const {mkdtempSync,mkdirSync,rmSync}=await import('node:fs');
  const {tmpdir}=await import('node:os');
  const {join}=await import('node:path');
  const {AgyMcpBridge}=await import('../../src/core/agent/agy-mcp');
- const dir=mkdtempSync(join(tmpdir(),'agy-workflow-planning-')),home=join(dir,'home');
+ const dir=mkdtempSync(join(tmpdir(),'agy-no-workflow-')),home=join(dir,'home');
  mkdirSync(home);
- const dispatch=vi.fn();
- const bridge=new AgyMcpBridge(dir,home,dispatch,undefined,undefined,()=>true,undefined,[],undefined,undefined,undefined,{workflow:true,workflowPlanning:true});
+ const run=vi.fn(async()=>({}));
+ const name='app_workflow_start';
+ const bridge=new AgyMcpBridge(dir,home,vi.fn(),undefined,undefined,undefined,undefined,[],undefined,run);
  try {
-  const endpoint=await bridge.start();
-  bridge.beginTurn();
-  const rpc=(id:number,method:string,params:unknown={})=>fetch(endpoint.url,{
-   method:'POST',body:JSON.stringify({jsonrpc:'2.0',id,method,params}),
-  }).then(response=>response.json());
-  const {result}=await rpc(1,'tools/list');
-  expect(result.tools.map((tool:{name:string})=>tool.name).toSorted()).toEqual([
-   'app_browser_extract','app_browser_requests','app_browser_tabs','app_component_usage','app_list_models',
-   'app_note_outline','app_note_read','app_note_search','app_workflow_plan',
-  ]);
-  for (const [id,name] of ['app_handoff','app_browser_open','write_file','run_command'].entries()) {
-   await expect(rpc(id+2,'tools/call',{name})).resolves.toMatchObject({result:{isError:true}});
-  }
-  expect(dispatch).not.toHaveBeenCalled();
+  expect(bridge.tools.map(tool=>tool.name)).not.toContain(name);
+  await expect(bridge.invoke(name,{goal:'Compare results'})).rejects.toThrow(/Unsupported tool/);
+  expect(run).not.toHaveBeenCalled();
  } finally {
   await bridge.close();
   rmSync(dir,{recursive:true,force:true});
  }
 });
 
-it('routes a project workflow tool through the coordinator bridge only', async () => {
- const {mkdtempSync,mkdirSync,rmSync}=await import('node:fs');
- const {tmpdir}=await import('node:os');
- const {join}=await import('node:path');
- const {AgyMcpBridge}=await import('../../src/core/agent/agy-mcp');
- const dir=mkdtempSync(join(tmpdir(),'agy-project-workflow-')),home=join(dir,'home');
- mkdirSync(home);
- const run=vi.fn(async()=>({subBotId:'workflow'}));
- const name='app_workflow_start';
- const args={goal:'Compare results',requestId:'acb3486f-b70e-43b9-b83d-6092be4da65d'};
- const project=new AgyMcpBridge(dir,home,vi.fn(),undefined,undefined,undefined,undefined,[],undefined,run,undefined,{projectWorkflow:true});
- const regular=new AgyMcpBridge(dir,home,vi.fn(),undefined,undefined,undefined,undefined,[],undefined,run);
- try {
-  expect(project.tools.map(tool=>tool.name)).toContain(name);
-  await expect(project.invoke(name,args)).resolves.toEqual({subBotId:'workflow'});
-  await expect(regular.invoke(name,args)).rejects.toThrow(/Unsupported tool/);
-  expect(run).toHaveBeenCalledExactlyOnceWith(name,args);
- } finally {
-  await Promise.all([project.close(),regular.close()]);
-  rmSync(dir,{recursive:true,force:true});
- }
-});

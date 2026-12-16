@@ -1,5 +1,4 @@
 // BotProgress (M7-S45): network outage, API retries, Codex retries, and quiet-run stall reminders.
-import { workflowRecoveryPaused } from "../../contract/workflow";
 import type { BotView } from "../../contract";
 import type { HeadItem } from "../agent/codex";
 import { ReplyText } from "../agent/stream";
@@ -85,7 +84,6 @@ export class BotProgress {
   private stallReminded = new Set<string>();
 
   recordOutage({ turnFailed = false, subagents = [], lostSession = null }: Partial<Pick<Outage, "turnFailed" | "subagents" | "lostSession">>) {
-    if (workflowRecoveryPaused(this.profile?.workflow)) return;
     const record: Outage = this.outage ? { ...this.outage, subagents: [...this.outage.subagents] } : { since: Date.now(), turnFailed: false, subagents: [], lostSession: null };
     if (turnFailed) record.turnFailed = true;
     for (const id of subagents) if (!record.subagents.includes(id)) record.subagents.push(id);
@@ -108,7 +106,6 @@ export class BotProgress {
     this.outage = null;
     this.retryingConnection = false;
     queueMicrotask(() => this.checkSettingsHold());
-    if (workflowRecoveryPaused(this.profile?.workflow)) { this.updated(); return; }
     const elapsed = Math.max(0, now - outage.since);
     const warm = elapsed <= WARM_WINDOW_MS;
     const cut: CutOff[] = outage.subagents.flatMap((id) => {
@@ -139,7 +136,7 @@ export class BotProgress {
   retryApiLater(turn: Turn): boolean {
     const delays = apiRetryDelays();
     const attempt = this.apiRetries + 1;
-    if (attempt > delays.length || turn.guest || turn.callIn || workflowRecoveryPaused(this.profile?.workflow)) return false;
+    if (attempt > delays.length || turn.guest || turn.callIn) return false;
     this.apiRetries = attempt;
     const delay = delays[attempt - 1]!;
     const relay = turn.relayTo;
@@ -151,7 +148,7 @@ export class BotProgress {
     this.clearApiRetry();
     this.apiRetryTimer = setTimeout(() => {
       this.apiRetryTimer = null;
-      if (this.shuttingDown || this.problem || workflowRecoveryPaused(this.profile?.workflow)) return;
+      if (this.shuttingDown || this.problem) return;
       try {
         const next = this.deliverTo(this.engine, API_RETRY_NOTE, null, { origin: "app", automaticRecovery: true });
         if (relay) next.relayTo = relay;
@@ -159,15 +156,6 @@ export class BotProgress {
     }, delay);
     this.apiRetryTimer.unref?.();
     return true;
-  }
-
-  /** An explicit reconciliation enables future recovery only. */
-  discardAutomaticRecovery() {
-    this.outage = null;
-    this.retryingConnection = false;
-    this.apiRetriesReset();
-    this.clearApiRetry();
-    queueMicrotask(() => this.checkSettingsHold());
   }
 
   clearApiRetry() {

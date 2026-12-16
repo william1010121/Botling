@@ -217,8 +217,7 @@ export class BotSettings {
     if (change.graphicMode === true && !owner.settings.graphicMode) {
       const reasons = owner.members.map(bot => bot.headRun.htmlBlocked);
       if (!reasons.includes(null)) {
-        throw new ContractError("conflict", reasons.includes("planning")
-          ? "Graphic mode waits until the Workflow plan is approved." : "This bot's engine session has no html_render.");
+        throw new ContractError("conflict", "This bot's engine session has no html_render.");
       }
     }
     if (change.primary !== undefined) {

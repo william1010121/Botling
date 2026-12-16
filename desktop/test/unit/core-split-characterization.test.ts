@@ -131,8 +131,6 @@ const botState = { graphicMode: false, botId: "<uuid>", engines: ["claude"], pri
 const rows: Row[] = [
   // Activation also starts the Gemini app connection (core/outside-mcp, always on); once it listens, every window hears settings.updated.
   { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated", "settings.updated"] },
-  { type: "workflow.start", cmd: () => ({ type: "workflow.start", botId: MISSING_BOT, requestId: PROJECT, goal: "Compare" }), err: NO_BOT, events: [] },
-  { type: "workflow.control", cmd: () => ({ type: "workflow.control", botId: MISSING_BOT, subBotId: PROJECT, action: "stop" }), err: NO_BOT, events: [] },
   { type: "chat.snapshot", cmd: () => ({ type: "chat.snapshot" }), events: [],
     pick: (r) => ({ keys: keys(r), chatReads: r.chatReads, bots: r.bots.map((b: any) => [b.name, b.role, b.heads]), chatKeys: keys(r.chat), chatBot: r.chat.botId, plugins: r.plugins.plugins.map((p: any) => p.name), waiting: r.waiting, imported: r.imported }),
     ok: { keys: ["bots", "chat", "chatReads", "components", "componentsStamp", "doctor", "epoch", "imported", "plugins", "seq", "settings", "waiting"], chatReads: true, bots: [["Main bot", "main", ["claude"]], ["botling", "manager", ["claude"]], ["Maintainer", "manager", ["claude"]]], chatKeys: ["botId", "decorations", "heads", "live", "messages", "pendingFiles", "pluginData", "routines", "running", "runs"], chatBot: "<uuid>", plugins: ["ccb-components", "ccb-core"], waiting: { items: [], doing: {} }, imported: null } },
@@ -674,7 +672,7 @@ describe("retiring the PipelineRunner ledger at boot", () => {
     const lines = core.bot(PROJECT).lines();
     expect(lines.filter(line => line.moveNotice?.startsWith("retired-pipeline:"))).toHaveLength(3);
     expect(lines.filter(line => line.moveNotice === retired(runningId))).toEqual([expect.objectContaining(prior)]);
-    expect(lines.find(line => line.moveNotice === retired(cancellingId))?.text).toMatch(/stopped.*\/workflow/);
+    expect(lines.find(line => line.moveNotice === retired(cancellingId))?.text).toMatch(/stopped during an app upgrade\.$/);
     const chat = readFileSync(join(dir, "projects", PROJECT, "chat.json"), "utf8");
     expect(chat).toContain(retired(cancellingId));
     expect(chat).not.toContain("private goal");

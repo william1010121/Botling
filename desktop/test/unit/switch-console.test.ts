@@ -3,7 +3,7 @@ import { recordSwitchConsole } from "../../src/main/switch-console";
 
 const shell = { url: "app://botling/index.html", parent: null };
 const native = { url: "botling-chat://chat/chat.html?nativeHost=1", parent: null };
-const child = { url: "botling-chat://chat/chat.html?workflow", parent: shell };
+const child = { url: "botling-chat://chat/chat.html?passiveChat=1", parent: shell };
 const plugin = { url: "botling-card://page/plugin.html", parent: shell };
 const nested = { url: child.url, parent: plugin };
 const web = { url: "https://example.com/", parent: null };

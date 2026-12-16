@@ -15,7 +15,6 @@ import { inputTrace } from "../input-trace";
 import "./shim";
 import "./component-frames";
 import "./composer-bar";
-import { syncWorkflowDefault } from "./composer-transport";
 import { installInputRecovery } from "./input-focus";
 import "../../../../Web/src/main";
 import { installEscapeStop } from "./escape-stop";
@@ -24,7 +23,7 @@ import { t } from "../../../../Web/src/i18n";
 import { EditorView } from "@codemirror/view";
 import type { FrameExtras } from "../payload";
 import { WEB } from "./protocol";
-import { WORKFLOW_PARENT_CHAT_QUERY } from "../../editor-host-wire";
+import { PASSIVE_CHAT_QUERY } from "../../editor-host-wire";
 import { toShell, fromShell, onTransportDisconnect, nativeChat, installNativeShellCommands, setShortcutBindings } from "./transport";
 import { setMediaSource } from "../../../../Web/src/markdown";
 import { goneProbeURL, localMediaSource } from "../../contract/attachment-url";
@@ -32,7 +31,6 @@ import { installDeletedMedia, setGoneProbe } from "../../../../Web/src/media-gon
 import { applyPatch } from "../../../../Web/src/patch";
 import { setComponentTokens } from "../../../../Web/src/component-tokens";
 import type { ChatState } from "../../../../Web/src/types";
-import { WorkflowDock } from "../../../../Web/src/workflow-card";
 import { keepDraft, keptDrafts, pageDraftStore } from "./draft-keep";
 import board from "../../../builtin-plugins/botling.board/package.json";
 
@@ -109,9 +107,6 @@ function decorate(extras: FrameExtras) {
 // ---------------------------------------------------------------------------------------------
 
 onTransportDisconnect(() => window.ccb?.previewReply());
-// Render in the chat document so the persistent toolbar never occludes the native editor.
-const workflowDock = WEB ? null : new WorkflowDock(document.body);
-onTransportDisconnect(() => workflowDock?.show("", []));
 let stateRevision = 0;
 let receivedRevision = 0;
 let receivedState: ChatState | null = null;
@@ -137,9 +132,7 @@ fromShell(message => {
     inputTrace()?.mark("frame.early.snapshot", () => ({ early, ...inputTrace()!.snapshot() }));
     // The chat the page draws, before it draws it (its local pictures are asked for as this bot's).
     shownChat = state.botID;
-    syncWorkflowDefault(state.botID, state.workflowEnabled ? state.workflowDefaultEngine : undefined);
     window.ccb.setState(state, packet.switchTrace);
-    workflowDock?.show(state.botID, state.workflowDock ?? []);
     inputTrace()?.mark("frame.state.applied", () => inputTrace()!.snapshot());
     if (early) keepTyped(early);
     // Which chat the page shows (the input box keeps a draft per chat, so typing before the first
@@ -220,7 +213,7 @@ function keepTyped(early: { text: string; cursor: number }) {
   inputTrace()?.mark("frame.keepTyped.after", () => inputTrace()!.snapshot());
 }
 
-const passiveChat = location.search === `?${WORKFLOW_PARENT_CHAT_QUERY}`;
+const passiveChat = location.search === `?${PASSIVE_CHAT_QUERY}`;
 const takeFocusBack = nativeChat || passiveChat ? () => false : installInputRecovery(composerView, toShell);
 
 nativeChat?.subscribe(packet => {

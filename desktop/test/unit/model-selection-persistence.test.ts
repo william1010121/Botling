@@ -231,33 +231,30 @@ it("a steered message moves the reply's mark to the mode it was sent with", asyn
   } finally { await bot.shutdown({ tidy: false }); }
 });
 
-it.each(["readOnly", "planning", "planningHead", "harmlessHead"] as const)("leaves the rule out while %s and says why", async condition => {
+it.each(["readOnly", "harmlessHead"] as const)("leaves the rule out while %s and says why", async condition => {
   const { make } = graphicBot(`graphic-${condition}`, "claude", { graphicMode: true });
   const bot = make();
   const head = fake<AgentHead>({ running: true });
   try {
     if (condition === "readOnly") bot.recordsBook.readOnly = true;
-    if (condition === "planning") bot.profile.workflow = { startedAt: 1, review: { state: "planning" } };
-    if (condition === "planningHead" || condition === "harmlessHead") bot.headRun.attach(head);
-    if (condition === "planningHead") bot.headRun["planningHead"] = head;
-    if (condition === "harmlessHead") bot.headRun["harmlessHead"] = head;
-    const reason = condition === "readOnly" ? "readOnly" : condition === "harmlessHead" ? "unsupported" : "planning";
+    if (condition === "harmlessHead") {
+      bot.headRun.attach(head);
+      bot.headRun["harmlessHead"] = head;
+    }
+    const reason = condition === "readOnly" ? "readOnly" : "unsupported";
     expect(bot.headRun.htmlBlocked).toBe(reason);
     expect(bot.compose(bot.newTurn("user", "Compare these", null), false)).not.toContain(KIT);
-    if (condition === "readOnly" || condition === "planning") {
+    if (condition === "readOnly") {
       const view = bot.view();
       expect(view.graphicModeBlocked).toBe(reason);
-      // Read-only changes nothing, so it offers no switch; otherwise an on mode can still be turned off.
-      if (condition === "readOnly") expect(view).not.toHaveProperty("graphicMode");
-      else expect(view.graphicMode).toBe(true);
-    }
-    if (condition === "readOnly") {
+      // Read-only changes nothing, so it offers no switch.
+      expect(view).not.toHaveProperty("graphicMode");
       expect(() => bot.configure({ graphicMode: false })).toThrow("Read-only");
       return;
     }
     bot.configure({ graphicMode: false });
     expect(bot.settingsView().graphicMode).toBe(false);
-    expect(() => bot.configure({ graphicMode: true })).toThrow(condition === "harmlessHead" ? "no html_render" : "Workflow plan");
+    expect(() => bot.configure({ graphicMode: true })).toThrow("no html_render");
     expect(bot.settingsView().graphicMode).toBe(false);
   } finally {
     bot.recordsBook.readOnly = false;

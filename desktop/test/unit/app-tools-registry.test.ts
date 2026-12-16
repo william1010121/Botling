@@ -66,7 +66,6 @@ describe("app tools, byte for byte", () => {
       expect(workerPreview.description.includes("offloaded PNG")).toBe(engine === "agy");
       expect(workerPreview.description.includes("tools.html_preview")).toBe(engine === "codex");
       expect(previewOf(engine)).toContain("before html_render");
-      expect(appTools(engine, { workflow: true, workflowPlanning: true }).some(tool => tool.name === name || tool.name === preview)).toBe(false);
     }
     const cwd = mkdtempSync(join(tmpdir(), "botling-visual-tools-"));
     dirs.push(cwd);
@@ -176,7 +175,7 @@ describe("app tools, byte for byte", () => {
   });
   it("omits retired pipeline tools from every provider and role", () => {
     for (const engine of ["claude", "agy", "codex"] as const) {
-      for (const tools of [appTools(engine), appTools(engine, { workflow: true }), workerAppTools(engine)]) {
+      for (const tools of [appTools(engine), workerAppTools(engine)]) {
         expect(tools.some(tool => tool.name.startsWith("app_pipeline_"))).toBe(false);
       }
     }

@@ -43,9 +43,8 @@ function StateMark({ state, viewed }: { state: RailWorkerItem["state"]; viewed: 
 function WorkerItem({ item, now, lang, actions }: { item: RailWorkerItem; now: number; lang: string | null; actions: RailWorkerActions }) {
   const w = railWords(lang);
   const step = item.row.title || "Worker";
-  const workflow = item.subBot?.workflow && item.row.group?.title === item.subBot.name ? item.subBot : null;
-  const subBot = workflow ? null : item.subBot;
-  const name = workflow ? `${workflow.name} › ${step}` : step;
+  const subBot = item.subBot;
+  const name = step;
   const state = railStateWord(item, lang);
   const time = railWorkerTime(item, now, lang);
   const waiting = item.state === "running" && !!item.row.waitingOn;
@@ -100,8 +99,7 @@ function JobItem({ job, now, lang, actions }: { job: RailJob; now: number; lang:
   const state = railJobState(job);
   const meta = railJobMeta(job, now, lang);
   const parts = railJobParts(job, now, lang);
-  const workflowJob = job.subBot?.workflow && job.title === job.subBot.name;
-  const subBot = workflowJob ? null : job.subBot;
+  const subBot = job.subBot;
   // Its state is not a class: the worker rows' state colours (green "Done", red "Failed") are not its second line's.
   const classes = ["rail-wk-row", "rail-wk-job", job.open ? "open" : "", job.selected ? "selected" : ""].filter(Boolean).join(" ");
   return (
@@ -128,8 +126,7 @@ function JobItem({ job, now, lang, actions }: { job: RailJob; now: number; lang:
       </div>
       {job.open && (
         <div className="rail-wk-members">
-          {/* The workflow name is already in the job header. */}
-          {job.shown.map((item) => <WorkerItem key={item.row.id} item={workflowJob ? { ...item, subBot: null } : item} now={now} lang={lang} actions={actions} />)}
+          {job.shown.map((item) => <WorkerItem key={item.row.id} item={item} now={now} lang={lang} actions={actions} />)}
           <More more={job.more} showingAll={job.showingAll} label={w.moreLabel(job.title, job.more)} onClick={() => actions.onAll(job.key)} lang={lang} />
         </div>
       )}

@@ -97,12 +97,11 @@ it.each([false, true])("only the primary frame drives shared chrome and report s
   } finally { await view.unmount(); }
 });
 
-it.each([false, true])("passes the bot's graphic mode and still offers /workflow (%s)", async graphicMode => {
+it.each([false, true])("passes the bot's graphic mode (%s)", async graphicMode => {
   const view = await mount(false, { ...parent, graphicMode });
   try {
     await act(async () => { view.deliver({ botling: "action", action: { type: "ready" } }); });
     const packet = view.posted.find(message => message.botling === "state");
     expect(packet?.state.graphicMode).toBe(graphicMode);
-    expect(packet?.state.workflowEnabled).toBe(true);
   } finally { await view.unmount(); }
 });

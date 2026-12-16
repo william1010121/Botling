@@ -65,7 +65,7 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
     // Commands added after the base are left out of the hash and checked on their own (N2: `slot.result`, a read).
     const added: Record<string, string> = {
       "slot.result": "read", "card.redo": "manage", "skills.view": "admin", "skills.setBot": "admin", "skills.common": "admin", "skills.apply": "admin",
-      "externalMcp.view": "admin", "externalMcp.setBot": "admin", "subbot.discuss": "manage", "workflow.start": "machine", "workflow.control": "machine",
+      "externalMcp.view": "admin", "externalMcp.setBot": "admin", "subbot.discuss": "manage",
       "tabs.list": "read", "tabs.bind": "manage",
       // 2026-12-10: the narrow bot-switch reads and the inline chart read (reads, like chat.snapshot).
       "chat.open": "read", "chat.meta": "read", "chat.htmlRender": "read",

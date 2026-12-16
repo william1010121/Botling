@@ -49,7 +49,7 @@ afterEach(() => {
 const documentPath = (dir: string, id: string) => join(dir, `html-render-${id}.json`);
 const markup = (html: string | null) => html === null ? null : Buffer.from(html, "base64").toString("utf8");
 
-it.each(["worker", "read-only", "planning", "closed", "different head", "tidy", "active"] as const)(
+it.each(["worker", "read-only", "closed", "different head", "tidy", "active"] as const)(
   "checks HTML attachment authorization for a %s turn",
   async condition => {
     const directory = folder();
@@ -64,7 +64,6 @@ it.each(["worker", "read-only", "planning", "closed", "different head", "tidy", 
     const owner = fake<Bot>({ store: fake<Bot["store"]>({ directory }) });
     const subject = new BotHead(host, fake<BotContext>({ owner, options: fake<BotOptions>({}) }));
     subject.attach(head);
-    if (condition === "planning") subject["planningHead"] = head;
     const caller: ToolCaller = condition === "worker" ? "worker" : "coordinator";
     const outcome = subject["botTool"](head, "html_render", args, caller);
     if (condition === "active") {

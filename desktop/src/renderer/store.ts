@@ -1,5 +1,4 @@
 import { switchClock, switchPerf, type SwitchTrace } from "../../../Web/src/switch-perf";
-import { workflowViewKey } from "./workflow-view";
 // The workspace as the renderer knows it: every bot (for the left column) and the chat of the bot
 // on screen, from a snapshot plus the events after it. Events carry the core's epoch and a
 // gapless seq; a new epoch (the core restarted) or a gap means the view may be wrong, so the store
@@ -91,12 +90,10 @@ export class WorkspaceStore {
 
   getChatView = (): ChatRenderView => {
     const view = this.view, previous = this.chatView;
-    // This chat's workflow cards also depend on their coordinators' live state.
     const bots = previous && previous.bots.length === view.bots.length && previous.bots.every((old, index) => {
       const bot = view.bots[index];
       return old.id === bot.id && (bot.id === view.chat?.botId ? old === bot || chatBotKey(old) === chatBotKey(bot)
-        : old.name === bot.name && old.avatar === bot.avatar && old.role === bot.role &&
-          (bot.parent !== view.chat?.botId || !bot.workflow || old === bot || workflowViewKey(old) === workflowViewKey(bot)));
+        : old.name === bot.name && old.avatar === bot.avatar && old.role === bot.role);
     }) ? previous.bots : view.bots;
     if (previous && previous.chat === view.chat && previous.subagent === view.subagent
       && previous.settings === view.settings && previous.libraryVersion === this.libraryVersion

@@ -457,18 +457,17 @@ describe("review probes (bot/compact-ui-chat)", () => {
 
 });
 
-it("replaces the workflow picker, shares the per-bot save with the slash command and never sends it", async () => {
+it("shares the per-bot graphic mode save with the slash command and never sends it", async () => {
   setLanguage("zh-Hant");
   const send = vi.fn(async () => {});
   const { writes } = host({ send });
   const composer = new Composer(document.body);
-  const state = fake<ChatState>({ botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, workflowEnabled: true, graphicMode: false });
+  const state = fake<ChatState>({ botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, graphicMode: false });
   const style = document.createElement("style");
   style.textContent = readChatCss();
   document.head.append(style);
   try {
     composer.update(state);
-    expect(document.querySelector(".workflow-model")).toBeNull();
     const toggle = document.querySelector<HTMLButtonElement>(".graphic-mode")!;
     expect(toggle.title).toBe("圖文模式：關 · 點一下開啟\n只套用這個 bot · 也可輸入 /show-me-only-chart");
     expect(getComputedStyle(toggle).display).toBe("inline-flex");
@@ -546,26 +545,26 @@ it("lets a blocked graphic mode be turned off, says why it cannot turn on, and r
     return settings({ graphicMode: change.graphicMode });
   } });
   const composer = new Composer(document.body);
-  const state = fake<ChatState>({ botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, graphicMode: true, graphicModeBlocked: "planning" });
+  const state = fake<ChatState>({ botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, graphicMode: true, graphicModeBlocked: "unsupported" });
   const status = () => document.querySelector(".composer-submission-status")?.textContent;
-  const planning = "Workflow 計畫核准後才能開啟圖文模式";
+  const blocked = "無法使用圖文模式：這個 bot 的引擎工作階段沒有 html_render";
   try {
     composer.update(state);
     const toggle = document.querySelector<HTMLButtonElement>(".graphic-mode")!;
     expect(toggle.disabled).toBe(false);
-    expect(toggle.title).toContain(planning);
+    expect(toggle.title).toContain(blocked);
     toggle.click();
     await flush();
     expect(writes).toEqual([{ graphicMode: false }]);
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     expect(toggle.disabled).toBe(true);
-    expect(toggle.title).toBe(planning);
+    expect(toggle.title).toBe(blocked);
     composer.setText("/show-me-only-chart");
     composer.submit();
     await flush();
     expect(writes).toHaveLength(1);
     expect(send).not.toHaveBeenCalled();
-    expect(status()).toBe(planning);
+    expect(status()).toBe(blocked);
     composer.setText("");
     composer.update({ ...state, graphicMode: false, graphicModeBlocked: undefined });
     expect(toggle.disabled).toBe(false);

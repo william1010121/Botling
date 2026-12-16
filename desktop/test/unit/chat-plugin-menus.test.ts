@@ -28,7 +28,7 @@ import { parseFeManifest } from "../../src/renderer/shell/inpage-loader";
 import { reconcileView } from "../../src/renderer/shell/plugin-feed";
 import { desktop } from "../helpers";
 
-// ChatFrame's side effects on the shared chrome are not what these tests look at (workflow-chat-frame.test.ts covers them).
+// ChatFrame's side effects on the shared chrome are not what these tests look at (passive-chat-frame.test.ts covers them).
 vi.mock("../../src/renderer/ComposerBar", async (original) => ({
   ...await original<typeof import("../../src/renderer/ComposerBar")>(), composerBarMessage: vi.fn(),
 }));
