@@ -112,7 +112,12 @@ function harness(agyMode?: "direct" | "workers", copiedResources = false) {
   const call = async <C extends Command>(cmd: C) => await core.handle(cmd, new AbortController().signal) as ResultOf<C["type"]>;
   const send = (text: string, extra: Partial<Pick<Extract<Command, { type: "chat.send" }>, "replyTo" | "to">> = {}) =>
     call({ type: "chat.send", botId: MAIN, text, ...extra });
-  const readings = (): Reading[] => existsSync(wire) ? readFileSync(wire, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+  // The fake child appends lines while the test polls: a line not yet ended by "\n" is left for the next read.
+  const readings = (): Reading[] => {
+    if (!existsSync(wire)) return [];
+    const text = readFileSync(wire, "utf8");
+    return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map(line => JSON.parse(line));
+  };
   const done = async (turnId: string | null) => {
     expect(turnId).toBeTruthy();
     return until(() => events.find(event => event.type === "turn.finished" && event.turnId === turnId),
