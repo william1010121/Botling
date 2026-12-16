@@ -15,7 +15,6 @@ import { subBotClosedNotice } from "../agent-relay";
 import { Bot } from "../bot";
 import { type Engine } from "../heads";
 import { Layout, projectProfile, type BotProfile } from "../store/workspace";
-import { type WorkflowCoordinator } from "../../contract/workflow";
 import { DISCUSSION_NAME, DISCUSSION_TEXT, deleteDiscussionFiles } from "../discussion";
 import { handoffFile, progressFile, progressStatus, runHandoff, fallbackHandoff, subBotFirstMessage, subBotDirectFirstMessage, directSubBotEngine, SUB_BOT_WAIT_MS, safeToken, subBotEngine, wrapUpMessage } from "../sub-bots";
 
@@ -126,7 +125,7 @@ export class CoreSubBots {
   async removeSubBotRequested(bot: Bot, request: { name: string }): Promise<void> {
     const refuse = (why: string) => { bot.appNotice(`No sub bot was removed: ${why}`); bot.queueNote(noSubBotRemoved(why)); };
     const wanted = request.name.trim().toLowerCase();
-    const sub = this.host.profiles.find((profile) => profile.parent === bot.id && !profile.ephemeral && !profile.workflow && !this.host.removed.has(profile.id) && profile.name.trim().toLowerCase() === wanted);
+    const sub = this.host.profiles.find((profile) => profile.parent === bot.id && !profile.ephemeral && !this.host.removed.has(profile.id) && profile.name.trim().toLowerCase() === wanted);
     if (!sub) return refuse(`you have no sub bot named "${request.name}".`);
     try { await this.host.closeSubBot(sub.id); this.host.log(`sub bot ${sub.name} removed by ${bot.profile.name}`); }
     catch (error) { refuse((error as Error).message); }
@@ -234,8 +233,8 @@ export class CoreSubBots {
     }
     await this.host.removeBot(id, { quiet: true });
     const parent = this.host.removed.has(parentId) ? undefined : this.host.bots.get(parentId);
-    // Discussion rooms close silently. The Workflow card already records the outcome.
-    if (!profile.ephemeral && !profile.workflow) {
+    // Discussion rooms close silently.
+    if (!profile.ephemeral) {
       const words = subBotClosedNotice({ name: profile.name, returned, stopped });
       parent?.appNotice(words, undefined, undefined, { sourceID: id });
       parent?.queueNote(appNote(words));
@@ -269,20 +268,20 @@ export class CoreSubBots {
 
   /** Makes the hidden sub bot: a Bot of its own (head, chat.json, subagents.json) under `parent`, in the same folder, no worktree. */
   makeSubBot(parent: BotProfile, rawName: string, job: string, handoff: string | undefined, engine?: Engine,
-    extras: { plugin?: string; delegation?: "onRequest"; instructions?: string; ephemeral?: boolean; workflow?: BotProfile["workflow"];
-      coordinator?: WorkflowCoordinator; id?: string; tab?: BotProfile["tab"] } = {}): string {
+    extras: { plugin?: string; delegation?: "onRequest"; instructions?: string; ephemeral?: boolean;
+      tab?: BotProfile["tab"] } = {}): string {
     const taken = new Set(this.host.profiles.filter((profile) => profile.parent === parent.id).map((profile) => profile.name.toLowerCase()));
     let name = botName(rawName) || "Sub bot";
     for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${botName(rawName) || "Sub bot"} ${n}`;
-    const id = extras.id ?? randomUUID().toUpperCase();
-    if (!extras.workflow) mkdirSync(join(parent.folder, ".bot", "sub-bots", id), { recursive: true });
+    const id = randomUUID().toUpperCase();
+    mkdirSync(join(parent.folder, ".bot", "sub-bots", id), { recursive: true });
     this.host.seedEngineDefaults(id);
     // It runs on the engine of the worker it took over (`subBotEngine`), as a single head: the app's defaults would otherwise decide.
-    if (engine) this.host.singleEngine(id, engine, extras.coordinator);
-    const instructionsFile = extras.workflow ? undefined : this.host.writeInstructions(parent.folder, id, true, extras.instructions);
+    if (engine) this.host.singleEngine(id, engine);
+    const instructionsFile = this.host.writeInstructions(parent.folder, id, true, extras.instructions);
     const row = { id, name, folder: parent.folder, avatar: parent.avatar, job, parent: parent.id, createdAt: Date.now(), ...(handoff ? { handoff } : {}),
       ...(extras.plugin ? { plugin: extras.plugin } : {}), ...(extras.delegation ? { delegation: extras.delegation } : {}), ...(instructionsFile ? { instructionsFile } : {}), ...(extras.ephemeral ? { ephemeral: true } : {}),
-      ...(extras.tab ? { tab: extras.tab } : {}), ...(extras.workflow ? { workflow: extras.workflow } : {}) };
+      ...(extras.tab ? { tab: extras.tab } : {}) };
     saveProjectRow(this.host.options.dataDir, row);
     this.host.attach(projectProfile(this.host.options.dataDir, { ...row, folder: folderURLText(parent.folder) }));
     // The project bot's subagent list gains the row.
@@ -293,7 +292,7 @@ export class CoreSubBots {
   /** A sub bot's reply showed: when its progress file says it is done, its project bot hears of it once. */
   subBotReplied(bot: Bot) {
     const sub = bot.profile;
-    if (!sub.parent || sub.tab || sub.ephemeral || sub.workflow || this.subBotsReported.has(sub.id)) return;
+    if (!sub.parent || sub.tab || sub.ephemeral || this.subBotsReported.has(sub.id)) return;
     let status: string | null = null;
     try { status = progressStatus(readFileSync(progressFile(sub.folder, sub.handoff ?? sub.id), "utf8")); } catch { return; }
     if (!status?.startsWith("done")) return;

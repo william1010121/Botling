@@ -1,6 +1,6 @@
 // The one frame of every inline card in the chat (style: chat/08-inline-cards.css). A card is a head (icon, title, status,
 // actions), a body and a foot; its state (idle, pending, running, done, failed, cancelled) is the only thing that picks its
-// colours. Chart, workflow, choices, "enter the arena", schedule and plugin-install cards are all built from `inlineCard`, so
+// colours. Chart, choices, "enter the arena", schedule and plugin-install cards are all built from `inlineCard`, so
 // a new card is a body and a few buttons, not a new look.
 import { t, type Key } from "./i18n";
 
@@ -10,7 +10,6 @@ const svg = (body: string, size = 16, extra = "") => `<svg width="${size}" heigh
 
 /** The icons cards use (24px grid, 2px stroke, like the rest of the chat); the size is the first argument of `icon`. */
 const bodies = {
-  workflow: `<circle cx="5.5" cy="12" r="2.2"/><circle cx="18.5" cy="5.5" r="2.2"/><circle cx="18.5" cy="18.5" r="2.2"/><path d="M7.7 12h3c2.6 0 2.4-6.5 5.6-6.5M7.7 12h3c2.6 0 2.4 6.5 5.6 6.5"/>`,
   chart: `<path d="M4 4v16h16"/><path d="m7.5 15 3.5-4.5 3 2.5 4.5-6"/>`,
   choices: `<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/>`,
   arena: `<path d="m12 19 7-7 3 3-7 7z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18z"/><path d="m2 2 7.5 7.5"/><circle cx="11" cy="11" r="2"/>`,
@@ -105,7 +104,7 @@ function escapeText(text: string): string {
 }
 
 export interface CardSpec {
-  /** Which kind of card, for tests and per-kind tweaks: data-card="workflow". */
+  /** Which kind of card, for tests and per-kind tweaks: data-card="chart". */
   kind: string;
   icon: IconName;
   title: string;

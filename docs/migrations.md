@@ -138,3 +138,12 @@ after saving the notices. A failed read, validation, notice save or cleanup keep
 another startup, and each notice carries a run marker to avoid duplicates after a partial migration.
 A malformed or future-version `pipelines.json` is kept and retried on each boot. Botling logs the
 failure and continues starting normally.
+
+## Workflow mode removal (2026-12-16)
+
+Workflow mode (`/workflow`, the workflow card, the `app_workflow_*` tools) was removed; the code is kept as the tag
+`archive/workflow-2026-12-16`. Nothing on disk is migrated or deleted. A sub bot's `workflow` key in `projects.json`
+is no longer read, so the row loads as a plain sub bot (it is kept on disk). A parent chat line's `workflow` key is
+no longer read either; the line shows as a plain notice with its own text. The cleanup that removed ended workflows
+is gone. A Codex coordinator thread stamped with the project Workflow tool inventory is not resumed: a new thread
+starts and the old id stays in `.previous-threads`.

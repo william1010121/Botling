@@ -9,7 +9,7 @@ const shell = {}, child = {};
 const canNavigate = (url: string, native: boolean, parent: object | null, initiator?: object | null) =>
   allowShellChatNavigation({ navigation: { url, frame: { parent }, initiator }, chatUrl, native, shell });
 
-it("allows only the exact Workflow parent URL or explicit panel query in a native shell", () => {
+it("allows only the exact passive parent-chat URL or explicit panel query in a native shell", () => {
   expect(canNavigate(parentChat, true, shell, shell)).toBe(true);
   expect(canNavigate(`${chatUrl}?panel=plugin/view`, true, shell, shell)).toBe(true);
   for (const url of [chatUrl, `${parentChat}&nativeHost=1`, `${parentChat}#other`, `${chatUrl}?panel`, `${chatUrl}?x=panel=1`]) {

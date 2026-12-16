@@ -93,7 +93,6 @@ export interface WorkerCoreOptions {
   ownerSessionId(): string;
   /** Workers at work at once (absent: no limit). More wait for a slot, listed at work with a line saying so. */
   maxRunning?(): number;
-  workflow?: { group: string; refuseStart(): string | undefined };
   log(line: string): void;
   /** Only the current conversation's workers are listed and take commands (Antigravity); default: all of the member's. */
   sessionScoped?: boolean;
@@ -678,8 +677,6 @@ export class WorkerCore implements WorkerHost {
 
   /** app_handoff: a new worker on `adapter`, its first run started. Throws the refusal (nothing recorded). */
   handoff(kind: WorkerAdapterKind, args: HandoffArgs, startedBy?: StartedBy): Promise<HandoffResult> {
-    const refusal = this.options.workflow?.refuseStart();
-    if (refusal) return Promise.reject(new Error(refusal));
     return this.options.admit ? this.options.admit(kind, args, (by) => this.handoffNow(kind, args, by ?? startedBy)) : this.handoffNow(kind, args, startedBy);
   }
 
@@ -721,7 +718,7 @@ export class WorkerCore implements WorkerHost {
       type: request.type, ownerSessionId: this.options.ownerSessionId(), run: 0, status: "new", report: noReport(), conversationId: null,
       processes: [], createdAt: this.now(), runStartedAt: null, endedAt: null, engineData: { ...(prepared.engineData ?? {}), ...(pick ? { pick } : {}) },
     };
-    const group = this.options.workflow?.group ?? firstText(args.group)?.trim().slice(0, 80);
+    const group = firstText(args.group)?.trim().slice(0, 80);
     if (group) r.group = group;
     // What this handoff's writer resolved to when it was made: continueReportWriter compares the current one with it.
     if (writerChoice) r.engineData.reportWriter = writerChoice;
@@ -917,7 +914,7 @@ export class WorkerCore implements WorkerHost {
   get running(): string[] { return this.runs.running; }
   slotsChanged(): void { this.runs.slotsChanged(); }
   private launch(r: WorkerLedgerRecord, words: string, fresh: boolean, sameRun: boolean) {
-    return this.options.workflow?.refuseStart() ?? this.runs.launch(r, words, fresh, sameRun);
+    return this.runs.launch(r, words, fresh, sameRun);
   }
   private onEvent(id: string, live: Live, event: WorkerEvent) { this.runs.onEvent(id, live, event); }
   private cancelApprovals(r: WorkerLedgerRecord, live: Live) { this.runs.cancelApprovals(r, live); }

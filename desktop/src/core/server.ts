@@ -61,7 +61,6 @@ import { CoreCommands } from "./server/commands";
 import { CorePluginSide } from "./server/plugin-side";
 import { CoreSend } from "./server/send";
 import { CoreEvents } from "./server/events";
-import { safeWorkflowStore, startWorkflowCleanup, stopWorkflowCleanup } from "./server/workflow";
 import { retirePipelines } from "./server/retired-pipelines";
 
 // AppOp, AppAnswer, CoreOptions, ApplyNowCommand and BotMaking live in ./server/options (M7-S70b) and are re-exported here.
@@ -270,12 +269,6 @@ export class Core {
     const appMaintainer = maintainerProfile(options.dataDir, "", this.maintainerId);
     fine.lap("maintainer profile");
     const profiles = [...loaded.profiles, appMaintainer];
-    // Keep unsafe workflow rows on disk so they can be loaded after the store path is restored.
-    const available = profiles.filter(profile => {
-      if (!profile.workflow || safeWorkflowStore(options.dataDir, profile.id)) return true;
-      this.log("A workflow store is unsafe to open.");
-      return false;
-    });
     fine.lap("old main bot chat check");
     marks.lap("usage book, projects, maintainer profile");
     const editorBinding = maintainerEditorBinding(appMaintainer, options.dataDir, options.headConfig, this.maintainerId);
@@ -284,7 +277,7 @@ export class Core {
     // The agent registry, before any bot: the first start adopts every host book (running ones were cut off with the app).
     (this as { agents: AgentRegistry }).agents = new AgentRegistry(new AgentStore(options.dataDir, (line) => this.log(line)));
     if (this.agents.fresh) {
-      try { const adopted = this.agents.adopt(migrationRecords(available)); if (adopted) this.log(`agents.json made from the bots' subagent lists (${adopted})`); }
+      try { const adopted = this.agents.adopt(migrationRecords(profiles)); if (adopted) this.log(`agents.json made from the bots' subagent lists (${adopted})`); }
       catch (error) { this.log(`agents.json migration: ${(error as Error).message}`); }
     }
     this.agents.onChange((record, previous) => this.agentChanged(record, previous));
@@ -298,7 +291,7 @@ export class Core {
     // Startup timing: where each Bot's construction went (bot.ts), summed over the bots, with the slowest of each step.
     const buildTally = options.phaseLog ? new PhaseTally() : undefined;
     this.buildTally = buildTally;
-    for (const profile of available) {
+    for (const profile of profiles) {
       const began = performance.now();
       this.newBot(profile);
       this.order.push(profile.id);
@@ -316,7 +309,7 @@ export class Core {
         return profile && !profile.parent && !this.removed.has(id) ? [{ id, name: profile.role === "main" ? "Main bot" : profile.name }] : [];
       }),
       // A project bot's own sub bots answer @ in its chat (its reply's or yours), nowhere else; a /discuss room never does.
-      subBots: () => this.profiles.flatMap((profile) => (profile.parent && !profile.ephemeral && !profile.workflow && !this.removed.has(profile.id) ? [{ id: profile.id, name: profile.name, parent: profile.parent }] : [])),
+      subBots: () => this.profiles.flatMap((profile) => (profile.parent && !profile.ephemeral && !this.removed.has(profile.id) ? [{ id: profile.id, name: profile.name, parent: profile.parent }] : [])),
       bot: (id) => (this.removed.has(id) ? null : this.bots.get(id) ?? null),
       mainBotId: this.mainBotId,
       mentionNote: (text) => this.components.library.mentionNote(text),
@@ -464,7 +457,6 @@ export class Core {
       this.memoryWatch.start();
     }
     marks.lap("memory watch");
-    startWorkflowCleanup(this);
     // The Gemini app connection is always ready: listen on 127.0.0.1 and write the shim and html-mcp.json; a Settings page
     // already open hears once it has (it showed "Starting…").
     void this.coreCommands.outsideMcp.sync()
@@ -710,8 +702,6 @@ export class Core {
 
   async shutdown() {
     stopAgyWorkerMaintenance(this);
-    const cleanup = stopWorkflowCleanup(this);
-    if (cleanup) await cleanup;
     // Re-snapshot synchronously: completion/cancellation after confirmation wins over intent.
     const journal=new RestartJournal(this.options.dataDir);
     if(this.restarting)journal.checkpoint([...this.bots.values()].flatMap(bot=>bot.restartEntries()));

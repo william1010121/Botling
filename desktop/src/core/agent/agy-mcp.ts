@@ -114,7 +114,7 @@ export class AgyMcpBridge {
     const baseTools = delegate && agyWorkerRuntimeEnabled()
       ? appTools('agy', appToolOptions)
       : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy')] : AGY_LOCAL_TOOLS;
-    const directVisualTool = !isWorker && browser && !appToolOptions.workflowPlanning && baseTools === AGY_LOCAL_TOOLS
+    const directVisualTool = !isWorker && browser && baseTools === AGY_LOCAL_TOOLS
       ? AGY_APP_TOOLS.filter(tool => isHtmlVisualTool(tool.name)) : [];
     this.tools = [...baseTools, ...directVisualTool, ...tabMcpTools(extraTools, isWorker)];
     this.base = realpathSync(cwd);

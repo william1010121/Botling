@@ -7,8 +7,8 @@
 // chat page draws the header and the corner grip itself (chat-frame/float-chrome.ts), since the chat is a native view
 // and nothing of this page can sit over it.
 
-export type FloatPlace = "note" | "browser" | "preview" | "workflow" | "tab";
-export const FLOAT_PLACES: readonly FloatPlace[] = ["note", "browser", "preview", "workflow", "tab"];
+export type FloatPlace = "note" | "browser" | "preview" | "tab";
+export const FLOAT_PLACES: readonly FloatPlace[] = ["note", "browser", "preview", "tab"];
 export type Corner = "tl" | "tr" | "bl" | "br";
 const CORNERS: readonly Corner[] = ["tl", "tr", "bl", "br"];
 /** A box inside the place's area (the Note, the page, the preview), in its CSS px from its top left. */
@@ -38,7 +38,7 @@ export const FLOAT_KEY = "botling.floatingChat";
 
 export function defaultMemory(): FloatMemory {
   const place = (): PlaceMemory => ({ panel: null, corner: "br", docked: false });
-  return { note: place(), browser: place(), preview: place(), workflow: place(), tab: place() };
+  return { note: place(), browser: place(), preview: place(), tab: place() };
 }
 
 /** What shows: the strip while closed; open, the floating panel or the chat docked beside. */

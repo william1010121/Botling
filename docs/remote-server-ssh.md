@@ -295,7 +295,7 @@ protocol boundary (CS-03 mutation batch at review).
   `content.find` / `content.open` / `content.file`, every `shell.*`.
 - **`peer` commands.** A `req` carries a contract `Command` (`desktop/src/protocol/messages.ts` `Req`), so the requests
   below are contract commands in their own file (`desktop/src/contract/peer.ts`, spread into `BASE_COMMANDS` in
-  `desktop/src/contract/commands.ts` as `WORKFLOW_COMMANDS` is), classified in `COMMAND_SCOPES`
+  `desktop/src/contract/commands.ts`), classified in `COMMAND_SCOPES`
   (`desktop/src/protocol/scopes.ts`) under a new scope **`peer`** and in `COMMAND_ROUTES`
   (`desktop/src/server/intents/commands.ts`). A peer session's `req` may carry only `peer`-scope commands; a
   `peer`-scope command is refused from every other session (the local window and `botlingd.token` clients included),
@@ -485,8 +485,7 @@ Chromium's viewer), `nosniff`, `no-store`. `SatelliteLinks` is not wired into bo
     (prepare, each send; unreadable settings.json: off) and R-wire stops the links. The routing refuses (throws: the
     link's batch rolls back, the session retries and reads it again) every `peer.*` batch until `open()`, which runs
     after `runtime.start` (every bot built, every adapter bound): no entry is acked for a key nobody follows yet
-    (CS-13). Left out (follow-up): a worker core closed and made again while botlingd runs (a workflow coordinator stopped
-    and resumed, server/workflow.ts) does not follow meanwhile, so entries for its keys are acked unread; its reattached
+    (CS-13). Left out (follow-up): a worker core closed and made again while botlingd runs does not follow meanwhile, so entries for its keys are acked unread; its reattached
     runs ask the status by key, and an `ended` answer keeps the run under way (R12's reconcile waits for the report).
     `peerLink` dials R08's fixed layout `$HOME/.botling/botlingd.sock` and
     `$HOME/.botling/peer.token`, `$HOME` read once per link over the master (absolute, no `..`, no control

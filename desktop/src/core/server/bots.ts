@@ -1,8 +1,7 @@
-import { workflowAwaitingReview, type WorkflowCoordinator } from "../../contract/workflow";
 // M7-S63: `CoreBots` cut out of `Core` (core/server.ts). The bot list and what changes it: `profiles`, `bots`, `order` and `removed`, making a bot
 // (a bot of its own, a plugin's bot), attaching and removing one, the machine a tag names, and the main bot's <new-bot>. What it borrows from `Core` is the narrow
 // `BotsHost` below, used as `this.host.x` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
-import { appNote, botCreated } from "../prompt-arch/notes";
+import { botCreated } from "../prompt-arch/notes";
 import { type BotMaking, type Core } from "../server";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -184,39 +183,22 @@ export class CoreBots {
 
   /** The rows a project bot's subagent list shows for its sub bots: each opens as a chat with an input box. */
   subBotRows(parentId: string): SubagentRowView[] {
-    return this.profiles.filter((profile) => profile.parent === parentId && !this.removed.has(profile.id)).map((profile) => {
-      const workflow = profile.workflow;
-      return {
-        id: profile.id, title: profile.name.slice(0, 400), status: workflow?.outcome ?? "running",
-        head: workflow ? this.bots.get(profile.id)?.engine ?? null : "claude", outputTokens: null,
-        startedAt: workflow?.startedAt ?? profile.createdAt ?? 0, endedAt: workflow?.endedAt ?? null,
-        unsettledAt: null, settled: false, prompt: rowPromptPreview(profile.job ?? ""), subBot: profile.id,
-      };
-    });
+    return this.profiles.filter((profile) => profile.parent === parentId && !this.removed.has(profile.id)).map((profile) => ({
+      id: profile.id, title: profile.name.slice(0, 400), status: "running", head: "claude", outputTokens: null,
+      startedAt: profile.createdAt ?? 0, endedAt: null,
+      unsettledAt: null, settled: false, prompt: rowPromptPreview(profile.job ?? ""), subBot: profile.id,
+    }));
   }
 
-  /** A project bot wakes with progress-file references for sub bots and live status for active workflows. */
+  /** A project bot wakes with progress-file references for its sub bots. */
   subBotNote(profile: BotProfile): string {
     const subs = this.profiles.filter((sub) => sub.parent === profile.id && !sub.ephemeral && !this.removed.has(sub.id));
-    const progress = subBotBriefing(subs.filter((sub) => !sub.workflow).map((sub) => {
+    return subBotBriefing(subs.map((sub) => {
       const file = progressFile(profile.folder, sub.handoff ?? sub.id);
       let status: string | null = null;
       try { status = progressStatus(readFileSync(file, "utf8")); } catch { /* not written yet */ }
       return { name: sub.name, progress: file, working: Boolean(this.bots.get(sub.id)?.view().working), status };
     }), profile.role === "main" ? "Main bot" : profile.name);
-    const workflows = subs.filter((sub) => sub.workflow && sub.workflow.endedAt === undefined).map((sub) => {
-      const bot = this.bots.get(sub.id);
-      const view = bot?.view();
-      const rows = view?.subagentRows ?? [];
-      const count = (status: SubagentRowView["status"]) => rows.filter((row) => row.status === status).length;
-      const last = bot?.lines().findLast((row) => row.role === "bot" && row.text.trim());
-      const status = view?.problem || !view ? "unavailable" : view.working ? "working" : view.approvals ? "needs approval" : "idle";
-      const workers = `${count("running")} running, ${count("completed")} completed, ${count("failed")} failed`;
-      const reference = `${JSON.stringify(botName(sub.name))} (subBotId=${JSON.stringify(sub.id)})`;
-      const confirmation = workflowAwaitingReview(sub.workflow) ? ", waiting for the user to press Start" : "";
-      return `- ${reference} (${status}${confirmation}): ${workers}${last ? `; ${JSON.stringify(firstLine(last.text).slice(0, 200))}` : ""}`;
-    });
-    return [progress, workflows.length ? `${appNote("Active workflows")}\n${workflows.join("\n")}` : ""].filter(Boolean).join("\n\n");
   }
 
   /** The store of the bot kept in `directory`: 2.x's files, or Botling 3's server store (`CoreOptions.botStore`). */
@@ -225,16 +207,10 @@ export class CoreBots {
   }
 
   /** A new bot runs on one engine, as a single head (saved before it is made). */
-  singleEngine(id: string, engine: Engine, coordinator?: WorkflowCoordinator) {
+  singleEngine(id: string, engine: Engine) {
     const store = this.storeOf(Layout.bot(this.host.options.dataDir, id));
     store.saveSetting("heads", headsJSON(singleHead(engine)));
     store.saveSetting("engine", engine);
-    if (coordinator) {
-      const fields = { claude: "model", codex: "codexModel", agy: "agyModel" } as const;
-      store.saveSetting(fields[engine], coordinator.model ?? undefined);
-      store.saveSetting("efforts", coordinator.effort ? { [engine]: coordinator.effort } : undefined);
-      store.saveSetting("effort", undefined);
-    }
   }
 
   /** The app's engine defaults saved into a new bot's bot.json before it is made (`seedEngineDefaults`). */

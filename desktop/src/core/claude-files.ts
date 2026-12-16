@@ -1,5 +1,4 @@
 // Where Claude Code keeps its files (1.x's ClaudeCodeFiles.swift): the config and project folder names.
-import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -15,12 +14,3 @@ export function projectFolderName(folder: string): string {
   return resolve(folder).replace(/[^A-Za-z0-9]/g, "-");
 }
 
-/** The current Claude launch can open this session in its own project directory. */
-export function hasClaudeTranscript(cwd: string, sessionId: string, env?: NodeJS.ProcessEnv): boolean {
-  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId)) return false;
-  try {
-    const file = join(claudeConfigFolder(env), "projects", projectFolderName(realpathSync.native(cwd)), sessionId.toLowerCase() + ".jsonl");
-    const transcript = lstatSync(file);
-    return transcript.isFile() && transcript.size > 0;
-  } catch { return false; }
-}
