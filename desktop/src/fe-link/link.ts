@@ -313,7 +313,11 @@ export class FeLink {
 
   private onFrame(session: Session, frame: string | Uint8Array): void {
     this.armDead(session);
-    const decoded = decodeWireFrame(frame, "server", { local: this.local });
+    let decoded = decodeWireFrame(frame, "server", { local: this.local });
+    if (!decoded.ok && decoded.reason === "malformed" && this.options.tolerate) {
+      const taken = this.options.tolerate(frame, decoded.detail);
+      if (taken) decoded = { ok: true, message: taken };
+    }
     if (!decoded.ok) {
       this.send(session, { t: "bye", reason: decoded.bye.reason, detail: decoded.detail });
       this.endSession(session, decoded.detail);
