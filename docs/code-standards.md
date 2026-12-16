@@ -111,10 +111,6 @@ Check: For a change of this kind the reviewer diffs the removed lines of the old
 Why: A component page over the editor wire's 200 000-character cap was refused and its frame stayed a blank box (2026-11-20, `fcf9b4fd9`); a plugin page too large to hand over stayed at the loading text with no error (2026-12-08, `48d6a8b6e`); the phone's `bots.list` over one 192 KiB frame was answered `too_large` and the page showed an empty bot list with no reason (2026-12-16, `1468ac6d0`). The size half of L-029 (test the largest real input) is held by CS-10 and is not repeated here.
 Check: For a change that hands a page, list or payload to another process or frame, the reviewer finds a test that makes the hand-over fail once (refused, too large, lost) and asserts the visible result: a reason the user can read, or a retry that then succeeds. A blank, a spinner that never ends, or an empty list that looks like real data is a finding.
 
-## CS-23 · A test that depends on a fact of the machine it runs on (temp-root and socket-path length, platform, shell, what jsdom lacks) pins or stubs that fact instead of reading it, and a test changed to pass on one runner is checked for the others before it is committed   (from L-024, proposed 2026-12-17)
-Why: The botlingd harness's temp root was changed three times in one night because each real-path fix put sockets over the 103-byte macOS limit, and the zsh fold hid a `shell()` regression on Linux (2026-11-19, `507174003`, `315cbbf1b`); the Antigravity fixture test selected Windows although the runtime launches the shebang directly (2026-11-26, `8ce858d70`); the composer history test ran CodeMirror's arrow keys in jsdom, which has no range rects, left unhandled errors, and its fix then made three asserts stale (2026-12-16, `1f0124c7e`, `d9465b5cf`).
-Check: For a new or changed test the reviewer lists what it takes from the machine (temp folder and its length, `process.platform`, the shell, a DOM API jsdom does not implement, the clock) and finds each pinned or stubbed in the test; a fix made for one runner names the other runners it was checked for (macOS, Linux, Windows; jsdom and a real browser).
-
 Format of a rule:
 
 ```markdown
@@ -354,7 +350,6 @@ script is re-evaluated from the date the script took over.
 | CS-19 a speed shortcut names what it leaves out and a test changes that state | reviewer reads the note's list and the test for each item | 2026-12-26 | [review] |
 | CS-20 a rewritten flow keeps or names every guard and clean-up step it replaces | reviewer diffs the removed lines and finds each one's new home | 2026-12-29 | [review] |
 | CS-22 a refused or lost hand-over shows a reason or retries, never a blank | reviewer reads the fail-once test and its visible result (whether an empty or loading view hides a lost hand-over is not visible in the text) | 2026-12-31 | [review] |
-| CS-23 a test pins the runner facts it depends on and a one-runner fix is checked on the others | reviewer lists the machine facts the test reads (which fact a test leans on shows only when another runner runs it, not in its text) | 2026-12-31 | [review] |
 <!-- /rules -->
 
 ### Structure rules and the checks that hold them
