@@ -71,6 +71,7 @@ main>.bar { padding: 0 18px; gap: 6px; }
 .meta .id { font-size: 13px; color: var(--text); font-weight: 600; }
 .topic { min-width: 0; max-width: 235px; justify-content: start; height: 28px; padding: 0 5px; gap: 4px; margin-left: -4px; }
 .topic svg { color: var(--muted); }
+.meta .title-edit { color: var(--text); font-weight: 600; }
 .meta .parent,.parent { color: var(--muted); padding: 4px 6px; font-size: 12px; white-space: nowrap; gap: 4px; }
 .parent b { color: var(--link); font-weight: 600; }
 .statepick { height: 28px; padding: 0 7px; gap: 5px; border: 1px solid var(--border); border-radius: 9px; flex: none; }

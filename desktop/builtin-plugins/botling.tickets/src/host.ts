@@ -6,8 +6,9 @@ import { sectionLabel } from "./model";
 import { CARD_NAME } from "./report-md";
 import {
   askQuestion, askSchema, claimDelivery, createTicket, finishDelivery, listTickets, readCard, readReport, readReportCard, reopenTicket, setTopic,
-  solveTicket, submissionSchema, topicName, type Ticket,
+  setTitle, solveTicket, submissionSchema, titleText, topicName, type Ticket,
 } from "./store";
+import { Titler, codexTitle } from "./title";
 
 const Bot = z.object({ botId: z.string().min(1).max(64) });
 const Detail = Bot.extend({ id: z.string() });
@@ -99,6 +100,13 @@ export function activate(api: ResearchTicketsApi) {
     return result === "sending" ? ticket : finishDelivery(folder, id, result, requestId);
   }
 
+  // Short titles for the question tree, by Codex's luna (title.ts); without Codex the tree keeps the questions' words.
+  const titler = new Titler(async prompt => {
+    const cli = await api.engines.cli("codex");
+    if (!cli) throw new Error("Codex is not available.");
+    return codexTitle(cli)(prompt);
+  });
+
   api.subscriptions.push(
     api.ui.expose("workerCapacity", async input => {
       const { botId } = Bot.parse(input);
@@ -120,11 +128,17 @@ export function activate(api: ResearchTicketsApi) {
         catch { /* the row stays as read; the next poll tries again */ }
         rows = rows.map(ticket => ticket.id === id ? next : ticket);
       }
+      // Tickets from before titles (or whose title call failed before a restart) get one while they are shown.
+      void titler.want(folder, rows);
       return rows;
     }),
     api.ui.expose("setTopic", async input => {
       const { botId, id, topic } = Detail.extend({ topic: topicName }).parse(input);
       return setTopic(await project(botId), id, topic);
+    }),
+    api.ui.expose("setTitle", async input => {
+      const { botId, id, title } = Detail.extend({ title: titleText }).parse(input);
+      return setTitle(await project(botId), id, title);
     }),
     api.ui.expose("report", async input => {
       const { botId, id } = Detail.parse(input);
@@ -138,6 +152,7 @@ export function activate(api: ResearchTicketsApi) {
       const { botId, submission } = Submit.parse(input);
       const folder = await project(botId);
       const ticket = await createTicket(folder, submission);
+      void titler.want(folder, [ticket]);
       try { return await deliver(botId, folder, ticket.id); }
       catch { return listTickets(folder).find(row => row.id === ticket.id) ?? ticket; }
     }),

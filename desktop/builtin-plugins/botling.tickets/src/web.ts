@@ -1,6 +1,6 @@
 import type { TicketWorkerCapacity } from "../../../plugin-sdk/research-tickets";
 import type { Origin, Ticket } from "./store";
-import { TEXT_LIMIT, TYPES, VIEW, sectionLabel, ticketState } from "./model";
+import { TEXT_LIMIT, TITLE_LIMIT, TYPES, VIEW, sectionLabel, shownTitle, ticketState } from "./model";
 import { menus } from "./menu";
 import { type Place, foldMemory, placeMemory, progressMemory } from "./memory";
 import { tickProgress } from "./progress";
@@ -331,6 +331,27 @@ export function activate(ccb: Ccb) {
         ...Array.from(topicCounts(tickets).keys(), name => option(name, name === ticket.topic, () => void changeTopic(ticket.id, name)))];
     }
 
+    /** The ticket's short title (the model's, or the question's words until it has one); the user's own replaces it for good. */
+    function titleEditor(ticket: Ticket) {
+      const editor = el("div", "line topic-editor");
+      const field = el("input");
+      field.setAttribute("aria-label", "工單標題");
+      field.value = shownTitle(ticket).slice(0, TITLE_LIMIT);
+      field.maxLength = TITLE_LIMIT;
+      function save() {
+        if (field.value.trim()) void changeTitle(ticket.id, field.value.trim());
+        else field.focus();
+      }
+      field.onkeydown = event => {
+        if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
+          event.preventDefault();
+          save();
+        }
+      };
+      editor.append(field, icon("check", "儲存標題", save), icon("xmark", "取消", menu.close));
+      return [heading("變更 " + ticket.id + " 的標題"), editor, el("p", "caption", "原本的問題：" + (ticket.text.length > 200 ? ticket.text.slice(0, 200) + "…" : ticket.text))];
+    }
+
     function drawHeader(ticket?: TicketRow) {
       header.replaceChildren();
       if (tickets.length) {
@@ -345,6 +366,10 @@ export function activate(ccb: Ccb) {
       else {
         const meta = el("div", "meta");
         meta.append(el("span", "label hide-small", "工單"), ident(ticket));
+        const name = button("", null, "topic title-edit");
+        name.append(el("span", "clip", shownTitle(ticket)), svgIcon("pencil"));
+        meta.append(menu.attach(name, "rename", "變更標題", () => titleEditor(ticket)));
+        name.title = "變更標題 · " + shownTitle(ticket) + (ticket.title ? "\n原本的問題：" + ticket.text : "");
         const parent = ticket.parentId, origin = ticket.origin;
         if (parent) {
           const where = !origin ? "" : "q" in origin ? "Q" + origin.q : sectionLabel(origin.section);
@@ -605,6 +630,17 @@ export function activate(ccb: Ccb) {
         if (selected === id) { menu.close(); reveal(); }
         draw();
       }, "無法儲存主題。");
+    }
+
+    function changeTitle(id: string, title: string) {
+      if (selected !== id) return;
+      return mutate(async () => {
+        const updated = await call("setTitle", { id, title }) as Ticket;
+        if (disposed) return;
+        replace(updated);
+        if (selected === id) menu.close();
+        draw();
+      }, "無法儲存標題。");
     }
 
     function solve(id: string) {
