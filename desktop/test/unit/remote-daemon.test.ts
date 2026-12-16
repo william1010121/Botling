@@ -8,7 +8,8 @@
 // Capability boundary, from the frames on the agent's own botlingd socket: its hello names device `remote-v1`; a bot
 // asked (from the device) to read the window's browser is told no window is attached, and botlingd never sends the
 // agent a `shell.*` (or `content.*`) frame; the agent only ever sends session frames (hello, sub, cmd, req, …) and only
-// five reads (the bot list adds pins and colours, `settings.get`, and running workers' last steps, `subagent.view`)
+// six reads (the bot list adds pins and colours, `settings.get`, and running workers' last steps, `subagent.view`; a
+// chart a line names, `chat.htmlRender`)
 // and three actions as commands; a device asking for `admin`, `content.*`, `shell.done`, raw `cmd`/`req` or
 // stop gets `forbidden`, and one riding another op along in a read's or an action's arguments gets `bad_request`, with
 // nothing going to botlingd.
@@ -19,6 +20,9 @@
 // agent releases it before it connects (no dial yet), the receipt is done, and the same key sends nothing again.
 // And a device that sends to a bot no device has read (the agent follows no bot stream yet) still gets the change
 // notice of the reply: the agent follows the bot an action is for once its checks pass.
+// Charts: a chart the bot drew (html_render) is named by its line in `chat.read` and given by `render.get` as botlingd
+// stored it (read by `chat.htmlRender`, by that line); an id no line names is refused with nothing read; after the
+// revocation it is refused too.
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../../../relay/src/config";
@@ -30,7 +34,7 @@ import { DeviceStore, initHost, roomOfKey, sha256hex } from "../../src/remote/de
 import { RemoteGateway } from "../../src/remote/gateway";
 import { HostLink } from "../../src/remote/host-link";
 import { Journal } from "../../src/remote/journal";
-import type { ActionReceipt, RemoteBot, RemoteChat } from "../../src/remote/wire";
+import type { ActionReceipt, RemoteBot, RemoteChat, RemoteRenderDoc } from "../../src/remote/wire";
 import { HostConnection, pair } from "../../web-remote/src/client";
 import { BotlingdProcess, mainBotOf, testRoot } from "../botlingd-harness";
 import { until } from "../helpers";
@@ -88,8 +92,8 @@ function recordingDial(socketPath: string): { dial: Dial; inbound: string[]; out
   return { dial, inbound, outbound, commands, first };
 }
 
-/** The reads and actions the agent may ask botlingd for: five reads, three actions, nothing else. */
-const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer"]);
+/** The reads and actions the agent may ask botlingd for: six reads, three actions, nothing else. */
+const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:chat.htmlRender", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer"]);
 
 /** What the agent may send botlingd: session frames only, never admin, content or shell answers. */
 const AGENT_SENDS = new Set(["hello", "sub", "unsub", "ack", "history", "live.resync", "cmd", "cancel", "req", "ping", "bye"]);
@@ -210,6 +214,8 @@ describe("remote v1 on a real botlingd", () => {
       ["chat.read", { botId: MAIN, cmd: { type: "turn.stop", botId: MAIN } }],
       ["bots.list", { t: "req", cmd: { type: "settings.set" } }],
       ["receipt", { key: "e2e-send-0001", op: "shell.done", req: "r1", ok: true }],
+      ["render.get", { botId: MAIN, id: "a".repeat(64), messageId: question.id }],
+      ["render.get", { botId: MAIN, id: "a".repeat(64), file: "/etc/hosts" }],
       ["chat.send", { botId: MAIN, text: "x", key: "e2e-smuggle-1", type: "turn.stop" }],
       ["chat.choose", { botId: MAIN, messageId: question.id, index: 0, key: "e2e-smuggle-2", cmd: { type: "component.approve" } }],
       ["chat.answer", { botId: MAIN, messageId: question.id, picks: [0], key: "e2e-smuggle-3", via: "desktop" }],
@@ -222,7 +228,26 @@ describe("remote v1 on a real botlingd", () => {
     expect(wire.inbound.filter((type) => type.startsWith("shell.") || type.startsWith("content."))).toEqual([]);
     expect(wire.outbound.filter((type) => !AGENT_SENDS.has(type))).toEqual([]);
     expect(wire.outbound[0]).toBe("hello");
-    // Every read and action the agent asked botlingd for, the whole run: the five reads and the actions the device sent.
+    // A chart the bot drew: its line names it, and the device gets the document botlingd stored, by that line.
+    const chartArgs = { requestId: "phone-chart", title: "Phone chart", height: 220, html: "<svg viewBox='0 0 120 60'><text x='4' y='18'>phone-chart-probe</text></svg>" };
+    expect(await conn.call<ActionReceipt>("chat.send", { botId: MAIN, text: `/apptool html_render ${JSON.stringify(chartArgs)}`, key: "e2e-send-0004" })).toMatchObject({ ok: true, result: { state: "done" } });
+    const charted = await until(async () => {
+      const read = await conn.call<RemoteChat>("chat.read", { botId: MAIN });
+      return read.ok ? read.result.lines.find((l) => l.role === "bot" && l.renders?.length && l.state === "done") ?? null : null;
+    }, { timeout: 60_000, every: 300, what: "the chart's line" });
+    expect(charted.renders).toEqual([{ id: expect.stringMatching(/^[a-f0-9]{64}$/), title: "Phone chart", height: 220 }]);
+    const chartId = charted.renders![0]!.id;
+    const htmlReadsBefore = wire.commands.filter((command) => command === "req:chat.htmlRender").length;
+    const chart = await conn.call<RemoteRenderDoc>("render.get", { botId: MAIN, id: chartId });
+    expect(chart.ok, JSON.stringify(chart).slice(0, 300)).toBe(true);
+    expect(chart.ok && chart.result.html).toContain("phone-chart-probe");
+    expect(chart.ok && chart.result.html).toMatch(/^<!doctype html><html><head><meta charset="utf-8">\n<meta name="viewport"[^>]*>\n<meta http-equiv="Content-Security-Policy" content="default-src 'none';/);
+    expect(wire.commands.filter((command) => command === "req:chat.htmlRender").length).toBe(htmlReadsBefore + 1);
+    expect(await conn.call("render.get", { botId: MAIN, id: "f".repeat(64) })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await conn.call("render.get", { botId: MAIN, id: "../chat.json" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    expect(wire.commands.filter((command) => command === "req:chat.htmlRender").length).toBe(htmlReadsBefore + 1);
+
+    // Every read and action the agent asked botlingd for, the whole run: the six reads and the actions the device sent.
     expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
     expect([...new Set(wire.commands.filter((command) => command.startsWith("cmd:")))].sort()).toEqual(["cmd:chat.choose", "cmd:chat.send"]);
 
@@ -230,6 +255,7 @@ describe("remote v1 on a real botlingd", () => {
     new DeviceStore(stateDir).revoke(pairing.deviceId);
     await until(() => conn.connState === "revoked", { timeout: 10_000, what: "revoked" });
     expect(await conn.call("bots.list")).toMatchObject({ ok: false, error: { code: "revoked" } });
+    expect(await gateway.call(pairing.deviceId, "render.get", { botId: MAIN, id: chartId })).toMatchObject({ ok: false, error: { code: "revoked" } });
   }, 180_000);
 
   it("delivers an action in flight when the agent stopped once after a restart, and keeps its decision locked until then", async () => {

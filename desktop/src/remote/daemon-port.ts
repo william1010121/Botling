@@ -1,9 +1,10 @@
 // Remote v1 (docs/remote-v1.md): the host agent's link to the running botlingd, over botlingd's own local socket and
 // token (0600, same user), through the front-end link (src/fe-link) as any local front end does. Its hello names device
 // `remote-v1`, never `desktop`, so botlingd never takes it for the window (no `shell.*` asks reach it) and its commands
-// carry their own slot origin. It sends only what the gateway asks: reads (`chat.snapshot` for the bot list,
-// `waiting.list`, `chat.open`, and for the phone's bot list `settings.get` (pins, face colours) and `subagent.view` (a
-// running worker's last step)) as `req`, and three actions (`chat.send`, `chat.choose`, `chat.answer`) as slots in
+// carry their own slot origin. It sends only what the gateway asks: six reads (`chat.snapshot` for the bot list,
+// `waiting.list`, `chat.open`, `chat.htmlRender` for one chart a line names, and for the phone's bot list `settings.get`
+// (pins, face colours) and `subagent.view` (a running worker's last step)) as `req`, and three actions (`chat.send`,
+// `chat.choose`, `chat.answer`) as slots in
 // its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. It reads the outbox
 // as stored before it connects (`restored`), names each slot the moment the outbox holds it (`act`'s `stored`), and
 // drops a slot's item only when the gateway says the journal has its outcome (`release`).
@@ -147,6 +148,12 @@ export class DaemonLink implements DaemonPort {
   async lastStep(botId: string, workerId: string): Promise<string | null> {
     const view = await this.read({ type: "subagent.view", botId, subagentId: workerId }) as { subagent: { steps: Array<{ title: string; queued?: boolean }> } };
     return lastOwnStep(view.subagent.steps);
+  }
+
+  /** A chart's stored HTML by the line that names it (botlingd checks its line, offline policy and size), or null. */
+  async htmlRender(botId: string, messageId: string, renderId: string): Promise<string | null> {
+    const answer = await this.read({ type: "chat.htmlRender", botId, messageId, renderId }) as { html: string | null };
+    return typeof answer.html === "string" ? Buffer.from(answer.html, "base64").toString("utf8") : null;
   }
 
   private async read(cmd: Command): Promise<unknown> {

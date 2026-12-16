@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The chart frame (docs/remote-v1.md): the relay serves it under its own policy (sandbox allow-scripts, nothing fetched,
+     framed only by the page). The page frames it sandboxed too, says it is ready, and writes the one chart it is sent
+     from its parent into it; anything else, or a second message, is ignored. Opened on its own it does nothing. -->
+<script>
+(function () {
+  if (window.parent === window) return;
+  function take(event) {
+    var data = event.data;
+    if (event.source !== window.parent || !data || data.type !== "botling-card" || typeof data.html !== "string") return;
+    removeEventListener("message", take);
+    document.open();
+    document.write(data.html);
+    document.close();
+  }
+  addEventListener("message", take);
+  window.parent.postMessage({ type: "botling-card-ready" }, "*");
+})();
+</script>
+</head>
+<body></body>
+</html>

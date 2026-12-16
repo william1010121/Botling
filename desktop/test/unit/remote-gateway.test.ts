@@ -7,6 +7,9 @@
 // fails only what never reached the outbox, and never resends or unlocks a line by time. Change notices: the bot an
 // action is for is followed only once every check passed (scope, the line, the last-moment device check), and again for
 // the same key asked while its outcome is pending (a resend), never for a refused or settled one.
+// Charts (`render.get`): only a snapshot a line of the bot's chat (in the device's scope, among the lines a read can
+// show) names, read by that line; out of scope, not in the chat, another bot's, a bad id: refused with nothing read; one
+// over a frame is `too_large` (the largest that fits passes); a device revoked while it was read gets nothing.
 import { mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,10 +17,11 @@ import { describe, expect, it } from "vitest";
 import { DeviceStore, sha256hex, type DeviceScope } from "../../src/remote/devices";
 import { RemoteGateway, type CallResult } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
-import { MAX_D_BYTES, MAX_LINE_CHARS, type ActionReceipt, type RemoteChat } from "../../src/remote/wire";
+import { MAX_D_BYTES, MAX_LINE_CHARS, type ActionReceipt, type RemoteChat, type RemoteRenderDoc } from "../../src/remote/wire";
 import { actionPrint } from "../../src/remote/action";
 import { lastOwnStep } from "../../src/remote/daemon-port";
-import { FakeDaemon, fakeBot, gate, line, record } from "../remote-fakes";
+import { FakeDaemon, fakeBot, gate, line, record, renderKey } from "../remote-fakes";
+import { until } from "../helpers";
 
 function setup(scope: DeviceScope = { bots: "*", project: null }, prepare?: (daemon: FakeDaemon, journal: Journal, deviceId: string) => void, now?: () => number) {
   const dir = mkdtempSync(join(tmpdir(), "remote-gw-"));
@@ -593,5 +597,81 @@ describe("remote v1 delivery: receipts in flight and across restarts", () => {
     expect(journal.get(`${device.id}:twice-k-002`)).toMatchObject({ state: "done", slot: "e3-2", replyId: "r-3" });
     expect(daemon.released).toEqual(["e3-1", "e3-2"]);
     expect(daemon.actions).toEqual([]);
+  });
+});
+
+describe("remote v1 charts: render.get", () => {
+  const A = "a".repeat(64);
+  const B = "b".repeat(64);
+  const DOC = "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><svg id=\"probe\"></svg></body></html>";
+  const withCharts = (scope: DeviceScope = { bots: "*", project: null }) => setup(scope, (daemon) => {
+    daemon.chats.set("B1", [...daemon.chats.get("B1")!,
+      line("r1", `Look\n\n<render id="${A}"/>\n\nDone`, { htmlRenders: [{ id: A, title: "Chart", height: 300 }] }),
+      line("p1", "plain")]);
+    daemon.chats.set("B2", [line("r2", "theirs", { htmlRenders: [{ id: B, title: "Other" }] })]);
+    daemon.renders.set(renderKey("B1", "r1", A), DOC);
+    daemon.renders.set(renderKey("B2", "r2", B), DOC);
+  });
+
+  it("names a line's charts in chat.read and gives the one a line names, read by that line", async () => {
+    const { gateway, device, daemon } = withCharts();
+    const lines = (resultOf(await gateway.call(device.id, "chat.read", { botId: "B1" })) as RemoteChat).lines;
+    expect(lines.find((l) => l.id === "r1")).toMatchObject({ text: `Look\n\n<render id="${A}"/>\n\nDone`, renders: [{ id: A, title: "Chart", height: 300 }] });
+    expect(lines.find((l) => l.id === "p1")!.renders).toBeUndefined();
+    expect((resultOf(await gateway.call(device.id, "chat.read", { botId: "B2" })) as RemoteChat).lines[0]!.renders).toEqual([{ id: B, title: "Other", height: null }]);
+    expect(resultOf(await gateway.call(device.id, "render.get", { botId: "B1", id: A }))).toEqual({ botId: "B1", id: A, html: DOC } satisfies RemoteRenderDoc);
+    expect(daemon.renderReads).toEqual([renderKey("B1", "r1", A)]);
+  });
+
+  it("refuses a bot out of scope, an id not in the chat or another bot's, one further back than a read shows, a bad id, extra arguments; reads nothing", async () => {
+    const { gateway, device, daemon } = withCharts({ bots: ["B1"], project: null });
+    expect(await gateway.call(device.id, "render.get", { botId: "B2", id: B })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await gateway.call(device.id, "render.get", { botId: "B1", id: B })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await gateway.call(device.id, "render.get", { botId: "B1", id: "c".repeat(64) })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    for (const args of [{ botId: "B1", id: "../chat" }, { botId: "B1", id: A.toUpperCase() }, { botId: "B1", id: A.slice(1) }, { botId: "B1" },
+      { botId: "B1", id: A, messageId: "r1" }, { botId: "B1", id: A, file: "/etc/passwd" }]) {
+      expect(await gateway.call(device.id, "render.get", args), JSON.stringify(args)).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    }
+    expect(daemon.renderReads).toEqual([]);
+    // Only the lines a read can show (the last 80 that are not dividers): one further back is not given.
+    daemon.chats.set("B1", [line("old", "old", { htmlRenders: [{ id: A, title: "Old" }] }), ...Array.from({ length: 80 }, (_, i) => line(`n${i}`, "x"))]);
+    daemon.renders.set(renderKey("B1", "old", A), DOC);
+    expect(await gateway.call(device.id, "render.get", { botId: "B1", id: A })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(daemon.renderReads).toEqual([]);
+    // Named by a line, but botlingd has no snapshot for it (gone, or refused there): not found.
+    daemon.chats.set("B1", [line("r9", "x", { htmlRenders: [{ id: A, title: "Gone" }] })]);
+    expect(await gateway.call(device.id, "render.get", { botId: "B1", id: A })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(daemon.renderReads).toEqual([renderKey("B1", "r9", A)]);
+  });
+
+  it("gives the largest snapshot that fits one frame (JSON-escaped bytes counted) and refuses one byte more as too_large", async () => {
+    const { gateway, device, daemon } = withCharts();
+    const frameOf = (html: string) => Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result: { botId: "B1", id: A, html } }));
+    const room = MAX_D_BYTES - 1_024 - frameOf("");
+    const ask = async (html: string) => { daemon.renders.set(renderKey("B1", "r1", A), html); return gateway.call(device.id, "render.get", { botId: "B1", id: A }); };
+    const fits = await ask("a".repeat(room));
+    expect(resultOf(fits)).toMatchObject({ html: "a".repeat(room) });
+    expect(frameOf("a".repeat(room))).toBeLessThanOrEqual(MAX_D_BYTES);
+    expect(await ask("a".repeat(room + 1))).toMatchObject({ ok: false, error: { code: "too_large" } });
+    // A quote takes two bytes once escaped, a 字 three: counted as sent, not as characters.
+    expect(resultOf(await ask("\"".repeat(Math.floor(room / 2))))).toMatchObject({ botId: "B1" });
+    expect(await ask("\"".repeat(Math.floor(room / 2) + 1))).toMatchObject({ ok: false, error: { code: "too_large" } });
+    expect(await ask("字".repeat(Math.floor(room / 3) + 1))).toMatchObject({ ok: false, error: { code: "too_large" } });
+  });
+
+  it("gives nothing to a device revoked before, or while its snapshot was being read", async () => {
+    const { dir, gateway, device, daemon } = withCharts();
+    const held = gate();
+    daemon.renderGate = held.wait;
+    const asking = gateway.call(device.id, "render.get", { botId: "B1", id: A });
+    await until(() => daemon.gatedRenders === 1, { what: "the snapshot read waiting" });
+    new DeviceStore(dir).revoke(device.id);
+    held.open();
+    const answer = await asking;
+    expect(answer).toMatchObject({ ok: false, error: { code: "revoked" } });
+    expect(JSON.stringify(answer)).not.toContain("probe");
+    daemon.renderGate = null;
+    expect(await gateway.call(device.id, "render.get", { botId: "B1", id: A })).toMatchObject({ ok: false, error: { code: "revoked" } });
+    expect(daemon.renderReads).toHaveLength(1);
   });
 });

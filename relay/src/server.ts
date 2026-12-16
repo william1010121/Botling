@@ -15,9 +15,17 @@ const PAGE_FILES: Record<string, string> = {
   "app.js": "text/javascript; charset=utf-8",
   "remote.css": "text/css; charset=utf-8",
   "manifest.webmanifest": "application/manifest+json",
+  "card.html": "text/html; charset=utf-8",
 };
 
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/**
+ * The chart frame (web-remote/card.html): a bot's chart is written into it, so it runs that chart's inline styles and
+ * scripts (a srcdoc frame would take the page's own policy, which allows neither). `sandbox allow-scripts` gives it an
+ * opaque origin wherever it is opened (no storage, no cookies, no device token of the page's origin; top level too),
+ * nothing may be fetched, and only the page itself may frame it.
+ */
+const CARD_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 
 const bare = (address: string): string => address.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, "");
 
@@ -55,7 +63,8 @@ export function startRelay(config: RelayConfig): Promise<RelayServer> {
     const type = Object.hasOwn(PAGE_FILES, name) ? PAGE_FILES[name] : undefined;
     if (!config.staticDir || !type) { res.writeHead(404, { "Content-Type": "text/plain" }); res.end(req.method === "HEAD" ? undefined : "Not found"); return; }
     readFile(join(config.staticDir, name)).then((body) => {
-      res.writeHead(200, { "Content-Type": type, "Content-Security-Policy": CSP, "X-Frame-Options": "DENY" });
+      const card = name === "card.html";
+      res.writeHead(200, { "Content-Type": type, "Content-Security-Policy": card ? CARD_CSP : CSP, "X-Frame-Options": card ? "SAMEORIGIN" : "DENY" });
       res.end(req.method === "HEAD" ? undefined : body);
     }, () => { res.writeHead(404, { "Content-Type": "text/plain" }); res.end("Not found"); });
   });

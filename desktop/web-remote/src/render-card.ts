@@ -1,0 +1,234 @@
+// Charts a bot drew in its chat (html_render) on the Remote v1 page (docs/remote-v1.md). A bot line names its charts
+// (`renders`); each goes where the line has its `<render id="…"/>` line (outside a ``` fence), the rest above the text,
+// as the desktop chat places them (Web/src/html-render-placement.ts).
+//
+// A chart is the bot's own HTML, so it never enters this page: it is written into a sandboxed frame (`allow-scripts`,
+// never `allow-same-origin`: an opaque origin, away from this page's storage and device tokens) that loads the relay's
+// card.html. A srcdoc frame would take this page's own policy (`style-src 'self'`, `script-src 'self'`), which blocks
+// the chart's inline styles and scripts; card.html has its own (relay/src/server.ts). The frame says it is ready, the page
+// sends the chart's document, and its height comes back from the chart's own measuring script (as on the desktop), first
+// the height the bot asked for. The desktop's dark theme variables are set ahead of the chart's own styles.
+//
+// A chart is read only when its card comes near the chat's scroll box (an IntersectionObserver), once per chart (a
+// rebuilt line or an open chat again uses the copy kept, a few dozen at most). One too large for a relay frame, or no
+// longer on the host, says to look at it on the computer; any other failure offers to try again.
+import { HTML_RENDER_BASE_STYLE } from "../../src/contract/html-render-style";
+import type { CallResult } from "./client";
+import { inline } from "./face";
+
+export interface RenderRef { id: string; title: string; height: number | null }
+export interface RenderDoc { botId: string; id: string; html: string }
+/** A line as far as its charts go (app.ts's `RemoteLine`). */
+export interface RenderLine { text: string; renders?: RenderRef[] }
+export type ReadRender = (id: string) => Promise<CallResult<RenderDoc>>;
+
+/** The tallest a chart frame grows (as the desktop card, contract/html-render.ts `HTML_MAX_HEIGHT`). */
+const MAX_HEIGHT = 4096;
+/** A chart that asked for no height starts at this (px) until it says its own. */
+const DEFAULT_HEIGHT = 240;
+/** Charts kept on this page (each under one relay frame). */
+const KEEP = 24;
+/** How near the chat's visible part a card must come to be read (px above and below). */
+const NEAR = "600px 0px";
+
+const zh = typeof navigator !== "undefined" && /^zh/i.test(navigator.language);
+const WORDS = zh
+  ? { computer: "這張圖只能在電腦上看", failed: "讀不到這張圖", retry: "再試一次" }
+  : { computer: "This chart can only be seen on the computer", failed: "Could not load this chart", retry: "Try again" };
+
+/** The desktop's dark theme variables (`HTML_RENDER_BASE_STYLE`'s dark block), set on every chart. */
+const DARK_VARS = /@media \(prefers-color-scheme: dark\)\{\s*:root\{([^}]*)\}/.exec(HTML_RENDER_BASE_STYLE)?.[1]?.trim() ?? "";
+
+/** The chart's document with the dark theme set right after its base style (ahead of the bot's own styles). */
+export function darkChart(html: string): string {
+  const end = html.indexOf("</style>");
+  if (end < 0) return html;
+  const at = end + "</style>".length;
+  return `${html.slice(0, at)}<style>:root{color-scheme:dark;${DARK_VARS}}</style>${html.slice(at)}`;
+}
+
+/** The marker line the desktop places a chart at (Web/src/html-render-placement.ts). */
+const MARKER = /^<render[ \t]+id[ \t]*=[ \t]*(?:"([^"\r\n]*)"|'([^'\r\n]*)')[ \t]*\/>[ \t]*$/;
+
+/** The line's text cut at its charts' marker lines (a marker for a chart the line does not name stays as text). */
+export function placeRenders(line: RenderLine): Array<{ text: string } | { ref: RenderRef }> {
+  const refs = line.renders ?? [];
+  const byId = new Map(refs.map((ref) => [ref.id, ref]));
+  const placed = new Set<string>();
+  const parts: Array<{ text: string } | { ref: RenderRef }> = [];
+  let text: string[] = [];
+  let fence = false;
+  const flush = () => {
+    const joined = text.join("\n").replace(/^\n+|\n+$/g, "");
+    if (joined) parts.push({ text: joined });
+    text = [];
+  };
+  for (const row of line.text.split("\n")) {
+    if (/^\s*```/.test(row)) fence = !fence;
+    const match = fence ? null : MARKER.exec(row.replace(/\r$/, ""));
+    const ref = match ? byId.get(match[1] ?? match[2] ?? "") : undefined;
+    if (ref && !placed.has(ref.id)) {
+      flush();
+      parts.push({ ref });
+      placed.add(ref.id);
+    } else text.push(row);
+  }
+  flush();
+  return [...refs.filter((ref) => !placed.has(ref.id)).map((ref) => ({ ref })), ...parts];
+}
+
+const NS = "http://www.w3.org/2000/svg";
+function icon(d: string): SVGSVGElement {
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(NS, "path");
+  path.setAttribute("d", d);
+  svg.append(path);
+  return svg;
+}
+const LAPTOP = "M4 6h16v10H4zM2 19h20";
+const RETRY = "M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5";
+
+type Loaded = { html: string } | { gone: true };
+
+/** One page's charts: what was read, what is being read, the frames shown and the cards waiting to come near. */
+export class RenderCards {
+  /** Read charts by chat and id (their documents with the dark theme set), newest last; definite refusals too. */
+  private readonly kept = new Map<string, Loaded>();
+  private readonly reading = new Map<string, Promise<Loaded | null>>();
+  /** Chart frames shown, newest last, with the document each is sent when its card.html says it is ready. */
+  private readonly frames = new Map<HTMLIFrameElement, string>();
+  private readonly near = new WeakMap<Element, () => void>();
+  private observer: IntersectionObserver | null | undefined;
+
+  /**
+   * `scroller`: the chat's scroll box (a card counts as near by it). `onResize` runs a frame's height change (the chart
+   * reported its own height after it loaded): the page measures the chat around it, to keep a chat at its end there.
+   */
+  constructor(private readonly scroller: () => Element | null, private readonly onResize: (resize: () => void) => void = (resize) => resize()) {
+    window.addEventListener("message", (event) => this.onMessage(event));
+  }
+
+  /** The line's text and charts, in place; just the text (one `.text`) for a line without charts. */
+  lineBody(line: RenderLine, chatKey: string, read: ReadRender): HTMLElement[] {
+    if (!line.renders?.length) return [textEl(line.text)];
+    return placeRenders(line).map((part) => "text" in part ? textEl(part.text) : this.card(`${chatKey}/${part.ref.id}`, part.ref, read));
+  }
+
+  private card(key: string, ref: RenderRef, read: ReadRender): HTMLElement {
+    const card = document.createElement("div");
+    card.className = "render-card loading";
+    card.dataset.render = ref.id;
+    card.setAttribute("aria-busy", "true");
+    card.style.minHeight = `${ref.height ?? DEFAULT_HEIGHT}px`;
+    const load = () => { void this.load(card, key, ref, read); };
+    const observer = this.watcher();
+    if (!observer) load();
+    else {
+      this.near.set(card, load);
+      observer.observe(card);
+    }
+    return card;
+  }
+
+  private watcher(): IntersectionObserver | null {
+    if (this.observer !== undefined) return this.observer;
+    if (typeof IntersectionObserver === "undefined") return this.observer = null;
+    this.observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        this.observer!.unobserve(entry.target);
+        const load = this.near.get(entry.target);
+        this.near.delete(entry.target);
+        load?.();
+      }
+    }, { root: this.scroller(), rootMargin: NEAR });
+    return this.observer;
+  }
+
+  private async load(card: HTMLElement, key: string, ref: RenderRef, read: ReadRender): Promise<void> {
+    let loaded = this.kept.get(key) ?? null;
+    if (loaded) await null; // a card is put in the page in the same turn it is made: show it once it is there
+    else {
+      let out = this.reading.get(key);
+      if (!out) {
+        out = read(ref.id).then((answer): Loaded | null => answer.ok ? { html: darkChart(answer.result.html) }
+          : answer.error.code === "too_large" || answer.error.code === "not_found" ? { gone: true } : null, () => null);
+        this.reading.set(key, out);
+        void out.finally(() => this.reading.delete(key));
+      }
+      loaded = await out;
+      if (loaded) this.keep(key, loaded);
+    }
+    card.classList.remove("loading");
+    card.removeAttribute("aria-busy");
+    if (loaded && "html" in loaded) this.show(card, ref, loaded.html);
+    else this.note(card, loaded ? WORDS.computer : WORDS.failed, loaded ? null : () => { card.replaceChildren(); card.classList.add("loading"); void this.load(card, key, ref, read); });
+  }
+
+  private keep(key: string, loaded: Loaded): void {
+    this.kept.delete(key);
+    this.kept.set(key, loaded);
+    while (this.kept.size > KEEP) this.kept.delete(this.kept.keys().next().value!);
+  }
+
+  private show(card: HTMLElement, ref: RenderRef, html: string): void {
+    const frame = document.createElement("iframe");
+    // Set before the frame is in the page, so it never loads without its sandbox.
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.setAttribute("title", ref.title);
+    frame.style.height = `${ref.height ?? DEFAULT_HEIGHT}px`;
+    frame.src = "/card.html";
+    card.style.minHeight = "";
+    card.replaceChildren(frame);
+    this.frames.set(frame, html);
+    // Frames of lines gone long ago: the oldest go past a few pages' worth (a frame moved in the page loads again and
+    // asks again, so it is looked up by its window at each message, never kept by it).
+    while (this.frames.size > KEEP * 2) this.frames.delete(this.frames.keys().next().value!);
+  }
+
+  private note(card: HTMLElement, text: string, retry: (() => void) | null): void {
+    const note = document.createElement("div");
+    note.className = "render-note";
+    note.setAttribute("role", "note");
+    const words = document.createElement("span");
+    words.textContent = text;
+    note.append(icon(LAPTOP), words);
+    if (retry) {
+      const button = document.createElement("button");
+      button.className = "render-retry";
+      button.title = WORDS.retry;
+      button.setAttribute("aria-label", WORDS.retry);
+      button.append(icon(RETRY));
+      button.addEventListener("click", retry);
+      note.append(button);
+    }
+    card.style.minHeight = "";
+    card.replaceChildren(note);
+  }
+
+  /** Only a chart frame's own messages, from its opaque origin: ready (send the chart), or its height. */
+  private onMessage(event: MessageEvent): void {
+    if (!event.source || event.origin !== "null") return;
+    let frame: HTMLIFrameElement | undefined;
+    for (const candidate of this.frames.keys()) if (candidate.contentWindow === event.source) { frame = candidate; break; }
+    if (!frame) return;
+    const data = event.data as { type?: unknown; height?: unknown } | null;
+    if (data?.type === "botling-card-ready") frame.contentWindow!.postMessage({ type: "botling-card", html: this.frames.get(frame) }, "*");
+    else if (data?.type === "botling-html-height" && Number.isSafeInteger(data.height) && (data.height as number) >= 0) {
+      const height = `${Math.max(1, Math.min(data.height as number, MAX_HEIGHT))}px`;
+      const style = frame.style;
+      if (style.height !== height) this.onResize(() => { style.height = height; });
+    }
+  }
+}
+
+function textEl(text: string): HTMLElement {
+  const el = document.createElement("div");
+  el.className = "text";
+  el.append(...inline(text));
+  return el;
+}

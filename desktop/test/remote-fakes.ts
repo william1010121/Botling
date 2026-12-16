@@ -1,6 +1,6 @@
 // A scripted botlingd for remote v1's gateway tests (the real one is in remote-daemon.test.ts): bots, waiting items and
 // chats held in memory; actions recorded; outcomes given at once, or held back to test `pending` receipts; an outbox
-// as stored at start (`restored`) for the restart cases; reads that can be made to wait.
+// as stored at start (`restored`) for the restart cases; reads that can be made to wait; chart snapshots by bot, line and id.
 import type { BotView, MessageView, WaitingView } from "../src/contract";
 import { actionPrint, type RemoteAction } from "../src/remote/action";
 import type { DaemonChat, DaemonFinal, DaemonOutcome, DaemonPort, OutboxRecord } from "../src/remote/gateway";
@@ -15,6 +15,9 @@ export function fakeBot(id: string, name: string, over: Partial<BotView> = {}): 
 export function line(id: string, text: string, over: Partial<MessageView> = {}): MessageView {
   return { id, role: "bot", text, time: "2026-12-14T00:00:00.000Z", state: "done", ...over } as MessageView;
 }
+
+/** The key of a stored chart snapshot in `FakeDaemon.renders`. */
+export const renderKey = (botId: string, messageId: string, renderId: string): string => `${botId}/${messageId}/${renderId}`;
 
 /** A promise with its resolve outside. */
 export function gate(): { wait: Promise<void>; open: () => void } {
@@ -64,6 +67,21 @@ export class FakeDaemon implements DaemonPort {
   async bots() { await this.atGate(); return this.bots_; }
   async waiting() { return this.waiting_; }
   async chat(botId: string): Promise<DaemonChat> { await this.atGate(); return { messages: this.chats.get(botId) ?? [], running: null, live: [] }; }
+  /** Stored chart snapshots (html_render), by `renderKey(bot, line, id)`; what was asked for, in order. */
+  renders = new Map<string, string>();
+  renderReads: string[] = [];
+  /** Render reads wait for this before answering; `gatedRenders` counts those waiting now. */
+  renderGate: Promise<void> | null = null;
+  gatedRenders = 0;
+  async htmlRender(botId: string, messageId: string, renderId: string): Promise<string | null> {
+    const key = renderKey(botId, messageId, renderId);
+    this.renderReads.push(key);
+    if (this.renderGate) {
+      this.gatedRenders++;
+      try { await this.renderGate; } finally { this.gatedRenders--; }
+    }
+    return this.renders.get(key) ?? null;
+  }
   follow(botId: string): void { this.followed.push(botId); }
   async look() { return this.look_; }
   async lines(botId: string, ids: string[]): Promise<MessageView[]> {

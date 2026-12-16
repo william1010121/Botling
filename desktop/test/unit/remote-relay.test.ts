@@ -173,6 +173,31 @@ describe("remote v1 relay", () => {
     expect(await (await fetch(`${base}/healthz`)).json()).toEqual({ ok: true });
   });
 
+  it("serves the chart frame under its own sandboxed policy, framed only by the page; the page may frame only its own origin", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "remote-page-"));
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>Botling</title>");
+    writeFileSync(join(dir, "card.html"), "<!doctype html><title>card</title>");
+    const relay = await relayWith([], { staticDir: dir });
+    const base = `http://127.0.0.1:${relay.port}`;
+    const page = await fetch(`${base}/`);
+    const pagePolicy = page.headers.get("content-security-policy")!;
+    expect(pagePolicy).toContain("frame-src 'self'");
+    expect(pagePolicy).toContain("frame-ancestors 'none'");
+    expect(pagePolicy).not.toContain("unsafe-inline");
+    expect(page.headers.get("x-frame-options")).toBe("DENY");
+    const card = await fetch(`${base}/card.html`);
+    expect(card.status).toBe(200);
+    expect(await card.text()).toBe("<!doctype html><title>card</title>");
+    const policy = card.headers.get("content-security-policy")!.split(";").map((part) => part.trim());
+    // An opaque origin wherever it is opened (no storage of the page's origin, no device token), nothing fetched.
+    expect(policy).toContain("sandbox allow-scripts");
+    expect(policy.join(";")).not.toContain("allow-same-origin");
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("frame-ancestors 'self'");
+    expect(policy.filter((part) => /^(connect|frame|child|worker)-src/.test(part))).toEqual([]);
+    expect(card.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+  });
+
   it("starts closed: loopback, no rooms; flags are checked", () => {
     const config = loadConfig([], {});
     expect(config.host).toBe("127.0.0.1");
