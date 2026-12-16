@@ -27,6 +27,7 @@ const inner = (head: AgyAcpHead) => head as unknown as AgyInner;
 const ruleWhen = (on: () => boolean) => () => (on() ? RULE : null);
 /** A JSON-RPC frame Codex is sent, as far as these tests read it. */
 type Wire = { method?: string; id: number; params: { input?: unknown; toolOutput: { output: string } } };
+const isWire = (value: Record<string, unknown>): value is Wire => typeof value.params === "object" && value.params !== null;
 
 describe("Antigravity report turn", () => {
   async function reportTurn(graphic: (() => boolean) | undefined) {
@@ -87,7 +88,7 @@ describe("Codex report turn", () => {
     take(s.start());
     take(s.receive(JSON.stringify({ id: 1, result: {} })));
     take(s.receive(JSON.stringify({ id: 2, result: { thread: { id: COORD } } })));
-    const writes = (out: CodexOutput[]) => out.filter(o => o.kind === "write").map(o => (o as { value: Wire }).value);
+    const writes = (out: CodexOutput[]) => out.filter(o => o.kind === "write").map(o => (o as { value: Record<string, unknown> }).value).filter(isWire);
     const items = (out: CodexOutput[]) => out.filter(o => o.kind === "item").map(o => (o as { item: HeadItem }).item);
     // A worker handed off while the coordinator is idle, then it fails: its report turn starts at once.
     const handed = take(s.receive(JSON.stringify({ method: "item/tool/call", id: 900, params: { threadId: COORD, turnId: "t0", callId: "c900", tool: "app_handoff", arguments: { instructions: "Job", name: "Job" } } })));
