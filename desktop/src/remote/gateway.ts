@@ -84,6 +84,8 @@ export interface DaemonLook { pinned: string[]; colors: Record<string, { avatar:
 const QUESTION_READS = 12;
 /** Running workers whose last step one bot list reads at most (newest first). */
 const STEP_READS = 12;
+/** A worker's last step read is used again for this long (ms): bot lists come up to once a second per device. */
+const STEP_TTL_MS = 10_000;
 /** Longest question, option label and option detail a bot list carries. */
 const QUESTION_CHARS = 400;
 const LABEL_CHARS = 200;
@@ -104,6 +106,8 @@ export interface GatewayOptions {
   log?: (text: string) => void;
   /** Test hook: runs right before an action goes to botlingd (after every check but the last device check). */
   beforeDispatch?: () => void | Promise<void>;
+  /** The clock (ms; default `Date.now`), for the last steps' reuse. */
+  now?: () => number;
 }
 
 export class RemoteGateway {
@@ -113,6 +117,8 @@ export class RemoteGateway {
   private readonly changeListeners = new Set<(rev: number, bots: string[] | null) => void>();
   /** Waiting questions' lines read so far, by bot and line (null: not among the lines botlingd holds); only open ones kept. */
   private readonly asked = new Map<string, Asked | null>();
+  /** Running workers' last steps read so far, by `<botId>/<workerId>`, with when; only running ones kept. */
+  private readonly steps = new Map<string, { at: number; step: string | null }>();
 
   constructor(private readonly options: GatewayOptions) {
     options.daemon.onChange((bots) => {
@@ -311,15 +317,29 @@ export class RemoteGateway {
     return this.asked;
   }
 
-  /** The last step of the newest running workers (at most `STEP_READS`), by `<botId>/<workerId>`; a failed read is none. */
+  /**
+   * The last step of the newest running workers (at most `STEP_READS`), by `<botId>/<workerId>`; a failed read is none
+   * (and asked again next time). A step read is used again for `STEP_TTL_MS`.
+   */
   private async readSteps(bots: BotView[]): Promise<Map<string, string>> {
     const running = bots.flatMap((bot) => shownRows(bot.subagentRows).filter((row) => row.status === "running").map((row) => ({ botId: bot.id, row })))
       .sort((a, b) => b.row.startedAt - a.row.startedAt).slice(0, STEP_READS);
-    const out = new Map<string, string>();
+    const now = (this.options.now ?? Date.now)();
+    const keys = new Set(running.map(({ botId, row }) => `${botId}/${row.id}`));
+    for (const key of [...this.steps.keys()]) if (!keys.has(key)) this.steps.delete(key);
     await Promise.all(running.map(async ({ botId, row }) => {
-      const step = await this.options.daemon.lastStep(botId, row.id).catch(() => null);
-      if (step) out.set(`${botId}/${row.id}`, oneLine(step).slice(0, STEP_CHARS));
+      const key = `${botId}/${row.id}`;
+      const seen = this.steps.get(key);
+      if (seen && now - seen.at < STEP_TTL_MS) return;
+      try {
+        const step = await this.options.daemon.lastStep(botId, row.id);
+        this.steps.set(key, { at: now, step: step ? oneLine(step).slice(0, STEP_CHARS) : null });
+      } catch {
+        this.steps.delete(key);
+      }
     }));
+    const out = new Map<string, string>();
+    for (const [key, seen] of this.steps) if (seen.step) out.set(key, seen.step);
     return out;
   }
 

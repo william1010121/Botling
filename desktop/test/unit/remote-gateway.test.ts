@@ -16,9 +16,10 @@ import { RemoteGateway, type CallResult } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
 import { MAX_D_BYTES, MAX_LINE_CHARS, type ActionReceipt, type RemoteChat } from "../../src/remote/wire";
 import { actionPrint } from "../../src/remote/action";
+import { lastOwnStep } from "../../src/remote/daemon-port";
 import { FakeDaemon, fakeBot, gate, line, record } from "../remote-fakes";
 
-function setup(scope: DeviceScope = { bots: "*", project: null }, prepare?: (daemon: FakeDaemon, journal: Journal, deviceId: string) => void) {
+function setup(scope: DeviceScope = { bots: "*", project: null }, prepare?: (daemon: FakeDaemon, journal: Journal, deviceId: string) => void, now?: () => number) {
   const dir = mkdtempSync(join(tmpdir(), "remote-gw-"));
   const devices = new DeviceStore(dir);
   const offer = devices.createOffer(scope);
@@ -33,7 +34,7 @@ function setup(scope: DeviceScope = { bots: "*", project: null }, prepare?: (dae
   ]);
   const journal = new Journal(dir);
   prepare?.(daemon, journal, device.id);
-  const gateway = new RemoteGateway({ hostId: "H1", hostName: "Mac", devices, journal, daemon });
+  const gateway = new RemoteGateway({ hostId: "H1", hostName: "Mac", devices, journal, daemon, ...(now ? { now } : {}) });
   return { dir, devices, device, daemon, journal, gateway };
 }
 
@@ -202,7 +203,8 @@ describe("remote v1 gateway", () => {
   });
 
   it("carries what the phone page shows: a waiting question with its options, pins and face colours, Maintainer, a worker's engine and last step", async () => {
-    const { gateway, device, daemon } = setup();
+    let time = 1_000;
+    const { gateway, device, daemon } = setup(undefined, undefined, () => time);
     const row = (id: string, status: "running" | "completed", over: Record<string, unknown> = {}) => ({ id, title: `job ${id}`, status, head: "claude", startedAt: 1, endedAt: status === "running" ? null : 2, waitingOn: null, ...over });
     daemon.bots_ = [
       fakeBot("B0", "Main bot", { role: "main", avatar: "circle", lastActivity: "2026-12-16T10:00:00.000Z" } as never),
@@ -253,7 +255,8 @@ describe("remote v1 gateway", () => {
     daemon.waiting_.items.push({ botId: "B2", messageId: "n1", text: "New?" });
     await gateway.call(device.id, "bots.list", {});
     expect(daemon.peeks).toEqual(["B1", "B2"]);
-    // botlingd failing these reads still gives the list (without the extras).
+    // botlingd failing these reads still gives the list (without the extras; a step kept from before is read again once old).
+    time += 10_000;
     daemon.look = async () => { throw new Error("no settings"); };
     daemon.lastStep = async () => { throw new Error("no worker"); };
     const plain = resultOf(await gateway.call(device.id, "bots.list", {})) as List;
@@ -287,6 +290,83 @@ describe("remote v1 gateway", () => {
     expect(list.waiting.slice(0, withChoices.length).every((item) => item.choices && item.question?.length === 400)).toBe(true);
     expect(list.waiting.slice(withChoices.length).every((item) => !item.choices && item.question === undefined)).toBe(true);
     expect(withChoices.flatMap((item) => item.choices!).every((c) => c.detail === null && c.label.length === 200)).toBe(true);
+  });
+
+  type Waiting = { waiting: Array<Record<string, unknown>> };
+  const ask = (id: string, question: string, labels: string[]) =>
+    line(id, question, { choices: labels.map((label) => ({ label, detail: null, recommended: false, action: null })), chosen: null });
+
+  it("a failing question read still gives the list: that question goes as its text alone, and is read again next time", async () => {
+    const { gateway, device, daemon } = setup();
+    daemon.waiting_ = { items: [{ botId: "B1", messageId: "q1", text: "1. Fast / 2. Slow" }], doing: {} };
+    const lines = daemon.lines.bind(daemon);
+    daemon.lines = async () => { throw new Error("chat.open failed"); };
+    const list = resultOf(await gateway.call(device.id, "bots.list", {})) as Waiting;
+    expect(list.waiting).toEqual([{ botId: "B1", messageId: "q1", text: "1. Fast / 2. Slow", at: null, answerable: true }]);
+    daemon.lines = lines;
+    const again = resultOf(await gateway.call(device.id, "bots.list", {})) as Waiting;
+    expect(again.waiting[0]).toMatchObject({ question: "Which way?", choices: [{ label: "Fast" }, { label: "Slow" }] });
+  });
+
+  it("reads questions only for the bots in the device's scope", async () => {
+    const { gateway, device, daemon } = setup({ bots: ["B1"], project: null });
+    daemon.chats.set("B2", [ask("x1", "Secret?", ["Yes", "No"])]);
+    daemon.waiting_ = { items: [{ botId: "B2", messageId: "x1", text: "Secret?" }, { botId: "B1", messageId: "q1", text: "Which way?" }], doing: {} };
+    const list = resultOf(await gateway.call(device.id, "bots.list", {})) as Waiting;
+    expect(daemon.peeks).toEqual(["B1"]);
+    expect(list.waiting.map((item) => item.botId)).toEqual(["B1"]);
+  });
+
+  it("reads at most 12 bots' questions a list; the rest are read on the next one", async () => {
+    const { gateway, device, daemon } = setup();
+    daemon.bots_ = Array.from({ length: 14 }, (_, b) => fakeBot(`B${b}`, `bot ${b}`));
+    for (let b = 0; b < 14; b++) daemon.chats.set(`B${b}`, [ask(`m${b}`, `Question ${b}?`, ["Yes", "No"])]);
+    daemon.waiting_ = { items: Array.from({ length: 14 }, (_, b) => ({ botId: `B${b}`, messageId: `m${b}`, text: `Question ${b}?` })), doing: {} };
+    const first = resultOf(await gateway.call(device.id, "bots.list", {})) as Waiting;
+    expect(daemon.peeks).toHaveLength(12);
+    expect(first.waiting.filter((item) => item.choices)).toHaveLength(12);
+    const second = resultOf(await gateway.call(device.id, "bots.list", {})) as Waiting;
+    expect(daemon.peeks).toHaveLength(14);
+    expect(new Set(daemon.peeks).size).toBe(14);
+    expect(second.waiting.filter((item) => item.choices)).toHaveLength(14);
+  });
+
+  it("a question that stopped waiting is read again if the same line waits again (no stale options)", async () => {
+    const { gateway, device, daemon } = setup();
+    const item = { botId: "B1", messageId: "q1", text: "Which way?" };
+    daemon.waiting_ = { items: [item], doing: {} };
+    await gateway.call(device.id, "bots.list", {});
+    daemon.waiting_ = { items: [], doing: {} };
+    await gateway.call(device.id, "bots.list", {});
+    daemon.chats.set("B1", [ask("q1", "Which road now?", ["North", "South"])]);
+    daemon.waiting_ = { items: [item], doing: {} };
+    const list = resultOf(await gateway.call(device.id, "bots.list", {})) as Waiting;
+    expect(daemon.peeks).toEqual(["B1", "B1"]);
+    expect(list.waiting[0]).toMatchObject({ question: "Which road now?", choices: [{ label: "North" }, { label: "South" }] });
+  });
+
+  it("reads a worker's last step again only once 10 s have passed", async () => {
+    let time = 0;
+    const { gateway, device, daemon } = setup(undefined, undefined, () => time);
+    const row = { id: "w1", title: "job", status: "running", head: "claude", startedAt: 1, endedAt: null, waitingOn: null };
+    daemon.bots_ = [fakeBot("B1", "alpha", { subagentRows: [row] } as never)];
+    daemon.steps_.set("B1/w1", "Read a.ts");
+    type Steps = { bots: Array<{ workers: Array<{ step: string | null }> }> };
+    const step = async () => (resultOf(await gateway.call(device.id, "bots.list", {})) as Steps).bots[0]!.workers[0]!.step;
+    expect(await step()).toBe("Read a.ts");
+    daemon.steps_.set("B1/w1", "Edit b.ts");
+    time = 9_999;
+    expect(await step()).toBe("Read a.ts");
+    expect(daemon.stepReads).toEqual(["B1/w1"]);
+    time = 10_000;
+    expect(await step()).toBe("Edit b.ts");
+    expect(daemon.stepReads).toEqual(["B1/w1", "B1/w1"]);
+  });
+
+  it("a worker's last step is its own: the owner's words queued for it are skipped", () => {
+    expect(lastOwnStep([{ title: "Read a.ts" }, { title: "Edit b.ts", queued: false }, { title: "please stop", queued: true }])).toBe("Edit b.ts");
+    expect(lastOwnStep([{ title: "please stop", queued: true }])).toBeNull();
+    expect(lastOwnStep([])).toBeNull();
   });
 });
 

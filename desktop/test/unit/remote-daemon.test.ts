@@ -388,4 +388,31 @@ describe("remote v1 on a real botlingd", () => {
     }, "the reply to a send with no read before it");
     expect(chat.lines.filter((l) => l.role === "user" && l.text === text)).toHaveLength(1);
   }, 120_000);
+
+  // Last in the file: the worker it starts keeps working (it waits for words that never come) until botlingd stops.
+  it("reads a running worker's last step with subagent.view only, one of the agent's allowed reads", async () => {
+    const { daemon, MAIN } = await botlingd();
+    const stateDir = join(root, "worker-step");
+    initHost(stateDir, { hostName: "worker-mac", relay: "ws://127.0.0.1:1/ws" });
+    const devices = new DeviceStore(stateDir);
+    const offer = devices.createOffer({ bots: "*", project: null });
+    const device = devices.completePairing(sha256hex(offer.secret), "phone", "w".repeat(43))!;
+    const wire = recordingDial(daemon.socket);
+    const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial: wire.dial, token: () => daemon.token, outcomeWaitMs: 30_000 });
+    closers.push(() => port.close());
+    const gateway = new RemoteGateway({ hostId: "HW", hostName: "worker-mac", devices, journal: new Journal(stateDir), daemon: port });
+    port.start();
+    await until(() => port.state() === "live", { timeout: 30_000, what: "daemon link live" });
+    const sent = await gateway.call(device.id, "chat.send", { botId: MAIN, text: "/worker /notify:report remote step check", key: "e2e-worker-0001" });
+    expect(sent, JSON.stringify(sent)).toMatchObject({ ok: true, result: { state: "done" } });
+    const worker = await until(async () => {
+      const list = await gateway.call(device.id, "bots.list", {});
+      const bots = list.ok ? (list.result as { bots: RemoteBot[] }).bots : [];
+      return bots.find((bot) => bot.id === MAIN)?.workers.find((row) => row.status === "running") ?? null;
+    }, { timeout: 60_000, every: 300, what: "a running worker in the bot list" });
+    // The list asked botlingd for that worker's last step, and botlingd answers the agent's read of it.
+    expect(wire.commands).toContain("req:subagent.view");
+    await expect(port.lastStep(MAIN, worker.id)).resolves.not.toBeUndefined();
+    expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
+  }, 120_000);
 });

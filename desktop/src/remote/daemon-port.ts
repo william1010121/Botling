@@ -130,9 +130,10 @@ export class DaemonLink implements DaemonPort {
     return chat.messages.filter((message) => wanted.has(message.id));
   }
 
+  /** The worker's own last step: words the owner queued for it (shown last, `queued`) are not its step. */
   async lastStep(botId: string, workerId: string): Promise<string | null> {
-    const view = await this.read({ type: "subagent.view", botId, subagentId: workerId }) as { subagent: { steps: Array<{ title: string }> } };
-    return view.subagent.steps.at(-1)?.title ?? null;
+    const view = await this.read({ type: "subagent.view", botId, subagentId: workerId }) as { subagent: { steps: Array<{ title: string; queued?: boolean }> } };
+    return lastOwnStep(view.subagent.steps);
   }
 
   private async read(cmd: Command): Promise<unknown> {
@@ -248,4 +249,10 @@ function finalOf(item: OutboxItem): Final {
   }
   if (outcome.kind === "refused") return { state: "failed", error: { code: "forbidden", message: (outcome.detail ?? `Refused (${outcome.reason}).`).slice(0, 400) } };
   return { state: "failed", error: { code: "unavailable", message: `Not done (${outcome.kind}).` } };
+}
+
+/** A worker's last step of its own: the newest step that is not the owner's words still queued for it (null: none). */
+export function lastOwnStep(steps: ReadonlyArray<{ title: string; queued?: boolean }>): string | null {
+  for (let i = steps.length - 1; i >= 0; i--) if (!steps[i]!.queued) return steps[i]!.title;
+  return null;
 }

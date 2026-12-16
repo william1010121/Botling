@@ -1216,6 +1216,27 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
     expect(card().querySelector(".answer")).toBeNull();
   });
 
+  it("a waiting card whose decision the host has no record of yet stays unconfirmed: picking and Send again send nothing", async () => {
+    const { app, root, host } = mount(undefined, { auto: () => listOf([bot("B1", "alpha")], [ask()]) });
+    await app.loadHost(app.hosts.get("H1")!);
+    const card = () => root.querySelector<HTMLElement>(".pane-waiting .ask")!;
+    const choices = () => [...card().querySelectorAll<HTMLButtonElement>(".choice")];
+    choices()[1]!.click();
+    card().querySelector<HTMLButtonElement>(".answer")!.click();
+    await flush();
+    const sent = host().ops("chat.choose")[0]!;
+    sent.answer({ ok: true, result: { key: sent.args.key, state: "unknown" } });
+    await flush();
+    await flush();
+    expect(card().querySelector(".sent")).toBeNull();
+    choices()[1]!.click();
+    const send = card().querySelector<HTMLButtonElement>(".answer")!;
+    expect(send.disabled).toBe(false);
+    send.click();
+    await flush();
+    expect(host().ops("chat.choose")).toHaveLength(1);
+  });
+
   it("a question group in a waiting card takes one pick per question; Send is ready once each has one", async () => {
     const options = (a: string, b: string) => [{ label: a, detail: null, recommended: false }, { label: b, detail: null, recommended: false }];
     const group = { botId: "B1", messageId: "g1", text: "1. Colour? 2. Size?", at: null, answerable: true, question: "Two things", questions: [{ question: "Colour?", options: options("Red", "Blue") }, { question: "Size?", options: options("S", "L") }] };
@@ -1368,11 +1389,11 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
       expect(css).toMatch(/\.line\.role-user \.bubble\s*\{[^}]*background:\s*var\(--user-bubble\)/);
       // The bot name goes back to the bot list.
       const line = () => root.querySelector("[data-line='q1']")!;
-      line().querySelectorAll<HTMLButtonElement>(".choice")[0]!.click();
+      line().querySelectorAll<HTMLButtonElement>(".choice")[1]!.click();
       expect(host().ops("chat.choose")).toHaveLength(0);
       line().querySelector<HTMLButtonElement>(".answer")!.click();
       await flush();
-      expect(host().ops("chat.choose").map((item) => item.args.index)).toEqual([0]);
+      expect(host().ops("chat.choose").map((item) => item.args.index)).toEqual([1]);
       head.querySelector<HTMLButtonElement>(".chat-who")!.click();
       expect(app.botId).toBeNull();
     } finally { style.remove(); }
