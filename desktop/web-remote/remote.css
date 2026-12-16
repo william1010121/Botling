@@ -29,7 +29,8 @@ button:disabled { cursor: default; opacity: 0.55; }
 
 .pane { display: none; flex-direction: column; gap: 8px; min-height: 0; }
 .tab-waiting .pane-waiting, .tab-chat .pane-chat, .tab-progress .pane-progress { display: flex; }
-.pane-chat { flex: 1; }
+.pane-chat { flex: 1 0 auto; }
+.tab-chat .main { padding-bottom: 8px; }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; display: inline-block; }
 .dot.live, .dot.completed { background: var(--green); }
@@ -37,7 +38,8 @@ button:disabled { cursor: default; opacity: 0.55; }
 .dot.offline { background: var(--amber); }
 .dot.revoked, .dot.failed { background: var(--red); }
 .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--blue); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
-.avatar { width: 28px; height: 28px; border-radius: 8px; background: var(--raised); display: inline-flex; align-items: center; justify-content: center; font-size: 16px; flex: none; }
+.avatar { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.avatar .face { width: 100%; height: 100%; display: block; }
 .empty, .more { color: var(--muted); text-align: center; margin: 24px 0; font-size: 14px; }
 .notice { background: var(--raised); border-radius: var(--radius); padding: 8px 12px; font-size: 13px; }
 .unconfirmed { display: flex; flex-direction: column; gap: 4px; }
@@ -69,13 +71,16 @@ button:disabled { cursor: default; opacity: 0.55; }
 .chat-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .back { width: var(--control-h); height: var(--control-h); border-radius: var(--radius); display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
 .pane-chat.no-bot .chat-head, .pane-chat.no-bot .lines, .pane-chat.no-bot .composer { display: none; }
-.lines { display: flex; flex-direction: column; gap: 10px; flex: 1; }
+.lines { display: flex; flex-direction: column; gap: 10px; flex: 1 0 auto; }
+.lines > * { flex: none; }
 .line { max-width: 88%; padding: 8px 12px; border-radius: 16px; background: var(--bubble); white-space: pre-wrap; word-break: break-word; transition: background 0.4s; }
-.line.user { align-self: flex-end; background: #24324A; }
-.line.notice { align-self: center; background: none; color: var(--muted); font-size: 13px; }
-.line.error { border: 1px solid var(--red); }
+.line.role-user { align-self: flex-end; background: #24324A; }
+.line.role-notice { align-self: center; background: none; color: var(--muted); font-size: 13px; }
+.line.role-error { border: 1px solid var(--red); }
 .line.streaming .text::after { content: " …"; color: var(--muted); }
 .line.flash { background: rgba(76, 141, 255, 0.22); }
+.text code, .waiting-text code, .doing code { font: 13px ui-monospace, "SF Mono", Menlo, monospace; background: #111114; padding: 1px 5px; border-radius: 5px; white-space: pre-wrap; }
+.text strong, .waiting-text strong, .doing strong { font-weight: 600; color: var(--text); }
 .cut, .elsewhere, .answered { font-size: 12px; color: var(--muted); margin-top: 4px; }
 .choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .choice { min-height: var(--control-h); padding: 4px 12px; border-radius: var(--radius); background: var(--raised); display: inline-flex; flex-direction: column; justify-content: center; }
@@ -87,7 +92,8 @@ button:disabled { cursor: default; opacity: 0.55; }
 .answer { margin-top: 8px; height: var(--control-h); padding: 0 14px; border-radius: var(--radius); background: var(--blue); color: #fff; }
 .running { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
 
-.composer { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: flex-end; background: var(--bubble); border: 1px solid var(--line); border-radius: 16px; padding: 6px 6px 6px 12px; }
+/* Held above the tab bar (bottom: 0 is the scroll box's 8 px padding); its ground-coloured shadow hides lines scrolling under that gap. */
+.composer { position: sticky; bottom: 0; box-shadow: 0 8px 0 8px var(--ground); display: flex; gap: 8px; align-items: flex-end; background: var(--bubble); border: 1px solid var(--line); border-radius: 16px; padding: 6px 6px 6px 12px; }
 .composer.offline { border-color: var(--amber); }
 .composer-input { flex: 1; min-height: 24px; max-height: 160px; resize: none; border: 0; outline: 0; background: none; padding: 4px 0; overflow-y: hidden; }
 .send { width: var(--control-h); height: var(--control-h); border-radius: 50%; background: var(--blue); color: #fff; display: inline-flex; align-items: center; justify-content: center; }

@@ -32,6 +32,7 @@
 // host does it at most once), or stop tracking it. Only a definite outcome (done, failed, refused) settles an action.
 import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pairing, PairLink } from "./client";
 import { actionKey, parsePairLink } from "./client";
+import { face, inline } from "./face";
 import type { PageStore, Unconfirmed } from "./store";
 
 // The host's views (copies of desktop/src/remote/wire.ts's, kept here so the page bundles nothing of the desktop app).
@@ -878,7 +879,7 @@ export class RemoteApp {
     const bot = host.bots.find((item) => item.id === this.botId);
     this.el.chatHead.replaceChildren(
       h("button", { class: "back", title: T.back, "aria-label": T.back, onclick: () => this.closeChat() }, svg(ICON.back, T.back)),
-      h("span", { class: "avatar" }, bot?.avatar || "🤖"), h("span", { class: "bot-name" }, bot?.name ?? this.botId));
+      h("span", { class: "avatar" }, face(bot?.avatar ?? "")), h("span", { class: "bot-name" }, bot?.name ?? this.botId));
     this.el.pick.replaceChildren();
     this.el.composerBox.classList.toggle("offline", host.state !== "live");
     const chat = this.chat?.botId === this.botId ? this.chat : null;
@@ -967,7 +968,7 @@ export class RemoteApp {
     return h("div", { class: "bots" }, ...host.bots.map((bot) => {
       const waiting = host.waiting.filter((item) => item.botId === bot.id).length;
       return h("button", { class: `bot${bot.id === this.botId ? " on" : ""}`, onclick: () => this.openChat(bot.id) },
-        h("span", { class: "avatar" }, bot.avatar || "🤖"),
+        h("span", { class: "avatar" }, face(bot.avatar)),
         h("span", { class: "bot-name" }, bot.name),
         bot.working ? h("span", { class: "dot working", title: T.working }) : null,
         waiting ? h("span", { class: "badge" }, String(waiting)) : null);
@@ -987,8 +988,8 @@ export class RemoteApp {
         ...host.waiting.map((item) => {
           const bot = host.bots.find((b) => b.id === item.botId);
           return h("button", { class: "waiting-item", "data-host": hostId, onclick: () => this.openWaiting(hostId, item) },
-            h("span", { class: "avatar" }, bot?.avatar || "🤖"),
-            h("span", { class: "waiting-body" }, h("span", { class: "waiting-bot" }, bot?.name ?? item.botId), h("span", { class: "waiting-text" }, item.text),
+            h("span", { class: "avatar" }, face(bot?.avatar ?? "")),
+            h("span", { class: "waiting-body" }, h("span", { class: "waiting-bot" }, bot?.name ?? item.botId), h("span", { class: "waiting-text" }, ...inline(item.text)),
               item.answerable ? null : h("span", { class: "waiting-where" }, T.onComputer)));
         }),
         ...approvals.map((bot) => h("div", { class: "waiting-item approval" },
@@ -999,7 +1000,7 @@ export class RemoteApp {
   }
 
   private lineView(line: RemoteLine): HTMLElement {
-    const body: Child[] = [h("div", { class: "text" }, line.text), line.cut ? h("div", { class: "cut" }, T.cut) : null];
+    const body: Child[] = [h("div", { class: "text" }, ...inline(line.text)), line.cut ? h("div", { class: "cut" }, T.cut) : null];
     if (line.elsewhere) body.push(h("div", { class: "elsewhere" }, T.answerElsewhere));
     const lineKey = this.lineKey(line.id);
     const busy = this.deciding.has(lineKey);
@@ -1019,16 +1020,17 @@ export class RemoteApp {
       line.answerable ? h("button", { class: "answer", disabled: busy || picks.some((pick) => pick < 0), onclick: () => { void this.answer(line); } }, T.sendAnswer) : null));
     }
     if ((line.choices || line.questions) && !line.answerable && !line.elsewhere) body.push(h("div", { class: "answered" }, T.answered));
-    return h("div", { class: `line ${line.role}${line.state === "streaming" ? " streaming" : ""}`, "data-line": line.id }, ...body);
+    // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
+    return h("div", { class: `line role-${line.role}${line.state === "streaming" ? " streaming" : ""}`, "data-line": line.id }, ...body);
   }
 
   private progressView(host: HostState): Node[] {
     if (!host.bots.length) return [h("p", { class: "empty" }, T.idle)];
     return [...host.bots.map((bot) => h("div", { class: "progress-bot" },
       h("button", { class: "progress-head", onclick: () => this.openChat(bot.id) },
-        h("span", { class: "avatar" }, bot.avatar || "🤖"), h("span", { class: "bot-name" }, bot.name),
+        h("span", { class: "avatar" }, face(bot.avatar)), h("span", { class: "bot-name" }, bot.name),
         h("span", { class: `dot ${bot.working ? "working" : "idle"}`, title: bot.working ? T.working : T.idle })),
-      bot.doing ? h("div", { class: "doing" }, bot.doing) : null,
+      bot.doing ? h("div", { class: "doing" }, ...inline(bot.doing)) : null,
       bot.problem ? h("div", { class: "problem" }, bot.problem) : null,
       bot.workers.length ? h("ul", { class: "workers" }, ...bot.workers.map((worker) =>
         h("li", { class: `worker ${worker.status}` }, h("span", { class: `dot ${worker.status}` }), h("span", {}, worker.title), worker.waiting ? h("span", { class: "detail" }, worker.waiting) : null))) : null)),
