@@ -143,23 +143,35 @@ describe("remote v1 gateway", () => {
     // A real host (2026-12-16): ~86 bots, most with 30 finished worker rows, came to more than one frame, so the page
     // got `too_large` and showed no bot at all.
     const { gateway, device, daemon } = setup();
-    const row = (id: string, status: "running" | "completed") => ({ id, title: "工".repeat(400), status, head: "claude", startedAt: 1, endedAt: status === "running" ? null : 2, waitingOn: null });
-    daemon.bots_ = Array.from({ length: 90 }, (_, b) => fakeBot(`B${b}`, `bot ${b}`, {
-      subagentRows: [row(`r${b}`, "running"), ...Array.from({ length: 40 }, (_, w) => row(`w${b}-${w}`, "completed"))],
-    } as never));
-    daemon.waiting_ = { items: Array.from({ length: 200 }, (_, i) => ({ botId: `B${i % 90}`, messageId: `m${i}`, text: "問".repeat(400) })), doing: {} };
-    const list = resultOf(await gateway.call(device.id, "bots.list", {})) as { bots: Array<{ id: string; workers: Array<{ id: string; status: string }> }>; waiting: unknown[]; cut?: boolean };
-    expect(Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result: list }))).toBeLessThanOrEqual(MAX_D_BYTES);
-    expect(list.bots.map((b) => b.id)).toEqual(daemon.bots_.map((b) => b.id));
-    expect(list.cut).toBe(true);
-    // A running worker is kept before any finished one.
-    for (const b of list.bots) expect(b.workers[0]?.status ?? "running").toBe("running");
-    // A list that fits is sent whole and not marked cut.
-    daemon.bots_ = [fakeBot("B1", "alpha", { subagentRows: [row("w1", "completed")] } as never)];
+    const row = (id: string, status: "running" | "completed", endedAt: number | null = 2) => ({ id, title: "工".repeat(400), status, head: "claude", startedAt: 1, endedAt, waitingOn: null });
+    // Oldest first, as the core lists them; the running row sits in the middle.
+    const rows = (b: number) => [...Array.from({ length: 20 }, (_, w) => row(`w${b}-${w}`, "completed")), row(`r${b}`, "running", null), ...Array.from({ length: 20 }, (_, w) => row(`w${b}-${20 + w}`, "completed"))];
+    daemon.bots_ = Array.from({ length: 90 }, (_, b) => fakeBot(`B${b}`, `bot ${b}`, { subagentRows: rows(b) } as never));
+    const ask = (waiting: number) => {
+      daemon.waiting_ = { items: Array.from({ length: waiting }, (_, i) => ({ botId: `B${i % 90}`, messageId: `m${i}`, text: "問".repeat(400) })), doing: {} };
+      return gateway.call(device.id, "bots.list", {});
+    };
+    type List = { bots: Array<{ id: string; workers: Array<{ id: string; status: string }> }>; waiting: unknown[]; cut?: boolean };
+    const fits = (list: List) => Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result: list })) <= MAX_D_BYTES;
+    // Finished workers go; every running one and every waiting item stay.
+    const first = resultOf(await ask(20)) as List;
+    expect(fits(first)).toBe(true);
+    expect(first.cut).toBe(true);
+    expect(first.bots.map((b) => b.id)).toEqual(daemon.bots_.map((b) => b.id));
+    expect(first.bots.map((b) => b.workers.map((w) => w.id))).toEqual(daemon.bots_.map((_, b) => [`r${b}`]));
+    expect(first.waiting).toHaveLength(20);
+    // Many waiting items too: still one frame, still every bot.
+    const second = resultOf(await ask(200)) as List;
+    expect(fits(second)).toBe(true);
+    expect(second.cut).toBe(true);
+    expect(second.bots.map((b) => b.id)).toEqual(daemon.bots_.map((b) => b.id));
+    expect(second.waiting.length).toBeGreaterThan(0);
+    // A list that fits is sent whole and not marked cut; past 30 rows the newest finished ones and the running one show.
+    daemon.bots_ = [fakeBot("B1", "alpha", { subagentRows: rows(1) } as never)];
     daemon.waiting_ = { items: [{ botId: "B1", messageId: "q1", text: "Which way?" }], doing: {} };
-    const small = resultOf(await gateway.call(device.id, "bots.list", {})) as { bots: Array<{ workers: unknown[] }>; waiting: unknown[]; cut?: boolean };
+    const small = resultOf(await gateway.call(device.id, "bots.list", {})) as List;
     expect(small.cut).toBeUndefined();
-    expect(small.bots[0]!.workers).toHaveLength(1);
+    expect(small.bots[0]!.workers.map((w) => w.id)).toEqual([...Array.from({ length: 9 }, (_, w) => `w1-${11 + w}`), "r1", ...Array.from({ length: 20 }, (_, w) => `w1-${20 + w}`)]);
     expect(small.waiting).toHaveLength(1);
   });
 });

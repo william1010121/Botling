@@ -9,8 +9,8 @@ import { actionPrint, type RemoteAction } from "./action";
 import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
 import type { Journal, JournalEntry } from "./journal";
 import {
-  MAX_D_BYTES, MAX_LINE_CHARS, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteChat, type RemoteChoice,
-  type RemoteError, type RemoteLine, type RemoteOp, type RemoteWaiting,
+  MAX_D_BYTES, MAX_LINE_CHARS, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
+  type RemoteError, type RemoteLine, type RemoteOp,
 } from "./wire";
 
 /** What an action came to at botlingd: applied (with the reply line's id for a message), refused, or not known yet. */
@@ -236,16 +236,16 @@ export class RemoteGateway {
     return (await this.options.daemon.bots()).filter((bot) => !bot.ephemeral && inScope(device, bot));
   }
 
-  private async botsList(device: DeviceRecord): Promise<{ hostId: string; rev: number; bots: RemoteBot[]; waiting: RemoteWaiting[] }> {
+  private async botsList(device: DeviceRecord): Promise<RemoteBotList> {
     const [bots, waiting] = await Promise.all([this.visibleBots(device), this.options.daemon.waiting().catch(() => ({ items: [], doing: {} }) as WaitingView)]);
     const ids = new Set(bots.map((bot) => bot.id));
-    return {
+    return fitBotList({
       hostId: this.options.hostId, rev: this.rev,
       bots: bots.map((bot) => remoteBot(bot, waiting.doing[bot.id] ?? null)),
       waiting: waiting.items.filter((item) => ids.has(item.botId)).slice(0, 100).map((item) => ({
         botId: item.botId, messageId: item.messageId, text: item.text.slice(0, 400), at: item.at ?? null, answerable: item.messageId !== null,
       })),
-    };
+    });
   }
 
   private async chatRead(device: DeviceRecord, botId: string, limit: number): Promise<CallResult> {
@@ -257,7 +257,7 @@ export class RemoteGateway {
       running: chat.running ? { turnId: chat.running.turnId, replyId: chat.running.messageId, steps: chat.live.slice(-3).map((step) => step.title.slice(0, 200)) } : null,
     };
     // Page by the real serialized size: drop the oldest lines until the answer fits one `d`.
-    while (view.lines.length > 1 && Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result: view })) > MAX_D_BYTES - 1_024) {
+    while (view.lines.length > 1 && !fitsOneFrame(view)) {
       view.lines.shift();
       view.more = true;
     }
@@ -344,12 +344,44 @@ export class RemoteGateway {
 // ------------------------------------------------------------------------------------------------
 // Narrow views.
 
+/** Whether an answer with this result fits one `d` (its real serialized UTF-8 size, with room for the envelope). */
+function fitsOneFrame(result: unknown): boolean {
+  return Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result })) <= MAX_D_BYTES - 1_024;
+}
+
+/**
+ * A bot list that does not fit one `d` would be refused whole (`too_large`) and the page would show no bot at all, so
+ * it is cut by its real size and marked `cut` (what goes first: `RemoteBotList`). Bots go last: the list is the point.
+ */
+function fitBotList(list: RemoteBotList): RemoteBotList {
+  if (fitsOneFrame(list)) return list;
+  list.cut = true;
+  for (const keep of [10, 3, 0]) {
+    for (const bot of list.bots) {
+      const finished = bot.workers.filter((worker) => worker.status !== "running");
+      const kept = new Set(keep ? finished.slice(-keep) : []);
+      bot.workers = bot.workers.filter((worker) => worker.status === "running" || kept.has(worker));
+    }
+    if (fitsOneFrame(list)) return list;
+  }
+  for (const bot of list.bots) bot.workers = [];
+  while (list.waiting.length && !fitsOneFrame(list)) list.waiting = list.waiting.slice(0, Math.floor(list.waiting.length / 2));
+  while (list.bots.length > 1 && !fitsOneFrame(list)) list.bots.pop();
+  return list;
+}
+
+/** At most 30 worker rows, in their order (oldest first): every running one, then the newest finished ones. */
+function shownRows(rows: BotView["subagentRows"]): BotView["subagentRows"] {
+  const keep = new Set([...rows.filter((row) => row.status === "running"), ...rows.filter((row) => row.status !== "running").reverse()].slice(0, 30));
+  return rows.filter((row) => keep.has(row));
+}
+
 function remoteBot(bot: BotView, doing: string | null): RemoteBot {
   return {
     id: bot.id, name: bot.name.slice(0, 200), role: bot.role, avatar: bot.avatar.slice(0, 40), parent: bot.parent ?? null,
     phase: bot.phase, working: bot.working, unread: bot.unread, approvals: bot.approvals, problem: bot.problem ? bot.problem.slice(0, 400) : null,
     job: bot.job ? bot.job.slice(0, 400) : null, doing: doing ? doing.slice(0, 400) : null,
-    workers: bot.subagentRows.slice(0, 30).map((row) => ({
+    workers: shownRows(bot.subagentRows).map((row) => ({
       id: row.id.slice(0, 200), title: row.title.slice(0, 200), status: row.status, startedAt: row.startedAt, endedAt: row.endedAt,
       waiting: row.waitingOn ? row.waitingOn.title.slice(0, 200) : null,
     })),
