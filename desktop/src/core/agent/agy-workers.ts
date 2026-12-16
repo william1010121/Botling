@@ -6,6 +6,7 @@
 // member's core the bot injects (its worker ledger, importing <acpHome>/workers.json once); without one (tests), a core
 // over <acpHome>/workers.json (AgyLegacyStore).
 import { workerModelOrHead } from "../../contract/worker-default-model";
+import { effortForModel } from "../../contract/efforts";
 import { NOTE_AGY_CARRIED } from "../prompt-arch/notes";
 import {composeAgyWorkerStandalone} from '../prompt-arch/compose';
 import {randomUUID} from 'node:crypto';
@@ -56,8 +57,9 @@ const CARRIED_NOTE=NOTE_AGY_CARRIED;
 const AGY_WORKER_EFFORTS=['low','medium','high','xhigh'];
 /**
  * The model and effort an Antigravity worker starts with: the bot's choice for its workers (`workerChoice`), else the
- * head's own (as before there was a choice). An effort Antigravity does not take falls back to the head's. A Codex
- * worker of this head keeps the head's config (its engine has its own choices).
+ * head's own (as before there was a choice). An effort Antigravity does not take falls back to the head's. A model id
+ * that names its level (gemini-4-neon-low) runs at that level whatever effort is beside it (`effortForModel`), so the
+ * effort returned is the one it runs with. A Codex worker of this head keeps the head's config (its engine has its own choices).
  */
 export function agyWorkerModelEffort(config:Pick<AgyConfig,'model'|'effort'|'workerChoice'>,engine:'agy'|'codex'='agy'):{model:string|null;effort:string|null}{
   const head={model:config.model??null,effort:config.effort??null};
@@ -65,8 +67,9 @@ export function agyWorkerModelEffort(config:Pick<AgyConfig,'model'|'effort'|'wor
   let choice:{model?:string|null;effort?:string|null}={};
   try{choice=config.workerChoice?.()??{};}catch{choice={};}
   const model=workerModelOrHead(typeof choice.model === 'string' ? choice.model.trim() || null : null, head.model);
-  const effort=typeof choice.effort==='string'&&AGY_WORKER_EFFORTS.includes(choice.effort)?choice.effort:head.effort;
-  return {model,effort};
+  // "Same as head" is the effort the head runs with (its own model's level when its id names one).
+  const effort=typeof choice.effort==='string'&&AGY_WORKER_EFFORTS.includes(choice.effort)?choice.effort:effortForModel('agy',head.model,head.effort);
+  return {model,effort:effortForModel('agy',model,effort)};
 }
 
 /** Antigravity's WorkerAdapter: one ACP process per run, ended (and its process group checked) when the run ends. */
@@ -138,7 +141,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const workerEngine=record.engine==='codex'?'codex':'agy';
     const base=this.defaults();
     const over=this.handoffOverride(record);
-    const chosen={model:over.model??base.model,effort:over.effort??base.effort};
+    const chosen=this.runsOn(workerEngine,over.model??base.model,over.effort??base.effort);
     const live:AgyRun={record,handle,approvals:new Map(),sawText:false,ended:false,offered:new Map(),model:chosen.model,effort:chosen.effort};
     this.runs.set(record.id,live);
     const current=()=>this.runs.get(record.id)===live&&!live.ended;
@@ -291,7 +294,12 @@ export class AgyAcpAdapter implements WorkerAdapter {
     if(live)return {reasoningEffort:live.effort,model:live.model};
     const over=this.handoffOverride(record);
     const fallback=this.lastEffort!==undefined?{model:this.lastModel??null,effort:this.lastEffort}:this.defaults();
-    return {reasoningEffort:over.effort??fallback.effort,model:over.model??fallback.model};
+    const runs=this.runsOn(record?(record.engine==='codex'?'codex':'agy'):this.engine,over.model??fallback.model,over.effort??fallback.effort);
+    return {reasoningEffort:runs.effort,model:runs.model};
+  }
+  /** The model and effort a run starts with: an Antigravity model id that names its level runs at it (`effortForModel`). */
+  private runsOn(engine:'agy'|'codex',model:string|null,effort:string|null):{model:string|null;effort:string|null}{
+    return {model,effort:engine==='agy'?effortForModel('agy',model,effort):effort};
   }
   async close(){
     const results=await Promise.allSettled([...this.runs.values()].map(async live=>{

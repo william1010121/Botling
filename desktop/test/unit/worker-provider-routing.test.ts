@@ -307,7 +307,8 @@ it("a Codex coordinator receives a worker's report on a discovered Claude model,
     prompts:()=>({system:"test",codexWorkerSystem:"worker",headsRule:"",wake:"",tidy:"",handoff:"",resume:""}),
     headConfig:(_p,c)=>({...c,cwd:dir,command:process.execPath,prefixArgs:[join(__dirname,"../fixtures/fake-claude.mjs")],allowedTools:[],env:{FAKE_CLAUDE_LOG:log}}),
     engineModels:async()=>({status:"ready",source:"test runtime",message:"Catalog",models:[{id:"provider-preview",name:"Preview",isDefault:false,efforts:null}]}),
-    agyConfig:(_p,c)=>{ expect(c).toMatchObject({worker:true,model:"gemini-4-neon-high",effort:null,bypassPermissions:false}); throw Error("ACP unavailable in fixture"); },
+    // Neon High names its level: it starts on effort high (contract/efforts.ts effortForModel), not the preset's none.
+    agyConfig:(_p,c)=>{ expect(c).toMatchObject({worker:true,model:"gemini-4-neon-high",effort:"high",bypassPermissions:false}); throw Error("ACP unavailable in fixture"); },
     emit(){},log(){},approvalTimeoutMs:100,idleMs:60000,interruptGraceMs:10 });
   const session = new CodexSession({cwd:dir,instructions:"test",workerInstructions:"worker",model:"gpt-6.2-sol",effort:"xhigh",
     resumeThread:null,workerModel:null,restoredWorkers:[],ownerSession:"owner",workerCore:options => bot.workers.workerCore(options,{}),asyncOutput:items=>out.push(...items)});

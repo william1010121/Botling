@@ -8,7 +8,7 @@ import type { BotSettingsView, BotView, PluginsView, SettingsChange, SettingsVie
 import type { Client } from "./client";
 import { useModelDiscovery } from "./ModelPicker";
 import { workerLimitWords } from "./worker-limit-text";
-import { CLAUDE_MODELS, claudeCustom, EFFORTS, effortChoices, modelEfforts, Segmented, EffortControl, Group, ModelSelect, Row, SelectSetting, Toggle, why } from "./settings-controls";
+import { CLAUDE_MODELS, claudeCustom, EFFORTS, effortChoices, effortInModel, modelEfforts, Segmented, EffortControl, Group, ModelSelect, Row, SelectSetting, Toggle, why } from "./settings-controls";
 import { botSettingsWords } from "./bot-settings-text";
 import { choiceLabel, defaultsChange, ENGINE_NAMES, ownChoices, tokensLabel, type EngineId } from "./bot-defaults";
 import { SummaryModelRow, type CodexModelOption } from "./chat-summaries";
@@ -67,8 +67,11 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
   const supported = (id: string | null) => modelEfforts(catalog, id);
   const model = route?.model ?? null;
   const effort = route?.effort ?? null;
-  const efforts = effortChoices(target, supported(model));
-  const noEffort = botSettingsWords(settings.effectiveLanguage).noEffort;
+  const words = botSettingsWords(settings.effectiveLanguage);
+  // A model whose id names its level (Antigravity's gemini-4-neon-low) runs at it: shown, greyed out.
+  const fixed = effortInModel(target, model, effortChoices(target, supported(model)), words.effortInModel);
+  const efforts = fixed?.choices ?? effortChoices(target, supported(model));
+  const noEffort = words.noEffort;
   const save = (next: NonNullable<NonNullable<SettingsView["workerRoutes"]>[EngineId]>) =>
     void change({ key: "workerRoute", value: { coordinator: engine, route: next } });
   const routed = target !== engine || !!route?.model || route?.effort !== undefined;
@@ -86,8 +89,8 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
           const available = supported(model);
           save({ engine: target, model, effort: effort && available && !available.includes(effort) ? null : effort });
         }} />,
-      Effort: <Segmented label={effortLabel} className="effort-segmented" value={effort ?? ""}
-        options={[{ id: "", label: fallback }, ...efforts]} disabled={!efforts.length} title={efforts.length ? undefined : noEffort}
+      Effort: <Segmented label={effortLabel} className="effort-segmented" value={fixed?.level ?? effort ?? ""}
+        options={[{ id: "", label: fallback }, ...efforts]} disabled={!efforts.length || !!fixed} title={fixed?.title ?? (efforts.length ? undefined : noEffort)}
         onChange={id => save({ engine: target, model, effort: efforts.find(level => level.id === id)?.id ?? null })} />,
     } : null,
   };
@@ -237,7 +240,7 @@ function CodexTable({ settings, change, discovery, codexModels }: { settings: Se
 
 function AgyTable({ client, settings, change, discovery, onNavigate }: { client: Client; settings: SettingsView; change: Change; discovery: import("../contract/model-discovery").ModelDiscovery | null; onNavigate: (section: SettingsSection) => void }) {
   const defaults = settings.engineDefaults;
-  const noEffort = botSettingsWords(settings.effectiveLanguage).noEffort;
+  const { noEffort, effortInModel: inModel } = botSettingsWords(settings.effectiveLanguage);
   const [runtime, setRuntime] = useState<{ valid: boolean; message?: string } | null>(null);
   useEffect(() => {
     let live = true;
@@ -256,8 +259,8 @@ function AgyTable({ client, settings, change, discovery, onNavigate }: { client:
           workers: <><ModelSelect label="Antigravity workers model" blank="Same as head" discovery={discovery} value={settings.agyWorkerModel} onChange={(value) => void change({ key: "agyWorkerModel", value })} />
             <Hint>The list comes from the Antigravity runtime.</Hint></> },
         { label: "Effort",
-          head: <EffortControl label="Antigravity head effort" engine="agy" blank="Default" levels={modelEfforts(discovery, defaults.models.agy)} unsupported={noEffort} value={defaults.efforts.agy} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "agy", effort } })} />,
-          workers: <EffortControl label="Antigravity workers effort" engine="agy" blank="Same" levels={modelEfforts(discovery, settings.agyWorkerModel ?? defaults.models.agy)} unsupported={noEffort} value={settings.agyWorkerEffort} onChange={(effort) => void change({ key: "agyWorkerEffort", value: effort })} /> },
+          head: <EffortControl label="Antigravity head effort" engine="agy" blank="Default" levels={modelEfforts(discovery, defaults.models.agy)} unsupported={noEffort} model={defaults.models.agy} inModel={inModel} value={defaults.efforts.agy} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "agy", effort } })} />,
+          workers: <EffortControl label="Antigravity workers effort" engine="agy" blank="Same" levels={modelEfforts(discovery, settings.agyWorkerModel ?? defaults.models.agy)} unsupported={noEffort} model={settings.agyWorkerModel ?? defaults.models.agy} inModel={inModel} value={settings.agyWorkerEffort} onChange={(effort) => void change({ key: "agyWorkerEffort", value: effort })} /> },
       ]} />
       <p className="settings-note">Antigravity workers are in preview. “Same” uses the Antigravity head’s model or effort.</p>
     </div>

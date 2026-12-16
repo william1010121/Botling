@@ -11,6 +11,7 @@ import type { StreamItem } from "./stream";
 import { classifyRun, type RunEnd } from "../worker-core";
 import { imageMediaType } from "../attachments";
 import { settingsChange, type HotSettings } from "./hot-settings";
+import { effortForModel } from "../../contract/efforts";
 import { agyChartSelector, AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS } from "./agy-mcp";
 import { agy15PermissionAction, agyWorkerEnabledTools, extractBotlingToolName, isSupportedAcpServer } from "./agy-worker-policy";
 import { isBotTool } from "../bot-tools";
@@ -176,7 +177,9 @@ export class AgyAcpProtocol {
     }
     // The model it runs on: the one set, else Antigravity's default it started on (a worker's row shows it).
     this.startedModel = this.config.model || str(session.models?.currentModelId) || null;
-    if (this.config.effort) await this.applyEffort(this.config.effort, true);
+    // A model id that names its level (gemini-4-neon-low) runs at it: another effort sent now would switch the model back.
+    const effort = effortForModel("agy", this.config.model, this.config.effort);
+    if (effort) await this.applyEffort(effort, true);
     await this.verifyMode();
     if (this.closed) throw new Error("ACP cancelled during startup.");
     this.ready = true;
@@ -210,14 +213,25 @@ export class AgyAcpProtocol {
    * the bot restarts it instead): busy, a value it cannot set (an unadvertised model, going back to the
    * default), a refused request, or an effort it did not confirm.
    */
+  /**
+   * `target`'s change in what the conversation runs on: efforts compared as they run (a model id that names its level
+   * runs at it, `effortForModel`), so an effort change on such a model is none, and a model change carries its level.
+   */
+  private runChange(target: HotSettings): HotSettings {
+    const model = "model" in target ? target.model ?? null : this.config.model ?? null;
+    const runs = (m: string | null | undefined, e: string | null | undefined) => effortForModel("agy", m, e ?? null);
+    const wanted: HotSettings = { ...("model" in target ? { model } : {}),
+      ...("model" in target || "effort" in target ? { effort: runs(model, "effort" in target ? target.effort : this.config.effort) } : {}) };
+    return settingsChange(wanted, { model: this.config.model, effort: runs(this.config.model, this.config.effort) });
+  }
   canApplySettings(target: HotSettings): boolean {
-    const change = settingsChange(target, this.config);
+    const change = this.runChange(target);
     if (!this.ready || this.closed || this.busy || this.settingsPending) return false;
     return !("model" in change && (!change.model || !this.models.includes(change.model))) && !("effort" in change && (!change.effort || !this.allowedEfforts().includes(change.effort)));
   }
   applySettings(target: HotSettings): Promise<boolean> {
     if (!this.canApplySettings(target)) return Promise.resolve(false);
-    const change = settingsChange(target, this.config);
+    const change = this.runChange(target);
     const apply = async () => {
       if (change.model) {
         await this.call("session/set_model", { sessionId: this.sessionId, modelId: change.model });
@@ -225,8 +239,9 @@ export class AgyAcpProtocol {
       }
       if (change.effort) {
         if (!await this.applyEffort(change.effort, false)) return false;
-        this.config.effort = change.effort;
       }
+      // The settings as set (not as run): the next change is compared with them through runChange.
+      if ("effort" in target) this.config.effort = target.effort ?? null;
       return !this.closed;
     };
     const pending = this.settingsPending = apply().catch(() => false).finally(() => { if (this.settingsPending === pending) this.settingsPending = undefined; });

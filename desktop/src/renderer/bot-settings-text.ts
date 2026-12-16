@@ -59,6 +59,7 @@ const words = (l: Lang) => ({
   modelSource: (source: string) => tIn(l, "shell.botSettings.modelSource", { source }),
   checkedOnUse: tIn(l, "shell.botSettings.checkedOnUse"),
   noEffort: tIn(l, "shell.botSettings.noEffort"),
+  effortInModel: (level: string) => tIn(l, "shell.botSettings.effortInModel", { level }),
   missing: tIn(l, "shell.botSettings.missing"),
   claudeCatalog: tIn(l, "shell.botSettings.claudeCatalog"),
 });

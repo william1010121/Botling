@@ -35,6 +35,7 @@ import { reportOwed, workerState, type WorkerStatus } from "./status";
 import { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
 import { REPORT_WRITER_GROUP, REPORT_WRITER_KEEP_MS } from "../../contract/research-tickets";
 import { Effort, ModelId } from "../../contract/model-discovery";
+import { effortForModel } from "../../contract/efforts";
 import { capabilitiesOf } from "../agent/capabilities";
 import { isClaudeModel } from "../../contract/claude-model";
 
@@ -516,7 +517,9 @@ export class WorkerCore implements WorkerHost {
     const preset = this.options.workerPreset?.(engine);
     if (!preset) return null;
     const choice = workerDefaultFor(this.options.adapters[0]!.engine, this.options.workerRoute?.(), engine, preset);
-    return { ...choice, model: this.modelId(engine, choice.model) };
+    const model = this.modelId(engine, choice.model);
+    // The effort it runs with: an Antigravity model id that names its level runs at it (contract/efforts.ts).
+    return { ...choice, model, effort: effortForModel(engine, model, choice.effort) };
   }
 
   /** A model as `engine`'s adapter names it (a short or display name such as "luna" as its id); as given when it has no resolver or does not know it. */
@@ -539,7 +542,8 @@ export class WorkerCore implements WorkerHost {
     const fallback = this.workerDefault(engine);
     if (!preset || !fallback) return {};
     const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
-    const used = { model: this.modelId(engine, text(given.model) ?? preset.model), effort: text(given.effort) ?? preset.effort };
+    const usedModel = this.modelId(engine, text(given.model) ?? preset.model);
+    const used = { model: usedModel, effort: effortForModel(engine, usedModel, text(given.effort) ?? preset.effort) };
     const userDefault = this.userDefaultWorker();
     // Another engine than the user's default worker's leaves that default whatever its model (the Math bot's agy workers
     // ran on agy's own preset under a route to Codex and were told usesDefault: true).
@@ -650,8 +654,8 @@ export class WorkerCore implements WorkerHost {
     const writer = this.reportWriterFor(args);
     if (!writer) return null;
     const fallback = this.workerDefault(writer.engine);
-    return { engine: writer.engine, model: writer.model ? this.modelId(writer.engine, writer.model) : fallback?.model ?? null,
-      effort: writer.effort ?? fallback?.effort ?? null };
+    const model = writer.model ? this.modelId(writer.engine, writer.model) : fallback?.model ?? null;
+    return { engine: writer.engine, model, effort: effortForModel(writer.engine, model, writer.effort ?? fallback?.effort ?? null) };
   }
 
   /**

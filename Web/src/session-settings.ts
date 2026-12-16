@@ -7,14 +7,18 @@ import { composerHost, type ModelCatalog, type ModelChange, type ModelEngine, ty
 import { t } from "./i18n";
 import { ENGINE_ICONS, ENGINE_NAMES, engineIcon } from "./engine-icons";
 import { defaultWorkerModel, defaultWorkerRoute, effectiveWorkerRoute } from "../../desktop/src/contract/worker-default-model";
+import { modelIdEffort } from "../../desktop/src/contract/efforts";
 
 const EFFORT_NAMES: Record<string, string> = { low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" };
 const BASE_EFFORTS = ["low", "medium", "high"];
 const gearIcon = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>`;
 const chevronRight = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
 
-/** One row of the grid: which engine and which side (its head, or its workers), and the settings fields it edits. */
-interface Row { engine: ModelEngine; side: "head" | "workers"; model: string | null; effort: string | null; modelChange(value: string | null): ModelChange; effortChange(value: string | null): ModelChange }
+/**
+ * One row of the grid: which engine and which side (its head, or its workers), and the settings fields it edits.
+ * `runsOn`: the model its runs use (workers on "Same as head": the head's), which may name its own effort level.
+ */
+interface Row { engine: ModelEngine; side: "head" | "workers"; model: string | null; effort: string | null; runsOn: string | null; modelChange(value: string | null): ModelChange; effortChange(value: string | null): ModelChange }
 
 /** The bot's rows, from its settings view: the head and workers of the primary engine, then the other engines' workers. */
 export function sessionRows(settings: ModelPreferences): { head: Row; workers: Row; others: Row[] } {
@@ -23,15 +27,15 @@ export function sessionRows(settings: ModelPreferences): { head: Row; workers: R
   const headEffort = (e: ModelEngine) => settings.efforts?.[e] ?? settings.effort ?? null;
   const own = settings.codexWorkers ?? { model: null, effort: null, fast: null };
   const headOf = (e: ModelEngine): Row => ({
-    engine: e, side: "head", model: headModel(e), effort: headEffort(e),
+    engine: e, side: "head", model: headModel(e), effort: headEffort(e), runsOn: headModel(e),
     modelChange: (value) => (e === "claude" ? { model: value } : e === "codex" ? { codexModel: value } : { agyModel: value }),
     effortChange: (value) => ({ efforts: { [e]: value } }),
   });
   const workersOf = (e: ModelEngine): Row => e === "claude"
-    ? { engine: e, side: "workers", model: settings.subagentModel ?? null, effort: settings.subagentEffort ?? null, modelChange: (value) => ({ subagentModel: value }), effortChange: (value) => ({ subagentEffort: value }) }
+    ? { engine: e, side: "workers", model: settings.subagentModel ?? null, effort: settings.subagentEffort ?? null, runsOn: settings.subagentModel ?? settings.model ?? null, modelChange: (value) => ({ subagentModel: value }), effortChange: (value) => ({ subagentEffort: value }) }
     : e === "codex"
-      ? { engine: e, side: "workers", model: own.model, effort: own.effort, modelChange: (value) => ({ codexWorkers: { ...own, model: value } }), effortChange: (value) => ({ codexWorkers: { ...own, effort: value } }) }
-      : { engine: e, side: "workers", model: settings.agyWorkerModel ?? null, effort: settings.agyWorkerEffort ?? null, modelChange: (value) => ({ agyWorkerModel: value }), effortChange: (value) => ({ agyWorkerEffort: value }) };
+      ? { engine: e, side: "workers", model: own.model, effort: own.effort, runsOn: own.model ?? settings.codexModel ?? null, modelChange: (value) => ({ codexWorkers: { ...own, model: value } }), effortChange: (value) => ({ codexWorkers: { ...own, effort: value } }) }
+      : { engine: e, side: "workers", model: settings.agyWorkerModel ?? null, effort: settings.agyWorkerEffort ?? null, runsOn: settings.agyWorkerModel ?? settings.agyModel ?? null, modelChange: (value) => ({ agyWorkerModel: value }), effortChange: (value) => ({ agyWorkerEffort: value }) };
   return { head: headOf(engine), workers: workersOf(engine), others: settings.engines.filter((other) => other !== engine).map(workersOf) };
 }
 
@@ -196,7 +200,9 @@ export class SessionSettings {
     const blank = row.side === "head" ? t("session.default") : t("session.sameAsHead");
     const levels = effortLevels(row.engine, row.model, this.catalogs[row.engine]);
     const options = [{ value: "", label: blank }, ...levels.map((level) => ({ value: level, label: EFFORT_NAMES[level] ?? level }))];
-    if (row.effort && !levels.includes(row.effort)) options.push({ value: row.effort, label: row.effort });
+    for (const extra of [row.effort, modelIdEffort(row.engine, row.runsOn)]) {
+      if (extra && !options.some((option) => option.value === extra)) options.push({ value: extra, label: EFFORT_NAMES[extra] ?? extra });
+    }
     return options;
   }
 
@@ -212,7 +218,10 @@ export class SessionSettings {
     label.querySelector(".session-label-text")!.textContent = row.side === "head" ? t("session.head") : t("session.workers");
     const model = this.select(t("session.model", { who }), row.model === "default" ? "" : row.model ?? "", this.modelOptions(row), (value) => void this.save(row.modelChange(value || null)), busy || this.loading);
     model.dataset.field = `${row.engine}.${row.side}.model`;
-    const effort = this.select(t("session.effort", { who }), row.effort ?? "", this.effortOptions(row), (value) => void this.save(row.effortChange(value || null)), busy || this.loading);
+    // A model whose id names its level (Antigravity's gemini-4-neon-low) runs at it: shown, greyed out, so the two cannot disagree.
+    const fixed = modelIdEffort(row.engine, row.runsOn);
+    const effort = this.select(t("session.effort", { who }), fixed ?? row.effort ?? "", this.effortOptions(row), (value) => void this.save(row.effortChange(value || null)), busy || this.loading || !!fixed);
+    if (fixed) effort.title = t("session.effortInModel", { level: fixed });
     effort.dataset.field = `${row.engine}.${row.side}.effort`;
     return [label, model, effort];
   }
