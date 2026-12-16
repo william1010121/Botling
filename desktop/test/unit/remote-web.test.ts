@@ -15,6 +15,12 @@
 // host's timers go with it (fake clock). The backoff from the first failure is 5, 10, 20, 30, 30 s for the list and the
 // chat alike, and a success puts it back to 30 s (the next failure starts at 5 s again). A chat left (another chat, another
 // host, closed) or whose host is connecting is never read again on a timer, and its late answer starts no timer.
+// Charts (html_render): placed at their `<render id>` line (others above the text), read only when their card comes near
+// (a fake IntersectionObserver), once (kept: a redraw or the chat opened again reads nothing); shown in a frame sandboxed
+// with `allow-scripts` alone that loads card.html, never written into the page; the chart is sent only to that frame's
+// own window, from an opaque origin, with the desktop's dark variables ahead of its own styles; its height comes from it,
+// bounded; a new line leaves the frames of lines in place alone; too large or gone says to look on the computer, any other
+// failure offers to try again.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -1397,5 +1403,131 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
       head.querySelector<HTMLButtonElement>(".chat-who")!.click();
       expect(app.botId).toBeNull();
     } finally { style.remove(); }
+  });
+});
+
+describe("remote v1 page: charts (html_render)", () => {
+  const A = "a".repeat(64);
+  const B = "b".repeat(64);
+  const DOC = "<!doctype html><html><head><meta charset=\"utf-8\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'\">\n"
+    + "<style>:root{--bg:#FFFFFF}</style><style>.mine{--bg:red}</style></head><body><svg id=\"probe\"></svg></body></html>";
+  const chartLine = { id: "r1", role: "bot", text: `Before\n\n<render id="${A}"/>\n\nAfter`, time: "", state: "done", cut: false,
+    renders: [{ id: A, title: "Chart", height: 300 }, { id: B, title: "Second", height: null }] };
+
+  /** A stand-in IntersectionObserver: a card counts as near only when the test says so. */
+  class FakeObserver {
+    static all: FakeObserver[] = [];
+    readonly targets = new Set<Element>();
+    constructor(readonly callback: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void, readonly options: { root?: Element | null; rootMargin?: string }) { FakeObserver.all.push(this); }
+    observe(target: Element): void { this.targets.add(target); }
+    unobserve(target: Element): void { this.targets.delete(target); }
+    disconnect(): void { this.targets.clear(); }
+    static near(target: Element): void { for (const observer of FakeObserver.all) if (observer.targets.has(target)) observer.callback([{ target, isIntersecting: true }]); }
+  }
+  afterEach(() => { vi.unstubAllGlobals(); FakeObserver.all = []; });
+
+  const open = async (lines: unknown[] = [chartLine]) => {
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    let shown = lines;
+    const mounted = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines: shown } } : op === "render.get" ? null : defaultAuto(op) });
+    mounted.app.openChat("B1");
+    await flush();
+    return { ...mounted, setLines: (next: unknown[]) => { shown = next; } };
+  };
+  const card = (root: HTMLElement, id: string) => root.querySelector<HTMLElement>(`[data-line='r1'] [data-render='${id}']`)!;
+  const answerLast = async (host: ScriptedHost, result: CallResult) => { host.ops("render.get").at(-1)!.answer(result); await flush(); await flush(); };
+  const fromFrame = (frame: HTMLIFrameElement, data: unknown, origin = "null", source: Window | null = frame.contentWindow) =>
+    window.dispatchEvent(new MessageEvent("message", { source, origin, data }));
+
+  it("places charts at their marker line (the rest above), reads one only near the view, and shows it in a sandboxed card.html frame, never in the page", async () => {
+    const { root, host } = await open();
+    const parts = [...root.querySelector("[data-line='r1']")!.children].map((el) => el.classList.contains("text") ? `text:${el.textContent}` : `chart:${(el as HTMLElement).dataset.render}`);
+    expect(parts).toEqual([`chart:${B}`, "text:Before", `chart:${A}`, "text:After"]);
+    expect(root.querySelector("[data-line='r1']")!.classList.contains("has-renders")).toBe(true);
+    expect(root.querySelector("[data-line='r1']")!.textContent).not.toContain("<render");
+    // Not near yet: nothing read; the placeholder holds the height the bot asked for.
+    expect(host().ops("render.get")).toEqual([]);
+    expect(card(root, A).style.minHeight).toBe("300px");
+    expect(FakeObserver.all[0]!.options.root).toBe(root.querySelector(".main"));
+    FakeObserver.near(card(root, A));
+    expect(host().ops("render.get").map((call) => call.args)).toEqual([{ botId: "B1", id: A }]);
+    await answerLast(host(), { ok: true, result: { botId: "B1", id: A, html: DOC } });
+    const frame = card(root, A).querySelector("iframe")!;
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("src")).toBe("/card.html");
+    expect(frame.hasAttribute("srcdoc")).toBe(false);
+    expect(frame.style.height).toBe("300px");
+    expect(frame.getAttribute("title")).toBe("Chart");
+    // The bot's HTML is never part of this page.
+    expect(document.getElementById("probe")).toBeNull();
+    expect(root.innerHTML).not.toContain("probe");
+    // The chart goes to that frame's own window when it says it is ready, from an opaque origin only.
+    const post = vi.spyOn(frame.contentWindow!, "postMessage");
+    fromFrame(frame, { type: "botling-card-ready" }, "https://elsewhere.test");
+    fromFrame(frame, { type: "botling-card-ready" }, "null", window);
+    expect(post).not.toHaveBeenCalled();
+    fromFrame(frame, { type: "botling-card-ready" });
+    expect(post).toHaveBeenCalledTimes(1);
+    const [sent, target] = post.mock.calls[0]! as unknown as [{ type: string; html: string }, string];
+    expect(target).toBe("*");
+    expect(sent.type).toBe("botling-card");
+    // The desktop's dark variables right after the chart's base style, ahead of its own styles.
+    expect(sent.html).toContain("<style>:root{--bg:#FFFFFF}</style><style>:root{color-scheme:dark;--bg:#1B1B1F;");
+    expect(sent.html.indexOf("--bg:#1B1B1F")).toBeLessThan(sent.html.indexOf(".mine"));
+    expect(sent.html.replace(/<style>:root\{color-scheme:dark;[^<]*<\/style>/, "")).toBe(DOC);
+    // Its height comes from the chart, bounded; anything else is ignored.
+    fromFrame(frame, { type: "botling-html-height", height: 512 });
+    expect(frame.style.height).toBe("512px");
+    for (const height of [-1, 1.5, "900", null]) fromFrame(frame, { type: "botling-html-height", height });
+    fromFrame(frame, { type: "botling-html-height", height: 900 }, "https://elsewhere.test");
+    expect(frame.style.height).toBe("512px");
+    fromFrame(frame, { type: "botling-html-height", height: 99_999 });
+    expect(frame.style.height).toBe("4096px");
+    // The other chart was never near: never read.
+    expect(host().ops("render.get")).toHaveLength(1);
+  });
+
+  it("reads a chart once: a new line leaves its frame in place, and the chat opened again shows it without reading", async () => {
+    const { app, root, host, setLines } = await open();
+    FakeObserver.near(card(root, A));
+    await answerLast(host(), { ok: true, result: { botId: "B1", id: A, html: DOC } });
+    const frame = card(root, A).querySelector("iframe")!;
+    let moved = 0;
+    new MutationObserver((records) => { for (const record of records) for (const node of record.removedNodes) if (node.contains(frame)) moved++; }).observe(root, { childList: true, subtree: true });
+    setLines([chartLine, { id: "n1", role: "bot", text: "a new line", time: "", state: "done", cut: false }]);
+    host().options.onChanged?.(["B1"]);
+    for (let i = 0; i < 5; i++) await flush();
+    expect(root.querySelector("[data-line='n1']")).not.toBeNull();
+    expect(card(root, A).querySelector("iframe")).toBe(frame);
+    await flush();
+    expect(moved).toBe(0);
+    app.closeChat();
+    app.openChat("B1");
+    await flush();
+    FakeObserver.near(card(root, A));
+    await flush();
+    await flush();
+    expect(card(root, A).querySelector("iframe")).not.toBeNull();
+    expect(card(root, A).querySelector("iframe")).not.toBe(frame);
+    expect(host().ops("render.get")).toHaveLength(1);
+  });
+
+  it("says a chart too large or gone is for the computer; any other failure offers to try again", async () => {
+    const { root, host } = await open();
+    FakeObserver.near(card(root, A));
+    await answerLast(host(), { ok: false, error: { code: "too_large", message: "" } });
+    expect(card(root, A).querySelector("iframe")).toBeNull();
+    expect(card(root, A).querySelector(".render-note")!.textContent).toMatch(/computer|電腦/);
+    expect(card(root, A).querySelector("button")).toBeNull();
+    FakeObserver.near(card(root, B));
+    await answerLast(host(), { ok: false, error: { code: "busy", message: "" } });
+    const retry = card(root, B).querySelector<HTMLButtonElement>(".render-retry")!;
+    expect(retry.getAttribute("aria-label")).toBeTruthy();
+    expect(retry.querySelector("svg")).not.toBeNull();
+    expect(card(root, B).querySelector(".render-note")!.textContent).not.toMatch(/computer|電腦/);
+    retry.click();
+    expect(host().ops("render.get").map((call) => call.args.id)).toEqual([A, B, B]);
+    await answerLast(host(), { ok: true, result: { botId: "B1", id: B, html: DOC } });
+    expect(card(root, B).querySelector("iframe")!.style.height).toBe("240px");
   });
 });
