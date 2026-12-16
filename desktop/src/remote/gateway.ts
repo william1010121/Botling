@@ -10,7 +10,7 @@ import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
 import type { Journal, JournalEntry } from "./journal";
 import {
   MAX_D_BYTES, MAX_LINE_CHARS, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
-  type RemoteError, type RemoteLine, type RemoteOp,
+  type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
 } from "./wire";
 
 /** What an action came to at botlingd: applied (with the reply line's id for a message), refused, or not known yet. */
@@ -70,7 +70,26 @@ export interface DaemonPort {
   onChange(listener: (bots: string[] | null) => void): () => void;
   /** Keeps change notices coming for a bot (bounded: the newest few followed). Only for a bot a device was checked for. */
   follow(botId: string): void;
+  /** The desktop's left column look (settings.json, read only): pinned bot ids, and each bot's settled face colour. */
+  look(): Promise<DaemonLook>;
+  /** These lines of a bot's chat, as botlingd holds them now (read only; follows nothing). */
+  lines(botId: string, ids: string[]): Promise<MessageView[]>;
+  /** A worker's last step's title (read only); null: none yet. */
+  lastStep(botId: string, workerId: string): Promise<string | null>;
 }
+
+export interface DaemonLook { pinned: string[]; colors: Record<string, { avatar: string; color: string }> }
+
+/** Bots whose waiting questions' lines one bot list reads at most (the rest on a later list). */
+const QUESTION_READS = 12;
+/** Running workers whose last step one bot list reads at most (newest first). */
+const STEP_READS = 12;
+/** Longest question, option label and option detail a bot list carries. */
+const QUESTION_CHARS = 400;
+const LABEL_CHARS = 200;
+const STEP_CHARS = 200;
+/** What a waiting question's line adds to it: the question and its options, or that it is answered on the computer. */
+type Asked = { question: string; choices?: RemoteChoice[]; questions?: RemoteQuestion[]; answerable: boolean };
 
 export type CallResult = { ok: true; result: unknown } | { ok: false; error: RemoteError };
 
@@ -92,6 +111,8 @@ export class RemoteGateway {
   private readonly inflight = new Map<string, Promise<CallResult>>();
   private readonly lineLocks = new Map<string, string>();
   private readonly changeListeners = new Set<(rev: number, bots: string[] | null) => void>();
+  /** Waiting questions' lines read so far, by bot and line (null: not among the lines botlingd holds); only open ones kept. */
+  private readonly asked = new Map<string, Asked | null>();
 
   constructor(private readonly options: GatewayOptions) {
     options.daemon.onChange((bots) => {
@@ -237,15 +258,69 @@ export class RemoteGateway {
   }
 
   private async botsList(device: DeviceRecord): Promise<RemoteBotList> {
-    const [bots, waiting] = await Promise.all([this.visibleBots(device), this.options.daemon.waiting().catch(() => ({ items: [], doing: {} }) as WaitingView)]);
+    const { daemon } = this.options;
+    const [bots, waiting, look] = await Promise.all([
+      this.visibleBots(device), daemon.waiting().catch(() => ({ items: [], doing: {} }) as WaitingView), daemon.look().catch(() => null),
+    ]);
     const ids = new Set(bots.map((bot) => bot.id));
+    const items = waiting.items.filter((item) => ids.has(item.botId)).slice(0, 100);
+    const [asked, steps] = await Promise.all([this.readAsked(waiting, items), this.readSteps(bots)]);
     return fitBotList({
       hostId: this.options.hostId, rev: this.rev,
-      bots: bots.map((bot) => remoteBot(bot, waiting.doing[bot.id] ?? null)),
-      waiting: waiting.items.filter((item) => ids.has(item.botId)).slice(0, 100).map((item) => ({
-        botId: item.botId, messageId: item.messageId, text: item.text.slice(0, 400), at: item.at ?? null, answerable: item.messageId !== null,
-      })),
+      bots: bots.map((bot) => remoteBot(bot, waiting.doing[bot.id] ?? null, look, steps)),
+      waiting: items.map((item): RemoteWaiting => {
+        const base = { botId: item.botId, messageId: item.messageId, text: item.text.slice(0, 400), at: item.at ?? null };
+        const line = item.messageId === null ? undefined : asked.get(askedKey(item.botId, item.messageId));
+        if (!line) return { ...base, answerable: item.messageId !== null };
+        if (!line.answerable) return { ...base, answerable: false };
+        // Copies: the fitting below changes what it sends, never the kept lines.
+        return {
+          ...base, answerable: true, question: line.question,
+          ...(line.choices ? { choices: line.choices.map((choice) => ({ ...choice })) } : {}),
+          ...(line.questions ? { questions: line.questions.map((question) => ({ question: question.question, options: question.options.map((option) => ({ ...option })) })) } : {}),
+        };
+      }),
     });
+  }
+
+  /**
+   * The lines of these waiting questions (one chat read per bot, at most `QUESTION_READS` bots a list, none followed),
+   * kept while the question waits: a line's question and options do not change once asked. A failed read is asked again
+   * on a later list.
+   */
+  private async readAsked(waiting: WaitingView, items: WaitingView["items"]): Promise<Map<string, Asked | null>> {
+    const open = new Set(waiting.items.flatMap((item) => item.messageId === null ? [] : [askedKey(item.botId, item.messageId)]));
+    for (const key of [...this.asked.keys()]) if (!open.has(key)) this.asked.delete(key);
+    const missing = new Map<string, string[]>();
+    for (const item of items) {
+      if (item.messageId === null || this.asked.has(askedKey(item.botId, item.messageId))) continue;
+      if (!missing.has(item.botId) && missing.size >= QUESTION_READS) continue;
+      missing.set(item.botId, [...(missing.get(item.botId) ?? []), item.messageId]);
+    }
+    await Promise.all([...missing].map(async ([botId, wanted]) => {
+      try {
+        const lines = await this.options.daemon.lines(botId, wanted);
+        for (const id of wanted) {
+          const line = lines.find((message) => message.id === id);
+          this.asked.set(askedKey(botId, id), line ? askedOf(line) : null);
+        }
+      } catch (error) {
+        this.options.log?.(`remote: reading ${botId.slice(0, 80)}'s questions failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }));
+    return this.asked;
+  }
+
+  /** The last step of the newest running workers (at most `STEP_READS`), by `<botId>/<workerId>`; a failed read is none. */
+  private async readSteps(bots: BotView[]): Promise<Map<string, string>> {
+    const running = bots.flatMap((bot) => shownRows(bot.subagentRows).filter((row) => row.status === "running").map((row) => ({ botId: bot.id, row })))
+      .sort((a, b) => b.row.startedAt - a.row.startedAt).slice(0, STEP_READS);
+    const out = new Map<string, string>();
+    await Promise.all(running.map(async ({ botId, row }) => {
+      const step = await this.options.daemon.lastStep(botId, row.id).catch(() => null);
+      if (step) out.set(`${botId}/${row.id}`, oneLine(step).slice(0, STEP_CHARS));
+    }));
+    return out;
   }
 
   private async chatRead(device: DeviceRecord, botId: string, limit: number): Promise<CallResult> {
@@ -364,6 +439,18 @@ function fitBotList(list: RemoteBotList): RemoteBotList {
     }
     if (fitsOneFrame(list)) return list;
   }
+  // Option details, then questions and options (kept on the first half, quarter, … of the items that have them).
+  for (const item of list.waiting) {
+    for (const choice of item.choices ?? []) choice.detail = null;
+    for (const question of item.questions ?? []) for (const option of question.options) option.detail = null;
+  }
+  if (fitsOneFrame(list)) return list;
+  const asked = list.waiting.filter((item) => item.question !== undefined || item.choices || item.questions);
+  for (let keep = Math.floor(asked.length / 2); asked.length; keep = Math.floor(keep / 2)) {
+    for (const item of asked.slice(keep)) { delete item.question; delete item.choices; delete item.questions; }
+    if (fitsOneFrame(list)) return list;
+    if (keep === 0) break;
+  }
   for (const bot of list.bots) bot.workers = [];
   while (list.waiting.length && !fitsOneFrame(list)) list.waiting = list.waiting.slice(0, Math.floor(list.waiting.length / 2));
   while (list.bots.length > 1 && !fitsOneFrame(list)) list.bots.pop();
@@ -376,7 +463,11 @@ function shownRows(rows: BotView["subagentRows"]): BotView["subagentRows"] {
   return rows.filter((row) => keep.has(row));
 }
 
-function remoteBot(bot: BotView, doing: string | null): RemoteBot {
+const HEX = /^#[0-9A-Fa-f]{6}$/;
+
+function remoteBot(bot: BotView, doing: string | null, look: DaemonLook | null, steps: Map<string, string>): RemoteBot {
+  // A settled colour counts only while the bot keeps the shape it was settled on (renderer/avatars.ts heldBotColors).
+  const held = look && Object.hasOwn(look.colors, bot.id) ? look.colors[bot.id] : undefined;
   return {
     id: bot.id, name: bot.name.slice(0, 200), role: bot.role, avatar: bot.avatar.slice(0, 40), parent: bot.parent ?? null,
     phase: bot.phase, working: bot.working, unread: bot.unread, approvals: bot.approvals, problem: bot.problem ? bot.problem.slice(0, 400) : null,
@@ -384,8 +475,41 @@ function remoteBot(bot: BotView, doing: string | null): RemoteBot {
     workers: shownRows(bot.subagentRows).map((row) => ({
       id: row.id.slice(0, 200), title: row.title.slice(0, 200), status: row.status, startedAt: row.startedAt, endedAt: row.endedAt,
       waiting: row.waitingOn ? row.waitingOn.title.slice(0, 200) : null,
+      engine: row.workerEngine ?? row.pick?.engine ?? row.head ?? null, step: steps.get(`${bot.id}/${row.id}`) ?? null,
     })),
+    pinned: !!look?.pinned.includes(bot.id), color: held && held.avatar === bot.avatar && HEX.test(held.color) ? held.color : null,
+    maintainer: bot.maintainer === true, lastAt: bot.lastActivity ?? null,
   };
+}
+
+const askedKey = (botId: string, messageId: string): string => `${botId}\u0000${messageId}`;
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+/** The asking line's last paragraph: the question itself, after any context. */
+function questionOf(text: string): string {
+  const paragraphs = text.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
+  return (paragraphs.at(-1) ?? "").slice(0, QUESTION_CHARS);
+}
+
+const shortChoice = (choice: ChoiceView): RemoteChoice => ({ label: choice.label.slice(0, LABEL_CHARS), detail: choice.detail ? choice.detail.slice(0, LABEL_CHARS) : null, recommended: choice.recommended });
+
+/**
+ * What a waiting question's line adds to it on a phone: an ordinary choice's options, or a single-choice question group,
+ * answerable as `chat.choose` / `chat.answer` take them; an approval, a tool action, a multi-choice question, or more
+ * options than those take, is answered on the computer.
+ */
+function askedOf(line: MessageView): Asked {
+  const question = questionOf(line.text);
+  if (line.choices?.length) {
+    if (line.approval || line.choices.some((choice) => choice.action !== null) || line.choices.length > 20) return { question, answerable: false };
+    return { question, choices: line.choices.map(shortChoice), answerable: choiceOpen(line) };
+  }
+  if (line.questions?.length) {
+    const fits = line.questions.length <= 5 && line.questions.every((item) => item.options.length <= 12);
+    if (line.approval || line.questions.some((item) => item.multiple) || !fits) return { question, answerable: false };
+    return { question, questions: line.questions.map((item) => ({ question: item.question.slice(0, QUESTION_CHARS), options: item.options.map(shortChoice) })), answerable: questionsOpen(line) };
+  }
+  return { question, answerable: !line.approval };
 }
 
 const plainChoice = (choice: ChoiceView): RemoteChoice => ({ label: choice.label, detail: choice.detail, recommended: choice.recommended });

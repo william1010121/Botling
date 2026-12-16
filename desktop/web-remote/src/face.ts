@@ -3,7 +3,8 @@
 // A bot's `avatar` is a shape name (circle, square, diamond, …); the desktop app draws it as a coloured shape with eyes
 // (desktop/src/renderer/avatars.ts, as the Swift app's Avatar.swift). The same shapes, colours and open eyes are drawn
 // here with createElementNS, so the page bundles nothing of the desktop app. An unknown or empty shape is the main bot's
-// circle. The desktop's colour-clash moves (two bots on one shape) are not copied: each shape keeps its own colour.
+// circle. The colour is the one the desktop settled for the bot (its clash moves; the host sends it), else the shape's
+// own. A bot at work has open eyes, an idle one closed eyes, as in the desktop's left column.
 
 const NS = "http://www.w3.org/2000/svg";
 
@@ -58,10 +59,12 @@ function make(tag: string, attrs: Record<string, string | number>): SVGElement {
 
 let moons = 0;
 
-/** A bot's face: its shape in its colour, with open eyes (an SVG; unknown shapes are the circle). */
-export function face(shape: string): SVGSVGElement {
+const HEX = /^#[0-9A-Fa-f]{6}$/;
+
+/** A bot's face: its shape in its colour (`color` when it is a #RRGGBB), eyes open unless `asleep` (an SVG; unknown shapes are the circle). */
+export function face(shape: string, look: { color?: string | null; asleep?: boolean } = {}): SVGSVGElement {
   const known = Object.hasOwn(COLORS, shape) ? shape : "circle";
-  const fill = COLORS[known]!;
+  const fill = look.color && HEX.test(look.color) ? look.color : COLORS[known]!;
   const moon = known === "moon";
   const svg = make("svg", { viewBox: "-4 -4 108 108", "aria-hidden": "true", class: "face" }) as SVGSVGElement;
   svg.dataset.shape = known;
@@ -83,6 +86,12 @@ export function face(shape: string): SVGSVGElement {
   const eyeY = moon ? 0.6 : known === "triangle" ? 0.66 : known === "drop" ? 0.6 : known === "ghost" ? 0.45 : 0.48;
   const radius = moon ? 0.1 : 0.125;
   for (const x of [0.36 + shift, 0.64 + shift]) {
+    if (look.asleep) {
+      // Closed: a short dark arc, as the desktop draws a sleeping bot.
+      const arc = f(radius * 0.8), cx = f(x), y = f(eyeY - radius * 0.3);
+      svg.append(make("path", { d: `M${cx + arc * 0.94} ${y + arc * 0.34}A${arc} ${arc} 0 0 1 ${cx - arc * 0.94} ${y + arc * 0.34}`, fill: "none", stroke: "#000", "stroke-opacity": 0.75, "stroke-width": 4.5, "stroke-linecap": "round" }));
+      continue;
+    }
     svg.append(make("circle", { cx: f(x), cy: f(eyeY), r: f(radius), fill: "#fff" }));
     svg.append(make("circle", { cx: f(x + radius * 0.3), cy: f(eyeY + radius * 0.05), r: f(radius * 0.58), fill: "#000" }));
   }
@@ -90,7 +99,7 @@ export function face(shape: string): SVGSVGElement {
 }
 
 /** A code span (`…`, on one line) or bold (**…**, starting and ending with a non-space, on one line). */
-const INLINE = /`([^`\n]+)`|\*\*(\S(?:[^\n]*?\S)?)\*\*/g;
+const INLINE = /`([^`\n]+)`|\*\*(\S|\S[^\n]*?\S)\*\*/g;
 
 /**
  * Chat text with the inline Markdown a reply uses most: `code` and **bold** (code spans first: `**x**` inside backticks
