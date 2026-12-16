@@ -7,9 +7,10 @@
 import type { BotView, ChoiceView, MessageView, WaitingView } from "../contract";
 import { actionPrint, type RemoteAction } from "./action";
 import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
+import { remoteRenders, renderGet } from "./render";
 import type { Journal, JournalEntry } from "./journal";
 import {
-  MAX_D_BYTES, MAX_LINE_CHARS, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
+  fitsOneFrame, MAX_LINE_CHARS, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
   type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
 } from "./wire";
 
@@ -50,6 +51,8 @@ export interface DaemonPort {
   bots(): Promise<BotView[]>;
   waiting(): Promise<WaitingView>;
   chat(botId: string): Promise<DaemonChat>;
+  /** A chart's stored HTML (botlingd's `chat.htmlRender`, by the line that names it), or null when botlingd has none. */
+  htmlRender(botId: string, messageId: string, renderId: string): Promise<string | null>;
   /**
    * Puts one action in botlingd's durable outbox and waits a while for its outcome. `stored` is called with its slot as
    * soon as the outbox holds it, before botlingd can answer; a `failed` outcome without `stored` means nothing went out.
@@ -239,6 +242,11 @@ export class RemoteGateway {
       }
       case "bots.list": return { ok: true, result: await this.botsList(device) };
       case "chat.read": return this.chatRead(device, args.botId as string, (args.limit as number | undefined) ?? 40);
+      case "render.get": return renderGet({
+        daemon: this.options.daemon,
+        sees: async (botId) => (await this.visibleBots(device)).some((bot) => bot.id === botId),
+        paired: () => this.options.devices.current(device.id) !== null,
+      }, args.botId as string, args.id as string);
       case "receipt": {
         const key = args.key as string;
         const k = `${device.id}:${key}`;
@@ -439,11 +447,6 @@ export class RemoteGateway {
 // ------------------------------------------------------------------------------------------------
 // Narrow views.
 
-/** Whether an answer with this result fits one `d` (its real serialized UTF-8 size, with room for the envelope). */
-function fitsOneFrame(result: unknown): boolean {
-  return Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result })) <= MAX_D_BYTES - 1_024;
-}
-
 /**
  * A bot list that does not fit one `d` would be refused whole (`too_large`) and the page would show no bot at all, so
  * it is cut by its real size and marked `cut` (what goes first: `RemoteBotList`). Bots go last: the list is the point.
@@ -574,5 +577,7 @@ function remoteLine(message: MessageView): RemoteLine {
       line.answerable = questionsOpen(message);
     }
   } else if (message.approval) line.elsewhere = true;
+  const renders = remoteRenders(message);
+  if (renders) line.renders = renders;
   return line;
 }

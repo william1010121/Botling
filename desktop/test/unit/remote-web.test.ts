@@ -1441,7 +1441,7 @@ describe("remote v1 page: charts (html_render)", () => {
 
   it("places charts at their marker line (the rest above), reads one only near the view, and shows it in a sandboxed card.html frame, never in the page", async () => {
     const { root, host } = await open();
-    const parts = [...root.querySelector("[data-line='r1']")!.children].map((el) => el.classList.contains("text") ? `text:${el.textContent}` : `chart:${(el as HTMLElement).dataset.render}`);
+    const parts = [...root.querySelector("[data-line='r1'] > .bubble")!.children].map((el) => el.classList.contains("text") ? `text:${el.textContent}` : `chart:${(el as HTMLElement).dataset.render}`);
     expect(parts).toEqual([`chart:${B}`, "text:Before", `chart:${A}`, "text:After"]);
     expect(root.querySelector("[data-line='r1']")!.classList.contains("has-renders")).toBe(true);
     expect(root.querySelector("[data-line='r1']")!.textContent).not.toContain("<render");

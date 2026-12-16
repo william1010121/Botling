@@ -43,6 +43,7 @@
 import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pairing, PairLink } from "./client";
 import { actionKey, parsePairLink } from "./client";
 import { face, inline } from "./face";
+import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
 import type { PageStore, Unconfirmed } from "./store";
 
 // The host's views (copies of desktop/src/remote/wire.ts's, kept here so the page bundles nothing of the desktop app).
@@ -54,7 +55,7 @@ export interface RemoteBot {
 }
 export interface RemoteWaiting { botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean; question?: string; choices?: RemoteChoice[]; questions?: Array<{ question: string; options: RemoteChoice[] }> }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
-export interface RemoteLine { id: string; role: string; text: string; time: string; state: string | null; cut: boolean; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true }
+export interface RemoteLine { id: string; role: string; text: string; time: string; state: string | null; cut: boolean; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; renders?: RenderRef[] }
 export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; running: { turnId: string; replyId: string; steps: string[] } | null }
 interface Receipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: { code: string; message: string } }
 
@@ -264,6 +265,8 @@ export class RemoteApp {
   /** The lines drawn for the shown chat, by id, with what they were drawn from (unchanged lines are not rebuilt). */
   private readonly drawn = new Map<string, { sig: string; el: HTMLElement }>();
   private viewportQueued = false;
+  /** Charts in bot lines (render-card.ts): read when near the chat's visible part, shown in sandboxed frames. */
+  private readonly cards: RenderCards;
   private readonly pairName: HTMLInputElement;
   /** A pairing link pasted by hand: a Home Screen app has no address bar to open one (and keeps its own storage). */
   private readonly pairPaste: HTMLInputElement;
@@ -311,6 +314,7 @@ export class RemoteApp {
     const dim = h("div", { class: "menu-dim", onclick: () => { this.menuOpen = false; this.adding = false; this.render(); } });
     const app = h("div", { class: "app tab-waiting" }, header, side, main, tabs, dim, menu);
     this.el = { app, header, side, main, tabs, pair, notice, unconfirmed, empty, search, panes, pick, lines, composerBox, menu, menuHosts, menuPair, dim };
+    this.cards = new RenderCards(() => main);
     root.replaceChildren(app);
     // A second computer: the bot list sits left of the chat (and moves when the window crosses 900 px).
     if (typeof window !== "undefined" && typeof window.matchMedia === "function") window.matchMedia(WIDE).addEventListener?.("change", () => this.render());
@@ -1202,8 +1206,15 @@ export class RemoteApp {
       const avatar = node.querySelector<HTMLElement>(":scope > .avatar");
       if (avatar && avatar.dataset.look !== look) avatar.replaceWith(lineFace(bot));
     }
-    const now = this.el.lines.children;
-    if (now.length !== nodes.length || nodes.some((node, index) => now[index] !== node)) this.el.lines.replaceChildren(...nodes);
+    // Only what changed is moved: a line left in place keeps its chart frames loaded (a frame moved loads again).
+    const list = this.el.lines;
+    const keep = new Set<Node>(nodes);
+    for (const child of [...list.children]) if (!keep.has(child)) child.remove();
+    let at = list.firstElementChild;
+    for (const node of nodes) {
+      if (at === node) at = node.nextElementSibling;
+      else list.insertBefore(node, at);
+    }
   }
 
   private dot(state: ConnState): HTMLElement { return h("span", { class: `dot ${state}`, title: T[state], "aria-label": T[state] }); }
@@ -1345,11 +1356,13 @@ export class RemoteApp {
         h("details", { class: "worker-note" }, h("summary", {}, svg(ICON.right, note[1]), h("span", { class: "note-title" }, note[1]), h("span", { class: "note-preview" }, first)),
           h("div", { class: "text" }, ...inline(rest)), line.cut ? h("div", { class: "cut" }, T.cut) : null));
     }
-    const body: Child[] = [h("div", { class: "text" }, ...inline(line.text)), line.cut ? h("div", { class: "cut" }, T.cut) : null];
+    const hostId = this.hostId ?? "", botId = this.botId ?? "";
+    const read = (id: string) => this.hosts.get(hostId)?.conn.call<RenderDoc>("render.get", { botId, id }) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } });
+    const body: Child[] = [...this.cards.lineBody(line, `${hostId}/${botId}`, read), line.cut ? h("div", { class: "cut" }, T.cut) : null];
     if (line.elsewhere) body.push(h("div", { class: "elsewhere" }, T.answerElsewhere));
     if (line.choices || line.questions) body.push(this.choiceCard(line, bot));
     // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
-    const cls = `line role-${line.role}${streaming}`;
+    const cls = `line role-${line.role}${streaming}${line.renders?.length ? " has-renders" : ""}`;
     const bubble = h("div", { class: "bubble" }, ...body);
     if (line.role === "bot") return h("div", { class: cls, "data-line": line.id }, lineFace(bot), bubble);
     return h("div", { class: cls, "data-line": line.id }, bubble);

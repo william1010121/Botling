@@ -265,3 +265,14 @@ summary::-webkit-details-marker { display: none; }
   .main > *, .main > .slot > * { width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; }
   .back { display: none; }
 }
+
+/* Charts in a bot's line (html_render, render-card.ts): the line and its bubble take the column's width; each chart is a
+   sandboxed frame as wide as the bubble, its height from the chart; until it is read, a placeholder of the height the bot asked for. */
+.line.has-renders { align-self: stretch; max-width: 100%; }
+.line.has-renders .bubble { width: 100%; }
+.render-card { margin: 6px 0; border-radius: 8px; white-space: normal; }
+.render-card.loading { background: var(--line); }
+.render-card iframe { display: block; width: 100%; border: 0; background: transparent; color-scheme: dark; }
+.render-note { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--line); color: var(--muted); font-size: 13px; }
+.render-note .icon { width: 16px; height: 16px; }
+.render-retry { display: inline-flex; align-items: center; justify-content: center; width: var(--control-h); height: var(--control-h); margin-left: auto; border-radius: 8px; color: var(--text); }

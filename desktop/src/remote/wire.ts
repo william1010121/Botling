@@ -2,9 +2,16 @@
 // message per `d`. The relay never reads them. The host answers only the operations listed in `REMOTE_OPS`: a fixed
 // whitelist, separate from botlingd's session dispatch (no `cmd`, `req`, `shell.*`, `content.*` or `admin` reaches a device).
 import { z } from "zod";
+import { HTML_RENDER_ID } from "../contract/html-render";
 
 /** Largest serialized UTF-8 `d` the host sends (well under the relay's 2 MiB frame limit, leaving room for the envelope). */
 export const MAX_D_BYTES = 192 * 1024;
+/** Whether an answer with this result fits one `d` (its real serialized UTF-8 size, with room for the envelope). */
+export function fitsOneFrame(result: unknown): boolean {
+  return Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result })) <= MAX_D_BYTES - 1_024;
+}
+/** Most chat lines one read gives (`chat.read`'s `limit`); a chart is given only for a line among them. */
+export const MAX_READ_LINES = 80;
 /** Longest text of one chat line a device gets; a longer line is cut and marked `cut`. */
 export const MAX_LINE_CHARS = 16_000;
 /** Longest message a device may send. */
@@ -14,13 +21,18 @@ const Id = z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/);
 /** A device's idempotency key for one action (one per tap, kept while it waits for a receipt). */
 const Key = z.string().min(8).max(80).regex(/^[A-Za-z0-9_-]+$/);
 
-export const REMOTE_OPS = ["host.info", "bots.list", "chat.read", "chat.send", "chat.choose", "chat.answer", "receipt"] as const;
+/** A chart's id (html_render): 64 lowercase hex digits. */
+const RenderId = z.string().regex(HTML_RENDER_ID);
+
+export const REMOTE_OPS = ["host.info", "bots.list", "chat.read", "render.get", "chat.send", "chat.choose", "chat.answer", "receipt"] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
 export const OpArgs = {
   "host.info": z.strictObject({}),
   "bots.list": z.strictObject({}),
-  "chat.read": z.strictObject({ botId: Id, limit: z.number().int().min(1).max(80).optional() }),
+  "chat.read": z.strictObject({ botId: Id, limit: z.number().int().min(1).max(MAX_READ_LINES).optional() }),
+  /** One chart a line of this bot's chat names (`RemoteLine.renders`), nothing else (remote/render.ts). */
+  "render.get": z.strictObject({ botId: Id, id: RenderId }),
   "chat.send": z.strictObject({ botId: Id, text: z.string().min(1).max(MAX_SEND_CHARS), key: Key }),
   /** One button of an ordinary (non-approval) choice, once. */
   "chat.choose": z.strictObject({ botId: Id, messageId: Id, index: z.number().int().min(0).max(19), key: Key }),
@@ -107,7 +119,13 @@ export interface RemoteLine {
   answerable?: boolean;
   /** It asks for an approval or something the device may not answer: shown, answered on the computer. */
   elsewhere?: true;
+  /** Charts the bot drew for this line (html_render): placed at their `<render id="…"/>` line in `text`, else above it. */
+  renders?: RemoteRenderRef[];
 }
+/** A chart a line names: its id (for `render.get`), title and the height the bot asked for (CSS px), if it did. */
+export interface RemoteRenderRef { id: string; title: string; height: number | null }
+/** `render.get`'s answer: the chart's offline HTML document as botlingd stored it. */
+export interface RemoteRenderDoc { botId: string; id: string; html: string }
 export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; /** The turn under way (started, not just queued): its id, its reply line, its last few steps. */
   running: { turnId: string; replyId: string; steps: string[] } | null }
 
