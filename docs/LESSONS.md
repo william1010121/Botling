@@ -220,15 +220,15 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
 - Rule: a test that uses a temp root, a unix socket path, the platform, the shell or a clock states the fact it
   depends on instead of reading it from the machine: the socket path is measured against the 103-byte macOS limit with
   the longest name the test makes (a path made longer by a real-path fold counts), the platform and shell are passed in
-  (`shell()` pinned per platform), what jsdom lacks (layout, range rects, `iframe.sandbox`) is stubbed by the test, and a golden recorded on one OS folds only on that OS. When a test is changed to
+  (`shell()` pinned per platform), and a golden recorded on one OS folds only on that OS. When a test is changed to
   pass on one runner, the same change is checked for macOS, Linux and Windows before it is committed.
 - Why: `testRoot` in the botlingd harness was changed three times in one night: a real path (so `/var` equals
   `/private/var`), then back, then a short `/tmp` root, because each real-path fix made every socket 8 bytes longer and
   put six botlingd tests over the 103-byte limit; the zsh fold hid a `shell()` regression on Linux; 12 macOS CI tests
   failed on socket length alone.
 - Tags: test, build
-- Status: open · days 3 of 3 (2026-11-19, 2026-11-26, 2026-12-16)
-- Evidence: 4 line(s) on 3 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
+- Status: open · days 2 of 3 (2026-11-19, 2026-11-26)
+- Evidence: 3 line(s) on 2 day(s), last 2026-11-26 ([archive](lessons-evidence.md))
 
 ## L-025 · A workflow that repeats a step of `ci.yml` copies its environment, and a test compares the two
 - Rule: a new or changed workflow (release, nightly) that runs a step `ci.yml` already runs (typecheck, `npm ci` for the
@@ -297,11 +297,12 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
 - Status: advice · demoted from CS-13 on 2026-12-15 (its share of all evidence was 3.8× higher after promotion than before; lessons impact analysis of 2026-12-15). Not proposed again unless the owner asks
 - Evidence: 21 line(s) on 13 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
 
-## L-032 · Verify an external CLI's file-discovery and path-containment contract against the real binary, not only unit tests of our own writer
+## L-032 · Verify an external CLI's contract (the files it discovers, how it applies the settings we send) against the real binary, not only unit tests of what we write or send
 - Rule: when Botling writes config, skill or profile files for an external runtime or CLI (Claude, Codex, Antigravity
-  ACP), verify the exact layout, filename and symlink/containment rules against the real binary (or its pinned source)
-  and record that probe in the card note; unit tests that only assert what our own writer emitted do not prove the
-  runtime reads it.
+  ACP), or sends it settings over its protocol (model, effort), verify the exact layout, filename and
+  symlink/containment rules, or what the runtime does with each setting and in which order, against the real binary
+  (or its pinned source) and record that probe in the card note; unit tests that only assert what our own writer
+  emitted or what we sent do not prove the runtime reads or applies it that way.
 - Why: `writeAgySkills` (`8154bf918`) wrote `<GEMINI_HOME>/config/skills.json` and unit tests passed for 19 days while
   Antigravity ACP 1.4.3 never read `skills.json` at all — its `resolve_skills_paths` scans
   `<GEMINI_HOME>/config/skills/<skill>` one level deep and `make_safe_view_file` rejects symlinks whose realpath escapes

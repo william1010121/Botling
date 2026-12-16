@@ -24,7 +24,7 @@ Hard rules (`[machine]` = a script holds it; the rest a reviewer reads):
 - **CS-20** [test] A rewritten flow lists the guards and clean-up steps of the code it replaces and where each went; a dropped one is named; a moved guard has a test. In a prompt or tool description, a sentence that limits what the model may do or choose counts as a guard.
 - **CS-22** [wire, ui] A refused or lost hand-over (size cap, failed post, error answer) shows a reason or retries, never a blank, a stuck loading text or an empty list; a test makes it fail once.
 
-Gone (ids never reused): CS-05, CS-07, CS-21 never landed; CS-09 → CS-03; CS-13 → advice (L-031).
+Gone (ids never reused): CS-05, CS-07, CS-21, CS-23 never landed; CS-09 → CS-03; CS-13 → advice (L-031).
 
 Checklist (answer each in the note's "Standards check": done / n/a):
 1. Paths: compare `fs.realpathSync.native` results (nearest existing ancestor for a new path; plus dev:ino for `/System/Volumes/Data`), never typed strings or the JS `realpathSync`. (L-001)
