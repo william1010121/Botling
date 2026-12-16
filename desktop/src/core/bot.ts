@@ -688,7 +688,14 @@ export class Bot {
   // Routines (Routines.swift, ScheduledRoutines.swift; the clock is the core's, `Core.checkRoutines`)
 
   changeRoutine(args: Record<string, unknown>): ResultOf<"routines.change"> { return this.routines.changeRoutine(args); }
-  checkRoutines(now?: number) { this.routines.checkRoutines(now); }
+  checkRoutines(now?: number) {
+    this.routines.checkRoutines(now);
+    // Its folder came back or went away (an external disk): the row is told again on the clock, so its banner follows.
+    const problem = this.profile.problem;
+    if (this.folderProblem !== undefined && problem !== this.folderProblem) this.refresh();
+    this.folderProblem = problem;
+  }
+  private folderProblem: string | null | undefined;
 
   // ------------------------------------------------------------------------------------------
   // Components and cards: moved to BotCards (M7-S43); one-line delegates keep every name

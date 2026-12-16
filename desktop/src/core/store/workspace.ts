@@ -9,7 +9,7 @@ import { TabReference } from "../../contract/tabs";
 //   <root>/bots/<ID>/            a bot of its own: its working folder (.bot/memory.md, …)
 //   <root>/settings.json         app settings (AppSettings)
 //   <root>/import.json           2.0 only: what the first-launch import brought over
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJSON } from "./bot-store";
@@ -46,7 +46,7 @@ export interface BotProfile {
   tools: string[];
   /** What it is for, for a bot of its own. */
   job: string | null;
-  /** Why it cannot run (its folder is gone), or null. */
+  /** Why it cannot run (its folder is gone), or null. A project's is checked again on each read (`projectProfile`). */
   problem: string | null;
   /** More of its system prompt, for a manager with a special job (Maintainer). */
   instructions?: string | null;
@@ -77,16 +77,19 @@ export function mainProfile(root: string, id = MAIN_BOT_ID): BotProfile {
   return { id, name: "Main bot", role: "main", avatar: "circle", folder: home, memoryPath: "memory.md", storeDir: home, tools: TOOLBOX, job: null, problem: null };
 }
 
+function isFolder(path: string): boolean {
+  try { return statSync(path).isDirectory(); } catch { return false; }
+}
+
 export function projectProfile(root: string, project: ProjectRecord): BotProfile {
   let folder: string;
-  let problem: string | null = null;
+  let notAPath: string | null = null;
   try {
     folder = resolve(project.folder.startsWith("file:") ? fileURLToPath(project.folder) : project.folder);
   } catch {
     folder = project.folder;
-    problem = `Its folder (${project.folder}) is not a path on this computer.`;
+    notAPath = `Its folder (${project.folder}) is not a path on this computer.`;
   }
-  if (!problem && !(existsSync(folder) && statSync(folder).isDirectory())) problem = `Its folder ${folder} is not there.`;
   const job = typeof project.job === "string" ? project.job : null;
   const tab = TabReference.safeParse(project.tab).data;
   const parent = typeof project.parent === "string" && project.parent ? project.parent : null;
@@ -103,7 +106,8 @@ export function projectProfile(root: string, project: ProjectRecord): BotProfile
     // A manager runs commands in its project freely, and so does a sub bot (it works in the same folder); a bot of its own asks before each command.
     tools: job === null || parent ? [...TOOLBOX, "Bash"] : TOOLBOX,
     job,
-    problem,
+    // Looked at on every read, not once at load: a folder on an external disk comes back (or goes) while the app runs.
+    get problem() { return notAPath ?? (isFolder(folder) ? null : `Its folder ${folder} is not there.`); },
     ...(typeof project.plugin === "string" ? { plugin: project.plugin } : {}),
     ...(parent ? { parent } : {}),
     ...(tab && parent === tab.owner ? { tab } : {}),
