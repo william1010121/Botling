@@ -420,7 +420,7 @@ export class BotWorkers {
       project, artifacts: this.ctx.paths.artifacts, worktree: this.owner.options.worktree?.()?.cwd,
       shared: [join(project, RESEARCH_TICKETS_FOLDER)],
     };
-    return previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", () => !this.shuttingDown, workspace, this.options.bundledSkillsRoot);
+    return previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", () => !this.shuttingDown, workspace);
   }
 
   /** app_component_usage: list available components (when name is omitted, "" or "*"), or return one component's whole usage (its about.md). */

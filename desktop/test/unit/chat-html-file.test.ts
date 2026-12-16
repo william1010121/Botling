@@ -42,11 +42,10 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function coordinator(root: string, directory = folder(), worktree?: string, bundledSkillsRoot?: string) {
+function coordinator(root: string, directory = folder(), worktree?: string) {
   const head = fake<AgentHead>({ running: true });
   const turn = fake<Turn>({ head, open: true, origin: "user", messageId: "reply", record: fake<NonNullable<Turn["record"]>>({}) });
   const options = fake<BotOptions>({
-    bundledSkillsRoot,
     profile: fake<BotOptions["profile"]>({ folder: root, memoryPath: ".bot/memory.md" }),
     worktree: () => worktree ? { cwd: worktree, addDirs: [] } : null,
   });
@@ -364,84 +363,25 @@ it("scans an unterminated CSS string with repeated escaped quotes in bounded tim
   }
 });
 
-const kitLink = '<link rel="stylesheet" href="botling-kit.css">';
-it.each(["html", "file"])("inlines the packaged chart kit in %s for both tools before local stylesheets", async source => {
-  const project = folder(), directory = folder();
-  const root = join(folder(), "Resources", "common-skills", "bundled");
-  const assets = join(root, "chart", "assets");
-  mkdirSync(assets, { recursive: true });
-  const css = ".bt-panel{color:rgb(1, 2, 3)}";
-  writeFileSync(join(assets, "kit.css"), css);
-  writeFileSync(join(project, "botling-kit.css"), ".shadow{}");
-  const start = kitLink + '<p class="bt-panel">測試</p>';
-  const html = start + " ".repeat(HTML_INPUT_LIMIT - (Buffer.byteLength(JSON.stringify(start)) - 2));
-  const file = join(project, "card.html");
-  writeFileSync(file, html);
-  const tools = coordinator(project, directory, undefined, root);
-  const args = source === "html" ? { html } : { file };
-  await tools.preview(args);
-  const ref = HtmlRenderRef.strip().parse(await tools.render(args));
-  const document = offlineDocument(Buffer.from(readHtmlRender(directory, "reply", ref.id)!, "base64"))!;
-  expect(document).toBe(vi.mocked(captureHtmlPreview).mock.lastCall?.[0]);
-  expect(document).not.toContain(".shadow");
-  const { JSDOM } = createRequire(import.meta.url)("jsdom") as { JSDOM: new (markup: string) => { window: Window } };
-  const { window } = new JSDOM(document);
-  try {
-    expect(window.getComputedStyle(window.document.querySelector(".bt-panel")!).color).toBe("rgb(1, 2, 3)");
-  } finally { window.close(); }
-  expect(renderDocument(kitLink.replace("botling-kit", "./botling-kit"), undefined, { bundledSkillsRoot: root })).not.toContain(css);
-  expect(() => renderDocument(html + " ", undefined, { bundledSkillsRoot: root })).toThrow(/48 KiB/);
-  writeFileSync(join(assets, "kit.css"), " ".repeat(CHAT_HTML_DOCUMENT_LIMIT - 3) + "a{}");
-  expect(() => renderDocument(kitLink, undefined, { bundledSkillsRoot: root })).toThrow(/128 KiB/);
-});
-
-// CS-03: each near miss would be inlined without the exact rel/href/two-attribute match (k1, k3) or resolved beside the file.
+// The chart kit is gone (2026-12-17). A card that still links it, in any form, loses the link with one warning, and a
+// botling-kit.css beside the author's file is never inlined in its place.
 it.each([
-  '<link rel="stylesheet" href="botling-kit.css" media="print">', '<link rel="preload" href="botling-kit.css">',
-  '<link rel="Stylesheet" href="botling-kit.css">', '<link rel="stylesheet" href="./botling-kit.css">',
-])("drops the near miss %s with the exact form, in html and file mode", async link => {
-  const project = folder(), root = join(folder(), "common-skills", "bundled");
-  mkdirSync(join(root, "chart", "assets"), { recursive: true });
-  writeFileSync(join(root, "chart", "assets", "kit.css"), ".kit{}");
+  '<link rel="stylesheet" href="botling-kit.css">', '<link rel="stylesheet" href="botling-kit.css" media="print">',
+  '<link rel="Stylesheet" href="./botling-kit.css">', '<link rel="stylesheet" href="css/BOTLING-KIT.CSS">',
+  '<link rel="stylesheet" href=" botling-kit.css ">',
+])("drops the old kit link %s with a warning, in html and file mode", async link => {
+  const project = folder();
+  mkdirSync(join(project, "css"));
   writeFileSync(join(project, "botling-kit.css"), ".shadow{}");
+  writeFileSync(join(project, "css", "BOTLING-KIT.CSS"), ".shadow{}");
   const file = join(project, "card.html");
   writeFileSync(file, link + link + "<p>Keep</p>");
-  const exact = expect.stringContaining('exactly as <link rel="stylesheet" href="botling-kit.css">');
+  const gone = "warning: botling-kit.css no longer exists; the link was removed.";
   const warnings: string[] = [];
-  expect(renderDocument(link + "<p>Keep</p>", undefined, { bundledSkillsRoot: root, warnings })).toBe(renderDocument("<p>Keep</p>"));
-  expect(warnings).toEqual([exact]);
-  const tools = coordinator(project, folder(), undefined, root);
-  await expect(tools.preview({ file })).resolves.toMatchObject({ metadata: { console: [exact] } });
+  expect(renderDocument(link + "<p>Keep</p>", undefined, { warnings })).toBe(renderDocument("<p>Keep</p>"));
+  expect(warnings).toEqual([gone]);
+  const tools = coordinator(project, folder());
+  await expect(tools.preview({ file })).resolves.toMatchObject({ metadata: { console: [gone] } });
   expect(vi.mocked(captureHtmlPreview).mock.lastCall?.[0]).toBe(renderDocument("<p>Keep</p>"));
-  await expect(tools.render({ file })).resolves.toMatchObject({ warnings: [exact] });
-});
-
-// The escape writes the closing tag in lower case.
-it("keeps a closing style tag in the kit inside the inlined style (k9)", () => {
-  const root = join(folder(), "common-skills", "bundled");
-  mkdirSync(join(root, "chart", "assets"), { recursive: true });
-  writeFileSync(join(root, "chart", "assets", "kit.css"), ".a{}</STYLE><p id=breakout>x</p><style>");
-  const document = renderDocument(kitLink, undefined, { bundledSkillsRoot: root });
-  const { JSDOM } = createRequire(import.meta.url)("jsdom") as { JSDOM: new (markup: string) => { window: Window } };
-  const { window } = new JSDOM(document);
-  try {
-    expect(window.document.querySelector("#breakout")).toBeNull();
-    expect([...window.document.querySelectorAll("style")].some(style => style.textContent!.includes(".a{}<\\/style><p id=breakout>"))).toBe(true);
-  } finally { window.close(); }
-});
-
-it.each(["missing", "symlink", "blank"])("warns and drops a %s kit without falling back to the project", async kind => {
-  const project = folder(), root = join(folder(), "common-skills", "bundled");
-  const assets = join(root, "chart", "assets");
-  mkdirSync(assets, { recursive: true });
-  const file = join(project, "card.html"), shadow = join(project, "botling-kit.css");
-  writeFileSync(file, kitLink + "<p>Keep</p>");
-  writeFileSync(shadow, ".shadow{}");
-  if (kind === "symlink") symlinkSync(shadow, join(assets, "kit.css"));
-  if (kind === "blank") writeFileSync(join(assets, "kit.css"), " \n\t");
-  const tools = coordinator(project, folder(), undefined, root);
-  const warning = expect.stringContaining("botling-kit.css unavailable");
-  await expect(tools.preview({ file })).resolves.toMatchObject({ metadata: { console: [warning] } });
-  expect(vi.mocked(captureHtmlPreview).mock.lastCall?.[0]).toBe(renderDocument("<p>Keep</p>"));
-  await expect(tools.render({ file })).resolves.toMatchObject({ warnings: [warning] });
+  await expect(tools.render({ file })).resolves.toMatchObject({ warnings: [gone] });
 });

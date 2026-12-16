@@ -87,13 +87,12 @@ export class BotHead {
       const workspace = args.file === undefined ? undefined : {
         project: this.profile.folder, artifacts: this.ctx.paths.artifacts, worktree: this.owner.options.worktree?.()?.cwd,
       };
-      const bundledSkillsRoot = this.options.bundledSkillsRoot;
       if (name === HTML_PREVIEW_TOOL) {
-        return previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", live, workspace, bundledSkillsRoot);
+        return previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", live, workspace);
       }
       const refs = turn.record?.htmlRenders ?? [];
       const warnings: string[] = [];
-      const ref = attachHtmlRender(this.owner.store.directory, turn.messageId, refs, args, workspace, { bundledSkillsRoot, warnings });
+      const ref = attachHtmlRender(this.owner.store.directory, turn.messageId, refs, args, workspace, { warnings });
       if (!refs.includes(ref)) {
         if (turn.record) {
           turn.record.htmlRenders = [...refs, ref];

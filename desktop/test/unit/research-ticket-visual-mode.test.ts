@@ -34,8 +34,8 @@ it("the report's visual mode is Chat's, less what a report card cannot do (CS-18
   expect(GRAPHIC_REPLY_RULE).toContain("rather than Markdown tables, even when a table would do; a table inside a card is fine.");
   expect(GRAPHIC_REPORT_RULE).toContain("rather than Markdown tables, even when a table would do; a table inside a card is fine.");
   expect(GRAPHIC_REPORT_RULE).toContain("keep code and commands in text so they can be copied.");
-  // A worker attaches nothing to a reply, asks the user nothing, and a report card drops the kit and scripts.
-  for (const chatOnly of ["html_render", "<choices>", "botling-kit.css", '<render id="ID"/>', "For this reply only"]) {
+  // A worker attaches nothing to a reply and asks the user nothing; a report card drops scripts.
+  for (const chatOnly of ["html_render", "<choices>", '<render id="ID"/>', "For this reply only"]) {
     expect(GRAPHIC_REPORT_RULE).not.toContain(chatOnly);
   }
   expect(GRAPHIC_REPORT_RULE).toContain('<render file="cards/NAME.html"/>');

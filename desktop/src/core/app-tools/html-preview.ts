@@ -20,7 +20,7 @@ export class HtmlPreviewOutput {
 }
 
 export async function previewChatHtml(input: unknown, theme: PreviewTheme, live: () => boolean,
-  workspace?: HtmlWorkspace, bundledSkillsRoot?: string): Promise<HtmlPreviewOutput> {
+  workspace?: HtmlWorkspace): Promise<HtmlPreviewOutput> {
   // Loaded on first use, not at import: agent heads import this file on botlingd's startup path, and html-render.ts loads
   // parse5 and KaTeX (startup-budget.test.ts). Nothing is checked before this await.
   const { HtmlPreviewArgs, htmlArgsError, renderDocument } = await import("./html-render");
@@ -29,7 +29,7 @@ export async function previewChatHtml(input: unknown, theme: PreviewTheme, live:
     "html_preview takes only html (inline HTML) or file (absolute local path), exactly one.",
     "html_preview requires exactly one of html (inline HTML) or file (absolute local path)."));
   const diagnostics: PreviewDiagnostics = { console: [], pageErrors: [], blockedRequests: 0 };
-  const html = renderDocument(parsed.data, workspace, { bundledSkillsRoot, warnings: diagnostics.console });
+  const html = renderDocument(parsed.data, workspace, { warnings: diagnostics.console });
   const { captureHtmlPreview } = await import("./html-preview-browser");
   const result = await captureHtmlPreview(html, theme, diagnostics, live);
   if (!live()) throw new Error("Preview scope expired.");
