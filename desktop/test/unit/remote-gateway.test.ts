@@ -261,7 +261,7 @@ describe("remote v1 gateway", () => {
     expect(plain.bots[1]!.workers[0]!.step).toBeNull();
   });
 
-  it("fits the largest list with options and steps into one frame: option details go first, then options from the last question up, running workers and every bot stay", async () => {
+  it("fits the largest list with options and steps into one frame: option details go first, then options from the last question up, running workers (12 with their last step) and every bot stay", async () => {
     const { gateway, device, daemon } = setup();
     const running = (b: number) => ({ id: `r${b}`, title: "工".repeat(400), status: "running", head: "claude", startedAt: 1, endedAt: null, waitingOn: null });
     daemon.bots_ = Array.from({ length: 60 }, (_, b) => fakeBot(`B${b}`, `bot ${b}`, { subagentRows: [running(b)] } as never));
@@ -275,7 +275,10 @@ describe("remote v1 gateway", () => {
     expect(Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result: list }))).toBeLessThanOrEqual(MAX_D_BYTES);
     expect(list.cut).toBe(true);
     expect(list.bots.map((b) => b.id)).toEqual(daemon.bots_.map((b) => b.id));
-    expect(list.bots.every((b, i) => b.workers.length === 1 && b.workers[0]!.step === "步".repeat(200) && i >= 0)).toBe(true);
+    expect(list.bots.every((b) => b.workers.length === 1)).toBe(true);
+    // Last steps are read for the 12 newest running workers only, each cut to 200 characters.
+    const steps = list.bots.map((b) => b.workers[0]!.step).filter((step) => step !== null);
+    expect(steps).toEqual(Array.from({ length: 12 }, () => "步".repeat(200)));
     expect(list.waiting).toHaveLength(30);
     // Each sent text is cut to its length (question 400, label 200); no detail survives; options stay on the first ones.
     const withChoices = list.waiting.filter((item) => item.choices);

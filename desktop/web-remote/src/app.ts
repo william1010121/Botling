@@ -1170,9 +1170,9 @@ export class RemoteApp {
   }
 
   /**
-   * The chat's lines, each rebuilt only when what it shows changed (its text, state, choices, the bot's face, or this
-   * page's picks, decision on its way and sent note); an unrelated redraw or a read with the same content leaves the
-   * elements alone.
+   * The chat's lines, each rebuilt only when what it shows changed (its text, state, choices, or this page's picks,
+   * decision on its way and sent note); an unrelated redraw or a read with the same content leaves the elements alone.
+   * The bot's face (its shape and colour, which may come with a later bot list) is swapped in place.
    */
   private drawLines(chat: RemoteChat | null, bot: RemoteBot | undefined): void {
     const used = new Set<string>();
@@ -1184,20 +1184,24 @@ export class RemoteApp {
       this.drawn.set(id, { sig, el });
       return el;
     };
-    const look = [bot?.avatar ?? "", bot?.color ?? null, bot?.name ?? ""];
     const nodes: HTMLElement[] = [];
     if (chat?.more) nodes.push(kept("\u0000more", "", () => h("p", { class: "more" }, T.more)));
     for (const line of chat?.lines ?? []) {
       const key = this.lineKey(line.id);
-      nodes.push(kept(line.id, JSON.stringify([line, look, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null]), () => this.lineView(line, bot)));
+      nodes.push(kept(line.id, JSON.stringify([line, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null]), () => this.lineView(line, bot)));
     }
     const running = chat?.running;
     if (running) {
-      nodes.push(kept("\u0000running", JSON.stringify([running, look]), () =>
-        h("div", { class: "line role-bot running" }, h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null })),
+      nodes.push(kept("\u0000running", JSON.stringify(running), () =>
+        h("div", { class: "line role-bot running" }, lineFace(bot),
           h("div", { class: "bubble typing" }, h("span", { class: "dots" }, h("i"), h("i"), h("i")), h("span", { class: "step" }, running.steps.at(-1) ?? T.running)))));
     }
     for (const id of [...this.drawn.keys()]) if (!used.has(id)) this.drawn.delete(id);
+    const look = faceKey(bot);
+    for (const node of nodes) {
+      const avatar = node.querySelector<HTMLElement>(":scope > .avatar");
+      if (avatar && avatar.dataset.look !== look) avatar.replaceWith(lineFace(bot));
+    }
     const now = this.el.lines.children;
     if (now.length !== nodes.length || nodes.some((node, index) => now[index] !== node)) this.el.lines.replaceChildren(...nodes);
   }
@@ -1347,7 +1351,7 @@ export class RemoteApp {
     // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
     const cls = `line role-${line.role}${streaming}`;
     const bubble = h("div", { class: "bubble" }, ...body);
-    if (line.role === "bot") return h("div", { class: cls, "data-line": line.id }, h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null })), bubble);
+    if (line.role === "bot") return h("div", { class: cls, "data-line": line.id }, lineFace(bot), bubble);
     return h("div", { class: cls, "data-line": line.id }, bubble);
   }
 
@@ -1459,6 +1463,14 @@ export class RemoteApp {
         item.unknown ? h("button", { class: "check", disabled: busy, onclick: () => { void this.forget(item); } }, T.forget) : null);
     }));
   }
+}
+
+/** What a chat line's face is drawn from (its shape and colour). */
+function faceKey(bot: RemoteBot | undefined): string { return `${bot?.avatar ?? ""}\u0000${bot?.color ?? ""}`; }
+
+/** A chat line's face, marked with what it was drawn from (swapped when that changes). */
+function lineFace(bot: RemoteBot | undefined): HTMLElement {
+  return h("span", { class: "avatar", "data-look": faceKey(bot) }, face(bot?.avatar ?? "", { color: bot?.color ?? null }));
 }
 
 /** A bot's running workers. */
