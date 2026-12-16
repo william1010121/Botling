@@ -36,7 +36,7 @@ const EXEC_WORKER_INVARIANTS =
 // A long wait goes back to the coordinator, who watches it (app_routines kind=watch) and resumes the same worker (2026-12-16, the user;
 // a Claude worker's background wait over 10 minutes is also denied: background-cap.ts `workerBackgroundDecision`).
 const WORKER_WAIT_HANDBACK =
-  "Never sit out or poll a long wait (cluster job, remote run, CI): start it and end the run with a wait hand-back: what you wait on, a check command runnable from the bot's folder (network OK), how done/failed show in its output, your next step. Your coordinator watches it and resumes you in this session.";
+  "Do not sit out or poll a long wait (cluster job, remote run, CI): start it and end the run with a wait hand-back: what you wait on, a check command runnable from the bot's folder (network OK), how done/failed show in its output, your next step. Your coordinator watches it and resumes you in this session.";
 
 const WORKER_NOTIFY_ACTION =
   '- app_notify_owner: interim note to coordinator only—kind "report" for milestones/ready files (full paths in files), kind "question" when an answer changes work (carry on meanwhile). No chatter; final message is your report.';

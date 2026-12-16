@@ -829,7 +829,7 @@ describe("M8 standalone worker composers", () => {
 describe("the wait hand-back every app-managed worker is told", () => {
   const work = (text: string) => text.slice(text.indexOf("<work>\n"), text.indexOf("\n</work>"));
   const engine = (text: string) => text.slice(text.indexOf("<engine>\n"), text.indexOf("\n</engine>"));
-  const HANDBACK = ["Never sit out or poll a long wait (cluster job, remote run, CI)", "end the run with a wait hand-back", "what you wait on",
+  const HANDBACK = ["Do not sit out or poll a long wait (cluster job, remote run, CI)", "end the run with a wait hand-back", "what you wait on",
     "a check command runnable from the bot's folder (network OK)", "how done/failed show in its output", "your next step",
     "Your coordinator watches it and resumes you in this session."];
   it("Claude, Codex and Antigravity workers carry the same hand-back in <work>", () => {
