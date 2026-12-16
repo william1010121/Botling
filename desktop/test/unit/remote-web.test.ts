@@ -1499,4 +1499,70 @@ describe("remote v1 page: the iPhone's second look (2026-12-16)", () => {
       }
     } finally { style.remove(); }
   });
+
+  it("hears a touch end on the line it started on even when a redraw took that line away; leaving the page clears a touch", async () => {
+    // Review of 294aa178: a finger on the streaming last line, rebuilt mid-touch; its touchend goes to the detached line.
+    let shown: RemoteChat = { botId: "B1", more: false, running: null, lines: [row("l1", { state: "streaming", text: "a" })] };
+    const { app, root, host } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: shown } : defaultAuto(op) });
+    const main = scrollBox(root);
+    app.openChat("B1");
+    await flush();
+    main.scrollTop = 700; // at its end
+    const finger = root.querySelector<HTMLElement>("[data-line='l1'] .text")!;
+    finger.dispatchEvent(new Event("touchstart", { bubbles: true }));
+    shown = { ...shown, lines: [row("l1", { state: "streaming", text: "ab" })] };
+    host().options.onChanged?.(["B1"]);
+    await later(20);
+    expect([finger.isConnected, main.scrollTop]).toEqual([false, 700]);
+    finger.dispatchEvent(new Event("touchend", { bubbles: true }));
+    shown = { ...shown, lines: [row("l1", { text: "abc" }), row("l2")] };
+    host().options.onChanged?.(["B1"]);
+    await later(20);
+    expect([root.querySelector("[data-line='l2']") !== null, main.scrollTop]).toEqual([true, 1000]);
+    // A touch whose end never came (the page went to the background mid-touch): over once the page is left.
+    main.scrollTop = 700;
+    main.dispatchEvent(new Event("touchstart"));
+    app.pause();
+    app.resume();
+    shown = { ...shown, lines: [...shown.lines, row("l3")] };
+    host().options.onChanged?.(["B1"]);
+    await later(20);
+    expect([root.querySelector("[data-line='l3']") !== null, main.scrollTop]).toEqual([true, 1000]);
+  });
+
+  it("keeps a chat at its end when its last line grows in place (same count, the streaming reply rebuilt)", async () => {
+    let shown: RemoteChat = { botId: "B1", more: false, running: null, lines: [row("l1"), row("l2", { state: "streaming", text: "a" })] };
+    const { app, root, host } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: shown } : defaultAuto(op) });
+    const main = scrollBox(root);
+    app.openChat("B1");
+    await flush();
+    main.scrollTop = 680; // 20 px above the end, no finger
+    shown = { ...shown, lines: [row("l1"), row("l2", { state: "streaming", text: "ab" })] };
+    host().options.onChanged?.(["B1"]);
+    await later(20);
+    expect(root.querySelector("[data-line='l2'] .text")!.textContent).toBe("ab");
+    expect(main.scrollTop).toBe(1000);
+  });
+
+  it("folds a worker note over 240 characters or over 3 lines, exactly 240 in 3 lines whole; an opened one stays open when rebuilt", async () => {
+    const head = 'Note from worker "importer": ';
+    let lines = [
+      row("long", { role: "relay", text: head + "x".repeat(241) }), // one line, 241 characters
+      row("edge", { role: "relay", text: head + `${"a".repeat(78)}\n${"b".repeat(80)}\n${"c".repeat(80)}` }), // 240 characters, 3 lines
+      row("rows", { role: "relay", text: head + "one\ntwo\nthree\nfour" }), // 4 short lines
+    ];
+    const { app, root, host } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines } } : defaultAuto(op) });
+    app.openChat("B1");
+    await flush();
+    const line = (id: string) => root.querySelector<HTMLElement>(`[data-line='${id}']`)!;
+    expect(["long", "edge", "rows"].map((id) => line(id).querySelector(".relay-toggle") !== null)).toEqual([true, false, true]);
+    expect(line("edge").querySelector(".text")!.textContent).toBe(lines[1]!.text);
+    line("rows").querySelector<HTMLButtonElement>(".relay-toggle")!.click();
+    const before = line("rows");
+    lines = lines.map((item) => item.id === "rows" ? { ...item, time: "2026-12-16T12:00:00.000Z" } : item);
+    host().options.onChanged?.(["B1"]);
+    await later(20);
+    expect(line("rows")).not.toBe(before);
+    expect([line("rows").querySelector<HTMLElement>(".relay-full")!.hidden, line("rows").querySelector(".relay-toggle")!.getAttribute("aria-expanded")]).toEqual([false, "true"]);
+  });
 });

@@ -303,8 +303,13 @@ export class RemoteApp {
     panes.chat.append(pick, lines, composerBox);
     const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot"), search = slot("search-slot");
     const main = h("main", { class: "main" }, pair, notice, unconfirmed, empty, search, panes.waiting, panes.chat, panes.progress);
-    main.addEventListener("touchstart", () => { this.touching = true; }, { passive: true });
-    for (const type of ["touchend", "touchcancel"]) main.addEventListener(type, (event) => { this.touching = ((event as TouchEvent).touches?.length ?? 0) > 0; }, { passive: true });
+    const lifted = (event: Event) => { this.touching = ((event as TouchEvent).touches?.length ?? 0) > 0; };
+    main.addEventListener("touchstart", (event) => {
+      this.touching = true;
+      // A touch ends where it started, even off the page: a redraw may take that element away (the streaming last line).
+      for (const type of ["touchend", "touchcancel"]) event.target?.addEventListener(type, lifted, { once: true, passive: true });
+    }, { passive: true });
+    for (const type of ["touchend", "touchcancel"]) main.addEventListener(type, lifted, { passive: true });
     const header = h("header", { class: "top" });
     const side = h("nav", { class: "side", "aria-label": T.chat });
     const tabs = h("nav", { class: "tabs", "aria-label": "tabs" });
@@ -393,6 +398,7 @@ export class RemoteApp {
 
   /** The page went to the background: no catch-up reads until it is back (`resume`). */
   pause(): void {
+    this.touching = false; // a touch the page never heard end (it went away mid-touch) is over
     for (const hostId of [...this.syncTimers.keys()]) this.disarmSync(hostId);
     this.disarmChat();
   }
@@ -1349,7 +1355,7 @@ export class RemoteApp {
     const streaming = line.state === "streaming" ? " streaming" : "";
     // A relay line (a worker's note, work handed over) is a faint frame, as on the desktop; a long worker note folds.
     const folded = line.role === "relay" ? this.foldedNote(line) : null;
-    if (folded) return h("div", { class: `line role-relay${streaming}`, "data-line": line.id }, h("div", { class: "bubble" }, folded, line.cut ? h("div", { class: "cut" }, T.cut) : null));
+    if (folded) return h("div", { class: `line role-relay folded${streaming}`, "data-line": line.id }, h("div", { class: "bubble" }, folded, line.cut ? h("div", { class: "cut" }, T.cut) : null));
     const body: Child[] = [h("div", { class: "text" }, ...inline(line.text)), line.cut ? h("div", { class: "cut" }, T.cut) : null];
     if (line.elsewhere) body.push(h("div", { class: "elsewhere" }, T.answerElsewhere));
     if (line.choices || line.questions) body.push(this.choiceCard(line, bot));

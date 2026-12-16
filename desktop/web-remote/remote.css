@@ -207,6 +207,7 @@ summary::-webkit-details-marker { display: none; }
 /* A relay line (a worker's note, work handed over): the desktop's faint frame (Web/src/chat .relay, .feedback-*), not a
    bubble; a long worker note folded to its title and first line. */
 .line.role-relay { align-self: center; max-width: 92%; font-size: 13px; }
+.line.role-relay.folded { width: 100%; } /* as the desktop's .feedback-relay: opening it does not widen it */
 .line.role-relay .bubble { background: none; border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .relay-note { display: flex; flex-direction: column; gap: 6px; white-space: normal; }
 .relay-title { color: var(--soft-text); font-weight: 600; }

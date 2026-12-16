@@ -277,7 +277,9 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
 - Scrolling: the chat is pulled to its end only on its first draw, or when its lines changed while it was within 48 px
   of its end and no finger is on it; a redraw that changes nothing never sets the scroll, and reading older lines keeps
   the first line in view where it was (on the iPhone a slow drag up from the end was pulled back by every redraw, and
-  any bot's notice redraws the page, so the chat could not be scrolled).
+  any bot's notice redraws the page, so the chat could not be scrolled). A touch's end is heard where it started, even
+  if a redraw took that line away; leaving the page clears it. Known limits: the keyboard's viewport change still pulls a
+  chat near its end during a touch, and a fling after the finger lifts is not told apart from rest.
 - Waiting: one card per answerable question (bot, time, the question, one button per option, the recommended one with
   an orange border and tag). A tap only picks; Send sends the pick (or one pick per question of a group) once, then the
   card says it was sent while the question still waits. A bot's other questions fold under "N more". Questions the
