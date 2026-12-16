@@ -277,12 +277,12 @@ export class BotHead {
     return null;
   }
   get canRenderHtml(): boolean { return this.htmlBlocked === null; }
+  /** Graphic mode's rule as a note for a turn a head starts itself (a worker's report), null while graphic replies are off. */
+  graphicRule(): string | null { return this.graphicReplies ? ruleAsNote(GRAPHIC_REPLY_RULE) : null; }
   /**
    * Graphic mode for a turn the head starts itself (a worker's report; config `graphicRule`), as `Delivery.compose` decides it for the others.
    * Off while tidying: that report turn is the tidy's (`HeadEvents.backgroundTurn`), and compose gives a tidy turn no rule.
    */
-  /** Graphic mode's rule as a note for a turn a head starts itself (a worker's report), null while graphic replies are off. */
-  graphicRule(): string | null { return this.graphicReplies ? ruleAsNote(GRAPHIC_REPLY_RULE) : null; }
   get graphicReplies(): boolean { return !this.tidying && this.owner.settings.graphicMode && this.canRenderHtml; }
 
   private planningHead?: AgentHead;

@@ -37,10 +37,10 @@ export function testRoot(name: string): string {
   return realpathSync(mkdtempSync(join(base, `${name}-`)));
 }
 
-/** The environment botlingd gets: none of this process's Botling variables (a test never reads the user's data). */
 /** The temp home a harness-started server's Gemini app connection writes under: beside the data folder, so the data folder's own listing does not change. */
 export const htmlMcpHomeFor = (dataDir: string): string => `${dataDir}-html-mcp-home`;
 
+/** The environment botlingd gets: none of this process's Botling variables (a test never reads the user's data). */
 export function botlingdEnv(dataDir: string, extra: Record<string, string> = {}): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
