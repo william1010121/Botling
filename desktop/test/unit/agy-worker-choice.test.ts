@@ -25,6 +25,32 @@ it('uses the workers\' choice, and the head\'s model or effort for what is left 
   expect(agyWorkerModelEffort({...head,workerChoice:()=>({model:'gemini-flash',effort:'low'})},'codex')).toEqual({model:'gemini-head',effort:'medium'});
 });
 
+it('a model id that names its effort (gemini-4-neon-low) wins over the effort from the defaults or the head',()=>{
+  // The workers' default model Neon Low with the workers' default effort medium: it runs Low (agy's model + thought_level).
+  expect(agyWorkerModelEffort({model:'gemini-4-neon-high',effort:'high',workerChoice:()=>({model:'gemini-4-neon-low',effort:'medium'})})).toEqual({model:'gemini-4-neon-low',effort:'low'});
+  // No workers' effort: the head's effort does not override the suffix either.
+  expect(agyWorkerModelEffort({model:'gemini-4-neon-high',effort:'high',workerChoice:()=>({model:'gemini-4-neon-medium',effort:null})})).toEqual({model:'gemini-4-neon-medium',effort:'medium'});
+  // "Same as head" on a head set to Neon Low with effort high: Low.
+  expect(agyWorkerModelEffort({model:'gemini-4-neon-low',effort:'high',workerChoice:()=>({model:null,effort:null})})).toEqual({model:'gemini-4-neon-low',effort:'low'});
+  // A model with no level in its id keeps the effort.
+  expect(agyWorkerModelEffort({model:'gemini-4-neon-low',effort:'high',workerChoice:()=>({model:'gemini-pro-orchestrator-neon',effort:'xhigh'})})).toEqual({model:'gemini-pro-orchestrator-neon',effort:'xhigh'});
+});
+
+it('a handoff that names a suffixed model starts on its level, and its row reports that level',async()=>{
+  const home=mkdtempSync(join(tmpdir(),'botling-agy-worker-suffix-'));
+  const starts:AgyConfig[]=[];const events:any[]=[];
+  const m=new AgyWorkers({command:'not-executed',cwd:home,acpHome:home,sessionId:'owner',resume:false,systemPrompt:'You are the coordinator',workerInstructions:'fixture',model:'gemini-4-neon-high',effort:'high',workerChoice:()=>({model:'gemini-4-neon-high',effort:'medium'})},e=>events.push(e),()=>{},(config)=>{
+    starts.push(config);
+    const head:AgyWorkerHead={start(){},send(){},answer(){},async terminate(){return {killed:[],forced:false};}};return head;
+  });managers.push(m);
+  const a=await m.tool('app_handoff',{instructions:'report',model:'gemini-4-neon-low',effort:'medium'});
+  expect(starts[0]).toMatchObject({worker:true,model:'gemini-4-neon-low',effort:'low'});
+  expect(events.find(e=>e.kind==='subagentRuntime'&&e.id===a.task_id)).toMatchObject({model:'gemini-4-neon-low',runtime:{engine:'agy',reasoningEffort:'low'}});
+  // The default (no model named): the workers' choice Neon High runs High, not the choice's medium.
+  await m.tool('app_handoff',{instructions:'default'});
+  expect(starts[1]).toMatchObject({worker:true,model:'gemini-4-neon-high',effort:'high'});
+});
+
 it('a worker run starts on the choice read when it starts, and the runtime reports that effort',async()=>{
   const home=mkdtempSync(join(tmpdir(),'botling-agy-worker-choice-'));
   let choice:{model?:string|null;effort?:string|null}={model:'gemini-flash',effort:'low'};

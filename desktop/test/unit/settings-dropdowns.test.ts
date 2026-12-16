@@ -239,7 +239,11 @@ describe("Settings' model, effort and permission choices", () => {
       // engine starts on that engine's defaults, and back on Antigravity it is Neon Low again.
       expect(select(host, "Report writer's engine").value).toBe("agy");
       expect(select(host, "Report writer's model").value).toBe("gemini-4-neon-low");
+      // Neon Low runs Low: its effort shows Low, greyed out.
+      expect(select(host, "Report writer's effort").disabled).toBe(true);
+      expect(select(host, "Report writer's effort").value).toBe("low");
       await choose(select(host, "Report writer's engine"), "claude");
+      expect(select(host, "Report writer's effort").disabled).toBe(false);
       expect(sent.at(-1)).toMatchObject({ change: { key: "reportWriter", value: { engine: "claude", model: null, effort: null } } });
       await choose(select(host, "Report writer's model"), "opus");
       expect(sent.at(-1)).toMatchObject({ change: { key: "reportWriter", value: { engine: "claude", model: "opus", effort: null } } });
@@ -575,15 +579,18 @@ describe("Settings' model, effort and permission choices", () => {
   // ACP 1.5 reports each model's thought_level levels; Orchestrator models have none (the protocol skips an effort sent to them).
   const AGY_MODELS = [
     { id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)", isDefault: true, efforts: ["low", "medium", "high", "xhigh"] },
-    { id: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)", isDefault: false, efforts: ["low", "medium", "high"] },
+    { id: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)", isDefault: false, efforts: ["low", "medium", "high", "xhigh"] },
+    // A model with no level in its id (an ACP 1.4-style base id): its effort is set beside it.
+    { id: "gemini-4-carbon", name: "Gemini 4 Carbon", isDefault: false, efforts: ["low", "medium", "high"] },
     { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", isDefault: false, efforts: [] },
   ];
   const NO_EFFORT = "This model has no effort setting; the engine ignores it.";
+  const IN_MODEL = (level: string) => `This model sets its own effort (${level}); choose another model to change it.`;
 
   it("a bot's Antigravity effort follows its model: only that model's levels, greyed out with the reason on Orchestrator", async () => {
     const sent: any[] = [];
     const bot = { id: "main", name: "Main bot", heads: ["agy"], phase: "asleep" } as BotView;
-    const view: BotSettingsView = { botId: "main", engines: ["agy"], model: null, effort: null, subagentModel: null, codexModel: null, agyModel: "gemini-pro-orchestrator-neon", agyWorkerModel: "gemini-4-carbon-high" };
+    const view: BotSettingsView = { botId: "main", engines: ["agy"], model: null, effort: null, subagentModel: null, codexModel: null, agyModel: "gemini-pro-orchestrator-neon", agyWorkerModel: "gemini-4-carbon" };
     const { host, done } = await render(createElement(BotSettings, { client: fakeClient({}, sent, view, {}, undefined, AGY_MODELS), bot }));
     try {
       const head = select(host, "Antigravity head effort");
@@ -593,10 +600,16 @@ describe("Settings' model, effort and permission choices", () => {
       expect(workers.disabled).toBe(false);
       expect(workers.title).toBe("");
       expect(options(workers)).toEqual(["", "low", "medium", "high"]);
-      // Back on a model that takes effort, the head's control is live again with that model's levels.
+      // A model whose id names its level (Neon High = Neon at thought_level high) runs at that level: the control shows
+      // it, greyed out, so the effort beside it cannot disagree.
       await choose(select(host, "Antigravity head model"), "gemini-4-neon-high");
+      expect(select(host, "Antigravity head effort").disabled).toBe(true);
+      expect(select(host, "Antigravity head effort").value).toBe("high");
+      expect(select(host, "Antigravity head effort").title).toBe(IN_MODEL("high"));
+      // Back on a model that takes effort, the head's control is live again with that model's levels.
+      await choose(select(host, "Antigravity head model"), "gemini-4-carbon");
       expect(select(host, "Antigravity head effort").disabled).toBe(false);
-      expect(options(select(host, "Antigravity head effort"))).toEqual(["", "low", "medium", "high", "xhigh"]);
+      expect(options(select(host, "Antigravity head effort"))).toEqual(["", "low", "medium", "high"]);
     } finally { await done(); }
   });
 
@@ -613,7 +626,7 @@ describe("Settings' model, effort and permission choices", () => {
     expect(effortIgnored(bot(["claude", "agy"], "gemini-pro-orchestrator-neon"), catalogs)).toBe(false);
     expect(supportedEfforts(bot(["codex", "agy"], "gemini-pro-orchestrator-neon"), catalogs)).toEqual([null, "low", "medium", "high", "xhigh", "max"]);
     // A model that takes effort still narrows the shared levels; an unreported one (ACP 1.4) offers low–high as before.
-    expect(supportedEfforts(bot(["claude", "agy"], "gemini-4-carbon-high"), catalogs)).toEqual([null, "low", "medium", "high"]);
+    expect(supportedEfforts(bot(["claude", "agy"], "gemini-4-carbon"), catalogs)).toEqual([null, "low", "medium", "high"]);
     expect(supportedEfforts(bot(["claude", "agy"], null), { claude: catalogs.claude })).toEqual([null, "low", "medium", "high"]);
     // Every head on a model without effort: nothing to choose, and the slider says why.
     expect(supportedEfforts(bot(["agy"], "gemini-pro-orchestrator-neon"), catalogs)).toEqual([null]);
@@ -633,11 +646,21 @@ describe("Settings' model, effort and permission choices", () => {
         expect(host.querySelector(`[role="radiogroup"][aria-label="${label}"]`)!.getAttribute("title")).toBe(NO_EFFORT);
       }
       // The workers' own model decides theirs: Carbon takes low–high.
-      await choose(select(host, "Antigravity workers model"), "gemini-4-carbon-high");
+      await choose(select(host, "Antigravity workers model"), "gemini-4-carbon");
       expect(radios(host, "Antigravity workers effort").map((radio) => [radio.textContent, radio.disabled])).toEqual([["Same", false], ["Low", false], ["Medium", false], ["High", false]]);
-      // A worker route to an Orchestrator model keeps its effort control, disabled (it used to vanish without a word).
+      // The head on Neon High: its effort is High, greyed out; workers on their own Carbon stay live.
+      await choose(select(host, "Antigravity head model"), "gemini-4-neon-high");
+      expect(radios(host, "Antigravity head effort").map((radio) => [radio.textContent, radio.disabled, radio.getAttribute("aria-checked")]))
+        .toEqual([["Default", true, "false"], ["Low", true, "false"], ["Medium", true, "false"], ["High", true, "true"], ["Extra high", true, "false"]]);
+      expect(host.querySelector('[role="radiogroup"][aria-label="Antigravity head effort"]')!.getAttribute("title")).toBe(IN_MODEL("high"));
+      expect(radios(host, "Antigravity workers effort").every((radio) => !radio.disabled)).toBe(true);
+      // A worker route to Neon Low runs Low whatever effort it saved.
       await tab(host, "Claude");
       await choose(select(host, "Worker provider"), "agy");
+      await choose(select(host, "Worker model"), "gemini-4-neon-low");
+      expect(radios(host, "Worker effort").every((radio) => radio.disabled)).toBe(true);
+      expect(radios(host, "Worker effort").find((radio) => radio.getAttribute("aria-checked") === "true")?.textContent).toBe("Low");
+      // A worker route to an Orchestrator model keeps its effort control, disabled (it used to vanish without a word).
       await choose(select(host, "Worker model"), "gemini-pro-orchestrator-neon");
       expect(radios(host, "Worker effort").every((radio) => radio.disabled)).toBe(true);
       expect(host.querySelector('[role="radiogroup"][aria-label="Worker effort"]')!.getAttribute("title")).toBe(NO_EFFORT);
