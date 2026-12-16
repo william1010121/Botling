@@ -3,6 +3,10 @@ export const TYPES = ["不懂的問題", "想測的想法", "表現異常"] as c
 export const STATES = ["規劃中", "待審視", "執行中", "已解"] as const;
 export type State = (typeof STATES)[number];
 export const TEXT_LIMIT = 4000;
+/** A ticket's short title in the question tree (a model writes one; the user may set their own). */
+export const TITLE_LIMIT = 40;
+/** What the tree and lists name a ticket by: its short title, or the question's own words until it has one. */
+export const shownTitle = (ticket: { text: string; title?: { text: string } }) => ticket.title?.text ?? ticket.text;
 /** The one-line answer under a question (about two lines). The long explanation belongs in the report. */
 export const ANSWER_LIMIT = 120;
 /** Answers written before one ticket was one report could be this long; they are kept as written. */

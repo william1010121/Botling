@@ -162,7 +162,7 @@ export const BUILTIN_FEATURES: Readonly<Record<string, readonly string[]>> = {
   [TERMINAL_PLUGIN]: [
     "api.bots.folder",
   ],
-  [TICKETS_PLUGIN]: ["api.bots.folder", "api.bots.list", "api.live.unwatch", "api.live.watch", "api.tickets.deliver", "api.tickets.workerCapacity"],
+  [TICKETS_PLUGIN]: ["api.bots.folder", "api.bots.list", "api.engines.cli", "api.live.unwatch", "api.live.watch", "api.tickets.deliver", "api.tickets.workerCapacity"],
   "botling.usage": [
     "api.usage.view",
   ],
