@@ -368,6 +368,7 @@ it("scans an unterminated CSS string with repeated escaped quotes in bounded tim
 it.each([
   '<link rel="stylesheet" href="botling-kit.css">', '<link rel="stylesheet" href="botling-kit.css" media="print">',
   '<link rel="Stylesheet" href="./botling-kit.css">', '<link rel="stylesheet" href="css/BOTLING-KIT.CSS">',
+  '<link rel="stylesheet" href=" botling-kit.css ">',
 ])("drops the old kit link %s with a warning, in html and file mode", async link => {
   const project = folder();
   mkdirSync(join(project, "css"));
