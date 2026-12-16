@@ -63,7 +63,7 @@ describe("workerBackgroundDecision (an app-managed worker)", () => {
     const o = out(workerBackgroundDecision(pre("Bash", poll)));
     expect(o).toEqual({ hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: WORKER_WAIT_DENIED });
     expect(o.updatedInput).toBeUndefined();
-    for (const part of ["10 minutes", "wait hand-back", "check command", "bot's folder", "network allowed", "done and failed", "next step", "resumes you in this session", "timeout ≤ 600000"]) expect(WORKER_WAIT_DENIED).toContain(part);
+    for (const part of ["10 minutes", "wait hand-back", "check command", "bot's folder", "network allowed", "done and failed", "next step", "resumes you in this session", "timeout ≤ 600000", "Do not poll in a loop."]) expect(WORKER_WAIT_DENIED).toContain(part);
   });
   it("allows a background command of 10 minutes or less (a build, a short test), and denies one over 10 minutes, unset or unreadable", () => {
     for (const timeout of [1, 300_000, 600_000, "600000", " 600000 "]) expect(workerBackgroundDecision(pre("Bash", { ...poll, timeout })), String(timeout)).toEqual({});
