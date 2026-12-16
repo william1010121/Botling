@@ -6,7 +6,7 @@ import { tempDir } from "../helpers";
 
 describe("projectWorkspaceScope", () => {
   it("rejects either nesting direction after resolving symlinks", () => {
-    const root = tempDir("workflow-scope");
+    const root = tempDir("workspace-scope");
     const data = join(root, "data");
     const child = join(data, "project");
     const alias = join(root, "alias");
@@ -18,7 +18,7 @@ describe("projectWorkspaceScope", () => {
   });
 
   it("refuses a file workspace", () => {
-    const root = tempDir("workflow-scope");
+    const root = tempDir("workspace-scope");
     const data = tempDir("independent-data");
     const file = join(root, "file");
     writeFileSync(file, "");
@@ -26,7 +26,7 @@ describe("projectWorkspaceScope", () => {
   });
 
   it.skipIf(process.platform === "darwin")("refuses a workspace path longer than the shared limit", () => {
-    const root = tempDir("workflow-scope");
+    const root = tempDir("workspace-scope");
     const data = tempDir("independent-data");
     const path = join(root, ...Array(12).fill("a".repeat(180)));
     mkdirSync(path, { recursive: true });

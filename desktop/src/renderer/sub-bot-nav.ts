@@ -30,7 +30,6 @@ export interface SubBotRow {
   routine: { word: string; tone: Tone } | null;
   /** A /discuss room (`BotView.ephemeral`): its breadcrumb menu says "Leave", not "Archive". Absent for any other sub bot. */
   ephemeral?: true;
-  workflow?: BotView["workflow"];
   tabIcon?: string;
 }
 
@@ -75,7 +74,7 @@ function routineStanding(routines: readonly RoutineView[], coming: boolean): { w
 /** One row of the menu, from the sub bot, what waits on you, and its routines (read from its own routines.cron). */
 export function subBotRow(bot: BotView, waiting: WaitingView, now: number, routines: readonly RoutineView[] = []): SubBotRow {
   const row = plainRow(bot, waiting, now, routines);
-  return { ...row, ...(bot.tab ? { tabIcon: bot.tab.icon ?? "doc" } : {}), ...(bot.ephemeral ? { ephemeral: true } : {}), ...(bot.workflow ? { workflow: bot.workflow } : {}) };
+  return { ...row, ...(bot.tab ? { tabIcon: bot.tab.icon ?? "doc" } : {}), ...(bot.ephemeral ? { ephemeral: true } : {}) };
 }
 
 function plainRow(bot: BotView, waiting: WaitingView, now: number, routines: readonly RoutineView[]): SubBotRow {

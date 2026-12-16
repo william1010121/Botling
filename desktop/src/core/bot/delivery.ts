@@ -1,9 +1,6 @@
 // BotDelivery (M7-S50): turn delivery to the head, message composition, wake briefings/notes,
 // prompts selection, and attachment / line media resolution.
 // Follows the M7-S41 bridge convention.
-import { workflowRecoveryPaused } from "../../contract/workflow";
-import { WORKFLOW_RECOVERY_PAUSED, workflowForkGoal, workflowTurnNote } from "./workflow";
-import { capabilitiesOf } from "../agent/capabilities";
 import { GRAPHIC_REPLY_RULE } from "../prompt-arch/words";
 import { ruleAsNote, historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote } from "../prompt-arch/notes";
 import { readFileSync } from "node:fs";
@@ -91,10 +88,6 @@ export class BotDelivery {
     // A stopped turn's head may still be ending it: its result line must not land in this turn.
     while (this.draining) await this.draining.promise;
     if (this.turn !== turn || !turn.open) return;
-    if (turn.automaticRecovery && workflowRecoveryPaused(this.owner.profile.workflow)) {
-      this.finishTurn(turn, "failed", WORKFLOW_RECOVERY_PAUSED);
-      return;
-    }
     if (this.host.headRun.tabRetirementPending) {
       try { await this.host.headRun.finishTabRetirement(); }
       catch {
@@ -165,15 +158,9 @@ export class BotDelivery {
         given = undefined;
       }
     }
-    let waking = !given && !this.head?.running;
+    const waking = !given && !this.head?.running;
     let head: AgentHead;
     try {
-      if (this.host.headRun.hasWorkflowPlanner(turn)) {
-        await this.host.headRun.releaseWorkflowPlanner(turn);
-        if (this.turn !== turn || !turn.open || this.host.shuttingDown) return;
-        given = undefined;
-        waking = true;
-      }
       head = given ?? this.ensureHead();
     } catch (error) {
       if (this.engine === "agy" && this.session.started) this.store.saveSetting("agyRecovery", { sessionId: this.session.sessionId, state: "resume-required", reason: (error as Error).message.slice(-1000) });
@@ -199,12 +186,10 @@ export class BotDelivery {
     }
     const brief = waking && this.briefing;
     try {
-      const words = this.compose(turn, brief, workflowForkGoal(head, turn.userId));
+      const words = this.compose(turn, brief);
       const history = !brief && !restarted ? this.sharedHistory(turn) : null;
       turn.catchUp = history?.ids;
       const images = this.turnImages(turn);
-      if (turn.automaticRecovery && workflowRecoveryPaused(this.owner.profile.workflow)) throw new Error(WORKFLOW_RECOVERY_PAUSED);
-      this.options.workflowStartClaim?.(this.host, turn.userId);
       const chart = turn.chart === "index" ? undefined : turn.chart;
       const receipt = turn.tabRequestId ? ticketDelivery(this.owner.profile.storeDir, turn.tabRequestId) : null;
       receipt?.beforeSend();
@@ -340,8 +325,6 @@ export class BotDelivery {
     // A retry reuses the reply's line: its mark follows the mode sent this time.
     if (turn.record && markGraphicReply(turn.record, turn.graphicMode)) this.host.changed(turn.record);
     if (turn.graphicMode) words = `${ruleAsNote(GRAPHIC_REPLY_RULE)}\n\n${words}`;
-    const workflow = workflowTurnNote(this.owner.profile.workflow, turn.userId);
-    if (workflow) words = `${workflow}\n\n${words}`;
     // Its @s still being answered or waiting their turn: status only, so a slow answer is not taken for a lost one.
     const callIns = this.options.callInNote?.();
     if (callIns) words = `${callIns}\n\n${words}`;
@@ -365,7 +348,6 @@ export class BotDelivery {
     if (brief && turn.origin === "app") {
       // Woken by the app (work the other head handed over): its wake briefing, then the note.
       parts.push(this.wakeLine(turn, recent), this.wakeNote(), this.componentNote(), this.takeInterruptedNote());
-      if (this.owner.profile.workflow && capabilitiesOf(this.engine).launchPromptFixed) parts.push(recent(turn.userId));
       parts.push(words);
     } else if (turn.origin === "app") {
       // B3: a routine's note no longer carries the project list. A warm main bot is told it here, once, unless a queued note already did.
@@ -388,11 +370,9 @@ export class BotDelivery {
     const wake = this.prompts().wake;
     if (this.engine === "claude") return wake;
     const parts = [wake];
-    if (!this.owner.profile.workflow) {
-      let memory = "";
-      try { memory = readFileSync(this.paths.memoryFile, "utf8"); } catch { /* none yet */ }
-      parts.push(savedMemoryNote(this.paths.memoryFile, memory ? [...memory].slice(0, 8_000).join("") : "(No saved memory.)"));
-    }
+    let memory = "";
+    try { memory = readFileSync(this.paths.memoryFile, "utf8"); } catch { /* none yet */ }
+    parts.push(savedMemoryNote(this.paths.memoryFile, memory ? [...memory].slice(0, 8_000).join("") : "(No saved memory.)"));
     const history = recent(turn.userId);
     if (history) parts.push(historicalChatNote([...history].slice(-6_000).join("")));
     return parts.join("\n\n");

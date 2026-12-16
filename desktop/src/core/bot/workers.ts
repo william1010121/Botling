@@ -37,7 +37,6 @@ import type { SubagentHistory } from "../store/subagent-store";
 import type { SubagentBook, SubagentRecord } from "../subagents";
 import type { RequestEvent } from "../token-speed";
 import { totalTokens } from "../usage";
-import { registerWorkflowWorkers, workflowWorkerPolicy } from "./workflow";
 import { resumableRun, resumeRefusal, Satellites, WorkerCore, WorkerLedger, workerNoteLine, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
 import { ledgerAtStart, projectWorker } from "../worker-projection";
 import { deliverWorkerReport } from "./worker-report";
@@ -256,7 +255,7 @@ export class BotWorkers {
     const extra = ENGINES.filter(engine => engine !== coordinator)
       .map(engine => this.foreignAdapter(engine, options.ownerSessionId, options.sink.item));
     const satellite = Satellites.adapterFor(coordinator, this.ctx);
-    const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra, ...satellite.adapters], workflow: workflowWorkerPolicy(this.owner.profile, this.options.agents),
+    const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra, ...satellite.adapters],
       advertisedModel: (engine, id) => this.routedTools.advertised(engine, id),
       workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
       reportWriter: () => this.options.launch?.().reportWriter ?? DEFAULT_REPORT_WRITER,
@@ -280,7 +279,6 @@ export class BotWorkers {
       ...(this.options.workerAdmit ? { admit: (kind, args, run) => this.options.workerAdmit!(kind, args, run, this.turn?.plugin) } : {}),
       ...(this.options.workerGate ? { gateMessage: (taskId, words, receiving) => this.options.workerGate!(taskId, words, this.turn?.plugin, receiving) } : {}),
     });
-    registerWorkflowWorkers(this.owner.profile, coordinator, core);
     for (const adapter of extra) adapter.notify = (id, args) => core.notifyOwner(id, args);
     satellite.bind(core);
     queueMicrotask(() => core.projectAll());
@@ -289,7 +287,7 @@ export class BotWorkers {
 
   /** Whether this bot's Claude subagents are app-managed workers (the default) or native Agent calls (settings.json `claudeWorkers: "native"`). */
   claudeWorkersOn(): boolean {
-    return !!this.profile.workflow || this.options.launch?.().claudeWorkers !== "native";
+    return this.options.launch?.().claudeWorkers !== "native";
   }
 
   ensureClaudeWorkers(): ClaudeWorkers {
@@ -406,7 +404,7 @@ export class BotWorkers {
     if (isTabTool(name)) return this.routedTools.tab(name, args, caller);
     const route = () => this.options.launch?.().workerRoutes?.[this.engine];
     if (name === LIST_MODELS_TOOL) return this.routedTools.models(args, caller, to => workerDefaultFor(this.engine, route(), to, workerPreset(to, this.presets)));
-    if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller, readOnly: !!this.owner.profile.workflow });
+    if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller });
     if (name === COMPONENT_USAGE_TOOL) return this.componentUsage(args, caller);
     if (name === HTML_PREVIEW_TOOL && caller === "worker") return this.workerPreview(args);
     if (!isBrowserTool(name)) throw new Error(`Unknown app tool ${name}.`);

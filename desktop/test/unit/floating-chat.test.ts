@@ -109,6 +109,10 @@ describe("each place remembers its own", () => {
     expect(mixed.note).toEqual(defaultMemory().note);
     expect(mixed.preview).toEqual({ panel: { x: 5, y: 6, w: 320, h: 300 }, corner: "bl", docked: true });
     expect(mixed.browser).toEqual(defaultMemory().browser);
+    // A place saved by the removed Workflow chat (before 2026-12-16) is ignored.
+    const old = readMemory(JSON.stringify({ ...saved, workflow: { panel: null, corner: "tl", docked: true } }));
+    expect(old).toEqual(saved);
+    expect(old).not.toHaveProperty("workflow");
   });
 });
 

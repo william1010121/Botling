@@ -1,4 +1,3 @@
-import { workflowCard } from "./workflow-card";
 import { htmlRenderCard } from "./html-render-card";
 import { htmlRenderMarkers } from "./html-render-placement";
 import { inlineCard } from "./inline-card";
@@ -52,23 +51,6 @@ function echoedReportRange(message: MessageView) {
 export function botBody(message: MessageView, components: Record<string, ComponentInfo>, botId: string | null = null): HTMLElement {
   const bubble = document.createElement("div");
   bubble.className = message.role === "notice" ? `bubble notice-bubble${message.open ? " open" : ""}` : "bubble bot-bubble";
-  if (message.workflow && botId) {
-    const view = message.workflow;
-    bubble.classList.add("workflow-bubble");
-    const act = (action: "open" | "stop" | "continue" | "remove") => post({ type: "workflowCard", botID: botId, messageID: message.id, action });
-    bubble.append(workflowCard(view, {
-      open: () => act("open"),
-      reconcile: planId => post({ type: "workflowControl", botID: botId, coordinatorID: view.subBotId, action: "reconcile", planId }),
-      begin: planId => post({ type: "workflowControl", botID: botId, coordinatorID: view.subBotId, action: "begin", planId }),
-      stop: () => {
-        if (!view.confirmation) return act("stop");
-        post({ type: "workflowControl", botID: botId, coordinatorID: view.subBotId, action: "stop", planId: view.confirmation.plan.id });
-      },
-      resume: () => act("continue"),
-      remove: () => act("remove"),
-    }));
-    return bubble;
-  }
   const confirmation = installConfirmation(message);
   const restartHold = isRestartHold(message);
   if (message.fromSubagent) bubble.append(fromSubagent(message.fromSubagent));

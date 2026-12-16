@@ -19,11 +19,9 @@ import type { StreamItem } from "./stream";
 import { movedTaskError, type WorkerInfo, type WorkerOwner, type WorkerSendResult } from "./workers";
 import { type ComponentEditorAdapter } from "./component-editor";
 import { codexWorkerTools } from "./codex-types";
-import { isProjectWorkflowTool, isWorkflowTool } from "../../contract/workflow";
 import { HTML_PREVIEW_TOOL, isHtmlVisualTool } from "../../contract/html-render";
 import { isBotTool, LIST_MODELS_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
-import { workflowPlanningTool } from "../app-tools/registry";
 import { workspaceRead } from "../app-tools/read";
 import { appRoutinesCall } from "../routines";
 import { bounded, isActive as monitorActive, MONITOR_OUTPUT_LIMIT, monitorPayload, monitorSummary, type CommandMonitor } from "./monitors";
@@ -361,7 +359,7 @@ export class CodexSessionTurns {
   approveMonitor(id: string, allow: boolean): CodexOutput[] {
     const record = this.monitors.get(id);
     if (this.stopped || !record || record.state !== "awaitingApproval") return [];
-    if (!allow || this.config.workflowReviewPending?.()) return this.cancelMonitors(new Set([id]));
+    if (!allow) return this.cancelMonitors(new Set([id]));
     record.state = "running";
     // Standalone command/exec does not inherit the thread's sandbox: it is said explicitly, so the
     // user's own full-access or network settings never take over.
@@ -503,24 +501,13 @@ export class CodexSessionTurns {
       if (tool && isBotTool(tool) && codexWorkerTools(this.config.extraTools).some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
       return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
     }
-    if (this.config.workflowPlanning && params.threadId === this.threadId && tool && !workflowPlanningTool(tool)) {
-      const known = replay();
-      if (known) return known;
-      const refused = reply({ error: "Wait for the user to confirm the workflow plan." }, false);
-      this.toolReplies.set(cacheKey, { intent, response: refused });
-      return [{ kind: "write", value: refused }];
-    }
-    const workflowAllowed = tool && isProjectWorkflowTool(tool) ? this.config.projectWorkflow
-      : tool && isWorkflowTool(tool) ? this.config.workflow : true;
-    const workflowCall = tool && (isWorkflowTool(tool) || isProjectWorkflowTool(tool));
     // A worker thread's html_preview only draws (its own form, codexWorkerTools); it is answered below like its browser calls.
     // Only a thread this session runs a worker on; every other thread stays refused as before.
     const workerPreview = tool === HTML_PREVIEW_TOOL && params.threadId !== this.threadId && this.threads.requester(params.threadId) !== null;
     const htmlCall = tool !== null && isHtmlVisualTool(tool) && !workerPreview;
-    if ((workflowCall || htmlCall) && (!workflowAllowed || !this.turn?.id || params.turnId !== this.turn.id ||
+    if (htmlCall && (!this.turn?.id || params.turnId !== this.turn.id ||
       params.threadId !== this.threadId || this.turn.interruptAsked || this.stopped || this.finishing)) {
-      const error = htmlCall ? "HTML attachments require the current coordinator reply." : "Workflow tools require the current coordinator turn.";
-      return [{ kind: "write", value: reply({ error }, false) }];
+      return [{ kind: "write", value: reply({ error: "HTML attachments require the current coordinator reply." }, false) }];
     }
     if (tool && isTabTool(tool)) {
       const worker = params.threadId !== this.threadId;
@@ -564,19 +551,6 @@ export class CodexSessionTurns {
         return [{ kind: "write", value: reply({ error: "Model discovery requires the current Codex coordinator turn." }, false) }];
       }
       return [{ kind: "browser", rpcId, tool, args }];
-    }
-    if (this.config.workflow && (tool === "app_handoff" || tool === "app_send_message" ||
-      tool === "app_monitor_start" || tool === "app_routines")) {
-      const known = replay();
-      if (known) return known;
-      const active = this.turn?.id && !this.turn.interruptAsked && params.turnId === this.turn.id;
-      const error = this.config.workflowReviewPending?.() ? "Wait for the user to confirm the workflow plan."
-        : !active ? "Workflow execution requires the current coordinator turn." : null;
-      if (error) {
-        const refused = reply({ error }, false);
-        this.toolReplies.set(cacheKey, { intent, response: refused });
-        return [{ kind: "write", value: refused }];
-      }
     }
     if (tool === "app_monitor_start" && (!this.turn || params.turnId !== this.turn.id)) {
       return [{ kind: "write", value: reply({ error: "A monitor must be created by the current owning Codex turn." }, false) }];

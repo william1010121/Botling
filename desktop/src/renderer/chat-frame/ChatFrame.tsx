@@ -1,6 +1,5 @@
 import { isChatDiagramId } from "../../contract/chat-diagram";
 import { HTML_RENDER_ID } from "../../contract/html-render";
-import { canStartWorkflow, workflowDockItems } from "../workflow-view";
 import { forwardChatDiagram } from "./diagram-transport";
 // The reused chat page in a frame: the app page's side of it (moved out of App.tsx; the lines below are unchanged).
 import { chatAnswerCommand, sendChatAnswer } from "./card-answer";
@@ -13,10 +12,8 @@ import { shellOverlayActive } from "../ShellOverlay";
 import { nativeEditor, postToChat as postToPrimaryChat, observeEditorLayout } from "../editor-surface";
 import { TEST_TRACE_QUERY } from "../../test-trace";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ContractId } from "../../contract/editor-card";
 import { cardImageOf } from "../../contract/attachment-url";
 import { bindingsFor, commandBindings, tabShortcutFor } from "../../contract/shortcuts";
-import { WorkflowControl, workflowGoal } from "../../contract/workflow";
 import { Command, type ApprovalAskView, type BotView } from "../../contract";
 import { Client, RequestFailed } from "../client";
 import { DELIVERY_UNCONFIRMED } from "../delivery";
@@ -26,8 +23,8 @@ import { composerModelChange } from "./composer-model-keys";
 import { chatPlugins, useChatSlotsVersion } from "../chat-slot";
 import { chatLinkOffered, keybindingsOf, offered, type PluginMenu } from "../plugin-commands";
 import { ChatStateChannel } from "../chat-state-channel";
-import { WORKFLOW_PARENT_CHAT_QUERY } from "../../editor-host-wire";
-import { WEB, CHAT_ORIGIN, CHAT_PAGE, CHAT_FRAME_ALLOW, CHAT_SANDBOX, CHAT_TARGET, type FrameMessage, type ShellMessage } from "./protocol";
+import { PASSIVE_CHAT_QUERY } from "../../editor-host-wire";
+import { CHAT_ORIGIN, CHAT_PAGE, CHAT_FRAME_ALLOW, CHAT_SANDBOX, CHAT_TARGET, type FrameMessage, type ShellMessage } from "./protocol";
 import { newSinceMark, withNewSince } from "../sub-bot-nav";
 import { askOwnerText, askReference, type AskWorker } from "../worker-panel";
 import { currentSource, runChatCard } from "../card-approval";
@@ -39,7 +36,6 @@ import { setComponentTokens } from "../../../../Web/src/component-tokens";
 
 /** The reused chat page, in a frame. */
 // A floating and a parent chat share the same controls. Order Stop after the outstanding Start response.
-const workflowRequests = new WeakMap<Client, Map<string, Promise<void>>>();
 
 export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, askAbout = null, onAskDone, bubbleBot = null, look = "original", stripLine = "", passive = false }: { client: Client; store: WorkspaceStore; onError: (failure: unknown) => void; onSent: () => void;
   /** A plugin's `ccb.page.openChat`: show that bot's chat (at that line, when given). The app page checks the bot. */
@@ -122,10 +118,6 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     });
     // Back in a project bot from its sub bot: "New while you were in Release" over what came meanwhile.
     if (!current.subagent) {
-      state.workflowEnabled = !WEB && canStartWorkflow(bot);
-      if (state.workflowEnabled) state.workflowDock = workflowDockItems(bot.id, current.bots);
-      const chosen = state.answerWith?.chosen;
-      state.workflowDefaultEngine = chosen === "claude" || chosen === "codex" || chosen === "agy" ? chosen : bot.heads[0];
       state.messages = withNewSince(state.messages, newSinceMark(leaveMarks.current[bot.id], state.messages), (id, text) => ({
         id, role: "divider", text, stamp: null, avatar: null, choices: null, chosen: null, answer: null, open: false,
         attachments: null, replyTo: null, replyPreview: null, openable: false, reactionEnabled: false }));
@@ -261,20 +253,6 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     const onSent = () => handlers.current.onSent();
     const onAsk: typeof handlers.current.onAsk = (view, approve, done) => handlers.current.onAsk(view, approve, done);
     // A frame's calls (saves, Detail commands, its chip) are paced: 20 at once, then 10 a second.
-    const workflowControls = workflowRequests.get(client) ?? new Map<string, Promise<void>>();
-    workflowRequests.set(client, workflowControls);
-    function sendWorkflowControl(input: unknown): void {
-      const command = WorkflowControl.safeParse(input).data;
-      if (!command) return;
-      const beginKey = JSON.stringify([command.subBotId, "begin", null]);
-      const key = JSON.stringify([command.subBotId, command.action, command.action === "stop" ? command.planId : undefined]);
-      if (workflowControls.has(key)) return;
-      const begin = command.action === "stop" ? workflowControls.get(beginKey) : undefined;
-      const send = () => client.request(command).then(() => {});
-      const pending = (begin ? begin.then(send) : send()).catch(onError).finally(() => workflowControls.delete(key));
-      workflowControls.set(key, pending);
-    }
-
     // Workers whose Resume is still unanswered: a second press sends nothing.
     const resuming = new Set<string>();
     const buckets = new Map<string, { tokens: number; at: number }>();
@@ -409,58 +387,10 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "loadHistory":
           void store.loadOlder(typeof action.until === "string" ? action.until : undefined);
           return;
-        case "workflowOpen":
-        case "workflowControl": {
-          const current = store.getView();
-          if (WEB || !chat || current.subagent || action.botID !== chat.botId ||
-            !ContractId.safeParse(action.coordinatorID).success) return;
-          const owner = current.bots.find(bot => bot.id === chat.botId);
-          const item = owner && canStartWorkflow(owner)
-            ? workflowDockItems(owner.id, current.bots).find(item => item.id === action.coordinatorID) : undefined;
-          if (!item) return;
-          if (action.type === "workflowOpen") {
-            if (paced("workflow.open")) handlers.current.onOpenChat?.(item.id);
-          } else if (action.action === "stop" || action.action === "reconcile" ||
-            (action.action === "begin" && item.confirmation && !item.confirmation.busy)) {
-            sendWorkflowControl({
-              type: "workflow.control", botId: chat.botId, subBotId: item.id, action: action.action, planId: action.planId,
-            });
-          }
-          return;
-        }
-        case "workflowCard": {
-          if (!chat || store.getView().subagent || action.botID !== chat.botId || !ContractId.safeParse(action.messageID).success) return;
-          const card = chat.messages.find(message => message.id === action.messageID)?.workflow;
-          const coordinator = card && store.getView().bots.find(bot => bot.id === card.subBotId && bot.parent === chat.botId && bot.workflow);
-          if (!coordinator) return;
-          if (action.action === "open") {
-            if (paced("workflow.open")) handlers.current.onOpenChat?.(coordinator.id);
-            return;
-          }
-          sendWorkflowControl({ type: "workflow.control", botId: chat.botId, subBotId: coordinator.id, action: action.action });
-          return;
-        }
         case "send": {
           // Words, or only the files waiting in the input box.
           if (!chat || typeof action.text !== "string") { composerReply(false, "Chat is not ready."); return; }
           const botId = typeof action.botID === "string" ? action.botID : chat.botId;
-          const goal = workflowGoal(action.text);
-          if (goal !== undefined) {
-            const active = store.getView().bots.find(bot => bot.id === chat.botId);
-            if (WEB || !active || !canStartWorkflow(active) || store.getView().subagent || botId !== chat.botId) {
-              composerReply(false, "Switch to the project chat to start a workflow.");
-              return;
-            }
-            const command = Command.safeParse({
-              type: "workflow.start", botId, goal, requestId: action.requestID, coordinator: action.coordinator,
-            }).data;
-            if (command?.type !== "workflow.start") {
-              composerReply(false, goal ? "The workflow goal or coordinator settings are invalid." : "Enter a goal after /workflow.");
-              return;
-            }
-            void client.request(command).then(() => { onSent(); composerReply(true); }, composerFailure);
-            return;
-          }
           const reply = replyingRef.current?.botId === botId ? replyingRef.current.id : undefined;
           const to = action.to === "agy" || action.to === "claude" || action.to === "codex" ? { to: action.to as "agy" | "claude" | "codex" } : {};
           // A worker reference ("Ask <owner>") and no reply: the words go to this bot naming the worker.
@@ -772,7 +702,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
   if (editor()) return <>{viewer}<div id="chat-frame" ref={placeholder} aria-label="Chat" style={{ position: "relative", overflow: "hidden" }}>
     {snapshot && <img data-native-chat-snapshot="" src={snapshot.image} onLoad={() => editor()?.snapshotReady(snapshot.revision)} alt="" aria-hidden="true" style={{ width: "100%", height: "100%", position: "absolute", inset: 0, pointerEvents: "none" }} />}
   </div></>;
-  if (passive) return <>{viewer}<iframe className="workflow-parent-chat" ref={frame}
-    src={`${CHAT_PAGE}?${WORKFLOW_PARENT_CHAT_QUERY}`} sandbox={CHAT_SANDBOX} allow={CHAT_FRAME_ALLOW} title="Chat" /></>;
+  if (passive) return <>{viewer}<iframe className="passive-parent-chat" ref={frame}
+    src={`${CHAT_PAGE}?${PASSIVE_CHAT_QUERY}`} sandbox={CHAT_SANDBOX} allow={CHAT_FRAME_ALLOW} title="Chat" /></>;
   return <>{viewer}<iframe id="chat-frame" ref={frame} src={inputTrace() ? `${CHAT_PAGE}?${TEST_TRACE_QUERY}=1` : CHAT_PAGE} sandbox={CHAT_SANDBOX} allow={CHAT_FRAME_ALLOW} title="Chat" /></>;
 }

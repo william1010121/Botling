@@ -1,5 +1,5 @@
 // SSH satellites (docs/remote-server-ssh.md, design P, card R04): the window's commands on the primary's satellite
-// registry. Spread into BASE_COMMANDS (commands.ts) as WORKFLOW_COMMANDS is; scope `admin` (protocol/scopes.ts: the
+// registry. Spread into BASE_COMMANDS (commands.ts) as PEER_COMMANDS is; scope `admin` (protocol/scopes.ts: the
 // local window only); botlingd answers them itself (src/server/satellites), never the core. While the experimental
 // switch (`experimentalSatellites`, views-settings.ts) is off, add / rename / set folders are refused; list and remove
 // still work, so a satellite can always be taken away.

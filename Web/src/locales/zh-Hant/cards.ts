@@ -1,8 +1,8 @@
-import type { workflow as en } from "../en/workflow";
+import type { cards as en } from "../en/cards";
 import type { Word } from "../en";
 
-/** The chat page's words in Traditional Chinese, area `workflow`: the keys of `../en/workflow.ts`. */
-export const workflow: Record<keyof typeof en, Word> = {
+/** The chat page's words in Traditional Chinese, area `cards`: the keys of `../en/cards.ts`. */
+export const cards: Record<keyof typeof en, Word> = {
   // components.ts: choices and a component's flag
   "choices.recommended": "建議",
   // question-group.ts: several questions answered together
@@ -31,35 +31,10 @@ export const workflow: Record<keyof typeof en, Word> = {
   "component.attachCardShot": "附上這張卡片的截圖",
   "component.sentToMaintainer": "已傳送給 Maintainer",
   "component.revert": "還原成上一版",
-  "workflow.card.open": "開主控",
-  "workflow.card.stop": "停止",
-  "workflow.card.resume": "繼續",
-  "workflow.card.remove": "移除",
-  "workflow.card.idle": "主控閒置",
-  "workflow.card.running": "執行中",
-  "workflow.card.waiting": "需要你",
-  "workflow.card.done": "完成",
-  "workflow.card.failed": "失敗",
-  "workflow.card.stopped": "已停止",
-  "workflow.card.unavailable": "主控無法使用",
-  "workflow.card.planning": "規劃中",
-  "workflow.card.confirm": "待你確認",
-  "workflow.plan.cancel": "取消",
-  "workflow.plan.adjust": "跟主控調整",
-  "workflow.plan.start": "開始",
-  "workflow.card.retry-start": "可重試開跑",
-  "workflow.card.start-uncertain": "開跑未確認",
-  "workflow.plan.retryStart": "重試開跑",
-  "workflow.plan.stopIfStarted": "取消，若已開始則停止",
-  "workflow.plan.reconcile": "先到主控聊天核對已執行的步驟，再回到這裡確認，恢復後續工作的自動接續。",
-  "workflow.plan.reconciled": "已核對，啟用後續恢復",
-  "workflow.dock.title": "Workflow 進度",
-  "workflow.dock.count": "{n} 個 Workflow",
   "graphic.off": "圖文模式：關 · 點一下開啟\n只套用這個 bot · 也可輸入 /show-me-only-chart",
   "graphic.on": "圖文模式：開 · 點一下關閉\n只套用這個 bot · 也可輸入 /show-me-only-chart",
   "graphic.unavailable.host": "這個視窗無法切換圖文模式",
   "graphic.unavailable.readOnly": "無法使用圖文模式：這個對話是唯讀的",
-  "graphic.unavailable.planning": "Workflow 計畫核准後才能開啟圖文模式",
   "graphic.unavailable.unsupported": "無法使用圖文模式：這個 bot 的引擎工作階段沒有 html_render",
   "graphic.failed": "圖文模式未切換：{error}",
   "graphic.unconfirmed": "App 沒有確認這次切換",
@@ -69,8 +44,7 @@ export const workflow: Record<keyof typeof en, Word> = {
   "graphic.enabled": "圖文模式已開啟 · 只套用這個 bot",
   "graphic.disabled": "圖文模式已關閉",
   "graphic.reply": "圖文模式回覆",
-  "workflow.slash.about": "輸入目標並啟動 Workflow",
-  // inline-card.ts / workflow-card.ts: 共用的行內卡片外框與 workflow 卡
+  // inline-card.ts: 共用的行內卡片外框
   "card.state.pending": "待確認",
   "card.state.running": "進行中",
   "card.state.done": "完成",

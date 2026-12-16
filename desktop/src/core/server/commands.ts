@@ -18,7 +18,6 @@ import { botName } from "../projects";
 import { ContractError, type Command, type ResultOf, type SettingsChange, type SettingsView } from "../../contract";
 import { filePath, pageInCard } from "../page-preview";
 import { PAGE_COMPONENT } from "../preview-url";
-import { controlWorkflow, startWorkflow } from "./workflow";
 import { reportBadChart } from "./bad-chart";
 import { profilePaths } from "../prompts";
 import { storageItems } from "../storage";
@@ -56,7 +55,6 @@ export type CommandsHost = Readonly<Pick<Core,
   | "discussSubBot"
   | "mainBot"
   | "makeBot"
-  | "makeSubBot"
   | "order"
   | "profiles"
   | "removeBot"
@@ -161,8 +159,6 @@ export class CoreCommands {
       }
       case "chat.meta":
         return { ...this.host.bot(cmd.botId).snapshot(true), ...this.chatExtras(cmd.botId) } satisfies ResultOf<"chat.meta">;
-      case "workflow.start": return startWorkflow(this.host, cmd);
-      case "workflow.control": return controlWorkflow(this.host, cmd);
       case "chat.send":
         return this.host.send(cmd.botId, cmd.text, { replyTo: cmd.replyTo, to: cmd.to });
       case "plugins.list": return this.host.plugins.view();

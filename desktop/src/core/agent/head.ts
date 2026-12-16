@@ -71,8 +71,6 @@ export interface HeadConfig {
    * session written to ~/.claude, and only `harmlessTools` (default none) exist at all.
    */
   harmless?: boolean;
-  workflowReviewPending?: () => boolean;
-  workflowPlanning?: boolean;
   harmlessTools?: string[];
   /** Plugins' Claude parts (`--plugin-dir`); none in harmless mode. */
   pluginDirs?: string[];
@@ -80,10 +78,6 @@ export interface HeadConfig {
   askPermission?: boolean;
   /** With `resume`: go on in a copy of that session (`--fork-session`), leaving it as it was. */
   forkSession?: boolean;
-  /** Fork from this session into the separately allocated sessionId. */
-  forkFromSession?: string;
-  /** Resume a fork with its own instructions, independently of the source snapshot. */
-  useCurrentSystemPrompt?: boolean;
   /** false: its transcript is not kept (`--no-session-persistence`). */
   persistSession?: boolean;
   /** Tools it may not use at all (`--disallowedTools`, beside AskUserQuestion when it asks). */
@@ -119,8 +113,6 @@ export interface HeadConfig {
 /** One app tool as MCP's tools/list gives it. */
 export interface AppToolSpec { name: string; description: string; inputSchema: Record<string, unknown> }
 
-const WORKFLOW_REVIEW_HOOK = "botling-workflow-review";
-const WORKFLOW_REVIEW_READS = new Set(["Read", "Glob", "Grep"]);
 /** The PreToolUse hook that keeps native subagents out of a head whose workers the app manages. */
 export const AGENT_GUARD_HOOK = "botling-agent-guard";
 const NATIVE_AGENT_TOOLS = ["Agent", "Task"];
@@ -142,37 +134,29 @@ export function claudeSessionPermissionConfig(session: { autoMode?: boolean; all
 
 /** claude's arguments for a long-lived head (cf. `ClaudeAgentProcess.arguments`). */
 export function headArguments(config: HeadConfig): string[] {
-  const planning = !!config.workflowPlanning && !config.harmless;
   const args = [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     config.resume ? "--resume" : "--session-id", config.sessionId,
-    "--permission-mode", config.harmless || planning ? "default" : config.bypassPermissions ? "bypassPermissions" : config.autoMode ? "auto" : "acceptEdits",
+    "--permission-mode", config.harmless ? "default" : config.bypassPermissions ? "bypassPermissions" : config.autoMode ? "auto" : "acceptEdits",
   ];
-  if (config.forkFromSession && !config.resume) args.push("--resume", config.forkFromSession, "--fork-session");
-  else if (config.forkSession && config.resume) args.push("--fork-session");
-  if (config.forkFromSession || config.useCurrentSystemPrompt) {
-    args.push("--system-prompt-snapshot", "off");
-    if (!engineLayerOn(config) && !config.lean) args.push("--strict-mcp-config");
-  }
+  if (config.forkSession && config.resume) args.push("--fork-session");
   if (config.persistSession === false && !config.harmless) args.push("--no-session-persistence");
   // Approvals are asked on stdout and answered on stdin.
   if (config.askPermission !== false) args.push("--permission-prompt-tool", "stdio");
   // Bots ask in the chat; AskUserQuestion would arrive as a permission request with no way to answer it.
   const guard = !!config.agentGuard && !config.harmless;
-  const layer = engineLayerOn(config) && !planning;
+  const layer = engineLayerOn(config);
   const disallowed = [...new Set([...(config.askPermission !== false ? ["AskUserQuestion"] : []), ...(guard ? NATIVE_AGENT_TOOLS : []), ...(config.disallowedTools ?? []),
     ...(layer ? [...ENGINE_OFF_TOOLS, ...(guard ? APP_WORKERS_OFF_TOOLS : []), ...(config.keepArtifact ? [] : [ARTIFACT_TOOL])] : [])])];
   if (disallowed.length) args.push("--disallowedTools", disallowed.join(","));
   const app = config.appMcp && !config.harmless ? config.appMcp : null;
-  const allowedNative = planning ? [...WORKFLOW_REVIEW_READS] : config.allowedTools;
-  const allowed = config.harmless ? [] : [...new Set([...allowedNative, ...(app?.tools.map((tool) => `mcp__${app.server}__${tool.name}`) ?? [])])];
+  const allowed = config.harmless ? [] : [...new Set([...config.allowedTools, ...(app?.tools.map((tool) => `mcp__${app.server}__${tool.name}`) ?? [])])];
   if (allowed.length) args.push("--allowedTools", allowed.join(","));
-  if (planning) args.push("--tools", [...WORKFLOW_REVIEW_READS].join(","));
-  else if (config.tools && !config.harmless) args.push("--tools", config.tools.join(","));
+  if (config.tools && !config.harmless) args.push("--tools", config.tools.join(","));
   if (config.model) args.push("--model", config.model);
   if (config.effort) args.push("--effort", config.effort);
   // In `--settings`, as a command may hold commas (AgentProcess.swift's `settingsJSON`).
-  if (!config.harmless && !planning) {
+  if (!config.harmless) {
     const carried: Record<string, unknown> = layer ? layerSettings(config) : {};
     const settings: Record<string, unknown> = { ...carried, ...JSON.parse(allowSettings(config.allowRules ?? [])), ...claudeAutoRiskSettings(config.autoMode, config.bypassPermissions) };
     // The user's own permission rules and the app's allow rules are one list (the flag layer has one `permissions`).
@@ -184,10 +168,9 @@ export function headArguments(config: HeadConfig): string[] {
   // as text for minutes instead of answering (Phase 2a).
   if (config.systemPrompt && !config.harmless) args.push("--append-system-prompt", config.systemPrompt);
   const lean = !!config.lean && !config.harmless;
-  if (planning) args.push("--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "");
-  else if (lean) args.push("--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project");
+  if (lean) args.push("--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project");
   if (layer) args.push("--strict-mcp-config", "--setting-sources", "project,local");
-  if (!config.harmless && !lean && !planning) for (const dir of config.pluginDirs ?? []) args.push("--plugin-dir", dir);
+  if (!config.harmless && !lean) for (const dir of config.pluginDirs ?? []) args.push("--plugin-dir", dir);
   if (!config.harmless) for (const dir of config.addDirs ?? []) args.push("--add-dir", dir);
   // With the layer `--strict-mcp-config` drops plugin servers too: they come here, beside opted-in external servers and the app's own (sdk) server.
   const external = layer ? safeExternalMcpForLaunch(config.externalMcp, config.pluginMcp, app?.server) : {};
@@ -320,14 +303,12 @@ export class ClaudeHead implements HeadAdapter {
     const guard = !this.config.harmless && !!this.config.agentGuard;
     const app = !this.config.harmless && this.config.appMcp ? this.config.appMcp : null;
     const siteTools = !this.config.harmless && !!this.config.siteToolsGuard;
-    const review = !this.config.harmless && this.config.workflowReviewPending;
     const bgCap = !this.config.harmless; // background waits: 50 minutes at most for a head, 10 for a worker (background-cap.ts)
-    if (guard || app || siteTools || bgCap || review) {
+    if (guard || app || siteTools || bgCap) {
       this.monitorInit = `monitor-policy-${randomUUID()}`;
       this.monitorInitTimer = setTimeout(() => this.failMonitorPolicy(), POLICY_INIT_TIMEOUT_MS);
       this.monitorInitTimer.unref();
-      const hooks = [...(review ? [{ matcher: ".*", hookCallbackIds: [WORKFLOW_REVIEW_HOOK] }] : []),
-        ...(guard ? [{ matcher: "^(Agent|Task)$", hookCallbackIds: [AGENT_GUARD_HOOK] }] : []),
+      const hooks = [...(guard ? [{ matcher: "^(Agent|Task)$", hookCallbackIds: [AGENT_GUARD_HOOK] }] : []),
         ...(siteTools ? [{ matcher: "^(Edit|Write|MultiEdit|NotebookEdit|Bash)$", hookCallbackIds: [SITE_TOOLS_GUARD_HOOK] }] : []),
         ...(bgCap ? [{ matcher: "^(Bash|Monitor)$", hookCallbackIds: [BACKGROUND_CAP_HOOK] }] : [])];
       this.write({ type: "control_request", request_id: this.monitorInit, request: { subtype: "initialize",
@@ -373,18 +354,6 @@ export class ClaudeHead implements HeadAdapter {
       this.controls.delete(message.response.request_id);
       clearTimeout(control.timer);
       control.resolve(message.response.subtype === "success");
-      return;
-    }
-    if (message?.type === "control_request" && message.request?.subtype === "hook_callback" &&
-      message.request.callback_id === WORKFLOW_REVIEW_HOOK) {
-      const name = message.request.input?.tool_name;
-      const mcp = this.config.appMcp;
-      const appTool = mcp?.tools.some(tool => name === `mcp__${mcp.server}__${tool.name}`);
-      const refused = (this.config.workflowPlanning || this.config.workflowReviewPending?.()) &&
-        !WORKFLOW_REVIEW_READS.has(name) && !appTool;
-      const response = refused ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny",
-        permissionDecisionReason: "Wait for the user to confirm the workflow plan." } } : {};
-      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response } });
       return;
     }
     if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === AGENT_GUARD_HOOK) {

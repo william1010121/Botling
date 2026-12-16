@@ -1,10 +1,8 @@
-// A review page for the inline cards: the real card modules (inline-card.ts, workflow-card.ts, question-group.ts) drawn with the chat
+// A review page for the inline cards: the real card modules (inline-card.ts, question-group.ts) drawn with the chat
 // page's own chat.css, in chat rows like the app's. Not shipped; `node Web/preview/build.mjs <outdir>` builds it.
 import { setLanguage } from "../src/i18n";
 import { cardButton, cardChip, cardRow, cardRows, el, icon, iconButton, inlineCard } from "../src/inline-card";
 import { questionGroupElement } from "../src/question-group";
-import { workflowCard } from "../src/workflow-card";
-import { workflowCardFixtures } from "../src/workflow-card-fixtures";
 
 setLanguage("zh-Hant");
 const params = new URLSearchParams(location.search);
@@ -40,9 +38,6 @@ function slot(width: number, ...parts: Node[]): HTMLElement {
 }
 
 const noop = () => {};
-const card = (name: keyof typeof workflowCardFixtures) => workflowCard(workflowCardFixtures[name], {
-  open: noop, stop: noop, resume: noop, remove: noop,
-});
 
 // ---- other cards ----
 function chart(): HTMLElement {
@@ -83,7 +78,7 @@ const oneQuestion = [questions[0]] as never;
 function arenaCard(): HTMLElement {
   return inlineCard({
     kind: "arena", icon: "arena", title: "設計競技場", sub: "和設計師一對一，邊聊邊改", state: "pending", statusText: "待進入", optionalSub: true,
-    body: [el("p", "ic-quote", "設計對話裡的行內 Workflow 卡，和圖表卡用同一套樣式。"), Object.assign(el("div", "ic-chips"), {}) as HTMLElement],
+    body: [el("p", "ic-quote", "設計對話裡的行內卡，和圖表卡用同一套樣式。"), Object.assign(el("div", "ic-chips"), {}) as HTMLElement],
     buttons: [cardButton({ kind: "ghost", icon: "close", label: "不用了" }), cardButton({ kind: "primary", icon: "arrowRight", text: "進入競技場" })],
   });
 }
@@ -116,19 +111,19 @@ function installCard(): HTMLElement {
 
 const rows: Node[] = [];
 if (page === "chat") {
-  rows.push(userRow("登入頁面常常逾時被登出，幫我查原因、修好，還要補上測試。"),
-    botRow("", card("running")));
+  rows.push(userRow("三個方案的準確率隨週數怎麼變？"),
+    botRow("", chartCard()));
   root.style.maxWidth = "700px";
 } else if (page === "states") {
   const grid = el("div", ""); grid.style.cssText = "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start";
-  for (const key of Object.keys(workflowCardFixtures) as Array<keyof typeof workflowCardFixtures>) grid.append(slot(560, card(key)));
+  for (const make of [chartCard, chartLoading, chartError]) grid.append(slot(560, make()));
   root.style.maxWidth = "1240px";
   rows.push(grid);
 } else {
   const grid = el("div", ""); grid.style.cssText = "display:grid;grid-template-columns:560px 560px 360px;gap:14px;align-items:start";
   const col = (...nodes: Node[]) => { const c = el("div", ""); c.style.cssText = "display:flex;flex-direction:column;gap:14px;min-width:0"; for (const n of nodes) c.append(slot(560, n)); return c; };
   const narrow = el("div", ""); narrow.style.cssText = "display:flex;flex-direction:column;gap:14px;min-width:0";
-  const seeds = [chartCard(), card("running"), questionGroupElement(oneQuestion, null, noop), installCard()];
+  const seeds = [chartCard(), questionGroupElement(oneQuestion, null, noop), installCard()];
   for (const n of seeds) narrow.append(slot(360, n));
   grid.append(
     col(chartCard(), chartLoading(), chartError(), questionGroupElement(questions, null, noop)),

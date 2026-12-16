@@ -60,7 +60,7 @@ interface Reading {
   result?: ToolResult;
 }
 
-function harness(agyMode?: "direct" | "workers" | "planner", copiedResources = false) {
+function harness(agyMode?: "direct" | "workers", copiedResources = false) {
   const dir = tempDir("chart-command");
   roots.push(dir);
   const wire = join(dir, "provider.jsonl");
@@ -95,8 +95,7 @@ function harness(agyMode?: "direct" | "workers" | "planner", copiedResources = f
   });
   const makeCore = () => new Core({
     ...options, plugins: null,
-    ...(command ? { agyConfig: (_profile, config) => ({ ...config, command, transport: "acp", acpHome,
-      workflow: agyMode === "planner", workflowPlanning: agyMode === "planner" }) } : {}),
+    ...(command ? { agyConfig: (_profile, config) => ({ ...config, command, transport: "acp", acpHome }) } : {}),
   });
   let core = makeCore();
   cores.push(core);
@@ -113,7 +112,12 @@ function harness(agyMode?: "direct" | "workers" | "planner", copiedResources = f
   const call = async <C extends Command>(cmd: C) => await core.handle(cmd, new AbortController().signal) as ResultOf<C["type"]>;
   const send = (text: string, extra: Partial<Pick<Extract<Command, { type: "chat.send" }>, "replyTo" | "to">> = {}) =>
     call({ type: "chat.send", botId: MAIN, text, ...extra });
-  const readings = (): Reading[] => existsSync(wire) ? readFileSync(wire, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+  // The fake child appends lines while the test polls: a line not yet ended by "\n" is left for the next read.
+  const readings = (): Reading[] => {
+    if (!existsSync(wire)) return [];
+    const text = readFileSync(wire, "utf8");
+    return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map(line => JSON.parse(line));
+  };
   const done = async (turnId: string | null) => {
     expect(turnId).toBeTruthy();
     return until(() => events.find(event => event.type === "turn.finished" && event.turnId === turnId),
@@ -176,7 +180,7 @@ it.each(["claude", "codex"] as const)("delivers /chart on %s's wire, without alt
   expect(bare?.text).toContain(catalogue);
 });
 
-it.each(["direct", "workers", "planner"] as const)("uses only the scoped existing MCP reader in AGY %s", async mode => {
+it.each(["direct", "workers"] as const)("uses only the scoped existing MCP reader in AGY %s", async mode => {
   const h = harness(mode);
   await h.call({ type: "heads.set", botId: MAIN, engines: ["agy"] });
   await h.call({ type: "files.data", botId: MAIN, name: "chart-input.png", base64: png });
@@ -221,7 +225,6 @@ it.each(["direct", "workers", "planner"] as const)("uses only the scoped existin
   const init = h.readings().find(row => row.type === "session");
   expect(init?.enabledTools).toEqual(["finish", "read_file"]);
   expect(init?.tools?.includes("read_file")).toBe(mode === "direct");
-  if (mode === "planner") expect(init?.tools).not.toContain("run_command");
   if (mode === "direct") expect(firstCalls.ordinary).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("approval") }] });
   else expect(firstCalls.ordinary?.isError).toBe(false);
   const input = h.readings().find(row => row.type === "prompt" && row.text?.includes(request));

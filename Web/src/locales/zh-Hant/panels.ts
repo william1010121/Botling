@@ -31,6 +31,7 @@ export const panels: Record<keyof typeof en, Word> = {
   "chart.bad": "這張不好",
   "chart.badQuestion": "這張圖哪裡不好？",
   "chart.badPlaceholder": "可不填：哪裡要改",
+  "chart.copyId": "複製 render id",
   "chart.copyJSON": "複製圖表資料",
   "chart.badJSON": "圖表設定讀不出來，先顯示原始資料。",
   "chart.badShape": "這張圖畫不出來，先顯示原始資料。",

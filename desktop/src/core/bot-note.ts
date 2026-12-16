@@ -16,7 +16,7 @@ export interface NoteState { path: string; text: string; mtime: number }
 export type NoteWrite = { saved: true; mtime: number } | { saved: false; text: string; mtime: number };
 
 /** Where a bot's note is (absolute). */
-export function notePath(profile: Pick<BotProfile, "role" | "folder" | "memoryPath"> & Partial<Pick<BotProfile, "id" | "parent" | "workflow">>): string {
+export function notePath(profile: Pick<BotProfile, "role" | "folder" | "memoryPath"> & Partial<Pick<BotProfile, "id" | "parent">>): string {
   return join(profile.folder, profilePaths(profile).note);
 }
 

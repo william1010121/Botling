@@ -70,11 +70,9 @@ function execWorkerBotFacts(ctx: PromptContext): string {
   return lines(
     `Coordinator: ${profile.name}`,
     `Working folder: ${tree ?? profile.folder}${tree ? ` (${worktreeWorkerLine(profile.folder)})` : ""}`,
-    ...(!ctx.flags.workflow ? [
-      // In a worktree the worker's cwd is not the bot's folder, so a relative .bot path would name the worktree's .bot: give it absolute.
-      `Memory: ${tree ? paths.memoryFile : paths.memory}`,
-      `Archive: ${paths.archive} (read-only)`,
-    ] : []),
+    // In a worktree the worker's cwd is not the bot's folder, so a relative .bot path would name the worktree's .bot: give it absolute.
+    `Memory: ${tree ? paths.memoryFile : paths.memory}`,
+    `Archive: ${paths.archive} (read-only)`,
     `Artifacts folder: ${paths.artifacts}`,
     `Default language: ${LANGUAGE_PROMPT_NAMES[language]}`,
   );

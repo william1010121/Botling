@@ -15,17 +15,9 @@ import {
   HTML_FILE_PATH_LIMIT, HTML_INPUT_LIMIT, HTML_PREVIEW_TOOL, HTML_RENDER_TOOL, HTML_PREVIEW_WIDTH, HTML_COLUMN_WIDEST, HTML_REQUEST_ID,
   HTML_TITLE_LIMIT, HTML_VISUAL_TOOLS, type HtmlVisualTool,
 } from "../../contract/html-render";
-import { z } from "zod";
-import {
-  PROJECT_WORKFLOW_TOOLS, WORKFLOW_FINISH_TOOL, WORKFLOW_HANDOFF_TOOL, WORKFLOW_MOVE_WORKERS_TOOL, WORKFLOW_PLAN_TOOL,
-  WORKFLOW_START_TOOL, WORKFLOW_SUMMARY_MAX_CHARS, WorkflowHandoffArgs, WorkflowMoveWorkersArgs, WorkflowPlanArgs,
-  WorkflowStartToolArgs, type ProjectWorkflowTool,
-} from "../../contract/workflow";
-import { capabilitiesOf } from "../agent/capabilities";
 
 export type AppToolProvider = "claude" | "agy" | "codex";
-export type AppToolName = typeof WORKFLOW_FINISH_TOOL | typeof WORKFLOW_PLAN_TOOL
-  | "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
+export type AppToolName = "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
   | "app_routines" | "app_monitor_start" | "app_monitor_status" | "app_monitor_cancel"
   | HtmlVisualTool | "app_read" | "app_list_models" | "app_notify_owner" | "app_component_usage"
   | "app_browser_tabs" | "app_browser_open" | "app_browser_requests" | "app_browser_extract"
@@ -40,9 +32,6 @@ export type CodexDynamicTool = { type: "function"; name: string; description: st
 export interface AppToolOptions {
   /** The providers this host exposes to app_handoff (all three by default). */
   engines?: readonly string[];
-  workflow?: boolean;
-  workflowPlanning?: boolean;
-  projectWorkflow?: boolean;
   /**
    * R13 (design P phase 1): this head may start workers on other machines now (worker-core/satellite.ts
    * `satelliteHandoffOn`: a Claude head, the experimental switch on). Adds app_handoff's `host` and app_list_models'
@@ -64,8 +53,6 @@ const PARAMS = {
   html: () => ({ ...text, minLength: 1, maxLength: HTML_INPUT_LIMIT }),
   title: () => ({ ...text, minLength: 1, maxLength: HTML_TITLE_LIMIT }),
   height: () => ({ type: "integer", description: "Reserve this many CSS pixels. Use contentHeight from html_preview. Clamped to 80–2000." }),
-  steps: () => z.toJSONSchema(WorkflowPlanArgs).properties!.steps as JsonSchema,
-  summary: () => ({ ...text, minLength: 1, maxLength: WORKFLOW_SUMMARY_MAX_CHARS }),
   name: () => text,
   path: () => ({ type: "string", minLength: 1, maxLength: APP_READ_PATH_LIMIT, description: "A path relative to this bot's working folder, or an absolute path inside that folder. Use . to list the folder itself." }),
   offset: () => ({ type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "File only. Zero-based Unicode character offset (default 0). Continue from next_offset until it is null." }),
@@ -223,14 +210,6 @@ const listModelsForm: ToolForm = {
   params: ["engine"], required: ["engine"], satellites: PLACES_DESCRIPTION,
 };
 
-const workflowFinishForm: ToolForm = {
-  description: "Complete this workflow, publish the summary to the project chat, and stop its coordinator and workers.",
-  params: ["summary"], required: ["summary"],
-};
-const workflowPlanForm: ToolForm = {
-  description: "Publish or revise the structured plan for user confirmation. Give each step a title, description and engine. End the turn after publishing.",
-  params: ["steps"], required: ["steps"],
-};
 /**
  * app_handoff's defaults rule, the same in every form (user decision 2026-12-15: the user's default worker is used unless
  * the user asked for another). It replaces each form's own wording ("engine selects …" / "engine overrides it" / "Omit
@@ -243,8 +222,6 @@ export const HANDOFF_DEFAULTS = "Omit engine, model and effort to use the user's
 export const HANDOFF_RECEIPT = "The receipt names the model and effort used; usesDefault false means the worker left the user's defaults " +
   "(engine, model or effort), and default and defaultNote name the default it left. ";
 const APP_TOOLS: readonly AppToolDef[] = [
-  { name: WORKFLOW_PLAN_TOOL, forms: { claude: workflowPlanForm, codex: workflowPlanForm, agy: workflowPlanForm } },
-  { name: WORKFLOW_FINISH_TOOL, forms: { claude: workflowFinishForm, codex: workflowFinishForm, agy: workflowFinishForm } },
   { name: "app_read", forms: { codex: {
     description: "Read a UTF-8 text file or list one level of a directory in this bot's working folder. Use this to inspect the workspace directly. Files up to 1 MiB return at most 4096 Unicode characters per call. Directory entries are capped at 100 and may be truncated. Paths must stay in this folder after resolving symlinks. Secret-like names are blocked.",
     params: ["path", "offset", "limit"], required: ["path"],
@@ -463,45 +440,9 @@ const render = (provider: AppToolProvider, names: readonly AppToolName[], option
   return { name, description, inputSchema: { type: "object", properties, ...(form.required ? { required: [...form.required] } : {}), additionalProperties: false } };
 });
 
-const projectWorkflowTools: Record<ProjectWorkflowTool, McpTool> = {
-  [WORKFLOW_START_TOOL]: {
-    name: WORKFLOW_START_TOOL,
-    description: "Open a workflow for this project with a goal and optional coordinator engine. Returns subBotId and messageId. " +
-      "Use a UUID requestId and reuse it on retry. The coordinator proposes a plan and waits for the user to press Start.",
-    inputSchema: z.toJSONSchema(WorkflowStartToolArgs, { target: "draft-7", io: "input" }),
-  },
-  [WORKFLOW_MOVE_WORKERS_TOOL]: {
-    name: WORKFLOW_MOVE_WORKERS_TOOL,
-    description: "Move active app-managed workers you own into a workflow in this project after the user has pressed Start. " +
-      "Pass its subBotId and the taskIds from app_handoff. The workers keep running and report to the workflow coordinator.",
-    inputSchema: z.toJSONSchema(WorkflowMoveWorkersArgs, { target: "draft-7", io: "input" }),
-  },
-  [WORKFLOW_HANDOFF_TOOL]: {
-    name: WORKFLOW_HANDOFF_TOOL,
-    description: "Give a task to the coordinator of a workflow in this project after the user has pressed Start. " +
-      "Pass its subBotId, the task text, and a UUID requestId to reuse on retry. The coordinator decides how to carry it out.",
-    inputSchema: z.toJSONSchema(WorkflowHandoffArgs, { target: "draft-7", io: "input" }),
-  },
-};
-
-const planningTools: ReadonlySet<string> = new Set<AppToolName>([
-  WORKFLOW_PLAN_TOOL, ...NOTE_READ_TOOL_NAMES, "app_read", "app_list_models", "app_component_usage",
-  "app_browser_tabs", "app_browser_requests", "app_browser_extract",
-]);
-export const workflowPlanningTool = (name: string): boolean => planningTools.has(name);
-
 /** A provider's app tools, as MCP lists them. */
 export function appTools(provider: AppToolProvider, options: AppToolOptions = {}): McpTool[] {
-  const names = PROVIDER_TOOLS[provider];
-  if (!capabilitiesOf(provider).appWorkers) return render(provider, options.workflowPlanning ? names.filter(workflowPlanningTool) : names, options);
-  if (!options.workflow) {
-    const tools = render(provider, names, options);
-    return options.projectWorkflow ? [...tools, ...PROJECT_WORKFLOW_TOOLS.map(name => projectWorkflowTools[name])] : tools;
-  }
-  const workflowTools = names.filter(name => name !== "app_routines" &&
-    (!NOTE_TOOL_NAMES.includes(name) || NOTE_READ_TOOL_NAMES.includes(name)));
-  const available: AppToolName[] = [...workflowTools, WORKFLOW_PLAN_TOOL, WORKFLOW_FINISH_TOOL];
-  return render(provider, options.workflowPlanning ? available.filter(workflowPlanningTool) : available, options);
+  return render(provider, PROVIDER_TOOLS[provider], options);
 }
 
 /** The tools a provider's app-managed worker gets, as MCP lists them (Claude's worker `appMcp`, the agy worker bridge). */
