@@ -129,8 +129,8 @@ const settingsPick = (result: any) => ({ keys: keys(result), botLook: result.bot
 const botState = { graphicMode: false, botId: "<uuid>", engines: ["claude"], primary: null, primaryEffective: "claude", model: null, effort: null, efforts: { claude: null, codex: null, agy: null }, subagentModel: null, subagentEffort: null, codexModel: null, agyModel: null, codexWorkers: null, agyWorkerModel: null, agyWorkerEffort: null };
 
 const rows: Row[] = [
-  // Activation also starts the Gemini app connection (core/outside-mcp, always on); once it listens, every window hears settings.updated.
-  { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated", "settings.updated"] },
+  // No startup settings.updated: this Core has no htmlMcpHome, so the Gemini app connection is not started (c3441be0b had it).
+  { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated"] },
   { type: "workflow.start", cmd: () => ({ type: "workflow.start", botId: MISSING_BOT, requestId: PROJECT, goal: "Compare" }), err: NO_BOT, events: [] },
   { type: "workflow.control", cmd: () => ({ type: "workflow.control", botId: MISSING_BOT, subBotId: PROJECT, action: "stop" }), err: NO_BOT, events: [] },
   { type: "chat.snapshot", cmd: () => ({ type: "chat.snapshot" }), events: [],
