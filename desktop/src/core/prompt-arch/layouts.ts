@@ -18,7 +18,7 @@ export const V2_SECTIONS: V2SectionLayout = [
   ] },
   { section: "work", fragments: [
     "v2.work-main-routing", "v2.work-maintainer",
-    "v2.work-delegation", "v2.work-native", "v2.work-on-request", "v2.work-codex", "v2.work-agy", "v2.work-agy-direct", "v2.work-rules",
+    "v2.work-delegation", "v2.work-native", "v2.work-on-request", "v2.work-codex", "v2.work-agy", "v2.work-agy-direct", "v2.work-rules", "v2.work-wait-watch",
     "v2.work-heads",
     "v2.work-no-reply", "v2.work-no-reply-agy",
     "v2.work-blocked", "v2.work-blocked-codex", "v2.work-blocked-agy",

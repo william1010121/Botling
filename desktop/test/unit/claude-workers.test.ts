@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLAUDE_WORKER_KEEP_ALIVE_MS, ClaudeWorkers, loadAgentDefinition } from "../../src/core/agent/claude-workers";
 import { composeClaudeWorker } from "../../src/core/prompt-arch";
-import { BACKGROUND_WAIT_CAP_MS } from "../../src/core/agent/background-cap";
+import { WORKER_BACKGROUND_LIMIT_MS } from "../../src/core/agent/background-cap";
+import { MONITOR_HOLD_MS } from "../../src/core/agent/claude-worker-proc";
 import { claudeHarness } from "../claude-workers-fake";
 import { parseLine } from "../../src/core/agent/stream";
 import { API_RETRY_NOTE } from "../../src/core/api-retry";
@@ -51,6 +52,8 @@ describe("a Claude worker's run", () => {
     expect(head.config.systemPrompt).toBe(composeClaudeWorker({ workingFolder: h.cwd }).text);
     expect(head.config.agentGuard).toContain("worker");
     expect(head.config.disallowedTools).toEqual(expect.arrayContaining(["WebSearch", "SendMessage", "TaskStop", "Monitor"]));
+    // No background wait over 10 minutes (2026-12-16): its head denies one, a bot head only caps it (background-wait-cap.test.ts).
+    expect(head.config.workerBackground).toBe(true);
     expect(head.sent.map((m) => m.text)).toEqual(["Look up the API"]);
     expect(h.items.slice(0, 3)).toEqual([
       expect.objectContaining({ kind: "toolUse", id: r.task_id, tool: "Agent", parent: null }),
@@ -586,10 +589,17 @@ describe("review round 4", () => {
 describe("background work its process left running", () => {
   const bg = { kind: "backgroundStarted", id: "bg1", description: "Write deploy record and update TODO", monitor: false };
   const waits = (h: ReturnType<typeof harness>) => h.items.filter((i) => i.kind === "subagentWaitingOn");
-  // A command past the hold's cap no longer keeps the run's report back (the cap is the Monitor's, background-cap.ts): its process still lives on.
+  // A command past the hold no longer keeps the run's report back (a worker's 10-minute background limit and a minute, background-cap.ts): its process still lives on.
   const pastCap = (h: ReturnType<typeof harness>, task_id: string) => {
-    (h.workers as any).adapter.procs.get(task_id).background.get("bg1").since = Date.now() - (BACKGROUND_WAIT_CAP_MS + 120_000);
+    (h.workers as any).adapter.procs.get(task_id).background.get("bg1").since = Date.now() - (MONITOR_HOLD_MS + 60_000);
   };
+
+  // 2026-12-16 (cv-compress sat 34 min on "Waiting for background command: Poll job 3649"): no background work holds a worker's report
+  // longer than its 10-minute background limit and the minute its wake turn needs to start (it held for 51 minutes before).
+  it("holds a worker's report for its background work no longer than its 10-minute limit and a minute", () => {
+    expect(WORKER_BACKGROUND_LIMIT_MS).toBe(10 * 60_000);
+    expect(MONITOR_HOLD_MS).toBe(11 * 60_000);
+  });
 
   it("keeps an idle worker's process 50 minutes by default, inside Claude's 1 h prompt cache", () => {
     expect(CLAUDE_WORKER_KEEP_ALIVE_MS).toBe(50 * 60_000);
@@ -720,7 +730,7 @@ describe("a Monitor the worker started (2026-11-18: workers may use Monitor; the
   });
 
   // monitor-fix2: a held good report is never lost, and the oldest Monitor's cap decides once.
-  const HOLD_MS = BACKGROUND_WAIT_CAP_MS + 60_000;
+  const HOLD_MS = MONITOR_HOLD_MS;
   const monitorAgain = { kind: "backgroundStarted", id: "mon2", description: "watch the disk", monitor: true };
   const secondEnded = { kind: "subagentEnded", id: "mon2", status: "completed", summary: null };
   const thirdStarted = { kind: "backgroundStarted", id: "mon3", description: "watch the queue", monitor: true };
@@ -978,7 +988,7 @@ describe("a background command the worker started holds its report back (no repo
     const { h, task_id, head } = await open();
     h.say(head, used); h.say(head, started);
     // Its command is 30 ms short of the cap when the report comes (the timer on it is armed by the report).
-    (h.workers as any).adapter.procs.get(task_id).background.get("bg1").since = Date.now() - (BACKGROUND_WAIT_CAP_MS + 60_000) + 30;
+    (h.workers as any).adapter.procs.get(task_id).background.get("bg1").since = Date.now() - MONITOR_HOLD_MS + 30;
     h.result(head, "Started it; I will report when it ends.");
     await wait(10);
     expect(h.reports).toEqual([]);
