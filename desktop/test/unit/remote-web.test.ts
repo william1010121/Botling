@@ -1399,3 +1399,104 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
     } finally { style.remove(); }
   });
 });
+
+describe("remote v1 page: the iPhone's second look (2026-12-16)", () => {
+  const css = readFileSync(join(__dirname, "../../web-remote/remote.css"), "utf8");
+  const row = (id: string, over: Record<string, unknown> = {}) => ({ id, role: "bot", text: `line ${id}`, time: "", state: "done", cut: false, ...over });
+
+  it("leaves the chat where the finger put it: a redraw with nothing new, or a new line while touching, never pulls it to its end", async () => {
+    // A real iPhone: dragged up slowly from the newest line, the chat snapped back on every redraw (any bot's notice redraws
+    // the page) while it was still within 48 px of its end, so it could not be scrolled at all.
+    let shown: RemoteChat = { botId: "B1", more: false, running: null, lines: [row("l1")] };
+    const { app, root, host } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: shown } : defaultAuto(op) });
+    const main = scrollBox(root);
+    app.openChat("B1");
+    await flush();
+    expect(main.scrollTop).toBe(1000);
+    main.scrollTop = 680; // 20 px above the end
+    app.render();
+    expect(main.scrollTop).toBe(680);
+    host().options.onChanged?.(["B2"]);
+    await later(20);
+    expect(main.scrollTop).toBe(680);
+    // A finger on the chat: this chat's new line does not pull it either.
+    main.dispatchEvent(new Event("touchstart"));
+    shown = { ...shown, lines: [...shown.lines, row("l2")] };
+    host().options.onChanged?.(["B1"]);
+    await later(20);
+    expect(root.querySelector("[data-line='l2']")).not.toBeNull();
+    expect(main.scrollTop).toBe(680);
+    // The finger lifted near the end: the next new line follows to the end, as before.
+    main.dispatchEvent(new Event("touchend"));
+    shown = { ...shown, lines: [...shown.lines, row("l3")] };
+    host().options.onChanged?.(["B1"]);
+    await later(20);
+    expect(main.scrollTop).toBe(1000);
+  });
+
+  it("does not set the scroll of a chat read further back when a redraw moves nothing (a set under the finger stops it)", async () => {
+    const { app, root } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines: [1, 2, 3, 4, 5].map((n) => row(`l${n}`)) } } : defaultAuto(op) });
+    const main = scrollBox(root);
+    let top = 0;
+    let sets = 0;
+    Object.defineProperty(main, "scrollTop", { configurable: true, get: () => top, set: (value: number) => { sets++; top = value; } });
+    const original = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const index = (this as HTMLElement).dataset?.line ? [...this.parentElement!.querySelectorAll("[data-line]")].indexOf(this) : -1;
+      const y = index < 0 ? 0 : index * 200 - main.scrollTop;
+      return { top: y, bottom: y + (index < 0 ? 300 : 200), left: 0, right: 390, width: 390, height: 200, x: 0, y, toJSON: () => ({}) } as DOMRect;
+    };
+    try {
+      app.openChat("B1");
+      await flush();
+      top = 230;
+      sets = 0;
+      app.render();
+      app.render();
+      expect([sets, main.scrollTop]).toEqual([0, 230]);
+    } finally {
+      Element.prototype.getBoundingClientRect = original;
+    }
+  });
+
+  it("draws a relay line apart from the replies, a long worker note folded to its title and first line, as the computer does", async () => {
+    const style = document.createElement("style");
+    style.textContent = css;
+    document.head.append(style);
+    try {
+      const long = `Note from worker "importer": Finished the import.\n${"row ".repeat(80)}\nthird\nfourth`;
+      const lines = [
+        row("n1", { role: "relay", text: long }),
+        row("n2", { role: "relay", text: 'Note from worker "importer": short news' }),
+        row("n3", { role: "relay", text: `Question from worker "importer": ${"why ".repeat(80)}` }),
+        row("b1"),
+      ];
+      const { app, root } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines } } : defaultAuto(op) });
+      app.openChat("B1");
+      await flush();
+      const line = (id: string) => root.querySelector<HTMLElement>(`[data-line='${id}']`)!;
+      for (const id of ["n1", "n2", "n3"]) {
+        expect(line(id).classList.contains("role-relay")).toBe(true);
+        expect(getComputedStyle(line(id)).alignSelf).toBe("center");
+        expect(getComputedStyle(line(id)).fontSize).toBe("13px");
+      }
+      expect(getComputedStyle(line("b1")).alignSelf).not.toBe("center");
+      // Folded: the title and the first line; the whole note behind a toggle.
+      expect(line("n1").querySelector(".relay-title")!.textContent).toBe('Note from worker "importer"');
+      expect(line("n1").querySelector(".relay-preview")!.textContent).toBe("Finished the import.…");
+      const full = () => line("n1").querySelector<HTMLElement>(".relay-full")!;
+      expect(full().hidden).toBe(true);
+      const toggle = line("n1").querySelector<HTMLButtonElement>(".relay-toggle")!;
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      toggle.click();
+      expect([full().hidden, full().textContent, toggle.getAttribute("aria-expanded")]).toEqual([false, long, "true"]);
+      app.render();
+      expect(full().hidden).toBe(false);
+      // Short notes and questions are shown whole, as on the computer.
+      for (const id of ["n2", "n3"]) {
+        expect(line(id).querySelector(".relay-toggle")).toBeNull();
+        expect(line(id).querySelector(".text")!.textContent).toBe(lines.find((item) => item.id === id)!.text);
+      }
+    } finally { style.remove(); }
+  });
+});
