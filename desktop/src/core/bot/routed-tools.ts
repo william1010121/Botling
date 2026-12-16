@@ -92,9 +92,11 @@ export class RoutedWorkerTools {
   ): Record<string, unknown> {
     if (caller !== "coordinator") throw new Error("Only the coordinator can change this project's default worker.");
     if (this.host.turn?.plugin) throw new Error("Project default worker cannot be changed during a plugin turn.");
-    if (this.host.shuttingDown) throw new Error("The bot is stopping.");
     const owner = this.host.owner;
-    if (owner.readOnly) throw new Error(owner.problem ?? "This bot is read-only.");
+    if (this.host.shuttingDown || owner.shuttingDown) throw new Error("The bot is stopping.");
+    if (owner.readOnly || owner.problem || owner.profile.problem) {
+      throw new Error(owner.problem ?? owner.profile.problem ?? "This bot is read-only.");
+    }
     if (owner.profile.tab) throw new Error("Tab-bound bots cannot set a project default worker.");
     if (owner.profile.ephemeral) throw new Error("Ephemeral discussion rooms cannot set a project default worker.");
 

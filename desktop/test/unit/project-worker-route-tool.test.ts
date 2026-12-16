@@ -1,16 +1,15 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-
-const hasSavedWorkerRoute = (file: string) => existsSync(file) && "workerRoute" in JSON.parse(readFileSync(file, "utf8"));
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BotSettingsView, Command } from "../../src/contract";
+import { BotSettingsView, Command, ContractError } from "../../src/contract";
 import type { WorkerRoute } from "../../src/contract/views-settings";
 import { defaultWorkerModel, effectiveWorkerRoute, workerDefaultFor } from "../../src/contract/worker-default-model";
 import { AgyMcpBridge } from "../../src/core/agent/agy-mcp";
 import { CodexSession, WORKER_TOOLS, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
+import type { HeadConfig } from "../../src/core/agent/head";
 import { appTools, workerAppTools } from "../../src/core/app-tools/registry";
 import { Bot } from "../../src/core/bot";
-import type { HeadConfig } from "../../src/core/agent/head";
+import type { AgentHead, BotOptions } from "../../src/core/bot/types";
 import { isBotTool, WORKER_DEFAULT_TOOL } from "../../src/core/bot-tools";
 import { ProcessLedger } from "../../src/core/process/ledger";
 import { mainProfile, type BotProfile } from "../../src/core/store/workspace";
@@ -19,6 +18,8 @@ import {
 } from "../../src/core/worker-core";
 import { tempDir } from "../helpers";
 import { fake } from "../helpers/typed-fakes";
+
+const hasSavedWorkerRoute = (file: string) => existsSync(file) && "workerRoute" in JSON.parse(readFileSync(file, "utf8"));
 
 interface WorkerDefaultReceipt {
   changed: boolean;
@@ -56,13 +57,13 @@ function makeBot(over: {
     storeDir,
     ...over.profile,
   };
-  const bot = new Bot({
+  const bot = new Bot(fake<BotOptions>({
     profile,
     ledger: new ProcessLedger(join(dir, "pids.json")),
     emit: () => undefined,
     headConfig: () => fake<HeadConfig>({ command: "claude", cwd: folder, sessionId: "s", resume: false, systemPrompt: "" }),
     launch: () => ({ subagentHourCache: false, ...(over.launch?.() ?? {}) }),
-  });
+  }));
   return { dir, folder, storeDir, profile, bot, settingsFile: join(storeDir, "bot.json") };
 }
 
@@ -87,7 +88,7 @@ class StubAdapter implements WorkerAdapter {
 }
 
 describe("project-level workerRoute contract & resolution priority", () => {
-  it("resolves project workerRoute > global workerRoutes > engine preset > head default", () => {
+  it("resolves project workerRoute > global workerRoutes > engine preset > head default and rejects prototype keys (CS-01)", () => {
     const projectRoute: WorkerRoute = { engine: "codex", model: "gpt-5.3-codex", effort: "high" };
     const globalRoutes = { claude: { engine: "agy" as const, model: "gemini-4-flash", effort: "low" as const } };
 
@@ -95,6 +96,9 @@ describe("project-level workerRoute contract & resolution priority", () => {
     expect(effectiveWorkerRoute("claude", null, globalRoutes)).toEqual(globalRoutes.claude);
     expect(effectiveWorkerRoute("claude", undefined, globalRoutes)).toEqual(globalRoutes.claude);
     expect(effectiveWorkerRoute("codex", null, globalRoutes)).toBeUndefined();
+    // CS-01: prototype keys never read from Object.prototype
+    expect(effectiveWorkerRoute("constructor" as never, null, {})).toBeUndefined();
+    expect(effectiveWorkerRoute("__proto__" as never, null, {})).toBeUndefined();
 
     const preset = { model: "sonnet", effort: "medium" };
     const fromProject = effectiveWorkerRoute("claude", { engine: "claude", model: "haiku", effort: "low" }, globalRoutes);
@@ -105,7 +109,7 @@ describe("project-level workerRoute contract & resolution priority", () => {
     });
   });
 
-  it("validates workerRoute on bot.configure and BotSettingsView", () => {
+  it("validates workerRoute on bot.configure and BotSettingsView, and rejects before writing other fields", () => {
     const botId = "11111111-1111-4111-8111-111111111111";
     expect(Command.safeParse({
       type: "bot.configure",
@@ -136,6 +140,32 @@ describe("project-level workerRoute contract & resolution priority", () => {
       codexModel: null,
       workerRoute: null,
     }).success).toBe(true);
+
+    // Pre-write validation in BotSettings.configure: invalid workerRoute throws ContractError("bad_request") before writing model
+    const { bot, settingsFile } = makeBot();
+    let thrown: unknown;
+    try {
+      bot.configure({ model: "opus", workerRoute: fake<WorkerRoute>({ engine: "codex", model: "gpt-6", effort: "max" }) });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(ContractError);
+    expect((thrown as ContractError).code).toBe("bad_request");
+    expect(bot.choices().model).toBeNull();
+    expect(JSON.parse(readFileSync(settingsFile, "utf8"))).not.toHaveProperty("model");
+    expect(hasSavedWorkerRoute(settingsFile)).toBe(false);
+  });
+
+  it("fails closed when bot.json contains a corrupt or invalid workerRoute", () => {
+    const { bot, settingsFile } = makeBot();
+    const raw = JSON.parse(readFileSync(settingsFile, "utf8"));
+    writeFileSync(settingsFile, JSON.stringify({ ...raw, workerRoute: { engine: "codex", model: "gpt-6", effort: "max" } }));
+    expect(bot.choices().workerRoute).toBeNull();
+    expect(bot.settingsView().workerRoute).toBeUndefined();
+
+    writeFileSync(settingsFile, JSON.stringify({ ...raw, workerRoute: { engine: "bogus", model: null } }));
+    expect(bot.choices().workerRoute).toBeNull();
+    expect(bot.settingsView().workerRoute).toBeUndefined();
   });
 });
 
@@ -161,7 +191,7 @@ describe("app_worker_default tool registration & three-engine routing", () => {
     expect(WORKER_TOOLS.some(tool => tool.name === "app_worker_default")).toBe(false);
   });
 
-  it("CodexSession routes app_worker_default only for active coordinator turns and refuses workers/inactive turns", () => {
+  it("CodexSession routes app_worker_default only for active coordinator turns and refuses workers/inactive/interrupted turns", () => {
     const config: CodexConfig = {
       cwd: "/tmp/demo",
       instructions: "Test",
@@ -195,6 +225,11 @@ describe("app_worker_default tool registration & three-engine routing", () => {
     const foreignThread = findWrite(session.receive(call("worker-thread", "turn-1")));
     expect((foreignThread.result as { success: boolean }).success).toBe(false);
 
+    // Interrupted coordinator turn -> refused (interruptAsked guard)
+    session.interrupt();
+    const interrupted = findWrite(session.receive(call("coord-thread", "turn-1")));
+    expect((interrupted.result as { success: boolean }).success).toBe(false);
+
     // Standalone worker session -> refused
     const workerSession = new CodexSession({ ...config, workerNotify: () => ({ ok: true }) });
     workerSession.start();
@@ -216,6 +251,30 @@ describe("app_worker_default tool registration & three-engine routing", () => {
     expect(worker.tools.some(t => t.name === "app_worker_default")).toBe(false);
     await expect(coord.invoke("app_worker_default", { engine: "codex" })).resolves.toEqual({ tool: "app_worker_default", args: { engine: "codex" } });
     await expect(worker.invoke("app_worker_default", { engine: "codex" })).rejects.toThrow(/Unsupported tool/);
+  });
+
+  it("BotHead.botTool refuses app_worker_default from a stale head or during a tidy turn", async () => {
+    const { bot, settingsFile } = makeBot();
+    const activeHead = fake<AgentHead>({ running: true });
+    const staleHead = fake<AgentHead>({ running: true });
+    bot.head = activeHead;
+    const invokeHeadTool = (head: AgentHead, args: Record<string, unknown>) =>
+      (Reflect.get(bot.headRun, "botTool") as (head: AgentHead, name: typeof WORKER_DEFAULT_TOOL, args: Record<string, unknown>, caller?: "coordinator" | "worker") => Promise<unknown>)
+        .call(bot.headRun, head, WORKER_DEFAULT_TOOL, args, "coordinator");
+
+    // Stale head refused
+    await expect(invokeHeadTool(staleHead, { engine: "codex" })).rejects.toThrow(/active coordinator head/i);
+    expect(hasSavedWorkerRoute(settingsFile)).toBe(false);
+
+    // Tidy turn refused
+    bot.turn = fake<NonNullable<Bot["turn"]>>({ id: "t-tidy", origin: "tidy", open: true });
+    await expect(invokeHeadTool(activeHead, { engine: "codex" })).rejects.toThrow(/tidy/i);
+    expect(hasSavedWorkerRoute(settingsFile)).toBe(false);
+
+    // Active head outside tidy succeeds
+    bot.turn = fake<NonNullable<Bot["turn"]>>({ id: "t-user", origin: "user", open: true });
+    const ok = await invokeHeadTool(activeHead, { engine: "codex" }) as WorkerDefaultReceipt;
+    expect(ok.after).toEqual({ engine: "codex", model: null, effort: null });
   });
 });
 
@@ -298,7 +357,7 @@ describe("app_worker_default behavior, persistence, handoff receipt, and guards"
     expect(receipt).toEqual({ model: "gpt-5.3-codex", effort: "high", usesDefault: true });
   });
 
-  it("enforces fail-closed isolation guards (worker, plugin turn, shuttingDown, readOnly, tab, ephemeral)", async () => {
+  it("enforces fail-closed isolation guards (worker, plugin turn, shuttingDown, profile.problem, store readOnly, tab, ephemeral, write failure)", async () => {
     // 1. Worker caller refused
     const w = makeBot();
     await expect(w.bot.botTool("app_worker_default", { engine: "codex" }, "worker")).rejects.toThrow(/coordinator/i);
@@ -316,10 +375,16 @@ describe("app_worker_default behavior, persistence, handoff receipt, and guards"
     await expect(s.bot.botTool("app_worker_default", { engine: "codex" }, "coordinator")).rejects.toThrow(/stopping/i);
     expect(hasSavedWorkerRoute(s.settingsFile)).toBe(false);
 
-    // 4. Read-only bot refused
-    const ro = makeBot({ profile: { problem: "Folder missing" } });
-    await expect(ro.bot.botTool("app_worker_default", { engine: "codex" }, "coordinator")).rejects.toThrow(/read-only|folder missing/i);
-    expect(hasSavedWorkerRoute(ro.settingsFile)).toBe(false);
+    // 4a. Profile problem (missing folder) refused
+    const roProfile = makeBot({ profile: { problem: "Folder missing" } });
+    await expect(roProfile.bot.botTool("app_worker_default", { engine: "codex" }, "coordinator")).rejects.toThrow(/folder missing/i);
+    expect(hasSavedWorkerRoute(roProfile.settingsFile)).toBe(false);
+
+    // 4b. Store readOnly (corrupt chat.json -> bot.readOnly === true) refused
+    const roStore = makeBot();
+    Object.defineProperty(roStore.bot, "readOnly", { value: true });
+    await expect(roStore.bot.botTool("app_worker_default", { engine: "codex" }, "coordinator")).rejects.toThrow(/read-only/i);
+    expect(hasSavedWorkerRoute(roStore.settingsFile)).toBe(false);
 
     // 5. Tab-bound bot refused
     const tab = makeBot({ profile: { tab: fake<NonNullable<BotProfile["tab"]>>({ owner: "b", tabId: "t1" }) } });
@@ -331,7 +396,13 @@ describe("app_worker_default behavior, persistence, handoff receipt, and guards"
     await expect(eph.bot.botTool("app_worker_default", { engine: "codex" }, "coordinator")).rejects.toThrow(/ephemeral/i);
     expect(hasSavedWorkerRoute(eph.settingsFile)).toBe(false);
 
-    // 7. Sub-bot only writes its own bot.json, never parent's
+    // 7. Write failure emits 0 dividers
+    const failWrite = makeBot();
+    failWrite.bot.store.saveSetting = () => { throw new Error("disk full"); };
+    await expect(failWrite.bot.botTool("app_worker_default", { engine: "codex" }, "coordinator")).rejects.toThrow(/disk full/i);
+    expect(failWrite.bot.records.filter(r => r.role === "divider")).toHaveLength(0);
+
+    // 8. Sub-bot only writes its own bot.json, never parent's
     const parent = makeBot();
     const sub = makeBot({ profile: { parent: parent.profile.id, id: "22222222-2222-4222-8222-222222222222" } });
     await sub.bot.botTool("app_worker_default", { engine: "agy" }, "coordinator");

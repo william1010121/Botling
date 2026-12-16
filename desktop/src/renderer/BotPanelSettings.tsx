@@ -148,7 +148,7 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
                       <span role="img" aria-label={ENGINE_NAMES[worker.engine]} title={ENGINE_NAMES[worker.engine]}
                         dangerouslySetInnerHTML={{ __html: ENGINE_ICONS[worker.engine] }} />
                       <strong>{workerName}</strong>
-                      <span className="settings-hint">· {words.routing}</span>
+                      {!view.workerRoute && <span className="settings-hint">· {words.routing}</span>}
                       {route?.effort && <span className="settings-hint">· {words.routedEffort(choiceLabel(worker.engine, "workerEffort", route.effort, lang))}</span>}
                       {view.workerRoute && <span className="settings-tag">{words.override}</span>}
                       {view.workerRoute && <button type="button" className="settings-link" onClick={() => configure({ workerRoute: null })}>{words.useDefaults}</button>}

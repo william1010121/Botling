@@ -77,6 +77,14 @@ export function engineChoices(view: BotSettingsView, settings: SettingsView | nu
 export function ownChoices(view: BotSettingsView, settings: SettingsView): string[] {
   const words: string[] = [];
   if (view.primary) words.push(`Primary: ${ENGINE_NAMES[view.primary]}`);
+  if (view.workerRoute) {
+    const parts = [
+      ENGINE_NAMES[view.workerRoute.engine],
+      ...(view.workerRoute.model ? [view.workerRoute.model] : []),
+      ...(view.workerRoute.effort ? [choiceLabel(view.workerRoute.engine, "workerEffort", view.workerRoute.effort)] : []),
+    ];
+    words.push(`Worker default: ${parts.join(" · ")}`);
+  }
   for (const engine of view.engines) {
     for (const choice of engineChoices(view, settings, engine)) {
       if (choice.own) words.push(`${ENGINE_NAMES[engine]} ${FIELD_LABELS[choice.field].toLowerCase()}: ${choiceLabel(engine, choice.field, choice.value)}`);
@@ -108,6 +116,7 @@ export function defaultsChange(view: BotSettingsView, settings: SettingsView, en
   }
   if (engines.includes("agy")) Object.assign(change, { agyModel: defaults.models.agy, agyWorkerModel: settings.agyWorkerModel, agyWorkerEffort: settings.agyWorkerEffort });
   if (!engine) change.primary = null;
+  if (!engine || view.workerRoute) change.workerRoute = null;
   return change;
 }
 

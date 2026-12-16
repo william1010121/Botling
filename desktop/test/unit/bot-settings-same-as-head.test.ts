@@ -9,7 +9,7 @@ import { RightPanel, type RightPanelProps } from "../../src/renderer/RightPanel"
 import { BotSettings } from "../../src/renderer/BotPanelSettings";
 import { settingsView } from "../../src/core/settings";
 import { fake, fakeClient, setReactActEnvironment } from "../helpers/typed-fakes";
-import { sameAsHead } from "../../src/renderer/bot-defaults";
+import { defaultsChange, ownChoices, sameAsHead } from "../../src/renderer/bot-defaults";
 import type { BotSettingsView, BotView } from "../../src/contract";
 
 const bot = fake<BotView>({ id: "math", name: "Math", role: "main", heads: ["claude"], phase: "awake", working: false, approvals: 0, unread: 0, avatar: "star", subagentRows: [] });
@@ -146,6 +146,8 @@ it("shows a project workerRoute override over global workerRoutes and clears it 
     const summary = claude.querySelector(".bot-worker-route")!;
     expect(summary.textContent).toContain("gpt-5.3-codex");
     expect(summary.textContent).toContain("High effort");
+    expect(summary.textContent).not.toContain("App default routing");
+    expect(summary.querySelector(".settings-tag")?.textContent).toBe("Override");
     expect(summary.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Codex");
     const clearBtn = summary.querySelector<HTMLButtonElement>("button.settings-link")!;
     expect(clearBtn).toBeTruthy();
@@ -157,4 +159,12 @@ it("shows a project workerRoute override over global workerRoutes and clears it 
     host.remove();
     setReactActEnvironment(false);
   }
+});
+
+it("includes project workerRoute in ownChoices and clears it in defaultsChange", () => {
+  const app = settingsView({});
+  const withRoute = view({ workerRoute: { engine: "codex", model: "gpt-5.3-codex", effort: "high" } });
+  expect(ownChoices(withRoute, app)).toContain("Worker default: Codex · gpt-5.3-codex · High");
+  expect(defaultsChange(withRoute, app, "claude").workerRoute).toBeNull();
+  expect(defaultsChange(view({}), app).workerRoute).toBeNull();
 });
