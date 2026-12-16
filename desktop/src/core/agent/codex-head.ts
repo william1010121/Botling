@@ -144,8 +144,8 @@ export interface CodexHeadConfig extends ManagedInventory {
   editorStarted?: (pid: number) => void;
   /** Codex's log, read for when a retry goes (undefined: CODEX_HOME's logs_2.sqlite; null: never read). */
   retryLog?: string | null;
-  /** `CodexConfig.graphicMode`: graphic mode for its worker-report turns, read as each goes out. */
-  graphicMode?: () => boolean;
+  /** `CodexConfig.graphicRule`: graphic mode's rule for its worker-report turns, read as each goes out. */
+  graphicRule?: () => string | null;
 }
 
 /** One long-lived `codex app-server` for one bot session: `CodexSession` over its stdio. */
@@ -209,7 +209,7 @@ export class CodexHead implements HeadAdapter {
       bypassPermissions: config.bypassPermissions === true,
       writableRoots: config.writableRoots ?? [],
       componentEditor: config.componentEditor,
-      ...(config.graphicMode ? { graphicMode: config.graphicMode } : {}),
+      ...(config.graphicRule ? { graphicRule: config.graphicRule } : {}),
     });
     this.savedWorkers = JSON.stringify(this.session.workerRecords);
     this.savedMonitors = JSON.stringify(restoredMonitors);

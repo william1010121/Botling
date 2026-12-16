@@ -87,6 +87,8 @@ describe("BotRoutines over a RoutinesHost", () => {
       options: { ledger: { record() {}, forget() {} } },
       store: { saveSetting: (key: string, value: unknown) => { saved.push([key, JSON.parse(JSON.stringify(value))]); } },
       engine: "claude",
+      // A routine with no head of its own wakes the main head the user chose (e2ecaedd7: `resolvePrimary` over the owner).
+      owner: { headsSettings: { engines: ["claude"], answerWith: null }, group: { appPrimary: () => null } },
       id: "bot-1",
       profile: { folder: "/nowhere/botling-cb1-routines" },
       log: (text: string) => logs.push(text),

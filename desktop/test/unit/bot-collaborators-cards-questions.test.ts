@@ -5,7 +5,7 @@ import { BotQuestions, type QuestionsHost } from "../../src/core/bot/questions";
 import { BotRecords, type RecordsHost } from "../../src/core/bot/records";
 import { parseReply } from "../../src/core/reply";
 import type { ChatRecord } from "../../src/core/store/records";
-import { fake } from "../helpers/typed-fakes";
+import { fake, foreign } from "../helpers/typed-fakes";
 
 const line = (id: string, text: string): ChatRecord => ({ id, role: "bot", text, date: 0 });
 
@@ -14,6 +14,8 @@ function context(over: Partial<BotContext> = {}): BotContext {
     options: fake<BotContext["options"]>({}),
     profile: fake<BotContext["profile"]>({ name: "Bot" }),
     engine: "claude",
+    // An app message with no head of its own goes to the main head the user chose (e2ecaedd7: `resolvePrimary` over the owner).
+    owner: foreign<BotContext["owner"]>({ headsSettings: { engines: ["claude"], answerWith: null }, group: { appPrimary: () => null } }),
     peers: [],
     sharesChat: false,
     ...over,

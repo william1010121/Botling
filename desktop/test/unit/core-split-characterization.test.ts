@@ -129,8 +129,8 @@ const settingsPick = (result: any) => ({ keys: keys(result), botLook: result.bot
 const botState = { graphicMode: false, botId: "<uuid>", engines: ["claude"], primary: null, primaryEffective: "claude", model: null, effort: null, efforts: { claude: null, codex: null, agy: null }, subagentModel: null, subagentEffort: null, codexModel: null, agyModel: null, codexWorkers: null, agyWorkerModel: null, agyWorkerEffort: null };
 
 const rows: Row[] = [
-  // Activation also starts the Gemini app connection (core/outside-mcp, always on); once it listens, every window hears settings.updated.
-  { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated", "settings.updated"] },
+  // No startup settings.updated: this Core has no htmlMcpHome, so the Gemini app connection is not started (c3441be0b had it).
+  { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated"] },
   { type: "chat.snapshot", cmd: () => ({ type: "chat.snapshot" }), events: [],
     pick: (r) => ({ keys: keys(r), chatReads: r.chatReads, bots: r.bots.map((b: any) => [b.name, b.role, b.heads]), chatKeys: keys(r.chat), chatBot: r.chat.botId, plugins: r.plugins.plugins.map((p: any) => p.name), waiting: r.waiting, imported: r.imported }),
     ok: { keys: ["bots", "chat", "chatReads", "components", "componentsStamp", "doctor", "epoch", "imported", "plugins", "seq", "settings", "waiting"], chatReads: true, bots: [["Main bot", "main", ["claude"]], ["botling", "manager", ["claude"]], ["Maintainer", "manager", ["claude"]]], chatKeys: ["botId", "decorations", "heads", "live", "messages", "pendingFiles", "pluginData", "routines", "running", "runs"], chatBot: "<uuid>", plugins: ["ccb-components", "ccb-core"], waiting: { items: [], doing: {} }, imported: null } },

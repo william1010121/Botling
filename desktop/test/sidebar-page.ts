@@ -81,7 +81,8 @@ export const RAIL_SELECTOR = "aside.rail, aside.rail-strip";
 export async function mountPage(options: PageOptions = {}): Promise<MountedPage> {
   localStorage.setItem("botling.mainWhiteboard", "0");
   const bots = options.bots ?? fixtureBots();
-  const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
+  const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
+  const defaults = backingStore.getView();
   const build = (settings: Record<string, unknown>): WorkspaceView => ({
     ...defaults, ready: true, bots, settings: settingsView(settings), plugins: options.plugins ?? null,
     chat: options.shown ? { botId: options.shown, messages: [], running: null, live: [] } : defaults.chat,
@@ -91,7 +92,7 @@ export async function mountPage(options: PageOptions = {}): Promise<MountedPage>
   const store = {
     getView: () => view, getChatView: () => view,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    subscribeChat: () => () => {}, showBoard: () => {}, select: async () => {},
+    subscribeChat: () => () => {}, showBoard: () => {}, select: async () => {}, chatPane: () => backingStore.chatPane(),
   } as unknown as WorkspaceStore;
   const sent: MountedPage["sent"] = [];
   const calls: unknown[][] = [];

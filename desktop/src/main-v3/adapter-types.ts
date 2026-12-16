@@ -70,7 +70,7 @@ export const READ_COMMANDS: ReadonlySet<CommandType> = new Set<CommandType>([
   "usage.view", "doctor.view", "doctor.run", "skills.view", "externalMcp.view", "waiting.list", "plugins.list", "plugins.store",
   "plugins.panel", "plugins.web", "plugins.file", "plugins.linkTarget", "plugins.loaded", "plugins.failed", "plugins.notice", "card.image",
   "project.files", "project.preview", "worker.cwd", "agent.targets", "agy.runtime.check", "component.detail", "slot.result",
-  "satellites.list", "satellites.aliases",
+  "satellites.list", "satellites.aliases", "satellites.content.read", "satellites.content.cancel",
 ]);
 /** Card answers carry the bot cursor the window showed as `basis` (§11.5). */
 export const CARD_COMMANDS: ReadonlySet<string> = new Set(["chat.choose", "chat.answer", "chat.ignoreQuestion", "component.approve"]);

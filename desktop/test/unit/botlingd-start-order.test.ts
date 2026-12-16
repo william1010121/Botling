@@ -28,6 +28,9 @@ const EXPECTED_START: string[] = [
   "interval 60000",
   // The end of the core's activate: core/agent/agy-worker-storage.ts startAgyWorkerMaintenance (ebaa82737), its first sweep in a minute.
   "timeout 60000",
+  // core/outside-mcp (0bf302bee): the Gemini app connection is always ready, so activate's end listens on 127.0.0.1 and logs it.
+  "listen port",
+  "log core",
   "log recovery",
   // M7-09a (9d2c2160): the first read of the installed plugins keeps each plugin's web part as a content bundle, which
   // creates the folder. The summary rows (and their log line between) went with stage 3b-3a (a3b968bbb), so the folder now
@@ -137,9 +140,11 @@ describe("M7-S84: Botlingd start / stop order", () => {
       env: botlingdEnv(dataDir),
       outDir: join(desktop, "out"),
       // "start: <phase> took N ms" / "stop: <step> took N ms" (phase-clock.ts) appear only when a phase is slow: not part of the order.
-      // Nor are the "timing: <phase> N ms" lines of the startup phases (core/phase-marks.ts).
+      // Nor are the "timing: <phase> N ms" lines of the startup phases (core/phase-marks.ts), nor loop-timing.ts's
+      // "perf eventLoopLag" / "perf gc" records, written only when the loop stalls (a loaded test host).
       log: (line) => {
         if (line.startsWith("timing: ")) { timing.push(line); return; }
+        if (line.startsWith("perf ")) return;
         if (!/^(start|stop): .+ took \d+ ms$/.test(line)) mark(`log ${line.split(/[:,(]/)[0]}`);
       },
     });
