@@ -407,6 +407,29 @@ describe("AgyAcpProtocol on ACP 1.5.x", () => {
     expect(h.state.thought).toBe("low");
   });
 
+  it("after a hot switch to a suffixed model, a later switch to a model without a level runs the effort as set", async () => {
+    const h = neonRuntime({ model: "gemini-4-neon-high", effort: "medium" });
+    await expect(h.client.send("hi", "u-kept")).resolves.toBe(true);
+    await expect(h.client.applySettings({ model: "gemini-4-neon-low", effort: "xhigh" })).resolves.toBe(true);
+    const from = h.frames.length;
+    // Only the model changes: the effort set beside Neon Low (xhigh, not the Low it ran) now applies.
+    await expect(h.client.applySettings({ model: "gemini-pro-orchestrator-neon" })).resolves.toBe(true);
+    expect(h.levelsSent(from)).toEqual(["xhigh"]);
+  });
+
+  it("a hot switch to a suffixed model with no effort set is accepted and runs the model's level", async () => {
+    const h = neonRuntime({ model: "gemini-4-neon-high", effort: "medium" });
+    await expect(h.client.send("hi", "u-null")).resolves.toBe(true);
+    expect(h.client.canApplySettings({ model: "gemini-4-neon-low", effort: null })).toBe(true);
+    await expect(h.client.applySettings({ model: "gemini-4-neon-low", effort: null })).resolves.toBe(true);
+    expect(h.state.thought).toBe("low");
+    // An effort change alone (no model in it) is read against the model it runs on: nothing to send.
+    const from = h.frames.length;
+    await expect(h.client.applySettings({ effort: "high" })).resolves.toBe(true);
+    expect(h.levelsSent(from)).toEqual([]);
+    expect(h.state.thought).toBe("low");
+  });
+
   it("tolerates -32602 race when thought_level is rejected before config_option_update arrives", async () => {
     const h = harness15({ model: "gemini-pro-orchestrator-neon", effort: "high" });
     const done = h.client.send("hi", "u3");
