@@ -468,6 +468,7 @@ Layout:
 
 ## L-029 · A size cap on a hand-over is checked against the largest real input, and a refused hand-over is retried or shown, never left blank
 - Status until 2026-12-15: open · days 2 of 3 (2026-11-20, 2026-12-08)
+- Status 2026-12-17: promoted → CS-22 (days 3: 2026-11-20, 2026-12-08, 2026-12-16; the refused-hand-over half, the size half stays with CS-10); the second-worker review of 2026-12-17 checked the three lines against their commits and archive lines (all three a size-capped hand-over refused and shown as a blank frame, a loading text that stays or an empty list) and passed it per lessons-retro §5
 - Evidence:
   - 2026-11-20 | thin-check | (no review file; commit messages) component pages over 200 000 chars refused and never loaded, no retry, blank frame; then a frame that could not be handed over showed nothing, and a failed reload dropped the old page | tests `39fd24870`, fixes `fcf9b4fd9`, `56d33d2ba`, `277eaa11d`, merge `aa603388a`
   - 2026-12-08 | thin-check | (no review file; `.bot/archive/2026-12.md` lines 14150–14153, 14386) a plugin page too large to hand over stayed at the loading text with no error | fix `48d6a8b6e` (a line over 4 MB still cannot be attributed to a request ID: pending `load` requests are kept, and every pending non-`load` request fails), merge `57c6aa5d8`

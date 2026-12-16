@@ -278,7 +278,7 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
   about 214 000; `nativeChat.post` returned false, the frame never got a page and stayed a blank box that the chat page
   counted as built. Failure paths then needed two more fixes (a failed reload dropped the page, two hand-overs at once).
 - Tags: wire, ui, components, test
-- Status: proposed → CS-22 (2026-12-17; the refused-hand-over half; the size half is held by CS-10) · days 3 (2026-11-20, 2026-12-08, 2026-12-16)
+- Status: promoted → CS-22 (2026-12-17; the refused-hand-over half; the size half is held by CS-10) · rule text: CS-22 in [`code-standards.md`](code-standards.md) · days 3 (2026-11-20, 2026-12-08, 2026-12-16)
 - Evidence: 3 line(s) on 3 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
 
 ## L-030 · UI code that relies on a CSS token, class or event checks that it exists on the surface where it runs
