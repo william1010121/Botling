@@ -210,7 +210,8 @@ it("captures all three kit tabs at 728px, checks them at 360px and reserves only
   expect(warnings.console).toEqual([]);
 });
 
-// The real kit gallery's tab markup (kit-gallery.html): four outer tabs, the fourth panel holds a nested group.
+// Tab markup as the old chart kit gallery wrote it (cards that copied it keep it, with their own CSS): four outer tabs,
+// the fourth panel holds a nested group.
 const gallery = `<div class="bt-tabs" data-bt-tabs>
   <input type="radio" name="kit" id="kit-1" checked>
   <input type="radio" name="kit" id="kit-2">
@@ -240,7 +241,7 @@ const gallery = `<div class="bt-tabs" data-bt-tabs>
   </div>
 </div>`;
 
-it("shoots every tab of the kit gallery once, opening the outer tab that holds the nested group", async () => {
+it("shoots every tab of the old kit gallery markup once, opening the outer tab that holds the nested group", async () => {
   const { page, labels, capture } = cardRuntime(gallery);
   kitVisibility();
   const shown: string[] = [];
