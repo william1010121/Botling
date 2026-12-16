@@ -138,6 +138,30 @@ describe("remote v1 gateway", () => {
     expect(chat.lines.at(-1)).toMatchObject({ id: "l59", cut: true });
     expect(chat.lines.at(-1)!.text.length).toBe(MAX_LINE_CHARS);
   });
+
+  it("fits a host's long bot list into one frame: finished workers go first, then waiting items, every bot stays", async () => {
+    // A real host (2026-12-16): ~86 bots, most with 30 finished worker rows, came to more than one frame, so the page
+    // got `too_large` and showed no bot at all.
+    const { gateway, device, daemon } = setup();
+    const row = (id: string, status: "running" | "completed") => ({ id, title: "工".repeat(400), status, head: "claude", startedAt: 1, endedAt: status === "running" ? null : 2, waitingOn: null });
+    daemon.bots_ = Array.from({ length: 90 }, (_, b) => fakeBot(`B${b}`, `bot ${b}`, {
+      subagentRows: [row(`r${b}`, "running"), ...Array.from({ length: 40 }, (_, w) => row(`w${b}-${w}`, "completed"))],
+    } as never));
+    daemon.waiting_ = { items: Array.from({ length: 200 }, (_, i) => ({ botId: `B${i % 90}`, messageId: `m${i}`, text: "問".repeat(400) })), doing: {} };
+    const list = resultOf(await gateway.call(device.id, "bots.list", {})) as { bots: Array<{ id: string; workers: Array<{ id: string; status: string }> }>; waiting: unknown[]; cut?: boolean };
+    expect(Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result: list }))).toBeLessThanOrEqual(MAX_D_BYTES);
+    expect(list.bots.map((b) => b.id)).toEqual(daemon.bots_.map((b) => b.id));
+    expect(list.cut).toBe(true);
+    // A running worker is kept before any finished one.
+    for (const b of list.bots) expect(b.workers[0]?.status ?? "running").toBe("running");
+    // A list that fits is sent whole and not marked cut.
+    daemon.bots_ = [fakeBot("B1", "alpha", { subagentRows: [row("w1", "completed")] } as never)];
+    daemon.waiting_ = { items: [{ botId: "B1", messageId: "q1", text: "Which way?" }], doing: {} };
+    const small = resultOf(await gateway.call(device.id, "bots.list", {})) as { bots: Array<{ workers: unknown[] }>; waiting: unknown[]; cut?: boolean };
+    expect(small.cut).toBeUndefined();
+    expect(small.bots[0]!.workers).toHaveLength(1);
+    expect(small.waiting).toHaveLength(1);
+  });
 });
 
 describe("remote v1 change notices: following the bot an action is for", () => {
