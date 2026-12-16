@@ -16,6 +16,8 @@
 // chat alike, and a success puts it back to 30 s (the next failure starts at 5 s again). A chat left (another chat, another
 // host, closed) or whose host is connecting is never read again on a timer, and its late answer starts no timer.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { RemoteApp, type AppDeps, type RemoteChat } from "../../web-remote/src/app";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
 import { HostConnection as LiveConnection, type ConnState } from "../../web-remote/src/client";
@@ -1083,5 +1085,82 @@ describe("remote v1 page: relay refusals", () => {
       vi.unstubAllGlobals();
       vi.useRealTimers();
     }
+  });
+});
+
+describe("remote v1 page: the first real iPhone's screenshots (2026-12-16)", () => {
+  const css = readFileSync(join(__dirname, "../../web-remote/remote.css"), "utf8");
+  const withCss = () => { const style = document.createElement("style"); style.textContent = css; document.head.append(style); return style; };
+
+  it("lays a bot's chat line out as a bubble, not as a 40 px bot list row (the lines piled up on each other)", async () => {
+    const style = withCss();
+    try {
+      const lines = [
+        { id: "b1", role: "bot", text: "a long answer\nover several lines", time: "", state: "done", cut: false },
+        { id: "n1", role: "notice", text: "a notice", time: "", state: null, cut: false },
+        { id: "u1", role: "user", text: "mine", time: "", state: null, cut: false },
+      ];
+      const { app, root } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines } } : defaultAuto(op) });
+      app.openChat("B1");
+      await flush();
+      const line = (id: string) => root.querySelector<HTMLElement>(`[data-line='${id}']`)!;
+      // `.bot` and `.notice` are other parts' classes (bot list row, page notice): a line never wears them.
+      for (const id of ["b1", "n1", "u1"]) expect([...line(id).classList].filter((name) => ["bot", "notice", "user", "error", "host"].includes(name))).toEqual([]);
+      expect(getComputedStyle(line("b1")).height).not.toBe("40px");
+      expect(getComputedStyle(line("b1")).display).not.toBe("flex");
+      expect(getComputedStyle(line("u1")).alignSelf).toBe("flex-end");
+      expect(getComputedStyle(line("n1")).alignSelf).toBe("center");
+      // The composer is the chat pane's last child, held at the bottom of the scroll box (above the tab bar).
+      const pane = root.querySelector(".pane-chat")!;
+      expect(pane.lastElementChild!.classList.contains("composer")).toBe(true);
+      expect(getComputedStyle(pane.lastElementChild!).position).toBe("sticky");
+    } finally { style.remove(); }
+  });
+
+  it("draws a bot's avatar as its shape (an SVG), never the shape's name as text", async () => {
+    const shapes = ["burst", "clover", "diamond", "circle", "square", "triangle", "hexagon", "moon"];
+    const bots = shapes.map((shape, i) => bot(`B${i}`, `bot ${i}`, { avatar: shape }));
+    const waiting = bots.map((item) => ({ ...waitingQ1, botId: item.id }));
+    const { app, root } = mount(undefined, { auto: () => (op) => op === "bots.list" ? { ok: true, result: { bots, waiting } } : defaultAuto(op) });
+    await app.loadHost(app.hosts.get("H1")!);
+    const check = (selector: string) => {
+      const avatars = [...root.querySelectorAll<HTMLElement>(selector)];
+      expect(avatars).toHaveLength(shapes.length);
+      avatars.forEach((avatar, i) => {
+        expect(avatar.textContent).toBe("");
+        const svg = avatar.querySelector("svg")!;
+        expect(svg).not.toBeNull();
+        expect(svg.dataset.shape).toBe(shapes[i]);
+        expect(svg.querySelector("g")!.childElementCount).toBeGreaterThan(0);
+      });
+    };
+    check(".pane-waiting .waiting-item .avatar");
+    app.tab = "progress";
+    app.render();
+    check(".pane-progress .avatar");
+    // An unknown or empty shape draws as the main bot's circle.
+    app.hosts.get("H1")!.bots = [bot("B1", "odd", { avatar: "🤖" }), bot("B2", "none")];
+    app.render();
+    expect([...root.querySelectorAll<SVGElement>(".pane-progress .avatar svg")].map((svg) => svg.dataset.shape)).toEqual(["circle", "circle"]);
+    expect(root.querySelector(".pane-progress .avatar")!.textContent).toBe("");
+  });
+
+  it("shows **bold** and `code` in chat lines and waiting items, built as elements (text never parsed as HTML)", async () => {
+    const text = "Run `npm i` then **check <b>it</b>** and `**not bold**`; a lone ** stays.";
+    const lines = [{ id: "m1", role: "bot", text, time: "", state: "done", cut: false }];
+    const { app, root } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines } }
+      : op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha")], waiting: [{ ...waitingQ1, text: "Pick `--car none` or **stop**" }] } } : null });
+    await app.loadHost(app.hosts.get("H1")!);
+    const waitingText = root.querySelector(".waiting-text")!;
+    expect(waitingText.textContent).toBe("Pick --car none or stop");
+    expect([...waitingText.querySelectorAll("code")].map((el) => el.textContent)).toEqual(["--car none"]);
+    expect([...waitingText.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["stop"]);
+    app.openChat("B1");
+    await flush();
+    const body = root.querySelector("[data-line='m1'] .text")!;
+    expect(body.textContent).toBe("Run npm i then check <b>it</b> and **not bold**; a lone ** stays.");
+    expect([...body.querySelectorAll("code")].map((el) => el.textContent)).toEqual(["npm i", "**not bold**"]);
+    expect([...body.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["check <b>it</b>"]);
+    expect(body.querySelector("b")).toBeNull();
   });
 });
