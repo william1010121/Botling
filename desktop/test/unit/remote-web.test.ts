@@ -690,7 +690,8 @@ describe("remote v1 page: an empty bot list and pairing again (first real phone,
 
   it("with no pairing (a home-screen app keeps its own storage and has no address bar), takes a pasted pairing link", async () => {
     const asked: Array<{ hostId: string; secret: string; name: string }> = [];
-    const { app, root } = mount(undefined, { pairings: [], pair: async (_url, got, name) => { asked.push({ hostId: got.hostId, secret: got.secret, name }); return pairing; } });
+    let calls = 0;
+    const { app, root } = mount(undefined, { pairings: [], pair: async (_url, got, name) => { calls++; asked.push({ hostId: got.hostId, secret: got.secret, name }); return pairing; } });
     const paste = root.querySelector<HTMLInputElement>(".pair-paste");
     expect(paste).not.toBeNull();
     expect(paste!.hidden).toBe(false);
@@ -698,8 +699,10 @@ describe("remote v1 page: an empty bot list and pairing again (first real phone,
     paste!.value = "hello";
     root.querySelector<HTMLButtonElement>(".pair-btn")!.click();
     await flush();
+    expect(calls).toBe(0);
     expect(asked).toEqual([]);
-    expect(root.querySelector(".notice")).not.toBeNull();
+    expect(root.querySelector(".notice")?.textContent).toContain("Not a pairing link");
+    expect(root.querySelector(".pair-btn")?.textContent).not.toBe("Pairing…");
     // The whole link as the host printed it.
     paste!.value = ` https://relay.test/#pair=${link} `;
     root.querySelector<HTMLButtonElement>(".pair-btn")!.click();
@@ -717,6 +720,19 @@ describe("remote v1 page: an empty bot list and pairing again (first real phone,
     expect(root.querySelector<HTMLInputElement>(".pair-paste")?.hidden).toBe(false);
     root.querySelector<HTMLButtonElement>(".host-add")!.click();
     expect(root.querySelector(".pair-card")).toBeNull();
+  });
+
+  it("pairs once when Pair is tapped twice while the first pairing is still out", async () => {
+    let calls = 0;
+    let open!: () => void;
+    const held = new Promise<void>((resolve) => { open = resolve; });
+    const { app } = mount(undefined, { pairings: [], fragment: `#pair=${link}`, pair: async () => { calls++; await held; return pairing; } });
+    const first = app.pairNow("Phone");
+    const second = app.pairNow("Phone");
+    open();
+    await Promise.all([first, second]);
+    expect(calls).toBe(1);
+    expect([...app.hosts.keys()]).toEqual(["H1"]);
   });
 
   it("a failed pairing from the opened link leaves its link in the paste field, so a retry needs no new link", async () => {

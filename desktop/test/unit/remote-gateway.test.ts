@@ -174,6 +174,32 @@ describe("remote v1 gateway", () => {
     expect(small.bots[0]!.workers.map((w) => w.id)).toEqual([...Array.from({ length: 9 }, (_, w) => `w1-${11 + w}`), "r1", ...Array.from({ length: 20 }, (_, w) => `w1-${20 + w}`)]);
     expect(small.waiting).toHaveLength(1);
   });
+
+  it("halves the waiting items when they alone overflow the frame, and keeps every bot", async () => {
+    const { gateway, device, daemon } = setup();
+    daemon.bots_ = Array.from({ length: 10 }, (_, b) => fakeBot(`B${b}`, `bot ${b}`));
+    // A control character is 6 bytes once JSON-escaped: 100 items of 400 come to about 240 KB.
+    daemon.waiting_ = { items: Array.from({ length: 100 }, (_, i) => ({ botId: `B${i % 10}`, messageId: `m${i}`, text: "\u0001".repeat(400) })), doing: {} };
+    const list = resultOf(await gateway.call(device.id, "bots.list", {})) as { bots: Array<{ id: string }>; waiting: unknown[]; cut?: boolean };
+    expect(Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result: list }))).toBeLessThanOrEqual(MAX_D_BYTES);
+    expect(list.cut).toBe(true);
+    expect(list.bots.map((b) => b.id)).toEqual(daemon.bots_.map((b) => b.id));
+    expect(list.waiting.length).toBeGreaterThan(0);
+    expect(list.waiting.length).toBeLessThan(100);
+  });
+
+  it("as a last resort leaves out the last bots, so the list always fits one frame", async () => {
+    const { gateway, device, daemon } = setup();
+    daemon.bots_ = Array.from({ length: 150 }, (_, b) => fakeBot(`B${b}`, "名".repeat(200), { job: "工".repeat(400), problem: "工".repeat(400) }));
+    daemon.waiting_ = { items: [], doing: Object.fromEntries(daemon.bots_.map((b) => [b.id, "做".repeat(400)])) };
+    const list = resultOf(await gateway.call(device.id, "bots.list", {})) as { bots: Array<{ id: string }>; cut?: boolean };
+    expect(Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result: list }))).toBeLessThanOrEqual(MAX_D_BYTES);
+    expect(list.cut).toBe(true);
+    expect(list.bots.length).toBeGreaterThanOrEqual(1);
+    expect(list.bots.length).toBeLessThan(150);
+    // The ones kept are the first ones, in their order.
+    expect(list.bots.map((b) => b.id)).toEqual(daemon.bots_.slice(0, list.bots.length).map((b) => b.id));
+  });
 });
 
 describe("remote v1 change notices: following the bot an action is for", () => {
