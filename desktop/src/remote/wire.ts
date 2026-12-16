@@ -65,6 +65,12 @@ export interface RemoteBot {
   doing: string | null;
   workers: RemoteWorker[];
 }
+/**
+ * `bots.list`'s answer. `cut`: it did not fit one `d` whole, so the host left out, in this order, finished workers (all
+ * but the newest 10, then 3, then none per bot), then running ones, then waiting items (halved), then the last bots;
+ * what is left out shows only on the computer. Absent: nothing was left out.
+ */
+export interface RemoteBotList { hostId: string; rev: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; cut?: true }
 export interface RemoteWaiting { botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
 export interface RemoteQuestion { question: string; options: RemoteChoice[] }

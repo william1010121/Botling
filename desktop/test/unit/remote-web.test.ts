@@ -76,6 +76,7 @@ const defaultAuto = (op: string): CallResult | null => op === "bots.list" ? { ok
 interface MountOptions {
   pairings?: Pairing[]; fragment?: string; confirm?: (text: string) => boolean; auto?: (hostId: string) => ScriptedHost["auto"];
   readGapMs?: number; viewport?: AppDeps["viewport"]; frame?: AppDeps["frame"]; syncMs?: number; visible?: () => boolean;
+  pair?: AppDeps["pair"];
 }
 
 function mount(kv: KeyValue = new MemoryKeyValue(), options: MountOptions = {}) {
@@ -85,7 +86,7 @@ function mount(kv: KeyValue = new MemoryKeyValue(), options: MountOptions = {}) 
   const store = new PageStore(kv);
   for (const item of options.pairings ?? [pairing]) store.savePairing(item);
   const app = new RemoteApp(root, {
-    store, url: "ws://relay.test/ws", pair: async () => pairing, takeFragment: () => options.fragment ?? "", listGapMs: 0,
+    store, url: "ws://relay.test/ws", pair: options.pair ?? (async () => pairing), takeFragment: () => options.fragment ?? "", listGapMs: 0,
     readGapMs: options.readGapMs ?? 0, viewport: options.viewport ?? null, visible: options.visible ?? (() => true),
     ...(options.syncMs !== undefined ? { syncMs: options.syncMs } : {}),
     ...(options.frame ? { frame: options.frame } : {}),
@@ -665,6 +666,91 @@ describe("remote v1 page: phone UI", () => {
     await flush();
     expect(cmd.defaultPrevented).toBe(true);
     expect(host().ops("chat.send").map((item) => item.args.text)).toEqual(["one", "two"]);
+  });
+});
+
+describe("remote v1 page: an empty bot list and pairing again (first real phone, 2026-12-16)", () => {
+  const link = Buffer.from(JSON.stringify({ v: 1, relayRoom: "r".repeat(43), hostId: "H1", hostName: "Studio", secret: "s".repeat(43) })).toString("base64url");
+
+  it("says why the bot list did not come instead of showing an empty host", async () => {
+    const { app, root, host } = mount(undefined, { auto: () => (op) => op === "bots.list" ? { ok: false, error: { code: "too_large", message: "The answer is too large to send." } } : null });
+    await app.loadHost(app.hosts.get("H1")!);
+    expect(host().ops("bots.list").length).toBeGreaterThan(0);
+    expect(root.querySelector(".notice")?.textContent).toContain("The answer is too large to send.");
+  });
+
+  it("says in Progress when the host had to cut its list to fit", async () => {
+    const { app, root } = mount(undefined, { auto: () => (op) => op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha")], waiting: [], cut: true } } : null });
+    await app.loadHost(app.hosts.get("H1")!);
+    app.tab = "progress";
+    app.render();
+    expect(root.querySelector(".pane-progress .list-cut")).not.toBeNull();
+    expect(root.querySelector(".pane-progress .bot-name")?.textContent).toBe("alpha");
+  });
+
+  it("with no pairing (a home-screen app keeps its own storage and has no address bar), takes a pasted pairing link", async () => {
+    const asked: Array<{ hostId: string; secret: string; name: string }> = [];
+    let calls = 0;
+    const { app, root } = mount(undefined, { pairings: [], pair: async (_url, got, name) => { calls++; asked.push({ hostId: got.hostId, secret: got.secret, name }); return pairing; } });
+    const paste = root.querySelector<HTMLInputElement>(".pair-paste");
+    expect(paste).not.toBeNull();
+    expect(paste!.hidden).toBe(false);
+    // Not a pairing link: said, nothing asked.
+    paste!.value = "hello";
+    root.querySelector<HTMLButtonElement>(".pair-btn")!.click();
+    await flush();
+    expect(calls).toBe(0);
+    expect(asked).toEqual([]);
+    expect(root.querySelector(".notice")?.textContent).toContain("Not a pairing link");
+    expect(root.querySelector(".pair-btn")?.textContent).not.toBe("Pairing…");
+    // The whole link as the host printed it.
+    paste!.value = ` https://relay.test/#pair=${link} `;
+    root.querySelector<HTMLButtonElement>(".pair-btn")!.click();
+    await flush();
+    await flush();
+    expect(asked).toEqual([{ hostId: "H1", secret: "s".repeat(43), name: expect.any(String) }]);
+    expect([...app.hosts.keys()]).toEqual(["H1"]);
+    expect(root.querySelector(".pair-card")).toBeNull();
+  });
+
+  it("with a host paired, the paste field is one tap away (another host) and gone otherwise", async () => {
+    const { root } = mount();
+    expect(root.querySelector(".pair-card")).toBeNull();
+    root.querySelector<HTMLButtonElement>(".host-add")!.click();
+    expect(root.querySelector<HTMLInputElement>(".pair-paste")?.hidden).toBe(false);
+    root.querySelector<HTMLButtonElement>(".host-add")!.click();
+    expect(root.querySelector(".pair-card")).toBeNull();
+  });
+
+  it("pairs once when Pair is tapped twice while the first pairing is still out", async () => {
+    let calls = 0;
+    let open!: () => void;
+    const held = new Promise<void>((resolve) => { open = resolve; });
+    const { app } = mount(undefined, { pairings: [], fragment: `#pair=${link}`, pair: async () => { calls++; await held; return pairing; } });
+    const first = app.pairNow("Phone");
+    const second = app.pairNow("Phone");
+    open();
+    await Promise.all([first, second]);
+    expect(calls).toBe(1);
+    expect([...app.hosts.keys()]).toEqual(["H1"]);
+  });
+
+  it("a failed pairing from the opened link leaves its link in the paste field, so a retry needs no new link", async () => {
+    let tries = 0;
+    const { app, root } = mount(undefined, { pairings: [], fragment: `#pair=${link}`, pair: async () => { if (++tries === 1) throw new Error("The host is not connected to the relay."); return pairing; } });
+    expect(root.querySelector<HTMLInputElement>(".pair-paste")!.hidden).toBe(true);
+    root.querySelector<HTMLButtonElement>(".pair-btn")!.click();
+    await flush();
+    await flush();
+    expect(root.querySelector(".notice")?.textContent).toContain("not connected");
+    const paste = root.querySelector<HTMLInputElement>(".pair-paste")!;
+    expect(paste.hidden).toBe(false);
+    expect(paste.value).toContain("pair=");
+    root.querySelector<HTMLButtonElement>(".pair-btn")!.click();
+    await flush();
+    await flush();
+    expect(tries).toBe(2);
+    expect([...app.hosts.keys()]).toEqual(["H1"]);
   });
 });
 

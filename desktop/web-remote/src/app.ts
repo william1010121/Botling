@@ -86,7 +86,7 @@ const SYNC_MS = 30_000;
 /** After a failed catch-up read: tried again this long after, doubling each time, never more than the sync time (ms). */
 const SYNC_RETRY_MS = 5_000;
 
-interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean }
+interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean }
 type Tab = "waiting" | "chat" | "progress";
 
 const zh = typeof navigator !== "undefined" && /^zh/i.test(navigator.language);
@@ -94,7 +94,8 @@ const T = zh ? {
   waiting: "待回答", chat: "對話", progress: "進度", live: "已連線", connecting: "連線中", offline: "離線", revoked: "已撤銷",
   nothingWaiting: "沒有等你回答的事", pickBot: "選一個 bot", send: "送出", placeholder: "輸入訊息…", answerElsewhere: "請在電腦上回答",
   offlineDraft: "目前離線，沒有送出；已存成草稿", unconfirmed: "已送出、尚未確認", checking: "查回執中…", notDelivered: "沒有送達，文字留在草稿",
-  answered: "已回答", pairTitle: "與這台主機配對", deviceName: "裝置名稱", pairBtn: "配對", pairing: "配對中…", noHosts: "還沒有配對的主機。請在主機上執行 pair，開啟它給的連結。",
+  answered: "已回答", pairTitle: "與這台主機配對", deviceName: "裝置名稱", pairBtn: "配對", pairing: "配對中…", noHosts: "還沒有配對的主機。在主機上執行 pair，把它給的連結貼到上面。加到主畫面的 Botling 和 Safari 不共用配對，要各自配對一次。",
+  pairNew: "配對一台主機", pastePlaceholder: "貼上配對連結", badLink: "這不是配對連結；請貼上主機 pair 給的整個連結", addHost: "加入主機", listFailed: "讀不到 bot 清單", listCut: "清單太長，部分 worker 或待回答項目只在電腦上看得到",
   working: "工作中", idle: "閒置", workers: "workers", sendAnswer: "送出回答", hosts: "主機", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看",
   removeHost: "移除", failed: "沒有完成", running: "執行中", check: "查回執",
   unknownReceipt: "主機還沒有這個動作的紀錄；仍未確認，不會自動重送", resendSame: "以同一請求再送", forget: "不再追蹤",
@@ -107,7 +108,8 @@ const T = zh ? {
   waiting: "Waiting", chat: "Chat", progress: "Progress", live: "Connected", connecting: "Connecting", offline: "Offline", revoked: "Revoked",
   nothingWaiting: "Nothing is waiting on you", pickBot: "Pick a bot", send: "Send", placeholder: "Message…", answerElsewhere: "Answer this on the computer",
   offlineDraft: "Offline: nothing was sent; kept as a draft", unconfirmed: "Sent, not confirmed yet", checking: "Checking its receipt…", notDelivered: "Not delivered; the words are back in the draft",
-  answered: "Answered", pairTitle: "Pair with this host", deviceName: "Device name", pairBtn: "Pair", pairing: "Pairing…", noHosts: "No paired hosts yet. Run pair on a host and open the link it gives.",
+  answered: "Answered", pairTitle: "Pair with this host", deviceName: "Device name", pairBtn: "Pair", pairing: "Pairing…", noHosts: "No paired hosts yet. Run pair on a host and paste the link it gives above. A Home Screen Botling keeps its own pairings, apart from Safari: pair each once.",
+  pairNew: "Pair a host", pastePlaceholder: "Paste the pairing link", badLink: "Not a pairing link; paste the whole link pair printed on the host", addHost: "Add a host", listFailed: "Could not read the bot list", listCut: "The list is long: some workers or waiting items show only on the computer",
   working: "Working", idle: "Idle", workers: "workers", sendAnswer: "Send answer", hosts: "Hosts", cut: "(too long; cut here)", more: "Older lines are on the computer",
   removeHost: "Remove", failed: "Not done", running: "Running", check: "Check",
   unknownReceipt: "The host has no record of it yet; still unconfirmed, never resent on its own", resendSame: "Send again (same request)", forget: "Stop tracking",
@@ -138,6 +140,7 @@ const ICON = {
   host: "M4 5h16v10H4zM8 19h8M12 15v4",
   back: "M15 5l-7 7 7 7",
   remove: "M6 6l12 12M18 6 6 18",
+  add: "M12 5v14M5 12h14",
   lock: "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z",
 };
 
@@ -177,6 +180,8 @@ export class RemoteApp {
   notice: { text: string; hostId: string | null } | null = null;
   pairLink: PairLink | null = null;
   pairBusy = false;
+  /** The pairing card is open for another host (with no host paired it is always there). */
+  adding = false;
   private readonly picks = new Map<string, number[]>();
   /** Action keys whose call is still out from this tab (their receipts are not asked meanwhile). */
   private readonly inFlight = new Set<string>();
@@ -199,6 +204,9 @@ export class RemoteApp {
   private readonly drawn = new Map<string, { sig: string; el: HTMLElement }>();
   private viewportQueued = false;
   private readonly pairName: HTMLInputElement;
+  /** A pairing link pasted by hand: a Home Screen app has no address bar to open one (and keeps its own storage). */
+  private readonly pairPaste: HTMLInputElement;
+  private readonly pairCard: { card: HTMLElement; title: HTMLElement; button: HTMLButtonElement };
   private readonly el: {
     app: HTMLElement; header: HTMLElement; side: HTMLElement; main: HTMLElement; tabs: HTMLElement;
     pair: HTMLElement; notice: HTMLElement; unconfirmed: HTMLElement; empty: HTMLElement;
@@ -207,6 +215,11 @@ export class RemoteApp {
 
   constructor(private readonly root: HTMLElement, private readonly deps: AppDeps) {
     this.pairName = h("input", { class: "pair-name", value: zh ? "我的手機" : "My phone", maxlength: "60", "aria-label": T.deviceName });
+    this.pairPaste = h("input", { class: "pair-paste", type: "url", placeholder: T.pastePlaceholder, "aria-label": T.pastePlaceholder, autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+    const pairTitle = h("div", { class: "pair-title" });
+    const pairButton = h("button", { class: "pair-btn", onclick: () => { void this.pairNow(this.pairName.value); } });
+    // Built once: the fields are the same elements every time (typing in them is never cut by an update).
+    this.pairCard = { card: h("div", { class: "pair-card" }, pairTitle, this.pairPaste, this.pairName, pairButton), title: pairTitle, button: pairButton };
     const send = h("button", { class: "send", title: T.send, "aria-label": T.send, onclick: () => { void this.sendMessage(); } }, svg(ICON.send, T.send));
     // A tap on Send does not take the focus from the composer (the keyboard stays up, the composition is not cut).
     send.addEventListener("pointerdown", (event) => event.preventDefault());
@@ -225,7 +238,10 @@ export class RemoteApp {
     const app = h("div", { class: "app tab-waiting" }, header, side, main, tabs);
     this.el = { app, header, side, main, tabs, pair, notice, unconfirmed, empty, panes, chatHead, pick, lines, composerBox };
     root.replaceChildren(app);
-    this.pairLink = parsePairLink(deps.takeFragment());
+    const fragment = deps.takeFragment();
+    this.pairLink = parsePairLink(fragment);
+    // Kept in the (hidden) paste field: if this pairing fails, trying again needs no new link.
+    if (this.pairLink) this.pairPaste.value = fragment;
     for (const pairing of deps.store.pairings()) this.addHost(pairing);
     this.hostId = this.hosts.keys().next().value ?? null;
     this.render();
@@ -390,12 +406,17 @@ export class RemoteApp {
         const wait = state.at + (this.deps.listGapMs ?? 1_000) - this.now();
         if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
         state.at = this.now();
-        const list = await host.conn.call<{ bots: RemoteBot[]; waiting: RemoteWaiting[] }>("bots.list");
+        const list = await host.conn.call<{ bots: RemoteBot[]; waiting: RemoteWaiting[]; cut?: boolean }>("bots.list");
         ok = list.ok;
         if (list.ok && this.hosts.get(hostId) === host) {
           host.bots = list.result.bots;
           host.waiting = list.result.waiting;
+          host.cut = list.result.cut === true;
           host.loaded = true;
+          this.render();
+        } else if (!list.ok && !host.loaded && this.hosts.get(hostId) === host && list.error.code !== "revoked") {
+          // Never loaded: an empty host would look like one with no bots, so the reason is said.
+          this.say(`${T.listFailed}: ${errorText(list.error)}`, hostId);
           this.render();
         }
       } while (state.again && this.hosts.get(hostId) === host);
@@ -748,17 +769,29 @@ export class RemoteApp {
   }
 
   async pairNow(name: string): Promise<void> {
-    if (!this.pairLink || this.pairBusy) return;
+    if (this.pairBusy) return;
+    if (!this.pairLink) {
+      // The whole link as the host printed it, or just its `#pair=` part.
+      const text = this.pairPaste.value.trim();
+      const link = parsePairLink(text.includes("#") ? text.slice(text.indexOf("#")) : text);
+      if (!link) { this.say(T.badLink, null); this.render(); return; }
+      this.pairLink = link;
+    }
     this.pairBusy = true;
     this.render();
     try {
       const pairing = await this.deps.pair(this.deps.url, this.pairLink, name);
       this.deps.store.savePairing(pairing);
       this.pairLink = null;
+      this.pairPaste.value = "";
+      this.adding = false;
       this.addHost(pairing);
       this.hostId = pairing.hostId;
       this.notice = null;
     } catch (error) {
+      // The link stays in the paste field: tap again to retry it, or paste a new one.
+      this.pairLink = null;
+      this.adding = true;
       this.say(error instanceof Error ? error.message : String(error), null);
     } finally {
       this.pairBusy = false;
@@ -802,7 +835,7 @@ export class RemoteApp {
     this.renderPair();
     this.renderNotice();
     this.el.unconfirmed.replaceChildren(this.unconfirmedBar(host) ?? "");
-    this.el.empty.replaceChildren(!this.hosts.size && !this.pairLink ? h("p", { class: "empty" }, T.noHosts) : "");
+    this.el.empty.replaceChildren(!this.hosts.size ? h("p", { class: "empty" }, T.noHosts) : "");
     const total = [...this.hosts.values()].reduce((sum, item) => sum + item.waiting.length, 0);
     this.el.tabs.replaceChildren(...(["waiting", "chat", "progress"] as Tab[]).map((tab) => {
       const count = tab === "waiting" ? total : 0;
@@ -820,15 +853,15 @@ export class RemoteApp {
     this.el.notice.replaceChildren(notice ? h("div", { class: "notice", role: "status", onclick: () => { this.notice = null; this.render(); } }, notice.text) : "");
   }
 
+  /** The pairing card: an opened link's host, or a field to paste one (no host paired yet, or adding one). */
   private renderPair(): void {
-    if (!this.pairLink) { this.el.pair.replaceChildren(); return; }
-    const title = h("div", { class: "pair-title" }, `${T.pairTitle}: ${this.pairLink.hostName}`);
-    const button = h("button", { class: "pair-btn", disabled: this.pairBusy, onclick: () => { void this.pairNow(this.pairName.value); } }, this.pairBusy ? T.pairing : T.pairBtn);
-    let card = this.el.pair.firstElementChild as HTMLElement | null;
-    if (!card) { card = h("div", { class: "pair-card" }); this.el.pair.append(card); }
-    // The name field is the same element every time (typing in it is never cut by an update).
-    if (card.children[1] !== this.pairName) card.replaceChildren(title, this.pairName, button);
-    else { card.children[0]!.replaceWith(title); card.children[2]!.replaceWith(button); }
+    const { card, title, button } = this.pairCard;
+    if (!this.pairLink && this.hosts.size && !this.adding) { card.remove(); return; }
+    title.textContent = this.pairLink ? `${T.pairTitle}: ${this.pairLink.hostName}` : T.pairNew;
+    this.pairPaste.hidden = this.pairLink !== null;
+    button.disabled = this.pairBusy;
+    button.textContent = this.pairBusy ? T.pairing : T.pairBtn;
+    if (card.parentElement !== this.el.pair) this.el.pair.replaceChildren(card);
   }
 
   private renderChat(host: HostState | null): void {
@@ -927,7 +960,7 @@ export class RemoteApp {
           this.dot(host.state), h("span", { class: "host-label" }, host.pairing.hostName),
           host.waiting.length ? h("span", { class: "badge" }, String(host.waiting.length)) : null),
         h("button", { class: "host-remove", title: T.removeHost, "aria-label": `${T.removeHost} ${host.pairing.hostName}`, onclick: () => this.askRemoveHost(id) }, svg(ICON.remove, T.removeHost)));
-    }));
+    }), this.hosts.size ? h("button", { class: `host-add${this.adding ? " on" : ""}`, title: T.addHost, "aria-label": T.addHost, onclick: () => { this.adding = !this.adding; this.render(); } }, svg(ICON.add, T.addHost)) : "");
   }
 
   private botList(host: HostState): HTMLElement {
@@ -991,14 +1024,15 @@ export class RemoteApp {
 
   private progressView(host: HostState): Node[] {
     if (!host.bots.length) return [h("p", { class: "empty" }, T.idle)];
-    return host.bots.map((bot) => h("div", { class: "progress-bot" },
+    return [...host.bots.map((bot) => h("div", { class: "progress-bot" },
       h("button", { class: "progress-head", onclick: () => this.openChat(bot.id) },
         h("span", { class: "avatar" }, bot.avatar || "🤖"), h("span", { class: "bot-name" }, bot.name),
         h("span", { class: `dot ${bot.working ? "working" : "idle"}`, title: bot.working ? T.working : T.idle })),
       bot.doing ? h("div", { class: "doing" }, bot.doing) : null,
       bot.problem ? h("div", { class: "problem" }, bot.problem) : null,
       bot.workers.length ? h("ul", { class: "workers" }, ...bot.workers.map((worker) =>
-        h("li", { class: `worker ${worker.status}` }, h("span", { class: `dot ${worker.status}` }), h("span", {}, worker.title), worker.waiting ? h("span", { class: "detail" }, worker.waiting) : null))) : null));
+        h("li", { class: `worker ${worker.status}` }, h("span", { class: `dot ${worker.status}` }), h("span", {}, worker.title), worker.waiting ? h("span", { class: "detail" }, worker.waiting) : null))) : null)),
+    ...(host.cut ? [h("p", { class: "more list-cut" }, T.listCut)] : [])];
   }
 
   private unconfirmedBar(host: HostState | null): HTMLElement | null {
