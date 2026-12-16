@@ -273,9 +273,14 @@ describe("a sub bot in the core", () => {
       const sub = core.snapshot().bots.find((bot) => bot.id === SUB)!;
       expect(BotView.safeParse(sub).success).toBe(true);
       expect(sub.parent).toBe(PROJECT);
+      // It opens like any sub bot: no problem banner, even though it never had a .bot/sub-bots/<id> folder.
+      expect(sub.problem).toBeNull();
       expect(sub).not.toHaveProperty("workflow");
       expect(bots(core).get(SUB)!.profile).not.toHaveProperty("workflow");
-      const rows = JSON.parse(readFileSync(Layout.projectsFile(h.dir), "utf8")) as { id: string; workflow?: unknown }[];
+      // A later rewrite of projects.json (a new row) keeps the old key as it was.
+      await core.handle({ type: "subbot.discuss", botId: PROJECT }, new AbortController().signal);
+      const rows = JSON.parse(readFileSync(Layout.projectsFile(h.dir), "utf8")) as { id: string; workflow?: unknown; ephemeral?: boolean }[];
+      expect(rows.some((row) => row.ephemeral)).toBe(true);
       expect(rows.find((row) => row.id === SUB)?.workflow).toEqual(old);
     } finally { await core.shutdown(); }
   });
