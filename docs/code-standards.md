@@ -107,6 +107,12 @@ Check: For a change of this kind the reviewer diffs the removed lines of the old
 
 ## CS-21 · → L-036: never landed (proposed 2026-12-15, reverted at its review `2432e5f99`)
 
+## CS-22 · A hand-over that the receiver refuses or loses (over a size cap, a post that returns false, an error answer) ends in a shown reason or a retry, never a blank frame, a loading text that stays, or an empty list; a test makes it fail once and checks what the user sees   (from L-029, promoted 2026-12-17)
+Why: A component page over the editor wire's 200 000-character cap was refused and its frame stayed a blank box (2026-11-20, `fcf9b4fd9`); a plugin page too large to hand over stayed at the loading text with no error (2026-12-08, `48d6a8b6e`); the phone's `bots.list` over one 192 KiB frame was answered `too_large` and the page showed an empty bot list with no reason (2026-12-16, `1468ac6d0`). The size half of L-029 (test the largest real input) is held by CS-10 and is not repeated here.
+Check: For a change that hands a page, list or payload to another process or frame, the reviewer finds a test that makes the hand-over fail once (refused, too large, lost) and asserts the visible result: a reason the user can read, or a retry that then succeeds. A blank, a spinner that never ends, or an empty list that looks like real data is a finding.
+
+## CS-23 · → L-024: never landed (proposed 2026-12-17, reverted at its review `77296cafe`)
+
 Format of a rule:
 
 ```markdown
@@ -345,6 +351,7 @@ script is re-evaluated from the date the script took over.
 | CS-18 a prompt names an ability only to recipients that have it, or conditionally | reviewer lists the recipients and reads the sentence or the absence test | 2026-12-26 | [review] |
 | CS-19 a speed shortcut names what it leaves out and a test changes that state | reviewer reads the note's list and the test for each item | 2026-12-26 | [review] |
 | CS-20 a rewritten flow keeps or names every guard and clean-up step it replaces | reviewer diffs the removed lines and finds each one's new home | 2026-12-29 | [review] |
+| CS-22 a refused or lost hand-over shows a reason or retries, never a blank | reviewer reads the fail-once test and its visible result (whether an empty or loading view hides a lost hand-over is not visible in the text) | 2026-12-31 | [review] |
 <!-- /rules -->
 
 ### Structure rules and the checks that hold them
