@@ -43,6 +43,13 @@ export class FakeDaemon implements DaemonPort {
   failWrite = false;
   /** Bots the gateway asked to follow (for change notices), in order. */
   followed: string[] = [];
+  /** The desktop's pinned bots and settled face colours (settings.json), as `look` reads them. */
+  look_: { pinned: string[]; colors: Record<string, { avatar: string; color: string }> } = { pinned: [], colors: {} };
+  /** Workers' last steps by `<botId>/<workerId>` (`lastStep`); a missing one has none. */
+  steps_ = new Map<string, string>();
+  /** Reads of waiting questions' lines (`lines`), and of workers' last steps (`lastStep`), in order. */
+  peeks: string[] = [];
+  stepReads: string[] = [];
   private slot = 0;
   private readonly outcomeListeners = new Set<(slot: string, outcome: DaemonFinal, movedFrom: string | null, print: string | null, createdAt: number | null) => void>();
   private readonly changeListeners = new Set<(bots: string[] | null) => void>();
@@ -58,6 +65,15 @@ export class FakeDaemon implements DaemonPort {
   async waiting() { return this.waiting_; }
   async chat(botId: string): Promise<DaemonChat> { await this.atGate(); return { messages: this.chats.get(botId) ?? [], running: null, live: [] }; }
   follow(botId: string): void { this.followed.push(botId); }
+  async look() { return this.look_; }
+  async lines(botId: string, ids: string[]): Promise<MessageView[]> {
+    this.peeks.push(botId);
+    return (this.chats.get(botId) ?? []).filter((message) => ids.includes(message.id));
+  }
+  async lastStep(botId: string, workerId: string): Promise<string | null> {
+    this.stepReads.push(`${botId}/${workerId}`);
+    return this.steps_.get(`${botId}/${workerId}`) ?? null;
+  }
 
   act(action: RemoteAction, stored: (slot: string) => void): Promise<DaemonOutcome> {
     if (this.failWrite) return Promise.reject(new Error("outbox write failed"));

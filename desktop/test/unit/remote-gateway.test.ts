@@ -200,6 +200,91 @@ describe("remote v1 gateway", () => {
     // The ones kept are the first ones, in their order.
     expect(list.bots.map((b) => b.id)).toEqual(daemon.bots_.slice(0, list.bots.length).map((b) => b.id));
   });
+
+  it("carries what the phone page shows: a waiting question with its options, pins and face colours, Maintainer, a worker's engine and last step", async () => {
+    const { gateway, device, daemon } = setup();
+    const row = (id: string, status: "running" | "completed", over: Record<string, unknown> = {}) => ({ id, title: `job ${id}`, status, head: "claude", startedAt: 1, endedAt: status === "running" ? null : 2, waitingOn: null, ...over });
+    daemon.bots_ = [
+      fakeBot("B0", "Main bot", { role: "main", avatar: "circle", lastActivity: "2026-12-16T10:00:00.000Z" } as never),
+      fakeBot("B1", "alpha", { avatar: "circle", maintainer: true, subagentRows: [row("w1", "running", { workerEngine: "codex" }), row("w2", "running"), row("w3", "completed")] } as never),
+      fakeBot("B2", "beta", { avatar: "square" }),
+    ];
+    // A held colour counts only while the bot keeps the shape it was settled on (avatars.ts heldBotColors).
+    daemon.look_ = { pinned: ["B2"], colors: { B1: { avatar: "circle", color: "#00A37A" }, B2: { avatar: "star", color: "#E040C8" } } };
+    daemon.steps_.set("B1/w1", `Read ${"x".repeat(300)}`);
+    daemon.chats.set("B1", [
+      line("q1", "Context first.\n\nWhich way?", { choices: [{ label: "Fast", detail: "quick", recommended: true, action: null }, { label: "Slow", detail: null, recommended: false, action: null }], chosen: null }),
+      line("a1", "Run tool?", { choices: [{ label: "Allow", detail: null, recommended: false, action: "allowOnce" }], approval: { tool: "Bash", expires: null } }),
+      line("g1", "Two things", { questions: [{ question: "Colour?", multiple: false, options: [{ label: "Red", detail: null, recommended: false, action: null }, { label: "Blue", detail: null, recommended: true, action: null }] }] }),
+    ]);
+    daemon.waiting_ = { items: [
+      { botId: "B1", messageId: "q1", text: "1. Fast / 2. Slow", at: "2026-12-16T09:00:00.000Z" },
+      { botId: "B1", messageId: "a1", text: "Run tool?" },
+      { botId: "B1", messageId: "g1", text: "1. Colour?" },
+      { botId: "B1", messageId: "gone", text: "An older question" },
+      { botId: "B2", messageId: null, text: "From memory.md" },
+    ], doing: {} };
+    type List = { bots: Array<Record<string, unknown> & { workers: Array<Record<string, unknown>> }>; waiting: Array<Record<string, unknown>> };
+    const list = resultOf(await gateway.call(device.id, "bots.list", {})) as List;
+    expect(list.bots.map((b) => [b.id, b.pinned, b.color, b.maintainer, b.lastAt])).toEqual([
+      ["B0", false, null, false, "2026-12-16T10:00:00.000Z"], ["B1", false, "#00A37A", true, null], ["B2", true, null, false, null],
+    ]);
+    const workers = list.bots[1]!.workers;
+    expect(workers.map((w) => [w.id, w.engine, w.step])).toEqual([["w1", "codex", `Read ${"x".repeat(195)}`], ["w2", "claude", null], ["w3", "claude", null]]);
+    // Only running workers' steps are read.
+    expect(daemon.stepReads.sort()).toEqual(["B1/w1", "B1/w2"]);
+    expect(list.waiting).toEqual([
+      { botId: "B1", messageId: "q1", text: "1. Fast / 2. Slow", at: "2026-12-16T09:00:00.000Z", answerable: true, question: "Which way?",
+        choices: [{ label: "Fast", detail: "quick", recommended: true }, { label: "Slow", detail: null, recommended: false }] },
+      // An approval is answered on the computer: no options go out for it.
+      { botId: "B1", messageId: "a1", text: "Run tool?", at: null, answerable: false },
+      { botId: "B1", messageId: "g1", text: "1. Colour?", at: null, answerable: true, question: "Two things",
+        questions: [{ question: "Colour?", options: [{ label: "Red", detail: null, recommended: false }, { label: "Blue", detail: null, recommended: true }] }] },
+      // Not among the lines botlingd holds: as before (its text, answered in the chat).
+      { botId: "B1", messageId: "gone", text: "An older question", at: null, answerable: true },
+      { botId: "B2", messageId: null, text: "From memory.md", at: null, answerable: false },
+    ]);
+    // One chat read per bot with questions; reading a question follows nothing (the 8 followed bots stay the devices').
+    expect(daemon.peeks).toEqual(["B1"]);
+    expect(daemon.followed).toEqual([]);
+    // Asked again: a question's options are kept (a line's options do not change); a new question is read.
+    await gateway.call(device.id, "bots.list", {});
+    expect(daemon.peeks).toEqual(["B1"]);
+    daemon.waiting_.items.push({ botId: "B2", messageId: "n1", text: "New?" });
+    await gateway.call(device.id, "bots.list", {});
+    expect(daemon.peeks).toEqual(["B1", "B2"]);
+    // botlingd failing these reads still gives the list (without the extras).
+    daemon.look = async () => { throw new Error("no settings"); };
+    daemon.lastStep = async () => { throw new Error("no worker"); };
+    const plain = resultOf(await gateway.call(device.id, "bots.list", {})) as List;
+    expect(plain.bots.map((b) => [b.pinned, b.color])).toEqual([[false, null], [false, null], [false, null]]);
+    expect(plain.bots[1]!.workers[0]!.step).toBeNull();
+  });
+
+  it("fits the largest list with options and steps into one frame: option details go first, then options from the last question up, running workers and every bot stay", async () => {
+    const { gateway, device, daemon } = setup();
+    const running = (b: number) => ({ id: `r${b}`, title: "工".repeat(400), status: "running", head: "claude", startedAt: 1, endedAt: null, waitingOn: null });
+    daemon.bots_ = Array.from({ length: 60 }, (_, b) => fakeBot(`B${b}`, `bot ${b}`, { subagentRows: [running(b)] } as never));
+    for (let b = 0; b < 60; b++) daemon.steps_.set(`B${b}/r${b}`, "步".repeat(400));
+    const choice = (i: number) => ({ label: "選".repeat(400), detail: "細".repeat(400), recommended: i === 0, action: null });
+    for (let i = 0; i < 30; i++) daemon.chats.set(`B${i}`, [line(`m${i}`, "問".repeat(2_000), { choices: Array.from({ length: 12 }, (_, c) => choice(c)), chosen: null })]);
+    daemon.waiting_ = { items: Array.from({ length: 30 }, (_, i) => ({ botId: `B${i}`, messageId: `m${i}`, text: "問".repeat(400) })), doing: {} };
+    type Choice = { label: string; detail: string | null };
+    type List = { bots: Array<{ id: string; workers: Array<{ id: string; step: string | null }> }>; waiting: Array<{ question?: string; choices?: Choice[] }>; cut?: boolean };
+    const list = resultOf(await gateway.call(device.id, "bots.list", {})) as List;
+    expect(Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result: list }))).toBeLessThanOrEqual(MAX_D_BYTES);
+    expect(list.cut).toBe(true);
+    expect(list.bots.map((b) => b.id)).toEqual(daemon.bots_.map((b) => b.id));
+    expect(list.bots.every((b, i) => b.workers.length === 1 && b.workers[0]!.step === "步".repeat(200) && i >= 0)).toBe(true);
+    expect(list.waiting).toHaveLength(30);
+    // Each sent text is cut to its length (question 400, label 200); no detail survives; options stay on the first ones.
+    const withChoices = list.waiting.filter((item) => item.choices);
+    expect(withChoices.length).toBeGreaterThan(0);
+    expect(withChoices.length).toBeLessThan(30);
+    expect(list.waiting.slice(0, withChoices.length).every((item) => item.choices && item.question?.length === 400)).toBe(true);
+    expect(list.waiting.slice(withChoices.length).every((item) => !item.choices && item.question === undefined)).toBe(true);
+    expect(withChoices.flatMap((item) => item.choices!).every((c) => c.detail === null && c.label.length === 200)).toBe(true);
+  });
 });
 
 describe("remote v1 change notices: following the bot an action is for", () => {

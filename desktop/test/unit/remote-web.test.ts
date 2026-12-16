@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RemoteApp, type AppDeps, type RemoteChat } from "../../web-remote/src/app";
+import { inline } from "../../web-remote/src/face";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
 import { HostConnection as LiveConnection, type ConnState } from "../../web-remote/src/client";
 import { localLock, MemoryKeyValue, PageStore, type KeyValue, type LockFn } from "../../web-remote/src/store";
@@ -79,6 +80,7 @@ interface MountOptions {
   pairings?: Pairing[]; fragment?: string; confirm?: (text: string) => boolean; auto?: (hostId: string) => ScriptedHost["auto"];
   readGapMs?: number; viewport?: AppDeps["viewport"]; frame?: AppDeps["frame"]; syncMs?: number; visible?: () => boolean;
   pair?: AppDeps["pair"];
+  now?: () => number;
 }
 
 function mount(kv: KeyValue = new MemoryKeyValue(), options: MountOptions = {}) {
@@ -91,6 +93,7 @@ function mount(kv: KeyValue = new MemoryKeyValue(), options: MountOptions = {}) 
     store, url: "ws://relay.test/ws", pair: options.pair ?? (async () => pairing), takeFragment: () => options.fragment ?? "", listGapMs: 0,
     readGapMs: options.readGapMs ?? 0, viewport: options.viewport ?? null, visible: options.visible ?? (() => true),
     ...(options.syncMs !== undefined ? { syncMs: options.syncMs } : {}),
+    ...(options.now ? { now: options.now } : {}),
     ...(options.frame ? { frame: options.frame } : {}),
     ...(options.confirm ? { confirm: options.confirm } : {}),
     connect: (p, connOptions) => {
@@ -685,6 +688,7 @@ describe("remote v1 page: an empty bot list and pairing again (first real phone,
     const { app, root } = mount(undefined, { auto: () => (op) => op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha")], waiting: [], cut: true } } : null });
     await app.loadHost(app.hosts.get("H1")!);
     app.tab = "progress";
+    app.progressAll = true;
     app.render();
     expect(root.querySelector(".pane-progress .list-cut")).not.toBeNull();
     expect(root.querySelector(".pane-progress .bot-name")?.textContent).toBe("alpha");
@@ -1136,6 +1140,7 @@ describe("remote v1 page: the first real iPhone's screenshots (2026-12-16)", () 
     };
     check(".pane-waiting .waiting-item .avatar");
     app.tab = "progress";
+    app.progressAll = true;
     app.render();
     check(".pane-progress .avatar");
     // An unknown or empty shape draws as the main bot's circle.
@@ -1162,5 +1167,214 @@ describe("remote v1 page: the first real iPhone's screenshots (2026-12-16)", () 
     expect([...body.querySelectorAll("code")].map((el) => el.textContent)).toEqual(["npm i", "**not bold**"]);
     expect([...body.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["check <b>it</b>"]);
     expect(body.querySelector("b")).toBeNull();
+    // Two bold runs on one line are two (a one-character run included), never one from the first ** to the last.
+    const two = document.createElement("div");
+    two.append(...inline("**1** of **3**"));
+    expect([...two.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["1", "3"]);
+  });
+});
+
+describe("remote v1 page: the redesign (design 2026-12-16)", () => {
+  const css = readFileSync(join(__dirname, "../../web-remote/remote.css"), "utf8");
+  const ask = (over: Record<string, unknown> = {}) => ({
+    botId: "B1", messageId: "q1", text: "1. Fast / 2. Slow", at: null, answerable: true, question: "Which way?",
+    choices: [{ label: "Fast", detail: null, recommended: true }, { label: "Slow", detail: "careful", recommended: false }], ...over,
+  });
+  const listOf = (bots: unknown[], waiting: unknown[]) => (op: string): CallResult | null => op === "bots.list" ? { ok: true, result: { bots, waiting } } : null;
+
+  it("a waiting card shows the question and one button per option, the recommended one marked; a tap picks, Send sends once, then it says sent; a bot's other questions fold", async () => {
+    const { app, root, host } = mount(undefined, { auto: () => listOf([bot("B1", "alpha")], [ask({ at: "2026-12-16T09:00:00.000Z" }), ask({ messageId: "q2", question: "And then?", at: "2026-12-16T08:00:00.000Z" })]) });
+    await app.loadHost(app.hosts.get("H1")!);
+    const card = () => root.querySelector<HTMLElement>(".pane-waiting .ask")!;
+    expect(card().querySelector(".ask-q")!.textContent).toBe("Which way?");
+    const choices = () => [...card().querySelectorAll<HTMLButtonElement>(".choice")];
+    expect(choices().map((c) => c.querySelector(".label")!.textContent)).toEqual(["Fast", "Slow"]);
+    expect(choices().map((c) => c.classList.contains("recommended"))).toEqual([true, false]);
+    expect(choices()[0]!.querySelector(".tag")?.textContent).toBe("Recommended");
+    // The bot's second question is folded under "1 more", and opens in place.
+    const second = () => [...root.querySelectorAll<HTMLElement>(".pane-waiting .ask")].find((el) => el.textContent?.includes("And then?"))!;
+    expect(second().hidden).toBe(true);
+    const more = card().querySelector<HTMLButtonElement>(".ask-more")!;
+    expect(more.textContent).toContain("1 more");
+    more.click();
+    expect(second().hidden).toBe(false);
+    // A tap only picks: nothing is sent and the chat does not open. Send sends the pick, once however often it is tapped.
+    expect(card().querySelector<HTMLButtonElement>(".answer")!.disabled).toBe(true);
+    choices()[1]!.click();
+    expect(host().ops("chat.choose")).toHaveLength(0);
+    expect(app.tab).toBe("waiting");
+    expect(choices()[1]!.classList.contains("picked")).toBe(true);
+    card().querySelector<HTMLButtonElement>(".answer")!.click();
+    card().querySelector<HTMLButtonElement>(".answer")?.click();
+    await flush();
+    expect(host().ops("chat.choose").map((item) => [item.args.botId, item.args.messageId, item.args.index])).toEqual([["B1", "q1", 1]]);
+    const sent = host().ops("chat.choose")[0]!;
+    sent.answer({ ok: true, result: { key: sent.args.key, state: "done" } });
+    await flush();
+    await flush();
+    expect(card().querySelector(".sent")?.textContent).toMatch(/Sent/);
+    expect(card().querySelector(".answer")).toBeNull();
+  });
+
+  it("a question group in a waiting card takes one pick per question; Send is ready once each has one", async () => {
+    const options = (a: string, b: string) => [{ label: a, detail: null, recommended: false }, { label: b, detail: null, recommended: false }];
+    const group = { botId: "B1", messageId: "g1", text: "1. Colour? 2. Size?", at: null, answerable: true, question: "Two things", questions: [{ question: "Colour?", options: options("Red", "Blue") }, { question: "Size?", options: options("S", "L") }] };
+    const { app, root, host } = mount(undefined, { auto: () => listOf([bot("B1", "alpha")], [group]) });
+    await app.loadHost(app.hosts.get("H1")!);
+    const card = () => root.querySelector<HTMLElement>(".pane-waiting .ask")!;
+    const option = (q: number, o: number) => card().querySelectorAll(".question")[q]!.querySelectorAll<HTMLButtonElement>(".choice")[o]!;
+    expect([...card().querySelectorAll(".q")].map((el) => el.textContent)).toEqual(["Colour?", "Size?"]);
+    option(0, 1).click();
+    expect(card().querySelector<HTMLButtonElement>(".answer")!.disabled).toBe(true);
+    option(1, 0).click();
+    card().querySelector<HTMLButtonElement>(".answer")!.click();
+    await flush();
+    expect(host().ops("chat.answer").map((item) => [item.args.messageId, item.args.picks])).toEqual([["g1", [1, 0]]]);
+  });
+
+  it("an older host (no question or options) still gives a card that opens the chat; what is answered on the computer, approvals too, goes last, folded", async () => {
+    const { app, root } = mount(undefined, { auto: () => (op) => op === "bots.list"
+      ? { ok: true, result: { bots: [bot("B1", "alpha", { approvals: 2 }), bot("B2", "beta")], waiting: [{ botId: "B2", messageId: null, text: "From memory", at: null, answerable: false }, waitingQ1] } } : defaultAuto(op) });
+    await app.loadHost(app.hosts.get("H1")!);
+    const pane = root.querySelector(".pane-waiting")!;
+    const cards = [...pane.querySelectorAll<HTMLElement>(".ask")];
+    expect(cards.map((card) => card.querySelector(".ask-q")!.textContent)).toEqual(["Which way?"]);
+    expect(cards[0]!.querySelector(".choice, .answer")).toBeNull();
+    const fold = pane.querySelector<HTMLDetailsElement>("details.elsewhere-fold")!;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary")!.textContent).toMatch(/3 to handle on the computer/);
+    expect([...pane.querySelectorAll(".ask, details.elsewhere-fold")].at(-1)).toBe(fold);
+    cards[0]!.click();
+    await flush();
+    expect([app.botId, app.tab]).toEqual(["B1", "chat"]);
+  });
+
+  it("one host button (name, state, ▾) replaces the two host rows; its menu lists every host with its state and count, switches, removes, and adds by a pasted link", async () => {
+    const h2: Pairing = { ...pairing, hostId: "H2", hostName: "Laptop", room: "q".repeat(43) };
+    const { app, root } = mount(undefined, { pairings: [pairing, h2], auto: (hostId) => listOf([bot("B1", "alpha")], hostId === "H1" ? [waitingQ1] : []) });
+    await app.loadHost(app.hosts.get("H1")!);
+    await app.loadHost(app.hosts.get("H2")!);
+    const chip = () => root.querySelector<HTMLButtonElement>(".top .host-chip")!;
+    expect(chip().textContent).toContain("Laptop");
+    expect(chip().querySelector(".dot.live")).not.toBeNull();
+    expect(root.querySelector(".side .hosts, .side .host")).toBeNull();
+    const menu = () => root.querySelector<HTMLElement>(".host-menu")!;
+    expect(menu().hidden).toBe(true);
+    chip().click();
+    expect(menu().hidden).toBe(false);
+    const rows = [...menu().querySelectorAll(".host")];
+    expect(rows.map((row) => row.querySelector(".host-label")!.textContent)).toEqual(["Laptop", "Studio"]);
+    expect(rows.map((row) => row.querySelector(".badge")?.textContent ?? null)).toEqual([null, "1"]);
+    expect(rows[0]!.textContent).toContain("Connected");
+    rows[1]!.querySelector<HTMLButtonElement>(".host-pick")!.click();
+    expect(app.hostId).toBe("H1");
+    expect(menu().hidden).toBe(true);
+    chip().click();
+    menu().querySelector<HTMLButtonElement>(".host-add")!.click();
+    expect(menu().querySelector<HTMLInputElement>(".pair-card .pair-paste")?.hidden).toBe(false);
+  });
+
+  it("the chat tab's bot list is the desktop's left column: Main bot, Maintainer, Pinned, bots with questions or work, the rest folded as Idle; search finds any", async () => {
+    const running = { id: "w1", title: "job", status: "running", startedAt: 0, endedAt: null, waiting: null, engine: "claude", step: null };
+    const bots = [
+      bot("I1", "idle one", { lastAt: "2026-12-16T01:00:00.000Z" }),
+      bot("W1", "working", { working: true, lastAt: "2026-12-16T05:00:00.000Z" }),
+      bot("Q1", "asks", { lastAt: "2026-12-16T02:00:00.000Z" }),
+      bot("P1", "pinned one", { pinned: true }),
+      bot("M1", "Maintainer", { maintainer: true, avatar: "diamond" }),
+      bot("R1", "runner", { workers: [running] }),
+      bot("MB", "Main bot", { role: "main", avatar: "square", color: "#00A37A" }),
+    ];
+    const { app, root } = mount(undefined, { auto: () => listOf(bots, [{ ...waitingQ1, botId: "Q1" }]) });
+    await app.loadHost(app.hosts.get("H1")!);
+    app.tab = "chat";
+    app.render();
+    const names = (selector: string) => [...root.querySelectorAll(`${selector} .bot .bot-name`)].map((el) => el.textContent);
+    expect(names(".pick .bot-group.top")).toEqual(["Main bot", "Maintainer"]);
+    expect(names(".pick .bot-group.pinned")).toEqual(["pinned one"]);
+    expect(names(".pick .bot-group.active")).toEqual(["asks", "working", "runner"]);
+    const idle = root.querySelector<HTMLDetailsElement>(".pick details.idle")!;
+    expect(idle.open).toBe(false);
+    expect(idle.querySelector("summary")!.textContent).toMatch(/Idle.*1 bot/);
+    expect(names(".pick details.idle")).toEqual(["idle one"]);
+    // The face in the colour the desktop settled; a running worker's count on its row.
+    expect(root.querySelector(".pick .bot-group.top .avatar svg g")!.getAttribute("fill")).toBe("#00A37A");
+    expect(root.querySelector(".pick [data-bot='R1'] .mini")?.textContent).toContain("1");
+    // Search: one list across the groups (Idle too); the field stays the same element while typing.
+    const search = root.querySelector<HTMLInputElement>(".pick .search-input")!;
+    search.focus();
+    search.value = "ONE";
+    search.dispatchEvent(new Event("input"));
+    expect(root.querySelector(".pick .search-input")).toBe(search);
+    expect(document.activeElement).toBe(search);
+    expect(names(".pick")).toEqual(["pinned one", "idle one"]);
+  });
+
+  it("Progress lists bots with running or stuck workers, one row per worker: title, last step (waiting in orange), engine icon, time so far; finished ones fold; All shows every bot; the tabs are icons with counts", async () => {
+    const now = Date.parse("2026-12-16T10:00:00.000Z");
+    const worker = (id: string, over: Record<string, unknown> = {}) => ({ id, title: `job ${id}`, status: "running", startedAt: now - 12 * 60_000, endedAt: null, waiting: null, engine: "claude", step: null, ...over });
+    const bots = [
+      bot("B1", "alpha", { workers: [worker("w0", { status: "completed", endedAt: now - 1_000, title: "old job" }), worker("w1", { step: "Read core/x.ts" }), worker("w2", { engine: "codex", waiting: "job 3649", startedAt: now - 62 * 60_000 })] }),
+      bot("B2", "beta"),
+      bot("B3", "stuck", { problem: "Merge blocked", workers: [worker("w9", { status: "completed", endedAt: now })] }),
+    ];
+    const { app, root } = mount(undefined, { now: () => now, auto: () => listOf(bots, []) });
+    await app.loadHost(app.hosts.get("H1")!);
+    app.tab = "progress";
+    app.render();
+    const cards = () => [...root.querySelectorAll(".pane-progress .pcard")];
+    expect(cards().map((card) => card.querySelector(".bot-name")!.textContent)).toEqual(["alpha", "stuck"]);
+    const rows = [...cards()[0]!.querySelectorAll(".wk")];
+    expect(rows.map((row) => row.querySelector(".wk-title")!.textContent)).toEqual(["job w1", "job w2"]);
+    expect(rows[0]!.querySelector(".wk-step")!.textContent).toBe("Read core/x.ts");
+    expect(rows[1]!.querySelector(".wk-step.waiting")!.textContent).toContain("job 3649");
+    expect(rows.map((row) => row.querySelector<SVGElement>(".eng")!.dataset.engine)).toEqual(["claude", "codex"]);
+    expect(rows.map((row) => row.querySelector(".elapsed")!.textContent)).toEqual(["12m", "1h 2m"]);
+    expect(cards()[0]!.querySelector(".fold summary")!.textContent).toMatch(/1 finished.*old job/);
+    expect(cards()[1]!.querySelector(".problem")!.textContent).toContain("Merge blocked");
+    const filter = root.querySelector<HTMLSelectElement>(".pane-progress select.sel")!;
+    filter.value = "all";
+    filter.dispatchEvent(new Event("change"));
+    expect(cards().map((card) => card.querySelector(".bot-name")!.textContent)).toEqual(["alpha", "beta", "stuck"]);
+    // Icons only, with counts: questions (blue) and running workers.
+    const tabs = [...root.querySelectorAll(".tabs .tab")];
+    expect(tabs.map((tab) => [tab.querySelector("svg") !== null, tab.querySelector(".tab-label"), tab.textContent])).toEqual([[true, null, ""], [true, null, ""], [true, null, "2"]]);
+  });
+
+  it("a chat reads like the desktop's: a 40 px face beside a bot's bubble, yours on the right in --user-bubble; the head has back, the bot, its state and a waiting pill; an option is picked, then sent", async () => {
+    const style = document.createElement("style");
+    style.textContent = css;
+    document.head.append(style);
+    try {
+      const lines = [
+        { id: "u1", role: "user", text: "mine", time: "", state: null, cut: false },
+        { id: "b1", role: "bot", text: "an answer", time: "", state: "done", cut: false },
+        chat.lines[0]!,
+      ];
+      const { app, root, host } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines } }
+        : op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha", { working: true })], waiting: [waitingQ1] } } : null });
+      await app.loadHost(app.hosts.get("H1")!);
+      app.openChat("B1");
+      await flush();
+      const head = root.querySelector(".top")!;
+      expect(head.querySelector(".host-chip")).toBeNull();
+      expect(head.querySelector(".back")).not.toBeNull();
+      expect(head.querySelector(".chat-who .bot-name")!.textContent).toBe("alpha");
+      expect(head.querySelector(".chat-state")!.textContent).toMatch(/Writing/);
+      expect(head.querySelector(".pill.wait")).not.toBeNull();
+      expect(getComputedStyle(root.querySelector("[data-line='b1'] .avatar")!).width).toBe("40px");
+      expect(root.querySelector("[data-line='u1'] .avatar")).toBeNull();
+      expect(css).toMatch(/--user-bubble:\s*#2B2B31/);
+      expect(css).toMatch(/\.line\.role-user \.bubble\s*\{[^}]*background:\s*var\(--user-bubble\)/);
+      // The bot name goes back to the bot list.
+      const line = () => root.querySelector("[data-line='q1']")!;
+      line().querySelectorAll<HTMLButtonElement>(".choice")[0]!.click();
+      expect(host().ops("chat.choose")).toHaveLength(0);
+      line().querySelector<HTMLButtonElement>(".answer")!.click();
+      await flush();
+      expect(host().ops("chat.choose").map((item) => item.args.index)).toEqual([0]);
+      head.querySelector<HTMLButtonElement>(".chat-who")!.click();
+      expect(app.botId).toBeNull();
+    } finally { style.remove(); }
   });
 });

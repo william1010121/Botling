@@ -8,7 +8,8 @@
 // Capability boundary, from the frames on the agent's own botlingd socket: its hello names device `remote-v1`; a bot
 // asked (from the device) to read the window's browser is told no window is attached, and botlingd never sends the
 // agent a `shell.*` (or `content.*`) frame; the agent only ever sends session frames (hello, sub, cmd, req, …) and only
-// three reads and three actions as commands; a device asking for `admin`, `content.*`, `shell.done`, raw `cmd`/`req` or
+// five reads (the bot list adds pins and colours, `settings.get`, and running workers' last steps, `subagent.view`)
+// and three actions as commands; a device asking for `admin`, `content.*`, `shell.done`, raw `cmd`/`req` or
 // stop gets `forbidden`, and one riding another op along in a read's or an action's arguments gets `bad_request`, with
 // nothing going to botlingd.
 // Then an agent stopped while an action is in flight (botlingd took it, its answer never came in): the restarted agent
@@ -87,8 +88,8 @@ function recordingDial(socketPath: string): { dial: Dial; inbound: string[]; out
   return { dial, inbound, outbound, commands, first };
 }
 
-/** The reads and actions the agent may ask botlingd for: three reads, three actions, nothing else. */
-const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer"]);
+/** The reads and actions the agent may ask botlingd for: five reads, three actions, nothing else. */
+const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer"]);
 
 /** What the agent may send botlingd: session frames only, never admin, content or shell answers. */
 const AGENT_SENDS = new Set(["hello", "sub", "unsub", "ack", "history", "live.resync", "cmd", "cancel", "req", "ping", "bye"]);
@@ -221,7 +222,7 @@ describe("remote v1 on a real botlingd", () => {
     expect(wire.inbound.filter((type) => type.startsWith("shell.") || type.startsWith("content."))).toEqual([]);
     expect(wire.outbound.filter((type) => !AGENT_SENDS.has(type))).toEqual([]);
     expect(wire.outbound[0]).toBe("hello");
-    // Every read and action the agent asked botlingd for, the whole run: the three reads and the actions the device sent.
+    // Every read and action the agent asked botlingd for, the whole run: the five reads and the actions the device sent.
     expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
     expect([...new Set(wire.commands.filter((command) => command.startsWith("cmd:")))].sort()).toEqual(["cmd:chat.choose", "cmd:chat.send"]);
 
