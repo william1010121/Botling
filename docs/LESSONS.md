@@ -227,7 +227,7 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
   put six botlingd tests over the 103-byte limit; the zsh fold hid a `shell()` regression on Linux; 12 macOS CI tests
   failed on socket length alone.
 - Tags: test, build
-- Status: open · days 3 of 3 (2026-11-19, 2026-11-26, 2026-12-16)
+- Status: proposed → CS-23 (2026-12-17) · days 3 (2026-11-19, 2026-11-26, 2026-12-16)
 - Evidence: 4 line(s) on 3 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
 
 ## L-025 · A workflow that repeats a step of `ci.yml` copies its environment, and a test compares the two
