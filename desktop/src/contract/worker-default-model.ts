@@ -5,6 +5,16 @@ type Engine = BotSettingsView["engines"][number];
 
 type Route = { engine: Engine; model: string | null; effort?: string | null };
 
+/** The worker route in effect for `coordinator`: this project's own override first, else the app's route for that coordinator. */
+export function effectiveWorkerRoute(
+  coordinator: Engine,
+  projectRoute: Route | null | undefined,
+  globalRoutes?: Partial<Record<Engine, Route>>,
+): Route | undefined {
+  if (projectRoute) return projectRoute;
+  return globalRoutes && Object.hasOwn(globalRoutes, coordinator) ? globalRoutes[coordinator] : undefined;
+}
+
 /** The app route is keyed by the dispatching head. Without one the worker stays on that head's engine. */
 export function defaultWorkerRoute(coordinator: Engine, route: Route | undefined): Route {
   return route ?? { engine: coordinator, model: null };

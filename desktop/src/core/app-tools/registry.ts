@@ -19,7 +19,7 @@ import {
 export type AppToolProvider = "claude" | "agy" | "codex";
 export type AppToolName = "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
   | "app_routines" | "app_monitor_start" | "app_monitor_status" | "app_monitor_cancel"
-  | HtmlVisualTool | "app_read" | "app_list_models" | "app_notify_owner" | "app_component_usage"
+  | HtmlVisualTool | "app_read" | "app_list_models" | "app_worker_default" | "app_notify_owner" | "app_component_usage"
   | "app_browser_tabs" | "app_browser_open" | "app_browser_requests" | "app_browser_extract"
   | "app_note_outline" | "app_note_read" | "app_note_search"
   | "app_note_edit" | "app_note_insert" | "app_note_delete" | "app_note_move" | "app_note_split" | "app_note_merge" | "app_note_branch";
@@ -122,6 +122,7 @@ const PARAMS = {
   branch: () => ({ type: "string", description: "A branch id (from app_note_outline)." }),
   keep: () => ({ type: "string", description: "op dissolve: the route id whose cells stay where the branch was." }),
   op: () => text,
+  clear: () => ({ type: "boolean" }),
 } satisfies Record<string, (options: AppToolOptions & { provider?: AppToolProvider }) => JsonSchema>;
 type ParamName = keyof typeof PARAMS;
 
@@ -209,6 +210,18 @@ const listModelsForm: ToolForm = {
   description: "Query the selected engine's current runtime model catalog for this account, and workerDefault: the model and effort a worker on that engine runs with when app_handoff names that engine but no model or effort (the user's setting). The user's default worker is what app_handoff runs when it omits engine, model and effort; name a model only when the user asked for one in this chat or in instructions the user saved, then choose by display name and pass its exact id as model with that engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
   params: ["engine"], required: ["engine"], satellites: PLACES_DESCRIPTION,
 };
+const workerDefaultForm: ToolForm = {
+  description: "Set or clear this project's default worker route (engine, optional model and effort) in this bot's own settings. " +
+    "Takes effect immediately for subsequent app_handoff calls that omit engine, model or effort, overriding the app's global default for this project only. " +
+    "Pass clear: true (alone) to remove the project override and fall back to the app's global default. " +
+    "Coordinator only; never modifies global settings, other bots, or permission modes.",
+  params: ["engine", "model", "effort", "clear"],
+  schemas: {
+    model: { type: "string", maxLength: 200, description: "Optional worker model id on that engine; omit to inherit that engine's worker/head default." },
+    effort: { type: "string", enum: [...EFFORT_LEVELS], description: "Optional reasoning effort (codex and agy do not accept max); omit to inherit." },
+    clear: { type: "boolean", description: "Set true (alone) to clear this project's override and fall back to the app's global default." },
+  },
+};
 
 /**
  * app_handoff's defaults rule, the same in every form (user decision 2026-12-15: the user's default worker is used unless
@@ -262,6 +275,7 @@ const APP_TOOLS: readonly AppToolDef[] = [
   { name: HTML_PREVIEW_TOOL, forms: { claude: htmlPreviewForm("claude"), codex: htmlPreviewForm("codex"), agy: htmlPreviewForm("agy") } },
   { name: HTML_RENDER_TOOL, forms: { claude: htmlRenderForm, codex: htmlRenderForm, agy: htmlRenderForm } },
   { name: "app_list_models", forms: { claude: listModelsForm, codex: listModelsForm, agy: listModelsForm } },
+  { name: "app_worker_default", forms: { claude: workerDefaultForm, codex: workerDefaultForm, agy: workerDefaultForm } },
   { name: "app_routines", forms: routinesForms() },
   { name: "app_monitor_start", forms: {
     codex: { description: "Coordinator only; workers must return command intent in their task report. Start one already authorized command in this bot workspace after an explicit Allow once card, including in auto mode. Supply command as shell text. This is a completion monitor, not a polling/line-event monitor. Returns monitor_id and awaitingApproval immediately; finish the turn without polling. The app queues app_monitor_result on success or nonzero failure with monitor_id, owner_session_id, exit_code and bounded output. No network or permission escalation. Never use to expand scope, bypass a denial or rerun interrupted work. Stop/cancel suppresses callbacks. Commands are not replayed on restart; unconfirmed executions become interrupted. Callback dispatch interrupted before acknowledgement is uncertain and never automatically duplicated; inspect status/owner thread.",
@@ -410,9 +424,12 @@ function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
 
 /** Which tools each provider's coordinator gets, in the order it lists them. */
 const PROVIDER_TOOLS: Record<AppToolProvider, readonly AppToolName[]> = {
-  claude: ["app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
-  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
-  codex: ["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
+  claude: [
+    "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default",
+    "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS,
+  ],
+  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
+  codex: ["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_worker_default", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
 };
 
 /** Check the coordinator inventory without building the tool schemas on every chat update. */

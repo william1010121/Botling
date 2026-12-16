@@ -18,7 +18,7 @@ import { ClaudeWorkerAdapter, type ClaudeWorkersOptions, ClaudeWorkers, DEFAULT_
 import { hostKind, type ApprovalAnswerer, type HostFacts, type StartupHost } from "../agent-registry";
 import type { BackgroundKind } from "../background-tasks";
 import type { Bot, Status } from "../bot";
-import { COMPONENT_USAGE_TOOL, LIST_MODELS_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
+import { COMPONENT_USAGE_TOOL, LIST_MODELS_TOOL, WORKER_DEFAULT_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
 import { HTML_PREVIEW_TOOL } from "../../contract/html-render";
 import { DEFAULT_REPORT_WRITER, RESEARCH_TICKETS_FOLDER } from "../../contract/research-tickets";
 import { isBrowserTool } from "../../browser-bot";
@@ -43,14 +43,12 @@ import { deliverWorkerReport } from "./worker-report";
 import { BotContext } from "./context";
 import { NO_LONGER_NEEDED, type AgentHead, type BotOptions, type SessionStart, type Turn } from "./types";
 import { subagentView } from "./view-functions";
-
 export class BotWorkers {
   private readonly routedTools: RoutedWorkerTools;
   constructor(private readonly host: Bot, private readonly ctx: BotContext = new BotContext(host)) {
     this.routedTools = new RoutedWorkerTools(host);
   }
 
-  // ---- Bridge: shared names forwarded to `BotContext` (one line each) ----
   private get options(): BotOptions { return this.ctx.options; }
   private get store(): BotStore { return this.ctx.store; }
   private get engine(): Engine { return this.ctx.engine; }
@@ -62,7 +60,6 @@ export class BotWorkers {
   private log(line: string) { this.ctx.log(line); }
   private emit(event: Event) { this.host.emit(event); }
 
-  // ---- Bridge: Bot-owned fields and methods forwarded to `host` (one line each) ----
   private get records() { return this.host.records; }
   private get headsSettings() { return this.host.headsSettings; }
   private get problem() { return this.host.problem; }
@@ -257,7 +254,7 @@ export class BotWorkers {
     const satellite = Satellites.adapterFor(coordinator, this.ctx);
     const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra, ...satellite.adapters],
       advertisedModel: (engine, id) => this.routedTools.advertised(engine, id),
-      workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
+      workerRoute: () => this.routedTools.activeRoute(coordinator),
       reportWriter: () => this.options.launch?.().reportWriter ?? DEFAULT_REPORT_WRITER,
       alternateWorkerDefaults: engine => alternateWorkerDefaults(engine, this.presets),
       workerPreset: engine => workerPreset(engine, this.presets),
@@ -402,8 +399,8 @@ export class BotWorkers {
    */
   async botTool(name: BotToolName, args: Record<string, unknown>, caller: ToolCaller = "coordinator"): Promise<unknown> {
     if (isTabTool(name)) return this.routedTools.tab(name, args, caller);
-    const route = () => this.options.launch?.().workerRoutes?.[this.engine];
-    if (name === LIST_MODELS_TOOL) return this.routedTools.models(args, caller, to => workerDefaultFor(this.engine, route(), to, workerPreset(to, this.presets)));
+    if (name === LIST_MODELS_TOOL) return this.routedTools.models(args, caller, to => workerDefaultFor(this.engine, this.routedTools.activeRoute(this.engine), to, workerPreset(to, this.presets)));
+    if (name === WORKER_DEFAULT_TOOL) return this.routedTools.setWorkerDefault(args, caller, to => workerPreset(to, this.presets));
     if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller });
     if (name === COMPONENT_USAGE_TOOL) return this.componentUsage(args, caller);
     if (name === HTML_PREVIEW_TOOL && caller === "worker") return this.workerPreview(args);

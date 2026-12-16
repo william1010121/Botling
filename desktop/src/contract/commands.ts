@@ -4,7 +4,7 @@ import { TabViewSource } from "./tabs";
 import { z } from "zod";
 import { ContractId, CARD_SAVE_LIMIT, FILE_DATA_LIMIT } from "./editor-card";
 import { BotId, Engine, AnswerTarget, MESSAGE_TEXT_LIMIT, QUESTION_OPTIONS_MAX, QUESTION_OPTION_INDEX } from "./views";
-import { SettingsChange, PluginName, Effort, ModelId } from "./views-settings";
+import { SettingsChange, PluginName, Effort, ModelId, WorkerRoute } from "./views-settings";
 import { SkillName } from "./skills";
 import { ExternalMcpHash, ExternalMcpName, ExternalMcpSource } from "./external-mcp";
 import { PEER_COMMANDS, PEER_COMMAND_TYPES } from "./peer";
@@ -490,6 +490,8 @@ const BASE_COMMANDS = [
     primary: Engine.nullable().optional(),
     /** An engine's own effort (null: back to the old single effort, else the engine's default); only the keys given change. */
     efforts: z.strictObject({ claude: Effort.nullable().optional(), codex: Effort.nullable().optional(), agy: Effort.nullable().optional() }).optional(),
+    /** Project-level default worker route override (null: clear and fall back to app global workerRoutes). */
+    workerRoute: WorkerRoute.nullable().optional(),
   }),
   /** Settings → Engines and models → "Apply to all bots": every bot's engines, models, effort and primary become the app's defaults. Needs `confirmed: true`, as the UI asks first. */
   z.strictObject({ type: z.literal("engineDefaults.applyAll"), confirmed: z.literal(true) }),

@@ -1,4 +1,4 @@
-import type { WorkerRoutes } from "../../desktop/src/contract/views-settings";
+import type { WorkerRoute, WorkerRoutes } from "../../desktop/src/contract/views-settings";
 
 /** Optional acknowledged desktop transport; the native 1.x bridge stays unchanged. */
 /** `uncertain`: no answer came and it could not be told whether it arrived (shown as unconfirmed, never as not sent). */
@@ -21,6 +21,7 @@ export interface ModelPreferences {
   subagentModel?: string | null; subagentEffort?: string | null; codexWorkers?: CodexWorkerSettings | null;
   agyWorkerModel?: string | null; agyWorkerEffort?: string | null;
   workerRoutes?: WorkerRoutes;
+  workerRoute?: WorkerRoute | null;
 }
 export type ModelChange = Partial<Pick<ModelPreferences, 'graphicMode' | 'model' | 'codexModel' | 'agyModel' | 'effort' | 'subagentModel' | 'subagentEffort' | 'codexWorkers' | 'agyWorkerModel' | 'agyWorkerEffort' | 'efforts'>>;
 export interface ModelCatalog { status: string; message: string; models: {id: string; name: string; isDefault: boolean; efforts: string[] | null}[] }

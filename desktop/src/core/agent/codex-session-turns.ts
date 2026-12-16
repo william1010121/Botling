@@ -20,7 +20,7 @@ import { movedTaskError, type WorkerInfo, type WorkerOwner, type WorkerSendResul
 import { type ComponentEditorAdapter } from "./component-editor";
 import { codexWorkerTools } from "./codex-types";
 import { HTML_PREVIEW_TOOL, isHtmlVisualTool } from "../../contract/html-render";
-import { isBotTool, LIST_MODELS_TOOL } from "../bot-tools";
+import { isBotTool, LIST_MODELS_TOOL, WORKER_DEFAULT_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import { workspaceRead } from "../app-tools/read";
 import { appRoutinesCall } from "../routines";
@@ -516,7 +516,7 @@ export class CodexSessionTurns {
       if (!allowed || this.stopped || this.finishing) return [{ kind: "write", value: reply({ error: "Inactive tab tool call." }, false) }];
       return [{ kind: "browser", rpcId, tool, args, worker }];
     }
-    if (tool && tool !== LIST_MODELS_TOOL && isBotTool(tool)) {
+    if (tool && tool !== LIST_MODELS_TOOL && tool !== WORKER_DEFAULT_TOOL && isBotTool(tool)) {
       // The bot tools (the user's browser pane, the Note): the coordinator's or a worker's call, answered by the bot.
       return [{ kind: "browser", rpcId, tool, args, ...(params.threadId !== this.threadId ? { worker: true } : {}) }];
     }
@@ -549,6 +549,13 @@ export class CodexSessionTurns {
       const turn = this.turn;
       if (!turn?.id || turn.interruptAsked || params.turnId !== turn.id) {
         return [{ kind: "write", value: reply({ error: "Model discovery requires the current Codex coordinator turn." }, false) }];
+      }
+      return [{ kind: "browser", rpcId, tool, args }];
+    }
+    if (tool === WORKER_DEFAULT_TOOL) {
+      const turn = this.turn;
+      if (!turn?.id || turn.interruptAsked || params.turnId !== turn.id) {
+        return [{ kind: "write", value: reply({ error: "Setting the project worker default requires the current Codex coordinator turn." }, false) }];
       }
       return [{ kind: "browser", rpcId, tool, args }];
     }

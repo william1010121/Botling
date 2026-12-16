@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import { collaborationChanged } from "../prompt-arch/notes";
 import { ContractError, type BotSettingsView, type ResultOf } from "../../contract";
+import { WorkerRoute } from "../../contract/views-settings";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
 import { verifyAcpRuntime } from "../agent/agy-acp-verify";
 import type { Bot } from "../bot";
@@ -112,10 +113,11 @@ export class BotSettings {
   }
 
   /** Its own choices in bot.json (1.x's `model`, `effort`, `subagentModel`, `codexWorkers`). */
-  choices(): { model: string | null; effort: string | null; efforts: EngineEfforts; subagentModel: string | null; subagentEffort: string | null; codexWorkers: { model: string | null; effort: string | null; fast: boolean | null } | null; agyWorkerModel: string | null; agyWorkerEffort: string | null } {
+  choices(): { model: string | null; effort: string | null; efforts: EngineEfforts; subagentModel: string | null; subagentEffort: string | null; codexWorkers: { model: string | null; effort: string | null; fast: boolean | null } | null; agyWorkerModel: string | null; agyWorkerEffort: string | null; workerRoute: WorkerRoute | null } {
     const settings = this.store.loadSettings();
     const pick = (value: unknown, list: readonly string[]) => (typeof value === "string" && list.includes(value) ? value : null);
     const workers = codexWorkerDefaults(settings.codexWorkers);
+    const parsedRoute = WorkerRoute.safeParse(settings.workerRoute);
     return {
       model: typeof settings.model === "string" ? settings.model : null,
       effort: pick(settings.effort, ["low", "medium", "high", "xhigh", "max"]),
@@ -128,6 +130,7 @@ export class BotSettings {
       // Antigravity workers' own model and effort; none: the same as its Antigravity head (agy-workers.ts).
       agyWorkerModel: typeof settings.agyWorkerModel === "string" && settings.agyWorkerModel.trim() ? settings.agyWorkerModel.trim() : null,
       agyWorkerEffort: pick(settings.agyWorkerEffort, EFFORTS_BY_ENGINE.agy),
+      workerRoute: parsedRoute.success ? parsedRoute.data : null,
     };
   }
 
@@ -196,6 +199,7 @@ export class BotSettings {
     const workerRoutes = owner.options.launch?.().workerRoutes;
     return {
       ...(workerRoutes ? { workerRoutes } : {}),
+      ...(choices.workerRoute ? { workerRoute: choices.workerRoute } : {}),
       graphicMode: owner.settings.graphicMode,
       botId: owner.id, engines: [...owner.headsSettings.engines] as Engine[],
       primary: owner.headsSettings.answerWith && owner.headsSettings.answerWith !== "both" ? owner.headsSettings.answerWith : null,
@@ -209,7 +213,7 @@ export class BotSettings {
   }
 
   /** Changes its own choices; a head already running keeps its own until it next wakes. */
-  configure(change: { graphicMode?: boolean; codexWorkerFast?: boolean | null; agyModel?: string | null; agyWorkerModel?: string | null; agyWorkerEffort?: string | null; codexWorkers?: { model: string | null; effort: string | null; fast: boolean | null } | null; model?: string | null; effort?: string | null; subagentModel?: string | null; subagentEffort?: string | null; codexModel?: string | null; primary?: Engine | null; efforts?: Partial<Record<Engine, string | null>> }): BotSettingsView {
+  configure(change: { graphicMode?: boolean; codexWorkerFast?: boolean | null; agyModel?: string | null; agyWorkerModel?: string | null; agyWorkerEffort?: string | null; codexWorkers?: { model: string | null; effort: string | null; fast: boolean | null } | null; model?: string | null; effort?: string | null; subagentModel?: string | null; subagentEffort?: string | null; codexModel?: string | null; primary?: Engine | null; efforts?: Partial<Record<Engine, string | null>>; workerRoute?: WorkerRoute | null }): BotSettingsView {
     const owner = this.owner;
     if (owner.readOnly) throw new ContractError("conflict", owner.problem ?? "Read-only.");
     const before = owner.settingsView();
@@ -235,6 +239,10 @@ export class BotSettings {
     // The subagents' effort is read when each worker starts: nothing to restart.
     if (change.subagentEffort && !(EFFORTS_BY_ENGINE.claude as readonly string[]).includes(change.subagentEffort)) throw new ContractError("bad_request", `Claude has no ${change.subagentEffort} effort.`);
     if (change.agyWorkerEffort && !(EFFORTS_BY_ENGINE.agy as readonly string[]).includes(change.agyWorkerEffort)) throw new ContractError("bad_request", `Antigravity has no ${change.agyWorkerEffort} effort.`);
+    if (change.workerRoute !== undefined && change.workerRoute !== null) {
+      const parsedRoute = WorkerRoute.safeParse(change.workerRoute);
+      if (!parsedRoute.success) throw new ContractError("bad_request", "Invalid project worker route.");
+    }
     if (change.graphicMode !== undefined) owner.settings.setGraphicMode(change.graphicMode);
     // The Antigravity workers' model and effort are read when each worker starts, and the Codex workers' choice at a
     // Codex head's next wake (as the app's own Codex workers setting): nothing to restart.
@@ -243,6 +251,7 @@ export class BotSettings {
     }
     if (change.codexWorkerFast !== undefined) this.saveWorkerFast(owner.store, change.codexWorkerFast);
     if (change.codexWorkers !== undefined) owner.store.saveSetting("codexWorkers", change.codexWorkers ? codexWorkersJSON(change.codexWorkers) : undefined);
+    if (change.workerRoute !== undefined) owner.store.saveSetting("workerRoute", change.workerRoute ? WorkerRoute.parse(change.workerRoute) : undefined);
     if (change.codexModel !== undefined) {
       owner.headsSettings.codexModel = change.codexModel ?? null;
       owner.settings.saveHeads();

@@ -11,10 +11,11 @@ export type { ToolCaller } from "./note-tools";
 /** A coordinator reads one component's whole usage when it needs it (bot.ts `componentUsage`); workers never get it. */
 export const COMPONENT_USAGE_TOOL = "app_component_usage";
 export const LIST_MODELS_TOOL = "app_list_models";
+export const WORKER_DEFAULT_TOOL = "app_worker_default";
 export type BotToolName = TabToolName
-  | HtmlVisualTool | typeof LIST_MODELS_TOOL | BrowserToolName | NoteToolName | typeof COMPONENT_USAGE_TOOL;
+  | HtmlVisualTool | typeof LIST_MODELS_TOOL | typeof WORKER_DEFAULT_TOOL | BrowserToolName | NoteToolName | typeof COMPONENT_USAGE_TOOL;
 export const isBotTool = (name: string): name is BotToolName =>
   isTabTool(name) || isBrowserTool(name) || isNoteTool(name) ||
-  name === COMPONENT_USAGE_TOOL || name === LIST_MODELS_TOOL || isHtmlVisualTool(name);
+  name === COMPONENT_USAGE_TOOL || name === LIST_MODELS_TOOL || name === WORKER_DEFAULT_TOOL || isHtmlVisualTool(name);
 /** Runs one bot tool call (bot.ts `botTool`); `caller` defaults to the coordinator. */
 export type BotToolRunner = (name: BotToolName, args: Record<string, unknown>, caller?: ToolCaller) => Promise<unknown>;

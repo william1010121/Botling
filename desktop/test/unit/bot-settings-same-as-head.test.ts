@@ -116,3 +116,45 @@ it.each([
     expect(codex.querySelector<HTMLSelectElement>(`select[aria-label="Codex ${lang === "en" ? "workers' model" : "Worker 模型"}"]`)?.value).toBe("gpt-6.2-sol");
   } finally { await act(async () => root.unmount()); host.remove(); setReactActEnvironment(false); }
 });
+
+it("shows a project workerRoute override over global workerRoutes and clears it back to global defaults", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  setReactActEnvironment(true);
+  let botPrefs = view({
+    engines: ["claude"],
+    workerRoute: { engine: "codex", model: "gpt-5.3-codex", effort: "high" },
+  });
+  const changes: unknown[] = [];
+  const client = fakeClient(async (command) => {
+    if (command.type === "bot.settings") return botPrefs;
+    if (command.type === "bot.configure") {
+      changes.push(command);
+      botPrefs = { ...botPrefs, workerRoute: command.workerRoute === null ? undefined : botPrefs.workerRoute };
+      return botPrefs;
+    }
+    return { status: "ready", source: "test", models: [] };
+  });
+  try {
+    await act(async () => root.render(createElement(BotSettings, {
+      bot,
+      client,
+      settings: settingsView({ workerRoutes: { claude: { engine: "agy", model: "gemini-4-flash", effort: "low" } } }),
+    })));
+    const claude = host.querySelector('section.bot-engine[aria-label="Claude"]')!;
+    const summary = claude.querySelector(".bot-worker-route")!;
+    expect(summary.textContent).toContain("gpt-5.3-codex");
+    expect(summary.textContent).toContain("High effort");
+    expect(summary.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Codex");
+    const clearBtn = summary.querySelector<HTMLButtonElement>("button.settings-link")!;
+    expect(clearBtn).toBeTruthy();
+    await act(async () => { clearBtn.click(); });
+    expect(changes).toEqual([{ type: "bot.configure", botId: bot.id, workerRoute: null }]);
+    expect(claude.querySelector(".bot-worker-route")?.textContent).toContain("gemini-4-flash");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    setReactActEnvironment(false);
+  }
+});

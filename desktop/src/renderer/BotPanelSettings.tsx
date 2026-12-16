@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from "react";
 import type { BotSettingsView, BotView, SettingsView } from "../contract";
 import { CLAUDE_MODEL_HINT } from "../contract/claude-model";
-import { defaultWorkerModel } from "../contract/worker-default-model";
+import { defaultWorkerModel, effectiveWorkerRoute } from "../contract/worker-default-model";
 import type { Client } from "./client";
 import { ModelPicker, useModelDiscovery } from "./ModelPicker";
 import { BotSkills } from "./BotSkills";
@@ -31,7 +31,8 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
   const settings = appSettings ?? (fetched?.engineDefaults ? fetched : null);
   const engines = view?.engines ?? bot.heads;
   const routes = settings ? settings.workerRoutes : view?.workerRoutes;
-  const discovers = (engine: EngineId) => engines.includes(engine) || engines.some((head) => routes?.[head]?.engine === engine);
+  const routeFor = (head: EngineId) => effectiveWorkerRoute(head, view?.workerRoute, routes);
+  const discovers = (engine: EngineId) => engines.includes(engine) || engines.some((head) => routeFor(head)?.engine === engine);
   const discovery = {
     claude: useModelDiscovery(client, bot.id, "claude", discovers("claude")),
     codex: useModelDiscovery(client, bot.id, "codex", discovers("codex")),
@@ -116,10 +117,10 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
       {view.engines.map((engine) => {
         const rows = engineChoices(view, settings, engine);
         const own = rows.some((row) => row.own);
-        const route = routes?.[engine];
+        const route = routeFor(engine);
         const worker = defaultWorkerModel(engine, route, view);
         const crossEngine = worker.engine !== engine;
-        const routedModel = crossEngine || !!route?.model;
+        const routedModel = crossEngine || !!route?.model || !!view.workerRoute;
         const engineName = ENGINE_NAMES[engine];
         const disclosed = rows.filter((row) => routedModel && (
           row.field === "workerModel" || (crossEngine || !!route?.effort) && row.field === "workerEffort"
@@ -149,6 +150,8 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
                       <strong>{workerName}</strong>
                       <span className="settings-hint">· {words.routing}</span>
                       {route?.effort && <span className="settings-hint">· {words.routedEffort(choiceLabel(worker.engine, "workerEffort", route.effort, lang))}</span>}
+                      {view.workerRoute && <span className="settings-tag">{words.override}</span>}
+                      {view.workerRoute && <button type="button" className="settings-link" onClick={() => configure({ workerRoute: null })}>{words.useDefaults}</button>}
                     </span>
                     <details className="bot-worker-engine-options">
                       <summary>{label}{hasOverride && <span className="settings-tag">{words.override}</span>}</summary>

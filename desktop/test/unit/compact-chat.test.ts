@@ -225,6 +225,21 @@ describe("the ⚙ popover", () => {
     expect(panel().querySelector<HTMLSelectElement>('[data-field="claude.workers.model"]')?.value).toBe("sonnet");
   });
 
+  it("prefers project workerRoute over global workerRoutes in the dispatch summary", async () => {
+    setLanguage("zh-Hant");
+    const modelCatalog = vi.fn<NonNullable<ComposerHost["modelCatalog"]>>(async (_bot, engine) => engine === "codex"
+      ? { ...catalog(), models: [{ id: "gpt-5.3-codex", name: "GPT-5.3 Codex", isDefault: false, efforts: null }] }
+      : catalog());
+    const { panel } = await popover({ modelCatalog }, settings({
+      engines: ["claude"],
+      workerRoutes: { claude: { engine: "agy", model: "gemini-4-flash", effort: "low" } },
+      workerRoute: { engine: "codex", model: "gpt-5.3-codex", effort: "high" },
+    }));
+    expect(modelCatalog.mock.calls).toEqual([["B", "claude"], ["B", "codex"]]);
+    expect(panel().querySelector(".session-status")?.textContent).toContain("預設（GPT-5.3 Codex）");
+    expect(panel().querySelector('.session-status [role="img"]')?.getAttribute("aria-label")).toBe("Codex");
+  });
+
   it("shows the button only where the app can read and write the bot's settings", () => {
     const session = new SessionSettings(document.createElement("div"));
     setComposerHost(null);

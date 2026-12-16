@@ -414,6 +414,8 @@ export const BotSettingsView = z.strictObject({
   agyWorkerEffort: Effort.nullable().optional(),
   /** App dispatch defaults by coordinating engine, independent of the bot's per-engine worker preferences. */
   workerRoutes: WorkerRoutes.optional(),
+  /** Project-level default worker route override in bot.json; null or absent falls back to global workerRoutes. */
+  workerRoute: WorkerRoute.nullable().optional(),
 });
 export type BotSettingsView = z.infer<typeof BotSettingsView>;
 

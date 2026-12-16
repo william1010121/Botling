@@ -1,12 +1,14 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BotSettingsView, Command, type WorkerRoute } from "../../src/contract";
+import { BotSettingsView, Command } from "../../src/contract";
+import type { WorkerRoute } from "../../src/contract/views-settings";
 import { defaultWorkerModel, effectiveWorkerRoute, workerDefaultFor } from "../../src/contract/worker-default-model";
 import { AgyMcpBridge } from "../../src/core/agent/agy-mcp";
-import { CodexSession, WORKER_TOOLS, type CodexConfig } from "../../src/core/agent/codex";
+import { CodexSession, WORKER_TOOLS, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
 import { appTools, workerAppTools } from "../../src/core/app-tools/registry";
 import { Bot } from "../../src/core/bot";
+import type { HeadConfig } from "../../src/core/agent/head";
 import { isBotTool, WORKER_DEFAULT_TOOL } from "../../src/core/bot-tools";
 import { ProcessLedger } from "../../src/core/process/ledger";
 import { mainProfile, type BotProfile } from "../../src/core/store/workspace";
@@ -14,6 +16,24 @@ import {
   WorkerCore, type CoordinatorPort, type RunHandle, type WorkerAdapter, type WorkerAdapterKind, type WorkerLedgerRecord, type WorkerStore,
 } from "../../src/core/worker-core";
 import { tempDir } from "../helpers";
+import { fake } from "../helpers/typed-fakes";
+
+interface WorkerDefaultReceipt {
+  changed: boolean;
+  before: WorkerRoute | null;
+  after: WorkerRoute | null;
+  effectiveDefault: { engine: string; model: string | null; effort: string | null };
+  usesGlobalDefault: boolean;
+}
+
+type WriteOut = Extract<CodexOutput, { kind: "write" }>;
+
+function findWrite(outputs: CodexOutput[], method?: string): Record<string, unknown> {
+  const found = outputs.find((item): item is WriteOut =>
+    item.kind === "write" && (!method || (item.value as Record<string, unknown>).method === method));
+  if (!found) throw new Error(`Expected write output${method ? ` (${method})` : ""}`);
+  return found.value as Record<string, unknown>;
+}
 
 function makeBot(over: {
   profile?: Partial<BotProfile>;
@@ -34,9 +54,10 @@ function makeBot(over: {
     storeDir,
     ...over.profile,
   };
-  const bot = new Bot(profile, {
+  const bot = new Bot({
+    profile,
     ledger: new ProcessLedger(join(dir, "pids.json")),
-    headConfig: () => ({ command: "claude", cwd: folder, sessionId: "s", resume: false, systemPrompt: "" } as any),
+    headConfig: () => fake<HeadConfig>({ command: "claude", cwd: folder, sessionId: "s", resume: false, systemPrompt: "" }),
     launch: () => ({ subagentHourCache: false, ...(over.launch?.() ?? {}) }),
   });
   return { dir, folder, storeDir, profile, bot, settingsFile: join(storeDir, "bot.json") };
@@ -128,7 +149,8 @@ describe("app_worker_default tool registration & three-engine routing", () => {
         type: "object",
         additionalProperties: false,
       });
-      expect((coordTool!.inputSchema as any).properties).not.toHaveProperty("botId");
+      const props = coordTool!.inputSchema.properties as Record<string, unknown>;
+      expect(props).not.toHaveProperty("botId");
       schemas.push(JSON.stringify(coordTool!.inputSchema));
       expect(workerAppTools(engine).some(tool => tool.name === "app_worker_default")).toBe(false);
     }
@@ -149,12 +171,10 @@ describe("app_worker_default tool registration & three-engine routing", () => {
     };
     const session = new CodexSession(config);
     session.start();
-    const afterInit = session.receive(JSON.stringify({ id: 1, result: {} }));
-    const threadStart = afterInit.find(item => item.kind === "write" && (item.value as any).method === "thread/start") as any;
-    expect(threadStart).toBeDefined();
-    session.receive(JSON.stringify({ id: threadStart.value.id, result: { thread: { id: "coord-thread" } } }));
-    const turnStart = session.send("set default worker").find(item => item.kind === "write" && (item.value as any).method === "turn/start") as any;
-    session.receive(JSON.stringify({ id: turnStart.value.id, result: { turn: { id: "turn-1" } } }));
+    const threadStart = findWrite(session.receive(JSON.stringify({ id: 1, result: {} })), "thread/start");
+    session.receive(JSON.stringify({ id: threadStart.id, result: { thread: { id: "coord-thread" } } }));
+    const turnStart = findWrite(session.send("set default worker"), "turn/start");
+    session.receive(JSON.stringify({ id: turnStart.id, result: { turn: { id: "turn-1" } } }));
 
     const call = (threadId: string, turnId: string, args: Record<string, unknown> = { engine: "codex" }) =>
       JSON.stringify({ id: 99, method: "item/tool/call", params: { threadId, turnId, callId: "c1", tool: "app_worker_default", arguments: args } });
@@ -165,26 +185,22 @@ describe("app_worker_default tool registration & three-engine routing", () => {
     ]);
 
     // Wrong turnId -> refused
-    const wrongTurn = session.receive(call("coord-thread", "turn-other"));
-    expect(wrongTurn).toEqual([expect.objectContaining({ kind: "write" })]);
-    expect((wrongTurn[0] as any).value.result.success).toBe(false);
+    const wrongTurn = findWrite(session.receive(call("coord-thread", "turn-other")));
+    expect((wrongTurn.result as { success: boolean }).success).toBe(false);
 
     // Worker threadId -> refused
-    const foreignThread = session.receive(call("worker-thread", "turn-1"));
-    expect(foreignThread).toEqual([expect.objectContaining({ kind: "write" })]);
-    expect((foreignThread[0] as any).value.result.success).toBe(false);
+    const foreignThread = findWrite(session.receive(call("worker-thread", "turn-1")));
+    expect((foreignThread.result as { success: boolean }).success).toBe(false);
 
     // Standalone worker session -> refused
     const workerSession = new CodexSession({ ...config, workerNotify: () => ({ ok: true }) });
     workerSession.start();
-    const wInit = workerSession.receive(JSON.stringify({ id: 1, result: {} }));
-    const wThread = wInit.find(item => item.kind === "write" && (item.value as any).method === "thread/start") as any;
-    workerSession.receive(JSON.stringify({ id: wThread.value.id, result: { thread: { id: "w-thread" } } }));
-    const wTurn = workerSession.send("work").find(item => item.kind === "write" && (item.value as any).method === "turn/start") as any;
-    workerSession.receive(JSON.stringify({ id: wTurn.value.id, result: { turn: { id: "w-turn" } } }));
-    const wRes = workerSession.receive(call("w-thread", "w-turn"));
-    expect(wRes).toEqual([expect.objectContaining({ kind: "write" })]);
-    expect((wRes[0] as any).value.result.success).toBe(false);
+    const wThread = findWrite(workerSession.receive(JSON.stringify({ id: 1, result: {} })), "thread/start");
+    workerSession.receive(JSON.stringify({ id: wThread.id, result: { thread: { id: "w-thread" } } }));
+    const wTurn = findWrite(workerSession.send("work"), "turn/start");
+    workerSession.receive(JSON.stringify({ id: wTurn.id, result: { turn: { id: "w-turn" } } }));
+    const wRes = findWrite(workerSession.receive(call("w-thread", "w-turn")));
+    expect((wRes.result as { success: boolean }).success).toBe(false);
   });
 
   it("AgyMcpBridge exposes app_worker_default to coordinators and refuses workers", async () => {
@@ -206,7 +222,7 @@ describe("app_worker_default behavior, persistence, handoff receipt, and guards"
     const { bot, settingsFile } = makeBot({ launch: () => ({ workerRoutes: globalRoutes }) });
 
     // Set project override
-    const first = await bot.botTool("app_worker_default", { engine: "codex", model: "gpt-5.3-codex", effort: "high" }, "coordinator") as any;
+    const first = await bot.botTool("app_worker_default", { engine: "codex", model: "gpt-5.3-codex", effort: "high" }, "coordinator") as WorkerDefaultReceipt;
     expect(first).toEqual({
       changed: true,
       before: null,
@@ -223,12 +239,12 @@ describe("app_worker_default behavior, persistence, handoff receipt, and guards"
     expect(dividers1[0]!.text).toContain("high");
 
     // Idempotent replay: no duplicate divider
-    const replay = await bot.botTool("app_worker_default", { engine: "codex", model: "gpt-5.3-codex", effort: "high" }, "coordinator") as any;
+    const replay = await bot.botTool("app_worker_default", { engine: "codex", model: "gpt-5.3-codex", effort: "high" }, "coordinator") as WorkerDefaultReceipt;
     expect(replay).toMatchObject({ changed: false, before: first.after, after: first.after, usesGlobalDefault: false });
     expect(bot.records.filter(r => r.role === "divider")).toHaveLength(1);
 
     // Clear back to global default
-    const cleared = await bot.botTool("app_worker_default", { clear: true }, "coordinator") as any;
+    const cleared = await bot.botTool("app_worker_default", { clear: true }, "coordinator") as WorkerDefaultReceipt;
     expect(cleared).toEqual({
       changed: true,
       before: { engine: "codex", model: "gpt-5.3-codex", effort: "high" },
@@ -241,7 +257,7 @@ describe("app_worker_default behavior, persistence, handoff receipt, and guards"
     expect(bot.records.filter(r => r.role === "divider")).toHaveLength(2);
 
     // Idempotent clear replay: no duplicate divider
-    const clearReplay = await bot.botTool("app_worker_default", { clear: true }, "coordinator") as any;
+    const clearReplay = await bot.botTool("app_worker_default", { clear: true }, "coordinator") as WorkerDefaultReceipt;
     expect(clearReplay).toMatchObject({ changed: false, before: null, after: null, usesGlobalDefault: true });
     expect(bot.records.filter(r => r.role === "divider")).toHaveLength(2);
   });
@@ -287,13 +303,13 @@ describe("app_worker_default behavior, persistence, handoff receipt, and guards"
 
     // 2. Plugin turn refused
     const p = makeBot();
-    (p.bot as any).turn = { id: "t1", plugin: "some.plugin", open: true };
+    p.bot.turn = fake<NonNullable<Bot["turn"]>>({ id: "t1", plugin: "some.plugin", open: true });
     await expect(p.bot.botTool("app_worker_default", { engine: "codex" }, "coordinator")).rejects.toThrow(/plugin/i);
     expect(existsSync(p.settingsFile)).toBe(false);
 
     // 3. Shutting down refused
     const s = makeBot();
-    (s.bot as any).shuttingDown = true;
+    s.bot.shuttingDown = true;
     await expect(s.bot.botTool("app_worker_default", { engine: "codex" }, "coordinator")).rejects.toThrow(/stopping/i);
     expect(existsSync(s.settingsFile)).toBe(false);
 
@@ -303,7 +319,7 @@ describe("app_worker_default behavior, persistence, handoff receipt, and guards"
     expect(existsSync(ro.settingsFile)).toBe(false);
 
     // 5. Tab-bound bot refused
-    const tab = makeBot({ profile: { tab: { kind: "view", plugin: "demo", view: "v1" } as any } });
+    const tab = makeBot({ profile: { tab: fake<NonNullable<BotProfile["tab"]>>({ owner: "b", tabId: "t1" }) } });
     await expect(tab.bot.botTool("app_worker_default", { engine: "codex" }, "coordinator")).rejects.toThrow(/tab/i);
     expect(existsSync(tab.settingsFile)).toBe(false);
 
@@ -343,14 +359,14 @@ describe("app_worker_default behavior, persistence, handoff receipt, and guards"
     for (const input of badInputs) {
       await expect(bot.botTool("app_worker_default", input, "coordinator")).rejects.toThrow();
     }
-    await expect(bot.botTool("app_worker_default", null as any, "coordinator")).rejects.toThrow();
+    await expect(bot.botTool("app_worker_default", null as never, "coordinator")).rejects.toThrow();
     expect(existsSync(settingsFile)).toBe(false);
     expect(bot.records.filter(r => r.role === "divider")).toHaveLength(0);
 
     // Valid claude max effort and max-length (200 chars) model id (CS-10)
     const maxModel = "claude-" + "x".repeat(193);
     expect(maxModel.length).toBe(200);
-    const ok = await bot.botTool("app_worker_default", { engine: "claude", model: maxModel, effort: "max" }, "coordinator") as any;
+    const ok = await bot.botTool("app_worker_default", { engine: "claude", model: maxModel, effort: "max" }, "coordinator") as WorkerDefaultReceipt;
     expect(ok.after).toEqual({ engine: "claude", model: maxModel, effort: "max" });
   });
 });
