@@ -93,6 +93,8 @@ export async function mountPage(options: PageOptions = {}): Promise<MountedPage>
     getView: () => view, getChatView: () => view,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     subscribeChat: () => () => {}, showBoard: () => {}, select: async () => {}, chatPane: () => backingStore.chatPane(),
+    // What App.tsx reads for the rail's selected row (WorkspaceStore.selected: the wanted bot, else the chat on screen).
+    get selected() { return view.chat?.botId; },
   } as unknown as WorkspaceStore;
   const sent: MountedPage["sent"] = [];
   const calls: unknown[][] = [];
