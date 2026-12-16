@@ -1,8 +1,9 @@
 import { post } from "./bridge";
 import { componentElement, placeholderHeight, rememberedHeight, whenNear } from "./component-frames";
 import { t } from "./i18n";
-import { iconButton } from "./inline-card";
+import { icon, iconButton } from "./inline-card";
 import { inlineVisualKeys } from "./inline-visual-frame";
+import { createCopyButton } from "./markdown-cards";
 import { openReportBox } from "./report-box";
 import type { ComponentInfo, MessageView } from "./types";
 
@@ -111,7 +112,14 @@ function expandHtml(label: string, mount: () => HTMLElement | null): void {
   dialog.showModal();
 }
 
-function showHtml(card: HTMLElement, name: string, info: ComponentInfo, key: string, title: string, html: string | null, bad: (() => HTMLButtonElement) | null): void {
+/** Copies the card's render id (the `<render id="…"/>` the bot wrote), so the user can paste it into a message about this card. */
+function copyIdButton(renderId: string): HTMLButtonElement {
+  const button = createCopyButton(() => renderId, t("chart.copyId"), { copy: icon("copy", 15), done: icon("check", 15) });
+  button.classList.add("ic-icon-btn", "chart-copy-id");
+  return button;
+}
+
+function showHtml(card: HTMLElement, name: string, info: ComponentInfo, key: string, title: string, html: string | null, bad: (() => HTMLButtonElement) | null, renderId: string): void {
   if (!card.isConnected) return;
   // A failed read must not pin the error frame across streamed redraws. Keep pending and loaded cards stable.
   if (!html) inlineVisualKeys.delete(card);
@@ -124,6 +132,7 @@ function showHtml(card: HTMLElement, name: string, info: ComponentInfo, key: str
   frame.style.height = "0px";
   const actions = document.createElement("div");
   actions.className = "md-plot-actions";
+  if (renderId) actions.append(copyIdButton(renderId));
   if (html) {
     actions.append(iconButton("expand", t("chart.expand"), () => {
       // Separate frames let the larger chart reflow without reloading the inline chart.
@@ -149,7 +158,7 @@ export function htmlRenderCard(botId: string, messageId: string, ref: NonNullabl
   card.setAttribute("aria-busy", "true");
   card.append(plotSkeleton());
   const load = () => {
-    const show = (html: string | null) => showHtml(card, render.name, render.info, key, ref.title, html, bad);
+    const show = (html: string | null) => showHtml(card, render.name, render.info, key, ref.title, html, bad, ref.id);
     void render.read(botId, messageId, ref.id).then(show, () => show(null));
   };
   if (!whenNear(card, load)) load();

@@ -140,7 +140,7 @@ it("adds an icon toolbar in the host and closes the enlarged document on Escape"
   expect(card.classList.contains("hovered")).toBe(true);
   hover(false);
   expect(card.classList.contains("hovered")).toBe(false);
-  const button = card.querySelector<HTMLButtonElement>(":scope > .md-plot-actions button")!;
+  const button = card.querySelector<HTMLButtonElement>(":scope > .md-plot-actions button:not(.chart-copy-id)")!;
   expect(button.querySelector("svg")).not.toBeNull();
   expect(button.title).toBe(button.getAttribute("aria-label"));
 
