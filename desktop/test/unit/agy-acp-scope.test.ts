@@ -20,9 +20,10 @@ function protocol(write: (frame: Frame) => void) {
 it("drops an expired ID while another RPC waits, then accepts that RPC's own reply once", async () => {
   const writes: Frame[] = [];
   const { client, fatal } = protocol((frame) => writes.push(frame));
-  const call = (client as unknown as { call(method: string, params: Frame, timeout?: number): Promise<Frame> }).call.bind(client);
+  // `call` takes `{ timeoutMs }` since fe042b625 (a bare number left the RPC with no deadline, so this test hung).
+  const call = (client as unknown as { call(method: string, params: Frame, options?: { timeoutMs?: number }): Promise<Frame> }).call.bind(client);
   try {
-    await expect(call("test/expire", {}, 1)).rejects.toThrow("ACP test/expire timed out.");
+    await expect(call("test/expire", {}, { timeoutMs: 1 })).rejects.toThrow("ACP test/expire timed out.");
     const pending = call("test/next", {});
     client.receive({ jsonrpc: "2.0", id: writes[0]?.id, result: { stale: true } });
     const fresh = { jsonrpc: "2.0", id: writes[1]?.id, result: { fresh: true } };
@@ -121,10 +122,12 @@ it.each([
     const onExit = vi.fn();
     const forget = vi.fn();
     const startReplacement = vi.fn(() => { throw new Error("replacement reached"); });
-    const ctx = { requireEngineRoute() {}, owner: { engine: "agy" }, options: { ledger: { forget } } };
+    // `profile`: ensureHead refuses a broken Workflow bot's head (b14000913); this one is neither.
+    const ctx = { requireEngineRoute() {}, owner: { engine: "agy" }, profile: {}, options: { ledger: { forget } } };
     // Use real exit handlers up to the ledger boundary. The old head is detached
     // when its transport reaches terminal state, just as after a normal exit.
-    const events = new HeadEvents({ head: null, drained() {} } as never, ctx as never);
+    // `headRun` is the bot's BotHead, as in `Bot`: onExit takes its idle-sleep mark (`takeSlept`, dc19ed398).
+    const events = new HeadEvents({ head: null, drained() {}, get headRun() { return bot; } } as never, ctx as never);
     const bot = new BotHead({
       settings: { applySleepingSwitch: startReplacement },
       onExit(head: AgyAcpHead, exit: HeadExit) { events.onExit(head, exit); bot.detach(); onExit(exit); },

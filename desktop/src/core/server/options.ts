@@ -27,6 +27,13 @@ export interface CoreOptions {
   /** The public plugin catalog: production checks its index once a day after activation (`autoRefresh`); tests give a fake fetch or none. */
   pluginCatalog?: { autoRefresh?: boolean; fetcher?: import("../plugins/catalog").Fetch };
   dataDir: string;
+  /**
+   * The home the Gemini app connection (core/outside-mcp) writes under: `<home>/.local/bin/botling-html-mcp` and
+   * `<home>/.local/share/botling/html-mcp.json`. The app's own options (`coreProcessOptions`) name the real home
+   * (`os.homedir()`, live agent only) or BOTLING_HTML_MCP_HOME; test harnesses name a temp folder. Absent: the connection
+   * is not started, so a Core a test builds never writes or removes the real home's files.
+   */
+  htmlMcpHome?: string;
   /** Update candidate: startup writes are snapshotted; external work waits for commit. */
   deferStartup?: boolean;
   /** How long a bot answering in another chat waits for a busy one and may take (tests shorten it; 1.x's `groupTiming`). */

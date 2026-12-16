@@ -1,5 +1,5 @@
 // Graphic mode on worker-report turns: Codex and Antigravity start their own report turns, which never pass
-// `Delivery.compose`, so the per-turn GRAPHIC_REPLY_RULE has to come from the head itself (`graphicMode` hook in the
+// `Delivery.compose`, so the per-turn GRAPHIC_REPLY_RULE has to come from the head itself (`graphicRule` hook in the
 // head config, read as the turn goes out) and the bot marks that turn's reply like a normal graphic turn.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 const gate = vi.hoisted(() => ({ workers: true }));
 vi.mock("../../src/core/agent/agy-capabilities", () => ({ agyWorkerRuntimeEnabled: () => gate.workers }));
 import { AgyAcpHead, AGY_REPLY_REMINDER } from "../../src/core/agent/agy-acp-head";
-import { CodexHead, CodexSession, CodexThreads, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
+import { CodexHead, CodexSession, CodexThreads, type CodexConfig, type CodexOutput, type HeadItem } from "../../src/core/agent/codex";
 import { GRAPHIC_REPLY_RULE } from "../../src/core/prompt-arch/words";
 import { ruleAsNote } from "../../src/core/prompt-arch/notes";
 import { Bot } from "../../src/core/bot";
@@ -20,16 +20,24 @@ import { fake } from "../helpers/typed-fakes";
 
 const RULE = ruleAsNote(GRAPHIC_REPLY_RULE);
 const tick = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); };
+/** The private parts of an Antigravity head these tests set by hand. */
+type AgyInner = { workers: unknown; protocol: unknown; queue: unknown[]; drain(): Promise<void> };
+const inner = (head: AgyAcpHead) => head as unknown as AgyInner;
+/** The heads' hook as the bot gives it: the rule as a note while `on()`, else null. */
+const ruleWhen = (on: () => boolean) => () => (on() ? RULE : null);
+/** A JSON-RPC frame Codex is sent, as far as these tests read it. */
+type Wire = { method?: string; id: number; params: { input?: unknown; toolOutput: { output: string } } };
+const isWire = (value: Record<string, unknown>): value is Wire => typeof value.params === "object" && value.params !== null;
 
 describe("Antigravity report turn", () => {
   async function reportTurn(graphic: (() => boolean) | undefined) {
-    const sent: string[] = [], events: any[] = [];
-    const head = new AgyAcpHead({ command: "never-spawned", cwd: "/owned", sessionId: "s", resume: false, canStartReport: () => true, ...(graphic ? { graphicMode: graphic } : {}) },
+    const sent: string[] = [], events: HeadItem[] = [];
+    const head = new AgyAcpHead({ command: "never-spawned", cwd: "/owned", sessionId: "s", resume: false, canStartReport: () => true, ...(graphic ? { graphicRule: ruleWhen(graphic) } : {}) },
       { onItem: i => events.push(i), onExit() {} });
-    (head as any).workers = { list: () => [], beginReportBatch: () => [{ id: "task", run: 1, engine: "agy", status: "done", text: "Built." }], finishReport() {}, running: [], completionDependencies: [], hostedLive: [], async close() {} };
-    (head as any).protocol = { send: async (text: string) => { sent.push(text); return true; }, close() {} };
-    (head as any).queue.push({ text: "", uuid: "r", images: [], taskId: "task", taskRun: 1 });
-    try { await (head as any).drain(); await tick(); } finally { await head.terminate(); }
+    inner(head).workers = { list: () => [], beginReportBatch: () => [{ id: "task", run: 1, engine: "agy", status: "done", text: "Built." }], finishReport() {}, running: [], completionDependencies: [], hostedLive: [], async close() {} };
+    inner(head).protocol = { send: async (text: string) => { sent.push(text); return true; }, close() {} };
+    inner(head).queue.push({ text: "", uuid: "r", images: [], taskId: "task", taskRun: 1 });
+    try { await inner(head).drain(); await tick(); } finally { await head.terminate(); }
     return { sent, turns: events.filter(i => i.kind === "backgroundTurn") };
   }
 
@@ -53,19 +61,19 @@ describe("Antigravity report turn", () => {
   it("the hook is read as the turn goes out, not when the report was queued", async () => {
     let on = false;
     const sent: string[] = [];
-    const head = new AgyAcpHead({ command: "never-spawned", cwd: "/owned", sessionId: "s", resume: false, canStartReport: () => true, graphicMode: () => on }, { onItem() {}, onExit() {} });
-    (head as any).workers = { list: () => [], beginReportBatch: () => [{ id: "task", run: 1, engine: "agy", status: "done", text: "Built." }], finishReport() {}, running: [], completionDependencies: [], hostedLive: [], async close() {} };
-    (head as any).queue.push({ text: "", uuid: "r", images: [], taskId: "task", taskRun: 1 });
+    const head = new AgyAcpHead({ command: "never-spawned", cwd: "/owned", sessionId: "s", resume: false, canStartReport: () => true, graphicRule: ruleWhen(() => on) }, { onItem() {}, onExit() {} });
+    inner(head).workers = { list: () => [], beginReportBatch: () => [{ id: "task", run: 1, engine: "agy", status: "done", text: "Built." }], finishReport() {}, running: [], completionDependencies: [], hostedLive: [], async close() {} };
+    inner(head).queue.push({ text: "", uuid: "r", images: [], taskId: "task", taskRun: 1 });
     on = true;
-    (head as any).protocol = { send: async (text: string) => { sent.push(text); return true; }, close() {} };
-    try { await (head as any).drain(); await tick(); } finally { await head.terminate(); }
+    inner(head).protocol = { send: async (text: string) => { sent.push(text); return true; }, close() {} };
+    try { await inner(head).drain(); await tick(); } finally { await head.terminate(); }
     expect(sent[0]).toContain(GRAPHIC_REPLY_RULE);
   });
 
   it("a user message keeps its own path (the rule comes from Delivery.compose, not added again by the head)", async () => {
     const sent: string[] = [];
-    const head = new AgyAcpHead({ command: "never-spawned", cwd: "/owned", sessionId: "s", resume: false, graphicMode: () => true }, { onItem() {}, onExit() {} });
-    (head as any).protocol = { send: async (text: string) => { sent.push(text); return true; }, close() {} };
+    const head = new AgyAcpHead({ command: "never-spawned", cwd: "/owned", sessionId: "s", resume: false, graphicRule: ruleWhen(() => true) }, { onItem() {}, onExit() {} });
+    inner(head).protocol = { send: async (text: string) => { sent.push(text); return true; }, close() {} };
     try { head.send("user message", "u"); await tick(); } finally { await head.terminate(); }
     expect(sent).toEqual([`${AGY_REPLY_REMINDER}\n\nuser message`]);
   });
@@ -80,19 +88,19 @@ describe("Codex report turn", () => {
     take(s.start());
     take(s.receive(JSON.stringify({ id: 1, result: {} })));
     take(s.receive(JSON.stringify({ id: 2, result: { thread: { id: COORD } } })));
-    const writes = (out: CodexOutput[]) => out.filter(o => o.kind === "write").map(o => (o as { value: any }).value);
-    const items = (out: CodexOutput[]) => out.filter(o => o.kind === "item").map(o => (o as { item: any }).item);
+    const writes = (out: CodexOutput[]) => out.filter(o => o.kind === "write").map(o => (o as { value: Record<string, unknown> }).value).filter(isWire);
+    const items = (out: CodexOutput[]) => out.filter(o => o.kind === "item").map(o => (o as { item: HeadItem }).item);
     // A worker handed off while the coordinator is idle, then it fails: its report turn starts at once.
     const handed = take(s.receive(JSON.stringify({ method: "item/tool/call", id: 900, params: { threadId: COORD, turnId: "t0", callId: "c900", tool: "app_handoff", arguments: { instructions: "Job", name: "Job" } } })));
-    const started = take(s.receive(JSON.stringify({ id: writes(handed).find(w => w.method === "thread/start").id, result: { thread: { id: "w1" } } })));
-    take(s.receive(JSON.stringify({ id: writes(started).find(w => w.method === "turn/start").id, result: { turn: { id: "wt1" } } })));
+    const started = take(s.receive(JSON.stringify({ id: writes(handed).find(w => w.method === "thread/start")!.id, result: { thread: { id: "w1" } } })));
+    take(s.receive(JSON.stringify({ id: writes(started).find(w => w.method === "turn/start")!.id, result: { turn: { id: "wt1" } } })));
     const ended = take(s.receive(JSON.stringify({ method: "turn/completed", params: { threadId: "w1", turn: { id: "wt1", status: "failed" } } })));
     const report = writes(ended).find(w => w.method === "turn/start" && w.params.toolOutput);
-    return { report, turns: items(ended).filter(i => i.kind === "backgroundTurn") };
+    return { report: report!, turns: items(ended).filter(i => i.kind === "backgroundTurn") };
   }
 
   it("graphic mode on: app_task_result carries the rule first, input stays empty, the turn is marked graphic", () => {
-    const { report, turns } = session({ graphicMode: () => true });
+    const { report, turns } = session({ graphicRule: ruleWhen(() => true) });
     expect(report.params.input).toEqual([]);
     const output = JSON.parse(report.params.toolOutput.output);
     expect(Object.keys(output)[0]).toBe("reply_rule");
@@ -102,15 +110,15 @@ describe("Codex report turn", () => {
   });
 
   it("CodexHead hands the bot's hook to its session (the session reads it, not a copy taken at start)", () => {
-    const hook = () => true;
+    const hook = () => RULE;
     const head = new CodexHead({ command: "never-spawned", cwd: "/tmp/bot", sessionId: "s", resume: false, threads: new CodexThreads(tempDir("graphic-codex-threads")),
-      instructions: "", workerInstructions: null, graphicMode: hook }, { onItem() {}, onExit() {} });
-    expect(head.session.config.graphicMode).toBe(hook);
+      instructions: "", workerInstructions: null, graphicRule: hook }, { onItem() {}, onExit() {} });
+    expect(head.session.config.graphicRule).toBe(hook);
   });
 
   it("graphic mode off, or no hook: the output is the plain report, no mark", () => {
     for (const hook of [() => false, undefined]) {
-      const { report, turns } = session(hook ? { graphicMode: hook } : {});
+      const { report, turns } = session(hook ? { graphicRule: ruleWhen(hook) } : {});
       expect(report.params.toolOutput.output).not.toContain(GRAPHIC_REPLY_RULE);
       expect(JSON.parse(report.params.toolOutput.output)).not.toHaveProperty("reply_rule");
       expect(turns).toHaveLength(1);
@@ -157,9 +165,12 @@ describe("Bot side", () => {
   it("the heads' hook: graphic mode on and the head can render HTML", () => {
     const b = make();
     expect(b.headRun.graphicReplies).toBe(false);
+    expect(b.headRun.graphicRule()).toBeNull();
     b.settings.graphicMode = true;
     expect(b.headRun.graphicReplies).toBe(b.headRun.canRenderHtml);
     expect(b.headRun.canRenderHtml).toBe(true);
+    // The text the heads put ahead of a report turn comes from the bot (core/agent does not import prompt-arch).
+    expect(b.headRun.graphicRule()).toBe(RULE);
     // While tidying the report turn is the tidy's: no graphic rule, as Delivery.compose gives a tidy turn none.
     b.headRun.tidyStart();
     expect(b.headRun.graphicReplies).toBe(false);
@@ -167,5 +178,6 @@ describe("Bot side", () => {
     expect(b.headRun.graphicReplies).toBe(true);
     vi.spyOn(b.headRun, "canRenderHtml", "get").mockReturnValue(false);
     expect(b.headRun.graphicReplies).toBe(false);
+    expect(b.headRun.graphicRule()).toBeNull();
   });
 });

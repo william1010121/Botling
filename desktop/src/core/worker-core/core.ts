@@ -35,6 +35,7 @@ import { reportOwed, workerState, type WorkerStatus } from "./status";
 import { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
 import { REPORT_WRITER_GROUP, REPORT_WRITER_KEEP_MS } from "../../contract/research-tickets";
 import { Effort, ModelId } from "../../contract/model-discovery";
+import { capabilitiesOf } from "../agent/capabilities";
 import { isClaudeModel } from "../../contract/claude-model";
 
 // Allow Antigravity's 1.5 s graceful stop and 2 s forced stop, plus time to verify the process group.
@@ -607,7 +608,7 @@ export class WorkerCore implements WorkerHost {
     const named = firstText(args.model)?.trim();
     const model = named && this.knownWriterModel(writer.engine, named, writer.model) ? named : writer.model;
     const effort = firstText(args.effort)?.trim();
-    const efforts: readonly string[] = writer.engine === "claude" ? Effort.options : Effort.exclude(["max"]).options;
+    const efforts: readonly string[] = capabilitiesOf(writer.engine).effortLevels;
     return { engine: writer.engine, model, effort: effort && efforts.includes(effort) ? effort : writer.effort ?? null };
   }
 

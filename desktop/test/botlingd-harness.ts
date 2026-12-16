@@ -37,6 +37,9 @@ export function testRoot(name: string): string {
   return realpathSync(mkdtempSync(join(base, `${name}-`)));
 }
 
+/** The temp home a harness-started server's Gemini app connection writes under: beside the data folder, so the data folder's own listing does not change. */
+export const htmlMcpHomeFor = (dataDir: string): string => `${dataDir}-html-mcp-home`;
+
 /** The environment botlingd gets: none of this process's Botling variables (a test never reads the user's data). */
 export function botlingdEnv(dataDir: string, extra: Record<string, string> = {}): Record<string, string> {
   const env: Record<string, string> = {};
@@ -46,7 +49,8 @@ export function botlingdEnv(dataDir: string, extra: Record<string, string> = {})
   }
   return {
     // BOTLING_SERVER_PORT=0: botlingd's loopback listener (M2 step 6) on a free port, so test servers never take the default one.
-    ...env, BOTLING_SERVER_DATA_DIR: dataDir, BOTLING_AGENT: "fake", BOTLING_FAKE_CLI: fakeCli, BOTLING_FAKE_CODEX: fakeCodex, BOTLING_PLUGIN_HOST: "node", BOTLING_SERVER_PORT: "0", ...extra,
+    // BOTLING_HTML_MCP_HOME (`htmlMcpHomeFor`): the Gemini app connection writes beside the data folder, never in the real home.
+    ...env, BOTLING_SERVER_DATA_DIR: dataDir, BOTLING_HTML_MCP_HOME: htmlMcpHomeFor(dataDir), BOTLING_AGENT: "fake", BOTLING_FAKE_CLI: fakeCli, BOTLING_FAKE_CODEX: fakeCodex, BOTLING_PLUGIN_HOST: "node", BOTLING_SERVER_PORT: "0", ...extra,
   };
 }
 

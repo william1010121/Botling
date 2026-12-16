@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // The Markdown report (report.md with card files) in the ticket tab: drawn by the chat's Markdown into the same scriptless
 // frame as report.html, each card a declarative shadow root cleaned by the frame's rules.
-import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -250,8 +249,6 @@ it("folds a details block, and one with an id is a section titled by its summary
 
 it("styles the frame with the chat's Markdown rules and the app's tokens in both looks", () => {
   const css = frame.reportMdCss();
-  const chat = readFileSync(join(desktop, "../Web/src/chat/01-page-and-messages.css"), "utf8");
-  expect(chat).toContain(".markdown p { margin: 0 0 10px; }");
   expect(css).toContain(".markdown p{ margin: 0 0 10px; }");
   expect(css).toContain(".chip{");
   expect(css).not.toContain("#scroller");

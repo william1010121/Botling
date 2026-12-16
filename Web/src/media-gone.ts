@@ -25,14 +25,30 @@ export function whetherDeleted(src: string, then: (deleted: boolean) => void): v
   image.src = probe;
 }
 
-const FILE_X = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/><path d="m9.5 12.5 5 5"/><path d="m14.5 12.5-5 5"/></svg>';
+const SVG_NS = "http://www.w3.org/2000/svg";
+const FILE_X_PATHS = ["M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z", "M14 3v5h5", "m9.5 12.5 5 5", "m14.5 12.5-5 5"];
+
+/** The crossed-out file icon (13 px, the stroke of the chat's other icons), built as nodes. */
+function fileX(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  const attrs: Record<string, string> = {
+    width: "13", height: "13", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+    "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+  };
+  for (const [name, value] of Object.entries(attrs)) svg.setAttribute(name, value);
+  for (const d of FILE_X_PATHS) {
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
 
 /** The label a deleted file's picture or video becomes: 「檔案已刪除」, with the file's name on hover. */
 export function deletedLabel(name: string): HTMLElement {
   const label = document.createElement("span");
   label.className = "file-chip gone";
-  label.innerHTML = FILE_X;
-  label.append(t("messages.fileDeleted"));
+  label.append(fileX(), t("messages.fileDeleted"));
   if (name) {
     label.title = name;
     label.setAttribute("aria-label", `${name} · ${t("messages.fileDeleted")}`);

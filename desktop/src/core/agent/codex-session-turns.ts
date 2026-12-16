@@ -26,8 +26,6 @@ import { workspaceRead } from "../app-tools/read";
 import { appRoutinesCall } from "../routines";
 import { bounded, isActive as monitorActive, MONITOR_OUTPUT_LIMIT, monitorPayload, monitorSummary, type CommandMonitor } from "./monitors";
 import { toSwiftDate } from "../store/records";
-import { ruleAsNote } from "../prompt-arch/notes";
-import { GRAPHIC_REPLY_RULE } from "../prompt-arch/words";
 import { minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
 import { activeReportRefs, activeReportState, codexReportPayload, type CodexReport } from "./codex-report";
 import { isReportWriter, STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type ReportRef, type WorkerReport } from "../worker-core";
@@ -250,11 +248,12 @@ export class CodexSessionTurns {
     const payloads = reports.map(each => codexReportPayload(each, this.core.get(each.id)!));
     // This turn never passes the bot's Delivery.compose, and Codex refuses `input` beside `toolOutput`: graphic mode's
     // per-turn rule rides first in the tool output itself, read as the turn goes out.
-    const graphic = this.config.graphicMode?.() === true;
+    const rule = this.config.graphicRule?.() ?? null;
+    const graphic = rule !== null;
     const output = payloads.length === 1 ? payloads[0] : { reports: payloads };
     const params: Record<string, unknown> = {
       threadId: this.threadId, input: [], environments: [],
-      toolOutput: { name: "app_task_result", namespace: null, output: JSON.stringify(graphic ? { reply_rule: ruleAsNote(GRAPHIC_REPLY_RULE), ...output } : output, null, 2) },
+      toolOutput: { name: "app_task_result", namespace: null, output: JSON.stringify(rule !== null ? { reply_rule: rule, ...output } : output, null, 2) },
     };
     this.turnSettings(params);
     this.nextReviewer(params);
@@ -503,7 +502,7 @@ export class CodexSessionTurns {
       return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
     }
     // A worker thread's html_preview only draws (its own form, codexWorkerTools); it is answered below like its browser calls.
-    // Only a thread this session runs a worker on: any other thread stays refused as before.
+    // Only a thread this session runs a worker on; every other thread stays refused as before.
     const workerPreview = tool === HTML_PREVIEW_TOOL && params.threadId !== this.threadId && this.threads.requester(params.threadId) !== null;
     const htmlCall = tool !== null && isHtmlVisualTool(tool) && !workerPreview;
     if (htmlCall && (!this.turn?.id || params.turnId !== this.turn.id ||

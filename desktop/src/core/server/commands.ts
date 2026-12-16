@@ -119,6 +119,7 @@ export class CoreCommands {
   get outsideMcp(): OutsideMcpService {
     return (this.madeOutsideMcp ??= new OutsideMcpService({
       settingsFile: Layout.settings(this.host.options.dataDir), bundledSkillsRoot: this.host.options.skills?.bundledRoot, log: (line) => this.host.log(line),
+      ...(this.host.options.htmlMcpHome ? { home: this.host.options.htmlMcpHome } : {}),
     }));
   }
   /** Botling quits: stop listening and remove html-mcp.json (nothing when it was never made). */

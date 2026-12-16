@@ -26,9 +26,10 @@ export interface AgyConfig {
   canStartReport?: () => boolean;
   /**
    * Graphic mode for a turn this head starts itself (a worker's report, which never passes the bot's `Delivery.compose`):
-   * the bot's graphic mode is on and this head can render HTML. Read as that turn goes out; absent: off.
+   * the graphic reply rule as a note while the bot's graphic mode is on and this head can render HTML, null while off.
+   * Read as that turn goes out; absent: off. The bot hands the text in (core/agent does not import prompt-arch).
    */
-  graphicMode?: () => boolean;
+  graphicRule?: () => string | null;
   prefixArgs?: string[];
   cwd: string;
   /** More folders the file tools may use: the project's `.bot` when the session starts in an app worktree. */
