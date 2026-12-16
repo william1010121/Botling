@@ -8,7 +8,7 @@ out of this file are in [`code-standards.md`](code-standards.md); handoffs paste
 This file holds the rules. Every evidence line, the full history of each status, the long run notes and the watch
 list are in [`lessons-evidence.md`](lessons-evidence.md) (moved there on 2026-12-15, nothing dropped).
 
-Last run: 2026-12-16T03:20+0800 · main `92af01248` · details under "Runs" in `lessons-evidence.md`
+Last run: 2026-12-17T03:04+0800 · main `5404ed32d` · details under "Runs" in `lessons-evidence.md`
 
 ## What goes in
 
@@ -109,7 +109,7 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
 
 ## L-008 · Check authority and state again at the moment of use
 - Status: promoted → CS-02 (2026-11-18) · rule text: CS-02 in [`code-standards.md`](code-standards.md) · Tags: grant, wire
-- Evidence: 20 line(s) on 9 day(s), last 2026-12-08 ([archive](lessons-evidence.md))
+- Evidence: 21 line(s) on 10 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
 
 ## L-009 · A check that errors, or meets a missing value, refuses
 - Status: promoted → CS-12 (proposed 2026-11-27, enforced as FIX FIRST since; heading fixed 2026-12-15) · rule text: CS-12 in [`code-standards.md`](code-standards.md) · Tags: grant, fs, wire
@@ -121,7 +121,7 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
 
 ## L-011 · Run both sides' related tests on the merged tree before merging, and sweep a cause across all tests
 - Status: promoted → CS-04 (2026-11-18; rewritten 2026-12-15 as "run the related tests on the merged result", held by `npm run lint:premerge`) · rule text: CS-04 in [`code-standards.md`](code-standards.md) · Tags: merge, test
-- Evidence: 51 line(s) on 25 day(s), last 2026-12-15 ([archive](lessons-evidence.md))
+- Evidence: 54 line(s) on 26 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
 
 ## L-012 · A fix commit gets its own probe tests and a fresh mutation check
 - Status: folded → CS-03 (2026-12-15: the fix round re-runs the survivors with `run.mjs --only-survivors`, and `lint:premerge` refuses a log with anything left alive) · rule text: CS-03 in [`code-standards.md`](code-standards.md) · Tags: test
@@ -140,7 +140,7 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
 
 ## L-014 · A timing or two-process test passes many runs in a row before hand-off
 - Status: promoted → CS-08 (proposed 2026-11-22, enforced as FIX FIRST since; heading fixed 2026-12-15; the fixed-delay part is held by `test-hygiene`) · rule text: CS-08 in [`code-standards.md`](code-standards.md) · Tags: test
-- Evidence: 13 line(s) on 10 day(s), last 2026-12-15 ([archive](lessons-evidence.md))
+- Evidence: 14 line(s) on 11 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
 
 ## L-015 · Secret bytes never reach error text, reports, logs or a durable queue
 - Rule: an error about a secrets file names the file, not its contents (no raw parser message); a secret typed in a
@@ -210,7 +210,7 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
 
 ## L-022 · Check changed TypeScript contracts before hand-off
 - Status: promoted → CS-06 (2026-11-18; owned by the pre-merge `--typecheck-only` gate since 2026-11-26, checked by `npm run lint:premerge` since 2026-12-15) · rule text: CS-06 in [`code-standards.md`](code-standards.md) · Tags: build, test
-- Evidence: 33 line(s) on 20 day(s), last 2026-12-15 ([archive](lessons-evidence.md))
+- Evidence: 34 line(s) on 21 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
 
 ## L-023 · A sentence in a prompt or brief that names an ability is true for every engine that receives it
 - Status: promoted → CS-18 (2026-12-12) · rule text: CS-18 in [`code-standards.md`](code-standards.md) · Tags: test
@@ -220,15 +220,15 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
 - Rule: a test that uses a temp root, a unix socket path, the platform, the shell or a clock states the fact it
   depends on instead of reading it from the machine: the socket path is measured against the 103-byte macOS limit with
   the longest name the test makes (a path made longer by a real-path fold counts), the platform and shell are passed in
-  (`shell()` pinned per platform), and a golden recorded on one OS folds only on that OS. When a test is changed to
+  (`shell()` pinned per platform), what jsdom lacks (layout, range rects, `iframe.sandbox`) is stubbed by the test, and a golden recorded on one OS folds only on that OS. When a test is changed to
   pass on one runner, the same change is checked for macOS, Linux and Windows before it is committed.
 - Why: `testRoot` in the botlingd harness was changed three times in one night: a real path (so `/var` equals
   `/private/var`), then back, then a short `/tmp` root, because each real-path fix made every socket 8 bytes longer and
   put six botlingd tests over the 103-byte limit; the zsh fold hid a `shell()` regression on Linux; 12 macOS CI tests
   failed on socket length alone.
 - Tags: test, build
-- Status: open · days 2 of 3 (2026-11-19, 2026-11-26)
-- Evidence: 3 line(s) on 2 day(s), last 2026-11-26 ([archive](lessons-evidence.md))
+- Status: open · days 3 of 3 (2026-11-19, 2026-11-26, 2026-12-16)
+- Evidence: 4 line(s) on 3 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
 
 ## L-025 · A workflow that repeats a step of `ci.yml` copies its environment, and a test compares the two
 - Rule: a new or changed workflow (release, nightly) that runs a step `ci.yml` already runs (typecheck, `npm ci` for the
@@ -278,12 +278,12 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
   about 214 000; `nativeChat.post` returned false, the frame never got a page and stayed a blank box that the chat page
   counted as built. Failure paths then needed two more fixes (a failed reload dropped the page, two hand-overs at once).
 - Tags: wire, ui, components, test
-- Status: open · days 2 of 3 (2026-11-20, 2026-12-08)
-- Evidence: 2 line(s) on 2 day(s), last 2026-12-08 ([archive](lessons-evidence.md))
+- Status: open · days 3 of 3 (2026-11-20, 2026-12-08, 2026-12-16)
+- Evidence: 3 line(s) on 3 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
 
 ## L-030 · UI code that relies on a CSS token, class or event checks that it exists on the surface where it runs
 - Status: promoted → CS-16 (2026-12-06) · rule text: CS-16 in [`code-standards.md`](code-standards.md) · Tags: ui, web, test
-- Evidence: 5 line(s) on 5 day(s), last 2026-12-12 ([archive](lessons-evidence.md))
+- Evidence: 6 line(s) on 6 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
 
 ## L-031 · A busy or pending state names every way it ends, and a test drives each one
 - Rule: code that shows "busy", "waiting" or holds a report until something answers lists in its note every way the
@@ -295,7 +295,7 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
   to nobody.
 - Tags: ui, test
 - Status: advice · demoted from CS-13 on 2026-12-15 (its share of all evidence was 3.8× higher after promotion than before; lessons impact analysis of 2026-12-15). Not proposed again unless the owner asks
-- Evidence: 20 line(s) on 12 day(s), last 2026-12-15 ([archive](lessons-evidence.md))
+- Evidence: 21 line(s) on 13 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
 
 ## L-032 · Verify an external CLI's file-discovery and path-containment contract against the real binary, not only unit tests of our own writer
 - Rule: when Botling writes config, skill or profile files for an external runtime or CLI (Claude, Codex, Antigravity
@@ -307,8 +307,8 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
   `<GEMINI_HOME>/config/skills/<skill>` one level deep and `make_safe_view_file` rejects symlinks whose realpath escapes
   `GEMINI_HOME`, so every plugin skill was silently missing on Antigravity heads and workers.
 - Tags: fs, test
-- Status: open · days 1 of 3 (2026-11-24)
-- Evidence: 1 line(s) on 1 day(s), last 2026-11-24 ([archive](lessons-evidence.md))
+- Status: open · days 2 of 3 (2026-11-24, 2026-12-17)
+- Evidence: 2 line(s) on 2 day(s), last 2026-12-17 ([archive](lessons-evidence.md))
 
 ## L-033 · Confirm the old process group has exited before handing its work to a replacement
 - Status: promoted → CS-15 (2026-12-05) · rule text: CS-15 in [`code-standards.md`](code-standards.md) · Tags: wire, test
@@ -352,3 +352,17 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
 - Tags: web, ui
 - Status: open · days 1 of 3 (2026-12-16)
 - Evidence: 1 line(s) on 1 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
+
+## L-040 · A test never writes to the real home or the running app's files: every path a test-started Core or botlingd writes comes from an option the harness points at a temp folder
+- Rule: a Core, botlingd or helper started by a test writes only under folders the test owns. A feature that writes outside the data folder (the user's home, `~/.local/share`, a shim on `PATH`) takes that location from an option (`CoreOptions.htmlMcpHome`, an env var) that only the real app sets to the real path; a Core without it writes nothing there, and a test with `HOME` pointed at a temp "real home" shows the harness leaves it untouched.
+- Why: after the Gemini app connection became always on (`0bf302bee`), every test-started Core or botlingd wrote `~/.local/share/botling/html-mcp.json` and its shim and removed the json at stop, which broke the running app's Gemini connection on the Mac and littered the Linux test host's home.
+- Tags: test, fs
+- Status: open · days 1 of 3 (2026-12-16)
+- Evidence: 1 line(s) on 1 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
+
+## L-041 · Data written by one build is read by another: a reader skips what it does not know instead of refusing the whole list or stream, and a test feeds it a record from the other build
+- Rule: when a stored record or a wire entry gains or loses a field, assume the other side may be another build (the installed app and a checkout's agent, a built-in plugin and its hot-update override). The reader keeps or skips an unknown field or record and goes on; one bad item never fails the whole list, and a refused frame is never retried from the same cursor for ever. The change's test feeds a record written by the other build (with the removed field, or the added one) and checks the list still loads.
+- Why: tickets with in-place replies (2026-12-15) and then with short titles (2026-12-16) showed the whole ticket list as "invalid" in the built-in plugin whenever Developer mode was off; an installed botlingd that still wrote Workflow fields made the phone agent's strict entry check refuse the batch, say bye and redial from the same cursor once a second, so the phone's bot list never loaded.
+- Tags: wire, import, test
+- Status: open · days 2 of 3 (2026-12-15, 2026-12-16)
+- Evidence: 3 line(s) on 2 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
