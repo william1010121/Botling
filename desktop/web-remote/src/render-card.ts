@@ -103,8 +103,11 @@ export class RenderCards {
   private readonly near = new WeakMap<Element, () => void>();
   private observer: IntersectionObserver | null | undefined;
 
-  /** `scroller`: the chat's scroll box (a card counts as near by it). */
-  constructor(private readonly scroller: () => Element | null) {
+  /**
+   * `scroller`: the chat's scroll box (a card counts as near by it). `onResize` runs a frame's height change (the chart
+   * reported its own height after it loaded): the page measures the chat around it, to keep a chat at its end there.
+   */
+  constructor(private readonly scroller: () => Element | null, private readonly onResize: (resize: () => void) => void = (resize) => resize()) {
     window.addEventListener("message", (event) => this.onMessage(event));
   }
 
@@ -216,7 +219,9 @@ export class RenderCards {
     const data = event.data as { type?: unknown; height?: unknown } | null;
     if (data?.type === "botling-card-ready") frame.contentWindow!.postMessage({ type: "botling-card", html: this.frames.get(frame) }, "*");
     else if (data?.type === "botling-html-height" && Number.isSafeInteger(data.height) && (data.height as number) >= 0) {
-      frame.style.height = `${Math.max(1, Math.min(data.height as number, MAX_HEIGHT))}px`;
+      const height = `${Math.max(1, Math.min(data.height as number, MAX_HEIGHT))}px`;
+      const style = frame.style;
+      if (style.height !== height) this.onResize(() => { style.height = height; });
     }
   }
 }

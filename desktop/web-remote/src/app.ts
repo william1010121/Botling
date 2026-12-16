@@ -323,7 +323,13 @@ export class RemoteApp {
     const dim = h("div", { class: "menu-dim", onclick: () => { this.menuOpen = false; this.adding = false; this.render(); } });
     const app = h("div", { class: "app tab-waiting" }, header, side, main, tabs, dim, menu);
     this.el = { app, header, side, main, tabs, pair, notice, unconfirmed, empty, search, panes, pick, lines, composerBox, menu, menuHosts, menuPair, dim };
-    this.cards = new RenderCards(() => main);
+    // A chart that grows once loaded (its own height) pushes the chat's end down: a chat that was at its end stays there,
+    // as for a new line (not under a finger; iOS has no scroll anchoring to do it).
+    this.cards = new RenderCards(() => main, (resize) => {
+      const pin = this.tab === "chat" && this.nearBottom() && !this.touching;
+      resize();
+      if (pin) main.scrollTop = main.scrollHeight;
+    });
     root.replaceChildren(app);
     // A second computer: the bot list sits left of the chat (and moves when the window crosses 900 px).
     if (typeof window !== "undefined" && typeof window.matchMedia === "function") window.matchMedia(WIDE).addEventListener?.("change", () => this.render());

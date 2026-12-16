@@ -1530,6 +1530,97 @@ describe("remote v1 page: charts (html_render)", () => {
     await answerLast(host(), { ok: true, result: { botId: "B1", id: B, html: DOC } });
     expect(card(root, B).querySelector("iframe")!.style.height).toBe("240px");
   });
+
+  it("puts a chart frame in the page only once it is sandboxed (its sandbox set before its src and before it is inserted)", async () => {
+    const { root, host } = await open();
+    const inserted: Array<[string | null, string | null]> = [];
+    const original = Element.prototype.replaceChildren;
+    const spy = vi.spyOn(Element.prototype, "replaceChildren").mockImplementation(function (this: Element, ...nodes: Array<Node | string>) {
+      for (const node of nodes) if (node instanceof HTMLIFrameElement) inserted.push([node.getAttribute("sandbox"), node.getAttribute("src")]);
+      return original.apply(this, nodes);
+    });
+    try {
+      FakeObserver.near(card(root, A));
+      await answerLast(host(), { ok: true, result: { botId: "B1", id: A, html: DOC } });
+    } finally { spy.mockRestore(); }
+    expect(card(root, A).querySelector("iframe")).not.toBeNull();
+    expect(inserted).toEqual([["allow-scripts", "/card.html"]]);
+  });
+
+  it("keeps a chat at its end when a chart grows once loaded; not under a finger, not when read further back, not on another tab", async () => {
+    // iOS has no scroll anchoring: a chart that reports its height after it loaded pushed the chat's end down, and the
+    // next replies no longer followed (the chat was over 48 px from its end).
+    const { root, host } = await open();
+    const main = root.querySelector<HTMLElement>(".main")!;
+    const frameHeight = () => Number.parseInt(root.querySelector<HTMLElement>("iframe")?.style.height || "300", 10);
+    let top = 0;
+    Object.defineProperty(main, "scrollHeight", { configurable: true, get: () => 700 + frameHeight() });
+    Object.defineProperty(main, "clientHeight", { configurable: true, get: () => 300 });
+    Object.defineProperty(main, "scrollTop", { configurable: true, get: () => top, set: (value: number) => { top = value; } });
+    FakeObserver.near(card(root, A));
+    await answerLast(host(), { ok: true, result: { botId: "B1", id: A, html: DOC } });
+    const frame = card(root, A).querySelector("iframe")!;
+    main.scrollTop = 700; // at its end: 1000 - 300
+    fromFrame(frame, { type: "botling-html-height", height: 512 });
+    expect([frame.style.height, main.scrollTop]).toEqual(["512px", 1212]);
+    // A finger on the chat: it grows, the chat is left where the finger holds it.
+    main.dispatchEvent(new Event("touchstart"));
+    fromFrame(frame, { type: "botling-html-height", height: 600 });
+    expect([frame.style.height, main.scrollTop]).toEqual(["600px", 1212]);
+    main.dispatchEvent(new Event("touchend"));
+    // Read further back: left there.
+    main.scrollTop = 400;
+    fromFrame(frame, { type: "botling-html-height", height: 700 });
+    expect([frame.style.height, main.scrollTop]).toEqual(["700px", 400]);
+    // At its end again, but the Waiting tab is shown (the same scroll box): left alone.
+    root.querySelectorAll<HTMLButtonElement>(".tab")[0]!.click();
+    main.scrollTop = 1100; // 1400 - 300
+    fromFrame(frame, { type: "botling-html-height", height: 800 });
+    expect([frame.style.height, main.scrollTop]).toEqual(["800px", 1100]);
+  });
+});
+
+describe("remote v1 page: card.html, the chart frame's own script", () => {
+  const script = /<script>([\s\S]*?)<\/script>/.exec(readFileSync(join(__dirname, "../../web-remote/card.html"), "utf8"))![1]!;
+  type Listener = (event: { source: unknown; data: unknown }) => void;
+
+  /** Runs card.html's script with its window, parent, listeners and document stood in for. */
+  const run = (framed: boolean) => {
+    const listeners: Listener[] = [];
+    const parent = { postMessage: vi.fn() };
+    const self: { parent?: unknown; postMessage: ReturnType<typeof vi.fn> } = { postMessage: vi.fn() };
+    self.parent = framed ? parent : self;
+    const add = vi.fn((type: string, listener: Listener) => { if (type === "message") listeners.push(listener); });
+    const remove = vi.fn((type: string, listener: Listener) => { const at = listeners.indexOf(listener); if (type === "message" && at >= 0) listeners.splice(at, 1); });
+    const written: string[] = [];
+    const doc = { open: () => { written.push("<open>"); }, write: (html: string) => { written.push(html); }, close: () => { written.push("<close>"); } };
+    new Function("window", "addEventListener", "removeEventListener", "document", script)(self, add, remove, doc);
+    const send = (data: unknown, source: unknown = parent) => { for (const listener of [...listeners]) listener({ source, data }); };
+    return { parent, self, add, written, send };
+  };
+
+  it("says it is ready to its parent, then writes the first chart its parent sends, once; anything else changes nothing", () => {
+    const { parent, written, send } = run(true);
+    expect(parent.postMessage.mock.calls).toEqual([[{ type: "botling-card-ready" }, "*"]]);
+    send({ type: "botling-card", html: "<p>from elsewhere</p>" }, { postMessage: vi.fn() });
+    send({ type: "botling-card-ready", html: "<p>wrong type</p>" });
+    send({ type: "botling-card", html: 42 });
+    send({ type: "botling-card" });
+    send(null);
+    expect(written).toEqual([]);
+    send({ type: "botling-card", html: "<p>one</p>" });
+    expect(written).toEqual(["<open>", "<p>one</p>", "<close>"]);
+    send({ type: "botling-card", html: "<p>two</p>" });
+    expect(written).toEqual(["<open>", "<p>one</p>", "<close>"]);
+  });
+
+  it("does nothing opened on its own (not in a frame): no ready message, no listener", () => {
+    const { self, add, written, send } = run(false);
+    expect(self.postMessage).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+    send({ type: "botling-card", html: "<p>one</p>" }, self);
+    expect(written).toEqual([]);
+  });
 });
 
 describe("remote v1 page: the iPhone's second look (2026-12-16)", () => {
