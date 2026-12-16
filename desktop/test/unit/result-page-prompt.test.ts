@@ -46,7 +46,7 @@ describe("natural Markdown reply guidance reaches every engine", () => {
     it(`uses natural Markdown guidance without the retired 3-sentence/plain-prose limits (${engine})`, () => {
       for (const role of ["bot", "manager"] as const) {
         const ours = desktopPrompts(botPrompts({ profile: profile(role), engine }), profile(role), engine, true).system;
-        expect(ours).toContain("Write naturally in Markdown (headings, lists, tables, code blocks");
+        expect(ours).toContain("Write naturally in Markdown (headings, lists, tables unless an app note asks for visual replies, code blocks");
         expect(ours).not.toContain("Plain prose, no headings");
         expect(ours).not.toMatch(/at most 3 short plain sentences|≤3 short sentences/i);
       }
