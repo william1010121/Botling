@@ -582,7 +582,7 @@ export class Composer {
     if (doc.lineAt(head).number !== (top ? 1 : doc.lines)) return false;
     try {
       // At a wrap point the caret shows on the row its `assoc` side says.
-      const here = this.view.coordsAtPos(head, assoc || (top ? 1 : -1));
+      const here = this.view.coordsAtPos(head, assoc < 0 ? -1 : assoc > 0 ? 1 : top ? 1 : -1);
       const edge = this.view.coordsAtPos(top ? 0 : doc.length, top ? 1 : -1);
       if (here && edge) return top ? here.top <= edge.top + 2 : here.bottom >= edge.bottom - 2;
     } catch { /* not laid out: the line decides */ }

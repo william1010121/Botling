@@ -6,7 +6,14 @@ import { setComposerHost } from '../../../Web/src/composer-host';
 import type { ChatState, MessageView } from '../../../Web/src/types';
 
 let composer: Composer;
-afterEach(() => { composer?.view.destroy(); document.body.innerHTML = ''; setComposerHost(null); });
+// jsdom lays nothing out: CodeMirror's measuring (a frame later, or a caret moved a row) gets empty rects instead of a throw.
+Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] });
+Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() });
+afterEach(() => {
+  // A draft still waiting to be saved is saved now (leaving the box does that), not by a timer after the page is gone.
+  composer?.view.contentDOM.dispatchEvent(new FocusEvent('blur'));
+  composer?.view.destroy(); document.body.innerHTML = ''; setComposerHost(null);
+});
 
 let ids = 0;
 const line = (text: string, extra: Partial<MessageView> = {}) => ({ id: `m${++ids}`, role: 'user', text, ...extra } as MessageView);
