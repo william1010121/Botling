@@ -223,6 +223,13 @@ Node ≥ 22.13 for `node:sqlite`), writes them as absolute paths, and refuses un
 `<server data>/remote-v1/host.json`. Output goes to `~/Library/Logs/Botling/remote-agent.log` (0600, folder 0700).
 After a rebuild, `launchctl kickstart -k gui/$UID/com.botling.remote-agent` restarts the agent on the new file.
 
+The agent is this checkout's build and botlingd is the installed app's, so the two can differ. A `batch` whose only
+fault is a contract event body this build does not know (fields or values of another build) is taken anyway
+(`tolerateBatch` in `src/remote/daemon-port.ts`; the agent never reads those bodies) and logged once; the envelope,
+the batch's order and every protocol entry (command outcomes, skips) are still checked in full, and any other refused
+frame ends the session as before (also logged once). Before this, such a batch ended the session and came back from
+the same cursor once a second, so every bot list read failed ("botlingd is not connected", 2026-12-16).
+
 ### Deploy the relay
 
 The v1 relay replaces the old image at `relay.driseam.com` (the old notes in `docs/mobile-relay.md` are outdated).

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { withFileLock, writeFileAtomic } from "../../../plugin-sdk/storage";
 import {
   ANSWER_LIMIT, CITE_LIMIT, LEGACY_ANSWER_LIMIT, LEGACY_REPLY_LIMIT, QUESTION_KEEP, QUESTION_LIMIT, SECTION_ID, SECTION_KEEP,
-  SECTION_LIMIT, SECTION_LOG, STATES, TEXT_LIMIT, TYPES, sectionLabel, ticketState, topicFor, type TopicRule,
+  SECTION_LIMIT, SECTION_LOG, STATES, TEXT_LIMIT, TITLE_LIMIT, TYPES, sectionLabel, ticketState, topicFor, type TopicRule,
 } from "./model";
 import { type ParsedSection, reportSections } from "./sections";
 import { CARD_COUNT_LIMIT, CARD_LIMIT, CARD_NAME, REPORT_MD_LIMIT, REPORT_TOTAL_LIMIT } from "./report-md";
@@ -19,6 +19,10 @@ const idSchema = z.string().regex(/^T-(?:0[1-9]|[1-9][0-9]{1,8})$/);
 const controls = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const textSchema = z.string().trim().min(1).max(TEXT_LIMIT).refine(text => !controls.test(text));
 export const topicName = z.string().trim().min(1).max(100);
+/** A short title: one line of at most TITLE_LIMIT characters. */
+export const titleText = z.string().trim().min(1).max(TITLE_LIMIT).refine(text => !/[\u0000-\u001f\u007f]/.test(text));
+/** Who wrote the title: the model (`title.ts`), or the user, whose title the model never replaces. */
+const titleSchema = z.strictObject({ text: titleText, by: z.enum(["model", "user"]) });
 const stamp = z.iso.datetime();
 const reportName = "report.html";
 const reportLimit = 128 * 1024;
@@ -148,6 +152,7 @@ const ticketSchema = z.strictObject({
   judgement: z.boolean(),
   origin: originSchema.nullable(),
   topic: topicName,
+  title: titleSchema.optional(),
   steps: z.array(stepSchema).max(40),
   watch: watchesSchema.optional(),
   card: cardSchema.optional(),
@@ -702,6 +707,24 @@ export function setTopic(folder: string, id: string, topic: string) {
   return changeTicket(folder, id, ticket => {
     ticket.topic = name;
     ticket.updatedAt = now();
+    return ticket;
+  });
+}
+
+/** The user's own title of a ticket; it replaces any title and is never replaced by the model. */
+export async function setTitle(folder: string, id: string, title: string) {
+  const text = titleText.parse(title);
+  return changeTicket(folder, id, ticket => {
+    ticket.title = { text, by: "user" };
+    return ticket;
+  });
+}
+
+/** The model's title of a ticket, kept only when the ticket has none yet (checked here, under the lock, after the model call). */
+export async function saveModelTitle(folder: string, id: string, title: string) {
+  const text = titleText.parse(title);
+  return changeTicket(folder, id, ticket => {
+    if (!ticket.title) ticket.title = { text, by: "model" };
     return ticket;
   });
 }

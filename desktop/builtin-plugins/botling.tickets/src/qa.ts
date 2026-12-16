@@ -3,7 +3,7 @@
 // after the answer says 「已更新」). The open question walks 已送出 → 主 bot 收到 → 研究中 → 已答 with its steps.
 // Sub-tickets follow the question they were opened from. Design: .bot/artifacts/ticket-topic/mock/index.html.
 import type { Answer, Origin, Question, Section, Ticket } from "./store";
-import { type State, sectionLabel } from "./model";
+import { type State, sectionLabel, shownTitle } from "./model";
 import { type LiveSlot, drawProgress } from "./progress";
 import { type ReportMarks, sectionHeading } from "./report-frame";
 import { button, divider, el, heading, icon, stamp, stateLabel, svgIcon } from "./dom";
@@ -182,11 +182,11 @@ function forkButton(host: QaHost, n: number) {
 
 function subRow(host: QaHost, child: Row, parent: Ticket) {
   const node = button("", () => host.open(child.id), "subq");
-  node.title = "打開子工單 " + child.id;
+  node.title = "打開子工單 " + child.id + "\n" + child.text;
   const mark = el("span", "qn");
   mark.append(svgIcon("fork", 13));
   const line = el("span", "qline");
-  line.append(el("span", "id", child.id), el("span", "qt clip", child.text));
+  line.append(el("span", "id", child.id), el("span", "qt clip", shownTitle(child)));
   const answered = questionsOf(child).filter(question => question.answer).at(-1)?.answer;
   const last = child.steps.at(-1);
   if (answered) line.append(el("span", "qa-ans clip", answerWords(child, answered)));

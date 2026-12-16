@@ -1,7 +1,7 @@
 // The ticket list, question tree, open-work board and the progress and worker menus.
 import type { TicketWorkerCapacity } from "../../../plugin-sdk/research-tickets";
 import type { Ticket } from "./store";
-import { STATES, type State } from "./model";
+import { STATES, shownTitle, type State } from "./model";
 import { button, divider, el, heading, ident, stateLabel, svgIcon, updated } from "./dom";
 import { questionDelivery, questionsOf, stepsOf } from "./qa";
 import { shortNote } from "./progress";
@@ -19,7 +19,7 @@ export function ticketRow(ticket: TicketRow, open: Open, lane = false) {
   if (note) line.append(el("span", "clip progress-note", note));
   else if (lane) line.append(el("span", "clip", ticket.topic));
   node.title = ticket.text + (note ? "\n" + note : "");
-  node.append(el("span", "title clip", ticket.text), line);
+  node.append(el("span", "title clip", shownTitle(ticket)), line);
   return node;
 }
 
