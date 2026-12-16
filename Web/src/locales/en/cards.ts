@@ -1,8 +1,8 @@
-/** The chat page's words in English, area `workflow` (see `../en.ts`). */
+/** The chat page's words in English, area `cards` (see `../en.ts`). */
 
 import type { Word } from "../en";
 
-export const workflow = {
+export const cards = {
   // components.ts: choices and a component's flag
   "choices.recommended": "Recommended",
   // question-group.ts: several questions answered together
@@ -31,35 +31,10 @@ export const workflow = {
   "component.attachCardShot": "Attach a screenshot of this card",
   "component.sentToMaintainer": "Sent to Maintainer",
   "component.revert": "Revert to previous version",
-  "workflow.card.open": "Open coordinator",
-  "workflow.card.stop": "Stop workflow",
-  "workflow.card.resume": "Continue workflow",
-  "workflow.card.remove": "Remove coordinator",
-  "workflow.card.idle": "Coordinator idle",
-  "workflow.card.running": "Running",
-  "workflow.card.waiting": "Needs you",
-  "workflow.card.done": "Done",
-  "workflow.card.failed": "Failed",
-  "workflow.card.stopped": "Stopped",
-  "workflow.card.unavailable": "Coordinator unavailable",
-  "workflow.card.planning": "Planning",
-  "workflow.card.confirm": "Awaiting confirmation",
-  "workflow.plan.cancel": "Cancel",
-  "workflow.plan.adjust": "Adjust with coordinator",
-  "workflow.plan.start": "Start",
-  "workflow.card.retry-start": "Retry start",
-  "workflow.card.start-uncertain": "Start unconfirmed",
-  "workflow.plan.retryStart": "Retry start",
-  "workflow.plan.stopIfStarted": "Cancel or stop if started",
-  "workflow.plan.reconcile": "Check what ran in the coordinator chat. Confirm here to enable recovery for future work.",
-  "workflow.plan.reconciled": "Reviewed · Enable recovery",
-  "workflow.dock.title": "Workflow progress",
-  "workflow.dock.count": ["{n} workflow", "{n} workflows"],
   "graphic.off": "Graphic mode: off · Click to enable\nThis bot only · Or type /show-me-only-chart",
   "graphic.on": "Graphic mode: on · Click to disable\nThis bot only · Or type /show-me-only-chart",
   "graphic.unavailable.host": "Graphic mode can't be changed in this window",
   "graphic.unavailable.readOnly": "Graphic mode unavailable: this chat is read-only",
-  "graphic.unavailable.planning": "Graphic mode waits until the Workflow plan is approved",
   "graphic.unavailable.unsupported": "Graphic mode unavailable: this bot's engine session has no html_render",
   "graphic.failed": "Graphic mode not changed: {error}",
   "graphic.unconfirmed": "the app did not confirm the change",
@@ -69,8 +44,7 @@ export const workflow = {
   "graphic.enabled": "Graphic mode enabled · This bot only",
   "graphic.disabled": "Graphic mode disabled",
   "graphic.reply": "Graphic mode reply",
-  "workflow.slash.about": "Start a workflow with a goal",
-  // inline-card.ts / workflow-card.ts: the shared inline card frame and the workflow card
+  // inline-card.ts: the shared inline card frame
   "card.state.pending": "Needs you",
   "card.state.running": "Running",
   "card.state.done": "Done",

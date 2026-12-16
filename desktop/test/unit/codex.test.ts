@@ -53,35 +53,6 @@ describe("Codex head: one coordinator thread", () => {
     expect(out.params("turn/start")).toMatchObject({ input: [{ type: "text", text: "Reply with the single word: hello" }], effort: "high" });
   });
 
-  it.each([null, "mcp_servers", "plugins", "hooks"] as const)("checks the planning transport before opening a thread (%s)", blocked => {
-    const session = new CodexSession(config({ workflow: true, workflowPlanning: true, bypassPermissions: true, skillRoots: ["/fixture"] }));
-    session.start();
-    const initialized = new Out(session.receive(recordings.helloAndApproval![0]!));
-    expect(initialized.methods).toEqual(["initialized", "config/read"]);
-    const effective = { mcp_servers: {}, plugins: {}, hooks: null,
-      ...(blocked ? { [blocked]: { fixture: { enabled: true } } } : {}) };
-    const out = new Out(session.receive(JSON.stringify({ id: initialized.writes[1].id, result: { config: effective } })));
-    if (blocked) {
-      expect(out.methods).toEqual([]);
-      expect(out.all).toEqual([expect.objectContaining({ kind: "failed" })]);
-      return;
-    }
-    const planner = out.params("thread/start");
-    expect(planner).toMatchObject({ sandbox: "read-only", approvalPolicy: "never", environments: [] });
-    expect(planner.dynamicTools.map((tool: { name: string }) => tool.name).toSorted()).toEqual([
-      "app_browser_extract", "app_browser_requests", "app_browser_tabs", "app_component_usage", "app_list_models",
-      "app_note_outline", "app_note_read", "app_note_search", "app_read", "app_workflow_plan",
-    ]);
-    const threadId = "workflow-planner";
-    session.receive(JSON.stringify({ id: out.writes[0].id, result: { thread: { id: threadId } } }));
-    const invoke = (method: string, extra: Record<string, unknown> = {}) => new Out(session.receive(JSON.stringify({
-      id: 9050, method, params: { threadId, turnId: "planning", ...extra },
-    })));
-    expect(invoke("item/fileChange/requestApproval").writes[0].result).toEqual({ decision: "decline" });
-    expect(invoke("item/permissions/requestApproval").writes[0].result).toEqual({ permissions: {} });
-    expect(invoke("item/tool/call", { callId: "stale", tool: "app_browser_open" }).writes[0].result.success).toBe(false);
-  });
-
   it("gives the app-server the plugins' skill folders before the first thread, and starts it whatever the answer", () => {
     const session = new CodexSession(config({ skillRoots: ["/data/plugin-guides/botling.note/skills"] }));
     session.start();
@@ -324,111 +295,7 @@ it.each(["html_render", "html_preview"])("routes %s only from the active, uninte
   } finally { await session.core.close(); }
 });
 
-describe("Codex head: workflow tools", () => {
-  it("refuses workflow execution and forwards only the current turn's plan while review is pending", async () => {
-    const session = new CodexSession(config({ workflow: true, workflowReviewPending: () => true }));
-    try {
-      ready(session);
-      session.send("Plan");
-      session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
-      for (const tool of ["app_handoff", "app_send_message", "app_monitor_start", "app_routines"]) {
-        const blocked = new Out(session.receive(toolCall(tool, { instructions: "Run", command: "ls" })));
-        expect(blocked.writes[0]?.result).toMatchObject({ success: false });
-        expect(receipt(blocked)).toMatchObject({ error: expect.stringMatching(/confirm/) });
-      }
-      const stale = new Out(session.receive(toolCall("app_workflow_plan", { steps: [] }, "older-turn")));
-      expect(stale.writes[0]?.result).toMatchObject({ success: false });
-      const plan = new Out(session.receive(toolCall("app_workflow_plan", { steps: [] })));
-      expect(plan.all).toContainEqual(expect.objectContaining({ kind: "browser", tool: "app_workflow_plan" }));
-      expect(session.workerRecords).toHaveLength(0);
-      expect(session.monitorRecords).toHaveLength(0);
-    } finally { await session.core.close(); }
-  });
-
-  it("refuses an old planning call across the confirmation boundary", async () => {
-    let pending = true;
-    const session = new CodexSession(config({ workflow: true, workflowReviewPending: () => pending }));
-    try {
-      ready(session);
-      session.send("Plan");
-      session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
-      const call = toolCall("app_handoff", { instructions: "Run as part of planning" });
-      expect(new Out(session.receive(call)).writes[0]?.result.success).toBe(false);
-      session.receive(note("turn/completed", { threadId: COORD, turn: { id: "t1", status: "completed", items: [] } }));
-      pending = false;
-      expect(new Out(session.receive(call)).writes[0]?.result.success).toBe(false);
-      const start = new Out(session.send("Start")).writes.find(row => row.method === "turn/start");
-      session.receive(JSON.stringify({ id: start.id, result: { turn: { id: "t2" } } }));
-      expect(new Out(session.receive(call)).writes[0]?.result.success).toBe(false);
-      expect(new Out(session.receive(toolCall("app_handoff", { instructions: "Stale with a new receipt" }))).writes[0]?.result.success)
-        .toBe(false);
-      expect(session.workerRecords).toHaveLength(0);
-      const confirmed = toolCall("app_handoff", { instructions: "Run confirmed work" }, "t2");
-      const { task_id: taskId } = receipt(new Out(session.receive(confirmed)));
-      expect(taskId).toEqual(expect.any(String));
-      const staleMessage = toolCall("app_send_message", { task_id: taskId, run: 1, message: "Stale follow-up" });
-      expect(new Out(session.receive(staleMessage)).writes[0]?.result.success).toBe(false);
-      expect(new Out(session.receive(staleMessage)).writes[0]?.result.success).toBe(false);
-      expect(receipt(new Out(session.receive(confirmed)))).toMatchObject({ task_id: taskId });
-      expect(session.workerRecords).toHaveLength(1);
-    } finally { await session.core.close(); }
-  });
-
-  it.each([false, true])("uses the active coordinator thread and turn (workflow=%s)", async workflow => {
-    const session = new CodexSession(config({ workflow }));
-    function finish(change: Record<string, unknown> = {}) {
-      const call = JSON.parse(toolCall("app_workflow_finish", { summary: "Done" }));
-      Object.assign(call.params, change);
-      return new Out(session.receive(JSON.stringify(call)));
-    }
-    function refused(out: Out) {
-      expect(out.writes[0]?.result).toMatchObject({ success: false });
-      expect(receipt(out)).toMatchObject({ error: expect.stringMatching(/current coordinator turn/i) });
-      expect(out.all.some(item => item.kind === "browser")).toBe(false);
-    }
-    try {
-      ready(session);
-      session.send("Coordinate");
-      session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
-      if (!workflow) {
-        refused(finish());
-        return;
-      }
-      expect(finish().all).toContainEqual(expect.objectContaining({ kind: "browser", tool: "app_workflow_finish" }));
-      refused(finish({ turnId: "stale" }));
-      refused(finish({ threadId: "worker-thread" }));
-      session.interrupt();
-      refused(finish());
-    } finally { await session.core.close(); }
-  });
-});
-
-describe("Codex project workflow tools", () => {
-  it.each([false, true])("mounts and routes tools only for the current project turn (%s)", async projectWorkflow => {
-    const session = new CodexSession(config({ projectWorkflow }));
-    const name = "app_workflow_start";
-    try {
-      session.start();
-      const initialized = new Out(session.receive(JSON.stringify({ id: 1, result: {} })));
-      const thread = initialized.writes.find(row => row.method === "thread/start");
-      expect(thread.params.dynamicTools.some((tool: { name: string }) => tool.name === name)).toBe(projectWorkflow);
-      session.receive(JSON.stringify({ id: 2, result: { thread: { id: COORD } } }));
-      session.send("Coordinate");
-      session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
-      function call(turnId: string, threadId = COORD) {
-        const message = JSON.parse(toolCall(name, {}, turnId));
-        message.params.threadId = threadId;
-        return new Out(session.receive(JSON.stringify(message)));
-      }
-      if (projectWorkflow) expect(call("t1").all).toContainEqual(expect.objectContaining({ kind: "browser", tool: name }));
-      else expect(call("t1").writes[0]?.result.success).toBe(false);
-      expect(call("stale").writes[0]?.result.success).toBe(false);
-      expect(call("t1", "worker-thread").writes[0]?.result.success).toBe(false);
-      session.interrupt();
-      expect(call("t1").writes[0]?.result.success).toBe(false);
-    } finally { await session.core.close(); }
-  });
-
+describe("Codex coordinator threads", () => {
   function projectHead(threads: CodexThreads, sessionId: string, resume: boolean, strictResume = false,
     browser?: ConstructorParameters<typeof CodexHead>[0]["browser"]) {
     const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
@@ -439,7 +306,7 @@ describe("Codex project workflow tools", () => {
     const onItem = vi.fn();
     const head = new CodexHead({
       command: process.execPath, cwd: threads.folder, threads, sessionId, resume, strictResume,
-      instructions: "Coordinate", workerInstructions: "Work", projectWorkflow: true, browser,
+      instructions: "Coordinate", workerInstructions: "Work", browser,
     }, { onItem, onExit: vi.fn() }, {
       platform: process.platform, verified: true,
       spawn: () => ({
@@ -453,19 +320,19 @@ describe("Codex project workflow tools", () => {
 
   it.each([
     { strictResume: false, stamp: "standard" }, { strictResume: true, stamp: "standard" },
-    { strictResume: false, stamp: "pre-read" }, { strictResume: true, stamp: "project" },
-  ])("resumes the original project thread and preserves its inventory stamp (%j)", async ({ strictResume, stamp }) => {
-    const threads = new CodexThreads(tempDir("project-workflow-threads"));
+    { strictResume: false, stamp: "pre-read" }, { strictResume: true, stamp: "pre-read" },
+  ])("resumes the original coordinator thread and preserves its inventory stamp (%j)", async ({ strictResume, stamp }) => {
+    const threads = new CodexThreads(tempDir("codex-coordinator-threads"));
     const sessionId = "6a0b0000-0000-4000-8000-0000000000aa";
-    const original = "original-project-thread";
+    const original = "original-coordinator-thread";
     const path = join(threads.folder, `${sessionId}.managed`);
     threads.save(original, sessionId);
     if (stamp === "pre-read") {
       const tools = JSON.stringify(JSON.parse(MANAGED_TOOL_SIGNATURE).filter((tool: { name: string }) => tool.name !== "app_read"));
       writeFileSync(path, JSON.stringify({ thread: original, tools }));
-    } else threads.markManaged(original, sessionId, stamp === "project");
+    } else threads.markManaged(original, sessionId);
     const saved = readFileSync(path, "utf8");
-    expect(threads.isManaged(sessionId, original, { projectWorkflow: true })).toBe(true);
+    expect(threads.isManaged(sessionId, original)).toBe(true);
     const { head, calls, reply, onItem } = projectHead(threads, sessionId, true, strictResume);
     try {
       head.start();
@@ -506,19 +373,39 @@ describe("Codex project workflow tools", () => {
     } finally { await head.terminate(); }
   });
 
-  it("records the actual project inventory when a new coordinator thread starts", async () => {
-    const threads = new CodexThreads(tempDir("project-workflow-stamp"));
+  it("starts a new coordinator thread over one stamped with the removed project Workflow tools, and keeps the old id", async () => {
+    const threads = new CodexThreads(tempDir("codex-old-workflow-stamp"));
+    const sessionId = "6a0b0000-0000-4000-8000-0000000000aa";
+    const original = "original-project-thread";
+    threads.save(original, sessionId);
+    const tools = JSON.stringify([...JSON.parse(MANAGED_TOOL_SIGNATURE), { type: "function", name: "app_workflow_start" }]);
+    writeFileSync(join(threads.folder, `${sessionId}.managed`), JSON.stringify({ thread: original, tools }));
+    expect(threads.isManaged(sessionId, original)).toBe(false);
+    const { head, calls, reply } = projectHead(threads, sessionId, true);
+    try {
+      head.start();
+      reply(calls[0]!.id, {});
+      expect(calls.some(call => call.method === "thread/resume")).toBe(false);
+      const start = calls.find(call => call.method === "thread/start");
+      expect(start?.params.dynamicTools).not.toContainEqual(expect.objectContaining({ name: "app_workflow_start" }));
+      reply(start!.id, { thread: { id: COORD } });
+      expect(threads.thread(sessionId)).toBe(COORD);
+      expect(readFileSync(join(threads.folder, `${sessionId}.previous-threads`), "utf8").split("\n")).toContain(original);
+    } finally { await head.terminate(); }
+  });
+
+  it("records the actual inventory when a new coordinator thread starts", async () => {
+    const threads = new CodexThreads(tempDir("codex-coordinator-stamp"));
     const sessionId = "6a0b0000-0000-4000-8000-0000000000aa";
     const { head, calls, reply } = projectHead(threads, sessionId, false);
     try {
       head.start();
       reply(calls[0]!.id, {});
       const start = calls.find(call => call.method === "thread/start");
-      expect(start?.params.dynamicTools).toContainEqual(expect.objectContaining({ name: "app_workflow_start" }));
+      expect(start?.params.dynamicTools).not.toContainEqual(expect.objectContaining({ name: "app_workflow_start" }));
       reply(start!.id, { thread: { id: COORD } });
       expect(threads.thread(sessionId)).toBe(COORD);
-      expect(threads.isManaged(sessionId, COORD, { projectWorkflow: true })).toBe(true);
-      expect(threads.isManaged(sessionId, COORD)).toBe(false);
+      expect(threads.isManaged(sessionId, COORD)).toBe(true);
       expect(JSON.parse(readFileSync(join(threads.folder, `${sessionId}.managed`), "utf8")).tools).toBe(JSON.stringify(start!.params.dynamicTools));
     } finally { await head.terminate(); }
   });

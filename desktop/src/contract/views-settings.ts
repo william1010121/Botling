@@ -1,17 +1,15 @@
 import { TabLayout, TabLayoutEdit } from "./tab-layout";
 import { TabReference, TabViewSource } from "./tabs";
 import { z } from "zod";
-import { WorkflowRun } from "./workflow";
 import { Effort, ModelId } from "./model-discovery";
 export { Effort, ModelId } from "./model-discovery";
-export type { WorkflowCoordinator } from "./workflow";
 import { isClaudeModel } from "./claude-model";
 import { ContractId } from "./editor-card";
 import { AnswerTarget, BotId, DelegationRowView, Engine, StepView, SubagentRowView } from "./views";
 
 const id = ContractId;
-/** Why a bot cannot render HTML replies now: its chat is read-only, a Workflow plan is under review, or its engine or session has no html_render. */
-export const GraphicModeBlocked = z.enum(["readOnly", "planning", "unsupported"]);
+/** Why a bot cannot render HTML replies now: its chat is read-only, or its engine or session has no html_render. */
+export const GraphicModeBlocked = z.enum(["readOnly", "unsupported"]);
 export type GraphicModeBlocked = z.infer<typeof GraphicModeBlocked>;
 const botId = BotId;
 
@@ -63,8 +61,6 @@ export const BotView = z.strictObject({
   graphicMode: z.boolean().optional(),
   /** Why no head of this bot can render HTML replies now; turning graphic mode off stays allowed (not read-only). */
   graphicModeBlocked: GraphicModeBlocked.optional(),
-  workflow: WorkflowRun.optional(),
-  workflowProgress: z.strictObject({ waiting: z.boolean(), latest: z.string().max(200).optional() }).optional(),
   /** Its subagents sent off by the bot itself (not ones a subagent sent), newest kept. */
   subagentRows: z.array(SubagentRowView).max(100),
   /** Another bot answering in its chat right now (called in with @), for the typing bubble. */

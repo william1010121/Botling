@@ -94,7 +94,7 @@ export class CoreTabs {
 
   private offered(botId: string) {
     const bot = this.bot(botId);
-    if (!bot || bot.profile.workflow) return [];
+    if (!bot) return [];
     const owner = this.bot(this.reference(bot.profile)?.owner ?? botId);
     if (!owner) return [];
     const rows = this.store.list(owner.id);

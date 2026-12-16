@@ -9,7 +9,7 @@ import { Core } from "../../src/core/server";
 import { Bot } from "../../src/core/bot";
 import { parseReply, unsupportedRequest } from "../../src/core/reply";
 import { botPrompts, desktopPrompts, RELAY_PREFIX, SUB_BOT_RELAY_PREFIX } from "../../src/core/prompts";
-import { saveProjectRow } from "../../src/core/projects";
+import { saveProjectRow, updateProjectRow } from "../../src/core/projects";
 import { fallbackHandoff, handoffFile, progressFile, progressStatus, runHandoff, safeToken, subBotBriefing, subBotEngine, wrapUpMessage, type HandoffPorts } from "../../src/core/sub-bots";
 import { Layout, projectProfile } from "../../src/core/store/workspace";
 import { MAIN_BOT_ID, newId, toSwiftDate } from "../../src/core/store/records";
@@ -263,26 +263,20 @@ describe("a sub bot in the core", () => {
     } finally { await core.shutdown(); }
   });
 
-  it("keeps workflow chats lightweight and reports their state without progress files", async () => {
-    const h = fixture({ sub: false }), core = h.open();
+  it("loads a sub bot left by the removed Workflow mode as a plain sub bot and keeps its workflow key on disk", async () => {
+    const h = fixture();
+    const old = { startedAt: 123, endedAt: 456, outcome: "completed", coordinator: { engine: "claude" } };
+    updateProjectRow(h.dir, SUB, { workflow: old });
+    const core = h.open();
     try {
       await core.handle({ type: "boot.commit" }, new AbortController().signal);
-      const parent = bots(core).get(PROJECT)!;
-      const workflow = { startedAt: 123 };
-      const id = core.makeSubBot(parent.profile, "Compare", "Compare results", undefined, parent.engine, { workflow });
-      const sub = bots(core).get(id)!;
-      sub.add({ id: newId(), date: toSwiftDate(), role: "bot", text: "Comparison in progress." });
-      for (const dir of ["sub-bots", "subagents"]) expect(existsSync(join(h.folder, ".bot", dir, id))).toBe(false);
-      expect(sub.profile).toMatchObject({ workflow });
-      const note = coreInternals(core).subBotNote(parent.profile);
-      expect(note).toContain("Compare");
-      expect(note).toContain("Comparison in progress.");
-      expect(note).not.toContain("progress.md");
-      Object.assign(sub.profile.workflow!, { endedAt: 456, outcome: "failed" });
-      expect(parent.view().subagentRows).toContainEqual(expect.objectContaining({ subBot: id, status: "failed", endedAt: 456 }));
-      expect(coreInternals(core).subBotNote(parent.profile)).not.toContain("Compare");
-      const prompts = botPrompts({ profile: sub.profile });
-      expect(prompts.system).not.toMatch(/memory\.md|routines\.cron|progress\.md/);
+      const sub = core.snapshot().bots.find((bot) => bot.id === SUB)!;
+      expect(BotView.safeParse(sub).success).toBe(true);
+      expect(sub.parent).toBe(PROJECT);
+      expect(sub).not.toHaveProperty("workflow");
+      expect(bots(core).get(SUB)!.profile).not.toHaveProperty("workflow");
+      const rows = JSON.parse(readFileSync(Layout.projectsFile(h.dir), "utf8")) as { id: string; workflow?: unknown }[];
+      expect(rows.find((row) => row.id === SUB)?.workflow).toEqual(old);
     } finally { await core.shutdown(); }
   });
 

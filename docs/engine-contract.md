@@ -21,9 +21,6 @@ Every engine adapter must provide these six primitives over its simplest native 
      - `usage`: token and cost accounting when reported by the engine.
 3. **Botling MCP Attachment** [review]
    - Attach Botling's own MCP server carrying all product tools (`desktop/src/core/app-tools/registry.ts`): orchestration (`app_handoff`, `app_send_message`, `app_cancel_task`, `app_task_checkpoint`, `app_notify_owner`; an `app_handoff` with `group: "report-writer"` is the research tickets' report writer, run on the Report writer setting (settings.json `reportWriter`, any engine; unset: `DEFAULT_REPORT_WRITER`, Antigravity on Gemini 4 Neon Low), on a model or effort of that engine the coordinator names for one handoff when `WorkerCore` knows it (advertised, an effort-suffix sibling of the setting's model, a Claude name, or Codex's resolver; otherwise the setting's), and continued by `WorkerCore` when the bot's last writer was at work within the hour on the same engine, model and effort), memory, Note (`app_note_*`), in-app Browser (`app_browser_*`), routines (`app_routines`), chat HTML attachments (`html_preview` and `html_render`, available to coordinators on active reply turns; app-managed workers on every engine get `html_preview` alone, in a form that names no `html_render`, and may also preview their project's research-ticket cards under `.bot/tickets`), and plugin-contributed tools. Codex coordinators can use `app_read` to read UTF-8 text or list directories within the bot’s workspace. Codex advertises it only at `thread/start`. The workspace boundary is best-effort and does not resist a concurrent writer inside the bot’s folder.
-   - Project coordinators on engines with app workers can use `app_workflow_start`, `app_workflow_move_workers` and `app_workflow_handoff`.
-     The user confirms the plan before the Workflow can execute, adopt workers or receive tasks. [check: workflow-start.test.ts]
-   - Workflow coordinators on engines with app workers can call `app_workflow_finish` to publish a summary and end the workflow. Their Note tools are read-only. [check: workflow-start.test.ts]
    - Product features live in Botling MCP once so engines never re-implement orchestration, Note, Browser, or plugin logic. *(Codex currently carries the same tool set via `thread/start` `dynamicTools` and should migrate toward standard MCP attachment opportunistically.)*
 4. **Unified Approval Callback (`allow / deny`)** [review]
    - Surface tool/command approval requests to Botling and accept a binary `allow` or `deny` decision (with optional deny reason/message).
@@ -49,26 +46,14 @@ Capabilities beyond the Core Contract are declared explicitly per engine, in one
 | `effortLevels` | Per-session / per-worker reasoning-effort levels the engine's own control takes (the table field re-uses `EFFORTS_BY_ENGINE` in `contract/efforts.ts`; an empty list means no picker). A model narrows it through model discovery's `DiscoveredModel.efforts` (Claude `supportedEffortLevels`, Codex `supportedReasoningEfforts`, Antigravity ACP 1.5: each model's `thought_level` options; `null` = not reported, `[]` = the model takes none). | Claude: low–max · Codex: low–xhigh · Antigravity: low–xhigh (ACP `thinking_level`); ACP Orchestrator models: none | Hide effort picker in UI and omit `effort` parameter from `app_handoff` schema/prompts (no engine is empty today). A model whose `efforts` is `[]` keeps its effort control, disabled, with a tooltip saying the engine ignores it; in the composer's shared effort such a head does not narrow the other heads' levels. [check: agy-15.test.ts, settings-dropdowns.test.ts] |
 | `externalMcpOptIn` | Per-bot opt-in mounting of user external MCP servers (`external-mcp.ts`). | Claude: yes · Codex: no · Antigravity: no | Hide external MCP toggle for bots on that engine; mount only Botling MCP + enabled plugin MCPs. |
 | `quotaProbe` | Read-only provider subscription quota / rate-limit probe (`quota.ts`, `agy-quota-api.ts`). | Claude: yes · Codex: yes · Antigravity: yes (separate API) | Omit or show unavailable state for that engine's quota ring without failing startup. |
-| `forkContext` | Start a Workflow from the parent’s native session with the coordinator’s own tools and instructions. | Claude: yes · Codex: no · Antigravity: no | Use the parent chat tail. |
 | `toolResultImages` | Send a native image block with tool measurements and diagnostics. | Claude: yes (SDK MCP image) · Codex: yes (dynamic tool inputImage) · Antigravity: offloads the MCP image to a file | Return height and diagnostics with the image block. Antigravity opens the offloaded PNG with native `read_file`. |
 | `toolInventoryKeepsSession` | Keep the native conversation when the tab’s tool inventory changes. | Claude: yes · Codex: no · Antigravity: no (conservative until a live ACP check) | Create a new provider conversation and keep the old chat history. |
 | `isolatedGit` | Single-request automatic approval for isolated `bot/` worktree commits (`isolated-git.ts`). | Claude: no · Codex: yes · Antigravity: no | Fall back to normal manual approval for git commands; omit isolated-git grant wording. |
 
-The composer uses the default Workflow coordinator and recent chat context for `/workflow`; it offers no full session choice. [check: composer-transport.test.ts]
-`workflow.start` still honors `coordinator.forkContext` from other callers: it needs a supported engine, the same coordinator and parent engine, and an available parent transcript.
-If the resolved working directories differ or the transcript is missing at startup, the coordinator uses the parent chat tail. [check: workflow-start.test.ts]
-
-Codex 0.172 `thread/fork` lacks a `dynamicTools` override. It inherits the parent’s tools, so the fork would miss
-`app_workflow_finish` and expose parent-only tools. Revisit when Codex supports per-fork tool inventories. [check: engine-capabilities.test.ts]
-
-Codex keeps the dynamic tools set at `thread/start`. A project coordinator can resume a thread with a compatible
-standard, pre-`app_read` or project-specific stamp. Resuming preserves the existing inventory and stamp. The three
-project Workflow tools first appear when that project creates a thread with its project-specific inventory. The
-project-specific stamp is accepted only in project mode. [check: codex.test.ts]
-
-A Codex Workflow runs in a regular coordinator sub bot. It and its app workers use the same sandbox
-and approval settings as other Codex coordinators and workers. A step described as read-only is a task
-instruction. It does not change the worker's sandbox or external MCP permissions.
+Codex keeps the dynamic tools set at `thread/start`. A coordinator can resume a thread with a compatible standard
+or pre-`app_read` stamp. Resuming preserves the existing inventory and stamp. A thread stamped with any other
+inventory (for example the project Workflow tools, removed on 2026-12-16) is not resumed: a new coordinator thread
+starts and the old thread id stays in `.previous-threads`. [check: codex.test.ts]
 
 ## 3. Adoption Rules
 

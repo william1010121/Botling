@@ -112,12 +112,6 @@ export interface BotOptions {
   ledger: ProcessLedger;
   emit: (event: Event) => void;
   log: (line: string) => void;
-  workflowResume?: (bot: Bot) => void;
-  workflowCrash?: (bot: Bot) => Promise<void>;
-  workflowStartClaim?: (caller: Bot, userId: string | null) => void;
-  workflowPlan?: (caller: Bot, args: Record<string, unknown>) => { planId: string };
-  projectWorkflowTool?: (caller: Bot, name: import("../../contract/workflow").ProjectWorkflowTool, args: Record<string, unknown>) => unknown;
-  workflowFinish?: (caller: Bot, args: Record<string, unknown>) => Promise<{ finished: true }>;
   /** No answer in this time counts as "Don't allow" (1.x: 10 minutes). */
   approvalTimeoutMs: number;
   /** An idle head tidies and goes to sleep after this long. */
@@ -235,8 +229,6 @@ export interface Turn {
   tabRequestId?: string;
   /** What goes to claude before the briefing and reactions are added (the user's lines, or the app's note). */
   words: string;
-  /** Retries on this turn await the original finish, even after a follow-up reopens its workflow. */
-  workflowFinish?: Promise<void>;
   /** The bundled catalog opened by this user turn, scoped to its provider request. */
   chart?: ChartTurn;
   graphicMode?: boolean;

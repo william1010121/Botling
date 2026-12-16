@@ -7,7 +7,6 @@ import { BotId, Engine, AnswerTarget, MESSAGE_TEXT_LIMIT, QUESTION_OPTIONS_MAX, 
 import { SettingsChange, PluginName, Effort, ModelId } from "./views-settings";
 import { SkillName } from "./skills";
 import { ExternalMcpHash, ExternalMcpName, ExternalMcpSource } from "./external-mcp";
-import { WORKFLOW_COMMANDS } from "./workflow";
 import { PEER_COMMANDS, PEER_COMMAND_TYPES } from "./peer";
 import { SATELLITE_COMMANDS, SATELLITE_COMMAND_TYPES } from "./satellites";
 
@@ -206,7 +205,6 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("task.output"), botId, messageId: id, taskId: z.string().min(1).max(200) }),
   /** A message; while a reply is being written it joins or follows that turn (as 1.x steers). `replyTo`: a line it answers. */
   /** Your words and the files waiting in the input box (either may be empty, not both). */
-  ...WORKFLOW_COMMANDS,
   /** What a primary asks a satellite on a peer link (scope `peer`, design P). */
   ...PEER_COMMANDS,
   ...SATELLITE_COMMANDS,

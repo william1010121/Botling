@@ -26,9 +26,7 @@ const EXPECTED_START: string[] = [
   "interval 15000",
   "interval 20000",
   "interval 60000",
-  // The end of the core's activate: core/server/workflow.ts startWorkflowCleanup (f2bf8b5e6), the expired-workflow scan
-  // every 6 h, then core/agent/agy-worker-storage.ts startAgyWorkerMaintenance (ebaa82737), its first sweep in a minute.
-  "interval 21600000",
+  // The end of the core's activate: core/agent/agy-worker-storage.ts startAgyWorkerMaintenance (ebaa82737), its first sweep in a minute.
   "timeout 60000",
   "log recovery",
   // M7-09a (9d2c2160): the first read of the installed plugins keeps each plugin's web part as a content bundle, which
@@ -60,8 +58,6 @@ const EXPECTED_STOP: string[] = [
   "clear interval 60000",
   "files -botlingd.sock",
   "clear interval 1000",
-  // Core.shutdown stops the workflow scan first (stopWorkflowCleanup), then its clocks.
-  "clear interval 21600000",
   "clear interval 15000",
   "clear interval 20000",
   "clear interval 60000",

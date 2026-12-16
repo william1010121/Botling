@@ -1,4 +1,3 @@
-import type { WorkflowCardView, WorkflowDockItem } from "./workflow-card";
 // What the Swift side sends to draw the chat, and what the page sends back.
 
 export type Role = "user" | "bot" | "divider" | "error" | "relay" | "notice";
@@ -57,7 +56,6 @@ export interface QuestionPickView {
 
 export interface MessageView {
   graphicMode?: boolean;
-  workflow?: WorkflowCardView;
   sourceAuthor?: string | null;
   sourceEngine?: string | null;
   sourceTime?: string | null;
@@ -353,11 +351,7 @@ export interface SubagentWaitingOn { kind: "command" | "monitor" | "agent" | "pr
 export interface ChatState {
   graphicMode?: boolean;
   /** Why graphic mode cannot be turned on now (it can still be turned off unless read-only). */
-  graphicModeBlocked?: "readOnly" | "planning" | "unsupported";
-  /** This chat offers the /workflow command. */
-  workflowEnabled?: boolean;
-  workflowDefaultEngine?: "claude" | "codex" | "agy";
-  workflowDock?: WorkflowDockItem[];
+  graphicModeBlocked?: "readOnly" | "unsupported";
   /** The head's own token speed; absent or null: nothing timed yet. */
   tokenSpeed?: { tokPerSec: number; estimated: boolean; engine?: string } | null;
   /** Message avatar size; absent keeps the responsive CSS defaults. */
@@ -490,9 +484,6 @@ export type Action =
   /** A local file's link, chip or picture dragged out of the chat: the app starts an OS file drag of it. */
   | { type: "dragFile"; url: string }
   | { type: "openSource"; messageID: string }
-  | { type: "workflowCard"; botID: string; messageID: string; action: "open" | "stop" | "continue" | "remove" }
-  | { type: "workflowOpen"; botID: string; coordinatorID: string }
-  | { type: "workflowControl"; botID: string; coordinatorID: string; action: "stop" | "begin" | "reconcile"; planId?: string }
   | { type: "openSubagent"; id: string }
   /** On-demand Haiku in-place chart overlay: generate, retry (`force`), or remove (`clear`) charts for a bot reply. */
   | { type: "taskOutput"; messageID: string; taskID: string }

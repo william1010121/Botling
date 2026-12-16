@@ -717,14 +717,10 @@ export const GRAPHIC_COMMAND = "show-me-only-chart";
 /** The app's commands first, then the bot's own components, then the rest of the library. */
 export function slashItemsOf(state: ChatState): Mention[] {
   return unique([
-    ...(state.workflowEnabled
-      ? [{ name: "workflow", kind: "command" as const, about: t("workflow.slash.about"), insert: "/workflow " }]
-      : []),
     ...(state.graphicMode !== undefined && !state.subagent
       ? [{ name: GRAPHIC_COMMAND, kind: "command" as const, about: t("graphic.about"), graphicMode: state.graphicMode }]
       : []),
-    ...(state.slashCommands ?? []).filter(row => !state.workflowEnabled || row.name !== "workflow")
-      .map(({ name, about, command }): Mention => ({ name, kind: "command", about, ...(command ? { command } : {}) })),
+    ...(state.slashCommands ?? []).map(({ name, about, command }): Mention => ({ name, kind: "command", about, ...(command ? { command } : {}) })),
     ...(state.slashComponents ?? []).map((name): Mention => ({ name, kind: "component" })),
     ...(state.slashLibrary ?? []).map((name): Mention => ({ name, kind: "component", about: t("composer.library"), library: true })),
   ]);

@@ -60,7 +60,7 @@ interface Reading {
   result?: ToolResult;
 }
 
-function harness(agyMode?: "direct" | "workers" | "planner", copiedResources = false) {
+function harness(agyMode?: "direct" | "workers", copiedResources = false) {
   const dir = tempDir("chart-command");
   roots.push(dir);
   const wire = join(dir, "provider.jsonl");
@@ -95,8 +95,7 @@ function harness(agyMode?: "direct" | "workers" | "planner", copiedResources = f
   });
   const makeCore = () => new Core({
     ...options, plugins: null,
-    ...(command ? { agyConfig: (_profile, config) => ({ ...config, command, transport: "acp", acpHome,
-      workflow: agyMode === "planner", workflowPlanning: agyMode === "planner" }) } : {}),
+    ...(command ? { agyConfig: (_profile, config) => ({ ...config, command, transport: "acp", acpHome }) } : {}),
   });
   let core = makeCore();
   cores.push(core);
@@ -176,7 +175,7 @@ it.each(["claude", "codex"] as const)("delivers /chart on %s's wire, without alt
   expect(bare?.text).toContain(catalogue);
 });
 
-it.each(["direct", "workers", "planner"] as const)("uses only the scoped existing MCP reader in AGY %s", async mode => {
+it.each(["direct", "workers"] as const)("uses only the scoped existing MCP reader in AGY %s", async mode => {
   const h = harness(mode);
   await h.call({ type: "heads.set", botId: MAIN, engines: ["agy"] });
   await h.call({ type: "files.data", botId: MAIN, name: "chart-input.png", base64: png });
@@ -221,7 +220,6 @@ it.each(["direct", "workers", "planner"] as const)("uses only the scoped existin
   const init = h.readings().find(row => row.type === "session");
   expect(init?.enabledTools).toEqual(["finish", "read_file"]);
   expect(init?.tools?.includes("read_file")).toBe(mode === "direct");
-  if (mode === "planner") expect(init?.tools).not.toContain("run_command");
   if (mode === "direct") expect(firstCalls.ordinary).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("approval") }] });
   else expect(firstCalls.ordinary?.isError).toBe(false);
   const input = h.readings().find(row => row.type === "prompt" && row.text?.includes(request));

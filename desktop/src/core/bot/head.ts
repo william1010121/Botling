@@ -13,7 +13,6 @@ import { isTabTool, tabMcpTools } from "../app-tools/tab-tools";
 // `host`. A forwarder that sets another owner's field is allowed only until the refinement cards replace it by a named
 // transition on the owner. `Bot` keeps a one-line delegate (and accessors for the fields) for every name moved here.
 import { randomUUID } from "node:crypto";
-import { workflowStartState, isProjectWorkflowTool, isWorkflowTool, workflowAwaitingReview } from "../../contract/workflow";
 import { ContractError } from "../../contract";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
 import { AGY_GROUP_UNCONFIRMED, AgyAcpHead } from "../agent/agy-acp-head";
@@ -37,9 +36,6 @@ import type { SubagentRecord } from "../subagents";
 import { Satellites, type WorkerCoreFactory } from "../worker-core";
 import { PROMPT_SESSION_DIVIDER, type AgentHead, type Approval, type BotOptions, type Origin, type PresetTurnIds, type SessionStart, type Turn } from "./types";
 import { sleep } from "./view-functions";
-import { hasClaudeTranscript } from "../claude-files";
-import { claudeEnvironment } from "../agent/runner";
-import { recordWorkflowFork, takeWorkflowFork } from "./workflow";
 
 export class BotHead {
   constructor(private readonly host: Bot, private readonly ctx: BotContext) {}
@@ -107,8 +103,8 @@ export class BotHead {
         message: `Shown where you write <render id="${ref.id}"/> in your reply; without a tag it is shown above your reply. Do not restate what the chart shows; write only what it doesn't.`,
       };
     }
-    if ((isWorkflowTool(name) || isProjectWorkflowTool(name) || isTabTool(name) && caller !== "worker") && (this.head !== head || this.turn?.head !== head)) {
-      throw new Error("The workflow tool's coordinator turn is no longer active.");
+    if (isTabTool(name) && caller !== "worker" && (this.head !== head || this.turn?.head !== head)) {
+      throw new Error("The tab tool's coordinator turn is no longer active.");
     }
     if (isTabTool(name) && (this.head !== head || this.hasChangedTabTools())) {
       throw new Error("The tab tool inventory changed. Start another turn after the bot reloads it.");
@@ -268,9 +264,6 @@ export class BotHead {
   /** Why this head cannot render HTML replies now (graphic mode), or null when it can. */
   get htmlBlocked(): GraphicModeBlocked | null {
     if (this.readOnly) return "readOnly";
-    const workflow = this.profile.workflow;
-    if (workflowAwaitingReview(workflow) && workflowStartState(workflow, this.turn?.userId) !== "ready") return "planning";
-    if (this.head && this.head === this.planningHead) return "planning";
     if (!supportsHtmlReplies(this.engine) || (this.head && this.head === this.harmlessHead)) return "unsupported";
     return null;
   }
@@ -281,7 +274,6 @@ export class BotHead {
    */
   get graphicReplies(): boolean { return !this.tidying && this.owner.settings.graphicMode && this.canRenderHtml; }
 
-  private planningHead?: AgentHead;
   /** Review R13: the head whose app_handoff has `host` (and so may be told the places, routed-tools.ts). */
   private hostHead?: AgentHead;
   /** Whether the head running now was given app_handoff's `host` (CS-18: app_list_models lists places only then). */
@@ -306,22 +298,6 @@ export class BotHead {
     this.retiringTabHead = undefined;
   }
 
-
-  /** Release the planner before the first explicit execution turn, retaining provider context where its tools can change. */
-  async releaseWorkflowPlanner(turn: Turn): Promise<void> {
-    const planner = this.planningHead;
-    if (!planner?.running || planner !== this.head) return;
-    const session = { ...this.session };
-    await planner.terminate(1_000);
-    if (planner.running) throw new Error("Workflow planner shutdown could not be confirmed.");
-    if (this.turn === turn && turn.open && !this.shuttingDown && session.started &&
-      capabilitiesOf(this.engine).toolTransport !== "dynamicTools") this.sessionResumed(session);
-  }
-
-  hasWorkflowPlanner(turn: Turn): boolean {
-    return this.planningHead === this.head && this.head?.running === true && workflowStartState(this.profile.workflow, turn.userId) === "ready";
-  }
-
   ensureHead(): AgentHead {
     this.requireEngineRoute(this.engine, this.owner.engine);
     if (this.retiringAcp) {
@@ -333,7 +309,6 @@ export class BotHead {
     if (this.head?.retiring) throw new Error("ACP is stopping. Wait for process group exit.");
     if (this.head?.running) return this.head;
     if (this.shuttingDown) throw new ContractError("core_unavailable", "The core is shutting down.");
-    if (this.profile.workflow && this.profile.problem) throw new ContractError("conflict", this.profile.problem);
     if (this.host.settings.retiringHead) throw new ContractError("conflict", "The previous head's process tree has not finished.");
     // It fell asleep before its switch of engine was done: it wakes on the new one.
     this.host.settings.applySleepingSwitch();
@@ -360,14 +335,6 @@ export class BotHead {
     // has changed since (or "Restart bot" asks, or head.json has no hash yet), this is a new session, and its
     // first message carries the wake briefing. Codex refreshes its instructions on resume, and agy is given
     // them again on session/load, so only claude is told apart.
-    const workflow = !!this.profile.workflow && capabilitiesOf(this.engine).appWorkers;
-    const projectWorkflow = !!this.owner.options.projectWorkflowTool && capabilitiesOf(this.engine).appWorkers;
-    const workflowReviewPending = workflow ? () => workflowAwaitingReview(this.profile.workflow) : undefined;
-    const workflowPlanning = workflowReviewPending?.() === true && workflowStartState(this.profile.workflow, this.turn?.userId) !== "ready";
-    if (workflow && capabilitiesOf(this.engine).toolTransport === "dynamicTools" && this.session.started) {
-      const restricted = this.store.loadSettings().workflowPlanningSessionId === this.session.sessionId;
-      if (restricted !== workflowPlanning) this.newSession();
-    }
     const adopted = this.adoptedSession;
     this.adoptedSession = false;
     const fixedPrompt = capabilitiesOf(this.engine).launchPromptFixed;
@@ -393,14 +360,11 @@ export class BotHead {
     const start = this.sessionStart(resume, prompts);
     // An app-made worktree: the session starts there; the project's .bot (memory, inbox) stays reachable.
     const tree = this.owner.options.worktree?.() ?? null;
-    if (workflowPlanning && capabilitiesOf(this.engine).toolTransport === "dynamicTools") {
-      this.store.saveSetting("workflowPlanningSessionId", start.sessionId);
-    }
     let head: AgentHead;
     if (this.engine === "agy") {
       if (!this.options.agyConfig) throw new Error("Antigravity is not available here.");
-      const config = this.options.agyConfig(this.profile, { command: "agy", projectWorkflow, extraTools,
-        ...(workflow ? { workflow, workflowPlanning } : {}), cwd: tree?.cwd ?? this.profile.folder, ...(tree ? { addDirs: tree.addDirs } : {}), sessionId: start.sessionId, resume: start.resume,
+      const config = this.options.agyConfig(this.profile, { command: "agy", extraTools,
+        cwd: tree?.cwd ?? this.profile.folder, ...(tree ? { addDirs: tree.addDirs } : {}), sessionId: start.sessionId, resume: start.resume,
         bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => !this.turn && (!this.queue.length || !!this.settingsHold) && !this.draining && !this.shuttingDown, graphicMode: () => this.graphicReplies, });
       if (config.transport !== "acp") throw new ContractError("conflict", AGY_EXECUTION_BLOCKED);
       head = new AgyAcpHead(config, { onItem: item => this.onItem(head, item), onExit: exit => this.onExit(head, exit) }, undefined,
@@ -411,7 +375,7 @@ export class BotHead {
       const config = tree ? { ...base, cwd: tree.cwd, writableRoots: [...new Set([...(base.writableRoots ?? []), ...tree.addDirs])] } : base;
       if (this.restartRecovery && config.resume) {
         const thread = config.threads.thread(config.sessionId);
-        if (!thread || (config.workerInstructions && !config.threads.isManaged(config.sessionId, thread, { projectWorkflow, extraTools, tabToolStamp }))) {
+        if (!thread || (config.workerInstructions && !config.threads.isManaged(config.sessionId, thread, { extraTools, tabToolStamp }))) {
           this.host.restarts.restartResumed();
           this.host.restarts.recoveryEnded();
           this.freshSessionAsked();
@@ -422,7 +386,7 @@ export class BotHead {
       const restartTurn=this.restartProviderTurn;
       const restartRecovery=this.restartWorkersSince;
       this.host.restarts.restartResumed();
-      head = new CodexHead({...config, projectWorkflow, extraTools, tabToolStamp, graphicMode: () => this.graphicReplies, ...(workflow ? { workflow, workflowReviewPending, workflowPlanning } : {}),
+      head = new CodexHead({...config, extraTools, tabToolStamp, graphicMode: () => this.graphicReplies,
         browser: (name, args, caller) => this.botTool(head, name, args, caller), restartWorkers, restartRecovery, restartTurn, strictResume:this.restartRecovery && config.resume,
         workerCore: this.workerCore, workerSink: (item) => this.onWorkerOutput(item)}, { onItem: item => {
         this.onItem(head, item);
@@ -435,34 +399,22 @@ export class BotHead {
       const workers = !config.harmless && this.claudeWorkersOn() ? this.ensureClaudeWorkers() : null;
       const siteTools = this.options.siteToolsFolder ? { siteToolsGuard: { folder: this.options.siteToolsFolder } } : {};
       // app_routines comes on the same server, also for the native fallback (which gets only that tool).
-      // R13: `host` and app_list_models' places only while this head may name one (a planning turn has no app_handoff),
+      // R13: `host` and app_list_models' places only while this head may name one,
       // and only when its worker core has the satellite adapter (made with the switch on). CS-19 shortcut: fixed for this
       // head's life (a switch toggle restarts no head): turned on later, it shows once this bot's worker core and head
       // start with it on (botlingd's next start, R12-wire); turned off, a `host` this head still offers is refused.
-      const satellites = !workflowPlanning && !!workers && Satellites.handoffOn(this.engine, this.options) && Satellites.takesHost(workers.core);
-      const tools = workflow || projectWorkflow || satellites ? appTools("claude", { workflow, workflowPlanning, projectWorkflow, ...(satellites ? { satellites } : {}) })
-        : CLAUDE_APP_TOOLS;
-      const available = [...(workers ? tools : [...CLAUDE_ROUTINE_TOOLS, ...tools.filter(tool => isProjectWorkflowTool(tool.name) || isHtmlVisualTool(tool.name))]), ...tabMcpTools(extraTools)];
+      const satellites = !!workers && Satellites.handoffOn(this.engine, this.options) && Satellites.takesHost(workers.core);
+      const tools = satellites ? appTools("claude", { satellites }) : CLAUDE_APP_TOOLS;
+      const available = [...(workers ? tools : [...CLAUDE_ROUTINE_TOOLS, ...tools.filter(tool => isHtmlVisualTool(tool.name))]), ...tabMcpTools(extraTools)];
       const appMcp = config.harmless ? null : { server: CLAUDE_APP_SERVER, tools: available };
-      const intent = workflow && workers && !config.harmless
-        ? takeWorkflowFork(this.profile.workflow, this.engine, resume, this.turn?.userId, config.cwd) : undefined;
-      const fork = intent && hasClaudeTranscript(config.cwd, intent.source, claudeEnvironment(config.env)) ? intent : undefined;
-      // Claude copies the source prompt snapshot too. Remember the forked session ID across restarts so
-      // resuming that child continues to use its workflow instructions instead of the copied prompt.
-      if (fork) this.store.saveSetting("workflowForkSessionId", start.sessionId);
-      const resumeFork = workflow && resume && capabilitiesOf(this.engine).forkContext &&
-        this.store.loadSettings().workflowForkSessionId === start.sessionId;
-      head = new ClaudeHead({ ...config, ...siteTools, workflowPlanning, workflowReviewPending, ...(fork ? { forkFromSession: fork.source } : {}),
-        ...(resumeFork ? { useCurrentSystemPrompt: true } : {}), ...(appMcp ? { appMcp } : {}), ...(workers ? { agentGuard: CLAUDE_AGENT_GUARD } : {}) }, {
+      head = new ClaudeHead({ ...config, ...siteTools, ...(appMcp ? { appMcp } : {}), ...(workers ? { agentGuard: CLAUDE_AGENT_GUARD } : {}) }, {
         onItem: (item) => this.onItem(head, item), onExit: (exit) => this.onExit(head, exit),
         ...(appMcp ? { onAppTool: async (name: string, args: Record<string, unknown>) => name === "app_routines" ? this.routinesTool(args)
           : isBotTool(name) ? this.botTool(head, name, args, "coordinator") : workers ? workers.tool(name, args) : Promise.reject(new Error(`Unknown app tool ${name}.`)) } : {}),
       });
       this.harmlessHead = config.harmless ? head : undefined;
       this.hostHead = satellites ? head : undefined; // its app_handoff has `host` (`satellites` needs `workers`, so not harmless)
-      if (fork) recordWorkflowFork(head, fork);
     }
-    this.planningHead = workflowPlanning ? head : undefined;
     head.start();
     this.attach(head);
     // Workers it hosts for another bot: their host learns who owns them before any report goes out (a move made while it slept).
@@ -593,7 +545,7 @@ export class BotHead {
     this.tidyStart();
     this.updated();
     this.log("idle: tidying its notes, then going to sleep");
-    if (tidyMs > 0 && !this.profile.ephemeral && !this.profile.workflow) {
+    if (tidyMs > 0 && !this.profile.ephemeral) {
       const reply = await this.maintenance(this.prompts().tidy, tidyMs, head);
       if (reply !== null && !isPlainOK(reply)) this.log(`its tidy reply was not a plain OK: ${reply.slice(0, 200)}`);
     }

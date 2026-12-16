@@ -1,4 +1,4 @@
-/* The one frame every inline card in the chat wears (inline-card.ts): chart, workflow, choices, "enter the arena", schedule and
+/* The one frame every inline card in the chat wears (inline-card.ts): chart, choices, "enter the arena", schedule and
    plugin confirmations. A card is  head (icon · title · status · actions)  /  body  /  foot (note · buttons).
    Everything is tokens.css: dark and light follow with no rule of their own. A card's state sets --ic-tone, --ic-tone-bg and
    --ic-line; nothing inside a card names a colour of its own. States: idle (no life cycle: a chart), pending (waits for you),

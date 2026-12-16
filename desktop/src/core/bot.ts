@@ -1,4 +1,3 @@
-import { WORKFLOW_FINISH_TOOL, WORKFLOW_PLAN_TOOL, isProjectWorkflowTool, workflowAwaitingReview } from "../contract/workflow";
 import type { BotToolName, ToolCaller } from "./bot-tools";
 import type { RestartEntry } from './restart-continuation';
 import type { CommandMonitor } from "./agent/monitors";
@@ -462,21 +461,7 @@ export class Bot {
   ensureClaudeWorkers(): ClaudeWorkers { return this.workers.ensureClaudeWorkers(); }
 
   async botTool(name: BotToolName, args: Record<string, unknown>, caller: ToolCaller = "coordinator"): Promise<unknown> {
-    if (isProjectWorkflowTool(name)) {
-      const tool = this.owner.options.projectWorkflowTool;
-      if (caller !== "coordinator" || !tool) throw new Error("Only a project coordinator can manage its workflows.");
-      return tool(this, name, args);
-    }
-    if (name === WORKFLOW_PLAN_TOOL) {
-      if (caller !== "coordinator" || !this.options.workflowPlan) throw new Error("Only a workflow coordinator can propose a plan.");
-      return this.options.workflowPlan(this, args);
-    }
-    if (name === "app_browser_open" && workflowAwaitingReview(this.owner.profile.workflow)) {
-      throw new Error("Wait for the user to confirm the workflow plan.");
-    }
-    if (name !== WORKFLOW_FINISH_TOOL) return this.workers.botTool(name, args, caller);
-    if (caller !== "coordinator" || !this.options.workflowFinish) throw new Error("Only a workflow coordinator can finish a workflow.");
-    return this.options.workflowFinish(this, args);
+    return this.workers.botTool(name, args, caller);
   }
 
   private workerReport(text: string, workerId?: string, run?: number): boolean { return this.workers.workerReport(text, workerId, run); }

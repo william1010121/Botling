@@ -529,8 +529,7 @@
       "web-desktop|Web/src/plotly-chart.ts|desktop/src/chat-visual/lib/plotly-figure": 1,
       "web-desktop|Web/src/report-block.ts|desktop/src/chat-visual/lib/plotly-figure": 1,
       "web-desktop|Web/src/report-block.ts|desktop/src/contract/chat-diagram": 1,
-      "web-desktop|Web/src/session-settings.ts|desktop/src/contract/worker-default-model": 1,
-      "web-desktop|Web/src/workflow-card.ts|desktop/src/contract/workflow": 1
+      "web-desktop|Web/src/session-settings.ts|desktop/src/contract/worker-default-model": 1
     },
     "main-wiring": {},
     "migrations": {},

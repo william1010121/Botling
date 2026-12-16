@@ -76,7 +76,7 @@ describe("Botling MCP tab tools", () => {
     expect(threads.isManaged("session", "thread", { extraTools: [] })).toBe(true);
     const inventory = { extraTools: tools.forBot("child"), tabToolStamp: "first" };
     expect(threads.isManaged("session", "thread", inventory)).toBe(false);
-    threads.markManaged("thread", "session", false, inventory);
+    threads.markManaged("thread", "session", inventory);
     expect(threads.isManaged("session", "thread", inventory)).toBe(true);
     expect(threads.isManaged("session", "thread", { ...inventory, tabToolStamp: "second" })).toBe(false);
     expect(threads.isManaged("session", "thread")).toBe(false);

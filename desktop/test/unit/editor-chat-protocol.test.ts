@@ -1,5 +1,4 @@
 import { expect, it } from "vitest";
-import { encodeFrame } from "../../src/protocol";
 import { Command } from "../../src/contract";
 import { EDITOR_CHANNEL, EDITOR_URL, editorMessageKinds, type EditorPacket } from "../../src/editor-host-wire";
 import { EditorHostBoundary } from "../../src/main/editor-host-boundary";
@@ -14,7 +13,7 @@ const botId = "00000000-0000-4000-8000-000000000001";
 const id = "00000000-0000-4000-8000-000000000002";
 const request = "00000000-0000-4000-8000-000000000003";
 const state = { botID: botId, botName: "Review", messages: [], working: false, avatar: "", placeholder: "",
-  replyingTo: null, pendingFiles: [], components: {}, workflowEnabled: true };
+  replyingTo: null, pendingFiles: [], components: {} };
 const extras = { botId, running: false, states: {} };
 // Indexed by the renderer's unions so every new message needs a fixture and an explicit routing decision.
 const up = {
@@ -145,36 +144,15 @@ it.each([
   fixture("down").check({ botling: "composerResult", requestID: id, ...result }, false);
 });
 
-it("fits the largest escaped workflow start on the core wire and rejects the removed panel packets", () => {
-  const goal = "\u0000".repeat(4_000);
-  const command = { type: "workflow.start", botId, goal, requestId: request,
-    coordinator: { engine: "codex", model: "sol", effort: "xhigh", forkContext: true } } as const;
-  expect(encodeFrame({ t: "req", req: id, cmd: command }, "fe", { local: true }).ok).toBe(true);
+it("rejects the removed Workflow commands and the legacy editor workflow packets", () => {
+  for (const command of [
+    { type: "workflow.start", botId, goal: "Review", requestId: request },
+    { type: "workflow.control", botId, subBotId: id, action: "stop" },
+  ]) {
+    expect(Command.safeParse(command).success).toBe(false);
+    fixture("up").check({ botling: "workflow", id, command }, false);
+  }
   fixture("up").check({ botling: "workflow", id, command: { type: "workflow.panel", botId } }, false);
   fixture("down").check({ botling: "workflowReply", id, panel: null }, false);
 });
 
-it("validates coordinator effort against its engine", () => {
-  const command = { type: "workflow.start", botId, goal: "Review", requestId: request };
-  const coordinator = { model: null, effort: "max" };
-  expect(Command.safeParse({ ...command, coordinator: { ...coordinator, engine: "claude" } }).success).toBe(true);
-  expect(Command.safeParse({ ...command, coordinator: { ...coordinator, engine: "codex" } }).success).toBe(false);
-});
-
-it("validates the optional native context preference", () => {
-  const input = { type: "workflow.start", botId, goal: "Review", requestId: request };
-  const coordinator = { engine: "claude", model: null, effort: null };
-  expect(Command.safeParse({ ...input, coordinator }).success).toBe(true);
-  expect(Command.safeParse({ ...input, coordinator: { ...coordinator, forkContext: true } }).success).toBe(true);
-  expect(Command.safeParse({ ...input, coordinator: { ...coordinator, forkContext: "true" } }).success).toBe(false);
-});
-
-it("rejects core workflow commands on the legacy editor workflow channel", () => {
-  for (const command of [
-    { type: "workflow.start", botId, goal: "Review", requestId: request },
-    { type: "workflow.control", botId, subBotId: "workflow-child", action: "stop" },
-  ]) {
-    expect(Command.safeParse(command).success).toBe(true);
-    fixture("up").check({ botling: "workflow", id, command }, false);
-  }
-});

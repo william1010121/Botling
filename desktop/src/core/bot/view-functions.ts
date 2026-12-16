@@ -1,6 +1,5 @@
 import { HTML_RENDERS_PER_LINE, HtmlRenderRef } from "../../contract/html-render";
 // The functions that turn a bot's records into what the contract shows (moved out of bot.ts, M7-S15): chat lines, steps, subagents, permission text and the small helpers they share.
-import { WorkflowCard } from "../../contract/workflow";
 import { readImages } from "../read-images";
 import { backgroundTaskView } from "../background-work";
 import { resolve as resolvePathOf } from "node:path";
@@ -224,10 +223,6 @@ const satelliteField = (satellite: SubagentView["satellite"]) => (satellite ? { 
 /** A chat line as the contract shows it (what 1.x's ChatPayload.Message is built from). */
 export function messageView(record: ChatRecord, approval?: { expires: number }, subagents?: Pick<SubagentBook, "get" | "satelliteOf">, displays?: DisplayData[]): MessageView {
   const view: MessageView = { id: record.id, role: record.role, text: record.text.slice(0, 400_000), time: swiftDateISO(record.date) };
-  if (record.workflow) {
-    const card = WorkflowCard.safeParse(record.workflow);
-    if (card.success) view.workflow = card.data;
-  }
   if (typeof record.graphicMode === "boolean") view.graphicMode = record.graphicMode;
   if (record.turnID && /^[A-Za-z0-9_.:-]{1,64}$/.test(record.turnID)) view.turnId = record.turnID;
   if (record.state) view.state = record.state;
