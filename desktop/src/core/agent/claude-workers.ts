@@ -247,7 +247,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
   }
 
   /**
-   * Its background work that still holds its report back (a Monitor or a background command, started less than `MONITOR_HOLD_MS`: the 10-minute worker limit and a
+   * Its background work that still holds its report back (a Monitor or a background command, started less than the cap and a
    * minute ago), the oldest first. A command holds it too (2026-11-22): its end wakes the model in the same process, and a
    * report that had gone out before left that turn with no run to take it.
    */
