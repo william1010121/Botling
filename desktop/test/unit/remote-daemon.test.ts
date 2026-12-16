@@ -8,7 +8,8 @@
 // Capability boundary, from the frames on the agent's own botlingd socket: its hello names device `remote-v1`; a bot
 // asked (from the device) to read the window's browser is told no window is attached, and botlingd never sends the
 // agent a `shell.*` (or `content.*`) frame; the agent only ever sends session frames (hello, sub, cmd, req, …) and only
-// three reads and three actions as commands; a device asking for `admin`, `content.*`, `shell.done`, raw `cmd`/`req` or
+// five reads (the bot list adds pins and colours, `settings.get`, and running workers' last steps, `subagent.view`)
+// and three actions as commands; a device asking for `admin`, `content.*`, `shell.done`, raw `cmd`/`req` or
 // stop gets `forbidden`, and one riding another op along in a read's or an action's arguments gets `bad_request`, with
 // nothing going to botlingd.
 // Then an agent stopped while an action is in flight (botlingd took it, its answer never came in): the restarted agent
@@ -87,8 +88,8 @@ function recordingDial(socketPath: string): { dial: Dial; inbound: string[]; out
   return { dial, inbound, outbound, commands, first };
 }
 
-/** The reads and actions the agent may ask botlingd for: three reads, three actions, nothing else. */
-const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer"]);
+/** The reads and actions the agent may ask botlingd for: five reads, three actions, nothing else. */
+const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer"]);
 
 /** What the agent may send botlingd: session frames only, never admin, content or shell answers. */
 const AGENT_SENDS = new Set(["hello", "sub", "unsub", "ack", "history", "live.resync", "cmd", "cancel", "req", "ping", "bye"]);
@@ -221,7 +222,7 @@ describe("remote v1 on a real botlingd", () => {
     expect(wire.inbound.filter((type) => type.startsWith("shell.") || type.startsWith("content."))).toEqual([]);
     expect(wire.outbound.filter((type) => !AGENT_SENDS.has(type))).toEqual([]);
     expect(wire.outbound[0]).toBe("hello");
-    // Every read and action the agent asked botlingd for, the whole run: the three reads and the actions the device sent.
+    // Every read and action the agent asked botlingd for, the whole run: the five reads and the actions the device sent.
     expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
     expect([...new Set(wire.commands.filter((command) => command.startsWith("cmd:")))].sort()).toEqual(["cmd:chat.choose", "cmd:chat.send"]);
 
@@ -386,5 +387,32 @@ describe("remote v1 on a real botlingd", () => {
       return result && result.lines.some((l) => l.id === replyId && l.text.includes("sent before any read") && l.state === "done") ? result : null;
     }, "the reply to a send with no read before it");
     expect(chat.lines.filter((l) => l.role === "user" && l.text === text)).toHaveLength(1);
+  }, 120_000);
+
+  // Last in the file: the worker it starts keeps working (it waits for words that never come) until botlingd stops.
+  it("reads a running worker's last step with subagent.view only, one of the agent's allowed reads", async () => {
+    const { daemon, MAIN } = await botlingd();
+    const stateDir = join(root, "worker-step");
+    initHost(stateDir, { hostName: "worker-mac", relay: "ws://127.0.0.1:1/ws" });
+    const devices = new DeviceStore(stateDir);
+    const offer = devices.createOffer({ bots: "*", project: null });
+    const device = devices.completePairing(sha256hex(offer.secret), "phone", "w".repeat(43))!;
+    const wire = recordingDial(daemon.socket);
+    const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial: wire.dial, token: () => daemon.token, outcomeWaitMs: 30_000 });
+    closers.push(() => port.close());
+    const gateway = new RemoteGateway({ hostId: "HW", hostName: "worker-mac", devices, journal: new Journal(stateDir), daemon: port });
+    port.start();
+    await until(() => port.state() === "live", { timeout: 30_000, what: "daemon link live" });
+    const sent = await gateway.call(device.id, "chat.send", { botId: MAIN, text: "/worker /notify:report remote step check", key: "e2e-worker-0001" });
+    expect(sent, JSON.stringify(sent)).toMatchObject({ ok: true, result: { state: "done" } });
+    const worker = await until(async () => {
+      const list = await gateway.call(device.id, "bots.list", {});
+      const bots = list.ok ? (list.result as { bots: RemoteBot[] }).bots : [];
+      return bots.find((bot) => bot.id === MAIN)?.workers.find((row) => row.status === "running") ?? null;
+    }, { timeout: 60_000, every: 300, what: "a running worker in the bot list" });
+    // The list asked botlingd for that worker's last step, and botlingd answers the agent's read of it.
+    expect(wire.commands).toContain("req:subagent.view");
+    await expect(port.lastStep(MAIN, worker.id)).resolves.not.toBeUndefined();
+    expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
   }, 120_000);
 });

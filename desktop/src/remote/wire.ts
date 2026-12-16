@@ -55,7 +55,13 @@ export type HostMessage =
 // ------------------------------------------------------------------------------------------------
 // Views a device gets (narrow copies of the contract views: no paths, no commands, no approvals' tools).
 
-export interface RemoteWorker { id: string; title: string; status: "running" | "completed" | "failed" | "stopped"; startedAt: number; endedAt: number | null; waiting: string | null }
+export interface RemoteWorker {
+  id: string; title: string; status: "running" | "completed" | "failed" | "stopped"; startedAt: number; endedAt: number | null; waiting: string | null;
+  /** The engine it runs on (its icon); null: not known. */
+  engine: "claude" | "codex" | "agy" | null;
+  /** A running worker's last step (≤ 200 chars); null: finished, not read, or none yet. */
+  step: string | null;
+}
 export interface RemoteBot {
   id: string; name: string; role: "main" | "manager" | "bot"; avatar: string; parent: string | null;
   phase: string; working: boolean; unread: number; problem: string | null; job: string | null;
@@ -64,14 +70,31 @@ export interface RemoteBot {
   /** Its first "In progress" line, when it has one. */
   doing: string | null;
   workers: RemoteWorker[];
+  /** Pinned in the desktop's left column (settings.json `pinnedBots`). */
+  pinned: boolean;
+  /** Its face colour as the desktop settled it (`#RRGGBB`, settings.json `botColors`); null: its shape's own. */
+  color: string | null;
+  /** The Maintainer bot. */
+  maintainer: boolean;
+  /** When its chat's newest line was said (ISO-8601); null: not known. */
+  lastAt: string | null;
 }
 /**
  * `bots.list`'s answer. `cut`: it did not fit one `d` whole, so the host left out, in this order, finished workers (all
- * but the newest 10, then 3, then none per bot), then running ones, then waiting items (halved), then the last bots;
- * what is left out shows only on the computer. Absent: nothing was left out.
+ * but the newest 10, then 3, then none per bot), then the waiting items' option details, then their questions and options
+ * (kept on the first half, quarter, … of the items), then running workers, then waiting items (halved), then the last
+ * bots; what is left out shows only on the computer. Absent: nothing was left out.
  */
 export interface RemoteBotList { hostId: string; rev: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; cut?: true }
-export interface RemoteWaiting { botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean }
+export interface RemoteWaiting {
+  botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean;
+  /** The question itself (the asking line's last paragraph, ≤ 400 chars), when the line was read. */
+  question?: string;
+  /** An ordinary choice's options (answered with `chat.choose`). */
+  choices?: RemoteChoice[];
+  /** A question group, every question single-choice (answered with `chat.answer`). */
+  questions?: RemoteQuestion[];
+}
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
 export interface RemoteQuestion { question: string; options: RemoteChoice[] }
 export interface RemoteLine {

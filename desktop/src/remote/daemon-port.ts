@@ -1,8 +1,9 @@
 // Remote v1 (docs/remote-v1.md): the host agent's link to the running botlingd, over botlingd's own local socket and
 // token (0600, same user), through the front-end link (src/fe-link) as any local front end does. Its hello names device
 // `remote-v1`, never `desktop`, so botlingd never takes it for the window (no `shell.*` asks reach it) and its commands
-// carry their own slot origin. It sends only what the gateway asks: three reads (`chat.snapshot` for the bot list,
-// `waiting.list`, `chat.open`) as `req`, and three actions (`chat.send`, `chat.choose`, `chat.answer`) as slots in
+// carry their own slot origin. It sends only what the gateway asks: reads (`chat.snapshot` for the bot list,
+// `waiting.list`, `chat.open`, and for the phone's bot list `settings.get` (pins, face colours) and `subagent.view` (a
+// running worker's last step)) as `req`, and three actions (`chat.send`, `chat.choose`, `chat.answer`) as slots in
 // its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. It reads the outbox
 // as stored before it connects (`restored`), names each slot the moment the outbox holds it (`act`'s `stored`), and
 // drops a slot's item only when the gateway says the journal has its outcome (`release`).
@@ -14,14 +15,14 @@
 // is a contract event body this build does not know is taken anyway (`tolerateBatch`), as the agent never reads those
 // bodies; refusing it ended the session and replayed the same batch from the same cursor forever.
 import { z } from "zod";
-import type { BotView, ChatSnapshot, Command, WaitingView } from "../contract";
+import type { BotView, ChatSnapshot, Command, MessageView, WaitingView } from "../contract";
 import { FeLink, systemClock, type Dial, type FeLinkEvent, type FeStorage, type OutboxItem } from "../fe-link";
 import {
   BATCH_ENTRIES_LIMIT, Entry, ENTRY_KINDS, EntryHash, Hlc, LogId, ProtocolEntryEvent, Seq, Slot, slotKey, StreamId,
   type Message, type Target,
 } from "../protocol";
 import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
-import type { DaemonChat, DaemonFinal, DaemonOutcome, DaemonPort, OutboxRecord } from "./gateway";
+import type { DaemonChat, DaemonFinal, DaemonLook, DaemonOutcome, DaemonPort, OutboxRecord } from "./gateway";
 
 declare const __BOTLING_BUILD_VERSION__: string;
 const FE_VERSION = typeof __BOTLING_BUILD_VERSION__ === "string" ? __BOTLING_BUILD_VERSION__ : (require("../../package.json") as { version: string }).version;
@@ -128,6 +129,24 @@ export class DaemonLink implements DaemonPort {
     this.follow(botId);
     const chat = await this.read({ type: "chat.open", botId }) as ChatSnapshot;
     return { messages: chat.messages, running: chat.running, live: chat.live, ...(chat.history ? { history: chat.history } : {}) };
+  }
+
+  async look(): Promise<DaemonLook> {
+    const settings = await this.read({ type: "settings.get" }) as { pinnedBots?: string[]; botColors?: DaemonLook["colors"] };
+    return { pinned: settings.pinnedBots ?? [], colors: settings.botColors ?? {} };
+  }
+
+  /** Not followed: reading a waiting question's options must not push a device's open chat out of the followed few. */
+  async lines(botId: string, ids: string[]): Promise<MessageView[]> {
+    const chat = await this.read({ type: "chat.open", botId }) as ChatSnapshot;
+    const wanted = new Set(ids);
+    return chat.messages.filter((message) => wanted.has(message.id));
+  }
+
+  /** The worker's own last step: words the owner queued for it (shown last, `queued`) are not its step. */
+  async lastStep(botId: string, workerId: string): Promise<string | null> {
+    const view = await this.read({ type: "subagent.view", botId, subagentId: workerId }) as { subagent: { steps: Array<{ title: string; queued?: boolean }> } };
+    return lastOwnStep(view.subagent.steps);
   }
 
   private async read(cmd: Command): Promise<unknown> {
@@ -287,4 +306,10 @@ function finalOf(item: OutboxItem): Final {
   }
   if (outcome.kind === "refused") return { state: "failed", error: { code: "forbidden", message: (outcome.detail ?? `Refused (${outcome.reason}).`).slice(0, 400) } };
   return { state: "failed", error: { code: "unavailable", message: `Not done (${outcome.kind}).` } };
+}
+
+/** A worker's last step of its own: the newest step that is not the owner's words still queued for it (null: none). */
+export function lastOwnStep(steps: ReadonlyArray<{ title: string; queued?: boolean }>): string | null {
+  for (let i = steps.length - 1; i >= 0; i--) if (!steps[i]!.queued) return steps[i]!.title;
+  return null;
 }

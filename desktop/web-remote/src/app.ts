@@ -15,6 +15,16 @@
 // dropped. Waiting questions of every host are on the Waiting tab; a tap opens the right host's chat at the question; an
 // approval is marked for the computer. On a phone the page follows the visual viewport (the soft keyboard).
 //
+// Look (the 2026-12-16 redesign, .bot/artifacts/phone-redesign): one host button ("Mac ● ▾") whose menu holds every host,
+// its state and count, removal, adding one and the pasted link. Waiting: one card per question (the question, one button
+// per option, the recommended one marked); a tap picks, Send sends (a pick alone sends nothing); a bot's other questions
+// fold under "N more"; what is answered on the computer (approvals too) folds last. Chat: its home is the desktop's left
+// column (Main bot, Maintainer, Pinned, bots with questions or work, the rest folded as Idle, a search over all); a chat
+// is the desktop's (40 px faces, --user-bubble), its head the bot with its state. Progress: bots with running or stuck
+// workers (or all), a row per worker with its last step, engine and time so far, finished ones folded. Tabs are icons
+// with counts. A host without the newer fields (question, options, pins, colours, engines, steps) still shows each part:
+// its question's text, the shape's own colour, no engine icon.
+//
 // Catching up without notices: the host agent sends change notices only for the few bots it follows (8 for all devices
 // together; a bot never opened or pushed out by others gets none), so while the page is visible two kinds of deadline
 // run, each on its own: per live host, its bot list (waiting questions, progress) is read again `syncMs` (30 s) after
@@ -36,9 +46,13 @@ import { face, inline } from "./face";
 import type { PageStore, Unconfirmed } from "./store";
 
 // The host's views (copies of desktop/src/remote/wire.ts's, kept here so the page bundles nothing of the desktop app).
-export interface RemoteWorker { id: string; title: string; status: string; startedAt: number; endedAt: number | null; waiting: string | null }
-export interface RemoteBot { id: string; name: string; role: string; avatar: string; parent: string | null; phase: string; working: boolean; unread: number; approvals?: number; problem: string | null; job: string | null; doing: string | null; workers: RemoteWorker[] }
-export interface RemoteWaiting { botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean }
+// The newer fields are optional here: an older host agent does not send them.
+export interface RemoteWorker { id: string; title: string; status: string; startedAt: number; endedAt: number | null; waiting: string | null; engine?: string | null; step?: string | null }
+export interface RemoteBot {
+  id: string; name: string; role: string; avatar: string; parent: string | null; phase: string; working: boolean; unread: number; approvals?: number; problem: string | null; job: string | null; doing: string | null; workers: RemoteWorker[];
+  pinned?: boolean; color?: string | null; maintainer?: boolean; lastAt?: string | null;
+}
+export interface RemoteWaiting { botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean; question?: string; choices?: RemoteChoice[]; questions?: Array<{ question: string; options: RemoteChoice[] }> }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
 export interface RemoteLine { id: string; role: string; text: string; time: string; state: string | null; cut: boolean; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true }
 export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; running: { turnId: string; replyId: string; steps: string[] } | null }
@@ -78,6 +92,8 @@ export interface ViewportLike { height: number; offsetTop: number; scale: number
 interface Composer { el: HTMLTextAreaElement; hostId: string; botId: string; live: boolean; composing: boolean; restores: string[] }
 interface ReadState { running: boolean; again: boolean; urgent: boolean; at: number; timer: ReturnType<typeof setTimeout> | null; wake: (() => void) | null }
 
+/** A second computer's width: the bot list stays left of the chat. */
+const WIDE = "(min-width: 900px)";
 /** The composer grows with its words up to this height (px), then scrolls. */
 const COMPOSER_MAX = 160;
 /** Within this of the bottom (px), the chat follows new lines and the keyboard. */
@@ -104,6 +120,13 @@ const T = zh ? {
   revokedShort: "此裝置已被撤銷", forgotten: "已不再追蹤；若對話裡沒有出現，可重新輸入",
   back: "返回 bot 清單", olderTarget: "這題在較早的訊息裡，這裡只看得到最近幾十行；請在電腦上回答", approvals: "個工具批准，請在電腦上處理",
   onComputer: "請在電腦上處理", finishIme: "正在選字：請先完成選字再送出",
+  recommended: "建議", sending: "送出中…", sent: (bot: string) => `已送出 · ${bot} 收到了`, moreAsks: (n: number) => `還有 ${n} 題`,
+  elsewhereFold: (n: number) => `${n} 題要在電腦上處理`, waitingHead: (q: number, b: number) => `${q} 題 · ${b} 個 bot`, newest: "最新在前", oldest: "最舊在前",
+  searchBots: (n: number) => `搜尋 ${n} 個 bot`, search: "搜尋", pinned: "Pinned", idleFold: "Idle", botCount: (n: number) => `${n} bots`,
+  writing: "Writing…", waitingPill: "等你回答", runningPill: (n: number) => `${n} worker 執行中`, progressHead: (w: number, b: number) => `${w} 個 worker 執行中 · ${b} 個 bot`,
+  filterRunning: "執行中", filterAll: "全部", finished: (n: number, last: string) => `已完成 ${n} 個 · 最近：${last}`, waitingOn: "等待：",
+  hostSub: (state: string, n: number) => `${state} · ${n} 個 bot`, yourPick: "等你選", single: "單選", nothingRunning: "沒有 worker 在跑", openChat: "打開對話",
+  minutes: (m: number) => `${m} 分`, hours: (h: number, m: number) => m ? `${h} 小時 ${m} 分` : `${h} 小時`, ago: (n: number, unit: "m" | "h" | "d") => `${n} ${unit === "m" ? "分鐘" : unit === "h" ? "小時" : "天"}前`, justNow: "剛剛",
   removeAsk: (name: string, drafts: number, pending: number) => `從這台裝置移除「${name}」？會一併刪除這台裝置上該主機的 ${drafts} 份草稿與 ${pending} 筆未確認動作。主機那邊的配對要在主機上撤銷。`,
 } : {
   waiting: "Waiting", chat: "Chat", progress: "Progress", live: "Connected", connecting: "Connecting", offline: "Offline", revoked: "Revoked",
@@ -118,6 +141,13 @@ const T = zh ? {
   revokedShort: "This device was revoked", forgotten: "No longer tracked; if it is not in the chat, type it again",
   back: "Back to bots", olderTarget: "This question is further back than the lines shown here; answer it on the computer", approvals: "tool approvals: handle them on the computer",
   onComputer: "Handle this on the computer", finishIme: "Still composing: pick the characters first, then send",
+  recommended: "Recommended", sending: "Sending…", sent: (bot: string) => `Sent · ${bot} got it`, moreAsks: (n: number) => `${n} more`,
+  elsewhereFold: (n: number) => `${n} to handle on the computer`, waitingHead: (q: number, b: number) => `${q} questions · ${b} bots`, newest: "Newest first", oldest: "Oldest first",
+  searchBots: (n: number) => `Search ${n} bots`, search: "Search", pinned: "Pinned", idleFold: "Idle", botCount: (n: number) => `${n} bots`,
+  writing: "Writing…", waitingPill: "Waiting on you", runningPill: (n: number) => `${n} running`, progressHead: (w: number, b: number) => `${w} workers running · ${b} bots`,
+  filterRunning: "Running", filterAll: "All", finished: (n: number, last: string) => `${n} finished · latest: ${last}`, waitingOn: "Waiting: ",
+  hostSub: (state: string, n: number) => `${state} · ${n} bots`, yourPick: "Your pick", single: "Single choice", nothingRunning: "No worker is running", openChat: "Open the chat",
+  minutes: (m: number) => `${m}m`, hours: (h: number, m: number) => m ? `${h}h ${m}m` : `${h}h`, ago: (n: number, unit: "m" | "h" | "d") => `${n}${unit} ago`, justNow: "just now",
   removeAsk: (name: string, drafts: number, pending: number) => `Remove "${name}" from this device? Its ${drafts} draft(s) and ${pending} unconfirmed action(s) on this device go too. Revoke the pairing on the host itself.`,
 };
 
@@ -133,16 +163,31 @@ function errorText(error: { code: string; message: string } | undefined): string
   }
 }
 
+// The design's icons (.bot/artifacts/phone-redesign/index.html), one path each.
 const ICON = {
-  waiting: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4v5l3 2",
-  chat: "M4 5h16v11H8l-4 4V5Z",
-  progress: "M5 6h14M5 12h10M5 18h6",
-  send: "M4 12 20 4l-6 16-3-7-7-1Z",
-  host: "M4 5h16v10H4zM8 19h8M12 15v4",
-  back: "M15 5l-7 7 7 7",
-  remove: "M6 6l12 12M18 6 6 18",
+  waiting: "M4 13.5 6.4 6.3A2 2 0 0 1 8.3 5h7.4a2 2 0 0 1 1.9 1.3l2.4 7.2V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 13.5h4.5l1.2 2h4.6l1.2-2H20",
+  chat: "M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-8l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5z",
+  progress: "M3 12h4l3-7 4 14 3-7h4",
+  send: "M12 19V5M6 11l6-6 6 6",
+  host: "M5 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 20h8M12 16v4",
+  back: "m14 6-6 6 6 6",
+  down: "m7 10 5 5 5-5",
+  right: "m10 7 5 5-5 5",
+  search: "M11 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zm9 15.5-4.2-4.2",
+  remove: "M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12",
   add: "M12 5v14M5 12h14",
-  lock: "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z",
+  check: "m5 12.5 4.5 4.5L19 7.5",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  choices: "M9 6h11M9 12h11M9 18h11M4.5 5.2v1.6M4.5 11.2v1.6M4.5 17.2v1.6",
+  lock: "M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2zM8 11V8a4 4 0 0 1 8 0v3",
+  cross: "M6 6l12 12M18 6 6 18",
+};
+
+/** Each engine's mark (16 × 16, the desktop's engine colours) and name, for its tooltip. */
+const ENGINES: Record<string, { name: string; color: string; d: string; circle?: true }> = {
+  claude: { name: "Claude", color: "#D97757", d: "M8 1.5v13M1.5 8h13M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2" },
+  codex: { name: "Codex", color: "#6E9BFF", d: "M5.5 8h5", circle: true },
+  agy: { name: "Antigravity", color: "#8B7CF6", d: "M8 2.2 13.8 13H2.2Z" },
 };
 
 function svg(path: string, label: string): SVGSVGElement {
@@ -183,6 +228,21 @@ export class RemoteApp {
   pairBusy = false;
   /** The pairing card is open for another host (with no host paired it is always there). */
   adding = false;
+  /** The host menu is open. */
+  menuOpen = false;
+  /** The search field is shown on Waiting or Progress (the bot list always has it); what it holds filters the pane. */
+  searchOpen = false;
+  query = "";
+  /** Waiting questions newest first (or oldest first). */
+  newestFirst = true;
+  /** Progress lists every bot, not only those with running or stuck workers. */
+  progressAll = false;
+  /** Bots whose other waiting questions are unfolded (host/bot), whose running workers show in the bot list, and folds open. */
+  private readonly unfolded = new Set<string>();
+  private readonly showWorkers = new Set<string>();
+  private readonly folds = new Map<string, boolean>();
+  /** Picks a decision of this tab went out with and was done (host/bot/message): the card says it was sent. */
+  private readonly sent = new Map<string, number[]>();
   private readonly picks = new Map<string, number[]>();
   /** Action keys whose call is still out from this tab (their receipts are not asked meanwhile). */
   private readonly inFlight = new Set<string>();
@@ -208,10 +268,15 @@ export class RemoteApp {
   /** A pairing link pasted by hand: a Home Screen app has no address bar to open one (and keeps its own storage). */
   private readonly pairPaste: HTMLInputElement;
   private readonly pairCard: { card: HTMLElement; title: HTMLElement; button: HTMLButtonElement };
+  /** The search field and the bot list's rows: built once, moved where they show (typing in the field is never cut). */
+  private readonly searchInput: HTMLInputElement;
+  private readonly searchBox: HTMLElement;
+  private readonly botRows: HTMLElement;
   private readonly el: {
     app: HTMLElement; header: HTMLElement; side: HTMLElement; main: HTMLElement; tabs: HTMLElement;
-    pair: HTMLElement; notice: HTMLElement; unconfirmed: HTMLElement; empty: HTMLElement;
-    panes: Record<Tab, HTMLElement>; chatHead: HTMLElement; pick: HTMLElement; lines: HTMLElement; composerBox: HTMLElement;
+    pair: HTMLElement; notice: HTMLElement; unconfirmed: HTMLElement; empty: HTMLElement; search: HTMLElement;
+    panes: Record<Tab, HTMLElement>; pick: HTMLElement; lines: HTMLElement; composerBox: HTMLElement;
+    menu: HTMLElement; menuHosts: HTMLElement; menuPair: HTMLElement; dim: HTMLElement;
   };
 
   constructor(private readonly root: HTMLElement, private readonly deps: AppDeps) {
@@ -224,21 +289,31 @@ export class RemoteApp {
     const send = h("button", { class: "send", title: T.send, "aria-label": T.send, onclick: () => { void this.sendMessage(); } }, svg(ICON.send, T.send));
     // A tap on Send does not take the focus from the composer (the keyboard stays up, the composition is not cut).
     send.addEventListener("pointerdown", (event) => event.preventDefault());
+    this.searchInput = h("input", { class: "search-input", type: "search", autocomplete: "off", autocapitalize: "off", spellcheck: "false", "aria-label": T.search });
+    this.searchInput.addEventListener("input", () => { this.query = this.searchInput.value; this.render(); });
+    this.searchBox = h("label", { class: "search" }, svg(ICON.search, T.search), this.searchInput);
+    this.botRows = h("div", { class: "bots" });
     const slot = (name: string) => h("div", { class: `slot ${name}` });
     const panes = { waiting: h("section", { class: "pane pane-waiting" }), chat: h("section", { class: "pane pane-chat" }), progress: h("section", { class: "pane pane-progress" }) };
-    const chatHead = h("div", { class: "chat-head" });
     const pick = h("div", { class: "pick" });
     const lines = h("div", { class: "lines" });
     const composerBox = h("div", { class: "composer" }, send);
-    panes.chat.append(chatHead, pick, lines, composerBox);
-    const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot");
-    const main = h("main", { class: "main" }, pair, notice, unconfirmed, empty, panes.waiting, panes.chat, panes.progress);
+    panes.chat.append(pick, lines, composerBox);
+    const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot"), search = slot("search-slot");
+    const main = h("main", { class: "main" }, pair, notice, unconfirmed, empty, search, panes.waiting, panes.chat, panes.progress);
     const header = h("header", { class: "top" });
-    const side = h("nav", { class: "side", "aria-label": T.hosts });
+    const side = h("nav", { class: "side", "aria-label": T.chat });
     const tabs = h("nav", { class: "tabs", "aria-label": "tabs" });
-    const app = h("div", { class: "app tab-waiting" }, header, side, main, tabs);
-    this.el = { app, header, side, main, tabs, pair, notice, unconfirmed, empty, panes, chatHead, pick, lines, composerBox };
+    const menuHosts = h("div", { class: "menu-hosts" });
+    const menuPair = h("div", { class: "menu-pair" });
+    // The host menu and its dimmer stay outside the header (redrawn on every update), so the paste field in it keeps its focus.
+    const menu = h("div", { class: "host-menu", role: "menu", "aria-label": T.hosts }, menuHosts, menuPair);
+    const dim = h("div", { class: "menu-dim", onclick: () => { this.menuOpen = false; this.adding = false; this.render(); } });
+    const app = h("div", { class: "app tab-waiting" }, header, side, main, tabs, dim, menu);
+    this.el = { app, header, side, main, tabs, pair, notice, unconfirmed, empty, search, panes, pick, lines, composerBox, menu, menuHosts, menuPair, dim };
     root.replaceChildren(app);
+    // A second computer: the bot list sits left of the chat (and moves when the window crosses 900 px).
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") window.matchMedia(WIDE).addEventListener?.("change", () => this.render());
     const fragment = deps.takeFragment();
     this.pairLink = parsePairLink(fragment);
     // Kept in the (hidden) paste field: if this pairing fails, trying again needs no new link.
@@ -414,6 +489,9 @@ export class RemoteApp {
           host.waiting = list.result.waiting;
           host.cut = list.result.cut === true;
           host.loaded = true;
+          // A sent decision is said on its card while the question still waits; once it is gone, so is the note.
+          const open = new Set(host.waiting.map((item) => `${hostId}/${item.botId}/${item.messageId}`));
+          for (const key of [...this.sent.keys()]) if (key.startsWith(`${hostId}/`) && !open.has(key)) this.sent.delete(key);
           this.render();
         } else if (!list.ok && !host.loaded && this.hosts.get(hostId) === host && list.error.code !== "revoked") {
           // Never loaded: an empty host would look like one with no bots, so the reason is said.
@@ -511,7 +589,8 @@ export class RemoteApp {
   }
 
   selectHost(hostId: string): void {
-    if (this.hostId === hostId) return;
+    this.menuOpen = false;
+    if (this.hostId === hostId) { this.render(); return; }
     this.hostId = hostId;
     this.botId = null;
     this.chat = null;
@@ -637,41 +716,64 @@ export class RemoteApp {
     await this.run(host, key, () => host.conn.call<Receipt>("chat.send", { botId, text, key }));
   }
 
-  /** Runs an action's call, marked in flight meanwhile, and settles it by its answer. */
-  private async run(host: HostState, key: string, call: () => Promise<CallResult<Receipt>>): Promise<void> {
+  /** Runs an action's call, marked in flight meanwhile, and settles it by its answer (true: done). */
+  private async run(host: HostState, key: string, call: () => Promise<CallResult<Receipt>>): Promise<boolean> {
     this.inFlight.add(key);
-    try { await this.settleAction(host, key, await call()); } finally { this.inFlight.delete(key); }
+    try { return await this.settleAction(host, key, await call()); } finally { this.inFlight.delete(key); }
   }
 
   async choose(line: RemoteLine, index: number): Promise<void> {
-    await this.decide(line, "chat.choose", { index });
+    const host = this.current;
+    if (host && this.botId) await this.decide(host, this.botId, line.id, line.text, "chat.choose", { index });
   }
 
   async answer(line: RemoteLine): Promise<void> {
     const picks = this.picks.get(this.lineKey(line.id)) ?? [];
     if (!line.questions || picks.length !== line.questions.length || picks.some((pick) => pick < 0)) return;
-    await this.decide(line, "chat.answer", { picks });
+    const host = this.current;
+    if (host && this.botId) await this.decide(host, this.botId, line.id, line.text, "chat.answer", { picks });
   }
 
-  private async decide(line: RemoteLine, op: "chat.choose" | "chat.answer", args: Record<string, unknown>): Promise<void> {
-    const host = this.current;
-    const botId = this.botId;
-    if (!host || !botId) return;
+  /** Sends a waiting card's picks (any host's): its option, or one option per question of its group. */
+  async answerWaiting(hostId: string, item: RemoteWaiting): Promise<void> {
+    const host = this.hosts.get(hostId);
+    if (!host || item.messageId === null || !item.answerable) return;
+    const picks = this.picks.get(`${hostId}/${item.botId}/${item.messageId}`) ?? [];
+    const text = item.question ?? item.text;
+    if (item.choices) {
+      if (picks[0] === undefined || picks[0] < 0 || picks[0] >= item.choices.length) return;
+      await this.decide(host, item.botId, item.messageId, text, "chat.choose", { index: picks[0] });
+    } else if (item.questions) {
+      if (picks.length !== item.questions.length || picks.some((pick) => pick === undefined || pick < 0)) return;
+      await this.decide(host, item.botId, item.messageId, text, "chat.answer", { picks });
+    }
+  }
+
+  private async decide(host: HostState, botId: string, messageId: string, text: string, op: "chat.choose" | "chat.answer", args: { index: number } | { picks: number[] }): Promise<void> {
     if (host.state !== "live") { this.say(T.offlineDraft, host.pairing.hostId); this.render(); return; }
-    const lineKey = `${host.pairing.hostId}/${botId}/${line.id}`;
+    const lineKey = `${host.pairing.hostId}/${botId}/${messageId}`;
     // One decision per line from this tab (a double tap does nothing), and none while one is unconfirmed.
-    if (this.deciding.has(lineKey) || this.deps.store.unconfirmed().some((x) => x.hostId === host.pairing.hostId && x.botId === botId && x.messageId === line.id)) return;
+    if (this.deciding.has(lineKey) || this.deps.store.unconfirmed().some((x) => x.hostId === host.pairing.hostId && x.botId === botId && x.messageId === messageId)) return;
     this.deciding.add(lineKey);
     const key = actionKey();
-    this.deps.store.addUnconfirmed({ key, hostId: host.pairing.hostId, botId, op, text: line.text.slice(0, 80), at: this.now(), messageId: line.id });
+    this.deps.store.addUnconfirmed({ key, hostId: host.pairing.hostId, botId, op, text: text.slice(0, 80), at: this.now(), messageId });
     this.render();
     try {
-      await this.run(host, key, () => host.conn.call<Receipt>(op, { botId, messageId: line.id, key, ...args }));
+      const done = await this.run(host, key, () => host.conn.call<Receipt>(op, { botId, messageId, key, ...args }));
+      if (done && this.hosts.get(host.pairing.hostId) === host) this.sent.set(lineKey, "picks" in args ? args.picks : [args.index]);
     } finally {
       this.deciding.delete(lineKey);
       this.picks.delete(lineKey);
       this.render();
     }
+  }
+
+  /** A tap on an option: picked (for its question), nothing sent; Send sends the picks. */
+  private pick(lineKey: string, question: number, option: number, count: number): void {
+    const picks = this.picks.get(lineKey) ?? Array.from({ length: count }, () => -1);
+    picks[question] = option;
+    this.picks.set(lineKey, picks);
+    this.render();
   }
 
   /** A line's key in this page: host, bot and message (picks and decisions never mix across hosts or bots). */
@@ -691,9 +793,10 @@ export class RemoteApp {
     this.render();
   }
 
-  private async settleAction(host: HostState, key: string, result: CallResult<Receipt>): Promise<void> {
+  private async settleAction(host: HostState, key: string, result: CallResult<Receipt>): Promise<boolean> {
     const store = this.deps.store;
     const hostId = host.pairing.hostId;
+    const done = result.ok && result.result.state === "done";
     if (result.ok) {
       const receipt = result.result;
       if (receipt.state === "done") await store.settle(key);
@@ -713,6 +816,7 @@ export class RemoteApp {
     // The answer may have changed the chat, its waiting questions and progress.
     void this.loadHost(host);
     if (hostId === this.hostId) void this.readChat();
+    return done;
   }
 
   /**
@@ -786,6 +890,7 @@ export class RemoteApp {
       this.pairLink = null;
       this.pairPaste.value = "";
       this.adding = false;
+      this.menuOpen = false;
       this.addHost(pairing);
       this.hostId = pairing.hostId;
       this.notice = null;
@@ -825,24 +930,25 @@ export class RemoteApp {
   }
 
   // ----------------------------------------------------------------------------------------------
-  // Rendering: in place. The open chat's composer, the pairing field and the panes stay; only the visible pane is redrawn.
+  // Rendering: in place. The open chat's composer, the pairing and search fields and the panes stay; only the visible
+  // pane is redrawn.
+
+  /** A second computer's width: the bot list stays left of the chat. */
+  private wide(): boolean { return typeof window !== "undefined" && window.matchMedia?.(WIDE).matches === true; }
 
   render(): void {
     const host = this.current;
     this.syncComposer();
-    this.el.app.className = `app tab-${this.tab}`;
-    this.el.header.replaceChildren(...this.header(host));
-    this.el.side.replaceChildren(this.hostList(), host ? this.botList(host) : "");
+    const chatOpen = this.tab === "chat" && host !== null && this.botId !== null;
+    this.el.app.className = `app tab-${this.tab}${chatOpen ? " chat-open" : ""}`;
+    this.el.header.replaceChildren(...(chatOpen && host ? this.chatHeader(host) : this.hostHeader(host)));
+    this.renderMenu();
+    this.placeBots(host);
     this.renderPair();
     this.renderNotice();
     this.el.unconfirmed.replaceChildren(this.unconfirmedBar(host) ?? "");
     this.el.empty.replaceChildren(!this.hosts.size ? h("p", { class: "empty" }, T.noHosts) : "");
-    const total = [...this.hosts.values()].reduce((sum, item) => sum + item.waiting.length, 0);
-    this.el.tabs.replaceChildren(...(["waiting", "chat", "progress"] as Tab[]).map((tab) => {
-      const count = tab === "waiting" ? total : 0;
-      return h("button", { class: `tab${this.tab === tab ? " on" : ""}`, title: T[tab], "aria-label": T[tab], onclick: () => { if (tab === "chat" && this.tab !== "chat") this.shownChat = null; this.tab = tab; this.render(); } },
-        svg(ICON[tab], T[tab]), h("span", { class: "tab-label" }, T[tab]), count ? h("span", { class: "badge" }, String(count)) : null);
-    }));
+    this.renderTabs(host);
     if (this.tab === "waiting") this.el.panes.waiting.replaceChildren(...this.waitingView());
     else if (this.tab === "chat") this.renderChat(host);
     else this.el.panes.progress.replaceChildren(...(host ? this.progressView(host) : []));
@@ -854,7 +960,10 @@ export class RemoteApp {
     this.el.notice.replaceChildren(notice ? h("div", { class: "notice", role: "status", onclick: () => { this.notice = null; this.render(); } }, notice.text) : "");
   }
 
-  /** The pairing card: an opened link's host, or a field to paste one (no host paired yet, or adding one). */
+  /**
+   * The pairing card: an opened link's host or no host paired yet (in the page), else adding a host (in the host menu;
+   * in the page if the menu was closed meanwhile, as after a failed pairing).
+   */
   private renderPair(): void {
     const { card, title, button } = this.pairCard;
     if (!this.pairLink && this.hosts.size && !this.adding) { card.remove(); return; }
@@ -862,25 +971,174 @@ export class RemoteApp {
     this.pairPaste.hidden = this.pairLink !== null;
     button.disabled = this.pairBusy;
     button.textContent = this.pairBusy ? T.pairing : T.pairBtn;
-    if (card.parentElement !== this.el.pair) this.el.pair.replaceChildren(card);
+    const where = !this.pairLink && this.hosts.size && this.menuOpen ? this.el.menuPair : this.el.pair;
+    if (card.parentElement !== where) where.replaceChildren(card);
+  }
+
+  /** The one host button: the shown host's name and state; its menu holds the rest. */
+  private hostChip(host: HostState | null): HTMLElement {
+    return h("button", { class: `host-chip${this.menuOpen ? " open" : ""}`, title: T.hosts, "aria-haspopup": "menu", "aria-expanded": String(this.menuOpen),
+      onclick: () => { this.menuOpen = !this.menuOpen; if (!this.menuOpen) this.adding = false; this.render(); } },
+    h("span", { class: "host-name" }, host ? host.pairing.hostName : "Botling"), host ? this.dot(host.state) : null, svg(ICON.down, T.hosts));
+  }
+
+  private hostHeader(host: HostState | null): Node[] {
+    const nodes: Node[] = [this.hostChip(host), h("span", { class: "spacer" })];
+    // Waiting and Progress filter with the search field; the bot list always has it (and a wide window its side).
+    if (this.tab !== "chat" && !this.wide()) {
+      nodes.push(h("button", { class: `icon-btn search-btn${this.searchOpen ? " on" : ""}`, title: T.search, "aria-label": T.search, "aria-pressed": String(this.searchOpen),
+        onclick: () => {
+          this.searchOpen = !this.searchOpen;
+          if (!this.searchOpen) this.query = "";
+          this.render();
+          if (this.searchOpen) this.searchInput.focus();
+        } }, svg(ICON.search, T.search)));
+    }
+    return nodes;
+  }
+
+  /** An open chat's head: back, the bot (its face, name and state; a tap goes back too) and its waiting pill. */
+  private chatHeader(host: HostState): Node[] {
+    const bot = host.bots.find((item) => item.id === this.botId);
+    const running = bot ? runningOf(bot).length : 0;
+    const waiting = host.waiting.filter((item) => item.botId === this.botId).length;
+    const nodes: Array<Node | null> = [
+      this.wide() ? this.hostChip(host) : null,
+      h("button", { class: "back", title: T.back, "aria-label": T.back, onclick: () => this.closeChat() }, svg(ICON.back, T.back)),
+      h("button", { class: "chat-who", title: T.back, onclick: () => { if (!this.wide()) this.closeChat(); } },
+        h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null, asleep: !(bot?.working || running) })),
+        h("span", { class: "bot-name" }, bot?.name ?? this.botId ?? ""),
+        bot?.working ? h("span", { class: "chat-state" }, h("span", { class: "dot working" }), T.writing)
+          : running ? h("span", { class: "chat-state" }, T.runningPill(running)) : null,
+        svg(ICON.down, T.back)),
+      h("span", { class: "spacer" }),
+      waiting ? h("span", { class: "pill wait" }, T.waitingPill) : null,
+    ];
+    return nodes.filter((node): node is Node => node !== null);
+  }
+
+  /** The host menu: every host (state, bots, waiting count, removal), then adding one by a pasted link. */
+  private renderMenu(): void {
+    this.el.menu.hidden = !this.menuOpen;
+    this.el.dim.hidden = !this.menuOpen;
+    const rows: Node[] = [...this.hosts.values()].map((host) => {
+      const id = host.pairing.hostId;
+      const state = T[host.state];
+      return h("div", { class: `host${id === this.hostId ? " on" : ""}`, role: "menuitem" },
+        h("button", { class: "host-pick", title: state, onclick: () => { this.adding = false; this.selectHost(id); } },
+          this.dot(host.state),
+          h("span", { class: "host-text" }, h("span", { class: "host-label" }, host.pairing.hostName), h("span", { class: `host-sub ${host.state}` }, T.hostSub(state, host.bots.length))),
+          host.waiting.length ? h("span", { class: "badge" }, String(host.waiting.length)) : null),
+        h("button", { class: "host-remove", title: T.removeHost, "aria-label": `${T.removeHost} ${host.pairing.hostName}`, onclick: () => this.askRemoveHost(id) }, svg(ICON.remove, T.removeHost)));
+    });
+    if (rows.length) rows.push(h("div", { class: "msep" }));
+    rows.push(h("button", { class: `host-add${this.adding ? " on" : ""}`, title: T.addHost, "aria-label": T.addHost, "aria-expanded": String(this.adding),
+      onclick: () => { this.adding = !this.adding; if (this.adding) this.menuOpen = true; this.render(); } },
+    svg(ICON.add, T.addHost), h("span", {}, T.addHost)));
+    this.el.menuHosts.replaceChildren(...rows);
+  }
+
+  /**
+   * The search field and the bot list, moved (never rebuilt) where they show: the chat tab's home on a phone, the side
+   * on a wide window; on a phone's Waiting or Progress the field alone, once opened.
+   */
+  private placeBots(host: HostState | null): void {
+    const wide = this.wide();
+    const list = host ? [this.searchBox, this.botRows] : [];
+    setChildren(this.el.pick, !wide && this.tab === "chat" && !this.botId ? list : []);
+    setChildren(this.el.side, wide ? list : []);
+    setChildren(this.el.search, !wide && this.tab !== "chat" && this.searchOpen ? [this.searchBox] : []);
+    if (this.searchInput.value !== this.query) this.searchInput.value = this.query;
+    const forBots = wide || this.tab === "chat";
+    this.searchInput.placeholder = forBots && host ? T.searchBots(host.bots.length) : T.search;
+    this.botRows.replaceChildren(...(host && (wide || (this.tab === "chat" && !this.botId)) ? this.botGroups(host) : []));
+  }
+
+  /** A fold's state: what the user last chose, else its default. Toggled by its summary. */
+  private fold(key: string, open: boolean, summary: Node[], rows: Node[], cls: string): HTMLDetailsElement {
+    const details = h("details", { class: cls }, h("summary", { onclick: () => { this.folds.set(key, !details.open); } }, ...summary), ...rows);
+    details.open = this.folds.get(key) ?? open;
+    return details;
+  }
+
+  /**
+   * The desktop's left column: Main bot and Maintainer, Pinned, bots with questions or work (questions first, then the
+   * most recent), the rest folded as Idle. A search is one list over them all.
+   */
+  private botGroups(host: HostState): Node[] {
+    const hostId = host.pairing.hostId;
+    const waitingOf = new Map<string, number>();
+    for (const item of host.waiting) waitingOf.set(item.botId, (waitingOf.get(item.botId) ?? 0) + 1);
+    const row = (bot: RemoteBot) => this.botRow(host, bot, waitingOf.get(bot.id) ?? 0);
+    const rest = [...host.bots];
+    const take = (test: (bot: RemoteBot) => boolean): RemoteBot[] => {
+      const out = rest.filter(test);
+      for (const bot of out) rest.splice(rest.indexOf(bot), 1);
+      return out;
+    };
+    const top = [...take((bot) => bot.role === "main"), ...take((bot) => bot.maintainer === true)];
+    const pinned = take((bot) => bot.pinned === true);
+    const time = (bot: RemoteBot) => { const at = bot.lastAt ? Date.parse(bot.lastAt) : NaN; return Number.isNaN(at) ? -Infinity : at; };
+    const active = take((bot) => (waitingOf.get(bot.id) ?? 0) > 0 || bot.working || runningOf(bot).length > 0)
+      .sort((a, b) => Number((waitingOf.get(b.id) ?? 0) > 0) - Number((waitingOf.get(a.id) ?? 0) > 0) || time(b) - time(a));
+    const idle = rest;
+    const query = this.query.trim().toLowerCase();
+    if (query) {
+      const found = [...top, ...pinned, ...active, ...idle].filter((bot) => bot.name.toLowerCase().includes(query));
+      return found.length ? [h("div", { class: "bot-group found" }, ...found.map(row))] : [h("p", { class: "empty" }, T.pickBot)];
+    }
+    const nodes: Node[] = [];
+    if (top.length) nodes.push(h("div", { class: "bot-group top" }, ...top.map(row)));
+    if (pinned.length) nodes.push(h("div", { class: "bot-group pinned" }, h("div", { class: "sec" }, T.pinned), ...pinned.map(row)));
+    if (active.length) nodes.push(h("div", { class: "bot-group active" }, nodes.length ? h("div", { class: "div" }) : null, ...active.map(row)));
+    if (idle.length) {
+      nodes.push(this.fold(`${hostId}/idle`, nodes.length === 0, [svg(ICON.right, T.idleFold), h("span", { class: "fold-label" }, T.idleFold), h("span", { class: "spacer" }), h("span", { class: "fold-count" }, T.botCount(idle.length))],
+        idle.map(row), "idle bot-group"));
+    }
+    return nodes;
+  }
+
+  /** A bot's row: face (eyes open at work), name, waiting count, and its running workers' count, which unfolds them. */
+  private botRow(host: HostState, bot: RemoteBot, waiting: number): HTMLElement {
+    const key = `${host.pairing.hostId}/${bot.id}`;
+    const running = runningOf(bot);
+    const open = running.length > 0 && this.showWorkers.has(key);
+    const now = this.now();
+    return h("div", { class: "bot-row", "data-bot": bot.id },
+      h("div", { class: "bot-line" },
+        h("button", { class: `bot${bot.id === this.botId ? " on" : ""}`, onclick: () => this.openChat(bot.id) },
+          h("span", { class: "avatar" }, face(bot.avatar, { color: bot.color ?? null, asleep: !(bot.working || running.length) })),
+          h("span", { class: "bot-name" }, bot.name),
+          waiting ? h("span", { class: "badge" }, String(waiting)) : null),
+        running.length ? h("button", { class: `mini${open ? " on" : ""}`, title: T.runningPill(running.length), "aria-label": T.runningPill(running.length), "aria-expanded": String(open),
+          onclick: () => { if (this.showWorkers.has(key)) this.showWorkers.delete(key); else this.showWorkers.add(key); this.render(); } },
+        String(running.length), svg(open ? ICON.down : ICON.right, T.workers)) : null),
+      ...(open ? running.map((worker) => h("div", { class: "sub" }, spinner(),
+        h("span", { class: "sub-text" }, h("span", { class: "sub-title" }, worker.title), worker.step ? h("span", { class: "sub-step" }, worker.step) : null),
+        h("span", { class: "sub-time" }, this.elapsed(now - worker.startedAt)))) : []));
+  }
+
+  private renderTabs(host: HostState | null): void {
+    const total = [...this.hosts.values()].reduce((sum, item) => sum + item.waiting.length, 0);
+    const running = host ? host.bots.reduce((sum, bot) => sum + runningOf(bot).length, 0) : 0;
+    this.el.tabs.replaceChildren(...(["waiting", "chat", "progress"] as Tab[]).map((tab) => {
+      const count = tab === "waiting" ? total : tab === "progress" ? running : 0;
+      return h("button", { class: `tab${this.tab === tab ? " on" : ""}`, title: T[tab], "aria-label": count ? `${T[tab]} ${count}` : T[tab],
+        onclick: () => { if (tab === "chat" && this.tab !== "chat") this.shownChat = null; this.tab = tab; this.render(); } },
+      svg(ICON[tab], T[tab]), count ? h("span", { class: `badge${tab === "progress" ? " muted" : ""}` }, String(count)) : null);
+    }));
   }
 
   private renderChat(host: HostState | null): void {
     const pane = this.el.panes.chat;
     pane.classList.toggle("no-bot", !host || !this.botId);
     if (!host || !this.botId) {
-      this.el.chatHead.replaceChildren();
-      this.el.pick.replaceChildren(...(host ? [h("p", { class: "empty" }, T.pickBot), this.botList(host)] : []));
       this.el.lines.replaceChildren();
       this.drawn.clear();
       this.shownChat = null;
       return;
     }
     const bot = host.bots.find((item) => item.id === this.botId);
-    this.el.chatHead.replaceChildren(
-      h("button", { class: "back", title: T.back, "aria-label": T.back, onclick: () => this.closeChat() }, svg(ICON.back, T.back)),
-      h("span", { class: "avatar" }, face(bot?.avatar ?? "")), h("span", { class: "bot-name" }, bot?.name ?? this.botId));
-    this.el.pick.replaceChildren();
     this.el.composerBox.classList.toggle("offline", host.state !== "live");
     const chat = this.chat?.botId === this.botId ? this.chat : null;
     const scroller = this.el.main;
@@ -892,7 +1150,7 @@ export class RemoteApp {
     const top = scroller.getBoundingClientRect().top;
     const anchorEl = first || atBottom ? undefined : [...this.el.lines.querySelectorAll<HTMLElement>("[data-line]")].find((el) => el.getBoundingClientRect().bottom > top);
     const anchor = anchorEl ? { id: anchorEl.dataset.line!, offset: anchorEl.getBoundingClientRect().top - top } : null;
-    this.drawLines(chat);
+    this.drawLines(chat, bot);
     if (!chat) return;
     this.shownChat = chatKey;
     const lineEl = (id: string) => [...this.el.lines.querySelectorAll<HTMLElement>("[data-line]")].find((el) => el.dataset.line === id);
@@ -912,10 +1170,11 @@ export class RemoteApp {
   }
 
   /**
-   * The chat's lines, each rebuilt only when what it shows changed (its text, state, choices, or this page's picks and
-   * decision on its way); an unrelated redraw or a read with the same content leaves the elements alone.
+   * The chat's lines, each rebuilt only when what it shows changed (its text, state, choices, or this page's picks,
+   * decision on its way and sent note); an unrelated redraw or a read with the same content leaves the elements alone.
+   * The bot's face (its shape and colour, which may come with a later bot list) is swapped in place.
    */
-  private drawLines(chat: RemoteChat | null): void {
+  private drawLines(chat: RemoteChat | null, bot: RemoteBot | undefined): void {
     const used = new Set<string>();
     const kept = (id: string, sig: string, make: () => HTMLElement): HTMLElement => {
       used.add(id);
@@ -929,112 +1188,265 @@ export class RemoteApp {
     if (chat?.more) nodes.push(kept("\u0000more", "", () => h("p", { class: "more" }, T.more)));
     for (const line of chat?.lines ?? []) {
       const key = this.lineKey(line.id);
-      nodes.push(kept(line.id, JSON.stringify([line, this.deciding.has(key), this.picks.get(key) ?? null]), () => this.lineView(line)));
+      nodes.push(kept(line.id, JSON.stringify([line, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null]), () => this.lineView(line, bot)));
     }
     const running = chat?.running;
     if (running) {
       nodes.push(kept("\u0000running", JSON.stringify(running), () =>
-        h("div", { class: "running" }, h("span", { class: "dot working" }), `${T.running}${running.steps.length ? ` · ${running.steps.at(-1)}` : ""}`)));
+        h("div", { class: "line role-bot running" }, lineFace(bot),
+          h("div", { class: "bubble typing" }, h("span", { class: "dots" }, h("i"), h("i"), h("i")), h("span", { class: "step" }, running.steps.at(-1) ?? T.running)))));
     }
     for (const id of [...this.drawn.keys()]) if (!used.has(id)) this.drawn.delete(id);
+    const look = faceKey(bot);
+    for (const node of nodes) {
+      const avatar = node.querySelector<HTMLElement>(":scope > .avatar");
+      if (avatar && avatar.dataset.look !== look) avatar.replaceWith(lineFace(bot));
+    }
     const now = this.el.lines.children;
     if (now.length !== nodes.length || nodes.some((node, index) => now[index] !== node)) this.el.lines.replaceChildren(...nodes);
   }
 
   private dot(state: ConnState): HTMLElement { return h("span", { class: `dot ${state}`, title: T[state], "aria-label": T[state] }); }
 
-  private header(host: HostState | null): Array<Node | string> {
-    return [
-      svg(ICON.host, T.hosts),
-      h("span", { class: "host-name" }, host ? host.pairing.hostName : "Botling"),
-      host ? this.dot(host.state) : "",
-      host ? h("span", { class: "conn-label" }, T[host.state]) : "",
-      host && this.botId ? h("span", { class: "crumb" }, `› ${host.bots.find((bot) => bot.id === this.botId)?.name ?? ""}`) : "",
-    ];
-  }
-
-  private hostList(): HTMLElement {
-    return h("div", { class: "hosts" }, ...[...this.hosts.values()].map((host) => {
-      const id = host.pairing.hostId;
-      return h("div", { class: `host${id === this.hostId ? " on" : ""}` },
-        h("button", { class: "host-pick", onclick: () => this.selectHost(id), title: T[host.state] },
-          this.dot(host.state), h("span", { class: "host-label" }, host.pairing.hostName),
-          host.waiting.length ? h("span", { class: "badge" }, String(host.waiting.length)) : null),
-        h("button", { class: "host-remove", title: T.removeHost, "aria-label": `${T.removeHost} ${host.pairing.hostName}`, onclick: () => this.askRemoveHost(id) }, svg(ICON.remove, T.removeHost)));
-    }), this.hosts.size ? h("button", { class: `host-add${this.adding ? " on" : ""}`, title: T.addHost, "aria-label": T.addHost, onclick: () => { this.adding = !this.adding; this.render(); } }, svg(ICON.add, T.addHost)) : "");
-  }
-
-  private botList(host: HostState): HTMLElement {
-    return h("div", { class: "bots" }, ...host.bots.map((bot) => {
-      const waiting = host.waiting.filter((item) => item.botId === bot.id).length;
-      return h("button", { class: `bot${bot.id === this.botId ? " on" : ""}`, onclick: () => this.openChat(bot.id) },
-        h("span", { class: "avatar" }, face(bot.avatar)),
-        h("span", { class: "bot-name" }, bot.name),
-        bot.working ? h("span", { class: "dot working", title: T.working }) : null,
-        waiting ? h("span", { class: "badge" }, String(waiting)) : null);
-    }));
-  }
-
-  /** Every host's waiting questions, host by host (a tap switches to that host), and approvals left to the computer. */
+  /** Every host's waiting questions as cards (a bot's others folded), then what is answered on the computer, folded. */
   private waitingView(): Node[] {
-    const groups: Node[] = [];
+    const query = this.query.trim().toLowerCase();
+    const many = this.hosts.size > 1;
+    const blocks: Node[] = [];
+    const away: Node[] = [];
+    let awayCount = 0;
+    let questions = 0;
+    const asking = new Set<string>();
     for (const host of this.hosts.values()) {
-      const approvals = host.bots.filter((bot) => (bot.approvals ?? 0) > 0);
-      if (!host.waiting.length && !approvals.length) continue;
       const hostId = host.pairing.hostId;
-      groups.push(h("div", { class: "waiting-host" },
-        h("div", { class: "waiting-host-head" }, this.dot(host.state), h("span", { class: "host-label" }, host.pairing.hostName),
-          host.waiting.length ? h("span", { class: "badge" }, String(host.waiting.length)) : null),
-        ...host.waiting.map((item) => {
-          const bot = host.bots.find((b) => b.id === item.botId);
-          return h("button", { class: "waiting-item", "data-host": hostId, onclick: () => this.openWaiting(hostId, item) },
-            h("span", { class: "avatar" }, face(bot?.avatar ?? "")),
-            h("span", { class: "waiting-body" }, h("span", { class: "waiting-bot" }, bot?.name ?? item.botId), h("span", { class: "waiting-text" }, ...inline(item.text)),
-              item.answerable ? null : h("span", { class: "waiting-where" }, T.onComputer)));
-        }),
-        ...approvals.map((bot) => h("div", { class: "waiting-item approval" },
-          svg(ICON.lock, T.onComputer),
-          h("span", { class: "waiting-body" }, h("span", { class: "waiting-bot" }, bot.name), h("span", { class: "waiting-where" }, `${bot.approvals} ${T.approvals}`))))));
+      const botOf = (id: string) => host.bots.find((bot) => bot.id === id);
+      const matches = (item: RemoteWaiting) => !query || `${botOf(item.botId)?.name ?? ""}\n${item.question ?? item.text}`.toLowerCase().includes(query);
+      const open = this.ordered(host.waiting.filter((item) => item.answerable && item.messageId !== null && matches(item)));
+      // Each bot's questions together, the bots in the order of their first question.
+      const byBot = new Map<string, RemoteWaiting[]>();
+      for (const item of open) byBot.set(item.botId, [...(byBot.get(item.botId) ?? []), item]);
+      const cards: Node[] = [];
+      for (const [botId, items] of byBot) {
+        const key = `${hostId}/${botId}`;
+        const unfolded = this.unfolded.has(key);
+        items.forEach((item, index) => cards.push(this.askCard(host, item, index === 0 && items.length > 1 ? { key, count: items.length - 1, open: unfolded } : null, index > 0 && !unfolded)));
+        questions += items.length;
+        asking.add(key);
+      }
+      if (cards.length) {
+        blocks.push(h("div", { class: "waiting-host" },
+          many ? h("div", { class: "waiting-host-head" }, this.dot(host.state), h("span", { class: "host-label" }, host.pairing.hostName),
+            host.waiting.length ? h("span", { class: "badge" }, String(host.waiting.length)) : null) : null,
+          ...cards));
+      }
+      for (const item of host.waiting.filter((x) => !(x.answerable && x.messageId !== null) && matches(x))) {
+        const bot = botOf(item.botId);
+        awayCount++;
+        away.push(h("button", { class: "waiting-item away", "data-host": hostId, onclick: () => this.openWaiting(hostId, item) },
+          h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null })),
+          h("span", { class: "waiting-body" }, h("span", { class: "waiting-bot" }, many ? `${bot?.name ?? item.botId} · ${host.pairing.hostName}` : bot?.name ?? item.botId),
+            h("span", { class: "waiting-text" }, ...inline(item.question ?? item.text)), h("span", { class: "waiting-where" }, T.onComputer))));
+      }
+      for (const bot of host.bots.filter((x) => (x.approvals ?? 0) > 0 && (!query || x.name.toLowerCase().includes(query)))) {
+        awayCount += bot.approvals ?? 0;
+        away.push(h("div", { class: "waiting-item approval" }, svg(ICON.lock, T.onComputer),
+          h("span", { class: "waiting-body" }, h("span", { class: "waiting-bot" }, many ? `${bot.name} · ${host.pairing.hostName}` : bot.name), h("span", { class: "waiting-where" }, `${bot.approvals} ${T.approvals}`))));
+      }
     }
-    return groups.length ? groups : [h("p", { class: "empty" }, T.nothingWaiting)];
+    const nodes: Node[] = [];
+    if (questions) {
+      const sort = h("select", { class: "sel", "aria-label": T.newest, onchange: (event: Event) => { this.newestFirst = (event.target as HTMLSelectElement).value !== "oldest"; this.render(); } },
+        h("option", { value: "newest" }, T.newest), h("option", { value: "oldest" }, T.oldest));
+      sort.value = this.newestFirst ? "newest" : "oldest";
+      nodes.push(h("div", { class: "list-head" }, h("span", {}, T.waitingHead(questions, asking.size)), h("span", { class: "spacer" }), sort), ...blocks);
+    }
+    if (awayCount) nodes.push(this.fold("elsewhere", false, [svg(ICON.lock, T.onComputer), h("span", { class: "fold-label" }, T.elsewhereFold(awayCount)), h("span", { class: "spacer" }), svg(ICON.right, T.onComputer)], away, "elsewhere-fold"));
+    return nodes.length ? nodes : [h("p", { class: "empty" }, T.nothingWaiting)];
   }
 
-  private lineView(line: RemoteLine): HTMLElement {
+  /** Waiting items newest first (or oldest first); those with no time keep their order, last. */
+  private ordered(items: RemoteWaiting[]): RemoteWaiting[] {
+    const time = (item: RemoteWaiting) => { const at = item.at ? Date.parse(item.at) : NaN; return Number.isNaN(at) ? null : at; };
+    return items.map((item, index) => ({ item, index, at: time(item) })).sort((a, b) => {
+      if (a.at === null || b.at === null) return a.at === b.at ? a.index - b.index : a.at === null ? 1 : -1;
+      return (this.newestFirst ? b.at - a.at : a.at - b.at) || a.index - b.index;
+    }).map((x) => x.item);
+  }
+
+  /**
+   * One waiting question: its bot and time, the question, one button per option (the recommended one marked); a tap
+   * picks, Send sends the pick(s) once; then it says it was sent. A tap elsewhere on the card opens the chat at it.
+   */
+  private askCard(host: HostState, item: RemoteWaiting, more: { key: string; count: number; open: boolean } | null, hidden: boolean): HTMLElement {
+    const hostId = host.pairing.hostId;
+    const bot = host.bots.find((x) => x.id === item.botId);
+    const lineKey = `${hostId}/${item.botId}/${item.messageId}`;
+    const sent = this.sent.get(lineKey) ?? null;
+    const busy = this.deciding.has(lineKey);
+    const picks = sent ?? this.picks.get(lineKey) ?? [];
+    const locked = busy || sent !== null;
+    const body: Child[] = [];
+    let count = 0;
+    if (item.choices) {
+      count = 1;
+      const choices = item.choices;
+      body.push(h("div", { class: "choices" }, ...choices.map((choice, index) =>
+        this.choiceButton(choice, index, picks[0] === index, sent !== null, locked, () => this.pick(lineKey, 0, index, 1)))));
+    } else if (item.questions) {
+      const questions = item.questions;
+      count = questions.length;
+      body.push(...questions.map((question, qi) => h("div", { class: "question" }, h("div", { class: "q" }, question.question),
+        h("div", { class: "choices" }, ...question.options.map((option, oi) =>
+          this.choiceButton(option, oi, picks[qi] === oi, sent !== null, locked, () => this.pick(lineKey, qi, oi, questions.length)))))));
+    }
+    const complete = count > 0 && picks.length === count && picks.every((pick) => pick >= 0);
+    const foot: Child[] = [];
+    if (more) {
+      foot.push(h("button", { class: "ask-more", "aria-expanded": String(more.open), onclick: () => { if (this.unfolded.has(more.key)) this.unfolded.delete(more.key); else this.unfolded.add(more.key); this.render(); } },
+        T.moreAsks(more.count), svg(more.open ? ICON.down : ICON.right, T.moreAsks(more.count))));
+    }
+    if (count) {
+      foot.push(h("span", { class: "spacer" }));
+      foot.push(sent ? h("div", { class: "sent" }, svg(ICON.check, T.answered), T.sent(bot?.name ?? item.botId))
+        : h("button", { class: "answer", disabled: busy || !complete, onclick: () => { void this.answerWaiting(hostId, item); } }, busy ? T.sending : T.send));
+    }
+    const card = h("div", { class: `ask waiting-item${sent ? " done" : ""}`, "data-host": hostId,
+      onclick: (event: Event) => { if (!(event.target instanceof Element) || !event.target.closest("button, select, summary, a")) this.openWaiting(hostId, item); } },
+    h("div", { class: "ask-head" },
+      h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null })),
+      h("span", { class: "ask-name" }, bot?.name ?? item.botId),
+      item.at ? h("span", { class: "ask-time" }, `· ${this.ago(item.at)}`) : null,
+      h("span", { class: "spacer" }),
+      h("button", { class: "open", title: T.openChat, "aria-label": T.openChat, onclick: () => this.openWaiting(hostId, item) }, svg(ICON.right, T.openChat))),
+    h("div", { class: "ask-q waiting-text" }, ...inline(item.question ?? item.text)),
+    ...body,
+    foot.length ? h("div", { class: "ask-foot" }, ...foot) : null);
+    card.hidden = hidden;
+    return card;
+  }
+
+  /** An option: its number, label and detail, the recommended tag; picked (blue), the others faded once sent. */
+  private choiceButton(choice: RemoteChoice, index: number, picked: boolean, settled: boolean, disabled: boolean, onPick: () => void): HTMLButtonElement {
+    return h("button", { class: `choice${choice.recommended ? " recommended" : ""}${picked ? " picked" : ""}${settled && !picked ? " faded" : ""}`, disabled, "aria-pressed": String(picked), onclick: onPick },
+      h("span", { class: "num" }, String(index + 1)),
+      h("span", { class: "choice-text" }, h("span", { class: "label" }, choice.label), choice.detail ? h("span", { class: "detail" }, choice.detail) : null),
+      choice.recommended ? h("span", { class: "tag" }, T.recommended) : null,
+      picked ? svg(ICON.check, T.yourPick) : null);
+  }
+
+  private lineView(line: RemoteLine, bot: RemoteBot | undefined): HTMLElement {
+    const streaming = line.state === "streaming" ? " streaming" : "";
+    // A worker's note or question to its bot is the bot's own business: folded to its first line, as the desktop does.
+    const note = line.role !== "user" ? /^((?:Note|Question) from worker "[^\n]*?"): /.exec(line.text) : null;
+    if (note) {
+      const rest = line.text.slice(note[0].length).trim();
+      const first = Array.from(rest.split(/\r?\n/)[0] ?? "").slice(0, 160).join("");
+      return h("div", { class: `line role-note${streaming}`, "data-line": line.id },
+        h("details", { class: "worker-note" }, h("summary", {}, svg(ICON.right, note[1]), h("span", { class: "note-title" }, note[1]), h("span", { class: "note-preview" }, first)),
+          h("div", { class: "text" }, ...inline(rest)), line.cut ? h("div", { class: "cut" }, T.cut) : null));
+    }
     const body: Child[] = [h("div", { class: "text" }, ...inline(line.text)), line.cut ? h("div", { class: "cut" }, T.cut) : null];
     if (line.elsewhere) body.push(h("div", { class: "elsewhere" }, T.answerElsewhere));
-    const lineKey = this.lineKey(line.id);
-    const busy = this.deciding.has(lineKey);
-    if (line.choices) {
-      body.push(h("div", { class: "choices" }, ...line.choices.map((choice, index) =>
-        h("button", { class: `choice${line.chosen === index ? " chosen" : ""}${choice.recommended ? " rec" : ""}`, disabled: !line.answerable || busy, onclick: () => { void this.choose(line, index); } },
-          choice.label, choice.detail ? h("span", { class: "detail" }, choice.detail) : null))));
-    }
-    if (line.questions) {
-      const picks = this.picks.get(lineKey) ?? line.questions.map(() => -1);
-      body.push(h("div", { class: "questions" }, ...line.questions.map((question, qi) => h("div", { class: "question" },
-        h("div", { class: "q" }, question.question),
-        h("div", { class: "choices" }, ...question.options.map((option, oi) => {
-          const on = line.answerable ? picks[qi] === oi : line.picked?.[qi] === oi;
-          return h("button", { class: `choice${on ? " chosen" : ""}`, disabled: !line.answerable || busy, onclick: () => { picks[qi] = oi; this.picks.set(lineKey, picks); this.render(); } }, option.label);
-        })))),
-      line.answerable ? h("button", { class: "answer", disabled: busy || picks.some((pick) => pick < 0), onclick: () => { void this.answer(line); } }, T.sendAnswer) : null));
-    }
-    if ((line.choices || line.questions) && !line.answerable && !line.elsewhere) body.push(h("div", { class: "answered" }, T.answered));
+    if (line.choices || line.questions) body.push(this.choiceCard(line, bot));
     // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
-    return h("div", { class: `line role-${line.role}${line.state === "streaming" ? " streaming" : ""}`, "data-line": line.id }, ...body);
+    const cls = `line role-${line.role}${streaming}`;
+    const bubble = h("div", { class: "bubble" }, ...body);
+    if (line.role === "bot") return h("div", { class: cls, "data-line": line.id }, lineFace(bot), bubble);
+    return h("div", { class: cls, "data-line": line.id }, bubble);
   }
 
+  /** A chat line's options (or question group), as the desktop's choice card: a tap picks, Send sends. */
+  private choiceCard(line: RemoteLine, bot: RemoteBot | undefined): HTMLElement {
+    const lineKey = this.lineKey(line.id);
+    const busy = this.deciding.has(lineKey);
+    const sent = this.sent.get(lineKey) ?? null;
+    const answerable = line.answerable === true && sent === null;
+    const picks = sent ?? this.picks.get(lineKey) ?? [];
+    const locked = !answerable || busy;
+    const on = (qi: number, oi: number) => answerable || sent ? picks[qi] === oi : line.choices ? line.chosen === oi : line.picked?.[qi] === oi;
+    const body: Child[] = [];
+    let count = 0;
+    if (line.choices) {
+      count = 1;
+      body.push(h("div", { class: "choices" }, ...line.choices.map((choice, index) =>
+        this.choiceButton(choice, index, on(0, index), !answerable, locked, () => this.pick(lineKey, 0, index, 1)))));
+    } else if (line.questions) {
+      const questions = line.questions;
+      count = questions.length;
+      body.push(...questions.map((question, qi) => h("div", { class: "question" }, h("div", { class: "q" }, question.question),
+        h("div", { class: "choices" }, ...question.options.map((option, oi) =>
+          this.choiceButton(option, oi, on(qi, oi), !answerable, locked, () => this.pick(lineKey, qi, oi, questions.length)))))));
+    }
+    const complete = picks.length === count && picks.every((pick) => pick >= 0);
+    if (sent) body.push(h("div", { class: "sent" }, svg(ICON.check, T.answered), T.sent(bot?.name ?? "")));
+    else if (answerable) {
+      body.push(h("div", { class: "ask-foot" }, h("span", { class: "spacer" }), h("button", { class: "answer", disabled: busy || !complete,
+        onclick: () => { void (line.choices ? this.choose(line, picks[0]!) : this.answer(line)); } }, busy ? T.sending : T.send)));
+    } else if (!line.elsewhere) body.push(h("div", { class: "answered" }, T.answered));
+    return h("div", { class: `ic${answerable ? " open" : ""}` },
+      h("div", { class: "ic-head" }, h("span", { class: "ico" }, svg(ICON.choices, T.yourPick)), h("span", {}, answerable ? T.yourPick : T.answered),
+        h("span", { class: "spacer" }), h("span", { class: "state" }, line.questions ? String(line.questions.length) : T.single)),
+      h("div", { class: "ic-body" }, ...body));
+  }
+
+  /**
+   * Progress: bots with running workers or something stuck (or every bot), a row per running worker (title, last step
+   * or what it waits on, engine, time so far), finished ones folded.
+   */
   private progressView(host: HostState): Node[] {
     if (!host.bots.length) return [h("p", { class: "empty" }, T.idle)];
-    return [...host.bots.map((bot) => h("div", { class: "progress-bot" },
-      h("button", { class: "progress-head", onclick: () => this.openChat(bot.id) },
-        h("span", { class: "avatar" }, face(bot.avatar)), h("span", { class: "bot-name" }, bot.name),
-        h("span", { class: `dot ${bot.working ? "working" : "idle"}`, title: bot.working ? T.working : T.idle })),
-      bot.doing ? h("div", { class: "doing" }, ...inline(bot.doing)) : null,
-      bot.problem ? h("div", { class: "problem" }, bot.problem) : null,
-      bot.workers.length ? h("ul", { class: "workers" }, ...bot.workers.map((worker) =>
-        h("li", { class: `worker ${worker.status}` }, h("span", { class: `dot ${worker.status}` }), h("span", {}, worker.title), worker.waiting ? h("span", { class: "detail" }, worker.waiting) : null))) : null)),
-    ...(host.cut ? [h("p", { class: "more list-cut" }, T.listCut)] : [])];
+    const now = this.now();
+    const query = this.query.trim().toLowerCase();
+    const busy = host.bots.filter((bot) => runningOf(bot).length > 0);
+    const workers = busy.reduce((sum, bot) => sum + runningOf(bot).length, 0);
+    const shown = host.bots.filter((bot) => (this.progressAll || runningOf(bot).length > 0 || bot.problem || (bot.approvals ?? 0) > 0)
+      && (!query || bot.name.toLowerCase().includes(query)));
+    const filter = h("select", { class: "sel", "aria-label": T.filterRunning, onchange: (event: Event) => { this.progressAll = (event.target as HTMLSelectElement).value === "all"; this.render(); } },
+      h("option", { value: "running" }, T.filterRunning), h("option", { value: "all" }, T.filterAll));
+    filter.value = this.progressAll ? "all" : "running";
+    const nodes: Node[] = [h("div", { class: "list-head" }, h("span", {}, workers ? T.progressHead(workers, busy.length) : T.nothingRunning), h("span", { class: "spacer" }), filter)];
+    for (const bot of shown) {
+      const running = runningOf(bot);
+      const finished = bot.workers.filter((worker) => worker.status !== "running").sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
+      const waiting = host.waiting.filter((item) => item.botId === bot.id).length;
+      nodes.push(h("div", { class: "pcard" },
+        h("button", { class: "phead", title: T.openChat, onclick: () => this.openChat(bot.id) },
+          h("span", { class: "avatar" }, face(bot.avatar, { color: bot.color ?? null, asleep: !(bot.working || running.length) })),
+          h("span", { class: "bot-name" }, bot.name),
+          running.length ? h("span", { class: "pill run" }, T.runningPill(running.length)) : waiting ? h("span", { class: "pill wait" }, T.waitingPill) : null),
+        bot.doing ? h("div", { class: "doing" }, ...inline(bot.doing)) : null,
+        bot.problem ? h("div", { class: "problem" }, svg(ICON.lock, T.onComputer), h("span", {}, bot.problem)) : null,
+        (bot.approvals ?? 0) > 0 ? h("div", { class: "problem" }, svg(ICON.lock, T.onComputer), h("span", {}, `${bot.approvals} ${T.approvals}`)) : null,
+        ...running.map((worker) => h("div", { class: "wk" }, spinner(),
+          h("div", { class: "t" }, h("span", { class: "wk-title" }, worker.title),
+            worker.waiting ? h("span", { class: "wk-step waiting" }, `${T.waitingOn}${worker.waiting}`) : worker.step ? h("span", { class: "wk-step" }, worker.step) : null),
+          engineIcon(worker.engine), h("span", { class: "elapsed" }, this.elapsed(now - worker.startedAt)))),
+        finished.length ? this.fold(`${host.pairing.hostId}/${bot.id}/finished`, false,
+          [svg(ICON.check, T.answered), h("span", { class: "fold-label" }, T.finished(finished.length, finished[0]!.title))],
+          finished.map((worker) => h("div", { class: `wk-done ${worker.status}` }, svg(worker.status === "completed" ? ICON.check : ICON.cross, worker.status),
+            h("span", { class: "wk-title" }, worker.title), engineIcon(worker.engine),
+            h("span", { class: "elapsed" }, this.elapsed((worker.endedAt ?? now) - worker.startedAt)))), "fold") : null));
+    }
+    if (!shown.length) nodes.push(h("p", { class: "empty" }, T.nothingRunning));
+    if (host.cut) nodes.push(h("p", { class: "more list-cut" }, T.listCut));
+    return nodes;
+  }
+
+  /** Time so far: "12m", "1h 2m". */
+  private elapsed(ms: number): string {
+    const minutes = Math.max(0, Math.floor(ms / 60_000));
+    return minutes < 60 ? T.minutes(minutes) : T.hours(Math.floor(minutes / 60), minutes % 60);
+  }
+
+  /** How long ago: "just now", "5m ago", "2h ago", "3d ago". */
+  private ago(at: string): string {
+    const ms = this.now() - Date.parse(at);
+    if (Number.isNaN(ms)) return "";
+    const minutes = Math.floor(ms / 60_000);
+    if (minutes < 1) return T.justNow;
+    if (minutes < 60) return T.ago(minutes, "m");
+    const hours = Math.floor(minutes / 60);
+    return hours < 24 ? T.ago(hours, "h") : T.ago(Math.floor(hours / 24), "d");
   }
 
   private unconfirmedBar(host: HostState | null): HTMLElement | null {
@@ -1051,4 +1463,53 @@ export class RemoteApp {
         item.unknown ? h("button", { class: "check", disabled: busy, onclick: () => { void this.forget(item); } }, T.forget) : null);
     }));
   }
+}
+
+/** What a chat line's face is drawn from (its shape and colour). */
+function faceKey(bot: RemoteBot | undefined): string { return `${bot?.avatar ?? ""}\u0000${bot?.color ?? ""}`; }
+
+/** A chat line's face, marked with what it was drawn from (swapped when that changes). */
+function lineFace(bot: RemoteBot | undefined): HTMLElement {
+  return h("span", { class: "avatar", "data-look": faceKey(bot) }, face(bot?.avatar ?? "", { color: bot?.color ?? null }));
+}
+
+/** A bot's running workers. */
+function runningOf(bot: RemoteBot): RemoteWorker[] { return bot.workers.filter((worker) => worker.status === "running"); }
+
+/** Puts these nodes in `parent` only when they are not already its children, in order (a field moved keeps nothing; one left keeps its focus). */
+function setChildren(parent: Element, nodes: Node[]): void {
+  const now = parent.childNodes;
+  if (now.length === nodes.length && nodes.every((node, index) => now[index] === node)) return;
+  parent.replaceChildren(...nodes);
+}
+
+const NS = "http://www.w3.org/2000/svg";
+
+function svgNode(tag: string, attrs: Record<string, string>): SVGElement {
+  const el = document.createElementNS(NS, tag);
+  for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+  return el;
+}
+
+/** The desktop's running ring (a blue arc on a dim circle), turning. */
+function spinner(): SVGSVGElement {
+  const el = svgNode("svg", { viewBox: "0 0 16 16", class: "spin", "aria-hidden": "true" }) as SVGSVGElement;
+  el.append(svgNode("circle", { cx: "8", cy: "8", r: "6", fill: "none", stroke: "#2B3B5C", "stroke-width": "2" }),
+    svgNode("path", { d: "M8 2a6 6 0 0 1 6 6", fill: "none", stroke: "#4C8DFF", "stroke-width": "2", "stroke-linecap": "round" }));
+  return el;
+}
+
+/** A worker's engine mark in its colour, named in its tooltip; none for an engine the page does not know (or an older host). */
+function engineIcon(engine: string | null | undefined): SVGSVGElement | null {
+  const look = engine && Object.hasOwn(ENGINES, engine) ? ENGINES[engine]! : null;
+  if (!engine || !look) return null;
+  const el = svgNode("svg", { viewBox: "0 0 16 16", class: "eng", role: "img", "aria-label": look.name }) as SVGSVGElement;
+  el.dataset.engine = engine;
+  const title = svgNode("title", {});
+  title.textContent = look.name;
+  const line = { fill: "none", stroke: look.color, "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round" };
+  el.append(title);
+  if (look.circle) el.append(svgNode("circle", { cx: "8", cy: "8", r: "6.2", ...line }));
+  el.append(svgNode("path", { d: look.d, ...line }));
+  return el;
 }
