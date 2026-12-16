@@ -114,7 +114,7 @@ const T = zh ? {
   offlineDraft: "目前離線，沒有送出；已存成草稿", unconfirmed: "已送出、尚未確認", checking: "查回執中…", notDelivered: "沒有送達，文字留在草稿",
   answered: "已回答", pairTitle: "與這台主機配對", deviceName: "裝置名稱", pairBtn: "配對", pairing: "配對中…", noHosts: "還沒有配對的主機。在主機上執行 pair，把它給的連結貼到上面。加到主畫面的 Botling 和 Safari 不共用配對，要各自配對一次。",
   pairNew: "配對一台主機", pastePlaceholder: "貼上配對連結", badLink: "這不是配對連結；請貼上主機 pair 給的整個連結", addHost: "加入主機", listFailed: "讀不到 bot 清單", listCut: "清單太長，部分 worker 或待回答項目只在電腦上看得到",
-  working: "工作中", idle: "閒置", workers: "workers", sendAnswer: "送出回答", hosts: "主機", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看",
+  working: "工作中", idle: "閒置", workers: "workers", sendAnswer: "送出回答", hosts: "主機", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看", showFull: "顯示完整回報", hideFull: "隱藏完整回報",
   removeHost: "移除", failed: "沒有完成", running: "執行中", check: "查回執",
   unknownReceipt: "主機還沒有這個動作的紀錄；仍未確認，不會自動重送", resendSame: "以同一請求再送", forget: "不再追蹤",
   answeredElsewhere: "這題已在電腦或其他裝置回答，畫面已更新", notAnswerable: "這題請在電腦上處理", notFound: "找不到這個 bot 或這一題",
@@ -135,7 +135,7 @@ const T = zh ? {
   offlineDraft: "Offline: nothing was sent; kept as a draft", unconfirmed: "Sent, not confirmed yet", checking: "Checking its receipt…", notDelivered: "Not delivered; the words are back in the draft",
   answered: "Answered", pairTitle: "Pair with this host", deviceName: "Device name", pairBtn: "Pair", pairing: "Pairing…", noHosts: "No paired hosts yet. Run pair on a host and paste the link it gives above. A Home Screen Botling keeps its own pairings, apart from Safari: pair each once.",
   pairNew: "Pair a host", pastePlaceholder: "Paste the pairing link", badLink: "Not a pairing link; paste the whole link pair printed on the host", addHost: "Add a host", listFailed: "Could not read the bot list", listCut: "The list is long: some workers or waiting items show only on the computer",
-  working: "Working", idle: "Idle", workers: "workers", sendAnswer: "Send answer", hosts: "Hosts", cut: "(too long; cut here)", more: "Older lines are on the computer",
+  working: "Working", idle: "Idle", workers: "workers", sendAnswer: "Send answer", hosts: "Hosts", cut: "(too long; cut here)", more: "Older lines are on the computer", showFull: "Show the full report", hideFull: "Hide the full report",
   removeHost: "Remove", failed: "Not done", running: "Running", check: "Check",
   unknownReceipt: "The host has no record of it yet; still unconfirmed, never resent on its own", resendSame: "Send again (same request)", forget: "Stop tracking",
   answeredElsewhere: "Already answered on the computer or another device; updated", notAnswerable: "Handle this one on the computer", notFound: "That bot or question is not there",
@@ -267,6 +267,8 @@ export class RemoteApp {
   private viewportQueued = false;
   /** Charts in bot lines (render-card.ts): read when near the chat's visible part, shown in sandboxed frames. */
   private readonly cards: RenderCards;
+  /** A finger is on the scroll box: a redraw meanwhile does not pull the chat to its end (iOS stops a drag the page scrolls under). */
+  private touching = false;
   private readonly pairName: HTMLInputElement;
   /** A pairing link pasted by hand: a Home Screen app has no address bar to open one (and keeps its own storage). */
   private readonly pairPaste: HTMLInputElement;
@@ -304,6 +306,13 @@ export class RemoteApp {
     panes.chat.append(pick, lines, composerBox);
     const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot"), search = slot("search-slot");
     const main = h("main", { class: "main" }, pair, notice, unconfirmed, empty, search, panes.waiting, panes.chat, panes.progress);
+    const lifted = (event: Event) => { this.touching = ((event as TouchEvent).touches?.length ?? 0) > 0; };
+    main.addEventListener("touchstart", (event) => {
+      this.touching = true;
+      // A touch ends where it started, even off the page: a redraw may take that element away (the streaming last line).
+      for (const type of ["touchend", "touchcancel"]) event.target?.addEventListener(type, lifted, { once: true, passive: true });
+    }, { passive: true });
+    for (const type of ["touchend", "touchcancel"]) main.addEventListener(type, lifted, { passive: true });
     const header = h("header", { class: "top" });
     const side = h("nav", { class: "side", "aria-label": T.chat });
     const tabs = h("nav", { class: "tabs", "aria-label": "tabs" });
@@ -393,6 +402,7 @@ export class RemoteApp {
 
   /** The page went to the background: no catch-up reads until it is back (`resume`). */
   pause(): void {
+    this.touching = false; // a touch the page never heard end (it went away mid-touch) is over
     for (const hostId of [...this.syncTimers.keys()]) this.disarmSync(hostId);
     this.disarmChat();
   }
@@ -1149,13 +1159,17 @@ export class RemoteApp {
     const chatKey = `${host.pairing.hostId}/${this.botId}`;
     if (this.shownChat !== chatKey) this.drawn.clear();
     const first = chat !== null && this.shownChat !== chatKey;
-    const atBottom = this.nearBottom();
-    // Reading older lines: remember where the first line in view is, to keep it there after the redraw.
+    // At its end (and no finger on it): new lines pull the chat along. Otherwise the first line in view is remembered, to
+    // keep it there after the redraw.
+    const pin = first || (this.nearBottom() && !this.touching);
     const top = scroller.getBoundingClientRect().top;
-    const anchorEl = first || atBottom ? undefined : [...this.el.lines.querySelectorAll<HTMLElement>("[data-line]")].find((el) => el.getBoundingClientRect().bottom > top);
+    const anchorEl = pin ? undefined : [...this.el.lines.querySelectorAll<HTMLElement>("[data-line]")].find((el) => el.getBoundingClientRect().bottom > top);
     const anchor = anchorEl ? { id: anchorEl.dataset.line!, offset: anchorEl.getBoundingClientRect().top - top } : null;
+    const before = [...this.el.lines.children];
     this.drawLines(chat, bot);
     if (!chat) return;
+    const after = this.el.lines.children;
+    const changed = before.length !== after.length || before.some((el, index) => after[index] !== el);
     this.shownChat = chatKey;
     const lineEl = (id: string) => [...this.el.lines.querySelectorAll<HTMLElement>("[data-line]")].find((el) => el.dataset.line === id);
     if (this.focus) {
@@ -1168,9 +1182,12 @@ export class RemoteApp {
       scroller.scrollTop = scroller.scrollHeight;
       return;
     }
-    if (first || atBottom) { scroller.scrollTop = scroller.scrollHeight; return; }
+    // The scroll is set only when something moved: a redraw with nothing new leaves a drag or a fling alone (a slow drag up
+    // from the end was pulled back on every redraw while still within NEAR_BOTTOM, and iOS stops a drag at any set).
+    if (pin) { if (first || changed) scroller.scrollTop = scroller.scrollHeight; return; }
     const kept = anchor ? lineEl(anchor.id) : undefined;
-    if (kept && anchor) scroller.scrollTop += kept.getBoundingClientRect().top - top - anchor.offset;
+    const by = kept && anchor ? kept.getBoundingClientRect().top - top - anchor.offset : 0;
+    if (by) scroller.scrollTop += by;
   }
 
   /**
@@ -1347,15 +1364,9 @@ export class RemoteApp {
 
   private lineView(line: RemoteLine, bot: RemoteBot | undefined): HTMLElement {
     const streaming = line.state === "streaming" ? " streaming" : "";
-    // A worker's note or question to its bot is the bot's own business: folded to its first line, as the desktop does.
-    const note = line.role !== "user" ? /^((?:Note|Question) from worker "[^\n]*?"): /.exec(line.text) : null;
-    if (note) {
-      const rest = line.text.slice(note[0].length).trim();
-      const first = Array.from(rest.split(/\r?\n/)[0] ?? "").slice(0, 160).join("");
-      return h("div", { class: `line role-note${streaming}`, "data-line": line.id },
-        h("details", { class: "worker-note" }, h("summary", {}, svg(ICON.right, note[1]), h("span", { class: "note-title" }, note[1]), h("span", { class: "note-preview" }, first)),
-          h("div", { class: "text" }, ...inline(rest)), line.cut ? h("div", { class: "cut" }, T.cut) : null));
-    }
+    // A relay line (a worker's note, work handed over) is a faint frame, as on the desktop; a long worker note folds.
+    const folded = line.role === "relay" ? this.foldedNote(line) : null;
+    if (folded) return h("div", { class: `line role-relay folded${streaming}`, "data-line": line.id }, h("div", { class: "bubble" }, folded, line.cut ? h("div", { class: "cut" }, T.cut) : null));
     const hostId = this.hostId ?? "", botId = this.botId ?? "";
     const read = (id: string) => this.hosts.get(hostId)?.conn.call<RenderDoc>("render.get", { botId, id }) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } });
     const body: Child[] = [...this.cards.lineBody(line, `${hostId}/${botId}`, read), line.cut ? h("div", { class: "cut" }, T.cut) : null];
@@ -1366,6 +1377,34 @@ export class RemoteApp {
     const bubble = h("div", { class: "bubble" }, ...body);
     if (line.role === "bot") return h("div", { class: cls, "data-line": line.id }, lineFace(bot), bubble);
     return h("div", { class: cls, "data-line": line.id }, bubble);
+  }
+
+  /**
+   * A long worker note folded as the desktop folds it (Web/src/messages.ts workerReportPreview): its title, its first line
+   * (at most 160 characters), and the whole note behind a toggle kept across redraws. Null: shown whole (short, a
+   * question, or not a worker note).
+   */
+  private foldedNote(line: RemoteLine): HTMLElement | null {
+    const header = /^(Note from worker "[^\n]*?"): /.exec(line.text);
+    if (!header) return null;
+    const words = line.text.slice(header[0].length).trim();
+    const rows = words.split(/\r?\n/);
+    if (words.length <= 240 && rows.length <= 3) return null;
+    const preview = Array.from(rows[0]!).slice(0, 160).join("").trimEnd();
+    const key = `note/${this.lineKey(line.id)}`;
+    const full = h("div", { class: "relay-full" }, line.text);
+    const label = h("span", {});
+    const toggle = h("button", { class: "relay-toggle", onclick: () => { this.folds.set(key, !this.folds.get(key)); show(); } }, label, svg(ICON.down, T.showFull));
+    const show = () => {
+      const open = this.folds.get(key) === true;
+      full.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      toggle.classList.toggle("open", open);
+      label.textContent = open ? T.hideFull : T.showFull;
+    };
+    show();
+    return h("div", { class: "relay-note" }, h("div", { class: "relay-title" }, header[1]!),
+      h("div", { class: "relay-preview" }, preview + (preview.length < words.length ? "…" : "")), toggle, full);
   }
 
   /** A chat line's options (or question group), as the desktop's choice card: a tap picks, Send sends. */

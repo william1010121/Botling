@@ -563,7 +563,8 @@ function answerRefusal(line: MessageView, picks: number[]): CallResult | null {
 }
 
 function remoteLine(message: MessageView): RemoteLine {
-  const role = message.role === "user" ? "user" : message.role === "error" ? "error" : message.role === "bot" || message.role === "relay" ? "bot" : "notice";
+  // A relay line (a worker's note, work handed over) is drawn apart from the bot's replies, as on the computer.
+  const role = message.role === "user" || message.role === "error" || message.role === "bot" || message.role === "relay" ? message.role : "notice";
   const cut = message.text.length > MAX_LINE_CHARS;
   const line: RemoteLine = { id: message.id, role, text: cut ? message.text.slice(0, MAX_LINE_CHARS) : message.text, time: message.time, state: message.state ?? null, cut };
   if (message.choices?.length) {

@@ -110,7 +110,7 @@ export interface RemoteWaiting {
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
 export interface RemoteQuestion { question: string; options: RemoteChoice[] }
 export interface RemoteLine {
-  id: string; role: "user" | "bot" | "notice" | "error"; text: string; time: string; state: string | null; cut: boolean;
+  id: string; role: "user" | "bot" | "relay" | "notice" | "error"; text: string; time: string; state: string | null; cut: boolean;
   /** An ordinary choice (no tool approval): its buttons, and what was picked. */
   choices?: RemoteChoice[]; chosen?: number | null;
   /** A question group, every question single-choice. */

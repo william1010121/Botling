@@ -144,6 +144,14 @@ describe("remote v1 gateway", () => {
     expect(chat.lines.at(-1)!.text.length).toBe(MAX_LINE_CHARS);
   });
 
+  it("sends a relay line (a worker's note, work handed over) as `relay`, not as the bot's own reply", async () => {
+    // A real iPhone (2026-12-16): every "Note from worker …" line came as a bot bubble; the computer draws relay lines apart.
+    const { gateway, device, daemon } = setup();
+    daemon.chats.set("B1", [line("n1", 'Note from worker "importer": done', { role: "relay" }), line("r1", "Reply"), line("u1", "hi", { role: "user" })]);
+    const chat = resultOf(await gateway.call(device.id, "chat.read", { botId: "B1" })) as RemoteChat;
+    expect(chat.lines.map((l) => [l.id, l.role])).toEqual([["n1", "relay"], ["r1", "bot"], ["u1", "user"]]);
+  });
+
   it("fits a host's long bot list into one frame: finished workers go first, then waiting items, every bot stays", async () => {
     // A real host (2026-12-16): ~86 bots, most with 30 finished worker rows, came to more than one frame, so the page
     // got `too_large` and showed no bot at all.
