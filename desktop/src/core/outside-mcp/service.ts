@@ -32,7 +32,6 @@ export function htmlMcpSettings(raw: RawSettings): HtmlMcpSettings {
 export type OutsideMcpOptions = {
   settingsFile: string;
   home?: string;
-  bundledSkillsRoot?: string;
   log?: (line: string) => void;
   /** Test seam: the capture (default: the chat's sandboxed Chromium). */
   capture?: ConstructorParameters<typeof OutsideHtmlTools>[0]["capture"];
@@ -90,7 +89,7 @@ export class OutsideMcpService {
     const wanted = !this.closed;
     if (wanted === !!this.server) return;
     if (!wanted) { await this.stop(); this.problem = null; return; }
-    const tools = new OutsideHtmlTools({ outputDir: () => this.outputDir(), bundledSkillsRoot: this.options.bundledSkillsRoot, capture: this.options.capture });
+    const tools = new OutsideHtmlTools({ outputDir: () => this.outputDir(), capture: this.options.capture });
     const server = new OutsideMcpServer({
       token: this.token, tools, name: "botling-html", version: "1",
       instructions: "Botling renders offline HTML/SVG: html_preview returns a PNG; html_render also saves <name>.html and <name>.png and returns their paths.",

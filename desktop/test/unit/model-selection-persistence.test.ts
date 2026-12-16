@@ -109,7 +109,7 @@ it('keeps a bot\'s own Antigravity workers\' model and effort and Codex workers\
  } finally {await bot.shutdown({tidy:false});}
 });
 
-const KIT = "botling-kit.css"; // only GRAPHIC_REPLY_RULE names it
+const KIT = "the user turned on visual replies"; // only GRAPHIC_REPLY_RULE says it
 function graphicBot(name: string, engine: string, saved: Record<string, unknown> = {}) {
   const dir = tempDir(name), profile = mainProfile(dir);
   mkdirSync(profile.storeDir, { recursive: true });

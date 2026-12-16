@@ -9,7 +9,7 @@ import {
   CHAT_HTML_DOCUMENT_LIMIT, HTML_FILE_PATH_LIMIT, HTML_INPUT_LIMIT, HTML_RENDERS_PER_LINE, HTML_REQUEST_ID, HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN,
   HTML_TITLE_LIMIT, HtmlRenderRef, offlinePolicy,
 } from "../../contract/html-render";
-import { chartKit, htmlFile, inlineStyle, type HtmlWorkspace } from "./html-file";
+import { htmlFile, type HtmlWorkspace } from "./html-file";
 import { HTML_RENDER_BASE_STYLE as baseStyle } from "../../contract/html-render-style";
 import { typesetMath } from "./html-math";
 import { renderFile } from "./html-render-store";
@@ -61,8 +61,10 @@ export const HTML_RENDER_CSP = [
   "script-src 'unsafe-inline'", "style-src 'unsafe-inline'", "img-src data:",
 ].join("; ");
 const removed = new Set(["base", "meta", "link", "iframe", "frame", "frameset", "object", "embed", "portal", "fencedframe"]);
-type KitOptions = { bundledSkillsRoot?: string; warnings?: string[] };
-const kitLink = '<link rel="stylesheet" href="botling-kit.css">';
+type RenderOptions = { warnings?: string[] };
+// The chart kit was removed on 2026-12-17. Bots and memories may still link it: drop that link, never resolve the name.
+const oldKit = /(^|\/)botling-kit\.css$/i;
+const oldKitWarning = "warning: botling-kit.css no longer exists; the link was removed.";
 
 function sanitize(parent: DefaultTreeAdapterTypes.ParentNode, inline: (node: DefaultTreeAdapterTypes.Element) => void) {
   parent.childNodes = parent.childNodes.filter(node => {
@@ -143,7 +145,7 @@ addEventListener('DOMContentLoaded', () => {
 }, { once: true });
 `;
 
-export function renderDocument(source: string | Source, workspace?: HtmlWorkspace, kit: KitOptions = {}): string {
+export function renderDocument(source: string | Source, workspace?: HtmlWorkspace, options: RenderOptions = {}): string {
   const input: Source = typeof source === "string" ? { html: source } : source;
   const local = input.file === undefined ? undefined : htmlFile(input.file, workspace);
   const html = local?.html ?? input.html ?? "";
@@ -151,31 +153,12 @@ export function renderDocument(source: string | Source, workspace?: HtmlWorkspac
     throw new Error("Supply self-contained HTML or SVG within 48 KiB of JSON-escaped UTF-8.");
   }
   const document = parse(html, { scriptingEnabled: true });
-  // Charge the authored source above and the final snapshot below. Bound expansion even with repeated links.
-  let css: string | null | undefined;
-  let remaining = CHAT_HTML_DOCUMENT_LIMIT;
-  const nearMiss = `warning: Write the kit link exactly as ${kitLink}. A link that only names botling-kit.css was removed.`;
   sanitize(document, node => {
-    if (node.tagName !== "link" || node.attrs.length !== 2 ||
-        !node.attrs.some(a => a.name === "rel" && a.value === "stylesheet") ||
-        !node.attrs.some(a => a.name === "href" && a.value === "botling-kit.css")) {
-      // The name is reserved for the bundled kit: a near miss is never resolved beside the author's file.
-      if (node.tagName === "link" && node.attrs.some(a => a.name === "href" && /(^|\/)botling-kit\.css$/i.test(a.value.trim()))) {
-        if (!kit.warnings?.includes(nearMiss)) kit.warnings?.push(nearMiss);
-        return;
-      }
-      local?.inline(node);
+    if (node.tagName === "link" && node.attrs.some(a => a.name === "href" && oldKit.test(a.value.trim()))) {
+      if (!options.warnings?.includes(oldKitWarning)) options.warnings?.push(oldKitWarning);
       return;
     }
-    if (css === undefined) {
-      css = chartKit(kit.bundledSkillsRoot);
-      if (!css) kit.warnings?.push("warning: Bundled botling-kit.css unavailable. Removed the stylesheet link.");
-    }
-    if (!css) return;
-    remaining -= Buffer.byteLength(css);
-    if (remaining < 0) throw new Error("The generated HTML document exceeds 128 KiB.");
-    node.attrs = [];
-    inlineStyle(node, css);
+    local?.inline(node);
   });
   // After the author markup is checked: KaTeX's own MathML is trusted (trust: false) and is not sanitized again.
   typesetMath(document);
@@ -197,7 +180,7 @@ export function renderDocument(source: string | Source, workspace?: HtmlWorkspac
 }
 
 export function attachHtmlRender(directory: string, messageId: string, refs: readonly HtmlRenderRef[], input: unknown,
-  workspace?: HtmlWorkspace, kit?: KitOptions): HtmlRenderRef {
+  workspace?: HtmlWorkspace, options?: RenderOptions): HtmlRenderRef {
   const args = HtmlRenderArgs.safeParse(input);
   if (!args.success) throw new Error(htmlArgsError(args.error,
     "html_render takes only requestId, title, height and html (inline HTML) or file (absolute local path), exactly one.",
@@ -207,7 +190,7 @@ export function attachHtmlRender(directory: string, messageId: string, refs: rea
   const id = createHash("sha256").update(JSON.stringify([messageId, requestId])).digest("hex");
   const previous = refs.find(ref => ref.id === id);
   if (!previous && refs.length >= HTML_RENDERS_PER_LINE) throw new Error("This reply already has eight HTML attachments.");
-  const document = renderDocument(args.data, workspace, kit);
+  const document = renderDocument(args.data, workspace, options);
   const file = renderFile(directory, id);
   if (previous) {
     if (previous.title !== title || previous.height !== height || file.read()?.html !== document) throw new Error("Reuse requestId only for the same HTML attachment.");

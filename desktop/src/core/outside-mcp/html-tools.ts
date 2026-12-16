@@ -19,7 +19,6 @@ type Capture = (html: string, theme: PreviewTheme, diagnostics: PreviewDiagnosti
 export type HtmlToolsOptions = {
   /** The output folder now (made if missing); throws when it cannot be used. */
   outputDir: () => string;
-  bundledSkillsRoot?: string;
   capture?: Capture;
   deadlineMs?: number;
 };
@@ -92,7 +91,7 @@ export class OutsideHtmlTools implements OutsideTools {
   private async run(name: "html_preview" | "html_render", args: z.infer<typeof OutsideRenderArgs>, live: () => boolean): Promise<McpToolResult> {
     const { renderDocument } = await import("../app-tools/html-render");
     const diagnostics: PreviewDiagnostics = { console: [], pageErrors: [], blockedRequests: 0 };
-    const document = renderDocument({ html: args.html }, undefined, { bundledSkillsRoot: this.options.bundledSkillsRoot, warnings: diagnostics.console });
+    const document = renderDocument({ html: args.html }, undefined, { warnings: diagnostics.console });
     const capture = this.options.capture ?? (await import("../app-tools/html-preview-browser")).captureHtmlPreview;
     // `live` lets a capture still waiting in the shared queue skip its work once this call has timed out.
     const shot = await capture(document, args.theme ?? "light", diagnostics, live);

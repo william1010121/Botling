@@ -15,29 +15,6 @@ description: Select and produce Botling charts for chat or reports, including st
 
 使用者指出問題或稱讚圖表時，用 `<choices>` 問是否將這次經驗記入圖表經驗。說清要記的內容，等使用者明確同意才記。掛載的 skill 是 App 內的副本，改了會遺失：由 Botling 專案 bot 寫入原始碼的 `desktop/common-skills/bundled/chart/LESSONS.md`，其他 bot 在回覆中用一行開頭為 `@botling` 的訊息請它記下。
 
-## 圖文套件
-
-版面和樣式依內容自由設計，可自寫 CSS；套件是可選工具箱。HTML 開頭寫 `<link rel="stylesheet" href="botling-kit.css">` 會內嵌 [kit.css](assets/kit.css)（淺深色主題變數、純 CSS 標籤頁、下列零件），可用、可改、可略過。標記見[範例頁](assets/kit-gallery.html)，含 [chart.css](assets/chart.css) 的零件。
-
-- `bt-h` 段首標題（`<small>` 放副標）；`bt-lead` 結論句；`bt-quote` 引言
-- `bt-card` 卡片，加 `bt-rec` 為建議；`bt-grid`（`bt-grid-3`）2～3 欄，窄欄變一欄
-- `bt-n` 編號圓圈（`--series` 換色）；`bt-flow` 流程框與箭頭，窄欄改直排
-- `bt-steps` 自動編號步驟，`<li><div>…</div><span class="bt-time">…</span></li>`；`bt-dur` 工期條（`--from`、`--len`）
-- `bt-kpis`／`bt-kpi`、`bt-legend`、`bt-comparison-row` 數字卡與比較列
-- `bt-matrix` 對照表，格子加 `bt-yes`／`bt-no`／`bt-part`（✓✗△），寬表包 `bt-scroll`
-- `bt-tag` 狀態、`bt-chip` 關鍵字；`bt-good`／`bt-bad` 優缺點清單；`bt-note` 提示框；`bt-code` 程式碼
-- 色調類 `bt-pos`／`bt-neg`／`bt-warn`／`bt-acc` 可加在 tag、chip、note、card
-
-標籤頁 `bt-tabs` 適合比較方案、先結論後細節、多台主機或 worker 狀態；結構固定（radio 全在 tablist 前，每組 `name` 不同，最多 10 頁）：
-
-```html
-<div class="bt-tabs" data-bt-tabs>
-  <input type="radio" name="T" id="T-1" checked><input type="radio" name="T" id="T-2">
-  <div class="bt-tabbar" role="tablist"><label for="T-1" role="tab">結論</label><label for="T-2" role="tab">細節</label></div>
-  <div class="bt-panels"><div class="bt-panel" role="tabpanel">…</div><div class="bt-panel" role="tabpanel">…</div></div>
-</div>
-```
-
 ## 四個例子
 
 以下是品質參考，版型可自由發揮。

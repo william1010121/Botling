@@ -26,7 +26,6 @@ export const GRAPHIC_REPLY_RULE = [
   'The form is yours: as many html_render cards as the content needs, each on its own <render id="ID"/> line wherever it helps,',
   `or the whole reply as one card. ${VISUAL_FREE_FORM}`,
   VISUAL_THEME,
-  '<link rel="stylesheet" href="botling-kit.css"> is an optional toolbox (theme variables, CSS-only tabs, ready parts), never a template: mix it with your own CSS or skip it.',
   `Check each card with html_preview before html_render. A decision still ends with a <choices> block in text; ${VISUAL_CODE_IN_TEXT}`,
 ].join(" ");
 
@@ -34,7 +33,7 @@ export const GRAPHIC_REPLY_RULE = [
  * The same visual mode for a research-ticket report, always on for report work rather than following Chat's visual-replies
  * switch (the user reads a report in the tickets tab, not as a reply, and wants its numbers drawn). The tickets skill
  * (builtin-plugins/botling.tickets/skills/research-tickets/SKILL.md) carries it word for word; a test holds the two together.
- * A report card is a file drawn without scripts and without botling-kit.css, so those sentences stay Chat's.
+ * A report card is a file drawn without scripts and not attached with html_render, so those sentences stay Chat's.
  */
 export const GRAPHIC_REPORT_RULE = [
   "The report is drawn like a Chat reply with visual replies on.",
