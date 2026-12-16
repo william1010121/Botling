@@ -823,3 +823,30 @@ describe("M8 standalone worker composers", () => {
     expect(agy).toContain("AGY_BASE");
   });
 });
+
+// 2026-12-16 (the user, after a cv-compress worker sat 34 min on "Waiting for background command: Poll job 3649"): a worker never sits
+// on a long wait. It ends its run with a wait hand-back; its coordinator watches the job and resumes the same worker (prompt-arch-v2.test.ts).
+describe("the wait hand-back every app-managed worker is told", () => {
+  const work = (text: string) => text.slice(text.indexOf("<work>\n"), text.indexOf("\n</work>"));
+  const engine = (text: string) => text.slice(text.indexOf("<engine>\n"), text.indexOf("\n</engine>"));
+  const HANDBACK = ["Do not sit out or poll a long wait (cluster job, remote run, CI)", "end the run with a wait hand-back", "what you wait on",
+    "a check command runnable from the bot's folder (network OK)", "how done/failed show in its output", "your next step",
+    "Your coordinator watches it and resumes you in this session."];
+  it("Claude, Codex and Antigravity workers carry the same hand-back in <work>", () => {
+    const texts = {
+      claude: composeClaudeWorker({ coordinatorName: "BotA" }).text,
+      codex: composeCodexWorker(workerCtx({ engine: "codex" })).text,
+      agy: composeAgyWorker(workerCtx({ engine: "agy" })).text,
+    };
+    for (const [name, text] of Object.entries(texts)) for (const part of HANDBACK) expect(work(text), `${name}: ${part}`).toContain(part);
+    // "Finish before reporting" no longer contradicts it.
+    for (const name of ["codex", "agy"] as const) expect(work(texts[name])).toContain("Finish before reporting (your final message ends the run; a wait hand-back excepted).");
+  });
+  it("a Claude worker's <engine> names its 10-minute background limit; a Codex worker's monitor hand-back points a long wait to the wait hand-back", () => {
+    expect(engine(composeClaudeWorker({}).text)).toContain("Monitor is disabled; a background command may run 10 minutes at most (set its timeout).");
+    const codex = engine(composeCodexWorker(workerCtx({ engine: "codex" })).text);
+    expect(codex).toContain("A long wait goes back as a wait hand-back (<work>): your coordinator watches its check command, network allowed.");
+    // Every boundary of the monitor hand-back stays (2026-11-30 eeg / Colab: a networked start is a blocker, not a monitor request).
+    for (const part of ["existing user-authorized scope and approval contract", "network disabled", "as a blocker (stage, current state)", "Do not substitute a shell background job", "treat this rejection as approval"]) expect(codex).toContain(part);
+  });
+});

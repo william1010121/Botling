@@ -1,6 +1,6 @@
 // A Claude worker's process state and helpers for launch, reporting and keeping work alive.
 import { statSync } from "node:fs";
-import { BACKGROUND_WAIT_CAP_MS } from "./background-cap";
+import { WORKER_BACKGROUND_LIMIT_MS } from "./background-cap";
 import type { RunHandle, WorkerLedgerRecord } from "../worker-core";
 import type { HeadConfig } from "./head";
 import type { StreamItem } from "./stream";
@@ -39,7 +39,7 @@ export interface Proc {
   /**
    * Its turn's report, kept back while its Monitor lives (2026-11-18): the run stays at work, its row says "Monitor running",
    * and the Monitor's wake turn goes on in the same run. The run ends with its next report once no Monitor lives, or when
-   * the Monitor runs past its 50-minute cap, or its process ends.
+   * the Monitor runs past its hold (`MONITOR_HOLD_MS`: a worker's 10-minute background limit and a minute), or its process ends.
    */
   monitorHold?: {
     result: Extract<StreamItem, { kind: "result" }>; timer?: ReturnType<typeof setTimeout>;
@@ -86,8 +86,11 @@ export function clearApiRetry(proc: Proc) {
 
 /** Background work started longer ago than this no longer keeps a worker's process past its keep-alive (the bots' rule). */
 export const BACKGROUND_HOLDS_MS = 6 * 3600_000;
-/** A Monitor holds its worker's report back no longer than the background cap (background-cap.ts) and a minute. */
-export const MONITOR_HOLD_MS = BACKGROUND_WAIT_CAP_MS + 60_000;
+/**
+ * Background work holds its worker's report back no longer than a worker's background limit (10 minutes, background-cap.ts) and a
+ * minute: the minute lets the wake turn of a command that ran to its timeout start, so its result still has a run to end.
+ */
+export const MONITOR_HOLD_MS = WORKER_BACKGROUND_LIMIT_MS + 60_000;
 /** After its last Monitor ended, the model is woken by it: the report waits this long for that turn to start (BOTLING_MONITOR_GRACE_MS: tests). */
 export const monitorWakeGraceMs = () => { const ms = Number(process.env.BOTLING_MONITOR_GRACE_MS); return Number.isFinite(ms) && ms > 0 ? ms : 30_000; };
 

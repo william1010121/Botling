@@ -1,11 +1,13 @@
-// No background wait of a Botling-run Claude session (bot head or app-managed worker) outlasts 50 minutes: the
-// 1-hour prompt cache would be cold when the notification wakes the model (session dd51206a, 2026-11-17: Bash
-// run_in_background with timeout 3 700 000 ms, next model call 1.01 h later). A PreToolUse hook rewrites the
-// timeout (`updatedInput`) and tells the model, so it re-arms the wait if it is still needed.
+// No background wait of a Botling-run bot head outlasts 50 minutes: the 1-hour prompt cache would be cold when the
+// notification wakes the model (session dd51206a, 2026-11-17: Bash run_in_background with timeout 3 700 000 ms, next
+// model call 1.01 h later). A PreToolUse hook rewrites the timeout (`updatedInput`) and tells the model, so it re-arms
+// the wait if it is still needed. An app-managed worker may not wait in the background over 10 minutes at all
+// (2026-12-16, the user, after a cv-compress worker sat 34 min on "Poll job 3649 until it finishes"): the same hook
+// denies it and tells the worker to hand the wait back to its coordinator's watch.
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { BACKGROUND_CAP_HOOK, BACKGROUND_WAIT_CAP_MS, backgroundCapDecision } from "../../src/core/agent/background-cap";
+import { BACKGROUND_CAP_HOOK, BACKGROUND_WAIT_CAP_MS, WORKER_BACKGROUND_LIMIT_MS, WORKER_WAIT_DENIED, backgroundCapDecision, workerBackgroundDecision } from "../../src/core/agent/background-cap";
 import { until } from "../helpers";
 import { ClaudeHead, type HeadConfig } from "../../src/core/agent/head";
 
@@ -52,6 +54,39 @@ describe("backgroundCapDecision", () => {
   });
 });
 
+describe("workerBackgroundDecision (an app-managed worker)", () => {
+  const denied = (decision: any) => decision.hookSpecificOutput?.permissionDecision === "deny";
+  // The real case: a poll loop started in the background with no timeout (the CLI's 30 minutes).
+  const poll = { command: "while squeue -j 3649 | grep -q 3649; do sleep 60; done", description: "Poll job 3649 until it finishes", run_in_background: true };
+  it("is 10 minutes", () => expect(WORKER_BACKGROUND_LIMIT_MS).toBe(600_000));
+  it("denies a long background poll and tells the worker to hand the wait back to its coordinator's watch", () => {
+    const o = out(workerBackgroundDecision(pre("Bash", poll)));
+    expect(o).toEqual({ hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: WORKER_WAIT_DENIED });
+    expect(o.updatedInput).toBeUndefined();
+    for (const part of ["10 minutes", "wait hand-back", "check command", "bot's folder", "network allowed", "done and failed", "next step", "resumes you in this session", "timeout ≤ 600000", "Do not poll in a loop."]) expect(WORKER_WAIT_DENIED).toContain(part);
+  });
+  it("allows a background command of 10 minutes or less (a build, a short test), and denies one over 10 minutes, unset or unreadable", () => {
+    for (const timeout of [1, 300_000, 600_000, "600000", " 600000 "]) expect(workerBackgroundDecision(pre("Bash", { ...poll, timeout })), String(timeout)).toEqual({});
+    for (const timeout of [600_001, "600001", 3_000_000, 3_700_000, "soon", null, Number.NaN]) expect(denied(workerBackgroundDecision(pre("Bash", { ...poll, timeout }))), String(timeout)).toBe(true);
+    expect(denied(workerBackgroundDecision(pre("Bash", poll)))).toBe(true);
+    expect(denied(workerBackgroundDecision(pre("Bash", { ...poll, run_in_background: "true" })))).toBe(true);
+  });
+  it("treats a Monitor the same way (a persistent one has no deadline: denied)", () => {
+    expect(workerBackgroundDecision(pre("Monitor", { command: "tail -f x", timeout_ms: 600_000 }))).toEqual({});
+    expect(denied(workerBackgroundDecision(pre("Monitor", { command: "tail -f x", timeout_ms: 600_001 })))).toBe(true);
+    expect(denied(workerBackgroundDecision(pre("Monitor", { command: "tail -f x" })))).toBe(true);
+    expect(denied(workerBackgroundDecision(pre("Monitor", { command: "tail -f x", timeout_ms: 60_000, persistent: true })))).toBe(true);
+  });
+  it("leaves a foreground Bash call, other tools and other events alone", () => {
+    expect(workerBackgroundDecision(pre("Bash", { command: "make test", timeout: 600_000 }))).toEqual({});
+    expect(workerBackgroundDecision(pre("Bash", { ...poll, run_in_background: false }))).toEqual({});
+    expect(workerBackgroundDecision(pre("Read", { timeout: 9_000_000, run_in_background: true }))).toEqual({});
+    expect(workerBackgroundDecision({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: poll })).toEqual({});
+    expect(workerBackgroundDecision(pre("Bash", Object.create(poll)))).toEqual({});
+    expect(workerBackgroundDecision(undefined)).toEqual({});
+  });
+});
+
 describe("the hook on a Claude session", () => {
   const base: HeadConfig = { command: "claude", cwd: "/tmp", sessionId: "s", resume: false, allowedTools: ["Read", "Bash"] };
   function transport(config: Partial<HeadConfig>) {
@@ -72,6 +107,24 @@ describe("the hook on a Claude session", () => {
       const answer = (await t.answered("h1")).response.response;
       expect(answer.hookSpecificOutput.updatedInput.timeout).toBe(3_000_000);
     }
+  });
+  // The bug (2026-12-16): a worker's session answered a background poll with no timeout with `{}`, so the poll ran and the
+  // worker's row sat on "Waiting for background command" for 34 minutes. A worker's session (`workerBackground`, set by
+  // claudeWorkerLaunch: claude-workers.test.ts) denies it; a bot head's still only caps a wait at 50 minutes.
+  it("denies a worker's long background poll, lets its 10-minute command run, and only caps a head's wait", async () => {
+    const worker = transport({ workerBackground: true });
+    const ask = (t: ReturnType<typeof transport>, id: string, input: Record<string, unknown>) => {
+      t.receive({ type: "control_request", request_id: id, request: { subtype: "hook_callback", callback_id: BACKGROUND_CAP_HOOK, input: pre("Bash", input) } });
+      return t.answered(id).then((answer) => answer.response.response);
+    };
+    const poll = { command: "while squeue -j 3649 | grep -q 3649; do sleep 60; done", description: "Poll job 3649 until it finishes", run_in_background: true };
+    expect((await ask(worker, "w1", poll)).hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: WORKER_WAIT_DENIED });
+    expect((await ask(worker, "w2", { ...poll, timeout: 3_700_000 })).hookSpecificOutput).toMatchObject({ permissionDecision: "deny" });
+    expect(await ask(worker, "w3", { command: "npm run build", run_in_background: true, timeout: 600_000 })).toEqual({});
+    const head = transport({});
+    expect(await ask(head, "h1", poll)).toEqual({});
+    expect((await ask(head, "h2", { ...poll, timeout: 3_700_000 })).hookSpecificOutput).toMatchObject({ updatedInput: { timeout: 3_000_000 } });
+    expect((await ask(head, "h3", { ...poll, timeout: 3_700_000 })).hookSpecificOutput.permissionDecision).toBeUndefined();
   });
   it("is not registered for a harmless (test) session", () => {
     const t = transport({ harmless: true });

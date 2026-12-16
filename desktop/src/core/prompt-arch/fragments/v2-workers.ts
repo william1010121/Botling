@@ -33,6 +33,11 @@ const WORKER_INVARIANTS = lines(
 const EXEC_WORKER_INVARIANTS =
   "In research/design-only work, edit no source files (including new, non-conflicting files, or isolated worktrees); assigned research artifacts are allowed.";
 
+// A long wait goes back to the coordinator, who watches it (app_routines kind=watch) and resumes the same worker (2026-12-16, the user;
+// a Claude worker's background wait over 10 minutes is also denied: background-cap.ts `workerBackgroundDecision`).
+const WORKER_WAIT_HANDBACK =
+  "Do not sit out or poll a long wait (cluster job, remote run, CI): start it and end the run with a wait hand-back: what you wait on, a check command runnable from the bot's folder (network OK), how done/failed show in its output, your next step. Your coordinator watches it and resumes you in this session.";
+
 const WORKER_NOTIFY_ACTION =
   '- app_notify_owner: interim note to coordinator only—kind "report" for milestones/ready files (full paths in files), kind "question" when an answer changes work (carry on meanwhile). No chatter; final message is your report.';
 
@@ -52,7 +57,8 @@ const EXEC_WORKER_REPLY_BODY = lines(
 
 const EXEC_WORKER_WORK_BODY = lines(
   "File-owner release and completed research are not implementation authorization without explicit user authorization relayed by the coordinator; on payload conflict, obey research-only and report it.",
-  "Finish before reporting (your final message ends the run). Run only relevant checks, reuse evidence; no full suites/packaging unless authorized.",
+  "Finish before reporting (your final message ends the run; a wait hand-back excepted). Run only relevant checks, reuse evidence; no full suites/packaging unless authorized.",
+  WORKER_WAIT_HANDBACK,
   "Own only assigned files (re-read, keep concurrent edits); follow-ups do new scope only. Memory/archive read-only unless assigned (4 headings, <150 lines); leave app-owned .bot/ alone.",
 );
 
@@ -122,10 +128,11 @@ const CLAUDE_WORKER_REPLY =
 
 const CLAUDE_WORKER_WORK = lines(
   "Inspect, edit, build, and test your scope yourself. Own only assigned files; re-read before editing, keep concurrent edits. Follow-ups continue this task.",
+  WORKER_WAIT_HANDBACK,
 );
 
 const CLAUDE_WORKER_ENGINE =
-  "Claude worker runtime: your final message of each run is your report to the coordinator. Monitor is disabled.";
+  "Claude worker runtime: your final message of each run is your report to the coordinator. Monitor is disabled; a background command may run 10 minutes at most (set its timeout).";
 
 export function claudeWorkerV2Sections(input: ClaudeWorkerInput): V2SectionParts[] {
   const rules = input.rules ?? DEFAULT_ORCHESTRATION_RULES;
