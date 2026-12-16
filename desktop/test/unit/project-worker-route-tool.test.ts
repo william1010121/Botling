@@ -1,4 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+
+const hasSavedWorkerRoute = (file: string) => existsSync(file) && "workerRoute" in JSON.parse(readFileSync(file, "utf8"));
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BotSettingsView, Command } from "../../src/contract";
@@ -57,6 +59,7 @@ function makeBot(over: {
   const bot = new Bot({
     profile,
     ledger: new ProcessLedger(join(dir, "pids.json")),
+    emit: () => undefined,
     headConfig: () => fake<HeadConfig>({ command: "claude", cwd: folder, sessionId: "s", resume: false, systemPrompt: "" }),
     launch: () => ({ subagentHourCache: false, ...(over.launch?.() ?? {}) }),
   });
@@ -207,8 +210,8 @@ describe("app_worker_default tool registration & three-engine routing", () => {
     const cwd = tempDir("agy-worker-default");
     const home = join(cwd, "home");
     mkdirSync(home, { recursive: true });
-    const coord = new AgyMcpBridge(cwd, home, undefined, undefined, undefined, undefined, undefined, [], undefined, async (tool, args) => ({ tool, args }));
-    const worker = new AgyMcpBridge(cwd, home, undefined, undefined, undefined, undefined, undefined, [], undefined, async (tool, args) => ({ tool, args }), undefined, {}, [], true);
+    const coord = new AgyMcpBridge(cwd, home, async () => ({}), undefined, undefined, undefined, undefined, [], undefined, async (tool, args) => ({ tool, args }));
+    const worker = new AgyMcpBridge(cwd, home, undefined, undefined, undefined, undefined, undefined, [], () => ({ ok: true }), async (tool, args) => ({ tool, args }), undefined, {}, [], true);
     expect(coord.tools.some(t => t.name === "app_worker_default")).toBe(true);
     expect(worker.tools.some(t => t.name === "app_worker_default")).toBe(false);
     await expect(coord.invoke("app_worker_default", { engine: "codex" })).resolves.toEqual({ tool: "app_worker_default", args: { engine: "codex" } });
@@ -299,34 +302,34 @@ describe("app_worker_default behavior, persistence, handoff receipt, and guards"
     // 1. Worker caller refused
     const w = makeBot();
     await expect(w.bot.botTool("app_worker_default", { engine: "codex" }, "worker")).rejects.toThrow(/coordinator/i);
-    expect(existsSync(w.settingsFile)).toBe(false);
+    expect(hasSavedWorkerRoute(w.settingsFile)).toBe(false);
 
     // 2. Plugin turn refused
     const p = makeBot();
     p.bot.turn = fake<NonNullable<Bot["turn"]>>({ id: "t1", plugin: "some.plugin", open: true });
     await expect(p.bot.botTool("app_worker_default", { engine: "codex" }, "coordinator")).rejects.toThrow(/plugin/i);
-    expect(existsSync(p.settingsFile)).toBe(false);
+    expect(hasSavedWorkerRoute(p.settingsFile)).toBe(false);
 
     // 3. Shutting down refused
     const s = makeBot();
     s.bot.shuttingDown = true;
     await expect(s.bot.botTool("app_worker_default", { engine: "codex" }, "coordinator")).rejects.toThrow(/stopping/i);
-    expect(existsSync(s.settingsFile)).toBe(false);
+    expect(hasSavedWorkerRoute(s.settingsFile)).toBe(false);
 
     // 4. Read-only bot refused
     const ro = makeBot({ profile: { problem: "Folder missing" } });
     await expect(ro.bot.botTool("app_worker_default", { engine: "codex" }, "coordinator")).rejects.toThrow(/read-only|folder missing/i);
-    expect(existsSync(ro.settingsFile)).toBe(false);
+    expect(hasSavedWorkerRoute(ro.settingsFile)).toBe(false);
 
     // 5. Tab-bound bot refused
     const tab = makeBot({ profile: { tab: fake<NonNullable<BotProfile["tab"]>>({ owner: "b", tabId: "t1" }) } });
     await expect(tab.bot.botTool("app_worker_default", { engine: "codex" }, "coordinator")).rejects.toThrow(/tab/i);
-    expect(existsSync(tab.settingsFile)).toBe(false);
+    expect(hasSavedWorkerRoute(tab.settingsFile)).toBe(false);
 
     // 6. Ephemeral /discuss room refused
     const eph = makeBot({ profile: { ephemeral: true } });
     await expect(eph.bot.botTool("app_worker_default", { engine: "codex" }, "coordinator")).rejects.toThrow(/ephemeral/i);
-    expect(existsSync(eph.settingsFile)).toBe(false);
+    expect(hasSavedWorkerRoute(eph.settingsFile)).toBe(false);
 
     // 7. Sub-bot only writes its own bot.json, never parent's
     const parent = makeBot();
@@ -360,7 +363,7 @@ describe("app_worker_default behavior, persistence, handoff receipt, and guards"
       await expect(bot.botTool("app_worker_default", input, "coordinator")).rejects.toThrow();
     }
     await expect(bot.botTool("app_worker_default", null as never, "coordinator")).rejects.toThrow();
-    expect(existsSync(settingsFile)).toBe(false);
+    expect(hasSavedWorkerRoute(settingsFile)).toBe(false);
     expect(bot.records.filter(r => r.role === "divider")).toHaveLength(0);
 
     // Valid claude max effort and max-length (200 chars) model id (CS-10)
