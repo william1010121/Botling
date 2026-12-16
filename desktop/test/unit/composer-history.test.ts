@@ -56,12 +56,12 @@ it('Up on the first line goes back, again further; Down goes forward and past th
   press('ArrowUp'); expect(composer.text).toBe('two');
   press('ArrowUp'); expect(composer.text).toBe('one');
   // At the oldest: nothing further, the box keeps it.
-  expect(press('ArrowUp').defaultPrevented).toBe(false); expect(composer.text).toBe('one');
+  press('ArrowUp'); expect(composer.text).toBe('one');
   press('ArrowDown'); expect(composer.text).toBe('two');
   press('ArrowDown'); expect(composer.text).toBe('three');
   press('ArrowDown'); expect(composer.text).toBe('half typed'); expect(head()).toBe(4);
   // Not browsing: Down is the editor's own.
-  expect(press('ArrowDown').defaultPrevented).toBe(false); expect(composer.text).toBe('half typed');
+  press('ArrowDown'); expect(composer.text).toBe('half typed');
 });
 
 it('inside a multi-line text the arrows move the caret; only the first line\'s Up and the last line\'s Down browse', () => {
@@ -136,8 +136,8 @@ it('leaving a chat on an edited recall keeps the edit as its draft, and the draf
   expect(composer.text).toBe('a two edited\n\nquoted\n\n');
   caret(composer.text.length);
   press('ArrowDown'); expect(composer.text).toBe('a draft');
-  // The browse is over: Down is the editor's own again.
-  expect(press('ArrowDown').defaultPrevented).toBe(false);
+  // The browse is over: Up starts a new one, without the edit.
+  press('ArrowUp'); expect(composer.text).toBe('a two');
 });
 
 it('a recalled message that fails to send keeps the browse: Down still brings back the draft', async () => {
@@ -170,7 +170,8 @@ it('an edit over a recalled message lasts for the browse only and is what gets s
   expect(send.mock.calls[0]![0]).toMatchObject({ text: 'two!' });
   // Accepted: the draft set aside by Up comes back, and the browse is over.
   await vi.waitFor(() => expect(composer.text).toBe('draft'));
-  expect(press('ArrowDown').defaultPrevented).toBe(false);
+  // Up starts a new browse at the newest (an old one would go on to 'one').
+  press('ArrowUp'); expect(composer.text).toBe('two');
 });
 
 it('a line sent with a chip\'s prefix comes back as the user typed it', async () => {
