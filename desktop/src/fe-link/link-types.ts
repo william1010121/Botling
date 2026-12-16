@@ -59,6 +59,12 @@ export interface FeLinkOptions {
   deadAfterMs?: number;
   /** §13.4: the "sending" marker shows only after this long without an outcome (default 150 ms). */
   sendingMarkerMs?: number;
+  /**
+   * A frame from the server that this build's check refused as malformed (`detail` says why): the message to take
+   * anyway, or null to end the session as usual. Only the Remote v1 agent sets it, for a botlingd of another build
+   * (src/remote/daemon-port.ts `tolerateBatch`); the window and the CLI never do.
+   */
+  tolerate?: (frame: string | Uint8Array, detail: string) => Message | null;
 }
 
 export type FeLinkEvent =

@@ -10,9 +10,16 @@
 // to (the gateway asks once its checks pass), the newest 8 for all devices together, nothing more. botlingd has no
 // summary stream of every bot's changes (`srv:` holds this server's own rows, not chats), so a bot outside those 8 gets
 // no notice; the page reads its bot lists again on its own (web-remote/src/app.ts, docs/remote-v1.md).
+// botlingd may be another build than this agent (the installed app against the repo's build): a batch whose only fault
+// is a contract event body this build does not know is taken anyway (`tolerateBatch`), as the agent never reads those
+// bodies; refusing it ended the session and replayed the same batch from the same cursor forever.
+import { z } from "zod";
 import type { BotView, ChatSnapshot, Command, WaitingView } from "../contract";
 import { FeLink, systemClock, type Dial, type FeLinkEvent, type FeStorage, type OutboxItem } from "../fe-link";
-import { slotKey, type Target } from "../protocol";
+import {
+  BATCH_ENTRIES_LIMIT, Entry, ENTRY_KINDS, EntryHash, Hlc, LogId, ProtocolEntryEvent, Seq, Slot, slotKey, StreamId,
+  type Message, type Target,
+} from "../protocol";
 import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
 import type { DaemonChat, DaemonFinal, DaemonOutcome, DaemonPort, OutboxRecord } from "./gateway";
 
@@ -59,6 +66,12 @@ export class DaemonLink implements DaemonPort {
     const link = await FeLink.open({
       storage: options.storage, dial: options.dial, deviceId: REMOTE_DEVICE_ID, feVersion: FE_VERSION, clock: systemClock,
       reconnectFastMs: 1_000, reconnectFastWindowMs: 60_000,
+      tolerate: (frame, detail) => {
+        const taken = tolerateBatch(frame);
+        if (taken) noteOnce(options.log, `remote: took a batch from botlingd with entry bodies this build does not know (${taken.stream}): ${detail.slice(0, 300)}`);
+        else noteOnce(options.log, `remote: botlingd sent a frame this build refuses; the session ends: ${detail.slice(0, 300)}`);
+        return taken;
+      },
       get token() { return options.token(); },
     });
     return new DaemonLink(link, options, saved.items.filter((item) => item.slot.origin === REMOTE_DEVICE_ID).map(recordOf));
@@ -211,6 +224,50 @@ export class DaemonLink implements DaemonPort {
     }, NOTICE_MS);
     this.noticeTimer.unref?.();
   }
+}
+
+const PROTOCOL_KINDS: ReadonlySet<string> = new Set(ProtocolEntryEvent.options.map((option) => option.shape.type.value));
+
+/** An entry with its envelope checked as `Entry` does, its body only as an object (a contract body is not read). */
+const LooseEntry = z.strictObject({
+  stream: StreamId, logId: LogId, seq: Seq.min(1), hlc: Hlc,
+  kind: z.string().min(1).max(64).refine((kind) => ENTRY_KINDS.has(kind), { message: "unknown entry kind" }),
+  body: z.record(z.string(), z.unknown()), slot: Slot.optional(), hash: EntryHash,
+});
+const LooseBatch = z.strictObject({
+  t: z.literal("batch"), stream: StreamId, logId: LogId, from: Seq.min(1), to: Seq.min(1), prevHash: EntryHash,
+  entries: z.array(LooseEntry).min(1).max(BATCH_ENTRIES_LIMIT), more: z.boolean(),
+});
+
+const textDecoder = new TextDecoder("utf-8", { fatal: true });
+
+/**
+ * A `batch` this build's check refused, taken when its only faults are in contract event bodies (another build's
+ * fields or values): the envelope, the batch's cover and order, and every protocol entry (command outcomes and skips,
+ * which the link reads) are checked in full. Anything else, or any other message, is null (the session ends).
+ */
+export function tolerateBatch(frame: string | Uint8Array): (Message & { t: "batch" }) | null {
+  let value: unknown;
+  try { value = JSON.parse(typeof frame === "string" ? frame : textDecoder.decode(frame)); } catch { return null; }
+  const parsed = LooseBatch.safeParse(value);
+  if (!parsed.success) return null;
+  const batch = parsed.data;
+  if (batch.to - batch.from + 1 !== batch.entries.length) return null;
+  for (const [index, entry] of batch.entries.entries()) {
+    if (entry.stream !== batch.stream || entry.logId !== batch.logId || entry.seq !== batch.from + index) return null;
+    if ("type" in entry.body) return null;
+    if (PROTOCOL_KINDS.has(entry.kind) && !Entry.safeParse(entry).success) return null;
+  }
+  return batch as unknown as Message & { t: "batch" };
+}
+
+const noted = new Set<string>();
+/** One log line per distinct text (a refused frame repeats once a second while botlingd keeps sending it). */
+function noteOnce(log: ((text: string) => void) | undefined, text: string): void {
+  const line = text.replace(/[\u0000-\u001f\u007f]/g, " ");
+  if (!log || noted.has(line) || noted.size > 200) return;
+  noted.add(line);
+  log(line);
 }
 
 function recordOf(item: OutboxItem): OutboxRecord {
