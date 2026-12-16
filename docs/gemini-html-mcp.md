@@ -65,6 +65,11 @@ By design, not as extra defense: it listens on `127.0.0.1` only. There is no on/
 same macOS user can read the json and call the endpoint. The shim (0755) stays after Botling quits; it then answers
 "Botling is not running…" with the request's id. Each call answers within 20 s (Gemini gives up at about 25 s).
 
+Which home: `CoreOptions.htmlMcpHome`. The app's own options (`coreProcessOptions`) give the real home only for the real
+app (live agent, not a swap's self-check), or `BOTLING_HTML_MCP_HOME` when set; the botlingd test harness sets that to a
+temp folder beside the data folder. A Core with no `htmlMcpHome` (one a test builds) starts no connection, so no test
+writes or removes the real home's json or shim (`test/unit/html-mcp-home.test.ts`).
+
 ## Open risks
 
 - The Local MCP option, its sandbox rules and the 25 s limit are not in Google's documentation (community sources,

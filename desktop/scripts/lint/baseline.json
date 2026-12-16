@@ -393,7 +393,7 @@
     "hub-members": {
       "Bot|forwarders": 272,
       "Bot|members": 332,
-      "CoreOptions|members": 52,
+      "CoreOptions|members": 53,
       "Core|forwarders": 165,
       "Core|members": 219,
       "whole-host|desktop/src/core/bot/decisions.ts": 1,

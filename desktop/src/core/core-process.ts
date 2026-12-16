@@ -4,6 +4,7 @@
 // two build the same core; what differs is passed in: where events go, the app around it, how secrets are sealed,
 // the plugin host's Node, and the store (2.x: the files; botlingd: server.db).
 import { discoverCodexSkills } from "./agent/codex-skills";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { discoverModels, discoveryFailure, modelDiscoveryService } from "./agent/model-discovery";
 import { agyRuntimeStatus, resolveAgyRuntime } from "./agy-runtime-settings";
@@ -238,6 +239,9 @@ export function coreProcessOptions(parts: CoreProcessParts): CoreOptions {
     // The plugin catalog's index, once a day, only in the real app (never with the fake agent tests use).
     ...(real && env.BOTLING_APP_VERSION ? { pluginCatalog: { autoRefresh: true } } : {}),
     dataDir,
+    // The Gemini app connection's home: BOTLING_HTML_MCP_HOME (test harnesses: a temp folder), else the real home only for
+    // the real app (live agent, not a swap's self-check on a scratch folder); else none, and the connection is not started.
+    ...(env.BOTLING_HTML_MCP_HOME ? { htmlMcpHome: env.BOTLING_HTML_MCP_HOME } : real ? { htmlMcpHome: homedir() } : {}),
     deferStartup: env.BOTLING_UPDATE_PENDING === "1",
     headConfig: headConfigFor(env, dataDir),
     agyConfig: (profile, config) => {
