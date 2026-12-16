@@ -10,6 +10,7 @@ import { Compartment } from "@codemirror/state";
 import { post } from "./bridge";
 import { composerHost } from "./composer-host";
 import { ComposerSubmit } from "./composer-submit";
+import { ComposerHistory } from "./composer-history";
 import { escapeRegExp, shared } from "./contract";
 import { language, t } from "./i18n";
 import { isComposingEnter, isComposingKey, isSendEnter } from "./ime";
@@ -122,6 +123,8 @@ export class Composer {
   private settleQueued = false;
   /** The empty box's words as last set (`setPlaceholder`); null before the first chat state. */
   private placeholderText: string | null = null;
+  /** Up/Down through the messages sent in this chat (composer-history.ts). */
+  private readonly recall = new ComposerHistory();
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement("div");
@@ -202,7 +205,7 @@ export class Composer {
           // Ahead of every keymap: a key pressed while an input method is choosing (Zhuyin, Pinyin)
           // belongs to it, so Return commits the candidate instead of sending.
           Prec.highest(EditorView.domEventHandlers({
-            keydown: (event, view) => (this.enterMode.saw(event), false) || isComposingKey(event) || isComposingEnter(event) || view.composing || this.mentionKey(event) || this.answerKey(event) || this.onKey(event) || this.enterKey(event),
+            keydown: (event, view) => (this.enterMode.saw(event), false) || isComposingKey(event) || isComposingEnter(event) || view.composing || this.mentionKey(event) || this.answerKey(event) || this.onKey(event) || this.historyKey(event) || this.enterKey(event),
           })),
           EditorView.domEventHandlers({
             // Suppress CodeMirror's file-to-text insertion, but let the drop bubble to
@@ -316,6 +319,7 @@ export class Composer {
   quote(key: string, text: string, focus: boolean): boolean {
     if (this.draftKey === null || !key || !text.replace(/\n/g, "")) return false;
     if (key === this.draftKey) {
+      this.recall.reset();
       const doc = this.view.state.doc.toString();
       const next = quoteAppend(doc, text);
       this.view.dispatch({ changes: { from: doc.length, insert: next.slice(doc.length) }, selection: { anchor: next.length }, userEvent: "input.paste", scrollIntoView: true });
@@ -349,13 +353,19 @@ export class Composer {
       this.draftChanged();
       return;
     }
-    if (this.draftKey !== null) this.saveDraft();
+    if (this.draftKey !== null) {
+      // Leaving while an earlier message is shown untouched: the draft from before Up is what stays.
+      const draft = this.recall.leave(this.text);
+      if (draft) this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: draft.text }, selection: { anchor: draft.cursor }, annotations: Transaction.addToHistory.of(false) });
+      this.saveDraft();
+    }
     this.draftKey = key;
     this.drawSubmissionStatus();
     this.restoreDraft(key);
   }
 
   private restoreDraft(key: string): void {
+    this.recall.reset();
     const draft = this.drafts.get(key) ?? { text: "", cursor: 0 };
     this.savedDraft = draft;
     // Not typing: marked remote so it is not saved back, and out of the undo history, which
@@ -544,6 +554,40 @@ export class Composer {
     return true;
   }
 
+  /**
+   * Up with the caret on the box's first line (or in an empty box) brings back the message sent before, again and again
+   * further back; Down on its last line goes forward, and past the newest puts back the draft from before. Elsewhere the
+   * arrows move the caret; with Shift, ⌘, Ctrl or ⌥ they keep their own meaning. The lists (mentionKey) and plugins come first.
+   */
+  private historyKey(event: KeyboardEvent): boolean {
+    if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || this.draftKey === null) return false;
+    if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false;
+    const older = event.key === "ArrowUp";
+    const selection = this.view.state.selection.main;
+    if (!selection.empty || !this.onEdgeRow(selection.head, older)) return false;
+    const next = this.recall.step(this.draftKey, older, this.currentDraft());
+    if (!next) return false;
+    this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: next.text }, selection: { anchor: next.cursor }, scrollIntoView: true });
+    // A recalled "@na…" or "/na…" does not open a list: the next Up/Down goes on through the messages.
+    this.fileQueryKey = "";
+    this.mentionMatches = [];
+    this.mentionList.hidden = true;
+    event.preventDefault();
+    return true;
+  }
+
+  /** Whether the caret at `head` is on the box's first (`top`) or last row; a long line wraps, and only its first or last row counts. */
+  private onEdgeRow(head: number, top: boolean): boolean {
+    const doc = this.view.state.doc;
+    if (doc.lineAt(head).number !== (top ? 1 : doc.lines)) return false;
+    try {
+      const here = this.view.coordsAtPos(head, top ? 1 : -1);
+      const edge = this.view.coordsAtPos(top ? 0 : doc.length, top ? 1 : -1);
+      if (here && edge) return top ? here.top <= edge.top + 2 : here.bottom >= edge.bottom - 2;
+    } catch { /* not laid out: the line decides */ }
+    return true;
+  }
+
   /** Up/Down choose, Return or Tab put the name in, Escape closes the list. */
   private mentionKey(event: KeyboardEvent): boolean {
     if (this.mentionList.hidden) return false;
@@ -617,7 +661,7 @@ export class Composer {
     this.afterComposition("label", () => this.view.dispatch({ effects: this.label.reconfigure(EditorView.contentAttributes.of({ "aria-label": label })) }));
   }
 
-  update(state: ChatState): void { this.submitPart.update(state); }
+  update(state: ChatState): void { this.recall.sync(state.messages ?? [], !!state.subagent); this.submitPart.update(state); }
   submit(): boolean { return this.submitPart.submit(); }
   answerWithSaved(ack: { botID: string; requestID: number; chosen: string }): void { this.submitPart.answerWithSaved(ack); }
   private drawSubmissionStatus(): void { this.submitPart.drawSubmissionStatus(); }
