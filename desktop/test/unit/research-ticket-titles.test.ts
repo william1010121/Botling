@@ -82,6 +82,17 @@ it("a user title can replace a model title, and an invalid title is refused", as
   await expect(setTitle(folder, ticket.id, "兩\n行")).rejects.toThrow();
 });
 
+it("saveModelTitle refuses an invalid title and leaves the ticket file readable and untitled", async () => {
+  const folder = tempDir("ticket-titles");
+  const ticket = await createTicket(folder, submission(LONG));
+  await expect(saveModelTitle(folder, ticket.id, "長".repeat(41))).rejects.toThrow();
+  await expect(saveModelTitle(folder, ticket.id, "a\nb")).rejects.toThrow();
+  await expect(saveModelTitle(folder, ticket.id, "")).rejects.toThrow();
+  const [row] = listTickets(folder);
+  expect(row!.id).toBe(ticket.id);
+  expect(row!.title).toBeUndefined();
+});
+
 it("cleanTitle keeps one short line and refuses the rest", () => {
   expect(cleanTitle(" 「Method B 的可行性」。 ")).toBe("Method B 的可行性");
   expect(() => cleanTitle("")).toThrow();
@@ -103,7 +114,7 @@ it("the title call is an isolated, read-only, ephemeral codex exec of luna at lo
   expect(titlePrompt("問題", "母工單")).toContain("母工單");
 });
 
-it("codexTitle reads the title the CLI wrote, and fails when the turn used a tool", async () => {
+it("codexTitle reads the title the CLI wrote, and fails when the turn used a tool or did not complete", async () => {
   const dir = tempDir("ticket-titles");
   const script = join(dir, "fake-codex.mjs");
   writeFileSync(script, `
@@ -113,9 +124,11 @@ const out = args[args.indexOf("--output-last-message") + 1];
 const tool = args.at(-1).includes("TOOL");
 writeFileSync(out, JSON.stringify({ title: "假模型標題" }));
 if (tool) console.log(JSON.stringify({ type: "item.completed", item: { type: "command_execution" } }));
-console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5 } }));
+if (!args.at(-1).includes("NOEND")) console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5 } }));
 `);
   const cli = { file: process.execPath, args: [script], env: {} };
   await expect(codexTitle(cli)("問題")).resolves.toBe("假模型標題");
   await expect(codexTitle(cli)("TOOL")).rejects.toThrow();
+  // The answer file is there and the CLI exits 0, but the turn never completed: no title.
+  await expect(codexTitle(cli)("NOEND")).rejects.toThrow("incomplete");
 });
