@@ -3,7 +3,8 @@
 import type { SettingsChange, SettingsView } from "../contract";
 import type { Client } from "./client";
 import { useModelDiscovery } from "./ModelPicker";
-import { CLAUDE_MODELS, claudeCustom, effortChoices, modelEfforts, ModelSelect, Row, SelectSetting } from "./settings-controls";
+import { CLAUDE_MODELS, claudeCustom, effortChoices, effortInModel, modelEfforts, ModelSelect, Row, SelectSetting } from "./settings-controls";
+import { botSettingsWords } from "./bot-settings-text";
 import { ENGINE_NAMES, type EngineId } from "./bot-defaults";
 import { EngineMark } from "./engine-mark";
 import type { CodexModelOption } from "./chat-summaries";
@@ -15,7 +16,9 @@ export function ReportWriterRow({ client, settings, change, modelBotId, codexMod
   const writer = settings.reportWriter;
   const engine = writer.engine;
   const discovery = useModelDiscovery(client, modelBotId ?? "", engine, !!modelBotId).result;
-  const efforts = effortChoices(engine, modelEfforts(discovery, writer.model));
+  // A model whose id names its level (the default Neon Low) runs at it: its effort shows that level, greyed out.
+  const inModel = effortInModel(engine, writer.model, effortChoices(engine, modelEfforts(discovery, writer.model)), botSettingsWords(settings.effectiveLanguage).effortInModel);
+  const efforts = inModel?.choices ?? effortChoices(engine, modelEfforts(discovery, writer.model));
   const save = (next: SettingsView["reportWriter"]) => void change({ key: "reportWriter", value: next });
   const fixed = engine === "claude" ? CLAUDE_MODELS : engine === "codex" && discovery?.status !== "ready" ? codexModels.map(entry => ({ id: entry.id, label: entry.name })) : undefined;
   return (
@@ -35,8 +38,8 @@ export function ReportWriterRow({ client, settings, change, modelBotId, codexMod
           const levels = modelEfforts(discovery, model);
           save({ engine, model, effort: writer.effort && levels && !levels.includes(writer.effort) ? null : writer.effort ?? null });
         }} />
-      <SelectSetting label="Report writer's effort" title="Effort" blank="Default" options={efforts} value={writer.effort ?? null}
-        disabled={!efforts.length} onChange={effort => save({ engine, model: writer.model, effort: (effort as SettingsView["reportWriter"]["effort"]) ?? null })} />
+      <SelectSetting label="Report writer's effort" title={inModel?.title ?? "Effort"} blank="Default" options={efforts} value={inModel?.level ?? writer.effort ?? null}
+        disabled={!efforts.length || !!inModel} onChange={effort => save({ engine, model: writer.model, effort: (effort as SettingsView["reportWriter"]["effort"]) ?? null })} />
     </Row>
   );
 }

@@ -420,6 +420,24 @@ describe("review probes (bot/compact-ui-chat)", () => {
     expect(input.disabled).toBe(false);
   });
 
+  it("an Antigravity model whose id names its level shows that level as its effort, greyed out (head, and workers on the head's model)", async () => {
+    setLanguage("en");
+    const agy = settings({ engines: ["agy"], primaryEffective: "agy", agyModel: "gemini-4-neon-low", efforts: { claude: null, codex: null, agy: "high" }, agyWorkerModel: null, agyWorkerEffort: "medium" });
+    const { panel } = await popover({}, agy);
+    for (const side of ["head", "workers"]) {
+      const effort = panel().querySelector<HTMLSelectElement>(`[data-field="agy.${side}.effort"]`)!;
+      expect(effort.disabled).toBe(true);
+      expect(effort.value).toBe("low");
+      expect(effort.title).toBe("This model sets its own effort (low); choose another model to change it.");
+    }
+    document.body.innerHTML = "";
+    // Workers on a model with no level in its id: their effort is theirs to set.
+    const own = await popover({}, { ...agy, agyWorkerModel: "gemini-pro-orchestrator-neon" });
+    const workers = own.panel().querySelector<HTMLSelectElement>('[data-field="agy.workers.effort"]')!;
+    expect(workers.disabled).toBe(false);
+    expect(workers.value).toBe("medium");
+  });
+
   it("a primary engine the bot does not have falls back to its first engine; a saved model the list lacks stays listed", async () => {
     expect(sessionRows(settings({ engines: ["codex", "claude"], primaryEffective: "agy" })).head.engine).toBe("codex");
     const { panel } = await popover({}, settings({ model: "opus-old" }));

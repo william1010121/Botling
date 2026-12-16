@@ -123,5 +123,6 @@ export const messages = {
   "session.saving": "Saving…",
   "session.model": "{who} model",
   "session.effort": "{who} effort",
+  "session.effortInModel": "This model sets its own effort ({level}); choose another model to change it.",
   "session.saved": "{name} (saved)",
 } as const satisfies Record<string, Word>;

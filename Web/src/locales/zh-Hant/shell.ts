@@ -136,6 +136,7 @@ export const shell: Record<keyof typeof en, Word> = {
   "shell.botSettings.modelSource": "來源為 {source}",
   "shell.botSettings.checkedOnUse": "使用時會檢查存取權。",
   "shell.botSettings.noEffort": "此模型沒有思考強度設定，引擎會略過它。",
+  "shell.botSettings.effortInModel": "此模型自帶思考強度（{level}）；要改請換模型。",
   "shell.botSettings.missing": "已儲存的 ID 未列在目前的清單中，已保留。",
   "shell.botSettings.claudeCatalog": "使用 Claude 模型清單。引擎未另外回報 Worker 可用的模型。",
   // skills-text.ts

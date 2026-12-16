@@ -123,5 +123,6 @@ export const messages: Record<keyof typeof en, Word> = {
   "session.saving": "儲存中…",
   "session.model": "{who} 模型",
   "session.effort": "{who} 推理強度",
+  "session.effortInModel": "此模型自帶思考強度（{level}）；要改請換模型。",
   "session.saved": "{name}（已儲存）",
 };

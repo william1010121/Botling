@@ -330,6 +330,106 @@ describe("AgyAcpProtocol on ACP 1.5.x", () => {
     expect(h2.errors).toEqual([]);
   });
 
+  // A fake ACP 1.5 runtime as agy answers: "gemini-4-neon-low/medium/high/xhigh" are the one model "gemini-4-neon" at that
+  // thought_level, so set_model moves thought_level, and a later set_config_option(thought_level) moves the model back.
+  function neonRuntime(configExtra: Partial<AgyConfig>) {
+    const frames: any[] = [], errors: Error[] = [];
+    const state = { thought: "high" };
+    const options = () => [
+      { id: "model", currentValue: "gemini-4-neon", options: [{ value: "gemini-4-neon" }, { value: "gemini-pro-orchestrator-neon" }] },
+      { id: "thought_level", currentValue: state.thought, options: ["low", "medium", "high", "xhigh"].map((value) => ({ value })) },
+      { id: "mode", currentValue: "default" },
+    ];
+    const models = { currentModelId: "gemini-4-neon-high", availableModels: ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-pro-orchestrator-neon"].map((modelId) => ({ modelId })) };
+    const client: AgyAcpProtocol = new AgyAcpProtocol(
+      { command: "/Users/x/.local/bin/agy", cwd: "/owned", sessionId: "old", resume: false, ...configExtra },
+      (m) => {
+        frames.push(m);
+        if (!m.method || m.id === undefined) return;
+        const p = m.params ?? {};
+        let result: any = {};
+        if (m.method === "initialize") result = { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" }, agentCapabilities: { loadSession: true } };
+        else if (m.method === "session/new") result = { sessionId: "s-neon", models, configOptions: options() };
+        else if (m.method === "session/load") result = { models, configOptions: options() };
+        else if (m.method === "session/set_model") {
+          const level = /^gemini-4-neon-(low|medium|high|xhigh)$/.exec(p.modelId)?.[1];
+          if (level) state.thought = level;
+        } else if (m.method === "session/set_config_option") {
+          if (p.configId === "thought_level") state.thought = p.value;
+          result = { configOptions: options() };
+        } else if (m.method === "session/prompt") result = { stopReason: "end_turn" };
+        queueMicrotask(() => client.receive({ jsonrpc: "2.0", id: m.id, result }));
+      },
+      () => {},
+      (e) => errors.push(e),
+      { localToolEvents: true },
+    );
+    clients.push(client);
+    const levelsSent = (from = 0) => frames.slice(from).filter((f) => f.method === "session/set_config_option" && f.params?.configId === "thought_level").map((f) => f.params.value);
+    return { client, frames, errors, state, levelsSent };
+  }
+
+  it("a model id that names its effort (gemini-4-neon-low) wins over the bot's effort at startup", async () => {
+    const h = neonRuntime({ model: "gemini-4-neon-low", effort: "high" });
+    await expect(h.client.send("hi", "u-low")).resolves.toBe(true);
+    expect(h.frames.some((f) => f.method === "session/set_model" && f.params.modelId === "gemini-4-neon-low")).toBe(true);
+    expect(h.levelsSent()).not.toContain("high");
+    expect(h.state.thought).toBe("low");
+    expect(h.errors).toEqual([]);
+  });
+
+  it("a resumed head (session/load) on gemini-4-neon-low keeps thought_level low", async () => {
+    const h = neonRuntime({ model: "gemini-4-neon-low", effort: "high", resume: true, sessionId: "old" });
+    await expect(h.client.send("again", "u-load")).resolves.toBe(true);
+    expect(h.frames.some((f) => f.method === "session/load")).toBe(true);
+    expect(h.levelsSent()).not.toContain("high");
+    expect(h.state.thought).toBe("low");
+  });
+
+  it("an effort on a model with no level in its id still applies (Orchestrator, a bare base id)", async () => {
+    const h = neonRuntime({ model: "gemini-pro-orchestrator-neon", effort: "medium" });
+    await expect(h.client.send("hi", "u-orch")).resolves.toBe(true);
+    expect(h.levelsSent()).toEqual(["medium"]);
+  });
+
+  it("a hot switch to gemini-4-neon-low with effort high runs Low, and an effort change alone on it sends nothing", async () => {
+    const h = neonRuntime({ model: "gemini-4-neon-high", effort: "medium" });
+    await expect(h.client.send("hi", "u-hot")).resolves.toBe(true);
+    expect(h.state.thought).toBe("high"); // the model's own level, not the bot's medium
+    const from = h.frames.length;
+    await expect(h.client.applySettings({ model: "gemini-4-neon-low", effort: "high" })).resolves.toBe(true);
+    expect(h.levelsSent(from)).not.toContain("high");
+    expect(h.state.thought).toBe("low");
+    // Now on gemini-4-neon-low: moving the bot's effort to medium changes nothing the model would run with.
+    const later = h.frames.length;
+    await expect(h.client.applySettings({ model: "gemini-4-neon-low", effort: "medium" })).resolves.toBe(true);
+    expect(h.levelsSent(later)).toEqual([]);
+    expect(h.state.thought).toBe("low");
+  });
+
+  it("after a hot switch to a suffixed model, a later switch to a model without a level runs the effort as set", async () => {
+    const h = neonRuntime({ model: "gemini-4-neon-high", effort: "medium" });
+    await expect(h.client.send("hi", "u-kept")).resolves.toBe(true);
+    await expect(h.client.applySettings({ model: "gemini-4-neon-low", effort: "xhigh" })).resolves.toBe(true);
+    const from = h.frames.length;
+    // Only the model changes: the effort set beside Neon Low (xhigh, not the Low it ran) now applies.
+    await expect(h.client.applySettings({ model: "gemini-pro-orchestrator-neon" })).resolves.toBe(true);
+    expect(h.levelsSent(from)).toEqual(["xhigh"]);
+  });
+
+  it("a hot switch to a suffixed model with no effort set is accepted and runs the model's level", async () => {
+    const h = neonRuntime({ model: "gemini-4-neon-high", effort: "medium" });
+    await expect(h.client.send("hi", "u-null")).resolves.toBe(true);
+    expect(h.client.canApplySettings({ model: "gemini-4-neon-low", effort: null })).toBe(true);
+    await expect(h.client.applySettings({ model: "gemini-4-neon-low", effort: null })).resolves.toBe(true);
+    expect(h.state.thought).toBe("low");
+    // An effort change alone (no model in it) is read against the model it runs on: nothing to send.
+    const from = h.frames.length;
+    await expect(h.client.applySettings({ effort: "high" })).resolves.toBe(true);
+    expect(h.levelsSent(from)).toEqual([]);
+    expect(h.state.thought).toBe("low");
+  });
+
   it("tolerates -32602 race when thought_level is rejected before config_option_update arrives", async () => {
     const h = harness15({ model: "gemini-pro-orchestrator-neon", effort: "high" });
     const done = h.client.send("hi", "u3");

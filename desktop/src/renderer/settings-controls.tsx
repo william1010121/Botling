@@ -2,7 +2,7 @@
 // with a hint on the left, the control on the right).
 import React from "react";
 import type { ModelDiscovery } from "../contract/model-discovery";
-import { EFFORTS_BY_ENGINE } from "../contract/efforts";
+import { EFFORTS_BY_ENGINE, modelIdEffort } from "../contract/efforts";
 import { CLAUDE_MODEL_ALIASES, CLAUDE_MODEL_HINT, isClaudeModel } from "../contract/claude-model";
 import { RequestFailed } from "./client";
 import type { EngineId } from "./bot-defaults";
@@ -67,15 +67,30 @@ export function modelEfforts(discovery: ModelDiscovery | null | undefined, model
 export const effortChoices = (engine: EngineId, levels: readonly string[] | null) => effortOptions(engine).filter((effort) => !levels || levels.includes(effort.id));
 
 /**
- * An effort as a segmented control: `blank` first (null: the default, or the head's), then the engine's own levels,
- * narrowed to the model's `levels`. A model that takes none shows it disabled, `unsupported` as its tooltip.
+ * The effort a control shows for `model` when the model's id names its own level (Antigravity's gemini-4-neon-low runs
+ * Low whatever effort is set: contract/efforts.ts `modelIdEffort`): that level, its control greyed out with `title`,
+ * and the engine's levels narrowed to the model's (`choices`) with that level kept among them. Null: the effort is set as usual.
  */
-export function EffortControl({ label, engine, value, blank, onChange, disabled, levels = null, unsupported }: { label: string; engine: EngineId; value: string | null; blank: string; onChange: (value: EffortId | null) => void; disabled?: boolean; levels?: readonly string[] | null; unsupported?: string }) {
-  const choices = effortChoices(engine, levels);
+export function effortInModel(engine: EngineId, model: string | null | undefined, choices: readonly (typeof EFFORTS)[number][], title: (level: string) => string) {
+  const level = modelIdEffort(engine, model);
+  if (!level) return null;
+  const own = effortOptions(engine).find((effort) => effort.id === level);
+  return { level, title: title(level), choices: choices.some((effort) => effort.id === level) || !own ? choices : [...choices, own] };
+}
+
+/**
+ * An effort as a segmented control: `blank` first (null: the default, or the head's), then the engine's own levels,
+ * narrowed to the model's `levels`. A model that takes none shows it disabled, `unsupported` as its tooltip; a `model`
+ * whose id names its level shows that level, disabled, `inModel` as its tooltip (`effortInModel`).
+ */
+export function EffortControl({ label, engine, value, blank, onChange, disabled, levels = null, unsupported, model, inModel }: { label: string; engine: EngineId; value: string | null; blank: string; onChange: (value: EffortId | null) => void; disabled?: boolean; levels?: readonly string[] | null; unsupported?: string; model?: string | null; inModel?: (level: string) => string }) {
+  const narrowed = effortChoices(engine, levels);
+  const fixed = inModel ? effortInModel(engine, model, narrowed, inModel) : null;
+  const choices = fixed?.choices ?? narrowed;
   const none = choices.length === 0;
   const options = [{ id: "", label: blank }, ...choices];
-  return <Segmented label={label} className="effort-segmented" options={options} value={value ?? ""} disabled={disabled || none}
-    title={none ? unsupported : undefined} onChange={(id) => onChange((id || null) as EffortId | null)} />;
+  return <Segmented label={label} className="effort-segmented" options={options} value={fixed?.level ?? value ?? ""} disabled={disabled || none || !!fixed}
+    title={fixed?.title ?? (none ? unsupported : undefined)} onChange={(id) => onChange((id || null) as EffortId | null)} />;
 }
 
 /** What a picker needs to take a value typed in, beside its list: a check, a placeholder, and what to say about a value that fails. */
