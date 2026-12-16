@@ -319,7 +319,6 @@ export class Composer {
   quote(key: string, text: string, focus: boolean): boolean {
     if (this.draftKey === null || !key || !text.replace(/\n/g, "")) return false;
     if (key === this.draftKey) {
-      this.recall.reset();
       const doc = this.view.state.doc.toString();
       const next = quoteAppend(doc, text);
       this.view.dispatch({ changes: { from: doc.length, insert: next.slice(doc.length) }, selection: { anchor: next.length }, userEvent: "input.paste", scrollIntoView: true });
@@ -354,8 +353,9 @@ export class Composer {
       return;
     }
     if (this.draftKey !== null) {
-      // Leaving while an earlier message is shown untouched: the draft from before Up is what stays.
-      const draft = this.recall.leave(this.text);
+      // Leaving while an earlier message is shown untouched: the draft from before Up is what stays (an edited one stays,
+      // and the browse waits for the user to come back: Down still reaches that draft).
+      const draft = this.recall.leave(this.draftKey, this.text);
       if (draft) this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: draft.text }, selection: { anchor: draft.cursor }, annotations: Transaction.addToHistory.of(false) });
       this.saveDraft();
     }
@@ -365,8 +365,8 @@ export class Composer {
   }
 
   private restoreDraft(key: string): void {
-    this.recall.reset();
     const draft = this.drafts.get(key) ?? { text: "", cursor: 0 };
+    this.recall.resume(key, draft.text);
     this.savedDraft = draft;
     // Not typing: marked remote so it is not saved back, and out of the undo history, which
     // starts again for this chat.
@@ -564,7 +564,7 @@ export class Composer {
     if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false;
     const older = event.key === "ArrowUp";
     const selection = this.view.state.selection.main;
-    if (!selection.empty || !this.onEdgeRow(selection.head, older)) return false;
+    if (!selection.empty || !this.onEdgeRow(selection.head, selection.assoc, older)) return false;
     const next = this.recall.step(this.draftKey, older, this.currentDraft());
     if (!next) return false;
     this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: next.text }, selection: { anchor: next.cursor }, scrollIntoView: true });
@@ -577,11 +577,12 @@ export class Composer {
   }
 
   /** Whether the caret at `head` is on the box's first (`top`) or last row; a long line wraps, and only its first or last row counts. */
-  private onEdgeRow(head: number, top: boolean): boolean {
+  private onEdgeRow(head: number, assoc: number, top: boolean): boolean {
     const doc = this.view.state.doc;
     if (doc.lineAt(head).number !== (top ? 1 : doc.lines)) return false;
     try {
-      const here = this.view.coordsAtPos(head, top ? 1 : -1);
+      // At a wrap point the caret shows on the row its `assoc` side says.
+      const here = this.view.coordsAtPos(head, assoc || (top ? 1 : -1));
       const edge = this.view.coordsAtPos(top ? 0 : doc.length, top ? 1 : -1);
       if (here && edge) return top ? here.top <= edge.top + 2 : here.bottom >= edge.bottom - 2;
     } catch { /* not laid out: the line decides */ }

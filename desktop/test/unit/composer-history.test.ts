@@ -113,6 +113,38 @@ it('each chat has its own messages, and leaving a chat on an untouched recall ke
   press('ArrowUp'); expect(composer.text).toBe('a two');
 });
 
+it('leaving a chat on an edited recall keeps the edit as its draft, and the draft from before Up is one Down away back there', () => {
+  setup([line('a one'), line('a two')]);
+  composer.setText('a draft');
+  press('ArrowUp'); expect(composer.text).toBe('a two');
+  composer.view.dispatch({ changes: { from: 5, insert: ' edited' }, selection: { anchor: 12 } });
+  composer.update(state('B', [line('b one')]));
+  expect(composer.text).toBe('');
+  // Chat B's own browse is separate.
+  press('ArrowUp'); expect(composer.text).toBe('b one');
+  press('ArrowDown'); expect(composer.text).toBe('');
+  // A quote into A's kept draft meanwhile is part of what comes back.
+  composer.quote('A', 'quoted', false);
+  composer.update(state('A', [line('a one'), line('a two')]));
+  expect(composer.text).toBe('a two edited\n\nquoted\n\n');
+  caret(composer.text.length);
+  press('ArrowDown'); expect(composer.text).toBe('a draft');
+  // The browse is over: Down is the editor's own again.
+  expect(press('ArrowDown').defaultPrevented).toBe(false);
+});
+
+it('a recalled message that fails to send keeps the browse: Down still brings back the draft', async () => {
+  const send = vi.fn(async (_action: { text: string }) => { throw new Error('offline'); });
+  setComposerHost({ send });
+  setup([line('one')]);
+  composer.setText('draft');
+  press('ArrowUp'); expect(composer.text).toBe('one');
+  composer.submit();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Not sent: offline'));
+  expect(composer.text).toBe('one');
+  press('ArrowDown'); expect(composer.text).toBe('draft');
+});
+
 it('an edit over a recalled message lasts for the browse only and is what gets sent', async () => {
   const send = vi.fn(async (_action: { text: string }) => {});
   setComposerHost({ send });

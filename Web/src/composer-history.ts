@@ -26,17 +26,31 @@ export function typedHistory(messages: readonly MessageView[], subagent: boolean
   return entries;
 }
 
+/** One browse in one chat: slot -1 is the draft from before it, 0 the newest message, and so on back. */
+interface Browse {
+  entries: string[];
+  index: number;
+  /** What the box held at each slot visited (the draft, or a recall typed over). */
+  slots: Map<number, string>;
+  draftCursor: number;
+  /** Left on an edited recall (the text kept as the chat's draft): coming back to the chat goes on with the browse. */
+  parked?: boolean;
+}
+
 /**
  * Up/Down through a chat's earlier messages (`Composer`'s input box), the way a terminal does. Slot -1 is the draft the
  * user had before browsing; 0 the newest message, and so on back. What is typed over a recalled message is kept for this
  * browse only (going on and coming back shows it), never written into the history. Back at the draft, the browse ends.
+ * Each chat has its own browse, so the draft from before Up is never dropped while the box shows something else: leaving
+ * the chat on an edited recall parks the browse (Down still reaches the draft once back), and a send ends it only once
+ * the message was accepted (`end`).
  */
 export class ComposerHistory {
   private messages: readonly MessageView[] = [];
   private subagent = false;
   /** By chat: the text a line was sent as (trimmed) → what was typed. */
   private readonly typed = new Map<string, Map<string, string>>();
-  private browse: { key: string; entries: string[]; index: number; slots: Map<number, string>; draftCursor: number } | null = null;
+  private readonly browses = new Map<string, Browse>();
 
   /** The chat on screen, as the latest state has it. */
   sync(messages: readonly MessageView[], subagent: boolean): void {
@@ -45,13 +59,13 @@ export class ComposerHistory {
   }
 
   /**
-   * A message went out from the box: `typed` is what the user typed, `sentAs` the text that went (after prefixes and
-   * chips). The browse ends; returns the draft the user had before it ("" when none), to put back once the box empties.
+   * A message is going out from the box of chat `key`: `typed` is what the user typed, `sentAs` the text that goes (after
+   * prefixes and chips). Returns the draft the user had before Up ("" when none), to put in the box once the message is
+   * accepted; the browse goes on until then (`end`), so a failed send still reaches the draft with Down.
    */
   sent(key: string, typed: string, sentAs: string): string {
-    const browse = this.browse?.key === key ? this.browse : null;
-    this.browse = null;
-    const draft = browse && browse.index >= 0 ? browse.slots.get(-1) ?? "" : "";
+    const browse = this.browses.get(key);
+    const draft = browse ? browse.slots.get(-1) ?? "" : "";
     const said = sentAs.trim();
     const words = typed.trim();
     if (!said || !words) return draft;
@@ -64,24 +78,20 @@ export class ComposerHistory {
     return draft;
   }
 
-  /** Whether a browse is under way in chat `key`. */
-  browsing(key: string): boolean {
-    return this.browse?.key === key;
-  }
-
   /**
    * One step: `older` (Up) or not (Down), from `current` (the box's text and caret now). Returns what the box shows next
    * and where the caret goes, or null when there is nowhere to go (Up at the oldest, Down when not browsing).
    */
   step(key: string, older: boolean, current: { text: string; cursor: number }): { text: string; cursor: number } | null {
-    if (this.browse && this.browse.key !== key) this.browse = null;
-    if (!this.browse) {
+    let browse = this.browses.get(key);
+    if (!browse) {
       if (!older) return null;
       const entries = typedHistory(this.messages, this.subagent, this.typed.get(key));
       if (!entries.length) return null;
-      this.browse = { key, entries, index: -1, slots: new Map([[-1, current.text]]), draftCursor: current.cursor };
+      browse = { entries, index: -1, slots: new Map([[-1, current.text]]), draftCursor: current.cursor };
+      this.browses.set(key, browse);
     }
-    const browse = this.browse;
+    delete browse.parked;
     const next = browse.index + (older ? 1 : -1);
     if (next >= browse.entries.length) return null;
     // What is in the box now stays with its slot (the draft, or an edited recall).
@@ -91,7 +101,7 @@ export class ComposerHistory {
     if (next === -1) {
       const draft = browse.slots.get(-1) ?? "";
       const cursor = Math.min(browse.draftCursor, draft.length);
-      this.browse = null;
+      this.browses.delete(key);
       return { text: draft, cursor };
     }
     const text = browse.slots.get(next) ?? browse.entries[next]!;
@@ -99,19 +109,38 @@ export class ComposerHistory {
   }
 
   /**
-   * Leaving the chat (another chat, a sent message): the browse ends. Returns the draft to keep instead of `current` when
-   * the box still shows a recalled message as it was (nothing typed over it), so leaving never loses the draft.
+   * Leaving chat `key` with `current` in its box. Untouched recall: the browse ends, and the draft from before Up is
+   * returned to keep instead of `current`. Edited recall: `current` is kept as the draft and the browse is parked, so the
+   * earlier draft is still one Down away when the user comes back (`resume`).
    */
-  leave(current: string): { text: string; cursor: number } | null {
-    const browse = this.browse;
-    this.browse = null;
-    if (!browse || browse.index < 0 || current !== browse.entries[browse.index]) return null;
+  leave(key: string, current: string): { text: string; cursor: number } | null {
+    const browse = this.browses.get(key);
+    if (!browse) return null;
+    if (current !== browse.entries[browse.index]) {
+      browse.slots.set(browse.index, current);
+      browse.parked = true;
+      return null;
+    }
+    this.browses.delete(key);
     const draft = browse.slots.get(-1) ?? "";
     return { text: draft, cursor: Math.min(browse.draftCursor, draft.length) };
   }
 
-  /** The box changed under the browse (a quote, a sent message, a restored draft): it ends. */
-  reset(): void {
-    this.browse = null;
+  /**
+   * Chat `key`'s kept draft `text` was put in the box. A parked browse goes on with `text` in the slot it left (changed
+   * meanwhile, e.g. a quote into that chat, it is still what the box shows), so the draft from before Up stays one Down
+   * away; a browse that was not parked ends, since the box was replaced under it.
+   */
+  resume(key: string, text: string): void {
+    const browse = this.browses.get(key);
+    if (!browse) return;
+    if (!browse.parked) { this.browses.delete(key); return; }
+    delete browse.parked;
+    browse.slots.set(browse.index, text);
+  }
+
+  /** Chat `key`'s browse is over (its message was accepted, or its box was replaced). */
+  end(key: string): void {
+    this.browses.delete(key);
   }
 }
