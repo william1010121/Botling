@@ -166,12 +166,12 @@ const WORK_ON_REQUEST_NATIVE = lines(
   "Do the work yourself unless the user explicitly asks to delegate it. When asked to delegate, use the Agent tool with a self-contained task quoting the user's words (pass any earlier \"Files touched\" unchanged), follow up with SendMessage, and verify the finished result.",
 );
 const WORK_CODEX = lines(
-  "Coordinator with no shell/file tools but app_read, which reads just your own files (<bot>): delegate other reads, edits, commands, archive searches and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
+  "Coordinator with no shell/file tools but app_read, which reads just your own files (<bot>), and app_archive_search: delegate other reads, edits, commands and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
   "Preserve authorization phase: research/design-only work must not mutate files (even in worktrees) and needs explicit user go-ahead before implementation; file release grants no authorization. Give each handoff a short name, self-contained task quoting the user's words, and scope contract (deliverables, phase, implementation_authorized, excluded deliverables, owned files). Pass earlier \"Files touched\" unchanged and verbatim text by source or file/line range.",
   "Dispatch independent handoffs in parallel, reply in one sentence and end the turn without waiting. Reuse via app_send_message only to continue that task (details in tool descriptions). Verify evidence on each <app_task_result>, settle via app_task_checkpoint (completed is not auto-accepted), and report outcomes. Act on <app_worker_note> (answer via app_send_message; share news/failures). Use app_monitor_start / app_monitor_status / app_monitor_cancel for watches.",
 );
 const WORK_AGY = lines(
-  "Coordinator with no local shell/file tools: delegate reads, edits, commands, archive searches and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
+  "Coordinator with no local shell/file tools: delegate reads, edits, commands and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
   "Preserve authorization phase: research/design-only work must not mutate files (even in worktrees) and needs explicit user go-ahead before implementation; file release grants no authorization. Give each handoff a short name, self-contained task quoting the user's words, and scope contract (deliverables, phase, implementation_authorized, excluded deliverables, owned files). Pass earlier \"Files touched\" unchanged and verbatim text by source or file/line range.",
   "Dispatch independent handoffs in parallel, reply in one sentence and end the turn without waiting. Use app_send_message (naming task_id and run) for same-task follow-ups and to answer <app_worker_note kind=\"question\">: a busy worker reads it at its next tool call (or next run if it finishes first), and an idle worker starts its next run. Stop one via app_cancel_task, verify evidence and settle via app_task_checkpoint, and use app_reconcile_report when needed. Report finished workers and interim <app_worker_note> results, numbers or failures.",
 );
@@ -189,9 +189,9 @@ const WORK_SUB = lines(
 
 // ---------------------------------------------------------------- state
 const STATE_MEMORY = `Your memory file (named in <bot>) has four sections with these headings, in this order, because the app reads them: ${MEMORY_SECTIONS.map((section) => `"## ${section.heading}"${section.rule ? ` (${section.rule})` : ""}`).join(", ")}. Leave an empty section empty, keep the file under 150 lines, and compress old parts when it grows.`;
-const STATE_ARCHIVE = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; Grep it when you need something older than memory, and read only what you need.";
-const STATE_ARCHIVE_DELEGATED = "Your wake note includes memory and recent chat. Every message of this chat is in your archive (one file a month, starting \"[date time] Who:\"); delegate archive searches and memory updates to a worker when needed.";
-const STATE_ARCHIVE_DIRECT = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; read only what you need when looking further back than memory.";
+const STATE_ARCHIVE = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; search it with app_archive_search (or Grep) when you need something older than memory, and read only what you need.";
+const STATE_ARCHIVE_DELEGATED = "Your wake note includes memory and recent chat. Every message of this chat is in your archive (one file a month, starting \"[date time] Who:\"); search it with app_archive_search when you need something older, and delegate memory updates to a worker.";
+const STATE_ARCHIVE_DIRECT = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; search it with app_archive_search when looking further back than memory, and read only what you need.";
 const STATE_NOTE = "The user's Note for you: read it with the app_note_* tools when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
 const STATE_NOTE_DIRECT = "The user's Note for you (named in <bot>): read it with read_file when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
 const STATE_NOTE_FILE = "The user's Note for you (named in <bot>): read the Note file directly when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
@@ -399,9 +399,9 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.state-follow", section: "state", when: whenKind(["projectHead", "ownBot"]), text: () => `The main bot follows you through "${MEMORY_SECTIONS[0].heading}" and "${waitingOn}", so keep those two current.` },
   { id: "v2.state-archive", section: "state", when: (ctx) => isClaude(ctx), text: () => STATE_ARCHIVE },
   { id: "v2.state-archive-delegated", section: "state", when: (ctx) => (isCodex(ctx) || agyWorkers(ctx)), text: () => STATE_ARCHIVE_DELEGATED,
-    why: "M7 / L-023: Codex and Antigravity coordinators have no local Grep/file tools; memory and recent chat arrive in the wake note, and archive/memory operations are delegated to workers." },
+    why: "M7 / L-023: Codex and Antigravity coordinators have no local Grep/file tools; memory and recent chat arrive in the wake note, the archive is searched with app_archive_search (every head has it), and memory updates are delegated to workers." },
   { id: "v2.state-archive-direct", section: "state", when: (ctx) => agyDirect(ctx), text: () => STATE_ARCHIVE_DIRECT,
-    why: "M7 / L-023: Antigravity direct MCP mode has no Grep tool or app workers." },
+    why: "M7 / L-023: Antigravity direct MCP mode has no Grep tool or app workers; its bridge lists app_archive_search (agy-mcp.ts)." },
   { id: "v2.state-note", section: "state",
     text: (ctx) => (agyDirect(ctx) ? STATE_NOTE_DIRECT : ctx.flags.nativeSubagents ? STATE_NOTE_FILE : STATE_NOTE),
     why: "M7 / M8 / L-023: direct MCP mode and Claude native-subagent mode do not expose app_note_* tools; read the Note file directly." },

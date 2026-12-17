@@ -1,6 +1,6 @@
 // The app tools, defined once (provider-layer plan 4.1). A coordinator steers its workers and the app through these
 // tools: app_handoff, app_send_message, app_cancel_task, the report tools (app_task_checkpoint, app_reconcile_report),
-// routines (app_routines, every engine) and monitors. A worker gets one tool of its own, app_notify_owner (`workerAppTools`): a note to the bot that
+// routines (app_routines, every engine), monitors and app_archive_search (every head searches its own chat archive). A worker gets one tool of its own, app_notify_owner (`workerAppTools`): a note to the bot that
 // started it while it keeps working. Coordinators and workers alike get the browser tools and html_preview (a worker's form
 // names no html_render); the Note tools (app_note_*) go to every coordinator, their three read tools to workers too. Each engine gets them over its own transport: Claude's in-process MCP server (head.ts
 // `appMcp`) and the agy bridge (agy-mcp.ts `AgyMcpBridge.tools`) take MCP tools, Codex takes dynamic tools on
@@ -19,7 +19,7 @@ import {
 export type AppToolProvider = "claude" | "agy" | "codex";
 export type AppToolName = "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
   | "app_routines" | "app_monitor_start" | "app_monitor_status" | "app_monitor_cancel"
-  | HtmlVisualTool | "app_read" | "app_list_models" | "app_worker_default" | "app_notify_owner" | "app_component_usage"
+  | HtmlVisualTool | "app_read" | typeof ARCHIVE_SEARCH_TOOL | "app_list_models" | "app_worker_default" | "app_notify_owner" | "app_component_usage"
   | "app_browser_tabs" | "app_browser_open" | "app_browser_requests" | "app_browser_extract"
   | "app_note_outline" | "app_note_read" | "app_note_search"
   | "app_note_edit" | "app_note_insert" | "app_note_delete" | "app_note_move" | "app_note_split" | "app_note_merge" | "app_note_branch";
@@ -43,6 +43,7 @@ export interface AppToolOptions {
 
 import { EFFORT_LEVELS } from "../../contract/efforts";
 import { APP_READ_PAGE_LIMIT, APP_READ_PATH_LIMIT } from "./read";
+import { ARCHIVE_MAX_LIMIT, ARCHIVE_OUTPUT_BYTES, ARCHIVE_SEARCH_TOOL } from "./archive-search";
 
 const text = { type: "string" };
 const run = { type: "integer", minimum: 1 };
@@ -123,6 +124,11 @@ const PARAMS = {
   keep: () => ({ type: "string", description: "op dissolve: the route id whose cells stay where the branch was." }),
   op: () => text,
   clear: () => ({ type: "boolean" }),
+  // app_archive_search's own (its form's `schemas` give each one's words).
+  since: () => text,
+  until: () => text,
+  who: () => text,
+  recent: () => run,
 } satisfies Record<string, (options: AppToolOptions & { provider?: AppToolProvider }) => JsonSchema>;
 type ParamName = keyof typeof PARAMS;
 
@@ -234,7 +240,29 @@ export const HANDOFF_DEFAULTS = "Omit engine, model and effort to use the user's
 /** What the handoff receipt says (core/worker-core `choiceReceipt`), the same in every form. */
 export const HANDOFF_RECEIPT = "The receipt names the model and effort used; usesDefault false means the worker left the user's defaults " +
   "(engine, model or effort), and default and defaultNote name the default it left. ";
+/**
+ * app_archive_search (archive-search.ts): every head, every engine, the same words. It reads only the calling bot's own
+ * archive, so it has no path parameter; a Codex coordinator's app_read stops at 1 MiB and agy reads by line range.
+ */
+const archiveSearchForm: ToolForm = {
+  description: "Search your chat archive: every message of this chat, older than your memory and the recent chat you were given. " +
+    "query: one or more words or phrasings, a message matching any of them counts (case does not matter); since, until and who narrow it. " +
+    "Or recent: the last N messages. Returns whole messages as the archive has them (\"[date time] Who: text\"), newest first " +
+    `(recent: oldest first), about ${ARCHIVE_OUTPUT_BYTES / 1024} KB at most; cut says what was left out. The message you are answering now is not in it.`,
+  params: ["query", "since", "until", "who", "limit", "recent"],
+  schemas: {
+    query: { type: "array", items: { type: "string", minLength: 1, maxLength: 200 }, minItems: 1, maxItems: 10,
+      description: "Words or phrasings to find; give several ways it may have been said (other words, both languages, an id or commit sha)." },
+    since: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2})?$", description: "Only from this date on: YYYY-MM-DD or YYYY-MM-DD HH:MM (local time)." },
+    until: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2})?$", description: "Only up to this date, that day included: YYYY-MM-DD, or YYYY-MM-DD HH:MM." },
+    who: { type: "string", maxLength: 100, description: "Only messages whose speaker starts with this: User, You, App notice, or a bot's name (case does not matter)." },
+    limit: { type: "integer", minimum: 1, maximum: ARCHIVE_MAX_LIMIT, description: "At most this many messages (default 10)." },
+    recent: { type: "integer", minimum: 1, maximum: ARCHIVE_MAX_LIMIT, description: "Instead of query: the last this many messages (who, since and until still apply)." },
+  },
+};
+
 const APP_TOOLS: readonly AppToolDef[] = [
+  { name: ARCHIVE_SEARCH_TOOL, forms: { claude: archiveSearchForm, codex: archiveSearchForm, agy: archiveSearchForm } },
   { name: "app_read", forms: { codex: {
     description: "Read a UTF-8 text file or list one level of a directory among this bot's own files: its .bot folder (memory, archive, attachments, artifacts, workers' logs; not .bot/worktrees), or the main bot's and Maintainer's own folder. Files up to 1 MiB return at most 4096 Unicode characters per call. Directory entries are capped at 100 and may be truncated. Paths must stay there after resolving symlinks. Secret-like names are blocked.",
     params: ["path", "offset", "limit"], required: ["path"],
@@ -426,10 +454,10 @@ function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
 const PROVIDER_TOOLS: Record<AppToolProvider, readonly AppToolName[]> = {
   claude: [
     "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default",
-    "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS,
+    "app_component_usage", ARCHIVE_SEARCH_TOOL, ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS,
   ],
-  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
-  codex: ["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_worker_default", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
+  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default", "app_component_usage", ARCHIVE_SEARCH_TOOL, ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
+  codex: ["app_read", ARCHIVE_SEARCH_TOOL, "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_worker_default", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
 };
 
 /** Check the coordinator inventory without building the tool schemas on every chat update. */

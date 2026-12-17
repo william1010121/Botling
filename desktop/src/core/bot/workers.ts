@@ -29,6 +29,8 @@ import type { ComponentsContext } from "../components/service";
 import { ENGINES, isEngine, type Engine } from "../heads";
 import { connectionErrorLine, isConnectionError } from "../network-resume";
 import { isNoteTool, runNoteTool } from "../note-tools";
+import { ARCHIVE_SEARCH_TOOL, searchArchive } from "../app-tools/archive-search";
+import { archiveEntry } from "../briefing";
 import type { BotPrompts } from "../prompts";
 import { pluginWorkerState, startPluginWorker, type WorkerPort } from "../orchestration/plugin-workers";
 import type { BotStore } from "../store/bot-store";
@@ -402,6 +404,7 @@ export class BotWorkers {
     if (name === LIST_MODELS_TOOL) return this.routedTools.models(args, caller, to => workerDefaultFor(this.engine, this.routedTools.activeRoute(this.engine), to, workerPreset(to, this.presets)));
     if (name === WORKER_DEFAULT_TOOL) return this.routedTools.setWorkerDefault(args, caller, to => workerPreset(to, this.presets));
     if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller });
+    if (name === ARCHIVE_SEARCH_TOOL) return this.archiveSearch(args, caller);
     if (name === COMPONENT_USAGE_TOOL) return this.componentUsage(args, caller);
     if (name === HTML_PREVIEW_TOOL && caller === "worker") return this.workerPreview(args);
     if (!isBrowserTool(name)) throw new Error(`Unknown app tool ${name}.`);
@@ -421,6 +424,19 @@ export class BotWorkers {
       shared: [join(project, RESEARCH_TICKETS_FOLDER)],
     };
     return previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", () => !this.shuttingDown, workspace);
+  }
+
+  /**
+   * app_archive_search: this bot's own chat archive (`paths.archive`; a sub bot's is its own under .bot/sub-bots/<id>/), never
+   * another's. The user's line the head's turn answers was archived when it came in, so it is left out (research #7: a search
+   * found only the line just sent). A head's tool; a worker reads the archive files itself.
+   */
+  private archiveSearch(args: Record<string, unknown>, caller: ToolCaller): unknown {
+    if (caller !== "coordinator") throw new Error("Workers read the chat archive's files directly; app_archive_search is the bot's own.");
+    const userId = this.host.turn?.userId;
+    const line = userId ? this.owner.records.find((record) => record.id === userId) : undefined;
+    const current = line ? archiveEntry(line, { speakerName: this.owner.options.archiveSpeakerName }) : null;
+    return searchArchive(this.ctx.paths.archive, args, { exclude: current ? [current] : [] });
   }
 
   /** app_component_usage: list available components (when name is omitted, "" or "*"), or return one component's whole usage (its about.md). */

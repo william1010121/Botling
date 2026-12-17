@@ -261,9 +261,15 @@ export function messageIdNote(id: string): string {
   return `(App: message_id of this message: ${id})`;
 }
 
-/** kind: wake.recent-chat */
-export function recentChatNote(archive: string, lines: string): string {
-  return `(App: The last messages in this chat, oldest first. You were asleep since; for anything older, Grep your chat archive in ${archive}:)\n${lines}`;
+/**
+ * kind: wake.recent-chat. Every head has app_archive_search (app-tools/registry.ts), so every engine is pointed to it. `fresh`: this
+ * session began because the last one reached its context cap (capabilities.ts `freshSessionAtContext`), not after a sleep.
+ */
+export function recentChatNote(archive: string, lines: string, fresh = false): string {
+  const older = fresh
+    ? `This is a new session (the last one grew too long), so your earlier conversation is only in your chat archive (${archive}); search it with app_archive_search`
+    : `You were asleep since; for anything older, search your chat archive (${archive}) with app_archive_search`;
+  return `(App: The last messages in this chat, oldest first. ${older}:)\n${lines}`;
 }
 
 /** kind: wake.components */
