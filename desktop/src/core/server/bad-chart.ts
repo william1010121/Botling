@@ -4,7 +4,7 @@
 // README gives: one folder per case with case.md and the chart's HTML as it was), and the developer project's chat says so.
 // Developer mode off: no case and no note (it is a developer tool). The request is the user's own line (it quotes the reply),
 // so it adds no prompt rule. (Until 2026-12-18 the case went to a 「圖表」 sub bot; sub bots were removed.)
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ContractError, type Command, type ResultOf } from "../../contract";
 import { readHtmlRender } from "../app-tools/html-render-store";
@@ -88,9 +88,14 @@ function localDate(now: Date): string {
  */
 function newCaseFolder(projectFolder: string, date: string, renderId: string): string {
   const root = realpathSync.native(projectFolder);
-  const library = join(root, ".bot", "artifacts", "chart-cases");
-  mkdirSync(library, { recursive: true });
-  if (realpathSync.native(library) !== library) throw new Error("its folder (.bot/artifacts/chart-cases) is a link to somewhere else.");
+  // Made one part at a time, each checked before the next is made in it, so nothing is made through a link.
+  const parts = [".bot", "artifacts", "chart-cases"];
+  const library = join(root, ...parts);
+  for (let i = 1; i <= parts.length; i++) {
+    const folder = join(root, ...parts.slice(0, i));
+    try { mkdirSync(folder); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    if (!lstatSync(folder).isDirectory()) throw new Error(`its folder (${parts.slice(0, i).join("/")}) is a link to somewhere else.`);
+  }
   const base = `${date}-chart-${renderId.slice(0, 12)}`;
   for (let n = 1; n <= CASES_PER_DAY; n++) {
     const folder = join(library, n === 1 ? base : `${base}-${n}`);

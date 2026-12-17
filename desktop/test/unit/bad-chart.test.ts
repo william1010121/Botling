@@ -182,6 +182,15 @@ describe("「這張不好」 on a chat chart", () => {
     expect(await h.bad(h.first.id, "x")).toEqual({ sent: true, copied: false });
     expect(readdirSync(outside)).toEqual([]);
     expect(h.notices).toEqual([{ chat: "shop", text: "這張圖沒有存進圖表案例庫：its folder (.bot/artifacts/chart-cases) is a link to somewhere else." }]);
+
+    // A link higher up (.bot/artifacts): refused before anything is made in it.
+    const g = fixture();
+    const elsewhere = tempDir("bad-chart-elsewhere");
+    mkdirSync(join(g.botlingFolder, ".bot"), { recursive: true });
+    symlinkSync(elsewhere, join(g.botlingFolder, ".bot", "artifacts"));
+    expect(await g.bad(g.first.id, "x")).toEqual({ sent: true, copied: false });
+    expect(readdirSync(elsewhere)).toEqual([]);
+    expect(g.notices).toEqual([{ chat: "shop", text: "這張圖沒有存進圖表案例庫：its folder (.bot/artifacts) is a link to somewhere else." }]);
   });
 
   it("a chart whose HTML can no longer be read still files a case, which says so", async () => {
