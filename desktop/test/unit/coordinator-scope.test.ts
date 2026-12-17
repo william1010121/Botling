@@ -71,7 +71,6 @@ describe("a coordinating Claude head's scope", () => {
 
   it.each([
     ["Read", { file_path: ".bot/memory.md" }],
-    ["Read", { file_path: "PLACEHOLDER_SKILL" }],
     ["Grep", { pattern: "x", path: ".bot/archive" }],
     ["Grep", { pattern: "x", path: ".bot" }],
     ["Write", { file_path: ".bot/memory.md", content: "x" }],
@@ -80,8 +79,11 @@ describe("a coordinating Claude head's scope", () => {
     ["WebSearch", { query: "x" }],
     ["mcp__botling__app_handoff", { instructions: "x" }],
   ])("allows %s %j", (tool, input) => {
-    const args = input.file_path === "PLACEHOLDER_SKILL" ? { file_path: join(w.skill, "skills", "SKILL.md") } : input;
-    expect(decide(tool, args)).toEqual({});
+    expect(decide(tool, input)).toEqual({});
+  });
+
+  it("opens a loaded skill's files with Read", () => {
+    expect(decide("Read", { file_path: join(w.skill, "skills", "SKILL.md") })).toEqual({});
   });
 
   it("the main bot reads each project's .bot and writes their inbox, nothing else there", () => {
