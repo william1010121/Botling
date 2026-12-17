@@ -44,6 +44,15 @@ it("the report's visual mode is Chat's, less what a report card cannot do (CS-18
   expect(GRAPHIC_REPORT_RULE).toContain("When html_preview is available");
 });
 
+it("a visual reply may draw the content's shape, not only set text in boxes (user decision 2026-12-17)", () => {
+  // The 期末考 bot drew 15 of 22 first-pass cards as styled text boxes with no SVG: the rule only offered cards in place of
+  // tables and never said a card can draw the thing itself (a layout, steps, what maps to what).
+  expect(GRAPHIC_REPLY_RULE).toContain("where the content has a shape (a layout, steps, what maps to what) draw that shape rather than setting text in boxes");
+  // Said once, in words only: no example or layout recipe (an example makes every card look the same).
+  expect(GRAPHIC_REPLY_RULE.split("draw that shape").length).toBe(2);
+  expect(GRAPHIC_REPLY_RULE).not.toMatch(/<svg|for example|e\.g\./i);
+});
+
 it("every engine's worker has the html_preview the skill names", () => {
   for (const engine of ["claude", "codex", "agy"] as const) {
     expect(workerAppTools(engine).map(tool => tool.name)).toContain("html_preview");

@@ -5,6 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 import { CoreBotOptions, type BotOptionsHost, type BotOptionsLists } from "../../src/core/server/bot-options";
 import type { BotProfile } from "../../src/core/store/workspace";
 import { siteToolsFolder } from "../../src/core/site-tools-guard";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { GRAPHIC_REPLY_RULE } from "../../src/core/prompt-arch/words";
+import { tempDir } from "../helpers";
 
 const made = vi.hoisted(() => ({ options: [] as Record<string, unknown>[] }));
 vi.mock("../../src/core/bot", async (importOriginal) => ({
@@ -141,5 +145,20 @@ describe("CoreBotOptions on BotOptionsHost", () => {
     const { build, calls } = setup();
     call(build(profile("B1")), "workerNoted", "note");
     expect(calls.workerNoted).toHaveBeenCalledWith("B1", "note");
+  });
+
+  it("the visual-reply rule is read from <data>/prompt-overrides/graphic-reply.txt while settings.json has developer mode on", () => {
+    const dataDir = tempDir("bot-options-override");
+    try {
+      mkdirSync(join(dataDir, "prompt-overrides"));
+      writeFileSync(join(dataDir, "prompt-overrides", "graphic-reply.txt"), "HOT RULE");
+      const { build } = setup({ dataDir });
+      const options = build(profile("B1"));
+      expect(call(options, "graphicReplyRule")).toBe(GRAPHIC_REPLY_RULE);
+      writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ developerMode: true }));
+      expect(call(options, "graphicReplyRule")).toBe("HOT RULE");
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 });

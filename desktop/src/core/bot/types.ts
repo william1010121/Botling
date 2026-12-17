@@ -173,6 +173,8 @@ export interface BotOptions {
   workerNoted?: (note: { id?: string; kind: "report" | "question"; message: string }) => void;
   /** Its @s still being answered or waiting, said with its next turn (status only; null: none). */
   callInNote?: () => string | null;
+  /** The visual-reply rule's text, read as each graphic turn goes out (the core's hot-loaded override, prompt-arch/prompt-overrides.ts); none: GRAPHIC_REPLY_RULE. */
+  graphicReplyRule?: () => string;
   /** What a line shows besides itself for the component studio, through its seam (the plugins' `studioLineExtras`): the component it already is (Phase 5a). */
   lineExtras?: (bot: Bot, record: ChatRecord) => { component?: string };
   /** What settings.json says for new heads (the subagents' hour cache; the rest is each bot's own). */

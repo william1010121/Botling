@@ -324,7 +324,7 @@ export class BotDelivery {
     turn.graphicMode = this.owner.settings.graphicMode && this.host.headRun.canRenderHtml;
     // A retry reuses the reply's line: its mark follows the mode sent this time.
     if (turn.record && markGraphicReply(turn.record, turn.graphicMode)) this.host.changed(turn.record);
-    if (turn.graphicMode) words = `${ruleAsNote(GRAPHIC_REPLY_RULE)}\n\n${words}`;
+    if (turn.graphicMode) words = `${ruleAsNote(this.options.graphicReplyRule?.() ?? GRAPHIC_REPLY_RULE)}\n\n${words}`;
     // Its @s still being answered or waiting their turn: status only, so a slow answer is not taken for a lost one.
     const callIns = this.options.callInNote?.();
     if (callIns) words = `${callIns}\n\n${words}`;
