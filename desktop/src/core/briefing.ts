@@ -1,8 +1,8 @@
 // What a bot is told besides the system prompt, ported from the Swift `Bot` and
 // `ReactionContext` (Bot.swift, MessageReactions.swift) so a 2.0 bot hears what a 1.x bot hears:
 // - the wake-up's recent lines (`Bot.recentChat`): a new session remembers nothing but memory.md;
-// - the chat archive, one markdown file a month (`Bot.archiveEntry`, `Bot.archive`), which the
-//   system prompt tells it to Grep;
+// - the chat archive, one markdown file a month (`Bot.archiveEntry`, `Bot.archive`), which a head
+//   searches with app_archive_search (app-tools/archive-search.ts);
 // - reactions (`ReactionContext.intro` once a session, then `update` with what changed).
 // test/unit/prompts.test.ts compares these with strings the Swift code wrote.
 import { messageIdNote, reactionsChangedNote, reactionsIntroNote, historicalChatNote, recentChatNote, subagentUnsaid } from "./prompt-arch/notes";
@@ -105,7 +105,11 @@ function groupOptions(questions: Question[]): string {
   return `questions: ${questions.map((question, index) => `${index + 1}. ${question.question || "?"} (${question.multiple ? "several: " : ""}${question.options.map((option) => option.label).join(" / ")})`).join("; ")}`;
 }
 
-export function recentChat(records: ChatRecord[], options: Clock & { archive: string | null; leavingOut?: string | null; head?: "claude" | "codex" | "agy" | null }): string {
+/**
+ * `fresh`: the session is new because the last one reached its context cap (`recentChatNote`). `tail`: keep only the last this many
+ * characters of the lines (a Codex or Antigravity wake's history), so the note's own words before them are never cut.
+ */
+export function recentChat(records: ChatRecord[], options: Clock & { archive: string | null; leavingOut?: string | null; head?: "claude" | "codex" | "agy" | null; fresh?: boolean; tail?: number }): string {
   const lines = records.filter((record) => record.id !== options.leavingOut).slice(-RECENT_LINES).flatMap((record) => {
     let text = trimmed(record.text);
     if (characterCount(text) > RECENT_LINE_LENGTH) text = `${characterPrefix(text, RECENT_LINE_LENGTH)}…`;
@@ -123,8 +127,9 @@ export function recentChat(records: ChatRecord[], options: Clock & { archive: st
     return [`[${shortStamp(record.date, options)}] ${options.head ? headSpeaker(record, options.head) : speaker(record.role)}: ${text}`];
   });
   if (!lines.length) return "";
-  const history = lines.join("\n");
-  return options.archive ? recentChatNote(options.archive, history) : historicalChatNote(history);
+  const all = lines.join("\n");
+  const history = options.tail === undefined ? all : [...all].slice(-options.tail).join("");
+  return options.archive ? recentChatNote(options.archive, history, options.fresh) : historicalChatNote(history);
 }
 
 /** `Bot.archiveEntry`: "[2026-10-20 13:16] User: …", with files and options; nil for a blank line. */

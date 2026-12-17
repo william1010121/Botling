@@ -155,6 +155,8 @@ export class BotDelivery {
         cold.finish();
         const exited = await Promise.race([cold.exited.then(() => true), sleep(5_000).then(() => false)]);
         if (!exited) await cold.terminate(1_000);
+        // Its exit began the new session (`newSession`): its briefing says why, as `ensureHead`'s own cap branch does.
+        if (why === "its conversation reached its cap") this.host.headRun.freshAtCap = true;
         if (this.turn !== turn || !turn.open) return;
         // `given` was that head: gone now, so the new session's head (ensureHead) serves the turn.
         given = undefined;
@@ -311,8 +313,8 @@ export class BotDelivery {
     for (const id of turn.about) turn.peer.add(id);
     if (turn.guest && brief) {
       // Woken for a turn in another chat (1.x's `wake(with:)`): its wake briefing first.
-      const recent = recentChat(this.chat, { archive: this.paths.archive, leavingOut: null, head: this.sharesChat ? this.engine : null });
-      return [this.wakeLine(turn, () => recent), this.wakeNote(), this.componentNote(), this.takeInterruptedNote(), this.engine === "claude" ? recent : "", words].filter(Boolean).join("\n\n");
+      const recent = (_leavingOut: string | null, tail?: number) => recentChat(this.chat, { archive: this.paths.archive, leavingOut: null, head: this.sharesChat ? this.engine : null, fresh: this.host.headRun.freshAtCap, tail });
+      return [this.wakeLine(turn, recent), this.wakeNote(), this.componentNote(), this.takeInterruptedNote(), this.engine === "claude" ? recent(null) : "", words].filter(Boolean).join("\n\n");
     }
     if (turn.origin === "tidy") {
       // A turn it takes in another chat (an @ call-in, a group) is a "tidy" too, but is its next turn like any other:
@@ -342,7 +344,7 @@ export class BotDelivery {
       const note = this.componentNote();
       if (note) words = `${note}\n\n${words}`;
     }
-    const recent = (leavingOut: string | null) => recentChat(this.chat, { archive: this.paths.archive, leavingOut, head: this.sharesChat ? this.engine : null });
+    const recent = (leavingOut: string | null, tail?: number) => recentChat(this.chat, { archive: this.paths.archive, leavingOut, head: this.sharesChat ? this.engine : null, fresh: this.host.headRun.freshAtCap, tail });
     // Preserve reaction targets and updates without duplicating peer excerpts outside the historical note.
     const chat = this.chat;
     const reactionChat = this.sharesChat ? chat.map(row => this.historyPeer(row) ? { ...row, text: "" } : row) : chat;
@@ -368,15 +370,16 @@ export class BotDelivery {
   }
 
   /** The wake line: claude reads memory.md itself; Codex is given it (`withSavedMemory`), with the chat as history. */
-  wakeLine(turn: Turn, recent: (leavingOut: string | null) => string): string {
+  wakeLine(turn: Turn, recent: (leavingOut: string | null, tail?: number) => string): string {
     const wake = this.prompts().wake;
     if (this.engine === "claude") return wake;
     const parts = [wake];
     let memory = "";
     try { memory = readFileSync(this.paths.memoryFile, "utf8"); } catch { /* none yet */ }
     parts.push(savedMemoryNote(this.paths.memoryFile, memory ? [...memory].slice(0, 8_000).join("") : "(No saved memory.)"));
-    const history = recent(turn.userId);
-    if (history) parts.push(historicalChatNote([...history].slice(-6_000).join("")));
+    // The last 6,000 characters of the lines; the note's own words (where older messages are) are never cut off.
+    const history = recent(turn.userId, 6_000);
+    if (history) parts.push(historicalChatNote(history));
     return parts.join("\n\n");
   }
 

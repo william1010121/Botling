@@ -261,9 +261,15 @@ export function messageIdNote(id: string): string {
   return `(App: message_id of this message: ${id})`;
 }
 
-/** kind: wake.recent-chat */
-export function recentChatNote(archive: string, lines: string): string {
-  return `(App: The last messages in this chat, oldest first. You were asleep since; for anything older, Grep your chat archive in ${archive}:)\n${lines}`;
+/**
+ * kind: wake.recent-chat. Every head has app_archive_search (app-tools/registry.ts), so every engine is pointed to it. `fresh`: this
+ * session began because the last one reached its context cap (capabilities.ts `freshSessionAtContext`), not after a sleep.
+ */
+export function recentChatNote(archive: string, lines: string, fresh = false): string {
+  const older = fresh
+    ? `This is a new session (the last one grew too long), so your earlier conversation is only in your chat archive (${archive}); search it with app_archive_search`
+    : `You were asleep since; for anything older, search your chat archive (${archive}) with app_archive_search`;
+  return `(App: The last messages in this chat, oldest first. ${older}:)\n${lines}`;
 }
 
 /** kind: wake.components */
@@ -387,6 +393,11 @@ export function restartInterruptedWorkers(taskIds: readonly string[]): string {
 }
 
 // ---- worker-note -----------------------------------------------------------
+/** kind: worker-note.tail. Why the turn came again: agy ends a turn without a word when its read is refused. Names no tool (L-023). */
+export function agyReadRefusedNote(path: string, own: string): string {
+  return `(App: Botling refused your read of ${JSON.stringify(path.slice(0, 300))}: you open only your own files (${own}, not its worktrees) and your cards' preview images. `
+    + "Do not try other files yourself: hand reading it to a worker with app_handoff, then answer the user.)";
+}
 /** kind: worker-note.tail */
 export function agyWorkersBusy(count: number, names: string): string {
   return `(App: ${count === 1 ? "1 of your workers is" : `${count} of your workers are`} still at work; no app_task_result yet: ${names}. Until its app_task_result arrives, its deliverable is not done: do not say it is written, recorded or finished, or that all workers have stopped; say it is still in progress.)`;
@@ -789,5 +800,6 @@ export const NOTE_KINDS = {
   NOTE_AGY_INSERT: "worker-note.tail",
   NOTE_AGY_RESTART: "worker-note.tail",
   NOTE_AGY_WORKER_INSERT: "worker-note.tail",
+  agyReadRefusedNote: "worker-note.tail",
   agyWorkersBusy: "worker-note.tail",
 } as const;

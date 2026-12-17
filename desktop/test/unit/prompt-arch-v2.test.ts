@@ -391,6 +391,8 @@ describe("the rules the v2 text keeps from the legacy one (the fix round after t
 
   it("<state>: the archive's files start with \"[date time] Who:\"", () => {
     expect(section("state")).toContain('each message starting "[date time] Who:"');
+    // app_archive_search (archive-search.test.ts): every head has it; Claude's Grep reaches the archive too.
+    expect(section("state")).toContain("search it with app_archive_search (or Grep) when you need something older than memory");
   });
 
   it("<reply> points at the app-actions skill for several decisions at once, and the skill has that section", () => {
@@ -931,8 +933,10 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
 
     // M15 & M17: Codex <work> includes <no-reply/> monitor rule; <state> uses delegated archive wording (not direct).
     expect(section("work", text)).toContain("Only a monitor tick with nothing new gets <no-reply/>");
-    expect(section("state", text)).toContain("delegate archive searches and memory updates to a worker");
-    expect(section("state", text)).not.toContain("read only what you need when looking further back than memory");
+    // app_archive_search: the archive is searched with the tool, not handed to a worker; nothing says to delegate it.
+    expect(section("state", text)).toContain("search it with app_archive_search when you need something older, and delegate memory updates to a worker");
+    expect(text).not.toContain("archive searches");
+    expect(section("state", text)).not.toContain("when looking further back than memory");
 
     // Two-head <handoff to="claude"> in <engine> ONLY when Claude is an enabled peer with handoffs (including omitted heads.engines default, B1).
     expect(text).not.toContain("<handoff");
@@ -994,8 +998,10 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     expect(section("reply", text)).not.toContain("<card");
     for (const directOnly of ["read_file", "write_file", "run_command", "unavailable in this mode"]) expect(agyWork, `agy coord must NOT have ${directOnly}`).not.toContain(directOnly);
     expect(agyWork).toContain("Only a background wake with nothing new gets <no-reply/>");
-    expect(section("state", text)).toContain("delegate archive searches and memory updates to a worker");
-    expect(section("state", text)).not.toContain("read only what you need when looking further back than memory");
+    // app_archive_search: the archive is searched with the tool, not handed to a worker; nothing says to delegate it.
+    expect(section("state", text)).toContain("search it with app_archive_search when you need something older, and delegate memory updates to a worker");
+    expect(text).not.toContain("archive searches");
+    expect(section("state", text)).not.toContain("when looking further back than memory");
     expect(section("state", text)).toContain("app_note_*");
     expect(section("state", text)).toContain("app_routines");
     expect(section("actions", text)).toContain("moves workers you started");
@@ -1026,7 +1032,7 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
       "botling MCP tools", "read_file, write_file, run_command", "direct MCP mode",
       "makes a new sub bot", "Results stay local",
       "read it with read_file", "routines.cron",
-      "read only what you need when looking further back than memory",
+      "search it with app_archive_search when looking further back than memory",
       "In-turn steering of this head is unsupported; messages arriving while you work are queued.",
     ]) expect(text, `agy direct must have ${expected}`).toContain(expected);
     for (const forbidden of [

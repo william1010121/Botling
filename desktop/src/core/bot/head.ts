@@ -163,6 +163,8 @@ export class BotHead {
   startedFresh = false;
   /** The new session has been served its first message. */
   endFresh() { this.startedFresh = false; }
+  /** The new session began because the last one reached its context cap (`sessionFull`): its briefing says so. Until briefed. */
+  freshAtCap = false;
 
   /**
    * When the coordinator itself last made a model call (ms), on every engine: its session's prompt cache is warm only for WARM_WINDOW_MS
@@ -278,7 +280,7 @@ export class BotHead {
   /** The briefing is due again, unless the session never started (an exit that keeps the session). */
   briefingDue() { this.briefing = !this.session.started; }
   /** The wake briefing has been given. */
-  briefingGiven() { this.briefing = false; }
+  briefingGiven() { this.briefing = false; this.freshAtCap = false; }
   /** It tidies its notes: nothing goes to sleep or switches meanwhile. */
   tidyStart() { this.tidying = true; }
   /** The tidy is over (or it goes back to what it was before a nested one: `was`). */
@@ -382,6 +384,7 @@ export class BotHead {
       this.log(`its conversation reached ${this.session.contextTokens} tokens: a new session instead of resuming`);
       this.newSession();
       this.startedFresh = true;
+      this.freshAtCap = true;
     }
     this.freshSessionPending = false;
     const resume = this.session.started && !this.briefing;
@@ -537,6 +540,7 @@ export class BotHead {
     }
     this.host.delivery.forgetQueuedNote();
     this.freshSessionPending = false;
+    this.freshAtCap = false;
     // A new object: the old session's model clock (`lastModelAt`) stays behind with it.
     this.session = { sessionId: randomUUID(), started: false };
     this.briefing = true;

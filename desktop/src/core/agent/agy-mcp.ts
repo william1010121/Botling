@@ -14,6 +14,7 @@ import { processTreeAdapter, type ManagedProcess } from '../process/tree';
 import { HtmlPreviewOutput } from "../app-tools/html-preview";
 import { isHtmlVisualTool } from "../../contract/html-render";
 import { appTools, workerAppTools, type AppToolOptions } from '../app-tools/registry';
+import { ARCHIVE_SEARCH_TOOL } from '../app-tools/archive-search';
 import { isBotTool, type BotToolName } from '../bot-tools';
 import { shippedHelperSha } from './agy-helper-trust';
 import { extractBotlingToolName } from './agy-worker-policy';
@@ -114,8 +115,9 @@ export class AgyMcpBridge {
     const baseTools = delegate && agyWorkerRuntimeEnabled()
       ? appTools('agy', appToolOptions)
       : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy')] : AGY_LOCAL_TOOLS;
+    // Direct mode (no app workers): the chart tools and app_archive_search, answered by the bot like the others.
     const directVisualTool = !isWorker && browser && baseTools === AGY_LOCAL_TOOLS
-      ? AGY_APP_TOOLS.filter(tool => isHtmlVisualTool(tool.name)) : [];
+      ? AGY_APP_TOOLS.filter(tool => isHtmlVisualTool(tool.name) || tool.name === ARCHIVE_SEARCH_TOOL) : [];
     this.tools = [...baseTools, ...directVisualTool, ...tabMcpTools(extraTools, isWorker)];
     this.base = realpathSync(cwd);
     const root = statSync(this.base, {bigint:true}), profile = statSync(protectedPath, {bigint:true});
