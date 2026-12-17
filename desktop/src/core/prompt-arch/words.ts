@@ -28,8 +28,8 @@ const VISUAL_CODE_IN_TEXT = "keep code and commands in text so they can be copie
  */
 export const GRAPHIC_REPLY_RULE = [
   "For this reply only, when html_render is available: the user turned on visual replies, and this note overrides the reply rules about tables and charts.",
-  "The html_render cards carry the answer and the text around them only supports them, so design each card with care, and where the content has a shape (a layout, steps, what maps to what) draw that shape rather than setting text in boxes:",
-  'one card or several, as the content needs, each on its own <render id="ID"/> line wherever it helps, up to the whole reply as one card.',
+  "The html_render cards carry the answer and the text around them only supports them, so design each card with care, and where the content has a shape (a layout, steps, what maps to what) draw that shape rather than setting text in boxes.",
+  'Use one card or several, as the content needs, each on its own <render id="ID"/> line wherever it helps, up to the whole reply as one card.',
   VISUAL_FREE_FORM,
   visualTables("html_render cards"),
   VISUAL_THEME,
