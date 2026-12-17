@@ -336,8 +336,8 @@ describe("a coordinating Codex head's app_read", () => {
 });
 
 describe("what each engine holds", () => {
-  it("Claude and Codex keep a coordinator's reads to its own files; Antigravity's ACP 1.5 head keeps read_file for preview images", () => {
-    expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].coordinatorReadsScoped)).toEqual([true, true, false]);
+  it("every engine keeps a coordinator's reads to its own files; Antigravity's ACP 1.5 head keeps read_file, scoped (agy-head-read-scope.test.ts)", () => {
+    expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].coordinatorReadsScoped)).toEqual([true, true, true]);
     expect(agy15AllowedTools({ worker: false, full: false })).toEqual(["finish", "call_mcp_tool", "read_file"]);
   });
 });

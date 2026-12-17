@@ -150,13 +150,13 @@ describe("the permission answer (agy-acp-protocol.ts)", () => {
     expect(ask(h, { Path: join(w.project, "src", "main.ts") })).toBeUndefined(); // a card for the user, as before
     expect(h.items.some((i) => i.kind === "permission")).toBe(true);
     expect(h.onReadRefused).not.toHaveBeenCalled();
-    h.client.interrupt();
+    h.client.receive({ jsonrpc: "2.0", id: h.frames.findLast((f) => f.method === "session/prompt").id, result: { stopReason: "end_turn" } });
     await turn;
     const wk = harness({ cwd: w.project, acpHome: w.home, bypassPermissions: true, worker: true, coordinatorScope: w.scope });
     const done = await inTurn(wk);
     expect(ask(wk, { Path: join(w.project, "src", "main.ts") })).toEqual({ outcome: "selected", optionId: "allow" });
     expect(wk.onReadRefused).not.toHaveBeenCalled();
-    wk.client.interrupt();
+    wk.client.receive({ jsonrpc: "2.0", id: wk.frames.findLast((f) => f.method === "session/prompt").id, result: { stopReason: "end_turn" } });
     await done;
   });
 });

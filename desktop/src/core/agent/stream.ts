@@ -75,7 +75,9 @@ export type StreamItem =
    */
   | { kind: "result"; ok: boolean; text: string; error: string; subtype: string; how?: RunEnd["how"]; failedTools?: number;
       /** A failed turn's API error that passes (api-retry.ts: a Cloudflare block, an overload, a 5xx): worth trying again. */
-      apiPassing?: boolean }
+      apiPassing?: boolean;
+      /** The conversation's size after the turn, in tokens, where the engine says it (Antigravity: ACP usage_update `used`). */
+      context?: number }
   /** The session's cost so far (dollars; Codex: 0) and this turn's tokens (Phase 5c, 1.x's `.usage`). */
   | { kind: "usage"; totalCost: number; tokens: TokenUsage }
   /** One finished model request (the shared token-speed definition): scope null is the head turn, a string a subagent. */

@@ -185,6 +185,8 @@ export class HeadEvents {
     const modelCall = item.kind === "delta" || item.kind === "assistantText" || item.kind === "usage" || item.kind === "result"
       || (item.kind === "toolUse" && item.parent === null);
     if (modelCall && capabilitiesOf(this.engine).idleSessionEnds) this.host.headRun.modelCalled();
+    // How big its conversation is now (an engine that says it): at the cap the next turn is a new session (`sessionFull`).
+    if (item.kind === "result" && item.context !== undefined) this.host.headRun.contextMeasured(item.context);
     this.settleSessionSchedules();
     // claude retrying the API is no step (1.x's `noteProgress(of:)` skips it).
     if (item.kind === "connectionTrouble") {

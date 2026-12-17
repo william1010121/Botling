@@ -146,8 +146,10 @@ export class BotDelivery {
     // work under way (a subagent, a background command, an outage) is not cut off for it; a tidy turn is what a sleep runs.
     if (turn.origin !== "tidy" && !this.host.shuttingDown && !this.ownWorkRunning && !this.host.tidying) {
       const cold = this.head;
-      if (cold?.running && this.host.headRun.cacheCold()) {
-        this.log(`its prompt cache is cold and its process still runs: ending it, so this message starts a new session`);
+      // Its conversation at the engine's cap (`sessionFull`) ends the same way: the next session starts with the wake briefing.
+      const why = !cold?.running ? null : this.host.headRun.cacheCold() ? "its prompt cache is cold" : this.host.headRun.sessionFull() ? "its conversation reached its cap" : null;
+      if (cold && why) {
+        this.log(`${why} and its process still runs: ending it, so this message starts a new session`);
         // Given as the turn's head (or already its head): its exit below must not fail the turn.
         if (turn.head === cold) turn.head = null;
         cold.finish();

@@ -36,7 +36,8 @@ import { markGraphicReply, newId, toSwiftDate, type ChatRecord } from "../store/
 import type { BotStore, HeadState } from "../store/bot-store";
 import type { SubagentRecord } from "../subagents";
 import { Satellites, type WorkerCoreFactory } from "../worker-core";
-import { claudeCoordinatorScope } from "../agent/coordinator-scope";
+import { agyCoordinatorScope, claudeCoordinatorScope } from "../agent/coordinator-scope";
+import { agyWorkerRuntimeEnabled } from "../agent/agy-capabilities";
 import { PROMPT_SESSION_DIVIDER, type AgentHead, type Approval, type BotOptions, type Origin, type PresetTurnIds, type SessionStart, type Turn } from "./types";
 import { sleep } from "./view-functions";
 
@@ -193,6 +194,23 @@ export class BotHead {
     return !this.sessionHoldsWork();
   }
 
+  /** The engine said how big the conversation is after a turn (tokens): kept in head.json, so a restarted app knows it too. */
+  contextMeasured(tokens: number) {
+    if (!Number.isSafeInteger(tokens) || tokens < 0 || tokens === this.session.contextTokens) return;
+    this.session.contextTokens = tokens;
+    this.store.saveHead(this.session);
+  }
+  /**
+   * The conversation has reached its engine's cap (`freshSessionAtContext`, Antigravity only): the next turn starts a new session,
+   * briefed from memory.md and the chat as a wake is, on the path a cold cache takes (here and `Delivery`). Never for a session
+   * handed over by a restart (its cut-off turn goes on once), nor while it holds work only it can reach (`sessionHoldsWork`).
+   */
+  sessionFull(adopted = this.adoptedSession): boolean {
+    const cap = capabilitiesOf(this.engine).freshSessionAtContext;
+    if (cap === null || adopted || !this.session.started || this.briefing) return false;
+    return (this.session.contextTokens ?? 0) >= cap && !this.sessionHoldsWork();
+  }
+
   /**
    * Work that lives in this session and that a new session could not reach. A coordinator whose workers run in its head (the Codex
    * thread, the Antigravity ACP head) sees only its own conversation's workers (`sessionScoped`), so the session is kept while one of
@@ -244,9 +262,10 @@ export class BotHead {
   /** An earlier session goes on as it was (a conversation saved, or the one a lost network cut off): it is resumed, so no wake briefing. */
   sessionResumed(session: string | Readonly<HeadState>) {
     if (typeof session === "string") {
-      const { tabToolStamp } = this.host.restarts.savedPromptHash(session);
+      const { tabToolStamp, contextTokens } = this.host.restarts.savedPromptHash(session);
       const { lastModelAt } = this.session;
-      this.session = { sessionId: session, started: true, ...(tabToolStamp ? { tabToolStamp } : {}), ...(lastModelAt !== undefined ? { lastModelAt } : {}) };
+      this.session = { sessionId: session, started: true, ...(tabToolStamp ? { tabToolStamp } : {}), ...(lastModelAt !== undefined ? { lastModelAt } : {}),
+        ...(contextTokens !== undefined ? { contextTokens } : {}) };
     } else this.session = { ...session };
     this.briefing = false;
   }
@@ -358,6 +377,12 @@ export class BotHead {
       this.newSession();
       this.startedFresh = true;
     }
+    // Its conversation reached the engine's cap (`sessionFull`): a new session, briefed as a wake is, instead of rereading it all.
+    else if (this.sessionFull(adopted)) {
+      this.log(`its conversation reached ${this.session.contextTokens} tokens: a new session instead of resuming`);
+      this.newSession();
+      this.startedFresh = true;
+    }
     this.freshSessionPending = false;
     const resume = this.session.started && !this.briefing;
     if (!resume) this.session.promptHash = this.promptHash();
@@ -374,7 +399,9 @@ export class BotHead {
         cwd: tree?.cwd ?? this.profile.folder, ...(tree ? { addDirs: tree.addDirs } : {}), sessionId: start.sessionId, resume: start.resume,
         bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => !this.turn && (!this.queue.length || !!this.settingsHold) && !this.draining && !this.shuttingDown, graphicRule: () => this.graphicRule(), });
       if (config.transport !== "acp") throw new ContractError("conflict", AGY_EXECUTION_BLOCKED);
-      head = new AgyAcpHead(config, { onItem: item => this.onItem(head, item), onExit: exit => this.onExit(head, exit) }, undefined,
+      // A head whose workers the app runs reads only its own files and its cards' previews (coordinator-scope.ts agyReadAllowed).
+      const coordinatorScope = agyWorkerRuntimeEnabled() && config.acpHome ? agyCoordinatorScope(this.profile, config, config.acpHome) : null;
+      head = new AgyAcpHead(coordinatorScope ? { ...config, coordinatorScope } : config, { onItem: item => this.onItem(head, item), onExit: exit => this.onExit(head, exit) }, undefined,
         { core: this.workerCore, sink: (item) => this.onWorkerOutput(item) });
     } else if (this.engine === "codex") {
       if (!this.options.codexConfig) throw new Error("Codex is not available here.");
