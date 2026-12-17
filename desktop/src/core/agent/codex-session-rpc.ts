@@ -46,6 +46,7 @@ export interface CodexSessionHost {
   report: CodexReport;
   activeMonitor: string | null;
   tokensTotal: TokenUsage;
+  contextTokens: number | undefined;
   request(method: string, params: Record<string, unknown>, call: Call): CodexOutput;
   startTurn(input: Input): CodexOutput[];
   steerCall(input: Input, turnId: string): CodexOutput;
@@ -425,6 +426,12 @@ export class CodexSessionRpc {
         return this.retrying(params);
       case "thread/tokenUsage/updated":
         if (params.tokenUsage?.total && typeof params.tokenUsage.total === "object") this.tokensTotal = codexTokens(params.tokenUsage.total);
+        // The conversation's size now: the last call's prompt and reply (`total` is the thread's running sum). After a compaction
+        // Codex sends a `last` with no input or output whose totalTokens is the compacted size.
+        if (this.threadId && params.threadId === this.threadId) {
+          const size = params.tokenUsage?.last?.totalTokens;
+          if (Number.isSafeInteger(size) && size >= 0) this.host.contextTokens = size;
+        }
         return [];
       default:
         return [];

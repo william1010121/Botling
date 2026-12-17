@@ -201,7 +201,7 @@ export class BotHead {
     this.store.saveHead(this.session);
   }
   /**
-   * The conversation has reached its engine's cap (`freshSessionAtContext`, Antigravity only): the next turn starts a new session,
+   * The conversation has reached its engine's cap (`freshSessionAtContext`; heads only, workers never): the next turn starts a new session,
    * briefed from memory.md and the chat as a wake is, on the path a cold cache takes (here and `Delivery`). Never for a session
    * handed over by a restart (its cut-off turn goes on once), nor while it holds work only it can reach (`sessionHoldsWork`).
    */

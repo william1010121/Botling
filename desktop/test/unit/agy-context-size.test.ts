@@ -1,9 +1,9 @@
-// The Antigravity head's conversation size, for a new session at AGY_FRESH_SESSION_TOKENS (capabilities.ts). agy 1.5.32 sends
+// The Antigravity head's conversation size, for a new session at HEAD_FRESH_SESSION_TOKENS (capabilities.ts). agy 1.5.32 sends
 // session/update usage_update after each model call: `used` is the conversation's tokens now (a live session, 2026-12-17:
 // 10300 → 10446 → 10745 over one turn of three calls), `size` the model's window. A turn's result carries the last `used`.
 import { afterEach, expect, it } from "vitest";
 import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
-import { AGY_FRESH_SESSION_TOKENS, ENGINE_CAPABILITIES } from "../../src/core/agent/capabilities";
+import { HEAD_FRESH_SESSION_TOKENS, ENGINE_CAPABILITIES } from "../../src/core/agent/capabilities";
 
 const clients: AgyAcpProtocol[] = [];
 afterEach(() => { clients.splice(0).forEach((c) => c.close()); });
@@ -61,9 +61,7 @@ it("another session's update, or a value that is no count, changes nothing", asy
   expect(await h.turn([])).toMatchObject({ context: 20_000 });
 });
 
-it("150k is the one cap, and only Antigravity heads have one", () => {
-  expect(AGY_FRESH_SESSION_TOKENS).toBe(150_000);
-  expect(ENGINE_CAPABILITIES.agy.freshSessionAtContext).toBe(AGY_FRESH_SESSION_TOKENS);
-  expect(ENGINE_CAPABILITIES.claude.freshSessionAtContext).toBeNull();
-  expect(ENGINE_CAPABILITIES.codex.freshSessionAtContext).toBeNull();
+it("150k is the one cap, the same for every head engine (head-context-size.test.ts)", () => {
+  expect(HEAD_FRESH_SESSION_TOKENS).toBe(150_000);
+  expect(ENGINE_CAPABILITIES.agy.freshSessionAtContext).toBe(HEAD_FRESH_SESSION_TOKENS);
 });

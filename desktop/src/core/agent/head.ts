@@ -22,7 +22,7 @@ import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type 
 import { registerMemoryProbe } from "../memory-probes";
 import { CLI_LINE_TOO_LONG, claudeEnvironment, splitLines } from "./runner";
 import { cliStartError, resolveExecutable } from "../process/executable";
-import { parseLine, type StreamItem } from "./stream";
+import { claudeCallContext, parseLine, type StreamItem } from "./stream";
 import { HEAD_CAPABILITIES, type HeadAdapter } from "./head-adapter";
 
 export interface HeadConfig {
@@ -341,6 +341,8 @@ export class ClaudeHead implements HeadAdapter {
   }
 
   private speed = new ClaudeRequestTracker();
+  /** The last main model call's prompt (tokens: `claudeCallContext`), kept across turns. */
+  private contextNow: number | undefined;
   private failMonitorPolicy() {
     this.monitorPolicyFailed = true;
     if (this.monitorInitTimer) clearTimeout(this.monitorInitTimer);
@@ -393,7 +395,10 @@ export class ClaudeHead implements HeadAdapter {
     if (message?.type === "control_request" && message.request?.subtype === "mcp_message") { void this.appMcp(message); return; }
     this.trackForegroundAgents(message);
     for (const request of this.speed.observe(message, Date.now())) this.handlers.onItem({ kind: "request", request });
+    // The conversation's size after its last main model call, given with the turn's result (a new session at the cap: `sessionFull`).
+    this.contextNow = claudeCallContext(message) ?? this.contextNow;
     for (const item of parseLine(line)) {
+      if (item.kind === "result" && this.contextNow !== undefined) { this.handlers.onItem({ ...item, context: this.contextNow }); continue; }
       if (item.kind === "unsupportedRequest") {
         // A request the app does not handle gets an error at once, so claude does not wait.
         this.write({ type: "control_response", response: { subtype: "error", request_id: item.requestId, error: "Not supported by Botling." } });
