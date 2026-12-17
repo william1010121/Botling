@@ -143,7 +143,7 @@ interface ToolForm {
 interface AppToolDef { name: AppToolName; forms: Partial<Record<AppToolProvider, ToolForm>> }
 
 /** The routines detail only Claude's description of app_routines has (the other engines' prompts keep it: prompt-arch/words.ts `routinesRule`). */
-const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a sub bot's: .bot/sub-bots/<id>/routines.cron), one per line: \"minute hour day month weekday Name: prompt or @file\"; this tool lists, pauses and cancels them too. A script you start wakes you by appending \"@once Alert: what happened\" to that file; kind=watch is the line \"*/10 * * * * Name: !command\". More: the app-actions skill (botling.note).";
+const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a child chat's: .bot/sub-bots/<id>/routines.cron), one per line: \"minute hour day month weekday Name: prompt or @file\"; this tool lists, pauses and cancels them too. A script you start wakes you by appending \"@once Alert: what happened\" to that file; kind=watch is the line \"*/10 * * * * Name: !command\". More: the app-actions skill (botling.note).";
 
 /** How a card lays out, wherever it is drawn (Chat or a ticket report): every sentence after the one about the frame's width. */
 const htmlCardLayout = [
