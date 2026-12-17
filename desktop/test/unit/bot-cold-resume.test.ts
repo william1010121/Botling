@@ -947,6 +947,20 @@ describe("Antigravity: a new session once its conversation reaches AGY_FRESH_SES
     expect(r.peek.session.contextTokens).toBeUndefined();
   });
 
+  it("a session handed over by a restart (a cut-off turn) at the cap goes on once", async () => {
+    const r = rig("agy");
+    await answered(r);
+    const id = r.peek.session.sessionId;
+    await turnWith(r, "second", AGY_FRESH_SESSION_TOKENS);
+    fixture.heads[0].running = false;
+    r.peek.headRun.detach();
+    r.peek.headRun.adoptedAs(true);
+    r.b.send("the cut-off turn goes on");
+    await waitFor("the next head", () => fixture.heads[1]?.sent.length === 1);
+    expect(fixture.heads[1].config.resume).toBe(true);
+    expect(fixture.heads[1].config.sessionId).toBe(id);
+  });
+
   it("just under the cap: the same head and session", async () => {
     const r = rig("agy");
     await answered(r);
@@ -983,6 +997,13 @@ describe("Antigravity: a new session once its conversation reaches AGY_FRESH_SES
       expect(r.peek.session.sessionId).toBe(id);
     });
   }
+
+  it("a coordinating Antigravity head is given its read scope: its own files and its profile's previews (agy-head-read-scope.test.ts)", async () => {
+    const acpHome = tempDir("agy-scope-home");
+    const r = rig("agy", undefined, { agyConfig(_p, c) { return { ...c, transport: "acp", command: "/never-spawn", acpHome }; } });
+    await answered(r);
+    expect(fixture.heads[0].config.coordinatorScope).toMatchObject({ own: r.folder, skills: expect.arrayContaining([join(acpHome, "antigravity-acp", "brain")]) });
+  });
 
   it("the size is kept in head.json: an app started on a full conversation begins a new one", async () => {
     const r = rig("agy");

@@ -5,13 +5,14 @@
 // - a permission the client denies ends agy's turn at once, with no reply text (so the head sends the turn again, with why);
 // - preview images are offloaded to <home>/antigravity-acp/brain/<conversation>/.system_generated/steps/<n>/media_0.png.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 const fixture = vi.hoisted(() => ({ workers: [] as any[] }));
 vi.mock("../../src/core/agent/agy-capabilities", () => ({ agyWorkerRuntimeEnabled: () => true }));
 vi.mock("../../src/core/process/tree", async (original) => ({ ...await original<any>(), processTreeAdapter: () => ({ spawn() { throw Error("Real process spawning forbidden"); } }) }));
+vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
 vi.mock("../../src/core/agent/agy-worker-router", () => ({ createAgyWorkerHead: (config: any, handlers: any) => {
   const worker = { config, handlers, start() {}, send() {}, answer() {}, async terminate() { return { killed: [], forced: false }; } }; fixture.workers.push(worker); return worker;
 } }));
@@ -95,6 +96,23 @@ describe("the policy hook (agy-worker-policy.ts)", () => {
       expect(groups(buildAgy15PolicyHooks(options)).filter((g) => new RegExp(g.matcher).test("read_file"))).toEqual([]);
     }
   });
+});
+
+describe("the head's ACP profile (agy-acp-head.ts startRuntime)", () => {
+  for (const scoped of [true, false]) {
+    it(`${scoped ? "a scoped head writes" : "a head with no scope writes no"} read_file hook into its hooks.json`, () => {
+      const w = world();
+      const bin = join(w.root, "bin");
+      mkdirSync(bin); writeFileSync(join(bin, "botling-agy-file-helper"), "");
+      const head = new AgyAcpHead({ command: join(bin, "agy"), cwd: w.project, acpHome: w.home, sessionId: "s", resume: false, ...(scoped ? { coordinatorScope: w.scope } : {}) },
+        { onItem() {}, onExit() {} });
+      heads.push(head);
+      // The spawn itself is forbidden here (it throws after the profile is written).
+      expect(() => head.start()).toThrow(/spawning forbidden/);
+      const hooks = JSON.parse(readFileSync(join(w.home, "config", "hooks.json"), "utf8"));
+      expect(hooks["botling-policy"].PreToolUse.some((g: { matcher: string }) => g.matcher === "^read_file$")).toBe(scoped);
+    });
+  }
 });
 
 describe("the permission answer (agy-acp-protocol.ts)", () => {
