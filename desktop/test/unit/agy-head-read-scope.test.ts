@@ -86,7 +86,8 @@ describe("the policy hook (agy-worker-policy.ts)", () => {
     const readGroups = groups(buildAgy15PolicyHooks({ worker: false, full: false, readScoped: true })).filter((g) => new RegExp(g.matcher).test("read_file"));
     expect(readGroups).toHaveLength(1);
     expect(readGroups[0]!.matcher).toBe("^read_file$");
-    const out = execFileSync("/bin/sh", ["-c", readGroups[0]!.hooks[0]!.command], { input: '{"toolCall":{"name":"read_file","args":{"Path":"/etc/passwd"}}}', encoding: "utf8" });
+    // A fixed answer: it reads no stdin (so none is written here; the call's JSON on a pipe it never reads is an EPIPE race).
+    const out = execFileSync("/bin/sh", ["-c", readGroups[0]!.hooks[0]!.command], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
     expect(JSON.parse(out)).toEqual({ decision: "force_ask" });
     for (const full of [false, true]) {
       expect(groups(buildAgy15PolicyHooks({ worker: false, full, readScoped: true })).some((g) => g.matcher === "^read_file$")).toBe(true);
