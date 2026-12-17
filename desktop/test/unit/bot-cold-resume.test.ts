@@ -1021,6 +1021,41 @@ describe("Antigravity: a new session once its conversation reaches HEAD_FRESH_SE
     });
   }
 
+  // app_archive_search (archive-search.test.ts): every head is pointed to it where its wake briefing names the archive. A new session
+  // at the cap says it is one and that the earlier conversation is only in the archive; a wake after a sleep says it slept.
+  for (const engine of ["claude", "codex", "agy"] as const) {
+    it(`${engine}: the new session at the cap is told so, and to search its archive with app_archive_search`, async () => {
+      const r = rig(engine);
+      await answered(r, "the first words");
+      await turnWith(r, "second", HEAD_FRESH_SESSION_TOKENS);
+      r.b.send("third");
+      await waitFor("the next head", () => fixture.heads[1]?.sent.length === 1);
+      const first = fixture.heads[1].sent[0] as string;
+      expect(first).toContain("This is a new session (the last one grew too long), so your earlier conversation is only in your chat archive");
+      // The main bot's archive is its folder's archive/.
+      expect(first).toContain(`(${join(r.peek.profile.folder, "archive")}); search it with app_archive_search`);
+      expect(first).not.toContain("Grep");
+      expect(first).not.toContain("You were asleep since");
+      // Said once: the briefing was given, so nothing carries it on.
+      expect(r.peek.headRun.freshAtCap).toBe(false);
+    });
+
+    it(`${engine}: a wake after a cold cache names app_archive_search and says it slept, not that the conversation grew too long`, async () => {
+      const r = rig(engine);
+      await answered(r, "the first words");
+      fixture.heads[0].running = false;
+      r.peek.headRun.detach();
+      r.peek.headRun.setModelClock(Date.now() - WARM_WINDOW_MS - 60_000);
+      r.peek.briefing = false;
+      r.b.send("after an hour");
+      await waitFor("the next head", () => fixture.heads[1]?.sent.length === 1);
+      const first = fixture.heads[1].sent[0] as string;
+      expect(first).toContain("You were asleep since; for anything older, search your chat archive");
+      expect(first).toContain("with app_archive_search");
+      expect(first).not.toContain("This is a new session");
+    });
+  }
+
   it("a coordinating Antigravity head is given its read scope: its own files and its profile's previews (agy-head-read-scope.test.ts)", async () => {
     const acpHome = tempDir("agy-scope-home");
     const r = rig("agy", undefined, { agyConfig(_p, c) { return { ...c, transport: "acp", command: "/never-spawn", acpHome }; } });

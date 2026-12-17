@@ -118,7 +118,7 @@
     "reactionsChangedNote": { "args": [["«rows»"]], "sha": "5e50093ee8e463b5" },
     "reactionsIntroNote": { "args": [["«rows»"]], "sha": "d56dc7660c744b9e" },
     "reactionsSnapshotNote": { "args": [["«rows»"]], "sha": "1713534d7908d2f1" },
-    "recentChatNote": { "args": [["«archive»","«lines»"]], "sha": "ec33e323480c6187" },
+    "recentChatNote": { "args": [["«archive»","«lines»"],["«archive»","«lines»",true]], "sha": "5d8a382b6b45011a" },
     "refreshAsk": { "args": [["«refresh»"]], "sha": "6602c3af9037930b" },
     "relayedAnswer": { "args": [["«callee»"]], "sha": "80b5c0c40a683da8" },
     "removeAlready": { "args": [["«name»"]], "sha": "b254d5d53e3380e0" },

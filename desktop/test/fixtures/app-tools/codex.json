@@ -33,6 +33,55 @@
  },
  {
   "type": "function",
+  "name": "app_archive_search",
+  "description": "Search your chat archive: every message of this chat, older than your memory and the recent chat you were given. query: one or more words or phrasings, a message matching any of them counts (case does not matter); since, until and who narrow it. Or recent: the last N messages. Returns whole messages as the archive has them (\"[date time] Who: text\"), newest first (recent: oldest first), about 24 KB at most; cut says what was left out. The message you are answering now is not in it.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "minItems": 1,
+     "maxItems": 10,
+     "description": "Words or phrasings to find; give several ways it may have been said (other words, both languages, an id or commit sha)."
+    },
+    "since": {
+     "type": "string",
+     "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2})?$",
+     "description": "Only from this date on: YYYY-MM-DD or YYYY-MM-DD HH:MM (local time)."
+    },
+    "until": {
+     "type": "string",
+     "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2})?$",
+     "description": "Only up to this date, that day included: YYYY-MM-DD, or YYYY-MM-DD HH:MM."
+    },
+    "who": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Only messages whose speaker starts with this: User, You, App notice, or a bot's name (case does not matter)."
+    },
+    "limit": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 50,
+     "description": "At most this many messages (default 10)."
+    },
+    "recent": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 50,
+     "description": "Instead of query: the last this many messages (who, since and until still apply)."
+    }
+   },
+   "additionalProperties": false
+  }
+ },
+ {
+  "type": "function",
   "name": "app_routines",
   "description": "Manage this bot's persistent routines directly. Operations: list; create kind=once with at (ISO-8601 seconds and explicit offset/Z), or kind=recurring with cron (5 fields), or kind=watch with cron and command (the app runs that shell command in this bot's folder on the schedule without waking you, and wakes you only when it exits non-zero, times out or prints a line starting with ALERT; task is its name). create requires task and unique request_id (reuse on retries), optional timezone (IANA, defaults to local at creation). Returns saved id/status; use id for pause/resume/cancel. List includes legacy cron IDs. Reschedule by cancel then create with a new request_id. Once jobs overdue while closed run on next app check; recurring catches up only today in its saved timezone. fired means the trigger reached the app router, not proof of agent startup or task completion. delivery_uncertain means a crash may have interrupted dispatch: never auto retry. Cancel stops future dispatch, not active work. App must be running; no OS wakeup. Do not edit app-owned schedule JSON or use shell/cron for this tool.",
   "inputSchema": {
