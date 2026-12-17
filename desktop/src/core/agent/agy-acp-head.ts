@@ -1,6 +1,6 @@
 import { reportTag } from "../worker-core";
 import * as Effect from "effect/Effect";
-import { NOTE_AGY_INSERT, NOTE_AGY_RESTART, NOTE_AGY_WORKER_INSERT, agyWorkersBusy } from "../prompt-arch/notes";
+import { NOTE_AGY_INSERT, NOTE_AGY_RESTART, NOTE_AGY_WORKER_INSERT, agyReadRefusedNote, agyWorkersBusy } from "../prompt-arch/notes";
 import { agySignInEnv } from "../agy-quota-api";
 import { registerAgyPermissions, updateAgyPermissions, forgetAgyPermissions } from "./agy-permissions";
 import { randomUUID } from "node:crypto";
@@ -47,11 +47,6 @@ export const AGY_RESTART_NOTE = NOTE_AGY_RESTART;
 export const AGY_WORKER_INSERT_NOTE = NOTE_AGY_WORKER_INSERT;
 /** How many times one turn is sent again after a refused read (`readRefused`); then its end is the turn's end. */
 export const AGY_READ_RESENDS = 2;
-/** Why the turn came again: agy ends a turn without a word when its read is refused. Names no tool (L-023). */
-export function agyReadRefusedNote(path: string, own: string): string {
-  return `(App: Botling refused your read of ${JSON.stringify(path.slice(0, 300))}: you open only your own files (${own}, not its worktrees) and your cards' preview images. `
-    + "Do not try other files yourself: hand reading it to a worker with app_handoff, then answer the user.)";
-}
 // Leave room for the callers' five-second deadline to observe the terminal notification.
 const ACP_EXIT_DEADLINE_MS = 4_000;
 export const AGY_GROUP_UNCONFIRMED = "ACP process group unconfirmed. Stop the remaining process before continuing.";
