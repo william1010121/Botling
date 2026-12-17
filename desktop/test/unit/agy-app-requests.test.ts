@@ -1,11 +1,14 @@
 // The main bot on its Antigravity head asks the app for a project or a bot of its own (<new-project>, <new-bot>):
 // the app does them itself (server.ts projectRequests), no Claude worker or plugin behind them, so the head may use
-// them. Component and plugin requests stay refused there (they set Maintainer, a Claude bot, to work).
+// them. A <component> request goes to Maintainer like the head's @Maintainer does (feedback F77E18F5: an Antigravity
+// bot said it had asked Maintainer to change gpu-monitor, and the app answered "cannot do this yet"). <plugin> stays
+// refused there (`asksForPlugins`).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Core } from "../../src/core/server";
 import { Bot } from "../../src/core/bot";
+import { MaintainerDesk } from "../../src/core/maintainer";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { Layout } from "../../src/core/store/workspace";
 import { tempDir, until } from "../helpers";
@@ -46,9 +49,22 @@ describe("an Antigravity main bot's app requests", () => {
     await until(() => core.snapshot().bots.find((bot) => bot.name === "Reader"), { what: "the new bot" });
   });
 
-  it("a component or plugin request still says it cannot (Maintainer is a Claude bot)", () => {
+  it("<component> goes to Maintainer instead of saying it cannot", async () => {
+    const handed: string[] = [];
+    vi.spyOn(MaintainerDesk.prototype, "handTo").mockImplementation((text: string) => { handed.push(text); });
     const { main, texts } = open();
-    (main as any).showAppReply(`Asked.\n<component name="flag">make it red</component>\n<plugin>a timer</plugin>`);
-    expect(texts("notice").join("\n")).toMatch(/cannot do this yet, so nothing happened: a component change \("flag"\); a change to Botling \(a plugin\)/);
+    (main as any).showAppReply(`Asked Maintainer.\n<component name="gpu-monitor">add disk space for each host</component>`);
+    expect(texts("notice").join("\n")).not.toMatch(/cannot do this yet/);
+    const job = await until(() => handed.find((text) => text.includes('"gpu-monitor"')), { what: "Maintainer's job" });
+    expect(job).toMatch(/^Main bot wants a new component "gpu-monitor": add disk space for each host/);
+  });
+
+  it("a plugin request still says it cannot", () => {
+    const handed: string[] = [];
+    vi.spyOn(MaintainerDesk.prototype, "handTo").mockImplementation((text: string) => { handed.push(text); });
+    const { main, texts } = open();
+    (main as any).showAppReply(`Asked.\n<plugin>a timer</plugin>`);
+    expect(texts("notice").join("\n")).toMatch(/cannot do this yet, so nothing happened: a change to Botling \(a plugin\)\./);
+    expect(handed).toEqual([]);
   });
 });
