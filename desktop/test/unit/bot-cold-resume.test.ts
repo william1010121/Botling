@@ -1003,7 +1003,8 @@ describe("Antigravity: a new session once its conversation reaches HEAD_FRESH_SE
       expect(head.config.resume).toBe(false);
       expect(head.config.sessionId).not.toBe(id);
       expect(r.peek.session.sessionId).not.toBe(id);
-      expect(head.sent[0]).toContain("MEMORY-MARK-9");
+      // Claude's wake tells it to read memory.md itself; Codex gets the file in its first message.
+      expect(head.sent[0]).toContain(engine === "claude" ? "Read memory.md" : "MEMORY-MARK-9");
       expect(head.sent[0]).toContain("the first words");
       expect(head.sent[0]).toContain("third");
     });
