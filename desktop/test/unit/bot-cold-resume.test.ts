@@ -47,7 +47,7 @@ import { CACHE_TTL_MS, WARM_WINDOW_MS } from "../../src/core/network-resume";
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
 import { CodexThreads } from "../../src/core/agent/codex";
-import { ENGINE_CAPABILITIES } from "../../src/core/agent/capabilities";
+import { AGY_FRESH_SESSION_TOKENS, ENGINE_CAPABILITIES } from "../../src/core/agent/capabilities";
 import * as processTree from "../../src/core/process/kill-tree";
 import { tempDir } from "../helpers";
 
@@ -905,5 +905,96 @@ describe("Codex and Antigravity: a new session after idle, the same rule as Clau
       expect(r.peek.headRun.sessionHoldsWork()).toBe(false);
       expect(r.peek.headRun.cacheCold()).toBe(true);
     });
+  });
+});
+
+// An Antigravity head's conversation is reread whole at every model call, and agy compacts it only near 510k tokens (research
+// 2026-12-17, .bot/artifacts/agy-token-saving: capping at 150k saves 61–67% of head use). Once a turn ends with the conversation at
+// AGY_FRESH_SESSION_TOKENS or more (the result's `context`, agy's usage_update `used`), the next turn starts a new session, briefed
+// as a wake is (memory file, recent chat), on the path a cold cache takes. Only at a turn's start, never while its workers hold it.
+describe("Antigravity: a new session once its conversation reaches AGY_FRESH_SESSION_TOKENS", () => {
+  /** One turn the head ends itself, its result saying how big the conversation is now. */
+  async function turnWith(r: ReturnType<typeof rig>, words: string, context: number | undefined) {
+    const head = fixture.heads.at(-1);
+    const sent = head.sent.length;
+    r.b.send(words);
+    await waitFor("the message to reach the head", () => head.sent.length === sent + 1);
+    await flush();
+    head.handlers.onItem({ kind: "result", ok: true, how: "normal", text: `reply to ${words}`, error: "", subtype: "end_turn", ...(context === undefined ? {} : { context }) });
+    await waitFor("the turn to end", () => !r.peek.turn?.open);
+    await flush();
+  }
+
+  it("at the cap the head goes on until the next turn, which ends it and starts a new session, briefed with memory and the recent chat", async () => {
+    const r = rig("agy");
+    writeFileSync(join(r.folder, "memory.md"), "## Now\nMEMORY-MARK-7\n");
+    await answered(r, "the first words");
+    const id = r.peek.session.sessionId;
+    await turnWith(r, "second", AGY_FRESH_SESSION_TOKENS);
+    expect(r.peek.session.contextTokens).toBe(AGY_FRESH_SESSION_TOKENS);
+    // Nothing is cut at the turn's end: the switch is the next turn's.
+    expect(fixture.heads).toHaveLength(1);
+    expect(fixture.heads[0].running).toBe(true);
+    r.b.send("third");
+    await waitFor("the next head", () => fixture.heads[1]?.sent.length === 1);
+    expect(fixture.heads[0].running).toBe(false);
+    const head = fixture.heads[1];
+    expect(head.config.resume).toBe(false);
+    expect(head.config.sessionId).not.toBe(id);
+    expect(head.sent[0]).toContain("MEMORY-MARK-7");
+    expect(head.sent[0]).toContain("the first words");
+    expect(head.sent[0]).toContain("third");
+    expect(r.peek.session.contextTokens).toBeUndefined();
+  });
+
+  it("just under the cap: the same head and session", async () => {
+    const r = rig("agy");
+    await answered(r);
+    const id = r.peek.session.sessionId;
+    await turnWith(r, "second", AGY_FRESH_SESSION_TOKENS - 1);
+    r.b.send("third");
+    await waitFor("the same head", () => fixture.heads[0].sent.length === 3);
+    expect(fixture.heads).toHaveLength(1);
+    expect(r.peek.session.sessionId).toBe(id);
+  });
+
+  it("a session one of whose workers is still at work is kept (its report reaches only that session)", async () => {
+    const r = rig("agy");
+    await answered(r);
+    const id = r.peek.session.sessionId;
+    await turnWith(r, "second", AGY_FRESH_SESSION_TOKENS + 50_000);
+    r.peek.workers.workerViews.set("w", { v: 3, id: randomUUID(), engine: "agy", adapter: "agy-acp", name: "w", instructions: "x", type: null, ownerSessionId: id, run: 1,
+      status: "running", report: { state: "none", text: null, status: null, attempts: 0 }, conversationId: null, processes: [], createdAt: 0, runStartedAt: 0, endedAt: null, engineData: {} });
+    r.b.send("third");
+    await waitFor("the same head", () => fixture.heads[0].sent.length === 3);
+    expect(fixture.heads).toHaveLength(1);
+    expect(r.peek.session.sessionId).toBe(id);
+  });
+
+  for (const engine of ["claude", "codex"] as const) {
+    it(`${engine} heads keep their session whatever its size`, async () => {
+      const r = rig(engine);
+      await answered(r);
+      const id = r.peek.session.sessionId;
+      await turnWith(r, "second", 400_000);
+      r.b.send("third");
+      await waitFor("the same head", () => fixture.heads[0].sent.length === 3);
+      expect(fixture.heads).toHaveLength(1);
+      expect(r.peek.session.sessionId).toBe(id);
+    });
+  }
+
+  it("the size is kept in head.json: an app started on a full conversation begins a new one", async () => {
+    const r = rig("agy");
+    await answered(r);
+    const id = r.peek.session.sessionId;
+    await turnWith(r, "second", AGY_FRESH_SESSION_TOKENS + 1);
+    expect(r.peek.store.loadHead()).toMatchObject({ sessionId: id, contextTokens: AGY_FRESH_SESSION_TOKENS + 1 });
+    fixture.heads.length = 0;
+    const next = rig("agy", r.folder);
+    next.b.send("after the app restarted");
+    await waitFor("the first head", () => fixture.heads[0]?.sent.length === 1);
+    expect(fixture.heads[0].config.resume).toBe(false);
+    expect(fixture.heads[0].config.sessionId).not.toBe(id);
   });
 });

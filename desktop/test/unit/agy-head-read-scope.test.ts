@@ -1,0 +1,228 @@
+// An Antigravity coordinator reads only its own files and its cards' preview images (the user, 2026-12-17: "只能看自己卡片的預覽圖
+//和自己的檔案，其他都交給 worker"). Checked against agy 1.5.32 (2026-12-17, a short real ACP session):
+// - without a PreToolUse hook on read_file, agy reads a workspace file without any session/request_permission;
+// - a hook that answers {"decision":"force_ask"} makes agy send session/request_permission, its rawInput {"Path": <absolute>};
+// - a permission the client denies ends agy's turn at once, with no reply text (so the head sends the turn again, with why);
+// - preview images are offloaded to <home>/antigravity-acp/brain/<conversation>/.system_generated/steps/<n>/media_0.png.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+const fixture = vi.hoisted(() => ({ workers: [] as any[] }));
+vi.mock("../../src/core/agent/agy-capabilities", () => ({ agyWorkerRuntimeEnabled: () => true }));
+vi.mock("../../src/core/process/tree", async (original) => ({ ...await original<any>(), processTreeAdapter: () => ({ spawn() { throw Error("Real process spawning forbidden"); } }) }));
+vi.mock("../../src/core/agent/agy-worker-router", () => ({ createAgyWorkerHead: (config: any, handlers: any) => {
+  const worker = { config, handlers, start() {}, send() {}, answer() {}, async terminate() { return { killed: [], forced: false }; } }; fixture.workers.push(worker); return worker;
+} }));
+import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
+import { AgyAcpHead } from "../../src/core/agent/agy-acp-head";
+import { buildAgy15PolicyHooks } from "../../src/core/agent/agy-worker-policy";
+import { agyCoordinatorScope, agyReadAllowed, type CoordinatorScope } from "../../src/core/agent/coordinator-scope";
+import { MAINTAINER_ID } from "../../src/core/store/records";
+import type { AgyConfig } from "../../src/core/agent/agy";
+
+const dirs: string[] = [];
+const clients: AgyAcpProtocol[] = [];
+const heads: AgyAcpHead[] = [];
+afterEach(async () => {
+  clients.splice(0).forEach((c) => c.close());
+  await Promise.all(heads.splice(0).map((h) => h.terminate()));
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  fixture.workers.length = 0;
+});
+const tick = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); };
+const settle = () => new Promise<void>((r) => setImmediate(r));
+
+/** A project bot's folder with its .bot, a worktree, source, and an ACP profile with a preview image and a skill. */
+function world() {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "agy-read-scope-")));
+  dirs.push(root);
+  const project = join(root, "project"), bot = join(project, ".bot"), home = join(root, "agy-acp", "bot-1");
+  const conversation = "7f042f41-67be-4ca2-9210-276229490ee7";
+  const preview = join(home, "antigravity-acp", "brain", conversation, ".system_generated", "steps", "28", "media_0.png");
+  for (const dir of [join(bot, "archive"), join(bot, "worktrees", "w1"), join(project, "src"), join(preview, ".."), join(home, "config", "skills", "chart")]) mkdirSync(dir, { recursive: true });
+  for (const file of [join(bot, "memory.md"), join(bot, "archive", "2026-12.md"), join(bot, "worktrees", "w1", "a.ts"), join(project, "src", "main.ts"),
+    preview, join(home, "config", "skills", "chart", "SKILL.md"), join(home, "antigravity-acp", "acp_token.json"), join(root, "secret.txt")]) writeFileSync(file, "x");
+  symlinkSync(join(root, "secret.txt"), join(bot, "escape.md"));
+  const profile = { id: "bot-1", role: "manager" as const, folder: project };
+  const scope = agyCoordinatorScope(profile, {}, home)!;
+  return { root, project, bot, home, preview, scope, profile };
+}
+
+describe("the head's read scope (coordinator-scope.ts)", () => {
+  it("opens its own .bot files, its preview images and its skills", () => {
+    const w = world();
+    for (const path of [join(w.bot, "memory.md"), join(w.bot, "archive", "2026-12.md"), w.preview, join(w.home, "config", "skills", "chart", "SKILL.md")]) {
+      expect(agyReadAllowed(path, w.scope, w.project), path).toBe(true);
+    }
+    // A relative path is the working folder's.
+    expect(agyReadAllowed(".bot/memory.md", w.scope, w.project)).toBe(true);
+  });
+
+  it("refuses the project's code, worktrees, the profile's sign-in, a link out of .bot, a climb out, and no path at all", () => {
+    const w = world();
+    for (const path of [join(w.project, "src", "main.ts"), "src/main.ts", join(w.bot, "worktrees", "w1", "a.ts"), join(w.home, "antigravity-acp", "acp_token.json"),
+      join(w.bot, "escape.md"), join(w.bot, "..", "src", "main.ts"), join(w.root, "secret.txt"), join(w.home, "antigravity-acp", "brain", "..", "acp_token.json")]) {
+      expect(agyReadAllowed(path, w.scope, w.project), path).toBe(false);
+    }
+    for (const path of [undefined, null, "", "   ", 42, {}]) expect(agyReadAllowed(path, w.scope, w.project)).toBe(false);
+  });
+
+  it("is a coordinating bot's only: Maintainer and a bot that works itself (onRequest) get none", () => {
+    const w = world();
+    expect(agyCoordinatorScope({ ...w.profile, id: MAINTAINER_ID }, {}, w.home)).toBeNull();
+    expect(agyCoordinatorScope({ ...w.profile, delegation: "onRequest" }, {}, w.home)).toBeNull();
+    expect(agyCoordinatorScope({ ...w.profile, role: "main" }, {}, w.home)!.own).toBe(w.project);
+  });
+});
+
+describe("the policy hook (agy-worker-policy.ts)", () => {
+  const groups = (hooks: Record<string, any>) => hooks["botling-policy"].PreToolUse as { matcher: string; hooks: { command: string }[] }[];
+  it("a scoped head's read_file always asks Botling: the hook prints force_ask, whatever the call", () => {
+    const readGroups = groups(buildAgy15PolicyHooks({ worker: false, full: false, readScoped: true })).filter((g) => new RegExp(g.matcher).test("read_file"));
+    expect(readGroups).toHaveLength(1);
+    expect(readGroups[0]!.matcher).toBe("^read_file$");
+    const out = execFileSync("/bin/sh", ["-c", readGroups[0]!.hooks[0]!.command], { input: '{"toolCall":{"name":"read_file","args":{"Path":"/etc/passwd"}}}', encoding: "utf8" });
+    expect(JSON.parse(out)).toEqual({ decision: "force_ask" });
+    for (const full of [false, true]) {
+      expect(groups(buildAgy15PolicyHooks({ worker: false, full, readScoped: true })).some((g) => g.matcher === "^read_file$")).toBe(true);
+    }
+  });
+
+  it("no scope, or a worker: no read_file hook (as before)", () => {
+    for (const options of [{ worker: false, full: false }, { worker: true, full: true, readScoped: true }, { worker: false, full: true, readScoped: false }]) {
+      expect(groups(buildAgy15PolicyHooks(options)).filter((g) => new RegExp(g.matcher).test("read_file"))).toEqual([]);
+    }
+  });
+});
+
+describe("the permission answer (agy-acp-protocol.ts)", () => {
+  function harness(config: Partial<AgyConfig>, onReadRefused = vi.fn()) {
+    const frames: any[] = [], items: any[] = [];
+    const client = new AgyAcpProtocol({ command: "/Users/x/.local/bin/agy", cwd: "/owned", sessionId: "old", resume: false, ...config },
+      (m) => frames.push(m), (i) => items.push(i), () => {}, { localToolEvents: true, onReadRefused });
+    clients.push(client);
+    const reply = (result: any) => client.receive({ jsonrpc: "2.0", id: frames.findLast((f) => f.method && f.id).id, result });
+    return { client, frames, items, reply, onReadRefused };
+  }
+  async function inTurn(h: ReturnType<typeof harness>) {
+    const turn = h.client.send("hi", "u1");
+    h.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.32" } });
+    await tick();
+    h.reply({ sessionId: "s" });
+    for (let i = 0; i < 3; i++) { await tick(); h.reply({ configOptions: [{ id: "mode", currentValue: "default" }] }); }
+    await tick();
+    return turn;
+  }
+  let nextId = 300;
+  const ask = (h: ReturnType<typeof harness>, rawInput: unknown) => {
+    const id = nextId++;
+    h.client.receive({ jsonrpc: "2.0", id, method: "session/request_permission", params: { sessionId: "s",
+      toolCall: { sessionUpdate: "tool_call", toolCallId: `c${id}`, name: "read_file", kind: "read", status: "pending", rawInput },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] } });
+    return h.frames.find((f) => f.id === id && f.result)?.result.outcome;
+  };
+
+  for (const full of [false, true]) {
+    it(`${full ? "Full permission" : "approval mode"}: its own file and a preview are allowed without a card; anything else is refused and reported`, async () => {
+      const w = world();
+      const h = harness({ cwd: w.project, acpHome: w.home, bypassPermissions: full, coordinatorScope: w.scope });
+      const turn = await inTurn(h);
+      expect(ask(h, { Path: join(w.bot, "memory.md") })).toEqual({ outcome: "selected", optionId: "allow" });
+      expect(ask(h, { Path: w.preview })).toEqual({ outcome: "selected", optionId: "allow" });
+      expect(h.items.some((i) => i.kind === "permission")).toBe(false);
+      expect(ask(h, { Path: join(w.project, "src", "main.ts") })).toEqual({ outcome: "selected", optionId: "deny" });
+      expect(h.onReadRefused).toHaveBeenCalledExactlyOnceWith(join(w.project, "src", "main.ts"));
+      // No path (or not a string) is refused too.
+      expect(ask(h, {})).toEqual({ outcome: "selected", optionId: "deny" });
+      expect(ask(h, { Path: ["/x"] })).toEqual({ outcome: "selected", optionId: "deny" });
+      expect(h.items.some((i) => i.kind === "permission")).toBe(false);
+      h.client.receive({ jsonrpc: "2.0", id: h.frames.findLast((f) => f.method === "session/prompt").id, result: { stopReason: "end_turn" } });
+      await turn;
+    });
+  }
+
+  it("a head with no scope (Maintainer) and a worker answer read_file as before", async () => {
+    const w = world();
+    const h = harness({ cwd: w.project, acpHome: w.home, bypassPermissions: false });
+    const turn = await inTurn(h);
+    expect(ask(h, { Path: join(w.project, "src", "main.ts") })).toBeUndefined(); // a card for the user, as before
+    expect(h.items.some((i) => i.kind === "permission")).toBe(true);
+    expect(h.onReadRefused).not.toHaveBeenCalled();
+    h.client.interrupt();
+    await turn;
+    const wk = harness({ cwd: w.project, acpHome: w.home, bypassPermissions: true, worker: true, coordinatorScope: w.scope });
+    const done = await inTurn(wk);
+    expect(ask(wk, { Path: join(w.project, "src", "main.ts") })).toEqual({ outcome: "selected", optionId: "allow" });
+    expect(wk.onReadRefused).not.toHaveBeenCalled();
+    wk.client.interrupt();
+    await done;
+  });
+});
+
+describe("a refused read does not end the head's turn silently (agy-acp-head.ts)", () => {
+  async function setup(scope: CoordinatorScope) {
+    const dir = mkdtempSync(join(tmpdir(), "agy-read-head-")), cwd = join(dir, "workspace"), home = join(dir, "profile");
+    dirs.push(dir); mkdirSync(cwd); mkdirSync(home);
+    const items: any[] = [], prompts: string[] = [];
+    const head = new AgyAcpHead({ command: "/never-spawned", cwd, acpHome: home, sessionId: "owner", resume: false, canStartReport: () => true, coordinatorScope: scope },
+      { onItem(item: any) { items.push(item); }, onExit() {} });
+    heads.push(head);
+    await (head as any).connectTools(cwd, home);
+    let pending: ((ok: boolean) => void) | undefined;
+    // As AgyAcpProtocol: its items go through the head's protocolItem.
+    const end = (text = "") => { const r = pending; pending = undefined; if (!r) return;
+      (head as any).protocolItem({ kind: "result", ok: true, how: "normal", text, error: "", subtype: "end_turn" }); r(true); };
+    (head as any).protocol = { send: (text: string) => { prompts.push(text); return new Promise<boolean>((r) => { pending = r; }); }, interrupt() {}, close() {} };
+    return { head, items, prompts, refused: (path: string) => (head as any).readRefused(path), end: async (text?: string) => { end(text); await settle(); } };
+  }
+
+  it("the turn agy ended on the refusal is sent again, once, saying why and to hand the file to a worker; one result reaches the app", async () => {
+    const w = world();
+    const h = await setup(w.scope);
+    h.head.send("read src/main.ts and tell me", "u1"); await settle();
+    h.refused(join(w.project, "src", "main.ts"));
+    await h.end();
+    expect(h.items.filter((i) => i.kind === "result")).toHaveLength(0);
+    expect(h.prompts).toHaveLength(2);
+    expect(h.prompts[1]).toContain(JSON.stringify(join(w.project, "src", "main.ts")));
+    expect(h.prompts[1]).toContain(w.scope.own);
+    expect(h.prompts[1]).toMatch(/app_handoff/);
+    expect(h.prompts[1]).not.toContain("read src/main.ts and tell me");
+    await h.end("I asked a worker to read it.");
+    expect(h.items.filter((i) => i.kind === "result")).toEqual([expect.objectContaining({ text: "I asked a worker to read it." })]);
+    expect(h.prompts).toHaveLength(2);
+  });
+
+  it("a turn that still replied after the refusal is not sent again", async () => {
+    const w = world();
+    const h = await setup(w.scope);
+    h.head.send("hi", "u1"); await settle();
+    h.refused(join(w.project, "src", "main.ts"));
+    await h.end("Here is my answer anyway.");
+    expect(h.prompts).toHaveLength(1);
+    expect(h.items.filter((i) => i.kind === "result")).toEqual([expect.objectContaining({ text: "Here is my answer anyway." })]);
+  });
+
+  it("refused again and again: at most two resends a turn, then its end is the turn's end", async () => {
+    const w = world();
+    const h = await setup(w.scope);
+    h.head.send("hi", "u1"); await settle();
+    for (let i = 0; i < 3; i++) { h.refused(join(w.project, "src", `f${i}.ts`)); await h.end(); }
+    expect(h.prompts).toHaveLength(3);
+    expect(h.items.filter((i) => i.kind === "result")).toHaveLength(1);
+    // The next turn may be sent again too.
+    h.head.send("again", "u2"); await settle();
+    h.refused(join(w.project, "src", "g.ts")); await h.end();
+    expect(h.prompts).toHaveLength(5);
+  });
+
+  it("a refusal outside a turn (or after Stop) sends nothing", async () => {
+    const w = world();
+    const h = await setup(w.scope);
+    h.refused(join(w.project, "src", "main.ts"));
+    await settle();
+    expect(h.prompts).toHaveLength(0);
+  });
+});
