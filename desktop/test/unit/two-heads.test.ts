@@ -351,6 +351,9 @@ describe("two heads in one chat", () => {
     const updateCount = c.of("heads.updated").length;
     await turn(c, '/say Try again. <handoff to="codex">Review the updated tests</handoff>');
     await until(() => codexInputs(dir).find(text => text.includes("Review the updated tests")), { what: "the next hand-off to reach Codex" });
+    // Core's events come over its stdout, the fake Codex's input over disk: wait for the event itself (CS-08).
+    const roundOne = (event: any) => event?.heads?.rounds?.text === "Hand-off 1" && event.heads.rounds.round === 1;
+    await until(() => c.of("heads.updated").slice(updateCount).some(({ event }) => roundOne(event)), { what: "the next hand-off's rounds line to start at one" });
     const updates = c.of("heads.updated").slice(updateCount).map(({ event }) => event);
     expect(updates).toContainEqual(expect.objectContaining({
       heads: expect.objectContaining({ rounds: expect.objectContaining({ text: "Hand-off 1", round: 1 }) }),
