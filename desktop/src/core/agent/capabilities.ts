@@ -27,8 +27,8 @@ export interface EngineCapabilities {
   quotaProbe: boolean;
   /** Contract flag `isolatedGit`: one request approves an isolated `bot/` worktree commit (`agent/isolated-git.ts`). */
   isolatedGit: boolean;
-  /** The bot may answer with `<component>` / `<plugin>` requests; false: the app refuses them (`core/bot/decisions.ts:74-76`). */
-  drawsComponents: boolean;
+  /** The bot may ask Maintainer for a plugin with `<plugin>`; false: the app refuses it (`core/bot/decisions.ts` handleRequests). `<component>` reaches Maintainer from every engine. */
+  asksForPlugins: boolean;
   /** How the app's tools reach the engine. */
   toolTransport: ToolTransport;
   /** Native image blocks in an app tool result. */
@@ -125,7 +125,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     externalMcpOptIn: true, // head.ts:173 (the only head that passes `externalMcp` through `safeExternalMcpForLaunch`)
     quotaProbe: true, // quota.ts:48 (readClaudeQuota)
     isolatedGit: false, // isolated-git.ts is wired only in codex-types / codex-session-turns / codex-thread
-    drawsComponents: true, // bot/decisions.ts:75 (only agy is filtered)
+    asksForPlugins: true, // bot/decisions.ts handleRequests (only agy is refused)
     toolResultImages: true, // Claude SDK MCP tool results accept image blocks
     toolTransport: "mcp", // claude-workers.ts CLAUDE_APP_SERVER / CLAUDE_APP_TOOLS
     appWorkers: true, // always on
@@ -160,7 +160,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     externalMcpOptIn: false, // no `externalMcp` in codex config (codex-types.ts)
     quotaProbe: true, // quota.ts:13 (QuotaRetriever "codex"), usage.ts codexRateLimits
     isolatedGit: true, // codex-types.ts:3, codex-session-turns.ts, codex-thread.ts
-    drawsComponents: true, // bot/decisions.ts:75
+    asksForPlugins: true, // bot/decisions.ts handleRequests
     toolResultImages: true, // codex-generated/v2/DynamicToolCallOutputContentItem.ts
     toolTransport: "dynamicTools", // codex-session-rpc.ts:588-600, codex-thread.ts:308
     appWorkers: true, // always on
@@ -196,7 +196,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     externalMcpOptIn: false, // head.ts:173 is Claude's launch; AgyMcpBridge mounts Botling's tools only
     quotaProbe: true, // agy-quota-api.ts (readAgyQuota), registered by agy-acp-protocol.ts (registerAntigravityQuotaReader)
     isolatedGit: false, // isolated-git.ts is Codex only
-    drawsComponents: false, // bot/decisions.ts:75-76 refuses <component> and <plugin> from Antigravity
+    asksForPlugins: false, // bot/decisions.ts handleRequests refuses <plugin> from Antigravity; prompts/v2.ts leaves <plugin> out of its actions
     toolTransport: "mcp", // agy-mcp.ts (AgyMcpBridge)
     appWorkers: true, // agy-capabilities.ts (the source-only release gate, now read from here)
     workersRunIn: "head", // bot/workers.ts:745 (head.workerHost), agy-workers.ts:370

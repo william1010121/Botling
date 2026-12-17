@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import type { Event, MessageView } from "../../contract";
 import type { Bot } from "../bot";
 import type { BotContext } from "./context";
+import { capabilitiesOf } from "../agent/capabilities";
 import { recentChat, RECENT_LINES } from "../briefing";
 import type { Engine } from "../heads";
 import { parseReply, unsupportedRequest, type BotRequest } from "../reply";
@@ -67,13 +68,14 @@ export class BotDecisions {
   }
 
   /**
-   * No silent fallback to a Claude worker/plugin from an Antigravity reply: <component> and <plugin> set Maintainer to work.
-   * What the app does itself stays: new bots and projects (asked on a card). <suggest-component> and
-   * Maintainer's <component-spec> belong to the built-in plugin botling.component-studio (replyTags).
+   * A <plugin> request from an engine without `asksForPlugins` (Antigravity) is refused: no plugin work starts from
+   * its reply. Everything else goes on: a <component> request reaches Maintainer the way the bot's @Maintainer does
+   * (feedback F77E18F5: every component surface tells every engine to use it), and the app does new bots and projects
+   * itself (asked on a card). <suggest-component> and Maintainer's <component-spec> belong to the built-in plugin
+   * botling.component-studio (replyTags).
    */
   handleRequests(requests: BotRequest[]): BotRequest[] {
-    const unavailable = new Set(["component", "plugin"]);
-    const blocked = this.engine === "agy" ? requests.filter(request => unavailable.has(request.kind)) : [];
+    const blocked = capabilitiesOf(this.engine).asksForPlugins ? [] : requests.filter(request => request.kind === "plugin");
     const supported = requests.filter(request => !blocked.includes(request));
     return [...blocked, ...(supported.length && this.options.onRequests ? this.options.onRequests(this.owner, supported, this.engine) : supported)];
   }

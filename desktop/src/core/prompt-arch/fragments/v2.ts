@@ -440,7 +440,8 @@ export const V2_FRAGMENTS: Fragment[] = [
         ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : []),
       ].map((line) => `- ${line}`),
     ),
-    why: "M7 / L-023: Antigravity blocks <component> and <plugin> (bot/decisions.ts) and has no <suggest-component> or /design; @Name, <install> and <remove-bot> stay." },
+    why: "M7 / L-023: Antigravity refuses <plugin> (asksForPlugins, bot/decisions.ts) and has no /design; @Name, <install> and <remove-bot> stay. "
+      + "Its <component> reaches Maintainer (feedback F77E18F5); component tags live in botling.cards skill." },
   { id: "v2.actions-slot", section: "actions", when: (ctx) => slotTexts(ctx, "actions.tags").length > 0, text: (ctx) => slotTexts(ctx, "actions.tags").map((line) => `- ${line}`).join("\n") },
   { id: "v2.engine", section: "engine", when: isClaude, text: engineText, why: "B20: inside Botling the reply rules win over Claude Code's own defaults (publishing finished work as an Artifact unasked)." },
   { id: "v2.engine-codex", section: "engine", when: isCodex, text: codexEngineText, why: "M7 (B20 / L-023): Codex CLI coordinator rules win over Codex defaults; results stay local; optional <handoff to=\"claude\"> only when Claude is an enabled peer head." },
