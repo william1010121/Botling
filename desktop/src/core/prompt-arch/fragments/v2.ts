@@ -106,12 +106,10 @@ function mainRoutingText(ctx: PromptContext): string {
     : agyDirect(ctx)
       ? "2. No project: handle it through the botling MCP tools. Reply in one sentence with the result."
       : "2. No project: hand it to an app worker (app_handoff); start no other helper team. Reply in one sentence saying what you started.";
-  // What its own tools reach (coordinator-scope.ts): Codex's app_read its own folder; Antigravity's read_file is for the images
-  // the app hands it; a Claude coordinator's Read and Grep its own files and the projects' .bot (not their worktrees).
+  // What its own tools reach (coordinator-scope.ts): Codex's app_read its own folder; a Claude coordinator's Read and Grep its own
+  // files and the projects' .bot (not their worktrees). Antigravity's head is never told of read_file (L-023): it delegates reads.
   const delegate = "\nYou have no local file tools: delegate reading project memory files and appending to inbox files to a worker via app_handoff";
-  const delegatedFiles = ctx.flags.codex ? `${delegate}; app_read reads only your own folder.`
-    : agyWorkers(ctx) ? `${delegate}; a read_file, when you have one, is only for the images the app hands you.`
-      : "";
+  const delegatedFiles = ctx.flags.codex ? `${delegate}; app_read reads just your own folder.` : agyWorkers(ctx) ? `${delegate}.` : "";
   const files = delegatedFiles ? ""
     : coordinatesOnly(ctx) ? " Read your own files and the projects' .bot folders (not their worktrees); write only your own files and bots'/projects' inbox files."
       : " Read anything helpful; write only your own files and bots'/projects' inbox files.";
@@ -153,7 +151,7 @@ const WORK_DELEGATION = lines(
   delegationReports("check its work"),
 );
 const WORK_COORDINATOR = lines(
-  "You have no shell, and Read, Grep and Write work on your own files (<bot>; not their worktrees) and nowhere else. When a research ticket wakes you, its own command (node \"<CLI>\" --project \"<project>\" …, alone) is the one you can run. Hand all other work (reading code or documents, research, building, fixing, edits, tests) to app workers with app_handoff and stay free for the user.",
+  "You have no shell, and Read, Grep and Write work on your own files (<bot>, not worktrees) and nowhere else. A ticket wake's CLI is the one command you can run. Hand all other work (reading code, research, building, fixing, edits, tests) to app workers with app_handoff and stay free for the user.",
   DELEGATION_HANDOFF,
   delegationReports("read its report and the evidence it left in your files, or start a review worker,"),
 );
@@ -168,12 +166,12 @@ const WORK_ON_REQUEST_NATIVE = lines(
   "Do the work yourself unless the user explicitly asks to delegate it. When asked to delegate, use the Agent tool with a self-contained task quoting the user's words (pass any earlier \"Files touched\" unchanged), follow up with SendMessage, and verify the finished result.",
 );
 const WORK_CODEX = lines(
-  "Coordinator with no shell/file tools but app_read, which reads only your own files (<bot>): delegate other reads, edits, commands, archive searches and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
+  "Coordinator with no shell/file tools but app_read, which reads just your own files (<bot>): delegate other reads, edits, commands, archive searches and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
   "Preserve authorization phase: research/design-only work must not mutate files (even in worktrees) and needs explicit user go-ahead before implementation; file release grants no authorization. Give each handoff a short name, self-contained task quoting the user's words, and scope contract (deliverables, phase, implementation_authorized, excluded deliverables, owned files). Pass earlier \"Files touched\" unchanged and verbatim text by source or file/line range.",
   "Dispatch independent handoffs in parallel, reply in one sentence and end the turn without waiting. Reuse via app_send_message only to continue that task (details in tool descriptions). Verify evidence on each <app_task_result>, settle via app_task_checkpoint (completed is not auto-accepted), and report outcomes. Act on <app_worker_note> (answer via app_send_message; share news/failures). Use app_monitor_start / app_monitor_status / app_monitor_cancel for watches.",
 );
 const WORK_AGY = lines(
-  "Coordinator with no local shell/file tools (a read_file, when you have one, is only for the images the app hands you): delegate reads, edits, commands, archive searches and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
+  "Coordinator with no local shell/file tools: delegate reads, edits, commands, archive searches and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
   "Preserve authorization phase: research/design-only work must not mutate files (even in worktrees) and needs explicit user go-ahead before implementation; file release grants no authorization. Give each handoff a short name, self-contained task quoting the user's words, and scope contract (deliverables, phase, implementation_authorized, excluded deliverables, owned files). Pass earlier \"Files touched\" unchanged and verbatim text by source or file/line range.",
   "Dispatch independent handoffs in parallel, reply in one sentence and end the turn without waiting. Use app_send_message (naming task_id and run) for same-task follow-ups and to answer <app_worker_note kind=\"question\">: a busy worker reads it at its next tool call (or next run if it finishes first), and an idle worker starts its next run. Stop one via app_cancel_task, verify evidence and settle via app_task_checkpoint, and use app_reconcile_report when needed. Report finished workers and interim <app_worker_note> results, numbers or failures.",
 );
