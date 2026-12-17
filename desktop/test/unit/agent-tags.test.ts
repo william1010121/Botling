@@ -29,9 +29,9 @@ describe("agent tags", () => {
   it("still takes the retired <sub-bot> and <remove-sub-bot> tags out of the reply, each one a request (none dropped)", () => {
     const parsed = parseReply('Moved to Client.\n<sub-bot name="Client" subagents="task-1, task-2">Finish the client.</sub-bot>');
     expect(parsed.body.trim()).toBe("Moved to Client.");
-    expect(parsed.requests).toEqual([{ kind: "subBot", name: "Client" }]);
+    expect(parsed.requests).toEqual([{ kind: "subBot", name: "Client", task: "Finish the client." }]);
     expect(parseReply('<sub-bot name="Client" subagent="task-1"/>').requests).toEqual([{ kind: "subBot", name: "Client" }]);
-    expect(parseReply('<sub-bot name="">no name</sub-bot>').requests).toEqual([{ kind: "subBot", name: "" }]);
+    expect(parseReply('<sub-bot name="">\n\n  no name\nmore</sub-bot>').requests).toEqual([{ kind: "subBot", name: "", task: "no name" }]);
     expect(parseReply('<remove-sub-bot name="Old"/>').requests).toEqual([{ kind: "removeSubBot", name: "Old" }]);
     expect(parseReply('`<sub-bot name="A"/>`').requests).toEqual([]);
   });
@@ -64,13 +64,13 @@ describe("the retired sub-bot tags", () => {
     return { core, bot, notices, notes, reply, profilesBefore };
   }
 
-  it("a reply with both tags (twice) gets one chat line and one note naming them, makes and closes nothing, and passes nothing on", async () => {
+  it("a reply with both tags (twice) gets one chat line and one note naming them and the task, makes and closes nothing, and passes nothing on", async () => {
     const h = fixture();
-    const left = h.reply('Moved.\n<sub-bot name="A" subagent="t1"/>\n<sub-bot name="B">task</sub-bot>\n<remove-sub-bot name="Old"/>');
+    const left = h.reply('Moved.\n<sub-bot name="A" subagent="t1"/>\n<sub-bot name="B">Fix the login page\nthen test it</sub-bot>\n<remove-sub-bot name="Old"/>');
     expect(left).toEqual([]);
     await vi.waitFor(() => expect(h.notices).toHaveLength(1));
-    expect(h.notices[0]).toBe("Sub bots were removed from Botling, so the <sub-bot> and <remove-sub-bot> tags did nothing. Start a worker for that work instead.");
-    expect(h.notes).toEqual([subBotTagRetired("<sub-bot> and <remove-sub-bot> tags")]);
+    expect(h.notices[0]).toBe("Sub bots were removed from Botling, so the <sub-bot> and <remove-sub-bot> tags (“Fix the login page”) did nothing. Start a worker for that work instead.");
+    expect(h.notes).toEqual([subBotTagRetired("<sub-bot> and <remove-sub-bot> tags (“Fix the login page”)")]);
     expect(h.notes[0]).toMatch(/^\(App: Sub bots were removed from Botling.*start a worker instead\.\)$/);
     expect(h.core.profiles).toHaveLength(h.profilesBefore);
   });

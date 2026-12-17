@@ -29,7 +29,7 @@ export type BotRequest =
    * A `<sub-bot …>` or `<remove-sub-bot …/>` tag. Sub bots were removed (2026-12-18); a bot whose session still knows the tags
    * gets one app note saying so (server/projects.ts), never silence. Parsed for one version, then the tags go (plan §6.5).
    */
-  | { kind: "subBot"; name: string }
+  | { kind: "subBot"; name: string; task?: string }
   | { kind: "removeSubBot"; name: string }
   /**
    * A bot asks to take a project or bot out of Botling (`<remove-bot name="…" path="folder"/>`), as the left column's
@@ -315,7 +315,11 @@ export function parseReply(reply: string, tags: readonly string[] = declaredTags
   requests.push(...tagged);
   // Retired tags (sub bots were removed): still taken out of the text, each one a request, so the bot hears why nothing happened.
   const retired: BotRequest[] = [];
-  take(subBotTag, ([attrs]) => { retired.unshift({ kind: "subBot", name: trimWS(attributes(attrs!).name ?? "") }); });
+  take(subBotTag, ([attrs, body]) => {
+    // Its task's first line, so the chat note says which work did not start.
+    const task = trimWS(body?.split("\n").find((text) => text.trim()) ?? "").slice(0, 200);
+    retired.unshift({ kind: "subBot", name: trimWS(attributes(attrs!).name ?? ""), ...(task ? { task } : {}) });
+  });
   requests.push(...retired);
   const removals: BotRequest[] = [];
   take(removeSubBotTag, ([double, single]) => { removals.unshift({ kind: "removeSubBot", name: trimWS(double || single || "") }); });

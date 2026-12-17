@@ -73,7 +73,8 @@ export class CoreProjects {
     const rest: BotRequest[] = [];
     // <sub-bot> and <remove-sub-bot> after sub bots were removed: one chat line and one note for the reply, never silence (CS-22).
     const retired = [...new Set(requests.flatMap((request) => (request.kind === "subBot" ? ["<sub-bot>"] : request.kind === "removeSubBot" ? ["<remove-sub-bot>"] : [])))];
-    if (retired.length) later.push(() => this.retiredSubBotTags(bot, retired));
+    const tasks = requests.flatMap((request) => (request.kind === "subBot" && request.task ? [request.task] : []));
+    if (retired.length) later.push(() => this.retiredSubBotTags(bot, retired, tasks));
     for (const request of requests) {
       if (request.kind === "newBot") { if (main || bot.id === this.host.maintainerId) later.push(() => this.host.botRequested(request.name, request.job, main ? null : bot.profile.name)); }
       else if (request.kind === "openQuestion") { if (main) later.push(() => this.host.showOpenQuestion(request.from)); }
@@ -86,9 +87,12 @@ export class CoreProjects {
     return this.newProjectRequests(bot, rest);
   }
 
-  /** A reply's retired sub-bot tags (`tags`: which ones, each once): the chat says they did nothing, and the bot hears it with its next message. */
-  private retiredSubBotTags(bot: Bot, tags: string[]): void {
-    const named = `${tags.join(" and ")} tag${tags.length > 1 ? "s" : ""}`;
+  /**
+   * A reply's retired sub-bot tags (`tags`: which ones, each once; `tasks`: each <sub-bot>'s task, first line): the chat says
+   * they did nothing, and the bot hears it with its next message.
+   */
+  private retiredSubBotTags(bot: Bot, tags: string[], tasks: string[]): void {
+    const named = `${tags.join(" and ")} tag${tags.length > 1 ? "s" : ""}${tasks.length ? ` (${tasks.map((task) => `“${task}”`).join(", ")})` : ""}`;
     bot.appNotice(`Sub bots were removed from Botling, so the ${named} did nothing. Start a worker for that work instead.`);
     bot.queueNote(subBotTagRetired(named));
     this.host.log(`${bot.profile.name}: retired ${named} tag answered`);
