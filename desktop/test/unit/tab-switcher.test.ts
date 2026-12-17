@@ -34,6 +34,6 @@ it("reserves the switcher and visible-tab shortcuts through the shared bindings"
   expect(actionForEvent(event("k"), bindings)).toBe("tabSwitcher");
   expect(actionForEvent(event("k", true), bindings)).toBe("search");
   expect(actionForEvent(event("3"), bindings)).toBe("mainTab3");
-  expect(actionForEvent(event("3", false, true), bindings)).toBe("pinnedSubBot3");
+  expect(actionForEvent(event("3", false, true), bindings)).toBeNull();
   expect(findConflict("plugin.command", "Mod+3", {})).toEqual({ kind: "shortcut", id: "mainTab3" });
 });

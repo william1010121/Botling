@@ -27,7 +27,6 @@ describe("CorePluginSide on PluginSideHost", () => {
     const removed = new Set<string>();
     const profiles: BotProfile[] = [];
     const calls = {
-      subBotReplied: vi.fn(),
       deliverInboxes: vi.fn(),
       componentsTick: vi.fn(),
       checkBot: vi.fn(),
@@ -58,7 +57,6 @@ describe("CorePluginSide on PluginSideHost", () => {
       profiles,
       removed,
       send: vi.fn(),
-      subBotReplied: calls.subBotReplied,
     });
     return { host, bots, removed, profiles, calls, state };
   }
@@ -80,14 +78,13 @@ describe("CorePluginSide on PluginSideHost", () => {
     expect(side.pluginBot("main")).toBeNull();
   });
 
-  it("a reply is told to the plugins with the bot's out id, and a sub-bot's reply goes to the host", () => {
+  it("a reply is told to the plugins with the bot's out id, a child chat's too", () => {
     const { host, calls } = sideHost();
     const side = new CorePluginSide(host);
     const child = botDouble("C1");
     (child.profile as { parent?: string }).parent = "B1";
     side.replied(child, record("hi"));
     expect(calls.replied).toHaveBeenCalledWith({ id: "out-C1", name: "Bot C1", role: "bot", awake: true }, "hi");
-    expect(calls.subBotReplied).toHaveBeenCalledWith(child);
     expect(calls.receiveBotMention).toHaveBeenCalledTimes(1);
     expect(calls.deliverInboxes).not.toHaveBeenCalled();
     expect(calls.settle).not.toHaveBeenCalled();

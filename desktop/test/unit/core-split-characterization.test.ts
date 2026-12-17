@@ -19,7 +19,7 @@ import { saveProjectRow } from "../../src/core/projects";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { SWAP_FILE } from "../../src/core/hot-swap";
 import { RESTART_FILE } from "../../src/core/restart-continuation";
-import { progressFile } from "../../src/core/sub-bots";
+import { progressFile } from "../../src/core/sub-bot-files";
 import { fixture as workerFixture, notices as workerNotices, stubTurns, OTHER, PROJECT as WORKER_PROJECT, W1, W2 } from "../agent-owner-fake";
 import { fakeCli, sleep, tempDir } from "../helpers";
 
@@ -122,7 +122,7 @@ const keys = (value: object) => Object.keys(value).sort();
 const SETTINGS_KEYS = [
   "agyAcpPath", "agyBypassPermissions", "agyPermissionSessions", "agyWorkerEffort", "agyWorkerModel", "appTheme", "botColors", "botLook", "chatAvatarSize", "chatStyle", "claudeAutoCompactWindow", "claudeBypassPermissions",
   "claudeWorkerLimit", "codexBypassPermissions", "codexConfigFile", "codexWorkers", "codexWorkersFollow", "componentEditorModel", "developerMode", "developerProject", "effectiveLanguage", "engineDefaults", "htmlMcp", "idleBots",
-  "language", "mainTabs", "pinnedBots", "pinnedSubBots", "railCollapsed", "reportTheme", "reportWriter", "resultPublishing", "rightPanelCollapsed", "rightPanelPinned", "shortcuts", "stallReminderMinutes", "subagentEffort",
+  "language", "mainTabs", "pinnedBots", "railCollapsed", "reportTheme", "reportWriter", "resultPublishing", "rightPanelCollapsed", "rightPanelPinned", "shortcuts", "stallReminderMinutes", "subagentEffort",
   "subagentHourCache", "subagentModel", "tabLayouts", "titleBar", "updateCheck",
 ];
 const settingsPick = (result: any) => ({ keys: keys(result), botLook: result.botLook, language: result.language, effectiveLanguage: result.effectiveLanguage, appTheme: result.appTheme, claudeWorkerLimit: result.claudeWorkerLimit });
@@ -238,8 +238,7 @@ const rows: Row[] = [
   { type: "card.redo", cmd: () => ({ type: "card.redo", botId: MAIN, taskId: "nope" }), err: ["not_found", "There is no card for that worker."], events: [] },
   { type: "agent.message", cmd: () => ({ type: "agent.message", botId: PROJECT, subagentId: "nope", text: "hi" }), err: ["not_found", 'There is no agent "nope".'], events: [] },
   { type: "agent.stop", cmd: () => ({ type: "agent.stop", botId: PROJECT, subagentId: "nope" }), err: ["not_found", 'There is no agent "nope".'], events: [] },
-  { type: "agent.group", cmd: () => ({ type: "agent.group", botId: PROJECT, subagentIds: ["nope"], name: "Group" }), err: GONE_AGENT, events: [] },
-  { type: "subbot.close", cmd: () => ({ type: "subbot.close", botId: PROJECT }), err: ["bad_request", "Only a sub bot can be closed."], events: [] },
+  { type: "subbot.close", cmd: () => ({ type: "subbot.close", botId: PROJECT }), err: ["bad_request", "Only a child chat (a /discuss room, a plugin's chat) can be closed."], events: [] },
   { type: "subbot.discuss", cmd: () => ({ type: "subbot.discuss", botId: MAIN }), err: ["forbidden", "A discussion room belongs to a project bot, not the main bot or Maintainer."], events: [] },
   { type: "chat.shown", cmd: () => ({ type: "chat.shown", botId: MAIN, view: "chat", tab: null }), ok: { shown: true }, events: [] },
   { type: "chat.read", cmd: () => ({ type: "chat.read", botId: MAIN }), ok: { read: true }, events: ["bot.updated"] },
@@ -423,46 +422,26 @@ describe("activate then shutdown", () => {
 // ------------------------------------------------------------------------------------------------------------------------
 // (3) sub bot life cycle
 
-describe("sub bot life cycle", () => {
-  it("is requested (made), replied to (done once), and closed (removed)", async () => {
+describe("child chat life cycle", () => {
+  it("is made (a hidden bot in its project's folder), listed, and closed (removed)", async () => {
     const h = openCore(undefined, false);
     const relays: { id: string; text: string }[] = [];
     vi.spyOn(Bot.prototype, "relay").mockImplementation(function (this: Bot, text: string) { relays.push({ id: this.id, text }); return { messageId: "m", turnId: "t" } as any; });
     const core = h.core as any;
     const parent = bots(h.core).get(PROJECT)!;
-    const notes: string[] = [];
-    vi.spyOn(parent, "queueNote").mockImplementation((text: string) => { notes.push(text); });
     const said = () => ((parent as any).records as { role: string; text: string }[]).filter((record) => record.role === "notice").map((record) => record.text);
 
-    // request -> made
-    await core.subBotRequested(parent, { name: "Docs", subagent: "", note: "Write the README" });
-    const sub = [...bots(h.core).values()].find((bot) => bot.profile.parent === PROJECT)!;
-    expect(sub).toBeTruthy();
+    // made: no first message, no progress file, nothing said in the project bot's chat
+    const id = h.core.makeSubBot(parent.profile, "Docs", "Write the README");
+    const sub = bots(h.core).get(id)!;
     expect({ name: sub.profile.name, parent: sub.profile.parent, folder: sub.profile.folder, job: sub.profile.job }).toEqual({ name: "Docs", parent: PROJECT, folder: h.folder, job: "Write the README" });
-    expect(readFileSync(progressFile(h.folder, sub.id), "utf8")).toBe("Status: working\n");
-    expect(said()).toEqual(['Made the sub bot "Docs" and gave it its first task.']);
-    expect(relays.map((r) => r.id)).toEqual([sub.id]);
-    expect(relays[0]!.text).toContain("Write the README");
+    expect(existsSync(progressFile(h.folder, sub.id))).toBe(false);
+    expect(relays).toEqual([]);
+    expect(said()).toEqual([]);
     expect(h.core.snapshot().bots.map((bot) => bot.name)).toEqual(["Main bot", "botling", "Docs", "Maintainer"]);
-    expect(core.profiles.some((profile: any) => profile.id === sub.id)).toBe(true);
-    expect([...core.subBotsReported]).toEqual([]);
-
-    // refusals: said in the chat, never silent
-    await core.subBotRequested(parent, { name: "Empty", subagent: "", note: "   " });
-    await core.subBotRequested(sub, { name: "Nested", subagent: "", note: "x" });
-    await core.subBotRequested(h.core.mainBot()!, { name: "FromMain", subagent: "", note: "x" });
-    expect(said().slice(1)).toEqual(["No sub bot was made: it needs a task (the words inside the tag) or a subagent to move."]);
-    expect(notes).toEqual(["(App: No sub bot was made: it needs a task (the words inside the tag) or a subagent to move.)"]);
-    expect(core.profiles.filter((profile: any) => profile.parent).map((profile: any) => profile.name)).toEqual(["Docs"]);
-
-    // replied: not done yet, then done, told once
-    core.subBotReplied(sub);
-    expect(said()).toHaveLength(2);
-    writeFileSync(progressFile(h.folder, sub.id), "Status: done\nall shipped\n");
-    core.subBotReplied(sub);
-    core.subBotReplied(sub);
-    expect(said().slice(2)).toEqual([`The sub bot "Docs" finished its job. Progress file: ${progressFile(h.folder, sub.id)}`]);
-    expect([...core.subBotsReported]).toEqual([sub.id]);
+    // A second one of the same name is numbered; no name is "Chat".
+    expect(bots(h.core).get(h.core.makeSubBot(parent.profile, "docs", "again"))!.profile.name).toBe("docs 2");
+    expect(bots(h.core).get(h.core.makeSubBot(parent.profile, "  ", "nameless"))!.profile.name).toBe("Chat");
 
     // close
     const mark = h.out.length;
@@ -470,21 +449,8 @@ describe("sub bot life cycle", () => {
     expect(bots(h.core).has(sub.id)).toBe(false);
     expect(core.profiles.some((profile: any) => profile.id === sub.id)).toBe(false);
     expect(eventsOf(h.out.slice(mark)).map((event) => event.type)).toContain("bot.removed");
-    expect(said().at(-1)).toMatch(/^Closed the sub bot "Docs"/);
+    expect(said().at(-1)).toBe('Closed the chat "Docs". It owned no agents.');
     await expect(handle(h.core, { type: "subbot.close", botId: sub.id })).rejects.toMatchObject({ code: "not_found" });
-  });
-
-  it("a project bot closes its own sub bot by name, whatever the case", async () => {
-    const h = openCore();
-    vi.spyOn(Bot.prototype, "relay").mockImplementation((() => ({ messageId: "m", turnId: "t" })) as never);
-    const core = h.core as any;
-    const parent = bots(h.core).get(PROJECT)!;
-    await core.subBotRequested(parent, { name: "Docs", subagent: "", note: "Write it" });
-    expect(core.profiles.filter((profile: any) => profile.parent)).toHaveLength(1);
-    await core.removeSubBotRequested(parent, { name: "dOCS" });
-    expect(core.profiles.filter((profile: any) => profile.parent)).toHaveLength(0);
-    await core.removeSubBotRequested(parent, { name: "Docs" });
-    expect(((parent as any).records as { role: string; text: string }[]).filter((r) => r.role === "notice").at(-1)!.text).toBe('No sub bot was removed: you have no sub bot named "Docs".');
   });
 });
 
@@ -501,7 +467,8 @@ describe("agent move", () => {
 
     // all or none: the host refuses the second worker, so the first one's new owner is taken back
     f.host.refuseOwner.add(W2);
-    await expect(f.core.groupAgents(WORKER_PROJECT, [W1, W2], { kind: "bot", botId: OTHER })).rejects.toMatchObject({ code: "conflict", message: expect.stringMatching(/^It was not moved: .*its report is being handed over right now/) });
+    const both = [W1, W2].map((id) => f.registry.byNative(WORKER_PROJECT, "codex", id)!);
+    await expect(core.moveOwners(both, { kind: "bot", botId: OTHER }, {})).rejects.toMatchObject({ code: "conflict", message: expect.stringMatching(/^It was not moved: .*its report is being handed over right now/) });
     expect(f.host.owners.get(W1) ?? null).toBeNull();
     expect(f.registry.byNative(WORKER_PROJECT, "codex", W1)!.owner.botId).toBe(WORKER_PROJECT);
     expect(f.registry.pendingMoves).toEqual([]);

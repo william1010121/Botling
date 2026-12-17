@@ -108,7 +108,6 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "agent.move": manage,
   "agent.stop": manage,
   "card.redo": manage,
-  "agent.group": manage,
   "subbot.close": manage,
   "subbot.discuss": manage,
   "subagent.settle": manage,

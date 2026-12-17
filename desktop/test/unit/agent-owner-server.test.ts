@@ -94,9 +94,8 @@ describe.each(["codex", "agy", "claude"] as const)("a worker hosted by a %s bot,
   it("a host that refuses the owner change leaves the move undone", async () => {
     const f = open();
     f.host.refuseOwner.add(W1);
-    await expect(f.core.moveAgent(PROJECT, W1, { kind: "newSubBot", name: "API" })).rejects.toThrow(/being handed over/);
+    await expect(f.core.moveAgent(PROJECT, W1, { kind: "bot", botId: OTHER })).rejects.toThrow(/being handed over/);
     expect(f.registry.byNative(PROJECT, engine, W1)!.owner.botId).toBe(PROJECT);
-    expect([...f.bots.values()].filter((bot) => bot.profile.parent)).toHaveLength(0);
     expect(f.registry.pendingMoves).toEqual([]);
   });
 

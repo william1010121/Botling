@@ -52,7 +52,7 @@ export interface SlotEntry {
 
 export interface PromptInput {
   profile: Pick<BotProfile, "name" | "role" | "folder" | "memoryPath" | "job"> & { instructions?: string | null; id?: string; parent?: string | null };
-  /** A sub bot: its project bot's name, for what its prompt says about who it reports to. */
+  /** A child chat (a /discuss room, a plugin tab's bot, a plugin's `bots.create` bot): its project bot's name, for its <bot> facts. */
   parentName?: string | null;
   results?: ResultPublishing;
   language?: AppLanguage;
@@ -78,7 +78,7 @@ export interface BotPrompts {
 }
 
 /** What `desktopPrompts` is given about the bot (the app's own layer on top of `botPrompts`). */
-export type DesktopProfile = Pick<BotProfile, "role"> & Partial<Pick<BotProfile, "folder" | "id" | "parent" | "instructionsFile" | "plugin">> & {
+export type DesktopProfile = Pick<BotProfile, "role"> & Partial<Pick<BotProfile, "folder" | "id" | "parent" | "instructionsFile" | "plugin" | "ephemeral">> & {
   delegation?: string | null;
   /** M8b: the skills (folder names the app found) only this bot is given besides the common set; told last in a v2 text (special-skills.ts). */
   specialSkills?: readonly string[];
@@ -110,7 +110,7 @@ export interface PromptFlags {
   codex: boolean;
   agy: boolean;
   claude: boolean;
-  /** The bot is the main bot / a sub bot. */
+  /** The bot is the main bot / a child chat (`profile.parent`). */
   main: boolean;
   sub: boolean;
   /** The app worktree the session stands in (never the main bot's, never the project folder itself). */

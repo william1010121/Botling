@@ -1,4 +1,4 @@
-// The workers badge's menu as the window really paints it, beside the Sub bots menu in the same row and above the
+// The workers badge's menu as the window really paints it, in the switch bar's row and above the
 // native chat's placeholder (#chat-frame: an opaque, positioned div that holds the chat's snapshot while a shell
 // overlay is open). Static markup of the real components and the built stylesheet, laid out in an offscreen Electron
 // window that is never shown (no focus, no dock icon): the menu must have a size, sit in the window, and be what a
@@ -11,9 +11,7 @@ import { pathToFileURL } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import type { BotView, SubagentRowView, WaitingView } from "../../src/contract";
-import { SubBotNav } from "../../src/renderer/SubBotNav";
-import { headerNav } from "../../src/renderer/sub-bot-nav";
+import type { BotView, SubagentRowView } from "../../src/contract";
 import { WorkersBadge, WorkersMenu } from "../../src/renderer/Workers";
 import { desktop } from "../helpers";
 
@@ -31,18 +29,16 @@ const math: BotView = { id: "m", name: "Math", role: "manager", avatar: "square"
   subagentRows: [worker("w1", "Fix the API"), worker("w2", "Write the docs"), worker("w3", "Run the tests")] };
 const sub = (id: string, name: string): BotView => ({ ...math, id, name, role: "bot", parent: "m", job: `${name} job`, subagentRows: [] });
 const bots = [math, sub("r", "Release"), sub("n", "Nightly")];
-const none: WaitingView = { items: [], doing: {} };
 
 // The header row and the chat placeholder as App.tsx draws them for a native chat (checked against its source below).
 const page = (css: string) => {
   const draw = (element: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(element);
   const badge = draw(createElement(WorkersBadge, { bot: math, bots, seen: new Set<string>(), on: true, onClick() {} }));
   const menu = draw(createElement(WorkersMenu, { bot: math, bots, onOpen() {}, onClose() {} }));
-  const subBots = draw(createElement(SubBotNav, { nav: headerNav(math, bots, none, now), open: true, onOpenChange() {}, onOpen() {}, keys: { menu: "⌘⇧S", back: "⌘[", forward: "⌘]" } }));
   return `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="${pathToFileURL(css)}"></head>
 <body style="margin:0"><div style="display:flex;height:100vh"><section class="chat-pane"><div class="chat-column">
 <header class="chat-header drag"><span class="chat-title">Math</span></header>
-<div class="board-switch-bar"><span class="workers-badge-slot">${badge}${menu}</span><div class="board-switch-left">${subBots}</div>
+<div class="board-switch-bar"><span class="workers-badge-slot">${badge}${menu}</span><div class="board-switch-left"></div>
 <div class="board-switch" role="group" aria-label="Chat views"><button type="button" aria-pressed="true">Chat</button></div></div>
 <div id="chat-frame" aria-label="Chat" style="position:relative;overflow:hidden"></div>
 </div></section></div></body></html>`;
@@ -52,7 +48,7 @@ const page = (css: string) => {
 const probe = `(async () => {
   await Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {})));
   const out = {};
-  for (const [name, selector, rows] of [["workers", ".wk-menu", ".wk-row, .wk-owner"], ["subBots", ".sbn-menu", "button"]]) {
+  for (const [name, selector, rows] of [["workers", ".wk-menu", ".wk-row, .wk-owner"]]) {
     const menu = document.querySelector(selector);
     if (!menu) { out[name] = null; continue; }
     const box = menu.getBoundingClientRect(), style = getComputedStyle(menu);
@@ -82,7 +78,7 @@ app.whenReady().then(async () => {
 });`;
 
 type Menu = { box: { x: number; y: number; width: number; height: number }; opacity: string; visibility: string; display: string; hits: { text: string; inMenu: boolean; hit: string | null }[] };
-type Layout = { workers: Menu | null; subBots: Menu | null; viewport: { width: number; height: number } };
+type Layout = { workers: Menu | null; viewport: { width: number; height: number } };
 
 const dir = mkdtempSync(join(tmpdir(), "botling-workers-layout-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -103,14 +99,10 @@ function layout(): Layout {
 
 // Electron needs a display on Linux; the CI's macOS job runs this.
 describe.runIf(process.platform === "darwin" || !!process.env.DISPLAY)("the workers menu as painted (offscreen window)", () => {
-  it("is drawn with its rows above the native chat's placeholder, like the Sub bots menu beside it", () => {
+  it("is drawn with its rows above the native chat's placeholder", () => {
     const result = layout();
-    const workers = result.workers!, subBots = result.subBots!;
+    const workers = result.workers!;
     expect(workers, "the workers menu is in the page").toBeTruthy();
-    expect(subBots, "the Sub bots menu is in the page").toBeTruthy();
-    // The control: the Sub bots menu in the same row is what its rows hit.
-    expect(subBots.hits.length).toBeGreaterThan(0);
-    expect(subBots.hits.every((hit) => hit.inMenu), JSON.stringify(subBots.hits)).toBe(true);
     // A real box, inside the window, not faded or hidden.
     expect(workers.box.width).toBeGreaterThan(200);
     expect(workers.box.height).toBeGreaterThan(60);

@@ -13,7 +13,7 @@ import { INDEX_FORMAT } from "./subagent-store";
 import { readHeads, type Engine } from "../heads";
 import { readSubagent } from "../subagents";
 import { fromSwiftDate } from "./records";
-import { safeToken } from "../sub-bots";
+import { safeToken } from "../sub-bot-files";
 import { AGENTS_FORMAT, TERMINAL_STATES, agentEngine, agentId, hostKind, isDetached, recordHostKind, stateFor, type AgentRecord, type AgentsFile, type HostFacts } from "../agent-registry";
 import type { BotProfile } from "./workspace";
 

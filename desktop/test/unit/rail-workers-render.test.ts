@@ -48,7 +48,7 @@ describe("the worker list as drawn", () => {
     expect(out).toContain(">3 more<");
     expect(out.indexOf("Pack dmg")).toBeLessThan(out.indexOf("Fix scrolling"));
     expect(out).toContain('<span class="rail-wk-tag" data-sub-bot="rel"><span class="rail-wk-subface" aria-hidden="true">R</span>Release</span><span class="rail-wk-state">Failed</span>');
-    expect(out).toContain("of the sub bot Release");
+    expect(out).toContain("of the chat Release");
   });
   it("in Traditional Chinese", () => {
     const out = draw("zh-Hant");

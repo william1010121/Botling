@@ -365,6 +365,20 @@
    "loadingModels": "Loading models from the engine…",
    "noCatalog": "Models have not been loaded.",
    "noEffort": "This model has no effort setting; the engine ignores it.",
+   "effortInModel": [
+    [
+     [
+      "Alpha"
+     ],
+     "This model sets its own effort (Alpha); choose another model to change it."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "This model sets its own effort (a {n} $& b {name}); choose another model to change it."
+    ]
+   ],
    "noModels": "No models returned",
    "modelSource": [
     [
@@ -603,6 +617,20 @@
    "loadingModels": "正在向引擎載入模型…",
    "noCatalog": "尚未載入模型。",
    "noEffort": "此模型沒有思考強度設定，引擎會略過它。",
+   "effortInModel": [
+    [
+     [
+      "Alpha"
+     ],
+     "此模型自帶思考強度（Alpha）；要改請換模型。"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "此模型自帶思考強度（a {n} $& b {name}）；要改請換模型。"
+    ]
+   ],
    "noModels": "引擎未傳回模型",
    "modelSource": [
     [
@@ -841,6 +869,20 @@
    "loadingModels": "Loading models from the engine…",
    "noCatalog": "Models have not been loaded.",
    "noEffort": "This model has no effort setting; the engine ignores it.",
+   "effortInModel": [
+    [
+     [
+      "Alpha"
+     ],
+     "This model sets its own effort (Alpha); choose another model to change it."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "This model sets its own effort (a {n} $& b {name}); choose another model to change it."
+    ]
+   ],
    "noModels": "No models returned",
    "modelSource": [
     [
@@ -1079,6 +1121,20 @@
    "loadingModels": "Loading models from the engine…",
    "noCatalog": "Models have not been loaded.",
    "noEffort": "This model has no effort setting; the engine ignores it.",
+   "effortInModel": [
+    [
+     [
+      "Alpha"
+     ],
+     "This model sets its own effort (Alpha); choose another model to change it."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "This model sets its own effort (a {n} $& b {name}); choose another model to change it."
+    ]
+   ],
    "noModels": "No models returned",
    "modelSource": [
     [
@@ -1155,7 +1211,6 @@
    "browser": "Browser",
    "routines": "Routines",
    "engines": "Engines",
-   "subBots": "Sub bots",
    "workersToday": "Workers",
    "botCard": "Bot card",
    "chatStyle": "Chat style",
@@ -1235,7 +1290,6 @@
    "browser": "瀏覽器",
    "routines": "排程",
    "engines": "引擎",
-   "subBots": "子 bot",
    "workersToday": "Workers",
    "botCard": "Bot 卡",
    "chatStyle": "聊天樣式",
@@ -1315,7 +1369,6 @@
    "browser": "Browser",
    "routines": "Routines",
    "engines": "Engines",
-   "subBots": "Sub bots",
    "workersToday": "Workers",
    "botCard": "Bot card",
    "chatStyle": "Chat style",
@@ -1395,7 +1448,6 @@
    "browser": "Browser",
    "routines": "Routines",
    "engines": "Engines",
-   "subBots": "Sub bots",
    "workersToday": "Workers",
    "botCard": "Bot card",
    "chatStyle": "Chat style",
@@ -1423,7 +1475,7 @@
  },
  "discuss": {
   "en": {
-   "about": "Open a throw-away discussion room (a sub bot); on leaving, you choose to keep or delete its files",
+   "about": "Open a throw-away discussion room (a chat inside this project); on leaving, you choose to keep or delete its files",
    "closeTitle": [
     [
      [
@@ -1447,7 +1499,7 @@
    "notDeleted": "The discussion is closed, but some of its files could not be deleted."
   },
   "zh-Hant": {
-   "about": "開一個用完即丟的討論室（子 bot），離開時可選擇保留或刪除它的檔案",
+   "about": "開一個用完即丟的討論室（這個專案裡的聊天室），離開時可選擇保留或刪除它的檔案",
    "closeTitle": [
     [
      [
@@ -1471,7 +1523,7 @@
    "notDeleted": "討論已關閉，但有些檔案沒能刪除。"
   },
   "null": {
-   "about": "Open a throw-away discussion room (a sub bot); on leaving, you choose to keep or delete its files",
+   "about": "Open a throw-away discussion room (a chat inside this project); on leaving, you choose to keep or delete its files",
    "closeTitle": [
     [
      [
@@ -1495,7 +1547,7 @@
    "notDeleted": "The discussion is closed, but some of its files could not be deleted."
   },
   "fr": {
-   "about": "Open a throw-away discussion room (a sub bot); on leaving, you choose to keep or delete its files",
+   "about": "Open a throw-away discussion room (a chat inside this project); on leaving, you choose to keep or delete its files",
    "closeTitle": [
     [
      [

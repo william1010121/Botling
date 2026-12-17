@@ -1,21 +1,19 @@
 // /discuss, the renderer half: the app's own / row (only under a project bot), the @ menu leaving a room out, running it (select the
-// returned room), and the leave dialog (keep or delete the room's files; an ordinary sub bot's dialog is untouched). Pure logic and
+// returned room), and the leave dialog (keep or delete the room's files; an ordinary child chat gets the plain close dialog). Pure logic and
 // static markup: nothing opens a window.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { MAINTAINER_BOT_ID, type BotView, type PluginsView, type WaitingView } from "../../src/contract";
+import { MAINTAINER_BOT_ID, type BotView, type PluginsView } from "../../src/contract";
 import { RequestFailed } from "../../src/renderer/client";
 import { canDiscuss, closeDialogProps, closeSubBotRoom, confirmClose, DISCUSS_COMMAND, isDiscussPick, runDiscuss, runIfDiscuss } from "../../src/renderer/discuss";
 import { CloseDialogBody, DiscussionClose } from "../../src/renderer/DiscussionDialog";
 import { discussWords } from "../../src/renderer/discuss-text";
-import { SubBotPicker } from "../../src/renderer/SubBotNav";
 import { parseCssRules } from "../helpers/css-rules";
 import { chatState, mentionNames } from "../../src/renderer/payload";
 import { CloseSubBotDialog } from "../../src/renderer/Rail";
-import { headerNav, subBotRow } from "../../src/renderer/sub-bot-nav";
 
 const project: BotView = { id: "P", name: "blog", role: "manager", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
 const main: BotView = { ...project, id: "M", name: "Main bot", role: "main" };
@@ -84,9 +82,11 @@ describe("the @ menu", () => {
     expect(result.mentions).toEqual(["Main bot"]);
     expect(result.allMentions).toEqual(["Main bot", "deployer"]);
   });
-  it("does not let a room's name make another bot's name read as a path", () => {
+  it("never offers a child chat; a plugin's or tab's chat offers the left column, a /discuss room nothing", () => {
     const twin: BotView = { ...sub, id: "S2", name: "Discuss" };
-    expect(mentionNames(own, [project, own, room, twin]).allMentions).toEqual(["blog", "Discuss"]);
+    expect(mentionNames(own, [project, own, room, twin]).allMentions).toEqual(["blog"]);
+    expect(mentionNames(sub, [project, own, sub, room]).allMentions).toEqual(["blog", "news"]);
+    expect(mentionNames(room, [project, own, sub, room]).allMentions).toEqual([]);
   });
 });
 
@@ -216,14 +216,14 @@ describe("leaving a room", () => {
     expect(buttons[0]!.props.autoFocus).toBe(true);
     expect(renderToStaticMarkup(createElement("div", null, tree))).toContain("go back to the bot that runs them");
   });
-  it("is what the sub bot dialog shows for a room; an ordinary sub bot's dialog is exactly as before", () => {
+  it("is what the close dialog shows for a room; an ordinary child chat gets the plain one", () => {
     const ordinary = renderToStaticMarkup(createElement(CloseSubBotDialog, { name: "Client", onConfirm() {}, onCancel() {} }));
     expect(ordinary).not.toContain("data-choice");
-    expect(ordinary).toContain("Close the sub bot &quot;Client&quot;?");
+    expect(ordinary).toContain("Close the chat &quot;Client&quot;?");
     expect(ordinary).toContain("go back to the bot that runs them");
     expect(ordinary).toContain('class="dialog-cancel"');
     expect(ordinary).toContain('class="dialog-destructive"');
-    expect(ordinary).toContain(">Close sub bot</button>");
+    expect(ordinary).toContain(">Close chat</button>");
     expect(ordinary.match(/<button/g)).toHaveLength(2);
     const discussion = renderToStaticMarkup(createElement(CloseSubBotDialog, { name: "Discuss", ephemeral: true, onConfirm() {}, onCancel() {} }));
     expect(discussion).toContain('data-choice="keep"');
@@ -306,20 +306,6 @@ describe("closing a sub bot or a room", () => {
   });
 });
 
-describe("the room in the header", () => {
-  it("shows as an ordinary sub bot: the breadcrumb from its project bot, with the room in the menu rows", () => {
-    const none: WaitingView = { items: [], doing: {} };
-    const nav = headerNav(room, [project, room], none, Date.now());
-    expect(nav.kind).toBe("crumb");
-    if (nav.kind === "crumb") {
-      expect(nav.parent.id).toBe("P");
-      expect(nav.current).toMatchObject({ id: "R", name: "Discuss" });
-      expect(nav.rows.map((row) => row.id)).toEqual(["R"]);
-    }
-    expect(headerNav(project, [project, room], none, Date.now()).kind).toBe("subBots");
-  });
-});
-
 describe("the app page's wiring", () => {
   it("the close dialog is given the room flag, the page's language, and cancel and confirm as they are", () => {
     const cancel = vi.fn();
@@ -359,15 +345,5 @@ describe("the app page's wiring", () => {
       expect(runIfDiscuss(via, id, "P", h.client, h.store, onError)).toBe(false);
       expect((h.client as { request: ReturnType<typeof vi.fn> }).request).not.toHaveBeenCalled();
     }
-  });
-  it("the breadcrumb menu says Leave for a room and Archive for any other sub bot", () => {
-    expect(subBotRow(room, { items: [], doing: {} }, 0).ephemeral).toBe(true);
-    expect(subBotRow(sub, { items: [], doing: {} }, 0)).not.toHaveProperty("ephemeral");
-    const none: WaitingView = { items: [], doing: {} };
-    const menu = (current: BotView) => renderToStaticMarkup(createElement(SubBotPicker, { rows: [subBotRow(current, none, 0)], currentId: current.id, parent: project, onOpen() {}, onClose() {}, onArchive() {} }));
-    expect(menu(room)).toContain("Leave Discuss…");
-    expect(menu(room)).not.toContain("Archive Discuss…");
-    expect(menu(sub)).toContain("Archive Release…");
-    expect(menu(sub)).not.toContain("Leave Release…");
   });
 });

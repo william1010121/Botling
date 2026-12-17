@@ -13,7 +13,6 @@ import { SATELLITE_COMMANDS, SATELLITE_COMMAND_TYPES } from "./satellites";
 const id = ContractId;
 const AgentMoveTo = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("bot"), botId: BotId }),
-  z.strictObject({ kind: z.literal("newSubBot"), name: z.string().min(1).max(400), note: z.string().max(4_000).optional() }),
   z.strictObject({ kind: z.literal("back") }),
 ]);
 
@@ -244,7 +243,7 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("subagent.settle"), botId, subagentId: z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/), settled: z.boolean() }),
   /** "Move to…" (agentMoves): the bots an agent shown in `botId`'s rows can go to. */
   z.strictObject({ type: z.literal("agent.targets"), botId, subagentId: z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/) }),
-  /** Moves an agent's ownership (it keeps running where it is), or hands a Claude subagent's work to a new sub bot. */
+  /** Moves an agent's ownership (it keeps running where it is). */
   z.strictObject({ type: z.literal("agent.move"), botId, subagentId: z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/), to: AgentMoveTo, notifyAgent: z.boolean().optional() }),
   /** The owner's follow-up for an agent shown in its rows (an app-managed worker of any engine): joined into its run, its next run, or sent after its run. */
   /** `resumeRun`: a Resume of that interrupted run (its view's `resumeRun`), refused for any other run and never queued. */
@@ -254,15 +253,14 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("card.redo"), botId, taskId: z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/), note: z.string().max(4_000).optional() }),
   /** The owner stops one agent shown in its rows (no report is made). */
   z.strictObject({ type: z.literal("agent.stop"), botId, subagentId: z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/) }),
-  /** "New sub bot with these…": several agents shown in `botId`'s rows move to one new sub bot together (all or none). */
-  z.strictObject({ type: z.literal("agent.group"), botId, subagentIds: z.array(z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/)).min(1).max(20), name: z.string().min(1).max(400), note: z.string().max(4_000).optional() }),
   /**
-   * Closes a sub bot: the agents it owns go back to their host (or are stopped when that is gone), then it is removed.
-   * `deleteFiles: true` is only for a /discuss room (its view has `ephemeral`): its memory.md, note.md, routines, artifacts, attachments,
-   * instructions and progress/handoff files are deleted, its archive/ and chat archive stay. For any other sub bot it is refused (bad_request), nothing closed.
+   * Closes a child chat (a /discuss room, a plugin's chat; the wire name is from when they were called sub bots): the agents it owns go back
+   * to their host (or are stopped when that is gone), then it is removed. `deleteFiles: true` is only for a /discuss room (its view has
+   * `ephemeral`): its memory.md, note.md, routines, artifacts, attachments, instructions and progress/handoff files are deleted, its archive/
+   * and chat archive stay. For any other child chat it is refused (bad_request), nothing closed.
    */
   z.strictObject({ type: z.literal("subbot.close"), botId, deleteFiles: z.boolean().optional() }),
-  /** /discuss: a throw-away sub bot (a room named "Discuss", on the project bot's engine) under the project bot `botId`; no first message, nothing said to the project bot. Only for a project bot: refused for the main bot, Maintainer, a sub bot and a bot of its own, and for a project whose folder is missing. */
+  /** /discuss: a throw-away child chat (a room named "Discuss", on the project bot's engine) under the project bot `botId`; no first message, nothing said to the project bot. Only for a project bot: refused for the main bot, Maintainer, a child chat and a bot of its own, and for a project whose folder is missing. */
   z.strictObject({ type: z.literal("subbot.discuss"), botId }),
   /** "New bot": a bot of its own with a name and a job; it sets up its own routines (`createBot`, setUp). */
   z.strictObject({ type: z.literal("tabs.list"), owner: BotId, requestId: id }),
@@ -359,8 +357,8 @@ const BASE_COMMANDS = [
     rect: z.strictObject({ x: z.number(), y: z.number(), width: z.number().positive().max(10_000), height: z.number().positive().max(10_000) }).nullable(),
     screenshot: z.string().max(FILE_DATA_LIMIT).optional() }),
   /**
-   * 「這張不好」 on a chat chart (an html_render card's ⋯ menu): the bot is asked in its chat to redraw that chart, and a copy
-   * (its HTML, whose chat, your words) goes to the Botling project's 「圖表」 sub bot (core/server/bad-chart.ts).
+   * 「這張不好」 on a chat chart (an html_render card's ⋯ menu): the bot is asked in its chat to redraw that chart, and a case
+   * (its HTML, whose chat, your words) is filed in the developer project's .bot/artifacts/chart-cases/ (core/server/bad-chart.ts).
    */
   z.strictObject({ type: z.literal("chat.badChart"), botId, messageId: id, renderId: z.string().regex(HTML_RENDER_ID), text: z.string().max(2_000) }),
   /** Puts back a component's version from before its last change (git; 1.x's `revert`). */

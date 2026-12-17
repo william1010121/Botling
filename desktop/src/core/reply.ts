@@ -26,11 +26,10 @@ export type BotRequest =
   /** `machine` (`<new-bot name="…" machine="…">`, M5-04d): the bot is made on that machine; absent: on this one. */
   | { kind: "newBot"; name: string; job: string; machine?: string }
   /**
-   * A sub bot (`<sub-bot name="…" subagent="agent id"/>`): with `subagent`, a running subagent moved out (`note` is any words
-   * inside the tag); without it (`subagent` is ""), a new empty sub bot whose first task is `note`, on `engine` if one was named.
+   * A `<sub-bot …>` or `<remove-sub-bot …/>` tag. Sub bots were removed (2026-12-18); a bot whose session still knows the tags
+   * gets one app note saying so (server/projects.ts), never silence. Parsed for one version, then the tags go (plan §6.5).
    */
-  | { kind: "subBot"; name: string; subagent: string; note: string; engine?: string; subagents?: string[] }
-  /** A project bot removes one of its own sub bots (`<remove-sub-bot name="…"/>`), as the UI's "Close sub bot" does. */
+  | { kind: "subBot"; name: string; task?: string }
   | { kind: "removeSubBot"; name: string }
   /**
    * A bot asks to take a project or bot out of Botling (`<remove-bot name="…" path="folder"/>`), as the left column's
@@ -314,22 +313,16 @@ export function parseReply(reply: string, tags: readonly string[] = declaredTags
     tagged.unshift(kind === "new-bot" ? { kind: "newBot", name: n, job: content!, ...(where ? { machine: where } : {}) } : { kind: "component", name: n, request: content! });
   });
   requests.push(...tagged);
-  const subBots: BotRequest[] = [];
-  take(subBotTag, ([attrs, note]) => {
-    const found = attributes(attrs!);
-    // A name is needed, and either a subagent to move or a task (the words inside the tag) for a new sub bot; neither is never guessed.
-    const name = trimWS(found.name ?? ""), subagent = trimWS(found.subagent ?? ""), engine = trimWS(found.engine ?? "").toLowerCase();
-    // subagents="a,b": several of its workers pulled into one new sub bot.
-    const subagents = [...new Set((found.subagents ?? "").split(/[\s,]+/).map(trimWS).filter(Boolean))];
-    const moving = subagent || subagents.length > 0;
-    if (name && (moving || trimWS(note ?? ""))) subBots.unshift({ kind: "subBot", name, subagent, note: note ?? "", ...(!moving && engine ? { engine } : {}), ...(subagents.length ? { subagents } : {}) });
+  // Retired tags (sub bots were removed): still taken out of the text, each one a request, so the bot hears why nothing happened.
+  const retired: BotRequest[] = [];
+  take(subBotTag, ([attrs, body]) => {
+    // Its task's first line, so the chat note says which work did not start.
+    const task = trimWS(body?.split("\n").find((text) => text.trim()) ?? "").slice(0, 200);
+    retired.unshift({ kind: "subBot", name: trimWS(attributes(attrs!).name ?? ""), ...(task ? { task } : {}) });
   });
-  requests.push(...subBots);
+  requests.push(...retired);
   const removals: BotRequest[] = [];
-  take(removeSubBotTag, ([double, single]) => {
-    const name = trimWS(double || single || "");
-    if (name) removals.unshift({ kind: "removeSubBot", name });
-  });
+  take(removeSubBotTag, ([double, single]) => { removals.unshift({ kind: "removeSubBot", name: trimWS(double || single || "") }); });
   take(removeBotTag, ([attrs]) => {
     const found = attributes(attrs!);
     const name = trimWS(found.name ?? ""), path = trimWS(found.path ?? "");
@@ -436,8 +429,8 @@ export function unsupportedRequest(request: BotRequest): string {
     case "folder": return "access to another folder";
     case "install": return "installing a plugin";
     case "newBot": return `a new bot ("${request.name}")`;
-    case "subBot": return `a sub bot ("${request.name}"): this bot cannot make one here, so nothing was moved`;
-    case "removeSubBot": return `removing the sub bot "${request.name}"`;
+    case "subBot": return `a sub bot ("${request.name}"): sub bots were removed, so nothing was made or moved`;
+    case "removeSubBot": return `removing the sub bot "${request.name}": sub bots were removed`;
     case "removeBot": return `removing the bot "${request.name}"`;
     case "agentMessage": return `a message to the agent "${request.to}"`;
     case "agentStop": return `stopping the agent "${request.to}"`;

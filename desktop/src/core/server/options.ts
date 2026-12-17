@@ -84,8 +84,6 @@ export interface CoreOptions {
   componentScanMs?: number;
   /** Bots' memory files are watched for what waits on you; this is how often they are looked at anyway (0: never; chat changes always look; default 60 s). */
   waitingScanMs?: number;
-  /** How long the sub-bot hand-off waits for the subagent to end before it stops the turn (tests shorten it). */
-  subBotWaitMs?: number;
   /** The plugin host (null: plugins' program parts do not run) and how secrets are sealed. */
   /** `builtIns`: the plugins shipped with the app (out/builtin-plugins; none when left out). */
   plugins?: { node: HostCommand | null; hostScript: string; sealer: Sealer | null; boundSecrets?: boolean; timing?: HostTiming; builtIns?: string | null } | null;

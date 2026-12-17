@@ -74,6 +74,7 @@ export interface AgentRecord {
     report: { run: number; delivered: boolean } | null;
   };
   ownerView: { settledAt: number | null; unsettledAt: number | null };
+  /** Old records only (kept as read, or carried over by the agent-store migration): the sub bot that took over its work by the removed sub-bot hand-off. */
   succeededBy?: { kind: "subBot" | "owner"; botId: string };
   createdAt: number; updatedAt: number; endedAt: number | null;
   rev: number;
@@ -387,14 +388,6 @@ export class AgentRegistry {
     this.save(true);
   }
 
-  /** The target named after the intent was written (a new sub bot made for it). */
-  retarget(moveId: string, to: BotRef): void {
-    const move = this.moves.find((candidate) => candidate.id === moveId);
-    if (!move) return;
-    move.to = { ...move.to, owner: { ...to } };
-    this.save(true);
-  }
-
   setPhase(id: string, phase: MoveIntent["phase"]): void {
     const move = this.moves.find((candidate) => candidate.id === id);
     if (!move || move.phase === phase) return;
@@ -509,16 +502,6 @@ export class AgentRegistry {
     record.rev++;
     this.save(true);
     return taken;
-  }
-
-  /** The sub-bot hand-off made a sub bot that continues this agent's work. */
-  succeed(hostBotId: string, nativeId: string, by: { kind: "subBot" | "owner"; botId: string }, handoffFile?: string): void {
-    const record = this.byHostBot(hostBotId, nativeId);
-    if (!record) return;
-    record.succeededBy = { ...by };
-    if (handoffFile) record.summary = { ...record.summary, handoffFile };
-    record.rev++;
-    this.save(true);
   }
 
   /**

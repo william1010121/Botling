@@ -19,10 +19,8 @@ export function useRailDialogs() {
   /** A subagent row's "⋯" menu: the bot whose row it is, the row, and where it opens. */
   const [agentMenu, setAgentMenu] = useState<{ botId: string; row: SubagentRowView; x: number; y: number } | null>(null);
   const [removing, setRemoving] = useState<BotView | null>(null);
-  /** A sub bot row's "⋯" menu, the sub bot being asked about before it is closed, and the worker rows picked for one new sub bot. */
+  /** A child chat row's "⋯" menu, and the child chat being asked about before it is closed. */
   const [subBotMenu, setSubBotMenu] = useState<{ botId: string; x: number; y: number } | null>(null);
   const [closingSubBot, setClosingSubBot] = useState<BotView | null>(null);
-  const [picking, setPicking] = useState<{ botId: string; ids: string[] } | null>(null);
-  return { makingBot, setMakingBot, creating, setCreating, menu, setMenu, agentMenu, setAgentMenu, removing, setRemoving, subBotMenu, setSubBotMenu, closingSubBot, setClosingSubBot, picking,
-    setPicking };
+  return { makingBot, setMakingBot, creating, setCreating, menu, setMenu, agentMenu, setAgentMenu, removing, setRemoving, subBotMenu, setSubBotMenu, closingSubBot, setClosingSubBot };
 }

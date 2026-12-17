@@ -9,9 +9,7 @@
 const DIGITS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 export type MainTabShortcut = `mainTab${(typeof DIGITS)[number]}`;
 
-/** ⌘⌥1–9: the pinned sub bots of the project bot on screen, in their pinned order. */
-export type PinnedSubBotShortcut = `pinnedSubBot${(typeof DIGITS)[number]}`;
-export type ShortcutId = "search" | "tabSwitcher" | MainTabShortcut | "settings" | "subBots" | "roomBack" | "roomForward" | PinnedSubBotShortcut | "toggleSidebar" | "toggleRightPanel" | "toggleWorkers" | "toggleBrowser" | "reload" | "forceReload" | "reloadChat";
+export type ShortcutId = "search" | "tabSwitcher" | MainTabShortcut | "settings" | "roomBack" | "roomForward" | "toggleSidebar" | "toggleRightPanel" | "toggleWorkers" | "toggleBrowser" | "reload" | "forceReload" | "reloadChat";
 export type ShortcutGroup = "navigation" | "panels" | "view";
 export interface ShortcutDef { id: ShortcutId; group: ShortcutGroup; default: string }
 /** Every key the app handles itself and lets you change. Order is the order on the Settings page. */
@@ -20,12 +18,9 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "tabSwitcher", group: "navigation", default: "Mod+K" },
   ...DIGITS.map((n): ShortcutDef => ({ id: `mainTab${n}`, group: "navigation", default: `Mod+${n}` })),
   { id: "settings", group: "navigation", default: "Mod+," },
-  // Navigation v5: the Sub bots menu, and back / forward between a project bot and its sub bot.
-  { id: "subBots", group: "navigation", default: "Mod+Shift+S" },
+  // Back / forward between a project bot and its child chat (a /discuss room, a plugin's chat).
   { id: "roomBack", group: "navigation", default: "Mod+[" },
   { id: "roomForward", group: "navigation", default: "Mod+]" },
-  // Mod+Alt, not Mod+Shift as first designed: macOS takes Cmd+Shift+3/4/5 for screenshots before the app sees them.
-  ...DIGITS.map((n): ShortcutDef => ({ id: `pinnedSubBot${n}`, group: "navigation", default: `Mod+Alt+${n}` })),
   { id: "toggleSidebar", group: "panels", default: "Ctrl+Cmd+S" },
   { id: "toggleRightPanel", group: "panels", default: "Ctrl+Cmd+I" },
   { id: "toggleWorkers", group: "panels", default: "Mod+Shift+W" },

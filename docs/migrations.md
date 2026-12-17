@@ -147,3 +147,22 @@ is no longer read, so the row loads as a plain sub bot (it is kept on disk). A p
 no longer read either; the line shows as a plain notice with its own text. The cleanup that removed ended workflows
 is gone. A Codex coordinator thread stamped with the project Workflow tool inventory is not resumed: a new thread
 starts and the old id stays in `.previous-threads`.
+
+## Retired sub bots (2026-12-18)
+
+Sub bots were removed: the Sub bots menu, ⌘⇧S, ⌘⌥1–9 and pinning, the `<sub-bot>` and `<remove-sub-bot>` reply
+tags (an old one is answered with one app note), and moving workers into a new sub bot are gone. Child chats stay:
+`/discuss` rooms, plugin chats (`bots.create` with a parent) and tab bots, with their rows, folders and close command.
+At each start, `retireSubBots` (`desktop/src/core/retired-sub-bots.ts`) looks at `projects.json` for a row with a
+`parent` and no `tab`, `ephemeral: true` or `plugin`, which is a sub bot made the old way. Nothing is deleted: the row
+gets `retired` (the date) and stays on disk, and a row with `retired` is no longer loaded. Each such sub bot is also
+copied out once, read-only, into `<project>/.bot/artifacts/retired-sub-bots/<name>/`: `chat.md` (its chat, read from
+the chat store without changing it), copies of `memory.md`, `note.md`, `progress.md`, `routines.cron` and
+`scheduled-routines.json`, and an `INDEX.md` that links its `artifacts/` and `archive/` folders where they are (not
+copied), flags a `progress.md` that still said it was in progress, and says its routines no longer run. Files are
+written only when absent, links are never followed and the destination folder must not be a link. When the copy is
+complete the row gets `retiredExport` (the folder, relative to the project), and later starts skip it; a copy that
+could not finish is tried again at the next start. Its files under `.bot/sub-bots/<id>/` and its handoff folder stay
+where they were. To bring one back, delete `retired` from its row and keep `retiredExport` (deleting both only retires and copies it
+again at the next start), or run a build from before this change; it loads as a child chat again, though the app no
+longer offers anything to make or pin one.

@@ -17,6 +17,4 @@ export const WAKE_NOTE_KINDS = {
   reactionsIntroNote: "wake.reactions",
   historicalChatNote: "wake.recent-chat",
   recentChatNote: "wake.recent-chat",
-  handingOver: "wake.subbots",
-  subBotsNote: "wake.subbots",
 } as const;

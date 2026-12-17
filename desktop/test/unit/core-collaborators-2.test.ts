@@ -58,10 +58,8 @@ describe("CoreProjects on ProjectsHost", () => {
       options: { dataDir } as ProjectsHost["options"],
       profiles,
       removeBotRequested: vi.fn(),
-      removeSubBotRequested: vi.fn(async () => undefined),
       seedEngineDefaults: calls.seed,
       showOpenQuestion: vi.fn(),
-      subBotRequested: vi.fn(async () => undefined),
     };
     return { host, calls };
   }
@@ -122,12 +120,9 @@ describe("CoreAgents on AgentsHost", () => {
       bots,
       log: vi.fn(),
       maintainerId: "maintainer",
-      makeSubBot: vi.fn(),
       options: { dataDir: "/nowhere" } as AgentsHost["options"],
       profiles,
-      removeBot: vi.fn(async () => ({ removed: true })),
       removed: new Set<string>(),
-      subBotRequested: vi.fn(async () => undefined),
     };
     return { host, state };
   }

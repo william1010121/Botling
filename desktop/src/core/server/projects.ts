@@ -1,6 +1,6 @@
 // M7-S62: `CoreProjects` cut out of `Core` (core/server.ts). The project list: add a project, the bot requests about projects and the 1.x import. Same convention as `CoreWatch` (core/server/watch.ts, in its header): what it
 // borrows from `Core` is the narrow `ProjectsHost` below, used as `this.host.x`; then the members as they were in `Core`, byte for byte.
-import { appNote, NOTE_PROJECT_LIST_CHANGED, projectsAdded, projectsDeclined } from "../prompt-arch/notes";
+import { appNote, NOTE_PROJECT_LIST_CHANGED, projectsAdded, projectsDeclined, subBotTagRetired } from "../prompt-arch/notes";
 import type { Core } from "../server";
 import { ProjectFiles } from "../project-files";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -27,10 +27,8 @@ export type ProjectsHost = Readonly<Pick<Core,
   | "options"
   | "profiles"
   | "removeBotRequested"
-  | "removeSubBotRequested"
   | "seedEngineDefaults"
   | "showOpenQuestion"
-  | "subBotRequested"
 >>;
 
 export class CoreProjects {
@@ -73,17 +71,31 @@ export class CoreProjects {
     const main = bot.profile.role === "main";
     const later: (() => void)[] = [];
     const rest: BotRequest[] = [];
+    // <sub-bot> and <remove-sub-bot> after sub bots were removed: one chat line and one note for the reply, never silence (CS-22).
+    const retired = [...new Set(requests.flatMap((request) => (request.kind === "subBot" ? ["<sub-bot>"] : request.kind === "removeSubBot" ? ["<remove-sub-bot>"] : [])))];
+    const tasks = requests.flatMap((request) => (request.kind === "subBot" && request.task ? [request.task] : []));
+    if (retired.length) later.push(() => this.retiredSubBotTags(bot, retired, tasks));
     for (const request of requests) {
       if (request.kind === "newBot") { if (main || bot.id === this.host.maintainerId) later.push(() => this.host.botRequested(request.name, request.job, main ? null : bot.profile.name)); }
       else if (request.kind === "openQuestion") { if (main) later.push(() => this.host.showOpenQuestion(request.from)); }
-      else if (request.kind === "subBot") later.push(() => { void this.host.subBotRequested(bot, request); });
-      else if (request.kind === "removeSubBot") later.push(() => { void this.host.removeSubBotRequested(bot, request); });
+      else if (request.kind === "subBot" || request.kind === "removeSubBot") continue;
       else if (request.kind === "removeBot") later.push(() => this.host.removeBotRequested(bot, request));
       else if (request.kind === "agentMessage" || request.kind === "agentStop") later.push(() => { void this.host.agentTag(bot, request); });
       else rest.push(request);
     }
     if (later.length) setImmediate(() => { for (const act of later) { try { act(); } catch (error) { this.host.log(`request: ${(error as Error).message}`); } } });
     return this.newProjectRequests(bot, rest);
+  }
+
+  /**
+   * A reply's retired sub-bot tags (`tags`: which ones, each once; `tasks`: each <sub-bot>'s task, first line): the chat says
+   * they did nothing, and the bot hears it with its next message.
+   */
+  private retiredSubBotTags(bot: Bot, tags: string[], tasks: string[]): void {
+    const named = `${tags.join(" and ")} tag${tags.length > 1 ? "s" : ""}${tasks.length ? ` (${tasks.map((task) => `“${task}”`).join(", ")})` : ""}`;
+    bot.appNotice(`Sub bots were removed from Botling, so the ${named} did nothing. Start a worker for that work instead.`);
+    bot.queueNote(subBotTagRetired(named));
+    this.host.log(`${bot.profile.name}: retired ${named} tag answered`);
   }
 
   /** The main bot's <new-project> requests: found, asked about on one card (the rest are passed on). */

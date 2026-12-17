@@ -31,7 +31,7 @@ import { currentSource, runChatCard } from "../card-approval";
 import { FloatingChat, floatChatMessage, resendFloatChrome } from "../FloatingChat";
 import { focusComposer, runPluginCommand } from "../rail-parts";
 import { runIfDiscuss } from "../discuss";
-import { leaveMarks, pinnedNumber } from "../app-shared";
+import { leaveMarks } from "../app-shared";
 import { setComponentTokens } from "../../../../Web/src/component-tokens";
 
 /** The reused chat page, in a frame. */
@@ -116,7 +116,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       // The chat's menus are what the kernel slots of `botling.chat` hold (chat-slot.ts).
       plugins: chatPlugins(current.plugins),
     });
-    // Back in a project bot from its sub bot: "New while you were in Release" over what came meanwhile.
+    // Back in a project bot from its child chat: "New while you were in Release" over what came meanwhile.
     if (!current.subagent) {
       state.messages = withNewSince(state.messages, newSinceMark(leaveMarks.current[bot.id], state.messages), (id, text) => ({
         id, role: "divider", text, stamp: null, avatar: null, choices: null, chosen: null, answer: null, open: false,
@@ -365,8 +365,8 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         }
         case "shellCommand": {
           const command = String(action.command);
-          const appCommands = ["settings", "rightPanel", "botSettings", "workers", "browser", "sidebar", "search", "subBots", "roomBack", "roomForward"];
-          if (editor() && (appCommands.includes(command) || pinnedNumber(command) !== null || tabShortcutFor(command) !== null)) {
+          const appCommands = ["settings", "rightPanel", "botSettings", "workers", "browser", "sidebar", "search", "roomBack", "roomForward"];
+          if (editor() && (appCommands.includes(command) || tabShortcutFor(command) !== null)) {
             window.dispatchEvent(new CustomEvent("botling:chat-command", { detail: action.command }));
           }
           return;
@@ -534,7 +534,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           void client.request({ type: "chat.feedback", botId: chat.botId, messageId: action.messageID, text: action.text.slice(0, 20_000), images, rect }).catch(onError);
           return;
         }
-        // 「這張不好」 on a chart card: the core asks the chart's bot to redraw it and files a copy with the 「圖表」 sub bot.
+        // 「這張不好」 on a chart card: the core asks the chart's bot to redraw it and files it in the chart case library (.bot/artifacts/chart-cases/ of the developer project).
         case "badChart": {
           // The contract's own schema checks what the page sent (ids, the chart id's form, the words' length).
           const cmd = chat ? Command.safeParse({ type: "chat.badChart", botId: chat.botId, messageId: action.messageID, renderId: action.renderID, text: action.text }).data : undefined;

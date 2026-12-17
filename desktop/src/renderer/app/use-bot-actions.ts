@@ -1,11 +1,10 @@
-import { useCallback, type Dispatch, type SetStateAction } from "react";
+import { useCallback } from "react";
 import type { BotView, ResultView, SubagentRowView } from "../../contract";
 import type { Client } from "../client";
 import { confirmClose } from "../discuss";
 import { openReport } from "../report-opener";
 import { rowTarget } from "../rail-parts";
 import type { AgentMoveTo } from "../Rail";
-import { newSubBotAsk } from "../sub-bot-nav";
 import type { WorkspaceStore, WorkspaceView } from "../store";
 
 export interface BotActionsInput {
@@ -15,14 +14,13 @@ export interface BotActionsInput {
   setError: (message: string | null) => void;
   chat: WorkspaceView["chat"];
   setClosingSubBot: (bot: BotView | null) => void;
-  setSubBotsOpen: (open: boolean) => void;
   setMakingBot: (making: boolean) => void;
   setCreating: (creating: boolean) => void;
   setRemoving: (bot: BotView | null) => void;
 }
 
-/** What a click on a bot does: show its chat, add a project, close a sub bot, ask for a new one, make a bot, remove one, open a result. */
-export function useBotActions({ client, store, fail, setError, chat, setClosingSubBot, setSubBotsOpen, setMakingBot, setCreating, setRemoving }: BotActionsInput) {
+/** What a click on a bot does: show its chat, add a project, close a child chat, make a bot, remove one, open a result. */
+export function useBotActions({ client, store, fail, setError, chat, setClosingSubBot, setMakingBot, setCreating, setRemoving }: BotActionsInput) {
   /** A bot's chat again. */
   const selectBot = useCallback((botId: string) => {
     setError(null);
@@ -35,17 +33,10 @@ export function useBotActions({ client, store, fail, setError, chat, setClosingS
     void client.request({ type: "projects.pick" }).then((result) => { if (result.botId) void store.select(result.botId); }, fail);
   }, [client, store, fail]);
 
-  // "Close sub bot": its agents go back to their host; then its project bot's chat is shown again.
+  // Closing a child chat (a /discuss room, a plugin's chat): its agents go back to their host; then its project bot's chat is shown again.
   const closeSubBot = useCallback((target: BotView, deleteFiles?: boolean) => {
     void confirmClose(target, deleteFiles, { client, store, fail, setError, closeDialog: () => setClosingSubBot(null) });
   }, [client, store, fail]);
-
-  // "+ New sub bot…" (Navigation v5): only a project bot opens sub bots, so it is asked in its chat, as you would yourself.
-  const newSubBot = useCallback(async (projectId: string, name: string, purpose: string) => {
-    await client.request({ type: "chat.send", botId: projectId, text: newSubBotAsk(name, purpose) });
-    setSubBotsOpen(false);
-    if (store.getView().chat?.botId !== projectId) void store.select(projectId);
-  }, [client, store]);
 
   // "New bot": made, set up (it writes its routines and says hello), and shown.
   const createBot = useCallback((made: { name: string; job: string } | null) => {
@@ -71,7 +62,7 @@ export function useBotActions({ client, store, fail, setError, chat, setClosingS
     void client.request({ type: "result.open", botId, url: result.url })
       .then((opened) => { if (opened.previewURL) openReport(botId, opened.previewURL); }).catch(fail);
   }, [client, chat, fail]);
-  return { selectBot, addProject, closeSubBot, newSubBot, createBot, removeBot, openResult };
+  return { selectBot, addProject, closeSubBot, createBot, removeBot, openResult };
 }
 
 export interface SubagentActionsInput {
@@ -80,12 +71,10 @@ export interface SubagentActionsInput {
   fail: (failure: unknown) => void;
   setError: (message: string | null) => void;
   setAgentMenu: (menu: { botId: string; row: SubagentRowView; x: number; y: number } | null) => void;
-  picking: { botId: string; ids: string[] } | null;
-  setPicking: Dispatch<SetStateAction<{ botId: string; ids: string[] } | null>>;
 }
 
 /** A subagent's row: open it, settle it, move it, message it, stop it, pick several of a bot's rows and group them under a new sub bot. */
-export function useSubagentActions({ client, store, fail, setError, setAgentMenu, picking, setPicking }: SubagentActionsInput) {
+export function useSubagentActions({ client, store, fail, setError, setAgentMenu }: SubagentActionsInput) {
   // A subagent's row (left column or Settled): its conversation in the chat's place (its bot's chat first).
   const openSubagent = useCallback((botId: string, row: Pick<SubagentRowView, "id" | "subBot">) => {
     setError(null);
@@ -118,17 +107,5 @@ export function useSubagentActions({ client, store, fail, setError, setAgentMenu
     setError(null);
     void client.request({ type: "agent.stop", botId, subagentId: row.id }).catch(fail);
   }, [client, fail]);
-  const togglePick = useCallback((botId: string, row: SubagentRowView) => setPicking((current) => {
-    if (!current || current.botId !== botId) return { botId, ids: [row.id] };
-    return { botId, ids: current.ids.includes(row.id) ? current.ids.filter((id) => id !== row.id) : [...current.ids, row.id].slice(0, 20) };
-  }), []);
-  const groupSubagents = useCallback((botId: string, name: string) => {
-    const ids = picking?.botId === botId ? picking.ids : [];
-    if (!ids.length) return;
-    setPicking(null);
-    setError(null);
-    void client.request({ type: "agent.group", botId, subagentIds: ids, name: name.slice(0, 400) })
-      .then((result) => { void store.select(result.ownerBotId); }, fail);
-  }, [client, store, fail, picking]);
-  return { openSubagent, settleSubagent, moveSubagent, openAgentMenu, messageSubagent, stopSubagent, togglePick, groupSubagents };
+  return { openSubagent, settleSubagent, moveSubagent, openAgentMenu, messageSubagent, stopSubagent };
 }

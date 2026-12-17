@@ -1,6 +1,6 @@
 // Navigation v5, part 2: the "<owner>'s workers" badge beside the Chat / Storage switch, its menu, and the bar under a
 // worker watched in the main area. The menu lists the room's app-managed workers (Claude, Codex, Antigravity) by owner:
-// the room expanded, its parent and sibling sub bots folded to one line each. A row opens the worker in the chat's place,
+// the room expanded, its parent and sibling chats folded to one line each. A row opens the worker in the chat's place,
 // read only, the same view a left-column click opens (the chat page renders its transcript like any chat). Under it,
 // "Ask <owner>" sends your question to the owner bot as your message, never to the worker.
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -93,13 +93,13 @@ function WorkerList({ bot, bots, onOpen }: { bot: BotView; bots: BotView[]; onOp
       {folded.map((owner) => open.includes(owner.id) ? (
         <div key={owner.id}>
           <button type="button" className="wk-owner wk-unfold" aria-expanded="true" onClick={() => setOpen(open.filter((id) => id !== owner.id))}>
-            <OwnerMark bot={owner} />{owner.name}<span className="wk-mu">· {owner.parent ? "sub bot" : "project bot"}</span><span className="wk-gap" /><span className="wk-tm">▾</span>
+            <OwnerMark bot={owner} />{owner.name}<span className="wk-mu">· {owner.parent ? "chat" : "project bot"}</span><span className="wk-gap" /><span className="wk-tm">▾</span>
           </button>
           <OwnerRows owner={owner} now={now} onOpen={(row) => onOpen(owner, row)} />
         </div>
       ) : (
         <button key={owner.id} type="button" className="wk-owner wk-folded" aria-expanded="false" onClick={() => setOpen([...open, owner.id])}>
-          <OwnerMark bot={owner} />{owner.name}<span className="wk-mu">· {owner.parent ? "sub bot" : "project bot"}</span><span className="wk-gap" />
+          <OwnerMark bot={owner} />{owner.name}<span className="wk-mu">· {owner.parent ? "chat" : "project bot"}</span><span className="wk-gap" />
           {ownerSummary(workerRowsOf(owner), now).map((part) => <span key={part.tone} className={`wk-sum ${part.tone}`}>{part.text}</span>)}
           <span className="wk-tm">▸</span>
         </button>

@@ -2,11 +2,8 @@ import { useCallback, useState, type ReactNode } from "react";
 import { RequestFailed } from "./client";
 import type { LeaveMarks } from "./sub-bot-nav";
 
-/** Where you left each project bot for its sub bot (its newest line then): the chat page's "New while you were in X". */
+/** Where you left each project bot for its child chat (its newest line then): the chat page's "New while you were in X". */
 export const leaveMarks: { current: LeaveMarks } = { current: {} };
-/** ⌘⌥1–9's shortcut ids, by the number. */
-export const PINNED_KEYS = ([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => `pinnedSubBot${n}` as const);
-export const pinnedNumber = (id: string | null | undefined): number | null => { const n = /^pinnedSubBot([1-9])$/.exec(id ?? "")?.[1]; return n ? Number(n) : null; };
 
 /** What the page says when a request fails: the message of a refused request, or the failure's own text. */
 export const failureText = (failure: unknown): string => (failure instanceof RequestFailed ? failure.error.message : String((failure as Error)?.message ?? failure));

@@ -82,39 +82,34 @@ export function noSuchBotNoCard(name: string): string {
   return `(App: There is no project or bot called "${name}"; no card was shown.)`;
 }
 
-/** kind: app.sub-bot */
+/** kind: app.remove */
 export function removeAsked(name: string, folder: string): string {
   return `(App: The user now sees a card asking to remove "${name}" (${folder}). Nothing is removed until they confirm.)`;
 }
 
-/** kind: app.sub-bot */
+/** kind: app.remove */
 export function removeConfirmed(name: string, folder: string): string {
   return `(App: The user confirmed; "${name}" was removed from Botling. Its folder stays at ${folder}.)`;
 }
 
-/** kind: app.sub-bot */
+/** kind: app.remove */
 export function removeAlready(name: string): string {
   return `(App: "${name}" was already removed.)`;
 }
 
-/** kind: app.sub-bot */
+/** kind: app.remove */
 export function removeKept(name: string): string {
   return `(App: The user chose to keep "${name}"; nothing was removed.)`;
 }
 
-/** kind: app.sub-bot */
+/** kind: app.remove */
 export function noBotRemoved(why: string): string {
   return `(App: No bot was removed: ${why})`;
 }
 
-/** kind: app.sub-bot */
-export function noSubBotRemoved(why: string): string {
-  return `(App: No sub bot was removed: ${why})`;
-}
-
-/** kind: app.sub-bot */
-export function noSubBotMade(why: string): string {
-  return `(App: No sub bot was made: ${why})`;
+/** kind: app.retired-tag — a <sub-bot> or <remove-sub-bot> tag after sub bots were removed (2026-12-18); `tags` names the tags the reply had. */
+export function subBotTagRetired(tags: string): string {
+  return `(App: Sub bots were removed from Botling, so your ${tags} did nothing. For work that needs its own run, start a worker instead.)`;
 }
 
 /** kind: app.bot */
@@ -284,16 +279,6 @@ export const NOTE_COMPONENTS_SHELF = `\n(App: Also in the shared library, not yo
 export function componentMention(one: boolean, list: string, usage: string): string {
   const those = one ? "that component" : "those components";
   return `(App: With / the user names the in-chat component${one ? "" : "s"} ${list}: they mean ${those} of the app's chat. <show name="name">JSON</show> draws one; <component name="name">request</component> asks Maintainer to change one. How to use ${one ? "it" : "them"}:\n${usage})`;
-}
-
-/** kind: wake.subbots */
-export function handingOver(file: string): string {
-  return `(App: Your work is being handed to a new owner now. Stop starting new work. Write ${file} (create its folder if needed): what is done, what is left, the next steps, the files you touched, and anything the next owner must know.`;
-}
-
-/** kind: wake.subbots */
-export function subBotsNote(example: string, parent: string, lines: string): string {
-  return `(App: Your sub bots. To check how one is going, read its progress file and do not wake it; the user can also open it and talk to it directly. To give one a task or pass the user's request on, start a line of your reply with @ and its exact name, then the request: "@${example} ..."; when another bot has the same name, write its full name, @ your name / its name ("@${parent}/${example} ..."). The app delivers it and the answer shows in this chat. SendMessage and app_send_message do not reach a sub bot. If the user asks you to ask a sub bot, @ it; do not do its job yourself, and if you cannot @ it, say so instead of doing it yourself.)\n${lines}`;
 }
 
 /** kind: wake.recent-chat */
@@ -703,13 +688,12 @@ export const NOTE_KINDS = {
   projectsDeclined: "app.projects",
   ruleAsNote: "app.rule",
   appNote: "app.say",
-  noBotRemoved: "app.sub-bot",
-  noSubBotMade: "app.sub-bot",
-  noSubBotRemoved: "app.sub-bot",
-  removeAlready: "app.sub-bot",
-  removeAsked: "app.sub-bot",
-  removeConfirmed: "app.sub-bot",
-  removeKept: "app.sub-bot",
+  noBotRemoved: "app.remove",
+  removeAlready: "app.remove",
+  removeAsked: "app.remove",
+  removeConfirmed: "app.remove",
+  removeKept: "app.remove",
+  subBotTagRetired: "app.retired-tag",
   allowedAutoMode: "approval-allowed",
   allowedCodex: "approval-allowed",
   allowedCodexWorker: "approval-allowed",

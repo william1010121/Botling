@@ -450,7 +450,7 @@ export const SubagentRowView = z.strictObject({
   waitingOn: WaitingOnView.optional(),
   /** The start of what it was asked (the row's tooltip): at most `SUBAGENT_ROW_PROMPT_CHARS` from this build, up to 1,000 from an older core. */
   prompt: z.string().max(1_000),
-  /** A sub bot (a hidden bot of its own under this one): the row opens its chat, with an input box, and this is its bot id. */
+  /** A child chat (a hidden bot under this one: a /discuss room, a plugin's chat): the row opens its chat, with an input box, and this is its bot id. */
   subBot: BotId.optional(),
   /** Its agent registry id (agents.json). */
   agentId: z.string().max(40).optional(),
@@ -474,13 +474,13 @@ export type SubagentRowView = z.infer<typeof SubagentRowView>;
 
 /** "Move to…": where an agent can go (`agent.targets`), each with why it cannot, if it cannot. */
 export const AgentTargetView = z.strictObject({
-  kind: z.enum(["bot", "newSubBot", "back"]),
+  kind: z.enum(["bot", "back"]),
   botId: BotId.nullable(),
   name: z.string().max(400),
   folder: z.string().max(4_000),
   sameFolder: z.boolean(),
   disabled: z.string().max(400).nullable(),
-  mode: z.enum(["owner", "handoff"]),
+  mode: z.enum(["owner"]),
 });
 export type AgentTargetView = z.infer<typeof AgentTargetView>;
 

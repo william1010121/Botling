@@ -33,7 +33,6 @@ export type PluginSideHost = Readonly<Pick<Core,
   | "profiles"
   | "removed"
   | "send"
-  | "subBotReplied"
 >>;
 
 export class CorePluginSide {
@@ -153,7 +152,6 @@ export class CorePluginSide {
   /** A reply showed: plugins listening hear it; Maintainer's settles the component changes bots asked for. */
   replied(bot: Bot, record: ChatRecord) {
     if (record.text) this.host.plugins.replied(this.botInfo(bot), record.text);
-    if (bot.profile.parent) this.host.subBotReplied(bot);
     // A line of its reply that starts with @ and another bot's name calls that bot in (`receiveBotMention`).
     this.host.conversations.receiveBotMention(record, bot);
     // What the main bot wrote into an inbox goes to that bot now (1.x: after every main-bot reply).

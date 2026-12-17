@@ -86,48 +86,14 @@ export const PROJECT_SEARCH_DEPTH = 5;
 
 /** `BotPrompts.relayPrefix`: work the main bot passed on starts with this. */
 export const RELAY_PREFIX = "(From the main bot) ";
-/** How the first message to a sub bot starts: its project bot (not the main bot) passes the work on. */
+/** How a message the app passes on to a child chat (a /discuss room, a plugin tab's bot, a plugin's `bots.create` bot) starts. */
 export const SUB_BOT_RELAY_PREFIX = "(From your project bot) ";
-/**
- * How a bot asks the app to take a project or bot out of Botling (`<remove-bot>`), as the left column's Remove does.
- * Told to the main bot and to project bots and bots of their own; the app asks the user on a card before anything is removed.
- */
-export const REMOVE_BOT_RULE = "- When the user asks you to delete or remove a project or bot from Botling (not one of your own sub bots), end your reply with <remove-bot name=\"its exact name\" path=\"its folder\"/> (the folder tells two bots with the same name apart; leave path out only when you do not know it). The app asks the user on a card and, only if they confirm, removes it as the left column's Remove does: it leaves the list and stops, and its folder, notes and chat files stay on disk. Never for yourself, the main bot or Maintainer. Say in one sentence that the app is asking; only when the user asks, and never write the tag inside code or examples.";
-/**
- * What a project bot is told about making a running subagent into a sub bot (Claude only). The two steps
- * go in one turn: the subagent is asked to write its handoff file and end, then the reply's tail carries the tag.
- */
-export const subBotRule = [
-  "- To move a running subagent out into a sub bot of its own (a bot the user can open and talk to directly, which can start subagents too): in one turn (1) send that subagent a SendMessage asking it to write .bot/subagents/<its id>/handoff.md (what is done, what is left, the next steps, the files it touched, anything the next owner must know) and then end; (2) end your reply with <sub-bot name=\"short name, no quotes\" subagent=\"its id\"/>, where <its id> is the agent id you reach it by in SendMessage. The app waits for it to end, makes the sub bot in this same folder, and hands it the work. Reply with one sentence, \"Moved to X\".",
-  "  Use it only on a subagent that is still running and was started by you, only when the user asks for it or the work clearly deserves its own conversation. Never write the tag inside code or examples.",
-  "- To make a new, empty sub bot directly, with no subagent behind it (a bot the user can open and talk to, for a job that deserves its own conversation): end your reply with <sub-bot name=\"short name, no quotes\">the first task, in full: what to do, where, and what done looks like</sub-bot>. The app makes it in this same folder (on your engine, or add engine=\"claude\", \"codex\" or \"agy\" to name another of your own engines) and sends it that task; nothing is started or moved first. Reply with one sentence, \"Started X\". Use it only when the user asks for a sub bot or the job clearly deserves its own conversation. Never write the tag inside code or examples.",
-  "  When the user asks for a sub bot and a subagent already does that job, move that subagent (above); otherwise make the sub bot directly. Never quietly replace a requested sub bot with a plain subagent: if you do not make one, say so.",
-  "- When the user asks you to delete or remove one of your sub bots, end your reply with <remove-sub-bot name=\"its exact name\"/>: the app closes it as the user's Close sub bot does (its chat and files are kept). Only when the user asks; never write the tag inside code or examples.",
-  REMOVE_BOT_RULE,
-  "- When the app's wake note lists sub bots, each has a progress file: to answer how a sub bot is going, read its progress file; do not wake it. It reports to you when it finishes.",
-].join("\n");
-/**
- * The same for a Codex or Antigravity project bot, whose workers are app-managed (`app_handoff` task ids). It does not message
- * the worker: the app does (a Codex worker is asked to write handoff.md and end; an Antigravity worker takes no message while it
- * works, so the app stops it and writes handoff.md from the worker's recorded steps).
- */
-export const workerSubBotRule = [
-  "- To pull related app-managed workers out into a sub bot of their own (a bot the user can open and talk to directly, which can start workers too): end your reply with <sub-bot name=\"short name, no quotes\" subagents=\"task_id,task_id\">what the sub bot should do with them (may be empty)</sub-bot>, listing the task_id app_handoff returned for each worker that belongs to that work (subagent=\"task_id\" for just one). Do not message or cancel them yourself: the app gives them all to the new sub bot in this same folder; they keep running where they are, nothing is restarted, and from then on their reports, approvals and follow-ups are the sub bot's, not yours. Reply with one sentence, \"Moved to X\".",
-  "  Use it only on workers you started, only when the user asks for it or the work clearly deserves its own conversation. Never write the tag inside code or examples.",
-  "- To make a new, empty sub bot directly, with no worker behind it (a bot the user can open and talk to, for a job that deserves its own conversation): end your reply with <sub-bot name=\"short name, no quotes\">the first task, in full: what to do, where, and what done looks like</sub-bot>. The app makes it in this same folder (on your engine, or add engine=\"claude\", \"codex\" or \"agy\" to name another of your own engines) and sends it that task; nothing is started or moved first. Reply with one sentence, \"Started X\". Use it only when the user asks for a sub bot or the job clearly deserves its own conversation. Never write the tag inside code or examples.",
-  "  When the user asks for a sub bot and a worker already does that job, move that worker (above); otherwise make the sub bot directly. Never quietly replace a requested sub bot with a plain worker: if you do not make one, say so.",
-  "- When the user asks you to delete or remove one of your sub bots, end your reply with <remove-sub-bot name=\"its exact name\"/>: the app closes it as the user's Close sub bot does (its chat and files are kept). Only when the user asks; never write the tag inside code or examples.",
-  REMOVE_BOT_RULE,
-  "- When the app's wake note lists sub bots, each has a progress file: to answer how a sub bot is going, read its progress file; do not wake it. It reports to you when it finishes.",
-].join("\n");
 /** The native line a Claude bot is told about subagents (kept as the Swift goldens have it; replaced below for app workers). */
 export const NATIVE_SUBAGENT_LINE = "- By default, hand real work (building, fixing, researching, anything longer than a few quick reads) to subagents with the Agent tool and keep yourself free for the user: give each one a clear, self-contained task, run independent ones in parallel, say in one sentence what you handed off, and report their results when they come back. Do it yourself only when it is quicker than explaining it.";
 /** What a Claude bot is told instead when its subagents are app-managed workers (the default; claude-workers.ts). */
 export const claudeWorkersRule = (rules: OrchestrationRules = DEFAULT_ORCHESTRATION_RULES): string => delegationPolicy(DELEGATION_CAPS.claude, { engine: "claude", form: "line" }, rules);
 export const CLAUDE_WORKERS_RULE = claudeWorkersRule();
 export const claudeMainWorkersLine = (rules: OrchestrationRules): string => renderFragments(rules.claudeMainLine());
-export const NATIVE_SUB_BOT_AGENTS = "you may start your own subagents with the Agent tool.";
-export const WORKERS_SUB_BOT_AGENTS = "you may start your own workers with app_handoff.";
 // A bot made with delegation "onRequest" (a plugin's `bots.create`, e.g. a reading coach the user works with directly): these
 // lines are swapped in for the default delegation line for those bots only. The shared texts above stay as they are.
 /** Instead of `NATIVE_SUBAGENT_LINE`, for a bot made with delegation "onRequest" (native subagents). */
@@ -135,11 +101,8 @@ export const ON_REQUEST_SUBAGENT_LINE = "- Do the work yourself (reading, resear
 /** Instead of `CLAUDE_WORKERS_RULE`, for a bot made with delegation "onRequest" (app-managed workers, the default). */
 export const onRequestWorkersRule = (rules: OrchestrationRules = DEFAULT_ORCHESTRATION_RULES): string => renderFragments(rules.onRequestLine(DELEGATION_CAPS.claude));
 export const ON_REQUEST_WORKERS_RULE = onRequestWorkersRule();
-export const ON_REQUEST_SUB_BOT_AGENTS = "you do the work yourself and start a subagent or worker only when the user explicitly asks.";
-/** What a sub bot a plugin made is told about its first message and progress file. */
-export function pluginSubBotLine(progress: string): string {
-  return `- You were made by a plugin, not moved out of a subagent: there is no handoff.md to read, and your first message may come from the plugin or the user. Your progress file is ${progress}.`;
-}
+/** What a child chat a plugin made (`bots.create`) is told about where its messages come from. */
+export const PLUGIN_CHILD_CHAT_LINE = "- You were made by a plugin: your first message may come from the plugin or the user.";
 /** What a bot whose plugin gave it instructions in a file (`bots.create`'s `instructions`) is told. */
 export function instructionsFileLine(file: string): string {
   return `- Your full instructions are in ${file}, kept by the plugin that made you: read that file before your first reply in each conversation (and again when you are told it changed) and follow it; where it and your job above differ, the file wins.`;

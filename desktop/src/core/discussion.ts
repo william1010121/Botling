@@ -1,22 +1,21 @@
-// /discuss (core half): a throw-away sub bot under a project bot. What it is told, and what closing it may delete.
+// /discuss (core half): a throw-away child chat under a project bot. What it is told, and what closing it may delete.
 // `CoreSubBots.discussSubBot` makes it (server/sub-bots.ts); the prompt fragments are untouched: the room's job (`BotProfile.job`)
-// and its instructions file (`instructionsFile`, which the sub bot's prompt says wins over its job) both carry DISCUSSION_TEXT.
+// and its instructions file (`instructionsFile`, which the child chat's prompt says wins over its job) both carry DISCUSSION_TEXT.
 //
 // What the renderer calls (contract/commands.ts, results.ts, views-settings.ts):
 //   { type: "subbot.discuss", botId: <project bot id> }  ->  { subBotId }   the new room's id; the caller then selects it
 //        (`store.select`, as it does after `subbot.close`). Only a project bot (role "manager", not Maintainer) can have one. Refused: main bot / Maintainer
-//        (forbidden), a sub bot or a room, or a bot of its own (role "bot", no parent) (bad_request), a project whose folder is missing (`problem`: conflict,
+//        (forbidden), a child chat or a room, or a bot of its own (role "bot", no parent) (bad_request), a project whose folder is missing (`problem`: conflict,
 //        nothing is made, the folder is not created again), unknown id (not_found).
-//   BotView.ephemeral === true marks a room (absent otherwise); it also has `parent` and shows in its project bot's subagentRows like any sub bot.
-//        The core keeps it out of every core-side name list (@ resolution, the project bot's wake note); the renderer's own @ menu must filter `ephemeral` too.
+//   BotView.ephemeral === true marks a room (absent otherwise); it also has `parent` and shows in its project bot's subagentRows like any child chat.
+//        The core keeps it out of every core-side name list (@ resolution); the renderer's own @ menu must filter `ephemeral` too.
 //   { type: "subbot.close", botId: <room id>, deleteFiles?: boolean }  ->  { closed, parentBotId, returned, stopped, filesDeleted? }
 //        deleteFiles absent/false: exactly the old close (a room just leaves, saying nothing to its project bot, and its files stay).
 //        deleteFiles true: only for a room (anything else is refused, bad_request, nothing closed); after it is closed its scratch files are deleted
 //        (`deleteDiscussionFiles`), its archive/ and the chat archive stay. `filesDeleted` (only then): false when some file could not be deleted.
 import { readdirSync, realpathSync, rmSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import { guardedDirectory, PLAIN_ID } from "./sub-bot-files";
-import { handoffFolder } from "./sub-bots";
+import { guardedDirectory, handoffFolder, PLAIN_ID } from "./sub-bot-files";
 
 /** The name of a new room; a second one is numbered ("Discuss 2") by `makeSubBot`. */
 export const DISCUSSION_NAME = "Discuss";
@@ -55,7 +54,7 @@ export function deleteDiscussionFiles(folder: string, id: string): boolean {
     const room = join(project, ".bot", "sub-bots", id);
     const progress = join(project, ".bot", "subagents", id);
     const roomOk = empty(join(folder, ".bot", "sub-bots", id), room, ["archive"]);
-    // progress.md and handoff.md sit where the sub bot's own paths put them (`progressFile`, `handoffFile`).
+    // progress.md and handoff.md sit where the old sub-bot paths put them (`handoffFolder`).
     const progressFolder = handoffFolder(folder, id);
     const progressOk = empty(progressFolder, progress, []);
     if (progressOk) { try { rmdirSync(progressFolder); } catch { /* absent, or not empty: left */ } }

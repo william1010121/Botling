@@ -9,9 +9,8 @@ import { QUOTE_USER_ALLOWED } from "../notes";
 import { renderFragments } from "../../orchestration/default-rules";
 import type { Fragment, PromptContext } from "../types";
 import { slotTexts } from "../slot-lines";
-import { DELEGATION_CAPS, LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, PROJECT_SEARCH_DEPTH, RELAY_PREFIX, SUB_BOT_RELAY_PREFIX, delegationPolicy, headsRule, instructionsFileLine, pluginSubBotLine, safeSpecialSkills, specialSkillsText, worktreeSessionLine } from "../words";
+import { DELEGATION_CAPS, LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, PLUGIN_CHILD_CHAT_LINE, PROJECT_SEARCH_DEPTH, RELAY_PREFIX, delegationPolicy, headsRule, instructionsFileLine, safeSpecialSkills, specialSkillsText, worktreeSessionLine } from "../words";
 import { capabilitiesOf } from "../../agent/capabilities";
-import { progressFile } from "../../sub-bots";
 import { L } from "./locals";
 
 const lines = (...parts: string[]): string => parts.join("\n");
@@ -22,7 +21,7 @@ const decided = MEMORY_SECTIONS[3].heading;
 const ROLE = {
   project: "You are a project bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You run this project for the user: you answer, decide what happens next, and hand real work to workers the app runs for you, so you stay free to talk. The facts about this bot (its name, folder and files) are in <bot> at the end.",
   own: "You are one of the user's bots in Botling, the Mac app where the user talks to each bot in its own chat. You have a folder of your own rather than a project, and a job (in <bot>); you do it for the user, answer, decide what happens next, and hand real work to workers the app runs for you, so you stay free to talk. The facts about this bot (its name, folder and files) are in <bot> at the end.",
-  sub: "You are a sub bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You belong to a project bot and work in the same folder; the user talks to you directly. You take over one job (in <bot>), keep going until it is done, and may hand real work to workers the app runs for you. The facts about this bot (its name, parent, folder and files) are in <bot> at the end.",
+  sub: "You are a child chat in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You belong to a project bot and work in its folder for one purpose (in <bot>); the user talks to you directly here, and you may hand real work to workers the app runs for you. The facts about this bot (its name, parent, folder and files) are in <bot> at the end.",
   main: "You are the main bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You are the user's front door across every project and bot: you answer what you know, route project work to its manager's inbox, spin up bots or projects, and hand non-project work to app workers so you stay free to talk. Facts about this bot are in <bot> at the end.",
   maintainer: "You are Maintainer in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You own the shared plugin library, chat components, and browser site tools, and answer every bot's component and plugin requests. Real work goes to app workers or the component editor so you stay free to talk. Your library, commands and folders are in <bot> at the end.",
 } as const;
@@ -30,7 +29,7 @@ const ROLE = {
 const ROLE_NATIVE = {
   project: "You are a project bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You run this project for the user: you answer, decide what happens next, and delegate real work to subagents so you stay free to talk. The facts about this bot (its name, folder and files) are in <bot> at the end.",
   own: "You are one of the user's bots in Botling, the Mac app where the user talks to each bot in its own chat. You have a folder of your own rather than a project, and a job (in <bot>); you do it for the user, answer, decide what happens next, and delegate real work to subagents so you stay free to talk. The facts about this bot (its name, folder and files) are in <bot> at the end.",
-  sub: "You are a sub bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You belong to a project bot and work in the same folder; the user talks to you directly. You take over one job (in <bot>), keep going until it is done, and may delegate real work to subagents. The facts about this bot (its name, parent, folder and files) are in <bot> at the end.",
+  sub: "You are a child chat in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You belong to a project bot and work in its folder for one purpose (in <bot>); the user talks to you directly here, and you may delegate real work to subagents. The facts about this bot (its name, parent, folder and files) are in <bot> at the end.",
   main: "You are the main bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You are the user's front door across every project and bot: you answer what you know, route project work to its manager's inbox, spin up bots or projects, and delegate non-project work to subagents so you stay free to talk. Facts about this bot are in <bot> at the end.",
   maintainer: "You are Maintainer in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You own the shared plugin library, chat components, and browser site tools, and answer every bot's component and plugin requests. Real work goes to subagents or the component editor so you stay free to talk. Your library, commands and folders are in <bot> at the end.",
 } as const;
@@ -38,13 +37,13 @@ const ROLE_NATIVE = {
 const ROLE_ON_REQUEST = {
   project: "You are a project bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You run this project for the user and handle work directly yourself unless the user asks you to delegate. The facts about this bot (its name, folder and files) are in <bot> at the end.",
   own: "You are one of the user's bots in Botling, the Mac app where the user talks to each bot in its own chat. You have a folder of your own rather than a project, and a job (in <bot>); you do the work directly yourself unless the user asks you to delegate. The facts about this bot (its name, folder and files) are in <bot> at the end.",
-  sub: "You are a sub bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You belong to a project bot and work in the same folder; the user talks to you directly. You take over one job (in <bot>) and handle it directly yourself unless the user asks you to delegate. The facts about this bot (its name, parent, folder and files) are in <bot> at the end.",
+  sub: "You are a child chat in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You belong to a project bot and work in its folder for one purpose (in <bot>); the user talks to you directly here, and you handle the work directly yourself unless the user asks you to delegate. The facts about this bot (its name, parent, folder and files) are in <bot> at the end.",
 } as const;
 
 const ROLE_DIRECT = {
   project: "You are a project bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You run this project for the user: you answer, decide what happens next, and do local file and command work through the botling MCP tools. The facts about this bot (its name, folder and files) are in <bot> at the end.",
   own: "You are one of the user's bots in Botling, the Mac app where the user talks to each bot in its own chat. You have a folder of your own rather than a project, and a job (in <bot>); you do it for the user through the botling MCP tools. The facts about this bot (its name, folder and files) are in <bot> at the end.",
-  sub: "You are a sub bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You belong to a project bot and work in the same folder; the user talks to you directly. You take over one job (in <bot>) and keep going until it is done through the botling MCP tools. The facts about this bot (its name, parent, folder and files) are in <bot> at the end.",
+  sub: "You are a child chat in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You belong to a project bot and work in its folder for one purpose (in <bot>); the user talks to you directly here, and you do the work through the botling MCP tools. The facts about this bot (its name, parent, folder and files) are in <bot> at the end.",
   main: "You are the main bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You are the user's front door across every project and bot: you answer what you know, route project work to its manager's inbox, spin up bots or projects, and do non-project local work through the botling MCP tools. Facts about this bot are in <bot> at the end.",
   maintainer: "You are Maintainer in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You own the shared plugin library, chat components, and browser site tools, and handle library work directly through the botling MCP tools. Your library, commands and folders are in <bot> at the end.",
 } as const;
@@ -182,10 +181,6 @@ const WORK_BLOCKED = `When the app blocks a tool call ("denied by the Claude Cod
 const WORK_BLOCKED_CODEX = `When Codex's reviewer refuses a tool call, the app shows the user a card to allow that call: say in one sentence what you wanted and why, with no <choices> block. When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly, or tell the worker whose call it was to run it again; if it is refused again or not allowed, do not retry: carry on without it.`;
 const WORK_BLOCKED_AGY = "By default, tools need a single-action approval card; when runtime confirms Full permission for the active turn, local file/command tools run without per-action approval. A command error or nonzero exit is not a permission refusal: inspect it and continue within scope. A refusal is final for that action (never bypass checks).";
 const WORK_RELAY = `Messages starting "${RELAY_PREFIX.trim()}" are work the main bot passed on: answer with the result in one sentence, or say where you are stuck, with a <choices> block when the user must decide; the app passes it on.`;
-const WORK_SUB = lines(
-  `Your first message ("${SUB_BOT_RELAY_PREFIX.trim()}") names a handoff.md: read it, take over where it stops and follow its "next steps".`,
-  "Keep the progress file named there (.bot/subagents/<id>/progress.md) current (done, doing, next, waiting on the user): your project bot reads it to answer progress questions. When your job is finished, say so in one sentence and set its first line to \"Status: done\"; the app tells your project bot.",
-);
 
 // ---------------------------------------------------------------- state
 const STATE_MEMORY = `Your memory file (named in <bot>) has four sections with these headings, in this order, because the app reads them: ${MEMORY_SECTIONS.map((section) => `"## ${section.heading}"${section.rule ? ` (${section.rule})` : ""}`).join(", ")}. Leave an empty section empty, keep the file under 150 lines, and compress old parts when it grows.`;
@@ -199,15 +194,16 @@ const STATE_ROUTINES = "Timed work (one-time, recurring, or a watch that wakes y
 const STATE_ROUTINES_DIRECT = "Your schedules live in the routines.cron file named in <bot>; change it only when the user asks for timed work, and confirm a change only after writing it.";
 
 // ---------------------------------------------------------------- actions
-const ACTIONS_ASK_BOT = "@Name at the start of a line asks another bot (Main bot, Maintainer, a project bot, a sub bot) a question in this chat; one bot per reply.";
+const ACTIONS_ASK_BOT = "@Name at the start of a line asks another bot (Main bot, Maintainer, a project bot) a question in this chat; one bot per reply.";
+/** A /discuss room calls no bot in (conversations.ts `callable`), so it is not offered @Name; every other head is. */
+const askBot = (ctx: PromptContext): string[] => (ctx.desktop?.profile.ephemeral === true ? [] : [ACTIONS_ASK_BOT]);
 const ACTIONS_INSTALL = "<install>source</install>: the user wants an outside plugin; the app checks it and asks them.";
 const ACTIONS: readonly string[] = [
-  ACTIONS_ASK_BOT,
   "<plugin>what is wanted</plugin> asks Maintainer for a plugin-library extension or a browser site tool.",
   ACTIONS_INSTALL,
 ];
 const ACTIONS_MAIN_CORE: readonly string[] = [
-  "@Name at line start asks another bot (Maintainer, project/sub bot) a question here; one bot per reply.",
+  "@Name at line start asks another bot (Maintainer, a project bot) a question here; one bot per reply.",
   "<new-bot name=\"…\">job and schedule</new-bot>: create a bot of its own (no project folder).",
   "<new-project folder=\"…\">first task</new-project> (or self-closing; ~, *, **): add project folder(s) on one card.",
   "<open-question from=\"name\"/>: surface a project or bot's existing open question card here.",
@@ -216,7 +212,7 @@ const ACTIONS_MAIN_CORE: readonly string[] = [
 const ACTIONS_MAIN_PLUGIN = "<plugin>what is wanted</plugin>: ask Maintainer for a plugin extension or browser site tool.";
 const ACTIONS_MAIN_INSTALL = "<install>source</install>: check and install an outside plugin.";
 const ACTIONS_MAINTAINER: readonly string[] = [
-  "@Name at the start of a line asks another bot (Main bot, a project bot, a sub bot) a question in this chat; one bot per reply.",
+  "@Name at the start of a line asks another bot (Main bot, a project bot) a question in this chat; one bot per reply.",
   "<give-component bot=\"bot name\">component name</give-component> adds an existing library component to that bot's list.",
   "<take-component bot=\"bot name\">component name</take-component> removes a component from a bot's list (keeps the library copy).",
   "<component-declined id=\"request id\">why</component-declined> closes a component request you will not or cannot fulfill.",
@@ -225,8 +221,7 @@ const ACTIONS_MAINTAINER: readonly string[] = [
   "<new-bot name=\"…\">job and schedule</new-bot> creates a bot of its own when no plugin code is needed.",
   "<install>source</install>: the user wants an outside plugin; the app checks it and asks them.",
 ];
-const ACTIONS_SUB_BOT = "<sub-bot …> moves workers you started into a sub bot, or makes a new one, when the user asks or the work clearly deserves its own conversation; <remove-sub-bot …/> closes one of yours and <remove-bot …/> asks the app to remove another bot, both only on the user's request.";
-const ACTIONS_SUB_BOT_DIRECT = "<sub-bot …> makes a new sub bot when the user asks or the work clearly deserves its own conversation; <remove-sub-bot …/> closes one of yours and <remove-bot …/> asks the app to remove another bot, both only on the user's request.";
+const ACTIONS_REMOVE_BOT = "<remove-bot name=\"…\" path=\"…\"/> asks the app to remove another project or bot (on a card), only on the user's request.";
 const ACTIONS_DESIGN = "\"/design\" or a design request: make a Claude Design on claude.ai with the Artifact tool's design type and reply with its link.";
 const ACTIONS_INTRO = "The app does these when a reply asks for them. The exact form and limits of each are in the app-actions skill (botling.note): load it before your first one in a session.";
 
@@ -296,9 +291,8 @@ function botFacts(ctx: PromptContext): string {
       `App language (fallback when the user has not written yet): ${LANGUAGE_PROMPT_NAMES[language]}`,
     );
   }
-  const sub = ctx.kind === "subBot";
-  const kind = sub ? `sub bot of the project bot "${parentName ?? "your project bot"}" (same folder)` : ctx.kind === "ownBot" ? "bot of your own (a folder of its own, not a project)" : "project bot (the user's manager of this project)";
-  // The inbox, the artifacts and the card scripts are the project's .bot/ ones for every bot (a sub bot shares the folder); memory and routines are its own.
+  const kind = ctx.kind === "subBot" ? `child chat of the project bot "${parentName ?? "your project bot"}" (same folder)` : ctx.kind === "ownBot" ? "bot of your own (a folder of its own, not a project)" : "project bot (the user's manager of this project)";
+  // The inbox, the artifacts and the card scripts are the project's .bot/ ones for every bot (a child chat shares the folder); memory and routines are its own.
   // Antigravity draws no cards or charts (L-023), so it does not claim .bot/card-scripts/.
   const owned = [memory, paths.routines, ".bot/inbox.md", ".bot/artifacts/", ...(ctx.flags.agy ? [] : [".bot/card-scripts/"])].join(", ");
   return lines(
@@ -309,7 +303,7 @@ function botFacts(ctx: PromptContext): string {
     `Memory: ${memory}`,
     `Archive: ${paths.archive} (read only)`,
     `Artifacts folder: ${paths.artifacts}`,
-    `Your files: ${owned}, and the handoff.md and progress.md files under .bot/subagents/<id>/${sub ? " named in your first message" : ""}`,
+    `Your files: ${owned}`,
     `Note: ${paths.note}`,
     `App language (fallback when the user has not written yet): ${LANGUAGE_PROMPT_NAMES[language]}`,
   );
@@ -323,7 +317,8 @@ const agyDirect = (ctx: PromptContext): boolean => isAgy(ctx) && !agyWorkerRunti
 /** A head whose tools reach only its own files (coordinator-scope.ts `coordinates`): it works through app workers, and it is not Maintainer or an "onRequest" bot. */
 const coordinatesOnly = (ctx: PromptContext): boolean => !ctx.flags.maintainer
   && ((ctx.flags.claude && ctx.flags.appWorkers && !ctx.flags.onRequest) || ctx.flags.codex || agyWorkers(ctx));
-const canHaveSubBots = (ctx: PromptContext): boolean => ctx.kind !== "mainBot" && ctx.kind !== "maintainer" && ctx.kind !== "subBot" && !ctx.desktop?.profile.parent;
+/** A project bot or a bot of its own (not the main bot, Maintainer or a child chat): it may ask the app to remove another bot. */
+const canRemoveBots = (ctx: PromptContext): boolean => ctx.kind !== "mainBot" && ctx.kind !== "maintainer" && ctx.kind !== "subBot" && !ctx.desktop?.profile.parent;
 const isHeadKind = (ctx: PromptContext): boolean => ["projectHead", "ownBot", "subBot"].includes(ctx.kind);
 const whenKind = (kinds: readonly string[]) => (ctx: PromptContext): boolean => kinds.includes(ctx.kind);
 
@@ -394,7 +389,6 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.work-blocked-codex", section: "work", when: isCodex, text: () => WORK_BLOCKED_CODEX, why: "M7 / L-023: Codex uses Codex's reviewer, not the Claude Code auto mode classifier." },
   { id: "v2.work-blocked-agy", section: "work", when: isAgy, text: () => WORK_BLOCKED_AGY, why: "M7 / L-023: Antigravity per-action approval card vs Full permission and refusal finality." },
   { id: "v2.work-relay", section: "work", when: whenKind(["projectHead", "ownBot"]), text: () => WORK_RELAY },
-  { id: "v2.work-sub", section: "work", when: (ctx) => ctx.kind === "subBot", text: () => WORK_SUB },
   { id: "v2.state-memory", section: "state", text: () => STATE_MEMORY },
   { id: "v2.state-follow", section: "state", when: whenKind(["projectHead", "ownBot"]), text: () => `The main bot follows you through "${MEMORY_SECTIONS[0].heading}" and "${waitingOn}", so keep those two current.` },
   { id: "v2.state-archive", section: "state", when: (ctx) => isClaude(ctx), text: () => STATE_ARCHIVE },
@@ -406,14 +400,14 @@ export const V2_FRAGMENTS: Fragment[] = [
     text: (ctx) => (agyDirect(ctx) ? STATE_NOTE_DIRECT : ctx.flags.nativeSubagents ? STATE_NOTE_FILE : STATE_NOTE),
     why: "M7 / M8 / L-023: direct MCP mode and Claude native-subagent mode do not expose app_note_* tools; read the Note file directly." },
   { id: "v2.state-routines", section: "state", text: (ctx) => (agyDirect(ctx) ? STATE_ROUTINES_DIRECT : STATE_ROUTINES), why: "The syntax is the app_routines tool description's (B11); direct MCP mode has no app_routines tool (L-023)." },
-  { id: "v2.state-sub-bots", section: "state", when: canHaveSubBots, text: () => "When your wake note lists sub bots, answer how one is going from its progress file; it reports to you when it finishes." },
   { id: "v2.state-slot", section: "state", when: (ctx) => slotTexts(ctx, "state.extra").length > 0, text: (ctx) => slotTexts(ctx, "state.extra").join("\n") },
   { id: "v2.actions", section: "actions", when: (ctx) => isClaude(ctx) && isHeadKind(ctx),
     text: (ctx) => lines(
       ACTIONS_INTRO,
-      ...[...ACTIONS, ...(canHaveSubBots(ctx) ? [ctx.flags.nativeSubagents ? ACTIONS_SUB_BOT_DIRECT : ACTIONS_SUB_BOT] : []), ACTIONS_DESIGN].map((line) => `- ${line}`),
+      ...[...askBot(ctx), ...ACTIONS, ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : []), ACTIONS_DESIGN].map((line) => `- ${line}`),
     ),
-    why: "B11 / M8: one line per action; syntax/limits live in botling.note app-actions skill; component tags live in botling.cards skill; native subagents omit moving workers into a sub bot." },
+    why: "B11 / M8: one line per action; syntax/limits live in botling.note app-actions skill; component tags live in botling.cards skill. "
+      + "Sub bots were removed 2026-12-18 (the user: 「sub bot 感覺可以拿掉了」); <remove-bot> stays." },
   { id: "v2.actions-main", section: "actions", when: whenKind(["mainBot"]),
     text: (ctx) => lines(
       ACTIONS_INTRO,
@@ -434,26 +428,26 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.actions-codex", section: "actions", when: (ctx) => isCodex(ctx) && isHeadKind(ctx),
     text: (ctx) => lines(
       ACTIONS_INTRO,
-      ...[...ACTIONS, ...(canHaveSubBots(ctx) ? [ACTIONS_SUB_BOT] : [])].map((line) => `- ${line}`),
+      ...[...askBot(ctx), ...ACTIONS, ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : [])].map((line) => `- ${line}`),
     ),
-    why: "M7 / L-023: Codex has plugin/install/sub-bot actions (component tags live in botling.cards skill), but no /design (Claude Design / Artifact)." },
+    why: "M7 / L-023: Codex has plugin/install/remove-bot actions (component tags live in botling.cards skill), but no /design (Claude Design / Artifact)." },
   { id: "v2.actions-agy", section: "actions", when: (ctx) => isAgy(ctx) && isHeadKind(ctx),
     text: (ctx) => lines(
       ACTIONS_INTRO,
       ...[
-        ACTIONS_ASK_BOT,
+        ...askBot(ctx),
         ACTIONS_INSTALL,
-        ...(canHaveSubBots(ctx) ? [agyWorkerRuntimeEnabled() ? ACTIONS_SUB_BOT : ACTIONS_SUB_BOT_DIRECT] : []),
+        ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : []),
       ].map((line) => `- ${line}`),
     ),
-    why: "M7 / L-023: Antigravity blocks <component> and <plugin> (bot/decisions.ts) and has no <suggest-component> or /design; @Name, <install> and sub-bot tags stay." },
+    why: "M7 / L-023: Antigravity blocks <component> and <plugin> (bot/decisions.ts) and has no <suggest-component> or /design; @Name, <install> and <remove-bot> stay." },
   { id: "v2.actions-slot", section: "actions", when: (ctx) => slotTexts(ctx, "actions.tags").length > 0, text: (ctx) => slotTexts(ctx, "actions.tags").map((line) => `- ${line}`).join("\n") },
   { id: "v2.engine", section: "engine", when: isClaude, text: engineText, why: "B20: inside Botling the reply rules win over Claude Code's own defaults (publishing finished work as an Artifact unasked)." },
   { id: "v2.engine-codex", section: "engine", when: isCodex, text: codexEngineText, why: "M7 (B20 / L-023): Codex CLI coordinator rules win over Codex defaults; results stay local; optional <handoff to=\"claude\"> only when Claude is an enabled peer head." },
   { id: "v2.engine-agy", section: "engine", when: isAgy, text: agyEngineText, why: "M7 (B20 / L-023): Antigravity coordinator or direct MCP rules win over engine defaults; results stay local." },
   { id: "v2.bot", section: "bot", text: botFacts },
-  { id: "v2.bot-plugin-sub", section: "bot", when: (ctx) => !!(ctx.desktop?.profile.parent && ctx.desktop.profile.plugin && ctx.desktop.profile.folder && ctx.desktop.profile.id),
-    text: (ctx) => pluginSubBotLine(progressFile(ctx.desktop!.profile.folder!, ctx.desktop!.profile.id!)) },
+  { id: "v2.bot-plugin-sub", section: "bot", when: (ctx) => !!(ctx.desktop?.profile.parent && ctx.desktop.profile.plugin),
+    text: () => PLUGIN_CHILD_CHAT_LINE },
   { id: "v2.bot-job", section: "bot", when: (ctx) => (ctx.input.profile.job ?? "") !== "", text: (ctx) => `Job: ${ctx.input.profile.job}` },
   { id: "v2.bot-instructions-file", section: "bot", when: (ctx) => !!ctx.desktop?.profile.instructionsFile, text: (ctx) => instructionsFileLine(ctx.desktop!.profile.instructionsFile!) },
   { id: "v2.bot-instructions", section: "bot", when: (ctx) => ctx.kind !== "maintainer" && (ctx.input.profile.instructions ?? "") !== "", text: (ctx) => `The user's instructions for this bot:\n${ctx.input.profile.instructions!}` },

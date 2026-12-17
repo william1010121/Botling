@@ -1,5 +1,5 @@
-// /discuss (core half): a throw-away sub bot under a project bot. Made by `subbot.discuss` (no first message, no note to the
-// project bot, hidden from every list that names the project bot's sub bots), closed by `subbot.close` with the user's choice
+// /discuss (core half): a throw-away child chat under a project bot. Made by `subbot.discuss` (no first message, no note to the
+// project bot, hidden from every list that names the project bot's chats), closed by `subbot.close` with the user's choice
 // of deleting its scratch files (memory.md, note.md, progress.md ... but never archive/).
 import { describe, expect, it, vi } from "vitest";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
@@ -10,11 +10,11 @@ import { Bot } from "../../src/core/bot";
 import { botPrompts, desktopPrompts } from "../../src/core/prompts";
 import { folderURLText, saveProjectRow } from "../../src/core/projects";
 import { DISCUSSION_NAME, DISCUSSION_TEXT, deleteDiscussionFiles } from "../../src/core/discussion";
-import { handoffFolder, progressFile } from "../../src/core/sub-bots";
+import { handoffFolder, progressFile } from "../../src/core/sub-bot-files";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { Layout } from "../../src/core/store/workspace";
 import { tempDir } from "../helpers";
-import { conversationsInternals, coreInternals, forceEngine, foreign } from "../helpers/typed-fakes";
+import { conversationsInternals, forceEngine, foreign } from "../helpers/typed-fakes";
 import type { AgentHead } from "../../src/core/bot/types";
 
 const PROJECT = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
@@ -25,7 +25,7 @@ function fixture(extra: { sub?: boolean } = {}) {
   const folder = tempDir("discuss-project");
   mkdirSync(join(folder, ".bot"), { recursive: true });
   saveProjectRow(dir, { id: PROJECT, name: "botling", folder, avatar: "triangle" });
-  if (extra.sub) saveProjectRow(dir, { id: SUB, name: "Settings page", folder, avatar: "triangle", job: "Continue the settings page", parent: PROJECT, createdAt: 1_700_000_000_000, handoff: "a1b2c3" });
+  if (extra.sub) saveProjectRow(dir, { id: SUB, name: "Settings page", folder, avatar: "triangle", job: "Continue the settings page", plugin: "reading-coach", parent: PROJECT, createdAt: 1_700_000_000_000 });
   const open = () => new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
   return { dir, folder, open };
@@ -54,7 +54,7 @@ function scratch(folder: string, id: string) {
 }
 
 describe("subbot.discuss: the room that is made", () => {
-  it("is an ephemeral sub bot named Discuss on the project bot's engine, with the discussion job and instructions, and the id comes back", async () => {
+  it("is an ephemeral child chat named Discuss on the project bot's engine, with the discussion job and instructions, and the id comes back", async () => {
     const h = fixture(), core = await activated(h.open());
     try {
       const parent = bots(core).get(PROJECT)!;
@@ -113,7 +113,7 @@ describe("subbot.discuss: the room that is made", () => {
   it.each([
     ["the main bot", () => MAIN_BOT_ID, "forbidden"],
     ["Maintainer", (core: Core) => core.maintainerId, "forbidden"],
-    ["a sub bot", () => SUB, "bad_request"],
+    ["a plugin's chat", () => SUB, "bad_request"],
     ["no such bot", () => "A1B2C3D4-0000-4000-8000-0000000000FF", "not_found"],
   ])("is refused under %s, and nothing is made", async (_name, pick, code) => {
     const h = fixture({ sub: true }), core = await activated(h.open());
@@ -140,9 +140,8 @@ describe("subbot.discuss: the room that is made", () => {
       expect(profileOf(core, GONE).problem).toBeTruthy();
       await expect(handle(core, { type: "subbot.discuss", botId: GONE })).rejects.toMatchObject({ code: "conflict" });
       expect(core.profiles).toHaveLength(before);
-      // Starting the head already makes the folder of a project bot (its chat archive, `Bot.activateStartup`), so the folder itself says nothing:
-      // what the refusal promises is that no room was made under it.
-      expect(existsSync(join(gone, ".bot", "sub-bots"))).toBe(false);
+      // Starting the bots makes no folder that is gone (its chat archive waits for it, `Bot.activateStartup`), and no room is made under it.
+      expect(existsSync(gone)).toBe(false);
       expect(existsSync(join(h.folder, ".bot", "sub-bots"))).toBe(false);
     } finally { await core.shutdown(); }
   });
@@ -156,62 +155,31 @@ describe("subbot.discuss: the room that is made", () => {
     try {
       expect(profileOf(second, subBotId)).toMatchObject({ parent: PROJECT, ephemeral: true, name: "Discuss", job: DISCUSSION_TEXT });
       expect(second.snapshot().bots.find((bot) => bot.id === subBotId)).toMatchObject({ parent: PROJECT, ephemeral: true });
-      // A sub bot made the ordinary way has no flag, before or after.
+      // A bot made the ordinary way has no flag, before or after.
       expect(profileOf(second, PROJECT).ephemeral).toBeUndefined();
     } finally { await second.shutdown(); }
   });
 });
 
-describe("a room is kept out of what names the project bot's sub bots", () => {
+describe("a room is kept out of what names the project bot's bots", () => {
   async function withRoom(extra: { sub?: boolean } = {}) {
     const h = fixture(extra), core = await activated(h.open());
     const { subBotId } = await handle(core, { type: "subbot.discuss", botId: PROJECT });
     return { h, core, subBotId };
   }
 
-  it("the project bot's wake note lists the ordinary sub bots but never the room", async () => {
-    const r = await withRoom({ sub: true });
-    try {
-      const note = coreInternals(r.core).subBotNote(profileOf(r.core, PROJECT));
-      expect(note).toContain("Settings page");
-      expect(note).not.toContain(DISCUSSION_NAME);
-      expect(note).not.toContain(r.subBotId);
-    } finally { await r.core.shutdown(); }
-    const alone = await withRoom();
-    try { expect(coreInternals(alone.core).subBotNote(profileOf(alone.core, PROJECT))).toBe(""); } finally { await alone.core.shutdown(); }
-  });
-
-  it("an @ in any chat cannot reach it, by its name or its full path (an ordinary sub bot still can)", async () => {
+  it("an @ in any chat cannot reach it, by its name or its full path (nor, since sub bots went, any other child chat)", async () => {
     const r = await withRoom({ sub: true });
     try {
       const conversations = conversationsInternals(r.core.conversations);
       for (const chat of [PROJECT, SUB, r.subBotId]) {
-        expect(conversations.resolveMention("@Discuss hello", chat), `@Discuss in ${chat}`).toEqual({ kind: "unknown" });
+        expect(conversations.resolveMention("@Discuss hello"), `@Discuss in ${chat}`).toEqual({ kind: "unknown" });
         // "@botling/Discuss" starts with the project bot's own name: at most that bot is named, never the room.
-        const full = conversations.resolveMention("@botling/Discuss hello", chat);
+        const full = conversations.resolveMention("@botling/Discuss hello");
         expect("member" in full ? full.member.id : null, `@botling/Discuss in ${chat}`).not.toBe(r.subBotId);
       }
-      expect(conversations.resolveMention("@Settings page hello", PROJECT)).toMatchObject({ kind: "bot", member: { id: SUB } });
+      expect(conversations.resolveMention("@Settings page hello")).toEqual({ kind: "unknown" });
     } finally { await r.core.shutdown(); }
-  });
-
-  it("the project bot's <remove-sub-bot> does not find it, nor does its progress file make it report", async () => {
-    const r = await withRoom();
-    try {
-      const parent = bots(r.core).get(PROJECT)!;
-      const said: string[] = [];
-      vi.spyOn(parent, "appNotice").mockImplementation(((text: string) => { said.push(text); return "n"; }) as never);
-      vi.spyOn(parent, "queueNote").mockImplementation((text: string) => { said.push(text); });
-      await r.core.removeSubBotRequested(parent, { name: "discuss" });
-      expect(bots(r.core).has(r.subBotId)).toBe(true);
-      expect(said.join("\n")).toContain('you have no sub bot named "discuss"');
-      said.length = 0;
-      mkdirSync(handoffFolder(r.h.folder, r.subBotId), { recursive: true });
-      writeFileSync(progressFile(r.h.folder, r.subBotId), "Status: done\n");
-      r.core.subBotReplied(bots(r.core).get(r.subBotId)!);
-      expect(said).toEqual([]);
-      expect([...coreInternals(r.core).subBotsReported]).toEqual([]);
-    } finally { vi.restoreAllMocks(); await r.core.shutdown(); }
   });
 
   it("removing the project bot takes the room with it without a notice about it in the main bot's chat", async () => {
@@ -226,7 +194,7 @@ describe("a room is kept out of what names the project bot's sub bots", () => {
     } finally { vi.restoreAllMocks(); await r.core.shutdown(); }
   });
 
-  it("going idle ends its head without tidying memory; an ordinary sub bot's idle tidy still runs", async () => {
+  it("going idle ends its head without tidying memory; a plugin's chat's idle tidy still runs", async () => {
     const r = await withRoom({ sub: true });
     try {
       const sleepOf = async (id: string) => {
@@ -279,7 +247,7 @@ describe("subbot.close with deleteFiles", () => {
     }
   });
 
-  it("refuses a sub bot that is not a room, before closing anything, and deletes nothing", async () => {
+  it("refuses a child chat that is not a room, before closing anything, and deletes nothing", async () => {
     const h = fixture({ sub: true }), core = await activated(h.open());
     try {
       scratch(h.folder, SUB);
@@ -292,7 +260,7 @@ describe("subbot.close with deleteFiles", () => {
       const said: string[] = [];
       vi.spyOn(parent, "appNotice").mockImplementation(((text: string) => { said.push(text); return "n"; }) as never);
       expect(await handle(core, { type: "subbot.close", botId: SUB })).toEqual({ closed: true, parentBotId: PROJECT, returned: 0, stopped: 0 });
-      expect(said.join("\n")).toContain('Closed the sub bot "Settings page"');
+      expect(said.join("\n")).toContain('Closed the chat "Settings page"');
       expect(exists(h.folder, SUB, "memory.md")).toBe(true);
     } finally { vi.restoreAllMocks(); await core.shutdown(); }
   });
@@ -404,7 +372,7 @@ describe("subbot.close with deleteFiles: order", () => {
 });
 
 describe("saveProjectRow", () => {
-  it("keeps the ephemeral flag only on a sub bot's row", () => {
+  it("keeps the ephemeral flag only on a child chat's row", () => {
     const dir = tempDir("discuss-save");
     const folder = tempDir("discuss-save-project");
     saveProjectRow(dir, { id: PROJECT, name: "botling", folder, avatar: "triangle", ephemeral: true });
@@ -416,7 +384,7 @@ describe("saveProjectRow", () => {
 });
 
 describe("a hand-written projects.json", () => {
-  it("gives the flag only to a sub bot whose ephemeral is exactly true", () => {
+  it("gives the flag only to a child chat whose ephemeral is exactly true", () => {
     const dir = tempDir("discuss-rows");
     const folder = tempDir("discuss-rows-project");
     mkdirSync(join(folder, ".bot"), { recursive: true });
@@ -425,7 +393,7 @@ describe("a hand-written projects.json", () => {
     writeFileSync(Layout.projectsFile(dir), JSON.stringify([
       row(PROJECT, "botling", {}),
       row(TOP, "Loose", { ephemeral: true }),
-      row(YES, "Yes room", { job: "j", parent: PROJECT, createdAt: 1, ephemeral: "yes" }),
+      row(YES, "Yes room", { job: "j", parent: PROJECT, createdAt: 1, ephemeral: "yes", plugin: "acme.rooms" }),
       row(TRUE, "True room", { job: "j", parent: PROJECT, createdAt: 1, ephemeral: true }),
     ]));
     const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true, routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });

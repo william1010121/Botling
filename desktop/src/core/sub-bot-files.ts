@@ -1,3 +1,6 @@
+// The files of a child chat (a hidden chat under a project bot: a /discuss room, a plugin's chat; once a sub bot) and the
+// folder names the removed sub-bot feature used: `.bot/sub-bots/<id>/` for its notes, `.bot/subagents/<token>/` for the
+// handoff.md and progress.md of a moved worker. Only reading and closing use these now; nothing writes a progress file.
 import { lstatSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -21,4 +24,22 @@ export function guardedDirectory(folder: string, expected: string): "present" | 
   } catch {
     return "unsafe";
   }
+}
+
+/** A folder-safe form of an agent id (the id is the engine's, but it is written into a path). */
+export function safeToken(token: string): string {
+  const safe = token.trim().replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 120);
+  return safe || "subagent";
+}
+
+/** <folder>/.bot/subagents/<id>/: where a moved subagent's handoff.md and its sub bot's progress.md were written. */
+export function handoffFolder(folder: string, token: string): string {
+  return `${folder.replace(/\/+$/, "")}/.bot/subagents/${safeToken(token)}`;
+}
+export const progressFile = (folder: string, token: string) => `${handoffFolder(folder, token)}/progress.md`;
+
+/** progress.md's first "Status:" line, lower-cased ("done", "working"…), or null. */
+export function progressStatus(text: string): string | null {
+  const match = /^\s*status\s*:\s*([^\n]*)/i.exec(text);
+  return match ? match[1]!.trim().toLowerCase().slice(0, 60) || null : null;
 }

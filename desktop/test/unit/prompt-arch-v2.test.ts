@@ -1,5 +1,5 @@
 // The v2 prompt layout (prompt architecture M4–M5, design.md §1, §2, §5, §7): the eight sections in their fixed order for Claude heads with app workers and
-// inline/card guidance (project heads, bots of their own, sub bots, the main bot, and Maintainer), behind settings.json `promptLayout`. What these tests pin:
+// inline/card guidance (project heads, bots of their own, child chats, the main bot, and Maintainer), behind settings.json `promptLayout`. What these tests pin:
 //  - who gets v2 (the trial list, the kinds v2 writes) and that every other bot keeps today's text byte for byte;
 //  - the structure: sections in order, once, with the sizes within their budgets; the manifest says where each fragment sits; the static prefix (sections 1–7) is the
 //    same for every bot of a kind, so only <bot> differs;
@@ -193,12 +193,15 @@ describe("the structure of a v2 text", () => {
     expect(own).toContain("You are one of the user's bots");
     const sub = textOf("sub", { name: "TLA" });
     const subBot = sub.slice(sub.indexOf("\n<bot>\n"));
-    expect(subBot).toContain('Kind: sub bot of the project bot "botling" (same folder)');
-    // The inbox, artifacts and card scripts are the project's .bot/ ones (a sub bot shares the folder: cards.ts scriptsDir is <folder>/.bot/card-scripts for every bot); the archive is read only for every kind.
-    expect(subBot).toContain(".bot/sub-bots/sub-id/memory.md, .bot/sub-bots/sub-id/routines.cron, .bot/inbox.md, .bot/artifacts/, .bot/card-scripts/");
+    expect(subBot).toContain('Kind: child chat of the project bot "botling" (same folder)');
+    // The inbox, artifacts and card scripts are the project's .bot/ ones (a child chat shares the folder: cards.ts scriptsDir is <folder>/.bot/card-scripts for every bot); the archive is read only for every kind.
+    expect(subBot).toContain("Your files: .bot/sub-bots/sub-id/memory.md, .bot/sub-bots/sub-id/routines.cron, .bot/inbox.md, .bot/artifacts/, .bot/card-scripts/\n");
+    // Sub bots were removed: no bot is told of handoff.md or progress.md files any more.
+    for (const kind of ["manager", "own", "sub"] as const) expect(textOf(kind), kind).not.toMatch(/handoff\.md|progress\.md|progress file/);
     expect(subBot).not.toContain("sub-bots/sub-id/card-scripts");
     expect(subBot).toMatch(/Archive: \S+ \(read only\)/);
-    expect(sub).toContain("You are a sub bot in Botling");
+    expect(sub).toContain("You are a child chat in Botling");
+    expect(sub).not.toMatch(/sub bot/i);
     const tree = textOf("manager", { tree: "/w/tree" });
     expect(tree.slice(tree.indexOf("\n<bot>\n"))).toContain("Worktree: Your working folder is /w/tree");
     const file = textOf("manager", { instructionsFile: "/x/instructions.md" });
@@ -288,7 +291,9 @@ describe("what the sections say", () => {
 
   it("B11: one line per rare feature, the syntax is in the app-actions skill; routines have only the pointer", () => {
     const actions = section("actions");
-    for (const words of ["@Name", "<plugin>", "<install>", "<sub-bot", "<remove-sub-bot", "<remove-bot", '"/design"', "app-actions skill (botling.note)"]) expect(actions, words).toContain(words);
+    for (const words of ["@Name", "<plugin>", "<install>", "<remove-bot", '"/design"', "app-actions skill (botling.note)"]) expect(actions, words).toContain(words);
+    // Sub bots were removed (2026-12-18): no head is told of <sub-bot> or <remove-sub-bot>, nor of asking a sub bot.
+    expect(actions).not.toMatch(/<sub-bot|<remove-sub-bot|sub bot/);
     expect(actions).not.toContain("<component name=");
     expect(actions).not.toContain("<suggest-component name=");
     expect(actions.split("\n").filter((line) => line.startsWith("- ")).length).toBeGreaterThanOrEqual(5);
@@ -311,7 +316,7 @@ describe("what the sections say", () => {
     expect(state).toContain("note skill (botling.note)");
   });
 
-  it("<work> hands real work to app workers and says when a report comes back; the relay line is for a bot the main bot can pass work to, the progress file for a sub bot", () => {
+  it("<work> hands real work to app workers and says when a report comes back; the relay line is for a bot the main bot can pass work to, not a child chat", () => {
     const work = section("work");
     expect(work).toContain("app_handoff");
     expect(work).toContain("<app_task_result>");
@@ -322,11 +327,11 @@ describe("what the sections say", () => {
     const sub = textOf("sub");
     const subWork = section("work", sub);
     expect(subWork).not.toContain("(From the main bot)");
-    expect(subWork).toContain('Your first message ("(From your project bot)")');
-    expect(subWork).toContain('"Status: done"');
+    expect(subWork).not.toContain("handoff.md");
+    expect(subWork).not.toContain('"Status: done"');
     expect(section("state", sub)).not.toContain("The main bot follows you");
-    // A sub bot is not told about making sub bots.
-    expect(section("actions", sub)).not.toContain("<sub-bot");
+    // A child chat does not remove bots; it has the common actions.
+    expect(section("actions", sub)).not.toContain("<remove-bot");
     expect(section("actions", sub)).toContain("<plugin>");
   });
 
@@ -917,14 +922,14 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
       "app_handoff", "app_send_message", "app_task_checkpoint", "app_monitor_start", "app_monitor_status", "app_monitor_cancel",
       "scope contract", "implementation_authorized", "file release grants no authorization", "Files touched",
       "Codex's reviewer refuses", QUOTE_USER_ALLOWED, "app_routines", "app_note_*",
-      "<plugin>", "<install>", "<sub-bot", "<whiteboard",
+      "<plugin>", "<install>", "<remove-bot", "<whiteboard",
       "Where Codex's own guidance differs from this text, this text applies", "Results stay local", ".bot/card-scripts/",
     ]) expect(text, `codex must have ${expected}`).toContain(expected);
     // Forbidden capabilities & removed boilerplate (L-023):
     for (const forbidden of [
       "<card", "<show", "inline-report-block", "inline-chart", "app_component_usage",
       "<component name=", "<suggest-component name=",
-      "\"/design\"", "app_cancel_task", "app_reconcile_report",
+      "\"/design\"", "app_cancel_task", "app_reconcile_report", "<sub-bot", "<remove-sub-bot",
       "Claude Code auto mode classifier", "Grep", "where.mjs",
       "App-owned Codex delegation policy:", "Do not delegate to native subagents", "Validation default:",
     ]) expect(text, `codex must NOT have ${forbidden}`).not.toContain(forbidden);
@@ -954,24 +959,23 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     expect(section("engine", codexHandoffsOff)).not.toContain("<handoff");
     expect(section("work", codexHandoffsOff)).not.toContain("<handoff");
 
-    // Codex subBot omits parent-only relay/follow/sub-bot actions and includes sub-bot handoff/progress rules.
+    // A Codex child chat omits the parent-only relay/follow lines and <remove-bot>.
     const sub = textOf("sub", { engine: "codex" });
-    expect(section("work", sub)).toContain("(From your project bot)");
     expect(section("work", sub)).not.toContain("(From the main bot)");
     expect(section("state", sub)).not.toContain("The main bot follows you");
-    expect(section("actions", sub)).not.toContain("<sub-bot");
+    expect(section("actions", sub)).not.toContain("<remove-bot");
     expect(section("actions", sub)).toContain("<plugin>");
     expect(section("actions", sub)).not.toContain("<component name=");
   });
 
-  it("L-023 for Antigravity coordinator mode: exact worker tool set + approval/steering rules + sub-bot tags; never <card>, <show>, <component>, <plugin>, <whiteboard>, monitors, Artifact, /design, Grep or card-scripts", () => {
+  it("L-023 for Antigravity coordinator mode: exact worker tool set + approval/steering rules + <remove-bot>; never <card>, <show>, <component>, <plugin>, <whiteboard>, monitors, Artifact, /design, Grep or card-scripts", () => {
     const text = textOf("manager", { engine: "agy", slots: withPluginSlots([REPORT]) });
     expect(v2("manager", { engine: "agy" }).flags.publishing).toBe("localOnly");
     for (const expected of [
       "app_handoff", "app_send_message", "task_id and run", "app_cancel_task", "app_task_checkpoint", "app_reconcile_report",
       "scope contract", "implementation_authorized", "file release grants no authorization", "Files touched",
       "Full permission", "In-turn steering of this head is unsupported", "app_routines", "app_note_*",
-      "@Name", "<install>", "<sub-bot", "When your wake note lists sub bots",
+      "@Name", "<install>", "<remove-bot",
       "Where Antigravity's own guidance differs from this text, this text applies", "Results stay local",
       "peer handoff tags are unavailable", "--acme-pages",
     ]) expect(text, `agy must have ${expected}`).toContain(expected);
@@ -980,7 +984,7 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
       "<card", "<show", "inline-report-block", "inline-chart", "app_component_usage",
       "\"/design\"", "<component", "<suggest-component", "<plugin", "<whiteboard",
       "app_monitor_", "monitor tick", "Grep", ".bot/card-scripts/", "where.mjs",
-      "Claude Code auto mode classifier", "Codex's reviewer",
+      "Claude Code auto mode classifier", "Codex's reviewer", "<sub-bot", "sub bot",
     ]) expect(text, `agy must NOT have ${forbidden}`).not.toContain(forbidden);
     expect(text, "agy must NOT name the Artifact tool").not.toMatch(/\bArtifact\b/);
     expect(text.slice(0, text.indexOf("\n<bot>\n")), "agy sections 1-7 must NOT mention Artifact").not.toContain("Artifact");
@@ -1004,7 +1008,7 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     expect(section("state", text)).not.toContain("when looking further back than memory");
     expect(section("state", text)).toContain("app_note_*");
     expect(section("state", text)).toContain("app_routines");
-    expect(section("actions", text)).toContain("moves workers you started");
+    expect(section("actions", text)).toContain("asks the app to remove another project or bot");
 
     // Two-head Antigravity mentions the <handoff> protocol when handoffs: true, and suppresses it when handoffs: false (M4c).
     const twoHead = textOf("manager", { engine: "agy", heads: ["claude", "agy"] });
@@ -1016,12 +1020,10 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     expect(section("engine", agyHandoffsOff)).toContain("peer handoff tags are unavailable");
     expect(section("work", agyHandoffsOff)).not.toContain("<handoff");
 
-    // Antigravity subBot omits sub-bot creation and main-bot follow rules.
+    // An Antigravity child chat omits <remove-bot> and the main-bot relay.
     const sub = textOf("sub", { engine: "agy" });
-    expect(section("work", sub)).toContain("(From your project bot)");
     expect(section("work", sub)).not.toContain("(From the main bot)");
-    expect(section("state", sub)).not.toContain("When your wake note lists sub bots");
-    expect(section("actions", sub)).not.toContain("<sub-bot");
+    expect(section("actions", sub)).not.toContain("<remove-bot");
     expect(section("actions", sub)).toContain("@Name");
   });
 
@@ -1030,7 +1032,7 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     const text = textOf("manager", { engine: "agy", slots: withPluginSlots([REPORT]) });
     for (const expected of [
       "botling MCP tools", "read_file, write_file, run_command", "direct MCP mode",
-      "makes a new sub bot", "Results stay local",
+      "<remove-bot", "Results stay local",
       "read it with read_file", "routines.cron",
       "search it with app_archive_search when looking further back than memory",
       "In-turn steering of this head is unsupported; messages arriving while you work are queued.",

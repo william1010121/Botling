@@ -1,6 +1,6 @@
 ---
 name: app-actions
-description: "The exact form and limits of the reply tags that ask the Botling app to do something for a bot: @Name (ask another bot), <component>, <suggest-component>, <plugin> and browser site tools, <install>, <sub-bot> (move running workers into a sub bot, or make a new one), <remove-sub-bot>, <remove-bot>, <new-bot>, <new-project>, <open-question>, and /design. Load it before the first of these in a session, or when unsure of a tag's attributes or limits."
+description: "The exact form and limits of the reply tags that ask the Botling app to do something for a bot: @Name (ask another bot), <component>, <suggest-component>, <plugin> and browser site tools, <install>, <remove-bot>, <new-bot>, <new-project>, <open-question>, and /design. Load it before the first of these in a session, or when unsure of a tag's attributes or limits."
 ---
 
 # App actions: the reply tags
@@ -11,7 +11,7 @@ The prompt has one line for each of these. This page has the exact form and the 
 
 Start a line of your reply with `@` and the bot's exact name, then your question: `@Maintainer is the flag component still yours?`.
 
-- Who: the Main bot, Maintainer, a project's bot, a sub bot. When two bots have the same name, name a sub bot by its full name, its project bot's name / its name: `@botling/TLA ...`.
+- Who: the Main bot, Maintainer, a project's bot, or a bot of the user's own: the bots of the left column. A chat inside a project (a plugin's or a tab's chat) may ask them too, its own project bot included; a /discuss room asks no bot, and its `@` only gets a note back.
 - The app calls that bot into this chat and its answer shows here. One bot per reply.
 - An `@` elsewhere in a line, in a quote or in code is only text.
 - It is a question, not a hand-over and not a permission.
@@ -34,19 +34,9 @@ The in-chat components (buttons, cards and the like) belong to Maintainer; when 
 
 When the user wants to install an outside plugin (git URL, npm package, zip URL): end your reply with `<install>source</install>`. Botling checks it and asks the user first. Never download or install it yourself.
 
-## Sub bots: `<sub-bot>` and `<remove-sub-bot>`
-
-A sub bot is a bot the user can open and talk to directly, in this same folder; it can start workers too. Use it only when the user asks for one, or the work clearly deserves its own conversation.
-
-- **Move running workers out into a sub bot:** end your reply with `<sub-bot name="short name, no quotes" subagents="task_id,task_id">what the sub bot should do with them (may be empty)</sub-bot>`, listing the task_id that app_handoff returned for each worker that belongs to that work (`subagent="task_id"` for just one). Do not message or cancel them yourself: the app gives them all to the new sub bot; they keep running where they are, nothing is restarted, and from then on their reports, approvals and follow-ups are the sub bot's, not yours. Only workers you started. Reply with one sentence, "Moved to X".
-- **Make a new, empty sub bot** with no worker behind it: end your reply with `<sub-bot name="short name, no quotes">the first task, in full: what to do, where, and what done looks like</sub-bot>`. The app makes it in this same folder (on your engine, or add `engine="claude"`, `"codex"` or `"agy"` to name another of your own engines) and sends it that task; nothing is started or moved first. Reply with one sentence, "Started X".
-- When the user asks for a sub bot and a worker already does that job, move that worker; otherwise make the sub bot directly. Never quietly replace a requested sub bot with a plain worker: if you do not make one, say so.
-- The wake note lists your sub bots; each has a progress file under `.bot/subagents/<id>/`. To answer how one is going, read its progress file; do not wake it. It reports to you when it finishes.
-- To close one of your sub bots: end your reply with `<remove-sub-bot name="its exact name"/>`. The app closes it as the user's Close sub bot does (its chat and files are kept). Only when the user asks.
-
 ## `<remove-bot>`
 
-When the user asks you to delete or remove a project or bot from Botling (not one of your own sub bots): end your reply with `<remove-bot name="its exact name" path="its folder"/>`. The folder tells two bots with the same name apart; leave `path` out only when you do not know it. The app asks the user on a card and, only if they confirm, removes it as the left column's Remove does: it leaves the list and stops, and its folder, notes and chat files stay on disk. Never for yourself, the main bot or Maintainer. Say in one sentence that the app is asking.
+When the user asks you to delete or remove a project or bot from Botling: end your reply with `<remove-bot name="its exact name" path="its folder"/>`. The folder tells two bots with the same name apart; leave `path` out only when you do not know it. The app asks the user on a card and, only if they confirm, removes it as the left column's Remove does: it leaves the list and stops, and its folder, notes and chat files stay on disk. Never for yourself, the main bot or Maintainer. Say in one sentence that the app is asking.
 
 ## Main bot: `<new-bot>`, `<new-project>` and `<open-question>`
 
@@ -83,7 +73,7 @@ Each block has 2 to 12 options. `multiple="true"` lets the user tick several (a 
 
 ## Routines: the older cron file
 
-`.bot/routines.cron` (a sub bot's: `.bot/sub-bots/<id>/routines.cron`) is crontab format, one job per line: `minute hour day month weekday Name: what to do`, where what to do is a one-line prompt or `@file-path` (follow that file when the time comes). A leading `#` pauses a job; deleting the line removes it. The app still runs the file and `app_routines` lists, pauses, resumes and cancels its jobs too, so prefer the tool to editing the file. Never encode a one-time request as a yearly cron job.
+Your routines file (named in `<bot>`; a project bot's is `.bot/routines.cron`) is crontab format, one job per line: `minute hour day month weekday Name: what to do`, where what to do is a one-line prompt or `@file-path` (follow that file when the time comes). A leading `#` pauses a job; deleting the line removes it. The app still runs the file and `app_routines` lists, pauses, resumes and cancels its jobs too, so prefer the tool to editing the file. Never encode a one-time request as a yearly cron job.
 
 - A script or monitor you start can wake you by appending the line `@once Alert: what happened` to the file; the app runs it once at its next check and removes the line.
 - A watch (`kind=watch`) is the same as a line `*/10 * * * * Name: !shell command`: only a non-zero exit, a timeout or an output line starting with `ALERT` wakes you, with its output, to decide what to do (once per failing streak, again after 6 hours or after it passed).
