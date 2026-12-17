@@ -5,6 +5,7 @@ import { BACKGROUND_CAP_HOOK, backgroundCapDecision } from "./background-cap";
 import { claudeAutoRiskSettings } from "./auto-risk-policy";
 import { siteToolsGuardDecision } from "../site-tools-guard";
 import { APP_WORKERS_OFF_TOOLS, ARTIFACT_TOOL, ENGINE_OFF_TOOLS } from "./engine-layer";
+import { COORDINATOR_OFF_TOOLS, COORDINATOR_SCOPE_MATCHER, coordinatorOffTools, coordinatorScopeDecision, type CoordinatorScope } from "./coordinator-scope";
 import { safeExternalMcpForLaunch } from "./external-mcp";
 import { claudeHotEffortEnabled, settingsChange, type HotSettings } from "./hot-settings";
 // A bot's head: one long-lived `claude -p --input-format stream-json` process (as the Swift app's
@@ -106,6 +107,12 @@ export interface HeadConfig {
   agentGuard?: string | null;
   /** The site tools folder this session may not write (every bot but Maintainer, and their workers; site-tools-guard.ts). */
   siteToolsGuard?: { folder: string } | null;
+  /**
+   * A head that only coordinates (coordinator-scope.ts): no Bash, Monitor, Glob or LSP (`--disallowedTools`; with a `ticket`, Bash
+   * stays and the hook lets only the ticket CLI through), and a PreToolUse hook holds Read, Grep, Write and Edit to its own files.
+   * Never a worker's. None in harmless mode.
+   */
+  coordinatorScope?: CoordinatorScope | null;
 }
 
 /** One app tool as MCP's tools/list gives it. */
@@ -116,6 +123,8 @@ export const AGENT_GUARD_HOOK = "botling-agent-guard";
 const NATIVE_AGENT_TOOLS = ["Agent", "Task"];
 /** The PreToolUse hook that keeps every session but Maintainer's out of the browser's site tools folder. */
 export const SITE_TOOLS_GUARD_HOOK = "botling-site-tools-guard";
+/** The PreToolUse hook that keeps a coordinating head to its own files (coordinator-scope.ts). */
+export const COORDINATOR_SCOPE_HOOK = "botling-coordinator-scope";
 /** How long the CLI has to answer the policy `initialize` before the head fails closed. Under load it took ~20 s (2026-11-06). */
 export const POLICY_INIT_TIMEOUT_MS = 60_000;
 
@@ -144,11 +153,13 @@ export function headArguments(config: HeadConfig): string[] {
   // Bots ask in the chat; AskUserQuestion would arrive as a permission request with no way to answer it.
   const guard = !!config.agentGuard && !config.harmless;
   const layer = engineLayerOn(config);
+  const coordinator = !!config.coordinatorScope && !config.harmless;
   const disallowed = [...new Set([...(config.askPermission !== false ? ["AskUserQuestion"] : []), ...(guard ? NATIVE_AGENT_TOOLS : []), ...(config.disallowedTools ?? []),
+    ...(coordinator ? coordinatorOffTools(config.coordinatorScope!) : []),
     ...(layer ? [...ENGINE_OFF_TOOLS, ...(guard ? APP_WORKERS_OFF_TOOLS : []), ...(config.keepArtifact ? [] : [ARTIFACT_TOOL])] : [])])];
   if (disallowed.length) args.push("--disallowedTools", disallowed.join(","));
   const app = config.appMcp && !config.harmless ? config.appMcp : null;
-  const allowed = config.harmless ? [] : [...new Set([...config.allowedTools, ...(app?.tools.map((tool) => `mcp__${app.server}__${tool.name}`) ?? [])])];
+  const allowed = config.harmless ? [] : [...new Set([...config.allowedTools.filter((tool) => !coordinator || !(COORDINATOR_OFF_TOOLS as readonly string[]).includes(tool)), ...(app?.tools.map((tool) => `mcp__${app.server}__${tool.name}`) ?? [])])];
   if (allowed.length) args.push("--allowedTools", allowed.join(","));
   if (config.tools && !config.harmless) args.push("--tools", config.tools.join(","));
   if (config.model) args.push("--model", config.model);
@@ -301,13 +312,15 @@ export class ClaudeHead implements HeadAdapter {
     const guard = !this.config.harmless && !!this.config.agentGuard;
     const app = !this.config.harmless && this.config.appMcp ? this.config.appMcp : null;
     const siteTools = !this.config.harmless && !!this.config.siteToolsGuard;
+    const coordinator = !this.config.harmless && !!this.config.coordinatorScope;
     const bgCap = !this.config.harmless; // background waits stay within 50 minutes (background-cap.ts)
-    if (guard || app || siteTools || bgCap) {
+    if (guard || app || siteTools || coordinator || bgCap) {
       this.monitorInit = `monitor-policy-${randomUUID()}`;
       this.monitorInitTimer = setTimeout(() => this.failMonitorPolicy(), POLICY_INIT_TIMEOUT_MS);
       this.monitorInitTimer.unref();
       const hooks = [...(guard ? [{ matcher: "^(Agent|Task)$", hookCallbackIds: [AGENT_GUARD_HOOK] }] : []),
         ...(siteTools ? [{ matcher: "^(Edit|Write|MultiEdit|NotebookEdit|Bash)$", hookCallbackIds: [SITE_TOOLS_GUARD_HOOK] }] : []),
+        ...(coordinator ? [{ matcher: COORDINATOR_SCOPE_MATCHER, hookCallbackIds: [COORDINATOR_SCOPE_HOOK] }] : []),
         ...(bgCap ? [{ matcher: "^(Bash|Monitor)$", hookCallbackIds: [BACKGROUND_CAP_HOOK] }] : [])];
       this.write({ type: "control_request", request_id: this.monitorInit, request: { subtype: "initialize",
         ...(hooks.length ? { hooks: { PreToolUse: hooks } } : {}), ...(app ? { sdkMcpServers: [app.server] } : {}) } });
@@ -332,7 +345,7 @@ export class ClaudeHead implements HeadAdapter {
     this.monitorPolicyFailed = true;
     if (this.monitorInitTimer) clearTimeout(this.monitorInitTimer);
     this.queuedMessages = [];
-    this.stderrTail += "\nBotling could not register its tool policy (the native subagent guard, the background wait cap, the app tools); no queued user input was sent.";
+    this.stderrTail += "\nBotling could not register its tool policy (the native subagent guard, the coordinator scope, the background wait cap, the app tools); no queued user input was sent.";
     void this.process?.terminate({ graceMs: 0 });
   }
 
@@ -363,6 +376,14 @@ export class ClaudeHead implements HeadAdapter {
       const guard = this.config.siteToolsGuard;
       this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id,
         response: guard ? siteToolsGuardDecision(message.request.input, { folder: guard.folder, cwd: this.config.cwd }) : {} } });
+      return;
+    }
+    if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === COORDINATOR_SCOPE_HOOK) {
+      // A callback with no scope (it was never registered for this process) is refused: the hook exists only to deny.
+      const scope = this.config.harmless ? null : this.config.coordinatorScope;
+      const deny = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "No coordinator scope." } };
+      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id,
+        response: scope ? coordinatorScopeDecision(message.request.input, scope, this.config.cwd) : deny } });
       return;
     }
     if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === BACKGROUND_CAP_HOOK) {

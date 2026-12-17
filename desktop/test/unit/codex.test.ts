@@ -431,6 +431,40 @@ describe("Codex head: app_read", () => {
     return { cwd, outside, read };
   }
 
+  it("a coordinator's app_read reads its own .bot only when it is given its read scope (coordinator-scope.ts)", () => {
+    const parent = tempDir("codex-app-read-scope");
+    const cwd = join(parent, "bot");
+    mkdirSync(join(cwd, ".bot", "worktrees", "fix"), { recursive: true });
+    mkdirSync(join(cwd, "src"));
+    writeFileSync(join(cwd, ".bot", "memory.md"), "memory");
+    writeFileSync(join(cwd, ".bot", "worktrees", "fix", "a.ts"), "code");
+    writeFileSync(join(cwd, "src", "a.ts"), "code");
+    const reader = (change: Partial<CodexConfig>) => {
+      const session = new CodexSession(config({ cwd, ...change }));
+      ready(session);
+      session.send("Read");
+      session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+      return (path: string) => new Out(session.receive(toolCall("app_read", { path }))).writes[0].result.success;
+    };
+    const scoped = reader({ readScope: { base: cwd, within: ".bot" } });
+    expect(scoped(".bot/memory.md")).toBe(true);
+    expect(scoped("src/a.ts")).toBe(false);
+    expect(scoped(".bot/worktrees/fix/a.ts")).toBe(false);
+    // No scope (Maintainer): its whole folder, as before.
+    expect(reader({})("src/a.ts")).toBe(true);
+  });
+
+  it("CodexHead hands its read scope to its session", async () => {
+    const threads = new CodexThreads(tempDir("codex-head-read-scope"));
+    const scope = { base: threads.folder, within: ".bot" };
+    const head = new CodexHead({ command: process.execPath, cwd: threads.folder, threads, sessionId: "s", resume: false,
+      instructions: "Coordinate", workerInstructions: "Work", readScope: scope }, { onItem: vi.fn(), onExit: vi.fn() });
+    expect((head as any).session.config.readScope).toEqual(scope);
+    const plain = new CodexHead({ command: process.execPath, cwd: threads.folder, threads, sessionId: "s2", resume: false,
+      instructions: "Coordinate", workerInstructions: "Work" }, { onItem: vi.fn(), onExit: vi.fn() });
+    expect((plain as any).session.config.readScope ?? null).toBeNull();
+  });
+
   it("reads and pages Unicode text, accepts in-folder absolute paths, and lists a directory", () => {
     const { cwd, read } = fixture();
     mkdirSync(join(cwd, "src"));

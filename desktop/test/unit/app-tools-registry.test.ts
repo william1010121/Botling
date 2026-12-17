@@ -184,6 +184,6 @@ describe("app tools, byte for byte", () => {
   it("Codex's dynamic tools and their signature", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("37baa0448ddad6e2865a4d5c0dfd43513f7f241522a354bf37f3b9027aa194fd");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("36658a8ea06c95124c3eec7442ed47e6df5a9f3258ad230c5b93bffbb6782059");
   });
 });

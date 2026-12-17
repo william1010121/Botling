@@ -95,6 +95,12 @@ export interface EngineCapabilities {
   rateLimitSnapshotWhole: boolean;
   /** A monitor's chip is found in the stored record of the turn that started it, not in the turn under way (`bot/head-events.ts:653` `monitorStateOf`). */
   monitorChipFromRecord: boolean;
+  /**
+   * A coordinating head's file reads are held to its own files (`agent/coordinator-scope.ts`): no shell, no search beyond them.
+   * Claude: `--disallowedTools` and a PreToolUse hook; Codex: `app_read` scoped. Antigravity's ACP 1.5 head keeps native read_file
+   * (it opens offloaded preview images) and its policy hooks match tool names only, so that one read is not held to .bot.
+   */
+  coordinatorReadsScoped: boolean;
 }
 
 export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
@@ -130,6 +136,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     handoffAskable: false, // server/agents.ts:421 "Never Claude"
     rateLimitSnapshotWhole: false, // core/usage.ts:257 is Codex's only
     monitorChipFromRecord: false, // bot/head-events.ts:653 is Codex's only
+    coordinatorReadsScoped: true, // head.ts COORDINATOR_SCOPE_HOOK, coordinator-scope.ts coordinatorScopeDecision
   },
   codex: {
     toolInventoryKeepsSession: false,
@@ -163,6 +170,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     handoffAskable: true, // server/agents.ts:421
     rateLimitSnapshotWhole: true, // core/usage.ts:257
     monitorChipFromRecord: true, // bot/head-events.ts:653
+    coordinatorReadsScoped: true, // COORDINATOR_CONFIG (no shell), app/read.ts workspaceRead with coordinator-scope.ts codexReadScope
   },
   agy: {
     toolResultImages: false, // ACP offloads MCP image blocks to files; the model opens them with native read_file
@@ -196,6 +204,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     handoffAskable: false, // server/agents.ts:421 "Never Antigravity"
     rateLimitSnapshotWhole: false, // core/usage.ts:257
     monitorChipFromRecord: false, // bot/head-events.ts:653
+    coordinatorReadsScoped: false, // agy-worker-policy.ts agy15AllowedTools: a head keeps native read_file; hooks match names only
   },
 };
 

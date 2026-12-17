@@ -633,7 +633,7 @@ export const NOTE_AGY_WAKE = `${WAKE_LEAD} Use the supplied saved memory and rec
 // ---- feedback --------------------------------------------------------------
 /** kind: feedback */
 export function subagentUnsaid(names: string): string {
-  return `${APP_LEAD}Your subagent ${names} has finished, and you answered with nothing for the user (<no-reply/>), so they have not heard what came of it. A finished subagent's result always goes to the user: tell them now what it did, in a sentence or two. If its report says little ("pending", empty), check its work yourself first.)`;
+  return `${APP_LEAD}Your subagent ${names} has finished, and you answered with nothing for the user (<no-reply/>), so they have not heard what came of it. A finished subagent's result always goes to the user: tell them now what it did, in a sentence or two. If its report says little ("pending", empty), first look at what it left, or have a worker check it.)`;
 }
 
 // ---- manual (not moved by rote) -------------------------------------------------
