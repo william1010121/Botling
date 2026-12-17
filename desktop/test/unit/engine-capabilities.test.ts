@@ -122,7 +122,7 @@ describe("ENGINE_CAPABILITIES members that will replace engine-name comparisons 
     const known = new Set([
       "inTurnSteer", "workerAdapterSteers", "effortLevels", "externalMcpOptIn", "quotaProbe", "isolatedGit", "drawsComponents",
       "toolTransport", "toolInventoryKeepsSession", "appWorkers", "workersRunIn", "pluginWorkers", "nativeSubagents", "launchPromptFixed",
-      "idleSessionEnds", "launchCarriesUserRules", "restartReconcilesWorkers", "reportTurnFollowsTidy", "keepsConversationRecord",
+      "idleSessionEnds", "launchCarriesUserRules", "restartReconcilesWorkers", "reportTurnFollowsTidy", "keepsConversationRecord", "coordinatorReadsScoped",
       ...Object.keys(replaced).map((row) => row.split(" ")[0]!),
     ]);
     for (const engine of ENGINES) expect(Object.keys(ENGINE_CAPABILITIES[engine]).filter((key) => !known.has(key)), engine).toEqual([]);
