@@ -45,6 +45,13 @@ export const agyInsertTiming = { waitMs: 20_000, recheckMs: 2_000 };
 /** Heads a turn sent again after it was cancelled for words that no tool result carried (`insertStalled`). */
 export const AGY_RESTART_NOTE = NOTE_AGY_RESTART;
 export const AGY_WORKER_INSERT_NOTE = NOTE_AGY_WORKER_INSERT;
+/** How many times one turn is sent again after a refused read (`readRefused`); then its end is the turn's end. */
+export const AGY_READ_RESENDS = 2;
+/** Why the turn came again: agy ends a turn without a word when its read is refused. Names no tool (L-023). */
+export function agyReadRefusedNote(path: string, own: string): string {
+  return `(App: Botling refused your read of ${JSON.stringify(path.slice(0, 300))}: you open only your own files (${own}, not its worktrees) and your cards' preview images. `
+    + "Do not try other files yourself: hand reading it to a worker with app_handoff, then answer the user.)";
+}
 // Leave room for the callers' five-second deadline to observe the terminal notification.
 const ACP_EXIT_DEADLINE_MS = 4_000;
 export const AGY_GROUP_UNCONFIRMED = "ACP process group unconfirmed. Stop the remaining process before continuing.";
@@ -65,7 +72,9 @@ export class AgyAcpHead implements HeadAdapter {
   private insertOpen = false;
   private insertTimer?: ReturnType<typeof setTimeout>;
   /** Words taken for a cancel-and-resend (`insertStalled`), and the cancelled attempt's end, held back from the app. */
-  private restarting?: { texts: string[]; result?: HeadItem };
+  private restarting?: { texts: string[]; result?: HeadItem; note?: string; said?: number };
+  /** Resends of the turn under way after a refused read (`readRefused`), at most AGY_READ_RESENDS. */
+  private readResends = 0;
   private reportTimer?: ReturnType<typeof setTimeout>;
   private stopped = false;
   private awaitingSpawn = false;
@@ -111,7 +120,7 @@ export class AgyAcpHead implements HeadAdapter {
     const cwd = realpathSync(this.config.cwd);
     mkdirSync(join(home, "config"), { recursive: true, mode: 0o700 });
     const hooksJson = is15
-      ? JSON.stringify(buildAgy15PolicyHooks({ worker: this.config.worker === true, full: this.config.bypassPermissions === true }))
+      ? JSON.stringify(buildAgy15PolicyHooks({ worker: this.config.worker === true, full: this.config.bypassPermissions === true, readScoped: !!this.config.coordinatorScope }))
       : "{}";
     writeFileSync(join(home, "config/hooks.json"), hooksJson, { mode: 0o600 });
     writeFileSync(join(home, "config/mcp_config.json"), "{}", { mode: 0o600 });
@@ -143,6 +152,7 @@ export class AgyAcpHead implements HeadAdapter {
         onAllow: (title, args) => this.bridge?.grant(title, args),
         chartPermission: (name, args) => this.bridge?.chartPermission(name, args),
         revoke: () => this.bridge?.revoke(),
+        onReadRefused: (path, said) => this.readRefused(path, said),
         onPolicy: (state, message) => {
           if (state === "active") this.bridge?.beginTurn();
           updateAgyPermissions(this, { state, message });
@@ -326,7 +336,7 @@ export class AgyAcpHead implements HeadAdapter {
     }
     // Read as the turn goes out, not when it was queued: a worker may have reported in between.
     const atWork = this.stillAtWorkNote(request.taskId);
-    this.inserts = []; this.insertOpen = true;
+    this.inserts = []; this.insertOpen = true; this.readResends = 0;
     const protocol = this.protocol;
     const submit = (text: string, id: string, images: string[], chart?: ChartResources) => {
       const access = chart && this.bridge?.chartPrompt(chart);
@@ -340,11 +350,20 @@ export class AgyAcpHead implements HeadAdapter {
       // Cancelled for words no tool result carried: the same turn again, the words added (a turn that ended on its
       // own meanwhile gets only the words). Its end is the turn's end.
       while (this.restarting && !this.stopped && this.protocol) {
-        const { texts, result } = this.restarting; this.restarting = undefined;
-        const words = `${this.insertNote()}\n${texts.join("\n\n")}`;
-        const continuing = !result || result.kind !== "result" || result.how === "cancelled";
-        sent = continuing ? `${AGY_RESTART_NOTE}\n\n${sent}\n\n${words}` : words;
-        if (!continuing) chart = undefined;
+        const { texts, result, note, said } = this.restarting; this.restarting = undefined;
+        if (note) {
+          // A refused read: agy ended the turn without a word, so it comes again with why. One that still replied after the
+          // refusal (not only the words before it, "let me look at …"), or failed, is the turn's end. A Stop never gets here:
+          // `interrupt` drops the resend (closeInserts), so the stopped turn's end goes out as it is.
+          if (result?.kind === "result" && (result.text.slice(said ?? 0).trim() || !result.ok)) { this.handlers.onItem(result); break; }
+          sent = [note, ...texts].join("\n\n");
+          chart = undefined;
+        } else {
+          const words = `${this.insertNote()}\n${texts.join("\n\n")}`;
+          const continuing = !result || result.kind !== "result" || result.how === "cancelled";
+          sent = continuing ? `${AGY_RESTART_NOTE}\n\n${sent}\n\n${words}` : words;
+          if (!continuing) chart = undefined;
+        }
         this.insertOpen = true;
         this.handlers.onItem({ kind: "textBlock" });
         completed = await submit(sent, randomUUID(), [], chart);
@@ -410,6 +429,16 @@ export class AgyAcpHead implements HeadAdapter {
     this.restarting = { texts: taken.map(insert => insert.text) };
     for (const { id } of taken) this.handlers.onItem({ kind: "inserted", id });
     this.protocol.interrupt();
+  }
+  /**
+   * The protocol refused this head's read outside its scope (agy-acp-protocol.ts `permission`). agy ends its turn on a
+   * refused permission without a word, so its end is held back and the turn is sent again saying why (`drain`).
+   */
+  private readRefused(path: string, said = 0) {
+    const scope = this.config.coordinatorScope;
+    if (!scope || !this.insertOpen || this.stopped || this.restarting || this.readResends >= AGY_READ_RESENDS) return;
+    this.readResends++;
+    this.restarting = { texts: [], note: agyReadRefusedNote(path, scope.own), said };
   }
   private insertNote() { return this.config.worker ? AGY_WORKER_INSERT_NOTE : AGY_INSERT_NOTE; }
   /** Takes back words not delivered yet (false: none under that id). */

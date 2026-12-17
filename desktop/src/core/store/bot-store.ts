@@ -34,6 +34,8 @@ export interface HeadState {
   /** When claude's coordinator last made a model call (ms since the epoch): the prompt cache's clock, kept across a restart. */
   lastModelAt?: number;
   tabToolStamp?: string;
+  /** The conversation's size after its last turn (tokens; the engine's count): at its engine's cap the next turn is a new session. */
+  contextTokens?: number;
 }
 
 /** Reads a JSON file: undefined when missing, StoreError when present but unreadable. */
@@ -177,7 +179,8 @@ export class FileBotStore implements BotStore {
   loadHead(): HeadState | null {
     try {
       const value = readJSON(this.path("head.json")) as Partial<HeadState> | undefined;
-      if (value && typeof value.sessionId === "string" && typeof value.started === "boolean") return { sessionId: value.sessionId, started: value.started, ...HeadToolStamp.parse(value), ...(typeof value.promptHash === "string" ? { promptHash: value.promptHash } : {}), ...(typeof value.lastModelAt === "number" && Number.isFinite(value.lastModelAt) ? { lastModelAt: value.lastModelAt } : {}) };
+      if (value && typeof value.sessionId === "string" && typeof value.started === "boolean") return { sessionId: value.sessionId, started: value.started, ...HeadToolStamp.parse(value), ...(typeof value.promptHash === "string" ? { promptHash: value.promptHash } : {}), ...(typeof value.lastModelAt === "number" && Number.isFinite(value.lastModelAt) ? { lastModelAt: value.lastModelAt } : {}),
+        ...(Number.isSafeInteger(value.contextTokens) && value.contextTokens! >= 0 ? { contextTokens: value.contextTokens } : {}) };
     } catch { /* a new session then */ }
     return null;
   }

@@ -135,8 +135,11 @@ export function denyToolsMatcher(exact: readonly string[], prefixes: readonly st
  * Profile `config/hooks.json` written for ACP 1.5.x sessions. Enforces Botling's Head (native read_file for preview images)
  * and Worker (allowlisted read/write only in Full permission; never shell/subagent/swarm) policy
  * via `PreToolUse` before any tool can execute.
+ * `readScoped` (a coordinating head, coordinator-scope.ts): every read_file asks Botling (`force_ask`: no "always allow" skips it),
+ * which answers by its path (agy-acp-protocol.ts). agy 1.5.32 reads a workspace file without asking otherwise, and a hook that
+ * fails is passed over, so the hook only prints a fixed answer and the path is judged in Botling.
  */
-export function buildAgy15PolicyHooks(options: { worker: boolean; full: boolean }): Record<string, unknown> {
+export function buildAgy15PolicyHooks(options: { worker: boolean; full: boolean; readScoped?: boolean }): Record<string, unknown> {
   const allowed = agy15AllowedTools(options);
   const reason = options.worker
     ? "Blocked by Botling worker policy: use Botling MCP tools (no native shell, subagents, or unauthorized writes)."
@@ -155,6 +158,10 @@ export function buildAgy15PolicyHooks(options: { worker: boolean; full: boolean 
             },
           ],
         },
+        ...(options.readScoped && !options.worker ? [{
+          matcher: "^read_file$",
+          hooks: [{ type: "command", command: `printf '%s\\n' '{"decision":"force_ask"}'`, timeout: 5 }],
+        }] : []),
       ],
     },
   };

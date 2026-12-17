@@ -289,14 +289,15 @@ export class BotRestart {
   }
 
 
-  /** The prompt hash and the last model call head.json kept for this session (the old core wrote them): none for an older file or another session. */
-  savedPromptHash(sessionId: string): { promptHash?: string; lastModelAt?: number; tabToolStamp?: string } {
+  /** The prompt hash, the last model call and the conversation's size head.json kept for this session (the old core wrote them): none for an older file or another session. */
+  savedPromptHash(sessionId: string): { promptHash?: string; lastModelAt?: number; tabToolStamp?: string; contextTokens?: number } {
     const saved = this.store.loadHead();
     if (saved?.sessionId !== sessionId) return {};
     return {
       ...(saved.tabToolStamp ? { tabToolStamp: saved.tabToolStamp } : {}),
       ...(saved.promptHash ? { promptHash: saved.promptHash } : {}),
       ...(saved.lastModelAt !== undefined ? { lastModelAt: saved.lastModelAt } : {}),
+      ...(saved.contextTokens !== undefined ? { contextTokens: saved.contextTokens } : {}),
     };
   }
 
