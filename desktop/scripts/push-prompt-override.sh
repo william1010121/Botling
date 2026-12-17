@@ -9,7 +9,7 @@ data="$HOME/Library/Application Support/Botling 3/server"
 remove=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --data-dir) data="$2"; shift 2 ;;
+    --data-dir) [ $# -ge 2 ] || { echo "usage: $0 [--data-dir <dir>] [--remove] graphic-reply [<file>]" >&2; exit 2; }; data="$2"; shift 2 ;;
     --remove) remove=1; shift ;;
     *) break ;;
   esac
