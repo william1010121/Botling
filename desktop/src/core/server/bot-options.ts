@@ -13,6 +13,7 @@ import { externalMcpStamp } from "../agent/external-mcp";
 import { specialSkillsStamp } from "../special-skills";
 import { commonSkillsStamp } from "../plugins/engine-skills";
 import { siteToolsFolder } from "../site-tools-guard";
+import { graphicReplyRule } from "../prompt-arch/prompt-overrides";
 import type { CodexThreads } from "../agent/codex";
 import type { maintainerEditorBinding } from "../agent/component-editor";
 import type { Core } from "../server";
@@ -63,6 +64,9 @@ export type BotOptionsLists = Pick<CoreBots, "subBotNote" | "subBotRows">;
 
 export class CoreBotOptions {
   constructor(private readonly host: BotOptionsHost, private readonly lists: BotOptionsLists) {}
+
+  /** The visual-reply rule, hot-loaded from `<data>/prompt-overrides/graphic-reply.txt` while developer mode is on (one reader, one cache, for every bot). */
+  private graphicReplyRule?: () => string;
 
   /** Makes the `Bot` for a profile (`newBot` adds it to `bots`): what it is given from the core's options and the plugins, every callback reading the core when asked. */
   build(profile: BotProfile, threads: CodexThreads, editorBinding: ReturnType<typeof maintainerEditorBinding>): Bot {
@@ -160,6 +164,8 @@ export class CoreBotOptions {
       guest: () => this.host.conversations?.speakers.get(profile.id) ?? null,
       callIns: () => this.host.conversations?.callIns(profile.id) ?? [],
       answeringIn: () => this.host.conversations?.answeringIn(profile.id) ?? null,
+      graphicReplyRule: this.graphicReplyRule ??= graphicReplyRule(options.dataDir,
+        () => settingsView(readSettings(Layout.settings(options.dataDir))).developerMode, (line) => this.host.log(line)),
       callInNote: () => this.host.conversations?.callInStatus(profile.id) ?? null,
       callInFollowUp: (caller, asked, record, by, mention) => this.host.conversations?.callInFollowUp(caller, bot, asked, record, by, mention),
       callInFollowUpMissed: (caller, asked, why, by, mention) => this.host.conversations?.callInFollowUpMissed(caller, bot, asked, why, by, mention),
