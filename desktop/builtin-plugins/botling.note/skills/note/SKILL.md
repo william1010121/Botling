@@ -12,7 +12,7 @@ Each bot has one Note: the Markdown file the **Note tab** edits. It is plain Mar
 | Bot | File |
 |---|---|
 | A project's bot | `<project>/.bot/note.md` |
-| A sub bot | `<project>/.bot/sub-bots/<id>/note.md` |
+| A child chat of a project bot (a /discuss room, a plugin's bot) | `<project>/.bot/sub-bots/<id>/note.md` |
 | The main bot | `note.md` in its own folder |
 
 Pictures sit beside it in `note-assets/` and are linked relatively: `![alt](note-assets/<hash>.png)`. The prompt names your note's exact path; use that one.
@@ -118,7 +118,7 @@ A branch shows alternative versions of a part of the note (e.g. two approaches).
 
 ## Linking to a bot
 
-`@Name` in a cell, where Name is a bot of the left column (any case; a name two bots share is left alone), is drawn as a small chip that opens that bot's chat when clicked. Sub bots are not in the left column, so they are not linked. It is plain text in the file (`@EEG`, nothing else); a name that is not a bot stays text, and code, math and the text of a link are never turned into chips (to keep a bot's name as text, put it in code).
+`@Name` in a cell, where Name is a bot of the left column (any case; a name two bots share is left alone), is drawn as a small chip that opens that bot's chat when clicked. Chats inside a project bot (a /discuss room, a plugin's chat) are not in the left column, so they are not linked. It is plain text in the file (`@EEG`, nothing else); a name that is not a bot stays text, and code, math and the text of a link are never turned into chips (to keep a bot's name as text, put it in code).
 
 ## Live cards
 

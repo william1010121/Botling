@@ -180,7 +180,6 @@ General fix options (a card can pick one per command):
 | `component.revert` | medium | may revert one more change | G2 as above |
 | `plugins.approvalAsk` | none | recomputes ApprovalSheet data without creating a card or writing a grant (`core/plugins/host-events.ts`, `core/bot/cards.ts`) | keep the legacy route without a durable reservation |
 | `bot.restart` | medium | head restarts twice; a turn begun in between is cut | G2: carry the head's start counter/incarnation and restart only if unchanged |
-| `agent.group` | medium | a second sub bot may be made, or refused | G2 keyed by slot (the sub bot's id comes from the slot) |
 | `subbot.discuss` | medium | a second room "Discuss 2" is made | G2: derive the room id from the slot |
 | `component.report` | medium | the report is sent twice | G2: report id from slot; or G1 |
 | `chat.feedback` | medium | the feedback is sent twice | G2: feedback id from slot |
