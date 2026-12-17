@@ -135,5 +135,6 @@ export function loadProjects(root: string, maintainerId = MAINTAINER_ID): { proj
 export function loadProfiles(root: string, ids: { mainBotId?: string; maintainerId?: string } = {}): { profiles: BotProfile[]; problem: string | null } {
   mkdirSync(Layout.mainBot(root), { recursive: true });
   const { projects, problem } = loadProjects(root, ids.maintainerId);
-  return { profiles: [mainProfile(root, ids.mainBotId), ...projects.map((project) => projectProfile(root, project))], problem };
+  // A row marked `retired` (a sub bot, retired-sub-bots.ts) stays in projects.json but is no bot.
+  return { profiles: [mainProfile(root, ids.mainBotId), ...projects.filter((project) => !project.retired).map((project) => projectProfile(root, project))], problem };
 }

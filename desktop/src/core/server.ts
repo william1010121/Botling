@@ -28,7 +28,8 @@ import { Bot } from "./bot";
 import { CodexThreads } from "./agent/codex";
 import { maintainerEditorBinding } from "./agent/component-editor";
 import { StorageBook } from "./storage";
-import { readJSON } from "./store/bot-store";
+import { FileBotStore, readJSON } from "./store/bot-store";
+import { retireSubBots } from "./retired-sub-bots";
 import { ProcessLedger } from "./process/ledger";
 import { Doctor, DoctorModel } from "./doctor";
 import { UsageBook } from "./usage";
@@ -252,6 +253,12 @@ export class Core {
     // Quota files must be imported before their first in-memory reading.
     this.usage = new UsageBook(options.dataDir, undefined, undefined, options.quotaRetriever);
     fine.lap("usage book");
+    // Sub bots were removed (2026-12-18): their rows are marked retired and copied out once, and are not loaded (retired-sub-bots.ts).
+    try {
+      const store = (id: string) => (options.botStore ? options.botStore(Layout.bot(options.dataDir, id)) : new FileBotStore(Layout.bot(options.dataDir, id)));
+      const retired = retireSubBots(options.dataDir, (id) => store(id).loadMessages().records, (line) => this.log(line));
+      if (retired.retired || retired.exported) this.log(`sub bots retired: ${retired.retired}, copied out: ${retired.exported}`);
+    } catch (error) { this.log(`retiring sub bots: ${(error as Error).message}`); }
     const loaded = loadProfiles(options.dataDir, { mainBotId: this.mainBotId, maintainerId: this.maintainerId });
     for (const profile of loaded.profiles) {
       if (!profile.tab) continue;

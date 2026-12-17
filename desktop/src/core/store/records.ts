@@ -185,6 +185,10 @@ export interface ProjectRecord {
   instructionsFile?: string;
   /** A sub bot made by /discuss: a throw-away room (`BotProfile.ephemeral`). */
   ephemeral?: boolean;
+  /** A sub bot retired when sub bots were removed: the day (retired-sub-bots.ts). The row is kept but loads as no bot. */
+  retired?: string;
+  /** Where its copy went, under its project folder: set once the copy is complete. */
+  retiredExport?: string;
   [key: string]: unknown;
 }
 
