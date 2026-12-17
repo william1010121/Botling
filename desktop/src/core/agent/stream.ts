@@ -76,7 +76,7 @@ export type StreamItem =
   | { kind: "result"; ok: boolean; text: string; error: string; subtype: string; how?: RunEnd["how"]; failedTools?: number;
       /** A failed turn's API error that passes (api-retry.ts: a Cloudflare block, an overload, a 5xx): worth trying again. */
       apiPassing?: boolean;
-      /** The conversation's size after the turn, in tokens, where the engine says it (Antigravity: ACP usage_update `used`). */
+      /** The conversation's size after the turn's last model call, in tokens (Claude: that call's prompt; Codex: tokenUsage.last.totalTokens; Antigravity: ACP usage_update `used`). */
       context?: number }
   /** The session's cost so far (dollars; Codex: 0) and this turn's tokens (Phase 5c, 1.x's `.usage`). */
   | { kind: "usage"; totalCost: number; tokens: TokenUsage }
@@ -184,6 +184,20 @@ function resultText(content: unknown): string {
     return content.map((part) => (part && typeof part === "object" && (part as { type?: string }).type === "text" ? String((part as { text?: unknown }).text ?? "") : "")).join("");
   }
   return "";
+}
+
+/**
+ * The prompt of the model call one stream-json line reports (tokens: input + cache read + cache creation), for the head's
+ * conversation size; null for any other line, a subagent's call or an empty one (claude's synthetic message). An assistant line's
+ * usage is its own API call's (one message may span several lines, each with the same input side); the result line's is the turn's sum.
+ */
+export function claudeCallContext(message: any): number | null {
+  if (message?.type !== "assistant" || typeof message.parent_tool_use_id === "string") return null;
+  const usage = message.message?.usage;
+  if (!usage || typeof usage !== "object") return null;
+  const count = (key: string) => { const value = usage[key]; return Number.isSafeInteger(value) && value >= 0 ? value as number : 0; };
+  const size = count("input_tokens") + count("cache_read_input_tokens") + count("cache_creation_input_tokens");
+  return size > 0 ? size : null;
 }
 
 /** The items one stream-json line stands for (none for a line that is not JSON). */

@@ -58,6 +58,8 @@ export class CodexSession implements CoordinatorPort {
   completedTurns = new Set<string>();
   /** The coordinator thread's tokens so far, and when the last turn ended (Phase 5c, 1.x's `tokensTotal`). */
   tokensTotal: TokenUsage = noTokens();
+  /** The coordinator thread's size after its last model call (tokens: tokenUsage.last.totalTokens), given with each turn's result. */
+  contextTokens: number | undefined = undefined;
   inbox: Input[] = [];
   changedFiles = new Map<string, string[]>();
   finishing = false;

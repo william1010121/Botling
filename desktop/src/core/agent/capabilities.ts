@@ -104,13 +104,17 @@ export interface EngineCapabilities {
   /**
    * The conversation size (tokens, the engine's own count after a turn: the result's `context`) at which the next turn starts a
    * new session, briefed as a wake is (`bot/head.ts` `sessionFull`); null: never for its size. Antigravity rereads the whole
-   * conversation at every model call and compacts it only near 510k (research 2026-12-17: a 150k cap saves 61–67% of head use).
+   * conversation at every model call and compacts it only near 510k (research 2026-12-17: a 150k cap saves 61–67% of head use);
+   * Claude and Codex heads take the same cap. Workers are no heads: never switched for it.
    */
   freshSessionAtContext: number | null;
 }
 
-/** The one cap for an Antigravity head's conversation (the user's choice, 2026-12-17: "對話到 15 萬自動換新"). */
-export const AGY_FRESH_SESSION_TOKENS = 150_000;
+/**
+ * The one cap for a head's conversation, whatever its engine (the user's choices: 2026-12-17 "對話到 15 萬自動換新" for
+ * Antigravity; 2026-12-18 the same for Claude and Codex heads, with no wrap-up turn before the switch).
+ */
+export const HEAD_FRESH_SESSION_TOKENS = 150_000;
 
 export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
   claude: {
@@ -146,7 +150,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     rateLimitSnapshotWhole: false, // core/usage.ts:257 is Codex's only
     monitorChipFromRecord: false, // bot/head-events.ts:653 is Codex's only
     coordinatorReadsScoped: true, // head.ts COORDINATOR_SCOPE_HOOK, coordinator-scope.ts coordinatorScopeDecision
-    freshSessionAtContext: null, // its prompt cache keeps a long session cheap; claude compacts it itself
+    freshSessionAtContext: HEAD_FRESH_SESSION_TOKENS, // head.ts: the result's context is the last main call's input + cache read + cache creation
   },
   codex: {
     toolInventoryKeepsSession: false,
@@ -181,7 +185,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     rateLimitSnapshotWhole: true, // core/usage.ts:257
     monitorChipFromRecord: true, // bot/head-events.ts:653
     coordinatorReadsScoped: true, // COORDINATOR_CONFIG (no shell), app/read.ts workspaceRead with coordinator-scope.ts codexReadScope
-    freshSessionAtContext: null, // left as it was (the user's choice: Antigravity heads only)
+    freshSessionAtContext: HEAD_FRESH_SESSION_TOKENS, // codex-session-rpc.ts: the result's context is thread/tokenUsage/updated last.totalTokens
   },
   agy: {
     toolResultImages: false, // ACP offloads MCP image blocks to files; the model opens them with native read_file
@@ -216,7 +220,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     rateLimitSnapshotWhole: false, // core/usage.ts:257
     monitorChipFromRecord: false, // bot/head-events.ts:653
     coordinatorReadsScoped: true, // agy-worker-policy.ts force_ask hook on read_file; agy-acp-protocol.ts permission() checks its Path (coordinator-scope.ts agyReadAllowed)
-    freshSessionAtContext: AGY_FRESH_SESSION_TOKENS, // agy-acp-protocol.ts: the result's context is ACP usage_update `used`
+    freshSessionAtContext: HEAD_FRESH_SESSION_TOKENS, // agy-acp-protocol.ts: the result's context is ACP usage_update `used`
   },
 };
 
