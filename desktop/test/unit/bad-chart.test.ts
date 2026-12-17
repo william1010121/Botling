@@ -1,20 +1,19 @@
 // 「這張不好」 on a chat chart (`chat.badChart`, core/server/bad-chart.ts): the chart's bot is asked in its own chat to redraw
-// that chart (the user's line, quoting the reply), and a copy with the chart's HTML goes to the Botling project's 「圖表」 sub bot.
+// that chart (the user's line, quoting the reply), and a case with the chart's HTML is filed in the developer project's
+// chart case library (.bot/artifacts/chart-cases/), which its chat is told about.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { ContractError, type Command, type ResultOf } from "../../src/contract";
 import { attachHtmlRender } from "../../src/core/app-tools/html-render";
 import { saveProjectRow } from "../../src/core/projects";
 import { Core } from "../../src/core/server";
-import { CHART_BOT_NAME } from "../../src/core/server/bad-chart";
 import { Layout } from "../../src/core/store/workspace";
 import { COMMAND_SCOPES } from "../../src/protocol";
 import { COMMAND_ROUTES } from "../../src/server/intents";
 import { tempDir } from "../helpers";
 
 const BOTLING = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
-const CHARTS = "5BCFDC3A-0ABD-4167-96AE-9923D1EF8293";
 const SHOP = "6AC64E3A-C7D7-4000-8000-000000000001";
 const REPLY = "DD43524E-1FC7-4DD6-9A50-4A129ADD64AA";
 const OTHER = "DD43524E-1FC7-4DD6-9A50-4A129ADD64AB";
@@ -22,14 +21,13 @@ const OTHER = "DD43524E-1FC7-4DD6-9A50-4A129ADD64AB";
 const cores: Core[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const core of cores.splice(0)) await core.shutdown(); });
 
-/** botling (the developer project) with its 「圖表」 sub bot, and shop, whose reply drew two charts. */
-function fixture({ chartBot = CHART_BOT_NAME, developer = true, language = "zh-Hant", firstTitle = "Sales by month", chartParent = BOTLING }: { chartBot?: string | null; developer?: boolean; language?: string; firstTitle?: string; chartParent?: string } = {}) {
+/** botling (the developer project) and shop, whose reply drew two charts. */
+function fixture({ developer = true, language = "zh-Hant", firstTitle = "Sales by month" }: { developer?: boolean; language?: string; firstTitle?: string } = {}) {
   const dir = tempDir("bad-chart");
   const botlingFolder = tempDir("bad-chart-botling"), shopFolder = tempDir("bad-chart-shop");
   for (const folder of [botlingFolder, shopFolder]) mkdirSync(join(folder, ".bot"), { recursive: true });
   saveProjectRow(dir, { id: BOTLING, name: "botling", folder: botlingFolder, avatar: "triangle" });
   saveProjectRow(dir, { id: SHOP, name: "shop", folder: shopFolder, avatar: "cloud" });
-  if (chartBot) saveProjectRow(dir, { id: CHARTS, name: chartBot, folder: botlingFolder, avatar: "square", job: "Charts", parent: chartParent, createdAt: 1_700_000_000_000, handoff: "c1" });
   writeFileSync(Layout.settings(dir), JSON.stringify({ developerMode: developer, developerProjectID: BOTLING, languageChoice: language }));
   const store = join(dir, "projects", SHOP);
   mkdirSync(store, { recursive: true });
@@ -45,26 +43,25 @@ function fixture({ chartBot = CHART_BOT_NAME, developer = true, language = "zh-H
   cores.push(core);
   core.activated = true;
   const shop = core.bot(SHOP);
-  const notices: { text: string; source?: string }[] = [];
-  vi.spyOn(shop, "appNotice").mockImplementation((text: string, _choices?: unknown, _pick?: unknown, more?: { sourceID?: string }) => {
-    notices.push({ text, ...(more?.sourceID ? { source: more.sourceID } : {}) });
-    return "n";
-  });
+  /** Each chat line the app posted, by the chat it went to. */
+  const notices: { chat: string; text: string; source?: string }[] = [];
+  for (const id of [SHOP, BOTLING]) {
+    vi.spyOn(core.bot(id), "appNotice").mockImplementation((text: string, _choices?: unknown, _pick?: unknown, more?: { sourceID?: string }) => {
+      notices.push({ chat: id === SHOP ? "shop" : "botling", text, ...(more?.sourceID ? { source: more.sourceID } : {}) });
+      return "n";
+    });
+  }
   const sendWith = vi.spyOn(core, "sendWith").mockResolvedValue({ messageId: "asked", turnId: null });
-  /** Each relay to the chart bot: its words and its files' contents as they were when it was handed over. */
-  const relays: { text: string; files: { path: string; html: string }[] }[] = [];
-  const charts = core.bots.get(CHARTS);
-  if (charts) vi.spyOn(charts, "relay").mockImplementation((text, options) => {
-    relays.push({ text, files: (options?.files ?? []).map((path) => ({ path, html: readFileSync(path, "utf8") })) });
-    return { messageId: "copy", turnId: null };
-  });
   const call = <C extends Command>(cmd: C) => core.handle(cmd, new AbortController().signal) as Promise<ResultOf<C["type"]>>;
   const bad = (renderId: string, text = "", messageId = REPLY) => call({ type: "chat.badChart", botId: SHOP, messageId, renderId, text });
-  return { dir, core, shop, first, second, notices, sendWith, relays, call, bad, store };
+  const library = join(botlingFolder, ".bot", "artifacts", "chart-cases");
+  /** The case folders filed so far (sorted). */
+  const cases = () => (existsSync(library) ? readdirSync(library).sort() : []);
+  return { dir, core, shop, first, second, notices, sendWith, call, bad, store, botlingFolder, library, cases };
 }
 
 describe("「這張不好」 on a chat chart", () => {
-  it("asks the chart's bot to redraw that chart in its own chat and files a copy with its HTML at the 「圖表」 sub bot", async () => {
+  it("asks the chart's bot to redraw that chart in its own chat and files a case with its HTML in the developer project's library", async () => {
     const h = fixture();
     expect(await h.bad(h.second.id, "  顏色太淡\n看不出差異  ")).toEqual({ sent: true, copied: true });
     // ③ The user's line in shop's chat, quoting the reply: which chart (the second of two), the words on one line.
@@ -73,36 +70,44 @@ describe("「這張不好」 on a chat chart", () => {
     expect(bot.id).toBe(SHOP);
     expect(options).toEqual({ replyTo: REPLY, files: [] });
     expect(text).toBe("這張圖不好：〈Costs ⏎ by team〉（這則回覆的第 2 張圖）\n哪裡不好：顏色太淡 ⏎ 看不出差異\n請重畫這張圖。");
-    // ④ The case: the chart's id, whose chat, the reply, the words, where it is stored; its HTML as the attachment.
-    expect(h.relays).toHaveLength(1);
-    const [copy] = h.relays;
-    expect(copy!.text).toContain(`html_render ${h.second.id}`);
-    expect(copy!.text).toContain(`來源：shop 的對話，回覆 ${REPLY}`);
-    expect(copy!.text).toContain("使用者說：顏色太淡 ⏎ 看不出差異");
-    expect(copy!.text).toContain(join(h.store, `html-render-${h.second.id}.json`));
-    expect(copy!.files).toHaveLength(1);
-    expect(copy!.files[0]!.path).toMatch(/chart-[0-9a-f]{12}\.html$/);
-    expect(copy!.files[0]!.html).toContain("甲組成本");
-    expect(copy!.files[0]!.html).not.toContain("一月");
-    // The handed-over file is the chart bot's copy now; the incoming one is gone.
-    expect(existsSync(copy!.files[0]!.path)).toBe(false);
-    expect(h.notices).toEqual([{ text: `已把這張圖的副本送給「${CHART_BOT_NAME}」存進案例庫。`, source: CHARTS }]);
+    // ④ One case folder, named <date>-chart-<id>, with the chart's HTML as it was and case.md in the library's format.
+    const [name, ...more] = h.cases();
+    expect(more).toEqual([]);
+    expect(name).toMatch(new RegExp(`^\\d{4}-\\d{2}-\\d{2}-chart-${h.second.id.slice(0, 12)}$`));
+    const folder = join(h.library, name!);
+    expect(readdirSync(folder).sort()).toEqual(["case.md", "original.html"]);
+    const html = readFileSync(join(folder, "original.html"), "utf8");
+    expect(html).toContain("甲組成本");
+    expect(html).not.toContain("一月");
+    const md = readFileSync(join(folder, "case.md"), "utf8");
+    for (const heading of ["## 原圖與來源", "## 使用者原話", "## 問題分類", "## 修好的版本", "## 能否歸納成通用經驗"]) expect(md).toContain(heading);
+    expect(md).toContain("[原始 HTML](original.html)");
+    expect(md).toContain(`shop，bot ID ${SHOP}。回覆 ${REPLY} 的 html_render ${h.second.id}`);
+    expect(md).toContain(join(h.store, `html-render-${h.second.id}.json`));
+    expect(md).toContain("> 顏色太淡 ⏎ 看不出差異");
+    // The chart's chat says where the case is; the developer project's chat hears of the new case.
+    const file = join(folder, "case.md");
+    expect(h.notices).toEqual([
+      { chat: "shop", text: `已把這張圖存進圖表案例庫：${file}`, source: BOTLING },
+      { chat: "botling", text: `〔這張不好〕shop 的對話裡有一張圖被標成不好，已存成新的圖表案例：${file}`, source: SHOP },
+    ]);
   });
 
-  it("words the request in English for an English app, and says when no words were given; one chart needs no place", async () => {
+  it("words the request and the notices in English for an English app; with no words the case says so", async () => {
     const h = fixture({ language: "en" });
     await h.bad(h.first.id);
     expect(h.sendWith.mock.calls[0]![1]).toBe("This chart is not good: \"Sales by month\" (chart 1 of this reply)\nWhat is wrong: (no details given)\nPlease redraw this chart.");
-    expect(h.relays[0]!.text).toContain("The user said: (no details given)");
+    expect(h.notices.map((notice) => notice.text)[0]).toMatch(/^Filed this chart in the chart case library: .*case\.md$/);
+    expect(readFileSync(join(h.library, h.cases()[0]!, "case.md"), "utf8")).toContain("待補（使用者沒有寫說明）");
   });
 
-  it("refuses a chart that is not in that reply, before anything is sent", async () => {
+  it("refuses a chart that is not in that reply, before anything is sent or filed", async () => {
     const h = fixture();
     await expect(h.bad(h.first.id, "", OTHER)).rejects.toMatchObject({ code: "not_found" });
     await expect(h.bad("0".repeat(64))).rejects.toMatchObject({ code: "not_found" });
     await expect(h.bad(h.first.id, "", "U1")).rejects.toBeInstanceOf(ContractError);
     expect(h.sendWith).not.toHaveBeenCalled();
-    expect(h.relays).toEqual([]);
+    expect(h.cases()).toEqual([]);
   });
 
   it("refuses in a chat that cannot be used (read-only)", async () => {
@@ -110,35 +115,25 @@ describe("「這張不好」 on a chat chart", () => {
     vi.spyOn(h.shop, "problem", "get").mockReturnValue("Its chat file cannot be read.");
     await expect(h.bad(h.first.id)).rejects.toMatchObject({ code: "conflict" });
     expect(h.sendWith).not.toHaveBeenCalled();
-    expect(h.relays).toEqual([]);
+    expect(h.cases()).toEqual([]);
   });
 
-  it("without a 「圖表」 sub bot (none, another name, one under another project) the redraw still goes and a note says the copy was not filed", async () => {
-    for (const setup of [{ chartBot: null }, { chartBot: "charts" }, { chartParent: SHOP }]) {
-      const h = fixture(setup);
-      expect(await h.bad(h.first.id, "x")).toEqual({ sent: true, copied: false });
-      expect(h.sendWith).toHaveBeenCalledTimes(1);
-      expect(h.relays).toEqual([]);
-      expect(h.notices).toEqual([{ text: `沒有找到 Botling 專案的「${CHART_BOT_NAME}」sub bot，這張圖沒有存進案例庫。` }]);
-    }
-  });
-
-  it("with developer mode off the redraw still goes, with no copy and no note (the case library is a developer tool)", async () => {
+  it("with developer mode off the redraw still goes, with no case and no note (the case library is a developer tool)", async () => {
     const h = fixture({ developer: false });
     expect(await h.bad(h.first.id, "x")).toEqual({ sent: true, copied: false });
     expect(h.sendWith).toHaveBeenCalledTimes(1);
-    expect(h.relays).toEqual([]);
+    expect(h.cases()).toEqual([]);
     expect(h.notices).toEqual([]);
   });
 
-  it("developer mode turned off during the send: no copy and no note (CS-02)", async () => {
+  it("developer mode turned off during the send: no case and no note (CS-02)", async () => {
     const h = fixture();
     h.sendWith.mockImplementation(async () => {
       writeFileSync(Layout.settings(h.dir), JSON.stringify({ developerMode: false, developerProjectID: BOTLING, languageChoice: "zh-Hant" }));
       return { messageId: "asked", turnId: null };
     });
     expect(await h.bad(h.first.id)).toEqual({ sent: true, copied: false });
-    expect(h.relays).toEqual([]);
+    expect(h.cases()).toEqual([]);
     expect(h.notices).toEqual([]);
   });
 
@@ -148,39 +143,57 @@ describe("「這張不好」 on a chat chart", () => {
     const text = h.sendWith.mock.calls[0]![1];
     expect(text).toBe("這張圖不好：〈Sales ＠Maintainer [31m red〉（這則回覆的第 1 張圖）\n哪裡不好：ask ＠botling  too\n請重畫這張圖。");
     expect(text).not.toContain("@");
-    expect(h.relays[0]!.text).not.toContain("@");
-    expect(h.relays[0]!.text).not.toMatch(/[\u0000-\u0009\u000b-\u001f]/);
+    const md = readFileSync(join(h.library, h.cases()[0]!, "case.md"), "utf8");
+    expect(md.split("\n")[0]).toMatch(/^# \d{4}-\d{2}-\d{2} Sales ＠Maintainer \[31m red$/);
+    expect(md).not.toContain("@");
+    expect(md).not.toMatch(/[\u0000-\u0009\u000b-\u001f]/);
   });
 
-  it("keeps the chart's HTML in a new folder of its own under incoming and leaves nothing there afterwards", async () => {
+  it("the same chart reported again files a second case beside the first and never writes over it", async () => {
     const h = fixture();
-    await h.bad(h.first.id);
-    const path = h.relays[0]!.files[0]!.path;
-    expect(dirname(dirname(path))).toBe(join(h.dir, "incoming"));
-    expect(basename(dirname(path))).toMatch(/^chart-[A-Za-z0-9]{6}$/);
-    expect(readdirSync(join(h.dir, "incoming"))).toEqual([]);
+    await h.bad(h.first.id, "太小");
+    const [first] = h.cases();
+    const before = readFileSync(join(h.library, first!, "case.md"), "utf8");
+    await h.bad(h.first.id, "還是太小");
+    expect(h.cases()).toEqual([first, `${first}-2`]);
+    expect(readFileSync(join(h.library, first!, "case.md"), "utf8")).toBe(before);
+    expect(readFileSync(join(h.library, `${first}-2`, "case.md"), "utf8")).toContain("> 還是太小");
   });
 
-  it("looks the 「圖表」 sub bot up again after the send: one closed meanwhile gets no copy (CS-02)", async () => {
+  it("a link where the case folder would go is never written through: the next free name is taken", async () => {
     const h = fixture();
-    h.sendWith.mockImplementation(async () => { h.core.removed.add(CHARTS); return { messageId: "asked", turnId: null }; });
-    expect(await h.bad(h.first.id)).toEqual({ sent: true, copied: false });
-    expect(h.relays).toEqual([]);
-    expect(h.notices.map((notice) => notice.text)).toEqual([`沒有找到 Botling 專案的「${CHART_BOT_NAME}」sub bot，這張圖沒有存進案例庫。`]);
+    const outside = tempDir("bad-chart-outside");
+    mkdirSync(h.library, { recursive: true });
+    // The date the case would be filed under (today, local), and the link in its place.
+    const now = new Date();
+    const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const taken = `${date}-chart-${h.first.id.slice(0, 12)}`;
+    symlinkSync(outside, join(h.library, taken));
+    expect(await h.bad(h.first.id, "x")).toEqual({ sent: true, copied: true });
+    expect(readdirSync(outside)).toEqual([]);
+    expect(h.cases()).toEqual([taken, `${taken}-2`]);
   });
 
-  it("a copy the 「圖表」 sub bot refuses is said in the chart's chat, and the temporary file is removed", async () => {
+  it("a case library folder that is a link elsewhere is refused with a note; nothing is written there", async () => {
     const h = fixture();
-    let handed = "";
-    vi.spyOn(h.core.bots.get(CHARTS)!, "relay").mockImplementation((_text, options) => { handed = options!.files![0]!; throw new Error("It is busy."); });
-    expect(await h.bad(h.first.id)).toEqual({ sent: true, copied: false });
-    expect(h.notices.map((notice) => notice.text)).toEqual([`這張圖的副本沒有送到「${CHART_BOT_NAME}」：It is busy.`]);
-    expect(handed).not.toBe("");
-    expect(existsSync(handed)).toBe(false);
-    expect(readdirSync(join(h.dir, "incoming"))).toEqual([]);
+    const outside = tempDir("bad-chart-outside");
+    mkdirSync(join(h.botlingFolder, ".bot", "artifacts"), { recursive: true });
+    symlinkSync(outside, h.library);
+    expect(await h.bad(h.first.id, "x")).toEqual({ sent: true, copied: false });
+    expect(readdirSync(outside)).toEqual([]);
+    expect(h.notices).toEqual([{ chat: "shop", text: "這張圖沒有存進圖表案例庫：its folder (.bot/artifacts/chart-cases) is a link to somewhere else." }]);
   });
 
-  it("a message a plugin stopped is reported as not sent; the copy still goes", async () => {
+  it("a chart whose HTML can no longer be read still files a case, which says so", async () => {
+    const h = fixture();
+    rmSync(join(h.store, `html-render-${h.first.id}.json`));
+    expect(await h.bad(h.first.id, "x")).toEqual({ sent: true, copied: true });
+    const folder = join(h.library, h.cases()[0]!);
+    expect(readdirSync(folder)).toEqual(["case.md"]);
+    expect(readFileSync(join(folder, "case.md"), "utf8")).toContain("原始 HTML：讀不到了，待補。");
+  });
+
+  it("a message a plugin stopped is reported as not sent; the case is still filed", async () => {
     const h = fixture();
     h.sendWith.mockResolvedValue({ messageId: "stopped", turnId: null, stoppedBy: "some.plugin" });
     expect(await h.bad(h.first.id)).toEqual({ sent: false, copied: true });

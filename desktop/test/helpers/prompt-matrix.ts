@@ -18,7 +18,7 @@ const ENGINES: Engine[] = ["claude", "codex", "agy"];
 
 type Role = "main" | "manager" | "bot";
 interface Kind { name: string; role: Role; id?: string; parent?: string; plugin?: string; job: string | null; folder: string; memoryPath: string; maintainer?: true }
-/** The bot kinds the app has: the main bot, a project bot, a bot of its own, sub bots (of a project, of a plugin), Maintainer. */
+/** The bot kinds the app has: the main bot, a project bot, a bot of its own, child chats (of a project, of a plugin), Maintainer. */
 export const KINDS: Kind[] = [
   { name: "main", role: "main", id: "main-id", job: null, folder: "/home/u", memoryPath: "memory.md" },
   { name: "manager", role: "manager", id: "mgr-id", job: null, folder: FOLDER, memoryPath: ".bot/memory.md" },

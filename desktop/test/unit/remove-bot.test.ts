@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Core } from "../../src/core/server";
 import { Bot, streamingText } from "../../src/core/bot";
 import { parseReply, unsupportedRequest } from "../../src/core/reply";
-import { botPrompts, desktopPrompts, subBotRule, workerSubBotRule, REMOVE_BOT_RULE } from "../../src/core/prompts";
+import { botPrompts, desktopPrompts } from "../../src/core/prompts";
 import { saveProjectRow } from "../../src/core/projects";
 import { MAINTAINER_ID } from "../../src/core/maintainer";
 import { tempDir } from "../helpers";
@@ -27,12 +27,15 @@ function fixture() {
   saveProjectRow(dir, { id: ASKER, name: "swordgale", folder: asker, avatar: "triangle" });
   saveProjectRow(dir, { id: LOWER, name: "dafaji", folder: lower, avatar: "triangle" });
   saveProjectRow(dir, { id: UPPER, name: "DaFaJi", folder: upper, avatar: "triangle" });
-  saveProjectRow(dir, { id: SUB, name: "Data fetch", folder: asker, avatar: "triangle", job: "Fetch", parent: ASKER, createdAt: 1_700_000_000_000 });
+  // A child chat of swordgale (a plugin's bots.create bot; sub bots were removed, child chats stay).
+  saveProjectRow(dir, { id: SUB, name: "Data fetch", folder: asker, avatar: "triangle", job: "Fetch", parent: ASKER, createdAt: 1_700_000_000_000, plugin: "acme.fetch" });
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
   return { dir, asker, lower, upper, core };
 }
 const bots = (core: Core): Map<string, Bot> => (core as any).bots;
+/** The left column's Remove: `<remove-bot>` lives in CoreBots (server/bots.ts) beside it and calls it there. */
+const removeSpy = (core: Core) => vi.spyOn((core as unknown as { coreBots: Pick<Core, "removeBot"> }).coreBots, "removeBot");
 
 /** Asks as `botId`; the cards and notices that bot's chat shows, and the notes queued for its head. */
 function ask(core: Core, botId: string, request: { name: string; path?: string }) {
@@ -55,6 +58,7 @@ describe("the <remove-bot> tag", () => {
     expect(parseReply('`<remove-bot name="A"/>`').requests).toEqual([]);
     expect(parseReply('```\n<remove-bot name="A"/>\n```').requests).toEqual([]);
     expect(parseReply('<remove-bot name=" "/>').requests).toEqual([]);
+    // The retired tag is still read (and answered with a note, server/projects.ts), never taken for <remove-bot>.
     expect(parseReply('<remove-sub-bot name="A"/>').requests).toEqual([{ kind: "removeSubBot", name: "A" }]);
     expect(streamingText('Removing.\n<remove-bot name="Da')).toBe("Removing.");
     expect(unsupportedRequest({ kind: "removeBot", name: "A" })).toMatch(/removing/);
@@ -65,7 +69,7 @@ describe("a bot's <remove-bot>", () => {
   it("shows a card first and removes nothing until the user confirms; then it is the left column's Remove (files kept)", async () => {
     const h = fixture();
     try {
-      const remove = vi.spyOn(h.core, "removeBot");
+      const remove = removeSpy(h.core);
       const { notices, notes } = ask(h.core, MAIN_BOT_ID, { name: "DaFaJi", path: h.upper });
       expect(notices).toHaveLength(1);
       expect(notices[0]!.text).toContain("DaFaJi");
@@ -87,7 +91,7 @@ describe("a bot's <remove-bot>", () => {
   it("keeps the bot when the user picks Keep, and says so to the head", async () => {
     const h = fixture();
     try {
-      const remove = vi.spyOn(h.core, "removeBot");
+      const remove = removeSpy(h.core);
       const { notices, notes } = ask(h.core, ASKER, { name: "dafaji", path: h.lower });
       notices[0]!.pick!(1);
       expect(remove).not.toHaveBeenCalled();
@@ -96,7 +100,7 @@ describe("a bot's <remove-bot>", () => {
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
 
-  it("a project bot may ask too, and its sub bots go with the removed bot as with the menu", async () => {
+  it("a project bot may ask too, and its child chats go with the removed bot as with the menu", async () => {
     const h = fixture();
     try {
       const { notices } = ask(h.core, LOWER, { name: "swordgale" });
@@ -125,10 +129,10 @@ describe("a bot's <remove-bot>", () => {
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
 
-  it("refuses itself, the main bot, Maintainer, its own parent, a sub bot and an unknown name, with no card", async () => {
+  it("refuses itself, the main bot, Maintainer, its own parent, a child chat and an unknown name, with no card", async () => {
     const h = fixture();
     try {
-      const remove = vi.spyOn(h.core, "removeBot");
+      const remove = removeSpy(h.core);
       const cases: [string, { name: string; path?: string }][] = [
         [ASKER, { name: "swordgale" }],
         [ASKER, { name: bots(h.core).get(MAIN_BOT_ID)!.profile.name }],
@@ -156,7 +160,7 @@ describe("a bot's <remove-bot>", () => {
     try {
       const { notices } = ask(h.core, MAIN_BOT_ID, { name: "DaFaJi", path: h.upper });
       await h.core.removeBot(UPPER);
-      const remove = vi.spyOn(h.core, "removeBot");
+      const remove = removeSpy(h.core);
       notices[0]!.pick!(0);
       expect(remove).not.toHaveBeenCalled();
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
@@ -178,12 +182,13 @@ describe("a bot's <remove-bot>", () => {
 });
 
 describe("the instructions", () => {
-  it("say how to remove a bot, only when the user asks, never in code", () => {
-    expect(REMOVE_BOT_RULE).toContain('<remove-bot name="');
-    expect(REMOVE_BOT_RULE).toContain('path="');
-    expect(REMOVE_BOT_RULE).toMatch(/only when the user asks/i);
-    expect(REMOVE_BOT_RULE).toMatch(/never write the tag inside code or examples/i);
-    for (const rule of [subBotRule, workerSubBotRule]) expect(rule).toContain(REMOVE_BOT_RULE);
+  it.each(["claude", "codex", "agy"] as const)("a %s project bot's <actions> line says how to remove a bot, only on the user's request (sub bots were removed; the line stays)", (engine) => {
+    const p = { id: "manager-id", name: "P", role: "manager" as const, folder: "/p/repo", memoryPath: ".bot/memory.md", job: null, instructions: "X" };
+    const system = desktopPrompts(botPrompts({ profile: p, engine, heads: null, language: "en", workingFolder: null }), p, engine, true).system;
+    const line = system.split("\n").find((text) => text.includes("<remove-bot"))!;
+    expect(line).toContain('<remove-bot name="…" path="…"/>');
+    expect(line).toMatch(/only on the user's request/);
+    expect(system).not.toMatch(/<sub-bot|<remove-sub-bot|sub bot/);
   });
   it.each(["claude", "codex", "agy"] as const)("a %s main bot and project bot are told, and the main bot no longer sends the user to right-click to remove", (engine) => {
     for (const role of ["main", "manager"] as const) {
