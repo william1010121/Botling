@@ -119,7 +119,7 @@ describe("Claude's app-managed workers", () => {
     expect(ledger.records[0]).toMatchObject({ id: taskId, status: "interrupted", interruptedBy: "quit", recovery: "required" });
   });
 
-  it("the hidden settings.json claudeWorkers: native gives the head its Agent tool back and of the app tools only app_routines, app_component_usage and the chart tools html_render / html_preview", async () => {
+  it("the hidden settings.json claudeWorkers: native gives the head its Agent tool back and of the app tools only app_routines, app_component_usage, app_archive_search and the chart tools html_render / html_preview", async () => {
     const dir = tempDir("claude-workers-native");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "settings.json"), JSON.stringify({ claudeWorkers: "native" }));
@@ -127,7 +127,7 @@ describe("Claude's app-managed workers", () => {
     const { event } = await turn(c, "hello");
     expect(event.text).toBe("You said: hello");
     const head = starts(dir)[0]!;
-    expect(flag(head.args, "--allowedTools")!.split(",").filter((tool) => tool.startsWith("mcp__botling__"))).toEqual(["mcp__botling__app_routines", "mcp__botling__app_component_usage", "mcp__botling__html_render", "mcp__botling__html_preview"]);
+    expect(flag(head.args, "--allowedTools")!.split(",").filter((tool) => tool.startsWith("mcp__botling__"))).toEqual(["mcp__botling__app_routines", "mcp__botling__app_component_usage", "mcp__botling__app_archive_search", "mcp__botling__html_render", "mcp__botling__html_preview"]);
     expect(flag(head.args, "--disallowedTools")?.split(",") ?? []).not.toContain("Agent");
     expect(flag(head.args, "--append-system-prompt")).not.toContain("app_handoff tool");
   });

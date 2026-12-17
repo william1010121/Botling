@@ -155,6 +155,8 @@ export class BotDelivery {
         cold.finish();
         const exited = await Promise.race([cold.exited.then(() => true), sleep(5_000).then(() => false)]);
         if (!exited) await cold.terminate(1_000);
+        // Its exit began the new session (`newSession`): its briefing says why, as `ensureHead`'s own cap branch does.
+        if (why === "its conversation reached its cap") this.host.headRun.freshAtCap = true;
         if (this.turn !== turn || !turn.open) return;
         // `given` was that head: gone now, so the new session's head (ensureHead) serves the turn.
         given = undefined;
