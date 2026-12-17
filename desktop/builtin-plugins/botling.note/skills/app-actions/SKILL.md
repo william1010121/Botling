@@ -11,7 +11,7 @@ The prompt has one line for each of these. This page has the exact form and the 
 
 Start a line of your reply with `@` and the bot's exact name, then your question: `@Maintainer is the flag component still yours?`.
 
-- Who: the Main bot, Maintainer, a project's bot, or a bot of the user's own.
+- Who: the Main bot, Maintainer, a project's bot, or a bot of the user's own: the bots of the left column. A chat inside a project (a plugin's or a tab's chat) may ask them too, its own project bot included; a /discuss room asks no bot, and its `@` only gets a note back.
 - The app calls that bot into this chat and its answer shows here. One bot per reply.
 - An `@` elsewhere in a line, in a quote or in code is only text.
 - It is a question, not a hand-over and not a permission.

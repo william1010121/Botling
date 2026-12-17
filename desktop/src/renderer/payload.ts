@@ -192,10 +192,10 @@ const isOffered = (other: BotView) => other.role === "main" || isMaintainer(othe
 
 /**
  * The bots you can @ in `bot`'s chat (`callInView`): the main bot and Maintainer first, then every other bot of the left column. A child
- * chat (a /discuss room, a plugin's chat) is never one, and in a child chat's own chat no bot can be called in (the core's `callable`).
+ * chat is never one; a plugin tab's or plugin's chat calls them in too (its project bot as well), a /discuss room none (the core's `callable`).
  */
 export function mentionNames(bot: BotView, allBots: BotView[]): { mentions: string[]; allMentions: string[] } {
-  const callable = bot.parent ? [] : allBots.filter((other) => !other.parent && !other.ephemeral && other.id !== bot.id);
+  const callable = bot.parent && bot.ephemeral ? [] : allBots.filter((other) => !other.parent && !other.ephemeral && other.id !== bot.id);
   const first = callable.filter(isOffered);
   const rest = callable.filter((other) => !isOffered(other));
   return { mentions: first.map((other) => other.name), allMentions: [...first, ...rest].map((other) => other.name) };

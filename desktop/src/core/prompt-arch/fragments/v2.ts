@@ -195,9 +195,10 @@ const STATE_ROUTINES_DIRECT = "Your schedules live in the routines.cron file nam
 
 // ---------------------------------------------------------------- actions
 const ACTIONS_ASK_BOT = "@Name at the start of a line asks another bot (Main bot, Maintainer, a project bot) a question in this chat; one bot per reply.";
+/** A /discuss room calls no bot in (conversations.ts `callable`), so it is not offered @Name; every other head is. */
+const askBot = (ctx: PromptContext): string[] => (ctx.desktop?.profile.ephemeral === true ? [] : [ACTIONS_ASK_BOT]);
 const ACTIONS_INSTALL = "<install>source</install>: the user wants an outside plugin; the app checks it and asks them.";
 const ACTIONS: readonly string[] = [
-  ACTIONS_ASK_BOT,
   "<plugin>what is wanted</plugin> asks Maintainer for a plugin-library extension or a browser site tool.",
   ACTIONS_INSTALL,
 ];
@@ -403,7 +404,7 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.actions", section: "actions", when: (ctx) => isClaude(ctx) && isHeadKind(ctx),
     text: (ctx) => lines(
       ACTIONS_INTRO,
-      ...[...ACTIONS, ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : []), ACTIONS_DESIGN].map((line) => `- ${line}`),
+      ...[...askBot(ctx), ...ACTIONS, ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : []), ACTIONS_DESIGN].map((line) => `- ${line}`),
     ),
     why: "B11 / M8: one line per action; syntax/limits live in botling.note app-actions skill; component tags live in botling.cards skill. "
       + "Sub bots were removed 2026-12-18 (the user: 「sub bot 感覺可以拿掉了」); <remove-bot> stays." },
@@ -427,14 +428,14 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.actions-codex", section: "actions", when: (ctx) => isCodex(ctx) && isHeadKind(ctx),
     text: (ctx) => lines(
       ACTIONS_INTRO,
-      ...[...ACTIONS, ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : [])].map((line) => `- ${line}`),
+      ...[...askBot(ctx), ...ACTIONS, ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : [])].map((line) => `- ${line}`),
     ),
     why: "M7 / L-023: Codex has plugin/install/remove-bot actions (component tags live in botling.cards skill), but no /design (Claude Design / Artifact)." },
   { id: "v2.actions-agy", section: "actions", when: (ctx) => isAgy(ctx) && isHeadKind(ctx),
     text: (ctx) => lines(
       ACTIONS_INTRO,
       ...[
-        ACTIONS_ASK_BOT,
+        ...askBot(ctx),
         ACTIONS_INSTALL,
         ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : []),
       ].map((line) => `- ${line}`),

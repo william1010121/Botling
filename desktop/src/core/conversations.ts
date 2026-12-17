@@ -206,11 +206,19 @@ export class Conversations {
 
   /**
    * The bots that can be called into `chat` with @: everyone but its own bot, and peer bots (`callable(into:)`). A child chat
-   * (a /discuss room, a plugin's chat) calls no bot in.
+   * (a plugin tab's bot, a plugin's chat) calls in the left column's bots, its project bot too; a /discuss room calls no bot in.
+   * Only left-column bots are ever called in.
    */
   callable(chatId: string): Member[] {
     const members = this.deps.members();
-    return members.some((member) => member.id === chatId) ? members.filter((member) => member.id !== chatId) : [];
+    if (members.some((member) => member.id === chatId)) return members.filter((member) => member.id !== chatId);
+    return this.childCallsIn(chatId) ? members : [];
+  }
+
+  /** A child chat that may call bots in: one with a parent that is not a /discuss room. */
+  private childCallsIn(chatId: string): boolean {
+    const profile = this.deps.bot(chatId)?.profile;
+    return !!profile?.parent && profile.ephemeral !== true;
   }
 
   /** The names the @ menu offers (the main bot and Maintainer), then every other bot (`callInView`). */
@@ -235,9 +243,10 @@ export class Conversations {
     return notes.length ? notes.join("\n") : null;
   }
 
-  /** A guest's line in a bot's own chat (`isCalledIn`). */
+  /** A guest's line in a bot's own chat, or in a child chat that calls bots in (`isCalledIn`). */
   isCalledIn(record: ChatRecord, chatId: string): boolean {
-    return record.role === "bot" && typeof record.sourceID === "string" && this.deps.members().some((member) => member.id === chatId);
+    return record.role === "bot" && typeof record.sourceID === "string"
+      && (this.deps.members().some((member) => member.id === chatId) || this.childCallsIn(chatId));
   }
 
   /**
@@ -264,8 +273,18 @@ export class Conversations {
     if (wake) this.followUps.delete(chat.id);
     const depth = wake && wake.until > Date.now() ? wake.depth : 0;
     if (!record.text.includes("@")) return;
-    if (!this.deps.members().some((member) => member.id === chat.id)) return;
+    const member = this.deps.members().some((candidate) => candidate.id === chat.id);
+    if (!member && !chat.profile.parent) return;
     const callable = this.callable(chat.id);
+    if (!member && !callable.length) {
+      // A /discuss room calls no bot in: its @ is answered with a note, never dropped in silence (CS-22).
+      const named = [...new Set(botMentionCandidates(record.text).flatMap((candidate) => {
+        const found = this.resolveMention(candidate);
+        return found.kind === "bot" ? [`@${found.member.name}`] : /^@[^\s,，:：、]+/u.exec(candidate)?.[0] ?? [];
+      }))];
+      if (named.length) this.failed(chat, `Not sent to ${named.join(", ")}: this chat can call in no bot.`);
+      return;
+    }
     const addressed: { member: Member; body: string; written?: string }[] = [];
     const unknown: string[] = [];
     const ambiguous: string[] = [];

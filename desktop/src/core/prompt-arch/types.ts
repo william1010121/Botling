@@ -78,7 +78,7 @@ export interface BotPrompts {
 }
 
 /** What `desktopPrompts` is given about the bot (the app's own layer on top of `botPrompts`). */
-export type DesktopProfile = Pick<BotProfile, "role"> & Partial<Pick<BotProfile, "folder" | "id" | "parent" | "instructionsFile" | "plugin">> & {
+export type DesktopProfile = Pick<BotProfile, "role"> & Partial<Pick<BotProfile, "folder" | "id" | "parent" | "instructionsFile" | "plugin" | "ephemeral">> & {
   delegation?: string | null;
   /** M8b: the skills (folder names the app found) only this bot is given besides the common set; told last in a v2 text (special-skills.ts). */
   specialSkills?: readonly string[];

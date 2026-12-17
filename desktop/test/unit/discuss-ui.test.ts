@@ -82,10 +82,11 @@ describe("the @ menu", () => {
     expect(result.mentions).toEqual(["Main bot"]);
     expect(result.allMentions).toEqual(["Main bot", "deployer"]);
   });
-  it("never offers a child chat, and offers nothing inside one", () => {
+  it("never offers a child chat; a plugin's or tab's chat offers the left column, a /discuss room nothing", () => {
     const twin: BotView = { ...sub, id: "S2", name: "Discuss" };
     expect(mentionNames(own, [project, own, room, twin]).allMentions).toEqual(["blog"]);
-    expect(mentionNames(sub, [project, own, sub, room]).allMentions).toEqual([]);
+    expect(mentionNames(sub, [project, own, sub, room]).allMentions).toEqual(["blog", "news"]);
+    expect(mentionNames(room, [project, own, sub, room]).allMentions).toEqual([]);
   });
 });
 

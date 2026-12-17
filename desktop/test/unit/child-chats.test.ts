@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BotView } from "../../src/contract";
 import { Core } from "../../src/core/server";
-import { Bot } from "../../src/core/bot";
+import { Bot, type GuestAnswer } from "../../src/core/bot";
 import { botPrompts, desktopPrompts, RELAY_PREFIX } from "../../src/core/prompts";
 import { saveProjectRow } from "../../src/core/projects";
 import { projectProfile } from "../../src/core/store/workspace";
@@ -114,5 +114,71 @@ describe("prompts", () => {
     expect(system).toContain('"botling"');
     expect(system).not.toContain(RELAY_PREFIX.trim());
     expect(system).toContain(`.bot/sub-bots/${CHAT}/routines.cron`);
+  });
+});
+
+describe("@ from a child chat", () => {
+  const TAB = "A1B2C3D4-0000-4000-8000-000000000002", ROOM = "A1B2C3D4-0000-4000-8000-000000000003";
+  /** The plugin's chat, a plugin tab's bot and a /discuss room, all under the project bot. */
+  function withChats() {
+    const h = fixture();
+    saveProjectRow(h.dir, { id: TAB, name: "Coach", folder: h.folder, avatar: "triangle", job: "Coach me", parent: PROJECT, createdAt: 1_700_000_000_000,
+      tab: { owner: PROJECT, tabId: "T-00000000-0000-4000-8000-000000000001" } });
+    saveProjectRow(h.dir, { id: ROOM, name: "Discuss", folder: h.folder, avatar: "triangle", job: "Talk", parent: PROJECT, createdAt: 1_700_000_000_000, ephemeral: true });
+    return h.open();
+  }
+  const watch = (bot: Bot) => {
+    const said: string[] = [];
+    vi.spyOn(bot, "appNotice").mockImplementation(((text: string) => { said.push(text); return "n"; }) as never);
+    vi.spyOn(bot, "appMessage").mockImplementation((() => null) as never);
+    return said;
+  };
+  const held = (bot: Bot) => {
+    const asked: string[] = [];
+    vi.spyOn(bot, "groupTurn").mockImplementation((text: string) => { asked.push(text); return new Promise<GuestAnswer>(() => {}); });
+    return asked;
+  };
+
+  it("a plugin tab's chat calls the main bot in with \"@Main bot …\", and a plugin's chat may too (as before sub bots went)", async () => {
+    const core = withChats();
+    try {
+      const tab = bots(core).get(TAB)!;
+      const said = watch(tab);
+      const asked = held(bots(core).get(MAIN_BOT_ID)!);
+      core.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@Main bot what is on today?", date: 0 }, tab);
+      await vi.waitFor(() => expect(asked).toHaveLength(1));
+      expect(asked[0]).toContain("what is on today?");
+      expect(said).toEqual([]);
+      // Only left-column bots are called in, its own project bot too; never a child chat.
+      for (const chat of [TAB, CHAT]) {
+        const names = core.conversations.callable(chat).map((member) => member.name);
+        expect(names, chat).toEqual(expect.arrayContaining(["Main bot", "botling"]));
+        expect(names, chat).not.toContain("Coach");
+        expect(names, chat).not.toContain("Discuss");
+      }
+    } finally { vi.restoreAllMocks(); await core.shutdown(); }
+  });
+
+  it("a /discuss room calls no bot in, and is told so instead of the @ being dropped in silence", async () => {
+    const core = withChats();
+    try {
+      const room = bots(core).get(ROOM)!;
+      const said = watch(room);
+      const asked = held(bots(core).get(MAIN_BOT_ID)!);
+      expect(core.conversations.callable(ROOM)).toEqual([]);
+      core.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@Main bot hi\n@nobody there", date: 0 }, room);
+      expect(asked).toEqual([]);
+      expect(said).toEqual(["Not sent to @Main bot, @nobody: this chat can call in no bot."]);
+      expect(core.conversations.callInStatus(ROOM)).toContain("this chat can call in no bot");
+    } finally { vi.restoreAllMocks(); await core.shutdown(); }
+  });
+
+  it("the prompt offers @Name to a tab's or plugin's chat, never to a /discuss room", () => {
+    const base = { name: "Coach", role: "bot" as const, folder: "/p", memoryPath: `.bot/sub-bots/${TAB}/memory.md`, job: "Coach me", id: TAB, parent: PROJECT };
+    for (const engine of ["claude", "codex", "agy"] as const) {
+      const text = (profile: typeof base & { ephemeral?: boolean }) => desktopPrompts(botPrompts({ profile, parentName: "botling", engine }), profile, engine).system;
+      expect(text(base), engine).toContain("@Name at the start of a line asks another bot");
+      expect(text({ ...base, ephemeral: true }), engine).not.toContain("@Name");
+    }
   });
 });
