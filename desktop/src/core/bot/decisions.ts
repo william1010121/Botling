@@ -75,7 +75,7 @@ export class BotDecisions {
    * botling.component-studio (replyTags).
    */
   handleRequests(requests: BotRequest[]): BotRequest[] {
-    const blocked = capabilitiesOf(this.engine).asksForPlugins ? [] : requests.filter(request => request.kind === "plugin");
+    const blocked: BotRequest[] = capabilitiesOf(this.engine).asksForPlugins ? [] : requests.filter(request => request.kind === "plugin");
     const supported = requests.filter(request => !blocked.includes(request));
     return [...blocked, ...(supported.length && this.options.onRequests ? this.options.onRequests(this.owner, supported, this.engine) : supported)];
   }
