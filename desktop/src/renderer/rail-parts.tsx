@@ -1,5 +1,5 @@
 // The left column's parts (moved out of App.tsx; the code below is unchanged): a bot row, the folded strip of faces, its toggle,
-// the sub bot title, the search helpers, focusing the composer and running a plugin command.
+// a child chat's title, the search helpers, focusing the composer and running a plugin command.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { statusText } from "../contract/bot-status";
 import { isMaintainer, type BotView, type PluginsView, type SubagentRowView } from "../contract";
@@ -13,10 +13,9 @@ import { nativeEditor, postToChat } from "./editor-surface";
 import { ShellOverlay } from "./ShellOverlay";
 import { shortcutLabel } from "./shortcut-labels";
 import { railOrder, railSplit } from "./rail-idle";
-import { SubBotFace } from "./SubBotNav";
-import { subBotRow } from "./sub-bot-nav";
+import { childChatFace } from "./sub-bot-nav";
 import { StripPeek, subBotsOf } from "./Rail";
-import { Icon } from "./icons";
+import { Icon, isIconName } from "./icons";
 
 /** Whether a row has something going on, which makes it a taller (32 px) row than an idle one (26 px). */
 export function rowBusy(row: { unread: number; needsYou: number; waiting: boolean; working: boolean; workers: number }): boolean {
@@ -94,19 +93,19 @@ function focusVisible(el: Element): boolean {
   try { return el.matches(":focus-visible"); } catch { return false; }
 }
 
-/** What a click on a subagent row opens: a sub bot's own chat (with the input box), or a subagent's read-only view. */
+/** What a click on a subagent row opens: a child chat's own chat (with the input box), or a subagent's read-only view. */
 export function rowTarget(row: Pick<SubagentRowView, "id" | "subBot">): { kind: "bot"; botId: string } | { kind: "subagent"; id: string } {
   return row.subBot ? { kind: "bot", botId: row.subBot } : { kind: "subagent", id: row.id };
 }
 
-/** A sub bot's title: the project bot it belongs to (a button back to it), then its own name. */
+/** A child chat's title (a /discuss room, a plugin's chat): its square face and name, then "in <project bot>" (a button back to it; ⌘[ too). */
 export function SubBotTitle({ bot, parent, onOpenParent }: { bot: BotView; parent: BotView | null; onOpenParent: (botId: string) => void }) {
-  // Navigation v5: its square face and name, then "sub bot of <project bot>" (the way back is the breadcrumb below too).
+  const face = childChatFace(bot);
   return (
     <>
-      <SubBotFace row={subBotRow(bot, { items: [], doing: {} }, 0)} dot={false} />
+      <span className="sbn-face" data-tint={face.tint} aria-hidden="true">{face.tabIcon ? <Icon name={isIconName(face.tabIcon) ? face.tabIcon : "doc"} size={13} /> : face.initial}</span>
       <span className="chat-sub-bot" data-sub-bot={bot.id}>{bot.name}</span>
-      {parent && <span className="chat-sub-of">sub bot of <button type="button" className="chat-parent" title={`Back to ${parent.name}`} onClick={() => onOpenParent(parent.id)}>{parent.name}</button></span>}
+      {parent && <span className="chat-sub-of">in <button type="button" className="chat-parent" title={`Back to ${parent.name}`} onClick={() => onOpenParent(parent.id)}>{parent.name}</button></span>}
     </>
   );
 }
@@ -189,7 +188,7 @@ export function RailStrip({ bots, pinned, idle = [], look, shown, waiting, onSel
               {index === 1 && <div className="strip-rule" />}
               {pinnedCount > 0 && index === 1 + pinnedCount && <div className="strip-rule short" />}
               <button type="button" ref={(face) => { if (face) faces.current.set(bot.id, face); else faces.current.delete(bot.id); }} className={`strip-bot${bot.id === shown ? " selected" : ""}${asleep ? " asleep" : ""}${bot.working ? " working" : ""}${bot.connection ? " disconnected" : ""}`} data-bot={bot.id}
-                aria-label={[bot.name, ...parts, subs.length ? `${subs.length} sub bot${subs.length === 1 ? "" : "s"}` : null].filter(Boolean).join(", ")}
+                aria-label={[bot.name, ...parts, subs.length ? `${subs.length} chat${subs.length === 1 ? "" : "s"}` : null].filter(Boolean).join(", ")}
                 aria-expanded={subs.length ? open : undefined} onClick={() => onSelect(bot.id)}
                 onMouseEnter={(event) => show(event.currentTarget)} onMouseLeave={() => hide(true)}
                 onFocus={(event) => { if (!quiet.current) show(event.currentTarget); }}

@@ -31,7 +31,7 @@ export interface AppDialogsProps {
 
 /** The menus, dialogs and sheets drawn over the page: a bot's, a worker's and a sub bot's "⋯" menus, the close and remove dialogs, the approval sheet and Settings. */
 export function AppDialogs({ client, view, bot, dialogs, settings, subagent, pinned, togglePin, runCommand, closeSubBot, removeBot, fail, setError, approvalSheet, onOpenBot }: AppDialogsProps) {
-  const { menu, setMenu, agentMenu, setAgentMenu, subBotMenu, setSubBotMenu, closingSubBot, setClosingSubBot, removing, setRemoving, setPicking } = dialogs;
+  const { menu, setMenu, agentMenu, setAgentMenu, subBotMenu, setSubBotMenu, closingSubBot, setClosingSubBot, removing, setRemoving } = dialogs;
   return (
     <>
       {menu && <BotMenu bot={menu.bot} at={{ x: menu.x, y: menu.y }} onClose={() => setMenu(null)}
@@ -44,8 +44,7 @@ export function AppDialogs({ client, view, bot, dialogs, settings, subagent, pin
         load={() => client.request({ type: "agent.targets", botId: agentMenu.botId, subagentId: agentMenu.row.id }) as Promise<AgentTargets>}
         onMove={(to) => subagent.moveSubagent(agentMenu.botId, agentMenu.row, to)}
         onMessage={(text) => subagent.messageSubagent(agentMenu.botId, agentMenu.row, text)}
-        onStop={() => subagent.stopSubagent(agentMenu.botId, agentMenu.row)}
-        onSelectSeveral={() => { setPicking({ botId: agentMenu.botId, ids: [agentMenu.row.id] }); setAgentMenu(null); }} />}
+        onStop={() => subagent.stopSubagent(agentMenu.botId, agentMenu.row)} />}
       {subBotMenu && (() => { const target = view.bots.find((candidate) => candidate.id === subBotMenu.botId); return target ? <SubBotMenu name={target.name} at={{ x: subBotMenu.x,
         y: subBotMenu.y }} onClose={() => setSubBotMenu(null)}
         onCloseSubBot={() => { setClosingSubBot(target); setSubBotMenu(null); }} /> : null; })()}

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { AgentRegistry, AGENTS_CAP, FINISHED_KEEP, FINISHED_KEEP_MS, agentId, isDetached, newMoveId, SETTLED_KEEP_MS, type AgentRecord, type HostFacts, type LedgerView, type MoveIntent, type StartupHost } from "../../src/core/agent-registry";
 import { AgentStore, migrationRecords } from "../../src/core/store/agent-store";
 import { INDEX_FORMAT } from "../../src/core/store/subagent-store";
-import { safeToken } from "../../src/core/sub-bots";
+import { safeToken } from "../../src/core/sub-bot-files";
 import type { SubagentRecord } from "../../src/core/subagents";
 import type { BotProfile } from "../../src/core/store/workspace";
 import { toSwiftDate } from "../../src/core/store/records";

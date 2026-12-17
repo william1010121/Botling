@@ -1,4 +1,4 @@
-// "Move to…" in the core (A1): a Codex worker's row moves to a new sub bot (it keeps running on its host), the host no
+// "Move to…" in the core (A1): a Codex worker's row moves to another bot (it keeps running on its host), the host no
 // longer lists it, the owner does (with its host), its view reads from the host, the notices land once in each chat,
 // and a move cut short by a crash rolls back before its commit and is not told twice after it.
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -49,8 +49,8 @@ function stubRelay() {
 }
 afterEach(() => { vi.restoreAllMocks(); });
 
-describe("moving a Codex worker to a new sub bot", () => {
-  it("leaves the host's rows, lists it under the sub bot with its host, views it from the host, and tells each chat once", async () => {
+describe("moving a Codex worker to another bot", () => {
+  it("leaves the host's rows, lists it under the new owner with its host, views it from the host, and tells each chat once", async () => {
     stubRelay();
     const h = fixture(), core = h.open();
     try {
@@ -59,42 +59,51 @@ describe("moving a Codex worker to a new sub bot", () => {
       expect(before.agentId).toMatch(/^ag-/);
       const targets = core.agentTargets(PROJECT, WORKER);
       expect(targets.engine).toBe("codex");
-      expect(targets.targets.map((t) => t.kind)).toEqual(["newSubBot", "bot"]);
+      expect(targets.targets.map((t) => t.kind)).toEqual(["bot"]);
       expect(targets.targets.find((t) => t.botId === OTHER)).toMatchObject({ disabled: null, mode: "owner", sameFolder: true });
 
-      const moved = await core.moveAgent(PROJECT, WORKER, { kind: "newSubBot", name: "API owner" });
+      const moved = await core.moveAgent(PROJECT, WORKER, { kind: "bot", botId: OTHER });
       expect(moved.mode).toBe("owner");
-      const sub = [...bots(core).values()].find((bot) => bot.profile.parent === PROJECT)!;
-      expect(moved.ownerBotId).toBe(sub.id);
-      // Codex runs it still: the sub bot runs on the worker's engine.
-      expect(sub.engine).toBe("codex");
+      expect(moved.ownerBotId).toBe(OTHER);
+      expect(registry(core).pendingMoves).toEqual([]);
+      expect(registry(core).get(moved.agentId)!.owner.botId).toBe(OTHER);
 
       expect(rows(core, PROJECT).map((row) => row.id)).not.toContain(WORKER);
-      const subView = core.snapshot().bots.find((bot) => bot.id === sub.id)!;
-      expect(BotView.safeParse(subView).success).toBe(true);
-      expect(subView.subagentRows.find((row) => row.id === WORKER)).toMatchObject({ host: { botId: PROJECT, name: "botling" }, status: "completed", agentId: moved.agentId, title: "Research the API" });
+      const otherView = core.snapshot().bots.find((bot) => bot.id === OTHER)!;
+      expect(BotView.safeParse(otherView).success).toBe(true);
+      expect(otherView.subagentRows.find((row) => row.id === WORKER)).toMatchObject({ host: { botId: PROJECT, name: "botling" }, status: "completed", agentId: moved.agentId, title: "Research the API" });
 
-      const view = core.agentView(sub.id, WORKER).subagent;
-      expect(view).toMatchObject({ owner: "API owner", host: "botling", title: "Research the API" });
+      const view = core.agentView(OTHER, WORKER).subagent;
+      expect(view).toMatchObject({ owner: "Helper", host: "botling", title: "Research the API" });
       expect(view.steps.map((step: { title: string }) => step.title)).toContain("curl /api");
 
-      expect(notices(core, PROJECT, /^Moved "Research the API" to API owner\. It keeps running on botling; its reports now go to API owner\.$/)).toHaveLength(1);
-      expect(notices(core, sub.id, /^botling handed you "Research the API" \(Codex, idle\)\. It runs on botling in .*\. Status: .*status\.md$/)).toHaveLength(1);
-      expect(relays.filter((r) => r.id === sub.id)).toHaveLength(1);
-      expect(relays[0]!.text).toContain('You are the sub bot "API owner"');
+      expect(notices(core, PROJECT, /^Moved "Research the API" to Helper\. It keeps running on botling; its reports now go to Helper\.$/)).toHaveLength(1);
+      expect(notices(core, OTHER, /^botling handed you "Research the API" \(Codex, idle\)\. It runs on botling in .*\. Status: .*status\.md$/)).toHaveLength(1);
+      // No new bot is made, so no first message is sent: the new owner hears of it in a note on its next turn.
+      expect(relays).toEqual([]);
+      expect([...bots(core).values()].some((bot) => bot.profile.parent === PROJECT)).toBe(false);
       const status = join(h.folder, ".bot", "agents", moved.agentId, "status.md");
       expect(existsSync(status)).toBe(true);
       expect(readFileSync(status, "utf8")).toContain("curl /api");
       // The owner's wake note lists it.
-      expect(core.ownedAgentsNote(sub.profile)).toContain(`"Research the API" (${WORKER}, Codex, on botling, idle): status file ${status}`);
+      expect(core.ownedAgentsNote(bots(core).get(OTHER)!.profile)).toContain(`"Research the API" (${WORKER}, Codex, on botling, idle): status file ${status}`);
 
       // Settled on the owner's side, then back to its host.
-      expect(bots(core).get(sub.id)!.settleSubagent(WORKER, true)).toEqual({ changed: true });
-      expect(rows(core, sub.id).find((row) => row.id === WORKER)!.settled).toBe(true);
-      await core.moveAgent(sub.id, WORKER, { kind: "back" });
-      expect(rows(core, sub.id).map((row) => row.id)).not.toContain(WORKER);
+      expect(bots(core).get(OTHER)!.settleSubagent(WORKER, true)).toEqual({ changed: true });
+      expect(rows(core, OTHER).find((row) => row.id === WORKER)!.settled).toBe(true);
+      await core.moveAgent(OTHER, WORKER, { kind: "back" });
+      expect(rows(core, OTHER).map((row) => row.id)).not.toContain(WORKER);
       expect(rows(core, PROJECT).map((row) => row.id)).toContain(WORKER);
       expect(notices(core, PROJECT, /gave "Research the API" back/)).toHaveLength(1);
+    } finally { await core.shutdown(); }
+  });
+
+  it("an old \"new sub bot\" target (the contract no longer has it) is refused, and nothing moves", async () => {
+    const h = fixture(), core = h.open();
+    try {
+      await expect(core.moveAgent(PROJECT, WORKER, { kind: "newSubBot", name: "X" } as never)).rejects.toThrow(/no such bot/);
+      expect(rows(core, PROJECT).map((row) => row.id)).toContain(WORKER);
+      expect(registry(core).pendingMoves).toEqual([]);
     } finally { await core.shutdown(); }
   });
 
@@ -134,9 +143,10 @@ describe("a move cut short", () => {
     stubRelay();
     const h = fixture(), core = h.open();
     try {
-      vi.spyOn(core, "makeSubBot").mockImplementation(() => { throw new Error("disk full"); });
-      await expect(core.moveAgent(PROJECT, WORKER, { kind: "newSubBot", name: "X" })).rejects.toThrow(/It was not moved: disk full/);
+      vi.spyOn(registry(core), "commitMove").mockImplementation(() => { throw new Error("disk full"); });
+      await expect(core.moveAgent(PROJECT, WORKER, { kind: "bot", botId: OTHER })).rejects.toThrow(/It was not moved: disk full/);
       expect(registry(core).pendingMoves).toEqual([]);
+      expect(registry(core).byNative(PROJECT, "codex", WORKER)!.owner.botId).toBe(PROJECT);
       expect(rows(core, PROJECT).map((row) => row.id)).toContain(WORKER);
     } finally { await core.shutdown(); }
   });

@@ -13,7 +13,6 @@ import { conversationFollowUps } from "../helpers/typed-fakes-c";
 
 const BOTLING = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const FLUX = "6AC64E3A-C7D7-4000-8000-000000000001";
-const DEPLOYER = "A1B2C3D4-0000-4000-8000-0000000000F1";
 
 function fixture() {
   const dir = tempDir("call-in-status");
@@ -22,8 +21,6 @@ function fixture() {
   for (const f of [folder, fluxFolder]) mkdirSync(join(f, ".bot"), { recursive: true });
   saveProjectRow(dir, { id: BOTLING, name: "botling", folder, avatar: "triangle" });
   saveProjectRow(dir, { id: FLUX, name: "flux-k8s", folder: fluxFolder, avatar: "cloud" });
-  // flux-k8s's own sub bot: callable in flux-k8s's chat only.
-  saveProjectRow(dir, { id: DEPLOYER, name: "deployer", folder: fluxFolder, avatar: "cloud", job: "Deploy", parent: FLUX, createdAt: 1_700_000_000_000, handoff: "f1" });
   const events: any[] = [];
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit(event) { events.push(event); }, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
@@ -49,12 +46,11 @@ const reply = (id: string, ask: string) => ({
 });
 const view = (h: ReturnType<typeof fixture>, id: string) => h.core.snapshot().bots.find((bot) => bot.id === id)!;
 
-const BOTLING_SUB = "5BCFDC3A-0ABD-4167-96AE-9923D1EF8293";
 /** What the caller bot's next turn would be told about its failed @s (callInStatus is read once per turn). */
 const told = (h: ReturnType<typeof fixture>) => h.conversations.callInStatus(BOTLING) as string | null;
 
 describe("an @ that fails is told to the caller bot", () => {
-  it("a name no bot has (a sub bot that was closed) says so to the chat and to the caller", () => {
+  it("a name no bot has (a sub bot, removed with sub bots) says so to the chat and to the caller", () => {
     const h = fixture();
     try {
       h.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@TLA 請確認 spec", date: 0 }, h.caller);
@@ -68,21 +64,7 @@ describe("an @ that fails is told to the caller bot", () => {
     } finally { vi.restoreAllMocks(); }
   });
 
-  it("a sub bot of the caller itself is called, so there is nothing to tell", async () => {
-    const h = fixture();
-    try {
-      saveProjectRow(h.dir, { id: BOTLING_SUB, name: "TLA", folder: h.caller.profile.folder, avatar: "triangle", job: "Specs", parent: BOTLING, createdAt: 1_700_000_000_000, handoff: "t1" });
-      // Registered later than the Core: attach it as the app does.
-      h.core.attach((await import("../../src/core/store/workspace")).projectProfile(h.dir, { id: BOTLING_SUB, name: "TLA", folder: "file://" + h.caller.profile.folder, avatar: "triangle", job: "Specs", parent: BOTLING, createdAt: 1, handoff: "t1" }));
-      const tla = held(h.bots.get(BOTLING_SUB)!);
-      h.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@TLA 請確認 spec", date: 0 }, h.caller);
-      await vi.waitFor(() => expect(tla.asked).toHaveLength(1));
-      expect(h.notices).toEqual([]);
-      expect(told(h)).not.toMatch(/not delivered/i);
-    } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
-  });
-
-  it("another project's sub bot, a dropped repeat and the depth limit are told to the caller", () => {
+  it("a name no bot has, a dropped repeat and the depth limit are told to the caller", () => {
     const h = fixture();
     try {
       h.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@deployer 請部署", date: 0 }, h.caller);

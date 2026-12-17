@@ -18,7 +18,7 @@ function commandsHost(overrides: Partial<Record<keyof CommandsHost, unknown>> = 
     epoch: "epoch-1", event: (event: unknown) => { events.push(event); }, log: vi.fn(), options: { dataDir: "/nowhere" }, seq: 0,
     bot: vi.fn(), botView: vi.fn(), bots: new Map(), checkBot: calls.checkBot, closeSubBot: vi.fn(), discussSubBot: vi.fn(), mainBot: () => null,
     makeBot: vi.fn(), order: [], profiles: [], removeBot: vi.fn(), removed: new Set(),
-    agentMessageCommand: vi.fn(), agentStopCommand: vi.fn(), agentTargets: vi.fn(), agentView: vi.fn(), agents: {}, groupAgents: vi.fn(), moveAgent: vi.fn(),
+    agentMessageCommand: vi.fn(), agentStopCommand: vi.fn(), agentTargets: vi.fn(), agentView: vi.fn(), agents: {}, moveAgent: vi.fn(),
     maintainer: { revertPlugin: calls.revertPlugin, removePlugin: vi.fn() }, pluginStore: {}, plugins,
     attachmentFile: vi.fn(), language: vi.fn(), pending: {}, send: calls.send, sendWith: vi.fn(),
     checkWorkspaceSoon: calls.checkWorkspaceSoon, ignoreQuestion: vi.fn(), ignoreWaiting: vi.fn(), outId: (id: string) => id, waiting: vi.fn(),

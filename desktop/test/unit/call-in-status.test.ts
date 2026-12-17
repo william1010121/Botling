@@ -26,8 +26,8 @@ function fixture() {
   for (const f of [folder, fluxFolder]) mkdirSync(join(f, ".bot"), { recursive: true });
   saveProjectRow(dir, { id: BOTLING, name: "botling", folder, avatar: "triangle" });
   saveProjectRow(dir, { id: FLUX, name: "flux-k8s", folder: fluxFolder, avatar: "cloud" });
-  // flux-k8s's own sub bot: callable in flux-k8s's chat only.
-  saveProjectRow(dir, { id: DEPLOYER, name: "deployer", folder: fluxFolder, avatar: "cloud", job: "Deploy", parent: FLUX, createdAt: 1_700_000_000_000, handoff: "f1" });
+  // A plugin's chat inside flux-k8s: not in the left column, so no chat can call it in.
+  saveProjectRow(dir, { id: DEPLOYER, name: "deployer", folder: fluxFolder, avatar: "cloud", job: "Deploy", plugin: "deploy-kit", parent: FLUX, createdAt: 1_700_000_000_000 });
   const events: any[] = [];
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit(event) { events.push(event); }, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
@@ -159,12 +159,13 @@ describe("a bot's @ that the app does not send", () => {
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
 
-  it("says so when it names a bot that cannot be called into this chat (another project's sub bot), not when it names itself", async () => {
+  it("says so when it names a chat that cannot be called in (a plugin's chat inside another project), not when it names itself", async () => {
     const h = fixture();
     try {
       h.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@deployer 請部署", date: 0 }, h.caller);
       expect(h.notices).toHaveLength(1);
-      expect(h.notices[0]).toMatch(/^Not sent to deployer with @: /);
+      expect(h.notices[0]).toMatch(/^Not sent to @deployer: no bot with that name\. Bots this chat can call in: .*@flux-k8s/);
+      expect(h.notices[0]).not.toMatch(/@deployer[,.]/);
       h.conversations.receiveBotMention({ id: "R2", role: "bot", text: "@botling 記一下", date: 0 }, h.caller);
       expect(h.notices).toHaveLength(1);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }

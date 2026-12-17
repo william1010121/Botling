@@ -1,4 +1,4 @@
-// A plugin's own bots (`bots.create` with parent, instructions and delegation): a hidden sub bot under a project bot,
+// A plugin's own bots (`bots.create` with parent, instructions and delegation): a hidden child chat under a project bot,
 // instructions longer than a job kept in a file the bot is told to read, and delegation "onRequest" swapping the
 // "hand real work to subagents/workers by default" line for "do the work yourself; start one only when asked".
 // Every other bot's prompt stays as it was (the snapshot and golden tests hold the shared texts).
@@ -80,7 +80,7 @@ const bots = (core: Core): Map<string, Bot> => (core as any).bots;
 const rows = (dir: string) => JSON.parse(readFileSync(join(dir, "projects.json"), "utf8")) as Record<string, unknown>[];
 
 describe("bots.create in the core", () => {
-  it("makes a hidden sub bot under a project bot, with long instructions in a file and delegation onRequest, on Claude", async () => {
+  it("makes a hidden child chat under a project bot, with long instructions in a file and delegation onRequest, on Claude", async () => {
     const h = fixture();
     let core = h.open();
     const long = `Coach rules.\n${"Be patient. ".repeat(800)}`;
@@ -97,7 +97,7 @@ describe("bots.create in the core", () => {
       const prompt = core.prompts(sub.profile, "claude").system;
       expect(prompt).toContain("Do the work yourself unless the user explicitly asks to delegate it.");
       expect(prompt).toContain(instructionsFileLine(file));
-      // The project bot lists it among its sub bots.
+      // The project bot lists it among its child chats.
       expect(core.snapshot().bots.find((bot) => bot.id === PROJECT)!.subagentRows.some((row) => row.subBot === made.id)).toBe(true);
       // Asked again: the same bot, its instructions rewritten.
       const again = core.createPluginBot("reading-coach", "Reading coach", { name: "paper: attention", job: "x", parent: PROJECT, instructions: "New rules." });
@@ -132,14 +132,14 @@ describe("bots.create in the core", () => {
     } finally { await core.shutdown(); }
   });
 
-  it("refuses a parent that is no project bot or bot of its own, and a sub bot name another plugin owns", async () => {
+  it("refuses a parent that is no project bot or bot of its own, and a child chat name another plugin owns", async () => {
     const h = fixture(), core = h.open();
     try {
       expect(() => core.createPluginBot("p", "P", { name: "A", job: "j", parent: "00000000-0000-4000-8000-000000000000" })).toThrow(/No such bot/);
       expect(() => core.createPluginBot("p", "P", { name: "A", job: "j", parent: "main" })).toThrow(/project bot/);
       expect(() => core.createPluginBot("p", "P", { name: "A", job: "j", parent: MAIN_BOT_ID })).toThrow(/project bot/);
       const sub = core.createPluginBot("p", "P", { name: "A", job: "j", parent: PROJECT });
-      expect(() => core.createPluginBot("p", "P", { name: "B", job: "j", parent: sub.id })).toThrow(/sub bot/);
+      expect(() => core.createPluginBot("p", "P", { name: "B", job: "j", parent: sub.id })).toThrow(/child chat/);
       expect(() => core.createPluginBot("other", "Other", { name: "A", job: "j", parent: PROJECT })).toThrow(/taken/);
       expect(() => core.createPluginBot("p", "P", { name: "  ", job: "j", parent: PROJECT })).toThrow(/name and a job/);
     } finally { await core.shutdown(); }

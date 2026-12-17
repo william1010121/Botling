@@ -22,7 +22,7 @@ let openMenu: (() => void) | null = null;
 
 /**
  * ⋯ on a chart card: 「這張不好」 asks what is wrong (one optional line) and sends it; the app asks the chart's bot to redraw
- * it and files a copy with the 「圖表」 sub bot (`chat.badChart`). The toolbar stays shown while the menu or the box is open.
+ * it and files it in the chart case library (`chat.badChart`). The toolbar stays shown while the menu or the box is open.
  */
 function chartMenu(card: HTMLElement, messageId: string, renderId: string): HTMLButtonElement {
   const button = iconButton("more", t("chart.more"), undefined, "chart-more");

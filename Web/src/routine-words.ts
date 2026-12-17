@@ -1,5 +1,5 @@
 // How a routine is put into words, one way for every place that shows one: the Routines panel (builtin-plugins/botling.routines),
-// the sub bot menu (desktop/src/renderer/sub-bot-nav.ts) and the background-work row's tooltip (tasks.ts keeps its own, localized
+// the background-work row's tooltip (tasks.ts keeps its own, localized
 // copy of the cron words; Web/test/routine-words.test.ts holds the two together in English). English only, pure, no DOM.
 // Times are the viewer's own; the zone a routine was set in is named beside them, never converted away.
 

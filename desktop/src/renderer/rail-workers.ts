@@ -189,7 +189,7 @@ const WORDS = {
     unread: (n: number) => `${n} finished, not viewed yet`, failedCount: (n: number) => `${n} failed`, workers: (n: number) => `${n} worker${n === 1 ? "" : "s"}`, sep: " · ",
     doneOf: (done: number, n: number) => `${done}/${n} done`,
     openJob: (title: string, n: number) => `Show the ${n} workers of ${title}`, closeJob: (title: string) => `Fold ${title}`,
-    ofSubBot: (name: string) => `of the sub bot ${name}`, moreLabel: (name: string, n: number) => `Show ${n} more of ${name}’s workers`,
+    ofSubBot: (name: string) => `of the chat ${name}`, moreLabel: (name: string, n: number) => `Show ${n} more of ${name}’s workers`,
   },
   "zh-Hant": {
     running: "進行中", done: "做完", failed: "失敗", stopped: "已停止", viewed: "已看過",
@@ -200,7 +200,7 @@ const WORDS = {
     unread: (n: number) => `${n} 個做完還沒看`, failedCount: (n: number) => `${n} 失敗`, workers: (n: number) => `${n} 個`, sep: "・",
     doneOf: (done: number, n: number) => `${done}/${n} 做完`,
     openJob: (title: string, n: number) => `展開 ${title} 的 ${n} 個 worker`, closeJob: (title: string) => `收合 ${title}`,
-    ofSubBot: (name: string) => `sub bot ${name} 的`, moreLabel: (name: string, n: number) => `顯示 ${name} 其餘 ${n} 個 worker`,
+    ofSubBot: (name: string) => `子聊天室 ${name} 的`, moreLabel: (name: string, n: number) => `顯示 ${name} 其餘 ${n} 個 worker`,
   },
 } as const;
 

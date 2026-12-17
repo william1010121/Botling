@@ -1,5 +1,5 @@
-// A sub bot in the app page: not a row of the left column, listed under its project bot as a row of
-// its own kind, opening as a bot's chat (with the input box) titled "project bot › sub bot".
+// A child chat in the app page: not a row of the left column, listed under its project bot as a row of
+// its own kind, opening as a bot's chat (with the input box) titled "project bot › child chat".
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -15,22 +15,22 @@ const sub: BotView = { ...base, id: "s1", name: "Settings page", role: "bot", jo
 const main: BotView = { ...base, id: "m", name: "Main bot", role: "main" };
 
 describe("left column", () => {
-  it("lists no row for a sub bot, in the column or in a search", () => {
+  it("lists no row for a child chat, in the column or in a search", () => {
     const ids = railOrder([main, parent, sub], []).map((entry) => entry.bot.id);
     expect(ids).toEqual(["m", "p1"]);
     expect(railOrder([main, parent, sub], ["s1"]).map((entry) => entry.bot.id)).toEqual(["m", "p1"]);
   });
-  it("lists it under its project bot as a sub bot row, with no settle button", () => {
+  it("lists it under its project bot as a child chat row, with no settle button", () => {
     const markup = renderToStaticMarkup(createElement(SubagentRows, { bot: parent, now: Date.now(), watching: null, onOpen() {}, onSettle() {} }));
     expect(markup).toContain('data-sub-bot="s1"');
-    expect(markup).toContain("Sub bot of botling: Settings page");
-    expect(markup).toContain(">sub bot<");
+    expect(markup).toContain("Chat in botling: Settings page");
+    expect(markup).toContain(">chat<");
     expect(markup).not.toContain("Settle subagent Settings page");
     // A plain subagent keeps its settle button and has no kind tag.
     expect(markup).toContain("Settle subagent Fix API");
     expect(markup.match(/subagent-kind/g)).toHaveLength(1);
   });
-  it("lists a sub bot's own subagents nested under its row (project bot > sub bot > subagent), and not under the project bot's own list", () => {
+  it("lists a child chat's own subagents nested under its row (project bot > child chat > subagent), and not under the project bot's own list", () => {
     const child: SubagentRowView = { ...plainRow, id: "toolu_child", title: "Check layout" };
     const sub2: BotView = { ...sub, subagentRows: [child] };
     const markup = renderToStaticMarkup(createElement(SubagentRows, { bot: parent, bots: [parent, sub2], now: Date.now(), watching: null, onOpen() {}, onSettle() {} }));
@@ -38,16 +38,16 @@ describe("left column", () => {
     expect(markup).toContain("Subagent of Settings page");
     expect(markup).toContain("Settle subagent Check layout");
     expect(markup).toContain('subagent-rows nested" data-bot="s1"');
-    // Order: the sub bot's row, then its child directly under it.
+    // Order: the child chat's row, then its child directly under it.
     const at = (text: string) => markup.indexOf(text);
     expect(at('data-subagent="s1"')).toBeLessThan(at('data-subagent="toolu_child"'));
     // Without the bots list nothing is nested.
     expect(renderToStaticMarkup(createElement(SubagentRows, { bot: parent, now: Date.now(), watching: null, onOpen() {}, onSettle() {} }))).not.toContain("toolu_child");
   });
-  it("lists sub bots first, then workers; \"Show N more\" counts and hides only workers", () => {
+  it("lists child chats first, then workers; \"Show N more\" counts and hides only workers", () => {
     const worker = (id: string, startedAt: number): SubagentRowView => ({ ...plainRow, id, title: id, startedAt });
     const subAt = (id: string, startedAt: number): SubagentRowView => ({ ...subRow, id, title: id, subBot: id, startedAt });
-    // Book order interleaves them (as the user saw): worker, sub bot, sub bot, worker, then more workers.
+    // Book order interleaves them (as the user saw): worker, child chat, child chat, worker, then more workers.
     const many: BotView = { ...base, subagentRows: [worker("w1", 10), subAt("tla", 9), subAt("specs", 8), worker("w2", 7), worker("w3", 6), worker("w4", 5), worker("w5", 4), worker("w6", 3)] };
     const render = (extra = {}) => renderToStaticMarkup(createElement(SubagentRows, { bot: many, now: Date.now(), watching: null, onOpen() {}, onSettle() {}, ...extra }));
     const ids = (markup: string) => [...markup.matchAll(/data-subagent="([^"]+)"/g)].map((match) => match[1]);
@@ -58,7 +58,7 @@ describe("left column", () => {
     expect(order.slice(2).every((id) => id.startsWith("w"))).toBe(true);
     expect(markup).toContain("Show 2 more");
   });
-  it("marks the row selected while the sub bot's chat is on screen", () => {
+  it("marks the row selected while the child chat's chat is on screen", () => {
     const shown = renderToStaticMarkup(createElement(SubagentRows, { bot: parent, now: Date.now(), watching: null, shownBot: "s1", onOpen() {}, onSettle() {} }));
     expect(shown).toMatch(/subagent-row selected[^"]*" data-subagent="s1"/);
     const other = renderToStaticMarkup(createElement(SubagentRows, { bot: parent, now: Date.now(), watching: null, shownBot: "p1", onOpen() {}, onSettle() {} }));
@@ -67,7 +67,7 @@ describe("left column", () => {
 });
 
 describe("opening a row", () => {
-  it("a sub bot row opens the bot's own chat (it has the input box); a subagent row its read-only view", () => {
+  it("a child chat row opens the bot's own chat (it has the input box); a subagent row its read-only view", () => {
     expect(rowTarget(subRow)).toEqual({ kind: "bot", botId: "s1" });
     expect(rowTarget(plainRow)).toEqual({ kind: "subagent", id: "toolu_1" });
   });
@@ -75,12 +75,12 @@ describe("opening a row", () => {
     const markup = renderToStaticMarkup(createElement(SubBotTitle, { bot: sub, parent: base, onOpenParent() {} }));
     expect(markup).toContain(">botling</button>");
     expect(markup).toContain(">Settings page</span>");
-    // Navigation v5: "[S] Settings page · sub bot of botling".
+    // "[S] Settings page · in botling".
     expect(markup).toContain('class="sbn-face"');
-    expect(markup).toContain("sub bot of <button");
-    expect(markup.indexOf("Settings page")).toBeLessThan(markup.indexOf("sub bot of"));
+    expect(markup).toContain("in <button");
+    expect(markup.indexOf("Settings page")).toBeLessThan(markup.indexOf("in <button"));
   });
-  it("while a sub bot is on screen, its project bot's row stays selected and says which one (navigation v5)", () => {
+  it("while a child chat is on screen, its project bot's row stays selected and says which one (navigation v5)", () => {
     const markup = renderToStaticMarkup(createElement(BotRow, { bot: base, selected: true, inside: "Settings page", look: "original", waiting: false, onSelect() {} }));
     expect(markup).toContain('class="bot-inside">› Settings page<');
     expect(markup).toContain("in Settings page");
@@ -91,7 +91,7 @@ describe("opening a row", () => {
 
 describe("agents moved in (A1)", () => {
   const moved: SubagentRowView = { ...plainRow, id: "task-9", title: "Research the API", head: "codex", agentId: "ag-0123456789abcdef01234567", host: { botId: "p1", name: "botling" }, movable: { ok: true, reason: null } };
-  it("a sub bot's moved-in row, nested under it, shows where it runs and its ⋯ menu", () => {
+  it("a child chat's moved-in row, nested under it, shows where it runs and its ⋯ menu", () => {
     const sub2: BotView = { ...sub, subagentRows: [moved] };
     const opened: string[] = [];
     const markup = renderToStaticMarkup(createElement(SubagentRows, { bot: parent, bots: [parent, sub2], now: Date.now(), watching: null, onOpen() {}, onSettle() {}, onAgentMenu: (botId: string, row: SubagentRowView) => { opened.push(`${botId}/${row.id}`); } }));

@@ -1,6 +1,6 @@
 // M7-S63b: `CoreBotOptions` cut out of `CoreBots` (core/server/bots.ts). Makes the `Bot` for a profile: what it is given from the core's
 // options and the plugins, every callback reading the core when asked. What it borrows from `Core` is the narrow `BotOptionsHost` below,
-// used as `this.host.x`; the two sub bot readers it also needs come from `CoreBots` (`BotOptionsLists`). The method is the one `CoreBots`
+// used as `this.host.x`; the child-chat rows it also needs come from `CoreBots` (`BotOptionsLists`). The method is the one `CoreBots`
 // had, byte for byte.
 import { join } from "node:path";
 import { Bot } from "../bot";
@@ -59,8 +59,8 @@ export type BotOptionsHost = Readonly<Pick<Core,
   | "developerBriefing"
 >>;
 
-/** The two readers of the bot list that `build` also uses; `CoreBots` owns the list, so they come from it, not from `Core`. */
-export type BotOptionsLists = Pick<CoreBots, "subBotNote" | "subBotRows">;
+/** The reader of the bot list that `build` also uses; `CoreBots` owns the list, so it comes from it, not from `Core`. */
+export type BotOptionsLists = Pick<CoreBots, "subBotRows">;
 
 export class CoreBotOptions {
   constructor(private readonly host: BotOptionsHost, private readonly lists: BotOptionsLists) {}
@@ -117,7 +117,6 @@ export class CoreBotOptions {
           ? () => [
             profile.role === "manager" ? this.host.developerBriefing(profile.id) : "",
             this.host.plugins.sessionFolder(profile.id)?.note ?? "",
-            this.lists.subBotNote(profile),
             this.host.ownedAgentsNote(profile),
           ].filter(Boolean).join("\n\n")
           : undefined,

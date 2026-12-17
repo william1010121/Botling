@@ -27,9 +27,9 @@ import { useRailDialogs, useSettingsSheet } from "./app/use-page-dialogs";
 import { useRightPanel } from "./app/use-right-panel";
 import { useWorkersState } from "./app/use-workers-state";
 import { useRailActions } from "./app/use-rail-actions";
-import { useHeaderNav, useSubBotState } from "./app/use-sub-bot-nav";
+import { useRoomSteps } from "./app/use-room-steps";
 import { useShownView } from "./app/use-shown-view";
-import { useCameBack } from "./app/use-came-back";
+import { useRoomMarks } from "./app/use-room-marks";
 import { useBotActions, useSubagentActions } from "./app/use-bot-actions";
 import { useShownWorker } from "./app/use-shown-worker";
 import { useBotSettingsPanel } from "./app/use-bot-settings-panel";
@@ -73,8 +73,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const { query, setQuery, search, startSearch, pinned, togglePin, idle, setIdle } = useRailActions(store, view, layout, readLayout, changeLayout, toggleRail);
   // Finished workers you opened (the left column's worker lists, rail-workers.ts).
   const [viewedWorkers, setViewedWorkers] = useState(readViewedWorkers);
-  const { subBotsOpen, setSubBotsOpen, lastRooms, toggleSubBots, stepRoom, pinnedSubBots, setPinnedSubBots, openPinned, subBotRoutines, setSubBotRoutines } = useSubBotState(client, store,
-    view, setError);
+  const { lastRooms, stepRoom } = useRoomSteps(store, setError);
   // The app's keys (Settings > Shortcuts): ⌘, Settings, ⌃⌘I the right panel, ⌃⌘S the left column, ⇧⌘K its search, by default.
   const shortcutBindings = useMemo(() => setShortcutLabels(view.settings?.shortcuts), [view.settings?.shortcuts]);
   // Plugin commands' keys (plugin-platform.md §3.3), after the app's: the same table the chat page relays.
@@ -82,17 +81,16 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const runCommand = useCallback((id: string, args: string[] = [], caller?: { from: "frame"; name: string }) => {
     runPluginCommand(client, store.getView().plugins, id, args, (failure) => setError(failureText(failure)), caller);
   }, [client, store]);
-  const forwardKey = useAppKeys({ openSettings, toggleRight: toggleRightKey, toggleWorkers, toggleBrowser, toggleRail, startSearch, toggleSubBots, stepRoom, openPinned, shortcutBindings,
+  const forwardKey = useAppKeys({ openSettings, toggleRight: toggleRightKey, toggleWorkers, toggleBrowser, toggleRail, startSearch, stepRoom, shortcutBindings,
     pluginKeys, runCommand });
   const { chat, results, watching, bot, takeover, takeoverView, boardTab, tabPicks, tab, dispatchOn, dispatchOffered, storageOn, tabs, tabLayout } = useShownView(client, store, view, web, chatSlots,
     whiteboardOn, setError);
-  const nav = useHeaderNav(client, view, bot, web, now, subBotsOpen, subBotRoutines, setSubBotRoutines);
-  const { cameBack, cameFrom } = useCameBack(view, bot, chat, lastRooms, setSubBotsOpen);
+  useRoomMarks(bot, chat, lastRooms);
 
   const fail = useCallback((failure: unknown) => setError(failureText(failure)), []);
   // A card's command waiting for your OK (from the chat page or a plugin's right panel): this page's own sheet asks.
   const approval = useApprovalSheet(client, view.settings?.effectiveLanguage ?? null, fail);
-  const { selectBot, addProject, closeSubBot, newSubBot, createBot, removeBot, openResult } = useBotActions({ client, store, fail, setError, chat, setSubBotsOpen, ...dialogs });
+  const { selectBot, addProject, closeSubBot, createBot, removeBot, openResult } = useBotActions({ client, store, fail, setError, chat, ...dialogs });
   const { openSubagent, settleSubagent, moveSubagent, openAgentMenu, messageSubagent, stopSubagent } = useSubagentActions({ client, store, fail, setError, ...dialogs });
   const { shownWorker, askOwner } = useShownWorker({ store, bot, chat, watching, subagent: view.subagent, viewedWorkers, setViewedWorkers,
     seeWorker, setWorkersMenu, workersMenuPending,
@@ -130,12 +128,6 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const bottomControlsSlot = !web ? <span className="bottom-controls" ref={setBottomControls} /> : null;
   const switchBar = bot && chat && !watching ? (
     <SwitchBar client={client} fail={fail} bot={bot} view={view} web={web} seenFailed={seenFailed} workersMenu={workersMenu} setWorkersMenu={setWorkersMenu} openSubagent={openSubagent}
-      nav={nav} subBotsOpen={subBotsOpen} setSubBotsOpen={setSubBotsOpen} selectBot={id => {
-        const ref = view.bots.find(candidate => candidate.id === id)?.tab;
-        if (ref) runBuiltin(ref.source.plugin, { id: "botling.openTab", botId: ref.owner, plugin: ref.source.plugin, view: ref.source.view });
-        else selectBot(id);
-      }} cameFrom={cameFrom} cameFlash={!!cameFrom && !!cameBack?.flash}
-      pinnedSubBots={pinnedSubBots} setPinnedSubBots={setPinnedSubBots} newSubBot={newSubBot} setClosingSubBot={dialogs.setClosingSubBot}
       tab={tab} boardTab={boardTab} dispatchOn={dispatchOn} dispatchOffered={dispatchOffered} storageOn={storageOn} tabs={tabs} tabLayout={tabLayout}
       setWhiteboardOn={setWhiteboardOn} chooseTab={chooseTab} />
   ) : null;

@@ -554,7 +554,7 @@ export function DispatchTab({ client, view, bot, openSubagent, openProject }: {
     <div className="dispatch-today">
       <h3>{zh ? "今天" : "Today"} · {main ? (zh ? "全部專案" : "All projects") : `${root.name}${zh ? " 專案" : ""}`}
         <span className="dispatch-n">{main ? (zh ? `${projectCount} 個專案` : `${projectCount} projects`)
-          : subs.length ? `${zh ? "含子 bot " : "with sub bots "}${subs.map(sub => sub.name).join(zh ? "、" : ", ")}` : ""}</span>
+          : subs.length ? `${zh ? "含子聊天室 " : "with chats "}${subs.map(sub => sub.name).join(zh ? "、" : ", ")}` : ""}</span>
         {stale && <small role="status" className="dispatch-warn">{zh ? "核心更新中 · 先前快照" : "Core updating · previous snapshot"}</small>}</h3>
       <div className="dispatch-results" title={zh ? "今天結束的 worker" : "Workers ended today"}>
         <span className="dispatch-rlabel">{zh ? "今天結果" : "Today's results"}</span>

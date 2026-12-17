@@ -16,7 +16,7 @@ export const shell = {
   "shell.approval.refused": "This command was not allowed: the card changed or is gone. Close this and try again from the card.",
   "shell.approval.failed": "Could not allow this command: {why}",
   // discuss-text.ts
-  "shell.discuss.about": "Open a throw-away discussion room (a sub bot); on leaving, you choose to keep or delete its files",
+  "shell.discuss.about": "Open a throw-away discussion room (a chat inside this project); on leaving, you choose to keep or delete its files",
   "shell.discuss.closeTitle": "Leave the discussion \"{name}\"?",
   "shell.discuss.closeBody": "Delete its memory, notes, routines, artifacts, attachments and progress files with it, or keep them. The conversation record stays either way.",
   "shell.discuss.cancel": "Cancel",
@@ -42,7 +42,6 @@ export const shell = {
   "shell.chrome.browser": "Browser",
   "shell.chrome.routines": "Routines",
   "shell.chrome.engines": "Engines",
-  "shell.chrome.subBots": "Sub bots",
   "shell.chrome.workersToday": "Workers",
   "shell.chrome.botCard": "Bot card",
   "shell.chrome.chatStyle": "Chat style",

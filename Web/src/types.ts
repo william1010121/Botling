@@ -491,7 +491,7 @@ export type Action =
   /** The watched worker's Resume: continue that interrupted run in its saved conversation. */
   | { type: "resumeWorker"; id: string; run: number }
   | { type: "feedback"; messageID: string; text: string; images: { name: string; base64: string }[] }
-  /** 「這張不好」 on a chat chart (html_render card): the bot redraws it, a copy goes to the 「圖表」 sub bot (`chat.badChart`). */
+  /** 「這張不好」 on a chat chart (html_render card): the bot redraws it, a copy goes to the chart case library (`chat.badChart`). */
   | { type: "badChart"; messageID: string; renderID: string; text: string }
   /** "Make it a visual report" on a reply: `text` (the whole request, with the user's suggestion) goes to this bot as the user's line, quoting the reply. */
   | { type: "regather"; messageID: string; text: string }

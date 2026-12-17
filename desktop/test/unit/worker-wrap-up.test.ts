@@ -1,4 +1,4 @@
-// The engine side of the sub-bot hand-off: a Codex worker at work can be asked to wrap up (and never gets a new run from it),
+// The engine side of moving or closing a worker: a Codex worker at work can be asked to wrap up (and never gets a new run from it),
 // and one app-managed Antigravity worker can be stopped alone.
 import { afterEach, expect, it } from "vitest";
 import { mkdtempSync } from "node:fs";

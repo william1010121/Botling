@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parseReply, saysNothing } from "../../src/core/reply";
-import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, REMOVE_BOT_RULE, routinesRule, WHITEBOARD_PICTURE_LINE } from "../../src/core/prompts";
+import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, routinesRule, WHITEBOARD_PICTURE_LINE } from "../../src/core/prompts";
 import { tempDir, until } from "../helpers";
 import { CoreHarness } from "../core-harness";
 import { writeLibrary } from "../fixtures/components";

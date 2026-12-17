@@ -26,7 +26,7 @@ import { runBrowserTool } from "../browser-tools";
 import { CallInWorkBook, type CallInRelay, type TurnEnd } from "../call-in-work";
 import { UNLISTED_COMPONENTS, componentRoles, ownLine } from "../components/library";
 import type { ComponentsContext } from "../components/service";
-import { ENGINES, isEngine, type Engine } from "../heads";
+import { ENGINES, type Engine } from "../heads";
 import { connectionErrorLine, isConnectionError } from "../network-resume";
 import { isNoteTool, runNoteTool } from "../note-tools";
 import { ARCHIVE_SEARCH_TOOL, searchArchive } from "../app-tools/archive-search";
@@ -142,6 +142,9 @@ export class BotWorkers {
   }
 
   /** What the registry (and C1) reads of one of its subagents, whichever head holds it. */
+  /** The engines this bot's heads run on. */
+  get headEngines(): Engine[] { return [...this.headsSettings.engines]; }
+
   agentFacts(nativeId: string): { status: SubagentRecord["status"]; steps: StepRecord[]; result: string; execution: SubagentRecord["execution"] | null; agentID: string | null; background: boolean } | null {
     for (const bot of this.members) {
       const found = bot.subagents.get(nativeId);
@@ -166,42 +169,7 @@ export class BotWorkers {
     return null;
   }
 
-  /**
-   * A subagent by the id or name its engine reaches it by (Claude's `SendMessage` `to`, a Codex or Antigravity
-   * worker's task id), or its call's id, for the sub-bot hand-off: where it is, which head holds it, which engine
-   * it runs on, what it was asked and the steps it has taken (read from its file).
-   */
-  findSubagent(key: string): { id: string; status: SubagentRecord["status"]; head: Engine; engine: Engine; description: string; prompt: string; result: string; steps: StepRecord[]; threadId: string | null; run: number | null } | null {
-    for (const bot of this.members) {
-      const found = bot.subagents.find(key);
-      if (!found) continue;
-      const steps = found.steps.length ? found.steps : bot.views.subagentHistory(found).steps;
-      const runtime = (found as { runtime?: { engine?: unknown } }).runtime?.engine;
-      const engine: Engine = isEngine(runtime) ? runtime : bot.engine;
-      return {
-        id: found.id, status: found.status, head: bot.engine, engine, description: found.description, prompt: found.prompt, result: found.result ?? "", steps: [...steps],
-        threadId: found.execution?.threadId ?? null, run: found.execution?.run ?? null,
-      };
-    }
-    return null;
-  }
-
-  /** The engines this bot may run a sub bot on (its heads). */
-  get headEngines(): Engine[] { return [...this.headsSettings.engines]; }
-
-  /**
-   * How the hand-off reaches a subagent: `ask` (claude: the project bot's own SendMessage, so the app only waits),
-   * `steer` (a Codex worker: the app joins a wrap-up request into its turn), or `stop` (an Antigravity worker
-   * takes no message while it works: it is stopped at once).
-   */
-  handoffMode(subagentId: string): "ask" | "steer" | "stop" {
-    const holder = this.members.find((bot) => bot.subagents.find(subagentId));
-    const host = holder?.workerHostFor(subagentId);
-    if (host) return host.steersRunning ? "steer" : "stop";
-    return "ask";
-  }
-
-  /** Sends a worker at work the wrap-up request (false: not sent: it is not at work, not a worker, or its engine cannot be steered). */
+  /** Joins `text` into the turn of a worker at work (an agent move's word to it; false: not sent: it is not at work, not a worker, or its engine cannot be steered). */
   askForHandoff(subagentId: string, text: string): boolean {
     const holder = this.members.find((bot) => bot.subagents.find(subagentId));
     const found = holder?.subagents.find(subagentId);
@@ -210,26 +178,6 @@ export class BotWorkers {
     if (host.listWorkers().find((worker) => worker.id === found.id)?.state !== "running") return false;
     const sent = host.sendToWorker(found.id, text);
     return !(sent instanceof Promise) && sent.ok && sent.how === "steered";
-  }
-
-  /**
-   * The hand-off's last resort. Claude: the turn running now is stopped whole (claude has no stop for one subagent).
-   * An app-managed worker (any engine) is stopped alone (no report is made). Either way the
-   * subagent, if it still shows as running, is marked stopped. It then goes on in a sub bot from its handoff file.
-   */
-  async stopForHandoff(subagentId: string): Promise<void> {
-    const holder = this.members.find((bot) => bot.subagents.find(subagentId));
-    const found = holder?.subagents.find(subagentId);
-    const host = found ? holder?.workerHostFor(found.id) : null;
-    if (holder && found && host) await host.stopWorker(found.id).catch((error) => this.log(`sub-bot hand-off: stopping worker ${found.id}: ${(error as Error).message}`));
-    else {
-      const owner = this.owner;
-      const turn = owner.turn;
-      if (turn && turn.origin !== "tidy") await owner.stop(turn.id);
-    }
-    for (const bot of this.members) {
-      if (bot.subagents.stopOne(subagentId)) { bot.saveSubagents(false, bot.subagents.get(subagentId)); this.rowsChanged(true); }
-    }
   }
 
   /** Claude's app-managed workers (claude-workers.ts), made when first needed; they belong to this bot, not to its head process. */

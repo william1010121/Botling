@@ -190,20 +190,15 @@ export function slashLists(bot: BotView, allNames: string[], pinOnly: readonly s
 /** The bots the @ menu offers first (`offeredAfterAt`): the main bot and Maintainer. */
 const isOffered = (other: BotView) => other.role === "main" || isMaintainer(other);
 
-/** The bots you can @ in `bot`'s chat (`callInView`): the main bot and Maintainer first, then every other bot. A /discuss room (`ephemeral`) is never one. */
+/**
+ * The bots you can @ in `bot`'s chat (`callInView`): the main bot and Maintainer first, then every other bot of the left column. A child
+ * chat (a /discuss room, a plugin's chat) is never one, and in a child chat's own chat no bot can be called in (the core's `callable`).
+ */
 export function mentionNames(bot: BotView, allBots: BotView[]): { mentions: string[]; allMentions: string[] } {
-  const bots = allBots.filter((other) => !other.ephemeral);
-  const callable = bots.filter((other) => other.id !== bot.id);
+  const callable = bot.parent ? [] : allBots.filter((other) => !other.parent && !other.ephemeral && other.id !== bot.id);
   const first = callable.filter(isOffered);
   const rest = callable.filter((other) => !isOffered(other));
-  // A sub bot whose name another bot also has is offered by its full path, @Parent/Sub (what a bot's @ accepts too).
-  const count = new Map<string, number>();
-  for (const other of bots) count.set(other.name.toLowerCase(), (count.get(other.name.toLowerCase()) ?? 0) + 1);
-  const label = (other: BotView) => {
-    const parent = other.parent && (count.get(other.name.toLowerCase()) ?? 0) > 1 ? bots.find((candidate) => candidate.id === other.parent) : null;
-    return parent ? `${parent.name}/${other.name}` : other.name;
-  };
-  return { mentions: first.map(label), allMentions: [...first, ...rest].map(label) };
+  return { mentions: first.map((other) => other.name), allMentions: [...first, ...rest].map((other) => other.name) };
 }
 
 export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyingTo: ChatState["replyingTo"] = null,

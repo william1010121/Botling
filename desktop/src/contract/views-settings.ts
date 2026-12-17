@@ -53,9 +53,9 @@ export const BotView = z.strictObject({
   heads: z.array(Engine).min(1).max(3),
   /** A bot of its own's job (null for the main bot and managers). */
   job: z.string().max(4_000).nullable(),
-  /** A sub bot: the project bot it belongs to. The left column does not list it; its project bot's Tasks list does. */
+  /** A child chat (a /discuss room, a plugin's chat): the project bot it belongs to. The left column does not list it; its project bot's Tasks list does. */
   parent: BotId.nullable().optional(),
-  /** Present (true) only on a /discuss room: a throw-away sub bot. The @ menu leaves it out; closing it asks whether to delete its files (`subbot.close` `deleteFiles`). */
+  /** Present (true) only on a /discuss room: a throw-away child chat. The @ menu leaves it out; closing it asks whether to delete its files (`subbot.close` `deleteFiles`). */
   ephemeral: z.literal(true).optional(),
   /** Absent when this chat can neither render HTML replies nor turn a saved graphic mode off. */
   graphicMode: z.boolean().optional(),
@@ -239,8 +239,6 @@ export const SettingsView = z.strictObject({
   pinnedBots: z.array(BotId).max(200),
   /** Bots the user put away in the left column's Idle group, in the order they were sent (never automatic); absent: none. */
   idleBots: z.array(BotId).max(200).optional(),
-  /** Sub bots pinned in the header's Sub bots menu (⌘⌥1–9), in the order dragged there; absent: none. */
-  pinnedSubBots: z.array(BotId).max(200).optional(),
   /** Developer mode (1.x's `developerMode`): the project that is Botling's own source gets what you flag as "not right". Phase 5a. */
   developerMode: z.boolean(),
   developerProject: BotId.nullable(),
@@ -310,7 +308,6 @@ export const SettingsChange = z.discriminatedUnion("key", [
   z.strictObject({ key: z.literal("railCollapsed"), value: z.boolean() }),
   z.strictObject({ key: z.literal("pinnedBots"), value: z.array(BotId).max(200) }),
   z.strictObject({ key: z.literal("idleBots"), value: z.array(BotId).max(200) }),
-  z.strictObject({ key: z.literal("pinnedSubBots"), value: z.array(BotId).max(200) }),
   z.strictObject({ key: z.literal("updateCheck"), value: z.boolean() }),
   /** The plugin tab a bot's main area shows (null: none, Chat). */
   z.strictObject({ key: z.literal("mainTab"), value: z.strictObject({ botId: BotId, tab: z.string().min(1).max(320).nullable() }) }),

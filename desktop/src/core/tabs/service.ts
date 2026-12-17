@@ -193,7 +193,7 @@ export class CoreTabs {
       this.checkEngine(chosen);
       const instructions = this.instructions(owner, source, view.bot?.instructions);
       const job = `Answer questions about ${JSON.stringify(botName(view.title))}.`;
-      const botId = reused?.id ?? this.host.makeSubBot(owner.profile, view.bot?.name ?? view.title, job, undefined, chosen, {
+      const botId = reused?.id ?? this.host.makeSubBot(owner.profile, view.bot?.name ?? view.title, job, chosen, {
         tab: { owner: owner.id, tabId: row.id }, instructions,
       });
       if (reused) this.host.writeInstructions(owner.profile.folder, botId, true, instructions);

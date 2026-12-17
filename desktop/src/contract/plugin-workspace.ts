@@ -11,7 +11,7 @@ export interface BotSummary {
   id: string;
   name: string;
   role: "main" | "manager" | "bot";
-  /** A sub bot's project bot (null: not a sub bot). */
+  /** A child chat's project bot (null: not a child chat). */
   parent: string | null;
   /** The name of its folder (not the path). */
   folder: string;

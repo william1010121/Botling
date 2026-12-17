@@ -26,7 +26,7 @@ export const RENDERER_COMMANDS = new Set<CommandType>([
   "plugins.list", "plugins.enable", "plugins.store", "plugins.storeInstall", "plugins.storeDismiss", "plugins.revert", "plugins.remove", "plugins.setting", "plugins.secret", "plugins.command", "plugins.tabCommand", "plugins.linkCommand", "plugins.panel", "plugins.call", "plugins.approvalAsk", "plugins.approve", "plugins.tileImages", "plugins.noteSnapshot", "plugins.openLink", "plugin.grant",
   "project.files", "project.preview", "plugins.web", "plugins.loaded", "plugins.failed", "plugins.notice", "files.pick", "files.data", "files.remove",
   "settings.get", "settings.set", "engineDefaults.applyAll", "agy.runtime.check", "agy.runtime.install", "bot.settings", "bot.configure", "bot.restart", "skills.view", "skills.setBot", "skills.common", "skills.apply", "externalMcp.view", "externalMcp.setBot", "projects.pick", "waiting.list", "waiting.ignore",
-  "subagent.settle", "agent.targets", "agent.move", "agent.message", "agent.stop", "card.redo", "agent.group", "subbot.close", "subbot.discuss", "bots.create", "bots.remove", "results.list", "result.open", "link.open", "link.drag", "worker.file",
+  "subagent.settle", "agent.targets", "agent.move", "agent.message", "agent.stop", "card.redo", "subbot.close", "subbot.discuss", "bots.create", "bots.remove", "results.list", "result.open", "link.open", "link.drag", "worker.file",
   "storage.list", "storage.add", "storage.pick", "storage.remove", "storage.open", "storage.drag",
   "updates.check", "updates.open", "updates.stage", "updates.restart", "usage.view", "doctor.view", "doctor.run", "doctor.copy", "chat.reloadPage",
   "chat.badChart",
@@ -120,12 +120,11 @@ export interface Results {
   "chat.history": { messages: MessageView[]; hasMore: boolean; older: number; /** With `until`: the line is in `messages`. */ found: boolean };
   "subagent.settle": { changed: boolean };
   "agent.targets": { engine: z.infer<typeof Engine>; targets: AgentTargetView[] };
-  "agent.move": { agentId: string; ownerBotId: string; mode: "owner" | "handoff" };
+  "agent.move": { agentId: string; ownerBotId: string; mode: "owner" };
   "agent.message": { agentId: string; how: "steered" | "newRun" | "queued"; run: number | null };
   "agent.stop": { agentId: string; stopped: boolean };
   "card.redo": { taskId: string; run: number };
-  "agent.group": { ownerBotId: string; agentIds: string[] };
-  /** `filesDeleted` is there only when `deleteFiles` was asked: true when the room's scratch files are gone, false when some could not be deleted (the sub bot is closed either way). */
+  /** `filesDeleted` is there only when `deleteFiles` was asked: true when the room's scratch files are gone, false when some could not be deleted (the room is closed either way). */
   "subbot.close": { closed: boolean; parentBotId: string; returned: number; stopped: number; filesDeleted?: boolean };
   /** The new room's bot id: the caller selects it (`store.select`), as it does after `subbot.close`. */
   "subbot.discuss": { subBotId: string };
@@ -171,7 +170,7 @@ export interface Results {
   "component.save": { saved: boolean };
   "component.report": { sent: boolean };
   "chat.feedback": { sent: boolean };
-  /** sent: the redraw request went to the chart's bot (no plugin stopped it); copied: the case reached the 「圖表」 sub bot. */
+  /** sent: the redraw request went to the chart's bot (no plugin stopped it); copied: the case was filed in the developer project's chart case library. */
   "chat.badChart": { sent: boolean; copied: boolean };
   "component.revert": { reverted: boolean; problem: string | null };
   "engine.models": ModelDiscovery;

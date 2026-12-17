@@ -1,5 +1,5 @@
 // The left column's rows and the status card as drawn (static markup, no window): two numbers, the Idle corner
-// button, and the card's rows (sub bots keep "⋯"; subagent rows never have a menu or a settle clock).
+// button, and the card's rows (child chats keep "⋯"; subagent rows never have a menu or a settle clock).
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -80,26 +80,26 @@ describe("the status card", () => {
     bot: owner, card: peekCard(owner, [owner, sub], { items: [], doing: { s1: "Running validation" } }, 1_000 + 38 * 60_000),
     anchor: { top: 100, right: 248 }, now: 1_000 + 38 * 60_000, focusFirst: false, onOpenChat() {}, onOpenAgent() {}, onSubBotMenu() {}, onClose() {},
   }));
-  it("heads with the bot's name and its sub bot count, one row per sub bot with state, doing and elapsed time", () => {
+  it("heads with the bot's name and its child chat count, one row per child chat with state, doing and elapsed time", () => {
     const out = render();
     expect(out).toContain('role="dialog" aria-label="EEG status"');
-    expect(out).toContain(">1 sub bot<");
+    expect(out).toContain(">1 chat<");
     expect(out).toContain('peek-dot running');
-    expect(out).toContain(">sub bot<");
+    expect(out).toContain(">chat<");
     expect(out).toContain(">Running validation<");
     expect(out).toContain(">38m<");
     expect(out).toContain(">Open EEG chat<");
   });
-  it("starts folded: no subagent rows until a sub bot or the Agents row is opened", () => {
+  it("starts folded: no subagent rows until a child chat or the Agents row is opened", () => {
     const out = render();
     expect(out).toContain('aria-expanded="false"');
     expect(out).not.toContain('data-subagent="t1"');
     expect(out).not.toContain('data-subagent="w1"');
     expect(out).toMatch(/<span>Agents<\/span><span class="rail-peek-group-count">1<\/span>/);
   });
-  it("a sub bot row keeps its \"⋯\"; there is no settle clock anywhere in the card", () => {
+  it("a child chat row keeps its \"⋯\"; there is no settle clock anywhere in the card", () => {
     const out = render();
-    expect(out).toContain('aria-label="More for the sub bot sess-align"');
+    expect(out).toContain('aria-label="More for the chat sess-align"');
     expect(out.match(/subagent-more-menu/g)).toHaveLength(1);
     expect(out).not.toContain("subagent-settle");
   });

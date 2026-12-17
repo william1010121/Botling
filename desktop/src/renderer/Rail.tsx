@@ -34,40 +34,32 @@ export function OwnerMark({ head, avatar, botId, look = "original" }: { head: "c
   </span>;
 }
 
-export function SubagentRows({ bot, bots, nested = false, chat = null, look = "original", now, watching, shownBot = null, onOpen, onSettle, onOpenIn, onSettleIn, onAgentMenu, onSubBotMenu, selection = null, onToggleSelect, onGroup, onCancelSelect }: {
+export function SubagentRows({ bot, bots, nested = false, chat = null, look = "original", now, watching, shownBot = null, onOpen, onSettle, onOpenIn, onSettleIn, onAgentMenu, onSubBotMenu }: {
   bot: BotView;
-  /** Every bot: a sub bot's row has that sub bot's own subagents listed under it (project bot > sub bot > subagent). */
+  /** Every bot: a child chat's row has that chat's own subagents listed under it (project bot > child chat > subagent). */
   bots?: BotView[];
   nested?: boolean;
   /** The bot whose chat is on screen and the subagent watched in it (for a nested bot's own rows). */
   chat?: { botId: string | null; watching: string | null } | null;
-  /** Open / settle a row of another bot (a sub bot's own subagent); falls back to onOpen / onSettle. */
+  /** Open / settle a row of another bot (a child chat's own subagent); falls back to onOpen / onSettle. */
   onOpenIn?: (botId: string, row: SubagentRowView) => void;
   onSettleIn?: (botId: string, row: SubagentRowView) => void;
   look?: Look;
   now: number;
   /** The subagent shown in the chat's place, if one of this bot's is. */
   watching: string | null;
-  /** The bot whose chat is on screen (a sub bot row is selected when its chat is). */
+  /** The bot whose chat is on screen (a child chat row is selected when its chat is). */
   shownBot?: string | null;
   onOpen: (row: SubagentRowView) => void;
   onSettle: (row: SubagentRowView) => void;
   /** A row's "⋯" (agentMoves: the row says whether it can move): opens its menu at the button, for the bot whose row it is. */
   onAgentMenu?: (botId: string, row: SubagentRowView, at: { x: number; y: number }) => void;
-  /** A sub bot row's "⋯" ("Close sub bot…"), for that sub bot. */
+  /** A child chat row's "⋯" ("Close chat…"), for that chat. */
   onSubBotMenu?: (subBotId: string, at: { x: number; y: number }) => void;
-  /** "Select several…": the bot whose worker rows are being picked, and the picked ones; rows of that bot show a tick box. */
-  selection?: { botId: string; ids: string[] } | null;
-  onToggleSelect?: (botId: string, row: SubagentRowView) => void;
-  /** "New sub bot with these…" for the picked rows, under a name. */
-  onGroup?: (botId: string, name: string) => void;
-  onCancelSelect?: () => void;
 }) {
   // "Show more" lists every row; per bot, forgotten on restart.
   const [all, setAll] = useState(false);
-  const [groupName, setGroupName] = useState("");
-  const picking = selection?.botId === bot.id ? selection : null;
-  // Sub bots always come first (and are never folded away); "Show more" counts and hides only the worker rows.
+  // Child chats always come first (and are never folded away); "Show more" counts and hides only the worker rows.
   const listed = listedRows(bot.subagentRows, now, null);
   const subBots = listed.filter((row) => row.subBot);
   const workers = listed.filter((row) => !row.subBot);
@@ -82,21 +74,19 @@ export function SubagentRows({ bot, bots, nested = false, chat = null, look = "o
         <Fragment key={row.id}>
         <div className={`subagent-row${watching === row.id || (row.subBot && shownBot === row.subBot) ? " selected" : ""}${row.status === "running" ? " running" : ""}${row.subBot ? " sub-bot" : ""}`} data-subagent={row.id} {...(row.subBot ? { "data-sub-bot": row.subBot } : {})}>
           <button type="button" className="subagent-open" title={row.prompt} onClick={() => onOpen(row)}
-            aria-label={row.subBot ? `Sub bot of ${bot.name}: ${row.title}` : `Subagent of ${bot.name}${row.head ? ` (${row.head === "agy" ? "Antigravity" : row.head === "codex" ? "Codex" : "Claude"})` : ""}: ${row.title || "Subagent"}, ${row.status}`}>
+            aria-label={row.subBot ? `Chat in ${bot.name}: ${row.title}` : `Subagent of ${bot.name}${row.head ? ` (${row.head === "agy" ? "Antigravity" : row.head === "codex" ? "Codex" : "Claude"})` : ""}: ${row.title || "Subagent"}, ${row.status}`}>
             <span className="subagent-arrow" aria-hidden="true"><Icon name="turnDownRight" size={11} /></span>
             <OwnerMark head={row.head} avatar={bot.avatar} botId={bot.id} look={look} />
             <span className="subagent-title">{row.title || "Subagent"}</span>
-            {row.subBot && <span className="subagent-kind">sub bot</span>}
+            {row.subBot && <span className="subagent-kind">chat</span>}
             {row.host && <span className="subagent-kind subagent-host" title={`It runs on ${row.host.name}; its reports come here`}>on {row.host.name}</span>}
             <SatelliteBadge satellite={row.satellite} className="subagent-sat" />
             {row.waitingForNetwork && <span className="subagent-network">網路中斷</span>}
           </button>
-          {row.subBot && onSubBotMenu && <button type="button" className="subagent-more-menu" aria-haspopup="menu" aria-label={`More for the sub bot ${row.title}`} title="More"
+          {row.subBot && onSubBotMenu && <button type="button" className="subagent-more-menu" aria-haspopup="menu" aria-label={`More for the chat ${row.title}`} title="More"
             onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); onSubBotMenu(row.subBot!, { x: box.left, y: box.bottom + 2 }); }}>⋯</button>}
-          {!row.subBot && picking && row.agentId && <input type="checkbox" className="subagent-pick" checked={picking.ids.includes(row.id)} aria-label={`Pick ${row.title || "Subagent"}`}
-            onChange={() => onToggleSelect?.(bot.id, row)} />}
-          {!row.subBot && !picking && row.movable && onAgentMenu && <AgentMenuButton row={row} onMenu={(at) => onAgentMenu(bot.id, row, at)} />}
-          {!row.subBot && !picking && <button type="button" className="subagent-settle" onClick={() => onSettle(row)}
+          {!row.subBot && row.movable && onAgentMenu && <AgentMenuButton row={row} onMenu={(at) => onAgentMenu(bot.id, row, at)} />}
+          {!row.subBot && <button type="button" className="subagent-settle" onClick={() => onSettle(row)}
             title={row.status === "running" ? "Settle: move to Settled in the right column (it keeps working)" : "Settle: move to Settled in the right column"}
             aria-label={`Settle subagent ${row.title}`}>
             <span className="settle-mark"><SubagentMark status={row.status} /></span>
@@ -105,18 +95,10 @@ export function SubagentRows({ bot, bots, nested = false, chat = null, look = "o
         </div>
         {sub && <SubagentRows bot={sub} bots={bots} nested chat={chat} look={look} now={now} watching={chat?.botId === sub.id ? chat.watching : null} shownBot={shownBot}
           onOpen={(child) => (onOpenIn ?? ((_id, r) => onOpen(r)))(sub.id, child)} onSettle={(child) => (onSettleIn ?? ((_id, r) => onSettle(r)))(sub.id, child)}
-          onOpenIn={onOpenIn} onSettleIn={onSettleIn} onAgentMenu={onAgentMenu} onSubBotMenu={onSubBotMenu} selection={selection} onToggleSelect={onToggleSelect} onGroup={onGroup} onCancelSelect={onCancelSelect} />}
+          onOpenIn={onOpenIn} onSettleIn={onSettleIn} onAgentMenu={onAgentMenu} onSubBotMenu={onSubBotMenu} />}
         </Fragment>
         );
       })}
-      {picking && (
-        <form className="subagent-group" aria-label="New sub bot with these" onSubmit={(event) => { event.preventDefault(); if (groupName.trim() && picking.ids.length) onGroup?.(bot.id, groupName.trim()); }}
-          onKeyDown={(event) => { if (event.key === "Escape") onCancelSelect?.(); }}>
-          <input autoFocus value={groupName} placeholder="Sub bot name" aria-label="Sub bot name" onChange={(event) => setGroupName(event.target.value)} />
-          <button type="submit" disabled={!groupName.trim() || !picking.ids.length} title="A new sub bot owns the picked agents; they keep running where they are">New sub bot with these ({picking.ids.length})</button>
-          <button type="button" onClick={() => onCancelSelect?.()}>Cancel</button>
-        </form>
-      )}
       {more > 0 && (
         <button type="button" className="subagent-more" onClick={() => setAll(!all)}
           aria-label={all ? `Show fewer subagents of ${bot.name}` : `Show ${more} more subagents of ${bot.name}`}>
@@ -165,7 +147,7 @@ export function StripPeek({ bot, subs, detail, look = "original", top, shown, on
     onLeave();
   };
   return (
-    <div ref={box} className="strip-peek" role="group" aria-label={subs.length ? `${bot.name} and its sub bots` : bot.name} style={{ top: y }}
+    <div ref={box} className="strip-peek" role="group" aria-label={subs.length ? `${bot.name} and its chats` : bot.name} style={{ top: y }}
       onMouseEnter={onEnter} onMouseLeave={onLeave} onFocus={onEnter} onBlur={blur}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onDismiss(); } }}>
       <button type="button" className="strip-peek-name" onClick={() => onOpen(bot.id)} title={`Open ${bot.name}`}>
@@ -178,11 +160,11 @@ export function StripPeek({ bot, subs, detail, look = "original", top, shown, on
             className={`subagent-row sub-bot running${sub.id === shown ? " selected" : ""}`}
             style={depth ? { marginLeft: depth * 14 } : undefined}>
             <button type="button" className="subagent-open" data-sub-bot={sub.id} title={sub.job ?? undefined} onClick={() => onOpen(sub.id)}
-              aria-label={`Sub bot of ${owner.name}: ${sub.name}`}>
+              aria-label={`Chat in ${owner.name}: ${sub.name}`}>
               <span className="subagent-arrow" aria-hidden="true"><Icon name="turnDownRight" size={11} /></span>
               <OwnerMark head={sub.heads[0] ?? "claude"} avatar={owner.avatar} botId={owner.id} look={look} />
               <span className="subagent-title">{sub.name}</span>
-              <span className="subagent-kind">sub bot</span>
+              <span className="subagent-kind">chat</span>
             </button>
           </div>
         ))}
@@ -281,9 +263,9 @@ export function AgentMenuButton({ row, onMenu }: { row: SubagentRowView; onMenu:
 }
 
 export type AgentTargets = { engine: "claude" | "codex" | "agy"; targets: AgentTargetView[] };
-export type AgentMoveTo = { kind: "bot"; botId: string } | { kind: "newSubBot"; name: string } | { kind: "back" };
+export type AgentMoveTo = { kind: "bot"; botId: string } | { kind: "back" };
 
-/** A sub bot row's menu: "Close sub bot…" (confirmed first). */
+/** A child chat row's menu (a /discuss room, a plugin's chat): "Close chat…" (confirmed first). */
 export function SubBotMenu({ name, at, onCloseSubBot, onClose }: { name: string; at: { x: number; y: number }; onCloseSubBot: () => void; onClose: () => void }) {
   useEffect(() => {
     const close = (event: Event) => { if (!(event.target instanceof Element && event.target.closest(".sub-bot-menu"))) onClose(); };
@@ -295,7 +277,7 @@ export function SubBotMenu({ name, at, onCloseSubBot, onClose }: { name: string;
   }, [onClose]);
   return (
     <ShellOverlay><div className="bot-menu sub-bot-menu" role="menu" style={{ left: at.x, top: at.y }} aria-label={`${name} menu`}>
-      <button type="button" role="menuitem" className="bot-menu-item destructive" onClick={onCloseSubBot}>Close sub bot…</button>
+      <button type="button" role="menuitem" className="bot-menu-item destructive" onClick={onCloseSubBot}>Close chat…</button>
     </div></ShellOverlay>
   );
 }
@@ -321,19 +303,16 @@ export function CloseSubBotDialog({ name, onConfirm, onCancel, ephemeral = false
 
 /**
  * A subagent row's menu (modeled on BotMenu): "Move to…" lists where it can go (`agent.targets`), with why not for the
- * ones it cannot go to, and a name field for a new sub bot. The agent keeps running where it is; only its owner changes
- * (a Claude subagent's work is handed to a new sub bot instead).
+ * ones it cannot go to. The agent keeps running where it is; only its owner changes.
  */
-export function AgentMenu({ row, at, load, onMove, onClose, onMessage, onStop, onSelectSeveral }: { row: SubagentRowView; at: { x: number; y: number }; load: () => Promise<AgentTargets>; onMove: (to: AgentMoveTo) => void; onClose: () => void;
-  /** "Send a message…" / "Stop" (its owner's follow-up and stop) and "Select several…" (then "New sub bot with these…"). */
-  onMessage?: (text: string) => void; onStop?: () => void; onSelectSeveral?: () => void }) {
+export function AgentMenu({ row, at, load, onMove, onClose, onMessage, onStop }: { row: SubagentRowView; at: { x: number; y: number }; load: () => Promise<AgentTargets>; onMove: (to: AgentMoveTo) => void; onClose: () => void;
+  /** "Send a message…" / "Stop" (its owner's follow-up and stop). */
+  onMessage?: (text: string) => void; onStop?: () => void }) {
   const [targets, setTargets] = useState<AgentTargets | null>(null);
   const [listing, setListing] = useState(false);
   const [writing, setWriting] = useState(false);
   const [words, setWords] = useState("");
   const [failed, setFailed] = useState<string | null>(null);
-  const [naming, setNaming] = useState(false);
-  const [name, setName] = useState("");
   useEffect(() => {
     const close = (event: Event) => { if (!(event.target instanceof Element && event.target.closest(".agent-menu"))) onClose(); };
     const key = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
@@ -347,7 +326,6 @@ export function AgentMenu({ row, at, load, onMove, onClose, onMessage, onStop, o
     if (!targets) load().then(setTargets, (error: unknown) => setFailed(error instanceof Error ? error.message : String(error)));
   };
   const cannot = row.movable && !row.movable.ok ? row.movable.reason ?? "It cannot be moved now." : null;
-  const fresh = targets?.targets.find((target) => target.kind === "newSubBot");
   return (
     <ShellOverlay><div className="bot-menu agent-menu" role="menu" style={{ left: at.x, top: at.y }} aria-label={`${row.title || "Subagent"} menu`}>
       {!listing && !writing && row.agentId && onMessage && <button type="button" role="menuitem" className="bot-menu-item" title="Words for it: joined into its run while it works, or the start of its next run" onClick={() => setWriting(true)}>Send a message…</button>}
@@ -359,12 +337,11 @@ export function AgentMenu({ row, at, load, onMove, onClose, onMessage, onStop, o
       {!listing && !writing && row.agentId && onStop && row.status === "running" && <button type="button" role="menuitem" className="bot-menu-item destructive" title="Stops it (its work so far stays; no report is made)" onClick={onStop}>Stop</button>}
       {!listing && !writing && (row.agentId && (onMessage || onStop)) && <div className="bot-menu-rule" />}
       {!listing && !writing && <button type="button" role="menuitem" className="bot-menu-item" disabled={!!cannot} title={cannot ?? "Give it to another bot: it keeps running where it is, and its reports go there"} onClick={open}>Move to…</button>}
-      {!listing && !writing && row.agentId && onSelectSeveral && <button type="button" role="menuitem" className="bot-menu-item" disabled={!!cannot} title="Pick several of these rows, then make one new sub bot that owns them all" onClick={onSelectSeveral}>Select several…</button>}
       {!listing && !writing && cannot && <div className="agent-menu-reason">{cannot}</div>}
       {listing && !targets && !failed && <div className="agent-menu-reason">Loading…</div>}
       {listing && failed && <div className="agent-menu-reason">{failed}</div>}
       {listing && targets && <>
-        {targets.targets.filter((target) => target.kind !== "newSubBot").map((target) => (
+        {targets.targets.map((target) => (
           <button key={`${target.kind}:${target.botId}`} type="button" role="menuitem" className="bot-menu-item agent-target" disabled={!!target.disabled}
             title={target.disabled ?? (target.sameFolder ? target.folder : `Runs in ${target.folder}`)} data-target={target.botId ?? ""}
             onClick={() => onMove(target.kind === "back" ? { kind: "back" } : { kind: "bot", botId: target.botId! })}>
@@ -372,15 +349,6 @@ export function AgentMenu({ row, at, load, onMove, onClose, onMessage, onStop, o
             {target.disabled ? <span className="agent-target-why"> — {target.disabled}</span> : !target.sameFolder ? <span className="agent-target-why"> — runs in {target.folder}</span> : null}
           </button>
         ))}
-        {fresh && <div className="bot-menu-rule" />}
-        {fresh && (!naming
-          ? <button type="button" role="menuitem" className="bot-menu-item" disabled={!!fresh.disabled} title={fresh.disabled ?? (fresh.mode === "handoff" ? "Its work is handed over through handoff.md to a new sub bot" : "A new sub bot owns it; it keeps running where it is")} onClick={() => setNaming(true)}>
-              New sub bot…{fresh.disabled ? <span className="agent-target-why"> — {fresh.disabled}</span> : null}
-            </button>
-          : <form className="agent-menu-name" onSubmit={(event) => { event.preventDefault(); if (name.trim()) onMove({ kind: "newSubBot", name: name.trim() }); }}>
-              <input autoFocus value={name} placeholder="Sub bot name" aria-label="Sub bot name" onChange={(event) => setName(event.target.value)} />
-              <button type="submit" disabled={!name.trim()}>Move</button>
-            </form>)}
       </>}
     </div></ShellOverlay>
   );
@@ -445,7 +413,7 @@ export function PeekCard({ bot, card, anchor, now, focusFirst, onOpenChat, onOpe
       onPointerLeave={() => { if (!document.querySelector(".sub-bot-menu, .dialog-backdrop")) onPointerOut?.(); }}>
       <div className="rail-peek-head">
         <span className="rail-peek-name">{bot.name}</span>
-        {subs > 0 && <span className="rail-peek-count">{subs} sub bot{subs === 1 ? "" : "s"}</span>}
+        {subs > 0 && <span className="rail-peek-count">{subs} chat{subs === 1 ? "" : "s"}</span>}
       </div>
       {card.subBots.map((entry) => {
         const expanded = open.includes(entry.bot.id);
@@ -453,16 +421,16 @@ export function PeekCard({ bot, card, anchor, now, focusFirst, onOpenChat, onOpe
           <Fragment key={entry.bot.id}>
             <div className={`rail-peek-row${expanded ? " open" : ""}`} data-sub-bot={entry.bot.id}>
               <button type="button" className="rail-peek-open" aria-expanded={expanded} title={entry.doing || undefined}
-                aria-label={`Sub bot ${entry.bot.name}: ${entry.state === "waiting" ? "waiting for you" : entry.state}${entry.doing ? `, ${entry.doing}` : ""}`}
+                aria-label={`Chat ${entry.bot.name}: ${entry.state === "waiting" ? "waiting for you" : entry.state}${entry.doing ? `, ${entry.doing}` : ""}`}
                 onClick={() => toggle(entry.bot.id)}>
                 <span className={`peek-dot ${entry.state}`} aria-hidden="true" />
                 <span className="rail-peek-main">
-                  <span className="rail-peek-title"><span className="subagent-title">{entry.bot.name}</span><span className="subagent-kind">sub bot</span></span>
+                  <span className="rail-peek-title"><span className="subagent-title">{entry.bot.name}</span><span className="subagent-kind">chat</span></span>
                   {entry.doing && <span className={`rail-peek-doing${entry.state === "waiting" ? " waiting" : ""}`}>{entry.doing}</span>}
                 </span>
                 {entry.elapsedMs !== null && <span className="rail-peek-time">{formatDuration(entry.elapsedMs, { style: "short" })}</span>}
               </button>
-              <button type="button" className="subagent-more-menu" aria-haspopup="menu" aria-label={`More for the sub bot ${entry.bot.name}`} title="More"
+              <button type="button" className="subagent-more-menu" aria-haspopup="menu" aria-label={`More for the chat ${entry.bot.name}`} title="More"
                 onClick={(event) => { const at = event.currentTarget.getBoundingClientRect(); onSubBotMenu(entry.bot.id, { x: at.left, y: at.bottom + 2 }); }}>⋯</button>
             </div>
             {expanded && <div className="rail-peek-agents">

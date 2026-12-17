@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { actionForEvent, commandBindings, commandForEvent } from "../contract/shortcuts";
 import type { Client } from "./client";
 import type { WorkspaceStore } from "./store";
-import { pinnedNumber } from "./app-shared";
 import { setShortcutLabels } from "./shortcut-labels";
 import { namedBot, mainTabsFor, tabKey, type MainTab, type NativeTab } from "./main-tabs";
 import { chatMainTabs } from "./chat-slot";
@@ -26,26 +25,22 @@ export interface NoteDockNow { botId: string | null; noteKey: string | null; not
 export interface AppKeysInput {
   shortcutBindings: ReturnType<typeof setShortcutLabels>;
   pluginKeys: ReturnType<typeof commandBindings>;
-  openPinned: (n: number) => void;
   openSettings: () => void;
   toggleRight: () => void;
   toggleWorkers: () => void;
   toggleBrowser: () => void;
   toggleRail: () => void;
   startSearch: () => void;
-  toggleSubBots: () => void;
   stepRoom: (direction: "back" | "forward") => void;
   runCommand: (id: string, args?: string[], caller?: { from: "frame"; name: string }) => void;
 }
 
 /** The app's keys: the callback a panel's frame forwards a key to, and the window's own key and command listeners. */
-export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBrowser, toggleRail, startSearch, toggleSubBots, stepRoom, openPinned, shortcutBindings, pluginKeys, runCommand }: AppKeysInput) {
+export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBrowser, toggleRail, startSearch, stepRoom, shortcutBindings, pluginKeys, runCommand }: AppKeysInput) {
   // A key a panel's frame did not use (a modifier held): runs Botling's shortcuts or that plugin's own bound command (never another plugin's, and never a synthetic window keydown).
   const forwardKey = useCallback((plugin: string, key: { key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }) => {
     const action = actionForEvent(key, shortcutBindings);
     if (dispatchTabShortcut(action)) return;
-    const pin = pinnedNumber(action);
-    if (pin) { openPinned(pin); return; }
     switch (action) {
       case "settings": openSettings(); break;
       case "toggleRightPanel": toggleRight(); break;
@@ -53,7 +48,6 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
       case "toggleBrowser": toggleBrowser(); break;
       case "toggleSidebar": toggleRail(); break;
       case "tabSwitcher": case "search": startSearch(); break;
-      case "subBots": toggleSubBots(); break;
       case "roomBack": stepRoom("back"); break;
       case "roomForward": stepRoom("forward"); break;
       case null: {
@@ -62,14 +56,12 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
         break;
       }
     }
-  }, [openSettings, toggleRight, toggleWorkers, toggleBrowser, toggleRail, startSearch, toggleSubBots, stepRoom, openPinned, shortcutBindings, pluginKeys, runCommand]);
+  }, [openSettings, toggleRight, toggleWorkers, toggleBrowser, toggleRail, startSearch, stepRoom, shortcutBindings, pluginKeys, runCommand]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const action = actionForEvent(event, shortcutBindings);
       if (event.defaultPrevented || event.isComposing) return;
       if (dispatchTabShortcut(action)) { event.preventDefault(); return; }
-      const pin = pinnedNumber(action);
-      if (pin) { event.preventDefault(); openPinned(pin); return; }
       switch (action) {
         case "settings": event.preventDefault(); openSettings(); break;
         case "toggleRightPanel": event.preventDefault(); toggleRight(); break;
@@ -77,7 +69,6 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
         case "toggleBrowser": event.preventDefault(); toggleBrowser(); break;
         case "toggleSidebar": event.preventDefault(); toggleRail(); break;
         case "tabSwitcher": case "search": event.preventDefault(); startSearch(); break;
-        case "subBots": event.preventDefault(); toggleSubBots(); break;
         case "roomBack": event.preventDefault(); stepRoom("back"); break;
         case "roomForward": event.preventDefault(); stepRoom("forward"); break;
         case null: {
@@ -89,8 +80,6 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
     };
     const onCommand = (event: Event) => {
       if (dispatchTabShortcut((event as CustomEvent).detail)) return;
-      const pin = pinnedNumber(String((event as CustomEvent).detail));
-      if (pin) { openPinned(pin); return; }
       switch ((event as CustomEvent).detail) {
         case "settings": openSettings(); break;
         case "rightPanel": toggleRight(); break;
@@ -98,15 +87,14 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
         case "browser": toggleBrowser(); break;
         case "sidebar": toggleRail(); break;
         case "tabSwitcher": case "search": startSearch(); break;
-        case "subBots": toggleSubBots(); break;
-        case "roomBack": stepRoom("back"); break;
+          case "roomBack": stepRoom("back"); break;
         case "roomForward": stepRoom("forward"); break;
       }
     };
     window.addEventListener("botling:chat-command", onCommand);
     window.addEventListener("keydown", onKey);
     return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("botling:chat-command", onCommand); };
-  }, [openSettings, toggleRight, toggleWorkers, toggleBrowser, toggleRail, startSearch, toggleSubBots, stepRoom, openPinned, shortcutBindings, pluginKeys, runCommand]);
+  }, [openSettings, toggleRight, toggleWorkers, toggleBrowser, toggleRail, startSearch, stepRoom, shortcutBindings, pluginKeys, runCommand]);
   return forwardKey;
 }
 

@@ -126,7 +126,6 @@ export class Core {
   private set newBot(value: CoreBots["newBot"]) { this.coreBots.newBot = value; }
   get removed() { return this.coreBots.removed; }
   private get removedPluginBots() { return this.coreBots.removedPluginBots; }
-  private get subBotsReported() { return this.coreSubBots.subBotsReported; }
   private madePluginSide?: CorePluginSide;
   private get corePluginSide(): CorePluginSide { return (this.madePluginSide ??= new CorePluginSide(this)); }
   private madeSend?: CoreSend;
@@ -308,8 +307,6 @@ export class Core {
         const profile = this.profiles.find((candidate) => candidate.id === id);
         return profile && !profile.parent && !this.removed.has(id) ? [{ id, name: profile.role === "main" ? "Main bot" : profile.name }] : [];
       }),
-      // A project bot's own sub bots answer @ in its chat (its reply's or yours), nowhere else; a /discuss room never does.
-      subBots: () => this.profiles.flatMap((profile) => (profile.parent && !profile.ephemeral && !this.removed.has(profile.id) ? [{ id: profile.id, name: profile.name, parent: profile.parent }] : [])),
       bot: (id) => (this.removed.has(id) ? null : this.bots.get(id) ?? null),
       mainBotId: this.mainBotId,
       mentionNote: (text) => this.components.library.mentionNote(text),
@@ -514,13 +511,7 @@ export class Core {
 
   private subBotRows(...a: Parameters<CoreBots["subBotRows"]>) { return this.coreBots.subBotRows(...a); }
 
-  private subBotNote(...a: Parameters<CoreBots["subBotNote"]>) { return this.coreBots.subBotNote(...a); }
-
-  subBotRequested(...a: Parameters<CoreSubBots["subBotRequested"]>) { return this.coreSubBots.subBotRequested(...a); }
-
-  removeSubBotRequested(...a: Parameters<CoreSubBots["removeSubBotRequested"]>) { return this.coreSubBots.removeSubBotRequested(...a); }
-
-  removeBotRequested(...a: Parameters<CoreSubBots["removeBotRequested"]>) { return this.coreSubBots.removeBotRequested(...a); }
+  removeBotRequested(...a: Parameters<CoreBots["removeBotRequested"]>) { return this.coreBots.removeBotRequested(...a); }
 
   agentFlags(...a: Parameters<CoreAgents["agentFlags"]>) { return this.coreAgents.agentFlags(...a); }
 
@@ -542,8 +533,6 @@ export class Core {
 
   moveAgent(...a: Parameters<CoreAgents["moveAgent"]>) { return this.coreAgents.moveAgent(...a); }
 
-  groupAgents(...a: Parameters<CoreAgents["groupAgents"]>) { return this.coreAgents.groupAgents(...a); }
-
   moveOwners(...a: Parameters<CoreAgents["moveOwners"]>) { return this.coreAgents.moveOwners(...a); }
 
   private finishMove(...a: Parameters<CoreAgents["finishMove"]>) { return this.coreAgents.finishMove(...a); }
@@ -560,8 +549,6 @@ export class Core {
   discussSubBot(...a: Parameters<CoreSubBots["discussSubBot"]>) { return this.coreSubBots.discussSubBot(...a); }
 
   makeSubBot(...a: Parameters<CoreSubBots["makeSubBot"]>) { return this.coreSubBots.makeSubBot(...a); }
-
-  subBotReplied(...a: Parameters<CoreSubBots["subBotReplied"]>) { return this.coreSubBots.subBotReplied(...a); }
 
   private storeOf(...a: Parameters<CoreBots["storeOf"]>) { return this.coreBots.storeOf(...a); }
 

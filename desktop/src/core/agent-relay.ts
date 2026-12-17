@@ -2,8 +2,7 @@
 // its host (until A2 relays reports). Pure: the server posts them, keyed by move id so none is posted twice.
 import { agentHandedAway, agentHandedToYou, agentRunFinished, agentYoursAgain, agentsHandedToYou, notOwnedAgent, workBelongsTo } from "./prompt-arch/notes";
 import type { AgentState } from "./agent-registry";
-import type { Engine } from "./heads";
-import { engineName } from "./sub-bots";
+import { displayName as engineName, type Engine } from "./heads";
 
 const firstLine = (text: string) => text.split("\n").find((line) => line.trim())?.trim() ?? "";
 
@@ -29,18 +28,6 @@ export function handedNotice(input: { from: string; title: string; engine: Engin
 /** The new owner's model note (an existing bot: with its next message, so it is not woken). */
 export function handedNote(input: { from: string; title: string; nativeId: string; agentId?: string; engine: Engine; host: string; statusFile: string }): string {
   return agentHandedToYou(input.from, engineName(input.engine), input.title, input.nativeId, input.host, input.statusFile, input.agentId ? ` ${agentTagsHelp(input.agentId)}` : "");
-}
-
-/** The first message to a sub bot made to own a moved agent (a sibling of `subBotDirectFirstMessage`). */
-export function subBotAdoptedFirstMessage(input: { parentName: string; name: string; from: string; title: string; nativeId: string; agentId?: string; engine: Engine; host: string; folder: string; statusFile: string; note?: string }): string {
-  return [
-    `You are the sub bot "${input.name}", made under "${input.parentName}" to own one agent: "${input.title}" (${engineName(input.engine)}, ${input.nativeId}), handed over by ${input.from}.`,
-    `You own the agent: it keeps running on ${input.host} in ${input.folder}, and it is not restarted or re-prompted. Its status file is ${input.statusFile}; read it to see what it has done.`,
-    "Its reports will come to you as app messages. Do not start the same work again yourself.",
-    input.agentId ? agentTagsHelp(input.agentId) : "",
-    input.note ? `Extra words from ${input.from}: ${input.note}` : "",
-    "Then say in one sentence which agent you now own. The user may talk to you directly in this chat.",
-  ].filter(Boolean).join("\n");
 }
 
 /** Said to a running Codex worker, only when asked for (`notifyAgent`). */
@@ -69,7 +56,7 @@ export function ownerGoneNotice(input: { title: string; owner: string }): string
   return `"${input.title}" is yours again: ${input.owner}, which owned it, was removed.`;
 }
 
-/** The wake note listing the agents a bot owns that run elsewhere (in the style of `subBotBriefing`). */
+/** The wake note listing the agents a bot owns that run elsewhere. */
 export function ownedAgentsBriefing(rows: { title: string; id: string; engine: Engine; host: string; state: AgentState; statusFile: string | null }[]): string {
   if (!rows.length) return "";
   const lines = rows.map((row) => `- "${row.title}" (${row.id}, ${engineName(row.engine)}, on ${row.host}, ${stateWords[row.state]})${row.statusFile ? `: status file ${row.statusFile}` : ""}`);
@@ -116,22 +103,9 @@ export function queuedSentNotice(input: { title: string; run: number }): string 
   return `Sent the words you left for "${input.title}"; it started run ${input.run}.`;
 }
 
-/** The first message to a sub bot made to own several agents at once (`<sub-bot subagents="…">`, "New sub bot with these…"). */
-export function subBotGroupFirstMessage(input: { parentName: string; name: string; from: string; agents: { title: string; agentId: string; nativeId: string; engine: Engine; state: AgentState; host: string; statusFile: string | null }[]; task?: string }): string {
-  const lines = input.agents.map((agent) => `- "${agent.title}" (${engineName(agent.engine)}, ${stateWords[agent.state]}, agent ${agent.agentId}, runs on ${agent.host}). Status file: ${agent.statusFile ?? "(not written yet)"}`);
-  return [
-    `You are the sub bot "${input.name}", made under "${input.parentName}" to own ${input.agents.length === 1 ? "this agent" : `these ${input.agents.length} agents`}, handed over by ${input.from}:`,
-    ...lines,
-    "They keep running where they are; nothing was restarted or re-prompted. Read their status files to see what they have done. Their reports come to you as app messages.",
-    `To follow one up: <agent-message to="its agent id">your words</agent-message>. To stop one: <agent-stop to="its agent id"/>. Do not start the same work again yourself.`,
-    input.task?.trim() ? `Your task from ${input.from}: ${input.task.trim()}` : "",
-    "Then say in one sentence what you now own. The user may talk to you directly in this chat.",
-  ].filter(Boolean).join("\n");
-}
-
-/** Closing a sub bot: what became of each agent it owned (said in its project bot's chat). */
-export function subBotClosedNotice(input: { name: string; returned: { title: string; to: string }[]; stopped: { title: string; why: string }[] }): string {
-  const parts = [`Closed the sub bot "${input.name}".`];
+/** Closing a child chat (not a /discuss room): what became of each agent it owned (said in its project bot's chat). */
+export function childChatClosedNotice(input: { name: string; returned: { title: string; to: string }[]; stopped: { title: string; why: string }[] }): string {
+  const parts = [`Closed the chat "${input.name}".`];
   if (input.returned.length) parts.push(`Back with their host: ${input.returned.map((agent) => `"${agent.title}" (${agent.to})`).join(", ")}.`);
   if (input.stopped.length) parts.push(`Stopped: ${input.stopped.map((agent) => `"${agent.title}" (${agent.why})`).join(", ")}.`);
   if (!input.returned.length && !input.stopped.length) parts.push("It owned no agents.");

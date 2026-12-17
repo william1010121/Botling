@@ -11,7 +11,7 @@ import { CmdBody } from "../../src/protocol";
 import { cmdHash } from "../../src/server/slots";
 import { LEGACY_OUTCOME_UNKNOWN, legacyReservation } from "../../src/server/slots/legacy-reservations";
 import { durabilityGate, migrate, openWriterDb, Writer } from "../../src/server/store";
-import { fixture as workerFixture, PROJECT, OTHER, W1, W2 } from "../agent-owner-fake";
+import { fixture as workerFixture, PROJECT, OTHER } from "../agent-owner-fake";
 import { writeLibrary } from "../fixtures/components";
 import { fake } from "../helpers/typed-fakes";
 import { harness, outcomeOf, type Harness } from "./server-intents-harness";
@@ -132,22 +132,6 @@ const botRestart: Prepare = ({ core }) => {
   };
 };
 
-const agentGroup: Prepare = ({ core, bots, host, registry }) => {
-  const agentIds = [W1, W2].map((id) => registry.byNative(PROJECT, "codex", id)!.id);
-  return {
-    cmd: { type: "agent.group", botId: PROJECT, subagentIds: [W1, W2], name: "Client" },
-    result: { ownerBotId: expect.any(String), agentIds },
-    assertEffect() {
-      const children = core.profiles.filter((p) => p.parent === PROJECT);
-      expect(children).toHaveLength(1);
-      const child = children[0]!;
-      expect(child.name).toBe("Client");
-      expect([host.owners.get(W1)?.botId, host.owners.get(W2)?.botId]).toEqual([child.id, child.id]);
-      expect(bots.get(child.id)!.lines().filter((line) => line.role === "relay")).toHaveLength(1);
-    },
-  };
-};
-
 const subbotDiscuss: Prepare = ({ dir }) => ({
   cmd: { type: "subbot.discuss", botId: PROJECT },
   result: { subBotId: expect.any(String) },
@@ -258,7 +242,7 @@ it("plugins.approvalAsk can recompute the sheet after a receipt failure without 
 });
 
 describe.each<readonly [Command["type"], Prepare]>([
-  ["plugins.revert", pluginRevert], ["bot.restart", botRestart], ["agent.group", agentGroup],
+  ["plugins.revert", pluginRevert], ["bot.restart", botRestart],
   ["subbot.discuss", subbotDiscuss], ["component.report", componentReport],
   ["component.revert", componentRevert], ["chat.feedback", chatFeedback],
 ])("%s", (_type, prepare) => {

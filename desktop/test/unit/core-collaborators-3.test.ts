@@ -201,67 +201,45 @@ describe("CoreSend on SendHost", () => {
 describe("CoreSubBots on SubBotsHost", () => {
   function subBotsHost(profiles: BotProfile[]) {
     const removed = new Set<string>();
-    const calls = { closeSubBot: vi.fn(async () => ({})), log: vi.fn() };
+    const bots = new Map<string, Bot>();
+    const calls = { removeBot: vi.fn(async () => ({ removed: true })), log: vi.fn() };
     const host = hostOf<SubBotsHost>({
       agentBotName: (id: string) => id,
-      agentFlags: () => ({}),
-      agents: {},
+      agents: { movedIn: () => [], all: [] },
       attach: vi.fn(),
-      bots: new Map<string, Bot>(),
+      bots,
       checkBot: vi.fn(),
-      closeSubBot: calls.closeSubBot,
       log: calls.log,
       maintainerId: "maintainer",
       moveOwners: vi.fn(),
       options: { dataDir: "/nowhere/data" },
       profiles,
-      removeBot: vi.fn(),
+      removeBot: calls.removeBot,
       removed,
       seedEngineDefaults: vi.fn(),
       singleEngine: vi.fn(),
       writeInstructions: vi.fn(),
     });
-    return { host, removed, calls };
+    return { host, removed, bots, calls };
   }
-  const asker = (id: string, role: BotProfile["role"] = "manager") => {
-    const appNotice = vi.fn(), queueNote = vi.fn();
-    return { bot: botDouble(id, { appNotice, queueNote }, role), appNotice, queueNote };
-  };
 
-  it("subBotRequested refuses the main bot and the host's maintainer, and says why in the chat", async () => {
-    const { host } = subBotsHost([]);
-    const subBots = new CoreSubBots(host);
-    const main = asker("M", "main");
-    await subBots.subBotRequested(main.bot, { name: "Helper", subagent: "", note: "" });
-    expect(main.appNotice).toHaveBeenCalledWith(expect.stringContaining("No sub bot was made: only a project's or a bot's own subagents"));
-    expect(main.queueNote).toHaveBeenCalledTimes(1);
-    const maintainer = asker("maintainer");
-    await subBots.subBotRequested(maintainer.bot, { name: "Helper", subagent: "", note: "" });
-    expect(maintainer.appNotice).toHaveBeenCalledTimes(1);
-  });
-
-  it("removeSubBotRequested closes the named sub bot of the asker through host.closeSubBot and logs it", async () => {
-    const { host, calls } = subBotsHost([profile("P1"), profile("S1", { name: "Helper", parent: "P1" }), profile("S2", { name: "Helper", parent: "OTHER" })]);
-    const project = asker("P1");
-    await new CoreSubBots(host).removeSubBotRequested(project.bot, { name: " helper " });
-    expect(calls.closeSubBot).toHaveBeenCalledWith("S1");
-    expect(calls.log).toHaveBeenCalledWith("sub bot Helper removed by Bot P1");
-    expect(project.appNotice).not.toHaveBeenCalled();
-  });
-
-  it("removeSubBotRequested refuses a name it does not have, one the host already removed, and a host that fails", async () => {
+  it("closeSubBot refuses a bot that is not a child chat, and one the host already removed", async () => {
     const { host, removed, calls } = subBotsHost([profile("P1"), profile("S1", { name: "Helper", parent: "P1" })]);
     const subBots = new CoreSubBots(host);
-    const project = asker("P1");
-    await subBots.removeSubBotRequested(project.bot, { name: "nobody" });
-    expect(project.appNotice).toHaveBeenLastCalledWith('No sub bot was removed: you have no sub bot named "nobody".');
+    await expect(subBots.closeSubBot("P1")).rejects.toThrow(/Only a child chat/);
     removed.add("S1");
-    await subBots.removeSubBotRequested(project.bot, { name: "Helper" });
-    expect(project.appNotice).toHaveBeenCalledTimes(2);
-    expect(calls.closeSubBot).not.toHaveBeenCalled();
-    removed.delete("S1");
-    calls.closeSubBot.mockRejectedValueOnce(new Error("busy"));
-    await subBots.removeSubBotRequested(project.bot, { name: "Helper" });
-    expect(project.appNotice).toHaveBeenLastCalledWith("No sub bot was removed: busy");
+    await expect(subBots.closeSubBot("S1")).rejects.toThrow(/No such bot/);
+    expect(calls.removeBot).not.toHaveBeenCalled();
+  });
+
+  it("closeSubBot removes the chat quietly and its project bot's chat says so through host.bots", async () => {
+    const { host, bots, calls } = subBotsHost([profile("P1"), profile("S1", { name: "Helper", parent: "P1" })]);
+    const appNotice = vi.fn(), queueNote = vi.fn(), refresh = vi.fn();
+    bots.set("P1", botDouble("P1", { appNotice, queueNote, refresh }));
+    const closed = await new CoreSubBots(host).closeSubBot("S1");
+    expect(closed).toEqual({ closed: true, parentBotId: "P1", returned: 0, stopped: 0 });
+    expect(calls.removeBot).toHaveBeenCalledWith("S1", { quiet: true });
+    expect(appNotice).toHaveBeenCalledWith('Closed the chat "Helper". It owned no agents.', undefined, undefined, { sourceID: "S1" });
+    expect(refresh).toHaveBeenCalled();
   });
 });

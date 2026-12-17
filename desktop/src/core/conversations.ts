@@ -51,8 +51,6 @@ export interface ConversationsDeps {
   dataDir: string;
   /** Everyone who can answer outside their own chat, in turn order: the main bot, projects and bots, Maintainer (`everyMember`). */
   members: () => Member[];
-  /** Sub bots, each under its project bot: callable with @ in that bot's chat only (null: none). */
-  subBots?: () => (Member & { parent: string })[];
   bot: (id: string) => Bot | null;
   mainBotId: string;
   /** A guest's line was posted: plugins' bots.onReply hear it as that bot's reply. */
@@ -124,7 +122,7 @@ export class Conversations {
   mentionNote = (text: string): string | null => this.deps.mentionNote?.(text) ?? null;
 
   /** Who a member id is (`speakerName(for:)`). */
-  speakerName = (id: string): string | null => [...this.deps.members(), ...(this.deps.subBots?.() ?? [])].find((member) => member.id === id)?.name ?? null;
+  speakerName = (id: string): string | null => this.deps.members().find((member) => member.id === id)?.name ?? null;
 
   /** The call-ins in `chatId` not answered yet: who, and whether answering or waiting their turn. */
   callIns(chatId: string): { id: string; state: "queued" | "answering" }[] {
@@ -171,107 +169,48 @@ export class Conversations {
     this.deps.speaking(chatId);
   }
 
-  /** `chatId`'s own sub bots. */
-  private subBotsOf(chatId: string): Member[] {
-    return (this.deps.subBots?.() ?? []).filter((sub) => sub.parent === chatId).map(({ id, name }) => ({ id, name }));
-  }
-
   /**
-   * The sub bots `chatId` reaches by their name alone: a project bot's own sub bots, and, for a sub bot, its siblings
-   * (the other sub bots of its project bot). Never the sub bots of another project bot.
+   * Which bot a line starting with @ names in `chatId`'s chat: a bot's full name ("Name (machine)" for a peer bot) names that one
+   * bot; a name more than one bot has names none. Longer names win. (A child chat is never named: the @ names of sub bots, by
+   * "Parent/Sub" or alone, went with sub bots on 2026-12-18.)
    */
-  private kinOf(chatId: string): Member[] {
-    const subs = this.deps.subBots?.() ?? [];
-    const self = subs.find((sub) => sub.id === chatId);
-    if (!self) return this.subBotsOf(chatId);
-    return subs.filter((sub) => sub.parent === self.parent && sub.id !== chatId).map(({ id, name }) => ({ id, name }));
-  }
-
-  /**
-   * The names a bot's @ can be written with, for `chatId`'s chat: every project bot by its name, every sub bot by
-   * its full path ("Parent/Sub"), by its name alone the chat's own sub bots (a sub bot's siblings; and, to say they
-   * are out of reach, other bots' sub bots), and peer bots by "@name (machine)" and "@name" after local members.
-   */
-  private mentionAliases(chatId: string): { member: Member; name: string; full: boolean; own: boolean; path: string; local: boolean }[] {
-    const tops = this.deps.members();
-    const own = this.kinOf(chatId);
-    const aliases: { member: Member; name: string; full: boolean; own: boolean; path: string; local: boolean }[] = tops.map((member) => ({ member, name: member.name, full: true, own: true, path: member.name, local: true }));
-    for (const sub of this.deps.subBots?.() ?? []) {
-      const parent = tops.find((member) => member.id === sub.parent);
-      const member = { id: sub.id, name: sub.name };
-      const isOwn = own.some((candidate) => candidate.id === sub.id);
-      const path = parent ? `${parent.name}/${sub.name}` : sub.name;
-      if (parent) aliases.push({ member, name: path, full: true, own: isOwn, path, local: true });
-      aliases.push({ member, name: sub.name, full: false, own: isOwn, path, local: true });
-    }
-    return aliases;
-  }
-
-  /**
-   * Which bot a line starting with @ names in `chatId`'s chat: a full name ("Parent/Sub", "Name (machine)", or a
-   * project bot's name) names that one bot; a sub bot's name alone names it while exactly one bot here has that name;
-   * a local bot wins a clash with a peer bot of the same name. Longer names win.
-   */
-  private resolveMention(candidate: string, chatId: string):
-    | { kind: "bot" | "elsewhere"; member: Member; written: string }
+  private resolveMention(candidate: string):
+    | { kind: "bot"; member: Member; written: string }
     | { kind: "ambiguous"; note: string }
     | { kind: "unknown" } {
-    const aliases = this.mentionAliases(chatId).map((alias, index) => ({ ...alias, id: String(index) }));
-    const first = mentioned(candidate, aliases)[0];
+    const members = this.deps.members();
+    const first = mentioned(candidate, members)[0];
     if (!first || !candidate.toLowerCase().startsWith("@" + first.name.toLowerCase())) return { kind: "unknown" };
     const key = first.name.toLowerCase();
-    const same = aliases.filter((alias) => alias.name.toLowerCase() === key);
-    // The bots it can mean here: those with that full name, and the chat's own sub bots by their name alone.
-    const reachable = same.filter((alias) => alias.full || alias.own);
-    const localReachable = reachable.filter((alias) => alias.local);
-    const pick = localReachable.length ? localReachable : reachable.length ? reachable : same;
-    const distinct = [...new Map(pick.map((alias) => [alias.member.id, alias])).values()];
-    if (distinct.length > 1) {
-      const paths = [...new Set(distinct.map((alias) => alias.path))];
-      const shown = paths.map((path) => `@${path}`).join(", ");
-      const subPath = paths.find((path) => path.includes("/"));
-      const note = paths.length < distinct.length
-        ? `Not sent with @: ${distinct.length} bots are named "${first.name}" (${shown}) and @ cannot tell them apart; rename one.`
-        : subPath
-          ? `Not sent with @: ${distinct.length} bots are named "${first.name}" (${shown}); write the full name, @Parent/${first.name} (e.g. @${subPath}).`
-          : `Not sent with @: ${distinct.length} bots are named "${first.name}" (${shown}); write the full name (e.g. @${paths[0]}).`;
-      return { kind: "ambiguous", note };
-    }
-    const one = distinct[0]!;
-    return { kind: reachable.length ? "bot" : "elsewhere", member: one.member, written: first.name };
+    const same = members.filter((member) => member.name.toLowerCase() === key);
+    if (same.length > 1) return { kind: "ambiguous", note: `Not sent with @: ${same.length} bots are named "${first.name}" (@${first.name}) and @ cannot tell them apart; rename one.` };
+    return { kind: "bot", member: first, written: first.name };
   }
 
   /**
    * The bots this chat can call in whose name is close to `word`, an @ name no bot has exactly (a bot cannot see the
    * @ menu, so it may write "@gkey" for "gkey-release-candidate"): `word` (2 characters or more, any case) starts the
    * name, or is one of its parts split on - _ space / ., or is the whole name with those separators left out ("lifebot" for
-   * "Life Bot"; a sub bot is matched by its name and by "Parent/Sub").
-   * Only bots this chat can call in: another bot's sub bot is never close. No fuzzy matching.
+   * "Life Bot"). Only bots this chat can call in. No fuzzy matching.
    */
   private closeMentions(word: string, chatId: string): Member[] {
     const key = word.toLowerCase();
     if ([...key].length < 2) return [];
-    const callable = this.callable(chatId);
     const joined = bare(key);
     const close = (name: string) => {
       const lower = name.toLowerCase();
       return lower.startsWith(key) || lower.split(/[-_ /.]+/).includes(key) || ([...joined].length >= 2 && bare(lower) === joined);
     };
-    const found = this.mentionAliases(chatId)
-      .filter((alias) => (alias.full || alias.own) && close(alias.name))
-      .flatMap((alias) => callable.filter((member) => member.id === alias.member.id && member.id !== chatId));
-    return [...new Map(found.map((member) => [member.id, member])).values()];
+    return this.callable(chatId).filter((member) => close(member.name));
   }
 
   /**
-   * The bots that can be called into `chat` with @: everyone but its own bot, its own sub bots, and peer bots
-   * (`callable(into:)`); for a sub bot's chat, the project bots (its parent too), its sibling sub bots and peer bots.
+   * The bots that can be called into `chat` with @: everyone but its own bot, and peer bots (`callable(into:)`). A child chat
+   * (a /discuss room, a plugin's chat) calls no bot in.
    */
   callable(chatId: string): Member[] {
     const members = this.deps.members();
-    if (members.some((member) => member.id === chatId)) return [...members.filter((member) => member.id !== chatId), ...this.subBotsOf(chatId)];
-    // A sub bot may call the project bots in (its parent too) and its sibling sub bots, never another bot's sub bots.
-    return (this.deps.subBots?.() ?? []).some((sub) => sub.id === chatId) ? [...members, ...this.kinOf(chatId)] : [];
+    return members.some((member) => member.id === chatId) ? members.filter((member) => member.id !== chatId) : [];
   }
 
   /** The names the @ menu offers (the main bot and Maintainer), then every other bot (`callInView`). */
@@ -286,12 +225,7 @@ export class Conversations {
   calledIn(text: string, chatId: string): Member[] {
     const callable = this.callable(chatId);
     if (!callable.length) return [];
-    const entries = callable.map((member) => ({ ...member, member }));
-    // A sub bot may also be named by its full path, @Parent/Sub.
-    const paths = this.mentionAliases(chatId)
-      .filter((alias) => alias.full && callable.some((member) => member.id === alias.member.id))
-      .map((alias, index) => ({ id: `path:${index}`, name: alias.name, member: alias.member }));
-    const named = mentioned(text, [...entries, ...paths]).map((entry) => entry.member);
+    const named = mentioned(text, callable);
     return [...new Map(named.map((member) => [member.id, member])).values()];
   }
 
@@ -301,10 +235,9 @@ export class Conversations {
     return notes.length ? notes.join("\n") : null;
   }
 
-  /** A guest's line in a bot's own chat, a project bot's or a sub bot's (`isCalledIn`). */
+  /** A guest's line in a bot's own chat (`isCalledIn`). */
   isCalledIn(record: ChatRecord, chatId: string): boolean {
-    return record.role === "bot" && typeof record.sourceID === "string"
-      && (this.deps.members().some((member) => member.id === chatId) || (this.deps.subBots?.() ?? []).some((sub) => sub.id === chatId));
+    return record.role === "bot" && typeof record.sourceID === "string" && this.deps.members().some((member) => member.id === chatId);
   }
 
   /**
@@ -331,16 +264,14 @@ export class Conversations {
     if (wake) this.followUps.delete(chat.id);
     const depth = wake && wake.until > Date.now() ? wake.depth : 0;
     if (!record.text.includes("@")) return;
-    const isSub = (this.deps.subBots?.() ?? []).some((sub) => sub.id === chat.id);
-    if (!isSub && !this.deps.members().some((member) => member.id === chat.id)) return;
+    if (!this.deps.members().some((member) => member.id === chat.id)) return;
     const callable = this.callable(chat.id);
     const addressed: { member: Member; body: string; written?: string }[] = [];
-    const unreachable: { id: string; name: string }[] = [];
     const unknown: string[] = [];
     const ambiguous: string[] = [];
     const several: string[] = [];
     for (const candidate of botMentionCandidates(record.text)) {
-      const found = this.resolveMention(candidate, chat.id);
+      const found = this.resolveMention(candidate);
       if (found.kind === "unknown") {
         const word = /^@([^\s,，:：、]+)/u.exec(candidate)?.[1];
         if (!word) continue;
@@ -353,19 +284,14 @@ export class Conversations {
       }
       if (found.kind === "ambiguous") { ambiguous.push(found.note); continue; }
       if (found.member.id === chat.id) continue;
-      if (found.kind === "elsewhere" || !callable.some((member) => member.id === found.member.id)) { unreachable.push({ id: found.member.id, name: found.written }); continue; }
       addressed.push({ member: found.member, body: mentionBody(candidate, found.written) });
-    }
-    if (unreachable.length) {
-      const names = [...new Set(unreachable.map((entry) => entry.name))];
-      this.failed(chat, `Not sent to ${names.join(", ")} with @: ${names.length === 1 ? "it is" : "they are"} not a bot this chat can call in (another bot's sub bot answers only in that bot's chat).`);
     }
     if (unknown.length) {
       const names = [...new Set(unknown)].map((name) => `@${name}`);
       // A bot cannot see the @ menu: it is told the names it can write (all of them, up to LISTED_ALL_NAMES).
       const reach = callable.length === 0 ? " This chat can call in no bot."
         : ` Bots this chat can call in: ${listNames(callable, LISTED_ALL_NAMES)}. Write one's full name.`;
-      this.failed(chat, `Not sent to ${names.join(", ")}: no bot with that name (a sub bot that was closed is gone).${reach}`);
+      this.failed(chat, `Not sent to ${names.join(", ")}: no bot with that name.${reach}`);
     }
     for (const note of new Set(several)) this.failed(chat, note);
     // A name more than one bot has: nothing in this reply is sent, and the bot is told the full names to write.

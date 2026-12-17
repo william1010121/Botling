@@ -31,7 +31,7 @@ function setup(optionsExtra: object = {}) {
     log: vi.fn(), event: vi.fn((event: unknown) => { emitted.push(event); }), record: vi.fn(), note: vi.fn(),
     projectBriefing: vi.fn(() => "PROJECTS"), developerBriefing: vi.fn((id: string) => `DEV ${id}`), ownedAgentsNote: vi.fn(() => "AGENTS"),
     sessionFolder: vi.fn((_id: string): { cwd: string; addDirs: string[]; note?: string } | undefined => undefined),
-    subBotNote: vi.fn(() => "SUBS"), subBotRows: vi.fn(() => ["ROW"]), workerNoted: vi.fn(),
+    subBotRows: vi.fn(() => ["ROW"]), workerNoted: vi.fn(),
   };
   const state = { activated: false, conversations: undefined as { speakers: Map<string, unknown> } | undefined };
   const host = hostOf<BotOptionsHost>({
@@ -65,7 +65,7 @@ function setup(optionsExtra: object = {}) {
     usage: { record: calls.record, note: calls.note },
     workerNoted: calls.workerNoted,
   });
-  const lists: BotOptionsLists = { subBotNote: calls.subBotNote, subBotRows: calls.subBotRows as unknown as BotOptionsLists["subBotRows"] };
+  const lists: BotOptionsLists = { subBotRows: calls.subBotRows as unknown as BotOptionsLists["subBotRows"] };
   const build = (made1: BotProfile) => {
     new CoreBotOptions(host, lists).build(made1, {} as never, (() => ({})) as never);
     return made.options[made.options.length - 1]!;
@@ -111,11 +111,11 @@ describe("CoreBotOptions on BotOptionsHost", () => {
     expect(options.subBotRows).toBeUndefined();
   });
 
-  it("a project manager's wake note joins the developer, folder, sub bot and agents notes, and its sub bot rows come from CoreBots", () => {
+  it("a project manager's wake note joins the developer, folder and agents notes, and its child chat rows come from CoreBots", () => {
     const { build, calls } = setup();
     calls.sessionFolder.mockReturnValue({ cwd: "/work/other", addDirs: ["/extra"], note: "FOLDER" });
     const options = build(profile("P1", { role: "manager", folder: "/work/p1" }));
-    expect(call(options, "wakeNote")).toBe("DEV P1\n\nFOLDER\n\nSUBS\n\nAGENTS");
+    expect(call(options, "wakeNote")).toBe("DEV P1\n\nFOLDER\n\nAGENTS");
     expect(call(options, "worktree")).toEqual({ cwd: "/work/other", addDirs: ["/extra"] });
     expect(call(options, "subBotRows")).toEqual(["ROW"]);
     expect(calls.subBotRows).toHaveBeenCalledWith("P1");

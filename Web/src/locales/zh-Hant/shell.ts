@@ -16,7 +16,7 @@ export const shell: Record<keyof typeof en, Word> = {
   "shell.approval.refused": "沒有允許這個指令：卡片已經變了或不見了。請關掉這個視窗，再從卡片重按一次。",
   "shell.approval.failed": "無法允許這個指令：{why}",
   // discuss-text.ts
-  "shell.discuss.about": "開一個用完即丟的討論室（子 bot），離開時可選擇保留或刪除它的檔案",
+  "shell.discuss.about": "開一個用完即丟的討論室（這個專案裡的聊天室），離開時可選擇保留或刪除它的檔案",
   "shell.discuss.closeTitle": "離開討論「{name}」？",
   "shell.discuss.closeBody": "它的記憶、筆記、排程、成品、附件和進度檔可以一起刪除，也可以保留。對話紀錄一律保留。",
   "shell.discuss.cancel": "取消",
@@ -42,7 +42,6 @@ export const shell: Record<keyof typeof en, Word> = {
   "shell.chrome.browser": "瀏覽器",
   "shell.chrome.routines": "排程",
   "shell.chrome.engines": "引擎",
-  "shell.chrome.subBots": "子 bot",
   "shell.chrome.workersToday": "Workers",
   "shell.chrome.botCard": "Bot 卡",
   "shell.chrome.chatStyle": "聊天樣式",

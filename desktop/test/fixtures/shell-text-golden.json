@@ -1155,7 +1155,6 @@
    "browser": "Browser",
    "routines": "Routines",
    "engines": "Engines",
-   "subBots": "Sub bots",
    "workersToday": "Workers",
    "botCard": "Bot card",
    "chatStyle": "Chat style",
@@ -1235,7 +1234,6 @@
    "browser": "瀏覽器",
    "routines": "排程",
    "engines": "引擎",
-   "subBots": "子 bot",
    "workersToday": "Workers",
    "botCard": "Bot 卡",
    "chatStyle": "聊天樣式",
@@ -1315,7 +1313,6 @@
    "browser": "Browser",
    "routines": "Routines",
    "engines": "Engines",
-   "subBots": "Sub bots",
    "workersToday": "Workers",
    "botCard": "Bot card",
    "chatStyle": "Chat style",
@@ -1395,7 +1392,6 @@
    "browser": "Browser",
    "routines": "Routines",
    "engines": "Engines",
-   "subBots": "Sub bots",
    "workersToday": "Workers",
    "botCard": "Bot card",
    "chatStyle": "Chat style",
@@ -1423,7 +1419,7 @@
  },
  "discuss": {
   "en": {
-   "about": "Open a throw-away discussion room (a sub bot); on leaving, you choose to keep or delete its files",
+   "about": "Open a throw-away discussion room (a chat inside this project); on leaving, you choose to keep or delete its files",
    "closeTitle": [
     [
      [
@@ -1447,7 +1443,7 @@
    "notDeleted": "The discussion is closed, but some of its files could not be deleted."
   },
   "zh-Hant": {
-   "about": "開一個用完即丟的討論室（子 bot），離開時可選擇保留或刪除它的檔案",
+   "about": "開一個用完即丟的討論室（這個專案裡的聊天室），離開時可選擇保留或刪除它的檔案",
    "closeTitle": [
     [
      [
@@ -1471,7 +1467,7 @@
    "notDeleted": "討論已關閉，但有些檔案沒能刪除。"
   },
   "null": {
-   "about": "Open a throw-away discussion room (a sub bot); on leaving, you choose to keep or delete its files",
+   "about": "Open a throw-away discussion room (a chat inside this project); on leaving, you choose to keep or delete its files",
    "closeTitle": [
     [
      [
@@ -1495,7 +1491,7 @@
    "notDeleted": "The discussion is closed, but some of its files could not be deleted."
   },
   "fr": {
-   "about": "Open a throw-away discussion room (a sub bot); on leaving, you choose to keep or delete its files",
+   "about": "Open a throw-away discussion room (a chat inside this project); on leaving, you choose to keep or delete its files",
    "closeTitle": [
     [
      [

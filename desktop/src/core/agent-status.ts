@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { writeFileAtomic } from "./durable/atomic";
 import type { StepRecord } from "./store/records";
 import type { AgentRecord } from "./agent-registry";
-import { engineName } from "./sub-bots";
+import { displayName as engineName } from "./heads";
 
 export const STATUS_THROTTLE_MS = 10_000;
 

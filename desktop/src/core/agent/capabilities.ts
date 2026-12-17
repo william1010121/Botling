@@ -89,7 +89,7 @@ export interface EngineCapabilities {
   routeNeedsEnabledHead: boolean;
   /** An answer to a shared decision (an open question) is sent on to the head that asked it (`bot/decisions.ts:136` `resolveDecision`); Antigravity's is not. */
   routesDecisionAnswers: boolean;
-  /** A running worker can be asked to hand over before it is moved to another bot (`server/agents.ts:421` `askForHandoff`; never Claude, never Antigravity). */
+  /** A running worker can be asked to hand over before it is moved to another bot (`server/agents.ts:383` `askForHandoff`; never Claude, never Antigravity). */
   handoffAskable: boolean;
   /** A rate-limit snapshot carries every window together: one without a 5-hour window means there is none now (`core/usage.ts:257` `note`). */
   rateLimitSnapshotWhole: boolean;

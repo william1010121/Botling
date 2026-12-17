@@ -4,7 +4,7 @@ import { tIn, type Lang } from "../../../Web/src/i18n";
 export interface ChromeWords {
   waitingOnYou: string; running: (n: number) => string; failed: string; unread: (n: number) => string;
   add: string; addProject: string; newBot: string; newBotHint: string; plugins: string; settings: string; quickSettings: string; search: string;
-  terminal: string; browser: string; routines: string; engines: string; subBots: string; workersToday: string; botCard: string;
+  terminal: string; browser: string; routines: string; engines: string; workersToday: string; botCard: string;
   chatStyle: string; bubble: string; board: string; appearance: string; dark: string; light: string; system: string;
   titleBar: string; titleAuto: string; titleAlways: string; moreSwitches: string; allSettings: string;
   now: string; doing: string; nothingUnderWay: string; results: string; waiting: string; pinPanel: string; unpinPanel: string; botSettings: string; fullBotSettings: string;
@@ -28,7 +28,6 @@ const words = (l: Lang): ChromeWords => ({
   browser: tIn(l, "shell.chrome.browser"),
   routines: tIn(l, "shell.chrome.routines"),
   engines: tIn(l, "shell.chrome.engines"),
-  subBots: tIn(l, "shell.chrome.subBots"),
   workersToday: tIn(l, "shell.chrome.workersToday"),
   botCard: tIn(l, "shell.chrome.botCard"),
   chatStyle: tIn(l, "shell.chrome.chatStyle"),

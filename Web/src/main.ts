@@ -423,7 +423,7 @@ class Chat {
     if (switched || sentNow) {
       this.stuck = true;
       this.readingAnchor = null;
-      // Back in a chat you left scrolled up (a project bot after its sub bot): the same line at the same place.
+      // Back in a chat you left scrolled up (a project bot after its child chat): the same line at the same place.
       const kept = place ? [...this.list.children].find((unit) => unitId(unit as HTMLElement) === place.messageID) : undefined;
       if (kept) {
         this.stuck = false;

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The folded left column (RailStrip): hovering or focusing a face shows the bot's name and its sub bots
-// (never its subagents or workers), each opening that sub bot's chat. jsdom only: no window, no focus taken.
+// The folded left column (RailStrip): hovering or focusing a face shows the bot's name and its child chats
+// (never its subagents or workers), each opening that child chat's chat. jsdom only: no window, no focus taken.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,7 +16,7 @@ const parent: BotView = { ...base, subagentRows: [subRow, workerRow] };
 const sub: BotView = { ...base, id: "s1", name: "Settings page", role: "bot", job: "Continue", parent: "p1", subagentRows: [] };
 const grandchild: BotView = { ...sub, id: "s2", name: "Dark mode", parent: "s1" };
 const main: BotView = { ...base, id: "m", name: "Main bot", role: "main", subagentRows: [] };
-// As in the user's projects.json: eeg has two sub bots, token-speed has none.
+// As in the user's projects.json: eeg has two child chats, token-speed has none.
 const eeg: BotView = { ...base, id: "525203F0", name: "eeg", subagentRows: [] };
 const bench: BotView = { ...sub, id: "B1", name: "bench-correction", parent: eeg.id };
 const meeting: BotView = { ...sub, id: "B2", name: "Peer Meeting 準備", parent: eeg.id };
@@ -24,7 +24,7 @@ const plain: BotView = { ...base, id: "7757A552", name: "token-speed", subagentR
 const bots = [main, parent, sub, grandchild, eeg, bench, meeting, plain];
 
 describe("subBotsOf", () => {
-  it("lists a bot's sub bots, nested ones under theirs, and none of its subagents", () => {
+  it("lists a bot's child chats, nested ones under theirs, and none of its subagents", () => {
     expect(subBotsOf(parent, bots).map(({ bot, depth }) => [bot.id, depth])).toEqual([["s1", 0], ["s2", 1]]);
     expect(subBotsOf(main, bots)).toEqual([]);
   });
@@ -59,14 +59,14 @@ describe("folded column peek", () => {
   const out = (element: Element, to: Element | null = null) => act(async () => { element.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: to })); });
   const wait = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); });
 
-  it("hovering a face lists the bot's sub bots (not its subagents), and a click opens that sub bot", async () => {
+  it("hovering a face lists the bot's child chats (not its subagents), and a click opens that child chat", async () => {
     await over(face("p1"));
     const shown = peek()!;
     expect(shown.querySelector(".strip-peek-name .rail-tip-title")?.textContent).toBe("botling");
     const rows = [...shown.querySelectorAll<HTMLButtonElement>("[data-sub-bot]")];
     expect(rows.map((row) => row.dataset.subBot)).toEqual(["s1", "s2"]);
     expect(shown.textContent).toContain("Settings page");
-    expect(shown.textContent).toContain("sub bot");
+    expect(shown.textContent).toContain("chat");
     expect(shown.textContent).not.toContain("Fix API");
     await act(async () => rows[0].click());
     expect(selected).toEqual(["s1"]);
@@ -98,7 +98,7 @@ describe("folded column peek", () => {
     expect(peek()).toBeNull();
   });
 
-  it("a bot with no sub bots shows a card with just its name, which opens the bot", async () => {
+  it("a bot with no child chats shows a card with just its name, which opens the bot", async () => {
     await over(face(plain.id));
     expect(peek()?.querySelector(".strip-peek-name .rail-tip-title")?.textContent).toBe("token-speed");
     expect(host.querySelector("[data-sub-bot]")).toBeNull();
@@ -106,7 +106,7 @@ describe("folded column peek", () => {
     expect(selected).toEqual([plain.id]);
   });
 
-  it("a project bot lists its own sub bots", async () => {
+  it("a project bot lists its own child chats", async () => {
     await over(face(eeg.id));
     expect([...peek()!.querySelectorAll<HTMLElement>("[data-sub-bot] .subagent-title")].map((row) => row.textContent)).toEqual(["bench-correction", "Peer Meeting 準備"]);
   });
@@ -132,7 +132,7 @@ describe("folded column peek", () => {
     } finally { stop(); }
   });
 
-  it("opens on keyboard focus, lets Tab reach the sub bots, and Escape closes it", async () => {
+  it("opens on keyboard focus, lets Tab reach the child chats, and Escape closes it", async () => {
     await act(async () => face("p1").focus());
     expect(peek()).not.toBeNull();
     const row = peek()!.querySelector<HTMLButtonElement>('[data-sub-bot="s1"]')!;

@@ -1,5 +1,5 @@
 // M7-S64: `CoreAgents` cut out of `Core` (core/server.ts). The app-wide agent registry's side of the core: agent notices and status files, the rows
-// of agents a bot owns but another runs, "Move to…" (`moveAgent`, `groupAgents`, `moveOwners`, `finishMove`), an owner's reports, approvals, follow-ups
+// of agents a bot owns but another runs, "Move to…" (`moveAgent`, `moveOwners`, `finishMove`), an owner's reports, approvals, follow-ups
 // and stops, and the owner commands. Same convention as `CoreWatch` (core/server/watch.ts, in its header): what it borrows from `Core` is the
 // narrow `AgentsHost` below, used as `this.host.x`; the fields this class owns come first, then the members as they were in `Core`, byte for byte
 // (a member that `Core` or another collaborator calls lost its `private`).
@@ -10,7 +10,7 @@ import { readSettings } from "../settings";
 import { ContractError, rowPromptPreview, type ResultOf, type SubagentRowView, type AgentTargetView } from "../../contract";
 import { AgentRegistry, isDetached, newMoveId, rowStatus, TERMINAL_STATES, type AgentPort, type AgentRecord, type ApprovalAnswerer, type HostFacts, type MoveIntent, type ReconcileReport, type WorkerApproval } from "../agent-registry";
 import { planMove, unmovable, type BotFacts, type MoveFacts, type MoveTarget } from "../agent-moves";
-import { agentMessageNotice, agentNoteTail, agentReportNote, agentToldOfMove, backNote, handedNote, handedNotice, hostLostNotice, movedAwayNote, movedAwayNotice, notOwnedNote, ownedAgentsBriefing, ownerGoneNotice, queuedSentNotice, subBotAdoptedFirstMessage, subBotGroupFirstMessage } from "../agent-relay";
+import { agentMessageNotice, agentNoteTail, agentReportNote, agentToldOfMove, backNote, handedNote, handedNotice, hostLostNotice, movedAwayNote, movedAwayNotice, notOwnedNote, ownedAgentsBriefing, ownerGoneNotice, queuedSentNotice } from "../agent-relay";
 import { workerNoteText } from "../worker-core";
 import type { WorkerOwner } from "../agent/workers";
 import { AgentStatusWriter } from "../agent-status";
@@ -25,12 +25,9 @@ export type AgentsHost = Readonly<Pick<Core,
   | "bots"
   | "log"
   | "maintainerId"
-  | "makeSubBot"
   | "options"
   | "profiles"
-  | "removeBot"
   | "removed"
-  | "subBotRequested"
 >>;
 
 export class CoreAgents {
@@ -281,9 +278,7 @@ export class CoreAgents {
     };
     const targets: AgentTargetView[] = [];
     if (isDetached(record) && base.host) targets.push(view("back", { kind: "back" }, base.host.id, base.host.name, base.host.folder, base));
-    const handoff = record.engine === "claude" && !(record.background && base.claudeOwnerMoves);
-    targets.push(view("newSubBot", { kind: "newSubBot", name: "New sub bot" }, null, "New sub bot…", (handoff ? base.owner.folder : base.project?.folder) ?? base.owner.folder, base));
-    // Its project's own family first (the project bot and its sub bots), then every other bot that can take one.
+    // Its project's own family first (the project bot and its child chats), then every other bot that can take one.
     const project = base.project?.id ?? null;
     const candidates = this.host.profiles.filter((profile) => !this.host.removed.has(profile.id) && profile.role !== "main" && profile.id !== this.host.maintainerId && !profile.ephemeral && profile.id !== record.owner.botId && !(isDetached(record) && profile.id === record.host.botId));
     const family = (profile: BotProfile) => profile.id === project || (project !== null && profile.parent === project) ? 0 : 1;
@@ -295,41 +290,17 @@ export class CoreAgents {
   }
 
   /**
-   * `agent.move` (A1.6). An owner move writes its intent first, makes the new sub bot when asked, tells the host who owns the
-   * worker now (its reports, approvals and coordinator calls follow), then changes the owner and commits in one write; the
-   * notices follow, once per move (sent again at the next start when cut short). A Claude subagent inside its parent's
-   * process (a sidechain, only with claudeWorkers "native") goes by the sub-bot hand-off instead (unchanged).
+   * `agent.move` (A1.6). An owner move writes its intent first, tells the host who owns the worker now (its reports, approvals and
+   * coordinator calls follow), then changes the owner and commits in one write; the notices follow, once per move (sent again at the
+   * next start when cut short). A Claude subagent inside its parent's process (a sidechain) does not move (`unmovable`).
    */
   async moveAgent(botId: string, subagentId: string, to: MoveTarget, options: { notifyAgent?: boolean } = {}): Promise<ResultOf<"agent.move">> {
     this.requireAgentMoves();
     const record = this.resolveAgent(botId, subagentId);
     const plan = planMove(record, to, this.moveFacts(record, to));
     if ("refuse" in plan) throw new ContractError("conflict", plan.refuse);
-    if (plan.mode === "handoff") {
-      const host = this.host.bots.get(record.host.botId);
-      if (!host) throw new ContractError("not_found", "The bot that runs it is gone.");
-      void this.host.subBotRequested(host, { name: to.kind === "newSubBot" ? to.name : "", subagent: record.nativeId, note: to.kind === "newSubBot" ? to.note ?? "" : "" });
-      return { agentId: record.id, ownerBotId: record.owner.botId, mode: "handoff" };
-    }
-    const owner = await this.moveOwners([record], to, { notifyAgent: options.notifyAgent === true, note: to.kind === "newSubBot" ? to.note : undefined });
+    const owner = await this.moveOwners([record], to, { notifyAgent: options.notifyAgent === true });
     return { agentId: record.id, ownerBotId: owner, mode: "owner" };
-  }
-
-  /**
-   * "New sub bot with these…" and `<sub-bot subagents="…">`: several agents shown in one bot's rows move to one new sub bot (or
-   * one bot) together. Every one is planned first; one that cannot go refuses them all.
-   */
-  async groupAgents(botId: string, subagentIds: string[], to: MoveTarget, options: { task?: string } = {}): Promise<ResultOf<"agent.group">> {
-    this.requireAgentMoves();
-    const records = new Map<string, AgentRecord>();
-    for (const id of subagentIds) {
-      const record = this.resolveAgent(botId, id);
-      records.set(record.id, record);
-    }
-    const owner = await this.moveOwners([...records.values()], to, {
-      note: to.kind === "newSubBot" ? to.note : undefined, task: options.task,
-    });
-    return { ownerBotId: owner, agentIds: [...records.keys()] };
   }
 
   /** The owner of each of these (an app-managed worker) is told to its host: null when the new owner is the host itself. */
@@ -338,13 +309,10 @@ export class CoreAgents {
   }
 
   /**
-   * Owner moves of one or more agents to one target, all or none: intents first, the sub bot (once), each host told the new
-   * owner (a refusal undoes the ones before it and the sub bot), then the commits and the notices.
+   * Owner moves of one or more agents to one target, all or none: intents first, each host told the new owner (a refusal undoes
+   * the ones before it), then the commits and the notices.
    */
-  async moveOwners(
-    records: AgentRecord[], to: MoveTarget,
-    options: { notifyAgent?: boolean; note?: string; task?: string }
-  ): Promise<string> {
+  async moveOwners(records: AgentRecord[], to: MoveTarget, options: { notifyAgent?: boolean }): Promise<string> {
     if (!records.length) throw new ContractError("bad_request", "No agents to move.");
     // A /discuss room takes no workers: refused before anything is moved or told (its first message would be a hand-over).
     const targetBot = to.kind === "bot" ? to.botId : null;
@@ -352,25 +320,13 @@ export class CoreAgents {
     const plans = records.map((record) => {
       const plan = planMove(record, to, this.moveFacts(record, to));
       if ("refuse" in plan) throw new ContractError("conflict", records.length > 1 ? `"${record.summary.description || record.nativeId}" cannot move: ${plan.refuse}` : plan.refuse);
-      if (plan.mode !== "owner") throw new ContractError("conflict", `"${record.summary.description || record.nativeId}" is a Claude subagent inside its parent: it can only be handed over on its own, through handoff.md.`);
       return plan;
     });
-    const sub = plans.find((plan) => plan.makeSubBot)?.makeSubBot;
-    if (sub && plans.some((plan) => plan.makeSubBot && plan.makeSubBot.parentId !== sub.parentId)) throw new ContractError("conflict", "These agents belong to different projects; move them one project at a time.");
     const moves: MoveIntent[] = records.map((record, i) => ({ id: newMoveId(), agentId: record.id, kind: "owner", from: { owner: { botId: record.owner.botId, engine: record.owner.engine } }, to: { owner: plans[i]!.to }, phase: "intent", at: Date.now() }));
     const begun: MoveIntent[] = [];
     const told: AgentRecord[] = [];
-    let subId: string | null = null;
     try {
       for (const move of moves) { this.agents.beginMove(move); begun.push(move); }
-      if (sub) {
-        const parent = this.host.profiles.find((candidate) => candidate.id === sub.parentId);
-        if (!parent) throw new Error("its project bot is gone");
-        const from = this.agentBotName(records[0]!.owner.botId);
-        const job = records.length === 1 ? `Own the agent "${records[0]!.summary.description || "an agent"}" handed over by ${from}.` : `Own ${records.length} agents handed over by ${from}.`;
-        subId = this.host.makeSubBot(parent, sub.name, `${job}${options.task?.trim() ? ` ${options.task.trim()}` : ""}`.slice(0, 1_000), undefined, sub.engine);
-        for (const move of moves) this.agents.retarget(move.id, { botId: subId, engine: sub.engine });
-      }
       for (const [i, record] of records.entries()) {
         const target = this.agents.pendingMoves.find((candidate) => candidate.id === moves[i]!.id)!.to.owner.botId;
         if (record.host.kind === "claude-sidechain") continue;
@@ -380,36 +336,24 @@ export class CoreAgents {
       }
       for (const move of moves) this.agents.commitMove(move.id);
     } catch (error) {
-      // Undo: the hosts are told the owners they had, the intents are dropped, the sub bot made for them goes.
+      // Undo: the hosts are told the owners they had, the intents are dropped.
       for (const record of told) this.host.bots.get(record.host.botId)?.workers.setWorkerOwner(record.nativeId, this.workerOwnerFor(record, record.owner.botId));
       for (const move of begun) this.agents.endMove(move.id);
-      if (subId) await this.host.removeBot(subId, { quiet: true }).catch(() => undefined);
       throw error instanceof ContractError ? error : new ContractError("conflict", `It was not moved: ${(error as Error).message}`);
     }
-    const group = !!subId && (records.length > 1 || !!options.task);
     for (const move of moves) {
       const committed = this.agents.pendingMoves.find((candidate) => candidate.id === move.id);
       if (!committed) continue;
-      try { this.finishMove(committed, { note: options.note, notifyAgent: options.notifyAgent === true, madeSubBot: !!subId && !group, quietFresh: group }); }
+      try { this.finishMove(committed, { notifyAgent: options.notifyAgent === true }); }
       catch (error) { this.host.log(`agent move ${move.id}: notices will be sent again at the next start (${(error as Error).message})`); }
     }
-    const ownerId = this.agents.get(records[0]!.id)?.owner.botId ?? subId ?? "";
-    // A sub bot made for several: one first message listing every one of them and its status file.
-    if (subId && group) {
-      const next = this.host.bots.get(subId);
-      const parentId = this.host.profiles.find((candidate) => candidate.id === subId)?.parent ?? null;
-      const from = this.agentBotName(moves[0]!.from.owner.botId);
-      next?.relay(subBotGroupFirstMessage({
-        parentName: parentId ? this.agentBotName(parentId) : from, name: next.profile.name, from, task: options.task ?? options.note,
-        agents: records.map((record) => { const now = this.agents.get(record.id) ?? record; return { title: now.summary.description || "Agent", agentId: now.id, nativeId: now.nativeId, engine: now.engine, state: now.state, host: this.agentBotName(now.host.botId), statusFile: now.summary.statusFile }; }),
-      }));
-    }
+    const ownerId = this.agents.get(records[0]!.id)?.owner.botId ?? "";
     for (const record of records) this.host.log(`agent ${record.id} now belongs to ${this.agentBotName(this.agents.get(record.id)?.owner.botId ?? "")}`);
     return ownerId;
   }
 
   /** A committed move's notices (A1.7), each posted once (keyed by move id), then the move is done. */
-  finishMove(move: MoveIntent, options: { note?: string; notifyAgent?: boolean; madeSubBot?: boolean; quietFresh?: boolean }) {
+  finishMove(move: MoveIntent, options: { notifyAgent?: boolean }) {
     const record = this.agents.get(move.agentId);
     if (record) {
       const title = record.summary.description || "Subagent";
@@ -428,13 +372,9 @@ export class CoreAgents {
           next.appNotice(`${fromName} gave "${title}" back. Its reports come to you again.`, undefined, undefined, { sourceID: fromId, moveNotice: `${move.id}:to` });
           next.queueNote(backNote({ title, nativeId: record.nativeId, from: fromName }));
         } else {
-          // A sub bot made for it (or, after a crash, one that has said nothing yet) is woken with it; an existing bot hears with its next message.
-          const fresh = !options.quietFresh && (options.madeSubBot ?? (!!next.profile.parent && next.view().lastActivity === null));
+          // The new owner hears with its next message; it is not woken.
           next.appNotice(handedNotice({ from: fromName, title, engine: record.engine, state: record.state, host: hostName, folder: record.host.folder, statusFile: statusFile ?? "(not written yet)" }), undefined, undefined, { sourceID: fromId, moveNotice: `${move.id}:to` });
-          if (fresh) {
-            const parent = next.profile.parent ? this.agentBotName(next.profile.parent) : fromName;
-            next.relay(subBotAdoptedFirstMessage({ parentName: parent, name: next.profile.name, from: fromName, title, nativeId: record.nativeId, agentId: record.id, engine: record.engine, host: hostName, folder: record.host.folder, statusFile: statusFile ?? "(not written yet)", ...(options.note ? { note: options.note } : {}) }));
-          } else if (!options.quietFresh) next.queueNote(handedNote({ from: fromName, title, nativeId: record.nativeId, agentId: record.id, engine: record.engine, host: hostName, statusFile: statusFile ?? "(not written yet)" }));
+          next.queueNote(handedNote({ from: fromName, title, nativeId: record.nativeId, agentId: record.id, engine: record.engine, host: hostName, statusFile: statusFile ?? "(not written yet)" }));
         }
       }
       // The host, when it is neither: it must leave the agent alone too.
@@ -446,7 +386,7 @@ export class CoreAgents {
     this.agents.endMove(move.id);
   }
 
-  // ---- Agents (A2): reports, approvals, follow-ups and stops go to the owner; closing a sub bot ----
+  // ---- Agents (A2): reports, approvals, follow-ups and stops go to the owner ----
 
   /** Owner app turns carrying a report: turn id → the report (delivered once that turn starts). */
   reportTurns = new Map<string, { agentId: string; run: number }>();
