@@ -365,6 +365,20 @@
    "loadingModels": "Loading models from the engine…",
    "noCatalog": "Models have not been loaded.",
    "noEffort": "This model has no effort setting; the engine ignores it.",
+   "effortInModel": [
+    [
+     [
+      "Alpha"
+     ],
+     "This model sets its own effort (Alpha); choose another model to change it."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "This model sets its own effort (a {n} $& b {name}); choose another model to change it."
+    ]
+   ],
    "noModels": "No models returned",
    "modelSource": [
     [
@@ -603,6 +617,20 @@
    "loadingModels": "正在向引擎載入模型…",
    "noCatalog": "尚未載入模型。",
    "noEffort": "此模型沒有思考強度設定，引擎會略過它。",
+   "effortInModel": [
+    [
+     [
+      "Alpha"
+     ],
+     "此模型自帶思考強度（Alpha）；要改請換模型。"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "此模型自帶思考強度（a {n} $& b {name}）；要改請換模型。"
+    ]
+   ],
    "noModels": "引擎未傳回模型",
    "modelSource": [
     [
@@ -841,6 +869,20 @@
    "loadingModels": "Loading models from the engine…",
    "noCatalog": "Models have not been loaded.",
    "noEffort": "This model has no effort setting; the engine ignores it.",
+   "effortInModel": [
+    [
+     [
+      "Alpha"
+     ],
+     "This model sets its own effort (Alpha); choose another model to change it."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "This model sets its own effort (a {n} $& b {name}); choose another model to change it."
+    ]
+   ],
    "noModels": "No models returned",
    "modelSource": [
     [
@@ -1079,6 +1121,20 @@
    "loadingModels": "Loading models from the engine…",
    "noCatalog": "Models have not been loaded.",
    "noEffort": "This model has no effort setting; the engine ignores it.",
+   "effortInModel": [
+    [
+     [
+      "Alpha"
+     ],
+     "This model sets its own effort (Alpha); choose another model to change it."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "This model sets its own effort (a {n} $& b {name}); choose another model to change it."
+    ]
+   ],
    "noModels": "No models returned",
    "modelSource": [
     [
