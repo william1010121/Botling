@@ -13,6 +13,8 @@ const fixture = vi.hoisted(() => ({ workers: [] as any[] }));
 vi.mock("../../src/core/agent/agy-capabilities", () => ({ agyWorkerRuntimeEnabled: () => true }));
 vi.mock("../../src/core/process/tree", async (original) => ({ ...await original<any>(), processTreeAdapter: () => ({ spawn() { throw Error("Real process spawning forbidden"); } }) }));
 vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
+// The shipped helper's bytes are a packaged build's; here no helper is checked.
+vi.mock("../../src/core/agent/agy-mcp", async (original) => ({ ...await original<any>(), verifyAgyFileHelper() {} }));
 vi.mock("../../src/core/agent/agy-worker-router", () => ({ createAgyWorkerHead: (config: any, handlers: any) => {
   const worker = { config, handlers, start() {}, send() {}, answer() {}, async terminate() { return { killed: [], forced: false }; } }; fixture.workers.push(worker); return worker;
 } }));
@@ -131,7 +133,7 @@ describe("the permission answer (agy-acp-protocol.ts)", () => {
     h.reply({ sessionId: "s" });
     for (let i = 0; i < 3; i++) { await tick(); h.reply({ configOptions: [{ id: "mode", currentValue: "default" }] }); }
     await tick();
-    return turn;
+    return { turn };
   }
   let nextId = 300;
   const ask = (h: ReturnType<typeof harness>, rawInput: unknown) => {
@@ -146,7 +148,7 @@ describe("the permission answer (agy-acp-protocol.ts)", () => {
     it(`${full ? "Full permission" : "approval mode"}: its own file and a preview are allowed without a card; anything else is refused and reported`, async () => {
       const w = world();
       const h = harness({ cwd: w.project, acpHome: w.home, bypassPermissions: full, coordinatorScope: w.scope });
-      const turn = await inTurn(h);
+      const { turn } = await inTurn(h);
       expect(ask(h, { Path: join(w.bot, "memory.md") })).toEqual({ outcome: "selected", optionId: "allow" });
       expect(ask(h, { Path: w.preview })).toEqual({ outcome: "selected", optionId: "allow" });
       expect(h.items.some((i) => i.kind === "permission")).toBe(false);
@@ -164,14 +166,14 @@ describe("the permission answer (agy-acp-protocol.ts)", () => {
   it("a head with no scope (Maintainer) and a worker answer read_file as before", async () => {
     const w = world();
     const h = harness({ cwd: w.project, acpHome: w.home, bypassPermissions: false });
-    const turn = await inTurn(h);
+    const { turn } = await inTurn(h);
     expect(ask(h, { Path: join(w.project, "src", "main.ts") })).toBeUndefined(); // a card for the user, as before
     expect(h.items.some((i) => i.kind === "permission")).toBe(true);
     expect(h.onReadRefused).not.toHaveBeenCalled();
     h.client.receive({ jsonrpc: "2.0", id: h.frames.findLast((f) => f.method === "session/prompt").id, result: { stopReason: "end_turn" } });
     await turn;
     const wk = harness({ cwd: w.project, acpHome: w.home, bypassPermissions: true, worker: true, coordinatorScope: w.scope });
-    const done = await inTurn(wk);
+    const { turn: done } = await inTurn(wk);
     expect(ask(wk, { Path: join(w.project, "src", "main.ts") })).toEqual({ outcome: "selected", optionId: "allow" });
     expect(wk.onReadRefused).not.toHaveBeenCalled();
     wk.client.receive({ jsonrpc: "2.0", id: wk.frames.findLast((f) => f.method === "session/prompt").id, result: { stopReason: "end_turn" } });

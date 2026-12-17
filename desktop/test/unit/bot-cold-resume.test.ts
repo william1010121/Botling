@@ -927,7 +927,7 @@ describe("Antigravity: a new session once its conversation reaches AGY_FRESH_SES
 
   it("at the cap the head goes on until the next turn, which ends it and starts a new session, briefed with memory and the recent chat", async () => {
     const r = rig("agy");
-    writeFileSync(join(r.folder, "memory.md"), "## Now\nMEMORY-MARK-7\n");
+    writeFileSync(join(r.peek.profile.storeDir, "memory.md"), "## Now\nMEMORY-MARK-7\n");
     await answered(r, "the first words");
     const id = r.peek.session.sessionId;
     await turnWith(r, "second", AGY_FRESH_SESSION_TOKENS);
@@ -1002,7 +1002,7 @@ describe("Antigravity: a new session once its conversation reaches AGY_FRESH_SES
     const acpHome = tempDir("agy-scope-home");
     const r = rig("agy", undefined, { agyConfig(_p, c) { return { ...c, transport: "acp", command: "/never-spawn", acpHome }; } });
     await answered(r);
-    expect(fixture.heads[0].config.coordinatorScope).toMatchObject({ own: r.folder, skills: expect.arrayContaining([join(acpHome, "antigravity-acp", "brain")]) });
+    expect(fixture.heads[0].config.coordinatorScope).toMatchObject({ own: r.peek.profile.storeDir, skills: expect.arrayContaining([join(acpHome, "antigravity-acp", "brain")]) });
   });
 
   it("the size is kept in head.json: an app started on a full conversation begins a new one", async () => {
