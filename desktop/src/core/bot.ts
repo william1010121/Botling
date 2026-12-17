@@ -368,7 +368,9 @@ export class Bot {
   activateStartup() {
     if (this.headRun.startupActive) return;
     this.headRun.startupActive = true;
-    if (!this.problem && !this.options.primary) archiveAll(this.ctx.paths.archive, this.records, this.options.archiveSpeakerName);
+    // Not while its folder is gone (an external disk not plugged in): making the archive would make the folder, and the bot
+    // would then look usable in an empty one (as routines, which skip it too).
+    if (!this.problem && !this.profile.problem && !this.options.primary) archiveAll(this.ctx.paths.archive, this.records, this.options.archiveSpeakerName);
     if (!this.options.primary) this.routines.setUpRoutines();
     for (const peer of this.peers) peer.activateStartup();
   }

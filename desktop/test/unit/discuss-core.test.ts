@@ -140,9 +140,8 @@ describe("subbot.discuss: the room that is made", () => {
       expect(profileOf(core, GONE).problem).toBeTruthy();
       await expect(handle(core, { type: "subbot.discuss", botId: GONE })).rejects.toMatchObject({ code: "conflict" });
       expect(core.profiles).toHaveLength(before);
-      // Starting the head already makes the folder of a project bot (its chat archive, `Bot.activateStartup`), so the folder itself says nothing:
-      // what the refusal promises is that no room was made under it.
-      expect(existsSync(join(gone, ".bot", "sub-bots"))).toBe(false);
+      // Starting the bots makes no folder that is gone (its chat archive waits for it, `Bot.activateStartup`), and no room is made under it.
+      expect(existsSync(gone)).toBe(false);
       expect(existsSync(join(h.folder, ".bot", "sub-bots"))).toBe(false);
     } finally { await core.shutdown(); }
   });
