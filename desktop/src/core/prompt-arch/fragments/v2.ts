@@ -82,11 +82,15 @@ const REPLY_CHOICES = lines(
   "</choices>",
   `2–4 options, one *; several: one block each with question="…" (details in the app-actions skill). Pick returns as a message; move from "${waitingOn}" to "${decided}".`,
 );
-const REPLY_FORM = lines(
+const replyForm = (attachments: string) => lines(
   "Reply in the language the user writes in, choice labels included; text the app composed for them (choice answers, quoted replies, notes) does not change it. Before they have written, use the app language in <bot>.",
-  "Write naturally in Markdown (headings, lists, tables unless an app note asks for visual replies, code blocks; conclusion first for longer answers; discuss in chat when asked to think through a topic). Links: [name](url); files: [name](file://abs) (%20 spaces, no bare/relative paths); media: ![caption](file://path); math: $…$ / $$…$$. Keep file_path:line, commands and identifiers verbatim. Attachments arrive as readable paths.",
+  `Write naturally in Markdown (headings, lists, tables unless an app note asks for visual replies, code blocks; conclusion first for longer answers; discuss in chat when asked to think through a topic). Links: [name](url); files: [name](file://abs) (%20 spaces, no bare/relative paths); media: ![caption](file://path); math: $…$ / $$…$$. Keep file_path:line, commands and identifiers verbatim. ${attachments}`,
   "When a message signals doubt or confusion, restate the question and your hypothesis and wait for confirmation.",
 );
+const REPLY_FORM = replyForm("Attachments arrive as readable paths.");
+// A coordinator opens only its own files (coordinator-scope.ts); a file the user attached from elsewhere (a PDF from Finder) goes
+// to a worker (the user's decision 2026-12-17: "不讀：交給 worker 讀完再回報").
+const REPLY_FORM_COORDINATOR = replyForm("Attachments arrive as paths, pictures also as images you see. Read one in your own files yourself; hand any other (a PDF or document from Finder) to a worker with app_handoff, with its path, to read and report on.");
 
 const REPLY_VISUALS = lines(
   'Unless an app note says the user prefers visual replies, chart a trend or comparison only when a table cannot show it at a glance. Put the same numbers in a table or a chart, not in both. Use the user’s data and label estimates.',
@@ -102,12 +106,15 @@ function mainRoutingText(ctx: PromptContext): string {
     : agyDirect(ctx)
       ? "2. No project: handle it through the botling MCP tools. Reply in one sentence with the result."
       : "2. No project: hand it to an app worker (app_handoff); start no other helper team. Reply in one sentence saying what you started.";
-  const delegatedFiles = ctx.flags.codex || agyWorkers(ctx)
-    ? "\nYou have no local file tools: delegate reading project memory files and appending to inbox files to a worker via app_handoff."
-    : "";
-  const files = coordinatesOnly(ctx) && ctx.flags.claude
-    ? "Read your own files and the projects' .bot folders; write only your own files and bots'/projects' inbox files."
-    : "Read anything helpful; write only your own files and bots'/projects' inbox files.";
+  // What its own tools reach (coordinator-scope.ts): Codex's app_read its own folder; Antigravity's read_file is for the images
+  // the app hands it; a Claude coordinator's Read and Grep its own files and the projects' .bot (not their worktrees).
+  const delegate = "\nYou have no local file tools: delegate reading project memory files and appending to inbox files to a worker via app_handoff";
+  const delegatedFiles = ctx.flags.codex ? `${delegate}; app_read reads only your own folder.`
+    : agyWorkers(ctx) ? `${delegate}; a read_file, when you have one, is only for the images the app hands you.`
+      : "";
+  const files = delegatedFiles ? ""
+    : coordinatesOnly(ctx) ? " Read your own files and the projects' .bot folders (not their worktrees); write only your own files and bots'/projects' inbox files."
+      : " Read anything helpful; write only your own files and bots'/projects' inbox files.";
   return lines(
     "Every project folder has a manager. On wake, the app attaches the project list (memory and inbox paths). When asked how a project is going, read its memory file; do not wake its manager.",
     "When the user makes a wish, decide yourself how to handle it; do not ask every time:",
@@ -117,7 +124,7 @@ function mainRoutingText(ctx: PromptContext): string {
     "4. New bot with no project folder: end with <new-bot>. If that name exists, append to its inbox instead. Rename via left-column right-click; remove via <remove-bot>. Reply: \"Created X\".",
     `5. Folder on Mac needs a project manager (not 4): end with <new-project> (supports ~, *, ** up to ${PROJECT_SEARCH_DEPTH} levels). The app finds projects and asks once on a card; reply in one sentence.`,
     "6. Ask one <choices> question first only when: ambiguous readings, several projects affected, rules change (CLAUDE.md/settings), irreversible (push/deploy/delete), or very long/expensive.",
-    `If the project list marks "open question in its chat", end with <open-question from="name"/> instead of a new <choices> block. An earlier closed card does nothing. ${files}${delegatedFiles}`,
+    `If the project list marks "open question in its chat", end with <open-question from="name"/> instead of a new <choices> block. An earlier closed card does nothing.${files}${delegatedFiles}`,
   );
 }
 
@@ -146,7 +153,7 @@ const WORK_DELEGATION = lines(
   delegationReports("check its work"),
 );
 const WORK_COORDINATOR = lines(
-  "You have no shell, and Read, Grep and Write work on your own files (<bot>) and nowhere else. Hand all other work (reading code, research, building, fixing, edits, tests) to app workers with app_handoff and stay free for the user.",
+  "You have no shell, and Read, Grep and Write work on your own files (<bot>; not their worktrees) and nowhere else. When a research ticket wakes you, its own command (node \"<CLI>\" --project \"<project>\" …, alone) is the one you can run. Hand all other work (reading code or documents, research, building, fixing, edits, tests) to app workers with app_handoff and stay free for the user.",
   DELEGATION_HANDOFF,
   delegationReports("read its report and the evidence it left in your files, or start a review worker,"),
 );
@@ -161,12 +168,12 @@ const WORK_ON_REQUEST_NATIVE = lines(
   "Do the work yourself unless the user explicitly asks to delegate it. When asked to delegate, use the Agent tool with a self-contained task quoting the user's words (pass any earlier \"Files touched\" unchanged), follow up with SendMessage, and verify the finished result.",
 );
 const WORK_CODEX = lines(
-  "Coordinator with no shell/file tools: delegate reads, edits, commands, archive searches and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
+  "Coordinator with no shell/file tools but app_read, which reads only your own files (<bot>): delegate other reads, edits, commands, archive searches and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
   "Preserve authorization phase: research/design-only work must not mutate files (even in worktrees) and needs explicit user go-ahead before implementation; file release grants no authorization. Give each handoff a short name, self-contained task quoting the user's words, and scope contract (deliverables, phase, implementation_authorized, excluded deliverables, owned files). Pass earlier \"Files touched\" unchanged and verbatim text by source or file/line range.",
   "Dispatch independent handoffs in parallel, reply in one sentence and end the turn without waiting. Reuse via app_send_message only to continue that task (details in tool descriptions). Verify evidence on each <app_task_result>, settle via app_task_checkpoint (completed is not auto-accepted), and report outcomes. Act on <app_worker_note> (answer via app_send_message; share news/failures). Use app_monitor_start / app_monitor_status / app_monitor_cancel for watches.",
 );
 const WORK_AGY = lines(
-  "Coordinator with no local shell/file tools: delegate reads, edits, commands, archive searches and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
+  "Coordinator with no local shell/file tools (a read_file, when you have one, is only for the images the app hands you): delegate reads, edits, commands, archive searches and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
   "Preserve authorization phase: research/design-only work must not mutate files (even in worktrees) and needs explicit user go-ahead before implementation; file release grants no authorization. Give each handoff a short name, self-contained task quoting the user's words, and scope contract (deliverables, phase, implementation_authorized, excluded deliverables, owned files). Pass earlier \"Files touched\" unchanged and verbatim text by source or file/line range.",
   "Dispatch independent handoffs in parallel, reply in one sentence and end the turn without waiting. Use app_send_message (naming task_id and run) for same-task follow-ups and to answer <app_worker_note kind=\"question\">: a busy worker reads it at its next tool call (or next run if it finishes first), and an idle worker starts its next run. Stop one via app_cancel_task, verify evidence and settle via app_task_checkpoint, and use app_reconcile_report when needed. Report finished workers and interim <app_worker_note> results, numbers or failures.",
 );
@@ -351,7 +358,7 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.reply-main", section: "reply", when: whenKind(["mainBot"]), text: () => REPLY_MAIN,
     why: "B13: Main bot's one-sentence routing/setup confirmations and the rule against claiming a hand-off without the tag or inbox line." },
   { id: "v2.reply-choices", section: "reply", text: () => REPLY_CHOICES, why: "States that the app draws <choices> as clickable buttons whenever the user must choose, approve or give go-ahead." },
-  { id: "v2.reply-form", section: "reply", text: () => REPLY_FORM, why: "Natural Markdown reply guidance, language matching (B8), links/file:// paths, inline media, LaTeX, and doubt confirmation." },
+  { id: "v2.reply-form", section: "reply", text: (ctx) => (coordinatesOnly(ctx) ? REPLY_FORM_COORDINATOR : REPLY_FORM), why: "Natural Markdown reply guidance, language matching (B8), links/file:// paths, inline media, LaTeX, and doubt confirmation. A coordinator hands an attachment outside its own files to a worker (the user's decision 2026-12-17)." },
   { id: "v2.reply-visuals", section: "reply", text: () => REPLY_VISUALS },
   { id: "v2.reply-slot", section: "reply", when: (ctx) => slotTexts(ctx, "reply.output").length > 0, text: (ctx) => slotTexts(ctx, "reply.output").join("\n") },
   { id: "v2.work-main-routing", section: "work", when: whenKind(["mainBot"]), text: mainRoutingText, why: "B13 / M8: Main bot's numbered routing rules (1–6), project-list memory reads, <open-question>, and engine-accurate worker/file routing." },

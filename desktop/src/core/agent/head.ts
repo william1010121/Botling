@@ -5,7 +5,7 @@ import { BACKGROUND_CAP_HOOK, backgroundCapDecision } from "./background-cap";
 import { claudeAutoRiskSettings } from "./auto-risk-policy";
 import { siteToolsGuardDecision } from "../site-tools-guard";
 import { APP_WORKERS_OFF_TOOLS, ARTIFACT_TOOL, ENGINE_OFF_TOOLS } from "./engine-layer";
-import { COORDINATOR_OFF_TOOLS, COORDINATOR_SCOPE_MATCHER, coordinatorScopeDecision, type CoordinatorScope } from "./coordinator-scope";
+import { COORDINATOR_OFF_TOOLS, COORDINATOR_SCOPE_MATCHER, coordinatorOffTools, coordinatorScopeDecision, type CoordinatorScope } from "./coordinator-scope";
 import { safeExternalMcpForLaunch } from "./external-mcp";
 import { claudeHotEffortEnabled, settingsChange, type HotSettings } from "./hot-settings";
 // A bot's head: one long-lived `claude -p --input-format stream-json` process (as the Swift app's
@@ -108,8 +108,9 @@ export interface HeadConfig {
   /** The site tools folder this session may not write (every bot but Maintainer, and their workers; site-tools-guard.ts). */
   siteToolsGuard?: { folder: string } | null;
   /**
-   * A head that only coordinates (coordinator-scope.ts): no Bash, Monitor, Glob or LSP (`--disallowedTools`), and a PreToolUse
-   * hook holds Read, Grep, Write and Edit to its own files. Never a worker's. None in harmless mode.
+   * A head that only coordinates (coordinator-scope.ts): no Bash, Monitor, Glob or LSP (`--disallowedTools`; with a `ticket`, Bash
+   * stays and the hook lets only the ticket CLI through), and a PreToolUse hook holds Read, Grep, Write and Edit to its own files.
+   * Never a worker's. None in harmless mode.
    */
   coordinatorScope?: CoordinatorScope | null;
 }
@@ -154,7 +155,7 @@ export function headArguments(config: HeadConfig): string[] {
   const layer = engineLayerOn(config);
   const coordinator = !!config.coordinatorScope && !config.harmless;
   const disallowed = [...new Set([...(config.askPermission !== false ? ["AskUserQuestion"] : []), ...(guard ? NATIVE_AGENT_TOOLS : []), ...(config.disallowedTools ?? []),
-    ...(coordinator ? COORDINATOR_OFF_TOOLS : []),
+    ...(coordinator ? coordinatorOffTools(config.coordinatorScope!) : []),
     ...(layer ? [...ENGINE_OFF_TOOLS, ...(guard ? APP_WORKERS_OFF_TOOLS : []), ...(config.keepArtifact ? [] : [ARTIFACT_TOOL])] : [])])];
   if (disallowed.length) args.push("--disallowedTools", disallowed.join(","));
   const app = config.appMcp && !config.harmless ? config.appMcp : null;
