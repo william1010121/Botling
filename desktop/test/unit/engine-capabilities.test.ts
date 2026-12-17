@@ -32,6 +32,7 @@ describe("ENGINE_CAPABILITIES", () => {
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].quotaProbe)).toEqual([true, true, true]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].isolatedGit)).toEqual([false, true, false]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].drawsComponents)).toEqual([true, true, false]);
+    expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].coordinatorReadsScoped)).toEqual([true, true, false]);
   });
 
   it("agrees with each WorkerAdapter.steersRunning", () => {
