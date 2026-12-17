@@ -344,7 +344,7 @@ script is re-evaluated from the date the script took over.
 | CS-10 largest schema-valid payload at a frame boundary | reviewer reads the test (the largest legal input depends on the schema) | 2026-12-29 | [review] |
 | CS-11 replaying an action has its effect at most once | reviewer reads the test (which actions replay is semantic) | 2026-12-29 | [review] |
 | CS-12 refuse when an authorizing input is missing | reviewer reads the test (which input authorizes is semantic) | 2026-12-29 | [review] |
-| CS-14 text taken off a surface stays visible | reviewer drives the missing-target path in a test | 2026-12-18 | [review] |
+| CS-14 text taken off a surface stays visible | reviewer drives the missing-target path in a test | 2027-01-01 | [review] |
 | CS-15 replacement starts after the old group's exit is confirmed | reviewer reads the hold-the-old-group test | 2026-12-19 | [review] |
 | CS-16 a UI dependency works on the delivering surface | reviewer opens the output on that surface | 2026-12-20 | [review] |
 | CS-17 read a file another party can change through one checked descriptor | reviewer checks the read against the CS-17 criteria and the refusal tests for an escaping symlink, a folder and a FIFO | 2026-12-21 | [review] |
