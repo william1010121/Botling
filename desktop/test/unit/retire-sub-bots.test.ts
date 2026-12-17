@@ -3,7 +3,7 @@
 // (retired-sub-bots.ts). A tab's chat, a /discuss room and a plugin's chat are left alone. A second run writes nothing, a file
 // already there is never written over, and a link in the way is refused.
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Core } from "../../src/core/server";
 import { saveProjectRow, updateProjectRow } from "../../src/core/projects";
@@ -130,6 +130,37 @@ describe("retiring sub bots", () => {
     symlinkSync(join(elsewhere, "secret.md"), join(copy(k.folder), "note.md"));
     retireSubBots(k.dir, readChat);
     expect(readFileSync(join(elsewhere, "secret.md"), "utf8")).toBe("not mine");
+  });
+
+  it("copies nothing through a linked progress folder or a linked sub bot folder", () => {
+    const elsewhere = tempDir("retire-sub-bots-outside");
+    for (const name of ["progress.md", "memory.md", "note.md", "routines.cron", "scheduled-routines.json"]) writeFileSync(join(elsewhere, name), "outside");
+    // .bot/subagents/<token> is a link: its progress.md is not copied, the rest is.
+    const h = fixture();
+    rmSync(join(h.folder, ".bot", "subagents", "toolu_1"), { recursive: true });
+    symlinkSync(elsewhere, join(h.folder, ".bot", "subagents", "toolu_1"));
+    expect(retireSubBots(h.dir, readChat).exported).toBe(1);
+    expect(existsSync(join(copy(h.folder), "progress.md"))).toBe(false);
+    expect(readFileSync(join(copy(h.folder), "memory.md"), "utf8")).toBe("remember the dark theme");
+    // .bot/sub-bots/<id> is a link: none of its files is copied.
+    const g = fixture();
+    rmSync(g.own, { recursive: true });
+    symlinkSync(elsewhere, g.own);
+    expect(retireSubBots(g.dir, readChat).exported).toBe(1);
+    for (const name of ["memory.md", "note.md", "routines.cron", "scheduled-routines.json"]) expect(existsSync(join(copy(g.folder), name))).toBe(false);
+    expect(readFileSync(join(copy(g.folder), "progress.md"), "utf8")).toContain("half done");
+  });
+
+  it("a sub bot named \"..\" or \".\" is copied to \"sub bot\", never into .bot/artifacts itself", () => {
+    for (const name of ["..", "."]) {
+      const h = fixture();
+      updateProjectRow(h.dir, SUB, { name });
+      expect(retireSubBots(h.dir, readChat).exported).toBe(1);
+      expect(row(h.dir, SUB).retiredExport).toBe(`${RETIRED_EXPORT_DIR}/sub bot`);
+      expect(existsSync(join(copy(h.folder, "sub bot"), "INDEX.md"))).toBe(true);
+      expect(existsSync(join(h.folder, ".bot", "artifacts", "INDEX.md"))).toBe(false);
+      expect(existsSync(join(h.folder, RETIRED_EXPORT_DIR, "INDEX.md"))).toBe(false);
+    }
   });
 
   it("two sub bots of one project with one name get separate folders; a missing project folder waits for the next start", () => {

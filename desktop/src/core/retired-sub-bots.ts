@@ -3,7 +3,7 @@
 // attached again. Once, its chat and notes are copied to `<project>/.bot/artifacts/retired-sub-bots/<name>/` with an
 // INDEX.md; nothing is moved or deleted. Removing the `retired` key (or running an older build) brings it back.
 // docs/migrations.md "Retired sub bots" has the rows' keys and the way back.
-import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { z } from "zod";
 import { writeFileAtomic } from "./durable/atomic";
@@ -99,10 +99,22 @@ function exportNames(rows: SubBotRow[]): Map<string, string> {
   }));
 }
 
-/** A real file that is not a link (an absent one, a folder or a link reads as null). */
+/** The most of one file that is copied (a bigger one is left where it is). */
+const MAX_COPY_BYTES = 4 * 1024 * 1024;
+
+/**
+ * A real file that is not a link, read through one descriptor (CS-17, as retired-pipelines.ts): an absent one, a folder, a link,
+ * one swapped between the look and the open, or one over MAX_COPY_BYTES reads as null.
+ */
 function plainFile(path: string): string | null {
-  const info = lstatSync(path, { throwIfNoEntry: false });
-  return info?.isFile() ? readFileSync(path, "utf8") : null;
+  const before = lstatSync(path, { throwIfNoEntry: false });
+  if (!before?.isFile() || before.size > MAX_COPY_BYTES) return null;
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const now = fstatSync(fd);
+    if (!now.isFile() || now.dev !== before.dev || now.ino !== before.ino || now.size > MAX_COPY_BYTES) return null;
+    return readFileSync(fd, "utf8");
+  } finally { closeSync(fd); }
 }
 
 /** Writes `text` to a new file: one already there (or a link in its place) is left alone. True when this call wrote it. */
@@ -122,9 +134,8 @@ function exportSubBot(root: string, record: ProjectRecord, row: SubBotRow, paren
   if (profile.problem) return null;
   const project = realpathSync.native(profile.folder);
   const target = join(project, RETIRED_EXPORT_DIR, name);
-  const state = guardedDirectory(target, target);
-  if (state === "unsafe") throw new Error(`${target} is a link or not a folder`);
-  if (state === "absent") mkdirSync(target, { recursive: true });
+  // Made when absent, then checked: a link, a file or a race in its place is refused here.
+  if (guardedDirectory(target, target) === "absent") mkdirSync(target, { recursive: true });
   if (guardedDirectory(target, target) !== "present") throw new Error(`${target} is a link or not a folder`);
 
   const own = join(project, ".bot", "sub-bots", row.id);
