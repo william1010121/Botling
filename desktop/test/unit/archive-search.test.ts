@@ -143,7 +143,7 @@ describe("app_archive_search: only the bot's own archive", () => {
     mkdirSync(join(own, "2026-10"), { recursive: true });
     writeFileSync(join(own, "2026-11.md"), entry("2026-11-01 10:00", "User", "own words"));
     symlinkSync(join(other, "2026-12.md"), join(own, "2026-12.md"));
-    writeFileSync(join(own, "notes.md"), entry("2026-12-02 10:00", "User", "SECRET in a stray file"));
+    writeFileSync(join(own, "notes-1.md"), entry("2026-12-02 10:00", "User", "SECRET in a stray file"));
     writeFileSync(join(own, "2026-10", "2026-10.md"), entry("2026-10-02 10:00", "User", "SECRET in a subfolder"));
     expect(searchArchive(own, { query: ["secret", "own words"] }).messages).toBe("[2026-11-01 10:00] User: own words");
     expect(searchArchive(own, { recent: 50 }).messages).toBe("[2026-11-01 10:00] User: own words");
