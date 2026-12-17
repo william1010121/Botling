@@ -18,6 +18,7 @@ import { readSettings } from "./settings";
 import { ARTIFACT_TOOL, engineLayerCarry, engineLayerFor, splitCarry } from "./agent/engine-layer";
 import { claudeSessionPermissionConfig, type HeadConfig } from "./agent/head";
 import { codexWorkerConfig } from "./agent/codex-types";
+import { codexReadScope } from "./agent/coordinator-scope";
 import type { CodexHeadConfig, CodexThreads } from "./agent/codex";
 import type { BotProfile } from "./store/workspace";
 import { probeEndpoint, probeNetwork } from "./network-resume";
@@ -125,6 +126,8 @@ function codexConfigFor(env: Env) {
       bypassPermissions: session.codexBypassPermissions === true,
       // Its other folders (the main bot: every bot's inbox; Maintainer: folders you let it use) are writable, as in 1.x.
       writableRoots: session.addDirs ?? [],
+      // A coordinator reads only its own files with app_read (coordinator-scope.ts); Maintainer its whole library.
+      readScope: codexReadScope(profile),
       // Plugins' skills (engine-skills.ts), as Codex skills of its app-server.
       skillRoots: session.skillRoots ?? [],
     };

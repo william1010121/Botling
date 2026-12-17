@@ -36,6 +36,7 @@ import { markGraphicReply, newId, toSwiftDate, type ChatRecord } from "../store/
 import type { BotStore, HeadState } from "../store/bot-store";
 import type { SubagentRecord } from "../subagents";
 import { Satellites, type WorkerCoreFactory } from "../worker-core";
+import { claudeCoordinatorScope } from "../agent/coordinator-scope";
 import { PROMPT_SESSION_DIVIDER, type AgentHead, type Approval, type BotOptions, type Origin, type PresetTurnIds, type SessionStart, type Turn } from "./types";
 import { sleep } from "./view-functions";
 
@@ -413,7 +414,9 @@ export class BotHead {
       const tools = satellites ? appTools("claude", { satellites }) : CLAUDE_APP_TOOLS;
       const available = [...(workers ? tools : [...CLAUDE_ROUTINE_TOOLS, ...tools.filter(tool => isHtmlVisualTool(tool.name))]), ...tabMcpTools(extraTools)];
       const appMcp = config.harmless ? null : { server: CLAUDE_APP_SERVER, tools: available };
-      head = new ClaudeHead({ ...config, ...siteTools, ...(appMcp ? { appMcp } : {}), ...(workers ? { agentGuard: CLAUDE_AGENT_GUARD } : {}) }, {
+      // A head whose workers the app runs only coordinates: no shell, and its own files only (coordinator-scope.ts).
+      const coordinatorScope = workers ? claudeCoordinatorScope(this.profile, config) : null;
+      head = new ClaudeHead({ ...config, ...siteTools, ...(appMcp ? { appMcp } : {}), ...(workers ? { agentGuard: CLAUDE_AGENT_GUARD } : {}), ...(coordinatorScope ? { coordinatorScope } : {}) }, {
         onItem: (item) => this.onItem(head, item), onExit: (exit) => this.onExit(head, exit),
         ...(appMcp ? { onAppTool: async (name: string, args: Record<string, unknown>) => name === "app_routines" ? this.routinesTool(args)
           : isBotTool(name) ? this.botTool(head, name, args, "coordinator") : workers ? workers.tool(name, args) : Promise.reject(new Error(`Unknown app tool ${name}.`)) } : {}),

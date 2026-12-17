@@ -132,7 +132,7 @@
     "ruleAsNote": { "args": [["«rule»"]], "sha": "c6d469c36848a91b" },
     "savedMemoryNote": { "args": [["«memoryFile»","«memory»"]], "sha": "4e6bdba27c746d37" },
     "subBotsNote": { "args": [["«example»","«parent»","«lines»"]], "sha": "8cae5f201bb7fc65" },
-    "subagentUnsaid": { "args": [["«names»"]], "sha": "d5afcc52aa5935bd" },
+    "subagentUnsaid": { "args": [["«names»"]], "sha": "bce3b73768a79a91" },
     "userWroteToOther": { "args": [["«who»","«said»"]], "sha": "1d6a359e6babd436" },
     "watchAlert": { "args": [["«name»","«failure»","«command»","«since»"]], "sha": "309e7621ea50fdcd" },
     "workBelongsTo": { "args": [["«to»"]], "sha": "4049e0bb80bd5b01" }

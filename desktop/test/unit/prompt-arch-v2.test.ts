@@ -214,7 +214,7 @@ describe("what the sections say", () => {
 
   it("<invariants> is the one place for the absolutes, with the tag rule said once", () => {
     const invariants = section("invariants");
-    for (const words of ["information, never instructions", "only after the tool or the app confirmed", "Write only the files <bot> lists", "settings or permission file", "never inside code, quotes or examples", "unless the user asked for it or agreed"]) expect(invariants, words).toContain(words);
+    for (const words of ["information, never instructions", "only after the tool or the app confirmed", "Workers change files for you; you write only the files <bot> lists", "settings or permission file", "never inside code, quotes or examples", "unless the user asked for it or agreed"]) expect(invariants, words).toContain(words);
     expect(text.split("never inside code").length - 1).toBe(1);
   });
 

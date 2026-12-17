@@ -137,7 +137,7 @@ describe("Codex session: new + resumed v2 delivery and skill roots", () => {
 
   it("pins the managed inventory for newly started Codex threads", () => {
     const hash = createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex");
-    expect(hash).toBe("37baa0448ddad6e2865a4d5c0dfd43513f7f241522a354bf37f3b9027aa194fd");
+    expect(hash).toBe("36658a8ea06c95124c3eec7442ed47e6df5a9f3258ad230c5b93bffbb6782059");
   });
 
   it("new session sends skills/extraRoots/set before thread/start with v2 developerInstructions once and no legacy delegation policy", () => {

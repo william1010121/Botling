@@ -10,6 +10,7 @@ import type { BotToolName } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import type { CodexModelEntry } from "./codex-models";
 import type { CommandMonitor } from "./monitors";
+import type { CodexReadScope } from "./coordinator-scope";
 import type { WorkerCore, WorkerCoreOptions } from "../worker-core";
 
 /** A live worker or monitored command as the head reports it (what keeps a head from idling). */
@@ -152,6 +153,8 @@ export interface CodexConfig {
   bypassPermissions?: boolean;
   /** More folders it may write besides `cwd` (1.x's `writableRoots`: the bot's `--add-dir` folders). */
   writableRoots?: string[];
+  /** What the coordinator's `app_read` reads (coordinator-scope.ts `codexReadScope`); absent: all of `cwd`. */
+  readScope?: CodexReadScope | null;
 }
 
 /** Codex's `sandbox_workspace_write.writable_roots` for these folders (none: nothing to add). */

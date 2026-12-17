@@ -200,7 +200,7 @@ export const DEFAULT_ORCHESTRATION_RULES: OrchestrationRules = {
   claudeLine(caps) {
     return [
     c("line.0", "-"),
-    p("line.1a", "Hand all real work (building, fixing, researching, editing several files, running tests, anything beyond a few quick reads) to app-managed workers"),
+    p("line.1a", "Hand all real work (building, fixing, researching, reading code, editing files, running tests) to app-managed workers"),
     c("line.1b", "with the app_handoff tool"),
     p("line.1c", "and keep yourself free for the user; do only quick answers yourself."),
     c("line.2", `A worker is a ${caps.name} subagent running as its own session in this folder; the Agent tool is off.`),

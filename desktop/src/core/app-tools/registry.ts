@@ -54,7 +54,7 @@ const PARAMS = {
   title: () => ({ ...text, minLength: 1, maxLength: HTML_TITLE_LIMIT }),
   height: () => ({ type: "integer", description: "Reserve this many CSS pixels. Use contentHeight from html_preview. Clamped to 80–2000." }),
   name: () => text,
-  path: () => ({ type: "string", minLength: 1, maxLength: APP_READ_PATH_LIMIT, description: "A path relative to this bot's working folder, or an absolute path inside that folder. Use . to list the folder itself." }),
+  path: () => ({ type: "string", minLength: 1, maxLength: APP_READ_PATH_LIMIT, description: "A path relative to this bot's folder (such as .bot/memory.md), or an absolute path inside its own files. Use .bot (the main bot: .) to list them." }),
   offset: () => ({ type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "File only. Zero-based Unicode character offset (default 0). Continue from next_offset until it is null." }),
   group: () => ({ type: "string", description: "The job this worker is for, a short name (e.g. \"Compare GPU clouds\"). Give every worker you start for the same job the same group, so the app lists them as one job." }),
   subagent_type: () => text,
@@ -236,7 +236,7 @@ export const HANDOFF_RECEIPT = "The receipt names the model and effort used; use
   "(engine, model or effort), and default and defaultNote name the default it left. ";
 const APP_TOOLS: readonly AppToolDef[] = [
   { name: "app_read", forms: { codex: {
-    description: "Read a UTF-8 text file or list one level of a directory in this bot's working folder. Use this to inspect the workspace directly. Files up to 1 MiB return at most 4096 Unicode characters per call. Directory entries are capped at 100 and may be truncated. Paths must stay in this folder after resolving symlinks. Secret-like names are blocked.",
+    description: "Read a UTF-8 text file or list one level of a directory among this bot's own files: its .bot folder (memory, archive, attachments, artifacts, workers' logs; not .bot/worktrees), or the main bot's and Maintainer's own folder. Files up to 1 MiB return at most 4096 Unicode characters per call. Directory entries are capped at 100 and may be truncated. Paths must stay there after resolving symlinks. Secret-like names are blocked.",
     params: ["path", "offset", "limit"], required: ["path"],
     schemas: { limit: { type: "integer", minimum: 1, maximum: APP_READ_PAGE_LIMIT, description: "File only. Maximum Unicode characters to return (default 4096)." } },
   } } },
