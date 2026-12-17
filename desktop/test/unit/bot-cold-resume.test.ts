@@ -1005,6 +1005,15 @@ describe("Antigravity: a new session once its conversation reaches AGY_FRESH_SES
     expect(fixture.heads[0].config.coordinatorScope).toMatchObject({ own: r.peek.profile.storeDir, skills: expect.arrayContaining([join(acpHome, "antigravity-acp", "brain")]) });
   });
 
+  it("a session resumed by its id (a conversation saved, a restart) keeps its saved size", async () => {
+    const r = rig("agy");
+    await answered(r);
+    const id = r.peek.session.sessionId;
+    await turnWith(r, "second", AGY_FRESH_SESSION_TOKENS - 10);
+    r.peek.headRun.sessionResumed(id);
+    expect(r.peek.session).toMatchObject({ sessionId: id, contextTokens: AGY_FRESH_SESSION_TOKENS - 10 });
+  });
+
   it("the size is kept in head.json: an app started on a full conversation begins a new one", async () => {
     const r = rig("agy");
     await answered(r);

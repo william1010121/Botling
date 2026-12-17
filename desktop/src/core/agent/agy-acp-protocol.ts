@@ -83,8 +83,11 @@ export class AgyAcpProtocol {
       chartPermission?: (name: string, args: Obj) => boolean | undefined;
       onPolicy?: (state: "negotiating" | "ready" | "active" | "stopped" | "error", message: string) => void;
       revoke?: () => void;
-      /** A coordinator's read_file outside its scope was refused (its path); agy ends the turn on it with no reply. */
-      onReadRefused?: (path: string) => void;
+      /**
+       * A coordinator's read_file outside its scope was refused (its path, and how much of the turn's text was said before it);
+       * agy ends the turn on it with no further reply.
+       */
+      onReadRefused?: (path: string, said: number) => void;
     } = {},
   ) {
     this.mode = config.bypassPermissions === true ? "yolo" : "default";
@@ -480,7 +483,7 @@ export class AgyAcpProtocol {
       const path = raw.Path;
       const allowed = agyReadAllowed(path, scope, this.config.cwd);
       this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: allowed ? allow.optionId : deny.optionId } } });
-      if (!allowed) this.transport.onReadRefused?.(typeof path === "string" ? path : "");
+      if (!allowed) this.transport.onReadRefused?.(typeof path === "string" ? path : "", this.text.length);
       return;
     }
     // ACP 1.5.x runs on wireMode "default" (mode=yolo removed).

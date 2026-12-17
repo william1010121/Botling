@@ -5,6 +5,8 @@
 // - a permission the client denies ends agy's turn at once, with no reply text (so the head sends the turn again, with why);
 // - preview images are offloaded to <home>/antigravity-acp/brain/<conversation>/.system_generated/steps/<n>/media_0.png.
 import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,8 +61,6 @@ describe("the head's read scope (coordinator-scope.ts)", () => {
     for (const path of [join(w.bot, "memory.md"), join(w.bot, "archive", "2026-12.md"), w.preview, join(w.home, "config", "skills", "chart", "SKILL.md")]) {
       expect(agyReadAllowed(path, w.scope, w.project), path).toBe(true);
     }
-    // A relative path is the working folder's.
-    expect(agyReadAllowed(".bot/memory.md", w.scope, w.project)).toBe(true);
   });
 
   it("refuses the project's code, worktrees, the profile's sign-in, a link out of .bot, a climb out, and no path at all", () => {
@@ -70,6 +70,19 @@ describe("the head's read scope (coordinator-scope.ts)", () => {
       expect(agyReadAllowed(path, w.scope, w.project), path).toBe(false);
     }
     for (const path of [undefined, null, "", "   ", 42, {}]) expect(agyReadAllowed(path, w.scope, w.project)).toBe(false);
+    // Only an absolute path: a relative one or "~" would be taken as inside its own folder (agy sends absolute paths).
+    for (const path of [".bot/memory.md", "memory.md", "~/.ssh/id_rsa", "~", "./.bot/memory.md"]) {
+      expect(agyReadAllowed(path, w.scope, w.bot), path).toBe(false);
+    }
+  });
+
+  it("a folder addDirs adds (a worktree session's project .bot) opens without its worktrees", () => {
+    const w = world();
+    const main = { id: "main", role: "main" as const, folder: join(w.root, "main") };
+    mkdirSync(main.folder);
+    const scope = agyCoordinatorScope(main, { addDirs: [w.bot] }, w.home)!;
+    expect(agyReadAllowed(join(w.bot, "memory.md"), scope, main.folder)).toBe(true);
+    expect(agyReadAllowed(join(w.bot, "worktrees", "w1", "a.ts"), scope, main.folder)).toBe(false);
   });
 
   it("is a coordinating bot's only: Maintainer and a bot that works itself (onRequest) get none", () => {
@@ -154,7 +167,7 @@ describe("the permission answer (agy-acp-protocol.ts)", () => {
       expect(ask(h, { Path: w.preview })).toEqual({ outcome: "selected", optionId: "allow" });
       expect(h.items.some((i) => i.kind === "permission")).toBe(false);
       expect(ask(h, { Path: join(w.project, "src", "main.ts") })).toEqual({ outcome: "selected", optionId: "deny" });
-      expect(h.onReadRefused).toHaveBeenCalledExactlyOnceWith(join(w.project, "src", "main.ts"));
+      expect(h.onReadRefused).toHaveBeenCalledExactlyOnceWith(join(w.project, "src", "main.ts"), 0);
       // No path (or not a string) is refused too.
       expect(ask(h, {})).toEqual({ outcome: "selected", optionId: "deny" });
       expect(ask(h, { Path: ["/x"] })).toEqual({ outcome: "selected", optionId: "deny" });
@@ -193,10 +206,11 @@ describe("a refused read does not end the head's turn silently (agy-acp-head.ts)
     await (head as any).connectTools(cwd, home);
     let pending: ((ok: boolean) => void) | undefined;
     // As AgyAcpProtocol: its items go through the head's protocolItem.
-    const end = (text = "") => { const r = pending; pending = undefined; if (!r) return;
-      (head as any).protocolItem({ kind: "result", ok: true, how: "normal", text, error: "", subtype: "end_turn" }); r(true); };
+    const end = (text = "", ok = true) => { const r = pending; pending = undefined; if (!r) return;
+      (head as any).protocolItem({ kind: "result", ok, how: ok ? "normal" : "error", text, error: ok ? "" : "boom", subtype: ok ? "end_turn" : "error" }); r(ok); };
     (head as any).protocol = { send: (text: string) => { prompts.push(text); return new Promise<boolean>((r) => { pending = r; }); }, interrupt() {}, close() {} };
-    return { head, items, prompts, refused: (path: string) => (head as any).readRefused(path), end: async (text?: string) => { end(text); await settle(); } };
+    return { head, items, prompts, refused: (path: string, said?: number) => (head as any).readRefused(path, said),
+      end: async (text?: string, ok?: boolean) => { end(text, ok); await settle(); } };
   }
 
   it("the turn agy ended on the refusal is sent again, once, saying why and to hand the file to a worker; one result reaches the app", async () => {
@@ -226,6 +240,40 @@ describe("a refused read does not end the head's turn silently (agy-acp-head.ts)
     expect(h.items.filter((i) => i.kind === "result")).toEqual([expect.objectContaining({ text: "Here is my answer anyway." })]);
   });
 
+  it("words said before the refusal (\"let me look at …\") are no reply: the turn is still sent again", async () => {
+    const w = world();
+    const h = await setup(w.scope);
+    h.head.send("what is in src/main.ts?", "u1"); await settle();
+    const opener = "Let me look at src/main.ts.";
+    h.refused(join(w.project, "src", "main.ts"), opener.length);
+    await h.end(opener);
+    expect(h.prompts).toHaveLength(2);
+    expect(h.items.filter((i) => i.kind === "result")).toHaveLength(0);
+    await h.end("A worker is reading it.");
+    expect(h.items.filter((i) => i.kind === "result")).toEqual([expect.objectContaining({ text: "A worker is reading it." })]);
+  });
+
+  it("words after the refusal are its reply: not sent again", async () => {
+    const w = world();
+    const h = await setup(w.scope);
+    h.head.send("hi", "u1"); await settle();
+    const opener = "Let me look.";
+    h.refused(join(w.project, "src", "main.ts"), opener.length);
+    await h.end(`${opener} I cannot open it; a worker will.`);
+    expect(h.prompts).toHaveLength(1);
+    expect(h.items.filter((i) => i.kind === "result")).toHaveLength(1);
+  });
+
+  it("a turn that failed after the refusal is its end, not sent again", async () => {
+    const w = world();
+    const h = await setup(w.scope);
+    h.head.send("hi", "u1"); await settle();
+    h.refused(join(w.project, "src", "main.ts"));
+    await h.end("", false);
+    expect(h.prompts).toHaveLength(1);
+    expect(h.items.filter((i) => i.kind === "result")).toEqual([expect.objectContaining({ ok: false })]);
+  });
+
   it("refused again and again: at most two resends a turn, then its end is the turn's end", async () => {
     const w = world();
     const h = await setup(w.scope);
@@ -239,11 +287,67 @@ describe("a refused read does not end the head's turn silently (agy-acp-head.ts)
     expect(h.prompts).toHaveLength(5);
   });
 
-  it("a refusal outside a turn (or after Stop) sends nothing", async () => {
+  it("a refusal outside a turn (or after Stop) sends nothing, and the next turn does not carry it", async () => {
     const w = world();
     const h = await setup(w.scope);
     h.refused(join(w.project, "src", "main.ts"));
     await settle();
     expect(h.prompts).toHaveLength(0);
+    h.head.send("hi", "u1"); await settle();
+    await h.end();
+    expect(h.prompts).toHaveLength(1);
+    expect(h.items.filter((i) => i.kind === "result")).toHaveLength(1);
+  });
+});
+
+describe("end to end through the real protocol (agy-acp-head.ts startRuntime wiring)", () => {
+  it("agy asks to read a file outside the scope: Botling denies it and sends the turn again saying why; one result", async () => {
+    const w = world();
+    const bin = join(w.root, "bin");
+    mkdirSync(bin); writeFileSync(join(bin, "botling-agy-file-helper"), "");
+    // A stand-in agy on the head's pipes: it answers the start-up requests and holds each prompt for the test.
+    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+    const tree = { spawn: () => ({ pid: 4242, child, gone: () => true,
+      terminate: async () => { queueMicrotask(() => { child.emit("exit", 0, null); child.emit("close", 0, null); }); return { killed: [], forced: false }; } }) };
+    const frames: any[] = [], prompts: any[] = [], items: any[] = [];
+    const out = (m: unknown) => child.stdout.write(JSON.stringify(m) + "\n");
+    let buf = "";
+    child.stdin.on("data", (chunk: Buffer) => {
+      buf += chunk.toString();
+      for (let n = buf.indexOf("\n"); n >= 0; n = buf.indexOf("\n")) {
+        const line = buf.slice(0, n); buf = buf.slice(n + 1);
+        if (!line.trim()) continue;
+        const m = JSON.parse(line); frames.push(m);
+        if (m.method === undefined || m.id === undefined) continue;
+        if (m.method === "initialize") out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.32" } } });
+        else if (m.method === "session/new") out({ jsonrpc: "2.0", id: m.id, result: { sessionId: "s" } });
+        else if (m.method === "session/prompt") prompts.push(m);
+        else out({ jsonrpc: "2.0", id: m.id, result: { configOptions: [{ id: "mode", currentValue: "default" }] } });
+      }
+    });
+    const head = new AgyAcpHead({ command: join(bin, "agy"), cwd: w.project, acpHome: w.home, sessionId: "s0", resume: false, coordinatorScope: w.scope },
+      { onItem(item: any) { items.push(item); }, onExit() {} }, tree as any);
+    heads.push(head);
+    head.start();
+    child.emit("spawn");
+    head.send("what is in src/main.ts?", "u1");
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    const outside = join(w.project, "src", "main.ts");
+    // It says what it will do first: those words are no reply to the user.
+    out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Let me look at src/main.ts." } } } });
+    await vi.waitFor(() => expect(items.some((i) => i.kind === "delta")).toBe(true));
+    out({ jsonrpc: "2.0", id: 900, method: "session/request_permission", params: { sessionId: "s",
+      toolCall: { sessionUpdate: "tool_call", toolCallId: "c1", name: "read_file", kind: "read", status: "pending", rawInput: { Path: outside } },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] } });
+    await vi.waitFor(() => expect(frames.find((f) => f.id === 900 && f.result)?.result.outcome).toEqual({ outcome: "selected", optionId: "deny" }));
+    // agy ends the turn on the refusal, with no reply.
+    out({ jsonrpc: "2.0", id: prompts[0].id, result: { stopReason: "end_turn" } });
+    await vi.waitFor(() => expect(prompts).toHaveLength(2));
+    const text = (prompt: any) => (prompt.params.prompt as { type: string; text?: string }[]).filter((b) => b.type === "text").map((b) => b.text).join("\n");
+    expect(text(prompts[1])).toContain(JSON.stringify(outside));
+    expect(text(prompts[1])).toMatch(/app_handoff/);
+    expect(items.filter((i) => i.kind === "result")).toHaveLength(0);
+    out({ jsonrpc: "2.0", id: prompts[1].id, result: { stopReason: "end_turn" } });
+    await vi.waitFor(() => expect(items.filter((i) => i.kind === "result")).toHaveLength(1));
   });
 });

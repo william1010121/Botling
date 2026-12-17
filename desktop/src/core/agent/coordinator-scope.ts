@@ -83,9 +83,12 @@ export function agyCoordinatorScope(profile: Pick<BotProfile, "id" | "role" | "f
   return { own: ownFiles(profile), reads: [...(config.addDirs ?? [])], skills: [join(home, "config", "skills"), join(home, "antigravity-acp", "brain")] };
 }
 
-/** Whether an Antigravity head may open `path` with read_file (`agyCoordinatorScope`); anything that is not a path is refused. */
+/**
+ * Whether an Antigravity head may open `path` with read_file (`agyCoordinatorScope`). Only an absolute path: agy sends one, and a
+ * relative one (or "~") would be taken as inside the head's own folder. Anything that is not such a path is refused.
+ */
 export function agyReadAllowed(path: unknown, scope: CoordinatorScope, cwd: string): boolean {
-  if (typeof path !== "string" || !path.trim()) return false;
+  if (typeof path !== "string" || !isAbsolute(path)) return false;
   return inOwn(path, scope, cwd) || inAny(path, scope.reads ?? [], cwd, true) || inAny(path, scope.skills ?? [], cwd);
 }
 
