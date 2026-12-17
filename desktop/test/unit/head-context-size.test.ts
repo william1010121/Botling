@@ -124,6 +124,31 @@ describe("Codex head: the result's context is tokenUsage.last.totalTokens of the
   it("none measured yet: no context", () => {
     expect(codex().turn()).not.toHaveProperty("context");
   });
+
+  // CS-03 survivors of the 2026-12-18 mutation batch (.bot/remote-test-logs/head-fresh-150k): the guards on the size itself.
+  it("a usage note with no thread id, a fraction or a numeric string changes nothing; a real 0 is a size", () => {
+    const c = codex();
+    const noThread = JSON.stringify({ method: "thread/tokenUsage/updated", params: { turnId: "t", tokenUsage: { last: breakdown(300_000, 0, 0), total: breakdown(300_000, 0, 0) } } });
+    expect(c.turn(usage(COORD, breakdown(20_000, 0, 10), breakdown(20_000, 0, 10)), noThread,
+      usage(COORD, { ...breakdown(1, 0, 0), totalTokens: 170_000.5 }, breakdown(1, 0, 0)),
+      usage(COORD, { ...breakdown(1, 0, 0), totalTokens: "200000" as unknown as number }, breakdown(1, 0, 0)))).toMatchObject({ context: 20_010 });
+    expect(c.turn(usage(COORD, breakdown(0, 0, 0, 0), breakdown(20_000, 0, 10)))).toMatchObject({ context: 0 });
+  });
+
+  it("a usage note that comes before the coordinator thread is known (no thread id yet) is not its size", () => {
+    const session = new CodexSession(config());
+    session.start();
+    session.receive(JSON.stringify({ id: 1, result: {} }));
+    session.receive(note("thread/tokenUsage/updated", { threadId: null, turnId: "t", tokenUsage: { last: breakdown(300_000, 0, 0), total: breakdown(300_000, 0, 0) } }));
+    session.receive(JSON.stringify({ id: 2, result: { thread: { id: COORD } } }));
+    const start = session.send("message t1").map((o) => o.kind === "write" ? (o as { value: any }).value : null).find((w) => w?.method === "turn/start");
+    session.receive(JSON.stringify({ id: start.id, result: { turn: { id: "t1" } } }));
+    const out = [note("item/completed", { threadId: COORD, turnId: "t1", item: { type: "agentMessage", id: "m1", text: "ok", phase: "final_answer" } }),
+      note("turn/completed", { threadId: COORD, turn: { id: "t1", status: "completed" } })].flatMap((line) => session.receive(line));
+    const done = out.filter((o) => o.kind === "item").map((o) => (o as { item: any }).item).findLast((i) => i.kind === "result");
+    expect(done).toMatchObject({ kind: "result", ok: true });
+    expect(done).not.toHaveProperty("context");
+  });
 });
 
 it("one 150k cap for every head engine", () => {
