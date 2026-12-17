@@ -399,9 +399,16 @@ describe("the rules the v2 text keeps from the legacy one (the fix round after t
     for (const words of ['<choices question="Which database?">', 'multiple="true"', "2 to 12 options", "(a `*` is optional there", '"(Skipped)"', "one Submit"]) expect(skill, words).toContain(words);
   });
 
-  it("the form line keeps the attachments sentence", () => {
+  it("the form line keeps the attachments sentence; a coordinator hands an attachment outside its own files to a worker", () => {
     const reply = section("reply");
-    expect(reply).toContain("Attachments arrive as readable paths.");
+    expect(reply).not.toContain("Attachments arrive as readable paths.");
+    expect(reply).toContain("hand any other (a PDF or document from Finder) to a worker with app_handoff, with its path, to read and report on.");
+    for (const engine of ["codex", "agy"] as const) expect(section("reply", textOf("manager", { engine })), engine).toContain("to a worker with app_handoff, with its path, to read and report on.");
+    // A bot that works itself, and Maintainer, read what is attached.
+    for (const text of [textOf("manager", { delegation: "onRequest" }), textOf("maintainer")]) {
+      expect(section("reply", text)).toContain("Attachments arrive as readable paths.");
+      expect(section("reply", text)).not.toContain("to read and report on");
+    }
   });
 
   it("the report slot line names the artifacts folder neutrally, the same for every bot", () => {

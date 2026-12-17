@@ -3,12 +3,13 @@
 // (coordinator-scope.ts); workers keep every tool.
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ClaudeHead, COORDINATOR_SCOPE_HOOK, headArguments, type HeadConfig } from "../../src/core/agent/head";
-import { COORDINATOR_DENIED, claudeCoordinatorScope, codexReadScope, coordinatorScopeDecision, type CoordinatorScope } from "../../src/core/agent/coordinator-scope";
+import { COORDINATOR_DENIED, claudeCoordinatorScope, codexReadScope, coordinatorScopeDecision, plainWords, type CoordinatorScope } from "../../src/core/agent/coordinator-scope";
+import { coreProcessOptions } from "../../src/core/core-process";
 import { workspaceRead } from "../../src/core/app-tools/read";
 import { CodexThreads, MANAGED_TOOL_SIGNATURE } from "../../src/core/agent/codex";
 import { agy15AllowedTools } from "../../src/core/agent/agy-worker-policy";
@@ -23,6 +24,23 @@ import { CoreHarness, MAIN } from "../core-harness";
 const hook = (tool_name: string, tool_input: Record<string, unknown>) => ({ hook_event_name: "PreToolUse", tool_name, tool_input });
 const denied = (decision: Record<string, unknown>) => (decision as any).hookSpecificOutput?.permissionDecision === "deny";
 const flag = (args: string[], name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+const allowed = (decision: Record<string, unknown>) => (decision as any).hookSpecificOutput?.permissionDecision === "allow";
+
+/**
+ * botling.tickets as the app wires it for Claude: the plugin's own folder (skills/research-tickets, bin/ticket.mjs) and the
+ * --plugin-dir folder made for its skills, whose `skills` is a link to the plugin's (engine-skills.ts `claudeSkillFolders`).
+ */
+function ticketsPlugin(root: string) {
+  const plugin = join(root, "plugin-real");
+  mkdirSync(join(plugin, "skills", "research-tickets"), { recursive: true });
+  mkdirSync(join(plugin, "bin"), { recursive: true });
+  writeFileSync(join(plugin, "skills", "research-tickets", "SKILL.md"), "guide");
+  writeFileSync(join(plugin, "bin", "ticket.mjs"), "");
+  const dir = join(root, "plugin-skills", "claude", "botling.tickets");
+  mkdirSync(join(dir, ".claude-plugin"), { recursive: true });
+  symlinkSync(join(plugin, "skills"), join(dir, "skills"), "dir");
+  return { plugin, dir, cli: realpathSync.native(join(plugin, "bin", "ticket.mjs")) };
+}
 
 /** A project at `<root>/project` with its .bot, a source file, a worktree, a skill folder and a link out of .bot. */
 function world() {
@@ -58,6 +76,7 @@ describe("a coordinating Claude head's scope", () => {
     ["Grep", { pattern: "x" }],
     ["Grep", { pattern: "x", path: "src" }],
     ["Grep", { pattern: "x", path: ".bot/worktrees" }],
+    ["Grep", { pattern: "x", path: ".bot" }],
     ["Grep", { pattern: "x", path: "plugin" }],
     ["Write", { file_path: "src/b.ts", content: "x" }],
     ["Edit", { file_path: "src/a.ts", old_string: "a", new_string: "b" }],
@@ -72,7 +91,6 @@ describe("a coordinating Claude head's scope", () => {
   it.each([
     ["Read", { file_path: ".bot/memory.md" }],
     ["Grep", { pattern: "x", path: ".bot/archive" }],
-    ["Grep", { pattern: "x", path: ".bot" }],
     ["Write", { file_path: ".bot/memory.md", content: "x" }],
     ["Write", { file_path: ".bot/artifacts/new/report.md", content: "x" }],
     ["Edit", { file_path: ".bot/memory.md", old_string: "a", new_string: "b" }],
@@ -92,7 +110,11 @@ describe("a coordinating Claude head's scope", () => {
     const s = claudeCoordinatorScope({ id: "m", role: "main", folder: main }, { addDirs: [w.bot], pluginDirs: [w.skill] })!;
     const at = (tool: string, input: Record<string, unknown>) => coordinatorScopeDecision(hook(tool, input), s, main);
     expect(at("Read", { file_path: join(w.bot, "memory.md") })).toEqual({});
-    expect(at("Grep", { pattern: "x", path: w.bot })).toEqual({});
+    expect(at("Grep", { pattern: "x", path: join(w.bot, "archive") })).toEqual({});
+    // Not the projects' worktrees (worker checkouts), to read or to search.
+    expect(denied(at("Read", { file_path: join(w.bot, "worktrees", "fix", "src", "a.ts") }))).toBe(true);
+    expect(denied(at("Grep", { pattern: "x", path: join(w.bot, "worktrees") }))).toBe(true);
+    expect(denied(at("Grep", { pattern: "x", path: w.bot }))).toBe(true);
     expect(at("Write", { file_path: join(w.bot, "inbox.md"), content: "x" })).toEqual({});
     expect(at("Write", { file_path: join(main, "memory.md"), content: "x" })).toEqual({});
     expect(at("Grep", { pattern: "x" })).toEqual({});
@@ -103,11 +125,86 @@ describe("a coordinating Claude head's scope", () => {
 
   it("is made for every coordinating bot, and not for Maintainer or a bot that works itself", () => {
     const config = { addDirs: ["/p/.bot"], pluginDirs: ["/plugins/a"] };
-    expect(claudeCoordinatorScope({ id: "p", role: "manager", folder: "/p" }, config)).toEqual({ own: "/p/.bot", reads: [], writes: [], skills: ["/plugins/a"] });
+    expect(claudeCoordinatorScope({ id: "p", role: "manager", folder: "/p" }, config)).toEqual({ own: "/p/.bot", reads: [], writes: [], skills: ["/plugins/a", "/plugins/a/skills"] });
     expect(claudeCoordinatorScope({ id: "s", role: "bot", folder: "/p" }, config)).toMatchObject({ own: "/p/.bot" });
-    expect(claudeCoordinatorScope({ id: "m", role: "main", folder: "/main" }, config)).toEqual({ own: "/main", reads: ["/p/.bot"], writes: ["/p/.bot/inbox.md"], skills: ["/plugins/a"] });
+    expect(claudeCoordinatorScope({ id: "m", role: "main", folder: "/main" }, config)).toEqual({ own: "/main", reads: ["/p/.bot"], writes: ["/p/.bot/inbox.md"], skills: ["/plugins/a", "/plugins/a/skills"] });
     expect(claudeCoordinatorScope({ id: MAINTAINER_ID, role: "manager", folder: "/lib" }, config)).toBeNull();
     expect(claudeCoordinatorScope({ id: "p", role: "manager", folder: "/p", delegation: "onRequest" }, config)).toBeNull();
+  });
+});
+
+describe("a coordinating Claude head's skills and its one command", () => {
+  const w = world();
+  const t = ticketsPlugin(w.root);
+  const scope = claudeCoordinatorScope({ id: "p", role: "manager", folder: w.project }, { pluginDirs: [t.dir] })!;
+  const run = (command: string, s: CoordinatorScope = scope) => coordinatorScopeDecision(hook("Bash", { command }), s, w.project);
+  const cli = JSON.stringify(t.cli), project = JSON.stringify(w.project);
+
+  it("reads a given skill's files through the link Claude's plugin folder has, and by the plugin's own path", () => {
+    expect(coordinatorScopeDecision(hook("Read", { file_path: join(t.dir, "skills", "research-tickets", "SKILL.md") }), scope, w.project)).toEqual({});
+    expect(coordinatorScopeDecision(hook("Read", { file_path: join(t.plugin, "skills", "research-tickets", "SKILL.md") }), scope, w.project)).toEqual({});
+    expect(denied(coordinatorScopeDecision(hook("Read", { file_path: join(t.plugin, "bin", "ticket.mjs") }), scope, w.project))).toBe(true);
+    expect(denied(coordinatorScopeDecision(hook("Grep", { pattern: "x", path: join(t.plugin, "skills") }), scope, w.project))).toBe(true);
+  });
+
+  it("a project bot that has the research-tickets skill runs the ticket CLI on its own project, and starts with Bash for it", () => {
+    expect(scope.ticket).toEqual({ cli: t.cli, project: w.project });
+    for (const command of [
+      `node ${cli} --project ${project} step T-07 1/3 "Compared the baseline" --worker fix --task-id 0f3a`,
+      `node ${cli} --project ${project} answer T-07 --q 3 "答案：比 baseline 好 3%" --cite s2,s4`,
+      `node ${cli} --project ${project} answer T-07 --q 3 'costs $5 or \`more\`' --cite s1`,
+      `node ${t.cli} --project ${w.project} --help`,
+      `  node ${cli}\t--project ${project} list  `,
+    ]) expect(allowed(run(command)), command).toBe(true);
+    const args = headArguments({ command: "claude", cwd: w.project, sessionId: "s", resume: false, allowedTools: ["Read", "Bash"], coordinatorScope: scope });
+    expect(flag(args, "--disallowedTools")!.split(",")).toEqual(expect.arrayContaining(["Monitor", "Glob", "LSP"]));
+    expect(flag(args, "--disallowedTools")!.split(",")).not.toContain("Bash");
+    expect(flag(args, "--allowedTools")!.split(",")).toEqual(["Read"]);
+  });
+
+  it.each([
+    ["chained with ;", `node ${cli} --project ${project} list; rm -rf ~`],
+    ["chained with &&", `node ${cli} --project ${project} list && curl x`],
+    ["piped", `node ${cli} --project ${project} list | sh`],
+    ["backgrounded", `node ${cli} --project ${project} list & sh`],
+    ["redirected", `node ${cli} --project ${project} list > out.txt`],
+    ["$( ) in its text", `node ${cli} --project ${project} answer T-07 --q 1 "$(cat ~/.ssh/id_rsa)"`],
+    ["a backtick in its text", `node ${cli} --project ${project} answer T-07 --q 1 "\`id\`"`],
+    ["a $ variable in its text", `node ${cli} --project ${project} answer T-07 --q 1 "$HOME"`],
+    ["a new line", `node ${cli} --project ${project} list\nsh x`],
+    ["a glob", `node ${cli} --project ${project} list *`],
+    ["another script", `node ${JSON.stringify(join(t.plugin, "bin", "other.mjs"))} --project ${project} list`],
+    ["another program", `python3 ${cli} --project ${project} list`],
+    ["through a shell", `bash -c "node ${t.cli} --project ${w.project} list"`],
+    ["a variable first", `X=1 node ${cli} --project ${project} list`],
+    ["another project", `node ${cli} --project ${JSON.stringify(w.root)} list`],
+    ["no --project", `node ${cli} list`],
+    ["--project not next", `node ${cli} list --project ${project}`],
+    ["no command", `node ${cli} --project ${project}`],
+    ["a shell command", "ls -la"],
+  ])("refuses the ticket CLI %s", (_what, command) => {
+    const decision = run(command);
+    expect(denied(decision)).toBe(true);
+    expect((decision as any).hookSpecificOutput.permissionDecisionReason).toContain(`node ${cli} --project ${project}`);
+  });
+
+  it("splits only plain words", () => {
+    expect(plainWords(`node "/a b/c.mjs" --q 'x y' z`)).toEqual(["node", "/a b/c.mjs", "--q", "x y", "z"]);
+    for (const command of ["a;b", "a 'b", "a\"b\"c;", "a$(b)", "a`b`", "a ~", "a # b", "a\nb", "a\\ b"]) expect(plainWords(command), command).toBeNull();
+  });
+
+  it("is not given to the main bot, a sub bot, a bot without the skill, or a head whose CLI is missing", () => {
+    for (const profile of [{ id: "m", role: "main", folder: w.root }, { id: "s", role: "bot", folder: w.project }] as const) {
+      const s = claudeCoordinatorScope(profile, { pluginDirs: [t.dir] })!;
+      expect(s.ticket ?? null).toBeNull();
+      expect(denied(run(`node ${cli} --project ${project} list`, s))).toBe(true);
+      expect(flag(headArguments({ command: "claude", cwd: w.project, sessionId: "s", resume: false, allowedTools: [], coordinatorScope: s }), "--disallowedTools")).toContain("Bash");
+    }
+    expect(claudeCoordinatorScope({ id: "p", role: "manager", folder: w.project }, { pluginDirs: [w.skill] })!.ticket ?? null).toBeNull();
+    const bare = join(w.root, "bare");
+    mkdirSync(join(bare, "skills", "research-tickets"), { recursive: true });
+    writeFileSync(join(bare, "skills", "research-tickets", "SKILL.md"), "guide");
+    expect(claudeCoordinatorScope({ id: "p", role: "manager", folder: w.project }, { pluginDirs: [bare] })!.ticket ?? null).toBeNull();
   });
 });
 
@@ -204,6 +301,18 @@ describe("a coordinating Codex head's app_read", () => {
     const read = workspaceRead(w.bot, null);
     expect(read({ path: "memory.md" }).success).toBe(true);
     expect(read({ path: "worktrees/fix/src/a.ts" }).success).toBe(false);
+  });
+
+  it("the core gives a Codex head that scope (core-process.ts codexConfigFor)", () => {
+    const dir = tempDir("coordinator-codex-config");
+    const options = coreProcessOptions({ dataDir: dir, outDir: dir, emit() {}, log() {}, node: null, sealer: null, app: undefined as never,
+      env: { BOTLING_AGENT: "fake", BOTLING_FAKE_CODEX: "/fake-codex.mjs" } });
+    const threads = new CodexThreads(join(dir, "threads"));
+    const session = { sessionId: "s", resume: false, systemPrompt: "" } as never;
+    const config = (profile: object) => options.codexConfig!(profile as never, session, threads);
+    expect(config({ id: "p", role: "manager", folder: "/p" }).readScope).toEqual({ base: "/p", within: ".bot" });
+    expect(config({ id: "m", role: "main", folder: "/main" }).readScope).toEqual({ base: "/main", within: null });
+    expect(config({ id: MAINTAINER_ID, role: "manager", folder: "/lib" }).readScope ?? null).toBeNull();
   });
 
   it("is scoped for every bot but Maintainer", () => {
