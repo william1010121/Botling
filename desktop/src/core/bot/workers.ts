@@ -141,10 +141,10 @@ export class BotWorkers {
     return { botId: this.owner.profile.id, engine: this.engine, sessionId: this.session.sessionId, folder: this.commandFolder, kind: hostKind(this.engine) };
   }
 
-  /** What the registry (and C1) reads of one of its subagents, whichever head holds it. */
   /** The engines this bot's heads run on. */
   get headEngines(): Engine[] { return [...this.headsSettings.engines]; }
 
+  /** What the registry (and C1) reads of one of its subagents, whichever head holds it. */
   agentFacts(nativeId: string): { status: SubagentRecord["status"]; steps: StepRecord[]; result: string; execution: SubagentRecord["execution"] | null; agentID: string | null; background: boolean } | null {
     for (const bot of this.members) {
       const found = bot.subagents.get(nativeId);
