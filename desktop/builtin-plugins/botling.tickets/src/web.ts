@@ -2,6 +2,7 @@ import type { TicketWorkerCapacity } from "../../../plugin-sdk/research-tickets"
 import type { Origin, Ticket } from "./store";
 import { TEXT_LIMIT, TITLE_LIMIT, TYPES, VIEW, sectionLabel, shownTitle, ticketState } from "./model";
 import { menus } from "./menu";
+import { isComposingEnter } from "../../../plugin-sdk/ime";
 import { type Place, foldMemory, placeMemory, progressMemory } from "./memory";
 import { tickProgress } from "./progress";
 import { liveView } from "./live-view";
@@ -321,7 +322,7 @@ export function activate(ccb: Ccb) {
         else field.focus();
       }
       field.onkeydown = event => {
-        if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
+        if (event.key === "Enter" && !isComposingEnter(event)) {
           event.preventDefault();
           save();
         }
@@ -343,7 +344,7 @@ export function activate(ccb: Ccb) {
         else field.focus();
       }
       field.onkeydown = event => {
-        if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
+        if (event.key === "Enter" && !isComposingEnter(event)) {
           event.preventDefault();
           save();
         }
@@ -734,7 +735,7 @@ export function activate(ccb: Ccb) {
     };
     input.oninput = () => { drafts.set(selected, { ...draft(), text: input.value }); resizeInput(); };
     input.onkeydown = event => {
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+      if (event.key === "Enter" && !event.shiftKey && !isComposingEnter(event)) {
         event.preventDefault();
         void submit(!!current() && !!draft().fork);
       }

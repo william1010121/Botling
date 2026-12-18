@@ -39,6 +39,8 @@ const adoptedTokens = {
   "--orange-line": { dark: "#6B4A1F", light: "#E8C79A" }, "--orange-text": { dark: "#F7C27F", light: "#9A5B00" },
   // Text on an --orange fill (696cc026): set in the shell's own stylesheet, dark on the dark look, white on the light look.
   "--on-orange": { dark: "#1A1206", light: "#fff" },
+  // The Resource dispatch tab's Antigravity marks (6ca56eb10, renderer/styles/09-dispatch-tab.css), beside --claude and --codex.
+  "--agy": { dark: "#8B7CF6", light: "#8B7CF6" },
 };
 // Shared tokens adopted by Chat after the original palette.
 const chatAdoptedTokens: Record<string, { dark: string; light: string }> = {
