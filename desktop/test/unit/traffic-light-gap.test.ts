@@ -29,8 +29,22 @@ const FOLDED_STRIP_WIDTH = 56;
 const css = readStylesCss().replace(/\/\*[\s\S]*?\*\//g, "").replace(/@import[^;]*;/g, "");
 interface Rule { selector: string; order: number; body: string }
 const rules: Rule[] = [];
+/** A selector list cut at its top-level commas only: `.a :is(b, [c]):focus` is one selector, not two broken halves. */
+function selectorList(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "(" || ch === "[") depth++;
+    else if (ch === ")" || ch === "]") depth--;
+    else if (ch === "," && depth === 0) { parts.push(text.slice(start, i)); start = i + 1; }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
 for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-  for (const selector of match[1]!.split(",").map((s) => s.trim().replace(/\s+/g, " "))) if (selector && !selector.includes("@")) rules.push({ selector, order: rules.length, body: match[2]! });
+  for (const selector of selectorList(match[1]!).map((s) => s.trim().replace(/\s+/g, " "))) if (selector && !selector.includes("@")) rules.push({ selector, order: rules.length, body: match[2]! });
 }
 const declarations = (body: string) => [...body.matchAll(/([\w-]+)\s*:\s*([^;]+)(?:;|$)/g)].map((m) => [m[1]!, m[2]!.trim()] as const);
 /** Selector specificity as one number (ids, then classes / attributes / pseudo-classes, then types); :where() counts nothing, :not() / :is() / :has() their argument. */

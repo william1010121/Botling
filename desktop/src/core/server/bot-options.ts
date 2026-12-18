@@ -158,8 +158,10 @@ export class CoreBotOptions {
         ...externalMcpStamp(readSettings(Layout.settings(this.host.options.dataDir)), profile, { pluginMcp: pluginMcpServers(agentContributions(this.host.plugins.registry).claude) }),
       ],
       launch: () => launchSettings(readSettings(Layout.settings(this.host.options.dataDir))),
-      // (Asked while the bots are made, before the conversations exist.)
-      archiveSpeakerName: (id) => botName(this.host.bot(id)?.profile.name ?? "") || null,
+      // (Asked while the bots are made, before the conversations exist: a guest's `Bot` may not be made yet, and `bot(id)`
+      // throws for that, which took the whole core down at start. The profile list is complete by then; an unknown id is
+      // a removed bot, named "Guest bot" by the archive.)
+      archiveSpeakerName: (id) => botName(this.host.profiles.find((candidate) => candidate.id === id)?.name ?? "") || null,
       guest: () => this.host.conversations?.speakers.get(profile.id) ?? null,
       callIns: () => this.host.conversations?.callIns(profile.id) ?? [],
       answeringIn: () => this.host.conversations?.answeringIn(profile.id) ?? null,

@@ -83,8 +83,11 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
     };
     for (const [type, scope] of Object.entries(added)) expect(COMMAND_SCOPES[type as keyof typeof COMMAND_SCOPES], type).toBe(scope);
     const rest = Object.entries(COMMAND_SCOPES).filter(([type]) => !(PLUGIN_COMMANDS as readonly string[]).includes(type) && !Object.hasOwn(added, type)).map(([type, scope]) => `${type}:${scope}`).sort();
-    expect(rest).toHaveLength(103);
-    expect(createHash("sha256").update(rest.join("\n")).digest("hex")).toBe("5e41530bd70674a9b77a53a08ff7dbe6abc3644d6c3e757b0c8601894711a291");
+    // 2a93ac895 (sub-bots phase 2) removed `agent.group` (manage) with the sub-bot runtime; nothing else moved (the base's 103
+    // without it hash to the value below).
+    expect(Object.hasOwn(COMMAND_SCOPES, "agent.group")).toBe(false);
+    expect(rest).toHaveLength(102);
+    expect(createHash("sha256").update(rest.join("\n")).digest("hex")).toBe("e22dd860d8f501b8c8023a55aedabd817eb2c0ca16dec094209a809d381b88fc");
     // The `reply` list read as words, so a diff is readable: the old reply commands plus exactly the four.
     const reply = Object.entries(COMMAND_SCOPES).filter(([, scope]) => scope === "reply").map(([type]) => type).sort();
     expect(reply).toEqual([
