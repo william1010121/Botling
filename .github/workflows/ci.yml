@@ -7,8 +7,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Nightly: the full seed and crash-run counts, the Windows job (which pull requests skip, see the desktop job) and the Playwright
-  # e2e suite (the e2e job runs on schedule and manual runs only).
+  # Nightly: the full seed and crash-run counts and the Playwright e2e suite (the e2e job runs on schedule and manual runs only).
   schedule:
     - cron: "30 18 * * *"
   workflow_dispatch:
@@ -61,27 +60,20 @@ jobs:
     name: Electron 2 checks (${{ matrix.os }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     # The unit suite is split with vitest --shard (see the matrix). Before the split it took about 9 minutes on Ubuntu
-    # (4 workers) and over 35 on macOS and Windows (2 workers): 40 cut the macOS job off before its summary was printed
+    # (4 workers) and over 35 on macOS (2 workers): 40 cut the macOS job off before its summary was printed
     # (every run since 2026-11-16). A shard is a quarter (macOS) or half (Ubuntu) of that plus the install and, on shard 1,
-    # the checks and the typecheck, so 30 minutes is a wide margin. Windows is not split and keeps its 80.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 80 || 30 }}
-    # Windows is reported but does not block yet: ~40 test files still assume POSIX paths or spawn
-    # behaviour (tracked for 2.1.0). Remove this line when the Windows job is green.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    # the checks and the typecheck, so 30 minutes is a wide margin. (The Windows job was removed from CI, user decision 2026-12-18.)
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        # Windows runs on main and nightly only (it does not block merges); pull requests run macOS and Ubuntu.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["macos-26", "ubuntu-latest"]') || fromJSON('["macos-26", "ubuntu-latest", "windows-latest"]') }}
-        # Unit-test shards: macOS 4, Ubuntu 2, Windows 1 (not split, DEC-13). The count per OS is in the unit step; keep it in
+        os: [macos-26, ubuntu-latest]
+        # Unit-test shards: macOS 4, Ubuntu 2. The count per OS is in the unit step; keep it in
         # step with the exclude list. Shard 1 also carries the checks that run once per OS (see the `matrix.shard == 1` steps).
         shard: [1, 2, 3, 4]
         exclude:
           - { os: ubuntu-latest, shard: 3 }
           - { os: ubuntu-latest, shard: 4 }
-          - { os: windows-latest, shard: 2 }
-          - { os: windows-latest, shard: 3 }
-          - { os: windows-latest, shard: 4 }
     # Seeded property and crash loops: pull requests run fewer (the first seeds); main, nightly and manual runs keep the
     # tests' own full counts, written out here because an empty value would not mean "default" for every knob.
     env:
@@ -92,7 +84,7 @@ jobs:
       V3_LOG_PROPERTY_RUNS: ${{ github.event_name == 'pull_request' && '10' || '30' }}
       # M7-11b swap-outbox property: 2,000 on pull requests and always on macOS (about 50 s on Linux; the macOS runner is several
       # times slower and 10,000 timed out there on push, run 44387426297; 2,000 is still past the D49 seed 20262478, run 1,363).
-      # Main and nightly keep 10,000 on Ubuntu and Windows. A job-level env has no `runner` context, so this reads matrix.os.
+      # Main and nightly keep 10,000 on Ubuntu. A job-level env has no `runner` context, so this reads matrix.os.
       SWAP_OUTBOX_RUNS: ${{ (github.event_name == 'pull_request' || startsWith(matrix.os, 'macos')) && '2000' || '10000' }}
     defaults:
       run:
@@ -142,13 +134,13 @@ jobs:
         if: ${{ !cancelled() && matrix.shard == 1 }}
         env:
           NODE_OPTIONS: --max-old-space-size=6144
-      # vitest --shard=<index>/<count> (1-based, vitest 4.1.x) splits the test files between the matrix jobs; Windows runs them all.
+      # vitest --shard=<index>/<count> (1-based, vitest 4.1.x) splits the test files between the matrix jobs.
       # Ubuntu runners have 4 vCPUs: 4 test workers there (vitest.config.mts keeps 2 elsewhere).
       - name: Unit tests (shard ${{ matrix.shard }})
         if: ${{ !cancelled() }}
         shell: bash
         env:
-          SHARD_COUNT: ${{ matrix.os == 'macos-26' && 4 || (matrix.os == 'ubuntu-latest' && 2 || 1) }}
+          SHARD_COUNT: ${{ matrix.os == 'macos-26' && 4 || 2 }}
           MAX_WORKERS: ${{ matrix.os == 'ubuntu-latest' && 4 || 2 }}
         run: npm run test:unit -- --maxWorkers="$MAX_WORKERS" --shard="${{ matrix.shard }}/$SHARD_COUNT"
 
