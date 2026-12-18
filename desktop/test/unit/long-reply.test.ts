@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveFoldPx, shouldFoldHeight } from "../../../Web/src/long-reply";
 import { messageElement } from "../../../Web/src/messages";
 import type { MessageView } from "../../../Web/src/types";
@@ -125,6 +125,25 @@ describe("long replies (DOM folding)", () => {
     again.querySelector<HTMLButtonElement>(".long-reply-toggle")!.click();
     expect(again.querySelector(".long-reply")!.classList.contains("collapsed")).toBe(true);
     expect(again.querySelector<HTMLButtonElement>(".long-reply-toggle")!.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("reads the fold height's style only for a reply with a measured height", async () => {
+    const styles = vi.spyOn(window, "getComputedStyle");
+    try {
+      const unmeasured = messageElement(message({ id: "zero-1", text: long }), {});
+      document.body.append(unmeasured);
+      await nextFrame();
+      expect(styles).not.toHaveBeenCalled();
+      expect(unmeasured.querySelector(".long-reply")).toBeNull();
+      expect(unmeasured.querySelector<HTMLButtonElement>(".long-reply-toggle")!.hidden).toBe(true);
+
+      const measured = messageElement(message({ id: "zero-2", text: long }), {});
+      document.body.append(measured);
+      setScrollHeight(measured.querySelector(".long-reply-wrap")!, 352);
+      await nextFrame();
+      expect(styles).toHaveBeenCalled();
+      expect(measured.querySelector(".long-reply.collapsed")).not.toBeNull();
+    } finally { styles.mockRestore(); }
   });
 
   it("never folds user messages or notices", async () => {
