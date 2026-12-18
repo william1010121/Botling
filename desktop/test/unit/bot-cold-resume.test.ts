@@ -908,10 +908,10 @@ describe("Codex and Antigravity: a new session after idle, the same rule as Clau
   });
 });
 
-// app_archive_search (archive-search.test.ts): every head is pointed to it where its wake briefing names the archive.
+// The wake briefing names how to search the archive (archive-search.test.ts): Grep for a Claude head, app_archive_search for the others.
 describe("a head's wake briefing and launch", () => {
   for (const engine of ["claude", "codex", "agy"] as const) {
-    it(`${engine}: a wake after a cold cache names app_archive_search and says it slept`, async () => {
+    it(`${engine}: a wake after a cold cache names how to search the archive and says it slept`, async () => {
       const r = rig(engine);
       await answered(r, "the first words");
       fixture.heads[0].running = false;
@@ -921,8 +921,9 @@ describe("a head's wake briefing and launch", () => {
       r.b.send("after an hour");
       await waitFor("the next head", () => fixture.heads[1]?.sent.length === 1);
       const first = fixture.heads[1].sent[0] as string;
-      expect(first).toContain("You were asleep since; for anything older, search your chat archive");
-      expect(first).toContain("with app_archive_search");
+      expect(first).toContain("You were asleep since; for anything older, ");
+      expect(first).toContain(engine === "claude" ? "Grep your chat archive's month files" : "search your chat archive");
+      expect(first.includes("with app_archive_search")).toBe(engine !== "claude");
     });
   }
 

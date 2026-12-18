@@ -184,9 +184,9 @@ const WORK_RELAY = `Messages starting "${RELAY_PREFIX.trim()}" are work the main
 
 // ---------------------------------------------------------------- state
 const STATE_MEMORY = `Your memory file (named in <bot>) has four sections with these headings, in this order, because the app reads them: ${MEMORY_SECTIONS.map((section) => `"## ${section.heading}"${section.rule ? ` (${section.rule})` : ""}`).join(", ")}. Leave an empty section empty, keep the file under 150 lines, and compress old parts when it grows.`;
-const STATE_ARCHIVE = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; search it with app_archive_search (or Grep) when you need something older than memory, and read only what you need.";
-const STATE_ARCHIVE_DELEGATED = "Your wake note includes memory and recent chat. Every message of this chat is in your archive (one file a month, starting \"[date time] Who:\"); search it with app_archive_search when you need something older, and delegate memory updates to a worker.";
-const STATE_ARCHIVE_DIRECT = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; search it with app_archive_search when looking further back than memory, and read only what you need.";
+const STATE_ARCHIVE = "Every message of this chat is in your archive (named in <bot>), one YYYY-MM.md file a month, each message starting \"[date time] Who:\"; Grep it when you need something older than memory, and Read only the lines around a match.";
+const STATE_ARCHIVE_DELEGATED = "Your wake note includes memory and recent chat. Every message of this chat is in your archive (one file a month, starting \"[date time] Who:\"); grep it with app_archive_search when you need something older, and delegate memory updates to a worker.";
+const STATE_ARCHIVE_DIRECT = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; grep it with app_archive_search when looking further back than memory, and read only the lines around a match.";
 const STATE_NOTE = "The user's Note for you: read it with the app_note_* tools when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
 const STATE_NOTE_DIRECT = "The user's Note for you (named in <bot>): read it with read_file when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
 const STATE_NOTE_FILE = "The user's Note for you (named in <bot>): read the Note file directly when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
@@ -391,9 +391,10 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.work-relay", section: "work", when: whenKind(["projectHead", "ownBot"]), text: () => WORK_RELAY },
   { id: "v2.state-memory", section: "state", text: () => STATE_MEMORY },
   { id: "v2.state-follow", section: "state", when: whenKind(["projectHead", "ownBot"]), text: () => `The main bot follows you through "${MEMORY_SECTIONS[0].heading}" and "${waitingOn}", so keep those two current.` },
-  { id: "v2.state-archive", section: "state", when: (ctx) => isClaude(ctx), text: () => STATE_ARCHIVE },
+  { id: "v2.state-archive", section: "state", when: (ctx) => isClaude(ctx), text: () => STATE_ARCHIVE,
+    why: "User decision 2026-12-18: a Claude head Greps its archive's month files itself; it is not given app_archive_search." },
   { id: "v2.state-archive-delegated", section: "state", when: (ctx) => (isCodex(ctx) || agyWorkers(ctx)), text: () => STATE_ARCHIVE_DELEGATED,
-    why: "M7 / L-023: Codex and Antigravity coordinators have no local Grep/file tools; memory and recent chat arrive in the wake note, the archive is searched with app_archive_search (every head has it), and memory updates are delegated to workers." },
+    why: "M7 / L-023: Codex and Antigravity coordinators have no local Grep/file tools; memory and recent chat arrive in the wake note, the archive is grepped with app_archive_search (the heads with no Grep of their own have it), and memory updates are delegated to workers." },
   { id: "v2.state-archive-direct", section: "state", when: (ctx) => agyDirect(ctx), text: () => STATE_ARCHIVE_DIRECT,
     why: "M7 / L-023: Antigravity direct MCP mode has no Grep tool or app workers; its bridge lists app_archive_search (agy-mcp.ts)." },
   { id: "v2.state-note", section: "state",

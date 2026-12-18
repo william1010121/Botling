@@ -2,7 +2,7 @@
 // `ReactionContext` (Bot.swift, MessageReactions.swift) so a 2.0 bot hears what a 1.x bot hears:
 // - the wake-up's recent lines (`Bot.recentChat`): a new session remembers nothing but memory.md;
 // - the chat archive, one markdown file a month (`Bot.archiveEntry`, `Bot.archive`), which a head
-//   searches with app_archive_search (app-tools/archive-search.ts);
+//   Greps (Claude) or searches with app_archive_search (Codex, Antigravity; app-tools/archive-search.ts);
 // - reactions (`ReactionContext.intro` once a session, then `update` with what changed).
 // test/unit/prompts.test.ts compares these with strings the Swift code wrote.
 import { messageIdNote, reactionsChangedNote, reactionsIntroNote, historicalChatNote, recentChatNote, subagentUnsaid } from "./prompt-arch/notes";
@@ -111,7 +111,7 @@ function groupOptions(questions: Question[]): string {
  * `tail`: keep only the last this many characters of the lines (a Codex or Antigravity wake's history), so the note's own words
  * before them are never cut.
  */
-export function recentChat(records: ChatRecord[], options: Clock & { archive: string | null; leavingOut?: string | null; head?: "claude" | "codex" | "agy" | null; tail?: number }): string {
+export function recentChat(records: ChatRecord[], options: Clock & { archive: string | null; leavingOut?: string | null; head?: "claude" | "codex" | "agy" | null; tail?: number; grep?: boolean }): string {
   const lines = records.filter((record) => record.id !== options.leavingOut).slice(-RECENT_LINES).flatMap((record) => {
     let text = trimmed(record.text);
     if (characterCount(text) > RECENT_LINE_LENGTH) text = `${characterPrefix(text, RECENT_LINE_LENGTH)}…`;
@@ -131,7 +131,7 @@ export function recentChat(records: ChatRecord[], options: Clock & { archive: st
   if (!lines.length) return "";
   const all = lines.join("\n");
   const history = options.tail === undefined ? all : [...all].slice(-options.tail).join("");
-  return options.archive ? recentChatNote(options.archive, history) : historicalChatNote(history);
+  return options.archive ? recentChatNote(options.archive, history, options.grep) : historicalChatNote(history);
 }
 
 /** `Bot.archiveEntry`: "[2026-10-20 13:16] User: …", with files and options; nil for a blank line. */

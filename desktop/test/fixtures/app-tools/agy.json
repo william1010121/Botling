@@ -286,49 +286,24 @@
  },
  {
   "name": "app_archive_search",
-  "description": "Search your chat archive: every message of this chat, older than your memory and the recent chat you were given. query: one or more words or phrasings, a message matching any of them counts (case does not matter); since, until and who narrow it. Or recent: the last N messages. Returns whole messages as the archive has them (\"[date time] Who: text\"), newest first (recent: oldest first), about 24 KB at most; cut says what was left out. The message you are answering now is not in it.",
+  "description": "Grep your chat archive: every message of this chat, one Markdown file a month, each message starting \"[date time] Who:\". pattern is literal text by default, case-insensitive; regex: true reads it as a JavaScript regular expression. Returns the matching lines as \"YYYY-MM.md:LINE: text\", newest month first and top-down within a month, at most 80 lines of up to 300 characters; a last line says when more matched. The message you are answering now is left out.",
   "inputSchema": {
    "type": "object",
    "properties": {
-    "query": {
-     "type": "array",
-     "items": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-     },
-     "minItems": 1,
-     "maxItems": 10,
-     "description": "Words or phrasings to find; give several ways it may have been said (other words, both languages, an id or commit sha)."
-    },
-    "since": {
+    "pattern": {
      "type": "string",
-     "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2})?$",
-     "description": "Only from this date on: YYYY-MM-DD or YYYY-MM-DD HH:MM (local time)."
+     "minLength": 1,
+     "maxLength": 200,
+     "description": "The text to find, or a regular expression with regex: true."
     },
-    "until": {
-     "type": "string",
-     "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2})?$",
-     "description": "Only up to this date, that day included: YYYY-MM-DD, or YYYY-MM-DD HH:MM."
-    },
-    "who": {
-     "type": "string",
-     "maxLength": 100,
-     "description": "Only messages whose speaker starts with this: User, You, App notice, or a bot's name (case does not matter)."
-    },
-    "limit": {
-     "type": "integer",
-     "minimum": 1,
-     "maximum": 50,
-     "description": "At most this many messages (default 10)."
-    },
-    "recent": {
-     "type": "integer",
-     "minimum": 1,
-     "maximum": 50,
-     "description": "Instead of query: the last this many messages (who, since and until still apply)."
+    "regex": {
+     "type": "boolean",
+     "description": "Read pattern as a regular expression (default false)."
     }
    },
+   "required": [
+    "pattern"
+   ],
    "additionalProperties": false
   }
  },

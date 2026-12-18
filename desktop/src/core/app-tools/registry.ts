@@ -1,6 +1,6 @@
 // The app tools, defined once (provider-layer plan 4.1). A coordinator steers its workers and the app through these
 // tools: app_handoff, app_send_message, app_cancel_task, the report tools (app_task_checkpoint, app_reconcile_report),
-// routines (app_routines, every engine), monitors and app_archive_search (every head searches its own chat archive).
+// routines (app_routines, every engine), monitors and app_archive_search (a grep of the chat archive for the Codex and Antigravity heads; a Claude head Greps it itself).
 // A worker gets one tool of its own, app_notify_owner (`workerAppTools`): a note to the bot that
 // started it while it keeps working. Coordinators and workers alike get the browser tools and html_preview (a worker's form
 // names no html_render); the Note tools (app_note_*) go to every coordinator, their three read tools to workers too. Each engine gets them over its own transport: Claude's in-process MCP server (head.ts
@@ -44,7 +44,7 @@ export interface AppToolOptions {
 
 import { EFFORT_LEVELS } from "../../contract/efforts";
 import { APP_READ_PAGE_LIMIT, APP_READ_PATH_LIMIT } from "./read";
-import { ARCHIVE_MAX_LIMIT, ARCHIVE_OUTPUT_BYTES, ARCHIVE_SEARCH_TOOL } from "./archive-search";
+import { ARCHIVE_LINE_CHARS, ARCHIVE_MAX_LINES, ARCHIVE_PATTERN_LENGTH, ARCHIVE_SEARCH_TOOL } from "./archive-search";
 
 const text = { type: "string" };
 const run = { type: "integer", minimum: 1 };
@@ -126,10 +126,8 @@ const PARAMS = {
   op: () => text,
   clear: () => ({ type: "boolean" }),
   // app_archive_search's own (its form's `schemas` give each one's words).
-  since: () => text,
-  until: () => text,
-  who: () => text,
-  recent: () => run,
+  pattern: () => text,
+  regex: () => ({ type: "boolean" }),
 } satisfies Record<string, (options: AppToolOptions & { provider?: AppToolProvider }) => JsonSchema>;
 type ParamName = keyof typeof PARAMS;
 
@@ -242,28 +240,23 @@ export const HANDOFF_DEFAULTS = "Omit engine, model and effort to use the user's
 export const HANDOFF_RECEIPT = "The receipt names the model and effort used; usesDefault false means the worker left the user's defaults " +
   "(engine, model or effort), and default and defaultNote name the default it left. ";
 /**
- * app_archive_search (archive-search.ts): every head, every engine, the same words. It reads only the calling bot's own
- * archive, so it has no path parameter; a Codex coordinator's app_read stops at 1 MiB and agy reads by line range.
+ * app_archive_search (archive-search.ts): a plain grep of the calling head's own chat archive, for the heads with no Grep of
+ * their own (Codex, Antigravity; user decision 2026-12-18). A Claude head Greps its archive folder itself. No path parameter.
  */
 const archiveSearchForm: ToolForm = {
-  description: "Search your chat archive: every message of this chat, older than your memory and the recent chat you were given. " +
-    "query: one or more words or phrasings, a message matching any of them counts (case does not matter); since, until and who narrow it. " +
-    "Or recent: the last N messages. Returns whole messages as the archive has them (\"[date time] Who: text\"), newest first " +
-    `(recent: oldest first), about ${ARCHIVE_OUTPUT_BYTES / 1024} KB at most; cut says what was left out. The message you are answering now is not in it.`,
-  params: ["query", "since", "until", "who", "limit", "recent"],
+  description: "Grep your chat archive: every message of this chat, one Markdown file a month, each message starting \"[date time] Who:\". " +
+    "pattern is literal text by default, case-insensitive; regex: true reads it as a JavaScript regular expression. " +
+    `Returns the matching lines as "YYYY-MM.md:LINE: text", newest month first and top-down within a month, at most ${ARCHIVE_MAX_LINES} lines ` +
+    `of up to ${ARCHIVE_LINE_CHARS} characters; a last line says when more matched. The message you are answering now is left out.`,
+  params: ["pattern", "regex"], required: ["pattern"],
   schemas: {
-    query: { type: "array", items: { type: "string", minLength: 1, maxLength: 200 }, minItems: 1, maxItems: 10,
-      description: "Words or phrasings to find; give several ways it may have been said (other words, both languages, an id or commit sha)." },
-    since: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2})?$", description: "Only from this date on: YYYY-MM-DD or YYYY-MM-DD HH:MM (local time)." },
-    until: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2})?$", description: "Only up to this date, that day included: YYYY-MM-DD, or YYYY-MM-DD HH:MM." },
-    who: { type: "string", maxLength: 100, description: "Only messages whose speaker starts with this: User, You, App notice, or a bot's name (case does not matter)." },
-    limit: { type: "integer", minimum: 1, maximum: ARCHIVE_MAX_LIMIT, description: "At most this many messages (default 10)." },
-    recent: { type: "integer", minimum: 1, maximum: ARCHIVE_MAX_LIMIT, description: "Instead of query: the last this many messages (who, since and until still apply)." },
+    pattern: { type: "string", minLength: 1, maxLength: ARCHIVE_PATTERN_LENGTH, description: "The text to find, or a regular expression with regex: true." },
+    regex: { type: "boolean", description: "Read pattern as a regular expression (default false)." },
   },
 };
 
 const APP_TOOLS: readonly AppToolDef[] = [
-  { name: ARCHIVE_SEARCH_TOOL, forms: { claude: archiveSearchForm, codex: archiveSearchForm, agy: archiveSearchForm } },
+  { name: ARCHIVE_SEARCH_TOOL, forms: { codex: archiveSearchForm, agy: archiveSearchForm } },
   { name: "app_read", forms: { codex: {
     description: "Read a UTF-8 text file or list one level of a directory among this bot's own files: its .bot folder (memory, archive, attachments, artifacts, workers' logs; not .bot/worktrees), or the main bot's and Maintainer's own folder. Files up to 1 MiB return at most 4096 Unicode characters per call. Directory entries are capped at 100 and may be truncated. Paths must stay there after resolving symlinks. Secret-like names are blocked.",
     params: ["path", "offset", "limit"], required: ["path"],
@@ -455,11 +448,16 @@ function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
 const PROVIDER_TOOLS: Record<AppToolProvider, readonly AppToolName[]> = {
   claude: [
     "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default",
-    "app_component_usage", ARCHIVE_SEARCH_TOOL, ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS,
+    "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS,
   ],
   agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default", "app_component_usage", ARCHIVE_SEARCH_TOOL, ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
   codex: ["app_read", ARCHIVE_SEARCH_TOOL, "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_worker_default", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
 };
+
+/** Whether a provider's head Greps its chat archive itself: app_archive_search is only for the heads with no Grep of their own. */
+export function grepsArchive(provider: AppToolProvider): boolean {
+  return !PROVIDER_TOOLS[provider].includes(ARCHIVE_SEARCH_TOOL);
+}
 
 /** Check the coordinator inventory without building the tool schemas on every chat update. */
 export function supportsHtmlReplies(provider: AppToolProvider): boolean {

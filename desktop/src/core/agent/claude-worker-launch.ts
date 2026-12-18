@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { EFFORTS_BY_ENGINE, type EffortLevel } from "../../contract/efforts";
 import { isClaudeModel } from "../../contract/claude-model";
 import { appTools, workerAppTools } from "../app-tools/registry";
-import { ARCHIVE_SEARCH_TOOL } from "../app-tools/archive-search";
 import type { OrchestrationRules } from "../orchestration/default-rules";
 import { composeClaudeWorker } from "../prompt-arch";
 import type { WorkerLedgerRecord } from "../worker-core";
@@ -19,8 +18,8 @@ import type { AppToolSpec, HeadConfig } from "./head";
 /** The in-process MCP server Claude coordinators get (head.ts `appMcp`). */
 export const CLAUDE_APP_SERVER = "botling";
 export const CLAUDE_APP_TOOLS: AppToolSpec[] = appTools("claude");
-/** The same server for the hidden native-subagent fallback (no app workers): only app_routines, app_component_usage and app_archive_search. */
-export const CLAUDE_ROUTINE_TOOLS: AppToolSpec[] = CLAUDE_APP_TOOLS.filter((tool) => tool.name === "app_routines" || tool.name === "app_component_usage" || tool.name === ARCHIVE_SEARCH_TOOL);
+/** The same server for the hidden native-subagent fallback (no app workers): only app_routines and app_component_usage (the head Greps its chat archive itself). */
+export const CLAUDE_ROUTINE_TOOLS: AppToolSpec[] = CLAUDE_APP_TOOLS.filter((tool) => tool.name === "app_routines" || tool.name === "app_component_usage");
 /** The same server inside a worker: only app_notify_owner (a note to the bot that started it). */
 export const CLAUDE_WORKER_TOOLS: AppToolSpec[] = workerAppTools("claude");
 

@@ -156,7 +156,7 @@ export function withinOwn(rel: string, within: string | null): boolean {
 
 export const COORDINATOR_DENIED = (own: string, ticket?: { cli: string; project: string } | null) =>
   `You coordinate: you have no shell, and read and write only your own files (${own}, not its worktrees). ` +
-  "Your chat archive needs no worker: search it with app_archive_search, or Grep its archive folder there. " +
+  "Your chat archive needs no worker: Grep and Read its month files (YYYY-MM.md) in its archive folder there. " +
   "Hand anything else to a worker with app_handoff; read its report and the evidence files it leaves under your own files."
   + (ticket ? ` The one command you can run is a research ticket's, alone: node ${JSON.stringify(ticket.cli)} --project ${JSON.stringify(ticket.project)} <command> ….` : "");
 
