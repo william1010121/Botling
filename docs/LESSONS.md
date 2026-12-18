@@ -8,7 +8,7 @@ out of this file are in [`code-standards.md`](code-standards.md); handoffs paste
 This file holds the rules. Every evidence line, the full history of each status, the long run notes and the watch
 list are in [`lessons-evidence.md`](lessons-evidence.md) (moved there on 2026-12-15, nothing dropped).
 
-Last run: 2026-12-18T03:04+0800 · main `bfc055e89` · details under "Runs" in `lessons-evidence.md`
+Last run: 2026-12-19T03:01+0800 · main `abd1708bf` · details under "Runs" in `lessons-evidence.md`
 
 ## What goes in
 
@@ -121,7 +121,7 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
 
 ## L-011 · Run both sides' related tests on the merged tree before merging, and sweep a cause across all tests
 - Status: promoted → CS-04 (2026-11-18; rewritten 2026-12-15 as "run the related tests on the merged result", held by `npm run lint:premerge`) · rule text: CS-04 in [`code-standards.md`](code-standards.md) · Tags: merge, test
-- Evidence: 55 line(s) on 27 day(s), last 2026-12-18 ([archive](lessons-evidence.md))
+- Evidence: 57 line(s) on 27 day(s), last 2026-12-18 ([archive](lessons-evidence.md))
 
 ## L-012 · A fix commit gets its own probe tests and a fresh mutation check
 - Status: folded → CS-03 (2026-12-15: the fix round re-runs the survivors with `run.mjs --only-survivors`, and `lint:premerge` refuses a log with anything left alive) · rule text: CS-03 in [`code-standards.md`](code-standards.md) · Tags: test
@@ -308,8 +308,8 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
   `<GEMINI_HOME>/config/skills/<skill>` one level deep and `make_safe_view_file` rejects symlinks whose realpath escapes
   `GEMINI_HOME`, so every plugin skill was silently missing on Antigravity heads and workers.
 - Tags: fs, test
-- Status: open · days 2 of 3 (2026-11-24, 2026-12-17)
-- Evidence: 2 line(s) on 2 day(s), last 2026-12-17 ([archive](lessons-evidence.md))
+- Status: open · days 3 of 3 (2026-11-24, 2026-12-17, 2026-12-18)
+- Evidence: 4 line(s) on 3 day(s), last 2026-12-18 ([archive](lessons-evidence.md))
 
 ## L-033 · Confirm the old process group has exited before handing its work to a replacement
 - Status: promoted → CS-15 (2026-12-05) · rule text: CS-15 in [`code-standards.md`](code-standards.md) · Tags: wire, test
@@ -365,12 +365,12 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
 - Rule: when a stored record or a wire entry gains or loses a field, assume the other side may be another build (the installed app and a checkout's agent, a built-in plugin and its hot-update override). The reader keeps or skips an unknown field or record and goes on; one bad item never fails the whole list, and a refused frame is never retried from the same cursor for ever. The change's test feeds a record written by the other build (with the removed field, or the added one) and checks the list still loads.
 - Why: tickets with in-place replies (2026-12-15) and then with short titles (2026-12-16) showed the whole ticket list as "invalid" in the built-in plugin whenever Developer mode was off; an installed botlingd that still wrote Workflow fields made the phone agent's strict entry check refuse the batch, say bye and redial from the same cursor once a second, so the phone's bot list never loaded.
 - Tags: wire, import, test
-- Status: open · days 2 of 3 (2026-12-15, 2026-12-16)
-- Evidence: 3 line(s) on 2 day(s), last 2026-12-16 ([archive](lessons-evidence.md))
+- Status: open · days 3 of 3 (2026-12-15, 2026-12-16, 2026-12-18)
+- Evidence: 4 line(s) on 3 day(s), last 2026-12-18 ([archive](lessons-evidence.md))
 
 ## L-042 · A change that takes a tool, permission or path away from a role lists every feature that role used it for, and keeps, moves or drops each one by name
 - Rule: before removing a tool, a permission or a readable path from a role (a coordinating head, a worker kind, a plugin), list what that role uses it for today: skills and the CLIs they run, attachments, plugin commands, prompts that name it. For each, the change keeps it (a narrow allow), moves it (to a worker or an app tool) or drops it on purpose and says so in the note; a test drives each kept or moved feature through the narrowed role.
 - Why: taking Bash and outside reads from every coordinating head (2026-12-17) silently stopped the research-ticket CLI and Finder attachments for the Claude project head; the review found both, the user had to decide each, and the branch waited hours for a second round.
 - Tags: grant, test
-- Status: open · days 1 of 3 (2026-12-17)
-- Evidence: 1 line(s) on 1 day(s), last 2026-12-17 ([archive](lessons-evidence.md))
+- Status: open · days 2 of 3 (2026-12-17, 2026-12-18)
+- Evidence: 2 line(s) on 2 day(s), last 2026-12-18 ([archive](lessons-evidence.md))
