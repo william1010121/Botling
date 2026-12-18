@@ -313,7 +313,8 @@ export class BotDelivery {
     for (const id of turn.about) turn.peer.add(id);
     if (turn.guest && brief) {
       // Woken for a turn in another chat (1.x's `wake(with:)`): its wake briefing first.
-      const recent = (_leavingOut: string | null, tail?: number) => recentChat(this.chat, { archive: this.paths.archive, leavingOut: null, head: this.sharesChat ? this.engine : null, fresh: this.host.headRun.freshAtCap, tail });
+      const recent = (_leavingOut: string | null, tail?: number) => 
+        recentChat(this.chat, { archive: this.paths.archive, leavingOut: null, head: this.sharesChat ? this.engine : null, fresh: this.host.headRun.freshAtCap, tail });
       return [this.wakeLine(turn, recent), this.wakeNote(), this.componentNote(), this.takeInterruptedNote(), this.engine === "claude" ? recent(null) : "", words].filter(Boolean).join("\n\n");
     }
     if (turn.origin === "tidy") {
@@ -344,7 +345,8 @@ export class BotDelivery {
       const note = this.componentNote();
       if (note) words = `${note}\n\n${words}`;
     }
-    const recent = (leavingOut: string | null, tail?: number) => recentChat(this.chat, { archive: this.paths.archive, leavingOut, head: this.sharesChat ? this.engine : null, fresh: this.host.headRun.freshAtCap, tail });
+    const recent = (leavingOut: string | null, tail?: number) => 
+      recentChat(this.chat, { archive: this.paths.archive, leavingOut, head: this.sharesChat ? this.engine : null, fresh: this.host.headRun.freshAtCap, tail });
     // Preserve reaction targets and updates without duplicating peer excerpts outside the historical note.
     const chat = this.chat;
     const reactionChat = this.sharesChat ? chat.map(row => this.historyPeer(row) ? { ...row, text: "" } : row) : chat;

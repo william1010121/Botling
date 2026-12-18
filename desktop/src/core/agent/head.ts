@@ -483,7 +483,9 @@ export class ClaudeHead implements HeadAdapter {
     const message = { type: "user", message: { role: "user", content }, uuid: uuid.toLowerCase(), ...(options.now ? { priority: "now" } : {}) };
     const outgoing: unknown[] = [];
     if (options.now) {
-      for (const toolUseId of this.foregroundAgents) outgoing.push({ type: "control_request", request_id: `background-${randomUUID()}`, request: { subtype: "background_tasks", tool_use_id: toolUseId } });
+      for (const toolUseId of this.foregroundAgents) {
+        outgoing.push({ type: "control_request", request_id: `background-${randomUUID()}`, request: { subtype: "background_tasks", tool_use_id: toolUseId } });
+      }
       this.foregroundAgents.clear();
     }
     outgoing.push(message);

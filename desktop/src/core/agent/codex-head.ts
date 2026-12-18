@@ -97,7 +97,9 @@ export class CodexThreads {
   workers(session: string): WorkerRecord[] {
     try {
       const value = JSON.parse(readFileSync(this.file(session, ".workers.json"), "utf8"));
-      return Array.isArray(value) ? value.filter((row) => row && typeof row.id === "string" && typeof row.name === "string" && typeof row.instructions === "string" && typeof row.run === "number") : [];
+      return Array.isArray(value)
+        ? value.filter((row) => row && typeof row.id === "string" && typeof row.name === "string" && typeof row.instructions === "string" && typeof row.run === "number")
+        : [];
     } catch {
       return [];
     }

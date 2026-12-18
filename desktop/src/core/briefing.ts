@@ -95,7 +95,9 @@ export const RECENT_LINE_LENGTH = 600;
 /** `Bot.speaker(_:head:)`: who said a line as `head` (the head being told) reads it, in a bot with two heads. */
 export function headSpeaker(record: ChatRecord, head: "claude" | "codex" | "agy"): string {
   const name = (engine: string) => (engine === "agy" ? "Antigravity" : engine === "claude" ? "Claude" : engine === "codex" ? "Codex" : engine);
-  if (record.role === "bot") return record.engine && record.engine !== head && (record.engine === "agy" || record.engine === "claude" || record.engine === "codex") ? name(record.engine) : speaker("bot");
+  if (record.role === "bot") {
+    return record.engine && record.engine !== head && (record.engine === "agy" || record.engine === "claude" || record.engine === "codex") ? name(record.engine) : speaker("bot");
+  }
   if (record.role === "user") return record.to && record.to !== "both" && (record.to === "agy" || record.to === "claude" || record.to === "codex") ? `User (to ${name(record.to)} only)` : speaker("user");
   return speaker(record.role);
 }

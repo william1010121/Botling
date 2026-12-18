@@ -187,7 +187,8 @@ export class RemoteGateway {
         : entry.slot ? records.find((candidate) => fits(candidate) && candidate.movedFrom !== null)
           : records.find((candidate) => fits(candidate) && candidate.movedFrom === null && candidate.outcome === null);
       if (record) apply(entry, record);
-      else if (!entry.slot && entry.print && records.some((candidate) => !claimed.has(candidate.slot) && candidate.print === entry.print && candidate.movedFrom === null && candidate.outcome === null)) {
+      else if (!entry.slot && entry.print
+        && records.some((candidate) => !claimed.has(candidate.slot) && candidate.print === entry.print && candidate.movedFrom === null && candidate.outcome === null)) {
         // An unclaimed waiting item with its print, only written "before" the entry began: the clock went back, or it is
         // left from an action the journal dropped. Which one is not known, so never "not sent" (its words would go back
         // to the draft and be sent twice): unknown (pending), and the line is not held.

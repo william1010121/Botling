@@ -162,13 +162,16 @@ describe("Outbox rules without a socket", () => {
 });
 
 describe("fe-link stays pure", () => {
-  it("imports no Electron, core, main or Node built-in outside the sqlite storage", async () => {
+  // The Node-only adapters (the sqlite storage, the Unix socket dial) are imported directly, never through index.ts.
+  const NODE_ONLY = ["sqlite-storage.ts", "unix-dial.ts"];
+  it("imports no Electron, core, main or Node built-in outside its Node-only adapters", async () => {
     const { readdirSync, readFileSync } = await import("node:fs");
     const dir = join(__dirname, "../../src/fe-link");
-    for (const name of readdirSync(dir).filter((n) => n.endsWith(".ts") && n !== "sqlite-storage.ts")) {
+    for (const name of readdirSync(dir).filter((n) => n.endsWith(".ts") && !NODE_ONLY.includes(n))) {
       const imports = [...readFileSync(join(dir, name), "utf8").matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
       for (const spec of imports) expect(/^(node:|electron)|\/(core|main|main-v3)\/|sqlite/.test(spec), `${name} imports ${spec}`).toBe(false);
     }
-    expect(readFileSync(join(dir, "index.ts"), "utf8")).not.toMatch(/from\s+"\.\/sqlite-storage"/);
+    const index = readFileSync(join(dir, "index.ts"), "utf8");
+    for (const name of NODE_ONLY) expect(index, `index.ts imports ${name}`).not.toContain(`"./${name.replace(/\.ts$/, "")}"`);
   });
 });

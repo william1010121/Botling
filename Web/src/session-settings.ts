@@ -220,7 +220,8 @@ export class SessionSettings {
     model.dataset.field = `${row.engine}.${row.side}.model`;
     // A model whose id names its level (Antigravity's gemini-4-neon-low) runs at it: shown, greyed out, so the two cannot disagree.
     const fixed = modelIdEffort(row.engine, row.runsOn);
-    const effort = this.select(t("session.effort", { who }), fixed ?? row.effort ?? "", this.effortOptions(row), (value) => void this.save(row.effortChange(value || null)), busy || this.loading || !!fixed);
+    const effort = this.select(t("session.effort", { who }), fixed ?? row.effort ?? "", this.effortOptions(row),
+      (value) => void this.save(row.effortChange(value || null)), busy || this.loading || !!fixed);
     if (fixed) effort.title = t("session.effortInModel", { level: fixed });
     effort.dataset.field = `${row.engine}.${row.side}.effort`;
     return [label, model, effort];

@@ -247,7 +247,8 @@ export function pluginGuideFiles(): Record<string, string> {
     "",
     "`ccb.bots.create({ name, job, parent?, instructions?, delegation? })` (permission \"bots\"):",
     "- `parent`: a project bot's id or a bot of the user's own (not the main bot, Maintainer or another child chat). The new bot is a hidden child chat under it, in its folder: not in the",
-    "  left column, listed in that bot's worker list and gone with it; it may ask the left column's bots with `@Name`. The same name from the same plugin returns that bot (`created: false`) with its instructions and delegation updated.",
+    "  left column, listed in that bot's worker list and gone with it; it may ask the left column's bots with `@Name`. " +
+      "The same name from the same plugin returns that bot (`created: false`) with its instructions and delegation updated.",
     "- `instructions`: rules of any length (up to 200,000 characters); kept in `instructions.md` (a child chat's in `.bot/sub-bots/<id>/`, a bot of its own in its `.bot/`), and its prompt tells it to read that file first.",
     "  `job` stays the short summary (the first 1000 characters are kept).",
     "- `delegation`: \"default\" (as every bot: real work goes to subagents or workers) or \"onRequest\": the bot does the work itself and starts a subagent or worker only when the user explicitly asks. Such a bot runs on Claude alone.",
