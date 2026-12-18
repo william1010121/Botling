@@ -2,7 +2,7 @@
 // .bot/artifacts/archive-lookup/report.md: Codex's app_read stops at 1 MiB, Antigravity reads by line range). The tool finds
 // whole messages by any of several phrasings, by date and by speaker; caps what it returns and says what it left out; leaves
 // out the user's line being answered; and reads only the calling bot's own archive (no path parameter, no link followed).
-// The wake note, the note of a new session at the context cap, the head prompt and a Claude head's refusal point to it.
+// The wake note, the head prompt and a Claude head's refusal point to it.
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -316,24 +316,18 @@ describe("app_archive_search reaches every head, and what points to it", () => {
     expect(isBotTool(ARCHIVE_SEARCH_TOOL)).toBe(true);
   });
 
-  it("the wake note names the tool, not Grep; a new session at the context cap says so", () => {
+  it("the wake note names the tool, not Grep", () => {
     const wake = recentChatNote("/p/.bot/archive", "[12/15, 08:00] User: hi");
     expect(wake).toContain("app_archive_search");
     expect(wake).toContain("/p/.bot/archive");
     expect(wake).not.toContain("Grep");
     expect(wake).toContain("You were asleep since");
-    const fresh = recentChatNote("/p/.bot/archive", "[12/15, 08:00] User: hi", true);
-    expect(fresh).toContain("app_archive_search");
-    expect(fresh).toContain("This is a new session");
-    expect(fresh).toContain("earlier conversation is only in your chat archive");
-    expect(fresh).not.toContain("asleep");
   });
 
   it("recentChat: the same note for every engine's head; a tail cut keeps the note's own words", () => {
     const records: ChatRecord[] = Array.from({ length: 20 }, (_, n) => ({ id: `r${n}`, role: "user", text: `${n} ${"words ".repeat(100)}`, date: toSwiftDate(Date.UTC(2026, 11, 15, 8, n)) }));
     for (const head of ["claude", "codex", "agy", null] as const) {
       expect(recentChat(records, { archive: "/p/archive", head })).toContain("app_archive_search");
-      expect(recentChat(records, { archive: "/p/archive", head, fresh: true })).toContain("This is a new session");
     }
     const cut = recentChat(records, { archive: "/p/archive", tail: 6_000 });
     expect(cut.startsWith("(App: The last messages in this chat")).toBe(true);

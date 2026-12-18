@@ -816,6 +816,18 @@ it("reports worker session metadata and attributable absolute output without usi
   expect(new Out(session.receive(note("thread/tokenUsage/updated", { threadId: "worker-thread", tokenUsage: { total: { outputTokens: true } } }))).of("subagentOutput")).toEqual([]);
 });
 
+it("a tokenUsage/updated with no total object leaves the coordinator's tokens as they were (CS-03 m04)", () => {
+  const session = new CodexSession(config({}));
+  ready(session);
+  session.receive(note("thread/tokenUsage/updated", { threadId: COORD, tokenUsage: { total: { inputTokens: 500, outputTokens: 40, cachedInputTokens: 100 } } }));
+  const before = { ...session.tokensTotal };
+  expect(before).not.toEqual({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0 });
+  for (const tokenUsage of [{ last: { totalTokens: 9 } }, { total: null, last: { totalTokens: 9 } }, { total: 7 }]) {
+    session.receive(note("thread/tokenUsage/updated", { threadId: COORD, tokenUsage }));
+    expect(session.tokensTotal, JSON.stringify(tokenUsage)).toEqual(before);
+  }
+});
+
 it("takes an effort on app_handoff: the handoff's, else the Codex workers' setting, else the coordinator's; one Codex does not take is ignored with a notice", () => {
   const session = new CodexSession(config({ model: "coordinator", effort: "low", workerEffort: "high" }));
   ready(session);

@@ -163,8 +163,6 @@ export class BotHead {
   startedFresh = false;
   /** The new session has been served its first message. */
   endFresh() { this.startedFresh = false; }
-  /** The new session began because the last one reached its context cap (`sessionFull`): its briefing says so. Until briefed. */
-  freshAtCap = false;
 
   /**
    * When the coordinator itself last made a model call (ms), on every engine: its session's prompt cache is warm only for WARM_WINDOW_MS
@@ -194,23 +192,6 @@ export class BotHead {
     if (!capabilitiesOf(this.engine).idleSessionEnds || !this.session.started || this.briefing || this.lastModelAt === null) return false;
     if (Date.now() - this.lastModelAt <= (adopted ? CACHE_TTL_MS : WARM_WINDOW_MS)) return false;
     return !this.sessionHoldsWork();
-  }
-
-  /** The engine said how big the conversation is after a turn (tokens): kept in head.json, so a restarted app knows it too. */
-  contextMeasured(tokens: number) {
-    if (!Number.isSafeInteger(tokens) || tokens < 0 || tokens === this.session.contextTokens) return;
-    this.session.contextTokens = tokens;
-    this.store.saveHead(this.session);
-  }
-  /**
-   * The conversation has reached its engine's cap (`freshSessionAtContext`; heads only, workers never): the next turn starts a new session,
-   * briefed from memory.md and the chat as a wake is, on the path a cold cache takes (here and `Delivery`). Never for a session
-   * handed over by a restart (its cut-off turn goes on once), nor while it holds work only it can reach (`sessionHoldsWork`).
-   */
-  sessionFull(adopted = this.adoptedSession): boolean {
-    const cap = capabilitiesOf(this.engine).freshSessionAtContext;
-    if (cap === null || adopted || !this.session.started || this.briefing) return false;
-    return (this.session.contextTokens ?? 0) >= cap && !this.sessionHoldsWork();
   }
 
   /**
@@ -264,10 +245,9 @@ export class BotHead {
   /** An earlier session goes on as it was (a conversation saved, or the one a lost network cut off): it is resumed, so no wake briefing. */
   sessionResumed(session: string | Readonly<HeadState>) {
     if (typeof session === "string") {
-      const { tabToolStamp, contextTokens } = this.host.restarts.savedPromptHash(session);
+      const { tabToolStamp } = this.host.restarts.savedPromptHash(session);
       const { lastModelAt } = this.session;
-      this.session = { sessionId: session, started: true, ...(tabToolStamp ? { tabToolStamp } : {}), ...(lastModelAt !== undefined ? { lastModelAt } : {}),
-        ...(contextTokens !== undefined ? { contextTokens } : {}) };
+      this.session = { sessionId: session, started: true, ...(tabToolStamp ? { tabToolStamp } : {}), ...(lastModelAt !== undefined ? { lastModelAt } : {}) };
     } else this.session = { ...session };
     this.briefing = false;
   }
@@ -280,7 +260,7 @@ export class BotHead {
   /** The briefing is due again, unless the session never started (an exit that keeps the session). */
   briefingDue() { this.briefing = !this.session.started; }
   /** The wake briefing has been given. */
-  briefingGiven() { this.briefing = false; this.freshAtCap = false; }
+  briefingGiven() { this.briefing = false; }
   /** It tidies its notes: nothing goes to sleep or switches meanwhile. */
   tidyStart() { this.tidying = true; }
   /** The tidy is over (or it goes back to what it was before a nested one: `was`). */
@@ -378,13 +358,6 @@ export class BotHead {
       this.log(`its prompt cache is cold (last model call ${Math.round((Date.now() - this.lastModelAt!) / 60_000)} min ago): a new session instead of resuming`);
       this.newSession();
       this.startedFresh = true;
-    }
-    // Its conversation reached the engine's cap (`sessionFull`): a new session, briefed as a wake is, instead of rereading it all.
-    else if (this.sessionFull(adopted)) {
-      this.log(`its conversation reached ${this.session.contextTokens} tokens: a new session instead of resuming`);
-      this.newSession();
-      this.startedFresh = true;
-      this.freshAtCap = true;
     }
     this.freshSessionPending = false;
     const resume = this.session.started && !this.briefing;
@@ -540,7 +513,6 @@ export class BotHead {
     }
     this.host.delivery.forgetQueuedNote();
     this.freshSessionPending = false;
-    this.freshAtCap = false;
     // A new object: the old session's model clock (`lastModelAt`) stays behind with it.
     this.session = { sessionId: randomUUID(), started: false };
     this.briefing = true;

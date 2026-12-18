@@ -43,7 +43,6 @@ export interface CodexTurnsHost {
   readonly inbox: Input[];
   readonly out: CodexOutput[];
   readonly tokensTotal: TokenUsage;
-  readonly contextTokens: number | undefined;
   readonly finishing: boolean;
   readonly hasManagedWork: boolean;
   readonly monitorRecords: CommandMonitor[];
@@ -318,8 +317,7 @@ export class CodexSessionTurns {
 
   /** A turn's end; `how` is how Codex ended it (classifyRun reads it: interrupted is "cancelled"). */
   result(ok: boolean, text: string, how: RunEnd["how"] = ok ? "normal" : "error"): CodexOutput {
-    const context = this.host.contextTokens;
-    return this.item({ kind: "result", ok, text: ok ? text : "", error: ok ? "" : text, subtype: ok ? "success" : "error", how, ...(context !== undefined ? { context } : {}) });
+    return this.item({ kind: "result", ok, text: ok ? text : "", error: ok ? "" : text, subtype: ok ? "success" : "error", how });
   }
 
   // Command monitors and routines

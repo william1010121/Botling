@@ -22,7 +22,7 @@ async function started() {
   await tick(); reply({ sessionId: "agy-win" }); await tick();
   reply({ configOptions: [{ id: "mode", currentValue: "default" }] }); await tick();
   const update = (u: any, sessionId = "agy-win") => client.receive({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: u } });
-  return { client, update, errors, done };
+  return { client, update, errors, done, reply };
 }
 
 describe("agy window from ACP usage_update", () => {
@@ -53,6 +53,17 @@ describe("agy window from ACP usage_update", () => {
     h.update({ sessionUpdate: "usage_update", used: 1, size: 1_048_576 }, "someone-else");
     expect(agyWindowOf("agy-win")).toBeNull();
     expect(agyWindowOf("someone-else")).toBeNull();
+  });
+
+  it("a usage_update for another conversation after the session is ready is consumed, not an error (CS-03 m06)", async () => {
+    const h = await started();
+    // The second mode confirmation (verifyMode runs before and after the model and effort): the session is ready.
+    h.reply({ configOptions: [{ id: "mode", currentValue: "default" }] }); await tick();
+    expect(h.client.initialized).toBe(true);
+    h.update({ sessionUpdate: "usage_update", used: 1, size: 1_048_576 }, "someone-else");
+    h.update({ sessionUpdate: "usage_update", used: 2, size: 1_048_576 });
+    expect(h.errors).toEqual([]);
+    expect(agyWindowOf("agy-win")).toMatchObject({ size: 1_048_576 });
   });
 });
 

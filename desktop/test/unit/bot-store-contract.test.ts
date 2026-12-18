@@ -42,6 +42,29 @@ describe("bot.json settings writes", () => {
   });
 });
 
+// head.json as FileBotStore.loadHead reads it: an older build's extra field is dropped, a field of the wrong type is left out (CS-03 m01–m03).
+describe("head.json read back", () => {
+  const headOf = (value: unknown) => {
+    const store = new FileBotStore(folder());
+    writeFileSync(join(store.directory, "head.json"), JSON.stringify(value));
+    return store.loadHead();
+  };
+
+  it("a head.json from the build with the 150k cap (contextTokens) keeps every other field", () => {
+    expect(headOf({ sessionId: "S1", started: true, promptHash: "h", lastModelAt: 1_700_000_000_000, tabToolStamp: "t", contextTokens: 160_000 }))
+      .toEqual({ sessionId: "S1", started: true, promptHash: "h", lastModelAt: 1_700_000_000_000, tabToolStamp: "t" });
+  });
+
+  it("started that is not a boolean is no session", () => {
+    for (const started of ["true", 1, null, undefined]) expect(headOf({ sessionId: "S1", started }), String(started)).toBeNull();
+  });
+
+  it("lastModelAt that is not a finite number, or promptHash that is not a string, is left out", () => {
+    for (const lastModelAt of ["1700000000000", null, true]) expect(headOf({ sessionId: "S1", started: true, lastModelAt }), String(lastModelAt)).toEqual({ sessionId: "S1", started: true });
+    for (const promptHash of [7, null, false]) expect(headOf({ sessionId: "S1", started: true, promptHash }), String(promptHash)).toEqual({ sessionId: "S1", started: true });
+  });
+});
+
 describe.each(BOT_STORES)("$name store", (impl) => {
   useBotStores();
 

@@ -61,8 +61,6 @@ export class AgyAcpProtocol {
       && (!this.turnFailure || this.turnFailure === "tool_failed") && this.approvals.size === 0;
   }
   private text = "";
-  /** The conversation's size now (tokens: ACP usage_update `used`, sent after each model call), given with each turn's result. */
-  private contextUsed?: number;
   private sessionId = "";
   /** The models the conversation advertised when it started (`session.models.availableModels`). */
   private models: string[] = [];
@@ -338,7 +336,7 @@ export class AgyAcpProtocol {
         )
         : agyPromptRequest(uuid, result.usage, promptStart, promptEnd, how !== "cancelled", clock.finish(promptEnd));
       if (request && (!live.sent || request.sample.outputTokens > 0)) this.emit({ kind: "request", request });
-      this.emit({ kind: "result", ok, how, failedTools, text: this.text, error: ok ? "" : error, subtype: reason, ...(this.contextUsed !== undefined ? { context: this.contextUsed } : {}) });
+      this.emit({ kind: "result", ok, how, failedTools, text: this.text, error: ok ? "" : error, subtype: reason });
       return ok;
     } catch (error) {
       this.fail(error as Error);
@@ -373,13 +371,7 @@ export class AgyAcpProtocol {
       if (message.method !== "session/update") return;
       const p = obj(message.params), u = obj(p.update);
       // The model's full window (`size`), kept for workspace.agyUsage; not `used`. Wanted at any time, also between turns.
-      if (u.sessionUpdate === "usage_update") {
-        if (this.sessionId && p.sessionId === this.sessionId) {
-          recordAgyWindow(this.sessionId, u.size);
-          if (Number.isSafeInteger(u.used) && u.used >= 0) this.contextUsed = u.used;
-        }
-        return;
-      }
+      if (u.sessionUpdate === "usage_update") { if (this.sessionId && p.sessionId === this.sessionId) recordAgyWindow(this.sessionId, u.size); return; }
       // Track config_option_update even during startup (e.g. session/set_model to Orchestrator removes thought_level).
       if (u.sessionUpdate === "config_option_update" && this.sessionId && p.sessionId === this.sessionId) this.recordConfigOptions(u.configOptions);
       // load replays old text before returning; do not render it as this turn's output.

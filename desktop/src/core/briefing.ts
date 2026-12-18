@@ -108,10 +108,10 @@ function groupOptions(questions: Question[]): string {
 }
 
 /**
- * `fresh`: the session is new because the last one reached its context cap (`recentChatNote`). `tail`: keep only the last this many
- * characters of the lines (a Codex or Antigravity wake's history), so the note's own words before them are never cut.
+ * `tail`: keep only the last this many characters of the lines (a Codex or Antigravity wake's history), so the note's own words
+ * before them are never cut.
  */
-export function recentChat(records: ChatRecord[], options: Clock & { archive: string | null; leavingOut?: string | null; head?: "claude" | "codex" | "agy" | null; fresh?: boolean; tail?: number }): string {
+export function recentChat(records: ChatRecord[], options: Clock & { archive: string | null; leavingOut?: string | null; head?: "claude" | "codex" | "agy" | null; tail?: number }): string {
   const lines = records.filter((record) => record.id !== options.leavingOut).slice(-RECENT_LINES).flatMap((record) => {
     let text = trimmed(record.text);
     if (characterCount(text) > RECENT_LINE_LENGTH) text = `${characterPrefix(text, RECENT_LINE_LENGTH)}…`;
@@ -131,7 +131,7 @@ export function recentChat(records: ChatRecord[], options: Clock & { archive: st
   if (!lines.length) return "";
   const all = lines.join("\n");
   const history = options.tail === undefined ? all : [...all].slice(-options.tail).join("");
-  return options.archive ? recentChatNote(options.archive, history, options.fresh) : historicalChatNote(history);
+  return options.archive ? recentChatNote(options.archive, history) : historicalChatNote(history);
 }
 
 /** `Bot.archiveEntry`: "[2026-10-20 13:16] User: …", with files and options; nil for a blank line. */
