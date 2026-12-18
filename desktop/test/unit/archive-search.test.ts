@@ -46,11 +46,12 @@ function archive(): string {
 }
 
 describe("app_archive_search: finding messages", () => {
-  it("finds whole messages by any of several phrasings, case-insensitive, newest first", () => {
+  it("finds whole messages by any of several phrasings, case-insensitive, best match first", () => {
     const result = searchArchive(archive(), { query: ["ESS-NET", "雕像"] });
-    expect(result.order).toBe("newest first");
+    expect(result.order).toBe("best match first (ties: newest first)");
     expect(result.matches).toBe(3);
-    expect(stamps(result)).toEqual(["2026-12-15 08:00", "2026-12-04 10:00", "2026-11-20 09:00"]);
+    // "ess-net" counts as itself and as "ess" and "net", so its two messages outrank the one with 雕像; they tie, newest first.
+    expect(stamps(result)).toEqual(["2026-12-04 10:00", "2026-11-20 09:00", "2026-12-15 08:00"]);
     // A message with blank lines inside is one message, whole.
     expect(result.messages).toContain("[2026-12-04 10:00] You (Codex): The ess-net plan:\n\n1. encoder\n2. decoder\n\nThat is all.");
     expect(result.messages).not.toContain("statue");
@@ -63,11 +64,12 @@ describe("app_archive_search: finding messages", () => {
 
   it("since, until and who narrow it (who is the start of the speaker, case-insensitive)", () => {
     const folder = archive();
-    expect(stamps(searchArchive(folder, { query: ["ess-net", "ocr", "machine"], since: "2026-12-01" }))).toEqual(["2026-12-15 08:01", "2026-12-15 08:00", "2026-12-04 10:00"]);
-    expect(stamps(searchArchive(folder, { query: ["ess-net", "ocr", "machine"], until: "2026-11-28" }))).toEqual(["2026-11-28 18:30", "2026-11-20 09:00"]);
+    const sorted = (result: Result) => stamps(result).sort();
+    expect(sorted(searchArchive(folder, { query: ["ess-net", "ocr", "machine"], since: "2026-12-01" }))).toEqual(["2026-12-04 10:00", "2026-12-15 08:00", "2026-12-15 08:01"]);
+    expect(sorted(searchArchive(folder, { query: ["ess-net", "ocr", "machine"], until: "2026-11-28" }))).toEqual(["2026-11-20 09:00", "2026-11-28 18:30"]);
     expect(stamps(searchArchive(folder, { query: ["ocr"], since: "2026-12-15 08:01", until: "2026-12-15 08:01" }))).toEqual(["2026-12-15 08:01"]);
-    expect(stamps(searchArchive(folder, { query: ["ocr", "ess", "machine"], who: "user" }))).toEqual(["2026-12-15 08:00", "2026-11-28 18:30", "2026-11-20 09:00"]);
-    expect(stamps(searchArchive(folder, { query: ["the"], who: "You" }))).toEqual(["2026-12-15 08:01", "2026-12-04 10:00", "2026-11-20 09:05"]);
+    expect(sorted(searchArchive(folder, { query: ["ocr", "ess", "machine"], who: "user" }))).toEqual(["2026-11-20 09:00", "2026-11-28 18:30", "2026-12-15 08:00"]);
+    expect(sorted(searchArchive(folder, { query: ["the"], who: "You" }))).toEqual(["2026-11-20 09:05", "2026-12-04 10:00", "2026-12-15 08:01"]);
     expect(() => searchArchive(folder, { query: ["x"], since: "last week" })).toThrow(/YYYY-MM-DD/);
   });
 
@@ -92,12 +94,13 @@ describe("app_archive_search: finding messages", () => {
     expect(big.shown).toBeGreaterThan(0);
     expect(big.shown).toBeLessThan(50);
     expect(Buffer.byteLength(JSON.stringify(big.messages))).toBeLessThanOrEqual(ARCHIVE_OUTPUT_BYTES);
-    expect(big.cut).toMatch(/left out at the size cap/);
-    expect(big.cut).toMatch(/70 older matches past limit 50/);
+    expect(big.cut).toMatch(/lower-ranked messages? left out at the size cap/);
+    expect(big.cut).toMatch(/70 lower-ranked matches past limit 50/);
+    // Equal scores: newest first.
     expect(big.messages.startsWith("[2026-12-01 01:59] User: match 119")).toBe(true);
     const few = searchArchive(folder, { query: ["match"], limit: 2 });
     expect(few.shown).toBe(2);
-    expect(few.cut).toMatch(/118 older matches past limit 2/);
+    expect(few.cut).toMatch(/118 lower-ranked matches past limit 2/);
     // recent keeps the newest when the size cap cuts.
     const recent = searchArchive(folder, { recent: 50 });
     expect(recent.messages.endsWith(`match 119 ${"字".repeat(900)}`)).toBe(true);
@@ -120,7 +123,7 @@ describe("app_archive_search: finding messages", () => {
     expect(searchArchive(folder, { recent: 1 }, { exclude: ["[2026-12-15 08:01] You (Claude): The statue OCR run is on guosw-debian."] }).messages).toBe(current);
   });
 
-  it("a phrasing of several words also finds a message with all of them apart, in any order (feedback: \"OFTTA 候選 資料集\" found nothing)", () => {
+  it("a phrasing of several words finds a message with them apart, in any order (feedback: \"OFTTA 候選 資料集\" found nothing)", () => {
     const folder = join(tempDir("archive-search"), "archive");
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "2026-12.md"),
@@ -129,15 +132,53 @@ describe("app_archive_search: finding messages", () => {
       entry("2026-12-18 03:29", "You (Antigravity)", "OFTTA 是 online TTA。"));
     // Sent as one string, as an Antigravity head did: the words are far apart and in another order in the message.
     const result = searchArchive(folder, { query: "OFTTA 候選 資料集" });
-    expect(result.matches).toBe(1);
-    expect(stamps(result)).toEqual(["2026-12-18 03:27"]);
-    expect(searchArchive(folder, { query: ["資料集  oftta"] }).matches).toBe(1);
-    // Every word is needed: a message with only some of them is not a match, and the note counts each word alone.
-    const none = searchArchive(folder, { query: ["OFTTA 候選 tent"] });
-    expect(none).toMatchObject({ matches: 0, shown: 0 });
-    expect(none.note).toContain("\"oftta\" 2");
-    expect(none.note).toContain("\"候選\" 1");
-    expect(none.note).toContain("\"tent\" 0");
+    expect(result.matches).toBe(3);
+    expect(stamps(result)[0]).toBe("2026-12-18 03:27");
+    expect(stamps(searchArchive(folder, { query: ["資料集  oftta"] }))).toContain("2026-12-18 03:27");
+    // Each word's own count is always given; a word no message has is 0.
+    const partly = searchArchive(folder, { query: ["OFTTA 候選 tent"] });
+    expect(stamps(partly)[0]).toBe("2026-12-18 03:27");
+    expect(partly.words).toEqual({ oftta: 2, 候選: 1, tent: 0 });
+  });
+
+  it("ranks by how rare the matched words are: the one message with the rare words comes first among many with common ones", () => {
+    const folder = join(tempDir("archive-search-rank"), "archive");
+    mkdirSync(folder, { recursive: true });
+    const common = Array.from({ length: 60 }, (_, n) => entry(`2026-12-${String(1 + (n % 28)).padStart(2, "0")} 1${n % 10}:${String(n).padStart(2, "0")}`,
+      "You (Claude)", `資料集 ${n}：這個資料集的候選清單還在整理，dataset list ${n}.`)).join("");
+    writeFileSync(join(folder, "2026-11.md"), entry("2026-11-03 09:00", "You (Antigravity)", "查核完成：OFTTA（穿戴式 HAR）旗下 3 個資料集都有逐折權重，是唯一的候選。"));
+    writeFileSync(join(folder, "2026-12.md"), common);
+    const result = searchArchive(folder, { query: ["OFTTA 候選 資料集"] });
+    expect(result.matches).toBe(61);
+    expect(stamps(result)[0]).toBe("2026-11-03 09:00");
+    expect(result.cut).toMatch(/51 lower-ranked matches past limit 10/);
+    expect(result.words).toEqual({ oftta: 1, 候選: 61, 資料集: 61 });
+    expect(result.note).toBeUndefined();
+  });
+
+  it("Chinese without spaces matches by its character pairs: \"候選資料集\" finds the message that says 候選 and 資料集 apart", () => {
+    const folder = join(tempDir("archive-search-cjk"), "archive");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "2026-12.md"),
+      entry("2026-12-01 10:00", "User", "今天天氣很好") +
+      entry("2026-12-02 10:00", "You (Claude)", "查核完成：旗下 3 個資料集都有權重，其餘候選都缺。") +
+      entry("2026-12-03 10:00", "User", "Sleep-EDF 的結果呢？"));
+    const result = searchArchive(folder, { query: ["候選資料集"] });
+    expect(stamps(result)).toEqual(["2026-12-02 10:00"]);
+    expect(result.words).toEqual({ 候選資料集: 0 });
+    // A hyphenated name also matches by its parts.
+    expect(stamps(searchArchive(folder, { query: ["sleep edf"] }))).toEqual(["2026-12-03 10:00"]);
+    expect(stamps(searchArchive(folder, { query: ["Sleep-EDF"] }))).toEqual(["2026-12-03 10:00"]);
+  });
+
+  it("a long message is shown around its rarest matched word, not a common one", () => {
+    const folder = join(tempDir("archive-search-clip"), "archive");
+    mkdirSync(folder, { recursive: true });
+    const text = `the ${"a ".repeat(4000)} RAREWORD ${"b ".repeat(4000)}`;
+    writeFileSync(join(folder, "2026-12.md"), entry("2026-12-01 10:00", "User", text) + entry("2026-12-02 10:00", "User", "the other one"));
+    const result = searchArchive(folder, { query: ["the rareword"] });
+    expect(stamps(result)[0]).toBe("2026-12-01 10:00");
+    expect(result.messages).toContain("RAREWORD");
   });
 
   it("refuses a path or any other parameter it does not know, and query with recent; says when nothing matched", () => {
@@ -148,7 +189,8 @@ describe("app_archive_search: finding messages", () => {
     expect(() => searchArchive(folder, {})).toThrow(/query .* or recent/);
     expect(() => searchArchive(folder, { recent: 0 })).toThrow(/1 to 50/);
     expect(() => searchArchive(folder, { query: [1] })).toThrow(/query/);
-    expect(searchArchive(folder, { query: ["nothing like this"] })).toMatchObject({ matches: 0, shown: 0, messages: "", note: expect.stringContaining("Nothing matched") });
+    expect(searchArchive(folder, { query: ["nothing like this"] })).toMatchObject({ matches: 0, shown: 0, messages: "", note: expect.stringContaining("Nothing matched"),
+      words: { nothing: 0, like: 0, this: 0 } });
     expect(searchArchive(null, { recent: 3 })).toMatchObject({ shown: 0, note: expect.stringContaining("empty") });
   });
 });
