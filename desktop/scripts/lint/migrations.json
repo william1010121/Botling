@@ -1,7 +1,7 @@
 {
   "version": 1,
   "entries": [
-    { "id": "validation-typeof", "count": 672, "status": "open",
+    { "id": "validation-typeof", "count": 671, "status": "open",
       "concept": "validation",
       "old": { "pattern": "\\btypeof\\s+[A-Za-z_$][\\w$]*\\.[A-Za-z_$][\\w$]*\\s*(?:===|!==)\\s*[\"'](?:string|number|boolean)[\"']", "globs": ["desktop/src/**"] },
       "new": "Zod schema at wire, contract and file boundaries (Effect Schema only inside Effect pipelines)",
@@ -15,7 +15,7 @@
       "ownerCards": ["C4", "C5"],
       "started": "2026-12-01",
       "trigger": "When DEC-4 fixes the boundary, set status bounded with that boundary text." },
-    { "id": "engine-name-compare", "count": 109, "status": "open",
+    { "id": "engine-name-compare", "count": 102, "status": "open",
       "concept": "engine-differences",
       "old": { "ratchet": "engine-name-ratchet" },
       "new": "capability table (core/agent/capabilities.ts), docs/engine-contract.md",
@@ -36,7 +36,7 @@
       "ownerCards": ["C22a", "C22b", "C22c"],
       "started": "2026-12-01",
       "trigger": "DEC-5 decides which legacy commands are converted; the rest get status bounded with the reason." },
-    { "id": "error-message-string", "count": 50, "status": "open",
+    { "id": "error-message-string", "count": 49, "status": "open",
       "concept": "error-text",
       "old": { "pattern": "String\\(\\((\\w+) as Error\\)\\?\\.message \\?\\? \\1\\)", "globs": ["desktop/src/**", "Web/src/**", "desktop/builtin-plugins/**"] },
       "new": "errorText(error) from core/error-text.ts",

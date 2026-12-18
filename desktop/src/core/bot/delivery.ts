@@ -10,6 +10,7 @@ import { attachmentKind, imageMediaType, namesPath } from "../attachments";
 import { reactionIntro, reactionUpdate, recentChat, RECENT_LINES, seenReactions } from "../briefing";
 import type { Bot, Status } from "../bot";
 import { displayName, isEngine, type Engine, type Heads } from "../heads";
+import { grepsArchive } from "../app-tools/registry";
 import type { BotPrompts } from "../prompts";
 import { readImagePaths } from "../read-images";
 import type { BotStore } from "../store/bot-store";
@@ -310,7 +311,7 @@ export class BotDelivery {
     if (turn.guest && brief) {
       // Woken for a turn in another chat (1.x's `wake(with:)`): its wake briefing first.
       const recent = (_leavingOut: string | null, tail?: number) =>
-        recentChat(this.chat, { archive: this.paths.archive, leavingOut: null, head: this.sharesChat ? this.engine : null, tail });
+        recentChat(this.chat, { archive: this.paths.archive, leavingOut: null, head: this.sharesChat ? this.engine : null, tail, grep: grepsArchive(this.engine) });
       return [this.wakeLine(turn, recent), this.wakeNote(), this.componentNote(), this.takeInterruptedNote(), this.engine === "claude" ? recent(null) : "", words].filter(Boolean).join("\n\n");
     }
     if (turn.origin === "tidy") {
@@ -342,7 +343,7 @@ export class BotDelivery {
       if (note) words = `${note}\n\n${words}`;
     }
     const recent = (leavingOut: string | null, tail?: number) =>
-      recentChat(this.chat, { archive: this.paths.archive, leavingOut, head: this.sharesChat ? this.engine : null, tail });
+      recentChat(this.chat, { archive: this.paths.archive, leavingOut, head: this.sharesChat ? this.engine : null, tail, grep: grepsArchive(this.engine) });
     // Preserve reaction targets and updates without duplicating peer excerpts outside the historical note.
     const chat = this.chat;
     const reactionChat = this.sharesChat ? chat.map(row => this.historyPeer(row) ? { ...row, text: "" } : row) : chat;

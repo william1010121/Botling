@@ -256,9 +256,13 @@ export function messageIdNote(id: string): string {
   return `(App: message_id of this message: ${id})`;
 }
 
-/** kind: wake.recent-chat. Every head has app_archive_search (app-tools/registry.ts), so every engine is pointed to it. */
-export function recentChatNote(archive: string, lines: string): string {
-  return `(App: The last messages in this chat, oldest first. You were asleep since; for anything older, search your chat archive (${archive}) with app_archive_search:)\n${lines}`;
+/**
+ * kind: wake.recent-chat. `grep`: a Claude head, which Greps its archive's month files itself; the Codex and Antigravity heads
+ * have app_archive_search (app-tools/registry.ts) instead.
+ */
+export function recentChatNote(archive: string, lines: string, grep = false): string {
+  const how = grep ? `Grep your chat archive's month files (${archive}/YYYY-MM.md)` : `search your chat archive (${archive}) with app_archive_search`;
+  return `(App: The last messages in this chat, oldest first. You were asleep since; for anything older, ${how}:)\n${lines}`;
 }
 
 /** kind: wake.components */
