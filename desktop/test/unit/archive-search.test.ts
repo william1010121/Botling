@@ -120,6 +120,26 @@ describe("app_archive_search: finding messages", () => {
     expect(searchArchive(folder, { recent: 1 }, { exclude: ["[2026-12-15 08:01] You (Claude): The statue OCR run is on guosw-debian."] }).messages).toBe(current);
   });
 
+  it("a phrasing of several words also finds a message with all of them apart, in any order (feedback: \"OFTTA 候選 資料集\" found nothing)", () => {
+    const folder = join(tempDir("archive-search"), "archive");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "2026-12.md"),
+      entry("2026-12-18 03:20", "User", "幫我找跨領域的資料集") +
+      entry("2026-12-18 03:27", "You (Antigravity)", "查核完成：只找到 1 套——OFTTA（穿戴式 HAR），旗下 3 個資料集都有逐折權重。\n\n其餘候選都缺權重。") +
+      entry("2026-12-18 03:29", "You (Antigravity)", "OFTTA 是 online TTA。"));
+    // Sent as one string, as an Antigravity head did: the words are far apart and in another order in the message.
+    const result = searchArchive(folder, { query: "OFTTA 候選 資料集" });
+    expect(result.matches).toBe(1);
+    expect(stamps(result)).toEqual(["2026-12-18 03:27"]);
+    expect(searchArchive(folder, { query: ["資料集  oftta"] }).matches).toBe(1);
+    // Every word is needed: a message with only some of them is not a match, and the note counts each word alone.
+    const none = searchArchive(folder, { query: ["OFTTA 候選 tent"] });
+    expect(none).toMatchObject({ matches: 0, shown: 0 });
+    expect(none.note).toContain("\"oftta\" 2");
+    expect(none.note).toContain("\"候選\" 1");
+    expect(none.note).toContain("\"tent\" 0");
+  });
+
   it("refuses a path or any other parameter it does not know, and query with recent; says when nothing matched", () => {
     const folder = archive();
     expect(() => searchArchive(folder, { query: ["x"], path: "/etc" })).toThrow(/Unknown parameter path/);
