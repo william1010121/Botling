@@ -54,6 +54,14 @@ describe("agy window from ACP usage_update", () => {
     expect(agyWindowOf("agy-win")).toBeNull();
     expect(agyWindowOf("someone-else")).toBeNull();
   });
+
+  it("a usage_update for another conversation after the session is ready is consumed, not an error (CS-03 m06)", async () => {
+    const h = await started();
+    h.update({ sessionUpdate: "usage_update", used: 1, size: 1_048_576 }, "someone-else");
+    h.update({ sessionUpdate: "usage_update", used: 2, size: 1_048_576 });
+    expect(h.errors).toEqual([]);
+    expect(agyWindowOf("agy-win")).toMatchObject({ size: 1_048_576 });
+  });
 });
 
 describe("workspace.agyUsage window field", () => {
