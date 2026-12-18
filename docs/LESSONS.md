@@ -302,14 +302,15 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
   ACP), or sends it settings over its protocol (model, effort), verify the exact layout, filename and
   symlink/containment rules, or what the runtime does with each setting and in which order, against the real binary
   (or its pinned source) and record that probe in the card note; unit tests that only assert what our own writer
-  emitted or what we sent do not prove the runtime reads or applies it that way.
+  emitted or what we sent do not prove the runtime reads or applies it that way. The same holds when a prompt tells the
+  runtime's model to use the runtime's own tool on our files (a Grep, a read): probe what that tool really finds.
 - Why: `writeAgySkills` (`8154bf918`) wrote `<GEMINI_HOME>/config/skills.json` and unit tests passed for 19 days while
   Antigravity ACP 1.4.3 never read `skills.json` at all — its `resolve_skills_paths` scans
   `<GEMINI_HOME>/config/skills/<skill>` one level deep and `make_safe_view_file` rejects symlinks whose realpath escapes
   `GEMINI_HOME`, so every plugin skill was silently missing on Antigravity heads and workers.
 - Tags: fs, test
-- Status: proposed → CS-24 (2026-12-19) · rule text: CS-24 in [`code-standards.md`](code-standards.md) · days 3 (2026-11-24, 2026-12-17, 2026-12-18)
-- Evidence: 4 line(s) on 3 day(s), last 2026-12-18 ([archive](lessons-evidence.md))
+- Status: promoted → CS-24 (2026-12-19) · rule text: CS-24 in [`code-standards.md`](code-standards.md) · days 3 (2026-11-24, 2026-12-17, 2026-12-18)
+- Evidence: 3 line(s) on 3 day(s), last 2026-12-18 ([archive](lessons-evidence.md))
 
 ## L-033 · Confirm the old process group has exited before handing its work to a replacement
 - Status: promoted → CS-15 (2026-12-05) · rule text: CS-15 in [`code-standards.md`](code-standards.md) · Tags: wire, test
@@ -365,7 +366,7 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
 - Rule: when a stored record or a wire entry gains or loses a field, assume the other side may be another build (the installed app and a checkout's agent, a built-in plugin and its hot-update override). The reader keeps or skips an unknown field or record and goes on; one bad item never fails the whole list, and a refused frame is never retried from the same cursor for ever. The change's test feeds a record written by the other build (with the removed field, or the added one) and checks the list still loads.
 - Why: tickets with in-place replies (2026-12-15) and then with short titles (2026-12-16) showed the whole ticket list as "invalid" in the built-in plugin whenever Developer mode was off; an installed botlingd that still wrote Workflow fields made the phone agent's strict entry check refuse the batch, say bye and redial from the same cursor once a second, so the phone's bot list never loaded.
 - Tags: wire, import, test
-- Status: proposed → CS-25 (2026-12-19) · rule text: CS-25 in [`code-standards.md`](code-standards.md) · days 3 (2026-12-15, 2026-12-16, 2026-12-18)
+- Status: promoted → CS-25 (2026-12-19) · rule text: CS-25 in [`code-standards.md`](code-standards.md) · days 3 (2026-12-15, 2026-12-16, 2026-12-18)
 - Evidence: 4 line(s) on 3 day(s), last 2026-12-18 ([archive](lessons-evidence.md))
 
 ## L-042 · A change that takes a tool, permission or path away from a role lists every feature that role used it for, and keeps, moves or drops each one by name
@@ -373,4 +374,4 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
 - Why: taking Bash and outside reads from every coordinating head (2026-12-17) silently stopped the research-ticket CLI and Finder attachments for the Claude project head; the review found both, the user had to decide each, and the branch waited hours for a second round.
 - Tags: grant, test
 - Status: open · days 2 of 3 (2026-12-17, 2026-12-18)
-- Evidence: 2 line(s) on 2 day(s), last 2026-12-18 ([archive](lessons-evidence.md))
+- Evidence: 3 line(s) on 2 day(s), last 2026-12-18 ([archive](lessons-evidence.md))
