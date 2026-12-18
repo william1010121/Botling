@@ -6,7 +6,7 @@
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ARCHIVE_OUTPUT_BYTES, ARCHIVE_SEARCH_TOOL, searchArchive } from "../../src/core/app-tools/archive-search";
+import { ARCHIVE_OUTPUT_BYTES, ARCHIVE_QUERY_TOKENS, ARCHIVE_SEARCH_TOOL, searchArchive } from "../../src/core/app-tools/archive-search";
 import { appTools, workerAppTools } from "../../src/core/app-tools/registry";
 import { CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS } from "../../src/core/agent/claude-worker-launch";
 import { AGY_APP_TOOLS } from "../../src/core/agent/agy-mcp";
@@ -154,6 +154,33 @@ describe("app_archive_search: finding messages", () => {
     expect(result.cut).toMatch(/51 lower-ranked matches past limit 10/);
     expect(result.words).toEqual({ oftta: 1, 候選: 61, 資料集: 61 });
     expect(result.note).toBeUndefined();
+    // Latin and Chinese run together split into the Latin word and the Chinese pairs (review fdab8144).
+    const joined = searchArchive(folder, { query: ["OFTTA候選資料集"] });
+    expect(stamps(joined)[0]).toBe("2026-11-03 09:00");
+    expect(joined.words).toEqual({ oftta候選資料集: 61 });
+  });
+
+  it("Latin inside Chinese is its own word, and full-width letters match plain ones (NFKC)", () => {
+    const folder = join(tempDir("archive-search-mixed"), "archive");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "2026-12.md"),
+      entry("2026-12-01 10:00", "User", "EEG 的資料先放著") +
+      entry("2026-12-02 10:00", "User", "今天天氣很好") +
+      entry("2026-12-03 10:00", "User", "ＥＥＧ 全形"));
+    // "用EEG訊號做分類": "eeg" is a word of its own, so the messages with only EEG are found.
+    expect(stamps(searchArchive(folder, { query: ["用EEG訊號做分類"] })).sort()).toEqual(["2026-12-01 10:00", "2026-12-03 10:00"]);
+    expect(stamps(searchArchive(folder, { query: ["ＥＥＧ"] })).sort()).toEqual(["2026-12-01 10:00", "2026-12-03 10:00"]);
+    expect(searchArchive(folder, { query: ["eeg"] }).words).toEqual({ eeg: 2 });
+  });
+
+  it("a query of very many words is searched for its first ARCHIVE_QUERY_TOKENS tokens, and note says how many were left out", () => {
+    const folder = join(tempDir("archive-search-cap"), "archive");
+    mkdirSync(folder, { recursive: true });
+    const words = Array.from({ length: ARCHIVE_QUERY_TOKENS + 6 }, (_, n) => `w${n}x`);
+    writeFileSync(join(folder, "2026-12.md"), entry("2026-12-01 10:00", "User", "w0x here") + entry("2026-12-02 10:00", "User", `${words.at(-1)} here`));
+    const result = searchArchive(folder, { query: [words.slice(0, 35).join(" "), words.slice(35).join(" ")] });
+    expect(stamps(result)).toEqual(["2026-12-01 10:00"]);
+    expect(result.note).toContain(`only its first ${ARCHIVE_QUERY_TOKENS} were searched, 6 more were not`);
   });
 
   it("Chinese without spaces matches by its character pairs: \"候選資料集\" finds the message that says 候選 and 資料集 apart", () => {
@@ -165,7 +192,8 @@ describe("app_archive_search: finding messages", () => {
       entry("2026-12-03 10:00", "User", "Sleep-EDF 的結果呢？"));
     const result = searchArchive(folder, { query: ["候選資料集"] });
     expect(stamps(result)).toEqual(["2026-12-02 10:00"]);
-    expect(result.words).toEqual({ 候選資料集: 0 });
+    // The word counts the messages its pairs matched, as the ranking did.
+    expect(result.words).toEqual({ 候選資料集: 1 });
     // A hyphenated name also matches by its parts.
     expect(stamps(searchArchive(folder, { query: ["sleep edf"] }))).toEqual(["2026-12-03 10:00"]);
     expect(stamps(searchArchive(folder, { query: ["Sleep-EDF"] }))).toEqual(["2026-12-03 10:00"]);

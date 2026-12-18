@@ -249,7 +249,7 @@ const archiveSearchForm: ToolForm = {
   description: "Search your chat archive: every message of this chat, older than your memory and the recent chat you were given. " +
     "query: one or more words or phrasings, a message with any of their words counts (case does not matter); since, until and who narrow it. " +
     "Or recent: the last N messages. Returns whole messages as the archive has them (\"[date time] Who: text\"), best match first, rarer words weighing more " +
-    `(equal: newest first; recent: oldest first), about ${ARCHIVE_OUTPUT_BYTES / 1024} KB at most; cut says what was left out, words how many messages have each word. The message you are answering now is not in it.`,
+    `(equal: newest first; recent: oldest first), about ${ARCHIVE_OUTPUT_BYTES / 1024} KB at most; cut says what was left out, words how many messages each word matched. The message you are answering now is not in it.`,
   params: ["query", "since", "until", "who", "limit", "recent"],
   schemas: {
     query: { type: "array", items: { type: "string", minLength: 1, maxLength: 200 }, minItems: 1, maxItems: 10,

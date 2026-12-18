@@ -36,9 +36,13 @@ const K1 = 1.2;
 const B = 0.75;
 const CJK_CHARS = "\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af";
 const CJK = new RegExp(`[${CJK_CHARS}]`);
-const TOKEN_RUN = new RegExp(`[${CJK_CHARS}]+|[\\p{L}\\p{N}_][\\p{L}\\p{N}_.\\-]*[\\p{L}\\p{N}_]|[\\p{L}\\p{N}]`, "gu");
+/** A letter, digit or _ that is not CJK, so "OFTTA候選" splits into "oftta" and "候選" (review fdab8144). */
+const WORD_CHAR = `[[\\p{L}\\p{N}_]--[${CJK_CHARS}]]`;
+const TOKEN_RUN = new RegExp(`[${CJK_CHARS}]+|${WORD_CHAR}(?:${WORD_CHAR}|[.\\-])*${WORD_CHAR}|${WORD_CHAR}`, "gv");
 /** A message's length: its CJK characters and its Latin words. */
-const TOKEN_COUNT = new RegExp(`[${CJK_CHARS}]|[\\p{L}\\p{N}_]+`, "gu");
+const TOKEN_COUNT = new RegExp(`[${CJK_CHARS}]|${WORD_CHAR}+`, "gv");
+/** The most distinct tokens one query is scanned for (each is a pass over every message in scope); the rest are named in note. */
+export const ARCHIVE_QUERY_TOKENS = 64;
 
 interface Message { stamp: string; who: string; text: string }
 /** A message with at least one query token: its place in time (for ties), its length in tokens and each token's count. */
@@ -53,7 +57,7 @@ export interface ArchiveSearchResult {
   /** What was left out, and why. */
   cut?: string;
   note?: string;
-  /** For a query: each of its words (lowercase, split at spaces) and how many messages in scope have it as written. */
+  /** For a query: each of its words (lowercase, split at spaces) and how many messages in scope it matched (Chinese: by any of its character pairs). */
   words?: Record<string, number>;
 }
 
@@ -107,8 +111,11 @@ export function searchArchive(folder: string | null, args: Record<string, unknow
   if (overLimit > 0) cuts.push(`${overLimit} ${kind} match${overLimit === 1 ? "" : "es"} past limit ${take}`);
   if (cuts.length) result.cut = `${cuts.join("; ")}. Narrow it with since, until, who or other words${recent === undefined ? ", or raise limit" : ""}.`;
   if (ranked) result.words = Object.fromEntries(ranked.words);
-  if (!total) result.note = !archiveMonths(folder).length ? "Your chat archive is empty."
-    : "Nothing matched. Try other words (several at once, other spellings, both languages) or a wider since/until.";
+  const notes: string[] = [];
+  if (ranked?.dropped) notes.push(`The query had too many words: only its first ${ARCHIVE_QUERY_TOKENS} were searched, ${ranked.dropped} more were not. Give fewer.`);
+  if (!total) notes.push(!archiveMonths(folder).length ? "Your chat archive is empty."
+    : "Nothing matched. Try other words (several at once, other spellings, both languages) or a wider since/until.");
+  if (notes.length) result.note = notes.join(" ");
   return result;
 }
 
@@ -130,9 +137,12 @@ function lastMessages(folder: string | null, months: string[], inScope: (message
  * the rest add to the count and the average length and are dropped month by month.
  */
 function rankArchive(folder: string, months: string[], terms: string[], inScope: (message: Message) => boolean) {
-  const tokens = [...new Set(terms.flatMap(tokenize))];
+  const allTokens = [...new Set(terms.flatMap(tokenize))];
+  const tokens = allTokens.slice(0, ARCHIVE_QUERY_TOKENS);
   const words = [...new Set(terms.flatMap((term) => term.split(/\s+/)))];
-  const wordHits = new Map(words.map((word) => [word, 0]));
+  // Each word's count is of the messages its own tokens matched (for Chinese, any of its character pairs), as ranked.
+  const wordTokens = words.map((word) => [...new Set(tokenize(word))].map((token) => tokens.indexOf(token)).filter((t) => t >= 0));
+  const wordHits = new Array<number>(words.length).fill(0);
   const df = new Array<number>(tokens.length).fill(0);
   const hits: Hit[] = [];
   let n = 0;
@@ -144,7 +154,7 @@ function rankArchive(folder: string, months: string[], terms: string[], inScope:
     for (const message of split(text)) {
       seq++;
       if (!inScope(message)) continue;
-      const lower = message.text.toLowerCase();
+      const lower = message.text.normalize("NFKC").toLowerCase();
       const length = lower.match(TOKEN_COUNT)?.length ?? 0;
       n++;
       lengths += length;
@@ -159,7 +169,7 @@ function rankArchive(folder: string, months: string[], terms: string[], inScope:
         df[t]!++;
       }
       if (!counts) continue;
-      for (const word of words) if (lower.includes(word)) wordHits.set(word, wordHits.get(word)! + 1);
+      for (let w = 0; w < words.length; w++) if (wordTokens[w]!.some((t) => counts![t])) wordHits[w]!++;
       hits.push({ message, seq, length, counts });
     }
   }
@@ -176,7 +186,8 @@ function rankArchive(folder: string, months: string[], terms: string[], inScope:
   const scored = hits.map((hit) => ({ hit, score: score(hit) }));
   scored.sort((a, b) => b.score - a.score || b.hit.seq - a.hit.seq);
   const rarestFirst = tokens.map((token, t) => ({ token, idf: idf[t]! })).sort((a, b) => b.idf - a.idf).map(({ token }) => token);
-  return { found: scored.map(({ hit }) => hit.message), words: wordHits, rarestFirst };
+  return { found: scored.map(({ hit }) => hit.message), words: words.map((word, w) => [word, wordHits[w]!] as const), rarestFirst,
+    dropped: allTokens.length - tokens.length };
 }
 
 /** A query's tokens: Latin words whole (and "sleep-edf" also as its parts), runs of CJK characters as pairs (a lone one as itself). */
@@ -199,7 +210,7 @@ function queryTerms(value: unknown): string[] | undefined {
   if (value === undefined || value === null) return undefined;
   const list = typeof value === "string" ? [value] : value;
   if (!Array.isArray(list) || list.some((term) => typeof term !== "string")) throw new Error("query is a list of words or phrasings (or one).");
-  const terms = [...new Set((list as string[]).map((term) => term.trim().toLowerCase()).filter(Boolean))];
+  const terms = [...new Set((list as string[]).map((term) => term.normalize("NFKC").trim().toLowerCase()).filter(Boolean))];
   if (!terms.length) return undefined;
   if (terms.length > QUERY_TERMS || terms.some((term) => term.length > QUERY_LENGTH)) throw new Error(`query takes at most ${QUERY_TERMS} phrasings of up to ${QUERY_LENGTH} characters.`);
   return terms;
