@@ -2,7 +2,7 @@
 // .bot/artifacts/archive-lookup/report.md: Codex's app_read stops at 1 MiB, Antigravity reads by line range). The tool finds
 // whole messages by any of several phrasings, by date and by speaker; caps what it returns and says what it left out; leaves
 // out the user's line being answered; and reads only the calling bot's own archive (no path parameter, no link followed).
-// The wake note, the note of a new session at the context cap, the head prompt and a Claude head's refusal point to it.
+// The wake note, the head prompt and a Claude head's refusal point to it.
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
