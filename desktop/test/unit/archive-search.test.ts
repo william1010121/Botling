@@ -124,6 +124,17 @@ describe("app_archive_search: only the bot's own archive", () => {
     expect(searchArchive(linked, { pattern: "secret" })).toBe("Your chat archive is empty.");
   });
 
+  it("finds lines in an archive inside a gitignored .bot folder (it lists and reads the month files itself, no ignore-aware walker)", () => {
+    // A Claude head's Grep (ripgrep) found nothing walking the same folder (2026-12-18; bot-files-grep.test.ts).
+    const root = tempDir("archive-search-ignored");
+    const folder = join(root, ".bot", "archive");
+    mkdirSync(join(root, ".git"), { recursive: true });
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(root, ".bot", ".gitignore"), "*\n");
+    writeFileSync(join(folder, "2026-12.md"), entry("2026-12-18 10:00", "User", "改成單純 grep"));
+    expect(searchArchive(folder, { pattern: "單純 grep" })).toBe("2026-12.md:1: [2026-12-18 10:00] User: 改成單純 grep");
+  });
+
   function bot(folder: string, storeDir: string, over: Partial<BotProfile>) {
     const profile: BotProfile = { ...mainProfile(storeDir), name: "Project", role: "manager", folder, storeDir, ...over } as BotProfile;
     mkdirSync(storeDir, { recursive: true });
