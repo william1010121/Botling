@@ -1,6 +1,7 @@
 // The app tools, defined once (provider-layer plan 4.1). A coordinator steers its workers and the app through these
 // tools: app_handoff, app_send_message, app_cancel_task, the report tools (app_task_checkpoint, app_reconcile_report),
-// routines (app_routines, every engine), monitors and app_archive_search (every head searches its own chat archive). A worker gets one tool of its own, app_notify_owner (`workerAppTools`): a note to the bot that
+// routines (app_routines, every engine), monitors and app_archive_search (every head searches its own chat archive).
+// A worker gets one tool of its own, app_notify_owner (`workerAppTools`): a note to the bot that
 // started it while it keeps working. Coordinators and workers alike get the browser tools and html_preview (a worker's form
 // names no html_render); the Note tools (app_note_*) go to every coordinator, their three read tools to workers too. Each engine gets them over its own transport: Claude's in-process MCP server (head.ts
 // `appMcp`) and the agy bridge (agy-mcp.ts `AgyMcpBridge.tools`) take MCP tools, Codex takes dynamic tools on

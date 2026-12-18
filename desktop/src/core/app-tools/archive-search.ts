@@ -118,7 +118,8 @@ export function searchArchive(folder: string | null, args: Record<string, unknow
   if (overLimit > 0) cuts.push(`${overLimit} older match${overLimit === 1 ? "" : "es"} past limit ${take}`);
   if (cuts.length) result.cut = `${cuts.join("; ")}. Narrow it with since, until, who or other words${recent === undefined ? ", or raise limit" : ""}.`;
   if (!total) result.note = !months(folder).length ? "Your chat archive is empty."
-    : words.length ? `Nothing matched. A phrasing of several words needs all of them in one message; alone: ${words.map((word) => `${JSON.stringify(word)} ${wordHits.get(word)}`).join(", ")} message(s). Give the words as separate query items, or fewer of them.`
+    : words.length ? "Nothing matched. A phrasing of several words needs all of them in one message; alone: " +
+      `${words.map((word) => `${JSON.stringify(word)} ${wordHits.get(word)}`).join(", ")} message(s). Give the words as separate query items, or fewer of them.`
     : "Nothing matched. Try other words (several at once) or a wider since/until.";
   return result;
 }

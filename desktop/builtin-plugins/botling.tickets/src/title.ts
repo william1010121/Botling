@@ -103,7 +103,7 @@ export function codexTitle(cli: Cli, model = TITLE_MODEL, timeoutMs = TITLE_TIME
     child.stdout!.on("data", (chunk: string) => { if (output.length < 1_000_000) output += chunk; });
     timer = setTimeout(() => {
       try { if (child.pid && process.platform !== "win32") process.kill(-child.pid, "SIGKILL"); else child.kill("SIGKILL"); }
-      catch { try { child.kill("SIGKILL"); } catch { /* gone */ } }
+      catch { child.kill("SIGKILL"); } // no process group to kill: the child alone (kill() reports, never throws)
       done(new Error("timeout"));
     }, timeoutMs);
     child.once("error", () => done(new Error("spawn")));
@@ -125,7 +125,11 @@ export class Titler {
   private readonly tried = new Set<string>();
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(private readonly make: MakeTitle, private readonly save = saveModelTitle) {}
+  constructor(
+    private readonly make: MakeTitle,
+    private readonly save = saveModelTitle,
+    private readonly log: (line: string) => void = line => console.error(`botling.tickets: ${line}`),
+  ) {}
 
   /** Queues the untitled ones of `tickets` (a project's list); resolves when they are done. */
   want(folder: string, tickets: readonly Ticket[]): Promise<void> {
@@ -139,7 +143,8 @@ export class Titler {
           const parent = ticket.parentId ? listTickets(folder).find(row => row.id === ticket.parentId) : undefined;
           await this.save(folder, ticket.id, cleanTitle(await this.make(titlePrompt(ticket.text, parent && shownTitle(parent)))));
         }
-        catch { /* no title: the tree keeps the question's words */ }
+        // No title: the tree keeps the question's words; the reason goes to the plugin's log.
+        catch (error) { this.log(`no title for ${ticket.id}: ${(error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ")}`); }
       });
     }
     return this.queue;

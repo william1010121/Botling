@@ -76,7 +76,9 @@ it.each([
   ["nested subgraph", 'subgraph G["Outer"]\nA\nsubgraph H["Inner"]\nB\nend'],
 ])("leaves %s as raw Mermaid source", async (_case, statements) => {
   const source = "flowchart TD\n" + statements;
-  const { default: Elk } = await import("elkjs/lib/elk.bundled.js");
+  // The chat's flowchart code (desktop/src) loads elkjs from desktop's install; spy on that same module. Web's own
+  // node_modules has no elkjs (CI installs Web and desktop apart), and a second copy would make the spy see nothing.
+  const { default: Elk } = await import("../../desktop/node_modules/elkjs/lib/elk.bundled.js");
   const layout = vi.spyOn(Elk.prototype, "layout");
   const draw = vi.spyOn(mermaid, "renderMermaidFlowchart");
   try {

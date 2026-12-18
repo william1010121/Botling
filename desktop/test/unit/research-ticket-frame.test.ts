@@ -115,7 +115,9 @@ it("keeps the report mounted through progress and topic edits and draws the app 
       expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
       button("回到工單").click();
       expect(root.querySelector("nav")?.hidden).toBe(false);
-      expect(root.querySelector(".meta")?.textContent).toBe("工單T-01類型不懂的問題主題待歸類");
+      // The header's title button (df2c86b7e) shows the question's words ("Question") until the ticket has a title.
+      expect(root.querySelector(".meta")?.textContent).toBe("工單T-01Question類型不懂的問題主題待歸類");
+      expect(root.querySelector(".meta .title-edit")?.textContent).toBe("Question");
       expect(root.querySelector(".meta .topic path")?.getAttribute("d")).toBe(chromeIconPaths.pencil);
       button("變更主題").click();
       const input = root.querySelector<HTMLInputElement>('[aria-label="工單主題"]')!;

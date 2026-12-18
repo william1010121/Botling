@@ -1,9 +1,10 @@
 {
+  "//": "lib and target as desktop/tsconfig.json: the host type-imports the plugin API table, whose types come from desktop/src/core (type only; the bundle holds none of it).",
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "ES2023",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2022"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,

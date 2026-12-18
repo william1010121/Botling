@@ -81,6 +81,9 @@ describe("a coordinating Claude head's scope", () => {
     ["Write", { file_path: "src/b.ts", content: "x" }],
     ["Edit", { file_path: "src/a.ts", old_string: "a", new_string: "b" }],
     ["Write", { file_path: ".bot/worktrees/fix/src/a.ts", content: "x" }],
+    // A file not written yet is judged by its nearest existing parent's real path: src-link leads out of .bot.
+    ["Write", { file_path: ".bot/src-link/new.ts", content: "x" }],
+    ["Write", { file_path: ".bot/src-link/new-folder/new.ts", content: "x" }],
     ["NotebookEdit", { notebook_path: "src/n.ipynb" }],
   ])("denies %s %j", (tool, input) => {
     const decision = decide(tool, input);

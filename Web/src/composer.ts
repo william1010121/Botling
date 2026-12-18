@@ -585,7 +585,9 @@ export class Composer {
       const here = this.view.coordsAtPos(head, assoc < 0 ? -1 : assoc > 0 ? 1 : top ? 1 : -1);
       const edge = this.view.coordsAtPos(top ? 0 : doc.length, top ? 1 : -1);
       if (here && edge) return top ? here.top <= edge.top + 2 : here.bottom >= edge.bottom - 2;
-    } catch { /* not laid out: the line decides */ }
+    } catch {
+      return true; // not laid out: the line decides
+    }
     return true;
   }
 

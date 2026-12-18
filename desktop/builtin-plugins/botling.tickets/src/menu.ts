@@ -3,6 +3,7 @@
 // order (roving tabindex), ArrowUp / ArrowDown wrapping, Home / End, type-ahead, Enter / Space to choose, Escape back
 // to its button, Tab on from that button. A pop-up with a text box or a disclosure is a `dialog`: the same arrows, and
 // Tab cycles inside it. ArrowDown / ArrowUp on a closed menu's button opens it on its first / last item.
+import { isComposingEnter } from "../../../plugin-sdk/ime";
 const ITEMS = "button:not(:disabled), input:not(:disabled), summary";
 const TYPE_AHEAD_RESET_MS = 700;
 
@@ -143,7 +144,7 @@ export function menus(shell: HTMLElement) {
     else if (key === "Home" && !inText) go(0);
     else if (key === "End" && !inText) go(-1);
     // Chosen here, not by the button's own key handling, so Enter and Space act once in every runtime.
-    else if ((key === "Enter" || key === " ") && isMenu() && at >= 0) all[at]!.click();
+    else if ((key === "Enter" || key === " ") && !isComposingEnter(event) && isMenu() && at >= 0) all[at]!.click();
     else if (key === "Tab") {
       if (isMenu()) {
         // Out of the menu, on from its button: focus the button now and let the browser move on from there.
