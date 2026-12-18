@@ -66,6 +66,17 @@ describe("botFilesGrepDecision", () => {
     expect(botFilesGrepDecision(pre("Grep", { pattern: "x", path: join(bot, "sub-bots", "s1") }), root)).toEqual({});
   });
 
+  it("leaves alone a .bot folder itself even when it holds no worktrees/ yet", () => {
+    const root = realpathSync.native(tempDir("bot-files-grep-bare"));
+    const bot = join(root, ".bot");
+    mkdirSync(join(bot, "archive"), { recursive: true });
+    writeFileSync(join(bot, ".gitignore"), "*\n");
+    expect(botFilesGrepDecision(pre("Grep", { pattern: "x", path: bot }), root)).toEqual({});
+    expect(botFilesGrepDecision(pre("Grep", { pattern: "x" }), bot)).toEqual({});
+    // Its folders still get the glob.
+    expect(updated(botFilesGrepDecision(pre("Grep", { pattern: "x", path: join(bot, "archive") }), root))).toMatchObject({ glob: "*" });
+  });
+
   it("leaves alone a file (ripgrep searches a named file even when ignored), a folder outside .bot, and a path that is not there", () => {
     const { root, bot } = project();
     expect(botFilesGrepDecision(pre("Grep", { pattern: "x", path: join(bot, "archive", "2026-12.md") }), root)).toEqual({});
