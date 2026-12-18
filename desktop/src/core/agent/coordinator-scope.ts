@@ -14,7 +14,7 @@
 //                COORDINATOR_SCOPE_HOOK, the decision below)
 //   Codex        no shell since its first head (e019da780, `features.shell_tool: false`, no environments), so no ticket CLI
 //                either; `app_read` reads only `codexReadScope`
-//   Antigravity  no shell, write or search tools already; ACP 1.5 keeps native read_file to open preview images. agy reads a file in
+//   Antigravity  no shell, write or search tools already; ACP 1.5 keeps native read_file to open preview images and MCP schemas. agy reads a file in
 //                its workspace without asking, so a PreToolUse hook (agy-worker-policy.ts) makes every read_file ask; the
 //                permission it sends carries the path, answered by `agyReadAllowed` (agy-acp-protocol.ts). Checked on agy 1.5.32.
 // Not for Maintainer (its own folders are the plugin library), a bot whose delegation is "onRequest" (it does the work itself, by
@@ -75,12 +75,14 @@ export function claudeCoordinatorScope(profile: Pick<BotProfile, "id" | "role" |
  * An Antigravity head's scope (null: not a coordinating bot): its own files, the folders `addDirs` adds (a worktree session's
  * project .bot), and in its ACP profile `home` its skills (`config/skills`, copied there as real files) and its conversations'
  * files (`antigravity-acp/brain`: agy offloads a tool's image there, `brain/<conversation>/.system_generated/steps/<n>/media_0.png`,
- * which is how it sees its cards' previews). Not the rest of the profile (its sign-in is there).
+ * which is how it sees its cards' previews), and agy's own copy of each MCP tool's input schema (`antigravity-acp/mcp/<server>/<tool>.json`:
+ * agy's prompt lists the tools' names only and sends it there to read one before calling it; feedback 5A8193BF). Not the rest of
+ * the profile (its sign-in and settings are there).
  */
 export function agyCoordinatorScope(profile: Pick<BotProfile, "id" | "role" | "folder"> & { delegation?: string | null },
   config: { addDirs?: readonly string[] }, home: string): CoordinatorScope | null {
   if (!coordinates(profile)) return null;
-  return { own: ownFiles(profile), reads: [...(config.addDirs ?? [])], skills: [join(home, "config", "skills"), join(home, "antigravity-acp", "brain")] };
+  return { own: ownFiles(profile), reads: [...(config.addDirs ?? [])], skills: [join(home, "config", "skills"), join(home, "antigravity-acp", "brain"), join(home, "antigravity-acp", "mcp")] };
 }
 
 /**
