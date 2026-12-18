@@ -50,9 +50,16 @@ function world() {
   for (const file of [join(bot, "memory.md"), join(bot, "archive", "2026-12.md"), join(bot, "worktrees", "w1", "a.ts"), join(project, "src", "main.ts"),
     preview, join(home, "config", "skills", "chart", "SKILL.md"), join(home, "antigravity-acp", "acp_token.json"), join(root, "secret.txt")]) writeFileSync(file, "x");
   symlinkSync(join(root, "secret.txt"), join(bot, "escape.md"));
+  // agy's own copy of each MCP tool's schema (feedback 5A8193BF: its prompt sends it to <appDataDir>/mcp/<server>/<tool>.json),
+  // beside the profile's sign-in and settings, which stay closed.
+  const mcp = join(home, "antigravity-acp", "mcp", "botling");
+  mkdirSync(mcp, { recursive: true }); mkdirSync(join(home, "antigravity-acp", "mcp-other"));
+  for (const file of [join(mcp, "html_preview.json"), join(mcp, "html_render.json"), join(home, "antigravity-acp", "settings.json"),
+    join(home, "antigravity-acp", "antigravity-oauth-token"), join(home, "antigravity-acp", "mcp-other", "x.json")]) writeFileSync(file, "{}");
+  symlinkSync(join(home, "antigravity-acp", "acp_token.json"), join(mcp, "token.json"));
   const profile = { id: "bot-1", role: "manager" as const, folder: project };
   const scope = agyCoordinatorScope(profile, {}, home)!;
-  return { root, project, bot, home, preview, scope, profile };
+  return { root, project, bot, home, preview, mcp, scope, profile };
 }
 
 describe("the head's read scope (coordinator-scope.ts)", () => {
@@ -60,6 +67,16 @@ describe("the head's read scope (coordinator-scope.ts)", () => {
     const w = world();
     for (const path of [join(w.bot, "memory.md"), join(w.bot, "archive", "2026-12.md"), w.preview, join(w.home, "config", "skills", "chart", "SKILL.md")]) {
       expect(agyReadAllowed(path, w.scope, w.project), path).toBe(true);
+    }
+  });
+
+  it("opens agy's MCP tool schemas (<appDataDir>/mcp/<server>/<tool>.json), not the profile's sign-in or settings beside them", () => {
+    const w = world();
+    const acp = join(w.home, "antigravity-acp");
+    for (const path of [join(w.mcp, "html_preview.json"), join(w.mcp, "html_render.json")]) expect(agyReadAllowed(path, w.scope, w.project), path).toBe(true);
+    for (const path of [join(acp, "settings.json"), join(acp, "acp_token.json"), join(acp, "antigravity-oauth-token"), join(acp, "mcp-other", "x.json"),
+      join(w.mcp, "..", "..", "acp_token.json"), join(w.mcp, "token.json"), acp]) {
+      expect(agyReadAllowed(path, w.scope, w.project), path).toBe(false);
     }
   });
 
@@ -165,6 +182,9 @@ describe("the permission answer (agy-acp-protocol.ts)", () => {
       const { turn } = await inTurn(h);
       expect(ask(h, { Path: join(w.bot, "memory.md") })).toEqual({ outcome: "selected", optionId: "allow" });
       expect(ask(h, { Path: w.preview })).toEqual({ outcome: "selected", optionId: "allow" });
+      expect(ask(h, { Path: join(w.mcp, "html_render.json") })).toEqual({ outcome: "selected", optionId: "allow" });
+      expect(ask(h, { Path: join(w.home, "antigravity-acp", "settings.json") })).toEqual({ outcome: "selected", optionId: "deny" });
+      h.onReadRefused.mockClear();
       expect(h.items.some((i) => i.kind === "permission")).toBe(false);
       expect(ask(h, { Path: join(w.project, "src", "main.ts") })).toEqual({ outcome: "selected", optionId: "deny" });
       expect(h.onReadRefused).toHaveBeenCalledExactlyOnceWith(join(w.project, "src", "main.ts"), 0);
