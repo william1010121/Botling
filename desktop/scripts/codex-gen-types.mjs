@@ -1,5 +1,5 @@
 // Regenerates src/core/agent/codex-generated/ from the installed Codex CLI (card E17a).
-//   node scripts/codex-gen-types.mjs            write the directory (replaced as a whole) and its VERSION / version.ts stamp
+//   node scripts/codex-gen-types.mjs            write the directory (replaced as a whole) and its VERSION / types-version.ts stamp
 //   node scripts/codex-gen-types.mjs --check    generate into a temp folder and compare with the committed files; exit 1 on a difference
 //   CODEX_BIN=/path/to/codex node scripts/codex-gen-types.mjs      use this binary instead of `codex` on PATH
 //
@@ -51,11 +51,12 @@ function generateInto(dir) {
   }
   const version = versionOf(run(["--version"]));
   writeFileSync(join(dir, "VERSION"), `${version}\n`);
-  // The same stamp as code, so a test (or later product code) imports it instead of reading a file.
-  writeFileSync(join(dir, "version.ts"), `// Written by scripts/codex-gen-types.mjs; do not edit by hand.\nexport const CODEX_TYPES_VERSION = ${JSON.stringify(version)};\n`);
+  // The same stamp as code, so a test (or later product code) imports it instead of reading a file. Not `version.ts`: on a
+  // case-insensitive disk (macOS) an import of `./version` finds `VERSION` first and parses "0.172.0" as code.
+  writeFileSync(join(dir, "types-version.ts"), `// Written by scripts/codex-gen-types.mjs; do not edit by hand.\nexport const CODEX_TYPES_VERSION = ${JSON.stringify(version)};\n`);
 }
 
-/** Differences between two generated trees (`VERSION` and `version.ts` included), as readable lines. */
+/** Differences between two generated trees (`VERSION` and `types-version.ts` included), as readable lines. */
 function diff(a, b) {
   const left = listFiles(a);
   const right = new Set(listFiles(b));

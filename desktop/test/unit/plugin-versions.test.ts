@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../helpers";
-import { admits } from "../../src/core/plugins/manifest";
+import { admits, API_VERSION } from "../../src/core/plugins/manifest";
 import { compareVersions, libraryCopyWins } from "../../src/core/plugins/versions";
 import { PluginRegistry } from "../../src/core/plugins/registry";
 import { MemorySecretStore } from "../../src/core/plugins/secrets";
@@ -76,12 +76,14 @@ describe("the registry with a built-in plugin and a library copy of it", () => {
   };
 
   it("selects the external chat-edge package only on a host with its API", () => {
-    expect(admits("^2.9.0", [2, 8])).toBe(false);
+    // The host's API, and the next minor it does not have yet (pinned numbers went stale when API_VERSION moved to 2.10, 681112fd2).
+    const here = `^${API_VERSION.major}.${API_VERSION.minor}.0`, next = `^${API_VERSION.major}.${API_VERSION.minor + 1}.0`;
+    expect(admits(here, [API_VERSION.major, API_VERSION.minor - 1])).toBe(false);
     const { lib, shipped, registry } = setup("1.0.0", null);
     plugin(shipped, "botling.pin-area", "1.0.0");
-    plugin(lib, "botling.pin-area", "1.1.0", "^2.9.0");
+    plugin(lib, "botling.pin-area", "1.1.0", here);
     expect(registry().plugin("botling.pin-area")).toMatchObject({ folder: join(lib, "botling.pin-area"), builtIn: false });
-    plugin(lib, "botling.pin-area", "1.1.0", "^2.10.0");
+    plugin(lib, "botling.pin-area", "1.1.0", next);
     expect(registry().plugin("botling.pin-area")).toMatchObject({ folder: join(shipped, "botling.pin-area"), builtIn: true });
   });
 

@@ -3,7 +3,7 @@
 // it is enforced by `tsc` (remote-test.sh --typecheck-only), not by vitest at run time. A Codex upgrade that renames or
 // removes one of these fails the typecheck here first, before the new types are used by product code (cards E17b-E17d).
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { CODEX_TYPES_VERSION } from "../../src/core/agent/codex-generated/version";
+import { CODEX_TYPES_VERSION } from "../../src/core/agent/codex-generated/types-version";
 import type { ClientRequest } from "../../src/core/agent/codex-generated/ClientRequest";
 import type { ServerNotification } from "../../src/core/agent/codex-generated/ServerNotification";
 import type { ServerRequest } from "../../src/core/agent/codex-generated/ServerRequest";
