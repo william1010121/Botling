@@ -117,6 +117,10 @@ Check: For a change that hands a page, list or payload to another process or fra
 Why: Antigravity ACP never read the `skills.json` Botling wrote for 19 days (2026-11-24, `8154bf918`); a Claude head told to Grep its chat archive got "No matches found" because ripgrep skips the gitignored `.bot/` folder (2026-12-18, `cc27e3600`, fix `f49b64130`); an Antigravity coordinator could not read agy's own MCP tool schemas under its read scope and the turn ended `tool_failed` (2026-12-18, fix `5231b8a8c`).
 Check: For a diff that writes config, skill or profile files for Claude, Codex or Antigravity, sends them a setting, or tells their model to use one of their own tools on a path or file, the reviewer finds the probe in the card note: the command run against the real binary (or its pinned source) and what it showed. A note that only cites our own writer's unit test is a finding.
 
+## CS-25 · A stored record or wire entry that gains or loses a field is read by a reader that skips what it does not know, and its test feeds a record written by the other build   (from L-041, proposed 2026-12-19)
+Why: Tickets with in-place replies (2026-12-15) and short titles (2026-12-16) made the whole ticket list "invalid" in the built-in plugin; an installed botlingd's Workflow fields made the phone agent refuse the batch and redial from the same cursor (2026-12-16); two old Workflow sub bots' `bot.updated` kept keys BotView no longer accepts, so every hourly prune failed (2026-12-18, `c41d864ff`).
+Check: For a diff that adds, removes or renames a stored or wire field, the reviewer finds a test that feeds the reader a record written without or with that field (the other build's) and asserts the list or stream still loads and the other items are kept. A reader that refuses the whole list for one record, or retries a refused frame from the same cursor, is a finding.
+
 Format of a rule:
 
 ```markdown
@@ -356,6 +360,7 @@ script is re-evaluated from the date the script took over.
 | CS-19 a speed shortcut names what it leaves out and a test changes that state | reviewer reads the note's list and the test for each item | 2026-12-26 | [review] |
 | CS-20 a rewritten flow keeps or names every guard and clean-up step it replaces | reviewer diffs the removed lines and finds each one's new home | 2026-12-29 | [review] |
 | CS-22 a refused or lost hand-over shows a reason or retries, never a blank | reviewer reads the fail-once test and its visible result (whether an empty or loading view hides a lost hand-over is not visible in the text) | 2026-12-31 | [review] |
+| CS-25 a reader skips a field or record from the other build; one bad item never fails the list | reviewer reads the other-build record test (which fields another build may write is not visible in the text) | 2027-01-02 | [review] |
 | CS-24 an external CLI's file, setting or tool use is shown on the real binary | reviewer reads the card note's probe (what the runtime really reads or applies is not visible in our code) | 2027-01-02 | [review] |
 <!-- /rules -->
 

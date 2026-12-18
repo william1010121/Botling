@@ -23,6 +23,7 @@ Hard rules (`[machine]` = a script holds it; the rest a reviewer reads):
 - **CS-19** [ui, wire] A speed shortcut (skip, delta, optimistic) names what it leaves out, and a test changes exactly that; a snapshot that omits a field means "unchanged", never "empty".
 - **CS-20** [test] A rewritten flow lists the guards and clean-up steps of the code it replaces and where each went; a dropped one is named; a moved guard has a test. In a prompt or tool description, a sentence that limits what the model may do or choose counts as a guard.
 - **CS-22** [wire, ui] A refused or lost hand-over (size cap, failed post, error answer) shows a reason or retries, never a blank, a stuck loading text or an empty list; a test makes it fail once.
+- **CS-25** [wire, test] A stored or wire field that is added or removed is read by a reader that skips what it does not know; the test feeds a record from the other build and the list still loads.
 - **CS-24** [fs, test] A change that makes an external CLI (Claude, Codex, Antigravity) read a file, apply a setting or use a tool shows the real binary doing it in the card note, not only a unit test of what we wrote or sent.
 
 Gone (ids never reused): CS-05, CS-07, CS-21, CS-23 never landed; CS-09 → CS-03; CS-13 → advice (L-031).

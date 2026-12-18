@@ -365,7 +365,7 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
 - Rule: when a stored record or a wire entry gains or loses a field, assume the other side may be another build (the installed app and a checkout's agent, a built-in plugin and its hot-update override). The reader keeps or skips an unknown field or record and goes on; one bad item never fails the whole list, and a refused frame is never retried from the same cursor for ever. The change's test feeds a record written by the other build (with the removed field, or the added one) and checks the list still loads.
 - Why: tickets with in-place replies (2026-12-15) and then with short titles (2026-12-16) showed the whole ticket list as "invalid" in the built-in plugin whenever Developer mode was off; an installed botlingd that still wrote Workflow fields made the phone agent's strict entry check refuse the batch, say bye and redial from the same cursor once a second, so the phone's bot list never loaded.
 - Tags: wire, import, test
-- Status: open · days 3 of 3 (2026-12-15, 2026-12-16, 2026-12-18)
+- Status: proposed → CS-25 (2026-12-19) · rule text: CS-25 in [`code-standards.md`](code-standards.md) · days 3 (2026-12-15, 2026-12-16, 2026-12-18)
 - Evidence: 4 line(s) on 3 day(s), last 2026-12-18 ([archive](lessons-evidence.md))
 
 ## L-042 · A change that takes a tool, permission or path away from a role lists every feature that role used it for, and keeps, moves or drops each one by name
