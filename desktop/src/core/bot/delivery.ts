@@ -146,17 +146,13 @@ export class BotDelivery {
     // work under way (a subagent, a background command, an outage) is not cut off for it; a tidy turn is what a sleep runs.
     if (turn.origin !== "tidy" && !this.host.shuttingDown && !this.ownWorkRunning && !this.host.tidying) {
       const cold = this.head;
-      // Its conversation at the engine's cap (`sessionFull`) ends the same way: the next session starts with the wake briefing.
-      const why = !cold?.running ? null : this.host.headRun.cacheCold() ? "its prompt cache is cold" : this.host.headRun.sessionFull() ? "its conversation reached its cap" : null;
-      if (cold && why) {
-        this.log(`${why} and its process still runs: ending it, so this message starts a new session`);
+      if (cold?.running && this.host.headRun.cacheCold()) {
+        this.log(`its prompt cache is cold and its process still runs: ending it, so this message starts a new session`);
         // Given as the turn's head (or already its head): its exit below must not fail the turn.
         if (turn.head === cold) turn.head = null;
         cold.finish();
         const exited = await Promise.race([cold.exited.then(() => true), sleep(5_000).then(() => false)]);
         if (!exited) await cold.terminate(1_000);
-        // Its exit began the new session (`newSession`): its briefing says why, as `ensureHead`'s own cap branch does.
-        if (why === "its conversation reached its cap") this.host.headRun.freshAtCap = true;
         if (this.turn !== turn || !turn.open) return;
         // `given` was that head: gone now, so the new session's head (ensureHead) serves the turn.
         given = undefined;
@@ -314,7 +310,7 @@ export class BotDelivery {
     if (turn.guest && brief) {
       // Woken for a turn in another chat (1.x's `wake(with:)`): its wake briefing first.
       const recent = (_leavingOut: string | null, tail?: number) =>
-        recentChat(this.chat, { archive: this.paths.archive, leavingOut: null, head: this.sharesChat ? this.engine : null, fresh: this.host.headRun.freshAtCap, tail });
+        recentChat(this.chat, { archive: this.paths.archive, leavingOut: null, head: this.sharesChat ? this.engine : null, tail });
       return [this.wakeLine(turn, recent), this.wakeNote(), this.componentNote(), this.takeInterruptedNote(), this.engine === "claude" ? recent(null) : "", words].filter(Boolean).join("\n\n");
     }
     if (turn.origin === "tidy") {
@@ -346,7 +342,7 @@ export class BotDelivery {
       if (note) words = `${note}\n\n${words}`;
     }
     const recent = (leavingOut: string | null, tail?: number) =>
-      recentChat(this.chat, { archive: this.paths.archive, leavingOut, head: this.sharesChat ? this.engine : null, fresh: this.host.headRun.freshAtCap, tail });
+      recentChat(this.chat, { archive: this.paths.archive, leavingOut, head: this.sharesChat ? this.engine : null, tail });
     // Preserve reaction targets and updates without duplicating peer excerpts outside the historical note.
     const chat = this.chat;
     const reactionChat = this.sharesChat ? chat.map(row => this.historyPeer(row) ? { ...row, text: "" } : row) : chat;
