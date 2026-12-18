@@ -128,7 +128,8 @@ describe("tokens.css", () => {
     // The shell reads only the tokens it always read (the whiteboard's own are the plugin's, builtin-plugins/botling.whiteboard); do not silently admit new token consumers.
     for (const name of Object.keys(vars)) if (!(name in shellBefore) && !(name in adoptedTokens) && !(name in lightLookTokens)) expect(used(own).has(name), name).toBe(false);
     // Set at run time: the column widths (--rail-w, --right-w, --browser-w, --note-chat-w) by the draggable dividers, the floating chat's place (--float-*),
-    // and the page zoom (--ui-zoom, desktop/src/renderer/ui-zoom.ts; every use has a fallback of 1).
-    for (const name of used(own)) if (name.startsWith("--") && !/^--(board|message|task|chat)-/.test(name) && !/^--((rail|right|browser|note-chat)-w|float-(left|top|width|height)|ui-zoom)$/.test(name)) expect(vars[name] ?? own.includes(`${name}:`), name).toBeTruthy();
+    // the page zoom (--ui-zoom, desktop/src/renderer/ui-zoom.ts; every use has a fallback of 1), and the dispatch tab's
+    // tooltip place (--tip-x, DispatchTab.tsx; its one use has a fallback of 0%).
+    for (const name of used(own)) if (name.startsWith("--") && !/^--(board|message|task|chat)-/.test(name) && !/^--((rail|right|browser|note-chat)-w|float-(left|top|width|height)|ui-zoom|tip-x)$/.test(name)) expect(vars[name] ?? own.includes(`${name}:`), name).toBeTruthy();
   });
 });
