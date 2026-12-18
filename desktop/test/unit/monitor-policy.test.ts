@@ -20,7 +20,7 @@ describe("Claude monitors (a worker may use the Monitor tool too, 2026-11-18)", 
     t.head.send("authorized work", "u1");
     expect(t.writes).toHaveLength(1);
     // Only the background wait cap watches Monitor now (50 minutes, background-cap.ts); nothing denies it.
-    expect(t.writes[0].request).toMatchObject({ subtype: "initialize", hooks: { PreToolUse: [{ matcher: "^(Bash|Monitor)$", hookCallbackIds: ["botling-background-cap"] }] } });
+    expect(t.writes[0].request).toMatchObject({ subtype: "initialize", hooks: { PreToolUse: [{ matcher: "^(Bash|Monitor)$", hookCallbackIds: ["botling-background-cap"] }, { matcher: "^Grep$", hookCallbackIds: ["botling-bot-files-grep"] }] } });
     expect(JSON.stringify(t.writes[0])).not.toContain("botling-monitor-owner");
     t.receive({ type: "control_response", response: { subtype: "success", request_id: t.writes[0].request_id, response: {} } });
     expect(t.writes[1]).toMatchObject({ type: "user", uuid: "u1" });

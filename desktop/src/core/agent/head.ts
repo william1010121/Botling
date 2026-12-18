@@ -2,6 +2,7 @@ import { HtmlPreviewOutput } from "../app-tools/html-preview";
 import { capabilitiesOf } from "./capabilities";
 import { ClaudeRequestTracker } from "../token-speed";
 import { BACKGROUND_CAP_HOOK, backgroundCapDecision } from "./background-cap";
+import { BOT_FILES_GREP_HOOK, BOT_FILES_GREP_MATCHER, botFilesGrepDecision } from "./bot-files-grep";
 import { claudeAutoRiskSettings } from "./auto-risk-policy";
 import { siteToolsGuardDecision } from "../site-tools-guard";
 import { APP_WORKERS_OFF_TOOLS, ARTIFACT_TOOL, ENGINE_OFF_TOOLS } from "./engine-layer";
@@ -314,6 +315,7 @@ export class ClaudeHead implements HeadAdapter {
     const siteTools = !this.config.harmless && !!this.config.siteToolsGuard;
     const coordinator = !this.config.harmless && !!this.config.coordinatorScope;
     const bgCap = !this.config.harmless; // background waits stay within 50 minutes (background-cap.ts)
+    // and Grep finds a bot's own files in its gitignored .bot folder (bot-files-grep.ts)
     if (guard || app || siteTools || coordinator || bgCap) {
       this.monitorInit = `monitor-policy-${randomUUID()}`;
       this.monitorInitTimer = setTimeout(() => this.failMonitorPolicy(), POLICY_INIT_TIMEOUT_MS);
@@ -321,7 +323,7 @@ export class ClaudeHead implements HeadAdapter {
       const hooks = [...(guard ? [{ matcher: "^(Agent|Task)$", hookCallbackIds: [AGENT_GUARD_HOOK] }] : []),
         ...(siteTools ? [{ matcher: "^(Edit|Write|MultiEdit|NotebookEdit|Bash)$", hookCallbackIds: [SITE_TOOLS_GUARD_HOOK] }] : []),
         ...(coordinator ? [{ matcher: COORDINATOR_SCOPE_MATCHER, hookCallbackIds: [COORDINATOR_SCOPE_HOOK] }] : []),
-        ...(bgCap ? [{ matcher: "^(Bash|Monitor)$", hookCallbackIds: [BACKGROUND_CAP_HOOK] }] : [])];
+        ...(bgCap ? [{ matcher: "^(Bash|Monitor)$", hookCallbackIds: [BACKGROUND_CAP_HOOK] }, { matcher: BOT_FILES_GREP_MATCHER, hookCallbackIds: [BOT_FILES_GREP_HOOK] }] : [])];
       this.write({ type: "control_request", request_id: this.monitorInit, request: { subtype: "initialize",
         ...(hooks.length ? { hooks: { PreToolUse: hooks } } : {}), ...(app ? { sdkMcpServers: [app.server] } : {}) } });
     }
@@ -388,6 +390,10 @@ export class ClaudeHead implements HeadAdapter {
     }
     if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === BACKGROUND_CAP_HOOK) {
       this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: backgroundCapDecision(message.request.input) } });
+      return;
+    }
+    if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === BOT_FILES_GREP_HOOK) {
+      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: botFilesGrepDecision(message.request.input, this.config.cwd) } });
       return;
     }
     if (message?.type === "control_request" && message.request?.subtype === "mcp_message") { void this.appMcp(message); return; }
