@@ -27,6 +27,8 @@ const DAY = /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$/;
 const KEYS = new Set(["query", "since", "until", "who", "limit", "recent"]);
 
 interface Message { stamp: string; who: string; text: string }
+/** One phrasing of query: its text, and its words when it has several (a message with all of them, anywhere, also matches). */
+interface Term { text: string; words: string[] }
 export interface ArchiveSearchResult {
   order: "newest first" | "oldest first";
   /** How many messages matched in all (recent: how many are given). */
@@ -55,10 +57,21 @@ export function searchArchive(folder: string | null, args: Record<string, unknow
   if (args.who !== undefined && typeof args.who !== "string") throw new Error("who must be text, such as User or You.");
   const excluded = new Set((options.exclude ?? []).map((entry) => entry.trimEnd()));
 
-  const wanted = (message: Message) => !excluded.has(message.text)
+  const inScope = (message: Message) => !excluded.has(message.text)
     && (since === undefined || message.stamp >= since) && (until === undefined || message.stamp <= until)
-    && (who === undefined || message.who.toLowerCase().startsWith(who))
-    && (!terms || terms.some((term) => message.text.toLowerCase().includes(term)));
+    && (who === undefined || message.who.toLowerCase().startsWith(who));
+  // Feedback 2026-12-18: an Antigravity head sent "OFTTA 候選 資料集" as one phrasing and got nothing, though one message had
+  // all three words apart. A phrasing of several words matches as a whole or by all its words; each word's own count is
+  // kept for the note when nothing matched.
+  const words = [...new Set((terms ?? []).flatMap((term) => term.words.length > 1 ? term.words : []))];
+  const wordHits = new Map(words.map((word) => [word, 0]));
+  const wanted = (message: Message) => {
+    if (!inScope(message)) return false;
+    if (!terms) return true;
+    const lower = message.text.toLowerCase();
+    for (const word of words) if (lower.includes(word)) wordHits.set(word, wordHits.get(word)! + 1);
+    return terms.some((term) => lower.includes(term.text) || (term.words.length > 1 && term.words.every((word) => lower.includes(word))));
+  };
 
   // Newest month first, newest message first in each; months outside since/until are not read.
   const found: Message[] = [];
@@ -87,7 +100,7 @@ export function searchArchive(folder: string | null, args: Record<string, unknow
   // Newest first for a search; for recent the newest are kept when the size cap cuts, so it is filled from the end.
   const order = recent !== undefined ? [...found].reverse() : found;
   for (const message of order) {
-    const piece = clip(message.text, terms);
+    const piece = clip(message.text, terms && [...terms.map((term) => term.text), ...words]);
     const size = Buffer.byteLength(JSON.stringify(piece)) - 2 + 4;
     if (bytes + size > ARCHIVE_OUTPUT_BYTES) { sizeCut = order.length - shown.length; break; }
     shown.push(piece);
@@ -104,18 +117,20 @@ export function searchArchive(folder: string | null, args: Record<string, unknow
   const overLimit = recent === undefined ? total - found.length : 0;
   if (overLimit > 0) cuts.push(`${overLimit} older match${overLimit === 1 ? "" : "es"} past limit ${take}`);
   if (cuts.length) result.cut = `${cuts.join("; ")}. Narrow it with since, until, who or other words${recent === undefined ? ", or raise limit" : ""}.`;
-  if (!total) result.note = months(folder).length ? "Nothing matched. Try other words (several at once) or a wider since/until." : "Your chat archive is empty.";
+  if (!total) result.note = !months(folder).length ? "Your chat archive is empty."
+    : words.length ? `Nothing matched. A phrasing of several words needs all of them in one message; alone: ${words.map((word) => `${JSON.stringify(word)} ${wordHits.get(word)}`).join(", ")} message(s). Give the words as separate query items, or fewer of them.`
+    : "Nothing matched. Try other words (several at once) or a wider since/until.";
   return result;
 }
 
-function queryTerms(value: unknown): string[] | undefined {
+function queryTerms(value: unknown): Term[] | undefined {
   if (value === undefined || value === null) return undefined;
   const list = typeof value === "string" ? [value] : value;
   if (!Array.isArray(list) || list.some((term) => typeof term !== "string")) throw new Error("query is a list of words or phrasings (or one).");
   const terms = [...new Set((list as string[]).map((term) => term.trim().toLowerCase()).filter(Boolean))];
   if (!terms.length) return undefined;
   if (terms.length > QUERY_TERMS || terms.some((term) => term.length > QUERY_LENGTH)) throw new Error(`query takes at most ${QUERY_TERMS} phrasings of up to ${QUERY_LENGTH} characters.`);
-  return terms;
+  return terms.map((text) => ({ text, words: [...new Set(text.split(/\s+/))] }));
 }
 
 function count(value: unknown, name: string): number | undefined {
