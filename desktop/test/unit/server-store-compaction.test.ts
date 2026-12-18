@@ -267,6 +267,22 @@ describe("prune: the srv: stream keeps the latest state SummaryRows.reconcile re
     expect(row.tail).toBe(43);
   });
 
+  it("carries a bot.updated an older build wrote, leaving out what this build's BotView no longer accepts", async () => {
+    // The user's server.db (2026-12-18): two Workflow sub bots last updated before Workflow mode was removed
+    // (bdac79ee6) kept `graphicModeBlocked: "planning"` and the `workflow` / `workflowProgress` keys, so every
+    // hourly prune failed on the srv: stream ("left as it is"). Stored as written then: the body is set in place.
+    const { db } = open();
+    fillSrv(db);
+    const seq = Number(db.prepare("SELECT seq FROM entries WHERE stream = ? AND kind = 'bot.updated' AND json_extract(body, '$.bot.id') = 'B2'").get(SRV)!.seq);
+    const old = { ...view("B2", { unread: 7, role: "bot", graphicMode: false }), graphicModeBlocked: "planning", workflow: { runId: "w1" }, workflowProgress: { done: 1 } };
+    db.prepare("UPDATE entries SET body = ? WHERE stream = ? AND seq = ?").run(JSON.stringify({ bot: old }), SRV, seq);
+    const { report } = await prune(db);
+    expect(report.failed).toEqual([]);
+    expect(report.streams.find((s) => s.stream === SRV)).toMatchObject({ evicted: 43, carried: 2 });
+    expect(latest(db).get("B2")).toEqual(view("B2", { unread: 7, role: "bot", graphicMode: false }));
+    expect(verifyStream(db, SRV).ok).toBe(true);
+  });
+
   it("a newer bot.updated that arrives during the scan wins: the stale copy is not written after it", async () => {
     const { db } = open();
     fillSrv(db);
