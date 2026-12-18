@@ -111,8 +111,11 @@ export class CoreWatch {
   /** A template or about.md changed on disk: the page draws it anew; bots hear what changed with their next message. */
   scanComponents() {
     const commands = this.host.plugins.agentCommands();
-    this.host.plugins.scan();
+    // Watchers first, then the look: a folder that appeared since (the first push makes `builtin-overrides`) is watched before the
+    // scan announces what it found, so a change made right after that announcement (the next push) raises an event. Armed after
+    // the scan, a push that landed in between was seen by neither and waited for the slow reconcile (core-watch test, CI).
     this.libraryWatch?.sync(true);
+    this.host.plugins.scan();
     // Keep paths already given to running heads up to date, including when a push drops a flag.
     for (const command of commands) if (command.docs) this.host.commandGuide(command);
     const before = this.components.library.names.join("\n");

@@ -12,6 +12,11 @@ const needsHelper = existsSync("out/core/agy-file-helper.base64") ? [] : ["test/
 
 export default defineConfig({
   cacheDir: ".cache/vite",
+  // Tests that drive Web/src (the chat page's composer) import CodeMirror themselves. CI installs Web's packages on their own
+  // (npm ci --prefix ../Web), so Web/src would get Web/node_modules' copy and the test desktop's: two @codemirror/state
+  // instances, and an extension from one is "unrecognized" by the other. One copy, desktop's, for both (locally Web/node_modules
+  // is a link to desktop's, so nothing changes there).
+  resolve: { dedupe: ["@codemirror/state", "@codemirror/view", "@codemirror/commands"] },
   test: {
     include: ["test/unit/**/*.test.ts", "test/live/**/*.test.ts", "builtin-plugins/*/test/**/*.test.ts"],
     exclude: [
