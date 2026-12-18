@@ -308,7 +308,7 @@ In `lessons-evidence.md`, under the same heading, one line per finding:
   `<GEMINI_HOME>/config/skills/<skill>` one level deep and `make_safe_view_file` rejects symlinks whose realpath escapes
   `GEMINI_HOME`, so every plugin skill was silently missing on Antigravity heads and workers.
 - Tags: fs, test
-- Status: open · days 3 of 3 (2026-11-24, 2026-12-17, 2026-12-18)
+- Status: proposed → CS-24 (2026-12-19) · rule text: CS-24 in [`code-standards.md`](code-standards.md) · days 3 (2026-11-24, 2026-12-17, 2026-12-18)
 - Evidence: 4 line(s) on 3 day(s), last 2026-12-18 ([archive](lessons-evidence.md))
 
 ## L-033 · Confirm the old process group has exited before handing its work to a replacement

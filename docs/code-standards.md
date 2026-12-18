@@ -113,6 +113,10 @@ Check: For a change that hands a page, list or payload to another process or fra
 
 ## CS-23 · → L-024: never landed (proposed 2026-12-17, reverted at its review `77296cafe`)
 
+## CS-24 · A change that makes an external CLI read a file, apply a setting or run a tool shows the real binary doing it (a recorded probe), not only a unit test of what we wrote or sent   (from L-032, proposed 2026-12-19)
+Why: Antigravity ACP never read the `skills.json` Botling wrote for 19 days (2026-11-24, `8154bf918`); a Claude head told to Grep its chat archive got "No matches found" because ripgrep skips the gitignored `.bot/` folder (2026-12-18, `cc27e3600`, fix `f49b64130`); an Antigravity coordinator could not read agy's own MCP tool schemas under its read scope and the turn ended `tool_failed` (2026-12-18, fix `5231b8a8c`).
+Check: For a diff that writes config, skill or profile files for Claude, Codex or Antigravity, sends them a setting, or tells their model to use one of their own tools on a path or file, the reviewer finds the probe in the card note: the command run against the real binary (or its pinned source) and what it showed. A note that only cites our own writer's unit test is a finding.
+
 Format of a rule:
 
 ```markdown
@@ -352,6 +356,7 @@ script is re-evaluated from the date the script took over.
 | CS-19 a speed shortcut names what it leaves out and a test changes that state | reviewer reads the note's list and the test for each item | 2026-12-26 | [review] |
 | CS-20 a rewritten flow keeps or names every guard and clean-up step it replaces | reviewer diffs the removed lines and finds each one's new home | 2026-12-29 | [review] |
 | CS-22 a refused or lost hand-over shows a reason or retries, never a blank | reviewer reads the fail-once test and its visible result (whether an empty or loading view hides a lost hand-over is not visible in the text) | 2026-12-31 | [review] |
+| CS-24 an external CLI's file, setting or tool use is shown on the real binary | reviewer reads the card note's probe (what the runtime really reads or applies is not visible in our code) | 2027-01-02 | [review] |
 <!-- /rules -->
 
 ### Structure rules and the checks that hold them
