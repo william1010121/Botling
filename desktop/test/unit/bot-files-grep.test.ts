@@ -11,9 +11,14 @@ import { BOT_FILES_GREP_HOOK, BOT_FILES_GREP_MATCHER, botFilesGrepDecision } fro
 import { ClaudeHead, COORDINATOR_SCOPE_HOOK, type HeadConfig } from "../../src/core/agent/head";
 import { coordinatorScopeDecision } from "../../src/core/agent/coordinator-scope";
 import { tempDir, until } from "../helpers";
+import { foreign } from "../helpers/typed-fakes";
 
 const pre = (tool_name: string, tool_input: unknown) => ({ hook_event_name: "PreToolUse", tool_name, tool_input });
-const updated = (decision: Record<string, unknown>) => (decision as any).hookSpecificOutput?.updatedInput;
+type HookOutput = { hookSpecificOutput?: { hookEventName?: string; permissionDecision?: string; updatedInput?: Record<string, unknown> } };
+const out = (decision: unknown) => foreign<HookOutput>(decision).hookSpecificOutput;
+const updated = (decision: unknown) => out(decision)?.updatedInput;
+/** One line the head wrote to claude's stdin, as far as these tests read it. */
+type Written = { request?: { hooks?: { PreToolUse?: { matcher: string; hookCallbackIds?: string[] }[] } }; response?: { request_id?: string; response?: unknown } };
 
 /** A project as the app leaves it: `.bot/` with its `*` .gitignore, the archive, a sub bot's archive, artifacts and a worktree. */
 function project() {
@@ -31,10 +36,10 @@ describe("botFilesGrepDecision", () => {
     const { root, bot } = project();
     for (const path of [join(bot, "archive"), ".bot/archive", ".bot/archive/", "  .bot/archive  "]) {
       const input = { pattern: "單純 grep", path, output_mode: "content", "-n": true };
-      const decision = botFilesGrepDecision(pre("Grep", input), root) as any;
-      expect(decision.hookSpecificOutput.hookEventName).toBe("PreToolUse");
+      const decision = botFilesGrepDecision(pre("Grep", input), root);
+      expect(out(decision)?.hookEventName).toBe("PreToolUse");
       expect(updated(decision)).toEqual({ ...input, glob: "*" });
-      expect(decision.hookSpecificOutput.permissionDecision).toBeUndefined(); // the permission flow and the coordinator scope still decide
+      expect(out(decision)?.permissionDecision).toBeUndefined(); // the permission flow and the coordinator scope still decide
     }
   });
 
@@ -94,11 +99,11 @@ describe("botFilesGrepDecision", () => {
 describe("the hook on a Claude session", () => {
   const base: HeadConfig = { command: "claude", cwd: "/tmp", sessionId: "s", resume: false, allowedTools: ["Read", "Grep"] };
   function transport(config: Partial<HeadConfig>) {
-    const writes: any[] = [];
+    const writes: Written[] = [];
     const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
     child.stdin.on("data", (chunk) => { for (const line of String(chunk).split("\n").filter(Boolean)) writes.push(JSON.parse(line)); });
     const head = new ClaudeHead({ ...base, ...config }, { onItem() {}, onExit() {} },
-      { platform: "test", verified: true, spawn: () => ({ pid: 1, child, terminate: async () => ({ killed: [], forced: false }) }) } as any);
+      foreign<ConstructorParameters<typeof ClaudeHead>[2]>({ platform: "test", verified: true, spawn: () => ({ pid: 1, child, terminate: async () => ({ killed: [], forced: false }) }) }));
     head.start();
     return { writes, receive: (value: unknown) => child.stdout.write(JSON.stringify(value) + "\n"), answered: (id: string) => until(() => writes.find((w) => w.response?.request_id === id), { what: `the hook answer ${id}` }) };
   }
@@ -108,11 +113,11 @@ describe("the hook on a Claude session", () => {
     const scope = { own: bot };
     for (const config of [{ cwd: root }, { cwd: root, coordinatorScope: scope }, { cwd: join(bot, "worktrees", "w1"), allowedTools: ["Read"] }]) {
       const t = transport(config);
-      const hooks = t.writes[0].request.hooks.PreToolUse as any[];
+      const hooks = t.writes[0]?.request?.hooks?.PreToolUse ?? [];
       expect(hooks.find((h) => h.hookCallbackIds?.includes(BOT_FILES_GREP_HOOK))).toEqual({ matcher: BOT_FILES_GREP_MATCHER, hookCallbackIds: [BOT_FILES_GREP_HOOK] });
       const input = pre("Grep", { pattern: "單純 grep", path: join(bot, "archive") });
       t.receive({ type: "control_request", request_id: "g1", request: { subtype: "hook_callback", callback_id: BOT_FILES_GREP_HOOK, input } });
-      expect(updated((await t.answered("g1")).response.response)).toEqual({ pattern: "單純 grep", path: join(bot, "archive"), glob: "*" });
+      expect(updated((await t.answered("g1")).response?.response)).toEqual({ pattern: "單純 grep", path: join(bot, "archive"), glob: "*" });
     }
   });
 
@@ -120,7 +125,7 @@ describe("the hook on a Claude session", () => {
     const { root } = project();
     const t = transport({ cwd: root });
     t.receive({ type: "control_request", request_id: "g2", request: { subtype: "hook_callback", callback_id: BOT_FILES_GREP_HOOK, input: pre("Grep", { pattern: "x", path: ".bot/archive" }) } });
-    expect(updated((await t.answered("g2")).response.response)).toEqual({ pattern: "x", path: ".bot/archive", glob: "*" });
+    expect(updated((await t.answered("g2")).response?.response)).toEqual({ pattern: "x", path: ".bot/archive", glob: "*" });
   });
 
   it("still leaves the coordinator scope to deny: the hook adds only the glob, and the scope denies the same call outside its files", () => {
@@ -128,7 +133,7 @@ describe("the hook on a Claude session", () => {
     const other = project();
     const input = pre("Grep", { pattern: "x", path: join(other.bot, "archive") });
     expect(updated(botFilesGrepDecision(input, root))).toMatchObject({ glob: "*" });
-    expect((coordinatorScopeDecision(input, { own: bot }, root) as any).hookSpecificOutput?.permissionDecision).toBe("deny");
+    expect(out(coordinatorScopeDecision(input, { own: bot }, root))?.permissionDecision).toBe("deny");
   });
 
   it("is not registered for a harmless (test) session", () => {
