@@ -58,6 +58,7 @@
 import { statfsSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
+import { BotView } from "../../contract/views-settings";
 import { appendEntries, evictEntries, readEntries, readStream, type AppendItem } from "../log/log-store";
 import { LATEST_SCHEMA_VERSION, schemaVersion } from "./schema";
 import type { Db } from "./sqlite";
@@ -160,6 +161,24 @@ function scanLatestState(db: Db, stream: string, from: number, to: number, into:
 }
 
 /**
+ * A carried `bot.updated` body as this build's BotView takes it: an older build may have written it (the user's file,
+ * 2026-12-18: Workflow sub bots last updated before Workflow mode was removed keep `graphicModeBlocked: "planning"` and
+ * the `workflow` / `workflowProgress` keys, so `appendEntries` refused the carry and the stream was never pruned). A key
+ * BotView no longer has, or a value it no longer accepts, is left out; nothing reads them any more. A required field
+ * left out still makes the append refuse the entry, as before.
+ */
+function currentBotBody(body: Record<string, unknown>): Record<string, unknown> {
+  const bot = body.bot;
+  if (typeof bot !== "object" || bot === null) return body;
+  const shape = BotView.shape;
+  const kept: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(bot)) {
+    if (Object.hasOwn(shape, key) && shape[key as keyof typeof shape].safeParse(value).success) kept[key] = value;
+  }
+  return { ...body, bot: kept };
+}
+
+/**
  * Writes the latest state entries of `latest` (all at or below `cut`) again at the head of the `srv:` stream, except
  * those a newer entry above `cut` already replaces (an update that came in while the scan ran) and bots that are gone.
  * Returns how many.
@@ -177,7 +196,10 @@ function carryLatestState(db: Db, stream: string, cut: number, latest: LatestSta
   const items: AppendItem[] = [];
   for (const pick of picks.sort((x, y) => x.seq - y.seq)) {
     const read = readEntries(db, stream, pick.seq, { maxEntries: 1, maxBytes: Number.MAX_SAFE_INTEGER }).entries[0];
-    if (read && read.seq === pick.seq && read.kind === pick.kind) items.push({ kind: read.kind, body: read.body as Record<string, unknown> });
+    if (read && read.seq === pick.seq && read.kind === pick.kind) {
+      const body = read.body as Record<string, unknown>;
+      items.push({ kind: read.kind, body: read.kind === "bot.updated" ? currentBotBody(body) : body });
+    }
   }
   if (items.length) appendEntries(db, stream, items);
   return items.length;
