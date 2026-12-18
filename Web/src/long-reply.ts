@@ -84,8 +84,9 @@ export function longReply(content: HTMLElement, messageId: string, forceOpen = f
   const measure = () => {
     if (!wrap.isConnected) return;
     const height = Math.max(wrap.scrollHeight, content.scrollHeight);
-    const foldPx = resolveFoldPx(wrap);
-    const tall = shouldFoldHeight(height, foldPx);
+    // A reply with no measured height never folds (shouldFoldHeight), so its fold height is not looked up: the style
+    // read costs a computed-style pass per row, and a page of rows mounted at once (history paging) pays it per row.
+    const tall = height > 0 && shouldFoldHeight(height, resolveFoldPx(wrap));
     wrap.classList.toggle("long-reply", tall);
     if (!tall) {
       wrap.classList.remove("collapsed");
