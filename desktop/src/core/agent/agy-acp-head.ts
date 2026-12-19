@@ -348,9 +348,13 @@ export class AgyAcpHead implements HeadAdapter {
         const { texts, result, note, said } = this.restarting; this.restarting = undefined;
         if (note) {
           // A refused read: agy ended the turn without a word, so it comes again with why. One that still replied after the
-          // refusal (not only the words before it, "let me look at …"), or failed, is the turn's end. A Stop never gets here:
-          // `interrupt` drops the resend (closeInserts), so the stopped turn's end goes out as it is.
-          if (result?.kind === "result" && (result.text.slice(said ?? 0).trim() || !result.ok)) { this.handlers.onItem(result); break; }
+          // refusal (not only the words before it, "let me look at …"), or ended other than normally, is the turn's end.
+          // A silent normal end is not ok when tools failed (classifyRun), and agy marks the refused read itself failed:
+          // that end is the refusal's, so it is sent again too. A Stop never gets here: `interrupt` drops the resend
+          // (closeInserts), so the stopped turn's end goes out as it is.
+          if (result?.kind === "result" && (result.text.slice(said ?? 0).trim() || (result.how ?? (result.ok ? "normal" : "error")) !== "normal")) {
+            this.handlers.onItem(result); break;
+          }
           sent = [note, ...texts].join("\n\n");
           chart = undefined;
         } else {
