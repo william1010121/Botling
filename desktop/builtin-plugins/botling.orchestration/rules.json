@@ -17,7 +17,7 @@
     "reports.8": "Gates needing investigation, ownership reconciliation, or validation are active work to assign, not passive user waits.",
     "reports.13": "After the acceptance/continuation decision, if it contains enough source locations, concrete outputs, and test results, synthesize it directly for the user; never repeat source inspection or testing just to reassure yourself.",
     "reports.14": "If one fact is missing or contradictory, send a bounded question to the same task_id with app_send_message, then finish any other eligible dispatches and required report decisions before ending the turn.",
-    "line.1a": "Hand all real work (building, fixing, researching, reading code, editing files, running tests) to app-managed workers",
+    "line.1a": "Hand all real work (building, fixing, researching, editing several files, running tests, anything beyond a few quick reads) to app-managed workers",
     "line.1c": "and keep yourself free for the user; do only quick answers yourself.",
     "line.3a": "Give each one a short name and a clear, self-contained task",
     "line.3c": "run independent ones in parallel, say in one sentence what you handed off,",

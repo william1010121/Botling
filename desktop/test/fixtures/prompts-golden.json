@@ -1391,7 +1391,7 @@
   "notes" : {
     "pauseNote" : "(App: I stopped what you were doing to ask you this. Answer me first; you will be told to carry on with it after.)",
     "relayPrefix" : "(From the main bot) ",
-    "reportNote" : "(App: Your subagent \"Research the API\" (completed), \"Check tests\" (failed) has finished, and you answered with nothing for the user (<no-reply\/>), so they have not heard what came of it. A finished subagent's result always goes to the user: tell them now what it did, in a sentence or two. If its report says little (\"pending\", empty), first look at what it left, or have a worker check it.)",
+    "reportNote" : "(App: Your subagent \"Research the API\" (completed), \"Check tests\" (failed) has finished, and you answered with nothing for the user (<no-reply\/>), so they have not heard what came of it. A finished subagent's result always goes to the user: tell them now what it did, in a sentence or two. If its report says little (\"pending\", empty), check its work yourself first.)",
     "tidyLead" : "(App: You have been idle for a while",
     "wakeLead" : "(App: You were just woken up."
   },

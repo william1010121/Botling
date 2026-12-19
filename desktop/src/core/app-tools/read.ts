@@ -1,8 +1,6 @@
-// A bounded, read-only view of the coordinator's own files: its working directory, or with `within` only that folder of it
-// (a coordinating head's `.bot`, coordinator-scope.ts `codexReadScope`; its `worktrees/` checkouts excluded).
+// A bounded, read-only view of the coordinator's own working directory.
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, realpathSync, type Stats } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { withinOwn } from "../agent/coordinator-scope";
 
 export const APP_READ_PATH_LIMIT = 4096;
 export const APP_READ_PAGE_LIMIT = 4096;
@@ -23,9 +21,7 @@ function inside(root: string, path: string): string | null {
 }
 
 // Hold the workspace identity for the session, so later replacement of its path cannot grant access.
-// `within` undefined: all of `cwd`, as before; null: all of it but `worktrees/`; a folder: only that folder, but its `worktrees/`.
-export function workspaceRead(cwd: string, within?: string | null) {
-  const scoped = (rel: string) => within === undefined || withinOwn(rel, within);
+export function workspaceRead(cwd: string) {
   const fail = (error: string) => ({ success: false, payload: { error } });
   const unavailable = () => fail("Path unavailable in this bot's workspace.");
   const locateRoot = () => {
@@ -49,10 +45,10 @@ export function workspaceRead(cwd: string, within?: string | null) {
     try {
       const candidate = isAbsolute(path) ? path : join(root.path, path);
       const requested = inside(root.path, candidate) ?? inside(resolve(cwd), candidate);
-      if (requested === null || protectedPath(requested) || !scoped(requested)) return unavailable();
+      if (requested === null || protectedPath(requested)) return unavailable();
       const target = realpathSync.native(candidate);
       const canonical = inside(root.path, target);
-      if (canonical === null || protectedPath(canonical) || !scoped(canonical)) return unavailable();
+      if (canonical === null || protectedPath(canonical)) return unavailable();
 
       const before = lstatSync(target);
       const stillAtTarget = () =>

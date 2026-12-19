@@ -8,8 +8,7 @@ import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BOT_FILES_GREP_HOOK, BOT_FILES_GREP_MATCHER, botFilesGrepDecision } from "../../src/core/agent/bot-files-grep";
-import { ClaudeHead, COORDINATOR_SCOPE_HOOK, type HeadConfig } from "../../src/core/agent/head";
-import { coordinatorScopeDecision } from "../../src/core/agent/coordinator-scope";
+import { ClaudeHead, type HeadConfig } from "../../src/core/agent/head";
 import { tempDir, until } from "../helpers";
 import { foreign } from "../helpers/typed-fakes";
 
@@ -39,7 +38,7 @@ describe("botFilesGrepDecision", () => {
       const decision = botFilesGrepDecision(pre("Grep", input), root);
       expect(out(decision)?.hookEventName).toBe("PreToolUse");
       expect(updated(decision)).toEqual({ ...input, glob: "*" });
-      expect(out(decision)?.permissionDecision).toBeUndefined(); // the permission flow and the coordinator scope still decide
+      expect(out(decision)?.permissionDecision).toBeUndefined(); // the permission flow still decides
     }
   });
 
@@ -121,8 +120,7 @@ describe("the hook on a Claude session", () => {
 
   it("is registered for Grep in the initialize of every non-harmless session, and answers with glob \"*\" for the archive folder", async () => {
     const { root, bot } = project();
-    const scope = { own: bot };
-    for (const config of [{ cwd: root }, { cwd: root, coordinatorScope: scope }, { cwd: join(bot, "worktrees", "w1"), allowedTools: ["Read"] }]) {
+    for (const config of [{ cwd: root }, { cwd: join(bot, "worktrees", "w1"), allowedTools: ["Read"] }]) {
       const t = transport(config);
       const hooks = t.writes[0]?.request?.hooks?.PreToolUse ?? [];
       expect(hooks.find((h) => h.hookCallbackIds?.includes(BOT_FILES_GREP_HOOK))).toEqual({ matcher: BOT_FILES_GREP_MATCHER, hookCallbackIds: [BOT_FILES_GREP_HOOK] });
@@ -139,17 +137,8 @@ describe("the hook on a Claude session", () => {
     expect(updated((await t.answered("g2")).response?.response)).toEqual({ pattern: "x", path: ".bot/archive", glob: "*" });
   });
 
-  it("still leaves the coordinator scope to deny: the hook adds only the glob, and the scope denies the same call outside its files", () => {
-    const { root, bot } = project();
-    const other = project();
-    const input = pre("Grep", { pattern: "x", path: join(other.bot, "archive") });
-    expect(updated(botFilesGrepDecision(input, root))).toMatchObject({ glob: "*" });
-    expect(out(coordinatorScopeDecision(input, { own: bot }, root))?.permissionDecision).toBe("deny");
-  });
-
   it("is not registered for a harmless (test) session", () => {
     const t = transport({ harmless: true });
     expect(JSON.stringify(t.writes[0]?.request?.hooks ?? {})).not.toContain(BOT_FILES_GREP_HOOK);
-    expect(COORDINATOR_SCOPE_HOOK).not.toBe(BOT_FILES_GREP_HOOK);
   });
 });

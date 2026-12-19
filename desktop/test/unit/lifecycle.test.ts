@@ -220,7 +220,7 @@ describe("subagents", () => {
     await turn(c, "/bgagent:silent");
     const reported = await until(() => c.of("turn.finished").map((e) => e.event as { text: string; messageId: string }).find((e) => e.text === "Reported: the subagent finished."), { what: "the report" });
     expect((await c.chat()).messages.find((m: { id: string }) => m.id === reported.messageId).role).toBe("bot");
-    expect(inputs(dir).at(-1)).toBe("(App: Your subagent \"Research the API\" (completed) has finished, and you answered with nothing for the user (<no-reply/>), so they have not heard what came of it. A finished subagent's result always goes to the user: tell them now what it did, in a sentence or two. If its report says little (\"pending\", empty), first look at what it left, or have a worker check it.)");
+    expect(inputs(dir).at(-1)).toBe("(App: Your subagent \"Research the API\" (completed) has finished, and you answered with nothing for the user (<no-reply/>), so they have not heard what came of it. A finished subagent's result always goes to the user: tell them now what it did, in a sentence or two. If its report says little (\"pending\", empty), check its work yourself first.)");
     const texts = (await c.chat()).messages.map((m: { text: string }) => m.text);
     expect(texts.some((text: string) => text.includes("no-reply"))).toBe(false);
   });

@@ -160,7 +160,7 @@ describe("the prompt and the hidden setting", () => {
   it("tells a Claude bot about app workers by default and keeps native subagents for the hidden fallback", () => {
     const plain = botPrompts({ profile: manager });
     const workers = desktopPrompts(plain, manager).system;
-    expect(workers).toContain("Hand all other work");
+    expect(workers).toContain("Hand real work");
     expect(workers).toContain("app_handoff");
     expect(workers).not.toContain("Delegate real work");
     const native = desktopPrompts(plain, manager, "claude", false).system;
@@ -169,16 +169,16 @@ describe("the prompt and the hidden setting", () => {
     expect(native).not.toContain("app_handoff");
   });
   it("tells a Claude bot with workers to hand real work off, and never tells a worker or the native fallback so", () => {
-    const CLAUDE_DELEGATE_RULE = "Hand all real work (building, fixing, researching, reading code, editing files, running tests) to app-managed workers with the app_handoff tool and keep yourself free for the user; do only quick answers yourself.";
+    const CLAUDE_DELEGATE_RULE = "Hand all real work (building, fixing, researching, editing several files, running tests, anything beyond a few quick reads) to app-managed workers with the app_handoff tool and keep yourself free for the user; do only quick answers yourself.";
     expect(CLAUDE_WORKERS_RULE).toContain(CLAUDE_DELEGATE_RULE);
     const plain = botPrompts({ profile: manager });
-    expect(desktopPrompts(plain, manager).system).toContain("Hand all other work");
+    expect(desktopPrompts(plain, manager).system).toContain("Hand real work");
     const mainProfile = { ...manager, role: "main" as const };
     expect(desktopPrompts(botPrompts({ profile: mainProfile }), mainProfile).system).toContain("hand it to an app worker (app_handoff)");
-    expect(desktopPrompts(plain, manager, "claude", false).system).not.toContain("Hand all other work");
+    expect(desktopPrompts(plain, manager, "claude", false).system).not.toContain("Hand real work");
     const codex = desktopPrompts(botPrompts({ profile: manager, engine: "codex" }), manager, "codex");
-    expect(codex.system).not.toContain("Hand all other work");
-    expect(codex.codexWorkerSystem ?? "").not.toContain("Hand all other work");
+    expect(codex.system).not.toContain("Hand real work");
+    expect(codex.codexWorkerSystem ?? "").not.toContain("Hand real work");
   });
   it("is on unless settings.json says claudeWorkers: native", () => {
     expect(claudeWorkersMode({})).toBe("app");

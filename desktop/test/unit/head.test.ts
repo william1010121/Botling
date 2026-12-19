@@ -44,9 +44,10 @@ describe("a bot's head", () => {
     expect(log[0]!.args).toEqual(expect.arrayContaining(["--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--session-id"]));
     // 1.x's toolbox and Skill, without Artifact: the engine layer (the default since M8, engine-layer.ts) keeps the Artifact
     // tool off for a head (only a haiku worker an `artifact` handoff designates has it).
-    expect(log[0]!.args.join(" ")).toMatch(/--allowedTools Read,Write,Edit,Grep,WebSearch,WebFetch,Agent,Task,SendMessage,Skill(?!,Bash)/);
-    // The main bot coordinates its workers: no shell and no Glob (coordinator-scope.ts).
-    expect(log[0]!.args[log[0]!.args.indexOf("--disallowedTools") + 1]!.split(",")).toEqual(expect.arrayContaining(["Bash", "Monitor", "Glob", "LSP"]));
+    expect(log[0]!.args.join(" ")).toMatch(/--allowedTools Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,Agent,Task,SendMessage,Skill(?!,Bash)/);
+    // No coordinator hard block (reverted 2026-12-19): the head keeps its shell, Glob and LSP; a delegate rule is only prompt text.
+    const disallowed = log[0]!.args[log[0]!.args.indexOf("--disallowedTools") + 1]!.split(",");
+    for (const tool of ["Bash", "Glob", "LSP", "Read", "Grep", "Write", "Edit"]) expect(disallowed, tool).not.toContain(tool);
     expect(log[0]!.args.join(" ")).toMatch(/--disallowedTools \S*\bArtifact\b/);
     expect(log[0]!.args.join(" ")).not.toMatch(/--allowedTools \S*\bArtifact\b/);
     expect(log[0]!.cwd).toBe(join(dir, "main"));

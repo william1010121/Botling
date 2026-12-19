@@ -32,7 +32,6 @@ describe("ENGINE_CAPABILITIES", () => {
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].quotaProbe)).toEqual([true, true, true]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].isolatedGit)).toEqual([false, true, false]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].asksForPlugins)).toEqual([true, true, false]);
-    expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].coordinatorReadsScoped)).toEqual([true, true, true]);
   });
 
   it("agrees with each WorkerAdapter.steersRunning", () => {
@@ -122,7 +121,7 @@ describe("ENGINE_CAPABILITIES members that will replace engine-name comparisons 
     const known = new Set([
       "inTurnSteer", "workerAdapterSteers", "effortLevels", "externalMcpOptIn", "quotaProbe", "isolatedGit", "asksForPlugins",
       "toolTransport", "toolInventoryKeepsSession", "appWorkers", "workersRunIn", "pluginWorkers", "nativeSubagents", "launchPromptFixed",
-      "idleSessionEnds", "launchCarriesUserRules", "restartReconcilesWorkers", "reportTurnFollowsTidy", "keepsConversationRecord", "coordinatorReadsScoped",
+      "idleSessionEnds", "launchCarriesUserRules", "restartReconcilesWorkers", "reportTurnFollowsTidy", "keepsConversationRecord",
       ...Object.keys(replaced).map((row) => row.split(" ")[0]!),
     ]);
     for (const engine of ENGINES) expect(Object.keys(ENGINE_CAPABILITIES[engine]).filter((key) => !known.has(key)), engine).toEqual([]);

@@ -36,8 +36,6 @@ import { markGraphicReply, newId, toSwiftDate, type ChatRecord } from "../store/
 import type { BotStore, HeadState } from "../store/bot-store";
 import type { SubagentRecord } from "../subagents";
 import { Satellites, type WorkerCoreFactory } from "../worker-core";
-import { agyCoordinatorScope, claudeCoordinatorScope } from "../agent/coordinator-scope";
-import { agyWorkerRuntimeEnabled } from "../agent/agy-capabilities";
 import { PROMPT_SESSION_DIVIDER, type AgentHead, type Approval, type BotOptions, type Origin, type PresetTurnIds, type SessionStart, type Turn } from "./types";
 import { sleep } from "./view-functions";
 
@@ -375,9 +373,7 @@ export class BotHead {
         cwd: tree?.cwd ?? this.profile.folder, ...(tree ? { addDirs: tree.addDirs } : {}), sessionId: start.sessionId, resume: start.resume,
         bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => !this.turn && (!this.queue.length || !!this.settingsHold) && !this.draining && !this.shuttingDown, graphicRule: () => this.graphicRule(), });
       if (config.transport !== "acp") throw new ContractError("conflict", AGY_EXECUTION_BLOCKED);
-      // A head whose workers the app runs reads only its own files and its cards' previews (coordinator-scope.ts agyReadAllowed).
-      const coordinatorScope = agyWorkerRuntimeEnabled() && config.acpHome ? agyCoordinatorScope(this.profile, config, config.acpHome) : null;
-      head = new AgyAcpHead(coordinatorScope ? { ...config, coordinatorScope } : config, { onItem: item => this.onItem(head, item), onExit: exit => this.onExit(head, exit) }, undefined,
+      head = new AgyAcpHead(config, { onItem: item => this.onItem(head, item), onExit: exit => this.onExit(head, exit) }, undefined,
         { core: this.workerCore, sink: (item) => this.onWorkerOutput(item) });
     } else if (this.engine === "codex") {
       if (!this.options.codexConfig) throw new Error("Codex is not available here.");
@@ -417,9 +413,7 @@ export class BotHead {
       const tools = satellites ? appTools("claude", { satellites }) : CLAUDE_APP_TOOLS;
       const available = [...(workers ? tools : [...CLAUDE_ROUTINE_TOOLS, ...tools.filter(tool => isHtmlVisualTool(tool.name))]), ...tabMcpTools(extraTools)];
       const appMcp = config.harmless ? null : { server: CLAUDE_APP_SERVER, tools: available };
-      // A head whose workers the app runs only coordinates: no shell, and its own files only (coordinator-scope.ts).
-      const coordinatorScope = workers ? claudeCoordinatorScope(this.profile, config) : null;
-      head = new ClaudeHead({ ...config, ...siteTools, ...(appMcp ? { appMcp } : {}), ...(workers ? { agentGuard: CLAUDE_AGENT_GUARD } : {}), ...(coordinatorScope ? { coordinatorScope } : {}) }, {
+      head = new ClaudeHead({ ...config, ...siteTools, ...(appMcp ? { appMcp } : {}), ...(workers ? { agentGuard: CLAUDE_AGENT_GUARD } : {}) }, {
         onItem: (item) => this.onItem(head, item), onExit: (exit) => this.onExit(head, exit),
         ...(appMcp ? { onAppTool: async (name: string, args: Record<string, unknown>) => name === "app_routines" ? this.routinesTool(args)
           : isBotTool(name) ? this.botTool(head, name, args, "coordinator") : workers ? workers.tool(name, args) : Promise.reject(new Error(`Unknown app tool ${name}.`)) } : {}),

@@ -35,8 +35,8 @@ describe("delegation \"onRequest\" in the prompt", () => {
   it("a Claude bot with app workers does the work itself and starts a worker only when the user asks", () => {
     for (const profile of [ownBot, subBot]) {
       const text = system({ ...profile, delegation: "onRequest" });
-      expect(system(profile)).toContain("Hand all other work");
-      expect(text).not.toContain("Hand all other work");
+      expect(system(profile)).toContain("Hand real work");
+      expect(text).not.toContain("Hand real work");
       expect(text).toContain("Do the work yourself unless the user explicitly asks to delegate it.");
       expect(text).toContain("app_handoff");
     }

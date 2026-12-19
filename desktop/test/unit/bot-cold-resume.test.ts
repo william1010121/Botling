@@ -927,10 +927,12 @@ describe("a head's wake briefing and launch", () => {
     });
   }
 
-  it("a coordinating Antigravity head is given its read scope: its own files and its profile's previews (agy-head-read-scope.test.ts)", async () => {
+  // The 2026-12-17 read scope (own files and previews only) was reverted on 2026-12-19: the head gets its config as it is.
+  it("a coordinating Antigravity head is given no read scope", async () => {
     const acpHome = tempDir("agy-scope-home");
     const r = rig("agy", undefined, { agyConfig(_p, c) { return { ...c, transport: "acp", command: "/never-spawn", acpHome }; } });
     await answered(r);
-    expect(fixture.heads[0].config.coordinatorScope).toMatchObject({ own: r.peek.profile.storeDir, skills: expect.arrayContaining([join(acpHome, "antigravity-acp", "brain")]) });
+    expect(fixture.heads[0].config).not.toHaveProperty("coordinatorScope");
+    expect(fixture.heads[0].config.acpHome).toBe(acpHome);
   });
 });
