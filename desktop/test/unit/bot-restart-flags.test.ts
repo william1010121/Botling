@@ -61,7 +61,7 @@ afterEach(async () => {
 });
 
 /** A Bot (engine claude) on fake heads, asleep. */
-function rig(options: { pluginStamp?: () => string[] } = {}) {
+function rig(options: { pluginStamp?: () => string[]; tabToolStamp?: () => string | undefined; tabTools?: () => any[] } = {}) {
   const folder = tempDir("bot-restart-flags"), profile = mainProfile(folder); mkdirSync(profile.storeDir, { recursive: true });
   writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine: "claude", model: "m", heads: { engines: ["claude"], answerWith: "claude" } }));
   const events: any[] = [];
@@ -252,6 +252,31 @@ describe("the other transitions (M7-S58)", () => {
       expect(peek.restartReason).toBeNull();
       expect(fixture.heads).toHaveLength(1);
       expect(dividers(peek).some((text) => text.startsWith("Restarted"))).toBe(false);
+    });
+    it("deliver: new tab tools while its own work runs: no restart, the head is told they load later, the user once", async () => {
+      let tabStamp: string | undefined;
+      const { peek, b } = rig({ tabToolStamp: () => tabStamp, pluginStamp: () => (tabStamp ? [tabStamp] : []),
+        tabTools: () => (tabStamp ? [{ name: "tab_board_add", description: "", inputSchema: { type: "object" } }] : []) });
+      const head = awake(peek);
+      vi.spyOn(b, "restartWorkRunning", "get").mockReturnValue(true);
+      tabStamp = "s1";
+      peek.reloadPlugins();
+      expect(peek.restartPending).toBe(true);
+      const notices = () => peek.records.filter((m: any) => m.role === "notice" && /tab/i.test(m.text));
+      b.send("put a card on the board");
+      await waitFor("the head to be sent the message", () => head.sent.length === 1);
+      expect(fixture.heads).toHaveLength(1);
+      expect(head.running).toBe(true);
+      expect(head.sent[0]).toContain("tab_board_add");
+      expect(head.sent[0]).toMatch(/load when your own work/);
+      expect(notices()).toHaveLength(1);
+      head.handlers.onItem({ kind: "result", ok: true, text: "ok", error: "", subtype: "end_turn" });
+      await waitFor("the first turn to end", () => !peek.turn);
+      b.send("again");
+      await waitFor("the head to be sent the second message", () => head.sent.length === 2);
+      expect(fixture.heads).toHaveLength(1);
+      expect(head.sent[1]).toContain("tab_board_add");
+      expect(notices()).toHaveLength(1);
     });
   });
 
