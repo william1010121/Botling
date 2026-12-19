@@ -13,6 +13,7 @@ import { botSettingsWords } from "./bot-settings-text";
 import { choiceLabel, defaultsChange, ENGINE_NAMES, ownChoices, tokensLabel, type EngineId } from "./bot-defaults";
 import { SummaryModelRow, type CodexModelOption } from "./chat-summaries";
 import { ReportWriterRow } from "./report-writer-row";
+import { WorkerCacheWindowRows } from "./worker-cache-window-rows";
 import type { SettingsSection } from "./settings-pages";
 
 type Change = (next: SettingsChange) => Promise<boolean>;
@@ -121,6 +122,8 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
       {engine === "codex" && <CodexTable settings={settings} change={change} discovery={liveCodex} codexModels={codexFallback} />}
       {engine === "agy" && <AgyTable client={client} settings={settings} change={change} discovery={discovery.agy.result} onNavigate={onNavigate} />}
       </WorkerColumn.Provider>
+      <WorkerCacheWindowRows engine={engine} settings={settings} change={change} discovery={discovery[engine].result}
+        known={engine === "claude" ? CLAUDE_MODELS : engine === "codex" ? codexFallback.map(entry => ({ id: entry.id, label: entry.name })) : undefined} />
       <p className="settings-note">Effort: higher thinks longer — better on hard problems, slower, and uses more of your limits.
         Only the levels this engine and model support are shown; a model without an effort setting shows it greyed out.</p>
       <NewBots client={client} settings={settings} change={change} bots={bots} onOpenBot={onOpenBot} />

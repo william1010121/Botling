@@ -4,6 +4,7 @@ import { z } from "zod";
 import { Effort, ModelId } from "./model-discovery";
 export { Effort, ModelId } from "./model-discovery";
 import { isClaudeModel } from "./claude-model";
+import { WorkerCacheKey, WorkerCacheValue, WorkerCacheWindow } from "./worker-cache-window";
 import { ContractId } from "./editor-card";
 import { AnswerTarget, BotId, DelegationRowView, Engine, StepView, SubagentRowView } from "./views";
 
@@ -208,6 +209,8 @@ export const SettingsView = z.strictObject({
   agyPermissionSessions: z.array(z.object({sessionId:z.string(), mode:z.enum(["default","yolo"]), state:z.enum(["negotiating","ready","active","stopped","error"]), message:z.string()})).default([]),
   /** How many Claude workers of one bot may be at work at once (settings.json `claudeWorkerLimit`); more wait for a slot. */
   claudeWorkerLimit: z.number().int().min(1).max(16).default(4),
+  /** Per model ("<engine>/<model id>"), how long an idle worker may wait for a follow-up (seconds, or "none"); left out: its measured default (contract/worker-cache-window.ts). */
+  workerCacheWindow: WorkerCacheWindow.optional(),
   codexWorkersFollow: z.boolean(),
   codexWorkers: z.strictObject({ model: z.string().max(200).nullable(), effort: Effort.nullable(), fast: z.boolean().nullable() }),
   /** Antigravity workers' model new bots start with (settings.json `agyWorkerModelDefault`); null: the same as the head. */
@@ -283,6 +286,8 @@ export const SettingsChange = z.discriminatedUnion("key", [
   z.strictObject({ key: z.literal("subagentEffort"), value: Effort.nullable() }),
   z.strictObject({ key: z.literal("subagentHourCache"), value: z.boolean() }),
   z.strictObject({ key: z.literal("claudeWorkerLimit"), value: z.number().int().min(1).max(16).nullable() }),
+  /** One model's worker cache window: whole seconds or "none" (no limit); null: back to its default. */
+  z.strictObject({ key: z.literal("workerCacheWindow"), value: z.strictObject({ model: WorkerCacheKey, window: WorkerCacheValue.nullable() }) }),
   z.strictObject({ key: z.literal("claudeBypassPermissions"), value: z.boolean() }),
   z.strictObject({ key: z.literal("codexBypassPermissions"), value: z.boolean() }),
   z.strictObject({ key: z.literal("agyBypassPermissions"), value: z.boolean() }),
