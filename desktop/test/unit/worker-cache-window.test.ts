@@ -101,6 +101,14 @@ describe("the worker cache window setting", () => {
     expect("workerCacheWindow" in raw).toBe(false);
   });
 
+  it("refuses a new entry past the 200-entry cap, but still changes or clears an existing one", () => {
+    const full = { workerCacheWindow: Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`agy/m${i}`, 60])) };
+    expect(() => applySetting(full, { key: "workerCacheWindow", value: { model: "agy/new", window: 90 } })).toThrow(/At most 200 models/);
+    expect((applySetting(full, { key: "workerCacheWindow", value: { model: "agy/m5", window: 90 } }).workerCacheWindow as Record<string, unknown>)["agy/m5"]).toBe(90);
+    expect(Object.keys(applySetting(full, { key: "workerCacheWindow", value: { model: "agy/m5", window: null } }).workerCacheWindow as object)).toHaveLength(199);
+    expect(Object.keys(applySetting(full, { key: "workerCacheWindow", value: { model: "agy/new", window: null } }).workerCacheWindow as object)).toHaveLength(200);
+  });
+
   it("a corrupt saved value does not break loading the settings, and a change drops it", () => {
     for (const bad of ["x", 7, [1], { "agy/gemini-helium": "soon", __proto__: 1 }]) {
       const view = settingsView({ workerCacheWindow: bad, claudeWorkerLimit: 8 });

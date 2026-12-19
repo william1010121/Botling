@@ -16,7 +16,7 @@ import { savedLanguage } from "./prompts";
 import { changeEngineDefaults, EFFORTS_BY_ENGINE, engineDefaultsFor, seedBotChoices } from "./engine-defaults";
 import { AGY_WORKERS_FULL_BY_DEFAULT } from "./agent/agy-worker-policy";
 import { claudeModelOrNull } from "../contract/claude-model";
-import { readWorkerCacheWindow } from "../contract/worker-cache-window";
+import { readWorkerCacheWindow, WORKER_CACHE_WINDOW_MAX_ENTRIES } from "../contract/worker-cache-window";
 
 export const LANGUAGES = ["en", "zh-Hant"] as const;
 /** The component editor's model when none (or a value that is not a Claude model) is saved. */
@@ -219,6 +219,10 @@ export function applySetting(raw: RawSettings, change: SettingsChange): RawSetti
       // One model's entry: set it, or (null) take it out so the model has its default again; the others are kept as read.
       const saved = readWorkerCacheWindow(raw.workerCacheWindow);
       const kept = Object.entries(saved).filter(([key]) => key !== change.value.model);
+      // A new entry past the cap is refused (an entry written past it would be dropped on the next read).
+      if (change.value.window !== null && kept.length >= WORKER_CACHE_WINDOW_MAX_ENTRIES) {
+        throw new Error(`At most ${WORKER_CACHE_WINDOW_MAX_ENTRIES} models can have their own worker cache window: set one back to its default first.`);
+      }
       if (change.value.window !== null) kept.push([change.value.model, change.value.window]);
       set("workerCacheWindow", kept.length ? Object.fromEntries(kept) : null);
       break;

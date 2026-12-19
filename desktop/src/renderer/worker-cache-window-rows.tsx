@@ -12,7 +12,7 @@ import {
 
 type Change = (next: SettingsChange) => Promise<boolean>;
 const PRESETS = [30, 60, 90, 120, 180, 300, 600, 900, 1_800, 2_700, 3_600, 7_200];
-const CUSTOM = "\u0000custom";
+const CUSTOM = "__custom__";
 
 /** "90 s", "3 min", "1 h 30 min". */
 export function windowLabel(seconds: number): string {
@@ -77,7 +77,8 @@ function ModelRow({ engine, model, label, saved, change }: { engine: CacheEngine
           <input type="number" className="mw-cache-seconds" aria-label={`${name} in seconds`} min={WORKER_CACHE_WINDOW_MIN_SECONDS} max={WORKER_CACHE_WINDOW_MAX_SECONDS} step={1}
             value={draft} placeholder="seconds" autoFocus onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => { if (event.key === "Enter" && valid) { setTyping(false); set(seconds); } if (event.key === "Escape") setTyping(false); }} />
-          <button type="button" className="settings-link" disabled={!valid} title={valid ? "Save" : `Whole seconds, ${WORKER_CACHE_WINDOW_MIN_SECONDS}–${WORKER_CACHE_WINDOW_MAX_SECONDS}`} aria-label="Save"
+          <button type="button" className="settings-link" disabled={!valid} aria-label="Save"
+            title={valid ? "Save" : `Whole seconds, ${WORKER_CACHE_WINDOW_MIN_SECONDS}–${WORKER_CACHE_WINDOW_MAX_SECONDS}`}
             onClick={() => { setTyping(false); set(seconds); }}>✓</button>
         </>}
       </span>
@@ -85,7 +86,8 @@ function ModelRow({ engine, model, label, saved, change }: { engine: CacheEngine
   );
 }
 
-export function WorkerCacheWindowRows({ engine, settings, change, discovery, known }: { engine: CacheEngine; settings: SettingsView; change: Change; discovery: ModelDiscovery | null; known?: readonly { id: string; label: string }[] }) {
+type RowsProps = { engine: CacheEngine; settings: SettingsView; change: Change; discovery: ModelDiscovery | null; known?: readonly { id: string; label: string }[] };
+export function WorkerCacheWindowRows({ engine, settings, change, discovery, known }: RowsProps) {
   const [open, setOpen] = useState(false);
   const saved = settings.workerCacheWindow ?? {};
   const custom = Object.keys(saved).filter((key) => key.startsWith(`${engine}/`)).length;
@@ -98,7 +100,8 @@ export function WorkerCacheWindowRows({ engine, settings, change, discovery, kno
         <div className="mw-own mw-cache-fold">
           <button type="button" className="mw-cache-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
             <span>Worker cache window <span className="settings-hint mw-own-diff">· {summary}</span>
-              <span className="settings-hint">How long an idle worker may wait for a follow-up before its prompt cache is likely cold. Past it the bot hands off a fresh worker instead of resuming.{engine === "claude" ? " A Claude worker’s process also ends then (otherwise after 50 min)." : ""}</span></span>
+              <span className="settings-hint">How long an idle worker may wait for a follow-up before its prompt cache is likely cold.
+                Past it the bot hands off a fresh worker instead of resuming.{engine === "claude" ? " A Claude worker’s process also ends then (otherwise after 50 min)." : ""}</span></span>
             <span className="settings-hint">{open ? "Hide ▴" : "Show ▾"}</span>
           </button>
           {open && <div className="mw-own-list mw-cache-list">

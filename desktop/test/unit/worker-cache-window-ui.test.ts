@@ -10,7 +10,7 @@ import { WorkerCacheWindowRows, cacheWindowModels, windowLabel } from "../../src
 import { applySetting, settingsView } from "../../src/core/settings";
 import { SettingsChange, type SettingsView } from "../../src/contract";
 import type { ModelDiscovery } from "../../src/contract/model-discovery";
-import type { Client } from "../../src/renderer/client";
+import { fakeClient, setReactActEnvironment } from "../helpers/typed-fakes";
 import { loadSettingsShell, type SettingsShell } from "../settings-shell";
 
 let settingsShell: SettingsShell;
@@ -37,7 +37,7 @@ it("lists the measured families, the engine's known models, what the runtime rep
 
 it("shows each model's default, saves one model's choice, and Default takes it out", async () => {
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  setReactActEnvironment(true);
   let raw: Record<string, unknown> = { workerCacheWindow: { "agy/gemini-helium": 300 } };
   const changes: SettingsChange[] = [];
   const render = () => root.render(createElement(WorkerCacheWindowRows, { engine: "agy", settings: settingsView(raw) as SettingsView, discovery: agyModels, change }));
@@ -66,7 +66,7 @@ it("shows each model's default, saves one model's choice, and Default takes it o
     expect(raw.workerCacheWindow).toEqual({ "agy/gemini-4-neon-low": 2_700, "agy/gemini-helium-high": "none" });
     expect(select("gemini-helium").options[0]!.textContent).toBe("Default · 90 s (measured)");
     // Custom…: whole seconds in bounds only.
-    await pick(select("gemini-4-argon"), "\u0000custom");
+    await pick(select("gemini-4-argon"), "__custom__");
     const input = host.querySelector('input[aria-label="Cache window for gemini-4-argon in seconds"]') as HTMLInputElement;
     const save = [...host.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === "Save") as HTMLButtonElement;
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "5"); input.dispatchEvent(new Event("input", { bubbles: true })); });
@@ -76,13 +76,13 @@ it("shows each model's default, saves one model's choice, and Default takes it o
     expect(save).toBeTruthy();
     expect(changes.at(-1)!.value).toEqual({ model: "agy/gemini-4-argon", window: 240 });
     expect(select("gemini-4-argon").value).toBe("240");
-  } finally { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; }
+  } finally { await act(async () => root.unmount()); host.remove(); setReactActEnvironment(false); }
 });
 
 it("sits under the chosen engine's table on the Models & workers page, folded", async () => {
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  const client = { request: async (cmd: any) => { if (cmd.type === "agy.runtime.check") return { valid: true }; return { models: [], status: "error", source: "", message: "x" }; } } as unknown as Client;
+  setReactActEnvironment(true);
+  const client = fakeClient(async (cmd) => (cmd.type === "agy.runtime.check" ? { valid: true } : { models: [], status: "error", source: "", message: "x" }));
   try {
     await act(async () => root.render(createElement(SettingsSheet, { client, settings: settingsView({}), bot: null, bots: [], plugins: null, initialSection: "models", onClose() {} })));
     const section = host.querySelector('section[aria-label="Worker cache window"]')!;
@@ -92,5 +92,5 @@ it("sits under the chosen engine's table on the Models & workers page, folded", 
     expect(section.textContent).toContain("50 min");
     await click(section.querySelector(".mw-cache-toggle")!);
     expect(section.querySelector('select[aria-label="Cache window for opus"]')).not.toBeNull();
-  } finally { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; }
+  } finally { await act(async () => root.unmount()); host.remove(); setReactActEnvironment(false); }
 });
