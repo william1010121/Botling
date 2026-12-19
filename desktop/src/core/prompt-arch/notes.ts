@@ -646,6 +646,11 @@ export function restartedNote(told: string, briefing: string): string {
   return `(App: Botling restarted you in this same conversation (${told}); carry on as before.` + (briefing ? ` What the app tells you at a wake, as it is now:)\n${briefing}` : ")");
 }
 
+/** kind: restart — its tabs' tools changed, and the restart that loads them waits for its own work (`tools`: the tab tools offered now) */
+export function tabToolsPendingNote(tools: string): string {
+  return `(App: Your tabs' tools changed (now: ${tools}); they load when your own work ends or the user restarts you. Until then, say they are coming instead of saying you have no such tool.)`;
+}
+
 /** kind: restart — native Claude children that could not be resumed after a restart */
 export function nativeChildrenLost(json: string): string {
   return `\n(App: These native children could not be resumed (the reason of each says why); do not message them, do not start replacements, and tell the user which ones were lost: ${json})`;
@@ -763,6 +768,7 @@ export const NOTE_KINDS = {
   nativeChildrenLost: "restart",
   restartInterruptedWorkers: "restart",
   restartedNote: "restart",
+  tabToolsPendingNote: "restart",
   NOTE_RESUME: "resume",
   routineWake: "routine",
   routineWakeMain: "routine",

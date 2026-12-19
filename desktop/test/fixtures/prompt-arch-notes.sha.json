@@ -130,6 +130,7 @@
     "savedMemoryNote": { "args": [["«memoryFile»","«memory»"]], "sha": "4e6bdba27c746d37" },
     "subBotTagRetired": { "args": [["«tags»"]], "sha": "6204ae2542435b60" },
     "subagentUnsaid": { "args": [["«names»"]], "sha": "d5afcc52aa5935bd" },
+    "tabToolsPendingNote": { "args": [["«tools»"]], "sha": "2c9eeaddbafc5c90" },
     "userWroteToOther": { "args": [["«who»","«said»"]], "sha": "1d6a359e6babd436" },
     "watchAlert": { "args": [["«name»","«failure»","«command»","«since»"]], "sha": "309e7621ea50fdcd" },
     "workBelongsTo": { "args": [["«to»"]], "sha": "4049e0bb80bd5b01" }
