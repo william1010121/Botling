@@ -321,7 +321,8 @@ describe("a refused read does not end the head's turn silently (agy-acp-head.ts)
 });
 
 describe("end to end through the real protocol (agy-acp-head.ts startRuntime wiring)", () => {
-  it("agy asks to read a file outside the scope: Botling denies it and sends the turn again saying why; one result", async () => {
+  /** A head on a stand-in agy (its pipes): it answers the start-up requests and holds each prompt for the test. */
+  async function standIn() {
     const w = world();
     const bin = join(w.root, "bin");
     mkdirSync(bin); writeFileSync(join(bin, "botling-agy-file-helper"), "");
@@ -350,6 +351,12 @@ describe("end to end through the real protocol (agy-acp-head.ts startRuntime wir
     heads.push(head);
     head.start();
     child.emit("spawn");
+    return { w, out, frames, prompts, items, head };
+  }
+  const text = (prompt: any) => (prompt.params.prompt as { type: string; text?: string }[]).filter((b) => b.type === "text").map((b) => b.text).join("\n");
+
+  it("agy asks to read a file outside the scope: Botling denies it and sends the turn again saying why; one result", async () => {
+    const { w, out, frames, prompts, items, head } = await standIn();
     head.send("what is in src/main.ts?", "u1");
     await vi.waitFor(() => expect(prompts).toHaveLength(1));
     const outside = join(w.project, "src", "main.ts");
@@ -363,11 +370,43 @@ describe("end to end through the real protocol (agy-acp-head.ts startRuntime wir
     // agy ends the turn on the refusal, with no reply.
     out({ jsonrpc: "2.0", id: prompts[0].id, result: { stopReason: "end_turn" } });
     await vi.waitFor(() => expect(prompts).toHaveLength(2));
-    const text = (prompt: any) => (prompt.params.prompt as { type: string; text?: string }[]).filter((b) => b.type === "text").map((b) => b.text).join("\n");
     expect(text(prompts[1])).toContain(JSON.stringify(outside));
     expect(text(prompts[1])).toMatch(/app_handoff/);
     expect(items.filter((i) => i.kind === "result")).toHaveLength(0);
     out({ jsonrpc: "2.0", id: prompts[1].id, result: { stopReason: "end_turn" } });
     await vi.waitFor(() => expect(items.filter((i) => i.kind === "result")).toHaveLength(1));
+  });
+
+  // The 2026-12-19 21:37 turn (agy 1.5, its transcript steps 3112-3116): four tools in one step, an MCP call that errored and
+  // the refused read both marked failed, then end_turn with no word. That silent end after failed tools is ok: false
+  // ("Antigravity stopped: tool_failed"), yet it is the refusal's end: the turn is sent again, and the read stays refused.
+  it("agy marks the refused read (and another tool) failed and ends silently: still sent again, no tool_failed result", async () => {
+    const { w, out, frames, prompts, items, head } = await standIn();
+    head.send("how did the weekly quota change?", "u1");
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    const update = (u: object) => out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s", update: u } });
+    update({ sessionUpdate: "tool_call", toolCallId: "m1", name: "call_mcp_tool", kind: "other", status: "pending", title: "app_archive_search",
+      rawInput: { ServerName: "botling", ToolName: "app_archive_search", Arguments: { query: "x" } } });
+    update({ sessionUpdate: "tool_call_update", toolCallId: "m1", status: "failed", rawOutput: "Unknown parameter query" });
+    const outside = join(w.root, "Library", "Application Support", "Botling 3", "server", "quota-history.json");
+    out({ jsonrpc: "2.0", id: 901, method: "session/request_permission", params: { sessionId: "s",
+      toolCall: { sessionUpdate: "tool_call", toolCallId: "c1", name: "read_file", kind: "read", status: "pending", rawInput: { Path: outside } },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] } });
+    await vi.waitFor(() => expect(frames.find((f) => f.id === 901 && f.result)?.result.outcome).toEqual({ outcome: "selected", optionId: "deny" }));
+    update({ sessionUpdate: "tool_call_update", toolCallId: "c1", status: "failed", rawOutput: "user denied permission for read_file" });
+    await vi.waitFor(() => expect(items.some((i) => i.kind === "toolResult" && i.id === "c1" && i.failed)).toBe(true));
+    out({ jsonrpc: "2.0", id: prompts[0].id, result: { stopReason: "end_turn" } });
+    await vi.waitFor(() => expect(prompts).toHaveLength(2));
+    expect(text(prompts[1])).toContain(JSON.stringify(outside));
+    expect(items.filter((i) => i.kind === "result")).toHaveLength(0);
+    // The resent turn reads it again: still refused.
+    out({ jsonrpc: "2.0", id: 902, method: "session/request_permission", params: { sessionId: "s",
+      toolCall: { sessionUpdate: "tool_call", toolCallId: "c2", name: "read_file", kind: "read", status: "pending", rawInput: { Path: outside } },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] } });
+    await vi.waitFor(() => expect(frames.find((f) => f.id === 902 && f.result)?.result.outcome).toEqual({ outcome: "selected", optionId: "deny" }));
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I cannot open that file; a worker will." } });
+    out({ jsonrpc: "2.0", id: prompts[1].id, result: { stopReason: "end_turn" } });
+    await vi.waitFor(() => expect(items.filter((i) => i.kind === "result")).toHaveLength(1));
+    expect(items.find((i) => i.kind === "result")).toEqual(expect.objectContaining({ ok: true, text: expect.stringContaining("a worker will") }));
   });
 });
