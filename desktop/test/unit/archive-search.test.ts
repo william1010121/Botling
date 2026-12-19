@@ -12,7 +12,6 @@ import { appTools, workerAppTools } from "../../src/core/app-tools/registry";
 import { CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS } from "../../src/core/agent/claude-worker-launch";
 import { AGY_APP_TOOLS } from "../../src/core/agent/agy-mcp";
 import { MANAGED_TOOLS, WORKER_TOOLS } from "../../src/core/agent/codex";
-import { COORDINATOR_DENIED } from "../../src/core/agent/coordinator-scope";
 import { Bot } from "../../src/core/bot";
 import type { BotOptions } from "../../src/core/bot/types";
 import type { HeadConfig } from "../../src/core/agent/head";
@@ -228,12 +227,5 @@ describe("app_archive_search reaches the Codex and Antigravity heads; a Claude h
     expect(cut.startsWith("(App: The last messages in this chat")).toBe(true);
     expect(cut).toContain("app_archive_search");
     expect(cut.length).toBeLessThan(6_400);
-  });
-
-  it("a Claude coordinator's refusal says the archive needs no worker: Grep its month files", () => {
-    const text = COORDINATOR_DENIED("/p/.bot");
-    expect(text).not.toContain("app_archive_search");
-    expect(text).toContain("Grep and Read its month files");
-    expect(text).toContain("app_handoff");
   });
 });

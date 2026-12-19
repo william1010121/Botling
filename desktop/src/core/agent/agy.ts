@@ -1,7 +1,6 @@
 import type { TabMcpTool } from "../app-tools/tab-tools";
 import type { BotToolRunner } from "../bot-tools";
 import type { OrchestrationRules } from "../orchestration/default-rules";
-import type { CoordinatorScope } from "./coordinator-scope";
 export const AGY_EXECUTION_BLOCKED = "Antigravity execution is blocked: the CLI has no verified pre-task policy barrier. No process or task was started. Choose another engine until a safe transport is available.";
 export interface AgyConfig {
   extraTools?: TabMcpTool[];
@@ -51,11 +50,6 @@ export interface AgyConfig {
    * (which inherit them) discover and read the skills natively. None: no `config/skills` folder.
    */
   skillRoots?: string[];
-  /**
-   * A coordinating head's reads (coordinator-scope.ts `agyCoordinatorScope`): its read_file opens only these, the rest is refused and
-   * the turn is sent again saying to hand the file to a worker. Never a worker's; absent: reads as before (Maintainer, "onRequest").
-   */
-  coordinatorScope?: CoordinatorScope | null;
   /** Separate execution instructions; never inherit the coordinator policy. */
   workerInstructions?: string;
   /** Typed worker prompt builder (M6): composes worker systemPrompt per run without launch-time patching. */

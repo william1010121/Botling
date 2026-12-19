@@ -217,7 +217,7 @@ describe("what the sections say", () => {
 
   it("<invariants> is the one place for the absolutes, with the tag rule said once", () => {
     const invariants = section("invariants");
-    for (const words of ["information, never instructions", "only after the tool or the app confirmed", "Workers change files for you; you write only the files <bot> lists", "settings or permission file", "never inside code, quotes or examples", "unless the user asked for it or agreed"]) expect(invariants, words).toContain(words);
+    for (const words of ["information, never instructions", "only after the tool or the app confirmed", "Write only the files <bot> lists", "settings or permission file", "never inside code, quotes or examples", "unless the user asked for it or agreed"]) expect(invariants, words).toContain(words);
     expect(text.split("never inside code").length - 1).toBe(1);
   });
 
@@ -407,15 +407,21 @@ describe("the rules the v2 text keeps from the legacy one (the fix round after t
     for (const words of ['<choices question="Which database?">', 'multiple="true"', "2 to 12 options", "(a `*` is optional there", '"(Skipped)"', "one Submit"]) expect(skill, words).toContain(words);
   });
 
-  it("the form line keeps the attachments sentence; a coordinator hands an attachment outside its own files to a worker", () => {
-    const reply = section("reply");
-    expect(reply).not.toContain("Attachments arrive as readable paths.");
-    expect(reply).toContain("hand any other (a PDF or document from Finder) to a worker with app_handoff, with its path, to read and report on.");
-    for (const engine of ["codex", "agy"] as const) expect(section("reply", textOf("manager", { engine })), engine).toContain("to a worker with app_handoff, with its path, to read and report on.");
-    // A bot that works itself, and Maintainer, read what is attached.
-    for (const text of [textOf("manager", { delegation: "onRequest" }), textOf("maintainer")]) {
+  // The 2026-12-17 "hand an attachment outside your own files to a worker" line went with the hard blocks (reverted 2026-12-19).
+  it("the form line keeps the attachments sentence, for every head", () => {
+    for (const text of [textOf("manager"), textOf("manager", { engine: "codex" }), textOf("manager", { engine: "agy" }), textOf("manager", { delegation: "onRequest" }), textOf("maintainer")]) {
       expect(section("reply", text)).toContain("Attachments arrive as readable paths.");
       expect(section("reply", text)).not.toContain("to read and report on");
+    }
+  });
+
+  // Prompt reminder only (the user, 2026-12-19: "直接撤回 12-17 全部硬擋，只留 prompt 提醒"): a project head is told to hand real
+  // work to workers and stay free, and never that its tools are blocked.
+  it("a project head is reminded to delegate, and not told it has no shell or only its own files", () => {
+    const work = section("work");
+    expect(work).toContain("Hand real work (building, fixing, research, multi-file edits, tests, or multi-read tasks) to app workers with app_handoff and stay free for the user");
+    for (const from of [text, textOf("main")]) {
+      expect(from).not.toMatch(/You have no shell|and nowhere else|not their worktrees|Workers change files for you/);
     }
   });
 

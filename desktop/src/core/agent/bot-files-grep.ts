@@ -8,7 +8,7 @@
 // session, bot heads and app-managed workers alike. A Grep of a folder inside a `.bot` folder that names neither a glob
 // nor a type gets `glob: "*"` (`updatedInput`; checked on claude 2.1.340: the folder search then finds the file, and
 // without the hook it does not). Like background-cap.ts it sets no permission decision, so the normal permission flow
-// and the coordinator scope hook (which may still deny) decide on the call.
+// decides on the call.
 //
 // Left alone on purpose: the `.bot` folder itself and anything in or holding `worktrees/` (the workers' source
 // checkouts, where the glob would bring in node_modules and build output), a file path (ripgrep searches a named file

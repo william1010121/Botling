@@ -431,38 +431,35 @@ describe("Codex head: app_read", () => {
     return { cwd, outside, read };
   }
 
-  it("a coordinator's app_read reads its own .bot only when it is given its read scope (coordinator-scope.ts)", () => {
-    const parent = tempDir("codex-app-read-scope");
-    const cwd = join(parent, "bot");
+  // The 2026-12-17 .bot-only read scope was reverted on 2026-12-19 (the user: "直接撤回 12-17 全部硬擋，只留 prompt 提醒"):
+  // a project head's app_read reads its whole working folder again, as Maintainer's always did.
+  it("a project coordinator's app_read reads its whole working folder, not only .bot", () => {
+    const cwd = join(tempDir("codex-app-read-folder"), "bot");
     mkdirSync(join(cwd, ".bot", "worktrees", "fix"), { recursive: true });
     mkdirSync(join(cwd, "src"));
     writeFileSync(join(cwd, ".bot", "memory.md"), "memory");
     writeFileSync(join(cwd, ".bot", "worktrees", "fix", "a.ts"), "code");
     writeFileSync(join(cwd, "src", "a.ts"), "code");
-    const reader = (change: Partial<CodexConfig>) => {
-      const session = new CodexSession(config({ cwd, ...change }));
-      ready(session);
-      session.send("Read");
-      session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
-      return (path: string) => new Out(session.receive(toolCall("app_read", { path }))).writes[0].result.success;
-    };
-    const scoped = reader({ readScope: { base: cwd, within: ".bot" } });
-    expect(scoped(".bot/memory.md")).toBe(true);
-    expect(scoped("src/a.ts")).toBe(false);
-    expect(scoped(".bot/worktrees/fix/a.ts")).toBe(false);
-    // No scope (Maintainer): its whole folder, as before.
-    expect(reader({})("src/a.ts")).toBe(true);
+    const session = new CodexSession(config({ cwd }));
+    ready(session);
+    session.send("Read");
+    session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+    const read = (path: string) => new Out(session.receive(toolCall("app_read", { path }))).writes[0].result.success;
+    for (const path of ["src/a.ts", ".bot/memory.md", ".bot/worktrees/fix/a.ts", "."]) expect(read(path), path).toBe(true);
   });
 
-  it("CodexHead hands its read scope to its session", async () => {
-    const threads = new CodexThreads(tempDir("codex-head-read-scope"));
-    const scope = { base: threads.folder, within: ".bot" };
-    const head = new CodexHead({ command: process.execPath, cwd: threads.folder, threads, sessionId: "s", resume: false,
-      instructions: "Coordinate", workerInstructions: "Work", readScope: scope }, { onItem: vi.fn(), onExit: vi.fn() });
-    expect((head as any).session.config.readScope).toEqual(scope);
-    const plain = new CodexHead({ command: process.execPath, cwd: threads.folder, threads, sessionId: "s2", resume: false,
-      instructions: "Coordinate", workerInstructions: "Work" }, { onItem: vi.fn(), onExit: vi.fn() });
-    expect((plain as any).session.config.readScope ?? null).toBeNull();
+  it("a thread started while app_read said it read only .bot still resumes", () => {
+    const threads = new CodexThreads(tempDir("codex-own-files-stamp"));
+    const ownFiles = JSON.stringify(JSON.parse(MANAGED_TOOL_SIGNATURE).map((tool: any) => tool.name !== "app_read" ? tool : { ...tool,
+      description: "Read a UTF-8 text file or list one level of a directory among this bot's own files: its .bot folder (memory, archive, attachments, artifacts, workers' logs; not .bot/worktrees), or the main bot's and Maintainer's own folder. Files up to 1 MiB return at most 4096 Unicode characters per call. Directory entries are capped at 100 and may be truncated. Paths must stay there after resolving symlinks. Secret-like names are blocked.",
+      inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, path: { ...tool.inputSchema.properties.path,
+        description: "A path relative to this bot's folder (such as .bot/memory.md), or an absolute path inside its own files. Use .bot (the main bot: .) to list them." } } } }));
+    expect(ownFiles).not.toBe(MANAGED_TOOL_SIGNATURE);
+    mkdirSync(threads.folder, { recursive: true });
+    writeFileSync(join(threads.folder, "s.managed"), JSON.stringify({ thread: "t", tools: ownFiles }));
+    expect(threads.isManaged("s", "t")).toBe(true);
+    writeFileSync(join(threads.folder, "s.managed"), JSON.stringify({ thread: "t", tools: ownFiles.replace("Use .bot", "Use .bots") }));
+    expect(threads.isManaged("s", "t")).toBe(false);
   });
 
   it("reads and pages Unicode text, accepts in-folder absolute paths, and lists a directory", () => {

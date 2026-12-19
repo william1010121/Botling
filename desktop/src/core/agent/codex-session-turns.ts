@@ -75,9 +75,7 @@ export class CodexSessionTurns {
   constructor(private readonly host: CodexTurnsHost) {}
 
   prepareWorkspaceRead() {
-    if (!this.managed || this.config.workerNotify) return;
-    const scope = this.config.readScope;
-    this.readWorkspace = scope ? workspaceRead(scope.base, scope.within) : workspaceRead(this.config.cwd);
+    if (this.managed && !this.config.workerNotify) this.readWorkspace = workspaceRead(this.config.cwd);
   }
 
   // ------------------------------------------------------------------------------------------

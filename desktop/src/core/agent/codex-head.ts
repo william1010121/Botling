@@ -23,7 +23,6 @@ import type { BotToolRunner } from "../bot-tools";
 import type { HotSettings } from "./hot-settings";
 import { loadMonitors, saveMonitors, type CommandMonitor } from "./monitors";
 import type { WorkerCoreFactory } from "../worker-core";
-import type { CodexReadScope } from "./coordinator-scope";
 
 /** The reply: the last message that is not commentary (the final answer); else the last one. */
 export function reply(said: { text: string; phase: string | null }[]): string {
@@ -36,17 +35,17 @@ export function reply(said: { text: string; phase: string | null }[]): string {
 
 // app_read is additive. A coordinator that predates it can still resume its fixed tool list.
 const PRE_READ_TOOL_SIGNATURE = JSON.stringify(MANAGED_TOOLS.filter(tool => tool.name !== "app_read"));
-// Until 2026-12-17 app_read's text said it read the whole working folder. A thread started then still resumes: its tools keep
-// that text, and the app holds its reads to the bot's own files all the same (coordinator-scope.ts `codexReadScope`).
-const WORKSPACE_READ_TEXT = {
-  description: "Read a UTF-8 text file or list one level of a directory in this bot's working folder. Use this to inspect the workspace directly. Files up to 1 MiB return at most 4096 Unicode characters per call. Directory entries are capped at 100 and may be truncated. Paths must stay in this folder after resolving symlinks. Secret-like names are blocked.",
-  path: "A path relative to this bot's working folder, or an absolute path inside that folder. Use . to list the folder itself.",
+// From 2026-12-17 to 2026-12-19 app_read's text said it read only the bot's own files (.bot). A thread started then still
+// resumes: its tools keep that text, and app_read reads its whole working folder again, as before.
+const OWN_FILES_READ_TEXT = {
+  description: "Read a UTF-8 text file or list one level of a directory among this bot's own files: its .bot folder (memory, archive, attachments, artifacts, workers' logs; not .bot/worktrees), or the main bot's and Maintainer's own folder. Files up to 1 MiB return at most 4096 Unicode characters per call. Directory entries are capped at 100 and may be truncated. Paths must stay there after resolving symlinks. Secret-like names are blocked.",
+  path: "A path relative to this bot's folder (such as .bot/memory.md), or an absolute path inside its own files. Use .bot (the main bot: .) to list them.",
 };
-const WORKSPACE_READ_TOOL_SIGNATURE = JSON.stringify(MANAGED_TOOLS.map((tool) => {
+const OWN_FILES_READ_TOOL_SIGNATURE = JSON.stringify(MANAGED_TOOLS.map((tool) => {
   if (tool.name !== "app_read") return tool;
   const schema = tool.inputSchema as { properties: Record<string, Record<string, unknown>> };
-  return { ...tool, description: WORKSPACE_READ_TEXT.description,
-    inputSchema: { ...schema, properties: { ...schema.properties, path: { ...schema.properties.path, description: WORKSPACE_READ_TEXT.path } } } };
+  return { ...tool, description: OWN_FILES_READ_TEXT.description,
+    inputSchema: { ...schema, properties: { ...schema.properties, path: { ...schema.properties.path, description: OWN_FILES_READ_TEXT.path } } } };
 }));
 
 export class CodexThreads {
@@ -83,7 +82,7 @@ export class CodexThreads {
       if (stamp?.thread !== thread) return false;
       if (options.extraTools?.length) return stamp.tools === managedSignature(options);
       // The standard inventories are also valid for project bots. Additive tools arrive at the next thread/start.
-      return stamp.tools === MANAGED_TOOL_SIGNATURE || stamp.tools === WORKSPACE_READ_TOOL_SIGNATURE || stamp.tools === PRE_READ_TOOL_SIGNATURE;
+      return stamp.tools === MANAGED_TOOL_SIGNATURE || stamp.tools === OWN_FILES_READ_TOOL_SIGNATURE || stamp.tools === PRE_READ_TOOL_SIGNATURE;
     } catch {
       return false;
     }
@@ -154,8 +153,6 @@ export interface CodexHeadConfig extends ManagedInventory {
   bypassPermissions?: boolean;
   /** More folders it may write (its `--add-dir` folders; 1.x's `writableRoots`). */
   writableRoots?: string[];
-  /** What its `app_read` reads (coordinator-scope.ts `codexReadScope`); absent: all of `cwd`. */
-  readScope?: CodexReadScope | null;
   componentEditor?: ComponentEditorRoute | null;
   /** Register the separate Claude process with the app's existing process ledger. */
   editorStarted?: (pid: number) => void;
@@ -225,7 +222,6 @@ export class CodexHead implements HeadAdapter {
       autoMode: config.autoMode ?? true,
       bypassPermissions: config.bypassPermissions === true,
       writableRoots: config.writableRoots ?? [],
-      ...(config.readScope ? { readScope: config.readScope } : {}),
       componentEditor: config.componentEditor,
       ...(config.graphicRule ? { graphicRule: config.graphicRule } : {}),
     });

@@ -15,7 +15,6 @@ import { effortForModel } from "../../contract/efforts";
 import { agyChartSelector, AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS } from "./agy-mcp";
 import { agy15PermissionAction, agyWorkerEnabledTools, extractBotlingToolName, isSupportedAcpServer } from "./agy-worker-policy";
 import { isBotTool } from "../bot-tools";
-import { agyReadAllowed } from "./coordinator-scope";
 import { ACP_TOOLS, AGY_CONVERSATION_GONE, json, obj, str, type Obj } from "./agy-acp-wire";
 import { JsonRpcPeer, JsonRpcTimeoutError } from "./jsonrpc-peer";
 
@@ -81,11 +80,6 @@ export class AgyAcpProtocol {
       chartPermission?: (name: string, args: Obj) => boolean | undefined;
       onPolicy?: (state: "negotiating" | "ready" | "active" | "stopped" | "error", message: string) => void;
       revoke?: () => void;
-      /**
-       * A coordinator's read_file outside its scope was refused (its path, and how much of the turn's text was said before it);
-       * agy ends the turn on it with no further reply.
-       */
-      onReadRefused?: (path: string, said: number) => void;
     } = {},
   ) {
     this.mode = config.bypassPermissions === true ? "yolo" : "default";
@@ -466,16 +460,6 @@ export class AgyAcpProtocol {
       // ACP permission opens the bridge route. Core checks the binding and owns the user-facing write grant.
       const registered = tabMcpTools(this.config.extraTools, this.config.worker === true).some(tool => tool.name === chartTool);
       this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: registered ? allow.optionId : deny.optionId } } });
-      return;
-    }
-    // A coordinator's read_file (the hook makes each one ask: agy-worker-policy.ts): its own files and previews open without a card,
-    // in either mode; any other path, or none, is refused.
-    const scope = this.config.worker === true ? null : this.config.coordinatorScope;
-    if (this.acpVersion === "1.5" && scope && toolName === "read_file") {
-      const path = raw.Path;
-      const allowed = agyReadAllowed(path, scope, this.config.cwd);
-      this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: allowed ? allow.optionId : deny.optionId } } });
-      if (!allowed) this.transport.onReadRefused?.(typeof path === "string" ? path : "", this.text.length);
       return;
     }
     // ACP 1.5.x runs on wireMode "default" (mode=yolo removed).

@@ -2,7 +2,7 @@
  {
   "type": "function",
   "name": "app_read",
-  "description": "Read a UTF-8 text file or list one level of a directory among this bot's own files: its .bot folder (memory, archive, attachments, artifacts, workers' logs; not .bot/worktrees), or the main bot's and Maintainer's own folder. Files up to 1 MiB return at most 4096 Unicode characters per call. Directory entries are capped at 100 and may be truncated. Paths must stay there after resolving symlinks. Secret-like names are blocked.",
+  "description": "Read a UTF-8 text file or list one level of a directory in this bot's working folder. Use this to inspect the workspace directly. Files up to 1 MiB return at most 4096 Unicode characters per call. Directory entries are capped at 100 and may be truncated. Paths must stay in this folder after resolving symlinks. Secret-like names are blocked.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -10,7 +10,7 @@
      "type": "string",
      "minLength": 1,
      "maxLength": 4096,
-     "description": "A path relative to this bot's folder (such as .bot/memory.md), or an absolute path inside its own files. Use .bot (the main bot: .) to list them."
+     "description": "A path relative to this bot's working folder, or an absolute path inside that folder. Use . to list the folder itself."
     },
     "offset": {
      "type": "integer",
