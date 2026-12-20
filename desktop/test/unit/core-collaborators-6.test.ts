@@ -161,7 +161,9 @@ describe("CoreBotOptions on BotOptionsHost", () => {
     state.developer = "P2";
     expect(port.allowed()).toBe(false);
     expect(build(profile("MAIN", { role: "main" })).appSettings).toBeUndefined();
-    expect(build(profile("MAINT", { name: "Maintainer" })).appSettings).toBeUndefined();
+    // Maintainer is never offered it, even as a manager named the developer project (the maintainerId check, not the role check).
+    state.developer = "MAINT";
+    expect(build(profile("MAINT", { role: "manager" })).appSettings).toBeUndefined();
   });
 
   it("a bot's workerNoted goes to the host with the bot's id", () => {

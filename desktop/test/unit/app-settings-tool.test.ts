@@ -1,7 +1,7 @@
 // app_settings (user decision 2026-12-20): the developer project's head reads and changes every app setting, permission
 // switches included, only while developer mode is on. A change goes the Settings page's own way (`changeSetting`: same
 // validation, settings.json, the `settings.updated` event); the gate is checked again at every call.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Event, SettingsView } from "../../src/contract";
@@ -18,7 +18,7 @@ const BOTLING = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const SHOP = "6AC64E3A-C7D7-4000-8000-000000000001";
 
 const cores: Core[] = [];
-afterEach(async () => { for (const core of cores.splice(0)) await core.shutdown(); });
+afterEach(async () => { vi.restoreAllMocks(); for (const core of cores.splice(0)) await core.shutdown(); });
 
 function fixture({ developer = true }: { developer?: boolean } = {}) {
   const dir = tempDir("app-settings");
@@ -57,6 +57,8 @@ describe("app_settings: the developer project's head changes the user's app sett
     const schema = tool.inputSchema as { properties: { change: { properties: { key: { enum: string[] } } } } };
     expect(schema.properties.change.properties.key.enum).toHaveLength(43);
     expect(schema.properties.change.properties.key.enum).toContain("claudeBypassPermissions");
+    // value is typed (a string of JSON text): an untyped property is coerced or refused by some engines' schema paths.
+    expect((schema.properties.change.properties as unknown as { value: { type: string } }).value.type).toBe("string");
   });
 
   it("is offered only to the developer project's head while developer mode is on", () => {
@@ -86,6 +88,43 @@ describe("app_settings: the developer project's head changes the user's app sett
     // workerCacheWindow, a nested value.
     await h.tool(h.botling, { action: "change", change: { key: "workerCacheWindow", value: { model: "claude/opus", window: 600 } } });
     expect(h.updates().length).toBe(2);
+  });
+
+  it("reads value as JSON text first, then as the bare string", async () => {
+    const h = fixture();
+    await h.tool(h.botling, { action: "change", change: { key: "rightPanelPinned", value: "true" } });
+    expect(h.core.settingsNow().rightPanelPinned).toBe(true);
+    await h.tool(h.botling, { action: "change", change: { key: "workerCacheWindow", value: JSON.stringify({ model: "claude/opus", window: 600 }) } });
+    expect(h.saved().workerCacheWindow).toEqual({ "claude/opus": 600 });
+    await h.tool(h.botling, { action: "change", change: { key: "agyWorkerModel", value: "gemini-test-model" } });
+    expect(h.core.settingsNow().agyWorkerModel).toBe("gemini-test-model");
+    // "null" is null (back to the default), never a model named "null".
+    await h.tool(h.botling, { action: "change", change: { key: "agyWorkerModel", value: "null" } });
+    expect(h.core.settingsNow().agyWorkerModel).not.toBe("null");
+    expect(h.saved().agyWorkerModel ?? null).toBeNull();
+    // Bare and quoted strings alike.
+    await h.tool(h.botling, { action: "change", change: { key: "appTheme", value: "light" } });
+    expect(h.core.settingsNow().appTheme).toBe("light");
+    await h.tool(h.botling, { action: "change", change: { key: "appTheme", value: "\"system\"" } });
+    expect(h.core.settingsNow().appTheme).toBe("system");
+  });
+
+  it("refuses a call from a head that is no longer the bot's active one (BotHead.botTool)", async () => {
+    const h = fixture();
+    const headRun = h.botling.headRun as unknown as { botTool(head: unknown, name: string, args: Record<string, unknown>, caller?: string): Promise<unknown> };
+    const stale = { running: false, pid: 0 };
+    await expect(headRun.botTool(stale, APP_SETTINGS_TOOL, { action: "change", change: { key: "appTheme", value: "light" } }, "coordinator"))
+      .rejects.toThrow(/active coordinator head/);
+    expect(h.updates()).toEqual([]);
+  });
+
+  it("reloads the old and the new developer bot when the developer project moves, and no bot for another change", async () => {
+    const h = fixture();
+    const botling = vi.spyOn(h.botling, "reloadPlugins"), shop = vi.spyOn(h.shop, "reloadPlugins");
+    await h.tool(h.botling, { action: "change", change: { key: "appTheme", value: "light" } });
+    expect([botling.mock.calls.length, shop.mock.calls.length]).toEqual([0, 0]);
+    await h.tool(h.botling, { action: "change", change: { key: "developerProject", value: SHOP } });
+    expect([botling.mock.calls.length, shop.mock.calls.length]).toEqual([1, 1]);
   });
 
   it("changes a permission switch too (claudeBypassPermissions)", async () => {

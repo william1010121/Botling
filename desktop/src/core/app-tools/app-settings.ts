@@ -44,21 +44,28 @@ function reason(error: { issues: readonly { path: readonly PropertyKey[]; messag
   return error.issues.slice(0, 3).map((issue) => `${issue.path.map(String).join(".") || "change"}: ${issue.message}`).join("; ");
 }
 
-/** One Settings page change from the tool's `change`; a value sent as JSON text (an engine that stringifies objects) is read too. */
+/**
+ * One Settings page change from the tool's `change`. Its `value` is JSON text (the schema types it a string): parsed first, so
+ * "null" is null and "true" is true, then taken as the bare string (a path, a model id, "light"). A value an engine sent
+ * unstringified is taken as it is.
+ */
 function parseChange(raw: unknown): SettingsChange {
   if (raw === undefined || raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("action change needs change: {key, value}, one Settings page change.");
   }
-  const parsed = SettingsChange.safeParse(raw);
-  if (parsed.success) return parsed.data;
   const value = (raw as { value?: unknown }).value;
+  const candidates: unknown[] = [];
   if (typeof value === "string") {
-    try {
-      const again = SettingsChange.safeParse({ ...raw, value: JSON.parse(value) });
-      if (again.success) return again.data;
-    } catch { /* not JSON: the first reason stands */ }
+    try { candidates.push(JSON.parse(value)); } catch { /* not JSON: the bare string below */ }
   }
-  throw new Error(`Invalid settings change: ${reason(parsed.error)}`);
+  candidates.push(value);
+  let first: Parameters<typeof reason>[0] | undefined;
+  for (const candidate of candidates) {
+    const parsed = SettingsChange.safeParse({ ...raw, value: candidate });
+    if (parsed.success) return parsed.data;
+    first ??= parsed.error;
+  }
+  throw new Error(`Invalid settings change: ${first ? reason(first) : "no value"}`);
 }
 
 /** Runs one app_settings call (workers.ts `botTool`). */

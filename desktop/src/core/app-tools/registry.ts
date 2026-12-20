@@ -275,11 +275,12 @@ const appSettingsForm: ToolForm = {
   schemas: {
     action: { type: "string", enum: ["read", "change"] },
     change: {
-      type: "object", description: "action change: one Settings page change, e.g. {\"key\":\"appTheme\",\"value\":\"light\"} or " +
-        "{\"key\":\"workerCacheWindow\",\"value\":{\"model\":\"claude/opus\",\"window\":600}}.",
+      type: "object", description: "action change: one Settings page change, {key, value}.",
       properties: {
         key: { type: "string", enum: [...SETTINGS_KEYS] },
-        value: { description: "The value, shaped as that key takes it (a string, number, boolean, null, list or object)." },
+        // A typed string (review aca697d1, CS-24): an untyped schema is coerced or refused by some engines' schema paths.
+        value: { type: "string", description: "The value as JSON text, shaped as that key takes it, e.g. \"light\", true, 600, null, " +
+          "{\"model\":\"claude/opus\",\"window\":600}. A plain string may also be given bare (light)." },
       },
       required: ["key", "value"], additionalProperties: false,
     },
