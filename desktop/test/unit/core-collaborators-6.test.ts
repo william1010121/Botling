@@ -9,6 +9,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GRAPHIC_REPLY_RULE } from "../../src/core/prompt-arch/words";
 import { tempDir } from "../helpers";
+import type { AppSettingsPort } from "../../src/core/app-tools/app-settings";
 
 const made = vi.hoisted(() => ({ options: [] as Record<string, unknown>[] }));
 vi.mock("../../src/core/bot", async (importOriginal) => ({
@@ -33,7 +34,7 @@ function setup(optionsExtra: object = {}) {
     sessionFolder: vi.fn((_id: string): { cwd: string; addDirs: string[]; note?: string } | undefined => undefined),
     subBotRows: vi.fn(() => ["ROW"]), workerNoted: vi.fn(),
   };
-  const state = { activated: false, conversations: undefined as { speakers: Map<string, unknown> } | undefined };
+  const state = { activated: false, conversations: undefined as { speakers: Map<string, unknown> } | undefined, developer: null as string | null };
   const host = hostOf<BotOptionsHost>({
     get activated() { return state.activated; },
     agentPort: () => ({ port: true }),
@@ -46,6 +47,9 @@ function setup(optionsExtra: object = {}) {
     components: {},
     get conversations() { return state.conversations; },
     developerBriefing: calls.developerBriefing,
+    developerProject: () => (state.developer ? { id: state.developer } : null) as never,
+    settingsNow: () => ({ view: true }) as never,
+    changeSetting: vi.fn(() => ({ changed: true }) as never),
     event: calls.event,
     ledger: { record: vi.fn() },
     log: calls.log,
@@ -139,6 +143,25 @@ describe("CoreBotOptions on BotOptionsHost", () => {
     expect(call(options, "callIns")).toEqual([]);
     state.conversations = { speakers: new Map([["B1", "SPEAKER"]]) };
     expect(call(options, "guest")).toBe("SPEAKER");
+  });
+
+  it("app_settings: only a project manager gets the port; it is listed and stamped only while that bot is the developer project", () => {
+    const { build, state } = setup();
+    const options = build(profile("P1", { role: "manager", folder: "/work/p1" }));
+    const port = options.appSettings as AppSettingsPort;
+    expect(port.allowed()).toBe(false);
+    expect((call(options, "tabTools") as { name: string }[]).map((tool) => tool.name)).toEqual([]);
+    expect(call(options, "tabToolStamp")).toBeUndefined();
+    state.developer = "P1";
+    expect(port.allowed()).toBe(true);
+    expect((call(options, "tabTools") as { name: string }[]).map((tool) => tool.name)).toEqual(["app_settings"]);
+    expect(call(options, "tabToolStamp")).toBe("+app_settings");
+    expect(port.view()).toEqual({ view: true });
+    expect(port.change({ key: "appTheme", value: "light" })).toEqual({ changed: true });
+    state.developer = "P2";
+    expect(port.allowed()).toBe(false);
+    expect(build(profile("MAIN", { role: "main" })).appSettings).toBeUndefined();
+    expect(build(profile("MAINT", { name: "Maintainer" })).appSettings).toBeUndefined();
   });
 
   it("a bot's workerNoted goes to the host with the bot's id", () => {

@@ -32,6 +32,7 @@ import { ENGINES, type Engine } from "../heads";
 import { connectionErrorLine, isConnectionError } from "../network-resume";
 import { isNoteTool, runNoteTool } from "../note-tools";
 import { ARCHIVE_SEARCH_TOOL, searchArchive } from "../app-tools/archive-search";
+import { APP_SETTINGS_TOOL, runAppSettings } from "../app-tools/app-settings";
 import { archiveEntry } from "../briefing";
 import type { BotPrompts } from "../prompts";
 import { pluginWorkerState, startPluginWorker, type WorkerPort } from "../orchestration/plugin-workers";
@@ -358,6 +359,7 @@ export class BotWorkers {
     if (name === WORKER_DEFAULT_TOOL) return this.routedTools.setWorkerDefault(args, caller, to => workerPreset(to, this.presets));
     if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller });
     if (name === ARCHIVE_SEARCH_TOOL) return this.archiveSearch(args, caller);
+    if (name === APP_SETTINGS_TOOL) return runAppSettings(args, caller, this.options.appSettings);
     if (name === COMPONENT_USAGE_TOOL) return this.componentUsage(args, caller);
     if (name === HTML_PREVIEW_TOOL && caller === "worker") return workerPreview(args, { project: this.profile.folder, artifacts: this.ctx.paths.artifacts,
       worktree: this.owner.options.worktree?.()?.cwd, theme: this.options.htmlPreviewTheme?.() ?? "dark", live: () => !this.shuttingDown });

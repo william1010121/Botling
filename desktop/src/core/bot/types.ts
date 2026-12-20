@@ -144,6 +144,8 @@ export interface BotOptions {
   pluginStamp?: () => string[];
   tabToolStamp?: () => string | undefined;
   tabTools?: () => TabMcpTool[];
+  /** app_settings (app-settings.ts): only the developer project's manager gets it; its gate is checked at every call. */
+  appSettings?: import("../app-tools/app-settings").AppSettingsPort;
   tabReference?: () => import("../../contract/views-settings").BotView["tab"];
   tabTool?: (name: TabToolName, args: Record<string, unknown>, caller: import("../bot-tools").ToolCaller,
     current: () => boolean, approve: (text: string) => Promise<boolean>) => Promise<unknown>;
