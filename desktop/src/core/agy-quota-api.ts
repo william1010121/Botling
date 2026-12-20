@@ -128,25 +128,6 @@ export function agySignInEnv(home: string): { env: Record<string, string>; relea
   return { env: force, release: () => { if (signingIn === home) signingIn = null; } };
 }
 
-/** The refresh token in a sign-in file, else undefined (kept in memory only: never logged or returned to a caller). */
-function refreshTokenIn(file: string): string | undefined {
-  try { return str(obj(JSON.parse(readFileSync(file, "utf8"))).refresh_token) || undefined; } catch { return undefined; }
-}
-/**
- * After agy refused `home`'s sign-in (ACP auth_required), set aside every Botling profile's sign-in file that holds the
- * same refresh token: each is renamed to `acp_token.json.expired` (never deleted), so agySignInEnv copies no dead sign-in
- * and the next start puts one profile in the browser sign-in. A file with another token is kept.
- */
-export function setAsideAgySignIn(home: string): void {
-  const own = agyTokenFile(home), dead = refreshTokenIn(own);
-  if (!dead) return;
-  const files = new Set([own, ...tokenFiles(profilesRoot(home)).map(t => t.file)]);
-  for (const file of files) {
-    if (refreshTokenIn(file) !== dead) continue;
-    try { renameSync(file, `${file}.expired`); } catch { /* already gone */ }
-  }
-}
-
 interface Token { clientId: string; clientSecret: string; refreshToken: string; project?: string }
 function readToken(home: string): Token | null {
   try {
