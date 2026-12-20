@@ -14,6 +14,7 @@ import { isTabTool, tabMcpTools } from "../app-tools/tab-tools";
 // transition on the owner. `Bot` keeps a one-line delegate (and accessors for the fields) for every name moved here.
 import { randomUUID } from "node:crypto";
 import { ContractError } from "../../contract";
+import { workerCacheWindowMs } from "../../contract/worker-cache-window";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
 import { AGY_GROUP_UNCONFIRMED, AgyAcpHead } from "../agent/agy-acp-head";
 import { CLAUDE_AGENT_GUARD, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS, type ClaudeWorkers } from "../agent/claude-workers";
@@ -370,6 +371,7 @@ export class BotHead {
     if (this.engine === "agy") {
       if (!this.options.agyConfig) throw new Error("Antigravity is not available here.");
       const config = this.options.agyConfig(this.profile, { command: "agy", extraTools,
+        cacheWindowMs: (engine, model) => workerCacheWindowMs(this.options.launch?.().workerCacheWindow, engine, model),
         cwd: tree?.cwd ?? this.profile.folder, ...(tree ? { addDirs: tree.addDirs } : {}), sessionId: start.sessionId, resume: start.resume,
         bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => !this.turn && (!this.queue.length || !!this.settingsHold) && !this.draining && !this.shuttingDown, graphicRule: () => this.graphicRule(), });
       if (config.transport !== "acp") throw new ContractError("conflict", AGY_EXECUTION_BLOCKED);

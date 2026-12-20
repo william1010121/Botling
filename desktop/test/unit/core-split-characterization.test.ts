@@ -123,7 +123,7 @@ const SETTINGS_KEYS = [
   "agyAcpPath", "agyBypassPermissions", "agyPermissionSessions", "agyWorkerEffort", "agyWorkerModel", "appTheme", "botColors", "botLook", "chatAvatarSize", "chatStyle", "claudeAutoCompactWindow", "claudeBypassPermissions",
   "claudeWorkerLimit", "codexBypassPermissions", "codexConfigFile", "codexWorkers", "codexWorkersFollow", "componentEditorModel", "developerMode", "developerProject", "effectiveLanguage", "engineDefaults", "htmlMcp", "idleBots",
   "language", "mainTabs", "pinnedBots", "railCollapsed", "reportTheme", "reportWriter", "resultPublishing", "rightPanelCollapsed", "rightPanelPinned", "shortcuts", "stallReminderMinutes", "subagentEffort",
-  "subagentHourCache", "subagentModel", "tabLayouts", "titleBar", "updateCheck",
+  "subagentHourCache", "subagentModel", "tabLayouts", "titleBar", "updateCheck", "workerCacheWindow",
 ];
 const settingsPick = (result: any) => ({ keys: keys(result), botLook: result.botLook, language: result.language, effectiveLanguage: result.effectiveLanguage, appTheme: result.appTheme, claudeWorkerLimit: result.claudeWorkerLimit });
 const botState = { graphicMode: false, botId: "<uuid>", engines: ["claude"], primary: null, primaryEffective: "claude", model: null, effort: null, efforts: { claude: null, codex: null, agy: null }, subagentModel: null, subagentEffort: null, codexModel: null, agyModel: null, codexWorkers: null, agyWorkerModel: null, agyWorkerEffort: null };

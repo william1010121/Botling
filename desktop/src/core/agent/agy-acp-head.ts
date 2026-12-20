@@ -39,7 +39,7 @@ export const AGY_INSERT_NOTE = NOTE_AGY_INSERT;
  * How long offered words wait for a tool result to carry them before the turn is cancelled and sent again with them
  * (`AgyAcpHead.insertStalled`): 20 s with no tool call means the model is writing its answer or thinking, and would read
  * them only after the turn. A tool still at work (or an approval open) carries them when it returns: checked again every
- * `recheckMs`, never cancelled (run_command is capped at 120 s). Mutable for tests only.
+ * `recheckMs`, never cancelled (run_command answers within 120 s, a longer command going on in the background). Mutable for tests only.
  */
 export const agyInsertTiming = { waitMs: 20_000, recheckMs: 2_000 };
 /** Heads a turn sent again after it was cancelled for words that no tool result carried (`insertStalled`). */
@@ -292,6 +292,7 @@ export class AgyAcpHead implements HeadAdapter {
       this.config.worker === true ? undefined : this.config.routines,
       {},
       this.config.extraTools, this.config.worker === true,
+      this.config.worker === true ? this.config.commandWaitMs : undefined,
     );
     this.bridge.attach = () => this.takeInserts();
     return this.bridge.start().then(server => [server]);

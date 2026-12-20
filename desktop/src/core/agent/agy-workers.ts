@@ -19,6 +19,7 @@ import {resolveHandoffModel, type HandoffArgs, type AdvertisedModel} from "../wo
 import {readCodexModels,resolveCodexModel} from "./codex-models";
 import { agyWorkerExited, agyWorkerStarting } from "./agy-worker-storage";
 import {agyWorkerBypass} from './agy-worker-policy';
+import {agyCommandWaitMs} from './agy-mcp';
 import {groupAlive,processStartTime} from '../process/kill-tree';
 import {endTree,type TerminateResult} from '../process/tree';
 import {movedTaskError,type ProcessIdentity,type WorkerHost,type WorkerInfo,type WorkerOwner,type WorkerOwnerResult,type WorkerSendResult} from './workers';
@@ -154,7 +155,10 @@ export class AgyAcpAdapter implements WorkerAdapter {
     this.lastEffort=chosen.effort;this.lastModel=chosen.model;
     const notify=this.notify;
     // Its mode is read now, not taken from the coordinator's start: a change in Settings reaches the next worker (agy-worker-policy.ts).
+    // Its run_command answers "still running in background" 10 s inside its model's cache window (a bad source: no window).
+    let windowMs:number|null=null;try{windowMs=this.config.cacheWindowMs?.(workerEngine,chosen.model)??null;}catch{windowMs=null;}
     const config:AgyConfig={...this.config,worker:true,workerEngine,model:chosen.model,effort:chosen.effort,bypassPermissions:agyWorkerBypass(this.config),
+      commandWaitMs:agyCommandWaitMs(windowMs),
       extraTools: record.startedBy ? [] : this.config.extraTools,
       // Its one app tool: a note to its owner, only from this run while it is under way.
       ...(notify?{workerNotify:(args:Record<string,unknown>)=>{if(!current())throw new Error("This worker's run is not under way: say it in your final report instead.");return notify(record.id,args);}}:{}),

@@ -435,14 +435,17 @@ button { font: inherit; color: inherit; }
 .mw-engine-checks { display: flex; gap: 8px; flex-wrap: wrap; }
 .mw-check { display: inline-flex; align-items: center; gap: 6px; background: var(--bubble); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 13px; }
 .mw-own { padding: 4px 0; font-size: 13px; }
-.mw-own-toggle { all: unset; box-sizing: border-box; width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; cursor: pointer; min-height: 32px; }
-.mw-own-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
-.mw-own-toggle .settings-hint { display: block; }
+.mw-own-toggle, .mw-cache-toggle { all: unset; box-sizing: border-box; width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; cursor: pointer; min-height: 32px; }
+.mw-own-toggle:focus-visible, .mw-cache-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
+.mw-own-toggle .settings-hint, .mw-cache-toggle .settings-hint { display: block; }
 .mw-own-list { border-top: 1px solid var(--line); margin-top: 4px; }
-.mw-own-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; flex-wrap: wrap; }
-.mw-own-row strong { font-weight: 600; }
+.mw-own-row, .mw-cache-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; flex-wrap: wrap; }
+.mw-own-row strong, .mw-cache-row strong { font-weight: 600; }
 .mw-own-diff { display: inline; }
 .mw-own-actions { display: flex; gap: 12px; }
+.mw-cache { margin-top: 10px; }
+.mw-cache-control { display: inline-flex; align-items: center; gap: 6px; }
+.mw-cache-seconds { width: 84px; }
 .mw-apply { padding: 8px 0 4px; }
 .plugins-list ul { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
 

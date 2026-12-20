@@ -84,6 +84,11 @@ export interface ClaudeWorkersOptions {
   processStarted?(pid: number): void;
   /** How long a worker's process stays after a result for a quick follow-up (default CLAUDE_WORKER_KEEP_ALIVE_MS, 50 minutes). */
   keepAliveMs?: number;
+  /**
+   * The worker cache window for a worker's Claude model (settings.json `workerCacheWindow`), in ms: when set, its process
+   * stays that long after a result instead of `keepAliveMs`; null (no limit set for the model): `keepAliveMs`.
+   */
+  keepAliveFor?(model: string | null): number | null;
   /** How long a result waits for a queued follow-up's own turn to start (default 1.5 s). */
   settleMs?: number;
   /** How many workers may be at work in their own processes at once (settings.json `claudeWorkerLimit`); more wait for a slot. */
@@ -112,7 +117,7 @@ export const workerLimit = (wanted = DEFAULT_CLAUDE_WORKER_LIMIT) =>
 
 
 /** What the Claude adapter needs of the bot (ClaudeWorkersOptions without the journal and the coordinator). */
-export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions, "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "settleMs" | "home" | "extraDirs" | "siteToolsFolder" | "browser" | "shotCommand" | "coordinatorName" | "tabTools" | "workerTools">;
+export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions, "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "keepAliveFor" | "settleMs" | "home" | "extraDirs" | "siteToolsFolder" | "browser" | "shotCommand" | "coordinatorName" | "tabTools" | "workerTools">;
 
 /**
  * The Claude engine adapter (shared-core spec 4.1, the Claude row of 4.2): one `claude` process per worker, its
@@ -308,6 +313,13 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     return task ? { ...task, queued } : { kind: "process", title: "", since: proc.finishingSince ?? proc.held?.since ?? Date.now(), queued };
   }
 
+  /** How long `proc` stays after a result: its model's worker cache window when one is set, else `keepAliveMs` (default 50 minutes). */
+  private keepAliveMs(proc: Proc): number {
+    let configured: number | null = null;
+    try { configured = this.options.keepAliveFor?.(proc.model ?? null) ?? null; } catch { configured = null; }
+    return configured !== null && Number.isFinite(configured) && configured > 0 ? configured : this.options.keepAliveMs ?? CLAUDE_WORKER_KEEP_ALIVE_MS;
+  }
+
   private keepAlive(proc: Proc, head: ClaudeWorkerHead) {
     proc.keepAlive = setTimeout(() => {
       proc.keepAlive = undefined;
@@ -317,7 +329,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       proc.finishing = head;
       proc.finishingSince = now;
       head.finish();
-    }, this.options.keepAliveMs ?? CLAUDE_WORKER_KEEP_ALIVE_MS);
+    }, this.keepAliveMs(proc));
     proc.keepAlive.unref?.();
   }
 
