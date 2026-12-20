@@ -16,3 +16,4 @@ export type Pending = { method: string; reply: Deferred.Deferred<Obj, Error> };
  */
 export const AGY_CONVERSATION_GONE = "Antigravity conversation not found in this profile (ACP -32002).";
 export const isAgyConversationGone = (failure: string) => failure.includes(AGY_CONVERSATION_GONE);
+export const AGY_SIGN_IN_FAILURE = "Antigravity may have refused the sign-in (ACP -32000, auth_required). This can be temporary. Wait a minute or two and retry once. If sign-in fails again, ask the user to sign in to Antigravity again.";

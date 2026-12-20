@@ -40,7 +40,7 @@ it('failed resume does not create replacement conversation or expose auth error 
  h.client.receive({jsonrpc:'2.0',id:h.frames.at(-1).id,error:{code:-32000,message:'secret-code'}});await done;
  expect(h.errors[0]?.message).not.toContain('secret');expect(h.frames.some(f=>f.method==='session/new')).toBe(false);
 });
-it('a resume that finds no conversation (-32002 on session/load) says so; any other code stays generic',async()=>{
+it('session/load distinguishes a missing conversation (-32002) from a sign-in failure (-32000)',async()=>{
  const load=async(code:number,resume=true)=>{const h=harness(resume),done=h.client.send('task','u');h.reply({protocolVersion:1,agentInfo:{name:'antigravity-acp',version:'1.4.3'},agentCapabilities:{loadSession:true}});await tick();
   h.client.receive({jsonrpc:'2.0',id:h.frames.at(-1).id,error:{code,message:'Session not found in the current GEMINI_HOME',data:{geminiHome:'/secret/home'}}});await done;return h.errors[0]?.message??'';};
  const gone=await load(-32002);expect(gone).toBe(AGY_CONVERSATION_GONE);expect(isAgyConversationGone(gone)).toBe(true);expect(gone).not.toContain('secret');

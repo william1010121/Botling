@@ -15,7 +15,7 @@ import { effortForModel } from "../../contract/efforts";
 import { agyChartSelector, AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS } from "./agy-mcp";
 import { agy15PermissionAction, agyWorkerEnabledTools, extractBotlingToolName, isSupportedAcpServer } from "./agy-worker-policy";
 import { isBotTool } from "../bot-tools";
-import { ACP_TOOLS, AGY_CONVERSATION_GONE, json, obj, str, type Obj } from "./agy-acp-wire";
+import { ACP_TOOLS, AGY_CONVERSATION_GONE, AGY_SIGN_IN_FAILURE, json, obj, str, type Obj } from "./agy-acp-wire";
 import { JsonRpcPeer, JsonRpcTimeoutError } from "./jsonrpc-peer";
 
 const ACP_CLOSED = "ACP connection closed.";
@@ -112,6 +112,7 @@ export class AgyAcpProtocol {
       // Avoid relaying authentication URLs/codes or secrets in server error details.
       const value: unknown = obj(frame.error).code;
       const code = typeof value === "string" ? Number(value) : typeof value === "number" ? value : 0;
+      if (code === -32000 && (method === "session/new" || method === "session/load")) return reject(new Error(AGY_SIGN_IN_FAILURE));
       reject(new Error(method === "session/load" && code === -32002 ? AGY_CONVERSATION_GONE
         : `ACP request failed (${code || "protocol error"}). Conversation retained; check ACP authentication and availability.`));
     }));

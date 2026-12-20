@@ -123,6 +123,7 @@ it.each([{}, { result: initialize, error: {} }])("rejects an ambiguous pending r
   expect(fatal).toHaveBeenCalledExactlyOnceWith(new Error("Invalid ACP response."));
 });
 
+const signInFailure = "Antigravity may have refused the sign-in (ACP -32000, auth_required). This can be temporary. Wait a minute or two and retry once. If sign-in fails again, ask the user to sign in to Antigravity again.";
 const genericFailure = (code: number | string) =>
   `ACP request failed (${code}). Conversation retained; check ACP authentication and availability.`;
 
@@ -130,6 +131,8 @@ it.each([
   { method: "session/load", code: -32002, expected: AGY_CONVERSATION_GONE },
   { method: "session/load", code: "-32002", expected: AGY_CONVERSATION_GONE },
   { method: "session/new", code: -32002, expected: genericFailure(-32002) },
+  { method: "session/new", code: -32000, expected: signInFailure },
+  { method: "session/load", code: -32000, expected: signInFailure },
   { method: "session/load", code: -32001, expected: genericFailure(-32001) },
   { method: "session/new", code: undefined, expected: genericFailure("protocol error") },
   { method: "session/new", code: { code: 1 }, expected: genericFailure("protocol error") },
