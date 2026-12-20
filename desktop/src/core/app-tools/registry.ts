@@ -23,7 +23,8 @@ export type AppToolName = "app_handoff" | "app_send_message" | "app_cancel_task"
   | HtmlVisualTool | "app_read" | typeof ARCHIVE_SEARCH_TOOL | "app_list_models" | "app_worker_default" | "app_notify_owner" | "app_component_usage"
   | "app_browser_tabs" | "app_browser_open" | "app_browser_requests" | "app_browser_extract"
   | "app_note_outline" | "app_note_read" | "app_note_search"
-  | "app_note_edit" | "app_note_insert" | "app_note_delete" | "app_note_move" | "app_note_split" | "app_note_merge" | "app_note_branch";
+  | "app_note_edit" | "app_note_insert" | "app_note_delete" | "app_note_move" | "app_note_split" | "app_note_merge" | "app_note_branch"
+  | "app_settings";
 type JsonSchema = Record<string, unknown>;
 /** A tool as an MCP server lists it (Claude's `appMcp`, the agy bridge). */
 export interface McpTool { name: string; description: string; inputSchema: JsonSchema }
@@ -43,6 +44,7 @@ export interface AppToolOptions {
 }
 
 import { EFFORT_LEVELS } from "../../contract/efforts";
+import { SettingsChange } from "../../contract/views-settings";
 import { APP_READ_PAGE_LIMIT, APP_READ_PATH_LIMIT } from "./read";
 import { ARCHIVE_LINE_CHARS, ARCHIVE_MAX_LINES, ARCHIVE_PATTERN_LENGTH, ARCHIVE_SEARCH_TOOL } from "./archive-search";
 
@@ -125,6 +127,8 @@ const PARAMS = {
   keep: () => ({ type: "string", description: "op dissolve: the route id whose cells stay where the branch was." }),
   op: () => text,
   clear: () => ({ type: "boolean" }),
+  // app_settings' own (appSettingsForm).
+  change: () => ({ type: "object" }),
   // app_archive_search's own (its form's `schemas` give each one's words).
   pattern: () => text,
   regex: () => ({ type: "boolean" }),
@@ -255,6 +259,34 @@ const archiveSearchForm: ToolForm = {
   },
 };
 
+/**
+ * app_settings (app-settings.ts, user decision 2026-12-20): the developer project's head reads and changes the user's app
+ * settings while developer mode is on. Not in PROVIDER_TOOLS: the bot lists it with its tab tools only while that holds
+ * (bot-options.ts), so no standard inventory (Codex's MANAGED_TOOL_SIGNATURE) changes. One form for every engine.
+ */
+export const SETTINGS_KEYS: readonly SettingsChange["key"][] = SettingsChange.options.map((option) => option.shape.key.value);
+const appSettingsForm: ToolForm = {
+  description: "Read or change the user's real Botling app settings, the ones on the Settings page (permission switches included). " +
+    "action read returns the current settings view. action change applies one change in the Settings page's own shape, " +
+    "{key, value} (value null puts a setting that allows it back to its default), saves it and shows it live, as the Settings page does; " +
+    "it returns the new view. An invalid change is refused with the reason and nothing changes. " +
+    "Only for the developer project's bot while Developer mode is on.",
+  params: ["action", "change"], required: ["action"],
+  schemas: {
+    action: { type: "string", enum: ["read", "change"] },
+    change: {
+      type: "object", description: "action change: one Settings page change, {key, value}.",
+      properties: {
+        key: { type: "string", enum: [...SETTINGS_KEYS] },
+        // A typed string (review aca697d1, CS-24): an untyped schema is coerced or refused by some engines' schema paths.
+        value: { type: "string", description: "The value as JSON text, shaped as that key takes it, e.g. \"light\", true, 600, null, " +
+          "{\"model\":\"claude/opus\",\"window\":600}. A plain string may also be given bare (light)." },
+      },
+      required: ["key", "value"], additionalProperties: false,
+    },
+  },
+};
+
 const APP_TOOLS: readonly AppToolDef[] = [
   { name: ARCHIVE_SEARCH_TOOL, forms: { codex: archiveSearchForm, agy: archiveSearchForm } },
   { name: "app_read", forms: { codex: {
@@ -315,6 +347,7 @@ const APP_TOOLS: readonly AppToolDef[] = [
   { name: "app_component_usage", forms: componentUsageForms() },
   ...browserTools(),
   ...noteTools(),
+  { name: "app_settings", forms: { claude: appSettingsForm, agy: appSettingsForm, codex: appSettingsForm } },
 ];
 
 /**
@@ -492,6 +525,11 @@ export function appTools(provider: AppToolProvider, options: AppToolOptions = {}
 /** The tools a provider's app-managed worker gets, as MCP lists them (Claude's worker `appMcp`, the agy worker bridge). */
 export function workerAppTools(provider: AppToolProvider): McpTool[] {
   return render(provider, WORKER_APP_TOOLS, {}, true);
+}
+
+/** app_settings as every engine lists it (one form; the bot adds it to its extra tools only when allowed, app-settings.ts). */
+export function appSettingsMcpTool(): McpTool {
+  return render("claude", ["app_settings"], {})[0]!;
 }
 
 /** The same tools in Codex's dynamic-tool form. */

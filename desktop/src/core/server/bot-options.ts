@@ -14,6 +14,7 @@ import { specialSkillsStamp } from "../special-skills";
 import { commonSkillsStamp } from "../plugins/engine-skills";
 import { siteToolsFolder } from "../site-tools-guard";
 import { graphicReplyRule } from "../prompt-arch/prompt-overrides";
+import { appSettingsStamp, withAppSettings, type AppSettingsPort } from "../app-tools/app-settings";
 import type { CodexThreads } from "../agent/codex";
 import type { maintainerEditorBinding } from "../agent/component-editor";
 import type { Core } from "../server";
@@ -57,6 +58,10 @@ export type BotOptionsHost = Readonly<Pick<Core,
   | "projectRequests"
   // watch (CoreWatch)
   | "developerBriefing"
+  | "developerProject"
+  // commands (CoreCommands): app_settings reads and changes settings the Settings page's way
+  | "settingsNow"
+  | "changeSetting"
 >>;
 
 /** The reader of the bot list that `build` also uses; `CoreBots` owns the list, so it comes from it, not from `Core`. */
@@ -73,6 +78,15 @@ export class CoreBotOptions {
     const options = this.host.options;
     const settingsNow = () => readSettings(Layout.settings(options.dataDir));
     const codexConfig = options.codexConfig;
+    // app_settings: only a project's manager (not the main bot, not Maintainer, not a sub bot), and only while it is the
+    // developer project with developer mode on (`developerProject` reads settings.json now, every time).
+    const appSettings: AppSettingsPort | undefined = profile.role === "manager" && profile.id !== this.host.maintainerId ? {
+      allowed: () => this.host.developerProject()?.id === profile.id,
+      view: () => this.host.settingsNow(),
+      change: (change) => this.host.changeSetting(change),
+    } : undefined;
+    const settingsToolOn = () => { try { return appSettings?.allowed() === true; } catch { return false; } };
+    const tabToolStamp = () => appSettingsStamp(this.host.corePluginWorld.tabs.tools.stamp(profile.id), settingsToolOn());
     const sessionFolder = () => (profile.role === "main" || profile.id === this.host.maintainerId ? null : this.host.plugins.sessionFolder(profile.id)?.cwd ?? profile.folder);
     const bot: Bot = new Bot({
       profile,
@@ -146,12 +160,15 @@ export class CoreBotOptions {
       pluginTags: (bot, tags) => this.host.plugins.replyTags(this.host.botInfo(bot), tags),
       plugins: () => this.host.agentWiring(profile),
       // The special skills (special-skills.ts) are in the stamp: a change restarts this bot's head once it is free.
-      tabTools: () => this.host.corePluginWorld.tabs.tools.forBot(profile.id),
-      tabToolStamp: () => this.host.corePluginWorld.tabs.tools.stamp(profile.id),
+      // app_settings rides with the tab tools: listed at the head's start while allowed, and in their stamp, so turning developer
+      // mode on or off (or moving the developer project) reloads this head before its next message (`changeSetting`).
+      tabTools: () => withAppSettings(this.host.corePluginWorld.tabs.tools.forBot(profile.id), settingsToolOn()),
+      tabToolStamp,
+      ...(appSettings ? { appSettings } : {}),
       tabReference: () => this.host.corePluginWorld.tabs.reference(profile),
       tabTool: (name, args, caller, current, approve) => this.host.corePluginWorld.tabs.tools.call(profile.id, name, args, caller, current, approve),
       pluginStamp: () => [
-        ...[this.host.corePluginWorld.tabs.tools.stamp(profile.id)].filter((stamp): stamp is string => !!stamp),
+        ...[tabToolStamp()].filter((stamp): stamp is string => !!stamp),
         ...agentStamp(this.host.plugins.registry),
         ...commonSkillsStamp(join(this.host.options.dataDir, "common-skills")),
         ...specialSkillsStamp(this.host.specialSkills(profile)),
