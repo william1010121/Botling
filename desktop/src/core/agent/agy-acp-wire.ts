@@ -15,4 +15,6 @@ export type Pending = { method: string; reply: Deferred.Deferred<Obj, Error> };
  * bot may start a new one (`isAgyConversationGone`); every other failure keeps the identity and retries it.
  */
 export const AGY_CONVERSATION_GONE = "Antigravity conversation not found in this profile (ACP -32002).";
+/** ACP auth_required (-32000): agy has no usable sign-in. A retry fails the same way until the user signs in again. */
+export const AGY_SIGN_IN_EXPIRED = "Antigravity sign-in expired or missing; the user must sign in to Antigravity again. Retrying this worker will not help until then.";
 export const isAgyConversationGone = (failure: string) => failure.includes(AGY_CONVERSATION_GONE);

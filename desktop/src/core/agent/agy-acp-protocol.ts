@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { AgyTurnClock, agyPromptRequest } from "../token-speed";
 import { registerAntigravityQuotaReader } from "../antigravity-quota";
-import { readAgyQuota } from "../agy-quota-api";
+import { readAgyQuota, setAsideAgySignIn } from "../agy-quota-api";
 import { AgyTurnUsage, callTokens, type AgyCall } from "../agy-usage-db";
 import { recordAgyWindow } from "../agy-window";
 import type { AgyConfig } from "./agy";
@@ -15,7 +15,7 @@ import { effortForModel } from "../../contract/efforts";
 import { agyChartSelector, AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS } from "./agy-mcp";
 import { agy15PermissionAction, agyWorkerEnabledTools, extractBotlingToolName, isSupportedAcpServer } from "./agy-worker-policy";
 import { isBotTool } from "../bot-tools";
-import { ACP_TOOLS, AGY_CONVERSATION_GONE, json, obj, str, type Obj } from "./agy-acp-wire";
+import { ACP_TOOLS, AGY_CONVERSATION_GONE, AGY_SIGN_IN_EXPIRED, json, obj, str, type Obj } from "./agy-acp-wire";
 import { JsonRpcPeer, JsonRpcTimeoutError } from "./jsonrpc-peer";
 
 const ACP_CLOSED = "ACP connection closed.";
@@ -112,6 +112,11 @@ export class AgyAcpProtocol {
       // Avoid relaying authentication URLs/codes or secrets in server error details.
       const value: unknown = obj(frame.error).code;
       const code = typeof value === "string" ? Number(value) : typeof value === "number" ? value : 0;
+      // ACP auth_required: set the refused sign-in aside so the next start signs in again instead of copying it.
+      if (code === -32000) {
+        if (this.config.acpHome) setAsideAgySignIn(this.config.acpHome);
+        return reject(new Error(AGY_SIGN_IN_EXPIRED));
+      }
       reject(new Error(method === "session/load" && code === -32002 ? AGY_CONVERSATION_GONE
         : `ACP request failed (${code || "protocol error"}). Conversation retained; check ACP authentication and availability.`));
     }));
