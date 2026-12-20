@@ -1,10 +1,14 @@
 import { ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
 import type { AgyConfig } from "../../src/core/agent/agy";
 import { AgyAcpHead } from "../../src/core/agent/agy-acp-head";
 import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
 import { AGY_CONVERSATION_GONE } from "../../src/core/agent/agy-acp-wire";
+import { agySignInEnv, agyTokenFile, resetAgyQuotaCache } from "../../src/core/agy-quota-api";
 import type { ManagedProcess } from "../../src/core/process/tree";
 
 const config = { command: "fixture", cwd: "/fixture", sessionId: "test", resume: false };
@@ -395,4 +399,40 @@ it("opens the permission route only for a tab tool registered for this ACP sessi
     client.receive(reply(id, { stopReason: "end_turn" }));
     await turn;
   } finally { client.close(); }
+});
+
+it.each(["session/new", "session/load"])("an auth_required answer (-32000) to %s says the Antigravity sign-in expired and sets the shared sign-in aside", async method => {
+  const root = join(mkdtempSync(join(tmpdir(), "agy-auth-")), "agy-acp");
+  const dead = JSON.stringify({ client_id: "cid", client_secret: "cs", refresh_token: "dead-REFRESH" });
+  const live = JSON.stringify({ client_id: "cid", client_secret: "cs", refresh_token: "other-REFRESH" });
+  const put = (home: string, text: string) => { mkdirSync(join(home, "antigravity-acp"), { recursive: true }); writeFileSync(agyTokenFile(home), text); return home; };
+  const head = put(join(root, "BOT"), dead), worker = put(join(root, "BOT", "workers", "w1"), dead), other = put(join(root, "OTHER"), dead);
+  const unrelated = put(join(root, "UNRELATED"), live);
+  resetAgyQuotaCache();
+  const fatal = vi.fn();
+  const client = new AgyAcpProtocol({ ...config, worker: true, acpHome: worker, resume: method === "session/load" }, frame => {
+    if (frame.method === "initialize") client.receive(reply(frame.id, initialize));
+    else if (frame.method === method) client.receive({ jsonrpc: "2.0", id: frame.id, error: { code: -32000, message: "Authentication required" } });
+  }, () => {}, fatal);
+  const expected = "Antigravity sign-in expired or missing; the user must sign in to Antigravity again. Retrying this worker will not help until then.";
+  try {
+    await expect(client.start()).rejects.toEqual(new Error(expected));
+    expect(fatal).toHaveBeenCalledExactlyOnceWith(new Error(expected));
+    // Every profile holding the rejected sign-in has it set aside (renamed, never deleted); another account's is kept.
+    for (const home of [head, worker, other]) {
+      expect(existsSync(agyTokenFile(home))).toBe(false);
+      expect(readFileSync(`${agyTokenFile(home)}.expired`, "utf8")).toBe(dead);
+    }
+    expect(readFileSync(agyTokenFile(unrelated), "utf8")).toBe(live);
+    rmSync(join(root, "UNRELATED"), { recursive: true });
+    // The next start copies no dead sign-in: one profile goes to the browser sign-in.
+    const next = join(root, "NEXT"); mkdirSync(join(next, "antigravity-acp"), { recursive: true });
+    expect(agySignInEnv(next).env).toEqual({ AGY_ACP_FORCE_FILE_STORAGE: "1" });
+    expect(existsSync(agyTokenFile(next))).toBe(false);
+    expect(agySignInEnv(join(root, "BOT")).env).toEqual({});
+  } finally {
+    client.close();
+    resetAgyQuotaCache();
+    rmSync(dirname(root), { recursive: true, force: true });
+  }
 });
