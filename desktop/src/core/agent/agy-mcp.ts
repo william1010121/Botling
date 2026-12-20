@@ -7,10 +7,12 @@ import { agyWorkerRuntimeEnabled } from './agy-capabilities';
 import { createServer, type Server } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { resolve, relative, isAbsolute, join } from 'node:path';
 import { processTreeAdapter, type ManagedProcess } from '../process/tree';
+import { writeFileAtomic } from '../durable/atomic';
+import { ignore } from '../error-text';
 import { HtmlPreviewOutput } from "../app-tools/html-preview";
 import { isHtmlVisualTool } from "../../contract/html-render";
 import { appTools, workerAppTools, type AppToolOptions } from '../app-tools/registry';
@@ -59,8 +61,24 @@ function readRange(args: Args): {offset?: number; limit?: number} {
 export const AGY_LOCAL_TOOLS: AgyTool[] = [
   { name:'read_file', description:`Read a UTF-8 file inside this workspace. Output is capped at ${AGY_OUTPUT_CAP} characters; for big files pass offset (1-based first line) and limit (number of lines) instead of using cat.`, inputSchema:schema({path:text,offset:{type:'integer',minimum:1,description:'1-based line number to start at.'},limit:{type:'integer',minimum:1,description:'Maximum number of lines to return.'}},['path']) },
   { name:'write_file', description:'Write exact UTF-8 contents to a workspace file. Requires approval unless Full permission is active.', inputSchema:schema({path:text,content:text},['path','content']) },
-  { name:'run_command', description:'Run a shell command in this workspace, waiting for completion (maximum 120 seconds). Requires approval unless Full permission is active. Stop cancels its process group.', inputSchema:schema({command:text},['command']) },
+  { name:'run_command', description:'Run a shell command in this workspace. It waits up to 120 seconds (less for a worker whose model has a short cache window); '
+    + 'a command still running then keeps running in the background and the result names a status file to cat for its output and exit. '
+    + 'Requires approval unless Full permission is active. Stop cancels its process group.', inputSchema:schema({command:text},['command']) },
 ];
+/** run_command's soft wait with no worker cache window: past it a command keeps running in the background. */
+export const AGY_COMMAND_WAIT_MS = 120_000;
+const AGY_COMMAND_WAIT_MIN_MS = 10_000;
+/**
+ * How long run_command waits before it answers "still running in background" (user decision 2026-12-20): 120 s, or for a worker
+ * whose model has a cache window (contract/worker-cache-window.ts), 10 s under it so its next tool call comes while the cache is
+ * warm; never under 10 s. A missing or corrupt window: 120 s.
+ */
+export function agyCommandWaitMs(windowMs: number | null | undefined): number {
+  if (typeof windowMs !== 'number' || !Number.isFinite(windowMs) || windowMs <= 0) return AGY_COMMAND_WAIT_MS;
+  return Math.max(AGY_COMMAND_WAIT_MIN_MS, Math.min(AGY_COMMAND_WAIT_MS, windowMs - 10_000));
+}
+/** A command run_command left running in the background: its status file, rewritten (head and tail of its output) as it goes. */
+export interface AgyCommandResult { exitCode: number | null; output: string; running?: true; job?: string; pid?: number; statusFile?: string }
 export const AGY_APP_TOOLS: AgyTool[] = appTools('agy');
 export const AGY_AUTO_ALLOWED_TOOLS = new Set(['app_handoff','app_send_message','app_task_checkpoint','app_cancel_task','app_reconcile_report']);
 const canonical = (v: any): string => v && typeof v === 'object' ? Array.isArray(v) ? '['+v.map(canonical).join(',')+']' : '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}' : JSON.stringify(v);
@@ -91,6 +109,9 @@ export class AgyMcpBridge {
   private grants = new Map<string, number[]>();
   private fileProcesses = new Set<ChildProcess>();
   private commands = new Set<ManagedProcess>();
+  /** Status files of backgrounded commands: a folder of the bridge's own that its sandboxed commands cannot write. */
+  private jobs: string | undefined;
+  private readonly commandWaitMs: number;
   private stopped = false;
   private epoch = 0;
   private pendingApprovals = new Map<string, (allow: boolean) => void>();
@@ -107,8 +128,11 @@ export class AgyMcpBridge {
     private processStarted?: (pid:number)=>void, private helperPath?: string, private fullPermissionActive: () => boolean = () => false,
     private onToolEvent?: (item: StreamItem) => void, extraRoots: string[] = [], private notify?: (args: Args) => unknown,
     private browser?: (name: BotToolName, args: Args) => Promise<unknown>, private routines?: (args: Args) => unknown,
-    appToolOptions: AppToolOptions = {}, extraTools: readonly TabMcpTool[] = [], isWorker = false,
+    appToolOptions: AppToolOptions = {}, extraTools: readonly TabMcpTool[] = [], isWorker = false, commandWaitMs?: number,
   ) {
+    // Already resolved by the caller (agyCommandWaitMs); a bad value keeps the plain wait, and it never exceeds it.
+    this.commandWaitMs = typeof commandWaitMs === 'number' && Number.isFinite(commandWaitMs) && commandWaitMs > 0
+      ? Math.min(commandWaitMs, AGY_COMMAND_WAIT_MS) : AGY_COMMAND_WAIT_MS;
     // The project's .bot when the session starts in an app worktree (the same extra folder Claude and Codex get).
     this.extra = extraRoots.flatMap(dir => { try { return [{ raw: resolve(dir), real: realpathSync(dir) }]; } catch { return []; } });
     // Worker transport is deliberately unavailable until live isolation/recovery validation.
@@ -254,7 +278,7 @@ export class AgyMcpBridge {
     this.calls++;
     try {
       const result = await this.invoke(name, args);
-      failed = name === "run_command" && (result as { exitCode: number | null }).exitCode !== 0;
+      failed = name === "run_command" && (result as AgyCommandResult).exitCode !== 0 && (result as AgyCommandResult).running !== true;
       output = typeof result === "string" ? result : JSON.stringify(result);
       if (result instanceof HtmlPreviewOutput) image = { type: "image", data: result.png.toString("base64"), mimeType: "image/png" };
     }
@@ -352,7 +376,7 @@ export class AgyMcpBridge {
     if(name==='app_handoff' && args.engine!==undefined && !['agy','codex','claude'].includes(String(args.engine)))throw new Error('Cross-engine workers unavailable.');
     return this.delegate(name,args);
   }
-  private command(command:string, full = false):Promise<{exitCode:number|null;output:string}> {
+  private command(command:string, full = false):Promise<AgyCommandResult> {
     const inherited:Record<string,string>={};for(const key of ['HOME','PATH','USER','TMPDIR','LANG'])if(process.env[key])inherited[key]=process.env[key]!;
     const env = executableEnvironment(inherited);
     if(process.platform!=='darwin')return Promise.reject(new Error('Verified macOS command containment is required.'));
@@ -369,17 +393,48 @@ export class AgyMcpBridge {
       (deny file-read* file-write* (subpath ${quoted(profile)}))`;
     const child=processTreeAdapter().spawn(full ? '/bin/sh' : '/usr/bin/sandbox-exec',full ? ['-c',command] : ['-p',sandbox,'/bin/sh','-c',command],{cwd,env});this.commands.add(child);
     try{if(child.pid>0)this.processStarted?.(child.pid);}catch(error){void child.terminate({graceMs:500});return Promise.reject(error);}
+    const started=Date.now();
     return new Promise(resolve=>{
       // Bounded memory: first half of the cap, a rolling tail, and a count of what fell between.
-      const half=Math.floor(AGY_OUTPUT_CAP/2);let head='',tail='',dropped=0,ended=false,note='';
-      const capture=(chunk:Buffer)=>{let s=chunk.toString();if(head.length<half){const take=half-head.length;head+=s.slice(0,take);s=s.slice(take);}tail+=s;if(tail.length>half){dropped+=tail.length-half;tail=tail.slice(-half);}};
-      const result=()=>capHeadTail(head+tail,AGY_OUTPUT_CAP,dropped)+note;
+      const half=Math.floor(AGY_OUTPUT_CAP/2);let head='',tail='',dropped=0,ended=false;
+      let job:{id:string;file:string;timer?:ReturnType<typeof setTimeout>}|undefined;
+      const result=()=>capHeadTail(head+tail,AGY_OUTPUT_CAP,dropped);
+      const status=(code:number|null|'running')=>`status: ${code==='running'?'running':`exited ${code===null?'(no exit code)':code}`}\npid: ${child.pid}\n`
+        +`elapsed: ${Math.round((Date.now()-started)/1000)}s\ncommand: ${JSON.stringify(command).slice(0,500)}\n--- output (head and tail) ---\n${result()}`;
+      // Rewritten whole, at most every half second while running: staged exclusively and renamed over the last (never follows a link).
+      const writeStatus=(code:number|null|'running')=>{
+        const jobs=this.jobs;if(!job||!jobs)return;
+        try{writeFileAtomic(job.file,status(code),()=>{if(this.jobs!==jobs)throw new Error('Command status folder closed.');});}
+        catch(error){ignore('agy-mcp: command status file',error);}
+      };
+      const capture=(chunk:Buffer)=>{
+        let s=chunk.toString();if(head.length<half){const take=half-head.length;head+=s.slice(0,take);s=s.slice(take);}tail+=s;if(tail.length>half){dropped+=tail.length-half;tail=tail.slice(-half);}
+        if(job&&!job.timer)job.timer=setTimeout(()=>{if(job)job.timer=undefined;if(!ended)writeStatus('running');},500);
+      };
       child.child.stdout.on('data',capture);child.child.stderr.on('data',capture);
-      const timer=setTimeout(()=>{note+='\nCommand timed out.';void child.terminate({graceMs:500});},120_000);
-      const finish=(code:number|null)=>{if(ended)return;ended=true;clearTimeout(timer);void child.terminate({graceMs:500}).finally(()=>{this.commands.delete(child);resolve({exitCode:code,output:result()});});};
+      // Soft wait: past it the command keeps running (Stop and close still end it); the call answers now with where to look.
+      const timer=setTimeout(()=>{
+        if(ended)return;
+        const id=randomUUID();
+        try{this.jobs??=realpathSync.native(mkdtempSync(join(tmpdir(),'botling-agy-jobs-')));}catch(error){ignore('agy-mcp: command status folder',error);}
+        job={id,file:this.jobs?join(this.jobs,`${id}.txt`):''};writeStatus('running');
+        const secs=Math.round((Date.now()-started)/1000);
+        const look=job.file&&existsSync(job.file)
+          ? `Its output and exit code go to ${job.file}; check it with run_command \`cat '${job.file}'\` (first line "status: running" until it ends, then "status: exited <code>").`
+          : 'Its status file could not be written; check for its effects instead.';
+        resolve({exitCode:null,running:true,job:id,pid:child.pid,...(job.file?{statusFile:job.file}:{}),
+          output:`Command still running in background after ${secs}s (job ${id}, pid ${child.pid}); it was not stopped. ${look} `
+            +`Do other work meanwhile; Stop cancels it.\n--- output so far (head and tail) ---\n${result()}`});
+      },this.commandWaitMs);
+      const finish=(code:number|null)=>{if(ended)return;ended=true;clearTimeout(timer);if(job?.timer)clearTimeout(job.timer);
+        void child.terminate({graceMs:500}).finally(()=>{this.commands.delete(child);writeStatus(code);resolve({exitCode:code,output:result()});});};
       child.child.once('error',()=>finish(null));child.child.once('close',finish);
     });
   }
   async cancel() { this.revoke();await Promise.all([...this.fileProcesses].map(child=>new Promise<void>(resolve=>{child.once("close",()=>resolve());child.kill("SIGKILL");})));await Promise.all([...this.commands].map(c=>c.terminate({graceMs:500}))); }
-  async close() { this.stopped=true;await this.cancel();this.server?.closeAllConnections();await new Promise<void>(resolve=>{if(!this.server)return resolve();this.server.close(()=>resolve());});if(this.scratch){rmSync(this.scratch,{recursive:true,force:true});this.scratch=undefined;} }
+  async close() {
+    this.stopped=true;await this.cancel();this.server?.closeAllConnections();
+    await new Promise<void>(resolve=>{if(!this.server)return resolve();this.server.close(()=>resolve());});if(this.scratch){rmSync(this.scratch,{recursive:true,force:true});this.scratch=undefined;}
+    if(this.jobs){rmSync(this.jobs,{recursive:true,force:true});this.jobs=undefined;}
+  }
 }

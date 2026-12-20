@@ -307,6 +307,7 @@ export class BotWorkers {
     const home = join(this.store.directory, "worker-profiles", engine);
     return new AgyAcpAdapter({
       command: "", acpHome: home, workerEngine: engine, cwd: this.owner.options.worktree?.()?.cwd ?? this.commandFolder,
+      cacheWindowMs: (workerEngine, model) => workerCacheWindowMs(this.options.launch?.().workerCacheWindow, workerEngine, model),
       get sessionId() { return ownerSessionId(); }, resume: false,
       processStarted: pid => this.options.ledger.record(pid),
       workerBypassPermissions: () => {

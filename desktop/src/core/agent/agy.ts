@@ -40,6 +40,13 @@ export interface AgyConfig {
   model?: string | null;
   effort?: string | null;
   /**
+   * The worker cache window for a worker's model (settings.json `workerCacheWindow`, contract/worker-cache-window.ts), in ms,
+   * read as each worker starts; null: no limit. Absent: none. Its workers inherit it.
+   */
+  cacheWindowMs?: (engine: "agy" | "codex", model: string | null) => number | null;
+  /** A worker's run_command soft wait (agy-mcp.ts `agyCommandWaitMs`), set as it starts; absent: the plain 120 s. */
+  commandWaitMs?: number;
+  /**
    * The bot's own choice for its Antigravity workers, read as each one starts (settings: Antigravity workers' model
    * and effort). A value left null is the head's (`model`, `effort`). Codex workers of this head do not use it.
    */
