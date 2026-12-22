@@ -386,6 +386,20 @@ describe("remote v1 page: sending on a bad network", () => {
     expect(root.querySelector('.lines [data-line="u1"]')!.textContent).toContain("go");
   });
 
+  it("never sends again a message whose answer was lost but whose receipt says done", async () => {
+    const { app, root, store, host } = mount();
+    app.openChat("B1");
+    await flush();
+    compose(root, "once");
+    await flush();
+    host().auto = (op) => op === "receipt" ? { ok: true, result: { state: "done" } } : defaultAuto(op);
+    host().ops("chat.send")[0]!.answer({ ok: false, error: { code: "unconfirmed", message: "No answer." } });
+    for (let i = 0; i < 3; i++) await flush();
+    host().options.onState!("live");
+    for (let i = 0; i < 6; i++) await flush();
+    expect([host().ops("chat.send").length, store.unconfirmed().length]).toEqual([1, 0]);
+  });
+
   it("never leaves refused words where two taps send them twice: retry takes them out of the draft, sending the draft drops the bubble", async () => {
     const { app, root, store, host } = mount();
     app.openChat("B1");
