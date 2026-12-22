@@ -33,7 +33,8 @@ export const GRAPHIC_REPLY_RULE = [
   VISUAL_FREE_FORM,
   visualTables("html_render cards"),
   VISUAL_THEME,
-  `Check each card with html_preview, then attach it by giving html_render the preview code rather than writing the card again. A decision still ends with a <choices> block in text; ${VISUAL_CODE_IN_TEXT}`,
+  "Check each card with html_preview, then attach it by giving html_render the preview code rather than writing the card again.",
+  `A decision still ends with a <choices> block in text; ${VISUAL_CODE_IN_TEXT}`,
 ].join(" ");
 
 /**

@@ -112,7 +112,7 @@ export class BotHead {
         // The page learns which draft this card takes over before the line carries it.
         const document = turn.drafts && readHtmlRender(this.owner.store.directory, turn.messageId, ref.id);
         // By code, the draft to take over is the one that shows that preview (or its file's), never just the latest.
-        const source = typeof args.preview === "string" ? { file: turn.drafts?.kept(args.preview)?.file } : args;
+        const source = args.preview === undefined ? args : { file: turn.drafts?.kept(String(args.preview))?.file };
         if (document && turn.drafts!.adopt(source, Buffer.from(document, "base64").toString("utf8"), ref.id)) this.host.emitSteps(turn);
         if (turn.record) {
           turn.record.htmlRenders = [...refs, ref];
