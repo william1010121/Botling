@@ -1,7 +1,7 @@
 // chat.send from the phone, over the real 2.x core and the real intent runtime on a temp server.db (no agent: the head
 // cannot be made, so a turn fails after its line was written). The phone is the session whose slots are `remote-v1`.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -180,6 +180,15 @@ describe("chat.send with uploads", () => {
     }
     const five = Array.from({ length: 5 }, () => ({ uploadId: "upload-good", name: "a.jpg" }));
     expect(await send(life, chat("five", five), "remote-v1")).toMatchObject({ kind: "refused" });
+    // The upload folder itself swapped for a symlink: nothing in it is taken.
+    renameSync(folder, `${folder}-real`);
+    symlinkSync(`${folder}-real`, folder);
+    expect(await send(life, chat("swapped", [{ uploadId: "upload-good", name: "a.jpg" }]), "remote-v1")).toMatchObject({ kind: "refused" });
+    rmSync(folder);
+    renameSync(`${folder}-real`, folder);
+    // An engine that cannot check uploads refuses the send rather than dropping the pictures.
+    Object.assign(life.engine, { checkUploads: undefined });
+    expect(await send(life, chat("no resolver", [{ uploadId: "upload-good", name: "a.jpg" }]), "remote-v1")).toMatchObject({ kind: "refused" });
     expect(userLines(life)).toEqual([]);
     expect(life.core.pendingFiles(MAIN_BOT_ID)).toBe(1);
     // The core without botlingd's resolver refuses too, instead of dropping the pictures.
@@ -229,5 +238,13 @@ describe("chat.send with uploads", () => {
     utimesSync(join(folder, "old"), then, then);
     sweepUploads(folder);
     expect(readdirSync(folder)).toEqual(["new"]);
+
+    // A symlink where the folder should be: what it points at is left alone.
+    const elsewhere = join(root, "elsewhere");
+    renameSync(folder, elsewhere);
+    utimesSync(join(elsewhere, "new"), then, then);
+    symlinkSync(elsewhere, folder);
+    sweepUploads(folder);
+    expect(readdirSync(elsewhere)).toEqual(["new"]);
   });
 });
