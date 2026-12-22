@@ -112,9 +112,16 @@ export class RenderCards {
   }
 
   /** The line's text and charts, in place; just the text (one `.text`) for a line without charts. */
-  lineBody(line: RenderLine, chatKey: string, read: ReadRender): HTMLElement[] {
+  lineBody(line: RenderLine, chatKey: string, read: ReadRender, shown: ReadonlySet<string> = new Set()): HTMLElement[] {
     if (!line.renders?.length) return [textEl(line.text)];
-    return placeRenders(line).map((part) => "text" in part ? textEl(part.text) : this.card(`${chatKey}/${part.ref.id}`, part.ref, read));
+    return placeRenders(line).map((part) => {
+      if ("text" in part) return textEl(part.text);
+      // Already on screen: only its place (dom.ts keeps the card that is there; a second one would be watched for nothing).
+      if (!shown.has(part.ref.id)) return this.card(`${chatKey}/${part.ref.id}`, part.ref, read);
+      const place = document.createElement("div");
+      place.dataset.render = part.ref.id;
+      return place;
+    });
   }
 
   private card(key: string, ref: RenderRef, read: ReadRender): HTMLElement {

@@ -226,11 +226,25 @@ summary::-webkit-details-marker { display: none; }
 .typing .step { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Held above the tab bar (bottom: 0 is the scroll box's padding); its ground-coloured shadow hides lines scrolling under that gap. */
-.composer { position: sticky; bottom: 0; margin-top: 4px; box-shadow: 0 8px 0 8px var(--ground); display: flex; gap: 8px; align-items: flex-end; background: var(--bubble); border: 1px solid var(--border); border-radius: 16px; padding: 6px 6px 6px 14px; }
+.composer { position: sticky; z-index: 2; bottom: 0; margin-top: 4px; box-shadow: 0 8px 0 8px var(--ground); display: flex; gap: 8px; align-items: flex-end; background: var(--bubble); border: 1px solid var(--border); border-radius: 16px; padding: 6px 6px 6px 14px; }
 .composer.offline { border-color: var(--orange); }
 .composer-input { flex: 1; min-height: 24px; max-height: 160px; resize: none; border: 0; outline: 0; background: none; padding: 4px 0; overflow-y: hidden; }
 .send { width: var(--control-h); height: var(--control-h); border-radius: 50%; background: var(--text); color: var(--ground); display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .send .icon { width: 16px; height: 16px; }
+
+/* A message of this device on its way: a line of its own with a small state under it. */
+.line.role-user.pending, .line.role-user.sent-line { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.line.pending .bubble { opacity: .7; }
+.line.pending.failed .bubble { opacity: 1; border: 1px solid var(--error); }
+.out-state { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--faint); }
+.out-state > .icon { width: 13px; height: 13px; }
+.pending.failed .out-state, .pending.unknown .out-state { color: var(--orange-text); }
+.out-btn { display: inline-flex; align-items: center; justify-content: center; width: var(--control-h); height: var(--control-h); border-radius: 8px; color: var(--soft-text); }
+.out-btn .icon { width: 15px; height: 15px; }
+.net { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--faint); white-space: nowrap; }
+/* Jump to the newest line, above the composer, while the chat is read further back; a blue dot when more has come. */
+.jump { position: absolute; right: 4px; bottom: calc(100% + 10px); width: 36px; height: 36px; border-radius: 50%; background: var(--raised); border: 1px solid var(--strong-line); display: inline-flex; align-items: center; justify-content: center; }
+.jump.new::after { content: ""; position: absolute; top: 1px; right: 1px; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
 
 /* ---------- Progress ---------- */
 .pcard { background: var(--bubble); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }

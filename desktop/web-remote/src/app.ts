@@ -10,7 +10,8 @@
 // first (the IME keeps its Enter). Only the visible pane is redrawn, and a chat's lines are rebuilt only where they
 // changed. A chat opens at its newest line; reading older lines keeps the line in view where it was; a jump to a waiting
 // question stays put (one not among the lines shown is said, and the chat goes to its newest line). Bot lists are read
-// one at a time per host; a chat is read at once when opened, and in the background (change notices) at most once a
+// one at a time per host; a chat is read at once when opened (the lines last seen are shown meanwhile, kept in memory and
+// by `cache`), and in the background (change notices) at most once a
 // second, notices meanwhile merged, nothing left waiting once the chat is left; an answer for a chat no longer shown is
 // dropped. Waiting questions of every host are on the Waiting tab; a tap opens the right host's chat at the question; an
 // approval is marked for the computer. On a phone the page follows the visual viewport (the soft keyboard).
@@ -35,13 +36,18 @@
 // host not live, the chat left or the host removed; coming back to the front reads each live host and the open chat at
 // once (one read however many events fire), and a reconnect catches up by its own `null` notice.
 //
-// Sending: offline, nothing is sent and the words stay as a draft. Every action carries a fresh random key; one that was
-// out when the connection dropped is shown "unconfirmed" and checked by its receipt once the host is back; the page never
-// sends an action again by itself (decisions included). A receipt the host does not know (`unknown`) is never taken as
-// "not delivered": the action stays unconfirmed; the user may check again, send a message again under the same key (the
-// host does it at most once), or stop tracking it. Only a definite outcome (done, failed, refused) settles an action.
+// Running text: with a newer host agent the open chat's reply grows as `live` frames say (only that line is touched);
+// reads carry the hashes of what is held, so an unchanged line, bot or waiting item is not sent again.
+//
+// Sending a message: it shows at once as a waiting line and is kept (store.ts) until the host has it. Messages of one
+// chat go one at a time, in order, also those written while offline. One whose outcome is not known is asked about by
+// its receipt and, if the host never had it (or was busy), sent again under its own key, which the host does at most
+// once: 1 s later, doubling to 16 s, for up to 24 h (then the user decides). A refusal stops and says why; its words are
+// back in the draft too. A decision (choose, answer) is never sent again by the page: offline nothing is sent, and one
+// left unconfirmed is checked by receipt only. Only a definite outcome (done, failed, refused) settles an action.
 import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pairing, PairLink } from "./client";
 import { actionKey, parsePairLink } from "./client";
+import { morph, sync } from "./dom";
 import { face, inline } from "./face";
 import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
 import type { PageStore, Unconfirmed } from "./store";
@@ -55,8 +61,10 @@ export interface RemoteBot {
 }
 export interface RemoteWaiting { botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean; question?: string; choices?: RemoteChoice[]; questions?: Array<{ question: string; options: RemoteChoice[] }> }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
-export interface RemoteLine { id: string; role: string; text: string; time: string; state: string | null; cut: boolean; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; renders?: RenderRef[] }
+export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; renders?: RenderRef[] }
 export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; running: { turnId: string; replyId: string; steps: string[] } | null }
+/** A bot list or chat as the host answered it: an entry may be only the hash of one the page holds. */
+type Same = { h: string; same?: true };
 interface Receipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: { code: string; message: string } }
 
 export interface AppDeps {
@@ -91,6 +99,10 @@ export interface ViewportLike { height: number; offsetTop: number; scale: number
 
 /** One chat's composer: its own textarea, retired (`live` false) when another chat is opened. */
 interface Composer { el: HTMLTextAreaElement; hostId: string; botId: string; live: boolean; composing: boolean; restores: string[] }
+/** A sent message no longer tracked but still to be shown: taken (until a read brings its line) or refused. */
+interface Echo { key: string; hostId: string; botId: string; text: string; state: "sent" | "failed"; after: number; error?: string }
+/** A message of this device as it shows after a chat's lines. */
+interface Outgoing { key: string; text: string; state: "queued" | "sending" | "sent" | "unconfirmed" | "unknown" | "failed"; busy: boolean; item?: Unconfirmed; echo?: Echo }
 interface ReadState { running: boolean; again: boolean; urgent: boolean; at: number; timer: ReturnType<typeof setTimeout> | null; wake: (() => void) | null }
 
 /** A second computer's width: the bot list stays left of the chat. */
@@ -103,8 +115,18 @@ const NEAR_BOTTOM = 48;
 const SYNC_MS = 30_000;
 /** After a failed catch-up read: tried again this long after, doubling each time, never more than the sync time (ms). */
 const SYNC_RETRY_MS = 5_000;
+/** A message whose outcome is not known is tried again this long after, doubling, never more than `SEND_MAX_MS`. */
+const SEND_RETRY_MS = 1_000;
+const SEND_MAX_MS = 16_000;
+/** Older than this, a message is no longer sent again by itself (the host forgets an outcome after 7 days or 500). */
+const SEND_AGE_MS = 24 * 60 * 60_000;
+/** A connection state other than live is shown only once it has lasted this long (a short drop does not flash). */
+const NOTE_MS = 400;
+/** Chats kept in memory, and the lines a chat never seen asks for first (a newer agent; the rest follow at once). */
+const CHATS = 30;
+const FIRST_LINES = 15;
 
-interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean }
+interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean }
 type Tab = "waiting" | "chat" | "progress";
 
 const zh = typeof navigator !== "undefined" && /^zh/i.test(navigator.language);
@@ -121,6 +143,7 @@ const T = zh ? {
   revokedShort: "此裝置已被撤銷", forgotten: "已不再追蹤；若對話裡沒有出現，可重新輸入",
   back: "返回 bot 清單", olderTarget: "這題在較早的訊息裡，這裡只看得到最近幾十行；請在電腦上回答", approvals: "個工具批准，請在電腦上處理",
   onComputer: "請在電腦上處理", finishIme: "正在選字：請先完成選字再送出",
+  queued: "等待連線後送出", sendingNote: "傳送中", retry: "再送一次", cancel: "取消（放回草稿）", dismiss: "關閉", latest: "跳到最新", loading: "讀取中", offlineEmpty: "離線中，還沒有這個對話的內容", stale: "先前的內容",
   recommended: "建議", sending: "送出中…", sent: (bot: string) => `已送出 · ${bot} 收到了`, moreAsks: (n: number) => `還有 ${n} 題`,
   elsewhereFold: (n: number) => `${n} 題要在電腦上處理`, waitingHead: (q: number, b: number) => `${q} 題 · ${b} 個 bot`, newest: "最新在前", oldest: "最舊在前",
   searchBots: (n: number) => `搜尋 ${n} 個 bot`, search: "搜尋", pinned: "Pinned", idleFold: "Idle", botCount: (n: number) => `${n} bots`,
@@ -142,6 +165,7 @@ const T = zh ? {
   revokedShort: "This device was revoked", forgotten: "No longer tracked; if it is not in the chat, type it again",
   back: "Back to bots", olderTarget: "This question is further back than the lines shown here; answer it on the computer", approvals: "tool approvals: handle them on the computer",
   onComputer: "Handle this on the computer", finishIme: "Still composing: pick the characters first, then send",
+  queued: "Waiting for the connection", sendingNote: "Sending", retry: "Send again", cancel: "Cancel (back to the draft)", dismiss: "Dismiss", latest: "Jump to latest", loading: "Loading", offlineEmpty: "Offline: nothing of this chat is here yet", stale: "Earlier content",
   recommended: "Recommended", sending: "Sending…", sent: (bot: string) => `Sent · ${bot} got it`, moreAsks: (n: number) => `${n} more`,
   elsewhereFold: (n: number) => `${n} to handle on the computer`, waitingHead: (q: number, b: number) => `${q} questions · ${b} bots`, newest: "Newest first", oldest: "Oldest first",
   searchBots: (n: number) => `Search ${n} bots`, search: "Search", pinned: "Pinned", idleFold: "Idle", botCount: (n: number) => `${n} bots`,
@@ -182,6 +206,9 @@ const ICON = {
   choices: "M9 6h11M9 12h11M9 18h11M4.5 5.2v1.6M4.5 11.2v1.6M4.5 17.2v1.6",
   lock: "M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2zM8 11V8a4 4 0 0 1 8 0v3",
   cross: "M6 6l12 12M18 6 6 18",
+  clock: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8v4.5l3 2",
+  alert: "M12 4 2.8 19.5h18.4zM12 10v4M12 17v.1",
+  again: "M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5",
 };
 
 /** Each engine's mark (16 × 16, the desktop's engine colours) and name, for its tooltip. */
@@ -263,8 +290,23 @@ export class RemoteApp {
   /** The chat (host/bot) whose lines are on screen, to tell a first draw (open at the newest line) from an update. */
   private shownChat: string | null = null;
   /** The lines drawn for the shown chat, by id, with what they were drawn from (unchanged lines are not rebuilt). */
-  private readonly drawn = new Map<string, { sig: string; el: HTMLElement }>();
+  private readonly drawn = new Map<string, { sig: string; rest: string; el: HTMLElement }>();
   private viewportQueued = false;
+  /** What the shown chat's newest line was, to tell new words from a redraw. */
+  private news = "";
+  /** Chats' lines last read, by host/bot (newest last), and each host's bot list entries by their hash. */
+  private readonly chats = new Map<string, RemoteChat>();
+  private readonly entries = new Map<string, Map<string, unknown>>();
+  /** Messages taken or refused that are still shown, the chats (host/bot) whose messages are going out, their retries. */
+  private echoes: Echo[] = [];
+  private readonly pumping = new Set<string>();
+  private readonly retries = new Map<string, { timer: ReturnType<typeof setTimeout> | null; fails: number }>();
+  /** Messages the host holds but has not finished with (not sent again meanwhile). */
+  private readonly held = new Set<string>();
+  /** The chat's own lines each message was written after, so its own line is told from an older one like it. */
+  private readonly before = new Map<string, Set<string>>();
+  private readSeq = 0;
+  private paintQueued = false;
   /** Charts in bot lines (render-card.ts): read when near the chat's visible part, shown in sandboxed frames. */
   private readonly cards: RenderCards;
   /** A finger is on the scroll box: a redraw meanwhile does not pull the chat to its end (iOS stops a drag the page scrolls under). */
@@ -280,7 +322,7 @@ export class RemoteApp {
   private readonly el: {
     app: HTMLElement; header: HTMLElement; side: HTMLElement; main: HTMLElement; tabs: HTMLElement;
     pair: HTMLElement; notice: HTMLElement; unconfirmed: HTMLElement; empty: HTMLElement; search: HTMLElement;
-    panes: Record<Tab, HTMLElement>; pick: HTMLElement; lines: HTMLElement; composerBox: HTMLElement;
+    panes: Record<Tab, HTMLElement>; pick: HTMLElement; lines: HTMLElement; composerBox: HTMLElement; jump: HTMLButtonElement;
     menu: HTMLElement; menuHosts: HTMLElement; menuPair: HTMLElement; dim: HTMLElement;
   };
 
@@ -302,7 +344,10 @@ export class RemoteApp {
     const panes = { waiting: h("section", { class: "pane pane-waiting" }), chat: h("section", { class: "pane pane-chat" }), progress: h("section", { class: "pane pane-progress" }) };
     const pick = h("div", { class: "pick" });
     const lines = h("div", { class: "lines" });
-    const composerBox = h("div", { class: "composer" }, send);
+    const jump = h("button", { class: "jump", title: T.latest, "aria-label": T.latest, onclick: () => this.toLatest() }, svg(ICON.down, T.latest));
+    jump.addEventListener("pointerdown", (event) => event.preventDefault());
+    jump.hidden = true;
+    const composerBox = h("div", { class: "composer" }, jump, send);
     panes.chat.append(pick, lines, composerBox);
     const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot"), search = slot("search-slot");
     const main = h("main", { class: "main" }, pair, notice, unconfirmed, empty, search, panes.waiting, panes.chat, panes.progress);
@@ -322,7 +367,8 @@ export class RemoteApp {
     const menu = h("div", { class: "host-menu", role: "menu", "aria-label": T.hosts }, menuHosts, menuPair);
     const dim = h("div", { class: "menu-dim", onclick: () => { this.menuOpen = false; this.adding = false; this.render(); } });
     const app = h("div", { class: "app tab-waiting" }, header, side, main, tabs, dim, menu);
-    this.el = { app, header, side, main, tabs, pair, notice, unconfirmed, empty, search, panes, pick, lines, composerBox, menu, menuHosts, menuPair, dim };
+    main.addEventListener("scroll", () => this.syncJump(), { passive: true });
+    this.el = { app, header, side, main, tabs, pair, notice, unconfirmed, empty, search, panes, pick, lines, composerBox, jump, menu, menuHosts, menuPair, dim };
     // A chart that grows once loaded (its own height) pushes the chat's end down: a chat that was at its end stays there,
     // as for a new line (not under a finger; iOS has no scroll anchoring to do it).
     this.cards = new RenderCards(() => main, (resize) => {
@@ -378,17 +424,24 @@ export class RemoteApp {
   private addHost(pairing: Pairing): void {
     this.hosts.get(pairing.hostId)?.conn.stop();
     this.disarmSync(pairing.hostId);
-    const host: HostState = { pairing, state: "connecting", bots: [], waiting: [], loaded: false, conn: null as unknown as HostConnection };
+    this.entries.delete(pairing.hostId);
+    const host: HostState = { pairing, state: "connecting", shown: "connecting", note: null, bots: [], waiting: [], loaded: false, conn: null as unknown as HostConnection };
     host.conn = this.deps.connect(pairing, {
       url: this.deps.url,
       onState: (state) => {
         host.state = state;
-        if (state === "revoked") this.say(`${pairing.hostName}: ${T.revoked}`, null);
-        if (state === "live") this.armSync(host);
+        this.noteState(host);
+        if (state === "revoked") {
+          this.forgetChats(pairing.hostId);
+          if (this.hostId === pairing.hostId) this.chat = null;
+          this.say(`${pairing.hostName}: ${T.revoked}`, null);
+        }
+        if (state === "live") { this.armSync(host); this.wake(pairing.hostId); }
         else if (this.hosts.get(pairing.hostId) === host) { this.disarmSync(pairing.hostId); this.disarmChat(pairing.hostId); }
         this.render();
       },
       onChanged: (bots) => this.onChanged(host, bots),
+      onLive: (live) => this.onLive(host, live),
     });
     this.hosts.set(pairing.hostId, host);
     host.conn.start();
@@ -403,7 +456,14 @@ export class RemoteApp {
     for (const host of this.hosts.values()) {
       host.conn.resume();
       this.syncHost(host, true);
+      this.wake(host.pairing.hostId);
     }
+    this.syncWatch();
+  }
+
+  /** The browser says the network is gone. */
+  netDown(): void {
+    for (const host of this.hosts.values()) host.conn.netDown?.();
   }
 
   /** The page went to the background: no catch-up reads until it is back (`resume`). */
@@ -411,6 +471,67 @@ export class RemoteApp {
     this.touching = false; // a touch the page never heard end (it went away mid-touch) is over
     for (const hostId of [...this.syncTimers.keys()]) this.disarmSync(hostId);
     this.disarmChat();
+    this.syncWatch();
+  }
+
+  /** The dot and the words for a host's connection follow it at once when live, else only after `NOTE_MS`. */
+  private noteState(host: HostState): void {
+    if (host.note) clearTimeout(host.note);
+    host.note = null;
+    if (host.state === "live" || host.state === "revoked") { host.shown = host.state; return; }
+    host.note = setTimeout(() => {
+      host.note = null;
+      host.shown = host.state;
+      if (this.hosts.get(host.pairing.hostId) === host) this.render();
+    }, NOTE_MS);
+  }
+
+  /** Tells each host which chat is on screen (its running reply then comes as it is written). */
+  private syncWatch(): void {
+    for (const host of this.hosts.values()) {
+      const shown = this.visible() && this.tab === "chat" && this.current === host;
+      host.conn.watch?.(shown ? this.botId : null);
+    }
+  }
+
+  /** A watched chat's reply grew: that line alone is changed, and drawn with the next frame. */
+  private onLive(host: HostState, live: { botId: string; messageId: string; at: number; text: string }): void {
+    const key = `${host.pairing.hostId}/${live.botId}`;
+    const chat = this.chats.get(key);
+    if (this.hosts.get(host.pairing.hostId) !== host || !chat) return;
+    let line = chat.lines.find((item) => item.id === live.messageId);
+    if (!line && live.at === 0) {
+      line = { id: live.messageId, role: "bot", text: "", time: "", state: "streaming", cut: false };
+      chat.lines.push(line);
+    }
+    // Something in between was missed: read the chat.
+    if (!line || live.at > line.text.length) { if (this.showing(host, live.botId)) void this.readChat(); return; }
+    line.text = line.text.slice(0, live.at) + live.text;
+    line.state = "streaming";
+    delete line.h; // no longer what the host hashed
+    if (this.showing(host, live.botId)) this.paint();
+  }
+
+  /** The open chat's lines drawn again, at most once a frame. */
+  private paint(): void {
+    if (this.paintQueued) return;
+    this.paintQueued = true;
+    const frame = this.deps.frame ?? ((run: () => void) => { requestAnimationFrame(() => run()); });
+    frame(() => { this.paintQueued = false; if (this.tab === "chat") this.renderChat(this.current); });
+  }
+
+  private toLatest(): void {
+    this.el.main.scrollTop = this.el.main.scrollHeight;
+    this.syncJump();
+  }
+
+  /** The jump button shows while a chat is read further back; it is marked when something new came meanwhile. */
+  private syncJump(news = false): void {
+    const jump = this.el.jump;
+    const away = this.tab === "chat" && this.botId !== null && !this.nearBottom();
+    jump.hidden = !away;
+    if (!away) jump.classList.remove("new");
+    else if (news) jump.classList.add("new");
   }
 
   private visible(): boolean {
@@ -484,7 +605,7 @@ export class RemoteApp {
     // Catch up by reading (after a reconnect `bots` is null): never by replaying anything. The bot list carries the
     // waiting questions and progress, so it is read on every change, the open chat when it is among the changed.
     void this.loadHost(host);
-    if (bots === null) void this.checkReceipts(host);
+    if (bots === null) void this.checkReceipts(host, false);
     if (host.pairing.hostId === this.hostId && this.botId && (bots === null || bots.includes(this.botId))) void this.readChat();
   }
 
@@ -502,11 +623,17 @@ export class RemoteApp {
         const wait = state.at + (this.deps.listGapMs ?? 1_000) - this.now();
         if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
         state.at = this.now();
-        const list = await host.conn.call<{ bots: RemoteBot[]; waiting: RemoteWaiting[]; cut?: boolean }>("bots.list");
+        const held = this.entries.get(hostId) ?? new Map<string, unknown>();
+        const list = await host.conn.call<{ bots: Array<RemoteBot & Same>; waiting: Array<RemoteWaiting & Same>; cut?: boolean }>("bots.list", (host.conn.features ?? 0) >= 1 ? { have: [...held.keys()] } : {});
         ok = list.ok;
         if (list.ok && this.hosts.get(hostId) === host) {
-          host.bots = list.result.bots;
-          host.waiting = list.result.waiting;
+          const next = new Map<string, unknown>();
+          const bots = filled<RemoteBot>(list.result.bots, held, next);
+          const waiting = filled<RemoteWaiting>(list.result.waiting, held, next);
+          if (!bots || !waiting) { this.entries.delete(hostId); state.again = true; continue; }
+          this.entries.set(hostId, next);
+          host.bots = bots;
+          host.waiting = waiting;
           host.cut = list.result.cut === true;
           host.loaded = true;
           // A sent decision is said on its card while the question still waits; once it is gone, so is the note.
@@ -564,12 +691,26 @@ export class RemoteApp {
         state.again = false;
         if (!this.showing(host, botId)) break;
         state.at = this.now();
-        // Looking for a waiting question: as many lines as the host gives.
-        const read: CallResult<RemoteChat> = await host.conn.call<RemoteChat>("chat.read", { botId, limit: this.focus ? 80 : 60 });
+        // Looking for a waiting question: as many lines as the host gives. A chat never seen is asked in two steps (the
+        // newest first), and one seen only for what changed.
+        const deltas = (host.conn.features ?? 0) >= 1;
+        const held = new Map<string, unknown>();
+        for (const line of deltas ? this.chats.get(key)?.lines ?? [] : []) if (line.h) held.set(line.h, line);
+        const short = deltas && !this.chats.has(key) && !this.focus;
+        const seq = ++this.readSeq;
+        const read: CallResult<RemoteChat> = await host.conn.call<RemoteChat>("chat.read", { botId, limit: short ? FIRST_LINES : this.focus ? 80 : 60, ...(deltas ? { have: [...held.keys()] } : {}) });
         const fresh = read.ok && read.result.botId === botId;
-        if (fresh && this.showing(host, botId)) {
-          this.chat = read.result;
-          this.render();
+        if (read.ok && fresh && this.hosts.get(host.pairing.hostId) === host && host.state !== "revoked") {
+          const lines = filled<RemoteLine>(read.result.lines as Array<RemoteLine & Same>, held);
+          if (!lines) { this.chats.delete(key); state.again = true; continue; }
+          this.keepChat(key, this.merged(this.chats.get(key), { ...read.result, lines }));
+          // A message taken before this read was asked has its line in it now.
+          this.echoes = this.echoes.filter((echo) => !(echo.state === "sent" && echo.hostId === host.pairing.hostId && echo.botId === botId && echo.after < seq));
+          if (short) { state.again = true; state.urgent = true; }
+          if (this.showing(host, botId)) {
+            this.chat = this.chats.get(key)!;
+            this.render();
+          }
         }
         // This chat's own deadline moves only with its own reads, and only while it is still shown (a left chat's late
         // answer sets nothing).
@@ -578,6 +719,28 @@ export class RemoteApp {
     } finally {
       state.running = false;
     }
+  }
+
+  private keepChat(key: string, chat: RemoteChat): void {
+    this.chats.delete(key);
+    this.chats.set(key, chat);
+    while (this.chats.size > CHATS) this.chats.delete(this.chats.keys().next().value!);
+  }
+
+  /** A read that was asked before the latest running text must not take words off the screen. */
+  private merged(old: RemoteChat | undefined, next: RemoteChat): RemoteChat {
+    for (const line of next.lines) {
+      if (line.state !== "streaming") continue;
+      const seen = old?.lines.find((item) => item.id === line.id);
+      if (seen && seen.text.length > line.text.length && seen.text.startsWith(line.text)) { line.text = seen.text; delete line.h; }
+    }
+    return next;
+  }
+
+  private forgetChats(hostId: string): void {
+    for (const key of [...this.chats.keys()]) if (key.startsWith(`${hostId}/`)) this.chats.delete(key);
+    this.entries.delete(hostId);
+    this.echoes = this.echoes.filter((echo) => echo.hostId !== hostId);
   }
 
   /** Waits out the rest of the least gap between two reads of one chat (cut short by `wake`). */
@@ -617,6 +780,7 @@ export class RemoteApp {
     this.focus = null;
     this.leaveReads();
     this.render();
+    this.syncWatch();
     const host = this.current;
     if (host && !host.loaded) void this.loadHost(host);
   }
@@ -626,10 +790,12 @@ export class RemoteApp {
     this.botId = botId;
     this.focus = focus;
     this.tab = "chat";
-    // A jump to a question waits for a fresh read (the shown lines may not have it yet).
-    if (this.chat?.botId !== botId || focus) this.chat = null;
+    // The lines last seen show at once; a jump to a question not among them waits for a fresh read.
+    const seen = this.hostId ? this.chats.get(`${this.hostId}/${botId}`) : undefined;
+    this.chat = seen && (!focus || seen.lines.some((line) => line.id === focus)) ? seen : null;
     this.leaveReads();
     this.render();
+    this.syncWatch();
     void this.read(true);
   }
 
@@ -647,6 +813,7 @@ export class RemoteApp {
     this.shownChat = null;
     this.leaveReads();
     this.render();
+    this.syncWatch();
   }
 
   // ----------------------------------------------------------------------------------------------
@@ -725,15 +892,108 @@ export class RemoteApp {
     if (composer.composing) { this.stillComposing(composer); return; }
     const text = composer.el.value.trim();
     if (!text) return;
-    this.saveDraft(composer);
-    if (host.state !== "live") { this.say(T.offlineDraft, host.pairing.hostId); this.render(); return; }
-    const key = actionKey();
-    this.deps.store.addUnconfirmed({ key, hostId: host.pairing.hostId, botId, op: "chat.send", text, at: this.now() });
     composer.el.value = "";
     this.fit(composer.el);
     this.deps.store.setDraft(host.pairing.hostId, botId, "");
+    this.enqueue(host, botId, text);
+    this.toLatest();
+  }
+
+  /** A new message: shown and kept at once, then sent after the ones before it. */
+  private enqueue(host: HostState, botId: string, text: string): void {
+    const key = actionKey();
+    const hostId = host.pairing.hostId;
+    const last = this.deps.store.unconfirmed().at(-1)?.at ?? 0;
+    this.before.set(key, new Set((this.chats.get(`${hostId}/${botId}`)?.lines ?? []).filter((line) => line.role === "user").map((line) => line.id)));
+    this.deps.store.addUnconfirmed({ key, hostId, botId, op: "chat.send", text, at: Math.max(this.now(), last + 1), queued: true });
     this.render();
-    await this.run(host, key, () => host.conn.call<Receipt>("chat.send", { botId, text, key }));
+    this.toLatest();
+    void this.pump(host, botId);
+  }
+
+  /** The connection is back (or the page is): every chat with a message waiting goes on, without its backoff. */
+  private wake(hostId: string): void {
+    this.held.clear();
+    for (const [key, retry] of this.retries) {
+      if (!key.startsWith(`${hostId}/`)) continue;
+      if (retry.timer) clearTimeout(retry.timer);
+      this.retries.delete(key);
+    }
+    // After the state change that called this has been drawn.
+    queueMicrotask(() => {
+      const host = this.hosts.get(hostId);
+      if (!host) return;
+      for (const item of this.deps.store.unconfirmed()) if (item.hostId === hostId && item.op === "chat.send") void this.pump(host, item.botId);
+    });
+  }
+
+  /** Try this chat's messages again later: 1 s, doubling to 16 s. */
+  private later(host: HostState, botId: string): void {
+    const key = `${host.pairing.hostId}/${botId}`;
+    const retry = this.retries.get(key) ?? { timer: null, fails: 0 };
+    this.retries.set(key, retry);
+    if (retry.timer) return;
+    retry.timer = setTimeout(() => {
+      retry.timer = null;
+      this.held.clear();
+      void this.pump(host, botId);
+    }, Math.min(SEND_MAX_MS, SEND_RETRY_MS * 2 ** retry.fails++));
+  }
+
+  /**
+   * Sends a chat's waiting messages, oldest first, one at a time. One that went out and was not answered is asked
+   * about first, and only if the host never had it is it sent again, under the same key.
+   */
+  private async pump(host: HostState, botId: string): Promise<void> {
+    const hostId = host.pairing.hostId;
+    const chatKey = `${hostId}/${botId}`;
+    if (this.pumping.has(chatKey)) return;
+    this.pumping.add(chatKey);
+    const store = this.deps.store;
+    try {
+      while (this.hosts.get(hostId) === host && host.state === "live" && !this.retries.get(chatKey)?.timer) {
+        const item = store.unconfirmed().find((x) => x.hostId === hostId && x.botId === botId && x.op === "chat.send" && !this.held.has(x.key)
+          && !(x.unknown && this.now() - x.at > SEND_AGE_MS));
+        if (!item || this.inFlight.has(item.key)) return;
+        if (!item.queued) {
+          const answer = await host.conn.call<Receipt>("receipt", { key: item.key });
+          if (!answer.ok) { this.later(host, botId); return; }
+          const state = answer.result.state;
+          if (state === "pending") { this.held.add(item.key); this.later(host, botId); continue; }
+          if (state !== "unknown") { await this.settleAction(host, item.key, answer); continue; }
+          // The host never had it: sent again, unless it is too old to be sure it was not forgotten.
+          if (this.now() - item.at > SEND_AGE_MS) { await store.markUnknown(item.key); this.render(); continue; }
+        }
+        if (host.state !== "live" || !await store.markSent(item.key)) continue;
+        await this.run(host, item.key, () => host.conn.call<Receipt>("chat.send", { botId, text: item.text, key: item.key }));
+        const left = store.unconfirmed().find((x) => x.key === item.key);
+        if (!left) this.retries.delete(chatKey);
+        // Still here (not answered, or not sent): later, never in a tight loop.
+        else { this.later(host, botId); return; }
+      }
+    } finally {
+      this.pumping.delete(chatKey);
+    }
+  }
+
+  /** A refused message's bubble: sent again as a new message (the words put back in the draft are taken out). */
+  private retryFailed(echo: Echo): void {
+    const host = this.hosts.get(echo.hostId);
+    if (!host) return;
+    this.echoes = this.echoes.filter((other) => other !== echo);
+    const open = this.composer?.live && this.composer.hostId === echo.hostId && this.composer.botId === echo.botId ? this.composer : null;
+    const draft = open ? open.el.value : this.deps.store.draft(echo.hostId, echo.botId);
+    const rest = draft === echo.text ? "" : draft.startsWith(`${echo.text}\n`) ? draft.slice(echo.text.length + 1) : draft;
+    this.deps.store.setDraft(echo.hostId, echo.botId, rest);
+    if (open) { open.el.value = rest; this.fit(open.el); }
+    this.enqueue(host, echo.botId, echo.text);
+  }
+
+  /** A message not yet sent is taken back into the draft. */
+  private async cancel(item: Unconfirmed): Promise<void> {
+    if (this.inFlight.has(item.key)) return;
+    await this.deps.store.settle(item.key, (taken) => this.restore(taken));
+    this.render();
   }
 
   /** Runs an action's call, marked in flight meanwhile, and settles it by its answer (true: done). */
@@ -799,7 +1059,7 @@ export class RemoteApp {
   /** A line's key in this page: host, bot and message (picks and decisions never mix across hosts or bots). */
   private lineKey(messageId: string): string { return `${this.hostId ?? ""}/${this.botId ?? ""}/${messageId}`; }
 
-  /** A message whose receipt the host did not know, sent again under its own key (the host does it at most once). */
+  /** A message too old to be sent again by itself, sent again under its own key on the user's tap. */
   async resendSame(host: HostState, item: Unconfirmed): Promise<void> {
     if (item.op !== "chat.send" || host.state !== "live" || this.inFlight.has(item.key)) return;
     await this.run(host, item.key, () => host.conn.call<Receipt>("chat.send", { botId: item.botId, text: item.text, key: item.key }));
@@ -816,26 +1076,36 @@ export class RemoteApp {
   private async settleAction(host: HostState, key: string, result: CallResult<Receipt>): Promise<boolean> {
     const store = this.deps.store;
     const hostId = host.pairing.hostId;
+    const item = store.unconfirmed().find((x) => x.key === key);
+    const message = item?.op === "chat.send" ? item : null;
     const done = result.ok && result.result.state === "done";
+    const failed = async (error: { code: string; message: string } | undefined, words: string) => {
+      if (!await store.settle(key, (taken) => this.restore(taken))) return;
+      if (message) this.echoes.push({ key, hostId, botId: message.botId, text: message.text, state: "failed", after: 0, error: errorText(error) });
+      this.say(words, hostId);
+    };
     if (result.ok) {
       const receipt = result.result;
-      if (receipt.state === "done") await store.settle(key);
-      else if (receipt.state === "failed") { if (await store.settle(key, (item) => this.restore(item))) this.say(`${T.failed}: ${errorText(receipt.error)}`, hostId); }
-      else if (receipt.state === "unknown") await store.markUnknown(key);
+      if (receipt.state === "done") {
+        if (await store.settle(key) && message) this.echoes.push({ key, hostId, botId: message.botId, text: message.text, state: "sent", after: this.readSeq });
+      } else if (receipt.state === "failed") await failed(receipt.error, `${T.failed}: ${errorText(receipt.error)}`);
+      else if (receipt.state === "unknown" && !message) await store.markUnknown(key);
+      else if (receipt.state === "pending" && message) this.held.add(key);
       // pending: kept, its receipt is checked later.
     } else if (result.error.code === "unconfirmed" || result.error.code === "timeout" || result.error.code === "busy") {
       // `busy`: the host turned the call away before its gateway, but the same key may be out from another tab: kept
       // unconfirmed and checked by receipt, never taken as "not sent".
-      this.say(T.unconfirmed, hostId);
+      if (!message) this.say(T.unconfirmed, hostId);
+    } else if (result.error.code === "offline" && message) {
+      await store.markQueued(key); // not sent at all: it waits for the connection
     } else {
       // A definite refusal, or not sent at all (offline before sending): nothing happened; a message's words go back.
-      const error = result.error;
-      if (await store.settle(key, (item) => this.restore(item))) this.say(error.code === "offline" ? T.offlineDraft : errorText(error), hostId);
+      await failed(result.error, result.error.code === "offline" ? T.offlineDraft : errorText(result.error));
     }
     this.render();
     // The answer may have changed the chat, its waiting questions and progress.
     void this.loadHost(host);
-    if (hostId === this.hostId) void this.readChat();
+    if (hostId === this.hostId) void (message ? this.read(true) : this.readChat());
     return done;
   }
 
@@ -871,13 +1141,15 @@ export class RemoteApp {
    * check at a time, skipping actions whose call is still out from this tab. Never sends an action again. `unknown`
    * keeps the action unconfirmed (it may still be on its way).
    */
-  async checkReceipts(host: HostState): Promise<void> {
+  async checkReceipts(host: HostState, asked = true): Promise<void> {
     const hostId = host.pairing.hostId;
+    // Messages have their own way there (`pump`); a tap on Check tries them at once.
+    if (asked) this.wake(hostId);
     if (this.checking.has(hostId)) return;
     this.checking.add(hostId);
     let unknown = false;
     try {
-      for (const item of this.deps.store.unconfirmed().filter((x) => x.hostId === hostId && !this.inFlight.has(x.key))) {
+      for (const item of this.deps.store.unconfirmed().filter((x) => x.hostId === hostId && x.op !== "chat.send" && !this.inFlight.has(x.key))) {
         const answer = await host.conn.call<Receipt>("receipt", { key: item.key });
         if (!answer.ok || this.inFlight.has(item.key)) continue;
         const state = answer.result.state;
@@ -939,6 +1211,7 @@ export class RemoteApp {
     this.disarmSync(hostId);
     this.hosts.delete(hostId);
     this.lists.delete(hostId);
+    this.forgetChats(hostId);
     this.deps.store.removePairing(hostId);
     if (this.notice?.hostId === hostId) this.notice = null;
     if (this.hostId === hostId) {
@@ -961,23 +1234,25 @@ export class RemoteApp {
     this.syncComposer();
     const chatOpen = this.tab === "chat" && host !== null && this.botId !== null;
     this.el.app.className = `app tab-${this.tab}${chatOpen ? " chat-open" : ""}`;
-    this.el.header.replaceChildren(...(chatOpen && host ? this.chatHeader(host) : this.hostHeader(host)));
+    sync(this.el.header, chatOpen && host ? this.chatHeader(host) : this.hostHeader(host));
     this.renderMenu();
     this.placeBots(host);
     this.renderPair();
     this.renderNotice();
-    this.el.unconfirmed.replaceChildren(this.unconfirmedBar(host) ?? "");
-    this.el.empty.replaceChildren(!this.hosts.size ? h("p", { class: "empty" }, T.noHosts) : "");
+    const bar = this.unconfirmedBar(host);
+    sync(this.el.unconfirmed, bar ? [bar] : []);
+    sync(this.el.empty, !this.hosts.size ? [h("p", { class: "empty" }, T.noHosts)] : []);
     this.renderTabs(host);
-    if (this.tab === "waiting") this.el.panes.waiting.replaceChildren(...this.waitingView());
+    if (this.tab === "waiting") sync(this.el.panes.waiting, this.waitingView());
     else if (this.tab === "chat") this.renderChat(host);
-    else this.el.panes.progress.replaceChildren(...(host ? this.progressView(host) : []));
+    else sync(this.el.panes.progress, host ? this.progressView(host) : []);
+    this.syncJump();
   }
 
   /** The notice, when it is the page's or the current host's. */
   private renderNotice(): void {
     const notice = this.notice && (this.notice.hostId === null || this.notice.hostId === this.hostId) ? this.notice : null;
-    this.el.notice.replaceChildren(notice ? h("div", { class: "notice", role: "status", onclick: () => { this.notice = null; this.render(); } }, notice.text) : "");
+    sync(this.el.notice, notice ? [h("div", { class: "notice", role: "status", onclick: () => { this.notice = null; this.render(); } }, notice.text)] : []);
   }
 
   /**
@@ -999,7 +1274,7 @@ export class RemoteApp {
   private hostChip(host: HostState | null): HTMLElement {
     return h("button", { class: `host-chip${this.menuOpen ? " open" : ""}`, title: T.hosts, "aria-haspopup": "menu", "aria-expanded": String(this.menuOpen),
       onclick: () => { this.menuOpen = !this.menuOpen; if (!this.menuOpen) this.adding = false; this.render(); } },
-    h("span", { class: "host-name" }, host ? host.pairing.hostName : "Botling"), host ? this.dot(host.state) : null, svg(ICON.down, T.hosts));
+    h("span", { class: "host-name" }, host ? host.pairing.hostName : "Botling"), host ? this.dot(host.shown) : null, svg(ICON.down, T.hosts));
   }
 
   private hostHeader(host: HostState | null): Node[] {
@@ -1031,6 +1306,7 @@ export class RemoteApp {
         bot?.working ? h("span", { class: "chat-state" }, h("span", { class: "dot working" }), T.writing)
           : running ? h("span", { class: "chat-state" }, T.runningPill(running)) : null,
         svg(ICON.down, T.back)),
+      host.shown !== "live" ? h("span", { class: "net", role: "status", title: this.chat ? T.stale : T[host.shown] }, this.dot(host.shown), T[host.shown]) : null,
       h("span", { class: "spacer" }),
       waiting ? h("span", { class: "pill wait" }, T.waitingPill) : null,
     ];
@@ -1043,11 +1319,11 @@ export class RemoteApp {
     this.el.dim.hidden = !this.menuOpen;
     const rows: Node[] = [...this.hosts.values()].map((host) => {
       const id = host.pairing.hostId;
-      const state = T[host.state];
-      return h("div", { class: `host${id === this.hostId ? " on" : ""}`, role: "menuitem" },
+      const state = T[host.shown];
+      return h("div", { class: `host${id === this.hostId ? " on" : ""}`, role: "menuitem", "data-key": id },
         h("button", { class: "host-pick", title: state, onclick: () => { this.adding = false; this.selectHost(id); } },
-          this.dot(host.state),
-          h("span", { class: "host-text" }, h("span", { class: "host-label" }, host.pairing.hostName), h("span", { class: `host-sub ${host.state}` }, T.hostSub(state, host.bots.length))),
+          this.dot(host.shown),
+          h("span", { class: "host-text" }, h("span", { class: "host-label" }, host.pairing.hostName), h("span", { class: `host-sub ${host.shown}` }, T.hostSub(state, host.bots.length))),
           host.waiting.length ? h("span", { class: "badge" }, String(host.waiting.length)) : null),
         h("button", { class: "host-remove", title: T.removeHost, "aria-label": `${T.removeHost} ${host.pairing.hostName}`, onclick: () => this.askRemoveHost(id) }, svg(ICON.remove, T.removeHost)));
     });
@@ -1055,7 +1331,7 @@ export class RemoteApp {
     rows.push(h("button", { class: `host-add${this.adding ? " on" : ""}`, title: T.addHost, "aria-label": T.addHost, "aria-expanded": String(this.adding),
       onclick: () => { this.adding = !this.adding; if (this.adding) this.menuOpen = true; this.render(); } },
     svg(ICON.add, T.addHost), h("span", {}, T.addHost)));
-    this.el.menuHosts.replaceChildren(...rows);
+    sync(this.el.menuHosts, rows);
   }
 
   /**
@@ -1071,12 +1347,12 @@ export class RemoteApp {
     if (this.searchInput.value !== this.query) this.searchInput.value = this.query;
     const forBots = wide || this.tab === "chat";
     this.searchInput.placeholder = forBots && host ? T.searchBots(host.bots.length) : T.search;
-    this.botRows.replaceChildren(...(host && (wide || (this.tab === "chat" && !this.botId)) ? this.botGroups(host) : []));
+    sync(this.botRows, host && (wide || (this.tab === "chat" && !this.botId)) ? this.botGroups(host) : []);
   }
 
   /** A fold's state: what the user last chose, else its default. Toggled by its summary. */
   private fold(key: string, open: boolean, summary: Node[], rows: Node[], cls: string): HTMLDetailsElement {
-    const details = h("details", { class: cls }, h("summary", { onclick: () => { this.folds.set(key, !details.open); } }, ...summary), ...rows);
+    const details = h("details", { class: cls, "data-key": key }, h("summary", { onclick: () => { this.folds.set(key, !details.open); } }, ...summary), ...rows);
     details.open = this.folds.get(key) ?? open;
     return details;
   }
@@ -1105,12 +1381,12 @@ export class RemoteApp {
     const query = this.query.trim().toLowerCase();
     if (query) {
       const found = [...top, ...pinned, ...active, ...idle].filter((bot) => bot.name.toLowerCase().includes(query));
-      return found.length ? [h("div", { class: "bot-group found" }, ...found.map(row))] : [h("p", { class: "empty" }, T.pickBot)];
+      return found.length ? [h("div", { class: "bot-group found", "data-wrap": "found" }, ...found.map(row))] : [h("p", { class: "empty" }, T.pickBot)];
     }
     const nodes: Node[] = [];
-    if (top.length) nodes.push(h("div", { class: "bot-group top" }, ...top.map(row)));
-    if (pinned.length) nodes.push(h("div", { class: "bot-group pinned" }, h("div", { class: "sec" }, T.pinned), ...pinned.map(row)));
-    if (active.length) nodes.push(h("div", { class: "bot-group active" }, nodes.length ? h("div", { class: "div" }) : null, ...active.map(row)));
+    if (top.length) nodes.push(h("div", { class: "bot-group top", "data-wrap": "top" }, ...top.map(row)));
+    if (pinned.length) nodes.push(h("div", { class: "bot-group pinned", "data-wrap": "pinned" }, h("div", { class: "sec" }, T.pinned), ...pinned.map(row)));
+    if (active.length) nodes.push(h("div", { class: "bot-group active", "data-wrap": "active" }, nodes.length ? h("div", { class: "div" }) : null, ...active.map(row)));
     if (idle.length) {
       nodes.push(this.fold(`${hostId}/idle`, nodes.length === 0, [svg(ICON.right, T.idleFold), h("span", { class: "fold-label" }, T.idleFold), h("span", { class: "spacer" }), h("span", { class: "fold-count" }, T.botCount(idle.length))],
         idle.map(row), "idle bot-group"));
@@ -1124,7 +1400,7 @@ export class RemoteApp {
     const running = runningOf(bot);
     const open = running.length > 0 && this.showWorkers.has(key);
     const now = this.now();
-    return h("div", { class: "bot-row", "data-bot": bot.id },
+    return h("div", { class: "bot-row", "data-bot": bot.id, "data-key": key },
       h("div", { class: "bot-line" },
         h("button", { class: `bot${bot.id === this.botId ? " on" : ""}`, onclick: () => this.openChat(bot.id) },
           h("span", { class: "avatar" }, face(bot.avatar, { color: bot.color ?? null, asleep: !(bot.working || running.length) })),
@@ -1141,10 +1417,10 @@ export class RemoteApp {
   private renderTabs(host: HostState | null): void {
     const total = [...this.hosts.values()].reduce((sum, item) => sum + item.waiting.length, 0);
     const running = host ? host.bots.reduce((sum, bot) => sum + runningOf(bot).length, 0) : 0;
-    this.el.tabs.replaceChildren(...(["waiting", "chat", "progress"] as Tab[]).map((tab) => {
+    sync(this.el.tabs, (["waiting", "chat", "progress"] as Tab[]).map((tab) => {
       const count = tab === "waiting" ? total : tab === "progress" ? running : 0;
-      return h("button", { class: `tab${this.tab === tab ? " on" : ""}`, title: T[tab], "aria-label": count ? `${T[tab]} ${count}` : T[tab],
-        onclick: () => { if (tab === "chat" && this.tab !== "chat") this.shownChat = null; this.tab = tab; this.render(); } },
+      return h("button", { class: `tab${this.tab === tab ? " on" : ""}`, "data-key": tab, title: T[tab], "aria-label": count ? `${T[tab]} ${count}` : T[tab],
+        onclick: () => { if (tab === "chat" && this.tab !== "chat") this.shownChat = null; this.tab = tab; this.render(); this.syncWatch(); } },
       svg(ICON[tab], T[tab]), count ? h("span", { class: `badge${tab === "progress" ? " muted" : ""}` }, String(count)) : null);
     }));
   }
@@ -1155,6 +1431,7 @@ export class RemoteApp {
     if (!host || !this.botId) {
       this.el.lines.replaceChildren();
       this.drawn.clear();
+      this.el.jump.hidden = true;
       this.shownChat = null;
       return;
     }
@@ -1172,7 +1449,7 @@ export class RemoteApp {
     const anchorEl = pin ? undefined : [...this.el.lines.querySelectorAll<HTMLElement>("[data-line]")].find((el) => el.getBoundingClientRect().bottom > top);
     const anchor = anchorEl ? { id: anchorEl.dataset.line!, offset: anchorEl.getBoundingClientRect().top - top } : null;
     const before = [...this.el.lines.children];
-    this.drawLines(chat, bot);
+    this.drawLines(chat, bot, host);
     if (!chat) return;
     const after = this.el.lines.children;
     const changed = before.length !== after.length || before.some((el, index) => after[index] !== el);
@@ -1190,38 +1467,57 @@ export class RemoteApp {
     }
     // The scroll is set only when something moved: a redraw with nothing new leaves a drag or a fling alone (a slow drag up
     // from the end was pulled back on every redraw while still within NEAR_BOTTOM, and iOS stops a drag at any set).
-    if (pin) { if (first || changed) scroller.scrollTop = scroller.scrollHeight; return; }
+    const newest = chat.lines.at(-1);
+    const news = `${chat.lines.length}/${newest?.id ?? ""}/${newest?.text.length ?? 0}`;
+    const grew = this.news !== news;
+    this.news = news;
+    if (pin) { if (first || changed || grew) scroller.scrollTop = scroller.scrollHeight; this.syncJump(); return; }
+    this.syncJump(grew);
     const kept = anchor ? lineEl(anchor.id) : undefined;
     const by = kept && anchor ? kept.getBoundingClientRect().top - top - anchor.offset : 0;
     if (by) scroller.scrollTop += by;
   }
 
   /**
-   * The chat's lines, each rebuilt only when what it shows changed (its text, state, choices, or this page's picks,
-   * decision on its way and sent note); an unrelated redraw or a read with the same content leaves the elements alone.
-   * The bot's face (its shape and colour, which may come with a later bot list) is swapped in place.
+   * The chat's lines, then the messages still on their way. A line is touched only when what it shows changed, and one
+   * whose words or state alone changed is changed in place (dom.ts `morph`), so a selection, an open fold and a chart's
+   * frame stay. The bot's face (its shape and colour, which may come with a later bot list) is swapped in place.
    */
-  private drawLines(chat: RemoteChat | null, bot: RemoteBot | undefined): void {
+  private drawLines(chat: RemoteChat | null, bot: RemoteBot | undefined, host: HostState): void {
     const used = new Set<string>();
-    const kept = (id: string, sig: string, make: () => HTMLElement): HTMLElement => {
+    const kept = (id: string, sig: string, rest: string, make: (shown: ReadonlySet<string>) => HTMLElement): HTMLElement => {
       used.add(id);
       const hit = this.drawn.get(id);
       if (hit && hit.sig === sig) return hit.el;
-      const el = make();
-      this.drawn.set(id, { sig, el });
+      if (hit && hit.rest === rest) {
+        morph(hit.el, make(new Set([...hit.el.querySelectorAll<HTMLElement>("[data-render]")].map((el) => el.dataset.render!))));
+        this.drawn.set(id, { sig, rest, el: hit.el });
+        return hit.el;
+      }
+      const el = make(new Set());
+      this.drawn.set(id, { sig, rest, el });
       return el;
     };
     const nodes: HTMLElement[] = [];
-    if (chat?.more) nodes.push(kept("\u0000more", "", () => h("p", { class: "more" }, T.more)));
+    if (chat?.more) nodes.push(kept("\u0000more", "", "", () => h("p", { class: "more" }, T.more)));
+    if (!chat) {
+      const words = host.state === "live" || host.state === "connecting" ? T.loading : T.offlineEmpty;
+      nodes.push(kept("\u0000none", words, "", () => h("p", { class: "empty loading" }, words)));
+    }
     for (const line of chat?.lines ?? []) {
       const key = this.lineKey(line.id);
-      nodes.push(kept(line.id, JSON.stringify([line, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null]), () => this.lineView(line, bot)));
+      const { h: _hash, text, state, cut, ...others } = line;
+      const rest = JSON.stringify([others, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null]);
+      nodes.push(kept(line.id, `${rest}\u0000${state}${cut}\u0000${text}`, rest, (shown) => this.lineView(line, bot, shown)));
     }
     const running = chat?.running;
     if (running) {
-      nodes.push(kept("\u0000running", JSON.stringify(running), () =>
+      nodes.push(kept("\u0000running", JSON.stringify(running), "", () =>
         h("div", { class: "line role-bot running" }, lineFace(bot),
           h("div", { class: "bubble typing" }, h("span", { class: "dots" }, h("i"), h("i"), h("i")), h("span", { class: "step" }, running.steps.at(-1) ?? T.running)))));
+    }
+    for (const mine of this.outgoing(host.pairing.hostId, this.botId!, chat)) {
+      nodes.push(kept(`\u0000out/${mine.key}`, `${mine.state}/${mine.busy}/${mine.text}`, "", () => this.outgoingView(mine, host)));
     }
     for (const id of [...this.drawn.keys()]) if (!used.has(id)) this.drawn.delete(id);
     const look = faceKey(bot);
@@ -1238,6 +1534,51 @@ export class RemoteApp {
       if (at === node) at = node.nextElementSibling;
       else list.insertBefore(node, at);
     }
+  }
+
+  /** This chat's messages not among its lines yet, oldest first. */
+  private outgoing(hostId: string, botId: string, chat: RemoteChat | null): Outgoing[] {
+    const items = this.deps.store.unconfirmed().filter((item) => item.hostId === hostId && item.botId === botId && item.op === "chat.send");
+    const all: Outgoing[] = [
+      ...this.echoes.filter((echo) => echo.hostId === hostId && echo.botId === botId).map((echo) => ({ key: echo.key, text: echo.text, state: echo.state, busy: false, echo })),
+      ...items.map((item) => ({
+        key: item.key, text: item.text, item, busy: this.inFlight.has(item.key),
+        state: item.queued ? "queued" as const : item.unknown ? "unknown" as const : this.inFlight.has(item.key) ? "sending" as const : "unconfirmed" as const,
+      })),
+    ];
+    // A line that came in since a message was written, with its words, is that message: one line each.
+    const claimed = new Set<string>();
+    return all.filter((mine) => {
+      const before = this.before.get(mine.key);
+      if (!before || mine.state === "failed" || mine.state === "queued") return true;
+      const line = chat?.lines.find((item) => item.role === "user" && item.text === mine.text && !before.has(item.id) && !claimed.has(item.id));
+      if (line) claimed.add(line.id);
+      return !line;
+    });
+  }
+
+  private outgoingView(mine: Outgoing, host: HostState): HTMLElement {
+    const words = { queued: T.queued, sending: T.sendingNote, sent: T.sendingNote, unconfirmed: T.unconfirmed, unknown: T.unknownReceipt, failed: `${T.failed}: ${mine.echo?.error ?? ""}` }[mine.state];
+    const button = (label: string, icon: string, run: () => void, off = false) =>
+      h("button", { class: "out-btn", title: label, "aria-label": label, disabled: off, onclick: run }, svg(icon, label));
+    const item = mine.item;
+    const live = host.state === "live";
+    const actions: Child[] = [];
+    if (mine.state === "queued") actions.push(button(T.cancel, ICON.cross, () => { void this.cancel(item!); }));
+    if (mine.state === "failed") {
+      actions.push(button(T.retry, ICON.again, () => this.retryFailed(mine.echo!)),
+        button(T.dismiss, ICON.cross, () => { this.echoes = this.echoes.filter((echo) => echo !== mine.echo); this.render(); }));
+    }
+    if (mine.state === "unconfirmed") actions.push(button(T.check, ICON.again, () => { this.wake(host.pairing.hostId); }, !live));
+    if (mine.state === "unknown") {
+      actions.push(button(T.resendSame, ICON.again, () => { void this.resendSame(host, item!); }, !live || mine.busy),
+        button(T.forget, ICON.cross, () => { void this.forget(item!); }, mine.busy));
+    }
+    const quiet = mine.state === "queued" || mine.state === "sending" || mine.state === "sent";
+    return h("div", { class: `line role-user ${mine.state === "sent" ? "sent-line" : "pending"} ${mine.state}`, "data-out": mine.key },
+      h("div", { class: "bubble" }, h("div", { class: "text" }, ...inline(mine.text))),
+      h("div", { class: "out-state", title: words }, svg(mine.state === "failed" || mine.state === "unknown" ? ICON.alert : mine.state === "sent" ? ICON.check : ICON.clock, words),
+        quiet ? null : h("span", {}, words), ...actions));
   }
 
   private dot(state: ConnState): HTMLElement { return h("span", { class: `dot ${state}`, title: T[state], "aria-label": T[state] }); }
@@ -1268,7 +1609,7 @@ export class RemoteApp {
         asking.add(key);
       }
       if (cards.length) {
-        blocks.push(h("div", { class: "waiting-host" },
+        blocks.push(h("div", { class: "waiting-host", "data-wrap": hostId },
           many ? h("div", { class: "waiting-host-head" }, this.dot(host.state), h("span", { class: "host-label" }, host.pairing.hostName),
             host.waiting.length ? h("span", { class: "badge" }, String(host.waiting.length)) : null) : null,
           ...cards));
@@ -1276,14 +1617,14 @@ export class RemoteApp {
       for (const item of host.waiting.filter((x) => !(x.answerable && x.messageId !== null) && matches(x))) {
         const bot = botOf(item.botId);
         awayCount++;
-        away.push(h("button", { class: "waiting-item away", "data-host": hostId, onclick: () => this.openWaiting(hostId, item) },
+        away.push(h("button", { class: "waiting-item away", "data-host": hostId, "data-key": `${item.botId}/${item.messageId}`, onclick: () => this.openWaiting(hostId, item) },
           h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null })),
           h("span", { class: "waiting-body" }, h("span", { class: "waiting-bot" }, many ? `${bot?.name ?? item.botId} · ${host.pairing.hostName}` : bot?.name ?? item.botId),
             h("span", { class: "waiting-text" }, ...inline(item.question ?? item.text)), h("span", { class: "waiting-where" }, T.onComputer))));
       }
       for (const bot of host.bots.filter((x) => (x.approvals ?? 0) > 0 && (!query || x.name.toLowerCase().includes(query)))) {
         awayCount += bot.approvals ?? 0;
-        away.push(h("div", { class: "waiting-item approval" }, svg(ICON.lock, T.onComputer),
+        away.push(h("div", { class: "waiting-item approval", "data-key": `${hostId}/${bot.id}` }, svg(ICON.lock, T.onComputer),
           h("span", { class: "waiting-body" }, h("span", { class: "waiting-bot" }, many ? `${bot.name} · ${host.pairing.hostName}` : bot.name), h("span", { class: "waiting-where" }, `${bot.approvals} ${T.approvals}`))));
       }
     }
@@ -1344,7 +1685,7 @@ export class RemoteApp {
       foot.push(sent ? h("div", { class: "sent" }, svg(ICON.check, T.answered), T.sent(bot?.name ?? item.botId))
         : h("button", { class: "answer", disabled: busy || !complete, onclick: () => { void this.answerWaiting(hostId, item); } }, busy ? T.sending : T.send));
     }
-    const card = h("div", { class: `ask waiting-item${sent ? " done" : ""}`, "data-host": hostId,
+    const card = h("div", { class: `ask waiting-item${sent ? " done" : ""}`, "data-host": hostId, "data-key": `${item.botId}/${item.messageId}`,
       onclick: (event: Event) => { if (!(event.target instanceof Element) || !event.target.closest("button, select, summary, a")) this.openWaiting(hostId, item); } },
     h("div", { class: "ask-head" },
       h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null })),
@@ -1368,14 +1709,14 @@ export class RemoteApp {
       picked ? svg(ICON.check, T.yourPick) : null);
   }
 
-  private lineView(line: RemoteLine, bot: RemoteBot | undefined): HTMLElement {
+  private lineView(line: RemoteLine, bot: RemoteBot | undefined, shown: ReadonlySet<string>): HTMLElement {
     const streaming = line.state === "streaming" ? " streaming" : "";
     // A relay line (a worker's note, work handed over) is a faint frame, as on the desktop; a long worker note folds.
     const folded = line.role === "relay" ? this.foldedNote(line) : null;
     if (folded) return h("div", { class: `line role-relay folded${streaming}`, "data-line": line.id }, h("div", { class: "bubble" }, folded, line.cut ? h("div", { class: "cut" }, T.cut) : null));
     const hostId = this.hostId ?? "", botId = this.botId ?? "";
     const read = (id: string) => this.hosts.get(hostId)?.conn.call<RenderDoc>("render.get", { botId, id }) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } });
-    const body: Child[] = [...this.cards.lineBody(line, `${hostId}/${botId}`, read), line.cut ? h("div", { class: "cut" }, T.cut) : null];
+    const body: Child[] = [...this.cards.lineBody(line, `${hostId}/${botId}`, read, shown), line.cut ? h("div", { class: "cut" }, T.cut) : null];
     if (line.elsewhere) body.push(h("div", { class: "elsewhere" }, T.answerElsewhere));
     if (line.choices || line.questions) body.push(this.choiceCard(line, bot));
     // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
@@ -1467,7 +1808,7 @@ export class RemoteApp {
       const running = runningOf(bot);
       const finished = bot.workers.filter((worker) => worker.status !== "running").sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
       const waiting = host.waiting.filter((item) => item.botId === bot.id).length;
-      nodes.push(h("div", { class: "pcard" },
+      nodes.push(h("div", { class: "pcard", "data-key": `${host.pairing.hostId}/${bot.id}` },
         h("button", { class: "phead", title: T.openChat, onclick: () => this.openChat(bot.id) },
           h("span", { class: "avatar" }, face(bot.avatar, { color: bot.color ?? null, asleep: !(bot.working || running.length) })),
           h("span", { class: "bot-name" }, bot.name),
@@ -1509,13 +1850,14 @@ export class RemoteApp {
 
   private unconfirmedBar(host: HostState | null): HTMLElement | null {
     if (!host) return null;
-    const items = this.deps.store.unconfirmed().filter((item) => item.hostId === host.pairing.hostId);
+    const open = this.tab === "chat" ? this.botId : null;
+    const items = this.deps.store.unconfirmed().filter((item) => item.hostId === host.pairing.hostId && !(item.op === "chat.send" && item.botId === open));
     if (!items.length) return null;
     const live = host.state === "live";
     return h("div", { class: "unconfirmed" }, ...items.map((item) => {
       const busy = this.inFlight.has(item.key);
-      return h("div", { class: `unconfirmed-item${item.unknown ? " unknown" : ""}` },
-        h("span", {}, `${item.unknown ? T.unknownReceipt : T.unconfirmed}: ${item.text.slice(0, 60)}`),
+      return h("div", { class: `unconfirmed-item${item.unknown ? " unknown" : ""}`, "data-key": item.key },
+        h("span", {}, `${item.unknown ? T.unknownReceipt : item.queued ? T.queued : T.unconfirmed}: ${item.text.slice(0, 60)}`),
         h("button", { class: "check", disabled: !live || busy || this.checking.has(host.pairing.hostId), onclick: () => { void this.checkReceipts(host); } }, T.check),
         item.unknown && item.op === "chat.send" ? h("button", { class: "check", disabled: !live || busy, onclick: () => { void this.resendSame(host, item); } }, T.resendSame) : null,
         item.unknown ? h("button", { class: "check", disabled: busy, onclick: () => { void this.forget(item); } }, T.forget) : null);
@@ -1529,6 +1871,18 @@ function faceKey(bot: RemoteBot | undefined): string { return `${bot?.avatar ?? 
 /** A chat line's face, marked with what it was drawn from (swapped when that changes). */
 function lineFace(bot: RemoteBot | undefined): HTMLElement {
   return h("span", { class: "avatar", "data-look": faceKey(bot) }, face(bot?.avatar ?? "", { color: bot?.color ?? null }));
+}
+
+/** A host's answer with what the page holds put back where only its hash came (null: one is not held: read again). */
+function filled<T>(items: Array<T & Same>, held: ReadonlyMap<string, unknown>, into?: Map<string, unknown>): T[] | null {
+  const out: T[] = [];
+  for (const item of items) {
+    const whole = item.same ? held.get(item.h) as T | undefined : item;
+    if (!whole) return null;
+    if (item.h) into?.set(item.h, whole);
+    out.push(whole);
+  }
+  return out;
 }
 
 /** A bot's running workers. */
