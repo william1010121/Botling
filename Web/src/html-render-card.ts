@@ -150,7 +150,7 @@ function dress(drawn: Drawn, render: Renderer): void {
   }
   const actions = document.createElement("div");
   actions.className = "md-plot-actions";
-  actions.append(copyIdButton(ref.id));
+  if (ref.id) actions.append(copyIdButton(ref.id));
   if (html) {
     actions.append(iconButton("expand", t("chart.expand"), () => {
       // Separate frames let the larger chart reflow without reloading the inline chart.
