@@ -278,6 +278,44 @@ describe("the other transitions (M7-S58)", () => {
       expect(head.sent[1]).toContain("tab_board_add");
       expect(notices()).toHaveLength(1);
     });
+
+    it("deliver: the same tab tools waiting again on a later head: the user is told again", async () => {
+      let tabStamp: string | undefined;
+      const { peek, b } = rig({ tabToolStamp: () => tabStamp, pluginStamp: () => (tabStamp ? [tabStamp] : []) });
+      awake(peek);
+      const work = vi.spyOn(b, "restartWorkRunning", "get");
+      const notices = () => peek.records.filter((m: any) => m.role === "notice" && /tab tools/i.test(m.text));
+      /** The tabs change, then a message goes to head number `head` and its turn ends. */
+      const say = async (stamp: string | undefined, busy: boolean, head: number) => {
+        tabStamp = stamp;
+        work.mockReturnValue(busy);
+        peek.reloadPlugins();
+        const before = fixture.heads[head]?.sent.length ?? 0;
+        b.send("next");
+        await waitFor("the head to be sent the message", () => fixture.heads[head]?.sent.length === before + 1);
+        fixture.heads[head].handlers.onItem({ kind: "result", ok: true, text: "ok", error: "", subtype: "end_turn" });
+        await waitFor("the turn to end", () => !peek.turn);
+      };
+      await say("s1", true, 0);
+      expect(notices()).toHaveLength(1);
+      await say("s1", false, 1);
+      await say(undefined, false, 2);
+      await say("s1", true, 2);
+      expect(notices()).toHaveLength(2);
+    });
+
+    it("deliver: a tab's tools removed while its own work runs: the user is not told of new tools", async () => {
+      let tabStamp: string | undefined = "s1";
+      const { peek, b } = rig({ tabToolStamp: () => tabStamp, pluginStamp: () => (tabStamp ? [tabStamp] : []) });
+      const head = awake(peek);
+      vi.spyOn(b, "restartWorkRunning", "get").mockReturnValue(true);
+      tabStamp = undefined;
+      peek.reloadPlugins();
+      b.send("hello");
+      await waitFor("the head to be sent the message", () => head.sent.length === 1);
+      const notices = peek.records.filter((m: any) => m.role === "notice" && /tab tools/i.test(m.text));
+      expect(notices.map((m: any) => m.text)).toEqual(["Tab tools changed. They load when this bot's current work ends, or restart the bot to load them now."]);
+    });
   });
 
   describe("consumed (deliver) and ended (onExit)", () => {
