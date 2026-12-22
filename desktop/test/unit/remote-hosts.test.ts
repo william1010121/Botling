@@ -369,7 +369,7 @@ describe("remote v1 across two hosts", () => {
       chat: async (botId: string) => { reads.push(botId); return { messages: [], running: { turnId: `turn-${botId}`, messageId: `reply-${botId}` }, live: [] }; },
     });
     const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(made.dir), daemon });
-    // The scope checks, counted as they answer (no change notices here, so each one is for a running-text frame).
+    // The scope checks, counted as they answer (after the first notices below, each one is for a running-text frame).
     const sees = gateway.sees.bind(gateway);
     let asked = 0;
     let onAsked: (deviceId: string) => void = () => undefined;
@@ -383,10 +383,17 @@ describe("remote v1 across two hosts", () => {
     await until(() => relay.relay.allows(roomOfKey(config.roomKey), secret), { what: "the pairing code in the relay's allow list" });
     const paired = await pair(url, { v: 1, relayRoom: roomOfKey(config.roomKey), hostId: config.hostId, hostName: config.hostName, secret }, "phone");
     const got: string[] = [];
-    const conn = new HostConnection(paired, { url, onLive: (live) => got.push(`${live.botId}:${live.text}`) });
+    const noticed: string[][] = [];
+    const conn = new HostConnection(paired, { url, onLive: (live) => got.push(`${live.botId}:${live.text}`), onChanged: (bots) => { if (bots) noticed.push(bots); } });
     cleanups.push(() => conn.stop());
     conn.start();
     await until(() => conn.connState === "live", { timeout: 10_000, what: "device live" });
+    // A change notice names only bots the device sees.
+    daemon.changed(["OTHER"]);
+    daemon.changed(["SEEN"]);
+    await until(() => noticed.length > 0, { what: "a change notice" });
+    await conn.call("host.info");
+    expect(noticed).toEqual([["SEEN"]]);
     // Each step: the text grows, then an answer to a later call shows everything sent before it has arrived.
     const step = async (botId: string) => {
       await conn.call("host.info"); // the host has the watch
