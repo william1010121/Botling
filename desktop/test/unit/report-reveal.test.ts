@@ -106,16 +106,18 @@ it("shows a report's file in its folder (.md and .html, spaces and Chinese, a re
   const onDocument = (event: Event) => { if ((event.target as Element).closest("[data-url]")) linkClicks(); };
   document.addEventListener("click", onDocument);
 
+  // A script's click is never trusted: what Chromium says of the user's own press is stood in here.
+  const asUserPress = (target: Element) => vi.spyOn(window, "event", "get").mockReturnValue(Object.create(MouseEvent.prototype,
+    { type: { value: "click" }, isTrusted: { value: true }, target: { value: target }, metaKey: { value: false }, ctrlKey: { value: false } }) as Event);
   const press = async (record: { role: string; text: string }, trusted = true) => {
     const row = messageElement({ id: randomUUID(), stamp: null, avatar: null, choices: null, chosen: null, answer: null, open: false, display: null,
       attachments: null, replyTo: null, replyPreview: null, openable: false, ...record, previews: previewCards(record, true)!.map((card) => ({ name: "網頁預覽卡片", data: card })) } as MessageView, {});
     document.body.append(row);
     const button = row.querySelector<HTMLButtonElement>(".report-reveal")!;
-    // A script's click is never trusted: what Chromium says of the user's own press is stood in here.
-    if (trusted) vi.spyOn(window, "event", "get").mockReturnValue(Object.create(MouseEvent.prototype, { type: { value: "click" }, isTrusted: { value: true }, target: { value: button } }) as Event);
+    const stand = trusted ? asUserPress(button) : null;
     toShell.mockClear();
     button.click();
-    if (trusted) vi.mocked(Object.getOwnPropertyDescriptor(window, "event")!.get!).mockRestore();
+    stand?.mockRestore();
     expect(toShell).toHaveBeenCalledTimes(1);
     const message = toShell.mock.calls[0]![0] as FrameMessage;
     await act(async () => {
@@ -150,9 +152,10 @@ it("shows a report's file in its folder (.md and .html, spaces and Chinese, a re
     rmSync(files[0]!);
     const button = row.querySelector<HTMLButtonElement>(".report-reveal")!;
     document.body.append(row);
-    vi.spyOn(window, "event", "get").mockReturnValue(Object.create(MouseEvent.prototype, { type: { value: "click" }, isTrusted: { value: true }, target: { value: button } }) as Event);
+    const stand = asUserPress(button);
     toShell.mockClear();
     button.click();
+    stand.mockRestore();
     await act(async () => {
       window.dispatchEvent(new MessageEvent("message", { source: frame, origin: CHAT_ORIGIN, data: toShell.mock.calls[0]![0] }));
       await Promise.all(outcomes);
