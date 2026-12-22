@@ -21,7 +21,7 @@
 // per option, the recommended one marked); a tap picks, Send sends (a pick alone sends nothing); a bot's other questions
 // fold under "N more"; what is answered on the computer (approvals too) folds last. Chat: its home is the desktop's left
 // column (Main bot, Maintainer, Pinned, bots with questions or work, the rest under Idle (which folds), a search over all); a chat
-// is the desktop's (40 px faces, --user-bubble), its head the bot with its state. Progress: bots with running or stuck
+// is the desktop's (--user-bubble; no face on a line: the bot's is in the head, and a reply uses the full width), its head the bot with its state. Progress: bots with running or stuck
 // workers (or all), a row per worker with its last step, engine and time so far, finished ones folded. Tabs are icons
 // with counts. A host without the newer fields (question, options, pins, colours, engines, steps) still shows each part:
 // its question's text, the shape's own colour, no engine icon.
@@ -1924,7 +1924,7 @@ export class RemoteApp {
   /**
    * The chat's lines, then the messages still on their way. A line is touched only when what it shows changed, and one
    * whose words or state alone changed is changed in place (dom.ts `morph`), so a selection, an open fold and a chart's
-   * frame stay. The bot's face (its shape and colour, which may come with a later bot list) is swapped in place.
+   * frame stay.
    */
   private drawLines(chat: RemoteChat | null, bot: RemoteBot | undefined, host: HostState): void {
     const used = new Set<string>();
@@ -1957,7 +1957,7 @@ export class RemoteApp {
     // Until the reply has words (the step it is at is on the work pill).
     if (chat?.running && !chat.lines.some((line) => line.id === chat.running!.replyId && line.text)) {
       nodes.push(kept("\u0000running", "", "", () =>
-        h("div", { class: "line role-bot running" }, lineFace(bot),
+        h("div", { class: "line role-bot running" },
           h("div", { class: "bubble typing", role: "status", "aria-label": T.writing }, h("span", { class: "dots" }, h("i"), h("i"), h("i"))))));
     }
     for (const mine of this.outgoing(host.pairing.hostId, this.botId!, chat)) {
@@ -1968,11 +1968,6 @@ export class RemoteApp {
       nodes.push(kept(`\u0000out/${mine.key}`, sig, sig, () => this.outgoingView(mine, host)));
     }
     for (const id of [...this.drawn.keys()]) if (!used.has(id)) this.drawn.delete(id);
-    const look = faceKey(bot);
-    for (const node of nodes) {
-      const avatar = node.querySelector<HTMLElement>(":scope > .avatar");
-      if (avatar && avatar.dataset.look !== look) avatar.replaceWith(lineFace(bot));
-    }
     // Only what changed is moved: a line left in place keeps its chart frames loaded (a frame moved loads again).
     const list = this.el.lines;
     const keep = new Set<Node>(nodes);
@@ -2188,7 +2183,6 @@ export class RemoteApp {
     // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
     const cls = `line role-${line.role}${streaming}${line.renders?.length ? " has-renders" : ""}`;
     const bubble = h("div", { class: "bubble" }, ...body);
-    if (line.role === "bot") return h("div", { class: cls, "data-line": line.id }, lineFace(bot), bubble);
     return h("div", { class: cls, "data-line": line.id }, bubble);
   }
 
@@ -2334,14 +2328,6 @@ export class RemoteApp {
         item.unknown ? h("button", { class: "check", disabled: busy, onclick: () => { void this.forget(item); } }, T.forget) : null);
     }));
   }
-}
-
-/** What a chat line's face is drawn from (its shape and colour). */
-function faceKey(bot: RemoteBot | undefined): string { return `${bot?.avatar ?? ""}\u0000${bot?.color ?? ""}`; }
-
-/** A chat line's face, marked with what it was drawn from (swapped when that changes). */
-function lineFace(bot: RemoteBot | undefined): HTMLElement {
-  return h("span", { class: "avatar", "data-look": faceKey(bot) }, face(bot?.avatar ?? "", { color: bot?.color ?? null }));
 }
 
 /** A host's answer with what the page holds put back where only its hash came (null: one is not held: read again). */

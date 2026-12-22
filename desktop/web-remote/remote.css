@@ -217,8 +217,8 @@ summary::-webkit-details-marker { display: none; }
 .lines > * { flex: none; }
 .line { min-width: 0; border-radius: 18px; transition: background .4s; }
 .line .bubble { padding: 10px 14px; border-radius: 18px; background: var(--bubble); min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.6; transition: background .4s; }
-.line.role-bot { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 10px; align-items: start; }
-.line .avatar { width: 40px; height: 40px; margin-top: 6px; }
+/* No face beside a line (the chat's head has it): a reply starts at the gutter and uses the whole width; who speaks
+   shows by the user's lines, to the right and narrower. */
 .line.role-user { align-self: flex-end; max-width: 82%; }
 .line.role-user .bubble { background: var(--user-bubble); }
 .line.role-notice { align-self: center; }

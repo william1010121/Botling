@@ -1630,8 +1630,9 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
       expect(head.querySelector(".chat-who .bot-name")!.textContent).toBe("alpha");
       expect(head.querySelector(".chat-state")!.textContent).toMatch(/Writing/);
       expect(head.querySelector(".pill.wait")).not.toBeNull();
-      expect(getComputedStyle(root.querySelector("[data-line='b1'] .avatar")!).width).toBe("40px");
-      expect(root.querySelector("[data-line='u1'] .avatar")).toBeNull();
+      // No face on a line; the head's still shows the bot (awake: it works).
+      expect(root.querySelector(".lines .avatar")).toBeNull();
+      expect(head.querySelector(".chat-who .avatar svg")).not.toBeNull();
       expect(css).toMatch(/--user-bubble:\s*#2B2B31/);
       expect(css).toMatch(/\.line\.role-user \.bubble\s*\{[^}]*background:\s*var\(--user-bubble\)/);
       // The bot name goes back to the bot list.
