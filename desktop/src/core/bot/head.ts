@@ -95,7 +95,8 @@ export class BotHead {
         const drafts = (turn.drafts ??= new HtmlDrafts());
         const started = drafts.start();
         const output = await previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", live, workspace);
-        if (live() && drafts.preview(turn.messageId, args, started, { ...output.metadata, document: output.document })) this.host.emitSteps(turn);
+        // claude's own turn shows nothing until it ends, and may end with nothing for the user: no draft to come and go.
+        if (live() && turn.origin !== "background" && drafts.preview(turn.messageId, args, started, { ...output.metadata, document: output.document })) this.host.emitSteps(turn);
         return output;
       }
       const refs = turn.record?.htmlRenders ?? [];

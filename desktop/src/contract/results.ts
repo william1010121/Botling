@@ -100,7 +100,7 @@ export interface ChatSnapshot {
 /** The narrow chat read shares these fields with the full snapshot. */
 export const ChatMeta = z.object({
   running: RunningView.nullable(), live: z.array(StepView).max(500),
-  runs: z.array(RunningView.extend({ head: Engine.optional(), live: z.array(StepView).max(500) })),
+  runs: z.array(RunningView.extend({ head: Engine.optional(), live: z.array(StepView).max(500), drafts: z.array(HtmlDraftView).max(HTML_DRAFTS_LIMIT).optional() })),
   heads: HeadsView.nullable(),
   decorations: z.array(ChatDecoration).optional(), pluginData: z.record(PluginName, z.unknown()).optional(),
   pendingFiles: z.array(PendingFileView).optional(), routines: z.array(RoutineView).optional(),

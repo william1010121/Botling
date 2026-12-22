@@ -124,9 +124,9 @@ it("puts a successful preview on the running turn, writes nothing, and hands the
   expect(order).toEqual(["steps", "record"]);
 });
 
-it.each(["worker", "tidy"] as const)("draws no draft for a %s preview", async condition => {
+it.each(["worker", "tidy", "background"] as const)("draws no draft for a %s preview", async condition => {
   vi.mocked(previewChatHtml).mockResolvedValue({ document: "d", metadata: { contentHeight: 1, pageErrors: [] } } as never);
-  const { turn, call, emitSteps } = running(condition === "tidy" ? "tidy" : "user");
+  const { turn, call, emitSteps } = running(condition === "worker" ? "user" : condition);
   await call("html_preview", { html }, condition === "worker" ? "worker" : "coordinator").catch(() => undefined);
   expect(turn.drafts?.view() ?? []).toEqual([]);
   expect(emitSteps).not.toHaveBeenCalled();

@@ -305,8 +305,7 @@ export class CoreCommands {
       }
       case "chat.react": return this.host.bot(cmd.botId).react(cmd.messageId, cmd.emoji, cmd.present);
       case "chat.history": return this.host.bot(cmd.botId).history(cmd.before, cmd.bytes, cmd.until);
-      case "chat.htmlRender":
-        {
+      case "chat.htmlRender": {
         const bot = this.host.bot(cmd.botId);
         return { html: bot.views.htmlDraft(cmd.messageId, cmd.renderId) ?? readHtmlRender(bot.store.directory, cmd.messageId, cmd.renderId) };
       }

@@ -187,18 +187,25 @@ function showHtml(drawn: Drawn, render: Renderer, html: string | null): void {
 /** How long a new version's frame keeps reporting its size before it takes the old one's place, and the longest wait. */
 const SWAP_SETTLE = 250;
 const SWAP_LIMIT = 3_000;
+/** How long the old frame stays, unseen, after the new one took its place. */
+const SWAP_OVERLAP = 100;
 
 /** A new document for a card on screen: drawn unseen behind the shown one, which stays until the new one has a size. */
 function swapDocument(drawn: Drawn, render: Renderer, html: string | null): void {
   const { card, key, ref } = drawn;
-  card.querySelector(":scope > .html-draft-next")?.remove();
-  const old = card.querySelector<HTMLElement>(":scope > .component");
   const made = cardFrame(render, key, ref.title, html);
   if (!made) return;
   drawn.html = html;
   const { component } = made;
   const frame = made.frame as ComponentFrame;
-  component.querySelector(".component-side")?.remove();
+  // The card keeps one report button, also when a version still waiting unseen is dropped for a newer one.
+  const side = card.querySelector(".component-side");
+  if (side) {
+    component.querySelector(".component-side")?.remove();
+    component.append(side);
+  }
+  for (const waiting of card.querySelectorAll(":scope > .html-draft-next")) waiting.remove();
+  const old = card.querySelector<HTMLElement>(":scope > .component");
   // Nothing to keep on screen yet: the new one simply takes its place under the skeleton.
   if (!old || card.hasAttribute("aria-busy")) {
     frame.style.height = "0px";
@@ -206,11 +213,8 @@ function swapDocument(drawn: Drawn, render: Renderer, html: string | null): void
     else card.append(component);
     return;
   }
-  const side = old.querySelector(".component-side");
-  if (side) component.append(side);
   component.classList.add("html-draft-next");
   old.after(component);
-  let height = 0;
   let settle: ReturnType<typeof setTimeout> | undefined;
   const swap = () => {
     clearTimeout(settle);
@@ -218,14 +222,16 @@ function swapDocument(drawn: Drawn, render: Renderer, html: string | null): void
     frame.ccbSizing = undefined;
     if (!component.isConnected) return;
     const before = card.getBoundingClientRect();
-    old.remove();
+    // The old frame's picture goes the moment it leaves the page, a picture before the new one shows: it fades from sight first.
+    old.classList.add("html-draft-next");
     component.classList.remove("html-draft-next");
-    if (height) frame.style.height = `${height}px`;
+    setTimeout(() => old.remove(), SWAP_OVERLAP);
     keepReading(card, before, card.getBoundingClientRect().height);
   };
   const limit = setTimeout(swap, SWAP_LIMIT);
-  frame.ccbSizing = (next) => {
-    height = next;
+  frame.ccbSizing = (height) => {
+    // As tall as it will be while it waits, so it is painted at that size when it shows.
+    frame.style.height = `${height}px`;
     settle ??= setTimeout(swap, SWAP_SETTLE);
   };
 }
@@ -258,6 +264,8 @@ export function htmlRenderCard(botId: string, messageId: string, ref: Ref): HTML
   if (!render) { card.textContent = ref.title; return card; }
   const drawn: Drawn = { card, key, botId, messageId, ref };
   if (slot) {
+    // Cards drawn and gone since (another chat, an ended turn) are let go, with their frames and documents.
+    for (const [other, gone] of slotted) if (gone.html !== undefined && !gone.card.isConnected) slotted.delete(other);
     const held = slotted.get(key);
     if (!held?.card.isConnected) slotted.set(key, drawn);
     else if (held.ref.id !== ref.id || !!held.ref.draft !== !!ref.draft) {

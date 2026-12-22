@@ -239,8 +239,9 @@
 /* A card from html_preview, still being checked: a faint eye in the corner, no words. */
 .chat-html-render > .html-draft-mark { position: absolute; top: 2px; right: 2px; z-index: 1; display: flex; color: var(--muted); opacity: .5; }
 .chat-html-render:has(> .html-draft-mark) .component-side { display: none; }
-/* A new version draws unseen over the shown one until it has a size. */
-.chat-html-render > .component.html-draft-next { position: absolute; inset: 0 0 auto; visibility: hidden; pointer-events: none; }
+/* A new version draws unseen over the shown one until it has a size. Not visibility: hidden (Chromium draws no
+   frame under it, so it never says its size) and not opacity: 0 (it is not painted ahead, so the swap shows one blank picture). */
+.chat-html-render > .component.html-draft-next { position: absolute; inset: 0 0 auto; opacity: .01; pointer-events: none; }
 .chat-html-render[aria-busy] > .component { position: absolute; inset: 0 0 auto; opacity: 0; pointer-events: none; }
 .chat-html-render[aria-busy] > .md-plot-actions { visibility: hidden; }
 .chat-html-render > .md-plot-skeleton { height: auto; margin: 0; position: absolute; inset: 10px 0; }

@@ -87,9 +87,28 @@ it("draws a changed version behind the shown one and swaps once it has a size", 
   const [shown, next] = page.frames();
   expect(shown).toBe(old);
   size(next!, 340);
-  await vi.advanceTimersByTimeAsync(300);
+  await vi.advanceTimersByTimeAsync(260);
+  // The old frame leaves the page only after the new one shows (its picture would go a moment too soon).
+  expect(page.frames()).toEqual([old, next]);
+  expect(old!.closest(".html-draft-next")).not.toBeNull();
+  expect(next!.closest(".html-draft-next")).toBeNull();
+  await vi.advanceTimersByTimeAsync(150);
   expect(page.frames()).toEqual([next]);
   expect(next!.style.height).toBe("340px");
+});
+
+it("keeps the report button when a newer version replaces one still waiting unseen, or one not sized yet", async () => {
+  for (const sized of [true, false]) {
+    const page = chat();
+    await settled();
+    if (sized) size(page.frames()[0]!, 300);
+    await page.redraw([{ ...draft, id: "c".repeat(64) }]);
+    await page.redraw([draft]);
+    await page.redraw([final]);
+    expect(page.cards()[0]!.querySelectorAll(".component-side")).toHaveLength(1);
+    expect(page.cards()[0]!.querySelector(".md-plot-actions > .component-side")).not.toBeNull();
+    document.body.replaceChildren();
+  }
 });
 
 it("keeps two drafts apart and drops the one that is gone", async () => {
