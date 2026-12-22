@@ -84,8 +84,8 @@ export interface DaemonPort {
   follow(botId: string): void;
   /** The desktop's left column look (settings.json, read only): pinned bot ids, and each bot's settled face colour. */
   look(): Promise<DaemonLook>;
-  /** These lines of a bot's chat, as botlingd holds them now (read only; follows nothing). */
-  lines(botId: string, ids: string[]): Promise<MessageView[]>;
+  /** The lines of a bot's chat that botlingd holds now, its recent ones (read only; follows nothing). */
+  lines(botId: string): Promise<MessageView[]>;
   /** A worker's last step's title (read only); null: none yet. */
   lastStep(botId: string, workerId: string): Promise<string | null>;
   /** The newest line a person or the bot said in a bot's chat (read only; follows nothing); null: none. */
@@ -94,8 +94,12 @@ export interface DaemonPort {
 
 export interface DaemonLook { pinned: string[]; colors: Record<string, { avatar: string; color: string }> }
 
-/** Bots whose waiting questions' lines one bot list reads at most (the rest on a later list). */
+/** Bots whose chat one bot list reads at most for their waiting questions (the rest on a later list). */
 const QUESTION_READS = 12;
+/** A question asked longer ago than this is an earlier one (the page's rule, web-remote/src/app.ts `isEarlier`). */
+const EARLIER_MS = 7 * 24 * 60 * 60_000;
+/** A chat read for "the user wrote after" is not read again sooner than this (ms): a working bot's chat always has something newer. */
+const WROTE_TTL_MS = 10_000;
 /** Running workers whose last step one bot list reads at most (newest first). */
 const STEP_READS = 12;
 /** A worker's last step read is used again for this long (ms): bot lists come up to once a second per device. */
@@ -140,6 +144,13 @@ export class RemoteGateway {
   private readonly liveLines: LiveLines;
   /** Waiting questions' lines read so far, by bot and line (null: not among the lines botlingd holds); only open ones kept. */
   private readonly asked = new Map<string, Asked | null>();
+  /**
+   * Per bot with waiting questions, from its chat as last read: when the user last wrote (null: not among the lines
+   * held), the chat time it was read at (`lastActivity`: anything newer reads it again, `WROTE_TTL_MS` apart), when it
+   * was read and the read's turn.
+   */
+  private readonly wrote = new Map<string, { seen: string; userAt: number | null; at: number; turn: number }>();
+  private chatReads = 0;
   /** Running workers' last steps read so far, by `<botId>/<workerId>`, with when; only running ones kept. */
   private readonly steps = new Map<string, { at: number; step: string | null }>();
   /** Idle bots' last sentences, by bot, with the chat time they were read at. */
@@ -329,8 +340,11 @@ export class RemoteGateway {
     ]);
     const ids = new Set(bots.map((bot) => bot.id));
     const items = waiting.items.filter((item) => ids.has(item.botId)).slice(0, 100);
-    const asking = new Set(waiting.items.map((item) => item.botId));
-    const [asked, steps, said] = await Promise.all([this.readAsked(waiting, items), this.readSteps(bots), this.readSaid(bots, asking)]);
+    const [asked, steps] = await Promise.all([this.readAsked(waiting, items, bots), this.readSteps(bots)]);
+    // A bot with only earlier questions is shown as an ordinary one, so it has its last sentence too.
+    const now = (this.options.now ?? Date.now)();
+    const asking = new Set(waiting.items.filter((item) => !this.repliedTo(item) && !(item.at && now - Date.parse(item.at) > EARLIER_MS)).map((item) => item.botId));
+    const said = await this.readSaid(bots, asking);
     const list = fitBotList({
       hostId: this.options.hostId, rev: this.rev,
       bots: bots.map((bot) => {
@@ -339,7 +353,7 @@ export class RemoteGateway {
         return last ? { ...view, last } : view;
       }),
       waiting: items.map((item): RemoteWaiting => {
-        const base = { botId: item.botId, messageId: item.messageId, text: item.text.slice(0, 400), at: item.at ?? null };
+        const base = { botId: item.botId, messageId: item.messageId, text: item.text.slice(0, 400), at: item.at ?? null, ...(this.repliedTo(item) ? { replied: true as const } : {}) };
         const line = item.messageId === null ? undefined : asked.get(askedKey(item.botId, item.messageId));
         if (!line) return { ...base, answerable: item.messageId !== null };
         if (!line.answerable) return { ...base, answerable: false };
@@ -356,31 +370,49 @@ export class RemoteGateway {
   }
 
   /**
-   * The lines of these waiting questions (one chat read per bot, at most `QUESTION_READS` bots a list, none followed),
-   * kept while the question waits: a line's question and options do not change once asked. A failed read is asked again
-   * on a later list.
+   * The lines of these waiting questions, and when the user last wrote in their chats: one chat read per bot, at most
+   * `QUESTION_READS` bots a list (those read longest ago first), none followed. A line's question and options are kept
+   * while it waits (they do not change once asked). "The user wrote after" does change: a chat with a question not yet
+   * written after is read again once something newer is in it (at most once per `WROTE_TTL_MS`, however busy the bot).
+   * A failed read is asked again on a later list.
    */
-  private async readAsked(waiting: WaitingView, items: WaitingView["items"]): Promise<Map<string, Asked | null>> {
+  private async readAsked(waiting: WaitingView, items: WaitingView["items"], bots: BotView[]): Promise<Map<string, Asked | null>> {
     const open = new Set(waiting.items.flatMap((item) => item.messageId === null ? [] : [askedKey(item.botId, item.messageId)]));
     for (const key of [...this.asked.keys()]) if (!open.has(key)) this.asked.delete(key);
-    const missing = new Map<string, string[]>();
+    const asking = new Set(waiting.items.map((item) => item.botId));
+    for (const botId of [...this.wrote.keys()]) if (!asking.has(botId)) this.wrote.delete(botId);
+    const latest = new Map(bots.map((bot) => [bot.id, bot.lastActivity ?? ""]));
+    const now = (this.options.now ?? Date.now)();
+    const wanted = new Map<string, string[]>();
     for (const item of items) {
-      if (item.messageId === null || this.asked.has(askedKey(item.botId, item.messageId))) continue;
-      if (!missing.has(item.botId) && missing.size >= QUESTION_READS) continue;
-      missing.set(item.botId, [...(missing.get(item.botId) ?? []), item.messageId]);
+      if (item.messageId === null) continue;
+      const missing = !this.asked.has(askedKey(item.botId, item.messageId));
+      const read = this.wrote.get(item.botId);
+      const stale = !!item.at && !this.repliedTo(item) && (!read || (read.seen !== latest.get(item.botId) && now - read.at >= WROTE_TTL_MS));
+      if (missing || stale) wanted.set(item.botId, [...(wanted.get(item.botId) ?? []), ...(missing ? [item.messageId] : [])]);
     }
-    await Promise.all([...missing].map(async ([botId, wanted]) => {
+    const turn = (botId: string) => this.wrote.get(botId)?.turn ?? 0;
+    await Promise.all([...wanted].sort(([a], [b]) => turn(a) - turn(b)).slice(0, QUESTION_READS).map(async ([botId, ids]) => {
       try {
-        const lines = await this.options.daemon.lines(botId, wanted);
-        for (const id of wanted) {
+        const lines = await this.options.daemon.lines(botId);
+        for (const id of ids) {
           const line = lines.find((message) => message.id === id);
           this.asked.set(askedKey(botId, id), line ? askedOf(line) : null);
         }
+        // Once written it stays written, also when later lines push those words out of what botlingd holds.
+        const at = Math.max(userWroteAt(lines) ?? -Infinity, this.wrote.get(botId)?.userAt ?? -Infinity);
+        this.wrote.set(botId, { seen: latest.get(botId) ?? "", userAt: Number.isFinite(at) ? at : null, at: now, turn: ++this.chatReads });
       } catch (error) {
         this.options.log?.(`remote: reading ${botId.slice(0, 80)}'s questions failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     }));
     return this.asked;
+  }
+
+  /** Whether the user wrote in that chat after this question was asked; false when it is not known. */
+  private repliedTo(item: WaitingView["items"][number]): boolean {
+    const userAt = this.wrote.get(item.botId)?.userAt;
+    return item.messageId !== null && !!item.at && typeof userAt === "number" && userAt > Date.parse(item.at);
   }
 
   /**
@@ -414,7 +446,7 @@ export class RemoteGateway {
    * only once a bot's chat has something newer; at most `LAST_READS` reads a list.
    */
   private async readSaid(bots: BotView[], asking: ReadonlySet<string>): Promise<Map<string, string>> {
-    const idle = bots.filter((bot) => !bot.working && !asking.has(bot.id) && bot.lastActivity && !bot.subagentRows.some((row) => row.status === "running"));
+    const idle = bots.filter((bot) => !bot.working && !asking.has(bot.id) && bot.lastActivity && !shownRows(bot.subagentRows).some((row) => row.status === "running"));
     const stale = idle.filter((bot) => this.said.get(bot.id)?.at !== bot.lastActivity)
       .sort((a, b) => b.lastActivity!.localeCompare(a.lastActivity!)).slice(0, LAST_READS);
     await Promise.all(stale.map(async (bot) => {
@@ -610,8 +642,12 @@ function fitBotList(list: RemoteBotList): RemoteBotList {
   return list;
 }
 
-/** At most 30 worker rows, in their order (oldest first): every running one, then the newest finished ones. */
-function shownRows(rows: BotView["subagentRows"]): BotView["subagentRows"] {
+/**
+ * A bot's workers, at most 30, in their order (oldest first): every running one, then the newest finished ones. A child
+ * chat's row is not a worker (always "running"; renderer/worker-panel.ts `workerRowsOf` drops it too).
+ */
+function shownRows(all: BotView["subagentRows"]): BotView["subagentRows"] {
+  const rows = all.filter((row) => !row.subBot);
   const keep = new Set([...rows.filter((row) => row.status === "running"), ...rows.filter((row) => row.status !== "running").reverse()].slice(0, 30));
   return rows.filter((row) => keep.has(row));
 }
@@ -643,6 +679,16 @@ export function lastSentence(text: string): string | null {
   if (!sentence) return null;
   const chars = Array.from(sentence);
   return chars.length > LAST_CHARS ? `${chars.slice(0, LAST_CHARS - 1).join("")}…` : sentence;
+}
+
+/**
+ * When the user last wrote among these lines (ms), or null: their own words only. Not a plugin's (`via`), not words
+ * still waiting to be sent or that failed; app notes, other bots' lines and worker reports have other roles.
+ */
+function userWroteAt(lines: MessageView[]): number | null {
+  const times = lines.filter((line) => line.role === "user" && !line.via && !line.queued && line.state !== "failed")
+    .map((line) => Date.parse(line.time)).filter((time) => !Number.isNaN(time));
+  return times.length ? Math.max(...times) : null;
 }
 
 const askedKey = (botId: string, messageId: string): string => `${botId}\u0000${messageId}`;

@@ -161,10 +161,8 @@ export class DaemonLink implements DaemonPort {
   }
 
   /** Not followed: reading a waiting question's options must not push a device's open chat out of the followed few. */
-  async lines(botId: string, ids: string[]): Promise<MessageView[]> {
-    const chat = await this.read({ type: "chat.open", botId }) as ChatSnapshot;
-    const wanted = new Set(ids);
-    return chat.messages.filter((message) => wanted.has(message.id));
+  async lines(botId: string): Promise<MessageView[]> {
+    return (await this.read({ type: "chat.open", botId }) as ChatSnapshot).messages;
   }
 
   /** Not followed, like `lines`. */

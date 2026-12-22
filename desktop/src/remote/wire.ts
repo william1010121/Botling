@@ -162,6 +162,8 @@ export interface RemoteBot {
 export interface RemoteBotList { hostId: string; rev: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; cut?: true }
 export interface RemoteWaiting {
   botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean;
+  /** The user wrote in this chat after it was asked (the page files it under earlier questions); absent: no, or not known. */
+  replied?: true;
   /** The question itself (the asking line's last paragraph, ≤ 400 chars), when the line was read. */
   question?: string;
   /** An ordinary choice's options (answered with `chat.choose`). */

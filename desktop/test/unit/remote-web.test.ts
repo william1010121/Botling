@@ -1429,6 +1429,129 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
   });
   const listOf = (bots: unknown[], waiting: unknown[]) => (op: string): CallResult | null => op === "bots.list" ? { ok: true, result: { bots, waiting } } : null;
 
+  it("counts waiting questions in orange badges, apart from unread", async () => {
+    const { app, root } = mount(undefined, { auto: () => listOf([bot("B1", "alpha", { unread: 3 }), bot("B2", "beta", { unread: 2 })], [ask()]) });
+    await app.loadHost(app.hosts.get("H1")!);
+    app.tab = "chat";
+    app.render();
+    expect(root.querySelector(".pick [data-bot='B1'] .badge")!.className).toBe("badge waiting");
+    expect(root.querySelector(".pick [data-bot='B2'] .badge")!.className).toBe("badge");
+    expect(root.querySelector(".tabs .badge")!.className).toBe("badge waiting");
+    expect(css).toContain(".badge.waiting { background: var(--orange); color: var(--on-orange); }");
+  });
+
+  const NOW = Date.parse("2026-12-22T12:00:00.000Z");
+  const WEEK = 7 * 24 * 60 * 60_000;
+  const ago = (ms: number) => new Date(NOW - ms).toISOString();
+  const open = async (bots: unknown[], waiting: unknown[]) => {
+    const rig = mount(undefined, { now: () => NOW, auto: () => listOf(bots, waiting) });
+    await rig.app.loadHost(rig.app.hosts.get("H1")!);
+    return rig;
+  };
+  const texts = (root: ParentNode, selector: string) => [...root.querySelectorAll(selector)].map((el) => el.textContent);
+  const show = (app: RemoteApp, tab: "waiting" | "chat" | "progress") => { app.tab = tab; app.render(); };
+
+  it("counts only current questions, everywhere; earlier ones are in one closed fold", async () => {
+    const { app, root } = await open(
+      [bot("B1", "alpha", { unread: 4 }), bot("B2", "beta")],
+      [
+        ask({ messageId: "old", question: "Old one?", at: ago(WEEK + 1) }),
+        ask({ messageId: "replied", question: "Replied one?", at: ago(60_000), replied: true }),
+        ask({ botId: "B2", messageId: "edge", question: "Week old?", at: ago(WEEK) }),
+        ask({ botId: "B2", messageId: "unknown", question: "No time?", at: null }),
+        ask({ botId: "B2", messageId: "desk", question: "On the computer?", at: ago(1_000), answerable: false }),
+      ]);
+    // The boundary: exactly 7 days is current, a millisecond more is earlier; an unknown time is current.
+    expect(texts(root, ".pane-waiting > .waiting-host .ask-q")).toEqual(["Week old?", "No time?"]);
+    expect(root.querySelector(".pane-waiting .list-head span")!.textContent).toBe("2 questions · 1 bots");
+    expect(root.querySelector(".tabs .badge")!.textContent).toBe("2");
+    const fold = root.querySelector<HTMLDetailsElement>(".earlier-fold")!;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary")!.textContent).toBe("Earlier questions2");
+    expect(texts(fold, ".ask-q")).toEqual(["Replied one?", "Old one?"]);
+    expect(texts(root, ".host-menu .badge")).toEqual(["2"]);
+    show(app, "chat");
+    const row = (id: string) => root.querySelector(`.pick [data-bot='${id}']`)!;
+    expect(row("B1").querySelector(".preview.ask-line")).toBeNull();
+    expect(row("B1").querySelector(".badge")!.className).toBe("badge");
+    expect(row("B1").querySelector(".badge")!.textContent).toBe("4");
+    // Its row keeps counting what needs you on the computer.
+    expect(row("B2").querySelector(".badge.waiting")!.textContent).toBe("3");
+    show(app, "progress");
+    app.progressAll = true;
+    app.render();
+    expect(texts(root, ".pcard .pill.wait")).toHaveLength(1);
+  });
+
+  it("keeps search and sort working in the fold", async () => {
+    const { app, root } = await open([bot("B1", "alpha")], [
+      ask({ messageId: "a", question: "Apples?", at: ago(WEEK + 2_000) }),
+      ask({ messageId: "b", question: "Bananas?", at: ago(WEEK + 1_000) }),
+    ]);
+    expect(texts(root, ".earlier-fold .ask-q")).toEqual(["Bananas?", "Apples?"]);
+    expect(root.querySelector(".tabs .badge")).toBeNull();
+    const sort = root.querySelector<HTMLSelectElement>(".pane-waiting .sel")!;
+    sort.value = "oldest";
+    sort.dispatchEvent(new Event("change"));
+    expect(texts(root, ".earlier-fold .ask-q")).toEqual(["Apples?", "Bananas?"]);
+    const search = app as unknown as { query: string };
+    search.query = "banana";
+    app.render();
+    expect(texts(root, ".earlier-fold .ask-q")).toEqual(["Bananas?"]);
+    expect(root.querySelector(".earlier-fold .fold-count")!.textContent).toBe("1");
+  });
+
+  it("answers an earlier question from inside the fold", async () => {
+    const { root, host } = await open([bot("B1", "alpha")], [ask({ replied: true })]);
+    const card = () => root.querySelector<HTMLElement>(".earlier-fold .ask")!;
+    const fold = root.querySelector<HTMLDetailsElement>(".earlier-fold")!;
+    fold.querySelector<HTMLElement>("summary")!.click();
+    card().querySelector<HTMLButtonElement>(".choice")!.click();
+    // The pick redraws the card; the fold the user opened stays open.
+    expect(root.querySelector<HTMLDetailsElement>(".earlier-fold")!.open).toBe(true);
+    card().querySelector<HTMLButtonElement>(".answer")!.click();
+    await flush();
+    expect(host().ops("chat.choose").map((item) => [item.args.messageId, item.args.index])).toEqual([["q1", 0]]);
+  });
+
+  it("leaves earlier questions out of the chat head's count", async () => {
+    const options = [{ label: "Red", detail: null, recommended: false }];
+    const asks = (id: string, age: number) => ({ id, role: "bot", text: `${id}?`, time: ago(age), state: "done", cut: false, answerable: true, choices: options, chosen: null });
+    const said = { id: "u1", role: "user", text: "later words", time: ago(3_000), state: "done", cut: false };
+    // Unlisted: `stale` is over 7 days old, `before` has the user's words after it; `replied` is listed as written after.
+    const lines = [asks("stale", WEEK + 1), asks("before", 5_000), said, asks("replied", 2_000), asks("now", 1_000)];
+    const listed = [ask({ messageId: "replied", at: ago(2_000), replied: true }), ask({ messageId: "now", at: ago(1_000) })];
+    const pill = async (chatLines: unknown[], waiting: unknown[]) => {
+      document.body.replaceChildren();
+      const rig = mount(undefined, {
+        now: () => NOW,
+        auto: () => (op: string) => op === "chat.read" ? { ok: true, result: { botId: "B1", lines: chatLines, more: false, running: null } } : listOf([bot("B1", "alpha")], waiting)(op),
+      });
+      await rig.app.loadHost(rig.app.hosts.get("H1")!);
+      rig.app.openChat("B1");
+      await flush();
+      return rig.root.querySelector(".top .pill.wait")?.textContent ?? null;
+    };
+    expect(await pill(lines, listed)).toBe("1");
+    expect(await pill(lines.slice(0, 4), listed.slice(0, 1))).toBeNull();
+  });
+
+  it("with an older host (no `replied`) files by age alone", async () => {
+    const { root } = await open([bot("B1", "alpha")], [ask({ at: ago(1_000) }), ask({ messageId: "q2", at: ago(WEEK + 1) })]);
+    expect(root.querySelector(".tabs .badge")!.textContent).toBe("1");
+    expect(root.querySelector(".earlier-fold .fold-count")!.textContent).toBe("1");
+  });
+
+  it("shows no heading marks in a card's question or a group's", async () => {
+    const group = ask({ messageId: "q2", choices: undefined, question: "### Decide\nWhen to update?", questions: [{ question: "## Colour?", options: [{ label: "Red", detail: null, recommended: false }] }] });
+    const { app, root } = mount(undefined, { auto: () => listOf([bot("B1", "alpha")], [group]) });
+    await app.loadHost(app.hosts.get("H1")!);
+    const card = root.querySelector(".pane-waiting .ask")!;
+    expect(card.querySelector(".ask-q")!.textContent).toBe("DecideWhen to update?");
+    expect(card.querySelector(".q")!.textContent).toBe("Colour?");
+    expect(card.textContent).not.toContain("#");
+  });
+
   it("a waiting card shows the question and one button per option, the recommended one marked; a tap picks, Send sends once, then it says sent; a bot's other questions fold", async () => {
     const { app, root, host } = mount(undefined, { auto: () => listOf([bot("B1", "alpha")], [ask({ at: "2026-12-16T09:00:00.000Z" }), ask({ messageId: "q2", question: "And then?", at: "2026-12-16T08:00:00.000Z" })]) });
     await app.loadHost(app.hosts.get("H1")!);
@@ -2258,6 +2381,6 @@ describe("remote v1 page: the phone's screens", () => {
     expect(row("B2").querySelector(".preview.doing-line")!.textContent).toBe("Editing composer");
     expect(row("B3").querySelector(".preview")!.textContent).toBe("All done.");
     expect(row("B3").querySelector(".bot-time")!.textContent).toBe("Yesterday");
-    expect(row("B3").querySelector(".badge.muted")!.textContent).toBe("2");
+    expect(row("B3").querySelector(".badge:not(.waiting)")!.textContent).toBe("2");
   });
 });
