@@ -89,7 +89,7 @@ export function SatellitesSettings({ client, lang }: { client: SatellitesClient;
                   <div className={`settings-hint satellite-line tone-${line.tone}`} role={line.tone === "error" ? "alert" : "status"}>{line.text}</div>
                   {line.command && <div className="satellite-command"><code>{line.command}</code>
                     <button type="button" className="satellite-icon-button" title={t(lang, "Copy the command", "複製指令")} aria-label={t(lang, "Copy the command", "複製指令")}
-                      onClick={() => void navigator.clipboard?.writeText(line.command!)}><Icon name="doc" size={12} /></button></div>}
+                      onClick={() => void navigator.clipboard?.writeText(line.command!)}><Icon name="copy" size={12} /></button></div>}
                   {satellite.folders.length > 0 && <div className="settings-hint satellite-folders" title={t(lang, "Allowed folders", "允許的資料夾")}>
                     {satellite.folders.map((folder) => <span key={folder.id}><b>{folder.label}</b> {folder.path}</span>)}</div>}
                   {rowProblem[satellite.id] && <div className="settings-hint satellite-line tone-error" role="alert">{rowProblem[satellite.id]}</div>}
