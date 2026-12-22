@@ -67,7 +67,7 @@ export interface RemoteBot {
 }
 export interface RemoteWaiting { botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean; question?: string; choices?: RemoteChoice[]; questions?: Array<{ question: string; options: RemoteChoice[] }> }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
-export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; renders?: RenderRef[] }
+export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; renders?: RenderRef[]; attachments?: Array<{ name: string; kind: string }> }
 export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
 /** A bot list or chat as the host answered it: an entry may be only the hash of one the page holds. */
 type Same = { h: string; same?: true };
