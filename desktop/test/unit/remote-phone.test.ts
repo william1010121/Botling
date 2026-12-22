@@ -1,0 +1,160 @@
+// What the phone screens added to remote v1's gateway (docs/remote-v1.md): `turn.stop` stops only the named reply of a
+// bot in scope, only while it is the one running, once per key; `chat.answer` with the user's own words goes through the
+// question's once-per-line lock and never answers an approval; an idle bot's row carries its last sentence, read only
+// for bots in scope, again only once something newer was said, and first to go when the list overflows a frame.
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { DeviceStore, sha256hex, type DeviceScope } from "../../src/remote/devices";
+import { lastSentence, RemoteGateway, type CallResult } from "../../src/remote/gateway";
+import { Journal } from "../../src/remote/journal";
+import { MAX_D_BYTES, REMOTE_OPS, type ActionReceipt, type RemoteBotList, type RemoteChat } from "../../src/remote/wire";
+import { FakeDaemon, fakeBot, line } from "../remote-fakes";
+
+const option = (label: string) => ({ label, detail: null, recommended: false, action: null });
+
+function setup(scope: DeviceScope = { bots: "*", project: null }) {
+  const dir = mkdtempSync(join(tmpdir(), "remote-phone-"));
+  const devices = new DeviceStore(dir);
+  const offer = devices.createOffer(scope);
+  const device = devices.completePairing(sha256hex(offer.secret), "phone", "t".repeat(43))!;
+  const daemon = new FakeDaemon();
+  daemon.bots_ = [fakeBot("B1", "alpha"), fakeBot("B2", "beta", { folder: "/other/beta" })];
+  daemon.chats.set("B1", [
+    line("q1", "Which way?", { choices: [option("Fast"), option("Slow")], chosen: null }),
+    line("a1", "Run tool?", { choices: [{ ...option("Allow"), action: "allowOnce" }], approval: { tool: "Bash", expires: null } }),
+    line("g1", "Two things", { questions: [{ question: "Colour?", multiple: false, options: [option("Red")] }, { question: "Size?", multiple: false, options: [option("S")] }] }),
+  ]);
+  const journal = new Journal(dir);
+  const gateway = new RemoteGateway({ hostId: "H1", hostName: "Mac", devices, journal, daemon });
+  const call = (op: string, args: Record<string, unknown>) => gateway.call(device.id, op, args);
+  return { dir, devices, device, daemon, journal, gateway, call };
+}
+
+const value = <T>(answer: CallResult): T => {
+  if (!answer.ok) throw new Error(`call failed: ${answer.error.code} ${answer.error.message}`);
+  return answer.result as T;
+};
+const turn = (turnId: string) => ({ turnId, messageId: `reply-${turnId}`, startedAt: 0 }) as never;
+
+describe("remote turn.stop", () => {
+  it("stops the named reply while it runs, once per key", async () => {
+    const { call, daemon } = setup();
+    daemon.running_.set("B1", turn("T1"));
+    expect(REMOTE_OPS).toContain("turn.stop");
+    const [first, second] = await Promise.all([
+      call("turn.stop", { botId: "B1", turnId: "T1", key: "stop-key-001" }),
+      call("turn.stop", { botId: "B1", turnId: "T1", key: "stop-key-001" }),
+    ]);
+    expect(value<ActionReceipt>(first).state).toBe("done");
+    expect(value<ActionReceipt>(second).state).toBe("done");
+    expect(value<ActionReceipt>(await call("turn.stop", { botId: "B1", turnId: "T1", key: "stop-key-001" })).state).toBe("done");
+    expect(daemon.actions).toEqual([{ op: "turn.stop", botId: "B1", args: { turnId: "T1" } }]);
+  });
+
+  it("never stops a newer reply: a tap for an ended turn is `finished`, for good", async () => {
+    const { call, daemon } = setup();
+    daemon.running_.set("B1", turn("T2"));
+    const refused = { ok: false, error: { code: "finished" } };
+    expect(await call("turn.stop", { botId: "B1", turnId: "T1", key: "stop-old-001" })).toMatchObject(refused);
+    daemon.running_.delete("B1");
+    expect(await call("turn.stop", { botId: "B1", turnId: "T2", key: "stop-late-01" })).toMatchObject(refused);
+    // The refusal is that key's outcome even if the chat later shows that turn id again.
+    daemon.running_.set("B1", turn("T1"));
+    expect(await call("turn.stop", { botId: "B1", turnId: "T1", key: "stop-old-001" })).toMatchObject(refused);
+    expect(daemon.actions).toEqual([]);
+  });
+
+  it("refuses a bot out of scope, a revoked device and a call without a turn", async () => {
+    const { call, daemon, devices, device } = setup({ bots: ["B1"], project: null });
+    daemon.running_.set("B1", turn("T1"));
+    daemon.running_.set("B2", turn("T1"));
+    expect(await call("turn.stop", { botId: "B2", turnId: "T1", key: "stop-scope-1" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await call("turn.stop", { botId: "B1", key: "stop-bare-01" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    devices.revoke(device.id);
+    expect(await call("turn.stop", { botId: "B1", turnId: "T1", key: "stop-gone-01" })).toMatchObject({ ok: false, error: { code: "revoked" } });
+    expect(daemon.actions).toEqual([]);
+  });
+
+  it("says when the running reply began", async () => {
+    const { call, daemon } = setup();
+    daemon.chats.get("B1")!.push(line("reply-T1", "Working", { time: "2026-12-22T01:02:03.000Z", state: "streaming" }));
+    daemon.running_.set("B1", turn("T1"));
+    expect(value<RemoteChat>(await call("chat.read", { botId: "B1" })).running).toMatchObject({ turnId: "T1", since: "2026-12-22T01:02:03.000Z" });
+  });
+});
+
+describe("remote chat.answer with words", () => {
+  it("records words as the question's answer and locks the line against any other key", async () => {
+    const { call, daemon } = setup();
+    const both = await Promise.all([
+      call("chat.answer", { botId: "B1", messageId: "q1", text: "Neither, wait", key: "words-key-a1" }),
+      call("chat.choose", { botId: "B1", messageId: "q1", index: 0, key: "words-key-b1" }),
+    ]);
+    expect(both.filter((answer) => answer.ok)).toHaveLength(1);
+    expect(daemon.actions).toHaveLength(1);
+    expect(await call("chat.answer", { botId: "B1", messageId: "q1", text: "again", key: "words-key-c1" })).toMatchObject({ ok: false, error: { code: "already_answered" } });
+  });
+
+  it("sends the user's own words for one question of a group", async () => {
+    const { call, daemon } = setup();
+    expect(value<ActionReceipt>(await call("chat.answer", { botId: "B1", messageId: "g1", picks: [0, { other: " XXL " }], key: "other-key-01" })).state).toBe("done");
+    expect(daemon.actions).toEqual([{ op: "chat.answer", botId: "B1", args: { messageId: "g1", picks: [[0], []], others: [null, "XXL"] } }]);
+  });
+
+  it("never answers an approval with words, and takes exactly one of picks or words", async () => {
+    const { call, daemon } = setup();
+    expect(await call("chat.answer", { botId: "B1", messageId: "a1", text: "yes", key: "words-appr-1" })).toMatchObject({ ok: false, error: { code: "not_answerable" } });
+    expect(await call("chat.answer", { botId: "B1", messageId: "g1", text: "x", key: "words-grp-01" })).toMatchObject({ ok: false, error: { code: "not_answerable" } });
+    for (const args of [{}, { text: "x", picks: [0, 0] }, { text: "  " }, { picks: [0, { other: "x".repeat(1_001) }] }]) {
+      expect(await call("chat.answer", { botId: "B1", messageId: "q1", key: "words-bad-01", ...args })).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    }
+    expect(daemon.actions).toEqual([]);
+  });
+});
+
+describe("remote bots.list last sentence", () => {
+  const AT = "2026-12-22T00:00:00.000Z";
+
+  it("takes the last sentence as plain words, at most 80 characters", () => {
+    expect(lastSentence("## Done\n\nI fixed `a.ts`. **All tests pass.**")).toBe("All tests pass.");
+    expect(lastSentence("好了。要不要我再看一次？\n```\ncode\n```")).toBe("要不要我再看一次？");
+    expect(lastSentence("```\nonly code\n```")).toBeNull();
+    expect(Array.from(lastSentence("字".repeat(200))!)).toHaveLength(80);
+  });
+
+  it("gives it for idle bots in scope only, and reads again only once something newer was said", async () => {
+    const { call, daemon } = setup({ bots: ["B1", "B3"], project: null });
+    daemon.bots_ = [fakeBot("B1", "alpha", { lastActivity: AT }), fakeBot("B2", "beta", { lastActivity: AT }), fakeBot("B3", "busy", { lastActivity: AT, working: true })];
+    daemon.chats.set("B1", [line("l1", "First. Second.")]);
+    const rows = async () => value<RemoteBotList>(await call("bots.list", {})).bots.map((bot) => [bot.id, bot.last]);
+    expect(await rows()).toEqual([["B1", "Second."], ["B3", undefined]]);
+    await rows();
+    expect(daemon.saidReads).toEqual(["B1"]);
+    daemon.chats.get("B1")!.push(line("l2", "Third."));
+    daemon.bots_[0] = fakeBot("B1", "alpha", { lastActivity: "2026-12-22T00:01:00.000Z" });
+    expect((await rows())[0]).toEqual(["B1", "Third."]);
+  });
+
+  it("drops the last sentences first when the list would not fit one frame, without calling it cut", async () => {
+    const { call, daemon } = setup();
+    const talkers = Array.from({ length: 12 }, (_, i) => fakeBot(`T${i}`, `talker-${i}`, { lastActivity: AT }));
+    for (const bot of talkers) daemon.chats.set(bot.id, [line("l", "字".repeat(80))]);
+    const bytes = (list: RemoteBotList) => Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result: list }));
+    const filler = (n: number) => Array.from({ length: n }, (_, i) => fakeBot(`F${String(i).padStart(4, "0")}`, "f"));
+    const list = async () => value<RemoteBotList>(await call("bots.list", {}));
+    daemon.bots_ = [...talkers];
+    const withLast = bytes(await list());
+    daemon.bots_ = [...talkers, ...filler(10)];
+    const perBot = (bytes(await list()) - withLast) / 10;
+    // Fill to about 1 KB under the frame without the sentences, which add about 3 KB.
+    const without = withLast - 12 * Buffer.byteLength(`,"last":"${"字".repeat(79)}…"`);
+    daemon.bots_ = [...talkers, ...filler(Math.floor((MAX_D_BYTES - 1_500 - without) / perBot))];
+    const full = await list();
+    expect(full.bots).toHaveLength(daemon.bots_.length);
+    expect(full.bots.some((bot) => bot.last)).toBe(false);
+    expect(full.cut).toBeUndefined();
+    expect(bytes(full)).toBeLessThanOrEqual(MAX_D_BYTES);
+  });
+});

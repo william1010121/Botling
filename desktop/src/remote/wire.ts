@@ -16,6 +16,8 @@ export const MAX_READ_LINES = 80;
 export const MAX_LINE_CHARS = 16_000;
 /** Longest message a device may send. */
 export const MAX_SEND_CHARS = 8_000;
+/** Longest own words for one question of a group (the contract's `other`). */
+export const MAX_OTHER_CHARS = 1_000;
 
 const Id = z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/);
 /** A device's idempotency key for one action (one per tap, kept while it waits for a receipt). */
@@ -24,16 +26,17 @@ const Key = z.string().min(8).max(80).regex(/^[A-Za-z0-9_-]+$/);
 /**
  * What this agent adds beyond v1's first version, told to the page in `ready` (`features`): 1 = `watch` and `live`
  * frames, and `have` on `chat.read` / `bots.list`. A page asks for none of it unless told (an older agent closes a
- * device that sends a message it does not know), and an older page never asks.
+ * device that sends a message it does not know), and an older page never asks. 2 = `turn.stop`, and `chat.answer` with
+ * words (`text`, or `{ other }` for one question of a group).
  */
-export const FEATURES = 1;
+export const FEATURES = 2;
 /** A content hash of one line, bot or waiting item (`h`), as `have` lists them. */
 const Hash = z.string().regex(/^[A-Za-z0-9_-]{12}$/);
 
 /** A chart's id (html_render): 64 lowercase hex digits. */
 const RenderId = z.string().regex(HTML_RENDER_ID);
 
-export const REMOTE_OPS = ["host.info", "bots.list", "chat.read", "render.get", "chat.send", "chat.choose", "chat.answer", "receipt"] as const;
+export const REMOTE_OPS = ["host.info", "bots.list", "chat.read", "render.get", "chat.send", "chat.choose", "chat.answer", "turn.stop", "receipt"] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
 export const OpArgs = {
@@ -46,8 +49,17 @@ export const OpArgs = {
   "chat.send": z.strictObject({ botId: Id, text: z.string().min(1).max(MAX_SEND_CHARS), key: Key }),
   /** One button of an ordinary (non-approval) choice, once. */
   "chat.choose": z.strictObject({ botId: Id, messageId: Id, index: z.number().int().min(0).max(19), key: Key }),
-  /** A question group where every question takes one option: one index per question, once. */
-  "chat.answer": z.strictObject({ botId: Id, messageId: Id, picks: z.array(z.number().int().min(0).max(11)).min(1).max(5), key: Key }),
+  /**
+   * A question group where every question takes one option or its own words (`picks`, one per question), or an ordinary
+   * choice answered in words instead of a button (`text`). Exactly one of the two; once.
+   */
+  "chat.answer": z.strictObject({
+    botId: Id, messageId: Id, key: Key,
+    picks: z.array(z.union([z.number().int().min(0).max(11), z.strictObject({ other: z.string().trim().min(1).max(MAX_OTHER_CHARS) })])).min(1).max(5).optional(),
+    text: z.string().trim().min(1).max(MAX_SEND_CHARS).optional(),
+  }).refine((args) => (args.picks === undefined) !== (args.text === undefined)),
+  /** Stops that one reply of this bot (botlingd refuses a turn that ended, so an old tap never stops a newer one). */
+  "turn.stop": z.strictObject({ botId: Id, turnId: Id, key: Key }),
   "receipt": z.strictObject({ key: Key }),
 } satisfies Record<RemoteOp, z.ZodType>;
 
@@ -61,7 +73,7 @@ export const DeviceMessage = z.discriminatedUnion("t", [
 ]);
 export type DeviceMessage = z.infer<typeof DeviceMessage>;
 
-export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revoked" | "unavailable" | "already_answered" | "not_answerable" | "too_large" | "busy" | "internal";
+export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revoked" | "unavailable" | "already_answered" | "not_answerable" | "finished" | "too_large" | "busy" | "internal";
 export interface RemoteError { code: RemoteErrorCode; message: string }
 
 /** Host → device. */
@@ -104,6 +116,11 @@ export interface RemoteBot {
   maintainer: boolean;
   /** When its chat's newest line was said (ISO-8601); null: not known. */
   lastAt: string | null;
+  /**
+   * An idle bot's last said sentence (≤ 80 chars), when it was read; left out first when a list does not fit (that alone
+   * does not mark it `cut`).
+   */
+  last?: string;
 }
 /**
  * `bots.list`'s answer. `cut`: it did not fit one `d` whole, so the host left out, in this order, finished workers (all
@@ -141,7 +158,7 @@ export interface RemoteRenderRef { id: string; title: string; height: number | n
 /** `render.get`'s answer: the chart's offline HTML document as botlingd stored it. */
 export interface RemoteRenderDoc { botId: string; id: string; html: string }
 export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; /** The turn under way (started, not just queued): its id, its reply line, its last few steps. */
-  running: { turnId: string; replyId: string; steps: string[] } | null }
+  running: { turnId: string; replyId: string; steps: string[]; /** When its reply line began (ISO-8601), if it has one yet. */ since?: string } | null }
 
 export interface HostInfo { hostId: string; hostName: string; daemon: "live" | "connecting" | "offline"; rev: number }
 export interface ActionReceipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: RemoteError }

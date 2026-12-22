@@ -54,7 +54,7 @@ function resultOf(answer: CallResult): unknown {
 describe("remote v1 gateway", () => {
   it("answers only the whitelisted operations", async () => {
     const { gateway, device, daemon } = setup();
-    for (const op of ["turn.stop", "component.approve", "settings.set", "cmd", "req", "shell.done", "admin", "files.add", "plugins.secret", "chat.ignoreQuestion"]) {
+    for (const op of ["turn.start", "component.approve", "settings.set", "cmd", "req", "shell.done", "admin", "files.add", "plugins.secret", "chat.ignoreQuestion"]) {
       expect(await gateway.call(device.id, op, {}), op).toMatchObject({ ok: false, error: { code: "forbidden" } });
     }
     expect(await gateway.call(device.id, "chat.send", { botId: "B1", text: "hi" })).toMatchObject({ ok: false, error: { code: "bad_request" } }); // no key

@@ -2,7 +2,7 @@
 // operations (`REMOTE_OPS`), each answered from narrow copies of the contract views; this is not botlingd's session
 // dispatch and never forwards a device's frame as a `cmd` or `req`. Every call re-reads the device record (revoked or
 // expired: refused), checks the bot against the device's scope, and an action checks both again right before it goes
-// to botlingd. Not here at all: stop, approvals (tool approvals and approval cards), files, settings, plugins, bots,
+// to botlingd. `turn.stop` stops one named reply of a bot in scope, only while it is the one running. Not here at all: approvals (tool approvals and approval cards), files, settings, plugins, bots,
 // shell, install, anything of the machine.
 import type { BotView, ChoiceView, MessageView, WaitingView } from "../contract";
 import { actionPrint, type RemoteAction } from "./action";
@@ -84,6 +84,8 @@ export interface DaemonPort {
   lines(botId: string, ids: string[]): Promise<MessageView[]>;
   /** A worker's last step's title (read only); null: none yet. */
   lastStep(botId: string, workerId: string): Promise<string | null>;
+  /** The newest line a person or the bot said in a bot's chat (read only; follows nothing); null: none. */
+  lastSaid(botId: string): Promise<string | null>;
 }
 
 export interface DaemonLook { pinned: string[]; colors: Record<string, { avatar: string; color: string }> }
@@ -98,6 +100,10 @@ const STEP_TTL_MS = 10_000;
 const QUESTION_CHARS = 400;
 const LABEL_CHARS = 200;
 const STEP_CHARS = 200;
+/** Idle bots whose last sentence one bot list reads at most (newest first; the rest on a later list), kept until said again. */
+const LAST_READS = 12;
+const LAST_KEPT = 500;
+const LAST_CHARS = 80;
 /** What a waiting question's line adds to it: the question and its options, or that it is answered on the computer. */
 type Asked = { question: string; choices?: RemoteChoice[]; questions?: RemoteQuestion[]; answerable: boolean };
 
@@ -128,6 +134,8 @@ export class RemoteGateway {
   private readonly asked = new Map<string, Asked | null>();
   /** Running workers' last steps read so far, by `<botId>/<workerId>`, with when; only running ones kept. */
   private readonly steps = new Map<string, { at: number; step: string | null }>();
+  /** Idle bots' last sentences, by bot, with the chat time they were read at. */
+  private readonly said = new Map<string, { at: string; text: string | null }>();
 
   constructor(private readonly options: GatewayOptions) {
     this.liveLines = new LiveLines(options.daemon);
@@ -277,7 +285,7 @@ export class RemoteGateway {
         if (this.inflight.has(k)) return { ok: true, result: { key, state: "pending" } satisfies ActionReceipt };
         return { ok: true, result: this.options.journal.receipt(k, key) };
       }
-      case "chat.send": case "chat.choose": case "chat.answer": return this.action(device, op, args);
+      case "chat.send": case "chat.choose": case "chat.answer": case "turn.stop": return this.action(device, op, args);
     }
   }
 
@@ -301,10 +309,15 @@ export class RemoteGateway {
     ]);
     const ids = new Set(bots.map((bot) => bot.id));
     const items = waiting.items.filter((item) => ids.has(item.botId)).slice(0, 100);
-    const [asked, steps] = await Promise.all([this.readAsked(waiting, items), this.readSteps(bots)]);
+    const asking = new Set(waiting.items.map((item) => item.botId));
+    const [asked, steps, said] = await Promise.all([this.readAsked(waiting, items), this.readSteps(bots), this.readSaid(bots, asking)]);
     const list = fitBotList({
       hostId: this.options.hostId, rev: this.rev,
-      bots: bots.map((bot) => remoteBot(bot, waiting.doing[bot.id] ?? null, look, steps)),
+      bots: bots.map((bot) => {
+        const view = remoteBot(bot, waiting.doing[bot.id] ?? null, look, steps);
+        const last = said.get(bot.id);
+        return last ? { ...view, last } : view;
+      }),
       waiting: items.map((item): RemoteWaiting => {
         const base = { botId: item.botId, messageId: item.messageId, text: item.text.slice(0, 400), at: item.at ?? null };
         const line = item.messageId === null ? undefined : asked.get(askedKey(item.botId, item.messageId));
@@ -376,6 +389,32 @@ export class RemoteGateway {
     return out;
   }
 
+  /**
+   * The last sentence of the newest idle bots (not working, no worker running, nothing waiting) among these, read again
+   * only once a bot's chat has something newer; at most `LAST_READS` reads a list.
+   */
+  private async readSaid(bots: BotView[], asking: ReadonlySet<string>): Promise<Map<string, string>> {
+    const idle = bots.filter((bot) => !bot.working && !asking.has(bot.id) && bot.lastActivity && !bot.subagentRows.some((row) => row.status === "running"));
+    const stale = idle.filter((bot) => this.said.get(bot.id)?.at !== bot.lastActivity)
+      .sort((a, b) => b.lastActivity!.localeCompare(a.lastActivity!)).slice(0, LAST_READS);
+    await Promise.all(stale.map(async (bot) => {
+      try {
+        const text = await this.options.daemon.lastSaid(bot.id);
+        this.said.delete(bot.id);
+        this.said.set(bot.id, { at: bot.lastActivity!, text: text === null ? null : lastSentence(text) });
+      } catch (error) {
+        this.options.log?.(`remote: reading ${bot.id.slice(0, 80)}'s last line failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }));
+    while (this.said.size > LAST_KEPT) this.said.delete(this.said.keys().next().value!);
+    const out = new Map<string, string>();
+    for (const bot of idle) {
+      const seen = this.said.get(bot.id);
+      if (seen?.text && seen.at === bot.lastActivity) out.set(bot.id, seen.text);
+    }
+    return out;
+  }
+
   private async chatRead(device: DeviceRecord, botId: string, limit: number, have?: string[]): Promise<CallResult> {
     if (!(await this.visibleBots(device)).some((bot) => bot.id === botId)) return fail("not_found", "No such bot on this host.");
     const chat = await this.options.daemon.chat(botId);
@@ -384,6 +423,8 @@ export class RemoteGateway {
       botId, lines: have ? known(lines, have) as RemoteLine[] : lines, more: chat.history?.hasMore === true || chat.messages.length > lines.length,
       running: chat.running ? { turnId: chat.running.turnId, replyId: chat.running.messageId, steps: chat.live.slice(-3).map((step) => step.title.slice(0, 200)) } : null,
     };
+    const since = view.running ? chat.messages.find((message) => message.id === view.running!.replyId)?.time : undefined;
+    if (view.running && since) view.running.since = since;
     // Page by the real serialized size: drop the oldest lines until the answer fits one `d`.
     while (view.lines.length > 1 && !fitsOneFrame(view)) {
       view.lines.shift();
@@ -392,7 +433,7 @@ export class RemoteGateway {
     return { ok: true, result: view };
   }
 
-  private async action(device: DeviceRecord, op: "chat.send" | "chat.choose" | "chat.answer", args: Record<string, unknown>): Promise<CallResult> {
+  private async action(device: DeviceRecord, op: ActionOp, args: Record<string, unknown>): Promise<CallResult> {
     const key = args.key as string;
     const k = `${device.id}:${key}`;
     const seen = this.options.journal.get(k);
@@ -411,10 +452,10 @@ export class RemoteGateway {
     try { return await work; } finally { this.inflight.delete(k); }
   }
 
-  private async runAction(device: DeviceRecord, op: "chat.send" | "chat.choose" | "chat.answer", args: Record<string, unknown>, k: string, key: string): Promise<CallResult> {
+  private async runAction(device: DeviceRecord, op: ActionOp, args: Record<string, unknown>, k: string, key: string): Promise<CallResult> {
     const { journal, daemon } = this.options;
     const botId = args.botId as string;
-    const messageId = op === "chat.send" ? undefined : args.messageId as string;
+    const messageId = op === "chat.choose" || op === "chat.answer" ? args.messageId as string : undefined;
     const base = { k, op, botId, ...(messageId ? { messageId } : {}) };
     // A refusal is this key's outcome for good: the same key asked again (another tab, a late copy) gets it back.
     const refuse = (result: CallResult): CallResult => {
@@ -431,11 +472,14 @@ export class RemoteGateway {
       let checked: CallResult | null = null;
       try {
         if (!(await this.visibleBots(device)).some((bot) => bot.id === botId)) checked = fail("not_found", "No such bot on this host.");
-        else if (messageId) {
+        else if (op === "turn.stop") {
+          // botlingd refuses a turn that ended as well (`changed`); here a turn only queued is not stopped either.
+          if ((await daemon.chat(botId)).running?.turnId !== args.turnId) checked = fail("finished", "That reply already finished.");
+        } else if (messageId) {
           const chat = await daemon.chat(botId);
           const line = chat.messages.find((message) => message.id === messageId);
           checked = !line ? fail("not_found", "That question is not in the chat.")
-            : op === "chat.choose" ? chooseRefusal(line, args.index as number) : answerRefusal(line, args.picks as number[]);
+            : op === "chat.choose" ? chooseRefusal(line, args.index as number) : answerRefusal(line, args.picks as Pick_[] | undefined);
         }
       } catch (error) {
         this.options.log?.(`remote: ${op} checks failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -447,9 +491,7 @@ export class RemoteGateway {
       if (!this.options.devices.current(device.id)) return refuse(fail("revoked", "This device is no longer paired with this host."));
       // Every check passed: the reply and the line's new state come as change notices even if no device read this chat.
       daemon.follow(botId);
-      const action: RemoteAction = op === "chat.send" ? { op, botId, text: args.text as string }
-        : op === "chat.choose" ? { op, botId, messageId: messageId!, index: args.index as number }
-          : { op, botId, messageId: messageId!, picks: (args.picks as number[]).map((pick) => [pick]) };
+      const action = actionFor(op, botId, args);
       journal.begin({ ...base, print: actionPrint(action) });
       const held: { slot: string | null } = { slot: null };
       let outcome: DaemonOutcome;
@@ -477,6 +519,9 @@ export class RemoteGateway {
  * it is cut by its real size and marked `cut` (what goes first: `RemoteBotList`). Bots go last: the list is the point.
  */
 function fitBotList(list: RemoteBotList): RemoteBotList {
+  if (fitsOneFrame(list)) return list;
+  // The last sentences are only a preview: they go first, and alone do not mark the list cut.
+  for (const bot of list.bots) delete bot.last;
   if (fitsOneFrame(list)) return list;
   list.cut = true;
   for (const keep of [10, 3, 0]) {
@@ -530,6 +575,16 @@ function remoteBot(bot: BotView, doing: string | null, look: DaemonLook | null, 
   };
 }
 
+/** The last sentence said in a line, as plain words: no chart markers, code fences or Markdown marks. */
+export function lastSentence(text: string): string | null {
+  const plain = text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/<render [^>]*\/>/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s*(#{1,6}|>|[-*+]|\d+\.)\s+/gm, "").replace(/\*\*|`/g, "");
+  const sentence = plain.split(/(?<=[。！？!?])|(?<=\.)\s+|\n+/).map(oneLine).filter((part) => /[\p{L}\p{N}]/u.test(part)).at(-1);
+  if (!sentence) return null;
+  const chars = Array.from(sentence);
+  return chars.length > LAST_CHARS ? `${chars.slice(0, LAST_CHARS - 1).join("")}…` : sentence;
+}
+
 const askedKey = (botId: string, messageId: string): string => `${botId}\u0000${messageId}`;
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
@@ -580,11 +635,32 @@ function chooseRefusal(line: MessageView, index: number): CallResult | null {
   return null;
 }
 
-function answerRefusal(line: MessageView, picks: number[]): CallResult | null {
+/** A question group takes `picks`; an ordinary choice takes words instead of a button (no `picks`). */
+function answerRefusal(line: MessageView, picks: Pick_[] | undefined): CallResult | null {
+  if (picks === undefined) {
+    if (!line.choices?.length || line.approval || line.choices.some((choice) => choice.action !== null)) return fail("not_answerable", "This one is answered on the computer.");
+    return choiceOpen(line) ? null : fail("already_answered", "This question was already answered.");
+  }
   if (!line.questions?.length || line.approval || line.questions.some((question) => question.multiple)) return fail("not_answerable", "This one is answered on the computer.");
   if (!questionsOpen(line)) return fail("already_answered", "These questions were already answered.");
-  if (picks.length !== line.questions.length || picks.some((pick, i) => pick >= line.questions![i]!.options.length)) return fail("bad_request", "One option per question.");
+  if (picks.length !== line.questions.length || picks.some((pick, i) => typeof pick === "number" && pick >= line.questions![i]!.options.length)) return fail("bad_request", "One option per question.");
   return null;
+}
+
+/** One question's pick: an option's index, or the user's own words. */
+type Pick_ = number | { other: string };
+type ActionOp = "chat.send" | "chat.choose" | "chat.answer" | "turn.stop";
+
+/** The action of a checked call. */
+function actionFor(op: ActionOp, botId: string, args: Record<string, unknown>): RemoteAction {
+  if (op === "chat.send") return { op, botId, text: args.text as string };
+  if (op === "turn.stop") return { op, botId, turnId: args.turnId as string };
+  const messageId = args.messageId as string;
+  if (op === "chat.choose") return { op, botId, messageId, index: args.index as number };
+  const picks = args.picks as Pick_[] | undefined;
+  if (!picks) return { op, botId, messageId, text: args.text as string };
+  const others = picks.map((pick) => typeof pick === "number" ? null : pick.other);
+  return { op, botId, messageId, picks: picks.map((pick) => typeof pick === "number" ? [pick] : []), ...(others.some((other) => other !== null) ? { others } : {}) };
 }
 
 function remoteLine(message: MessageView): RemoteLine {

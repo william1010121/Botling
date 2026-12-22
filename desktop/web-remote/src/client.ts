@@ -24,7 +24,7 @@ export type ConnState = "connecting" | "live" | "offline" | "revoked";
 export interface CallError { code: string; message: string }
 export type CallResult<T = unknown> = { ok: true; result: T } | { ok: false; error: CallError };
 
-const ACTIONS = new Set(["chat.send", "chat.choose", "chat.answer"]);
+const ACTIONS = new Set(["chat.send", "chat.choose", "chat.answer", "turn.stop"]);
 const BACKOFF_MS = [500, 1_000, 2_000, 5_000, 10_000];
 const CALL_TIMEOUT_MS = 30_000;
 // deniedMs: refusals count as a revocation only once they have gone on this long (a relay restart refuses for a moment).

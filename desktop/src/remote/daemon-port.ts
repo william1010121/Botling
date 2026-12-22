@@ -3,8 +3,8 @@
 // `remote-v1`, never `desktop`, so botlingd never takes it for the window (no `shell.*` asks reach it) and its commands
 // carry their own slot origin. It sends only what the gateway asks: six reads (`chat.snapshot` for the bot list,
 // `waiting.list`, `chat.open`, `chat.htmlRender` for one chart a line names, and for the phone's bot list `settings.get`
-// (pins, face colours) and `subagent.view` (a running worker's last step)) as `req`, and three actions (`chat.send`,
-// `chat.choose`, `chat.answer`) as slots in
+// (pins, face colours) and `subagent.view` (a running worker's last step)) as `req`, and four actions (`chat.send`,
+// `chat.choose`, `chat.answer`, `turn.stop`) as slots in
 // its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. It reads the outbox
 // as stored before it connects (`restored`), names each slot the moment the outbox holds it (`act`'s `stored`), and
 // drops a slot's item only when the gateway says the journal has its outcome (`release`).
@@ -158,6 +158,16 @@ export class DaemonLink implements DaemonPort {
     return chat.messages.filter((message) => wanted.has(message.id));
   }
 
+  /** Not followed, like `lines`. */
+  async lastSaid(botId: string): Promise<string | null> {
+    const chat = await this.read({ type: "chat.open", botId }) as ChatSnapshot;
+    for (let i = chat.messages.length - 1; i >= 0; i--) {
+      const message = chat.messages[i]!;
+      if ((message.role === "user" || message.role === "bot") && message.text.trim()) return message.text;
+    }
+    return null;
+  }
+
   /** The worker's own last step: words the owner queued for it (shown last, `queued`) are not its step. */
   async lastStep(botId: string, workerId: string): Promise<string | null> {
     const view = await this.read({ type: "subagent.view", botId, subagentId: workerId }) as { subagent: { steps: Array<{ title: string; queued?: boolean }> } };
@@ -191,7 +201,7 @@ export class DaemonLink implements DaemonPort {
     if (!this.link.status.attached) return { state: "failed", error: { code: "unavailable", message: "The Botling server is not connected; nothing was sent." } };
     const target = `bot:${action.botId}` as Target;
     let basis: { logId: string; seq: number } | undefined;
-    if (action.op !== "chat.send") {
+    if (action.op === "chat.choose" || action.op === "chat.answer") {
       this.follow(action.botId);
       basis = await this.cursorOf(target);
       if (!basis) return { state: "failed", error: { code: "unavailable", message: "The chat is not loaded yet; nothing was sent." } };
@@ -330,10 +340,16 @@ function recordOf(item: OutboxItem): OutboxRecord {
 function finalOf(item: OutboxItem): Final {
   const outcome = item.outcome!;
   if (outcome.kind === "applied") {
+    // Words the core did not take (the question closed meanwhile): not done, so they are not lost.
+    if (item.cmd.type === "chat.answer" && !item.cmd.picks && (outcome.result as { accepted?: unknown } | undefined)?.accepted === false) {
+      return { state: "failed", error: { code: "already_answered", message: "This question was already answered." } };
+    }
     const result = outcome.result as { messageId?: unknown } | undefined;
     // chat.send's result names the reply line (server/intents/handlers.ts); the user's own line carries the slot.
     return { state: "done", ...(item.cmd.type === "chat.send" && typeof result?.messageId === "string" ? { replyId: result.messageId } : {}) };
   }
+  // A stop for a turn that ended is refused `changed`: nothing is wrong, there was nothing left to stop.
+  if (outcome.kind === "refused" && item.cmd.type === "turn.stop" && outcome.reason === "changed") return { state: "failed", error: { code: "finished", message: "That reply already finished." } };
   if (outcome.kind === "refused") return { state: "failed", error: { code: "forbidden", message: (outcome.detail ?? `Refused (${outcome.reason}).`).slice(0, 400) } };
   return { state: "failed", error: { code: "unavailable", message: `Not done (${outcome.kind}).` } };
 }
