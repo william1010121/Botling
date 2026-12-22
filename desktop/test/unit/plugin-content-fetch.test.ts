@@ -2,10 +2,11 @@
 // server/content/plugin-read.ts (reusing PluginContentRead, CoreOptions.content, and M5-08a errors, D74/Q-C7).
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { open, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Host, type BotlingApi, type HostPluginSpec } from "../../../Web/host/src/host";
 import { type EntryRef, type MessageOf, type StreamId } from "../../src/protocol";
 import type { HostCommand, HostHandlers } from "../../src/core/plugins/host-client";
@@ -339,6 +340,7 @@ describe("M5-08b: plugin API content.fetch(ref)", () => {
 describe("copyChecked copies only the file the server checked", () => {
   const roots: string[] = [];
   afterEach(() => {
+    vi.restoreAllMocks();
     for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
   const setUp = (size: number) => {
@@ -377,6 +379,21 @@ describe("copyChecked copies only the file the server checked", () => {
   it("the unchanged file is copied whole", async () => {
     const size = 2 * MiB + 7;
     const { path, file, partial } = setUp(size);
+    await copyChecked(file, partial);
+    expectSameBytes(readFileSync(partial), readFileSync(path));
+  });
+
+  it("is copied whole when a write takes only part of a chunk", async () => {
+    const size = 2 * MiB + 7;
+    const { path, file, partial } = setUp(size);
+    const probe = await open(path, "r");
+    const handles = Object.getPrototypeOf(probe) as FileHandle;
+    await probe.close();
+    const write = handles.write as unknown as (this: FileHandle, buffer: Buffer, offset: number, length: number) => Promise<unknown>;
+    vi.spyOn(handles, "write").mockImplementation(function (this: FileHandle, buffer: Buffer, offset: number, length: number) {
+      return write.call(this, buffer, offset, Math.min(length, 4096));
+    } as never);
+
     await copyChecked(file, partial);
     expectSameBytes(readFileSync(partial), readFileSync(path));
   });
