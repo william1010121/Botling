@@ -41,6 +41,7 @@ export type BotOptionsHost = Readonly<Pick<Core,
   | "log"
   // agents (CoreAgents)
   | "bot"
+  | "bots"
   | "agentPort"
   | "ownedAgentsNote"
   // send (CoreSend)
