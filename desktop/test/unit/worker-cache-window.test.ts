@@ -131,6 +131,7 @@ class Adapter implements WorkerAdapter {
   readonly steersRunning = true;
   runs: { id: string; run: number; words: string }[] = [];
   handles = new Map<string, RunHandle>();
+  resolveModel?: WorkerAdapter["resolveModel"];
   constructor(readonly engine: Engine, readonly kind: WorkerAdapterKind = KINDS[engine]) {}
   prepare = (request: { model: string | null }) => ({ engineData: request.model ? { model: request.model } : {} });
   start(record: Readonly<WorkerLedgerRecord>, words: string, run: RunHandle) { this.runs.push({ id: record.id, run: run.run, words }); this.handles.set(record.id, run); }
@@ -223,7 +224,7 @@ describe("app_send_message and the worker cache window", () => {
     await expect(s.core.message({ task_id, message: "more" })).rejects.toThrow(/agy\/gemini-helium-xhigh/);
     // A short name the adapter resolves: the resolved id is the key.
     const r = setup({ "codex/gpt-6.3-astra": 30 });
-    r.adapters.codex.resolveModel = (_args, raw) => ({ model: raw === "astra" ? "gpt-6.3-astra" : raw });
+    r.adapters.codex.resolveModel = (args, raw) => ({ model: raw === "astra" ? "gpt-6.3-astra" : raw, effort: args.effort });
     const routed = await r.handoff({ instructions: "job", engine: "codex", model: "astra" });
     r.adapters.codex.end(routed.task_id);
     r.later(31_000);
