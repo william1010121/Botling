@@ -17,8 +17,8 @@ import { renderFile } from "./html-render-store";
 const inlineHtml = z.string().min(1).max(HTML_INPUT_LIMIT);
 const sources = { html: inlineHtml.optional(), file: z.string().min(1).max(HTML_FILE_PATH_LIMIT).optional() };
 type Source = { html?: string; file?: string };
-const oneSource = ({ html, file }: Source) => (html === undefined) !== (file === undefined);
-export const HtmlPreviewArgs = z.strictObject(sources).refine(oneSource);
+const oneSource = (...given: unknown[]) => given.filter(value => value !== undefined).length === 1;
+export const HtmlPreviewArgs = z.strictObject(sources).refine(({ html, file }) => oneSource(html, file));
 
 /** Shown per unknown key at most; the rest are counted. */
 const UNKNOWN_KEYS_SHOWN = 5;
@@ -50,10 +50,14 @@ export function htmlArgsError(error: z.ZodError, takes: string, fallback: string
 export const HtmlRenderArgs = z.strictObject({
   requestId: z.string().regex(HTML_REQUEST_ID),
   ...sources,
+  preview: z.string().min(1).max(64).optional(),
   title: z.string().trim().min(1).max(HTML_TITLE_LIMIT),
   height: z.number().int()
     .transform(height => Math.max(HTML_RESERVED_HEIGHT_MIN, Math.min(HTML_RESERVED_HEIGHT_MAX, height))).optional(),
-}).refine(oneSource);
+}).refine(({ preview, html, file }) => oneSource(preview, html, file));
+
+/** A preview of the current turn, as html_render attaches it by code (html-drafts.ts holds them). */
+export type KeptPreview = { document: string; height: number; file?: string };
 
 // The generated policy and bootstrap run ahead of author markup.
 export const HTML_RENDER_CSP = [
@@ -180,17 +184,22 @@ export function renderDocument(source: string | Source, workspace?: HtmlWorkspac
 }
 
 export function attachHtmlRender(directory: string, messageId: string, refs: readonly HtmlRenderRef[], input: unknown,
-  workspace?: HtmlWorkspace, options?: RenderOptions): HtmlRenderRef {
+  workspace?: HtmlWorkspace, options?: RenderOptions & { preview?: (code: string) => KeptPreview | undefined }): HtmlRenderRef {
   const args = HtmlRenderArgs.safeParse(input);
   if (!args.success) throw new Error(htmlArgsError(args.error,
-    "html_render takes only requestId, title, height and html (inline HTML) or file (absolute local path), exactly one.",
-    "html_render requires a valid requestId, title, and exactly one of html (inline HTML) or file (absolute local path). " +
+    "html_render takes only requestId, title, height and preview (a code from html_preview), html (inline HTML) or file (absolute local path), exactly one.",
+    "html_render requires a valid requestId, title, and exactly one of preview (a code from html_preview), html (inline HTML) or file (absolute local path). " +
     "Height, if supplied, must be an integer in CSS pixels."));
-  const { requestId, title, height } = args.data;
+  const { requestId, title } = args.data;
+  const kept = args.data.preview === undefined ? undefined : options?.preview?.(args.data.preview);
+  if (args.data.preview !== undefined && !kept) {
+    throw new Error("Unknown or expired preview code: it lasts only for the reply turn whose html_preview returned it. Pass html or file instead, or preview again.");
+  }
+  const height = args.data.height ?? kept?.height;
   const id = createHash("sha256").update(JSON.stringify([messageId, requestId])).digest("hex");
   const previous = refs.find(ref => ref.id === id);
   if (!previous && refs.length >= HTML_RENDERS_PER_LINE) throw new Error("This reply already has eight HTML attachments.");
-  const document = renderDocument(args.data, workspace, options);
+  const document = kept?.document ?? renderDocument(args.data, workspace, options);
   const file = renderFile(directory, id);
   if (previous) {
     if (previous.title !== title || previous.height !== height || file.read()?.html !== document) throw new Error("Reuse requestId only for the same HTML attachment.");

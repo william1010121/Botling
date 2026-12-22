@@ -96,17 +96,24 @@ export class BotHead {
         const drafts = (turn.drafts ??= new HtmlDrafts());
         const started = drafts.start();
         const output = await previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", live, workspace);
+        if (live()) {
+          const code = drafts.keep(args, { ...output.metadata, document: output.document });
+          if (code) output.metadata.preview = code;
+        }
         // claude's own turn shows nothing until it ends, and may end with nothing for the user: no draft to come and go.
         if (live() && turn.origin !== "background" && drafts.preview(turn.messageId, args, started, { ...output.metadata, document: output.document })) this.host.emitSteps(turn);
         return output;
       }
       const refs = turn.record?.htmlRenders ?? [];
       const warnings: string[] = [];
-      const ref = attachHtmlRender(this.owner.store.directory, turn.messageId, refs, args, workspace, { warnings });
+      const preview = (code: string) => turn.drafts?.kept(code);
+      const ref = attachHtmlRender(this.owner.store.directory, turn.messageId, refs, args, workspace, { warnings, preview });
       if (!refs.includes(ref)) {
         // The page learns which draft this card takes over before the line carries it.
         const document = turn.drafts && readHtmlRender(this.owner.store.directory, turn.messageId, ref.id);
-        if (document && turn.drafts!.adopt(args, Buffer.from(document, "base64").toString("utf8"), ref.id)) this.host.emitSteps(turn);
+        // By code, the draft to take over is the one that shows that preview (or its file's), never just the latest.
+        const source = typeof args.preview === "string" ? { file: turn.drafts?.kept(args.preview)?.file } : args;
+        if (document && turn.drafts!.adopt(source, Buffer.from(document, "base64").toString("utf8"), ref.id)) this.host.emitSteps(turn);
         if (turn.record) {
           turn.record.htmlRenders = [...refs, ref];
           this.host.changed(turn.record);

@@ -4,7 +4,8 @@ import type { PreviewCapture, PreviewDiagnostics, PreviewTheme } from "./html-pr
 import type { PreviewState } from "./html-preview-tabs";
 
 export class HtmlPreviewOutput {
-  readonly metadata: PreviewDiagnostics & Omit<PreviewCapture, "png" | "states"> & { width: number; states: PreviewState[] };
+  // `preview` is the code html_render takes for this document (the chat bot's own turn only, html-drafts.ts).
+  readonly metadata: PreviewDiagnostics & Omit<PreviewCapture, "png" | "states"> & { width: number; states: PreviewState[]; preview?: string };
 
   // width, contentHeight and screenshotHeight are CSS px of the preview frame; a tab sheet's own pixel size is in `sheet`.
   // `document` is what was drawn, for the chat's draft card; it never reaches the model (`toJSON`).

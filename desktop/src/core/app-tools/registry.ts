@@ -57,7 +57,8 @@ const PARAMS = {
   file: () => ({ ...text, minLength: 1, maxLength: HTML_FILE_PATH_LIMIT, description: "Absolute local .html, .htm or .svg path in your working folder or artifacts." }),
   html: () => ({ ...text, minLength: 1, maxLength: HTML_INPUT_LIMIT }),
   title: () => ({ ...text, minLength: 1, maxLength: HTML_TITLE_LIMIT }),
-  height: () => ({ type: "integer", description: "Reserve this many CSS pixels. Use contentHeight from html_preview. Clamped to 80–2000." }),
+  preview: () => ({ ...text, description: "The preview code html_preview returned in this turn." }),
+  height: () => ({ type: "integer", description: "Reserve this many CSS pixels (clamped to 80–2000). With preview the default is its contentHeight; otherwise use contentHeight from html_preview." }),
   name: () => text,
   path: () => ({ type: "string", minLength: 1, maxLength: APP_READ_PATH_LIMIT, description: "A path relative to this bot's working folder, or an absolute path inside that folder. Use . to list the folder itself." }),
   offset: () => ({ type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "File only. Zero-based Unicode character offset (default 0). Continue from next_offset until it is null." }),
@@ -178,7 +179,8 @@ const htmlPreviewImage: Record<AppToolProvider, string> = {
 const htmlPreviewForm = (engine: AppToolProvider): ToolForm => ({
   description: "Preview offline HTML or SVG before html_render. Inspect the PNG and fix warnings. Captures every tab once at 728px (up to 12 states) and checks each at 360px. " +
     `The preview width is fixed at ${HTML_PREVIEW_WIDTH}px; there is no width argument. ` +
-    "Returns the tallest 728px contentHeight, each state's height and console diagnostics. " +
+    "Returns the tallest 728px contentHeight, each state's height, console diagnostics and, when the page has no errors, " +
+    "a short `preview` code: give it to html_render to attach exactly this document without sending it again. " +
     htmlPreviewImage[engine] + htmlSource + htmlLayout,
   params: ["html", "file"],
 });
@@ -195,10 +197,13 @@ const htmlPreviewWorkerForm = (engine: AppToolProvider): ToolForm => ({
   params: ["html", "file"],
 });
 const htmlRenderForm: ToolForm = {
-  description: 'Attach an offline snapshot of HTML or SVG to the current reply. Call html_preview first and inspect the result. ' +
+  description: 'Attach an offline snapshot of HTML or SVG to the current reply. Call html_preview first and inspect the result, then pass ' +
+    'the `preview` code it returned: that attaches exactly the previewed document, so you do not write it again. ' +
+    'Supply exactly one of preview, html (inline) or file (absolute local path). Use html or file when you have no code from this turn; ' +
+    'relative CSS, JS and images under the file’s folder are embedded offline. ' +
     'Place it with a standalone <render id="ID"/> line. Unreferenced charts appear above the reply. ' +
-    htmlSource + 'Reuse requestId only to retry the same attachment.',
-  params: ["requestId", "html", "file", "title", "height"], required: ["requestId", "title"],
+    'Reuse requestId only to retry the same attachment.',
+  params: ["requestId", "preview", "html", "file", "title", "height"], required: ["requestId", "title"],
 };
 
 /** R13: app_handoff's `host` (shown only with `AppToolOptions.satellites`), the part every form shares. */
