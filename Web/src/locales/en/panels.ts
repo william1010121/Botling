@@ -13,6 +13,9 @@ export const panels = {
   // report-button.ts, long-reply.ts
   "report.open": "Open",
   "report.openLabel": "Open report {title}",
+  "report.revealLabel": "Show report {title} in Finder",
+  "report.showInFolder": "Show in folder",
+  "report.showInFolderLabel": "Show report {title} in folder",
   // lightbox.ts
   "lightbox.picture": "Picture",
   "lightbox.openInPreview": "Open in Preview",

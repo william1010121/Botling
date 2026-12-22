@@ -14,6 +14,11 @@ function userLink(url:unknown):boolean {
  return event instanceof MouseEvent && event.type==='click' && event.isTrusted
    && (event.target as Element|null)?.closest<HTMLElement>('[data-url]')?.dataset.url===url;
 }
+// A report card's Show in Finder button (Web/src/report-button.ts) is the user's press too, as its Open button is: the core
+// then accepts every report the card can be drawn for (a notice's, another author's). Other reveals stay as they were.
+function reportReveal(url:unknown):boolean {
+ return userLink(url) && !!(window.event!.target as Element).closest('.report-reveal');
+}
 // A file drag out of the chat (Web/src/lightbox.ts dragFile) comes only from the user's own drag of the link that names it.
 function userDrag(url:unknown):boolean {
  const event=window.event;
@@ -29,7 +34,7 @@ function userDrag(url:unknown):boolean {
         if (value?.type === "dragFile" && !userDrag(value.url)) return;
         // Mirrored for Reload Chat Page (draft-keep.ts); the app still receives the action as before.
         if (nativeChat && value?.type === "draft") keepDraft(pageDraftStore(), (value as { botID?: unknown }).botID as string, value as { text?: unknown; cursor?: unknown } as { text: unknown; cursor: unknown });
-        const linkSource = (value?.type === "openURL" || value?.type === "openReport") && userLink(value.url) ? "user" : "component";
+        const linkSource = (value?.type === "openURL" || value?.type === "openReport") && userLink(value.url) || value?.type === "revealFile" && reportReveal(value.url) ? "user" : "component";
         const event=window.event;
         // A web link clicked with ⌘ opens in the default browser; a plain click in the app's browser pane.
         const linkExternal = linkSource === "user" && event instanceof MouseEvent && clickOpensOutside(event, /Mac/i.test(navigator.platform) ? "darwin" : "other");

@@ -1,9 +1,10 @@
 /* A linked .md/.html report: a button the user may press (report-button.ts). Nothing is previewed or opened unasked. */
 .report-card {
-  display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 8px 8px 8px 14px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; padding: 8px 8px 8px 14px;
   border: 1px solid var(--card-line); border-radius: 14px; background: var(--card);
 }
-.report-names { flex: 1; min-width: 0; }
+.report-names { flex: 1 1 8em; min-width: 0; }
+.report-card-actions { flex: none; display: flex; gap: 8px; margin-left: auto; }
 .report-title { font-size: 14px; font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .report-kind { margin-top: 2px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .report-open {
@@ -12,6 +13,12 @@
 }
 .report-open:hover { background: var(--accent-bg-hover); }
 .report-open:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.report-reveal {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; min-height: 44px; padding: 0;
+  border-radius: 10px; border: 1px solid var(--card-line); background: transparent; color: var(--muted); cursor: pointer;
+}
+.report-reveal:hover { color: var(--text); background: var(--active); }
+.report-reveal:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
 /* A long reply (long-reply.ts): read in the chat, folded to --long-reply-fold when its DOM height reaches 2× that
    height. Plain text long replies keep a 760px reading measure; replies with auto-cards (.md-card) relax that cap
