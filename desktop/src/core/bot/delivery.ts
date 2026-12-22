@@ -34,8 +34,8 @@ export class BotDelivery {
   pendingAbout: string[] = [];
   /** What the app tells it with its next message (`queueNote`). */
   queuedNote: string | null = null;
-  /** The tab tool stamp the user was last told waits for this head's own work (told once per change). */
-  private tabToolsNoticed: string | null = null;
+  /** The tab tool stamp the user was told waits for a head's own work (once per change and head: a later head has loaded). */
+  private readonly tabToolsNoticed = new WeakMap<AgentHead, string>();
   /** `note` waits for the next message. */
   queueNote(note: string) { this.queuedNote = note; }
   /** The note that waited for the next message is dropped. */
@@ -191,9 +191,9 @@ export class BotDelivery {
     const tabToolsWait = !given && head === old && this.restartPending && this.host.headRun.hasChangedTabTools();
     if (tabToolsWait) {
       const stamp = this.options.tabToolStamp?.() ?? "";
-      if (this.tabToolsNoticed !== stamp) {
-        this.tabToolsNoticed = stamp;
-        this.owner.appNotice("New tab tools are ready. They load when this bot's current work ends, or restart the bot to load them now.");
+      if (this.tabToolsNoticed.get(head) !== stamp) {
+        this.tabToolsNoticed.set(head, stamp);
+        this.owner.appNotice("Tab tools changed. They load when this bot's current work ends, or restart the bot to load them now.");
       }
     }
     const brief = waking && this.briefing;
