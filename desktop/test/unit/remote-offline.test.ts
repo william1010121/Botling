@@ -166,6 +166,11 @@ describe("remote v1 page: kept content", () => {
     await settle(offline);
     expect(root.querySelector(".lines")!.textContent).toContain("newer words");
     expect(root.querySelector(".lines")!.textContent).not.toContain("half a rep");
+    // Nor is the chat already read taken for the kept one (marked as earlier, its question dead).
+    expect(root.querySelector(".strip")).toBeNull();
+    app.openChat("B1");
+    await flush();
+    expect(root.querySelector(".lines")!.textContent).not.toContain("half a rep");
     expect(app.hosts.get("H1")!.bots[0]!.name).toBe("renamed");
     expect(app.hosts.get("H1")!.stored).toBe(false);
   });
