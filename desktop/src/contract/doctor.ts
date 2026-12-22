@@ -3,7 +3,10 @@ import { z } from "zod";
 /** An install `claude update` is not run on: Homebrew's (brew upgrades it), or one of a kind Botling does not know. */
 export const ClaudeUpdateBlock = z.enum(["homebrew", "other"]);
 export type ClaudeUpdateBlock = z.infer<typeof ClaudeUpdateBlock>;
-/** The last update the user asked for (`doctor.updateClaude`); `detail` is one line of the command's own words. */
+/**
+ * The last update the user asked for (`doctor.updateClaude`); `detail` is one line of the command's own words. `done`
+ * with `to` equal to `from`: the command found nothing newer to install.
+ */
 export const ClaudeUpdate = z.strictObject({
   state: z.enum(["running", "done", "failed"]), from: z.string().nullable(), to: z.string().nullable(),
   reason: z.enum([...ClaudeUpdateBlock.options, "notFound", "timeout", "exit", "unchanged", "noVersion"]).nullable(), detail: z.string().nullable(),

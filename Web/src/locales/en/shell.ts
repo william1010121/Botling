@@ -225,6 +225,8 @@ export const shell = {
   "shell.claudeUpdate.copy": "Copy the update command",
   "shell.claudeUpdate.running": "Updating…",
   "shell.claudeUpdate.done": "Updated to {version}. Bots already open use it after they restart.",
+  "shell.claudeUpdate.current": "Already the latest version ({version}).",
+  "shell.claudeUpdate.channel": "Your update channel has nothing newer than {version} yet.",
   "shell.claudeUpdate.failed": "Update failed: {why}",
   "shell.claudeUpdate.homebrew": "Installed with Homebrew, so it can't be updated here. Use brew upgrade.",
   "shell.claudeUpdate.other": "This kind of install can't be updated here. Update it the way you installed it.",

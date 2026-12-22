@@ -9,6 +9,13 @@ import { COMMAND_SCOPES } from "../../src/protocol";
 import { COMMAND_ROUTES } from "../../src/server/intents";
 import { tempDir } from "../helpers";
 
+// A process group that stays alive after it was told to end cannot be made from a script: `held` plays one.
+const group = vi.hoisted(() => ({ held: false }));
+vi.mock("../../src/core/process/tree", async (original) => {
+  const real = await original<typeof import("../../src/core/process/tree")>();
+  return { ...real, endTree: async (...args: Parameters<typeof real.endTree>) => (await real.endTree(...args)) && !group.held };
+});
+
 // Every executable here is a fake shell script in a temporary folder: no test runs a real `claude update`.
 function script(path: string, body: string) {
   mkdirSync(dirname(path), { recursive: true });
@@ -60,8 +67,22 @@ describe.skipIf(process.platform === "win32")("updating the Claude Code that Bot
   });
 
   it("does not call it a success when the executable Botling runs kept its version", async () => {
-    const fake = native(() => "echo 'Claude Code is up to date'");
-    expect(await fake.updater()()).toMatchObject({ state: "failed", reason: "unchanged", detail: "Claude Code is up to date" });
+    const fake = native(() => "echo 'Successfully updated from 1.0.0 to version 1.1.0'");
+    expect(await fake.updater()()).toMatchObject({ state: "failed", reason: "unchanged", detail: "Successfully updated from 1.0.0 to version 1.1.0" });
+  });
+
+  it.each(["Claude Code is up to date (1.0.0)", "You're running 1.0.0, which is newer than the stable channel."])("is no failure when there was nothing newer to install: %s", async (words) => {
+    const fake = native(() => `echo "${words}"`);
+    expect(await fake.updater()()).toEqual({ state: "done", from: "1.0.0", to: "1.0.0", reason: null, detail: null });
+  });
+
+  it("needs a version it can read, before the update (none is started) and after it", async () => {
+    const after = native(({ link }) => `rm '${link}'; echo updated`);
+    expect(await after.updater()()).toEqual({ state: "failed", from: "1.0.0", to: null, reason: "noVersion", detail: "updated" });
+    const home = tempDir("claude-update-mute"), mute = join(home, ".local/share/claude/versions/1.0.0");
+    script(mute, `[ "$1" = update ] && touch '${home}/ran'; exit 0`);
+    expect(await claudeUpdater({ locate: () => mute, home })()).toMatchObject({ state: "failed", reason: "noVersion" });
+    expect(existsSync(join(home, "ran"))).toBe(false);
   });
 
   it("ends the whole process group at the time limit", async () => {
@@ -70,6 +91,19 @@ describe.skipIf(process.platform === "win32")("updating the Claude Code that Bot
     expect(await fake.updater(1_000)()).toMatchObject({ state: "failed", reason: "timeout" });
     const child = Number(readFileSync(pidFile, "utf8"));
     expect(() => process.kill(child, 0)).toThrow();
+  }, 20_000);
+
+  it("starts no second update until the timed-out one's process group is gone", async () => {
+    const fake = native(() => "exec sleep 60"), update = fake.updater(1_000);
+    const runs = () => readFileSync(fake.ran, "utf8");
+    group.held = true;
+    try {
+      expect(await update()).toMatchObject({ state: "failed", reason: "timeout" });
+      expect(await update()).toMatchObject({ state: "failed", reason: "timeout" });
+      expect(runs()).toBe("x\n");
+    } finally { group.held = false; }
+    await update();
+    expect(runs()).toBe("x\nx\n");
   }, 20_000);
 });
 

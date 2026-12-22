@@ -67,6 +67,8 @@ function DoctorRow({ check, client, refresh, lang, claudeUpdate, onUpdate }: { c
   useEffect(() => { setCopied(false); setFailed(false); }, [check.fix]);
   const updating = claudeUpdate?.state === "running";
   const available = check.tool === "claude" && (newer(check.latest, check.version) || (!!check.version && newer(check.minimum, check.version)));
+  // How the last update ended, until the version it speaks of is no longer the one here.
+  const ended = claudeUpdate && !updating && (!check.version || (claudeUpdate.to ?? claudeUpdate.from ?? check.version) === check.version) ? claudeUpdate : null;
   const canUpdate = available && !check.updateBlocked;
   // Where the button stands, the command it runs is a copy icon beside it instead of a line of its own.
   const replaced = canUpdate && !!check.fix?.endsWith(" update");
@@ -84,7 +86,7 @@ function DoctorRow({ check, client, refresh, lang, claudeUpdate, onUpdate }: { c
           aria-label={say(lang, "shell.claudeUpdate.button", { version: check.latest ?? check.minimum })}
           title={say(lang, "shell.claudeUpdate.button", { version: check.latest ?? check.minimum })}><Icon name="download" /></button>
         {replaced && <button type="button" disabled={updating} onClick={copy} aria-label={say(lang, "shell.claudeUpdate.copy")} title={say(lang, "shell.claudeUpdate.copy")}>
-          <Icon name={copied ? "check" : "doc"} /></button>}
+          <Icon name={copied ? "check" : "copy"} /></button>}
       </span>}
       {updating && <span className="settings-hint" role="status">{say(lang, "shell.claudeUpdate.running")}</span>}
       <span className="settings-hint" style={{ marginLeft: "auto" }}>{check.tool === "antigravity" ? "pinned " : "needs "}{check.minimum}{check.tool === "antigravity" ? "" : "+"}</span>
@@ -92,11 +94,12 @@ function DoctorRow({ check, client, refresh, lang, claudeUpdate, onUpdate }: { c
     <div style={{ paddingLeft: 19 }}>
       <p className="settings-hint" style={{ color: check.status === "ok" ? undefined : color }}>{check.summary}</p>
       {check.path && <p className="settings-hint" title={check.path} style={{ overflowWrap: "anywhere", userSelect: "text" }}>{check.path}</p>}
-      {claudeUpdate?.state === "done" && <p className="settings-hint" role="status">{say(lang, "shell.claudeUpdate.done", { version: claudeUpdate.to ?? "" })}</p>}
-      {claudeUpdate?.state === "failed" && <p className="settings-hint" role="alert" style={{ color: "var(--error)", overflowWrap: "anywhere", userSelect: "text" }}>
-        {say(lang, "shell.claudeUpdate.failed", { why: (claudeUpdate.reason === "exit" && claudeUpdate.detail) || say(lang, `shell.claudeUpdate.${claudeUpdate.reason ?? "exit"}`) })}
+      {ended?.state === "done" && <p className="settings-hint" role="status">
+        {say(lang, ended.to !== ended.from ? "shell.claudeUpdate.done" : available ? "shell.claudeUpdate.channel" : "shell.claudeUpdate.current", { version: ended.to ?? "" })}</p>}
+      {ended?.state === "failed" && <p className="settings-hint" role="alert" style={{ color: "var(--error)", overflowWrap: "anywhere", userSelect: "text" }}>
+        {say(lang, "shell.claudeUpdate.failed", { why: (ended.reason === "exit" && ended.detail) || say(lang, `shell.claudeUpdate.${ended.reason ?? "exit"}`) })}
       </p>}
-      {claudeUpdate?.state === "failed" && claudeUpdate.reason !== "exit" && claudeUpdate.detail && <p className="settings-hint" style={{ overflowWrap: "anywhere", userSelect: "text" }}>{claudeUpdate.detail}</p>}
+      {ended?.state === "failed" && ended.reason !== "exit" && ended.detail && <p className="settings-hint" style={{ overflowWrap: "anywhere", userSelect: "text" }}>{ended.detail}</p>}
       {available && check.updateBlocked && <p className="settings-hint">{say(lang, `shell.claudeUpdate.${check.updateBlocked}`)}</p>}
       {check.tool === 'antigravity' && <div className="settings-actions">
         <p className="settings-hint">Install verified ACP 1.4.3 and the Botling helper to ~/Library/Application Support/Botling/runtimes/antigravity/1.4.3 on the local disk, then save this path. Google sign-in remains separate.</p>

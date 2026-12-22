@@ -11,6 +11,8 @@ import { endTree, processTreeAdapter, type TreeHandle } from "./process/tree";
 
 export const CLAUDE_UPDATE_TIMEOUT_MS = 5 * 60_000;
 const OUTPUT_KEPT = 8_192;
+/** What `claude update` (2.1.354) says when its channel has nothing newer than the version that runs. */
+const NOTHING_NEWER = /Claude Code is up to date|which is newer than/;
 
 /** Why `claude update` must not be run on `path` (null: Anthropic's native installer or npm, which it updates). */
 export function claudeUpdateBlock(path: string, home = homedir()): ClaudeUpdateBlock | null {
@@ -77,6 +79,7 @@ export function claudeUpdater(options: ClaudeUpdaterOptions = {}): () => Promise
     const after = locate();
     const to = after ? await versionOf(after) : null;
     if (!to) return failed("noVersion", lastLine(output));
+    if (to === from && NOTHING_NEWER.test(output)) return { state: "done", from, to, reason: null, detail: null };
     if (compareVersions(to, from) <= 0) return failed("unchanged", lastLine(output));
     return { state: "done", from, to, reason: null, detail: null };
   };

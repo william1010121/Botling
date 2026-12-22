@@ -58,6 +58,19 @@ it("shows why an update failed and lets it be tried again, also after coming bac
   await ui.close();
 });
 
+it("says calmly that there was nothing newer, and drops an ending that speaks of another version", async () => {
+  const same = { state: "done", from: "2.1.304", to: "2.1.304", reason: null, detail: null } as const;
+  const ui = await page(view({ claudeUpdate: same }, { latest: "2.1.304", fix: null }), "zh-Hant");
+  expect(ui.host.textContent).toContain("已是最新版（2.1.304）。");
+  expect(ui.host.querySelector('[role="alert"]')).toBeNull();
+  await ui.emit(view({ claudeUpdate: same })); // npm has 2.1.305, the user's channel does not
+  expect(ui.host.textContent).toContain("你的更新頻道目前沒有比 2.1.304 更新的版本。");
+  expect(ui.host.querySelector('[role="alert"]')).toBeNull();
+  await ui.emit(view({ claudeUpdate: { state: "failed", from: "2.1.304", to: null, reason: "exit", detail: "Error: no permission" } }, { version: "2.1.305", fix: null }));
+  expect(ui.host.querySelector('[role="alert"]')).toBeNull();
+  await ui.close();
+});
+
 it("says why an install cannot be updated here instead of offering the button", async () => {
   const ui = await page(view({}, { updateBlocked: "homebrew" }), "zh-Hant");
   expect(ui.button()).toBeNull();

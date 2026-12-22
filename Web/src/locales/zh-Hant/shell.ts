@@ -214,6 +214,8 @@ export const shell: Record<keyof typeof en, Word> = {
   "shell.claudeUpdate.copy": "複製更新指令",
   "shell.claudeUpdate.running": "更新中…",
   "shell.claudeUpdate.done": "已更新到 {version}。已開著的機器人重開後才會用新版。",
+  "shell.claudeUpdate.current": "已是最新版（{version}）。",
+  "shell.claudeUpdate.channel": "你的更新頻道目前沒有比 {version} 更新的版本。",
   "shell.claudeUpdate.failed": "更新失敗：{why}",
   "shell.claudeUpdate.homebrew": "這是用 Homebrew 安裝的，無法在這裡更新，請用 brew upgrade。",
   "shell.claudeUpdate.other": "這種安裝方式無法在這裡更新，請用原本的安裝方式更新。",
