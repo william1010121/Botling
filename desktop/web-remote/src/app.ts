@@ -709,7 +709,7 @@ export class RemoteApp {
           host.stored = false;
           host.listed = host.cut ? undefined : new Set(bots.map((bot) => bot.id));
           this.dropUnseen(hostId, host.listed);
-          this.deps.offline?.list(host.pairing, list.result.bots.map((item) => next.get(item.h) as RemoteBot ?? item), list.result.waiting.map((item) => next.get(item.h) ?? item), host.cut, asked);
+          this.deps.offline?.list(host.pairing, bots, waiting, host.cut, asked);
           // A sent decision is said on its card while the question still waits; once it is gone, so is the note.
           const open = new Set(host.waiting.map((item) => `${hostId}/${item.botId}/${item.messageId}`));
           for (const key of [...this.sent.keys()]) if (key.startsWith(`${hostId}/`) && !open.has(key)) this.sent.delete(key);
@@ -822,7 +822,7 @@ export class RemoteApp {
       this.chats.delete(key);
       this.stored.delete(key);
       this.readAt.delete(key);
-      if (this.hostId === hostId && this.chat?.botId === this.botId) this.chat = null;
+      if (key === `${this.hostId}/${this.botId}`) this.chat = null;
     }
   }
 

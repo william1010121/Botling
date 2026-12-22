@@ -57,6 +57,7 @@ export async function startProxy(targetPort) {
     cut,
     /** No network for this long: every connection is cut and new ones are refused. */
     down(ms) { net.downUntil = Date.now() + ms; cut(); },
+    up() { net.downUntil = 0; },
     /** Nothing moves for this long; the connections stay. */
     stall(ms) { net.stallUntil = Date.now() + ms; },
     /** The connections open now go silent for good without closing (a phone that changed networks). */
