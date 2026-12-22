@@ -190,12 +190,14 @@ test("pure-files: node: and out-of-prefix imports in note-pdf-quote", () => {
   assert.deepEqual(keysAfter("pure-files", p, (t) => `import { x } from "./note-format";\n${t}`), [p]);
 });
 
-test("layer-imports: Web/host may import only desktop/src/contract/plugin-events and plugin-api-table", () => {
+test("layer-imports: Web/host may import only the two plugin contracts and the atomic writer", () => {
   const rule = byId("layer-imports");
   const run = (text) => runRules([rule], [{ path: "Web/host/src/api-events.ts", text }], ctx)["layer-imports"].violations.map((v) => v.key.split("|")[0]);
   assert.deepEqual(run('export { PLUGIN_EVENTS } from "../../../desktop/src/contract/plugin-events";\n'), []);
   assert.deepEqual(run('export type { A } from "../../../desktop/src/contract/plugin-events";\n'), []);
   assert.deepEqual(run('import type { T } from "../../../desktop/src/contract/plugin-api-table";\n'), []);
+  assert.deepEqual(run('import { x } from "../../../desktop/src/core/durable/atomic";\n'), []);
+  assert.deepEqual(run('import { x } from "../../../desktop/src/core/durable/other";\n'), ["web-host-desktop"]);
   assert.deepEqual(run('import { x } from "../../../desktop/src/contract/other";\n'), ["web-host-desktop"]);
   assert.deepEqual(run('import { x } from "../../../desktop/src/core/bot/head";\n'), ["web-host-desktop"]);
 });
