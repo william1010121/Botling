@@ -18,7 +18,7 @@
 import { randomBytes } from "node:crypto";
 import type { DeviceStore, HostConfig } from "./devices";
 import type { RemoteGateway } from "./gateway";
-import { DeviceMessage, FEATURES, MAX_D_BYTES, MAX_LINE_CHARS, type HostMessage } from "./wire";
+import { DeviceMessage, MAX_D_BYTES, MAX_LINE_CHARS, type HostMessage } from "./wire";
 
 const PAIR_ACK_MS = 15_000;
 const CHECK_MS = 2_000;
@@ -106,6 +106,8 @@ export class HostLink {
   private heardAt = 0;
   private pingedAt = 0;
   private replaced = false;
+  /** The `features` the devices were last told. */
+  private features = 0;
   private readonly limits: LinkLimits;
   private tokens: number;
   private refilledAt = Date.now();
@@ -238,7 +240,7 @@ export class HostLink {
     const device = this.options.devices.deviceByHash(h);
     if (device) {
       this.peers.set(peer, { kind: "device", deviceId: device.id });
-      this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt, features: FEATURES });
+      this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()) });
       return;
     }
     if (this.options.devices.offer(h)) { this.peers.set(peer, { kind: "pairing", offerHash: h, pending: null }); return; }
@@ -318,7 +320,7 @@ export class HostLink {
       known.pending = null;
       if (!device) { this.toPeer(peer, { t: "pair.refused", reason: "This pairing code was used or has expired." }); this.kick(peer); return; }
       this.options.log?.(`remote: paired device ${device.id} (${device.name})`);
-      this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt, features: FEATURES });
+      this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()) });
       // The new allow list has the device's token and no longer the spent code: the relay closes this pairing
       // connection, and the device joins again with its token.
       this.sendAllow(false);
@@ -409,7 +411,19 @@ export class HostLink {
     }
   }
 
+  /** botlingd was swapped for one with or without pictures: every device is told `ready` again with what is so now. */
+  private tellFeatures(): void {
+    const features = this.options.gateway.features();
+    if (features === this.features) return;
+    this.features = features;
+    for (const [peer, known] of this.peers) {
+      const device = known.kind === "device" ? this.options.devices.current(known.deviceId) : null;
+      if (device) this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt, features });
+    }
+  }
+
   private async notify(rev: number, bots: string[] | null, liveOnly: boolean): Promise<void> {
+    this.tellFeatures();
     for (const [peer, known] of this.peers) {
       if (known.kind !== "device") continue;
       let visible: string[] | null = null;

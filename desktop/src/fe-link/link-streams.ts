@@ -103,6 +103,8 @@ export class LinkStreams {
     if (!inc) return;
     if (item.retryInc && item.retryInc !== inc && this.refusedUnder.get(key) === inc) return;
     if (this.unsendableBefore(item.slot) || this.behindHole(item)) return;
+    const refused = this.options.unsendable?.(item.cmd, this.host.welcomeViews) ?? null;
+    if (refused !== null) { void this.setAside(item, refused); return; }
     const message = { t: "cmd", ...this.outbox.envelope(item, inc) } as Message;
     if (!this.send(session, message)) {
       const refusal = !session.closed && session.socket ? this.host.encodeRefusal(message) : null;

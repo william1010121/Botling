@@ -172,7 +172,9 @@ export class EffectWorker {
       this.options.log?.(`effects: turn ${turnId} of ${row.botId} did not start (${errorText(error)})`);
       // A failure always says why: the renderer draws no bubble for a failed turn with no error, no text and no line
       // (a turn read into a failed one), so an error with no words of its own must not end that way.
-      await this.closeRow(row, "failed", errorText(error) || "The turn could not start.");
+      // A send with pictures said it succeeded; why it then failed is also a line of the chat, for the phone, which
+      // reads lines only (a turn that never started has none otherwise).
+      await this.closeRow(row, "failed", errorText(error) || "The turn could not start.", !!payload.send?.uploads?.length);
       return;
     }
     this.starting.delete(turnId);
@@ -209,19 +211,24 @@ export class EffectWorker {
   }
 
   /** Ends a turn row that is still `started` with a `turn.finished` of its own. */
-  private async closeRow(row: EffectRow, status: TurnStatus, error?: string): Promise<void> {
+  private async closeRow(row: EffectRow, status: TurnStatus, error?: string, line = false): Promise<void> {
     if (this.closed) return;
     const payload = row.payload as TurnPayload;
     try {
-      await this.options.scope.submit((tx) => { this.finish(tx, row.effectId, row.botId, row.turnId!, payload.replyId, status, error); });
+      await this.options.scope.submit((tx) => { this.finish(tx, row.effectId, row.botId, row.turnId!, payload.replyId, status, error, line); });
     } catch (failure) {
       this.options.log?.(`effects: closing turn ${row.turnId} failed (${errorText(failure)})`);
     }
   }
 
-  private finish(tx: Db, effectId: string, botId: string, turnId: string, replyId: string, status: TurnStatus, error?: string): void {
+  private finish(tx: Db, effectId: string, botId: string, turnId: string, replyId: string, status: TurnStatus, error?: string, line = false): void {
     const current = readEffect(tx, effectId);
     if (!current || current.state !== "started") return;
+    if (line && error) {
+      appendFitted(this.options.scope, tx, current.stream as `bot:${string}`, "message.added", {
+        botId, message: { id: replyId, role: "error", text: error, time: new Date(this.now()).toISOString(), turnId },
+      }, { log: this.options.log });
+    }
     appendFitted(this.options.scope, tx, current.stream as `bot:${string}`, "turn.finished", {
       botId, turnId, messageId: replyId, status, text: "", ...(error ? { error } : {}),
     }, { log: this.options.log });

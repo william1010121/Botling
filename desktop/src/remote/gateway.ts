@@ -2,16 +2,18 @@
 // operations (`REMOTE_OPS`), each answered from narrow copies of the contract views; this is not botlingd's session
 // dispatch and never forwards a device's frame as a `cmd` or `req`. Every call re-reads the device record (revoked or
 // expired: refused), checks the bot against the device's scope, and an action checks both again right before it goes
-// to botlingd. `turn.stop` stops one named reply of a bot in scope, only while it is the one running. Not here at all: approvals (tool approvals and approval cards), files, settings, plugins, bots,
-// shell, install, anything of the machine.
-import type { BotView, ChoiceView, MessageView, WaitingView } from "../contract";
+// to botlingd. `turn.stop` stops one named reply of a bot in scope, only while it is the one running. `upload.*` takes
+// pictures for one `chat.send` (uploads.ts). Not here at all: approvals (tool approvals and approval cards), reading
+// files, settings, plugins, bots, shell, install, anything of the machine.
+import type { BotView, ChoiceView, MessageView, UploadRef, WaitingView } from "../contract";
 import { actionPrint, type RemoteAction } from "./action";
 import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
 import { remoteRenders, renderGet } from "./render";
 import type { Journal, JournalEntry } from "./journal";
+import type { Upload, Uploads } from "./uploads";
 import { known, LiveLines } from "./live";
 import {
-  fitsOneFrame, MAX_LINE_CHARS, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
+  FEATURES, FEATURES_UPLOADS, fitsOneFrame, MAX_LINE_CHARS, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
   type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
 } from "./wire";
 
@@ -76,6 +78,8 @@ export interface DaemonPort {
   onLive?(listener: (botId: string) => void): () => void;
   /** That bot's running segment now (the turn's text since its last step). */
   liveText?(botId: string): { turnId: string; seg: number; text: string } | null;
+  /** Whether botlingd takes `uploads` now; null while it is not connected (absent: never). */
+  uploads?(): boolean | null;
   /** Keeps change notices coming for a bot (bounded: the newest few followed). Only for a bot a device was checked for. */
   follow(botId: string): void;
   /** The desktop's left column look (settings.json, read only): pinned bot ids, and each bot's settled face colour. */
@@ -104,6 +108,8 @@ const STEP_CHARS = 200;
 const LAST_READS = 12;
 const LAST_KEPT = 500;
 const LAST_CHARS = 80;
+/** A bot a chunk was checked for is not read from botlingd again for this long (the device is checked every time). */
+const CHUNK_SCOPE_MS = 10_000;
 /** What a waiting question's line adds to it: the question and its options, or that it is answered on the computer. */
 type Asked = { question: string; choices?: RemoteChoice[]; questions?: RemoteQuestion[]; answerable: boolean };
 
@@ -117,6 +123,8 @@ export interface GatewayOptions {
   devices: Pick<DeviceStore, "current">;
   journal: Journal;
   daemon: DaemonPort;
+  /** Where uploaded pictures go (absent: none are taken). */
+  uploads?: Uploads;
   log?: (text: string) => void;
   /** Test hook: runs right before an action goes to botlingd (after every check but the last device check). */
   beforeDispatch?: () => void | Promise<void>;
@@ -136,6 +144,10 @@ export class RemoteGateway {
   private readonly steps = new Map<string, { at: number; step: string | null }>();
   /** Idle bots' last sentences, by bot, with the chat time they were read at. */
   private readonly said = new Map<string, { at: string; text: string | null }>();
+  /** Bots read for a chunk's scope check, by device and bot. */
+  private readonly chunkBots = new Map<string, { at: number; bot: BotView }>();
+  /** Whether botlingd took uploads when last attached (what `ready` says while it is away). */
+  private tookUploads = false;
 
   constructor(private readonly options: GatewayOptions) {
     this.liveLines = new LiveLines(options.daemon);
@@ -229,6 +241,13 @@ export class RemoteGateway {
     return () => this.changeListeners.delete(listener);
   }
 
+  /** What the agent says it can do in `ready`: pictures only while botlingd takes them. */
+  features(): number {
+    const now = this.options.uploads ? this.options.daemon.uploads?.() ?? null : false;
+    if (now !== null) this.tookUploads = now;
+    return this.tookUploads ? FEATURES_UPLOADS : FEATURES;
+  }
+
   onLive(listener: (botId: string) => void): () => void {
     return this.options.daemon.onLive?.(listener) ?? (() => undefined);
   }
@@ -286,6 +305,7 @@ export class RemoteGateway {
         return { ok: true, result: this.options.journal.receipt(k, key) };
       }
       case "chat.send": case "chat.choose": case "chat.answer": case "turn.stop": return this.action(device, op, args);
+      case "upload.begin": case "upload.chunk": return this.upload(device, op, args);
     }
   }
 
@@ -433,6 +453,35 @@ export class RemoteGateway {
     return { ok: true, result: view };
   }
 
+  /**
+   * A piece of a picture. Scope is checked for the bot it is for, and the device again after that read: both at
+   * `upload.begin` and at every chunk (and at the send).
+   */
+  private async upload(device: DeviceRecord, op: "upload.begin" | "upload.chunk", args: Record<string, unknown>): Promise<CallResult> {
+    const { uploads, daemon } = this.options;
+    if (!uploads || daemon.uploads?.() === false) return fail("uploads_unsupported", "This computer takes no pictures.");
+    const uploadId = args.uploadId as string;
+    const botId = op === "upload.begin" ? args.botId as string : uploads.botOf(device.id, uploadId);
+    if (botId === null) return fail("upload_missing", "That upload is not on the computer; begin it again.");
+    const cacheKey = `${device.id}\u0000${botId}`;
+    const now = (this.options.now ?? Date.now)();
+    let seen = op === "upload.chunk" ? this.chunkBots.get(cacheKey) : undefined;
+    if (!seen || now - seen.at >= CHUNK_SCOPE_MS) {
+      const bot = (await this.visibleBots(device)).find((item) => item.id === botId);
+      this.chunkBots.delete(cacheKey);
+      if (bot) { seen = { at: now, bot }; this.chunkBots.set(cacheKey, seen); }
+      else seen = undefined;
+      while (this.chunkBots.size > 200) this.chunkBots.delete(this.chunkBots.keys().next().value!);
+    }
+    // Checked again after the read: revoked meanwhile, or its scope changed.
+    const current = this.options.devices.current(device.id);
+    if (!current) return fail("revoked", "This device is no longer paired with this host.");
+    if (!seen || !inScope(current, seen.bot)) return fail("not_found", "No such bot on this host.");
+    return op === "upload.begin"
+      ? uploads.begin(device.id, uploadId, args as unknown as Upload)
+      : uploads.chunk(device.id, uploadId, args.offset as number, args.data as string);
+  }
+
   private async action(device: DeviceRecord, op: ActionOp, args: Record<string, unknown>): Promise<CallResult> {
     const key = args.key as string;
     const k = `${device.id}:${key}`;
@@ -489,9 +538,19 @@ export class RemoteGateway {
       await this.options.beforeDispatch?.();
       // The last moment: the device may have been revoked while the checks above awaited.
       if (!this.options.devices.current(device.id)) return refuse(fail("revoked", "This device is no longer paired with this host."));
+      // Its pictures, looked up now. Not the key's outcome when they are not here: the page uploads them again and sends
+      // under the same key.
+      const refs = args.uploads as Array<{ uploadId: string; name: string }> | undefined;
+      const files: UploadRef[] = [];
+      for (const ref of refs ?? []) {
+        if (daemon.uploads?.() !== true) return fail("uploads_unsupported", "This computer takes no pictures now; nothing was sent.");
+        const file = this.options.uploads?.file(device.id, botId, ref.uploadId);
+        if (!file) return fail("upload_missing", "A picture is not on the computer any more; nothing was sent.");
+        files.push({ uploadId: file, name: ref.name });
+      }
       // Every check passed: the reply and the line's new state come as change notices even if no device read this chat.
       daemon.follow(botId);
-      const action = actionFor(op, botId, args);
+      const action = actionFor(op, botId, args, files);
       journal.begin({ ...base, print: actionPrint(action) });
       const held: { slot: string | null } = { slot: null };
       let outcome: DaemonOutcome;
@@ -504,6 +563,7 @@ export class RemoteGateway {
           : { state: "failed", error: { code: "unavailable", message: "The Botling server did not take it; nothing was sent." } };
       }
       if (outcome.state !== "pending" && journal.settle(k, outcome) && held.slot !== null) daemon.release(held.slot);
+      if (refs && outcome.state !== "failed") this.options.uploads?.sent(device.id, refs.map((ref) => ref.uploadId));
       return { ok: true, result: journal.receipt(k, key) };
     } finally {
       if (lock && this.lineLocks.get(lock) === k) this.lineLocks.delete(lock);
@@ -652,8 +712,8 @@ type Pick_ = number | { other: string };
 type ActionOp = "chat.send" | "chat.choose" | "chat.answer" | "turn.stop";
 
 /** The action of a checked call. */
-function actionFor(op: ActionOp, botId: string, args: Record<string, unknown>): RemoteAction {
-  if (op === "chat.send") return { op, botId, text: args.text as string };
+function actionFor(op: ActionOp, botId: string, args: Record<string, unknown>, uploads: UploadRef[] = []): RemoteAction {
+  if (op === "chat.send") return { op, botId, text: args.text as string, ...(uploads.length ? { uploads } : {}) };
   if (op === "turn.stop") return { op, botId, turnId: args.turnId as string };
   const messageId = args.messageId as string;
   if (op === "chat.choose") return { op, botId, messageId, index: args.index as number };
@@ -679,6 +739,7 @@ function remoteLine(message: MessageView): RemoteLine {
       line.answerable = questionsOpen(message);
     }
   } else if (message.approval) line.elsewhere = true;
+  if (message.attachments?.length) line.attachments = message.attachments.slice(0, 8).map((file) => ({ name: file.name.slice(0, 200), kind: file.kind }));
   const renders = remoteRenders(message);
   if (renders) line.renders = renders;
   return line;

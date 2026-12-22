@@ -88,6 +88,13 @@ export const WelcomeServer = z.strictObject({
 });
 export type WelcomeServer = z.infer<typeof WelcomeServer>;
 
+/**
+ * The key in `welcome.views` with which a server says its `chat.send` takes `uploads` (value: the version, 1). A server
+ * without it refuses such a command as a malformed frame and would be sent it again for ever, so a front end sends none
+ * to it (remote/daemon-port.ts). `views` is an open record: every build reads a welcome with or without the key.
+ */
+export const WELCOME_UPLOADS = "uploads";
+
 export const Welcome = msg("welcome", {
   serverId: ServerId,
   protocol: z.strictObject({ min: z.number().int().min(1), max: z.number().int().min(1) }).refine((range) => range.min <= range.max, { message: "min above max" }),

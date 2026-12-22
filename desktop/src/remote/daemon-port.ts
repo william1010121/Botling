@@ -20,7 +20,7 @@ import type { BotView, ChatSnapshot, Command, MessageView, WaitingView } from ".
 import { FeLink, systemClock, type Dial, type FeLinkEvent, type FeStorage, type OutboxItem } from "../fe-link";
 import {
   BATCH_ENTRIES_LIMIT, Entry, ENTRY_KINDS, EntryHash, Hlc, LogId, ProtocolEntryEvent, Seq, Slot, slotKey, StreamId,
-  type Message, type Target,
+  type Message, type Target, WELCOME_UPLOADS,
 } from "../protocol";
 import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
 import type { DaemonChat, DaemonFinal, DaemonLook, DaemonOutcome, DaemonPort, OutboxRecord } from "./gateway";
@@ -33,6 +33,7 @@ export const REMOTE_DEVICE_ID = "remote-v1";
 const OUTCOME_WAIT_MS = 15_000;
 /** Bot streams followed at once for change notices and card bases. */
 const FOLLOW_LIMIT = 8;
+const NO_UPLOADS = "This computer's Botling is too old to take pictures (update the app)";
 /** Change notices are coalesced to at most one per this many ms. */
 const NOTICE_MS = 500;
 
@@ -71,6 +72,8 @@ export class DaemonLink implements DaemonPort {
     const link = await FeLink.open({
       storage: options.storage, dial: options.dial, deviceId: REMOTE_DEVICE_ID, feVersion: FE_VERSION, clock: systemClock,
       reconnectFastMs: 1_000, reconnectFastWindowMs: 60_000,
+      // A botlingd that takes no uploads refuses such a command as a malformed frame, for ever: never sent to one.
+      unsendable: (cmd, views) => cmd.type === "chat.send" && cmd.uploads?.length && views[WELCOME_UPLOADS] !== 1 ? NO_UPLOADS : null,
       tolerate: (frame, detail) => {
         const taken = tolerateBatch(frame);
         if (taken) noteOnce(options.log, `remote: took a batch from botlingd with entry bodies this build does not know (${taken.stream}): ${detail.slice(0, 300)}`);
@@ -90,6 +93,12 @@ export class DaemonLink implements DaemonPort {
   }
 
   restored(): OutboxRecord[] { return this.stored.map((record) => ({ ...record })); }
+
+  /** Whether the botlingd attached now takes `uploads`; null while none is attached. */
+  uploads(): boolean | null {
+    const views = this.link.views;
+    return views ? views[WELCOME_UPLOADS] === 1 : null;
+  }
 
   holds(slot: string): boolean { return this.link.pending().some((view) => view.key === slot); }
 
@@ -199,6 +208,9 @@ export class DaemonLink implements DaemonPort {
 
   async act(action: RemoteAction, stored: (slot: string) => void): Promise<DaemonOutcome> {
     if (!this.link.status.attached) return { state: "failed", error: { code: "unavailable", message: "The Botling server is not connected; nothing was sent." } };
+    if (action.op === "chat.send" && action.uploads?.length && !this.uploads()) {
+      return { state: "failed", error: { code: "uploads_unsupported", message: `${NO_UPLOADS}; nothing was sent.` } };
+    }
     const target = `bot:${action.botId}` as Target;
     let basis: { logId: string; seq: number } | undefined;
     if (action.op === "chat.choose" || action.op === "chat.answer") {
@@ -350,6 +362,7 @@ function finalOf(item: OutboxItem): Final {
   }
   // A stop for a turn that ended is refused `changed`: nothing is wrong, there was nothing left to stop.
   if (outcome.kind === "refused" && item.cmd.type === "turn.stop" && outcome.reason === "changed") return { state: "failed", error: { code: "finished", message: "That reply already finished." } };
+  if (item.unsendable === NO_UPLOADS) return { state: "failed", error: { code: "uploads_unsupported", message: `${NO_UPLOADS}; nothing was sent.` } };
   if (outcome.kind === "refused") return { state: "failed", error: { code: "forbidden", message: (outcome.detail ?? `Refused (${outcome.reason}).`).slice(0, 400) } };
   return { state: "failed", error: { code: "unavailable", message: `Not done (${outcome.kind}).` } };
 }
