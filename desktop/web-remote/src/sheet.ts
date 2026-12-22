@@ -19,6 +19,8 @@ export interface SheetState {
   words: boolean;
   live: boolean;
   busy: (lineId: string) => boolean;
+  /** The chat shows this question and it takes no answer any more. */
+  over: (lineId: string) => boolean;
   /** Do not open over words being typed in the composer. */
   typing: boolean;
 }
@@ -52,7 +54,7 @@ export class QuestionSheet {
   private readonly sendButton: HTMLButtonElement;
   private composing = false;
 
-  constructor(private readonly words: SheetWords, private readonly answer: (lineId: string, answer: SheetAnswer) => Promise<boolean>, private readonly changed: () => void) {
+  constructor(private readonly words: SheetWords, private readonly answer: (lineId: string, answer: SheetAnswer) => Promise<boolean>, private readonly changed: () => void, private readonly orphaned: (words: string) => void) {
     this.input = h("input", { class: "sheet-other", type: "text", placeholder: words.other, "aria-label": words.other, maxlength: String(OTHER_CHARS), autocomplete: "off", enterkeyhint: "send" });
     this.input.addEventListener("input", () => this.typed());
     this.input.addEventListener("compositionstart", () => { this.composing = true; });
@@ -85,13 +87,25 @@ export class QuestionSheet {
     this.changed();
   }
 
+  /** An answer of this page's was taken: its draft has gone out. */
+  sent(chat: string, lineId: string): void { this.drafts.delete(`${chat}/${lineId}`); }
+
   update(state: SheetState | null): void {
     if (state?.chat !== this.state?.chat) { this.page = 0; this.drawn = ""; }
     this.state = state;
     if (state) {
       const open = new Set(state.lines.map((line) => `${state.chat}/${line.id}`));
-      // An answered question takes its draft with it (only this chat's: the others' lines are not known here).
-      for (const map of [this.drafts, this.closed, this.seen]) for (const key of [...map.keys()]) if (key.startsWith(`${state.chat}/`) && !open.has(key)) map.delete(key);
+      // An answered question takes its draft with it (only this chat's: the others' lines are not known here). Words
+      // typed for one and never sent are handed back once; until the chat shows it over they stay.
+      for (const [key, draft] of this.drafts) {
+        if (!key.startsWith(`${state.chat}/`) || open.has(key)) continue;
+        const words = draft.others.map((other) => other.trim()).filter(Boolean).join("\n");
+        const lineId = key.slice(state.chat.length + 1);
+        if (words && !state.over(lineId)) continue;
+        this.drafts.delete(key);
+        if (words) this.orphaned(words);
+      }
+      for (const map of [this.closed, this.seen]) for (const key of [...map.keys()]) if (key.startsWith(`${state.chat}/`) && !open.has(key)) map.delete(key);
       for (const key of open) {
         if (this.seen.has(key)) continue;
         this.seen.add(key);

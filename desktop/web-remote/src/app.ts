@@ -161,7 +161,7 @@ const T = zh ? {
   filterRunning: "執行中", filterAll: "全部", finished: (n: number, last: string) => `已完成 ${n} 個 · 最近：${last}`, waitingOn: "等待：",
   hostSub: (state: string, n: number) => `${state} · ${n} 個 bot`, yourPick: "等你選", single: "單選", nothingRunning: "沒有 worker 在跑", openChat: "打開對話",
   minutes: (m: number) => `${m} 分`, hours: (h: number, m: number) => m ? `${h} 小時 ${m} 分` : `${h} 小時`, ago: (n: number, unit: "m" | "h" | "d") => `${n} ${unit === "m" ? "分鐘" : unit === "h" ? "小時" : "天"}前`, justNow: "剛剛",
-  stop: "停止", stopping: "停止中…", stopQueued: "連上後停止", alreadyDone: "這則回覆已經完成了", sendWhenLive: "連上後送出",
+  stop: "停止", stopping: "停止中…", stopQueued: "連上後停止", alreadyDone: "這則回覆已經完成了", alreadyAnswered: "這題已經回答過了", stopExpired: "停止指令等太久沒送出，已取消", sendWhenLive: "連上後送出",
   reconnecting: (at: string) => at ? `重新連線中 · ${at} 的內容` : "重新連線中", other: "其他…", collapse: "收合", nextQuestion: "下一題", sheetOffline: "目前離線，連上後才能送出",
   removeAsk: (name: string, drafts: number, pending: number) => `從這台裝置移除「${name}」？會一併刪除這台裝置上該主機的 ${drafts} 份草稿與 ${pending} 筆未確認動作。主機那邊的配對要在主機上撤銷。`,
 } : {
@@ -185,7 +185,7 @@ const T = zh ? {
   filterRunning: "Running", filterAll: "All", finished: (n: number, last: string) => `${n} finished · latest: ${last}`, waitingOn: "Waiting: ",
   hostSub: (state: string, n: number) => `${state} · ${n} bots`, yourPick: "Your pick", single: "Single choice", nothingRunning: "No worker is running", openChat: "Open the chat",
   minutes: (m: number) => `${m}m`, hours: (h: number, m: number) => m ? `${h}h ${m}m` : `${h}h`, ago: (n: number, unit: "m" | "h" | "d") => `${n}${unit} ago`, justNow: "just now",
-  stop: "Stop", stopping: "Stopping…", stopQueued: "Stops when connected", alreadyDone: "That reply had already finished", sendWhenLive: "Sends when connected",
+  stop: "Stop", stopping: "Stopping…", stopQueued: "Stops when connected", alreadyDone: "That reply had already finished", alreadyAnswered: "That question had already been answered", stopExpired: "A stop waited too long to be sent and was dropped", sendWhenLive: "Sends when connected",
   reconnecting: (at: string) => at ? `Reconnecting · as of ${at}` : "Reconnecting", other: "Other…", collapse: "Collapse", nextQuestion: "Next", sheetOffline: "Offline: send once connected",
   removeAsk: (name: string, drafts: number, pending: number) => `Remove "${name}" from this device? Its ${drafts} draft(s) and ${pending} unconfirmed action(s) on this device go too. Revoke the pairing on the host itself.`,
 };
@@ -353,7 +353,7 @@ export class RemoteApp {
     jump.hidden = true;
     this.work = new WorkPill(T, () => this.now(), () => { void this.stop(); });
     this.sheet = new QuestionSheet({ other: T.other, send: T.send, next: T.nextQuestion, collapse: T.collapse, recommended: T.recommended, offline: T.sheetOffline, sending: T.sending },
-      (lineId, answer) => this.answerSheet(lineId, answer), () => this.render());
+      (lineId, answer) => this.answerSheet(lineId, answer), () => this.render(), (words) => this.wordsBack(words));
     const composerBox = h("div", { class: "composer" }, this.work.el, jump, send);
     panes.chat.append(pick, lines, composerBox);
     const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot"), search = slot("search-slot");
@@ -1157,7 +1157,7 @@ export class RemoteApp {
     let again = false;
     try {
       for (const item of store.unconfirmed().filter((x) => x.hostId === hostId && x.op === "turn.stop")) {
-        if (this.now() - item.at > SEND_AGE_MS) { await store.settle(item.key); continue; }
+        if (this.now() - item.at > SEND_AGE_MS) { if (await store.settle(item.key)) this.say(T.stopExpired, hostId); continue; }
         if (this.hosts.get(hostId) !== host || host.state !== "live") break;
         if (!item.queued) {
           const answer = await host.conn.call<Receipt>("receipt", { key: item.key });
@@ -1211,6 +1211,7 @@ export class RemoteApp {
     if (result.ok) {
       const receipt = result.result;
       if (receipt.state === "done") {
+        this.decided(item);
         if (await store.settle(key) && message) this.echoes.push({ key, hostId, botId: message.botId, text: message.text, state: "sent", after: this.readSeq });
       } else if (receipt.state === "failed") await failed(receipt.error, `${T.failed}: ${errorText(receipt.error)}`);
       else if (receipt.state === "unknown" && !message) await store.markUnknown(key);
@@ -1278,7 +1279,7 @@ export class RemoteApp {
         if (!answer.ok || this.inFlight.has(item.key)) continue;
         const state = answer.result.state;
         const error = answer.result.error;
-        if (state === "done") await this.deps.store.settle(item.key);
+        if (state === "done") { this.decided(item); await this.deps.store.settle(item.key); }
         else if (state === "failed") { if (await this.deps.store.settle(item.key, (taken) => this.restore(taken))) this.say(`${T.failed}: ${errorText(error)}`, hostId); }
         else if (state === "unknown") { await this.deps.store.markUnknown(item.key); unknown = true; }
       }
@@ -1398,8 +1399,21 @@ export class RemoteApp {
       words: host.features >= 2,
       live: host.state === "live",
       busy: (lineId) => this.deciding.has(this.lineKey(lineId)) || this.deps.store.unconfirmed().some((x) => x.hostId === hostId && x.botId === chat.botId && x.messageId === lineId),
+      over: (lineId) => chat.lines.some((line) => line.id === lineId && line.answerable !== true) && !this.deps.store.unconfirmed().some((x) => x.hostId === hostId && x.botId === chat.botId && x.messageId === lineId),
       typing: !!mine && (mine.value.trim() !== "" || mine.ownerDocument.activeElement === mine),
     });
+  }
+
+  /** Words typed in the sheet for a question answered elsewhere first: into the open chat's draft. */
+  private wordsBack(words: string): void {
+    if (!this.hostId || !this.botId) return;
+    this.restore({ key: "", hostId: this.hostId, botId: this.botId, op: "chat.send", text: words, at: this.now() });
+    this.say(T.alreadyAnswered, this.hostId);
+  }
+
+  /** A decision the host took: the sheet's words for it are not handed back. */
+  private decided(item: Unconfirmed | undefined): void {
+    if (item?.messageId) this.sheet.sent(`${item.hostId}/${item.botId}`, item.messageId);
   }
 
   /** The work pill: the reply under way (with stop), else the bot's running workers. */
