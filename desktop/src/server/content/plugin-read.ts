@@ -76,7 +76,8 @@ export async function copyChecked(
       for (;;) {
         const { bytesRead } = await source.read(buffer, 0, buffer.length, at);
         if (bytesRead === 0) break;
-        await out.write(buffer, 0, bytesRead);
+        // writeFile continues at the current position and writes all of the chunk or throws; write() may take part of it.
+        await out.writeFile(buffer.subarray(0, bytesRead));
         at += bytesRead;
         await onChunk?.(at);
       }

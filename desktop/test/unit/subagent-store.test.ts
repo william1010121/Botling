@@ -79,7 +79,7 @@ it("a split writes every chunk of a steps file whole, in order, when a write tak
   const write = fs.writeSync;
   vi.spyOn(fs, "writeSync").mockImplementation(((fd: number, text: string) => write(fd, text.slice(0, 4))) as typeof fs.writeSync);
 
-  const store = new SubagentStore(file);
+  const store = new SubagentStore(dir);
   store.load();
 
   const lines = readFileSync(store.pathFor("a"), "utf8").trimEnd().split("\n");
