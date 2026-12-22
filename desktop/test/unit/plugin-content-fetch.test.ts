@@ -414,9 +414,9 @@ describe("copyChecked copies only the file the server checked", () => {
     const probe = await open(path, "r");
     const handles = Object.getPrototypeOf(probe) as FileHandle;
     await probe.close();
-    const write = handles.write as unknown as (this: FileHandle, buffer: Buffer, offset: number, length: number) => Promise<unknown>;
+    const write = handles.write;
     vi.spyOn(handles, "write").mockImplementation(function (this: FileHandle, buffer: Buffer, offset: number, length: number) {
-      return write.call(this, buffer, offset, Math.min(length, 4096));
+      return Reflect.apply(write, this, [buffer, offset, Math.min(length, 4096)]);
     } as never);
 
     await copyChecked(file, partial);
