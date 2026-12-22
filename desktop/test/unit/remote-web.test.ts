@@ -2029,6 +2029,21 @@ describe("remote v1 page: the phone's screens", () => {
     expect(host().ops("turn.stop")).toHaveLength(1);
   });
 
+  it("sends a stored stop for the turn it names, not the one the chat shows now", async () => {
+    const { host, store } = await opened(2);
+    store.addUnconfirmed({ key: "stored-stop-01", hostId: "H1", botId: "B1", op: "turn.stop", text: "", turnId: "T0", at: Date.now(), queued: true });
+    host().options.onState!("live");
+    await flush();
+    await flush();
+    expect(host().ops("turn.stop").map((item) => item.args.turnId)).toEqual(["T0"]);
+  });
+
+  it("refuses a stop at once while not connected, never holding it to go later", async () => {
+    const conn = new LiveConnection({ hostId: "H1", hostName: "Mac", room: "r".repeat(43), token: "t".repeat(43), deviceId: "d", expiresAt: 0 }, { url: "ws://127.0.0.1:1/ws" });
+    expect(await conn.call("turn.stop", { botId: "B1", turnId: "T1", key: "stop-offline-1" })).toMatchObject({ ok: false, error: { code: "offline" } });
+    conn.stop();
+  });
+
   it("offers neither stop nor own words to a host that does not announce them", async () => {
     const { root } = await opened(1);
     expect(stopButton(root).hidden).toBe(true);
