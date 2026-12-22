@@ -187,7 +187,7 @@ function showHtml(drawn: Drawn, render: Renderer, html: string | null): void {
 /** How long a new version's frame keeps reporting its size before it takes the old one's place, and the longest wait. */
 const SWAP_SETTLE = 250;
 const SWAP_LIMIT = 3_000;
-/** How long the old frame stays, unseen, after the new one took its place. */
+/** How long the old frame stays, unseen, after the page drew the new one in its place. */
 const SWAP_OVERLAP = 100;
 
 /** A new document for a card on screen: drawn unseen behind the shown one, which stays until the new one has a size. */
@@ -225,7 +225,8 @@ function swapDocument(drawn: Drawn, render: Renderer, html: string | null): void
     // The old frame's picture goes the moment it leaves the page, a picture before the new one shows: it fades from sight first.
     old.classList.add("html-draft-next");
     component.classList.remove("html-draft-next");
-    setTimeout(() => old.remove(), SWAP_OVERLAP);
+    // Counted from pictures the page has drawn, not only by time: on a busy machine one can take longer than the overlap.
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => old.remove(), SWAP_OVERLAP)));
     keepReading(card, before, card.getBoundingClientRect().height);
   };
   const limit = setTimeout(swap, SWAP_LIMIT);
