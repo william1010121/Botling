@@ -13,6 +13,9 @@ export const panels: Record<keyof typeof en, Word> = {
   // report-button.ts, long-reply.ts
   "report.open": "開啟",
   "report.openLabel": "開啟報告 {title}",
+  "report.revealLabel": "在 Finder 中顯示報告 {title}",
+  "report.showInFolder": "在資料夾中顯示",
+  "report.showInFolderLabel": "在資料夾中顯示報告 {title}",
   // lightbox.ts
   "lightbox.picture": "圖片",
   "lightbox.openInPreview": "用「預覽程式」開啟",

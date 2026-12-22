@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sent } from "../../../Web/src/bridge";
 import { messageElement } from "../../../Web/src/messages";
 import type { MessageView } from "../../../Web/src/types";
@@ -47,6 +47,22 @@ describe("report buttons", () => {
     expect(open.dataset.url).toBe("file:///p/.bot/artifacts/report.md");
     open.click();
     expect(sent).toEqual([{ type: "openReport", url: "file:///p/.bot/artifacts/report.md", label: "競品報告" }]);
+  });
+
+  it("put a folder button just left of Open, named after the report, that asks to show the file and only that", () => {
+    for (const [platform, tip, label] of [["MacIntel", "Show in Finder", "Show report 競品報告 in Finder"], ["Linux x86_64", "Show in folder", "Show report 競品報告 in folder"]]) {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue(platform!);
+      sent.length = 0;
+      const row = messageElement(message({ text: "x", previews: [{ name: "網頁預覽卡片", data: card() }] }), components);
+      const reveal = row.querySelector<HTMLButtonElement>(".report-open")!.previousElementSibling as HTMLButtonElement;
+      expect([reveal.className, reveal.tagName, reveal.type, reveal.textContent]).toEqual(["report-reveal", "BUTTON", "button", ""]);
+      expect([reveal.title, reveal.getAttribute("aria-label"), reveal.dataset.url]).toEqual([tip, label, "file:///p/.bot/artifacts/report.md"]);
+      // Its wrapper keeps out of the report box's own `.report-actions` styles.
+      expect(reveal.parentElement!.className).toBe("report-card-actions");
+      reveal.click();
+      expect(sent).toEqual([{ type: "revealFile", url: "file:///p/.bot/artifacts/report.md" }]);
+    }
+    vi.restoreAllMocks();
   });
 
   it("draw an .html report the same way (a button, not a live preview)", () => {

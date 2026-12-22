@@ -9,7 +9,10 @@ import { t } from "./i18n";
  */
 export interface ReportButtonData { url: string; title: string; name: string }
 
-const reportIcon = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/></svg>`;
+const icon = (paths: string) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" `
+  + `stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const folderIcon = icon(`<path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`);
+const reportIcon = icon(`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/>`);
 
 function parse(raw: string): Record<string, unknown> | null {
   try { const data = JSON.parse(raw) as unknown; return data && typeof data === "object" && !Array.isArray(data) ? data as Record<string, unknown> : null; } catch { return null; }
@@ -30,6 +33,29 @@ export function reportButtonData(raw: string): ReportButtonData | null {
   return { url: data.url, title, name };
 }
 
+function cardButton(className: string, url: string, drawing: string, press: () => void): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = className;
+  button.dataset.url = url;
+  button.innerHTML = drawing;
+  button.addEventListener("click", (event) => {
+    // The document also handles clicks on [data-url] as ordinary links.
+    event.stopPropagation();
+    press();
+  });
+  return button;
+}
+
+/** Shows the report's file selected in its folder, by the lightbox's route (`revealFile`); shim.ts counts this press as the user's. */
+function revealButton(card: ReportButtonData): HTMLButtonElement {
+  const mac = /Mac/i.test(navigator.platform);
+  const reveal = cardButton("report-reveal", card.url, folderIcon, () => post({ type: "revealFile", url: card.url }));
+  reveal.title = t(mac ? "lightbox.showInFinder" : "report.showInFolder");
+  reveal.setAttribute("aria-label", t(mac ? "report.revealLabel" : "report.showInFolderLabel", { title: card.title }));
+  return reveal;
+}
+
 export function reportCard(card: ReportButtonData): HTMLElement {
   const element = document.createElement("div");
   element.className = "report-card";
@@ -45,17 +71,16 @@ export function reportCard(card: ReportButtonData): HTMLElement {
     kind.textContent = card.name;
     names.append(kind);
   }
-  const open = document.createElement("button");
-  open.className = "report-open";
-  open.dataset.url = card.url;
-  open.innerHTML = `${reportIcon}<span></span>`;
-  open.querySelector("span")!.textContent = t("report.open");
+  const open = cardButton("report-open", card.url, reportIcon, () => post({ type: "openReport", url: card.url, label: card.title }));
+  const words = document.createElement("span");
+  words.textContent = t("report.open");
+  open.append(words);
   open.setAttribute("aria-label", t("report.openLabel", { title: card.title }));
-  open.addEventListener("click", (event) => {
-    // The document also handles clicks on [data-url] as ordinary links.
-    event.stopPropagation();
-    post({ type: "openReport", url: card.url, label: card.title });
-  });
-  element.append(names, open);
+  // Together, so a narrow chat moves both under the title rather than squeezing it away.
+  const actions = document.createElement("div");
+  // Not `.report-actions`: that is the report box's button row (chat/02).
+  actions.className = "report-card-actions";
+  actions.append(revealButton(card), open);
+  element.append(names, actions);
   return element;
 }
