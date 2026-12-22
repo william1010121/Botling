@@ -37,14 +37,14 @@ async function open(dataDir = mkdtempSync(join(tmpdir(), "botling-phone-"))): Pr
   if (!roots.includes(dataDir)) roots.push(dataDir);
   const server = await openServerStore(dataDir);
   const stores = new DbBotStores(server);
-  const engine = new CoreEngine({ uploadsDir: phoneUploadsFolder(dataDir) });
+  const engine = new CoreEngine({ dataDir });
   const { emit, deferTurn } = engine.coreOptions();
   const core = new Core({
     dataDir, emit, deferTurn, botStore: (directory) => stores.open(storeKey(dataDir, directory), directory),
     headConfig() { throw new Error("No agent allowed"); }, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0,
   });
-  (core as unknown as { activated: boolean }).activated = true;
+  Reflect.set(core, "activated", true);
   engine.bind(core);
   const runtime = new IntentRuntime({ store: server, engine });
   await runtime.start();
@@ -78,7 +78,9 @@ async function send(life: Life, cmd: Command, origin = "desktop", n = (life.n.ge
 }
 
 interface Line { id: string; role: string; text: string; attachments?: Array<{ url: string; kind: string }> }
-const userLines = (life: Life) => (life.core as unknown as { bot(id: string): { lines(): readonly Line[] } }).bot(MAIN_BOT_ID).lines().filter((line) => line.role === "user");
+interface MainBot { lines(): readonly Line[]; profile: { folder: string } }
+const mainBot = (life: Life): MainBot => Reflect.get(life.core, "bot").call(life.core, MAIN_BOT_ID);
+const userLines = (life: Life) => mainBot(life).lines().filter((line) => line.role === "user");
 
 /** A file the desktop user left waiting in the input box, through the window's own command. */
 async function leaveWaiting(life: Life): Promise<void> {
@@ -204,7 +206,7 @@ describe("chat.send with uploads", () => {
   it("fails the turn when a picture cannot be saved", async () => {
     const life = await open();
     upload(life, "upload-0001");
-    const folder = (life.core as unknown as { bot(id: string): { profile: { folder: string } } }).bot(MAIN_BOT_ID).profile.folder;
+    const { folder } = mainBot(life).profile;
     mkdirSync(folder, { recursive: true });
     rmSync(join(folder, "attachments"), { recursive: true, force: true });
     writeFileSync(join(folder, "attachments"), "in the way");

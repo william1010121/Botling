@@ -65,8 +65,7 @@ export function sweepUploads(folder: string, now = Date.now()): void {
   if (!lstatSync(folder).isDirectory()) return;
   for (const entry of readdirSync(folder)) {
     const path = join(folder, entry);
-    try {
-      if (now - lstatSync(path).mtimeMs > UPLOAD_AGE_MS) rmSync(path, { recursive: true, force: true });
-    } catch { /* Gone meanwhile: the next sweep sees what is left. */ }
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat && now - stat.mtimeMs > UPLOAD_AGE_MS) rmSync(path, { recursive: true, force: true });
   }
 }

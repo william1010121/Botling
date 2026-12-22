@@ -6,7 +6,7 @@ import { ContractError, PROTOCOL_VERSION, type BotView, type Command, type Event
 import type { Core } from "../../core/server";
 import type { DeferredTurn } from "../../core/bot";
 import type { ApplyNowCommand, EngineHost, TurnEngine, TurnRunning, TurnStart, TurnStatus, UserLine } from "../effects";
-import { resolveUploads, sweepUploads } from "./phone-uploads";
+import { phoneUploadsFolder, resolveUploads, sweepUploads } from "./phone-uploads";
 
 const SWEEP_EVERY_MS = 60 * 60 * 1000;
 
@@ -23,15 +23,18 @@ export class CoreEngine implements TurnEngine {
   private readonly dones = new Map<string, Promise<TurnStatus>>();
   private readonly early: ContractEvent[] = [];
 
-  /** `uploadsDir`: where the phone's pictures wait (botlingd's `remote-uploads`); without it none are taken. */
-  constructor(private readonly options: { uploadsDir?: string; log?: (line: string) => void } = {}) {
-    if (!options.uploadsDir) return;
+  private readonly uploadsDir: string | null;
+
+  /** `dataDir`: botlingd's, where the phone's pictures wait (`remote-uploads`); without it none are taken. */
+  constructor(private readonly options: { dataDir?: string; log?: (line: string) => void } = {}) {
+    this.uploadsDir = options.dataDir ? phoneUploadsFolder(options.dataDir) : null;
+    if (!this.uploadsDir) return;
     this.sweep();
     setInterval(() => this.sweep(), SWEEP_EVERY_MS).unref();
   }
 
   private sweep(): void {
-    try { sweepUploads(this.options.uploadsDir!); } catch (error) {
+    try { sweepUploads(this.uploadsDir!); } catch (error) {
       this.options.log?.(`uploads: cleaning failed (${error instanceof Error ? error.message : String(error)})`);
     }
   }
@@ -39,8 +42,8 @@ export class CoreEngine implements TurnEngine {
   checkUploads(uploads: readonly UploadRef[]): void { this.resolve(uploads); }
 
   private resolve(uploads: readonly UploadRef[]): Array<{ path: string; name: string }> {
-    if (!this.options.uploadsDir) throw new ContractError("bad_request", "This server takes no uploads; nothing was sent.");
-    return resolveUploads(this.options.uploadsDir, uploads);
+    if (!this.uploadsDir) throw new ContractError("bad_request", "This server takes no uploads; nothing was sent.");
+    return resolveUploads(this.uploadsDir, uploads);
   }
 
   /** The core's `emit` and `deferTurn` options (pass them to `new Core`, then `bind` the core). */

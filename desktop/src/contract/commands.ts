@@ -213,7 +213,8 @@ const BASE_COMMANDS = [
   /** What a primary asks a satellite on a peer link (scope `peer`, design P). */
   ...PEER_COMMANDS,
   ...SATELLITE_COMMANDS,
-  z.strictObject({ type: z.literal("chat.send"), botId, text: z.string().max(MESSAGE_TEXT_LIMIT), replyTo: id.optional(), to: AnswerTarget.optional(), uploads: z.array(UploadRef).max(UPLOADS_LIMIT).optional() }),
+  z.strictObject({ type: z.literal("chat.send"), botId, text: z.string().max(MESSAGE_TEXT_LIMIT), replyTo: id.optional(), to: AnswerTarget.optional(),
+    uploads: z.array(UploadRef).max(UPLOADS_LIMIT).optional() }),
   /** Main only: the + button's file picker (main's dialog); what you pick waits in the input box. */
   z.strictObject({ type: z.literal("files.pick"), botId }),
   /** Main only (from its dialog): files to wait in the input box. Never from a page: a page names no paths. */
