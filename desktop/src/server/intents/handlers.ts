@@ -90,10 +90,20 @@ export function queueKeptTurn(deps: Pick<IntentDeps, "scope" | "worker" | "now" 
   deps.scope.afterCommit(() => deps.worker.kick());
 }
 
+/** The phone's host agent connects as this device (remote/daemon-port.ts); a slot's origin is its session's own id. */
+const PHONE_ORIGIN = "remote-v1";
+
 function send(deps: IntentDeps, { tx, slot }: ApplyContext, cmd: Extract<Command, { type: "chat.send" }>) {
   requireBot(deps.engine, cmd.botId);
   const text = cmd.text.trim();
-  if (!text && !deps.engine.pendingFiles(cmd.botId)) throw new SlotRefusal("invalid", "Nothing to send.");
+  const uploads = cmd.uploads ?? [];
+  // The desktop's waiting files never go with the phone's message, nor with one that brings its own pictures.
+  const fromPhone = slot.origin === PHONE_ORIGIN;
+  if (!text && !uploads.length && (fromPhone || !deps.engine.pendingFiles(cmd.botId))) throw new SlotRefusal("invalid", "Nothing to send.");
+  if (uploads.length) {
+    if (!deps.engine.checkUploads) throw new SlotRefusal("invalid", "This server takes no uploads; nothing was sent.");
+    try { deps.engine.checkUploads(uploads); } catch (error) { refuseFrom(error); }
+  }
   const now = deps.now();
   const stream = ensureBot(tx, cmd.botId);
   const userId = newLineId();
@@ -122,6 +132,7 @@ function send(deps: IntentDeps, { tx, slot }: ApplyContext, cmd: Extract<Command
       kind: "turn", origin: "chat", replyId, userId,
       send: {
         text: cmd.text, ...(cmd.replyTo ? { replyTo: cmd.replyTo } : {}), ...(cmd.to ? { to: cmd.to } : {}),
+        ...(uploads.length ? { uploads } : {}), ...(fromPhone ? { fromPhone } : {}),
       },
     },
     state: "queued", seq: queued?.seq ?? 0, startedAt: null, endedAt: null,

@@ -178,6 +178,12 @@ export const PluginsView = z.strictObject({
 });
 export type PluginsView = z.infer<typeof PluginsView>;
 
+/** A picture already uploaded to botlingd's upload folder, named by id (never by a path). */
+export const UPLOAD_ID = /^[A-Za-z0-9_-]{8,64}$/;
+export const UPLOADS_LIMIT = 4;
+export const UploadRef = z.strictObject({ uploadId: z.string().regex(UPLOAD_ID), name: z.string().min(1).max(200) });
+export type UploadRef = z.infer<typeof UploadRef>;
+
 const PluginCodeHash = z.string().min(1).max(100).regex(/^[A-Za-z0-9:_.-]+$/);
 const switchTrace = z.string().regex(/^[a-z0-9-]{1,64}$/).optional();
 const BASE_COMMANDS = [
@@ -207,7 +213,7 @@ const BASE_COMMANDS = [
   /** What a primary asks a satellite on a peer link (scope `peer`, design P). */
   ...PEER_COMMANDS,
   ...SATELLITE_COMMANDS,
-  z.strictObject({ type: z.literal("chat.send"), botId, text: z.string().max(MESSAGE_TEXT_LIMIT), replyTo: id.optional(), to: AnswerTarget.optional() }),
+  z.strictObject({ type: z.literal("chat.send"), botId, text: z.string().max(MESSAGE_TEXT_LIMIT), replyTo: id.optional(), to: AnswerTarget.optional(), uploads: z.array(UploadRef).max(UPLOADS_LIMIT).optional() }),
   /** Main only: the + button's file picker (main's dialog); what you pick waits in the input box. */
   z.strictObject({ type: z.literal("files.pick"), botId }),
   /** Main only (from its dialog): files to wait in the input box. Never from a page: a page names no paths. */

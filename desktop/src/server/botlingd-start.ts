@@ -25,6 +25,7 @@ import { effectCheckpointSink, ensureBot } from "./effects";
 import { BotExports, botExportCallbacks } from "./exports";
 import { fixedIds } from "./fixed-ids";
 import { CoreEngine, IntentRuntime } from "./intents";
+import { phoneUploadsFolder } from "./intents/phone-uploads";
 import { LiveChannel } from "./live";
 import { LogHub } from "./log";
 import { PhaseClock, START_PHASE_LOG_MS, withinBudgetEffect } from "./phase-clock";
@@ -144,7 +145,7 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
   const opened = new Map<string, string>();
   const stores: DbBotStores = yield* lifetime.acquire("botStores", Effect.sync(() => new DbBotStores(store, botExportCallbacks(opened, exports))), "bot stores", (stores) => stores.close());
   yield* lifetime.finalize("botDurability", "bot stores", () => stores.durable());
-  const coreEngine = new CoreEngine();
+  const coreEngine = new CoreEngine({ uploadsDir: phoneUploadsFolder(paths.dataDir), log: (line) => log(line) });
   // Installing a developer build (botling.dev): the script waits for this process and reopens the app on these folders.
   const shell = yield* lifetime.acquire("shell", Effect.sync(() => new ShellBridge({
     appDataDir: env.BOTLING_APP_DATA_DIR || null,
