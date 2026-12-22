@@ -20,7 +20,7 @@
 // its state and count, removal, adding one and the pasted link. Waiting: one card per question (the question, one button
 // per option, the recommended one marked); a tap picks, Send sends (a pick alone sends nothing); a bot's other questions
 // fold under "N more"; what is answered on the computer (approvals too) folds last. Chat: its home is the desktop's left
-// column (Main bot, Maintainer, Pinned, bots with questions or work, the rest folded as Idle, a search over all); a chat
+// column (Main bot, Maintainer, Pinned, bots with questions or work, the rest under Idle (which folds), a search over all); a chat
 // is the desktop's (40 px faces, --user-bubble), its head the bot with its state. Progress: bots with running or stuck
 // workers (or all), a row per worker with its last step, engine and time so far, finished ones folded. Tabs are icons
 // with counts. A host without the newer fields (question, options, pins, colours, engines, steps) still shows each part:
@@ -1525,7 +1525,7 @@ export class RemoteApp {
 
   /**
    * The desktop's left column: Main bot and Maintainer, Pinned, bots with questions or work (questions first, then the
-   * most recent), the rest folded as Idle. A search is one list over them all.
+   * most recent), the rest under Idle. A search is one list over them all.
    */
   private botGroups(host: HostState): Node[] {
     const hostId = host.pairing.hostId;
@@ -1554,7 +1554,7 @@ export class RemoteApp {
     if (pinned.length) nodes.push(h("div", { class: "bot-group pinned", "data-wrap": "pinned" }, h("div", { class: "sec" }, T.pinned), ...pinned.map(row)));
     if (active.length) nodes.push(h("div", { class: "bot-group active", "data-wrap": "active" }, nodes.length ? h("div", { class: "div" }) : null, ...active.map(row)));
     if (idle.length) {
-      nodes.push(this.fold(`${hostId}/idle`, nodes.length === 0, [svg(ICON.right, T.idleFold), h("span", { class: "fold-label" }, T.idleFold), h("span", { class: "spacer" }), h("span", { class: "fold-count" }, T.botCount(idle.length))],
+      nodes.push(this.fold(`${hostId}/idle`, true, [svg(ICON.right, T.idleFold), h("span", { class: "fold-label" }, T.idleFold), h("span", { class: "spacer" }), h("span", { class: "fold-count" }, T.botCount(idle.length))],
         idle.map(row), "idle bot-group"));
     }
     return nodes;

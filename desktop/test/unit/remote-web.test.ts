@@ -83,6 +83,7 @@ const defaultAuto = (op: string): CallResult | null => op === "bots.list" ? { ok
   : op === "chat.read" ? { ok: true, result: chat } : null;
 
 interface MountOptions {
+  nav?: { push(): void; back(): void; onPop(run: () => void): void };
   pairings?: Pairing[]; fragment?: string; confirm?: (text: string) => boolean; auto?: (hostId: string) => ScriptedHost["auto"];
   readGapMs?: number; viewport?: AppDeps["viewport"]; frame?: AppDeps["frame"]; syncMs?: number; visible?: () => boolean;
   pair?: AppDeps["pair"];
@@ -102,6 +103,7 @@ function mount(kv: KeyValue = new MemoryKeyValue(), options: MountOptions = {}) 
     ...(options.now ? { now: options.now } : {}),
     ...(options.frame ? { frame: options.frame } : {}),
     ...(options.confirm ? { confirm: options.confirm } : {}),
+    ...(options.nav ? { nav: options.nav } : {}),
     connect: (p, connOptions) => {
       const host = new ScriptedHost(p);
       host.options = connOptions;
@@ -1400,7 +1402,7 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
     expect(menu().querySelector<HTMLInputElement>(".pair-card .pair-paste")?.hidden).toBe(false);
   });
 
-  it("the chat tab's bot list is the desktop's left column: Main bot, Maintainer, Pinned, bots with questions or work, the rest folded as Idle; search finds any", async () => {
+  it("the chat tab's bot list is the desktop's left column: Main bot, Maintainer, Pinned, bots with questions or work, the rest under Idle; search finds any", async () => {
     const running = { id: "w1", title: "job", status: "running", startedAt: 0, endedAt: null, waiting: null, engine: "claude", step: null };
     const bots = [
       bot("I1", "idle one", { lastAt: "2026-12-16T01:00:00.000Z" }),
@@ -1420,7 +1422,7 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
     expect(names(".pick .bot-group.pinned")).toEqual(["pinned one"]);
     expect(names(".pick .bot-group.active")).toEqual(["asks", "working", "runner"]);
     const idle = root.querySelector<HTMLDetailsElement>(".pick details.idle")!;
-    expect(idle.open).toBe(false);
+    expect(idle.open).toBe(true);
     expect(idle.querySelector("summary")!.textContent).toMatch(/Idle.*1 bot/);
     expect(names(".pick details.idle")).toEqual(["idle one"]);
     // The face in the colour the desktop settled; a running worker's count on its row.
@@ -1886,5 +1888,155 @@ describe("remote v1 page: the iPhone's second look (2026-12-16)", () => {
     await later(20);
     expect(line("rows")).not.toBe(before);
     expect([line("rows").querySelector<HTMLElement>(".relay-full")!.hidden, line("rows").querySelector(".relay-toggle")!.getAttribute("aria-expanded")]).toEqual([false, "true"]);
+  });
+});
+
+describe("remote v1 page: the phone's screens", () => {
+  const running = { turnId: "T1", replyId: "r1", steps: ["Read a.ts"] };
+  const reading = (lines: unknown[], turn: () => unknown) => () => (op: string): CallResult | null =>
+    op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: turn(), lines } }
+      : op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha", { working: true })], waiting: [] } } : null;
+
+  /** The chat open on a host that announces `features`. */
+  async function opened(features: number, lines: unknown[] = chat.lines, turn: () => unknown = () => running, options: MountOptions = {}) {
+    const page = mount(undefined, { auto: reading(lines, turn), ...options });
+    Object.assign(page.host(), { features });
+    page.host().options.onState!("live");
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    page.app.openChat("B1");
+    await flush();
+    await flush();
+    return page;
+  }
+  const stopButton = (root: HTMLElement) => root.querySelector<HTMLButtonElement>(".work-stop")!;
+
+  it("stops the reply on screen by its turn and shows stopping until a read shows it over", async () => {
+    let turn: unknown = running;
+    const { root, host, store } = await opened(2, [], () => turn);
+    expect(root.querySelector(".work-text")!.textContent).toBe("Read a.ts");
+    stopButton(root).click();
+    await flush();
+    const sent = host().ops("turn.stop");
+    expect(sent.map((item) => [item.args.botId, item.args.turnId])).toEqual([["B1", "T1"]]);
+    expect(root.querySelector(".work-text")!.textContent).toBe("Stopping…");
+    expect(stopButton(root).disabled).toBe(true);
+    sent[0]!.answer({ ok: true, result: { key: sent[0]!.args.key, state: "done" } });
+    await flush();
+    await flush();
+    expect(store.unconfirmed()).toEqual([]);
+    expect(root.querySelector(".work-text")!.textContent).toBe("Stopping…");
+    turn = null;
+    host().options.onChanged!(["B1"]);
+    await flush();
+    await flush();
+    expect(root.querySelector<HTMLElement>(".work")!.hidden).toBe(true);
+  });
+
+  it("keeps a stop tapped offline for that turn only, and says quietly that it had finished", async () => {
+    let turn: unknown = running;
+    const { root, host, store } = await opened(2, [], () => turn);
+    host().connState = "offline";
+    host().options.onState!("offline");
+    stopButton(root).click();
+    await flush();
+    expect(host().ops("turn.stop")).toHaveLength(0);
+    expect(store.unconfirmed()).toMatchObject([{ op: "turn.stop", turnId: "T1", queued: true }]);
+    // A newer reply runs by the time the connection is back: the stop still names the old one.
+    turn = { turnId: "T2", replyId: "r2", steps: [] };
+    host().connState = "live";
+    host().options.onState!("live");
+    await flush();
+    await flush();
+    const sent = host().ops("turn.stop");
+    expect(sent.map((item) => item.args.turnId)).toEqual(["T1"]);
+    sent[0]!.answer({ ok: false, error: { code: "finished", message: "That reply already finished." } });
+    await flush();
+    await flush();
+    expect(store.unconfirmed()).toEqual([]);
+    expect(root.querySelector(".notice")!.textContent).toBe("That reply had already finished");
+    expect(host().ops("turn.stop")).toHaveLength(1);
+  });
+
+  it("offers neither stop nor own words to a host that does not announce them", async () => {
+    const { root } = await opened(1);
+    expect(stopButton(root).hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>(".sheet")!.hidden).toBe(false);
+    expect(root.querySelector<HTMLElement>(".sheet-field")!.hidden).toBe(true);
+  });
+
+  it("answers from the sheet: a pick sends nothing until Send; words go as the question's answer", async () => {
+    const { root, host } = await opened(2, chat.lines, () => null);
+    const send = () => root.querySelector<HTMLButtonElement>(".sheet-send")!;
+    const field = root.querySelector<HTMLInputElement>(".sheet-other")!;
+    root.querySelectorAll<HTMLButtonElement>(".sheet .choice")[1]!.click();
+    expect(host().ops("chat.choose")).toHaveLength(0);
+    field.value = "Neither";
+    field.dispatchEvent(new Event("input"));
+    expect(root.querySelector(".sheet .choice.picked")).toBeNull();
+    expect(root.querySelector(".sheet-other")).toBe(field);
+    send().click();
+    await flush();
+    expect(host().ops("chat.answer").map((item) => [item.args.messageId, item.args.text])).toEqual([["q1", "Neither"]]);
+    expect(host().ops("chat.choose")).toHaveLength(0);
+  });
+
+  it("goes through a group one question at a time and sends a pick and own words together", async () => {
+    const options = [{ label: "Red", detail: null, recommended: false }];
+    const group = { id: "g1", role: "bot", text: "Two", time: "", state: "done", cut: false, answerable: true, questions: [{ question: "Colour?", options }, { question: "Size?", options }] };
+    const { root, host } = await opened(2, [group], () => null);
+    root.querySelector<HTMLButtonElement>(".sheet .choice")!.click();
+    expect(root.querySelector(".sheet-q")!.textContent).toBe("Size?");
+    const field = root.querySelector<HTMLInputElement>(".sheet-other")!;
+    field.value = "XXL";
+    field.dispatchEvent(new Event("input"));
+    root.querySelector<HTMLButtonElement>(".sheet-send")!.click();
+    await flush();
+    expect(host().ops("chat.answer").map((item) => item.args.picks)).toEqual([[0, { other: "XXL" }]]);
+  });
+
+  it("collapses to a pill that opens it again, and has no sheet for an approval", async () => {
+    const { root } = await opened(2, chat.lines, () => null);
+    const sheet = () => root.querySelector<HTMLElement>(".sheet")!;
+    root.querySelector<HTMLButtonElement>(".sheet-collapse")!.click();
+    expect(sheet().hidden).toBe(true);
+    root.querySelector<HTMLButtonElement>(".top .pill.wait")!.click();
+    expect(sheet().hidden).toBe(false);
+    document.body.replaceChildren();
+    const approval = { id: "a1", role: "bot", text: "Run?", time: "", state: "done", cut: false, elsewhere: true };
+    const other = await opened(2, [approval], () => null);
+    expect(other.root.querySelector<HTMLElement>(".sheet")!.hidden).toBe(true);
+    expect(other.root.querySelector("[data-line='a1'] .elsewhere")).not.toBeNull();
+  });
+
+  it("closes the chat on the system's back, and takes its history entry off on its own back", async () => {
+    let pop = () => {};
+    const calls: string[] = [];
+    const nav = { push: () => calls.push("push"), back: () => { calls.push("back"); pop(); }, onPop: (run: () => void) => { pop = run; } };
+    const { app, root } = await opened(2, [], () => null, { nav });
+    pop();
+    expect(app.botId).toBeNull();
+    app.openChat("B1");
+    root.querySelector<HTMLButtonElement>(".top .back")!.click();
+    expect(app.botId).toBeNull();
+    expect(calls).toEqual(["push", "push", "back"]);
+  });
+
+  it("shows on each row what the bot waits for, is doing, or said last", async () => {
+    const now = Date.parse("2026-12-22T12:00:00.000Z");
+    const bots = [
+      bot("B1", "asks", { lastAt: "2026-12-22T11:00:00.000Z" }),
+      bot("B2", "busy", { working: true, doing: "Editing composer" }),
+      bot("B3", "idle", { last: "All done.", unread: 2, lastAt: "2026-12-21T11:00:00.000Z" }),
+    ];
+    const { app, root } = mount(undefined, { now: () => now, auto: () => (op) => op === "bots.list" ? { ok: true, result: { bots, waiting: [{ ...waitingQ1, botId: "B1" }] } } : null });
+    await app.loadHost(app.hosts.get("H1")!);
+    app.tab = "chat";
+    app.render();
+    const row = (id: string) => root.querySelector(`.pick [data-bot='${id}']`)!;
+    expect(row("B1").querySelector(".preview.ask-line")!.textContent).toContain(waitingQ1.text);
+    expect(row("B2").querySelector(".preview.doing-line")!.textContent).toBe("Editing composer");
+    expect(row("B3").querySelector(".preview")!.textContent).toBe("All done.");
+    expect(row("B3").querySelector(".bot-time")!.textContent).toBe("Yesterday");
+    expect(row("B3").querySelector(".badge.muted")!.textContent).toBe("2");
   });
 });
