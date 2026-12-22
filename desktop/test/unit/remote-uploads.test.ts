@@ -9,11 +9,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { actionPrint } from "../../src/remote/action";
 import { DeviceStore, sha256hex, type DeviceScope } from "../../src/remote/devices";
+import { DaemonLink } from "../../src/remote/daemon-port";
 import { RemoteGateway, type DaemonPort } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
 import { Uploads, WAITING_BYTES_PER_DEVICE } from "../../src/remote/uploads";
 import { MAX_CHUNK_BYTES, MAX_D_BYTES, MAX_UPLOAD_BYTES } from "../../src/remote/wire";
 import { FeLink, MemoryFeStorage, type FeLinkEvent } from "../../src/fe-link";
+import { until } from "../helpers";
 import { FakeDaemon, fakeBot } from "../remote-fakes";
 import { BOT, FakeClock, FakeServer, flush, react } from "./fe-link-harness";
 
@@ -180,6 +182,12 @@ describe("uploads through the gateway", () => {
     expect(scoped.daemon.actions).toEqual([]);
   });
 
+  it("takes no piece from a device revoked while the bot list was being read", async () => {
+    const t = gatewayWith();
+    t.daemon.bots = async () => { new DeviceStore(t.dir).revoke(t.device.id); return t.daemon.bots_; };
+    expect(await t.call("upload.begin", { uploadId: ID, ...about(jpeg(100)) })).toMatchObject({ ok: false, error: { code: "revoked" } });
+  });
+
   it("says features 3 only while botlingd takes pictures, and sends none to one that does not", async () => {
     const t = gatewayWith();
     t.takes.now = null;
@@ -219,4 +227,39 @@ describe("an older botlingd (welcome without uploads)", () => {
     expect(server.copies.map((body) => (body.cmd as { messageId?: string }).messageId)).toEqual(["m2"]);
     expect(link.views).toEqual({});
   });
+});
+
+describe("the agent's link and a botlingd without uploads", () => {
+  const send = { op: "chat.send" as const, botId: "b1", text: "look", uploads: [{ uploadId: "upload-0001", name: "a.jpg" }] };
+  const daemons: DaemonLink[] = [];
+  afterEach(async () => { for (const daemon of daemons.splice(0)) await daemon.close(); });
+
+  async function openDaemon(server: FakeServer) {
+    const daemon = await DaemonLink.open({ storage: new MemoryFeStorage(), dial: server.dial, token: () => undefined });
+    daemons.push(daemon);
+    daemon.start();
+    await until(() => daemon.state() === "live", { what: "attached" });
+    return daemon;
+  }
+
+  it("refuses pictures at once, and nothing is sent", async () => {
+    const server = new FakeServer();
+    const daemon = await openDaemon(server);
+    expect(daemon.uploads()).toBe(false);
+    expect(await daemon.act(send, () => undefined)).toMatchObject({ state: "failed", error: { code: "uploads_unsupported" } });
+    expect(server.copies).toEqual([]);
+  });
+
+  it("does not send a waiting command again to an older botlingd that took its place", async () => {
+    const server = new FakeServer();
+    server.views = { uploads: 1 };
+    server.dropReplies = 1;
+    const daemon = await openDaemon(server);
+    const outcome = daemon.act(send, () => undefined);
+    await until(() => server.copies.length === 1, { what: "the first copy" });
+    server.views = {};
+    server.kill();
+    expect(await outcome).toMatchObject({ state: "failed" });
+    expect(server.copies).toHaveLength(1);
+  }, 30_000);
 });

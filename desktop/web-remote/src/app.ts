@@ -1119,7 +1119,7 @@ export class RemoteApp {
    */
   private async picturesFor(host: HostState, item: Unconfirmed): Promise<"go" | "wait" | "gone"> {
     if (!item.pictures?.length) return "go";
-    if (!this.pictures.loaded) return "wait";
+    await this.pictures.ready;
     // Another tab may have added these since this page read them.
     await this.pictures.reread(item.pictures.map((picture) => picture.id));
     // Taken or settled elsewhere during the read.

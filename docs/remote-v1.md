@@ -228,15 +228,15 @@ malformed frame for ever. An older page ignores the number; an older agent never
 
 `node web-remote/measure/pictures.mjs [shots,times,live|live-upload] [folder]` (real botlingd with a fake engine, agent,
 relay, headless Chrome at 390×844; a 1099 KiB photo shrunk to 293 KiB in about 150 ms). "Bad" is 400±100 ms and
-12.5 KB/s. One run each, 2026-12-22.
+12.5 KB/s. Two runs each, 2026-12-22.
 
 | case | on the host after choosing | sent | copies |
 |---|---|---|---|
 | good network | 0.6 s | 393 KiB | 1 |
-| bad network | 89 s | 405 KiB | 1 |
-| bad, with a 20 s drop at 45% | 122 s (resumed) | 412 KiB | 1 |
+| bad network | 45–46 s | 396 KiB | 1 |
+| bad, with a 20 s drop at 45% | 70–74 s (resumed) | 428 KiB | 1 |
 
-A reply's running text on the bad network arrived median/p95/max 551/717/796 ms without an upload and 538/683/794 ms
+A reply's running text on the bad network arrived median/p95 542–557/688–690 ms without an upload and 555–565/704–710 ms
 during one; no connection was opened again because of an upload.
 
 ## Delivery and resend rules

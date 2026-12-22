@@ -45,14 +45,12 @@ export class Pictures {
   /** Pictures this browser did not (or not yet) store: a reload would lose them. */
   private readonly unstored = new Set<string>();
   /** Until the stored ones were read, a picture not found is not yet missing. */
-  loaded = false;
   readonly ready: Promise<void>;
 
   constructor(private readonly deps: PicturesDeps) {
     this.disk = deps.disk ?? new IndexedPictureDisk();
     this.ready = this.disk.all().catch(() => [] as PictureRecord[]).then((stored) => {
       for (const record of stored) if (!this.records.has(record.id)) this.records.set(record.id, record);
-      this.loaded = true;
       if (stored.length) this.deps.changed();
     });
   }
