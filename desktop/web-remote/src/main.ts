@@ -19,6 +19,7 @@ const app = new RemoteApp(document.getElementById("app")!, {
   nav: {
     push: () => history.pushState({ chat: true }, ""),
     back: () => history.back(),
+    onChat: () => (history.state as { chat?: boolean } | null)?.chat === true,
     onPop: (run) => addEventListener("popstate", run),
   },
   standalone: (navigator as unknown as { standalone?: boolean }).standalone === true || matchMedia("(display-mode: standalone)").matches,

@@ -2044,6 +2044,70 @@ describe("remote v1 page: the phone's screens", () => {
     conn.stop();
   });
 
+  /** The sheet open on `q1` with words typed in it; `answered` then makes the chat show the question taken. */
+  async function typed(words: string) {
+    let lines = chat.lines;
+    const page = await opened(2, [], () => null, { auto: () => (op) => op === "chat.read" ? { ok: true, result: { ...chat, lines } } : op === "bots.list" ? defaultAuto(op) : null });
+    const field = page.root.querySelector<HTMLInputElement>(".sheet-other")!;
+    field.value = words;
+    field.dispatchEvent(new Event("input"));
+    const answered = async () => {
+      lines = chat.lines.map((line) => ({ ...line, answerable: false, chosen: 0 }));
+      page.host().options.onChanged!(["B1"]);
+      await later(20);
+    };
+    const composer = () => page.root.querySelector<HTMLTextAreaElement>(".composer-input")!.value;
+    return { ...page, answered, composer };
+  }
+
+  it("puts words typed in the sheet into the draft, once, when the question is answered elsewhere", async () => {
+    const { root, store, host, answered, composer } = await typed("Neither of them");
+    await answered();
+    expect([composer(), store.draft("H1", "B1")]).toEqual(["Neither of them", "Neither of them"]);
+    expect(root.querySelector(".notice")!.textContent).toBe("That question had already been answered");
+    host().options.onChanged!(["B1"]);
+    await later(20);
+    expect(composer()).toBe("Neither of them");
+  });
+
+  it("hands back nothing for words the host took, and hands back refused ones", async () => {
+    for (const [result, draft] of [[{ state: "done" }, ""], [{ state: "failed", error: { code: "already_answered", message: "This question was already answered." } }, "My own way"]] as const) {
+      const { root, host, answered, composer } = await typed("My own way");
+      root.querySelector<HTMLButtonElement>(".sheet-send")!.click();
+      await flush();
+      const [sent] = host().ops("chat.answer");
+      // The chat shows it over before the call is answered: nothing is handed back yet.
+      await answered();
+      expect(composer()).toBe("");
+      sent!.answer({ ok: true, result: { key: sent!.args.key, ...result } });
+      await later(20);
+      host().options.onChanged!(["B1"]);
+      await later(20);
+      expect(composer()).toBe(draft);
+      document.body.replaceChildren();
+    }
+  });
+
+  it("drops the chat entry a reload left, so the first back press works", async () => {
+    const calls: string[] = [];
+    let pop = () => {};
+    const nav = { push: () => calls.push("push"), back: () => { calls.push("back"); pop(); }, onPop: (run: () => void) => { pop = run; }, onChat: () => true };
+    const { app } = await opened(2, [], () => null, { nav });
+    expect(calls).toEqual(["back", "push"]);
+    pop();
+    expect(app.botId).toBeNull();
+  });
+
+  it("says quietly that a stop waiting too long was dropped", async () => {
+    const { root, host, store } = await opened(2, [], () => null);
+    store.addUnconfirmed({ key: "stale-stop-01", hostId: "H1", botId: "B1", op: "turn.stop", text: "", turnId: "T0", at: Date.now() - 25 * 60 * 60_000, queued: true });
+    host().options.onState!("live");
+    await later(20);
+    expect(host().ops("turn.stop")).toHaveLength(0);
+    expect(store.unconfirmed()).toEqual([]);
+    expect(root.querySelector(".notice")!.textContent).toBe("A stop waited too long to be sent and was dropped");
+  });
+
   it("offers neither stop nor own words to a host that does not announce them", async () => {
     const { root } = await opened(1);
     expect(stopButton(root).hidden).toBe(true);

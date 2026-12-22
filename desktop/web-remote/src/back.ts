@@ -4,7 +4,11 @@
 // takes a vertical scroll.
 
 /** One history entry for the open chat. */
-export interface Nav { push(): void; back(): void; onPop(run: () => void): void }
+export interface Nav {
+  push(): void; back(): void; onPop(run: () => void): void;
+  /** The page is on a chat's entry (left there by a reload). */
+  onChat?(): boolean;
+}
 
 export class ChatHistory {
   private pushed = false;
@@ -18,6 +22,8 @@ export class ChatHistory {
       this.pushed = false;
       close();
     });
+    // A reload inside a chat starts at the list on that chat's entry: it goes, or the first back would do nothing.
+    if (nav?.onChat?.()) { this.ignore++; nav.back(); }
   }
 
   /** A chat was opened on a phone. */
