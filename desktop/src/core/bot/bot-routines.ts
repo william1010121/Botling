@@ -11,6 +11,7 @@ import {
   appRoutinesCall, CronSchedule, DAILY_SUMMARY, RoutineFile, routine, ScheduledRoutineStore, dueTime, fromRoutineRuns, legacyRoutineLines, routineDivider, routinePrompt,
   routineStatus, routineTitle, scheduledRoutine, type Routine, type ScheduledRoutine,
 } from "../routines";
+import { nextWaitState, waitPrompt, waitState } from "../routine-wait";
 import { fromRoutineLast, lastTime, type LastRun } from "../routine-last";
 import { fromRoutineWatches, nextWatchState, runWatch, watchCommand, watchPrompt, type WatchState } from "../routine-watch";
 import { fromSwiftDate as fromSwiftDateMs, newId, toSwiftDate, type ChatRecord } from "../store/records";
@@ -134,10 +135,12 @@ export class BotRoutines {
       if (job.state === "pending") {
         if (job.kind === "once") next = fromSwiftDateMs(job.at ?? 0);
         else next = dueTime(job, now) ?? CronSchedule.parse(job.cron ?? "")?.nextTime(now, job.timezone) ?? null;
+        // A wait is checked at its deadline too.
+        if (job.wait && (next === null || fromSwiftDateMs(job.wait.until) < next)) next = fromSwiftDateMs(job.wait.until);
       }
       // A run from before the app kept its own record: a scheduled routine still says when it was last handed to the bot.
       const dispatched = job.dispatchedAt === undefined ? null : fromSwiftDateMs(job.dispatchedAt);
-      return { id: job.id, kind: job.kind, task: clip(job.task, 2_000) ?? "", title: clip(routineTitle(job.task), 400) ?? "", schedule: clip(schedule, 400) ?? "", cron: job.kind === "once" ? null : clip(job.cron ?? "", 400) ?? null, timezone: job.timezone.slice(0, 100), status, next: iso(next), ...this.lastView(job.id, job.task, dispatched), ...this.watchView(job.id, job.task) };
+      return { id: job.id, kind: job.kind, task: clip(job.task, 2_000) ?? "", title: clip(routineTitle(job.task), 400) ?? "", schedule: clip(schedule, 400) ?? "", cron: job.kind === "once" ? null : clip(job.cron ?? "", 400) ?? null, timezone: job.timezone.slice(0, 100), status, next: iso(next), ...(job.wait ? this.waitView(job) : { ...this.lastView(job.id, job.task, dispatched), ...this.watchView(job.id, job.task) }) };
     });
     for (const job of jobs.slice(0, 50)) {
       views.push({
@@ -168,6 +171,19 @@ export class BotRoutines {
     if (!command) return {};
     const state = this.routineWatches[key];
     return { watch: { command: clip(command, 2_000) ?? "", state: !state ? "never" : state.ok ? "ok" : "failing", lastRun: state ? new Date(state.lastRun).toISOString() : null, exit: state?.exit ?? null, timedOut: state?.timedOut ?? false } };
+  }
+
+  /** A wait routine's state, deadline and last check, for its row. */
+  waitView(job: ScheduledRoutine): Pick<RoutineView, "lastRun" | "lastResult" | "wait"> {
+    const wait = job.wait!;
+    const lastCheck = wait.checkedAt === undefined ? null : lastTime(fromSwiftDateMs(wait.checkedAt));
+    return {
+      lastRun: lastCheck, lastResult: !lastCheck ? null : wait.result === "broken" || wait.result === "failed" ? "failed" : "ok",
+      wait: {
+        command: clip(watchCommand(job.task) ?? "", 2_000) ?? "", state: waitState(wait), until: lastTime(fromSwiftDateMs(wait.until)) ?? "", lastCheck,
+        ...(typeof wait.worker === "string" ? { worker: clip(wait.worker, 1_000) ?? "" } : {}), ...(typeof wait.handover === "string" ? { handover: clip(wait.handover, 1_000) ?? "" } : {}),
+      },
+    };
   }
 
   routinesChanged(view = this.routinesView()) {
@@ -274,6 +290,12 @@ export class BotRoutines {
     for (const job of scheduled) {
       if (dueTime(job, now) === null) continue;
       try {
+        if (job.wait) {
+          // A check still running is not started twice, and its occurrence is not used up.
+          const claimed = this.watchesRunning.has(job.id) ? null : this.scheduledStore!.claimCheck(job.id, now);
+          if (claimed) void this.startWait(claimed, now);
+          continue;
+        }
         const claimed = this.scheduledStore!.claim(job.id, now);
         if (!claimed) continue;
         this.runRoutine(job.id, scheduledRoutine(claimed), now, claimed.creatorEngine);
@@ -341,6 +363,45 @@ export class BotRoutines {
     }).catch((error) => {
       this.log(`watch "${title}": ${(error as Error).message}`);
     }).finally(() => this.watchesRunning.delete(key));
+  }
+
+  /**
+   * Runs a wait's check (routine-wait.ts). Done, failed or overdue wakes the bot once and ends the routine: it is `claimed`
+   * before the hand-over, so a crash in between leaves `delivery_uncertain` and nothing is sent twice.
+   */
+  startWait(job: ScheduledRoutine, startedAt: number) {
+    const command = watchCommand(job.task);
+    if (!command || this.watchesRunning.has(job.id)) return;
+    this.watchesRunning.add(job.id);
+    const title = routineTitle(job.task);
+    this.log(`wait "${title}" checks`);
+    return runWatch(command, this.profile.folder, undefined, (pid, alive) => (alive ? this.options.ledger.record(pid) : this.options.ledger.forget(pid))).then((result) => {
+      if (this.shuttingDown || this.readOnly) return;
+      // Read again: it may have been paused or cancelled while the check ran.
+      const fresh = this.scheduledStore!.load().find((candidate) => candidate.id === job.id);
+      if (!fresh?.wait || fresh.state !== "pending") return;
+      let { wait, wake } = nextWaitState(fresh.wait, result, startedAt);
+      let dispatch: (() => void) | undefined;
+      if (wake) {
+        try {
+          dispatch = this.host.group.prepareDelivery(fresh.creatorEngine ?? this.mainHead(), waitPrompt(title, command, wait, wake, result), null, { origin: "app", routine: true });
+        } catch (error) {
+          // Nothing was handed to the router: keep the check, not the wake, so a later one tries again.
+          wait = { ...wait, told: fresh.wait.told, outcome: undefined };
+          wake = null;
+          this.log(`wait "${title}": ${(error as Error).message}`);
+        }
+      }
+      const ends = !!wait.outcome;
+      if (this.scheduledStore!.recordCheck(job.id, wait, ends) && dispatch) {
+        this.add({ id: newId(), role: "divider", text: routineDivider(scheduledRoutine(fresh), result.ranAt), date: toSwiftDate(result.ranAt) });
+        dispatch();
+        if (ends) this.scheduledStore!.didDispatch(job.id, result.ranAt);
+      }
+      this.routinesChanged();
+    }).catch((error) => {
+      this.log(`wait "${title}": ${(error as Error).message}`);
+    }).finally(() => this.watchesRunning.delete(job.id));
   }
 
   /** Drops what it kept of watches that are gone (not while the schedules cannot be read). */

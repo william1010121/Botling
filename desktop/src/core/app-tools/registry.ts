@@ -88,7 +88,7 @@ const PARAMS = {
   dependency_task_id: () => text,
   action: () => ({ type: "string", enum: ["acknowledge", "retry"] }),
   operation: () => ({ type: "string", enum: ["list", "create", "pause", "resume", "cancel"] }),
-  kind: () => ({ type: "string", enum: ["once", "recurring", "watch"] }),
+  kind: () => ({ type: "string", enum: ["once", "recurring", "watch", "wait"] }),
   task: () => text,
   request_id: () => text,
   at: () => text,
@@ -96,6 +96,9 @@ const PARAMS = {
   timezone: () => text,
   id: () => text,
   command: () => text,
+  until: () => text,
+  worker: () => text,
+  handover: () => text,
   monitor_id: () => text,
   files: () => ({ type: "array", items: text, maxItems: 20, description: "Full paths of files the note is about (a plan, a progress file, a result)." }),
   // The in-app browser tools (browser-bot.ts, core/browser-tools.ts).
@@ -150,7 +153,7 @@ interface ToolForm {
 interface AppToolDef { name: AppToolName; forms: Partial<Record<AppToolProvider, ToolForm>> }
 
 /** The routines detail only Claude's description of app_routines has (the other engines' prompts keep it: prompt-arch/words.ts `routinesRule`). */
-const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a child chat's: .bot/sub-bots/<id>/routines.cron), one per line: \"minute hour day month weekday Name: prompt or @file\"; this tool lists, pauses and cancels them too. A script you start wakes you by appending \"@once Alert: what happened\" to that file; kind=watch is the line \"*/10 * * * * Name: !command\". More: the app-actions skill (botling.note).";
+const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a child chat's: .bot/sub-bots/<id>/routines.cron), lines \"m h dom mon dow Name: prompt or @file\"; this tool manages them too. A script you start wakes you by appending \"@once Alert: what happened\" there; a watch line is \"*/10 * * * * Name: !command\". More: app-actions skill (botling.note).";
 
 /** How a card lays out, wherever it is drawn (Chat or a ticket report): every sentence after the one about the frame's width. */
 const htmlCardLayout = [
@@ -452,10 +455,10 @@ const BROWSER_TOOL_NAMES: readonly AppToolName[] = ["app_browser_tabs", "app_bro
  */
 function routinesForms(): Partial<Record<AppToolProvider, ToolForm>> {
   const form: ToolForm = {
-    description: "Manage this bot's persistent routines directly. Operations: list; create kind=once with at (ISO-8601 seconds and explicit offset/Z), or kind=recurring with cron (5 fields), or kind=watch with cron and command (the app runs that shell command in this bot's folder on the schedule without waking you, and wakes you only when it exits non-zero, times out or prints a line starting with ALERT; task is its name). create requires task and unique request_id (reuse on retries), optional timezone (IANA, defaults to local at creation). Returns saved id/status; use id for pause/resume/cancel. List includes legacy cron IDs. Reschedule by cancel then create with a new request_id. Once jobs overdue while closed run on next app check; recurring catches up only today in its saved timezone. fired means the trigger reached the app router, not proof of agent startup or task completion. delivery_uncertain means a crash may have interrupted dispatch: never auto retry. Cancel stops future dispatch, not active work. App must be running; no OS wakeup. Do not edit app-owned schedule JSON or use shell/cron for this tool.",
-    params: ["operation", "kind", "task", "request_id", "at", "cron", "timezone", "id", "command"], required: ["operation"],
+    description: "Manage this bot's persistent routines: list; create; pause/resume/cancel by id. create: task, unique request_id (reuse on retries), optional IANA timezone. kind=once: at (ISO-8601 seconds + offset/Z). kind=recurring: cron (5 fields). kind=watch: cron, command; the app runs it in this bot's folder, waking you only on non-zero exit, timeout or ALERT line; task is its name. kind=wait, for a long remote job instead of a worker sleeping on it (that worker starts the job, writes a hand-over file, reports): cron, command, until (deadline, like at), optional worker (task_id), handover (path). The check prints a DONE or FAILED line when over; else exit 0 = still running, non-zero = check broke. DONE, FAILED or the deadline wakes you once and ends it. Reschedule: cancel, then create with a new request_id. Overdue once jobs run at the next check; recurring catches up only today. fired = handed to the app, not success. delivery_uncertain: never auto retry. Cancel stops future runs, not active work. App must be running. Don't edit schedule JSON or use shell/cron for this.",
+    params: ["operation", "kind", "task", "request_id", "at", "cron", "timezone", "id", "command", "until", "worker", "handover"], required: ["operation"],
   };
-  // Claude's description carries the routines detail the v2 prompt layout leaves out of the prompt (design.md §6, B11): the older cron file, a script waking the bot, a watch.
+  // Claude's description carries the routines detail the v2 prompt layout leaves out of the prompt (design.md §6, B11): the older cron file, a script waking the bot, a watch line.
   const claude: ToolForm = { ...form, description: `${form.description} ${ROUTINES_DETAIL}` };
   return { claude, agy: form, codex: form };
 }

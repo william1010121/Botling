@@ -147,6 +147,16 @@ export const RoutineView = z.strictObject({
     exit: z.number().int().nullable(),
     timedOut: z.boolean(),
   }).optional(),
+  /** A wait: the app checks a long job until it is done, failed or overdue (then it wakes the bot once and ends). */
+  wait: z.strictObject({
+    command: z.string().max(2_000),
+    /** broken: the check itself has failed to run several times in a row. */
+    state: z.enum(["waiting", "done", "failed", "overdue", "broken"]),
+    until: z.string(),
+    lastCheck: z.string().nullable(),
+    worker: z.string().max(1_000).optional(),
+    handover: z.string().max(1_000).optional(),
+  }).optional(),
 });
 export type RoutineView = z.infer<typeof RoutineView>;
 
