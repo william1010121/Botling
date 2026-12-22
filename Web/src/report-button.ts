@@ -75,6 +75,10 @@ export function reportCard(card: ReportButtonData): HTMLElement {
     event.stopPropagation();
     post({ type: "openReport", url: card.url, label: card.title });
   });
-  element.append(names, revealButton(card), open);
+  // Together, so a narrow chat moves both under the title rather than squeezing it away.
+  const actions = document.createElement("div");
+  actions.className = "report-actions";
+  actions.append(revealButton(card), open);
+  element.append(names, actions);
   return element;
 }
