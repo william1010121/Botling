@@ -72,7 +72,7 @@ export function GeminiConnection({ settings, change }: { settings: SettingsView;
         {mcp.problem && <span className="satellite-line tone-error" role="alert">{mcp.problem}</span>}
         <span className="satellite-command"><code>{mcp.command}</code>
           <button type="button" className="satellite-icon-button" title={copied ? w("copied") : w("copy")} aria-label={w("copy")} onClick={copy}>
-            <Icon name={copied ? "check" : "doc"} size={12} /></button></span>
+            <Icon name={copied ? "check" : "copy"} size={12} /></button></span>
       </>} />
       <Row label={w("output")} hint={w("outputHint")}>
         <FolderField label={w("output")} value={mcp.savedOutputDir} placeholder={mcp.outputDir} lang={lang} onSave={saveFolder} />

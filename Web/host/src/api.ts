@@ -46,7 +46,7 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
   let stored: Record<string, unknown> | null = null;
   const storageFile = join(plugin.spec.storageDir, "storage.json");
   let keepFile = false; // a damaged file that could not be renamed is never written over
-  // Only a missing file is empty: any other read error is thrown, so nothing is saved over a file nobody has read.
+  // Only a missing file is empty; every other read error is thrown, so nothing is saved over a file nobody has read.
   const storage = (): Record<string, unknown> => {
     if (stored) return stored;
     let text: string;
@@ -54,10 +54,9 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       return (stored = {});
     }
-    try {
-      const value: unknown = JSON.parse(text);
-      if (value && typeof value === "object" && !Array.isArray(value)) return (stored = value as Record<string, unknown>);
-    } catch { /* damaged: set aside below */ }
+    let value: unknown;
+    try { value = JSON.parse(text); } catch { value = undefined; } // damaged: set aside below
+    if (value && typeof value === "object" && !Array.isArray(value)) return (stored = value as Record<string, unknown>);
     // Each damaged file gets a backup of its own; a rename replaces silently, so the name must be free.
     let backup = `${storageFile}.bad-${Date.now()}`;
     while (existsSync(backup)) backup += "-1";

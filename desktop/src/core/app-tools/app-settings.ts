@@ -4,6 +4,7 @@
 // at every call (CS-02, CS-12). A change goes the Settings page's own way (`AppSettingsPort.change` is the core's
 // `changeSetting`: the same validation, settings.json, and the `settings.updated` every window and consumer follows).
 import { SettingsChange, type SettingsView } from "../../contract/views-settings";
+import { ignore } from "../error-text";
 import type { ToolCaller } from "../note-tools";
 import { appSettingsMcpTool } from "./registry";
 import { APP_RESTART_BOT_TOOL, appRestartBotTool, type RestartBotPort } from "./restart-bot";
@@ -57,7 +58,8 @@ function parseChange(raw: unknown): SettingsChange {
   const value = (raw as { value?: unknown }).value;
   const candidates: unknown[] = [];
   if (typeof value === "string") {
-    try { candidates.push(JSON.parse(value)); } catch { /* not JSON: the bare string below */ }
+    // Not JSON is expected: the bare string below is then the only candidate.
+    try { candidates.push(JSON.parse(value)); } catch (error) { ignore("app-settings: value is not JSON", error); }
   }
   candidates.push(value);
   let first: Parameters<typeof reason>[0] | undefined;

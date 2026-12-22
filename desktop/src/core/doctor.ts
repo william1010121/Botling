@@ -104,7 +104,7 @@ export class Doctor {
       const path = this.options.locate ? this.options.locate(tool) : locateExecutable(process.env[spec.pathEnv] ?? tool);
       const [version, auth] = path ? await Promise.all([run(path, ["--version"], DOCTOR_TIMEOUT_MS), run(path, spec.auth, DOCTOR_TIMEOUT_MS)]) : [null, null];
       const check = evaluate(tool, path, version, auth && !auth.timedOut ? parseAuth(tool, auth.output, auth.exitCode) : { state: "unknown" }, cliVersion(await latest));
-      const blocked = tool === "claude" && path ? claudeUpdateBlock(path) : null;
+      const blocked = spec.update && path ? claudeUpdateBlock(path) : null;
       return blocked ? { ...check, updateBlocked: blocked } : check;
     }));
     const agy = this.options.agy?.() ?? agyRuntimeStatus({}, process.cwd());
@@ -132,7 +132,8 @@ export class DoctorModel {
     this.pending = (async () => {
       try {
         const checks = await this.doctor.check(includeLatest);
-        this.state = { ...this.state, checks, isRunning: false, checkedAt: Date.now(), includedLatest: includeLatest, needsAttention: checks.some(check => check.isRequired && check.status === "failing") };
+        this.state = { ...this.state, checks, isRunning: false, checkedAt: Date.now(), includedLatest: includeLatest,
+          needsAttention: checks.some(check => check.isRequired && check.status === "failing") };
         return this.state;
       } finally {
         this.pending = null;
@@ -149,11 +150,15 @@ export class DoctorModel {
   updateClaude(): DoctorView {
     if (this.updating) return this.state;
     this.updating = true;
-    const from = this.state.checks.find(check => check.tool === "claude")?.version ?? null;
+    // The one CLI with an update command of its own is the one `update()` runs.
+    const from = this.state.checks.find(check => check.tool !== "antigravity" && tools[check.tool].update)?.version ?? null;
     const say = (claudeUpdate: ClaudeUpdate) => { this.state = { ...this.state, claudeUpdate }; this.changed(this.state); };
     say({ state: "running", from, to: null, reason: null, detail: null });
     void (async () => {
-      const outcome = await this.update().catch((error): ClaudeUpdate => ({ state: "failed", from, to: null, reason: "exit", detail: String(error instanceof Error ? error.message : error).split("\n")[0]!.slice(0, 300) }));
+      const outcome = await this.update().catch((error): ClaudeUpdate => {
+        const detail = String(error instanceof Error ? error.message : error).split("\n")[0]!.slice(0, 300);
+        return { state: "failed", from, to: null, reason: "exit", detail };
+      });
       // A check under way may have read the old version: wait for it, then read again before saying how it ended.
       await this.pending?.catch(() => {});
       await this.run(true).catch(() => {});

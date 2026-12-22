@@ -49,7 +49,8 @@ export function DoctorSection({ client, lang }: { client: Client; lang?: Lang | 
     <h3>Command-line tools</h3>
     <div className="settings-card">
       {!state?.checks.length && !problem && <p role="status">Checking…</p>}
-      {state?.checks.map(check => <DoctorRow key={check.tool} check={check} client={client} refresh={setResult} lang={lang} claudeUpdate={check.tool === "claude" ? state.claudeUpdate : undefined} onUpdate={update} />)}
+      {state?.checks.map(check => <DoctorRow key={check.tool} check={check} client={client} refresh={setResult} lang={lang}
+        claudeUpdate={check.tool === "claude" ? state.claudeUpdate : undefined} onUpdate={update} />)}
       <div className="settings-actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
         <button type="button" disabled={busy} onClick={() => void rerun()}>Run again</button>
         {busy ? <span role="status">Checking…</span> : state?.checkedAt && <span className="settings-hint">Checked {new Date(state.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
@@ -59,7 +60,10 @@ export function DoctorSection({ client, lang }: { client: Client; lang?: Lang | 
     <p className="settings-note">Claude Code, Codex, and Antigravity checks spend no tokens. Antigravity checks only local integrity; Google sign-in is not tested.</p>
   </section>;
 }
-function DoctorRow({ check, client, refresh, lang, claudeUpdate, onUpdate }: { check: DoctorCheck; client: Client; refresh: (view: DoctorView) => void; lang?: Lang | null; claudeUpdate?: DoctorView["claudeUpdate"]; onUpdate: () => void }) {
+function DoctorRow({ check, client, refresh, lang, claudeUpdate, onUpdate }: {
+  check: DoctorCheck; client: Client; refresh: (view: DoctorView) => void; lang?: Lang | null;
+  claudeUpdate?: DoctorView["claudeUpdate"]; onUpdate: () => void;
+}) {
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
