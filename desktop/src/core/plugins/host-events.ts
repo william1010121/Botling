@@ -396,6 +396,13 @@ export function notified(this: HostEventsHost, method: string, params: unknown, 
   }
   const { world } = this.options;
   switch (method) {
+    case "log": {
+      // The host's own note (a damaged storage.json set aside): one line in the core's log.
+      const { plugin: name, text } = (params ?? {}) as { plugin?: unknown; text?: unknown };
+      const plugin = this.loaded(name);
+      if (plugin && typeof text === "string") world.log(`plugin ${plugin.manifest.name}: ${text.replace(/\s+/g, " ").slice(0, 1_000)}`);
+      return;
+    }
     case "notify": {
       const parsed = NotifyParams.safeParse(params);
       const plugin = parsed.success ? this.loaded(parsed.data.plugin) : null;
