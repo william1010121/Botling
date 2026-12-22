@@ -159,6 +159,8 @@ export class CoreCommands {
       case "chat.meta":
         return { ...this.host.bot(cmd.botId).snapshot(true), ...this.chatExtras(cmd.botId) } satisfies ResultOf<"chat.meta">;
       case "chat.send":
+        // Uploads are botlingd's (its intent resolves them): refused here rather than sent without their pictures.
+        if (cmd.uploads?.length) throw new ContractError("bad_request", "Uploads need botlingd; nothing was sent.");
         return this.host.send(cmd.botId, cmd.text, { replyTo: cmd.replyTo, to: cmd.to });
       case "plugins.list": return this.host.plugins.view();
       case "plugins.enable": return this.host.plugins.setEnabled(cmd.name, cmd.enabled);

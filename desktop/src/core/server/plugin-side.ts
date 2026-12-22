@@ -170,7 +170,7 @@ export class CorePluginSide {
    * Botling 3's server: `chat.send` whose intent the server already committed, with the ids it recorded (the user's
    * line, the turn, the reply's line). Everything else is 2.x's `chat.send`.
    */
-  serverSend(botId: string, text: string, options: { replyTo?: string; to?: "both" | "claude" | "codex" | "agy" }, ids: PresetTurnIds, uploads: Array<{ path: string; name: string }> = []): Promise<ResultOf<"chat.send">> {
+  serverSend(botId: string, text: string, options: { replyTo?: string; to?: "both" | "claude" | "codex" | "agy"; keepPending?: boolean }, ids: PresetTurnIds, uploads: Array<{ path: string; name: string }> = []): Promise<ResultOf<"chat.send">> {
     return this.host.send(botId, text, { ...options, ids }, uploads);
   }
 
