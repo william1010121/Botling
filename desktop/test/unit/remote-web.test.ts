@@ -25,7 +25,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RemoteApp, type AppDeps, type RemoteChat } from "../../web-remote/src/app";
-import { inline } from "../../web-remote/src/face";
+import { inline } from "../../web-remote/src/markdown";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
 import { HostConnection as LiveConnection, type ConnState } from "../../web-remote/src/client";
 import { localLock, MemoryKeyValue, PageStore, type KeyValue, type LockFn } from "../../web-remote/src/store";

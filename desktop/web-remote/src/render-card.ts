@@ -14,12 +14,13 @@
 // longer on the host, says to look at it on the computer; any other failure offers to try again.
 import { HTML_RENDER_BASE_STYLE } from "../../src/contract/html-render-style";
 import type { CallResult } from "./client";
-import { inline } from "./face";
+import { markdown } from "./markdown";
+import { typed } from "./typed";
 
 export interface RenderRef { id: string; title: string; height: number | null }
 export interface RenderDoc { botId: string; id: string; html: string }
 /** A line as far as its charts go (app.ts's `RemoteLine`). */
-export interface RenderLine { text: string; renders?: RenderRef[] }
+export interface RenderLine { text: string; renders?: RenderRef[]; role?: string; state?: string | null }
 export type ReadRender = (id: string) => Promise<CallResult<RenderDoc>>;
 
 /** The tallest a chart frame grows (as the desktop card, contract/html-render.ts `HTML_MAX_HEIGHT`). */
@@ -113,9 +114,13 @@ export class RenderCards {
 
   /** The line's text and charts, in place; just the text (one `.text`) for a line without charts. */
   lineBody(line: RenderLine, chatKey: string, read: ReadRender, shown: ReadonlySet<string> = new Set(), away = false): HTMLElement[] {
-    if (!line.renders?.length) return [textEl(line.text)];
-    return placeRenders(line).map((part) => {
-      if ("text" in part) return textEl(part.text);
+    // A bot's words (a worker's note too) are Markdown; the user's own and the app's notices are kept as written.
+    const words = (text: string) => textEl(text, line.role === "bot" || line.role === "relay", line.state === "streaming");
+    if (!line.renders?.length) return [words(line.text)];
+    const parts = placeRenders(line);
+    return parts.map((part, index) => {
+      // Only the last part of a line can still be half written.
+      if ("text" in part) return index === parts.length - 1 ? words(part.text) : textEl(part.text, line.role === "bot" || line.role === "relay", false);
       // A kept chat with no connection: a place holder (chart documents are never kept), not a card that would wait.
       if (away && !this.kept.has(`${chatKey}/${part.ref.id}`)) {
         const place = document.createElement("div");
@@ -240,9 +245,9 @@ export class RenderCards {
   }
 }
 
-function textEl(text: string): HTMLElement {
+function textEl(text: string, formatted: boolean, streaming: boolean): HTMLElement {
   const el = document.createElement("div");
-  el.className = "text";
-  el.append(...inline(text));
+  el.className = formatted ? "text md" : "text";
+  el.append(...(formatted ? markdown(text, streaming) : typed(text)));
   return el;
 }
