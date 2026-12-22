@@ -40,7 +40,7 @@ describe("app tools, byte for byte", () => {
       if (tool === name) expect(new Set(descriptions).size).toBe(1);
       for (const description of descriptions) {
         expect(description).not.toContain("KPI tiles");
-        expect(description).toContain("exactly one of html (inline) or file");
+        expect(description).toContain(tool === name ? "exactly one of preview, html (inline) or file" : "exactly one of html (inline) or file");
       }
     }
     const previewOf = (engine: typeof engines[number]) => appTools(engine).find(entry => entry.name === preview)!.description;
@@ -184,6 +184,6 @@ describe("app tools, byte for byte", () => {
   it("Codex's dynamic tools and their signature", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("27500bc5ea9640609c9e3c17b5eed9c2683ddd1d6abe5ca6f7f6c850e886064f");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("f347e43d1c595003a608755ad2842980add30f79787174aa0b66192483ef3ae9");
   });
 });

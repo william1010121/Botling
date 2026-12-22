@@ -1,8 +1,10 @@
 // Draft cards: a successful html_preview of the chat bot's own turn is shown on the reply in progress before html_render.
 // They live in the running turn's memory only (no file, no chat line, no history), so they are gone with the turn or the app.
-import { createHash } from "node:crypto";
+// The same memory holds what each preview drew under a short code, which html_render takes instead of the HTML.
+import { createHash, randomBytes } from "node:crypto";
 import { basename, extname, resolve } from "node:path";
-import { HTML_RENDERS_PER_LINE, HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN, HTML_TITLE_LIMIT, type HtmlDraftView } from "../../contract/html-render";
+import { HTML_DRAFTS_LIMIT, HTML_RENDERS_PER_LINE, HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN, HTML_TITLE_LIMIT, type HtmlDraftView } from "../../contract/html-render";
+import type { KeptPreview } from "../app-tools/html-render";
 
 type Source = { file?: unknown; html?: unknown };
 /** What a preview drew (html-preview.ts `HtmlPreviewOutput`). */
@@ -11,6 +13,7 @@ type Draft = HtmlDraftView & { file?: string; document: string; started: number;
 
 /** The tool's schema has checked it (a path, or none) by the time a preview or an attachment succeeded. */
 const fileOf = (source: Source) => source.file === undefined ? undefined : resolve(String(source.file));
+const reserved = (height: number) => Math.max(HTML_RESERVED_HEIGHT_MIN, Math.min(HTML_RESERVED_HEIGHT_MAX, Math.round(height)));
 
 export class HtmlDrafts {
   private list: Draft[] = [];
@@ -19,6 +22,26 @@ export class HtmlDrafts {
   /** What html_render attached in this turn: a later preview of it draws no second copy. */
   private readonly files = new Set<string>();
   private readonly documents = new Set<string>();
+  /** What html_render can attach by code, oldest first. */
+  private readonly previews = new Map<string, KeptPreview>();
+
+  /**
+   * The code for a preview that succeeded; none with page errors. Random, so a code from an earlier turn finds nothing
+   * here rather than another chart.
+   */
+  keep(source: Source, shot: Shot): string | undefined {
+    if (shot.pageErrors.length) return undefined;
+    const code = `pv-${randomBytes(6).toString("hex")}`;
+    const file = fileOf(source);
+    this.previews.set(code, { document: shot.document, height: reserved(shot.contentHeight), ...(file === undefined ? {} : { file }) });
+    if (this.previews.size > HTML_DRAFTS_LIMIT) this.previews.delete(this.previews.keys().next().value!);
+    return code;
+  }
+
+  kept(code: string): KeptPreview | undefined { return this.previews.get(code); }
+
+  /** The turn ended: no code is taken any more. */
+  forget(): void { this.previews.clear(); }
 
   /** Taken before a preview runs, so calls that overlapped are told apart from a later call. */
   start(): number { return ++this.clock; }
@@ -42,7 +65,7 @@ export class HtmlDrafts {
       this.list.push(draft);
     }
     draft.id = createHash("sha256").update(JSON.stringify([messageId, "draft", draft.slot, document])).digest("hex");
-    draft.height = Math.max(HTML_RESERVED_HEIGHT_MIN, Math.min(HTML_RESERVED_HEIGHT_MAX, Math.round(shot.contentHeight)));
+    draft.height = reserved(shot.contentHeight);
     Object.assign(draft, { document, started, done: ++this.clock });
     return true;
   }

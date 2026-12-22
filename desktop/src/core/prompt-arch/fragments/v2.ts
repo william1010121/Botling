@@ -87,8 +87,9 @@ const REPLY_FORM = lines(
 const REPLY_VISUALS = lines(
   'Unless an app note says the user prefers visual replies, chart a trend or comparison only when a table cannot show it at a glance. Put the same numbers in a table or a chart, not in both. Use the user’s data and label estimates.',
   'When available, check `html_preview` before `html_render` to attach offline HTML or SVG. ' +
-    'For either tool, pass inline `html` or an absolute local `file` path in your working folder or artifacts. Use the measured height and ' +
-    'place the chart with a standalone <render id="ID"/> line in your reply. Read the chart skill for recipes and examples.',
+    'Give html_preview inline `html` or an absolute local `file` path in your working folder or artifacts, then give html_render the ' +
+    '`preview` code it returned, so the document is written once and keeps its measured height. html_render also takes `html` or `file`. ' +
+    'Place the chart with a standalone <render id="ID"/> line in your reply. Read the chart skill for recipes and examples.',
 );
 
 // ---------------------------------------------------------------- work

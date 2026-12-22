@@ -218,6 +218,8 @@ describe("a call of claude: stream, stall, cost", () => {
     expect(stubAnswer(tools, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }).result.capabilities).toEqual({ tools: {} });
     expect(stubAnswer(tools, { jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
     expect(stubAnswer(tools, { jsonrpc: "2.0", id: 2, method: "tools/list" }).result.tools).toEqual(tools);
+    const previewed = JSON.parse(stubAnswer(tools, { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "html_preview", arguments: { html: "<p>1</p>" } } }).result.content[0].text);
+    expect(previewed.preview).toMatch(/^pv-/);
     const rendered = JSON.parse(stubAnswer(tools, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "html_render", arguments: { requestId: "r1", title: "t" } } }).result.content[0].text);
     expect(rendered.message).toContain(`<render id="${rendered.id}"/>`);
     expect(stubAnswer(tools, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "Bash" } }).error.code).toBe(-32601);

@@ -172,6 +172,7 @@ export class TurnControl {
   recordFinished(id: string, status: Status) { this.finished.set(id, status); }
   /** Publish the terminal status to future awaiters before resolving existing ones. */
   settle(turn: Turn, status: Status) {
+    turn.drafts?.forget();
     this.recordFinished(turn.id, status);
     if (status !== "done" && turn.handoffId) this.host.group.interruptHandoff(turn.handoffId);
     turn.resolve(status);

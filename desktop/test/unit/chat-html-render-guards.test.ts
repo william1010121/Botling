@@ -148,8 +148,8 @@ it("keeps both documents when separate replies reuse a requestId", () => {
 it("names an unknown argument instead of blaming the source rule; strict schema kept", () => {
   const dir = folder();
   expect(() => attachHtmlRender(dir, "reply", [], { ...args, width: 780 })).toThrow(
-    "unknown argument(s): width; html_render takes only requestId, title, height and html (inline HTML) or file (absolute local path), exactly one.");
-  expect(() => attachHtmlRender(dir, "reply", [], { ...args, html: undefined })).toThrow(/^html_render requires a valid requestId, title, and exactly one of html/);
+    "unknown argument(s): width; html_render takes only requestId, title, height and preview (a code from html_preview), html (inline HTML) or file (absolute local path), exactly one.");
+  expect(() => attachHtmlRender(dir, "reply", [], { ...args, html: undefined })).toThrow(/^html_render requires a valid requestId, title, and exactly one of preview/);
   expect(() => attachHtmlRender(dir, "reply", [], { ...args, file: "/tmp/x.html" })).toThrow(/^html_render requires a valid requestId/);
 });
 
