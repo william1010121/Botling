@@ -2,7 +2,7 @@
 // photo takes on a good and a bad network, that a 20 s drop halfway resumes and it arrives once, what live text does
 // meanwhile, and screenshots at 390×844 in both themes. Headless. Needs `npm run build` first.
 //
-//   node web-remote/measure/pictures.mjs [shots,times] [screenshot folder]
+//   node web-remote/measure/pictures.mjs [shots,times,live | live-upload] [screenshot folder]
 import { build } from "esbuild";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -186,9 +186,9 @@ async function timed(label, profile, drop) {
   await context.close();
 }
 
-/** Live text while a picture uploads on the bad network, against the same without one. */
-async function live() {
-  for (const upload of [false, true]) {
+/** Live text on the bad network, while a picture uploads or without one (one a run: a second slow reply would be told apart from the first by nothing). */
+async function live(upload) {
+  {
     proxy.set(GOOD);
     const { context, page, sockets } = await phone();
     proxy.set(BAD);
@@ -219,8 +219,9 @@ try {
     await timed("good network", GOOD, false);
     await timed("bad network", BAD, false);
     await timed("bad network with a 20 s drop", BAD, true);
-    await live();
   }
+  if (want.has("live")) await live(false);
+  if (want.has("live-upload")) await live(true);
 } finally {
   console.log(JSON.stringify({ fixture: true, results }, null, 2));
   await browser.close();
