@@ -3,7 +3,8 @@ import { agyRuntimeStatus } from './agy-runtime-settings';
 import { execFile } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
-import type { DoctorCheck, DoctorView } from "../contract/doctor";
+import type { ClaudeUpdate, DoctorCheck, DoctorView } from "../contract/doctor";
+import { claudeUpdateBlock, claudeUpdater } from "./claude-update";
 import { childEnvironment } from "./agent/runner";
 import { resolveExecutable } from "./process/executable";
 
@@ -102,7 +103,9 @@ export class Doctor {
       }))(spec.package).catch(() => null) : Promise.resolve(null);
       const path = this.options.locate ? this.options.locate(tool) : locateExecutable(process.env[spec.pathEnv] ?? tool);
       const [version, auth] = path ? await Promise.all([run(path, ["--version"], DOCTOR_TIMEOUT_MS), run(path, spec.auth, DOCTOR_TIMEOUT_MS)]) : [null, null];
-      return evaluate(tool, path, version, auth && !auth.timedOut ? parseAuth(tool, auth.output, auth.exitCode) : { state: "unknown" }, cliVersion(await latest));
+      const check = evaluate(tool, path, version, auth && !auth.timedOut ? parseAuth(tool, auth.output, auth.exitCode) : { state: "unknown" }, cliVersion(await latest));
+      const blocked = tool === "claude" && path ? claudeUpdateBlock(path) : null;
+      return blocked ? { ...check, updateBlocked: blocked } : check;
     }));
     const agy = this.options.agy?.() ?? agyRuntimeStatus({}, process.cwd());
     checks.push({ tool: 'antigravity', name: 'Antigravity', isRequired: false, minimum: '1.4.3',
@@ -115,7 +118,9 @@ export class Doctor {
 export class DoctorModel {
   private state: DoctorView = { checks: [], isRunning: false, checkedAt: null, includedLatest: false, needsAttention: false };
   private pending: Promise<DoctorView> | null = null;
-  constructor(private doctor: Pick<Doctor, "check"> = new Doctor(), private changed: (view: DoctorView) => void = () => {}) {}
+  private updating = false;
+  constructor(private doctor: Pick<Doctor, "check"> = new Doctor(), private changed: (view: DoctorView) => void = () => {},
+    private update: () => Promise<ClaudeUpdate> = claudeUpdater()) {}
   view(): DoctorView { return this.state; }
   async run(includeLatest: boolean): Promise<DoctorView> {
     if (this.pending) {
@@ -127,7 +132,7 @@ export class DoctorModel {
     this.pending = (async () => {
       try {
         const checks = await this.doctor.check(includeLatest);
-        this.state = { checks, isRunning: false, checkedAt: Date.now(), includedLatest: includeLatest, needsAttention: checks.some(check => check.isRequired && check.status === "failing") };
+        this.state = { ...this.state, checks, isRunning: false, checkedAt: Date.now(), includedLatest: includeLatest, needsAttention: checks.some(check => check.isRequired && check.status === "failing") };
         return this.state;
       } finally {
         this.pending = null;
@@ -136,5 +141,25 @@ export class DoctorModel {
       }
     })();
     return this.pending;
+  }
+  /**
+   * Starts an update and answers at once: it goes on whatever page is shown, and `changed` tells how it ended. A call
+   * while one runs starts nothing.
+   */
+  updateClaude(): DoctorView {
+    if (this.updating) return this.state;
+    this.updating = true;
+    const from = this.state.checks.find(check => check.tool === "claude")?.version ?? null;
+    const say = (claudeUpdate: ClaudeUpdate) => { this.state = { ...this.state, claudeUpdate }; this.changed(this.state); };
+    say({ state: "running", from, to: null, reason: null, detail: null });
+    void (async () => {
+      const outcome = await this.update().catch((error): ClaudeUpdate => ({ state: "failed", from, to: null, reason: "exit", detail: String(error instanceof Error ? error.message : error).split("\n")[0]!.slice(0, 300) }));
+      // A check under way may have read the old version: wait for it, then read again before saying how it ended.
+      await this.pending?.catch(() => {});
+      await this.run(true).catch(() => {});
+      this.updating = false;
+      say(outcome);
+    })();
+    return this.state;
   }
 }

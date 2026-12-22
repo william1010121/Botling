@@ -291,7 +291,7 @@ function ChatAndReports({ client, settings, change, plugins, onProblem, onNaviga
 /** Settings → Engine setup: each engine's command-line tool (installed, version, signed in) and Antigravity's runtime path. */
 function EngineSetup({ client, settings, change }: { client: Client; settings: SettingsView | null; change: (next: SettingsChange) => Promise<boolean> }) {
   return <>
-    <DoctorSection client={client} />
+    <DoctorSection client={client} lang={settings?.effectiveLanguage} />
     {settings && <AntigravityRuntime client={client} settings={settings} change={change} />}
     {settings && <GeminiConnection settings={settings} change={change} />}
   </>;

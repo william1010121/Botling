@@ -24,7 +24,7 @@ export type AppToolName = "app_handoff" | "app_send_message" | "app_cancel_task"
   | "app_browser_tabs" | "app_browser_open" | "app_browser_requests" | "app_browser_extract"
   | "app_note_outline" | "app_note_read" | "app_note_search"
   | "app_note_edit" | "app_note_insert" | "app_note_delete" | "app_note_move" | "app_note_split" | "app_note_merge" | "app_note_branch"
-  | "app_settings";
+  | "app_settings" | "app_restart_bot";
 type JsonSchema = Record<string, unknown>;
 /** A tool as an MCP server lists it (Claude's `appMcp`, the agy bridge). */
 export interface McpTool { name: string; description: string; inputSchema: JsonSchema }
@@ -46,6 +46,7 @@ export interface AppToolOptions {
 import { EFFORT_LEVELS } from "../../contract/efforts";
 import { SettingsChange } from "../../contract/views-settings";
 import { APP_READ_PAGE_LIMIT, APP_READ_PATH_LIMIT } from "./read";
+import { RESTART_BOTS_LIMIT } from "./restart-bot";
 import { ARCHIVE_LINE_CHARS, ARCHIVE_MAX_LINES, ARCHIVE_PATTERN_LENGTH, ARCHIVE_SEARCH_TOOL } from "./archive-search";
 
 const text = { type: "string" };
@@ -129,6 +130,8 @@ const PARAMS = {
   clear: () => ({ type: "boolean" }),
   // app_settings' own (appSettingsForm).
   change: () => ({ type: "object" }),
+  // app_restart_bot's own (restartBotForm).
+  bots: () => ({ type: "array", items: text, minItems: 1, maxItems: RESTART_BOTS_LIMIT, description: "Bot names or ids." }),
   // app_archive_search's own (its form's `schemas` give each one's words).
   pattern: () => text,
   regex: () => ({ type: "boolean" }),
@@ -287,6 +290,15 @@ const appSettingsForm: ToolForm = {
   },
 };
 
+/** app_restart_bot (restart-bot.ts, user decision 2026-12-22): listed with app_settings, under its gate. One form for every engine. */
+const restartBotForm: ToolForm = {
+  description: "Restart bots, only when the user asks. It schedules the left column's \"Restart bot\": same chat, work in progress " +
+    "(your own reply too) is never cut off, and nothing has restarted yet when it returns. Status per bot: waiting-for-work " +
+    "(after its current work, before its next message), next-message (before its next message), not-running (starts fresh next time), " +
+    "refused (see reason).",
+  params: ["bots"], required: ["bots"],
+};
+
 const APP_TOOLS: readonly AppToolDef[] = [
   { name: ARCHIVE_SEARCH_TOOL, forms: { codex: archiveSearchForm, agy: archiveSearchForm } },
   { name: "app_read", forms: { codex: {
@@ -348,6 +360,7 @@ const APP_TOOLS: readonly AppToolDef[] = [
   ...browserTools(),
   ...noteTools(),
   { name: "app_settings", forms: { claude: appSettingsForm, agy: appSettingsForm, codex: appSettingsForm } },
+  { name: "app_restart_bot", forms: { claude: restartBotForm, agy: restartBotForm, codex: restartBotForm } },
 ];
 
 /**
@@ -530,6 +543,11 @@ export function workerAppTools(provider: AppToolProvider): McpTool[] {
 /** app_settings as every engine lists it (one form; the bot adds it to its extra tools only when allowed, app-settings.ts). */
 export function appSettingsMcpTool(): McpTool {
   return render("claude", ["app_settings"], {})[0]!;
+}
+
+/** app_restart_bot as every engine lists it (added with app_settings, app-settings.ts). */
+export function appRestartBotMcpTool(): McpTool {
+  return render("claude", ["app_restart_bot"], {})[0]!;
 }
 
 /** The same tools in Codex's dynamic-tool form. */

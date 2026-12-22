@@ -6,12 +6,13 @@
 import { SettingsChange, type SettingsView } from "../../contract/views-settings";
 import type { ToolCaller } from "../note-tools";
 import { appSettingsMcpTool } from "./registry";
+import { APP_RESTART_BOT_TOOL, appRestartBotTool, type RestartBotPort } from "./restart-bot";
 import type { TabMcpTool } from "./tab-tools";
 
 export const APP_SETTINGS_TOOL = "app_settings";
 
-/** What the bot is given for app_settings (bot-options.ts): the gate, read now, and the Settings page's change. */
-export interface AppSettingsPort {
+/** What the developer project's bot is given (bot-options.ts): the gate, read now, the Settings page's change, and app_restart_bot's. */
+export interface AppSettingsPort extends RestartBotPort {
   /** This bot is the developer project and developer mode is on, now (a throw or false refuses). */
   allowed(): boolean;
   view(): SettingsView;
@@ -25,14 +26,14 @@ export function appSettingsTool(): TabMcpTool {
   return appSettingsMcpTool();
 }
 
-/** The bot's extra tools with app_settings added while it is allowed (the head lists them at its start). */
+/** The bot's extra tools with app_settings and app_restart_bot added while it is allowed (the head lists them at its start). */
 export function withAppSettings(tools: TabMcpTool[], allowed: boolean): TabMcpTool[] {
-  return allowed ? [...tools, appSettingsTool()] : tools;
+  return allowed ? [...tools, appSettingsTool(), appRestartBotTool()] : tools;
 }
 
-/** The extra tools' stamp with app_settings in it: a change of the gate restarts the head before its next message. */
+/** The extra tools' stamp with those two in it: a change of the gate restarts the head before its next message. */
 export function appSettingsStamp(stamp: string | undefined, allowed: boolean): string | undefined {
-  return allowed ? `${stamp ?? ""}+${APP_SETTINGS_TOOL}` : stamp;
+  return allowed ? `${stamp ?? ""}+${APP_SETTINGS_TOOL}+${APP_RESTART_BOT_TOOL}` : stamp;
 }
 
 function allowedNow(port: AppSettingsPort | undefined): port is AppSettingsPort {

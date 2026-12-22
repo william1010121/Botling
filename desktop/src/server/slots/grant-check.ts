@@ -94,6 +94,8 @@ export function grantAllows(row: PluginRow | null, via: Via, cmd: Command, serve
   // Design P (R04): which machines run the user's work, and in which folders, is the user's own setup in this machine's
   // window. No plugin (installed, built-in, whatever its manifest or record lists) sends a `satellites.*` command.
   if (cmd.type.startsWith("satellites.")) return { ok: false, detail: "Satellites are set up only by the user in this machine's window." };
+  // It runs a program that replaces the user's Claude Code: only the user's own click in this machine's window.
+  if (cmd.type === "doctor.updateClaude") return { ok: false, detail: "Claude Code is updated only by the user in this machine's window." };
   // D54: a plugin is never given the power to grant, whatever a stored grant says.
   if (cmd.type === "plugin.grant") return { ok: false, detail: "plugin.grant cannot be sent by a plugin" };
   if (!row || !pluginApproved(row)) return { ok: false, detail: `plugin ${via.plugin} is not installed on ${serverName}` };

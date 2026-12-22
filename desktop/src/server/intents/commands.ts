@@ -147,6 +147,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "handoff.stop": legacy("stops a hand-off between heads (core memory)", "none", "already stopped"),
   "rounds.stop": legacy("stops the heads' rounds (core memory)", "none", "already stopped"),
   "doctor.run": legacy(ASYNC, "none", "runs the checks again"),
+  "doctor.updateClaude": legacy(ASYNC, "low", "joins the update that is running, or runs `claude update` again"),
   "worker.cwd": legacy("a worker's folder (agents.json)", "none", SAME),
   "agent.move": legacy(ASYNC, "low", "refused: the agent already moved"),
   "agent.message": reserveSlot(ASYNC, "high", "the agent gets the message twice"),

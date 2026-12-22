@@ -73,6 +73,13 @@ it("review R04: no plugin sends a satellites command, installed, built-in or wit
   expect(grantAllows(declared, via(), fakeCommand({ type: "externalMcp.view" }), NAME).ok).toBe(true);
 });
 
+it("no plugin updates Claude Code, installed, built-in or with the command in its manifest and record", () => {
+  const command = { type: "doctor.updateClaude" } as Command;
+  const declared = row({ requests: [command.type], grants: { [H1]: grant("write", [command.type]) } });
+  expect(grantAllows(declared, via(), command, NAME).ok).toBe(false);
+  expect(grantAllows({ ...declared, author: "builtin" }, via(), command, NAME).ok).toBe(false);
+});
+
 describe("2026-11-16 trust model: grantAllows (pure)", () => {
   it("an uninstalled plugin is refused: no row, or a row with no approval record (a bot or a copied folder put it there)", () => {
     expect(grantAllows(null, via(), send(), NAME)).toEqual({ ok: false, detail: `plugin my.plugin is not installed on ${NAME}` });
