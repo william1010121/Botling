@@ -43,11 +43,11 @@ function refs(raw: unknown): string[] {
   return raw as string[];
 }
 
-/** An id first; else a name (any case) among the left column's bots. */
+/** An id first; else a name (any case) among the left column's bots. "main" is the main bot too, so a project called "main" is asked about. */
 function find(bots: RestartTarget[], ref: string): RestartTarget[] {
   const wanted = ref.trim().toLowerCase();
-  const byId = bots.find((bot) => bot.id.toLowerCase() === wanted || (bot.main && wanted === "main"));
-  return byId ? [byId] : bots.filter((bot) => !bot.child && bot.name.trim().toLowerCase() === wanted);
+  const byId = bots.find((bot) => bot.id.toLowerCase() === wanted);
+  return byId ? [byId] : bots.filter((bot) => !bot.child && (bot.name.trim().toLowerCase() === wanted || (bot.main && wanted === "main")));
 }
 
 async function restartOne(port: RestartBotPort, ref: string): Promise<RestartRow> {

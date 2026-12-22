@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { APP_RESTART_BOT_TOOL, appRestartBotTool } from "../../src/core/app-tools/restart-bot";
+import { APP_RESTART_BOT_TOOL, appRestartBotTool, RESTART_BOTS_LIMIT, runRestartBot } from "../../src/core/app-tools/restart-bot";
 import { tabMcpTools } from "../../src/core/app-tools/tab-tools";
 import { codexWorkerTools } from "../../src/core/agent/codex-types";
 import { isBotTool } from "../../src/core/bot-tools";
@@ -164,8 +164,50 @@ describe("app_restart_bot", () => {
     expect(handle).toHaveBeenCalledTimes(1);
   });
 
+  it("is refused to the main bot and Maintainer, and when the gate cannot be read", async () => {
+    const h = fixture();
+    const handle = vi.spyOn(h.core, "handle");
+    const others = [...h.core.bots.values()].filter((bot) => bot.profile.role === "main" || bot.id === h.core.maintainerId);
+    expect(others.length).toBeGreaterThan(0);
+    for (const bot of others) {
+      expect(h.listed(bot)).not.toContain("app_restart_bot");
+      await expect(h.tool(bot, ["shop"])).rejects.toThrow(/developer/i);
+    }
+    vi.spyOn(h.core, "developerProject").mockImplementation(() => { throw new Error("unreadable settings"); });
+    await expect(h.tool(h.botling, ["shop"])).rejects.toThrow(/developer mode/i);
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it("asks which one when a project is called \"main\", never the main bot by itself", async () => {
+    const h = fixture();
+    h.core.profiles.find((each) => each.id === SHOP)!.name = "main";
+    const handle = vi.spyOn(h.core, "handle");
+    const [row] = await h.tool(h.botling, ["main"]);
+    expect(row!.status).toBe("refused");
+    expect(row!.candidates!.map((each) => each.name).sort()).toEqual(["Main bot", "main"]);
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it("refuses a bot that is not loaded", async () => {
+    const h = fixture();
+    h.core.bots.delete(SHOP);
+    const [row] = await h.tool(h.botling, [SHOP]);
+    h.core.bots.set(SHOP, h.shop);
+    expect(row!.status).toBe("refused");
+    expect(row!.reason).toMatch(/loaded/);
+  });
+
+  it("finds a child chat by id only", async () => {
+    const restart = vi.fn(async () => "next-message" as const);
+    const bots = () => [{ id: "C1", name: "Discuss", folder: "/p", main: false, child: true }];
+    const port = { allowed: () => true, bots, restart };
+    const { results } = await runRestartBot({ bots: ["Discuss", "c1"] }, "coordinator", port);
+    expect(results.map((row) => row.status)).toEqual(["refused", "next-message"]);
+    expect(restart.mock.calls).toEqual([["C1"]]);
+  });
+
   it("needs a list of names", async () => {
     const h = fixture();
-    for (const bots of [undefined, "shop", [], [1], [""]]) await expect(h.tool(h.botling, bots)).rejects.toThrow(/bots/);
+    for (const bots of [undefined, "shop", [], [1], [""], Array(RESTART_BOTS_LIMIT + 1).fill("shop")]) await expect(h.tool(h.botling, bots)).rejects.toThrow(/bots/);
   });
 });
