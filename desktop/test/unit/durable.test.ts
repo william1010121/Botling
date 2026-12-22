@@ -4,6 +4,8 @@ import * as fs from "node:fs";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withFileLock, writeFileAtomic } from "../../src/core/durable/atomic";
+import { DesktopShellStorage } from "../../src/main/shell-storage";
+import { writeToken } from "../../src/server/session/paths";
 import { tempDir } from "../helpers";
 
 vi.mock("node:fs", async (original) => ({ ...await original<typeof fs>() }));
@@ -123,5 +125,57 @@ describe("durable file writes", () => {
     expect(close).toHaveBeenCalledExactlyOnceWith(open.mock.results[0]?.value);
     expect(readdirSync(dir)).toEqual(["settings.json"]);
     expect(lstatSync(target).isDirectory()).toBe(true);
+  });
+});
+
+// A nearly full disk (or a file size limit) makes one write() take part of the text and report success.
+describe("short writes", () => {
+  const shortWrites = () => {
+    const write = fs.writeSync;
+    vi.spyOn(fs, "writeSync").mockImplementation(((fd: number, text: string) => write(fd, text.slice(0, 4))) as typeof fs.writeSync);
+  };
+
+  it("an atomic file holds the whole text", () => {
+    const target = join(tempDir("durable-short"), "settings.json");
+    shortWrites();
+    writeFileAtomic(target, "replacement");
+    expect(readFileSync(target, "utf8")).toBe("replacement");
+  });
+
+  it("a lock file holds its whole owner record", () => {
+    const store = join(tempDir("durable-short-lock"), "jobs.json");
+    shortWrites();
+    const owner = withFileLock(store, () => readFileSync(`${store}.lock`, "utf8"));
+    expect(JSON.parse(owner)).toMatchObject({ pid: process.pid });
+  });
+
+  it("shell storage holds the whole text", () => {
+    const storage = new DesktopShellStorage(tempDir("durable-short-shell"));
+    shortWrites();
+    storage.save("plugin", JSON.stringify({ key: "value" }));
+    expect(storage.load("plugin")).toBe(JSON.stringify({ key: "value" }));
+  });
+
+  it("the server token file holds the whole token", () => {
+    const file = join(tempDir("durable-short-token"), "botlingd.token");
+    shortWrites();
+    const token = writeToken(file);
+    expect(readFileSync(file, "utf8")).toBe(token);
+  });
+
+  it("a write that stops partway throws, keeps the old file and leaves no temp file", () => {
+    const dir = tempDir("durable-partial");
+    const target = join(dir, "settings.json");
+    writeFileSync(target, "committed");
+    const failure = Object.assign(new Error("file too large"), { code: "EFBIG" });
+    const write = fs.writeFileSync;
+    vi.spyOn(fs, "writeFileSync").mockImplementationOnce((fd) => {
+      write(fd, "repl");
+      throw failure;
+    });
+
+    expect(() => writeFileAtomic(target, "replacement")).toThrow(failure);
+    expect(readFileSync(target, "utf8")).toBe("committed");
+    expect(readdirSync(dir)).toEqual(["settings.json"]);
   });
 });
