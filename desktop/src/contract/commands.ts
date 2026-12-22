@@ -451,6 +451,8 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("doctor.view") }),
   z.strictObject({ type: z.literal("doctor.copy"), tool: z.enum(["claude", "codex"]) }),
   z.strictObject({ type: z.literal("doctor.run"), includeLatest: z.boolean() }),
+  /** `claude update` on the executable the bots start, asked by the user. Answers at once; `doctor.updated` follows. */
+  z.strictObject({ type: z.literal("doctor.updateClaude") }),
   /** Main: open the newer release's page in the browser (only a release page of the app's own repository). */
   z.strictObject({ type: z.literal("updates.open") }),
   z.strictObject({ type: z.literal("updates.stage") }),

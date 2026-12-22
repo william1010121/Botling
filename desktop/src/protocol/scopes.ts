@@ -168,6 +168,7 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "settings.get": machine,
   "doctor.view": machine,
   "doctor.run": machine,
+  "doctor.updateClaude": machine,
   "agy.runtime.check": machine,
   "agy.runtime.install": machine,
   "boot.commit": machine,
