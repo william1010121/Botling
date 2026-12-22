@@ -11,7 +11,7 @@ import {
   appRoutinesCall, CronSchedule, DAILY_SUMMARY, RoutineFile, routine, ScheduledRoutineStore, dueTime, fromRoutineRuns, legacyRoutineLines, routineDivider, routinePrompt,
   routineStatus, routineTitle, scheduledRoutine, type Routine, type ScheduledRoutine,
 } from "../routines";
-import { nextWaitState, waitPrompt, waitState } from "../routine-wait";
+import { nextWaitState, WAIT_RETRY_MS, waitPrompt, waitState } from "../routine-wait";
 import { fromRoutineLast, lastTime, type LastRun } from "../routine-last";
 import { fromRoutineWatches, nextWatchState, runWatch, watchCommand, watchPrompt, type WatchState } from "../routine-watch";
 import { fromSwiftDate as fromSwiftDateMs, newId, toSwiftDate, type ChatRecord } from "../store/records";
@@ -62,6 +62,8 @@ export class BotRoutines {
   /** When each prompt routine last ran, kept when it runs (bot.json `routineLast`, by routine id as the view gives it); a watch keeps its own. */
   private routineLast: Record<string, LastRun> = {};
   private watchesRunning = new Set<string>();
+  /** When each wait's check past its deadline last started. Not kept: a start after the app was closed checks at once. */
+  private waitLastChecks = new Map<string, number>();
   private routineError: string | null = null;
   /** The error the clock last told in the chat: any read of the routines sets `routineError`, so it cannot be what says the notice was given. */
   private routineTold: string | null = null;
@@ -292,8 +294,14 @@ export class BotRoutines {
       try {
         if (job.wait) {
           // A check still running is not started twice, and its occurrence is not used up.
-          const claimed = this.watchesRunning.has(job.id) ? null : this.scheduledStore!.claimCheck(job.id, now);
-          if (claimed) void this.startWait(claimed, now);
+          if (this.watchesRunning.has(job.id)) continue;
+          // Past the deadline it stays due until it ends: a failed hand-over must not rerun the check on every tick.
+          const late = fromSwiftDateMs(job.wait.until) <= now;
+          if (late && now - (this.waitLastChecks.get(job.id) ?? -Infinity) < WAIT_RETRY_MS) continue;
+          const claimed = this.scheduledStore!.claimCheck(job.id, now);
+          if (!claimed) continue;
+          if (late) this.waitLastChecks.set(job.id, now);
+          void this.startWait(claimed, now);
           continue;
         }
         const claimed = this.scheduledStore!.claim(job.id, now);

@@ -14,6 +14,8 @@ import { fromSwiftDate, toSwiftDate } from "./store/records";
 
 /** How many broken checks in a row wake the bot. */
 export const WAIT_BROKEN_LIMIT = 3;
+/** Past the deadline a check runs at once; one whose wake could not be handed over is tried again only after this long. */
+export const WAIT_RETRY_MS = 5 * 60_000;
 /** How much of the output's tail the bot is shown. */
 const SHOWN_OUTPUT = 1_500;
 

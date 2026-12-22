@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { tempDir } from "../helpers";
 import { dueTime, routineStatus, ScheduledRoutineStore } from "../../src/core/routines";
 import { checkResult, nextWaitState, waitPrompt, waitState, type RoutineWait } from "../../src/core/routine-wait";
-import type { WatchResult } from "../../src/core/routine-watch";
+import { watchCommand, type WatchResult } from "../../src/core/routine-watch";
 import { toSwiftDate } from "../../src/core/store/records";
 import { routineChips } from "../../src/renderer/payload";
 import { groupOf, kindOf, lastLine, standing } from "../../../Web/src/routine-words";
@@ -85,6 +85,15 @@ describe("app_routines kind=wait", () => {
     expect(made.perform({ ...create }, T0 + 5 * HOUR)).toMatchObject({ status: "due" }); // a retry after the deadline is still the same wait
     expect(() => made.perform({ ...create, until: "2026-12-22T04:00:00Z" }, T0)).toThrow(/request_id/);
     expect(() => made.perform({ ...create, kind: "watch" }, T0)).toThrow(/request_id/);
+  });
+
+  it("a name with a colon is still saved as a check that runs", () => {
+    for (const [task, name] of [["Eval: run 3", "Eval - run 3"], ["訓練：B:", "訓練 - B"], ["09:00 job", "09-00 job"], [":", "Wait"]]) {
+      const made = store();
+      made.perform({ ...create, task }, T0);
+      expect(made.load()[0]!.task).toBe(`${name}: !./check.sh`);
+      expect(watchCommand(made.load()[0]!.task)).toBe("./check.sh");
+    }
   });
 
   it("refuses a missing or past deadline and other bad input", () => {

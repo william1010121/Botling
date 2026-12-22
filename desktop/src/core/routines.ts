@@ -631,7 +631,8 @@ export class ScheduledRoutineStore {
         const worker = oneLine(args.worker, "worker");
         const handover = oneLine(args.handover, "handover");
         wait = { until: toSwiftDate(until), ...(worker ? { worker } : {}), ...(handover ? { handover } : {}) };
-        if (!watchCommand(task)) task = `${task.replace(/[:：]\s*$/, "")}: !${command}`;
+        // "Name: !command" takes no colon in the name: one left there would save a wait that is never checked.
+        if (!watchCommand(task)) task = `${task.replace(/[:：]\s*$/, "").replace(/\s*(?:：|:\s)\s*/g, " - ").replace(/:/g, "-") || "Wait"}: !${command}`;
         args = { ...args, kind: "recurring" };
       }
       if (args.kind === "watch") {

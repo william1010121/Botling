@@ -526,6 +526,65 @@ it("a refused hand-over is tried again; one that may have arrived is delivery_un
   }
 });
 
+it("past the deadline a wake that cannot be handed over is retried every few minutes, not on every tick, and at once after a restart", async () => {
+  const f = waitFixture();
+  try {
+    const refused = vi.spyOn(f.bot.group, "prepareDelivery").mockImplementation(() => { throw new Error("no head"); });
+    const tick = async (now: number, target = f.bot) => {
+      target.routines.checkRoutines(now);
+      // The check's own promise chain (mocked run) has finished once the store holds its result.
+      await vi.waitFor(() => expect((target.routines as any).watchesRunning.size).toBe(0));
+    };
+    await tick(f.deadline + 1);
+    for (let t = f.deadline + 15_000; t < f.deadline + 5 * 60_000; t += 15_000) await tick(t);
+    expect(f.run).toHaveBeenCalledTimes(1);
+    await tick(f.deadline + 1 + 5 * 60_000);
+    expect(f.run).toHaveBeenCalledTimes(2);
+    refused.mockRestore();
+    await f.bot.shutdown({ tidy: false });
+    const again = openStoredBot(f.root, f.profiles.eeg, []);
+    await tick(f.deadline + 2 + 5 * 60_000, again);
+    expect(f.run).toHaveBeenCalledTimes(3);
+    await vi.waitFor(() => expect(f.wakes()).toHaveLength(1));
+    expect(again.routines.scheduledStore!.load()[0]).toMatchObject({ state: "fired", wait: { outcome: "overdue" } });
+  } finally { f.run.mockRestore(); }
+});
+
+it("a check still running at the deadline is followed by the last one; a wait resumed past its deadline is checked at once", async () => {
+  const f = waitFixture();
+  try {
+    let finish!: (value: any) => void;
+    f.run.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    f.bot.routines.checkRoutines(f.deadline - 1);
+    f.bot.routines.checkRoutines(f.deadline + 15_000);
+    finish({ exit: 0, output: "running", timedOut: false, ranAt: f.deadline + 16_000 });
+    await vi.waitFor(() => expect(f.saved()).toMatchObject({ state: "pending", wait: { result: "running" } }));
+    await vi.waitFor(() => expect((f.bot.routines as any).watchesRunning.size).toBe(0));
+    f.bot.routines.scheduledStore!.perform({ operation: "pause", id: f.id });
+    f.bot.routines.checkRoutines(f.deadline + 30_000);
+    expect(f.run).toHaveBeenCalledTimes(1);
+    f.bot.routines.scheduledStore!.perform({ operation: "resume", id: f.id }, f.deadline + 40_000);
+    f.bot.routines.checkRoutines(f.deadline + 45_000);
+    await vi.waitFor(() => expect(f.wakes()).toHaveLength(1));
+    expect(f.saved()).toMatchObject({ state: "fired", wait: { outcome: "overdue" } });
+  } finally { f.run.mockRestore(); }
+});
+
+it("a check that ends while the app shuts down keeps and sends nothing", async () => {
+  const f = waitFixture();
+  try {
+    let finish!: (value: any) => void;
+    f.run.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const checking = f.check(f.t0 + 61_000);
+    await f.bot.shutdown({ tidy: false });
+    finish({ exit: 0, output: "DONE", timedOut: false, ranAt: Date.now() });
+    await checking;
+    expect(f.wakes()).toHaveLength(0);
+    expect(f.saved()).toMatchObject({ state: "pending" });
+    expect(f.saved().wait!.result).toBeUndefined();
+  } finally { f.run.mockRestore(); }
+});
+
 it("a real check script: running until its flag is there, then done", async () => {
   const f = waitFixture();
   f.run.mockRestore();
