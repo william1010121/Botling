@@ -88,6 +88,7 @@ export const tasks = {
   "tasks.reading": "Reading…",
   "tasks.all": "All {n}",
   "tasks.noOutput": "(no output)",
+  "tasks.readFailed": "(couldn't read the output)",
   // main.ts: watching a subagent, plugin panels
   "subagent.speed": "{value} tok/s",
   "subagent.speedEstimated": "≈ {value} tok/s (est.)",

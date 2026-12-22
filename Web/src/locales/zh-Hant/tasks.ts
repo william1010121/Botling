@@ -88,6 +88,7 @@ export const tasks: Record<keyof typeof en, Word> = {
   "tasks.reading": "讀取中…",
   "tasks.all": "全部 {n}",
   "tasks.noOutput": "（沒有輸出）",
+  "tasks.readFailed": "（讀取失敗）",
   // main.ts: watching a subagent, plugin panels
   "subagent.speed": "{value} tok/s",
   "subagent.speedEstimated": "≈ {value} tok/s（估計）",
