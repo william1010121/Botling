@@ -7,7 +7,7 @@
 // Only the subagent that is expanded in the UI has its file read (`readSteps`, tail-bounded). Nothing
 // ever rewrites a steps file. The pre-2.1 format (steps and previous runs inside subagents.json, with the
 // old journal next to it) is split once on load, and the original is kept as subagents.json.bak.
-import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { writeFileAtomic } from "../durable/atomic";
@@ -195,14 +195,14 @@ export class SubagentStore {
         const put = (line: SubagentLine) => {
           const text = encodeLine(line);
           chunk.push(text); size += text.length + 1; wrote = true;
-          if (size > 1_000_000) { writeSync(fd, chunk.join("\n") + "\n"); chunk = []; size = 0; }
+          if (size > 1_000_000) { writeFileSync(fd, chunk.join("\n") + "\n"); chunk = []; size = 0; }
         };
         for (const run of earlier) {
           for (const step of Array.isArray(run.steps) ? run.steps : []) if (validStep(step)) put({ k: "step", step });
           put({ k: "run", run: { execution: run.execution, prompt: run.prompt as string, status: run.status as string, startedAt: run.startedAt as number, endedAt: run.endedAt as number, result: run.result as string } });
         }
         for (const step of steps) put({ k: "step", step });
-        if (chunk.length) writeSync(fd, chunk.join("\n") + "\n");
+        if (chunk.length) writeFileSync(fd, chunk.join("\n") + "\n");
         fsyncSync(fd);
       } finally { closeSync(fd); }
       if (wrote) renameSync(temp, target); else rmSync(temp, { force: true });

@@ -1,5 +1,6 @@
 // The subagent index + append-only step files, and the one-time split of the old whole-file format.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../helpers";
@@ -11,8 +12,9 @@ import type { StepRecord } from "../../src/core/store/records";
 import { subagentView } from "../../src/core/bot/view-functions";
 import { SubagentView } from "../../src/contract";
 
+vi.mock("node:fs", async (original) => ({ ...await original<typeof fs>() }));
 const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { vi.restoreAllMocks(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const folder = (name = "subagent-store") => { const root = tempDir(name); roots.push(root); return root; };
 const step = (id: string, extra: Partial<StepRecord> = {}): StepRecord => ({ id, kind: "tool", tool: "Read", title: id, failed: false, done: true, ...extra });
 /** A row of the subagent index file: a record without its steps (they live in the step files). */
@@ -67,6 +69,40 @@ it("splits an old whole-file history (previous runs and a journal) into the inde
   expect(readFileSync(join(dir, "subagents", "a.jsonl")).equals(steps)).toBe(true);
   expect(readFileSync(file + ".bak").equals(original)).toBe(true);
   expect(readdirSync(dir).filter(name => name.includes(".bak"))).toEqual(["subagents.json.bak", "subagents.json.journal.bak"]);
+});
+
+it("a split writes every chunk of a steps file whole, in order, when a write takes only part of it", () => {
+  const dir = folder("subagent-short-write"), file = join(dir, "subagents.json");
+  // Over 1 MB of steps, so the file is written in more than one chunk.
+  const steps = Array.from({ length: 80 }, (_, i) => step(`s${i}`, { output: "x".repeat(20_000) }));
+  writeFileSync(file, JSON.stringify([{ id: "a", description: "Alpha", prompt: "", status: "completed", background: false, startedAt: 1, steps }]));
+  const write = fs.writeSync;
+  vi.spyOn(fs, "writeSync").mockImplementation(((fd: number, text: string) => write(fd, text.slice(0, 4))) as typeof fs.writeSync);
+
+  const store = new SubagentStore(dir);
+  store.load();
+
+  const lines = readFileSync(store.pathFor("a"), "utf8").trimEnd().split("\n");
+  expect(lines.map(line => JSON.parse(line).step.id)).toEqual(steps.map(item => item.id));
+});
+
+it.each([["the only chunk", 2], ["a full chunk", 80]])("a split whose write of %s stops partway leaves the old file alone, and the next load splits it whole", (_, count) => {
+  const dir = folder("subagent-partial-write"), file = join(dir, "subagents.json");
+  const steps = Array.from({ length: count }, (_step, i) => step(`s${i}`, { output: "x".repeat(20_000) }));
+  const old = JSON.stringify([{ id: "a", description: "Alpha", prompt: "", status: "completed", background: false, startedAt: 1, steps }]);
+  writeFileSync(file, old);
+  const failure = new Error("disk full");
+  const write = fs.writeFileSync;
+  vi.spyOn(fs, "writeFileSync").mockImplementationOnce((fd, text) => { write(fd, String(text).slice(0, 4)); throw failure; });
+
+  expect(() => new SubagentStore(dir).load()).toThrow(failure);
+  expect(readFileSync(file, "utf8")).toBe(old);
+  const store = new SubagentStore(dir);
+  expect(existsSync(store.pathFor("a"))).toBe(false);
+
+  store.load();
+  const lines = readFileSync(store.pathFor("a"), "utf8").trimEnd().split("\n");
+  expect(lines.map(line => JSON.parse(line).step.id)).toEqual(steps.map(item => item.id));
 });
 
 it("migrates a bare array (pre-journal format) and finishes a split that crashed after its index was complete", () => {

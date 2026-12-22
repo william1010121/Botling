@@ -3,7 +3,7 @@
 // `botlingd.token`. `BOTLING_SERVER_DATA_DIR` names the folder (the window's spawn passes it as `BOTLING_DATA_DIR`),
 // `BOTLING_SERVER_SOCKET` moves the socket (a macOS socket path is at most 104 bytes).
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -69,7 +69,7 @@ export function writeToken(file: string): string {
   rmSync(temp, { force: true });
   const fd = openSync(temp, "wx", 0o600);
   try {
-    writeSync(fd, token);
+    writeFileSync(fd, token);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
