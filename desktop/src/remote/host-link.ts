@@ -38,8 +38,6 @@ const REPLACED = 4401;
 /** Least time between two `live` frames to one device; more watching devices share the pace (`LIVE_SHARE_MS` each). */
 const LIVE_MS = 150;
 const LIVE_SHARE_MS = 150;
-/** A watched chat's scope check is used again this long (revocation is checked on every frame). */
-const SEES_MS = 2_000;
 
 /** A frame waiting to go out: to one device (`peer`), or for the room (`kind`: allow list, kick, revocation notice, ping). */
 interface Queued { text: string; peer: string | null; bytes: number; urgent: boolean; kind: Control | null; about: string | null }
@@ -58,7 +56,6 @@ interface Watch {
   busy: boolean;
   again: boolean;
   at: number;
-  seenAt: number;
 }
 
 export interface HostLinkOptions {
@@ -356,7 +353,7 @@ export class HostLink {
   private async watch(peer: string, known: Extract<Peer, { kind: "device" }>, botId: string | null): Promise<void> {
     this.clearTimers(known);
     if (botId === null) return;
-    const watch: Watch = { botId, sent: null, timer: null, busy: false, again: false, at: 0, seenAt: 0 };
+    const watch: Watch = { botId, sent: null, timer: null, busy: false, again: false, at: 0 };
     known.watch = watch;
     await this.options.gateway.watch(known.deviceId, botId);
     if (this.peers.get(peer) === known && known.watch === watch) this.scheduleLive(peer, watch);
@@ -390,10 +387,8 @@ export class HostLink {
     watch.busy = true;
     watch.again = false;
     try {
-      if (Date.now() - watch.seenAt >= SEES_MS) {
-        if (!await this.options.gateway.sees(known.deviceId, watch.botId)) return;
-        watch.seenAt = Date.now();
-      }
+      // The device's scope, asked for every frame: a bot it no longer sees sends it nothing more.
+      if (!await this.options.gateway.sees(known.deviceId, watch.botId)) return;
       const line = await this.options.gateway.liveLine(watch.botId);
       if (!line || !current()) return;
       // Checked again right before it goes: the awaits above may have outlived the pairing.

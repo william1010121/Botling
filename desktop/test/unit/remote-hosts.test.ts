@@ -351,6 +351,75 @@ describe("remote v1 across two hosts", () => {
     expect(conn.connState).toBe("live");
   }, 30_000);
 
+  it("sends running text only for a bot the device sees at that moment, and nothing once it is revoked", async () => {
+    const made = makeHost("watch");
+    const relay = await startTestRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.config.roomKey)] });
+    cleanups.push(() => relay.close());
+    const url = `ws://127.0.0.1:${relay.port}/ws`;
+    const config = { ...made.config, relay: url };
+    const devices = new DeviceStore(made.dir);
+    const daemon = new FakeDaemon();
+    daemon.bots_ = [fakeBot("SEEN", "seen"), fakeBot("OTHER", "other")];
+    let text = "hello";
+    let grow: (botId: string) => void = () => undefined;
+    const reads: string[] = [];
+    Object.assign(daemon, {
+      onLive: (listener: (botId: string) => void) => { grow = listener; return () => undefined; },
+      liveText: (botId: string) => ({ turnId: `turn-${botId}`, seg: 0, text }),
+      chat: async (botId: string) => { reads.push(botId); return { messages: [], running: { turnId: `turn-${botId}`, messageId: `reply-${botId}` }, live: [] }; },
+    });
+    const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(made.dir), daemon });
+    // The scope checks, counted as they answer (no change notices here, so each one is for a running-text frame).
+    const sees = gateway.sees.bind(gateway);
+    let asked = 0;
+    let onAsked: (deviceId: string) => void = () => undefined;
+    gateway.sees = async (deviceId, botId) => { const ok = await sees(deviceId, botId); asked++; onAsked(deviceId); return ok; };
+    const link = new HostLink({ config, devices, gateway });
+    cleanups.push(() => link.stop());
+    link.start();
+    await link.whenReady();
+    const { secret } = devices.createOffer({ bots: ["SEEN"], project: null });
+    link.syncAllow();
+    await until(() => relay.relay.allows(roomOfKey(config.roomKey), secret), { what: "the pairing code in the relay's allow list" });
+    const paired = await pair(url, { v: 1, relayRoom: roomOfKey(config.roomKey), hostId: config.hostId, hostName: config.hostName, secret }, "phone");
+    const got: string[] = [];
+    const conn = new HostConnection(paired, { url, onLive: (live) => got.push(`${live.botId}:${live.text}`) });
+    cleanups.push(() => conn.stop());
+    conn.start();
+    await until(() => conn.connState === "live", { timeout: 10_000, what: "device live" });
+    // Each step: the text grows, then an answer to a later call shows everything sent before it has arrived.
+    const step = async (botId: string) => {
+      await conn.call("host.info"); // the host has the watch
+      const before = asked;
+      text += "!";
+      grow(botId);
+      await until(() => asked > before, { what: "the scope check" });
+      await conn.call("host.info");
+    };
+    conn.watch("OTHER");
+    await step("OTHER");
+    expect([got, daemon.followed, reads]).toEqual([[], [], []]);
+    conn.watch("SEEN");
+    await until(() => got.length > 0, { what: "running text" });
+    expect(daemon.followed).toEqual(["SEEN"]);
+    // It leaves what the device sees: nothing more.
+    daemon.bots_ = [fakeBot("OTHER", "other")];
+    const before = got.length;
+    await step("SEEN");
+    expect(got).toHaveLength(before);
+    daemon.bots_ = [fakeBot("SEEN", "seen")];
+    await step("SEEN");
+    await until(() => got.length > before, { what: "running text again" });
+    // Revoked between the scope check and the frame.
+    const after = got.length;
+    let revoked = false;
+    onAsked = (deviceId) => { devices.revoke(deviceId); revoked = true; };
+    text += " secret";
+    grow("SEEN");
+    await until(() => revoked && conn.connState === "revoked", { timeout: 10_000, what: "revoked" });
+    expect(got).toHaveLength(after);
+  }, 30_000);
+
   it("closes a device with too much waiting for it, and leaves the others alone", async () => {
     const logs: string[] = [];
     const { device } = await slowHost("peer-cap", { pacePerSecond: 2, paceBurst: 1, peerQueueBytes: 1_200 }, logs);
