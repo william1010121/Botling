@@ -104,11 +104,26 @@ describe("plugin storage", () => {
     expect(readdirSync(dir)).toEqual(["storage.json"]);
   });
 
+  it("a save that fails changes nothing, and the next one goes on", () => {
+    const dir = tempDir("plugin-storage-");
+    const { storage } = open(dir);
+    storage.set("a", 1);
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expect(() => storage.set("a", circular)).toThrow("circular");
+    expect(storage.get("a")).toBe(1);
+    storage.set("b", 2);
+    expect(JSON.parse(readFileSync(fileIn(dir), "utf8"))).toEqual({ a: 1, b: 2 });
+  });
+
   it("the host's log note becomes one line in the core's log", () => {
     const lines: string[] = [];
     const core = { options: { world: { log: (line: string) => lines.push(line) } }, loaded: (name: string) => (name === "p" ? { manifest: { name } } : null) };
     notified.call(core as never, "log", { plugin: "p", text: "set aside\nas a backup" });
     notified.call(core as never, "log", { plugin: "other", text: "no" });
+    notified.call(core as never, "log", { plugin: "p", text: 7 });
     expect(lines).toEqual(["plugin p: set aside as a backup"]);
+    notified.call(core as never, "log", { plugin: "p", text: "x".repeat(5_000) });
+    expect(lines[1]).toBe(`plugin p: ${"x".repeat(1_000)}`);
   });
 });

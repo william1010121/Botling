@@ -231,10 +231,10 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
       dir: plugin.spec.storageDir,
       get: (key) => storage()[key],
       set: (key, value) => {
-        const data = storage();
+        const data = { ...storage(), [key]: value };
         if (keepFile) throw new Error("Not saved: storage.json is damaged and could not be renamed.");
-        data[key] = value;
         writeFileAtomic(storageFile, JSON.stringify(data, null, 2));
+        stored = data; // only what was saved: a failed save changes nothing
       },
     },
     secrets: {
