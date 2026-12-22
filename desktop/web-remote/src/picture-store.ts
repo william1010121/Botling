@@ -20,7 +20,8 @@ export interface PictureRecord {
 
 export interface PictureDisk {
   all(): Promise<PictureRecord[]>;
-  put(record: PictureRecord): Promise<void>;
+  /** False: not stored (no storage, or full). */
+  put(record: PictureRecord): Promise<boolean>;
   remove(id: string): Promise<void>;
 }
 
@@ -39,7 +40,11 @@ export class IndexedPictureDisk implements PictureDisk {
         const request = this.factory?.open(DB, 1);
         if (!request) return resolve(null);
         request.onupgradeneeded = () => { request.result.createObjectStore(STORE, { keyPath: "id" }); };
-        request.onsuccess = () => resolve(request.result);
+        request.onsuccess = () => {
+          // iOS may drop the connection of a page long in the background: opened again the next time.
+          request.result.onclose = () => { this.opened = null; };
+          resolve(request.result);
+        };
         request.onerror = request.onblocked = () => resolve(null);
       } catch { resolve(null); }
     });
@@ -60,6 +65,6 @@ export class IndexedPictureDisk implements PictureDisk {
   }
 
   async all(): Promise<PictureRecord[]> { return (await this.run("readonly", (store) => store.getAll() as IDBRequest<PictureRecord[]>)) ?? []; }
-  async put(record: PictureRecord): Promise<void> { await this.run("readwrite", (store) => store.put(record)); }
+  async put(record: PictureRecord): Promise<boolean> { return await this.run("readwrite", (store) => store.put(record)) !== null; }
   async remove(id: string): Promise<void> { await this.run("readwrite", (store) => store.delete(id)); }
 }

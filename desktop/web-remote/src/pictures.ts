@@ -42,6 +42,8 @@ export class Pictures {
   private readonly disk: PictureDisk;
   /** Thumbnails of pictures already sent, by name, so their lines still show them while this page is open. */
   private readonly seen = new Map<string, string>();
+  /** Pictures this browser did not (or not yet) store: a reload would lose them. */
+  private readonly unstored = new Set<string>();
   /** Until the stored ones were read, a picture not found is not yet missing. */
   loaded = false;
   readonly ready: Promise<void>;
@@ -53,6 +55,14 @@ export class Pictures {
       this.loaded = true;
       if (stored.length) this.deps.changed();
     });
+  }
+
+  /** A reload now would lose a picture: one still being made small, or one only in memory. */
+  get unsaved(): boolean { return this.preparing.size > 0 || this.unstored.size > 0; }
+
+  /** Drops what belongs to no pairing. */
+  keepOnly(hostIds: ReadonlySet<string>): void {
+    for (const record of [...this.records.values()]) if (!hostIds.has(record.hostId)) this.remove(record.id);
   }
 
   get(id: string): PictureRecord | undefined { return this.records.get(id); }
@@ -85,7 +95,8 @@ export class Pictures {
         const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
         const record: PictureRecord = { ...made, id, hostId, botId, size: made.data.byteLength, name: `photo-${id.slice(0, 8)}.${made.mime === "image/png" ? "png" : "jpg"}`, at: at + index };
         this.records.set(id, record);
-        await this.disk.put(record).catch(() => undefined);
+        this.unstored.add(id);
+        if (await this.disk.put(record).catch(() => false)) this.unstored.delete(id);
       } catch (error) {
         refused.push((error as { why?: string }).why === "too_large" ? "too_large" : "unreadable");
       } finally {
@@ -116,6 +127,7 @@ export class Pictures {
   remove(id: string): void {
     if (!this.records.delete(id)) return;
     this.states.delete(id);
+    this.unstored.delete(id);
     void this.disk.remove(id).catch(() => undefined);
     this.deps.changed();
   }

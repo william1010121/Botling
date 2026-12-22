@@ -17,7 +17,7 @@ phone / 2nd computer ──wss──▶ user's relay ◀──wss── host age
   its local socket as an ordinary local front end with device id `remote-v1`, and connects **out** to the relay. It
   opens no port.
 - **Relay** (`relay/src`, built to `out/relay/main.cjs`): forwards opaque frames between a host and its paired
-  devices, and serves the page's five static files. It knows no bots and no commands.
+  devices, and serves the page's six static files. It knows no bots and no commands.
 - **Page** (`desktop/web-remote`, built to `out/web-remote/`): Waiting (home), Chat and Progress tabs (icons with
   counts); one host button (name, state, ▾) whose menu lists the hosts (state, bots, waiting count, removal) and adds one
   by a pasted pairing link; on wide screens the bot list sits left of the chat. Look: the 2026-12-16 redesign,
@@ -141,6 +141,13 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   `d`), and all content: chats, messages, choices, bot names. A copied token works until it is revoked or expires.
   This is acceptable only because the relay is the user's own; it must not be a shared or third-party relay, and its
   logs must not record frames. E2E is a candidate for a later version.
+- **Chat content is kept on the phone** (see "Opening without a network"). The page writes each paired host's bot list
+  and waiting questions, and the last lines of recently viewed chats, **in clear** in this browser's IndexedDB; there is
+  no encryption layer of its own, so whoever can unlock the phone and open the page reads them, **with no network and
+  without the host**. Removing the pairing on the phone deletes them at once. A revocation or expiry deletes them only
+  when the phone next reaches a relay that has the host's allow list (or the host itself says so): a lost phone kept
+  offline, or one never opened again, keeps them until the browser drops the site's data. `agent revoke` stops new
+  content; it cannot reach into an offline phone. The pairing token in `localStorage` is beside them, as before.
 - **Behind a TLS proxy.** The relay listens on loopback by default; to expose it, put a TLS proxy in front and list
   the proxy's address with `--trust-proxy <ip>[,<ip>]` (`RELAY_TRUST_PROXY`; literal IP addresses only, anything else
   is refused at start). Only a connection from a listed proxy has its `X-Forwarded-For` read, and then only the
@@ -199,7 +206,45 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   turns are told apart by `running.turnId`, not by `MessageView.queued`.
 - Reads after reconnect are a `chat.read`/`bots.list` (catch-up only reads), with `have` when the agent takes it. The
   page keeps the lines of the chats it showed in memory (30 chats) and shows them at once when a chat is opened again or
-  while offline; received chat text is not written to phone storage.
+  while offline, and keeps part of them on the phone (next section).
+
+## Opening without a network
+
+### What is kept (`web-remote/src/offline.ts`)
+
+- IndexedDB `botling-remote`: per paired host its bot list with the waiting questions, and the chats viewed lately:
+  **at most 20 chats, the last 40 lines of each, 256 KiB a chat and 2 MiB in all** (UTF-8 bytes; lists count toward the
+  total and are never evicted, each being at most one frame). The chat looked at longest ago goes first.
+- Writes are gathered for 2 s (and written when the page is hidden), one transaction a batch: never one per streamed
+  piece. Not kept: chart documents (a kept chat shows a placeholder until connected), the running reply's state, and
+  what a bot or worker is doing. Drafts and unsent messages stay in `localStorage` (`store.ts`), as before.
+- On opening, the kept list shows at once, and a kept chat as soon as it is opened, under the thin status row with the
+  time of the content; the host's answers replace them (`have` with the kept hashes), and kept content never replaces
+  anything the host has said since the page opened. Until then nothing kept can be acted on: no stop button, waiting
+  cards and choices disabled, no question sheet. Writing a message still works (it waits for the connection).
+- **Deleted:** removing the pairing on the phone; the host saying `revoked`, or the relay refusing the token (the rule
+  above: at least three refusals over at least 10 s, each on a connection that was answered; a lost network or an offline
+  host never counts, and a relay that has a host's room but not yet its allow list, as right after a redeployment or
+  while a host reconnects, answers `desk_offline`, not `denied`); for one bot, the next whole bot list without it (a list marked `cut` deletes nothing). Each record
+  carries its pairing's device id and a removal leaves a tombstone checked in the transaction that writes, so a write on
+  its way, or another tab, cannot bring it back; opening also drops whatever belongs to no current pairing.
+- Storage missing, full, evicted or unreadable: the page works as without it; a record of the wrong shape is deleted.
+
+### The page's own files (`web-remote/sw.js`)
+
+- A service worker keeps `index.html`, `app.js`, `remote.css`, `manifest.webmanifest` and `card.html`, and answers only
+  `GET`s for those on the page's origin: never `/ws`, chat data or another origin. A kept response keeps its headers,
+  so `card.html` stays under its sandbox policy and the page under its CSP (`worker-src` falls back to `script-src 'self'`).
+- One version's files stay together: `sw.js` carries each file's SHA-256 and a version made from them; a new worker
+  takes all of them or none (a half-finished deployment is tried again later), in a cache of its own, then takes over and
+  drops the old one. The page asks for a new version at each start and return to the front; once a new one has taken
+  over it loads again the next time it is hidden, or at its next start.
+- A relay put back to a version without `sw.js` (404): the page unregisters the worker and drops its cache.
+- The relay serves the page files with `Cache-Control: no-cache`, a weak `ETag` (304 when unchanged) and gzip.
+- **First deployment: the relay must be redeployed** (it serves the page). A phone with the old page gets the new one at
+  its next load with a network (the old files were `no-store`); a Home Screen app still running from before must be
+  closed and opened once. It opens without a network from then on. Safari may drop a site's storage after 7 days
+  unused; a Home Screen app is not subject to that.
 
 ## Old relay compatibility (`a3b968bbb^:relay/src/relay.ts`)
 
@@ -220,7 +265,7 @@ Differences (an old relay cannot serve v1 unchanged; a v1 relay is needed):
 | WebSocket | `ws` package | `relay/src/ws-server.ts` (text only, masked client frames; 1003 binary, 1009 oversize, 1007 bad UTF-8; pings, idle drop, backpressure drop) |
 | client address | socket address | socket address, or `X-Forwarded-For` only from `--trust-proxy` addresses |
 | allow after reconnect | sent once | re-sent on every host `ready` |
-| static page | separate | the relay serves exactly `index.html`, `app.js`, `remote.css`, `manifest.webmanifest`, `card.html` (the chart frame, its own policy) |
+| static page | separate | the relay serves exactly `index.html`, `app.js`, `remote.css`, `manifest.webmanifest`, `card.html` (the chart frame, its own policy), `sw.js` |
 
 ## Use (local only until reviewed)
 
@@ -373,7 +418,8 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
 
 | file | covers |
 |---|---|
-| `desktop/test/unit/remote-relay.test.ts` | the chart frame's own policy (`sandbox allow-scripts`, no fetches, framed only by the page) and the page's `frame-src 'self'`; forward, revoke, unlisted room refused, revoked token not revived after host reconnect, near-limit vs oversize frame, static files + CSP, config (`--trust-proxy` literal IPs); token only in its own room, hello first and one join, late/duplicate frames to a gone device, half-open dropped and room freed (raw socket), binary → 1003, backpressure (stalled stream), per-client limits behind a listed proxy and header ignored otherwise, `desk_offline` free of failed-join credit |
+| `desktop/test/unit/remote-offline.test.ts` | kept list and chat shown with no network (marked, nothing actionable), caught up by hash, never over newer content; batched writes; chart placeholder; deletion on removal and revocation, none when merely offline (the real connection too); two tabs; scope loss; bounds; corrupt, broken and missing storage; `sw.js` answers only its files with their headers, replaces a version as a whole; the build's version; reload once hidden. A real browser (IndexedDB, the worker): `web-remote/measure/measure.mjs cold` |
+| `desktop/test/unit/remote-relay.test.ts` | page files revalidated (ETag, 304) and gzipped with their policies, `sw.js` served; the chart frame's own policy (`sandbox allow-scripts`, no fetches, framed only by the page) and the page's `frame-src 'self'`; forward, revoke, unlisted room refused, revoked token not revived after host reconnect, near-limit vs oversize frame, static files + CSP, config (`--trust-proxy` literal IPs); token only in its own room, hello first and one join, late/duplicate frames to a gone device, half-open dropped and room freed (raw socket), binary → 1003, backpressure (stalled stream), per-client limits behind a listed proxy and header ignored otherwise, `desk_offline` free of failed-join credit |
 | `desktop/test/unit/remote-gateway.test.ts` | `render.get`: only a chart a shown line of a bot in scope names (out of scope, another bot's, further back, unknown, bad id or extra arguments refused with nothing read), the largest that fits a frame given and one byte more `too_large` (escaped bytes counted), a device revoked while it was read gets nothing; the bot list's newer fields (pins, colour held for the same shape only, Maintainer, last activity, engines, running workers' last steps; waiting questions' question and options read once per question with no follow, approvals and others not answerable here; defaults when a read fails) and the largest such list fitted to one frame; a bot list too large for one frame (90 bots × 41 workers, 200 waiting items) fitted to it with every bot kept, running workers kept before finished ones; whitelist (incl. `shell.done`, `turn.start`, `component.approve`), approvals/multi-select refused, two tabs same key → one dispatch, two keys race → one wins, same text two keys → two messages, last-moment revoke, scope, receipts across restart, pending by slot, 0600 files, paging and line cut; a relay line sent as `relay`; the bot of an action followed only after every check (not out of scope, not an approval, not revoked at the last moment), again for a pending key sent again, never for a refused or settled key |
 | `desktop/test/unit/remote-phone.test.ts` | `turn.stop` once per key, `finished` for an ended or other turn (never stops a newer reply), scope, revocation, a missing turn; `running.since`; words as an answer under the line's lock, a group's own words, approvals and malformed answers refused; `last`: plain words ≤ 80, idle bots in scope only, read again only after newer activity, dropped first at the frame limit |
 | `desktop/test/unit/remote-hosts.test.ts` | two hosts with the same bot id over a real relay: isolated reads, sends, notices; spent pairing code; revoke on A while B works; A restart keeps the revoke; unconfirmed on drop then receipt, no resend; 4401 without a fight; `busy` over 4 calls and revoke ending calls out; per-device and whole-queue bounds (small bounds, slow pacing, waits on the queue and the relay's allow list, no fixed delays) close only the flooding device; a revocation goes ahead of queued answers and leaves nothing queued for that device; room frames piling up (a stand-in relay opening strangers) never kick a device, kicks are queued once each, and past their bound the agent reconnects; revoke kept across a relay restart on the same port; agent and page give up on a silent relay or no `ready`, page probe on resume; a second connection beside a silent one takes over (a read asked again there), a slow one that still answers is kept |

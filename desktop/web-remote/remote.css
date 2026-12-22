@@ -321,16 +321,21 @@ summary::-webkit-details-marker { display: none; }
 .work-stop { width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--text); background: var(--selected); flex: none; margin-left: 2px; }
 /* The finger's target is larger than the circle. */
 .work-stop { position: relative; }
-.work-stop::after { content: ""; position: absolute; inset: -6px; }
+.work-stop::after { content: ""; position: absolute; inset: -8px; }
 .work-stop .icon { width: 16px; height: 16px; fill: currentColor; }
 .work-stop:disabled { color: var(--faint); }
 .work:has(.work-stop[hidden]) { padding-right: 12px; }
 .pane-chat.with-work .lines { padding-bottom: 44px; }
+/* Under the pill and the jump button the chat's words end: solid ground behind them, fading out just above. */
+/* The second shadow hides the words that would show at the composer's rounded top corners. */
+.composer:has(> .work:not([hidden])), .composer:has(> .jump:not([hidden])) { box-shadow: 0 8px 0 8px var(--ground), 0 -8px 0 8px var(--ground); }
+.composer:has(> .work:not([hidden]))::before, .composer:has(> .jump:not([hidden]))::before { content: ""; position: absolute; left: -17px; right: -17px; bottom: calc(100% + 1px); height: 64px; background: linear-gradient(to top, var(--ground) 48px, transparent); pointer-events: none; }
 
 /* ---------- Not connected: a thin row over what is still there ---------- */
 .strip-slot > .strip { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 26px; margin: 0 -12px; padding: 2px 10px; background: var(--waiting-bg); color: var(--orange-text); font-size: 12px; }
 .chat-open .strip-slot > .strip { margin: 0 -16px; }
 .strip .icon { width: 14px; height: 14px; }
+.strip-slot > .strip.kept { background: var(--ground); color: var(--muted); }
 .strip-slot { display: block; position: sticky; top: -10px; margin-top: -10px; z-index: 3; }
 .strip-slot:empty { display: none; }
 .chat-open .strip-slot { top: -12px; margin-top: -12px; }

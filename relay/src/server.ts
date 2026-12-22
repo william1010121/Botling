@@ -1,8 +1,10 @@
 // HTTP + WebSocket front of the personal relay (remote v1): /healthz, the remote page (out/web-remote) at /, and the
 // WebSocket at /ws. GET/HEAD only; the page's files are a fixed short list read from one folder, with a strict CSP.
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import type { RelayConfig } from "./config";
 import { Relay } from "./relay";
 import { acceptWebSocket } from "./ws-server";
@@ -16,6 +18,7 @@ const PAGE_FILES: Record<string, string> = {
   "remote.css": "text/css; charset=utf-8",
   "manifest.webmanifest": "application/manifest+json",
   "card.html": "text/html; charset=utf-8",
+  "sw.js": "text/javascript; charset=utf-8",
 };
 
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -50,8 +53,21 @@ export function originAllowed(req: IncomingMessage, allowed: string[]): boolean 
   try { return new URL(origin).host === req.headers.host; } catch { return false; }
 }
 
+/** A page file's tag (of its contents) and its gzip, made once per contents. */
+function pageCache(): (name: string, body: Buffer) => { etag: string; gzip: Buffer } {
+  const made = new Map<string, { etag: string; gzip: Buffer }>();
+  return (name, body) => {
+    // Weak: the same tag for the plain and the gzipped answer.
+    const etag = `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 27)}"`;
+    let entry = made.get(name);
+    if (entry?.etag !== etag) made.set(name, entry = { etag, gzip: gzipSync(body) });
+    return entry;
+  };
+}
+
 export function startRelay(config: RelayConfig): Promise<RelayServer> {
   const relay = new Relay(config);
+  const cached = pageCache();
   const server = createServer((req, res) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -64,8 +80,14 @@ export function startRelay(config: RelayConfig): Promise<RelayServer> {
     if (!config.staticDir || !type) { res.writeHead(404, { "Content-Type": "text/plain" }); res.end(req.method === "HEAD" ? undefined : "Not found"); return; }
     readFile(join(config.staticDir, name)).then((body) => {
       const card = name === "card.html";
-      res.writeHead(200, { "Content-Type": type, "Content-Security-Policy": card ? CARD_CSP : CSP, "X-Frame-Options": card ? "SAMEORIGIN" : "DENY" });
-      res.end(req.method === "HEAD" ? undefined : body);
+      const { etag, gzip } = cached(name, body);
+      // Kept by the browser, asked about every time: an unchanged file is answered 304 with no body.
+      const headers = { "Content-Type": type, "Content-Security-Policy": card ? CARD_CSP : CSP, "X-Frame-Options": card ? "SAMEORIGIN" : "DENY", "Cache-Control": "no-cache", ETag: etag, Vary: "Accept-Encoding" };
+      if (req.headers["if-none-match"]?.split(",").some((tag) => tag.trim().replace(/^W\//, "") === etag.slice(2))) { res.writeHead(304, headers); res.end(); return; }
+      const zipped = /\bgzip\b(?!\s*;\s*q=0(?![.\d]))/.test(String(req.headers["accept-encoding"] ?? ""));
+      const out = zipped ? gzip : body;
+      res.writeHead(200, { ...headers, "Content-Length": out.length, ...(zipped ? { "Content-Encoding": "gzip" } : {}) });
+      res.end(req.method === "HEAD" ? undefined : out);
     }, () => { res.writeHead(404, { "Content-Type": "text/plain" }); res.end("Not found"); });
   });
   server.headersTimeout = 10_000;

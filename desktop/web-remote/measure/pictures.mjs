@@ -112,7 +112,12 @@ async function screenshots(theme) {
   await snap(page, `${theme}-2-uploading`);
   proxy.set(GOOD);
   await until(async () => (await pictureLines()).length > before);
-  await page.waitForFunction(() => !document.querySelector("[data-out]") && document.querySelector(".line.role-user .shots img"), null, { timeout: 30_000 });
+  await page.waitForFunction(() => !document.querySelector("[data-out]") && document.querySelector(".line.role-user .shots img"), null, { timeout: 30_000 }).catch(async (error) => {
+    await snap(page, "debug");
+    console.log(await page.evaluate(() => document.querySelector(".lines").innerHTML.replace(/data:[^"]{40,}/g, "data:…").slice(-2500)));
+    console.log(JSON.stringify((await pictureLines()).slice(-2)));
+    throw error;
+  });
   await snap(page, `${theme}-5-sent`);
   await choose(page, [await photo(page, 3)]);
   await page.waitForSelector(".composer .shot.done", { timeout: 60_000 });

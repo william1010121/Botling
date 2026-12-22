@@ -40,7 +40,8 @@ class Host {
 class Disk implements PictureDisk {
   readonly records = new Map<string, PictureRecord>();
   async all() { return [...this.records.values()]; }
-  async put(record: PictureRecord) { this.records.set(record.id, record); }
+  full = false;
+  async put(record: PictureRecord) { if (!this.full) this.records.set(record.id, record); return !this.full; }
   async remove(id: string) { this.records.delete(id); }
 }
 
@@ -149,6 +150,26 @@ describe("pictures on the phone page", () => {
     expect(host.ops("chat.send")).toHaveLength(0);
     expect(store.draft("H1", "B1")).toBe("look");
     await until(() => root.querySelector("[data-out].failed") !== null);
+  });
+
+  it("counts a picture a reload would lose as unsaved, and keeps none of a host no longer paired", async () => {
+    const disk = new Disk();
+    disk.records.set("stale", { id: "stale", hostId: "H0", botId: "B1", name: "photo-00000000.jpg", mime: "image/jpeg", size: 3, sha256: "a".repeat(64), data: new ArrayBuffer(3), thumb: "", at: 1 });
+    const { app, root, host } = mount(undefined, disk, (scripted) => {
+      scripted.answer = (op) => op === "upload.begin" ? { ok: false, error: { code: "quota", message: "full" } } : null;
+    });
+    await until(() => disk.records.size === 0);
+    choose(root);
+    // Being made small: not kept yet.
+    expect(app.unsaved).toBe(true);
+    await until(() => host.ops("upload.begin").length === 1);
+    expect(app.unsaved).toBe(false);
+    disk.full = true;
+    choose(root);
+    await until(() => thumbs(root) === 2 && root.querySelectorAll(".composer .shot img").length === 2);
+    expect(app.unsaved).toBe(true);
+    app.removeHost("H1");
+    await until(() => disk.records.size === 0 && !app.unsaved);
   });
 
   it("hides the + button for a host that takes no pictures", async () => {
