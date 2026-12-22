@@ -12,6 +12,12 @@
 }
 .report-open:hover { background: var(--accent-bg-hover); }
 .report-open:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.report-reveal {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; min-height: 44px; margin-right: -4px; padding: 0;
+  border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer;
+}
+.report-reveal:hover { color: var(--text); background: var(--active); }
+.report-reveal:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
 /* A long reply (long-reply.ts): read in the chat, folded to --long-reply-fold when its DOM height reaches 2× that
    height. Plain text long replies keep a 760px reading measure; replies with auto-cards (.md-card) relax that cap

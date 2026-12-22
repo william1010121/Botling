@@ -9,6 +9,7 @@ import { t } from "./i18n";
  */
 export interface ReportButtonData { url: string; title: string; name: string }
 
+const folderIcon = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`;
 const reportIcon = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/></svg>`;
 
 function parse(raw: string): Record<string, unknown> | null {
@@ -28,6 +29,24 @@ export function reportButtonData(raw: string): ReportButtonData | null {
   const name = typeof data.name === "string" ? data.name : "";
   const title = typeof data.title === "string" && data.title.trim() ? data.title : name;
   return { url: data.url, title, name };
+}
+
+/** Shows the report's file selected in its folder, by the lightbox's route (`revealFile`); shim.ts counts this press as the user's. */
+function revealButton(card: ReportButtonData): HTMLButtonElement {
+  const mac = /Mac/i.test(navigator.platform);
+  const reveal = document.createElement("button");
+  reveal.type = "button";
+  reveal.className = "report-reveal";
+  reveal.dataset.url = card.url;
+  reveal.innerHTML = folderIcon;
+  reveal.title = t(mac ? "lightbox.showInFinder" : "report.showInFolder");
+  reveal.setAttribute("aria-label", t(mac ? "report.revealLabel" : "report.showInFolderLabel", { title: card.title }));
+  reveal.addEventListener("click", (event) => {
+    // As the open button below: not also an ordinary link press.
+    event.stopPropagation();
+    post({ type: "revealFile", url: card.url });
+  });
+  return reveal;
 }
 
 export function reportCard(card: ReportButtonData): HTMLElement {
@@ -56,6 +75,6 @@ export function reportCard(card: ReportButtonData): HTMLElement {
     event.stopPropagation();
     post({ type: "openReport", url: card.url, label: card.title });
   });
-  element.append(names, open);
+  element.append(names, revealButton(card), open);
   return element;
 }
