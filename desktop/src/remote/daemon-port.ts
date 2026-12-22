@@ -337,11 +337,11 @@ function recordOf(item: OutboxItem): OutboxRecord {
   };
 }
 
-function finalOf(item: OutboxItem): Final {
+export function finalOf(item: OutboxItem): Final {
   const outcome = item.outcome!;
   if (outcome.kind === "applied") {
     // Words the core did not take (the question closed meanwhile): not done, so they are not lost.
-    if (item.cmd.type === "chat.answer" && !item.cmd.picks && (outcome.result as { accepted?: unknown } | undefined)?.accepted === false) {
+    if (item.cmd.type === "chat.answer" && (outcome.result as { accepted?: unknown } | undefined)?.accepted === false) {
       return { state: "failed", error: { code: "already_answered", message: "This question was already answered." } };
     }
     const result = outcome.result as { messageId?: unknown } | undefined;
