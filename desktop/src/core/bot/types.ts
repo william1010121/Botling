@@ -144,6 +144,8 @@ export interface BotOptions {
   pluginStamp?: () => string[];
   tabToolStamp?: () => string | undefined;
   tabTools?: () => TabMcpTool[];
+  /** app_settings (app-settings.ts): only the developer project's manager gets it; its gate is checked at every call. */
+  appSettings?: import("../app-tools/app-settings").AppSettingsPort;
   tabReference?: () => import("../../contract/views-settings").BotView["tab"];
   tabTool?: (name: TabToolName, args: Record<string, unknown>, caller: import("../bot-tools").ToolCaller,
     current: () => boolean, approve: (text: string) => Promise<boolean>) => Promise<unknown>;
@@ -178,7 +180,7 @@ export interface BotOptions {
   /** What a line shows besides itself for the component studio, through its seam (the plugins' `studioLineExtras`): the component it already is (Phase 5a). */
   lineExtras?: (bot: Bot, record: ChatRecord) => { component?: string };
   /** What settings.json says for new heads (the subagents' hour cache; the rest is each bot's own). */
-  launch?: () => { workerRoutes?: import("../../contract/views-settings").WorkerRoutes; reportWriter?: import("../../contract/views-settings").WorkerRoute; subagentHourCache: boolean; defaultPrimaryEngine?: Engine | null; autoMode?: boolean; claudeBypassPermissions?: boolean; codexBypassPermissions?: boolean; agyBypassPermissions?: boolean; agyWorkerBypassPermissions?: boolean; claudeWorkers?: "app" | "native"; claudeWorkerLimit?: number; workerExtraDirs?: readonly string[] };
+  launch?: () => { workerRoutes?: import("../../contract/views-settings").WorkerRoutes; reportWriter?: import("../../contract/views-settings").WorkerRoute; subagentHourCache: boolean; defaultPrimaryEngine?: Engine | null; autoMode?: boolean; claudeBypassPermissions?: boolean; codexBypassPermissions?: boolean; agyBypassPermissions?: boolean; agyWorkerBypassPermissions?: boolean; claudeWorkers?: "app" | "native"; claudeWorkerLimit?: number; workerExtraDirs?: readonly string[]; workerCacheWindow?: Readonly<Record<string, unknown>> };
   /** The app-wide agent registry (agents.json): agents it hosts for another owner, and agents it owns that run elsewhere. */
   agents?: AgentPort;
   /**

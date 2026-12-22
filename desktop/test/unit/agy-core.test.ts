@@ -3,7 +3,7 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {Bot} from '../../src/core/bot';
 import {botPrompts} from '../../src/core/prompts';
-import {AGY_CONVERSATION_GONE} from '../../src/core/agent/agy-acp-wire';
+import {AGY_CONVERSATION_GONE,AGY_SIGN_IN_FAILURE} from '../../src/core/agent/agy-acp-wire';
 import {ProcessLedger} from '../../src/core/process/ledger';
 import {mainProfile} from '../../src/core/store/workspace';
 import {tempDir,until} from '../helpers';
@@ -49,7 +49,7 @@ it('a call-in turn (a guest) also moves to a new conversation when the old one i
  expect(turn.retried).toBe(true);expect(h.launches).toHaveLength(1);expect(h.launches[0].resume).toBe(false);
 });
 it('any other failed resume keeps the conversation identity and does not start a new one',async()=>{
- for(const [stderr,origin] of [['ACP request failed (-32000). Conversation retained; check ACP authentication and availability.','user'],[AGY_CONVERSATION_GONE,'background']] as const){
+ for(const [stderr,origin] of [[AGY_SIGN_IN_FAILURE,'user'],[AGY_CONVERSATION_GONE,'background']] as const){
   const {h,turn}=await exitedWith(stderr,openTurn(origin),false);
   expect(turn.retried).toBeFalsy();expect(h.launches).toHaveLength(0);expect(h.saved()).toMatchObject({agyConversation:session});
  }

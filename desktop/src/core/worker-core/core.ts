@@ -34,10 +34,10 @@ import { parseWorkerNote, stillRunningMessage, wireStatus, workerNoteText, type 
 import { reportOwed, workerState, type WorkerStatus } from "./status";
 import { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
 import { REPORT_WRITER_GROUP, REPORT_WRITER_KEEP_MS } from "../../contract/research-tickets";
-import { Effort, ModelId } from "../../contract/model-discovery";
+import { refuseColdCache } from "./cache-window";
+import { knownWriterModel } from "./writer-model";
 import { effortForModel } from "../../contract/efforts";
 import { capabilitiesOf } from "../agent/capabilities";
-import { isClaudeModel } from "../../contract/claude-model";
 
 // Allow Antigravity's 1.5 s graceful stop and 2 s forced stop, plus time to verify the process group.
 const QUIT_CLEANUP_WAIT_MS = 6_000;
@@ -120,6 +120,8 @@ export interface WorkerCoreOptions {
   note?(note: WorkerNote, text: string): boolean;
   /** False: no still-running notes (a satellite's own core: the origin's record of the run keeps that clock). Default: on. */
   watchRuns?: boolean;
+  /** Per model, ms an idle worker keeps a warm cache (settings.json `workerCacheWindow`); app_send_message past it is refused. Null/absent: no limit. */
+  cacheWindowMs?(engine: Engine, model: string): number | null;
 }
 
 /**
@@ -610,29 +612,11 @@ export class WorkerCore implements WorkerHost {
     const writer = this.options.reportWriter?.();
     if (!writer) return undefined;
     const named = firstText(args.model)?.trim();
-    const model = named && this.knownWriterModel(writer.engine, named, writer.model) ? named : writer.model;
+    const model = named && knownWriterModel(this.options.adapters, (engine, id) => this.isAdvertisedModel(engine, id), writer.engine, named, writer.model)
+      ? named : writer.model;
     const effort = firstText(args.effort)?.trim();
     const efforts: readonly string[] = capabilitiesOf(writer.engine).effortLevels;
     return { engine: writer.engine, model, effort: effort && efforts.includes(effort) ? effort : writer.effort ?? null };
-  }
-
-  /**
-   * A model the writer's engine is known to take: one the coordinator's model list advertised, a sibling of the
-   * setting's model that differs only in its effort suffix (gemini-4-neon-low → gemini-4-neon-high), a Claude model
-   * name, or one Codex's own resolver knows.
-   */
-  private knownWriterModel(engine: Engine, id: string, setting: string | null): boolean {
-    if (!ModelId.safeParse(id).success) return false;
-    if (id === setting || this.isAdvertisedModel(engine, id)) return true;
-    const suffix = /-([a-z]+)$/;
-    const [mine, theirs] = [suffix.exec(id), setting ? suffix.exec(setting) : null];
-    if (mine && theirs && Effort.safeParse(mine[1]).success && Effort.safeParse(theirs[1]).success
-      && id.slice(0, mine.index) === setting!.slice(0, theirs.index)) return true;
-    if (engine === "claude") return isClaudeModel(id);
-    if (engine !== "codex") return false;
-    const adapter = this.options.adapters.find(candidate => candidate.engine === engine && candidate.kind !== "component-editor");
-    try { return !!adapter?.resolveModel && "model" in adapter.resolveModel({}, id, known => this.isAdvertisedModel(engine, known)); }
-    catch { return false; }
   }
 
   /** The report writer runs on `reportWriterFor`: the setting's engine, a model or effort the coordinator named only when known. */
@@ -759,6 +743,8 @@ export class WorkerCore implements WorkerHost {
     if (this.closed) throw new Error("Workers are closed: the app is stopping.");
     const r = this.owned(args.task_id, args.run);
     this.requirePriorReport(r);
+    refuseColdCache(r, this.now(), this.options.cacheWindowMs,
+      { receipt: () => this.receipts.get(r)?.model, resolve: model => this.modelId(r.engine, model), fallback: () => this.workerDefault(r.engine)?.model });
     const words = typeof args.message === "string" ? args.message : "";
     // A plugin's turn (M7-O05): the gate sent it, or refused it; no other turn is gated.
     const run = r.run;

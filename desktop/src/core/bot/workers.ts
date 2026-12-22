@@ -20,7 +20,9 @@ import type { BackgroundKind } from "../background-tasks";
 import type { Bot, Status } from "../bot";
 import { COMPONENT_USAGE_TOOL, LIST_MODELS_TOOL, WORKER_DEFAULT_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
 import { HTML_PREVIEW_TOOL } from "../../contract/html-render";
-import { DEFAULT_REPORT_WRITER, RESEARCH_TICKETS_FOLDER } from "../../contract/research-tickets";
+import { DEFAULT_REPORT_WRITER } from "../../contract/research-tickets";
+import { workerCacheWindowMs } from "../../contract/worker-cache-window";
+import { workerPreview } from "./worker-preview";
 import { isBrowserTool } from "../../browser-bot";
 import { runBrowserTool } from "../browser-tools";
 import { CallInWorkBook, type CallInRelay, type TurnEnd } from "../call-in-work";
@@ -30,6 +32,7 @@ import { ENGINES, type Engine } from "../heads";
 import { connectionErrorLine, isConnectionError } from "../network-resume";
 import { isNoteTool, runNoteTool } from "../note-tools";
 import { ARCHIVE_SEARCH_TOOL, searchArchive } from "../app-tools/archive-search";
+import { APP_SETTINGS_TOOL, runAppSettings } from "../app-tools/app-settings";
 import { archiveEntry } from "../briefing";
 import type { BotPrompts } from "../prompts";
 import { pluginWorkerState, startPluginWorker, type WorkerPort } from "../orchestration/plugin-workers";
@@ -206,6 +209,7 @@ export class BotWorkers {
       advertisedModel: (engine, id) => this.routedTools.advertised(engine, id),
       workerRoute: () => this.routedTools.activeRoute(coordinator),
       reportWriter: () => this.options.launch?.().reportWriter ?? DEFAULT_REPORT_WRITER,
+      cacheWindowMs: (engine, model) => workerCacheWindowMs(this.options.launch?.().workerCacheWindow, engine, model),
       alternateWorkerDefaults: engine => alternateWorkerDefaults(engine, this.presets),
       workerPreset: engine => workerPreset(engine, this.presets),
       store: new WorkerLedger(this.workerLedgerFile, legacy),
@@ -288,6 +292,7 @@ export class BotWorkers {
       maxRunning: () => this.options.launch?.().claudeWorkerLimit ?? DEFAULT_CLAUDE_WORKER_LIMIT,
       reportBatch: (core, report, text) => !this.problem && !this.profile.problem && deliverWorkerReport(this.host, core, report, text),
       extraDirs: () => this.options.launch?.().workerExtraDirs ?? [],
+      keepAliveFor: (model) => workerCacheWindowMs(this.options.launch?.().workerCacheWindow, "claude", model),
       siteToolsFolder: () => this.options.siteToolsFolder,
       tabTools: this.options.tabTools,
       browser: (name, args, caller) => this.botTool(name, args, caller),
@@ -303,6 +308,7 @@ export class BotWorkers {
     const home = join(this.store.directory, "worker-profiles", engine);
     return new AgyAcpAdapter({
       command: "", acpHome: home, workerEngine: engine, cwd: this.owner.options.worktree?.()?.cwd ?? this.commandFolder,
+      cacheWindowMs: (workerEngine, model) => workerCacheWindowMs(this.options.launch?.().workerCacheWindow, workerEngine, model),
       get sessionId() { return ownerSessionId(); }, resume: false,
       processStarted: pid => this.options.ledger.record(pid),
       workerBypassPermissions: () => {
@@ -353,25 +359,12 @@ export class BotWorkers {
     if (name === WORKER_DEFAULT_TOOL) return this.routedTools.setWorkerDefault(args, caller, to => workerPreset(to, this.presets));
     if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller });
     if (name === ARCHIVE_SEARCH_TOOL) return this.archiveSearch(args, caller);
+    if (name === APP_SETTINGS_TOOL) return runAppSettings(args, caller, this.options.appSettings);
     if (name === COMPONENT_USAGE_TOOL) return this.componentUsage(args, caller);
-    if (name === HTML_PREVIEW_TOOL && caller === "worker") return this.workerPreview(args);
+    if (name === HTML_PREVIEW_TOOL && caller === "worker") return workerPreview(args, { project: this.profile.folder, artifacts: this.ctx.paths.artifacts,
+      worktree: this.owner.options.worktree?.()?.cwd, theme: this.options.htmlPreviewTheme?.() ?? "dark", live: () => !this.shuttingDown });
     if (!isBrowserTool(name)) throw new Error(`Unknown app tool ${name}.`);
     return runBrowserTool(name, args, { botId: this.owner.profile.id, folder: this.owner.profile.folder });
-  }
-
-  /**
-   * A worker's html_preview (2026-12-15: a ticket worker checks its report cards as it draws them). It only draws: nothing is
-   * attached to a reply, so no turn has to be current. Files come from the same places as the coordinator's, plus the
-   * project's research tickets, whose report cards a worker writes.
-   */
-  private async workerPreview(args: Record<string, unknown>): Promise<unknown> {
-    const { previewChatHtml } = await import("../app-tools/html-preview");
-    const project = this.profile.folder;
-    const workspace = args.file === undefined ? undefined : {
-      project, artifacts: this.ctx.paths.artifacts, worktree: this.owner.options.worktree?.()?.cwd,
-      shared: [join(project, RESEARCH_TICKETS_FOLDER)],
-    };
-    return previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", () => !this.shuttingDown, workspace);
   }
 
   /**

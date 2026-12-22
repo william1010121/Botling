@@ -16,6 +16,7 @@ import { savedLanguage } from "./prompts";
 import { changeEngineDefaults, EFFORTS_BY_ENGINE, engineDefaultsFor, seedBotChoices } from "./engine-defaults";
 import { AGY_WORKERS_FULL_BY_DEFAULT } from "./agent/agy-worker-policy";
 import { claudeModelOrNull } from "../contract/claude-model";
+import { readWorkerCacheWindow, WORKER_CACHE_WINDOW_MAX_ENTRIES } from "../contract/worker-cache-window";
 
 export const LANGUAGES = ["en", "zh-Hant"] as const;
 /** The component editor's model when none (or a value that is not a Claude model) is saved. */
@@ -88,6 +89,7 @@ export function settingsView(raw: RawSettings, systemLanguage: (typeof LANGUAGES
     subagentEffort: oneOf(EFFORTS_BY_ENGINE.claude, raw.subagentEffortDefault),
     subagentHourCache: bool(raw.subagentHourCacheChoice, false),
     claudeWorkerLimit: claudeWorkerLimit(raw),
+    workerCacheWindow: readWorkerCacheWindow(raw.workerCacheWindow),
     claudeBypassPermissions: bool(raw.claudeBypassPermissions, false),
     codexBypassPermissions: bool(raw.codexBypassPermissions, false),
     agyBypassPermissions: bool(raw.agyBypassPermissions, false),
@@ -213,6 +215,18 @@ export function applySetting(raw: RawSettings, change: SettingsChange): RawSetti
     case "codexBypassPermissions": set("codexBypassPermissions", change.value); break;
     case "subagentHourCache": set("subagentHourCacheChoice", change.value); break;
     case "claudeWorkerLimit": set("claudeWorkerLimit", change.value === null ? null : claudeWorkerLimit({ claudeWorkerLimit: change.value })); break;
+    case "workerCacheWindow": {
+      // One model's entry: set it, or (null) take it out so the model has its default again; the others are kept as read.
+      const saved = readWorkerCacheWindow(raw.workerCacheWindow);
+      const kept = Object.entries(saved).filter(([key]) => key !== change.value.model);
+      // A new entry past the cap is refused (an entry written past it would be dropped on the next read).
+      if (change.value.window !== null && kept.length >= WORKER_CACHE_WINDOW_MAX_ENTRIES) {
+        throw new Error(`At most ${WORKER_CACHE_WINDOW_MAX_ENTRIES} models can have their own worker cache window: set one back to its default first.`);
+      }
+      if (change.value.window !== null) kept.push([change.value.model, change.value.window]);
+      set("workerCacheWindow", kept.length ? Object.fromEntries(kept) : null);
+      break;
+    }
     case "codexWorkersFollow": set("codexWorkersFollow", change.value); break;
     case "codexWorkers": {
       const value = { ...(change.value.model ? { model: change.value.model } : {}), ...(change.value.effort ? { effort: change.value.effort } : {}), ...(typeof change.value.fast === "boolean" ? { fast: change.value.fast } : {}) };
@@ -271,6 +285,8 @@ export function launchSettings(raw: RawSettings) {
     agyWorkerBypassPermissions: raw.agyBypassPermissions === undefined || raw.agyBypassPermissions === null ? AGY_WORKERS_FULL_BY_DEFAULT : raw.agyBypassPermissions === true,
     // Hidden (debugging only): "native" gives Claude heads their own Agent tool back instead of app-managed workers.
     claudeWorkers: claudeWorkersMode(raw), claudeWorkerLimit: claudeWorkerLimit(raw),
+    // Per model, how long an idle worker may wait for a follow-up (contract/worker-cache-window.ts); read again for each check.
+    workerCacheWindow: readWorkerCacheWindow(raw.workerCacheWindow),
     // Extra folders every app-managed Claude worker may use (`--add-dir`), so a `cd` into a worktree there sticks (settings.json `workerExtraDirs`).
     workerExtraDirs: workerExtraDirs(raw) };
 }

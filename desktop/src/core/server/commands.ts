@@ -479,6 +479,8 @@ export class CoreCommands {
     // botling.dev gives builds a fresh start after failures when developer mode is turned on again, and tells the developer
     // project's manager at once if awake, else at its next wake (`setDeveloperMode`).
     const developerNow = this.host.developerProject();
+    // app_settings follows the developer project (bot-options.ts): the head that gained or lost it reloads before its next message.
+    if (developerNow?.id !== developerBefore?.id) for (const bot of [developerBefore, developerNow]) bot?.reloadPlugins();
     if ((change.key === "developerMode" && change.value === true) || developerNow?.id !== developerBefore?.id) {
       this.host.plugins.event("developerChanged", { before: developerBefore?.id ?? null, now: developerNow?.id ?? null, turnedOn: change.key === "developerMode" && change.value === true });
     }

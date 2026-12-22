@@ -14,6 +14,7 @@ import { isTabTool, tabMcpTools } from "../app-tools/tab-tools";
 // transition on the owner. `Bot` keeps a one-line delegate (and accessors for the fields) for every name moved here.
 import { randomUUID } from "node:crypto";
 import { ContractError } from "../../contract";
+import { workerCacheWindowMs } from "../../contract/worker-cache-window";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
 import { AGY_GROUP_UNCONFIRMED, AgyAcpHead } from "../agent/agy-acp-head";
 import { CLAUDE_AGENT_GUARD, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS, type ClaudeWorkers } from "../agent/claude-workers";
@@ -24,6 +25,7 @@ import { capabilitiesOf } from "../agent/capabilities";
 import type { HotSettings } from "../agent/hot-settings";
 import type { Bot } from "../bot";
 import { isBotTool, WORKER_DEFAULT_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
+import { APP_SETTINGS_TOOL } from "../app-tools/app-settings";
 import type { BotContext } from "./context";
 import type { Engine, Heads } from "../heads";
 import { CACHE_TTL_MS, WARM_WINDOW_MS, type Outage } from "../network-resume";
@@ -110,6 +112,7 @@ export class BotHead {
     if (isTabTool(name) && (this.head !== head || this.hasChangedTabTools())) {
       throw new Error("The tab tool inventory changed. Start another turn after the bot reloads it.");
     }
+    if (name === APP_SETTINGS_TOOL && this.head !== head) throw new Error("app_settings requires the active coordinator head.");
     if (name === WORKER_DEFAULT_TOOL && (this.head !== head || this.turn?.origin === "tidy")) {
       throw new Error("Project default worker requires the active coordinator head outside a tidy turn.");
     }
@@ -326,7 +329,7 @@ export class BotHead {
     const toolsChanged = tabToolStamp !== this.session.tabToolStamp;
     const capability = capabilitiesOf(this.engine);
     if (this.session.started && toolsChanged && !capability.toolInventoryKeepsSession && !this.restartRecovery) {
-      this.owner.appNotice("Tab tools changed. This message will start a new conversation. The previous conversation is still in your chat history.");
+      this.owner.appNotice("This bot's tools changed. This message will start a new conversation. The previous conversation is still in your chat history.");
       if (capability.toolTransport === "dynamicTools") {
         // Keep the app session key so CodexThreads.save records the replaced provider thread in its lineage.
         this.briefing = true;
@@ -370,6 +373,7 @@ export class BotHead {
     if (this.engine === "agy") {
       if (!this.options.agyConfig) throw new Error("Antigravity is not available here.");
       const config = this.options.agyConfig(this.profile, { command: "agy", extraTools,
+        cacheWindowMs: (engine, model) => workerCacheWindowMs(this.options.launch?.().workerCacheWindow, engine, model),
         cwd: tree?.cwd ?? this.profile.folder, ...(tree ? { addDirs: tree.addDirs } : {}), sessionId: start.sessionId, resume: start.resume,
         bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => !this.turn && (!this.queue.length || !!this.settingsHold) && !this.draining && !this.shuttingDown, graphicRule: () => this.graphicRule(), });
       if (config.transport !== "acp") throw new ContractError("conflict", AGY_EXECUTION_BLOCKED);
