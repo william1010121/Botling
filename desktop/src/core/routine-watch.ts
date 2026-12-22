@@ -35,6 +35,12 @@ export function watchCommand(task: string): string | null {
   return command || null;
 }
 
+/** The "Name: !command" line of a watch or wait. The name takes no colon: one left there would save a prompt line, never run as a check. */
+export function watchLine(name: string, command: string, unnamed: string): string {
+  const plain = name.replace(/[:：]\s*$/, "").replace(/\s*(?:：|:\s)\s*/g, " - ").replace(/:/g, "-");
+  return `${plain || unnamed}: !${command}`;
+}
+
 export interface WatchResult {
   /** null: it did not exit by itself (timed out, killed, or could not start). */
   exit: number | null;

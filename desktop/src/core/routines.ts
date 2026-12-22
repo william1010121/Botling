@@ -25,7 +25,7 @@ import { randomUUID } from "node:crypto";
 import { withFileLock, writeFileAtomic } from "./durable/atomic";
 import { fromSwiftDate, toSwiftDate } from "./store/records";
 import type { RoutineWait } from "./routine-wait";
-import { watchCommand } from "./routine-watch";
+import { watchCommand, watchLine } from "./routine-watch";
 import { parseCronFields, type CronFields } from "../contract/cron";
 import { z } from "zod";
 
@@ -634,15 +634,14 @@ export class ScheduledRoutineStore {
         const worker = oneLine(args.worker, "worker");
         const handover = oneLine(args.handover, "handover");
         wait = { until: toSwiftDate(until), ...(worker ? { worker } : {}), ...(handover ? { handover } : {}) };
-        // "Name: !command" takes no colon in the name: one left there would save a wait that is never checked.
-        if (!watchCommand(task)) task = `${task.replace(/[:：]\s*$/, "").replace(/\s*(?:：|:\s)\s*/g, " - ").replace(/:/g, "-") || "Wait"}: !${command}`;
+        if (!watchCommand(task)) task = watchLine(task, command, "Wait");
         args = { ...args, kind: "recurring" };
       }
       if (args.kind === "watch") {
         // A watch: the app runs `command` on the cron schedule and wakes the bot only when it fails. Saved as recurring "Name: !command".
         if (!watchCommand(task) && (!command || command.includes("\n") || command.includes("\r"))) throw new RoutineError("watch requires command, a one-line shell command the app runs in this bot's folder; task is the watch's name.");
         if (args.cron === undefined || args.at !== undefined) throw new RoutineError("watch requires cron with five valid fields (minute hour day month weekday) and no at.");
-        if (!watchCommand(task)) task = `${task.replace(/[:：]\s*$/, "")}: !${command}`;
+        if (!watchCommand(task)) task = watchLine(task, command, "Watch");
         args = { ...args, kind: "recurring" };
       }
       const request = typeof args.request_id === "string" ? args.request_id : "";

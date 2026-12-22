@@ -456,6 +456,23 @@ it("a wait wakes once when done and ends; still running wakes nobody", async () 
   } finally { f.run.mockRestore(); }
 });
 
+it("a watch named with a colon runs its command at its time, and a passing run wakes nobody", async () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  fixture.sends.length = 0;
+  const t0 = Date.now();
+  const run = vi.spyOn(watch, "runWatch").mockResolvedValue({ exit: 0, output: "ok", timedOut: false, ranAt: t0 + 61_000 });
+  try {
+    for (const [task, command] of [["Eval: run 3", "./a.sh"], ["評估：B", "./b.sh"]]) {
+      bot.routines.scheduledStore!.perform({ operation: "create", kind: "watch", task, command, cron: "* * * * *", timezone: "UTC", request_id: command }, t0);
+    }
+    bot.routines.checkRoutines(t0 + 61_000);
+    await vi.waitFor(() => expect((bot.routines as any).watchesRunning.size).toBe(0));
+    expect(run.mock.calls.map((call) => call[0]).sort()).toEqual(["./a.sh", "./b.sh"]);
+    expect(fixture.sends).toHaveLength(0);
+  } finally { run.mockRestore(); }
+});
+
 it("the clock starts a wait's check, and one still running is not started twice", async () => {
   const f = waitFixture();
   try {
