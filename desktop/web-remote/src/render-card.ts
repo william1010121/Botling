@@ -33,8 +33,8 @@ const NEAR = "600px 0px";
 
 const zh = typeof navigator !== "undefined" && /^zh/i.test(navigator.language);
 const WORDS = zh
-  ? { computer: "這張圖只能在電腦上看", failed: "讀不到這張圖", retry: "再試一次" }
-  : { computer: "This chart can only be seen on the computer", failed: "Could not load this chart", retry: "Try again" };
+  ? { away: "連上後顯示圖表", computer: "這張圖只能在電腦上看", failed: "讀不到這張圖", retry: "再試一次" }
+  : { away: "The chart shows once connected", computer: "This chart can only be seen on the computer", failed: "Could not load this chart", retry: "Try again" };
 
 /** The desktop's dark theme variables (`HTML_RENDER_BASE_STYLE`'s dark block), set on every chart. */
 const DARK_VARS = /@media \(prefers-color-scheme: dark\)\{\s*:root\{([^}]*)\}/.exec(HTML_RENDER_BASE_STYLE)?.[1]?.trim() ?? "";
@@ -112,10 +112,17 @@ export class RenderCards {
   }
 
   /** The line's text and charts, in place; just the text (one `.text`) for a line without charts. */
-  lineBody(line: RenderLine, chatKey: string, read: ReadRender, shown: ReadonlySet<string> = new Set()): HTMLElement[] {
+  lineBody(line: RenderLine, chatKey: string, read: ReadRender, shown: ReadonlySet<string> = new Set(), away = false): HTMLElement[] {
     if (!line.renders?.length) return [textEl(line.text)];
     return placeRenders(line).map((part) => {
       if ("text" in part) return textEl(part.text);
+      // A kept chat with no connection: a place holder (chart documents are never kept), not a card that would wait.
+      if (away && !this.kept.has(`${chatKey}/${part.ref.id}`)) {
+        const place = document.createElement("div");
+        place.className = "render-card";
+        this.note(place, WORDS.away, null);
+        return place;
+      }
       // Already on screen: only its place (dom.ts keeps the card that is there; a second one would be watched for nothing).
       if (!shown.has(part.ref.id)) return this.card(`${chatKey}/${part.ref.id}`, part.ref, read);
       const place = document.createElement("div");
