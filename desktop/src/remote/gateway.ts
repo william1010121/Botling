@@ -478,7 +478,7 @@ export class RemoteGateway {
     if (!current) return fail("revoked", "This device is no longer paired with this host.");
     if (!seen || !inScope(current, seen.bot)) return fail("not_found", "No such bot on this host.");
     return op === "upload.begin"
-      ? uploads.begin(device.id, uploadId, args as unknown as Upload)
+      ? uploads.begin(device.id, uploadId, { botId, size: args.size as number, sha256: args.sha256 as string, mime: args.mime as Upload["mime"] })
       : uploads.chunk(device.id, uploadId, args.offset as number, args.data as string);
   }
 

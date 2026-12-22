@@ -7,10 +7,13 @@
 // action print covers it, action.ts) and a device never names a file.
 import { createHash } from "node:crypto";
 import {
-  chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync,
-  rmSync, statfsSync, utimesSync, writeFileSync, writeSync,
+  chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync,
+  rmSync, statfsSync, utimesSync, writeSync,
 } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
+import { replaceFile } from "../core/durable/atomic";
+import { stateFile, type StateFile } from "../core/state-file";
 import { MAX_UPLOAD_BYTES, type RemoteError, type UploadState } from "./wire";
 
 /** Pictures not sent yet that one device may have on the host: their bytes and their number. */
@@ -20,7 +23,11 @@ export const WAITING_FILES_PER_DEVICE = 40;
 export const MIN_FREE_BYTES = 500 * 1024 * 1024;
 const AGE_MS = 24 * 60 * 60_000;
 
-interface Meta { deviceId: string; botId: string; size: number; sha256: string; mime: "image/jpeg" | "image/png"; at: number; sent?: true }
+const MetaShape = z.object({
+  deviceId: z.string(), botId: z.string(), size: z.number(), sha256: z.string(), mime: z.enum(["image/jpeg", "image/png"]),
+  at: z.number(), sent: z.literal(true).optional(),
+});
+type Meta = z.infer<typeof MetaShape>;
 export interface Upload { botId: string; size: number; sha256: string; mime: "image/jpeg" | "image/png" }
 
 export type UploadResult = { ok: true; result: UploadState } | { ok: false; error: RemoteError };
@@ -138,7 +145,7 @@ export class Uploads {
       return fail("bad_request", "The picture did not arrive whole, or is not a JPEG or PNG; send it again.");
     }
     chmodSync(part, 0o600);
-    renameSync(part, join(this.files, fileId(owner, meta)));
+    replaceFile(part, join(this.files, fileId(owner, meta)));
     return state(meta.size, true);
   }
 
@@ -169,14 +176,12 @@ export class Uploads {
     try { return readdirSync(this.metas).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5)); } catch { return []; }
   }
 
-  private meta(owner: string): Meta | null {
-    try { return JSON.parse(readFileSync(join(this.metas, `${owner}.json`), "utf8")) as Meta; } catch { return null; }
-  }
+  private meta(owner: string): Meta | null { return this.metaFile(owner).read(); }
 
-  private save(owner: string, meta: Meta): void {
-    const file = join(this.metas, `${owner}.json`);
-    writeFileSync(`${file}.tmp`, JSON.stringify(meta), { mode: 0o600 });
-    renameSync(`${file}.tmp`, file);
+  private save(owner: string, meta: Meta): void { this.metaFile(owner).write(meta); }
+
+  private metaFile(owner: string): StateFile<Meta | null> {
+    return stateFile<Meta | null>({ path: join(this.metas, `${owner}.json`), schema: MetaShape, fallback: () => null, onCorrupt: "fallback" });
   }
 
   private drop(owner: string, meta: Meta): void {

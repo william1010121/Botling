@@ -56,7 +56,8 @@ export function writeFileAtomic(file: string, text: string, checkDirectory?: () 
   fsyncDir(dir);
 }
 
-function replaceFile(from: string, to: string) {
+/** Moves a finished file over `to`; both on one disk. */
+export function replaceFile(from: string, to: string) {
   for (let attempt = 0; ; attempt++) {
     try {
       renameSync(from, to);

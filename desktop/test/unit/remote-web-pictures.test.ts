@@ -56,7 +56,7 @@ function mount(kv: KeyValue = new MemoryKeyValue(), disk = new Disk(), setup: (h
     store, url: "ws://relay.test/ws", pair: async () => pairing, takeFragment: () => "", listGapMs: 0, readGapMs: 0, viewport: null, visible: () => true,
     frame: (run) => queueMicrotask(run),
     pictures: { disk, prepare: async () => ({ mime: "image/jpeg", data: new Uint8Array([1, 2, 3]).buffer, thumb: "data:image/jpeg;base64,AQID", sha256: "a".repeat(64) }) },
-    connect: (_pairing, options) => { host.options = options; return host as unknown as HostConnection; },
+    connect: (_pairing, options) => { host.options = options; return host as Pick<HostConnection, keyof Host & keyof HostConnection> as HostConnection; },
   });
   app.openChat("B1");
   return { app, root, host, store, disk, kv };

@@ -171,6 +171,71 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   scripts; framed only by the page), see "The page's charts".
 - State files (`host.json`, `devices.json`, `journal.json`) are 0600 in a 0700 folder, written by tmp + rename.
 
+## Pictures from the phone (features 3)
+
+The composer's `+` (the photo library or the camera, through a file input) and paste add up to 4 pictures to a message;
+the text may then be empty. Only pictures: no other files, no viewing of host files, no new right to approve.
+
+### Protocol
+
+| frame | fields | answer |
+|---|---|---|
+| `upload.begin` | `botId`, `uploadId` (`^[A-Za-z0-9_-]{8,64}$`, made by the page), `size` (1 to 2 MiB), `sha256` (hex), `mime` (`image/jpeg`, `image/png`) | `{received, done}`: how much the host already has |
+| `upload.chunk` | `uploadId`, `offset`, `data` (base64, at most 96 KiB of picture) | `{received, done}` |
+| `chat.send` | adds `uploads?: [{uploadId, name}]` (1 to 4); `text` may be empty with them | as before |
+
+- A chunk sent again changes nothing; one past what is there is not written and the answer says where to go on. The
+  last one checks size, sha256 and the first bytes of the type, then renames `.part-<owner>` to
+  `<botlingd data>/remote-uploads/<file id>` (folder 0700, file 0600). A wrong whole is deleted.
+- `owner` is a hash of the device and its `uploadId`, so a device reaches only its own. The file id is the content's
+  hash and the owner; `chat.send` gives botlingd that id, so the action print covers the bytes.
+- What is coming is kept in `<agent state>/uploads/`, so a partial upload goes on after an agent restart. botlingd's
+  daily sweep removes pictures 24 h after their last change; they are not removed when sent.
+- Errors: `upload_missing` (not on the host any more; the page uploads again and sends under the same key, at most 3
+  times), `uploads_unsupported`, `quota`, `bad_request` (not the picture that was announced).
+- Limits: 2 MiB a picture; 20 MiB and 40 pictures not yet sent per device; nothing new with less than 500 MiB free.
+- Checks: the device (revocation, expiry) and its scope at `upload.begin`, at every chunk and at the send. The bot list
+  a chunk's scope is checked against is reused for up to 10 s; the device record is read every time.
+- A chat line carries `attachments?: [{name, kind}]` (no paths, no right to read a file). A turn that fails to start
+  with pictures (one was lost) puts an error line in the chat.
+
+### When the phone offers pictures
+
+botlingd says `views: {"uploads": 1}` in its `welcome`. The agent says `features: 3` only while the botlingd attached
+says so (while none is attached, what the last one said), and sends `ready` again when that changes. The page shows `+`
+only with features 3 from a live connection. An agent newer than the app therefore offers nothing, and a message with
+pictures already in its outbox is set aside as failed rather than sent to an old botlingd, which would refuse it as a
+malformed frame for ever. An older page ignores the number; an older agent never gets these frames.
+
+### On the phone
+
+- Before upload a picture is redrawn: longest side 2000 px, JPEG quality 0.85 aiming at 1.5 MiB at most, PNG kept only
+  where there is transparency, upright, with no EXIF or GPS. What the browser cannot decode (HEIC outside Safari) is
+  refused in words.
+- One piece is out at a time and aims at about 1.2 s (4 to 96 KiB), at most 10 a second, so pings, running text and
+  other calls are never behind more than one piece and the relay's 20 messages a second are kept.
+- A message waits in the chat's ordered queue until its pictures are up, then goes once under its key. After a drop or a
+  reload the upload goes on from what the host has.
+- Pictures not yet sent are kept in their own IndexedDB database (`botling-remote-pictures`), deleted when sent, removed
+  or when the pairing is removed; a revoked or expired device keeps them as it keeps unsent text. Where storage fails
+  they stay in memory, and `app.unsaved` then holds back the page's automatic reload (also while one is being prepared).
+- Known limit: a second tab may keep showing, in its tray, a picture the first tab has sent, until it reloads.
+
+### Measured
+
+`node web-remote/measure/pictures.mjs [shots,times,live|live-upload] [folder]` (real botlingd with a fake engine, agent,
+relay, headless Chrome at 390×844; a 1099 KiB photo shrunk to 293 KiB in about 150 ms). "Bad" is 400±100 ms and
+12.5 KB/s. One run each, 2026-12-22.
+
+| case | on the host after choosing | sent | copies |
+|---|---|---|---|
+| good network | 0.6 s | 393 KiB | 1 |
+| bad network | 89 s | 405 KiB | 1 |
+| bad, with a 20 s drop at 45% | 122 s (resumed) | 412 KiB | 1 |
+
+A reply's running text on the bad network arrived median/p95/max 551/717/796 ms without an upload and 538/683/794 ms
+during one; no connection was opened again because of an upload.
+
 ## Delivery and resend rules
 
 - Every action carries a random per-action key made by the tab. The host journals `deviceId:key`; a repeat (same
@@ -354,7 +419,7 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   `desktop/src/renderer/avatars.ts` does) as an SVG built with `createElementNS`, in the colour the desktop settled for
   the bot (sent by the host; a held colour counts only while the bot keeps the shape it was held for), else the shape's
   own; open eyes at work, closed when idle (bot list, Progress, chat head); an unknown or empty shape is the circle.
-- A bot line is a grid (40 px face, bubble), a user line a `--user-bubble` bubble on the right. A relay line (a worker's note,
+- A bot line is a bubble at the full width, with no face beside it; a user line a `--user-bubble` bubble on the right. A relay line (a worker's note,
   work handed over) comes from the host as role `relay` and is drawn as on the desktop (`Web/src/messages.ts`): a
   centred, faint frame, not a bubble; only a `Note from worker "…"` longer than 240 characters or 3 lines is folded to
   its title and first line (160 characters), the whole note behind a show/hide toggle kept across redraws; a `Question
@@ -424,9 +489,12 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
 | `desktop/test/unit/remote-phone.test.ts` | `turn.stop` once per key, `finished` for an ended or other turn (never stops a newer reply), scope, revocation, a missing turn; `running.since`; words as an answer under the line's lock, a group's own words, approvals and malformed answers refused; `last`: plain words ≤ 80, idle bots in scope only, read again only after newer activity, dropped first at the frame limit |
 | `desktop/test/unit/remote-hosts.test.ts` | two hosts with the same bot id over a real relay: isolated reads, sends, notices; spent pairing code; revoke on A while B works; A restart keeps the revoke; unconfirmed on drop then receipt, no resend; 4401 without a fight; `busy` over 4 calls and revoke ending calls out; per-device and whole-queue bounds (small bounds, slow pacing, waits on the queue and the relay's allow list, no fixed delays) close only the flooding device; a revocation goes ahead of queued answers and leaves nothing queued for that device; room frames piling up (a stand-in relay opening strangers) never kick a device, kicks are queued once each, and past their bound the agent reconnects; revoke kept across a relay restart on the same port; agent and page give up on a silent relay or no `ready`, page probe on resume; a second connection beside a silent one takes over (a read asked again there), a slow one that still answers is kept |
 | `desktop/test/unit/remote-daemon.test.ts` | a real botlingd (fake engine): a chart the bot drew named by its line and given by `render.get` as stored (one `chat.htmlRender` read), an unknown id refused with nothing read, refused after the revocation; bots list, a real message and reply (the chat read first and its subscription notice waited out until quiet; after the send, a read only on a notice naming the bot, never polled, one deadline), a message to a bot nothing followed (a fresh agent, no read before) still brings the reply's notice, a choice taken once, revoke; the agent's hello is device `remote-v1`; a bot asked from the device to read the window's browser gets "no window is attached" and botlingd sends the agent no `shell.*`/`content.*` frame; forbidden ops, and other ops riding in a read's or action's arguments, are refused with nothing sent; the agent's commands are only the six reads and four actions; a stop for another turn refused and the running turn stopped; an action in flight across an agent restart applied once; a watched chat's running reply arrives as `live` frames, `have` returns unchanged lines as hashes and a read without it is unchanged; an item the journal has done but never released is released on restart before any dial, its receipt done, the same key sending nothing again |
-| `desktop/test/unit/remote-web.test.ts` | the page over a scripted host (jsdom): charts placed at their marker line in the bot's bubble, read only when near (a fake IntersectionObserver) and once, in a frame sandboxed `allow-scripts` alone loading `card.html` (the chart never in the page), sent only to that frame's window from an opaque origin with the dark variables first, its height from it (bounded), the frame sandboxed before it is inserted, a chat at its end kept there when a chart grows (not under a finger, not read further back, not on another tab), `card.html`'s own script (only its parent's first `botling-card` message written, nothing opened on its own), a new line leaving its frame in place, too large → "on the computer", other failures → try again; the 2026-12-16 redesign (waiting cards: question, options, recommended tag, pick then Send once, sent note, other questions folded, older host's plain card, computer-only items and approvals folded last; the host button and its menu; the bot list's groups, Idle fold, colour, running count and search keeping its field; Progress rows with step, engine, time, finished fold, filter; icon-only tabs with counts; the chat's 40 px face, `--user-bubble`, head with state and waiting pill, a chat option picked then sent); a bot's chat line laid out as a bubble with `remote.css` loaded (not the bot list row's 40 px), the composer the chat pane's sticky last child, every face an SVG of its shape (never its name as text; unknown → circle), `code` and **bold** as elements (HTML in the text stays text); a relay line centred and faint, a long worker note folded with its toggle kept open across redraws (short notes and questions whole); a redraw with nothing new, or a new line while a finger is on the chat, leaves the scroll where it is, and a chat read further back gets no scroll set at all; a bot list that never loaded says why, a cut list says so in Progress, a pasted pairing link pairs (a non-link is refused, nothing asked), the paste field behind `+` with a host paired, a failed pairing from the opened link retried from the field; messages written offline wait as bubbles and go out in order, once; an unanswered one is asked by receipt and sent again under its key after 1 s only when unknown, a refusal stops; the watched reply grows in its own line, later reads send `have`, a chat seen before shows at once; unknown decisions stay unconfirmed, no receipt asked for a call still out, one decision per double tap, two tabs (with and without Web Locks); phone UI: the composer and pairing field kept through updates, one composer per chat (a retired one's late events write and send nothing, returned words go to their own chat, a removed host's never come back), no sending while composing (said, IME Enter kept), background reads at most once a second with notices merged and a left chat's read dropped (fake clock), unchanged lines not rebuilt, a line in view kept in place when lines above go (100 px rows: 230 → 130), a missing jump target said and the chat at its end, the visual viewport followed at scale 1 per frame, the composer up to 160 px, Ctrl/Cmd+Enter; without notices (fake clock): a bot never opened is read again 30 s after the host's last list read (a notice's read counts), an open chat no longer followed 30 s after its own last read; with another bot's notices every 5 s for 120 s the open chat still shows its new reply within about 30 s and is read every 30 s, also while the list keeps failing; failing reads back off 5/10/20/30 s; no two reads of a chat or a list out at once; only while visible and live, per host, once at once when back in front, no stray timer after a removal or a reconnect; relay refusals (fake socket, fake clock): the phone's screens (stop by turn, kept offline for that turn only, "already finished" quiet; neither stop nor "Other…" for an older host; the sheet's pick-then-Send, words, group, collapse and no sheet for approvals; the system's back; the bot rows' second line); the page treats itself as revoked only after ≥ 3 denials lasting ≥ 10 s (quick ones from a restarting relay only reconnect; a join in between starts the run over) |
+| `desktop/test/unit/remote-uploads.test.ts` | upload begin and chunk: resume after a restart, repeats and gaps, size, hash and type checked, quotas, scope and revocation, no support from an old botlingd |
+| `desktop/test/unit/remote-web-pictures.test.ts` | the page's `+`, a picture-only message sent once, kept across a reload, failed and retried, uploaded again when lost, hidden without support, `app.unsaved` |
+| `desktop/test/unit/server-phone-uploads.test.ts` | botlingd takes `uploads` through its engine wrapper, refuses a bad one, shows the error of a turn whose picture is gone |
+| `desktop/test/unit/remote-web.test.ts` | the page over a scripted host (jsdom): charts placed at their marker line in the bot's bubble, read only when near (a fake IntersectionObserver) and once, in a frame sandboxed `allow-scripts` alone loading `card.html` (the chart never in the page), sent only to that frame's window from an opaque origin with the dark variables first, its height from it (bounded), the frame sandboxed before it is inserted, a chat at its end kept there when a chart grows (not under a finger, not read further back, not on another tab), `card.html`'s own script (only its parent's first `botling-card` message written, nothing opened on its own), a new line leaving its frame in place, too large → "on the computer", other failures → try again; the 2026-12-16 redesign (waiting cards: question, options, recommended tag, pick then Send once, sent note, other questions folded, older host's plain card, computer-only items and approvals folded last; the host button and its menu; the bot list's groups, Idle fold, colour, running count and search keeping its field; Progress rows with step, engine, time, finished fold, filter; icon-only tabs with counts; no face on a chat line, `--user-bubble`, head with state and waiting pill, a chat option picked then sent); a bot's chat line laid out as a bubble with `remote.css` loaded (not the bot list row's 40 px), the composer the chat pane's sticky last child, every face an SVG of its shape (never its name as text; unknown → circle), `code` and **bold** as elements (HTML in the text stays text); a relay line centred and faint, a long worker note folded with its toggle kept open across redraws (short notes and questions whole); a redraw with nothing new, or a new line while a finger is on the chat, leaves the scroll where it is, and a chat read further back gets no scroll set at all; a bot list that never loaded says why, a cut list says so in Progress, a pasted pairing link pairs (a non-link is refused, nothing asked), the paste field behind `+` with a host paired, a failed pairing from the opened link retried from the field; messages written offline wait as bubbles and go out in order, once; an unanswered one is asked by receipt and sent again under its key after 1 s only when unknown, a refusal stops; the watched reply grows in its own line, later reads send `have`, a chat seen before shows at once; unknown decisions stay unconfirmed, no receipt asked for a call still out, one decision per double tap, two tabs (with and without Web Locks); phone UI: the composer and pairing field kept through updates, one composer per chat (a retired one's late events write and send nothing, returned words go to their own chat, a removed host's never come back), no sending while composing (said, IME Enter kept), background reads at most once a second with notices merged and a left chat's read dropped (fake clock), unchanged lines not rebuilt, a line in view kept in place when lines above go (100 px rows: 230 → 130), a missing jump target said and the chat at its end, the visual viewport followed at scale 1 per frame, the composer up to 160 px, Ctrl/Cmd+Enter; without notices (fake clock): a bot never opened is read again 30 s after the host's last list read (a notice's read counts), an open chat no longer followed 30 s after its own last read; with another bot's notices every 5 s for 120 s the open chat still shows its new reply within about 30 s and is read every 30 s, also while the list keeps failing; failing reads back off 5/10/20/30 s; no two reads of a chat or a list out at once; only while visible and live, per host, once at once when back in front, no stray timer after a removal or a reconnect; relay refusals (fake socket, fake clock): the phone's screens (stop by turn, kept offline for that turn only, "already finished" quiet; neither stop nor "Other…" for an older host; the sheet's pick-then-Send, words, group, collapse and no sheet for approvals; the system's back; the bot rows' second line); the page treats itself as revoked only after ≥ 3 denials lasting ≥ 10 s (quick ones from a restarting relay only reconnect; a join in between starts the run over) |
 
 ## Not in v1 / next
 
-E2E encryption between page and host; multi-select answers; push notifications; approving from the phone; pictures from the phone's composer; the page in the desktop app's
+E2E encryption between page and host; multi-select answers; push notifications; approving from the phone; other files from the phone, or viewing the host's files; the page in the desktop app's
 settings; deployment guide. Each needs its own review. Deployment needs a security review first.

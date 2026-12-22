@@ -63,9 +63,15 @@ export const OpArgs = {
     uploads: z.array(z.strictObject({ uploadId: UploadId, name: z.string().min(1).max(200) })).min(1).max(MAX_UPLOADS).optional(),
   }).refine((args) => args.text.length > 0 || args.uploads !== undefined),
   /** Says what is coming and asks how much of it the host already has (to go on from there). */
-  "upload.begin": z.strictObject({ botId: Id, uploadId: UploadId, size: z.number().int().min(1).max(MAX_UPLOAD_BYTES), sha256: z.string().regex(/^[0-9a-f]{64}$/), mime: z.enum(UPLOAD_MIMES) }),
+  "upload.begin": z.strictObject({
+    botId: Id, uploadId: UploadId,
+    size: z.number().int().min(1).max(MAX_UPLOAD_BYTES), sha256: z.string().regex(/^[0-9a-f]{64}$/), mime: z.enum(UPLOAD_MIMES),
+  }),
   /** One piece at `offset` (base64); sent again, it changes nothing. */
-  "upload.chunk": z.strictObject({ uploadId: UploadId, offset: z.number().int().min(0).max(MAX_UPLOAD_BYTES), data: z.string().min(1).max(Math.ceil(MAX_CHUNK_BYTES / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/) }),
+  "upload.chunk": z.strictObject({
+    uploadId: UploadId, offset: z.number().int().min(0).max(MAX_UPLOAD_BYTES),
+    data: z.string().min(1).max(Math.ceil(MAX_CHUNK_BYTES / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  }),
   /** One button of an ordinary (non-approval) choice, once. */
   "chat.choose": z.strictObject({ botId: Id, messageId: Id, index: z.number().int().min(0).max(19), key: Key }),
   /**

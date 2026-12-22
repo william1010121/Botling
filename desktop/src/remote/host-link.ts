@@ -240,7 +240,10 @@ export class HostLink {
     const device = this.options.devices.deviceByHash(h);
     if (device) {
       this.peers.set(peer, { kind: "device", deviceId: device.id });
-      this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()) });
+      this.toPeer(peer, {
+        t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName,
+        deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()),
+      });
       return;
     }
     if (this.options.devices.offer(h)) { this.peers.set(peer, { kind: "pairing", offerHash: h, pending: null }); return; }
@@ -320,7 +323,10 @@ export class HostLink {
       known.pending = null;
       if (!device) { this.toPeer(peer, { t: "pair.refused", reason: "This pairing code was used or has expired." }); this.kick(peer); return; }
       this.options.log?.(`remote: paired device ${device.id} (${device.name})`);
-      this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()) });
+      this.toPeer(peer, {
+        t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName,
+        deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()),
+      });
       // The new allow list has the device's token and no longer the spent code: the relay closes this pairing
       // connection, and the device joins again with its token.
       this.sendAllow(false);
