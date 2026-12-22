@@ -45,7 +45,7 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
   const limit = (opts: { limit?: number } | undefined) => (opts?.limit === undefined ? {} : { limit: opts.limit });
   let stored: Record<string, unknown> | null = null;
   const storageFile = join(plugin.spec.storageDir, "storage.json");
-  let keepFile = false; // a damaged file that could not be set aside is never written over
+  let keepFile = false; // a damaged file that could not be renamed is never written over
   // Only a missing file is empty: any other read error is thrown, so nothing is saved over a file nobody has read.
   const storage = (): Record<string, unknown> => {
     if (stored) return stored;
@@ -58,12 +58,13 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
       const value: unknown = JSON.parse(text);
       if (value && typeof value === "object" && !Array.isArray(value)) return (stored = value as Record<string, unknown>);
     } catch { /* damaged: set aside below */ }
-    // One backup, the first: it is never written over, so there is never a second one.
-    keepFile = existsSync(`${storageFile}.bad`);
-    if (!keepFile) renameSync(storageFile, `${storageFile}.bad`);
+    // Each damaged file gets a backup of its own; a rename replaces silently, so the name must be free.
+    let backup = `${storageFile}.bad-${Date.now()}`;
+    while (existsSync(backup)) backup += "-1";
+    try { renameSync(storageFile, backup); } catch { keepFile = true; }
     host.notify("log", { plugin: name, text: keepFile
-      ? `storage.json is damaged and storage.json.bad already exists in ${plugin.spec.storageDir}: both are left as they are and nothing is saved until one is moved away`
-      : `storage.json was damaged: kept as storage.json.bad in ${plugin.spec.storageDir}, starting empty` });
+      ? `storage.json is damaged and could not be renamed in ${plugin.spec.storageDir}: left as it is, nothing is saved`
+      : `storage.json was damaged: kept as ${backup}, starting empty` });
     return (stored = {});
   };
   mkdirSync(plugin.spec.storageDir, { recursive: true });
@@ -231,7 +232,7 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
       get: (key) => storage()[key],
       set: (key, value) => {
         const data = storage();
-        if (keepFile) throw new Error("Not saved: storage.json is damaged and storage.json.bad already exists.");
+        if (keepFile) throw new Error("Not saved: storage.json is damaged and could not be renamed.");
         data[key] = value;
         writeFileAtomic(storageFile, JSON.stringify(data, null, 2));
       },

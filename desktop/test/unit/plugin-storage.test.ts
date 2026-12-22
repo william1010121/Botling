@@ -1,14 +1,25 @@
 // @vitest-environment node
-// `api.storage` (Web/host/src/api.ts): only a missing storage.json is empty. A damaged one is set aside as
-// storage.json.bad (never written over, never more than one), one that cannot be read is never replaced, and a save
-// is one rename. The host's "log" note reaches the core's log (desktop/src/core/plugins/host-events.ts).
-import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+// `api.storage` (Web/host/src/api.ts): only a missing storage.json is empty. A damaged one is renamed to a backup
+// of its own (storage.json.bad-<time>, never written over), one that cannot be renamed or read is never replaced, and
+// a save is one rename. The host's "log" note reaches the core's log (desktop/src/core/plugins/host-events.ts).
+import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApi } from "../../../Web/host/src/api";
 import { newLoaded, type HostSide } from "../../../Web/host/src/api-types-botling";
 import { notified } from "../../src/core/plugins/host-events";
 import { tempDir } from "../helpers";
+
+// The one failure a real folder cannot make alone: renaming the damaged file fails while a save would still work.
+const fail = vi.hoisted(() => ({ backupRename: false }));
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return { ...fs, renameSync: (from: string, to: string) => {
+    if (fail.backupRename && to.includes(".bad-")) throw new Error("EPERM");
+    fs.renameSync(from, to);
+  } };
+});
+afterEach(() => { fail.backupRename = false; vi.restoreAllMocks(); });
 
 function open(dir: string) {
   const notes: { method: string; params: any }[] = [];
@@ -18,7 +29,7 @@ function open(dir: string) {
 }
 
 const fileIn = (dir: string) => join(dir, "storage.json");
-const badIn = (dir: string) => join(dir, "storage.json.bad");
+const backupsIn = (dir: string) => readdirSync(dir).filter((file) => file.startsWith("storage.json.bad-")).sort();
 
 describe("plugin storage", () => {
   it("a missing file is empty, with no backup and no log line", () => {
@@ -38,22 +49,35 @@ describe("plugin storage", () => {
     expect(storage.get("a")).toBeUndefined();
     storage.set("b", 2);
     expect(storage.get("b")).toBe(2);
-    expect(readFileSync(badIn(dir), "utf8")).toBe(content);
+    expect(backupsIn(dir)).toHaveLength(1);
+    expect(readFileSync(join(dir, backupsIn(dir)[0]!), "utf8")).toBe(content);
     expect(JSON.parse(readFileSync(fileIn(dir), "utf8"))).toEqual({ b: 2 });
-    expect(notes).toEqual([{ method: "log", params: { plugin: "p", text: expect.stringContaining("storage.json.bad") } }]);
+    expect(notes).toEqual([{ method: "log", params: { plugin: "p", text: expect.stringContaining(backupsIn(dir)[0]!) } }]);
     expect(notes[0]!.params.text).not.toContain("secret-ish");
   });
 
-  it("a later damaged file never replaces the backup, and is itself left alone", () => {
+  it("every damaged file gets its own backup, even within one millisecond, and saving goes on", () => {
     const dir = tempDir("plugin-storage-");
-    writeFileSync(badIn(dir), "first");
-    writeFileSync(fileIn(dir), "second");
+    vi.spyOn(Date, "now").mockReturnValue(5);
+    for (const content of ["first", "second", "third"]) {
+      writeFileSync(fileIn(dir), content);
+      const { storage } = open(dir);
+      expect(storage.get("a")).toBeUndefined();
+      storage.set("a", content);
+      expect(storage.get("a")).toBe(content);
+    }
+    expect(backupsIn(dir).map((file) => readFileSync(join(dir, file), "utf8"))).toEqual(["first", "second", "third"]);
+  });
+
+  it("a damaged file that cannot be renamed is left as it is and nothing is saved", () => {
+    const dir = tempDir("plugin-storage-");
+    writeFileSync(fileIn(dir), "damaged");
+    fail.backupRename = true;
     const { storage, notes } = open(dir);
     expect(storage.get("a")).toBeUndefined();
-    expect(() => storage.set("a", 1)).toThrow("storage.json.bad");
-    expect(readFileSync(badIn(dir), "utf8")).toBe("first");
-    expect(readFileSync(fileIn(dir), "utf8")).toBe("second");
-    expect(readdirSync(dir).sort()).toEqual(["storage.json", "storage.json.bad"]);
+    expect(() => storage.set("a", 1)).toThrow("could not be renamed");
+    expect(readFileSync(fileIn(dir), "utf8")).toBe("damaged");
+    expect(readdirSync(dir)).toEqual(["storage.json"]);
     expect(notes).toHaveLength(1);
   });
 
@@ -67,7 +91,7 @@ describe("plugin storage", () => {
     expect(() => storage.set("b", 2)).toThrow("EACCES");
     chmodSync(fileIn(dir), 0o600);
     expect(readFileSync(fileIn(dir), "utf8")).toBe('{"a":1}');
-    expect(existsSync(badIn(dir))).toBe(false);
+    expect(backupsIn(dir)).toEqual([]);
     expect(storage.get("a")).toBe(1);
   });
 
@@ -83,8 +107,8 @@ describe("plugin storage", () => {
   it("the host's log note becomes one line in the core's log", () => {
     const lines: string[] = [];
     const core = { options: { world: { log: (line: string) => lines.push(line) } }, loaded: (name: string) => (name === "p" ? { manifest: { name } } : null) };
-    notified.call(core as never, "log", { plugin: "p", text: "set aside\nas storage.json.bad" });
+    notified.call(core as never, "log", { plugin: "p", text: "set aside\nas a backup" });
     notified.call(core as never, "log", { plugin: "other", text: "no" });
-    expect(lines).toEqual(["plugin p: set aside as storage.json.bad"]);
+    expect(lines).toEqual(["plugin p: set aside as a backup"]);
   });
 });
