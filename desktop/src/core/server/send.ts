@@ -82,19 +82,21 @@ export class CoreSend {
   }
 
   /** Your message through the plugins' beforeSend hooks first; one can change it or stop it (`Workspace.send`). */
-  async send(botId: string, text: string, options: { replyTo?: string; to?: "both" | "claude" | "codex" | "agy"; ids?: PresetTurnIds }, uploads: Array<{ path: string; name: string }> = []): Promise<ResultOf<"chat.send">> {
+  async send(botId: string, text: string, options: { replyTo?: string; to?: "both" | "claude" | "codex" | "agy"; ids?: PresetTurnIds; keepPending?: boolean }, uploads: Array<{ path: string; name: string }> = []): Promise<ResultOf<"chat.send">> {
     const bot = this.host.bot(botId);
     // A message to a bot in Idle brings it back to the list (the user is talking to it again).
     const idle = this.host.settingsNow().idleBots ?? [];
     if (idle.includes(botId.toUpperCase())) this.host.changeSetting({ key: "idleBots", value: idle.filter((id) => id !== botId.toUpperCase()) });
-    // The files waiting in its input box go with the message (1.x sends them all).
-    const files = this.host.pending.take(botId);
+    // The files waiting in its input box go with the message (1.x sends them all), unless the sender is not that box:
+    // the phone (`keepPending`), or a message that brings its own uploads.
+    const { keepPending, ...sendOptions } = options;
+    const files = keepPending || uploads.length ? [] : this.host.pending.take(botId);
     // Botling 3 uploads (M2 step 12): the server's checked file under the name the page gave, as an incoming copy, so
     // it lands in the bot's attachments folder like a pasted file (`keep` copies it; the incoming name goes after).
     const incoming = uploads.length ? linkIncoming(join(this.host.options.dataDir, "incoming"), uploads) : [];
     try {
       // Picked or dropped files on disk go by their own path; the incoming copies are copied (`keep`).
-      const result = await this.host.sendWith(bot, text, { ...options, files: [...files.map((file) => file.path), ...incoming], originals: files.filter((file) => !file.incoming).map((file) => file.path) });
+      const result = await this.host.sendWith(bot, text, { ...sendOptions, files: [...files.map((file) => file.path), ...incoming], required: incoming, originals: files.filter((file) => !file.incoming).map((file) => file.path) });
       if (result.stoppedBy) this.host.pending.restore(botId, files);
       else this.host.pending.done(files);
       return result;
@@ -106,7 +108,7 @@ export class CoreSend {
     }
   }
 
-  async sendWith(bot: Bot, text: string, options: { replyTo?: string; to?: "both" | "claude" | "codex" | "agy"; files: string[]; originals?: string[]; ids?: PresetTurnIds }): Promise<ResultOf<"chat.send">> {
+  async sendWith(bot: Bot, text: string, options: { replyTo?: string; to?: "both" | "claude" | "codex" | "agy"; files: string[]; originals?: string[]; required?: string[]; ids?: PresetTurnIds }): Promise<ResultOf<"chat.send">> {
     if (!text.trim() && !options.files.length) throw new ContractError("bad_request", "Nothing to send.");
     const outcome = await this.host.plugins.beforeSend(this.host.botInfo(bot), text);
     if ("stoppedBy" in outcome) {

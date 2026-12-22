@@ -1,6 +1,6 @@
 // What the server needs of the engine side (the 2.x core in botlingd, a fake in tests). The intent handlers, the effect
 // worker and recovery talk only to this interface; `CoreEngine` (core-engine.ts) is the 2.x core behind it.
-import type { Command, Event as ContractEvent } from "../../contract";
+import type { Command, Event as ContractEvent, UploadRef } from "../../contract";
 type Engine = import("zod").infer<typeof import("../../contract").Engine>;
 
 export type TurnStatus = "done" | "stopped" | "failed";
@@ -12,7 +12,13 @@ export interface TurnStart {
   replyId: string;
   userId: string | null;
   /** chat.send: the user's text; the engine builds the head's message (plugins, call-ins, quoted line, files). */
-  send?: { text: string; replyTo?: string; to?: "both" | "claude" | "codex" | "agy" };
+  send?: {
+    text: string; replyTo?: string; to?: "both" | "claude" | "codex" | "agy";
+    /** Pictures uploaded from the phone, by id (intents/phone-uploads.ts). */
+    uploads?: UploadRef[];
+    /** Sent by the phone: the files waiting in the desktop's input box stay there. */
+    fromPhone?: boolean;
+  };
   /** A turn kept aside earlier (an answer's message, a routine's run): the head's message as it was made. */
   words?: string;
   engine?: Engine;
@@ -78,6 +84,8 @@ export interface TurnEngine {
   checkBot?(botId: string): void;
   /** Files waiting in a bot's input box: they go with the next message, so an empty message is not "nothing to send". */
   pendingFiles(botId: string): number;
+  /** Throws when one of a `chat.send`'s uploads is missing or not allowed. Absent: this engine takes none. */
+  checkUploads?(uploads: readonly UploadRef[]): void;
   /** Throws what `bots.remove` would be refused with (the main bot, Maintainer, an unknown bot). */
   checkRemove(botId: string): void;
   /**

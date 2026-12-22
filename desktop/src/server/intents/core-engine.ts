@@ -2,10 +2,13 @@
 // before). The core's emit carries both its events and its answers to `receive`: events go to the server's host (the
 // event tap), answers settle the legacy commands this binding sent.
 import { randomUUID } from "node:crypto";
-import { ContractError, PROTOCOL_VERSION, type BotView, type Command, type Event as ContractEvent, type Outbound } from "../../contract";
+import { ContractError, PROTOCOL_VERSION, type BotView, type Command, type Event as ContractEvent, type Outbound, type UploadRef } from "../../contract";
 import type { Core } from "../../core/server";
 import type { DeferredTurn } from "../../core/bot";
 import type { ApplyNowCommand, EngineHost, TurnEngine, TurnRunning, TurnStart, TurnStatus, UserLine } from "../effects";
+import { phoneUploadsFolder, resolveUploads, sweepUploads } from "./phone-uploads";
+
+const SWEEP_EVERY_MS = 60 * 60 * 1000;
 
 /** What the binding uses of the core. */
 export type CoreLike = Pick<Core, "serverSend" | "serverTurn" | "serverUserLine" | "applyNow" | "receive" | "hasBot" | "botIds" | "serverBotView" | "pendingFiles" | "checkBot" | "checkRemoveBot" | "removeBot">;
@@ -19,6 +22,29 @@ export class CoreEngine implements TurnEngine {
   /** The `done` of turns the server is starting now (seen by `deferTurn` as they are routed). */
   private readonly dones = new Map<string, Promise<TurnStatus>>();
   private readonly early: ContractEvent[] = [];
+
+  private readonly uploadsDir: string | null;
+
+  /** `dataDir`: botlingd's, where the phone's pictures wait (`remote-uploads`); without it none are taken. */
+  constructor(private readonly options: { dataDir?: string; log?: (line: string) => void } = {}) {
+    this.uploadsDir = options.dataDir ? phoneUploadsFolder(options.dataDir) : null;
+    if (!this.uploadsDir) return;
+    this.sweep();
+    setInterval(() => this.sweep(), SWEEP_EVERY_MS).unref();
+  }
+
+  private sweep(): void {
+    try { sweepUploads(this.uploadsDir!); } catch (error) {
+      this.options.log?.(`uploads: cleaning failed (${error instanceof Error ? error.message : String(error)})`);
+    }
+  }
+
+  checkUploads(uploads: readonly UploadRef[]): void { this.resolve(uploads); }
+
+  private resolve(uploads: readonly UploadRef[]): Array<{ path: string; name: string }> {
+    if (!this.uploadsDir) throw new ContractError("bad_request", "This server takes no uploads; nothing was sent.");
+    return resolveUploads(this.uploadsDir, uploads);
+  }
 
   /** The core's `emit` and `deferTurn` options (pass them to `new Core`, then `bind` the core). */
   coreOptions(): { emit: (message: Outbound) => void; deferTurn: (turn: DeferredTurn) => boolean } {
@@ -48,7 +74,10 @@ export class CoreEngine implements TurnEngine {
     const ids = { turnId: turn.turnId, messageId: turn.replyId, ...(turn.userId ? { userId: turn.userId } : {}) };
     try {
       if (turn.send) {
-        const sent = await core.serverSend(turn.botId, turn.send.text, { ...(turn.send.replyTo ? { replyTo: turn.send.replyTo } : {}), ...(turn.send.to ? { to: turn.send.to } : {}) }, ids);
+        const { text, replyTo, to, uploads, fromPhone } = turn.send;
+        // Checked again here, where they are taken: the folder may have changed since the intent.
+        const files = uploads?.length ? this.resolve(uploads) : [];
+        const sent = await core.serverSend(turn.botId, text, { ...(replyTo ? { replyTo } : {}), ...(to ? { to } : {}), ...(fromPhone ? { keepPending: true } : {}) }, ids, files);
         if (!sent.turnId) return { turnId: null };
         const done = sent.turnId === turn.turnId ? this.dones.get(turn.turnId) : undefined;
         return { turnId: sent.turnId, ...(done ? { done } : {}) };

@@ -33,6 +33,8 @@ interface SendOptions {
   decisionOwner?: Engine;
   files?: string[];
   originals?: string[];
+  /** Files among `files` that must all be attached, or nothing is sent (uploads). */
+  required?: string[];
   via?: string;
   from?: string;
   onDelivery?: (delivered: boolean) => void;
@@ -136,14 +138,19 @@ export class BotGroup {
    */
   send(text: string, options: SendOptions = {}): ResultOf<"chat.send"> {
     if (this.options.primary) return this.options.primary.send(text, options);
-    const { replyTo, to, appNote, tabContext, chart, decisionOwner, files, originals, via, from, onDelivery, ids } = options;
+    const { replyTo, to, appNote, tabContext, chart, decisionOwner, files, originals, required, via, from, onDelivery, ids } = options;
     this.refuseIfClosed();
     const words = text.trim();
     if (!words && !files?.length) throw new ContractError("bad_request", "Nothing to send.");
     // `originals`: the files among them the user picked or dropped from disk, attached where they are
     // (unless in a temporary place); the rest are copied into the bot's own attachments folder (`keep`).
     const own = new Set(originals ?? []);
-    const kept = (files ?? []).flatMap((file) => keep(file, attachmentsFolder(this.profile), new Date(), { original: own.has(file) }) ?? []);
+    // `required`: uploads that must all be attached; the others are dropped when they cannot be read.
+    const kept = (files ?? []).flatMap((file) => {
+      const one = keep(file, attachmentsFolder(this.profile), new Date(), { original: own.has(file) });
+      if (!one && required?.includes(file)) throw new ContractError("bad_request", "An uploaded picture could not be saved; nothing was sent.");
+      return one ?? [];
+    });
     if (!words && !kept.length) throw new ContractError("bad_request", "The files could not be read.");
     const two = hasTwo(this.headsSettings);
     if (tabContext !== undefined) {
