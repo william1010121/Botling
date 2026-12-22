@@ -11,6 +11,7 @@ import { Core } from "../../src/core/server";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import type { CmdBody, LogId } from "../../src/protocol";
 import { DbBotStores } from "../../src/server/botstore";
+import { BotlingdEngine } from "../../src/server/botlingd-engine";
 import { CoreEngine, IntentRuntime } from "../../src/server/intents";
 import { phoneUploadsFolder, sweepUploads } from "../../src/server/intents/phone-uploads";
 import { openServerStore, type ServerStore } from "../../src/server/store";
@@ -46,7 +47,8 @@ async function open(dataDir = mkdtempSync(join(tmpdir(), "botling-phone-"))): Pr
   });
   Reflect.set(core, "activated", true);
   engine.bind(core);
-  const runtime = new IntentRuntime({ store: server, engine });
+  // Through the wrapper botlingd itself runs, so nothing of the upload path is missing from it.
+  const runtime = new IntentRuntime({ store: server, engine: new BotlingdEngine(engine) });
   await runtime.start();
   const reader = server.openReader();
   const serverId = String(reader.prepare("SELECT value FROM meta WHERE key = 'serverId'").get()!.value);
