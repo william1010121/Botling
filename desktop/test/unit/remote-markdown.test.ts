@@ -107,7 +107,8 @@ describe("remote page markdown: inline", () => {
   it("does not lose or reorder words around crossed marks", () => {
     const linked = words(inline("*a [b* c](https://example.com) d"));
     expect([linked.textContent, linked.querySelector("a")!.textContent]).toEqual(["*a b* c d", "b* c"]);
-    expect(words(inline("**a [b** c](https://example.com)")).textContent).toBe("a [b c](https://example.com)");
+    const bold = words(inline("**a [b** c](https://example.com)"));
+    expect([bold.textContent, bold.querySelector("a")!.textContent]).toEqual(["**a b** c", "b** c"]);
     expect(words(inline("[a **b](https://example.com) c**")).textContent).toBe("a **b c**");
     expect(words(inline("*a **b* c** ] [ ![")).textContent!.replace(/\*/g, "")).toBe("a b c ] [ ![");
   });
