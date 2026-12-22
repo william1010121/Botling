@@ -22,7 +22,7 @@ const badIn = (dir: string) => join(dir, "storage.json.bad");
 
 describe("plugin storage", () => {
   it("a missing file is empty, with no backup and no log line", () => {
-    const dir = tempDir();
+    const dir = tempDir("plugin-storage-");
     const { storage, notes } = open(dir);
     expect(storage.get("a")).toBeUndefined();
     storage.set("a", 1);
@@ -32,7 +32,7 @@ describe("plugin storage", () => {
   });
 
   it.each(['{"a": 1, "secret-ish', "", "null", "[1,2]", "7", '"text"'])("content %j is set aside as it was, logged once, and the plugin goes on", (content) => {
-    const dir = tempDir();
+    const dir = tempDir("plugin-storage-");
     writeFileSync(fileIn(dir), content);
     const { storage, notes } = open(dir);
     expect(storage.get("a")).toBeUndefined();
@@ -45,7 +45,7 @@ describe("plugin storage", () => {
   });
 
   it("a later damaged file never replaces the backup, and is itself left alone", () => {
-    const dir = tempDir();
+    const dir = tempDir("plugin-storage-");
     writeFileSync(badIn(dir), "first");
     writeFileSync(fileIn(dir), "second");
     const { storage, notes } = open(dir);
@@ -59,7 +59,7 @@ describe("plugin storage", () => {
 
   // Root reads anything, so the refusal cannot be made there.
   it.skipIf(process.getuid?.() === 0)("a file that cannot be read is not replaced, and is read again later", () => {
-    const dir = tempDir();
+    const dir = tempDir("plugin-storage-");
     writeFileSync(fileIn(dir), '{"a":1}');
     chmodSync(fileIn(dir), 0o200);
     const { storage } = open(dir);
@@ -72,7 +72,7 @@ describe("plugin storage", () => {
   });
 
   it("a save replaces the file by a rename and leaves no temporary file", () => {
-    const dir = tempDir();
+    const dir = tempDir("plugin-storage-");
     writeFileSync(fileIn(dir), '{"a":1}');
     const before = statSync(fileIn(dir)).ino;
     open(dir).storage.set("b", 2);
