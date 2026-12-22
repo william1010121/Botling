@@ -69,7 +69,7 @@ const chat: RemoteChat = { botId: "B1", more: false, running: { turnId: "t1", re
 const hostSays = (lines: RemoteChat = chat, bots = [bot("B1")]) => (op: string) => op === "bots.list" ? { bots, waiting: [asked] } : op === "chat.read" ? lines : null;
 
 const apps: RemoteApp[] = [];
-function mount(backend: Backend | null, options: { live?: boolean; kv?: MemoryKeyValue; answer?: (op: string, args: Record<string, unknown>) => unknown; delayMs?: number; ready?: Promise<void> } = {}) {
+function mount(backend: Backend | null, options: { live?: boolean; kv?: MemoryKeyValue; answer?: (op: string, args: Record<string, unknown>) => unknown; delayMs?: number; ready?: Promise<void>; pair?: () => Promise<Pairing> } = {}) {
   const root = document.createElement("div");
   document.body.append(root);
   const kv = options.kv ?? new MemoryKeyValue();
@@ -78,7 +78,7 @@ function mount(backend: Backend | null, options: { live?: boolean; kv?: MemoryKe
   const offline = new OfflineCache(backend, { delayMs: options.delayMs ?? 60_000 });
   let conn!: Scripted;
   const app = new RemoteApp(root, {
-    store, offline, url: "ws://relay.test/ws", pair: async () => pairing, takeFragment: () => "", listGapMs: 0, readGapMs: 0, viewport: null, visible: () => true,
+    store, offline, url: "ws://relay.test/ws", pair: options.pair ?? (async () => pairing), takeFragment: () => "", listGapMs: 0, readGapMs: 0, viewport: null, visible: () => true,
     frame: (run) => run(),
     connect: (_pairing, connOptions) => { conn = new Scripted(options.answer ?? hostSays(), options.live !== false, options.ready ?? null); conn.options = connOptions; return conn as unknown as HostConnection; },
   });
@@ -320,11 +320,48 @@ describe("remote v1 page: deleting what was kept", () => {
     expect(JSON.parse(String(backend.body.get("L:H1"))).bots.map((item: { id: string }) => item.id)).toEqual(["B2"]);
   });
 
+  it("an older read never replaces a newer chat", async () => {
+    const backend = new Memory();
+    const a = new OfflineCache(backend), b = new OfflineCache(backend);
+    a.chat(owner, { ...chat, lines: [line("l", "older")] }, 10);
+    b.chat(owner, { ...chat, lines: [line("l", "newer")] }, 20);
+    await b.flush();
+    await a.flush();
+    expect(String(backend.body.get("C:H1/B1"))).toContain("newer");
+  });
+
+  it("pairing the same host again deletes what the earlier pairing kept", async () => {
+    const backend = new Memory();
+    const kv = await visited(backend);
+    const { app, offline } = mount(backend, { kv, live: false, pair: async () => ({ ...pairing, deviceId: "d2" }) });
+    await settle(offline);
+    app.pairLink = { v: 1, relayRoom: pairing.room, hostId: "H1", hostName: "Studio", secret: "s".repeat(43) };
+    await app.pairNow("phone");
+    await settle(offline);
+    expect(backend.kept).toEqual([]);
+    expect(app.chat).toBeNull();
+  });
+
+  it("acts on nothing kept while the host is connected but has not been read", async () => {
+    const backend = new Memory();
+    const kv = await visited(backend);
+    const { app, root, conn, offline } = mount(backend, { kv, answer: () => null });
+    await settle(offline);
+    await app.answerWaiting("H1", asked);
+    app.openChat("B1");
+    await flush();
+    expect(app.hosts.get("H1")!.state).toBe("live");
+    expect(root.querySelector<HTMLElement>(".sheet")!.hidden).toBe(true);
+    await app.choose(app.chat!.lines[0]!, 0);
+    expect(conn().sent.map((item) => item.op).filter((op) => op !== "bots.list" && op !== "chat.read")).toEqual([]);
+  });
+
   it("opening drops what belongs to no pairing (a removal the page closed on)", async () => {
     const backend = new Memory();
     const a = new OfflineCache(backend);
     a.chat(owner, chat, 1);
     a.chat({ hostId: "H9", deviceId: "d9" }, chat, 1);
+    a.chat({ hostId: "H1", deviceId: "d0" }, { ...chat, botId: "old-pairing" }, 1);
     await a.flush();
     await new OfflineCache(backend).load([owner]);
     expect(backend.kept).toEqual(["C:H1/B1"]);
@@ -480,6 +517,53 @@ describe("remote v1 page: its own files kept (sw.js)", () => {
     expect(version()).toBe(before);
     writeFileSync(join(dir, "remote.css"), "changed");
     expect(version()).not.toBe(before);
+  });
+
+  it("drops the worker and its files only when the relay no longer has sw.js, not when it cannot be reached", async () => {
+    const registration = { update: vi.fn(async () => { throw new TypeError("update failed"); }), unregister: vi.fn(async () => true) };
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { controller: {}, register: async () => registration, addEventListener: () => undefined } });
+    const names = new Set(["botling-page-one", "someone-else"]);
+    vi.stubGlobal("caches", { keys: async () => [...names], delete: async (name: string) => names.delete(name) });
+    let answer = async (): Promise<{ status: number }> => { throw new TypeError("no network"); };
+    const fetch = vi.fn(() => answer());
+    vi.stubGlobal("fetch", fetch);
+    try {
+      for (const next of [answer, async () => ({ status: 200 }), async () => ({ status: 502 })]) {
+        answer = next;
+        keepPageCurrent(() => false, () => undefined);
+        await flush();
+      }
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(registration.unregister).not.toHaveBeenCalled();
+      expect(names.size).toBe(2);
+      answer = async () => ({ status: 404 });
+      keepPageCurrent(() => false, () => undefined);
+      await flush();
+      expect(fetch).toHaveBeenLastCalledWith("/sw.js", { cache: "no-store" });
+      expect(registration.unregister).toHaveBeenCalledTimes(1);
+      expect([...names]).toEqual(["someone-else"]);
+    } finally {
+      delete (navigator as unknown as Record<string, unknown>).serviceWorker;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("holds the reload back while words live only in memory", async () => {
+    const asked: RemoteChat = { botId: "B1", more: false, running: null, lines: [line("q1", "Which way?", { choices, chosen: null, answerable: true })] };
+    const { app, root } = mount(null, { answer: hostSays(asked) });
+    await flush();
+    app.openChat("B1");
+    await flush();
+    expect(app.unsaved).toBe(false);
+    const other = root.querySelector<HTMLInputElement>(".sheet-other")!;
+    other.value = "neither";
+    other.dispatchEvent(new Event("input"));
+    expect(app.unsaved).toBe(true);
+    // Still held with the sheet closed and the chat left.
+    root.querySelector<HTMLElement>(".sheet-collapse")!.click();
+    app.openChat("B2");
+    await flush();
+    expect(app.unsaved).toBe(true);
   });
 
   it("loads the new version once the page is hidden, never on the first worker or while busy", async () => {

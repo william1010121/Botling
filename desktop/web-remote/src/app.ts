@@ -665,6 +665,9 @@ export class RemoteApp {
     this.syncTimers.delete(hostId);
   }
 
+  /** A reload now would lose something: a pairing under way or words held in memory only (update.ts). */
+  get unsaved(): boolean { return this.pairBusy || this.pairLink !== null || this.pairPaste.value.trim() !== "" || this.sheet.holdsWords || !!this.composer?.restores.length; }
+
   get current(): HostState | null { return this.hostId ? this.hosts.get(this.hostId) ?? null : null; }
 
   private say(text: string, hostId: string | null): void { this.notice = { text, hostId }; }

@@ -87,6 +87,9 @@ export class QuestionSheet {
     this.changed();
   }
 
+  /** Words typed as an answer and not sent, of any chat: in memory only. */
+  get holdsWords(): boolean { return [...this.drafts.values()].some((draft) => draft.others.some((other) => other.trim() !== "")); }
+
   /** An answer of this page's was taken: its draft has gone out. */
   sent(chat: string, lineId: string): void { this.drafts.delete(`${chat}/${lineId}`); }
 

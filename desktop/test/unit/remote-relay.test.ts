@@ -143,6 +143,26 @@ describe("remote v1 relay", () => {
     expect((await again.closed).code).toBe(4403);
   });
 
+  it("says the host is offline, never denied, until the host's first allow list (a page deletes on denied)", async () => {
+    const key = randomBytes(32).toString("base64url");
+    const relay = await relayWith([key], { failedJoinsPerMinute: 1 });
+    const token = randomBytes(32).toString("base64url");
+    const join = async (room: string) => {
+      const phone = await connect(relay.port);
+      phone.send({ t: "join", v: 1, room, token });
+      return (await phone.next()) as { t: string; code?: string };
+    };
+    // A relay just redeployed, or a host just reconnected: the room is there, the list is not (and no join is charged).
+    for (const round of [1, 2]) {
+      const host = await desk(relay.port, key);
+      for (let i = 0; i < 2; i++) expect(await join(host.room), `${round}`).toEqual({ t: "error", code: "desk_offline" });
+      host.send({ t: "allow", tokens: [{ h: sha(token) }] });
+      host.send({ t: "ping" });
+      expect(await host.next()).toEqual({ t: "pong" });
+      expect((await join(host.room)).t).toBe("joined");
+    }
+  });
+
   it("passes a frame near the size limit and closes one over it", async () => {
     const key = randomBytes(32).toString("base64url");
     const relay = await relayWith([key], { maxFrameBytes: 256 * 1024 });

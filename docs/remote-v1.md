@@ -224,7 +224,8 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   cards and choices disabled, no question sheet. Writing a message still works (it waits for the connection).
 - **Deleted:** removing the pairing on the phone; the host saying `revoked`, or the relay refusing the token (the rule
   above: at least three refusals over at least 10 s, each on a connection that was answered; a lost network or an offline
-  host never counts); for one bot, the next whole bot list without it (a list marked `cut` deletes nothing). Each record
+  host never counts, and a relay that has a host's room but not yet its allow list, as right after a redeployment or
+  while a host reconnects, answers `desk_offline`, not `denied`); for one bot, the next whole bot list without it (a list marked `cut` deletes nothing). Each record
   carries its pairing's device id and a removal leaves a tombstone checked in the transaction that writes, so a write on
   its way, or another tab, cannot bring it back; opening also drops whatever belongs to no current pairing.
 - Storage missing, full, evicted or unreadable: the page works as without it; a record of the wrong shape is deleted.

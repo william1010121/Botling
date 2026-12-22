@@ -33,7 +33,8 @@ const MAX_ALLOW = 1_000;
 export const roomOf = (key: string): string => createHash("sha256").update(Buffer.from(key, "base64url")).digest("base64url");
 export const hashToken = (token: string): string => createHash("sha256").update(token, "utf8").digest("hex");
 
-interface Room { id: string; desk: Conn; allow: Map<string, number>; peers: Map<string, Conn> }
+/** `listed`: the host's first allow list has arrived (until then nobody can be told apart from a revoked device). */
+interface Room { id: string; desk: Conn; allow: Map<string, number>; listed: boolean; peers: Map<string, Conn> }
 interface Conn {
   socket: Socket; ip: string; bucket: TokenBucket; timer: ReturnType<typeof setTimeout> | null;
   role: "new" | "desk" | "phone" | "closed"; room?: Room; peer?: string; tokenHash?: string;
@@ -109,7 +110,7 @@ export class Relay {
       const old = this.rooms.get(id);
       if (!old && this.rooms.size >= this.config.maxRooms) return this.close(conn, CLOSE.full, "relay full");
       this.settle(conn, "desk");
-      const room: Room = { id, desk: conn, allow: new Map(), peers: new Map() };
+      const room: Room = { id, desk: conn, allow: new Map(), listed: false, peers: new Map() };
       if (old) {
         // A host reconnecting (or a second copy of it): the newest one has the room. Devices of the old one rejoin.
         old.desk.room = undefined;
@@ -129,7 +130,8 @@ export class Relay {
       if (typeof msg.room !== "string" || msg.room.length !== 43 || !B64U.test(msg.room)
         || typeof msg.token !== "string" || msg.token.length < 16 || msg.token.length > 200) return refuse(CLOSE.bad, "bad_join");
       const room = this.rooms.get(msg.room);
-      if (!room) return refuse(CLOSE.offline, "desk_offline", false);
+      // A page deletes what it keeps once it is `denied` (docs/remote-v1.md): never said before the host has said who may join.
+      if (!room?.listed) return refuse(CLOSE.offline, "desk_offline", false);
       const h = hashToken(msg.token);
       const exp = room.allow.get(h);
       if (exp === undefined || (exp !== 0 && exp <= this.now())) return refuse(CLOSE.denied, "denied");
@@ -159,6 +161,7 @@ export class Relay {
           allow.set(entry.h, exp);
         }
         room.allow = allow;
+        room.listed = true;
         // A token taken off the list ends its connections now (revocation does not wait for a reconnect).
         for (const peer of [...room.peers.values()]) if (!allow.has(peer.tokenHash!)) this.close(peer, CLOSE.denied, "revoked");
         return;

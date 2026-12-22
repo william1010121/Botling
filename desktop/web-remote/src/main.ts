@@ -35,6 +35,6 @@ addEventListener("offline", () => app.netDown());
 addEventListener("pagehide", () => app.pause());
 // In front: caught up at once and every 30 s per host; hidden: no catch-up reads (notices still read what they name).
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") app.resume(); else app.pause(); });
-keepPageCurrent(() => app.pairBusy || app.pairLink !== null || !!document.querySelector<HTMLInputElement>(".sheet-other")?.value);
+keepPageCurrent(() => app.unsaved);
 // iOS shows a pressed state (`:active`) only on a page that listens for touches.
 document.addEventListener("touchstart", () => undefined, { passive: true });
