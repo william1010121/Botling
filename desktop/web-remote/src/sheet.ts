@@ -75,7 +75,7 @@ export class QuestionSheet {
   get count(): number { return this.state ? this.pages().length : 0; }
 
   /** As `count`, leaving out these lines' questions. */
-  countWithout(lines: ReadonlySet<string | null>): number { return this.state ? this.pages().filter((page) => !lines.has(page.line.id)).length : 0; }
+  countWithout(lines: ReadonlySet<string>): number { return this.state ? this.pages().filter((page) => !lines.has(page.line.id)).length : 0; }
 
   get isOpen(): boolean { return !this.el.hidden; }
 

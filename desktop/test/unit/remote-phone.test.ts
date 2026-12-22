@@ -17,6 +17,9 @@ import { FakeDaemon, fakeBot, line } from "../remote-fakes";
 const option = (label: string) => ({ label, detail: null, recommended: false, action: null });
 
 function setup(scope: DeviceScope = { bots: "*", project: null }) {
+  // The gateway's clock: still until `tick`.
+  let clock = Date.parse("2026-12-22T12:00:00.000Z");
+  const tick = (ms = 10_000) => { clock += ms; };
   const dir = mkdtempSync(join(tmpdir(), "remote-phone-"));
   const devices = new DeviceStore(dir);
   const offer = devices.createOffer(scope);
@@ -29,9 +32,9 @@ function setup(scope: DeviceScope = { bots: "*", project: null }) {
     line("g1", "Two things", { questions: [{ question: "Colour?", multiple: false, options: [option("Red")] }, { question: "Size?", multiple: false, options: [option("S")] }] }),
   ]);
   const journal = new Journal(dir);
-  const gateway = new RemoteGateway({ hostId: "H1", hostName: "Mac", devices, journal, daemon });
+  const gateway = new RemoteGateway({ hostId: "H1", hostName: "Mac", devices, journal, daemon, now: () => clock });
   const call = (op: string, args: Record<string, unknown>) => gateway.call(device.id, op, args);
-  return { dir, devices, device, daemon, journal, gateway, call };
+  return { dir, devices, device, daemon, journal, gateway, call, tick };
 }
 
 const value = <T>(answer: CallResult): T => {
@@ -234,6 +237,7 @@ describe("remote bots.list earlier questions: the user wrote after", () => {
 
   function asking(lines: ReturnType<typeof line>[]) {
     const rig = setup();
+    rig.tick();
     rig.daemon.bots_ = [fakeBot("B1", "alpha", { lastActivity: ASKED })];
     rig.daemon.chats.set("B1", lines);
     rig.daemon.waiting_ = { items: [{ botId: "B1", messageId: "q1", text: "Which way?", at: ASKED }], doing: {} };
@@ -263,13 +267,15 @@ describe("remote bots.list earlier questions: the user wrote after", () => {
   });
 
   it("reads the chat again only when something newer is in it, then keeps it; the item's hash changes", async () => {
-    const { daemon, list } = asking([question]);
+    const { daemon, list, tick } = asking([question]);
     const [first] = await list({ have: [] });
     expect(first).not.toHaveProperty("replied");
+    tick();
     expect((await list({ have: [first!.h!] }))[0]).toEqual({ h: first!.h, same: true });
     expect(daemon.peeks).toEqual(["B1"]);
     daemon.chats.get("B1")!.push(said("u1", AFTER));
     daemon.bots_ = [fakeBot("B1", "alpha", { lastActivity: AFTER })];
+    tick();
     const [then] = await list({ have: [first!.h!] });
     expect(then).toMatchObject({ messageId: "q1", replied: true });
     expect(then!.h).not.toBe(first!.h);
@@ -277,12 +283,29 @@ describe("remote bots.list earlier questions: the user wrote after", () => {
     // Known now: newer lines, the user's words no longer among those held, read nothing and change nothing.
     daemon.chats.set("B1", [question]);
     daemon.bots_ = [fakeBot("B1", "alpha", { lastActivity: "2026-12-22T12:00:00.000Z" })];
+    tick();
     expect((await list())[0]!.replied).toBe(true);
     expect(daemon.peeks).toHaveLength(2);
   });
 
+  it("reads a working bot's chat again at most once per 10 s, and a new question at once", async () => {
+    const { daemon, list, tick } = asking([question]);
+    await list();
+    daemon.chats.get("B1")!.push(said("u1", AFTER));
+    daemon.bots_ = [fakeBot("B1", "alpha", { lastActivity: AFTER })];
+    tick(9_999);
+    expect((await list())[0]).not.toHaveProperty("replied");
+    expect(daemon.peeks).toHaveLength(1);
+    tick(1);
+    expect((await list())[0]!.replied).toBe(true);
+    expect(daemon.peeks).toHaveLength(2);
+    daemon.waiting_.items.push({ botId: "B1", messageId: "q2", text: "And?", at: AFTER });
+    await list();
+    expect(daemon.peeks).toHaveLength(3);
+  });
+
   it("reads again the chats read longest ago first, at most 12 a list", async () => {
-    const { call, daemon } = setup();
+    const { call, daemon, tick } = setup();
     const ids = Array.from({ length: 14 }, (_, i) => `B${i}`);
     const bots = (at: string) => ids.map((id) => fakeBot(id, id, { lastActivity: at }));
     daemon.bots_ = bots(ASKED);
@@ -292,8 +315,10 @@ describe("remote bots.list earlier questions: the user wrote after", () => {
     await call("bots.list", {});
     daemon.peeks.length = 0;
     daemon.bots_ = bots(AFTER);
+    tick();
     await call("bots.list", {});
     daemon.bots_ = bots("2026-12-22T12:00:00.000Z");
+    tick();
     await call("bots.list", {});
     expect(daemon.peeks).toHaveLength(24);
     expect(new Set(daemon.peeks).size).toBe(14);
@@ -302,5 +327,10 @@ describe("remote bots.list earlier questions: the user wrote after", () => {
   it("gives a bot whose questions are all earlier its last sentence", async () => {
     const { call, daemon } = asking([question, said("u1", AFTER), line("b1", "Done.", { time: AFTER })]);
     expect(value<RemoteBotList>(await call("bots.list", {})).bots[0]!.last).toBe("Done.");
+    // As does a question over 7 days old; a current one keeps the row for the question.
+    const old = asking([question, line("b1", "Done.", { time: AFTER })]);
+    expect(value<RemoteBotList>(await old.call("bots.list", {})).bots[0]).not.toHaveProperty("last");
+    old.tick(7 * 24 * 60 * 60_000);
+    expect(value<RemoteBotList>(await old.call("bots.list", {})).bots[0]!.last).toBe("Done.");
   });
 });

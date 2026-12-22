@@ -1504,10 +1504,36 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
   it("answers an earlier question from inside the fold", async () => {
     const { root, host } = await open([bot("B1", "alpha")], [ask({ replied: true })]);
     const card = () => root.querySelector<HTMLElement>(".earlier-fold .ask")!;
+    const fold = root.querySelector<HTMLDetailsElement>(".earlier-fold")!;
+    fold.querySelector<HTMLElement>("summary")!.click();
     card().querySelector<HTMLButtonElement>(".choice")!.click();
+    // The pick redraws the card; the fold the user opened stays open.
+    expect(root.querySelector<HTMLDetailsElement>(".earlier-fold")!.open).toBe(true);
     card().querySelector<HTMLButtonElement>(".answer")!.click();
     await flush();
     expect(host().ops("chat.choose").map((item) => [item.args.messageId, item.args.index])).toEqual([["q1", 0]]);
+  });
+
+  it("leaves earlier questions out of the chat head's count", async () => {
+    const options = [{ label: "Red", detail: null, recommended: false }];
+    const asks = (id: string, age: number) => ({ id, role: "bot", text: `${id}?`, time: ago(age), state: "done", cut: false, answerable: true, choices: options, chosen: null });
+    const said = { id: "u1", role: "user", text: "later words", time: ago(3_000), state: "done", cut: false };
+    // Unlisted: `stale` is over 7 days old, `before` has the user's words after it; `replied` is listed as written after.
+    const lines = [asks("stale", WEEK + 1), asks("before", 5_000), said, asks("replied", 2_000), asks("now", 1_000)];
+    const listed = [ask({ messageId: "replied", at: ago(2_000), replied: true }), ask({ messageId: "now", at: ago(1_000) })];
+    const pill = async (chatLines: unknown[], waiting: unknown[]) => {
+      document.body.replaceChildren();
+      const rig = mount(undefined, {
+        now: () => NOW,
+        auto: () => (op: string) => op === "chat.read" ? { ok: true, result: { botId: "B1", lines: chatLines, more: false, running: null } } : listOf([bot("B1", "alpha")], waiting)(op),
+      });
+      await rig.app.loadHost(rig.app.hosts.get("H1")!);
+      rig.app.openChat("B1");
+      await flush();
+      return rig.root.querySelector(".top .pill.wait")?.textContent ?? null;
+    };
+    expect(await pill(lines, listed)).toBe("1");
+    expect(await pill(lines.slice(0, 4), listed.slice(0, 1))).toBeNull();
   });
 
   it("with an older host (no `replied`) files by age alone", async () => {

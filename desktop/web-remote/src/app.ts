@@ -1747,10 +1747,8 @@ export class RemoteApp {
   private chatHeader(host: HostState): Node[] {
     const bot = host.bots.find((item) => item.id === this.botId);
     const running = bot ? runningOf(bot).length : 0;
-    const now = this.now();
-    const mine = host.waiting.filter((item) => item.botId === this.botId);
-    const waiting = mine.filter((item) => !isEarlier(item, now)).length;
-    const asks = Math.max(waiting, this.sheet.countWithout(new Set(mine.filter((item) => isEarlier(item, now)).map((item) => item.messageId))));
+    const waiting = this.fresh(host).filter((item) => item.botId === this.botId).length;
+    const asks = Math.max(waiting, this.sheet.countWithout(this.earlierLines(host)));
     const nodes: Array<Node | null> = [
       this.wide() ? this.hostChip(host) : null,
       h("button", { class: "back", title: T.back, "aria-label": T.back, onclick: () => this.closeChat() }, svg(ICON.back, T.back)),
@@ -2073,6 +2071,21 @@ export class RemoteApp {
   }
 
   private dot(state: ConnState): HTMLElement { return h("span", { class: `dot ${state}`, title: T[state], "aria-label": T[state] }); }
+
+  /**
+   * The open chat's lines whose questions are earlier ones. The host lists only a bot's latest question, so for a line
+   * it does not list, the same rule is read off the chat: a user line after it, or older than 7 days.
+   */
+  private earlierLines(host: HostState): Set<string> {
+    const now = this.now();
+    const listed = new Map(host.waiting.filter((item) => item.botId === this.botId).map((item) => [item.messageId, item]));
+    const lines = this.chat?.botId === this.botId ? this.chat.lines : [];
+    const lastUser = lines.map((line) => line.role).lastIndexOf("user");
+    return new Set(lines.filter((line, at) => {
+      const item = listed.get(line.id);
+      return item ? isEarlier(item, now) : at < lastUser || now - Date.parse(line.time) > EARLIER_MS;
+    }).map((line) => line.id));
+  }
 
   /** A host's questions that are not earlier ones. */
   private fresh(host: HostState): RemoteWaiting[] {

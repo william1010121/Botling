@@ -98,6 +98,8 @@ export interface DaemonLook { pinned: string[]; colors: Record<string, { avatar:
 const QUESTION_READS = 12;
 /** A question asked longer ago than this is an earlier one (the page's rule, web-remote/src/app.ts `isEarlier`). */
 const EARLIER_MS = 7 * 24 * 60 * 60_000;
+/** A chat read for "the user wrote after" is not read again sooner than this (ms): a working bot's chat always has something newer. */
+const WROTE_TTL_MS = 10_000;
 /** Running workers whose last step one bot list reads at most (newest first). */
 const STEP_READS = 12;
 /** A worker's last step read is used again for this long (ms): bot lists come up to once a second per device. */
@@ -144,9 +146,10 @@ export class RemoteGateway {
   private readonly asked = new Map<string, Asked | null>();
   /**
    * Per bot with waiting questions, from its chat as last read: when the user last wrote (null: not among the lines
-   * held), the chat time it was read at (`lastActivity`: anything newer reads it again) and the read's turn.
+   * held), the chat time it was read at (`lastActivity`: anything newer reads it again, `WROTE_TTL_MS` apart), when it
+   * was read and the read's turn.
    */
-  private readonly wrote = new Map<string, { seen: string; userAt: number | null; turn: number }>();
+  private readonly wrote = new Map<string, { seen: string; userAt: number | null; at: number; turn: number }>();
   private chatReads = 0;
   /** Running workers' last steps read so far, by `<botId>/<workerId>`, with when; only running ones kept. */
   private readonly steps = new Map<string, { at: number; step: string | null }>();
@@ -370,7 +373,8 @@ export class RemoteGateway {
    * The lines of these waiting questions, and when the user last wrote in their chats: one chat read per bot, at most
    * `QUESTION_READS` bots a list (those read longest ago first), none followed. A line's question and options are kept
    * while it waits (they do not change once asked). "The user wrote after" does change: a chat with a question not yet
-   * written after is read again once something newer is in it. A failed read is asked again on a later list.
+   * written after is read again once something newer is in it (at most once per `WROTE_TTL_MS`, however busy the bot).
+   * A failed read is asked again on a later list.
    */
   private async readAsked(waiting: WaitingView, items: WaitingView["items"], bots: BotView[]): Promise<Map<string, Asked | null>> {
     const open = new Set(waiting.items.flatMap((item) => item.messageId === null ? [] : [askedKey(item.botId, item.messageId)]));
@@ -378,11 +382,13 @@ export class RemoteGateway {
     const asking = new Set(waiting.items.map((item) => item.botId));
     for (const botId of [...this.wrote.keys()]) if (!asking.has(botId)) this.wrote.delete(botId);
     const latest = new Map(bots.map((bot) => [bot.id, bot.lastActivity ?? ""]));
+    const now = (this.options.now ?? Date.now)();
     const wanted = new Map<string, string[]>();
     for (const item of items) {
       if (item.messageId === null) continue;
       const missing = !this.asked.has(askedKey(item.botId, item.messageId));
-      const stale = !!item.at && !this.repliedTo(item) && this.wrote.get(item.botId)?.seen !== latest.get(item.botId);
+      const read = this.wrote.get(item.botId);
+      const stale = !!item.at && !this.repliedTo(item) && (!read || (read.seen !== latest.get(item.botId) && now - read.at >= WROTE_TTL_MS));
       if (missing || stale) wanted.set(item.botId, [...(wanted.get(item.botId) ?? []), ...(missing ? [item.messageId] : [])]);
     }
     const turn = (botId: string) => this.wrote.get(botId)?.turn ?? 0;
@@ -395,7 +401,7 @@ export class RemoteGateway {
         }
         // Once written it stays written, also when later lines push those words out of what botlingd holds.
         const at = Math.max(userWroteAt(lines) ?? -Infinity, this.wrote.get(botId)?.userAt ?? -Infinity);
-        this.wrote.set(botId, { seen: latest.get(botId) ?? "", userAt: Number.isFinite(at) ? at : null, turn: ++this.chatReads });
+        this.wrote.set(botId, { seen: latest.get(botId) ?? "", userAt: Number.isFinite(at) ? at : null, at: now, turn: ++this.chatReads });
       } catch (error) {
         this.options.log?.(`remote: reading ${botId.slice(0, 80)}'s questions failed: ${error instanceof Error ? error.message : String(error)}`);
       }
