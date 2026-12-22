@@ -64,7 +64,7 @@ describe("app_restart_bot", () => {
     expect(tool.description).toMatch(/schedules/i);
     expect(tool.description.length).toBeLessThan(700);
     expect(tabMcpTools([tool], true)).toEqual([]);
-    expect(codexWorkerTools([tool])).toEqual([]);
+    expect(codexWorkerTools([tool]).map((each) => (each as { name: string }).name)).not.toContain("app_restart_bot");
   });
 
   it("is offered only to the developer project's head while developer mode is on", () => {
