@@ -144,7 +144,7 @@ function dress(drawn: Drawn, render: Renderer): void {
     mark.setAttribute("role", "img");
     mark.setAttribute("aria-label", t("chart.checking"));
     mark.title = t("chart.checking");
-    mark.innerHTML = icon("eye", 13);
+    mark.append(...iconButton("eye", t("chart.checking")).childNodes);
     card.append(mark);
     return;
   }

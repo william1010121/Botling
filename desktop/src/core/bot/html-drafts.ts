@@ -9,7 +9,8 @@ type Source = { file?: unknown; html?: unknown };
 type Shot = { document: string; contentHeight: number; pageErrors: readonly string[] };
 type Draft = HtmlDraftView & { file?: string; document: string; started: number; done: number };
 
-const fileOf = (source: Source) => typeof source.file === "string" ? resolve(source.file) : undefined;
+/** The tool's schema has checked it (a path, or none) by the time a preview or an attachment succeeded. */
+const fileOf = (source: Source) => source.file === undefined ? undefined : resolve(String(source.file));
 
 export class HtmlDrafts {
   private list: Draft[] = [];
