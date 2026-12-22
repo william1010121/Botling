@@ -80,11 +80,12 @@ function mount(backend: Backend | null, options: { live?: boolean; kv?: MemoryKe
   const app = new RemoteApp(root, {
     store, offline, url: "ws://relay.test/ws", pair: options.pair ?? (async () => pairing), takeFragment: () => "", listGapMs: 0, readGapMs: 0, viewport: null, visible: () => true,
     frame: (run) => run(),
-    connect: (_pairing, connOptions) => { conn = new Scripted(options.answer ?? hostSays(), options.live !== false, options.ready ?? null); conn.options = connOptions; return conn as unknown as HostConnection; },
+    connect: (_pairing, connOptions) => { conn = new Scripted(options.answer ?? hostSays(), options.live !== false, options.ready ?? null); conn.options = connOptions; return conn as never; },
   });
   apps.push(app);
   return { app, root, store, kv, offline, conn: () => conn };
 }
+// CS-08: fixed delay kept — a zero timer only drains what is already queued (the scripted host answers at once).
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const settle = async (offline: OfflineCache) => { await flush(); await offline.flush(); };
 
@@ -422,7 +423,7 @@ describe("remote v1 page: the bounds and broken storage", () => {
   it("works as without it when storage is missing, full or will not open", async () => {
     const full = new Memory();
     full.broken = true;
-    const refusing = idbBackend({ open: () => { const request = {} as IDBOpenDBRequest; queueMicrotask(() => request.onerror?.(new Event("error"))); return request; }, deleteDatabase: () => undefined } as unknown as IDBFactory);
+    const refusing = idbBackend({ open: () => { const request = {} as IDBOpenDBRequest; queueMicrotask(() => request.onerror?.(new Event("error"))); return request; }, deleteDatabase: () => undefined } as never);
     for (const backend of [null, full, refusing]) {
       const { app, root, offline, store } = mount(backend);
       await flush();
@@ -507,7 +508,6 @@ describe("remote v1 page: its own files kept (sw.js)", () => {
   });
 
   it("the build writes a new version when any file changes", async () => {
-    // @ts-expect-error an untyped module
     const { writeServiceWorker } = await import("../../web-remote/sw-build.mjs");
     const dir = mkdtempSync(join(tmpdir(), "remote-sw-"));
     mkdirSync(dir, { recursive: true });
@@ -543,7 +543,7 @@ describe("remote v1 page: its own files kept (sw.js)", () => {
       expect(registration.unregister).toHaveBeenCalledTimes(1);
       expect([...names]).toEqual(["someone-else"]);
     } finally {
-      delete (navigator as unknown as Record<string, unknown>).serviceWorker;
+      Reflect.deleteProperty(navigator, "serviceWorker");
       vi.unstubAllGlobals();
     }
   });
@@ -591,8 +591,8 @@ describe("remote v1 page: its own files kept (sw.js)", () => {
       turn("hidden");
       expect(reload).toHaveBeenCalledTimes(1);
     } finally {
-      delete (navigator as unknown as Record<string, unknown>).serviceWorker;
-      delete (document as unknown as Record<string, unknown>).visibilityState;
+      Reflect.deleteProperty(navigator, "serviceWorker");
+      Reflect.deleteProperty(document, "visibilityState");
     }
   });
 });
