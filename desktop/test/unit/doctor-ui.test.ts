@@ -43,7 +43,8 @@ const checked = (attention = true): DoctorView => ({
 it("shows CLI status/minimum/path and copies repair commands without executing them; reruns disable the action", async () => {
   setReactActEnvironment(true);
   const host = document.createElement("div"), root = createRoot(host);
-  const value = checked();
+  // A fresh answer: an old one is looked up again as the page opens.
+  const value = { ...checked(), checkedAt: Date.now() };
   let finish!: (value: DoctorView) => void;
   let listener!: (event: EventEnvelope) => void;
   const off = vi.fn();
@@ -63,7 +64,7 @@ it("shows CLI status/minimum/path and copies repair commands without executing t
     await act(async () => again.click());
     expect(again.disabled).toBe(true);
     expect(request).toHaveBeenCalledWith({ type: "doctor.run", includeLatest: true });
-    await act(async () => finish({ ...checked(false), checkedAt: 2000 }));
+    await act(async () => finish({ ...checked(false), checkedAt: Date.now() + 1000 }));
     expect(again.disabled).toBe(false);
     expect(host.querySelector('[aria-label="OK"]')).not.toBeNull();
     expect(host.textContent).not.toContain("auth login");

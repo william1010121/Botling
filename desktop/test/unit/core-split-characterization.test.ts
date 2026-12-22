@@ -213,6 +213,9 @@ const rows: Row[] = [
   { type: "usage.view", cmd: () => ({ type: "usage.view", localOnly: true }), pick: (r) => ({ keys: keys(r), spent: r.spent, tokens: r.tokens, byBot: r.byBot, history: r.history }), events: [],
     ok: { keys: ["antigravity", "byBot", "claude", "codex", "day", "history", "quotaHistory", "quotaStatus", "spendingStatus", "spent", "tokens"], spent: 0, tokens: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }, byBot: [], history: [] } },
   { type: "doctor.view", cmd: () => ({ type: "doctor.view" }), ok: { checks: [], isRunning: false, checkedAt: null, includedLatest: false, needsAttention: false }, events: [] },
+  // Stubbed: the real one looks for the machine's `claude` and runs it (claude-update.test.ts does, on fakes).
+  { type: "doctor.updateClaude", before: (_v, h) => { vi.spyOn(h.core.doctor, "updateClaude").mockReturnValue({ checks: [], isRunning: false, checkedAt: null, includedLatest: false, needsAttention: false }); }, cmd: () => ({ type: "doctor.updateClaude" }),
+    ok: { checks: [], isRunning: false, checkedAt: null, includedLatest: false, needsAttention: false }, events: [] },
   { type: "doctor.run", cmd: () => ({ type: "doctor.run", includeLatest: false }), pick: (r) => ({ keys: keys(r), tools: r.checks.map((c: any) => c.tool), isRunning: r.isRunning, includedLatest: r.includedLatest }), events: ["doctor.updated"],
     ok: { keys: ["checkedAt", "checks", "includedLatest", "isRunning", "needsAttention"], tools: ["claude", "codex", "antigravity"], isRunning: false, includedLatest: false } },
   { type: "heads.answerWith", cmd: () => ({ type: "heads.answerWith", botId: MAIN, to: "claude" }), ok: { answerWith: "claude" }, events: ["heads.updated"] },
