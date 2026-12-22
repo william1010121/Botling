@@ -76,7 +76,7 @@ export type ShellMessage =
   | { botling: "projectFilesResult"; requestID: number; value?: unknown; error?: string }
   /** `uncertain`: no answer came and the chat could not tell (the phone): shown as unconfirmed, never as not sent. */
   | { botling: "composerResult"; requestID: string; ok: boolean; error?: string; uncertain?: boolean }
-  | { botling: "taskOutput"; botID: string; messageID: string; taskID: string; text: string }
+  | { botling: "taskOutput"; botID: string; messageID: string; taskID: string; text: string; failed?: true }
   /**
    * The keys the chat page relays to the shell (Settings > Shortcuts): app shortcuts' (id to binding) and plugin
    * commands' in effect (command to binding).

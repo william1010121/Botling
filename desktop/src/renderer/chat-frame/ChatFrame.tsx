@@ -456,11 +456,12 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "taskOutput": {
           if (!chat || typeof action.messageID !== "string" || typeof action.taskID !== "string") return;
           const botId = chat.botId, messageId = action.messageID, taskId = action.taskID;
-          void client.request({ type: "task.output", botId, messageId, taskId }).then((result) => {
-            if (store.getView().chat?.botId !== botId) return;
-            const response: ShellMessage = { botling: "taskOutput", botID: botId, messageID: messageId, taskID: taskId, text: result.text };
-            frame.current?.contentWindow?.postMessage(response, CHAT_TARGET);
-          }).catch(onError);
+          // Back to whichever surface draws the chat (the app window's is native: there is no iframe here then).
+          const answer = (text: string, failed?: true) => {
+            if (store.getView().chat?.botId === botId) postToChat({ botling: "taskOutput", botID: botId, messageID: messageId, taskID: taskId, text, ...(failed ? { failed } : {}) });
+          };
+          void client.request({ type: "task.output", botId, messageId, taskId })
+            .then((result) => answer(result.text), (failure) => { answer("", true); onError(failure); });
           return;
         }
         case "openSubagent": {

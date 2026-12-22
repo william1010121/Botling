@@ -725,7 +725,7 @@ declare global {
       approvalReply(requestId: number, allowed: boolean): void;
       pluginEvent(plugin: string, event: string, data: unknown): void;
       detailReply(requestID: number, ok: boolean, value: string): void;
-      taskOutput(messageID: string, taskID: string, text: string): void;
+      taskOutput(messageID: string, taskID: string, text: string, failed?: boolean): void;
       focus(): void;
       /** Whether the app's window is shown (not minimized, hidden or fully covered). */
       setWindowVisible(visible: boolean): void;
@@ -785,7 +785,7 @@ window.ccb = {
   approvalReply: (requestId, allowed) => chat.plugins.approvalReply(requestId, allowed),
   pluginEvent: (plugin, event, data) => chat.plugins.pluginEvent(plugin, event, data),
   detailReply: (requestID, ok, value) => detailReply(requestID, ok, value),
-  taskOutput: (messageID, taskID, text) => taskOutput(messageID, taskID, text),
+  taskOutput: (messageID, taskID, text, failed) => taskOutput(messageID, taskID, text, failed),
   showPanel: (key) => showPanel(key),
   focus: () => chat.focus(),
   setWindowVisible: (visible) => setWindowVisible(visible),

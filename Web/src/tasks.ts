@@ -454,11 +454,14 @@ export function taskChips(messageID: string, tasks: TaskChipView[]): HTMLElement
   return strip;
 }
 
-/** The app's answer to an opened task: its output, into its box (also after a redraw). */
-export function taskOutput(messageID: string, taskID: string, text: string): void {
+/**
+ * The app's answer to an opened task: its output, into its box (also after a redraw). `failed`: it could not be read;
+ * the box says so unless it already shows output, and a later answer replaces it.
+ */
+export function taskOutput(messageID: string, taskID: string, text: string, failed = false): void {
   const id = key(messageID, taskID);
-  if (!open.has(id)) return;
-  const shown = text.trim() ? text : t("tasks.noOutput");
+  if (!open.has(id) || (failed && open.get(id) !== null)) return;
+  const shown = failed ? t("tasks.readFailed") : text.trim() ? text : t("tasks.noOutput");
   open.set(id, shown);
   for (const panel of document.querySelectorAll<HTMLElement>(".task-output")) {
     if (panel.dataset.task === taskID && panel.dataset.message === messageID) panel.textContent = shown;

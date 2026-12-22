@@ -183,7 +183,7 @@ fromShell(message => {
     try { inserted = window.ccb.quote(message.botID, message.text, message.focus); } catch { /* answered as not inserted */ }
     toShell({ botling: "action", action: { type: "composerQuoteResult", requestID: message.requestID, inserted } });
   } else if (message.botling === "taskOutput") {
-    if (document.documentElement.dataset.chat === message.botID) window.ccb.taskOutput(message.messageID, message.taskID, message.text);
+    if (document.documentElement.dataset.chat === message.botID) window.ccb.taskOutput(message.messageID, message.taskID, message.text, message.failed);
   } else if (message.botling === "detailReply") {
     window.ccb.detailReply(message.requestID, message.ok, message.value);
   }
