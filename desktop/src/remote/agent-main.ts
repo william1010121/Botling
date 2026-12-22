@@ -57,8 +57,8 @@ async function run(args: Args): Promise<void> {
   if (!config) throw new Error(`not set up: run \`init\` first (${dir}/host.json is missing)`);
   const server = serverData(args) ?? resolve(dir, "..");
   const log = (text: string) => process.stdout.write(`${new Date().toISOString()} ${text}\n`);
-  const [{ SqliteFeStorage }, { unixDial }, { DaemonLink }, { RemoteGateway }, { HostLink }, { Journal }] = await Promise.all([
-    import("../fe-link/sqlite-storage"), import("../fe-link/unix-dial"), import("./daemon-port"), import("./gateway"), import("./host-link"), import("./journal"),
+  const [{ SqliteFeStorage }, { unixDial }, { DaemonLink }, { RemoteGateway }, { HostLink }, { Journal }, { Uploads }] = await Promise.all([
+    import("../fe-link/sqlite-storage"), import("../fe-link/unix-dial"), import("./daemon-port"), import("./gateway"), import("./host-link"), import("./journal"), import("./uploads"),
   ]);
   const tokenFile = join(server, "botlingd.token");
   const daemon = await DaemonLink.open({
@@ -69,7 +69,7 @@ async function run(args: Args): Promise<void> {
   });
   const devices = new DeviceStore(dir);
   // The gateway ties the journal to the outbox as stored (reconcile) before botlingd is reached.
-  const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(dir), daemon, log });
+  const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(dir), daemon, uploads: new Uploads({ serverData: server, stateDir: dir }), log });
   daemon.start();
   const link = new HostLink({ config, devices, gateway, log });
   link.start();

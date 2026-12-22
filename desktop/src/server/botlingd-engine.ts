@@ -48,6 +48,8 @@ export class BotlingdEngine implements TurnEngine {
   checkBot(botId: string): void { this.inner.checkBot?.(botId); }
   botView(botId: string): BotView | null { return this.inner.botView?.(botId) ?? null; }
   pendingFiles(botId: string): number { return this.inner.pendingFiles(botId); }
+  /** Absent when the engine inside takes no uploads: a send with pictures is then refused. */
+  get checkUploads(): TurnEngine["checkUploads"] { return this.inner.checkUploads?.bind(this.inner); }
   checkRemove(botId: string): void { this.inner.checkRemove(botId); }
   applyNow(cmd: ApplyNowCommand): unknown { return this.inner.applyNow(cmd); }
   userLine(botId: string, line: UserLine): void { this.inner.userLine?.(botId, line); }

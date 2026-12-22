@@ -38,6 +38,7 @@ export class FeLink {
   private readonly ownRows = new OwnRows();
   private settledRecent: OutboxItem[] = [];
   private reqCounter = 0;
+  private welcomeViews: Record<string, unknown> = {};
   private started = false;
   private stopped = false;
   private final = false;
@@ -66,6 +67,7 @@ export class FeLink {
       get backoff() { return link.backoff; }, set backoff(value) { link.backoff = value; },
       get lastByeUnsettled() { return link.lastByeUnsettled; }, set lastByeUnsettled(value) { link.lastByeUnsettled = value; },
       get reqCounter() { return link.reqCounter; }, set reqCounter(value) { link.reqCounter = value; },
+      get welcomeViews() { return link.welcomeViews; }, set welcomeViews(value) { link.welcomeViews = value; },
       get serverId() { return link.serverId; }, get stopped() { return link.stopped; }, get final() { return link.final; }, get local() { return link.local; },
       send: (session, message) => this.send(session, message), encodeRefusal: (message) => this.encodeRefusal(message), sendSub: (session, stream) => this.sendSub(session, stream), srvStream: () => this.srvStream(),
       streams: () => this.streams(), dial: () => this.dial(),
@@ -238,6 +240,8 @@ export class FeLink {
   }
 
   get attached(): boolean { return !!this.session?.welcomed; }
+  /** `welcome.views` of the session attached now; null without one. */
+  get views(): Readonly<Record<string, unknown>> | null { return this.session?.welcomed ? this.welcomeViews : null; }
 
   newReq(): string { return this.nextReq(); }
 
@@ -365,6 +369,7 @@ export class FeLink {
     if (versionBelow(this.options.feVersion, welcome.minFeVersion)) { this.updateRequired(session, welcome.minFeVersion); return; }
     session.welcomed = true;
     this.serverId = welcome.serverId;
+    this.welcomeViews = welcome.views;
     if (!this.lastByeUnsettled) this.backoff = this.options.reconnectMinMs ?? 250;
     this.lastByeUnsettled = false;
     this.clearTimer("offline");

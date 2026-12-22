@@ -42,6 +42,11 @@ export interface FeLinkOptions {
   feVersion: string;
   /** The local token (local socket, §6.1). */
   token?: string;
+  /**
+   * Why this command must not be sent to the server this session welcomed (`views`: its `welcome.views`), or null. Such
+   * a command is set aside as not sent ("skipped", `unsendable` holding the reason), so the ones after it still go.
+   */
+  unsendable?: (cmd: Command, views: Readonly<Record<string, unknown>>) => string | null;
   /** The session runs on the local socket (default true). */
   local?: boolean;
   clock?: Clock;
@@ -160,6 +165,8 @@ export interface LinkHost {
   backoff: number;
   lastByeUnsettled: boolean;
   reqCounter: number;
+  /** `welcome.views` of the session welcomed last. */
+  welcomeViews: Record<string, unknown>;
   readonly serverId: string | null;
   readonly stopped: boolean;
   readonly final: boolean;

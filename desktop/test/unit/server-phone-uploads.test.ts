@@ -11,6 +11,7 @@ import { Core } from "../../src/core/server";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import type { CmdBody, LogId } from "../../src/protocol";
 import { DbBotStores } from "../../src/server/botstore";
+import { BotlingdEngine } from "../../src/server/botlingd-engine";
 import { CoreEngine, IntentRuntime } from "../../src/server/intents";
 import { phoneUploadsFolder, sweepUploads } from "../../src/server/intents/phone-uploads";
 import { openServerStore, type ServerStore } from "../../src/server/store";
@@ -46,7 +47,8 @@ async function open(dataDir = mkdtempSync(join(tmpdir(), "botling-phone-"))): Pr
   });
   Reflect.set(core, "activated", true);
   engine.bind(core);
-  const runtime = new IntentRuntime({ store: server, engine });
+  // Through the wrapper botlingd itself runs, so nothing of the upload path is missing from it.
+  const runtime = new IntentRuntime({ store: server, engine: new BotlingdEngine(engine) });
   await runtime.start();
   const reader = server.openReader();
   const serverId = String(reader.prepare("SELECT value FROM meta WHERE key = 'serverId'").get()!.value);
@@ -113,6 +115,15 @@ function upload(life: Life, uploadId: string, bytes: Buffer = JPEG): string {
 const chat = (text: string, uploads?: Array<{ uploadId: string; name: string }>): Command =>
   ({ type: "chat.send", botId: MAIN_BOT_ID, text, ...(uploads ? { uploads } : {}) });
 const attached = (line: Line) => (line.attachments ?? []).map((file) => fileURLToPath(file.url));
+/** The error lines botlingd itself wrote (what a phone reads of a turn that never started). */
+const errorLines = (life: Life) => {
+  const db = life.server.openReader();
+  try {
+    return db.prepare("SELECT body FROM entries WHERE stream = ? AND kind = 'message.added' ORDER BY seq").all(`bot:${MAIN_BOT_ID}`)
+      .map((row) => (JSON.parse(String(row.body)) as { message: { role: string; text: string } }).message)
+      .filter((message) => message.role === "error").map((message) => message.text);
+  } finally { db.close(); }
+};
 const turnErrors = (life: Life) => {
   const db = life.server.openReader();
   try {
@@ -213,6 +224,7 @@ describe("chat.send with uploads", () => {
     expect(await send(second, kept, "remote-v1", 1)).toMatchObject({ kind: "applied" });
     expect(userLines(second).map((line) => [line.text, attached(line).length])).toEqual([["kept", 1], ["lost", 0]]);
     expect(turnErrors(second).join("\n")).toContain("nothing was sent");
+    expect(errorLines(second).join("\n")).toContain("nothing was sent");
   }, 60_000);
 
   it("fails the turn when a picture cannot be saved", async () => {

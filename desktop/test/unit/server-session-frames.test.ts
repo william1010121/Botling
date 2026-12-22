@@ -81,6 +81,15 @@ function bigSpecs(): { specs: Array<{ name: string; source: string }> } {
   return { specs: Array.from({ length: 12 }, (_, i) => ({ name: `plugin-${i}`, source: `/* ${i} */ ${"console.log(\"é\\n\");".repeat(9_000)}` })) };
 }
 
+describe("the welcome", () => {
+  it("says this server takes a phone's uploads with chat.send", async () => {
+    const { socket, session } = open(async () => null);
+    await socket.until(() => socket.frames().some((frame) => frame.t === "welcome"), "the welcome");
+    expect(socket.frames().find((frame) => frame.t === "welcome")).toMatchObject({ views: { uploads: 1 } });
+    session.close();
+  });
+});
+
 describe("a req answer over the frame limit", () => {
   it("goes as res.parts the front end joins into the very answer (plugins.web as the demo had it)", async () => {
     const result = bigSpecs();

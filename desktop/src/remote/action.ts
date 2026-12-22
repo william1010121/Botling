@@ -3,10 +3,11 @@
 // key before the action goes out, and botlingd's outbox keeps the command, so a restarted agent can tie an action it began
 // to the outbox slot that carries it even when it stopped before writing that slot down (`RemoteGateway.reconcile`).
 import { createHash } from "node:crypto";
-import type { Command } from "../contract";
+import type { Command, UploadRef } from "../contract";
 
 export type RemoteAction =
-  | { op: "chat.send"; botId: string; text: string }
+  /** `uploads`: botlingd's upload ids (the content's hash and the device, uploads.ts), so the print covers the bytes. */
+  | { op: "chat.send"; botId: string; text: string; uploads?: UploadRef[] }
   | { op: "chat.choose"; botId: string; messageId: string; index: number }
   /** One list of ticked options per question, in order; `others`: the own words of a question that ticked none. */
   | { op: "chat.answer"; botId: string; messageId: string; picks: number[][]; others?: Array<string | null> }
@@ -17,7 +18,7 @@ export type RemoteAction =
 /** What a print covers besides the op and the bot (kept as it was for the earlier actions: a journal outlives an update). */
 function printed(action: RemoteAction): [string, unknown] {
   switch (action.op) {
-    case "chat.send": return ["", action.text];
+    case "chat.send": return ["", action.uploads?.length ? { text: action.text, uploads: action.uploads.map((upload) => [upload.uploadId, upload.name]) } : action.text];
     case "chat.choose": return [action.messageId, action.index];
     case "chat.answer": return [action.messageId, "text" in action ? { text: action.text } : action.others ? { picks: action.picks, others: action.others } : action.picks];
     case "turn.stop": return ["", action.turnId];
@@ -32,7 +33,7 @@ export function actionPrint(action: RemoteAction): string {
 /** The botlingd command for an action. */
 export function commandOf(action: RemoteAction): Command {
   switch (action.op) {
-    case "chat.send": return { type: "chat.send", botId: action.botId, text: action.text };
+    case "chat.send": return { type: "chat.send", botId: action.botId, text: action.text, ...(action.uploads?.length ? { uploads: action.uploads } : {}) };
     case "chat.choose": return { type: "chat.choose", botId: action.botId, messageId: action.messageId, index: action.index };
     case "chat.answer": return "text" in action
       ? { type: "chat.answer", botId: action.botId, messageId: action.messageId, text: action.text }
@@ -45,7 +46,7 @@ export function commandOf(action: RemoteAction): Command {
 /** The action an outbox command carries (null for anything this agent does not send). */
 export function actionOf(cmd: Command): RemoteAction | null {
   switch (cmd.type) {
-    case "chat.send": return { op: "chat.send", botId: cmd.botId, text: cmd.text };
+    case "chat.send": return { op: "chat.send", botId: cmd.botId, text: cmd.text, ...(cmd.uploads?.length ? { uploads: cmd.uploads } : {}) };
     case "chat.choose": return { op: "chat.choose", botId: cmd.botId, messageId: cmd.messageId, index: cmd.index };
     case "chat.answer": {
       const base = { op: "chat.answer" as const, botId: cmd.botId, messageId: cmd.messageId };

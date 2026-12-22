@@ -2,6 +2,7 @@
 // message per `d`. The relay never reads them. The host answers only the operations listed in `REMOTE_OPS`: a fixed
 // whitelist, separate from botlingd's session dispatch (no `cmd`, `req`, `shell.*`, `content.*` or `admin` reaches a device).
 import { z } from "zod";
+import { UPLOAD_ID, UPLOADS_LIMIT } from "../contract";
 import { HTML_RENDER_ID } from "../contract/html-render";
 
 /** Largest serialized UTF-8 `d` the host sends (well under the relay's 2 MiB frame limit, leaving room for the envelope). */
@@ -16,6 +17,11 @@ export const MAX_READ_LINES = 80;
 export const MAX_LINE_CHARS = 16_000;
 /** Longest message a device may send. */
 export const MAX_SEND_CHARS = 8_000;
+/** Largest picture a device may upload (botlingd takes no larger), the most one message carries, and one chunk. */
+export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+export const MAX_UPLOADS = UPLOADS_LIMIT;
+export const MAX_CHUNK_BYTES = 96 * 1024;
+export const UPLOAD_MIMES = ["image/jpeg", "image/png"] as const;
 /** Longest own words for one question of a group (the contract's `other`). */
 export const MAX_OTHER_CHARS = 1_000;
 
@@ -27,16 +33,21 @@ const Key = z.string().min(8).max(80).regex(/^[A-Za-z0-9_-]+$/);
  * What this agent adds beyond v1's first version, told to the page in `ready` (`features`): 1 = `watch` and `live`
  * frames, and `have` on `chat.read` / `bots.list`. A page asks for none of it unless told (an older agent closes a
  * device that sends a message it does not know), and an older page never asks. 2 = `turn.stop`, and `chat.answer` with
- * words (`text`, or `{ other }` for one question of a group).
+ * words (`text`, or `{ other }` for one question of a group). 3 = pictures: `upload.begin`, `upload.chunk`, and
+ * `uploads` on `chat.send`. 3 is said only while botlingd takes uploads (`welcome.views`, else 2); when that changes,
+ * the agent says `ready` again on the same connection.
  */
 export const FEATURES = 2;
+export const FEATURES_UPLOADS = 3;
+/** A picture's id, made by the page (the same rule as botlingd's). */
+const UploadId = z.string().regex(UPLOAD_ID);
 /** A content hash of one line, bot or waiting item (`h`), as `have` lists them. */
 const Hash = z.string().regex(/^[A-Za-z0-9_-]{12}$/);
 
 /** A chart's id (html_render): 64 lowercase hex digits. */
 const RenderId = z.string().regex(HTML_RENDER_ID);
 
-export const REMOTE_OPS = ["host.info", "bots.list", "chat.read", "render.get", "chat.send", "chat.choose", "chat.answer", "turn.stop", "receipt"] as const;
+export const REMOTE_OPS = ["host.info", "bots.list", "chat.read", "render.get", "chat.send", "chat.choose", "chat.answer", "turn.stop", "receipt", "upload.begin", "upload.chunk"] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
 export const OpArgs = {
@@ -46,7 +57,21 @@ export const OpArgs = {
   "chat.read": z.strictObject({ botId: Id, limit: z.number().int().min(1).max(MAX_READ_LINES).optional(), have: z.array(Hash).max(MAX_READ_LINES * 2).optional() }),
   /** One chart a line of this bot's chat names (`RemoteLine.renders`), nothing else (remote/render.ts). */
   "render.get": z.strictObject({ botId: Id, id: RenderId }),
-  "chat.send": z.strictObject({ botId: Id, text: z.string().min(1).max(MAX_SEND_CHARS), key: Key }),
+  /** `uploads`: pictures already uploaded by this device for this bot; with them the text may be empty. */
+  "chat.send": z.strictObject({
+    botId: Id, text: z.string().max(MAX_SEND_CHARS), key: Key,
+    uploads: z.array(z.strictObject({ uploadId: UploadId, name: z.string().min(1).max(200) })).min(1).max(MAX_UPLOADS).optional(),
+  }).refine((args) => args.text.length > 0 || args.uploads !== undefined),
+  /** Says what is coming and asks how much of it the host already has (to go on from there). */
+  "upload.begin": z.strictObject({
+    botId: Id, uploadId: UploadId,
+    size: z.number().int().min(1).max(MAX_UPLOAD_BYTES), sha256: z.string().regex(/^[0-9a-f]{64}$/), mime: z.enum(UPLOAD_MIMES),
+  }),
+  /** One piece at `offset` (base64); sent again, it changes nothing. */
+  "upload.chunk": z.strictObject({
+    uploadId: UploadId, offset: z.number().int().min(0).max(MAX_UPLOAD_BYTES),
+    data: z.string().min(1).max(Math.ceil(MAX_CHUNK_BYTES / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  }),
   /** One button of an ordinary (non-approval) choice, once. */
   "chat.choose": z.strictObject({ botId: Id, messageId: Id, index: z.number().int().min(0).max(19), key: Key }),
   /**
@@ -73,7 +98,13 @@ export const DeviceMessage = z.discriminatedUnion("t", [
 ]);
 export type DeviceMessage = z.infer<typeof DeviceMessage>;
 
-export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revoked" | "unavailable" | "already_answered" | "not_answerable" | "finished" | "too_large" | "busy" | "internal";
+export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revoked" | "unavailable" | "already_answered" | "not_answerable" | "finished" | "too_large" | "busy" | "internal"
+  /** A picture of a send is not (or no longer) on the host: upload it again and send under the same key. */
+  | "upload_missing"
+  /** botlingd takes no pictures (an older app). */
+  | "uploads_unsupported"
+  /** Too many pictures waiting, or the disk is nearly full. */
+  | "quota";
 export interface RemoteError { code: RemoteErrorCode; message: string }
 
 /** Host → device. */
@@ -150,11 +181,15 @@ export interface RemoteLine {
   answerable?: boolean;
   /** It asks for an approval or something the device may not answer: shown, answered on the computer. */
   elsewhere?: true;
+  /** What went with the line: names only, no paths and no way to read them. */
+  attachments?: Array<{ name: string; kind: "image" | "video" | "file" }>;
   /** Charts the bot drew for this line (html_render): placed at their `<render id="…"/>` line in `text`, else above it. */
   renders?: RemoteRenderRef[];
 }
 /** A chart a line names: its id (for `render.get`), title and the height the bot asked for (CSS px), if it did. */
 export interface RemoteRenderRef { id: string; title: string; height: number | null }
+/** `upload.begin` / `upload.chunk`'s answer: bytes the host has from the start; `done`: whole, checked and kept. */
+export interface UploadState { received: number; done: boolean }
 /** `render.get`'s answer: the chart's offline HTML document as botlingd stored it. */
 export interface RemoteRenderDoc { botId: string; id: string; html: string }
 export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; /** The turn under way (started, not just queued): its id, its reply line, its last few steps. */

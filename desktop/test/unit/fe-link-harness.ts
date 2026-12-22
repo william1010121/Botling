@@ -124,6 +124,8 @@ export class FakeServer {
    * keep the inc the front end stamped (`copies`); the engine sees its own inc.
    */
   servers: MessageOf<"welcome">["servers"] = [];
+  /** `welcome.views`. */
+  views: Record<string, number> = {};
   readonly tables = new Map<string, { logId: string; rev: number; rows: Map<string, { rev: number; body?: unknown; deleted?: true }>; retired: Array<{ logId: string; keptSeq: number }> }>();
   readonly peerTargets = new Set<string>();
   partitioned = false;
@@ -219,7 +221,7 @@ export class FakeServer {
     switch (message.t) {
       case "hello":
         conn.welcomed = true;
-        this.send({ t: "welcome", serverId: SERVER_ID, protocol: { min: 1, max: 1 }, minFeVersion: this.minFeVersion, rosterDigest: null, servers: this.servers, next: {}, views: {} });
+        this.send({ t: "welcome", serverId: SERVER_ID, protocol: { min: 1, max: 1 }, minFeVersion: this.minFeVersion, rosterDigest: null, servers: this.servers, next: {}, views: this.views });
         return;
       case "sub": this.onSub(conn, message.stream, message.cursor); return;
       case "unsub": conn.subs.delete(message.stream); return;

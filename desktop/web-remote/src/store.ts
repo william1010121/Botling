@@ -18,6 +18,8 @@ const UNCONFIRMED = `${PREFIX}unconfirmed.`;
 
 export interface Unconfirmed {
   key: string; hostId: string; botId: string; op: string; text: string; at: number; messageId?: string;
+  /** A message's pictures (their records are `pictures.ts`'s, kept until the message is taken). */
+  pictures?: Array<{ id: string; name: string }>;
   /** The turn a stop is for. */
   turnId?: string;
   /** The host had no record of it when last asked (it may still be on its way): not confirmed, not failed. */
@@ -117,6 +119,16 @@ export class PageStore {
     return this.lock(UNCONFIRMED + key, () => {
       const item = this.read<Unconfirmed>(UNCONFIRMED + key);
       if (item) this.storage.setItem(UNCONFIRMED + key, JSON.stringify({ ...item, queued: true }));
+    });
+  }
+
+  /** A message to go out again from the start, on the user's tap: waiting, and no longer "unknown". */
+  requeue(key: string): Promise<void> {
+    return this.lock(UNCONFIRMED + key, () => {
+      const item = this.read<Unconfirmed>(UNCONFIRMED + key);
+      if (!item) return;
+      const { unknown: _unknown, ...rest } = item;
+      this.storage.setItem(UNCONFIRMED + key, JSON.stringify({ ...rest, queued: true }));
     });
   }
 
