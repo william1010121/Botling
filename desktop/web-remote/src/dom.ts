@@ -58,3 +58,31 @@ export function morph(old: Node, next: Node): void {
   }
   for (const child of have) if (!used.has(child)) old.removeChild(child);
 }
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** A 24 × 24 line icon of one path; its label is for tooltips and tests, the icon itself is hidden from readers. */
+export function svg(path: string, label: string): SVGSVGElement {
+  const el = document.createElementNS(SVG_NS, "svg");
+  el.setAttribute("viewBox", "0 0 24 24");
+  el.setAttribute("aria-hidden", "true");
+  el.classList.add("icon");
+  const p = document.createElementNS(SVG_NS, "path");
+  p.setAttribute("d", path);
+  el.append(p);
+  el.dataset.label = label;
+  return el;
+}
+
+export type Child = Node | string | null | undefined | false;
+
+export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string | boolean | ((event: Event) => void)> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) {
+    if (typeof value === "function") el.addEventListener(name.slice(2), value);
+    else if (value === true) el.setAttribute(name, "");
+    else if (value !== false) el.setAttribute(name, value);
+  }
+  for (const child of children) if (child !== null && child !== undefined && child !== false) el.append(child);
+  return el;
+}
