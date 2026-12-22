@@ -290,6 +290,7 @@ export class CoreCommands {
       case "usage.view": if (!cmd.localOnly) await this.host.usage.refresh(); return usageView(this.host.usage.view(), cmd.localOnly);
       case "doctor.view": return this.host.doctor.view();
       case "doctor.run": return this.host.doctor.run(cmd.includeLatest);
+      case "doctor.updateClaude": return this.host.doctor.updateClaude();
       case "heads.answerWith": return this.host.bot(cmd.botId).setAnswerWith(cmd.to);
       case "handoff.stop": return this.host.bot(cmd.botId).stopHandoff(cmd.handoffId);
       case "rounds.stop": return this.host.bot(cmd.botId).group.stopRounds();
