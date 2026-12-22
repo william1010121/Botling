@@ -7,7 +7,7 @@
 // card.html. A srcdoc frame would take this page's own policy (`style-src 'self'`, `script-src 'self'`), which blocks
 // the chart's inline styles and scripts; card.html has its own (relay/src/server.ts). The frame says it is ready, the page
 // sends the chart's document, and its height comes back from the chart's own measuring script (as on the desktop), first
-// the height the bot asked for. The desktop's dark theme variables are set ahead of the chart's own styles.
+// the height the bot asked for. On a phone set to dark, the desktop's dark theme variables are set ahead of the chart's own styles.
 //
 // A chart is read only when its card comes near the chat's scroll box (an IntersectionObserver), once per chart (a
 // rebuilt line or an open chat again uses the copy kept, a few dozen at most). One too large for a relay frame, or no
@@ -33,8 +33,8 @@ const NEAR = "600px 0px";
 
 const zh = typeof navigator !== "undefined" && /^zh/i.test(navigator.language);
 const WORDS = zh
-  ? { computer: "這張圖只能在電腦上看", failed: "讀不到這張圖", retry: "再試一次" }
-  : { computer: "This chart can only be seen on the computer", failed: "Could not load this chart", retry: "Try again" };
+  ? { away: "連上後顯示圖表", computer: "這張圖只能在電腦上看", failed: "讀不到這張圖", retry: "再試一次" }
+  : { away: "The chart shows once connected", computer: "This chart can only be seen on the computer", failed: "Could not load this chart", retry: "Try again" };
 
 /** The desktop's dark theme variables (`HTML_RENDER_BASE_STYLE`'s dark block), set on every chart. */
 const DARK_VARS = /@media \(prefers-color-scheme: dark\)\{\s*:root\{([^}]*)\}/.exec(HTML_RENDER_BASE_STYLE)?.[1]?.trim() ?? "";
@@ -44,7 +44,7 @@ export function darkChart(html: string): string {
   const end = html.indexOf("</style>");
   if (end < 0) return html;
   const at = end + "</style>".length;
-  return `${html.slice(0, at)}<style>:root{color-scheme:dark;${DARK_VARS}}</style>${html.slice(at)}`;
+  return `${html.slice(0, at)}<style>@media (prefers-color-scheme: dark){:root{color-scheme:dark;${DARK_VARS}}}</style>${html.slice(at)}`;
 }
 
 /** The marker line the desktop places a chart at (Web/src/html-render-placement.ts). */
@@ -95,7 +95,7 @@ type Loaded = { html: string } | { gone: true };
 
 /** One page's charts: what was read, what is being read, the frames shown and the cards waiting to come near. */
 export class RenderCards {
-  /** Read charts by chat and id (their documents with the dark theme set), newest last; definite refusals too. */
+  /** Read charts by chat and id (their documents with the dark theme set for a dark phone), newest last; definite refusals too. */
   private readonly kept = new Map<string, Loaded>();
   private readonly reading = new Map<string, Promise<Loaded | null>>();
   /** Chart frames shown, newest last, with the document each is sent when its card.html says it is ready. */
@@ -112,10 +112,17 @@ export class RenderCards {
   }
 
   /** The line's text and charts, in place; just the text (one `.text`) for a line without charts. */
-  lineBody(line: RenderLine, chatKey: string, read: ReadRender, shown: ReadonlySet<string> = new Set()): HTMLElement[] {
+  lineBody(line: RenderLine, chatKey: string, read: ReadRender, shown: ReadonlySet<string> = new Set(), away = false): HTMLElement[] {
     if (!line.renders?.length) return [textEl(line.text)];
     return placeRenders(line).map((part) => {
       if ("text" in part) return textEl(part.text);
+      // A kept chat with no connection: a place holder (chart documents are never kept), not a card that would wait.
+      if (away && !this.kept.has(`${chatKey}/${part.ref.id}`)) {
+        const place = document.createElement("div");
+        place.className = "render-card";
+        this.note(place, WORDS.away, null);
+        return place;
+      }
       // Already on screen: only its place (dom.ts keeps the card that is there; a second one would be watched for nothing).
       if (!shown.has(part.ref.id)) return this.card(`${chatKey}/${part.ref.id}`, part.ref, read);
       const place = document.createElement("div");

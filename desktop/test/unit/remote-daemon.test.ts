@@ -10,8 +10,8 @@
 // agent a `shell.*` (or `content.*`) frame; the agent only ever sends session frames (hello, sub, cmd, req, …) and only
 // six reads (the bot list adds pins and colours, `settings.get`, and running workers' last steps, `subagent.view`; a
 // chart a line names, `chat.htmlRender`)
-// and three actions as commands; a device asking for `admin`, `content.*`, `shell.done`, raw `cmd`/`req` or
-// stop gets `forbidden`, and one riding another op along in a read's or an action's arguments gets `bad_request`, with
+// and four actions as commands; a device asking for `admin`, `content.*`, `shell.done`, raw `cmd`/`req` or
+// `turn.start` gets `forbidden`, and one riding another op along in a read's or an action's arguments gets `bad_request`, with
 // nothing going to botlingd.
 // Then an agent stopped while an action is in flight (botlingd took it, its answer never came in): the restarted agent
 // ties its journal to the stored outbox, botlingd applies the action once, the receipt turns done, a decision stays
@@ -92,8 +92,8 @@ function recordingDial(socketPath: string): { dial: Dial; inbound: string[]; out
   return { dial, inbound, outbound, commands, first };
 }
 
-/** The reads and actions the agent may ask botlingd for: six reads, three actions, nothing else. */
-const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:chat.htmlRender", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer"]);
+/** The reads and actions the agent may ask botlingd for: six reads, four actions, nothing else. */
+const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:chat.htmlRender", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer", "cmd:turn.stop"]);
 
 /** What the agent may send botlingd: session frames only, never admin, content or shell answers. */
 const AGENT_SENDS = new Set(["hello", "sub", "unsub", "ack", "history", "live.resync", "cmd", "cancel", "req", "ping", "bye"]);
@@ -204,7 +204,7 @@ describe("remote v1 on a real botlingd", () => {
     expect(daemon.log).not.toMatch(/cannot send/);
     // The device asks for what the remote channel does not carry: refused at the gateway, nothing reaches botlingd.
     const cmdsBefore = wire.outbound.filter((type) => type === "cmd").length;
-    for (const op of ["admin", "content.find", "content.open", "shell.done", "shell.attach", "cmd", "req", "turn.stop", "component.approve", "settings.set", "files.add", "plugins.install"]) {
+    for (const op of ["admin", "content.find", "content.open", "shell.done", "shell.attach", "cmd", "req", "turn.start", "component.approve", "settings.set", "files.add", "plugins.install"]) {
       expect(await conn.call(op, { botId: MAIN, req: "r1", ok: true, op: "pair", args: {} }), op).toMatchObject({ ok: false, error: { code: "forbidden" } });
     }
     // Nor through a read or an action: another op, command or shell answer riding along in their arguments is refused
@@ -442,7 +442,7 @@ describe("remote v1 on a real botlingd", () => {
     closers.push(() => conn.stop());
     conn.start();
     await until(() => conn.connState === "live", { timeout: 10_000, what: "device live" });
-    expect(conn.features).toBe(1);
+    expect(conn.features).toBe(2);
 
     const first = await conn.call<RemoteChat>("chat.read", { botId: MAIN, have: [] });
     expect(first.ok, JSON.stringify(first)).toBe(true);
@@ -456,6 +456,13 @@ describe("remote v1 on a real botlingd", () => {
       text = text.slice(0, frame.at) + frame.text;
     }
     expect(text).toContain("word");
+
+    // Stop by the turn the page was told: an earlier turn's id stops nothing, the running one's stops it.
+    const busy = await conn.call<RemoteChat>("chat.read", { botId: MAIN, limit: 1 });
+    const turnId = busy.ok ? busy.result.running!.turnId : "";
+    expect(await conn.call("turn.stop", { botId: MAIN, turnId: "turn-gone", key: "e2e-stop-0001" })).toMatchObject({ ok: false, error: { code: "finished" } });
+    expect(await conn.call("turn.stop", { botId: MAIN, turnId, key: "e2e-stop-0002" })).toMatchObject({ ok: true });
+    await until(async () => { const read = await conn.call<RemoteChat>("chat.read", { botId: MAIN, limit: 1 }); return read.ok && read.result.running?.turnId !== turnId; }, { timeout: 30_000, every: 200, what: "the stopped turn over" });
 
     // A line the page holds comes back as its hash alone; without `have` (the old page) nothing changes shape.
     type Sent = { h?: string; same?: true; id?: string; state?: string | null };

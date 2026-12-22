@@ -66,7 +66,9 @@ export class FakeDaemon implements DaemonPort {
   }
   async bots() { await this.atGate(); return this.bots_; }
   async waiting() { return this.waiting_; }
-  async chat(botId: string): Promise<DaemonChat> { await this.atGate(); return { messages: this.chats.get(botId) ?? [], running: null, live: [] }; }
+  /** The turn under way per bot (`chat`'s `running`). */
+  running_ = new Map<string, DaemonChat["running"]>();
+  async chat(botId: string): Promise<DaemonChat> { await this.atGate(); return { messages: this.chats.get(botId) ?? [], running: this.running_.get(botId) ?? null, live: [] }; }
   /** Stored chart snapshots (html_render), by `renderKey(bot, line, id)`; what was asked for, in order. */
   renders = new Map<string, string>();
   renderReads: string[] = [];
@@ -88,6 +90,12 @@ export class FakeDaemon implements DaemonPort {
     this.peeks.push(botId);
     return (this.chats.get(botId) ?? []).filter((message) => ids.includes(message.id));
   }
+  /** Reads of last lines (`lastSaid`), in order. */
+  saidReads: string[] = [];
+  async lastSaid(botId: string): Promise<string | null> {
+    this.saidReads.push(botId);
+    return (this.chats.get(botId) ?? []).filter((message) => message.role === "user" || message.role === "bot").at(-1)?.text ?? null;
+  }
   async lastStep(botId: string, workerId: string): Promise<string | null> {
     this.stepReads.push(`${botId}/${workerId}`);
     return this.steps_.get(`${botId}/${workerId}`) ?? null;
@@ -106,10 +114,12 @@ export class FakeDaemon implements DaemonPort {
 
   private apply(action: RemoteAction, slot: string): void {
     if (action.op === "chat.send") { this.chats.set(action.botId, [...(this.chats.get(action.botId) ?? []), line(`u-${slot}`, action.text, { role: "user" })]); return; }
+    if (action.op === "turn.stop") { this.running_.delete(action.botId); return; }
     const found = this.chats.get(action.botId)?.find((message) => message.id === action.messageId);
     if (!found) return;
     if (action.op === "chat.choose") found.chosen = action.index;
-    else found.picks = action.picks.map((options) => ({ options, other: null, skipped: false }));
+    else if ("text" in action) found.answer = action.text;
+    else found.picks = action.picks.map((options, i) => ({ options, other: action.others?.[i] ?? null, skipped: false }));
   }
 
   /** Slots the outbox holds now (`holds`). */

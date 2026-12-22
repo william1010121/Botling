@@ -24,7 +24,7 @@ export type ConnState = "connecting" | "live" | "offline" | "revoked";
 export interface CallError { code: string; message: string }
 export type CallResult<T = unknown> = { ok: true; result: T } | { ok: false; error: CallError };
 
-const ACTIONS = new Set(["chat.send", "chat.choose", "chat.answer"]);
+const ACTIONS = new Set(["chat.send", "chat.choose", "chat.answer", "turn.stop"]);
 const BACKOFF_MS = [500, 1_000, 2_000, 5_000, 10_000];
 const CALL_TIMEOUT_MS = 30_000;
 // deniedMs: refusals count as a revocation only once they have gone on this long (a relay restart refuses for a moment).
@@ -114,6 +114,8 @@ export class HostConnection {
   private denied = 0;
   /** When the current run of refusals began (0: none). */
   private deniedSince = 0;
+  /** This connection was refused (a close without it, as with no network, is never counted toward a revocation). */
+  private refused = false;
   private stopped = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly outstanding = new Map<string, Outstanding>();
@@ -314,6 +316,7 @@ export class HostConnection {
     this.ws = ws;
     this.openedAt = this.heardAt = this.pingedAt = Date.now();
     this.joined = false;
+    this.refused = false;
     this.probeAt = 0;
     this.waitingSince = 0;
     this.hostFeatures = 0;
@@ -337,7 +340,7 @@ export class HostConnection {
       msg = JSON.parse(text) as typeof msg;
       if (msg.t === "joined") { this.joined = true; this.denied = 0; this.deniedSince = 0; return; }
       if (msg.t === "pong") return;
-      if (msg.t === "error") { if (msg.code === "denied") { this.denied++; if (!this.deniedSince) this.deniedSince = Date.now(); } return; }
+      if (msg.t === "error") { if (msg.code === "denied") { this.refused = true; this.denied++; if (!this.deniedSince) this.deniedSince = Date.now(); } return; }
       if (msg.t !== "d" || !msg.d) return;
       inner = JSON.parse(msg.d) as typeof inner;
     } catch { return; }
@@ -391,7 +394,7 @@ export class HostConnection {
     if (this.stopped) return;
     // At least three refusals in a row over at least `deniedMs`: the token is no longer on the host's list (revoked or
     // expired). Quick refusals alone (a relay that just restarted and has no allow list yet) only reconnect.
-    if (this.denied >= 3 && Date.now() - this.deniedSince >= this.timing.deniedMs) { this.revoke(); return; }
+    if (this.refused && this.denied >= 3 && Date.now() - this.deniedSince >= this.timing.deniedMs) { this.revoke(); return; }
     this.setState(this.attempt === 0 ? "connecting" : "offline");
     const delays = this.options.backoffMs ?? BACKOFF_MS;
     // Jittered (half to all of the step), so pages do not all come back at once after a relay restart.

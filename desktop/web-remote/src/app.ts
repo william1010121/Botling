@@ -20,7 +20,7 @@
 // its state and count, removal, adding one and the pasted link. Waiting: one card per question (the question, one button
 // per option, the recommended one marked); a tap picks, Send sends (a pick alone sends nothing); a bot's other questions
 // fold under "N more"; what is answered on the computer (approvals too) folds last. Chat: its home is the desktop's left
-// column (Main bot, Maintainer, Pinned, bots with questions or work, the rest folded as Idle, a search over all); a chat
+// column (Main bot, Maintainer, Pinned, bots with questions or work, the rest under Idle (which folds), a search over all); a chat
 // is the desktop's (40 px faces, --user-bubble), its head the bot with its state. Progress: bots with running or stuck
 // workers (or all), a row per worker with its last step, engine and time so far, finished ones folded. Tabs are icons
 // with counts. A host without the newer fields (question, options, pins, colours, engines, steps) still shows each part:
@@ -47,28 +47,35 @@
 // left unconfirmed is checked by receipt only. Only a definite outcome (done, failed, refused) settles an action.
 import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pairing, PairLink } from "./client";
 import { actionKey, parsePairLink } from "./client";
-import { morph, sync } from "./dom";
+import { ChatHistory, edgeSwipe, type Nav } from "./back";
+import { h, morph, svg, sync, type Child } from "./dom";
 import { face, inline } from "./face";
 import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
+import { rowTime } from "./list";
+import type { OfflineCache, Stored } from "./offline";
+import { QuestionSheet, type SheetAnswer } from "./sheet";
 import type { PageStore, Unconfirmed } from "./store";
+import { WorkPill, type Work } from "./work";
 
 // The host's views (copies of desktop/src/remote/wire.ts's, kept here so the page bundles nothing of the desktop app).
 // The newer fields are optional here: an older host agent does not send them.
 export interface RemoteWorker { id: string; title: string; status: string; startedAt: number; endedAt: number | null; waiting: string | null; engine?: string | null; step?: string | null }
 export interface RemoteBot {
   id: string; name: string; role: string; avatar: string; parent: string | null; phase: string; working: boolean; unread: number; approvals?: number; problem: string | null; job: string | null; doing: string | null; workers: RemoteWorker[];
-  pinned?: boolean; color?: string | null; maintainer?: boolean; lastAt?: string | null;
+  pinned?: boolean; color?: string | null; maintainer?: boolean; lastAt?: string | null; last?: string;
 }
 export interface RemoteWaiting { botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean; question?: string; choices?: RemoteChoice[]; questions?: Array<{ question: string; options: RemoteChoice[] }> }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
 export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; renders?: RenderRef[] }
-export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; running: { turnId: string; replyId: string; steps: string[] } | null }
+export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
 /** A bot list or chat as the host answered it: an entry may be only the hash of one the page holds. */
 type Same = { h: string; same?: true };
 interface Receipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: { code: string; message: string } }
 
 export interface AppDeps {
   store: PageStore;
+  /** The bot lists and chats kept in this browser (offline.ts); none: memory only. */
+  offline?: OfflineCache;
   /** The relay's WebSocket address (same origin as the page). */
   url: string;
   connect(pairing: Pairing, options: HostConnectionOptions): HostConnection;
@@ -92,6 +99,10 @@ export interface AppDeps {
   /** The visual viewport to follow (default `window.visualViewport`; null: none) and the frame scheduler. */
   viewport?: ViewportLike | null;
   frame?: (run: () => void) => void;
+  /** The browser's history (the system's back closes a chat on a phone). */
+  nav?: Nav;
+  /** Opened from the Home Screen: no back gesture of the system, so the page's edge swipe. */
+  standalone?: boolean;
 }
 
 /** What the page reads of `window.visualViewport`. */
@@ -128,7 +139,12 @@ const FIRST_LINES = 15;
 /** The visual viewport this much shorter than the page: an on-screen keyboard (a toolbar alone is less). */
 const KEYBOARD_MIN = 150;
 
-interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean }
+interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; features: number; listAt?: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean;
+  /** The list on screen is the one kept from before (no read has come yet): nothing in it can be acted on. */
+  stored?: boolean;
+  /** The bot ids of the last whole list read (a bot not in it keeps no chat). */
+  listed?: ReadonlySet<string>;
+}
 type Tab = "waiting" | "chat" | "progress";
 
 const zh = typeof navigator !== "undefined" && /^zh/i.test(navigator.language);
@@ -153,6 +169,8 @@ const T = zh ? {
   filterRunning: "執行中", filterAll: "全部", finished: (n: number, last: string) => `已完成 ${n} 個 · 最近：${last}`, waitingOn: "等待：",
   hostSub: (state: string, n: number) => `${state} · ${n} 個 bot`, yourPick: "等你選", single: "單選", nothingRunning: "沒有 worker 在跑", openChat: "打開對話",
   minutes: (m: number) => `${m} 分`, hours: (h: number, m: number) => m ? `${h} 小時 ${m} 分` : `${h} 小時`, ago: (n: number, unit: "m" | "h" | "d") => `${n} ${unit === "m" ? "分鐘" : unit === "h" ? "小時" : "天"}前`, justNow: "剛剛",
+  stop: "停止", stopping: "停止中…", stopQueued: "連上後停止", alreadyDone: "這則回覆已經完成了", alreadyAnswered: "這題已經回答過了", stopExpired: "停止指令等太久沒送出，已取消", sendWhenLive: "連上後送出",
+  reconnecting: (at: string) => at ? `重新連線中 · ${at} 的內容` : "重新連線中", other: "其他…", collapse: "收合", nextQuestion: "下一題", sheetOffline: "目前離線，連上後才能送出",
   removeAsk: (name: string, drafts: number, pending: number) => `從這台裝置移除「${name}」？會一併刪除這台裝置上該主機的 ${drafts} 份草稿與 ${pending} 筆未確認動作。主機那邊的配對要在主機上撤銷。`,
 } : {
   waiting: "Waiting", chat: "Chat", progress: "Progress", live: "Connected", connecting: "Connecting", offline: "Offline", revoked: "Revoked",
@@ -175,6 +193,8 @@ const T = zh ? {
   filterRunning: "Running", filterAll: "All", finished: (n: number, last: string) => `${n} finished · latest: ${last}`, waitingOn: "Waiting: ",
   hostSub: (state: string, n: number) => `${state} · ${n} bots`, yourPick: "Your pick", single: "Single choice", nothingRunning: "No worker is running", openChat: "Open the chat",
   minutes: (m: number) => `${m}m`, hours: (h: number, m: number) => m ? `${h}h ${m}m` : `${h}h`, ago: (n: number, unit: "m" | "h" | "d") => `${n}${unit} ago`, justNow: "just now",
+  stop: "Stop", stopping: "Stopping…", stopQueued: "Stops when connected", alreadyDone: "That reply had already finished", alreadyAnswered: "That question had already been answered", stopExpired: "A stop waited too long to be sent and was dropped", sendWhenLive: "Sends when connected",
+  reconnecting: (at: string) => at ? `Reconnecting · as of ${at}` : "Reconnecting", other: "Other…", collapse: "Collapse", nextQuestion: "Next", sheetOffline: "Offline: send once connected",
   removeAsk: (name: string, drafts: number, pending: number) => `Remove "${name}" from this device? Its ${drafts} draft(s) and ${pending} unconfirmed action(s) on this device go too. Revoke the pairing on the host itself.`,
 };
 
@@ -210,6 +230,7 @@ const ICON = {
   cross: "M6 6l12 12M18 6 6 18",
   clock: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8v4.5l3 2",
   alert: "M12 4 2.8 19.5h18.4zM12 10v4M12 17v.1",
+  noNet: "M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5-2.7M19 13a10 10 0 0 0-2-1.500M2 9.500a15 15 0 0 1 4-2.600M22 9.500A15 15 0 0 0 11 5.100M12 20h.01",
   again: "M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5",
 };
 
@@ -219,31 +240,6 @@ const ENGINES: Record<string, { name: string; color: string; d: string; circle?:
   codex: { name: "Codex", color: "#6E9BFF", d: "M5.5 8h5", circle: true },
   agy: { name: "Antigravity", color: "#8B7CF6", d: "M8 2.2 13.8 13H2.2Z" },
 };
-
-function svg(path: string, label: string): SVGSVGElement {
-  const ns = "http://www.w3.org/2000/svg";
-  const el = document.createElementNS(ns, "svg");
-  el.setAttribute("viewBox", "0 0 24 24");
-  el.setAttribute("aria-hidden", "true");
-  el.classList.add("icon");
-  const p = document.createElementNS(ns, "path");
-  p.setAttribute("d", path);
-  el.append(p);
-  el.dataset.label = label;
-  return el;
-}
-
-type Child = Node | string | null | undefined | false;
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string | boolean | ((event: Event) => void)> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  for (const [name, value] of Object.entries(attrs)) {
-    if (typeof value === "function") el.addEventListener(name.slice(2), value);
-    else if (value === true) el.setAttribute(name, "");
-    else if (value !== false) el.setAttribute(name, value);
-  }
-  for (const child of children) if (child !== null && child !== undefined && child !== false) el.append(child);
-  return el;
-}
 
 export class RemoteApp {
   readonly hosts = new Map<string, HostState>();
@@ -299,6 +295,8 @@ export class RemoteApp {
   /** Chats' lines last read, by host/bot (newest last), and each host's bot list entries by their hash. */
   private readonly chats = new Map<string, RemoteChat>();
   private readonly entries = new Map<string, Map<string, unknown>>();
+  /** Chats (host/bot) shown from what was kept, not read since: their stop and questions cannot be acted on. */
+  private readonly stored = new Set<string>();
   /** Messages taken or refused that are still shown, the chats (host/bot) whose messages are going out, their retries. */
   private echoes: Echo[] = [];
   private readonly pumping = new Set<string>();
@@ -308,6 +306,16 @@ export class RemoteApp {
   /** The chat's own lines each message was written after, so its own line is told from an older one like it. */
   private readonly before = new Map<string, Set<string>>();
   private readSeq = 0;
+  /** When each chat (host/bot) was last read, to say how old what shows is. */
+  private readonly readAt = new Map<string, number>();
+  /** Turns (host/bot/turn) a stop was taken for: "stopping" until a read shows the turn over. */
+  private readonly stopped = new Set<string>();
+  /** When a turn (host/bot/turn) was first seen, for a host that does not say when it began. */
+  private readonly seenAt = new Map<string, number>();
+  private readonly stopPumps = new Set<string>();
+  private readonly stopRetries = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The lines the user has had at the bottom of the chat, to count what came while reading further back. */
+  private had = new Set<string>();
   private paintQueued = false;
   /** Charts in bot lines (render-card.ts): read when near the chat's visible part, shown in sandboxed frames. */
   private readonly cards: RenderCards;
@@ -321,7 +329,11 @@ export class RemoteApp {
   private readonly searchInput: HTMLInputElement;
   private readonly searchBox: HTMLElement;
   private readonly botRows: HTMLElement;
+  private readonly work: WorkPill;
+  private readonly sheet: QuestionSheet;
+  private readonly history: ChatHistory;
   private readonly el: {
+    strip: HTMLElement;
     app: HTMLElement; header: HTMLElement; side: HTMLElement; main: HTMLElement; tabs: HTMLElement;
     pair: HTMLElement; notice: HTMLElement; unconfirmed: HTMLElement; empty: HTMLElement; search: HTMLElement;
     panes: Record<Tab, HTMLElement>; pick: HTMLElement; lines: HTMLElement; composerBox: HTMLElement; jump: HTMLButtonElement;
@@ -346,13 +358,17 @@ export class RemoteApp {
     const panes = { waiting: h("section", { class: "pane pane-waiting" }), chat: h("section", { class: "pane pane-chat" }), progress: h("section", { class: "pane pane-progress" }) };
     const pick = h("div", { class: "pick" });
     const lines = h("div", { class: "lines" });
-    const jump = h("button", { class: "jump", title: T.latest, "aria-label": T.latest, onclick: () => this.toLatest() }, svg(ICON.down, T.latest));
+    const jump = h("button", { class: "jump", title: T.latest, "aria-label": T.latest, onclick: () => this.toLatest() }, svg(ICON.down, T.latest), h("span", { class: "badge jump-count" }));
     jump.addEventListener("pointerdown", (event) => event.preventDefault());
     jump.hidden = true;
-    const composerBox = h("div", { class: "composer" }, jump, send);
+    this.work = new WorkPill(T, () => this.now(), () => { void this.stop(); });
+    this.sheet = new QuestionSheet({ other: T.other, send: T.send, next: T.nextQuestion, collapse: T.collapse, recommended: T.recommended, offline: T.sheetOffline, sending: T.sending },
+      (lineId, answer) => this.answerSheet(lineId, answer), () => this.render(), (words) => this.wordsBack(words));
+    const composerBox = h("div", { class: "composer" }, this.work.el, jump, send);
     panes.chat.append(pick, lines, composerBox);
     const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot"), search = slot("search-slot");
-    const main = h("main", { class: "main" }, pair, notice, unconfirmed, empty, search, panes.waiting, panes.chat, panes.progress);
+    const strip = slot("strip-slot");
+    const main = h("main", { class: "main" }, strip, pair, notice, unconfirmed, empty, search, panes.waiting, panes.chat, panes.progress);
     const lifted = (event: Event) => { this.touching = ((event as TouchEvent).touches?.length ?? 0) > 0; };
     main.addEventListener("touchstart", (event) => {
       this.touching = true;
@@ -368,9 +384,11 @@ export class RemoteApp {
     // The host menu and its dimmer stay outside the header (redrawn on every update), so the paste field in it keeps its focus.
     const menu = h("div", { class: "host-menu", role: "menu", "aria-label": T.hosts }, menuHosts, menuPair);
     const dim = h("div", { class: "menu-dim", onclick: () => { this.menuOpen = false; this.adding = false; this.render(); } });
-    const app = h("div", { class: "app tab-waiting" }, header, side, main, tabs, dim, menu);
+    const app = h("div", { class: "app tab-waiting" }, header, side, main, tabs, this.sheet.dim, this.sheet.el, dim, menu);
     main.addEventListener("scroll", () => this.syncJump(), { passive: true });
-    this.el = { app, header, side, main, tabs, pair, notice, unconfirmed, empty, search, panes, pick, lines, composerBox, jump, menu, menuHosts, menuPair, dim };
+    this.history = new ChatHistory(deps.nav ?? null, () => this.closeChat());
+    if (deps.standalone) edgeSwipe(app, main, () => this.tab === "chat" && this.botId !== null && !this.wide() && !this.sheet.isOpen, () => this.closeChat());
+    this.el = { strip, app, header, side, main, tabs, pair, notice, unconfirmed, empty, search, panes, pick, lines, composerBox, jump, menu, menuHosts, menuPair, dim };
     // A chart that grows once loaded (its own height) pushes the chat's end down: a chat that was at its end stays there,
     // as for a new line (not under a finger; iOS has no scroll anchoring to do it).
     this.cards = new RenderCards(() => main, (resize) => {
@@ -388,6 +406,7 @@ export class RemoteApp {
     for (const pairing of deps.store.pairings()) this.addHost(pairing);
     this.hostId = this.hosts.keys().next().value ?? null;
     this.render();
+    void this.showKept();
     const viewport = deps.viewport !== undefined ? deps.viewport : typeof window !== "undefined" ? window.visualViewport ?? null : null;
     if (viewport) {
       const changed = () => this.viewportChanged(viewport);
@@ -429,7 +448,7 @@ export class RemoteApp {
     this.hosts.get(pairing.hostId)?.conn.stop();
     this.disarmSync(pairing.hostId);
     this.entries.delete(pairing.hostId);
-    const host: HostState = { pairing, state: "connecting", shown: "connecting", note: null, bots: [], waiting: [], loaded: false, conn: null as unknown as HostConnection };
+    const host: HostState = { pairing, state: "connecting", shown: "connecting", note: null, features: 0, bots: [], waiting: [], loaded: false, conn: null as unknown as HostConnection };
     host.conn = this.deps.connect(pairing, {
       url: this.deps.url,
       onState: (state) => {
@@ -437,10 +456,12 @@ export class RemoteApp {
         this.noteState(host);
         if (state === "revoked") {
           this.forgetChats(pairing.hostId);
+          void this.deps.offline?.purge(pairing, "revoked");
+          host.bots = []; host.waiting = []; host.loaded = host.stored = false;
           if (this.hostId === pairing.hostId) this.chat = null;
           this.say(`${pairing.hostName}: ${T.revoked}`, null);
         }
-        if (state === "live") { this.armSync(host); this.wake(pairing.hostId); }
+        if (state === "live") { void this.deps.offline?.revive(pairing); host.features = host.conn.features ?? 0; this.armSync(host); this.wake(pairing.hostId); }
         else if (this.hosts.get(pairing.hostId) === host) { this.disarmSync(pairing.hostId); this.disarmChat(pairing.hostId); }
         this.render();
       },
@@ -476,6 +497,38 @@ export class RemoteApp {
     for (const hostId of [...this.syncTimers.keys()]) this.disarmSync(hostId);
     this.disarmChat();
     this.syncWatch();
+    void this.deps.offline?.flush();
+  }
+
+  /** What was kept of each host, shown until it is read: never over anything a host has said since the page opened. */
+  private async showKept(): Promise<void> {
+    if (!this.deps.offline) return;
+    let kept: Map<string, Stored>;
+    try { kept = await this.deps.offline.load([...this.hosts.values()].map((host) => host.pairing)); } catch { return; }
+    for (const [hostId, stored] of kept) {
+      const host = this.hosts.get(hostId);
+      if (!host || host.state === "revoked" || host.pairing.deviceId !== stored.device) continue;
+      if (stored.list && host.listAt === undefined) {
+        const bots = stored.list.bots as unknown as Array<RemoteBot & Same>;
+        const waiting = stored.list.waiting as unknown as Array<RemoteWaiting & Same>;
+        this.entries.set(hostId, new Map<string, unknown>([...bots, ...waiting].filter((item) => item.h).map((item) => [item.h, item])));
+        // Nothing of it is shown as going on now.
+        host.bots = bots.map((bot) => ({ ...bot, working: false, doing: null, job: null, workers: [] }));
+        host.waiting = waiting;
+        host.cut = stored.list.cut;
+        host.listAt = stored.list.at;
+        host.loaded = host.stored = true;
+      }
+      for (const { botId, at, chat } of stored.chats) {
+        const key = `${hostId}/${botId}`;
+        if (this.chats.has(key) || (host.listed && !host.listed.has(botId))) continue;
+        this.keepChat(key, chat as unknown as RemoteChat);
+        this.stored.add(key);
+        this.readAt.set(key, at);
+      }
+    }
+    if (this.botId && !this.chat) this.chat = this.chats.get(`${this.hostId}/${this.botId}`) ?? null;
+    this.render();
   }
 
   /** The dot and the words for a host's connection follow it at once when live, else only after `NOTE_MS`. */
@@ -526,7 +579,12 @@ export class RemoteApp {
 
   private toLatest(): void {
     this.el.main.scrollTop = this.el.main.scrollHeight;
+    this.hadAll();
     this.syncJump();
+  }
+
+  private hadAll(): void {
+    for (const line of this.chat?.lines ?? []) this.had.add(line.id);
   }
 
   /** The jump button shows while a chat is read further back; it is marked when something new came meanwhile. */
@@ -534,8 +592,14 @@ export class RemoteApp {
     const jump = this.el.jump;
     const away = this.tab === "chat" && this.botId !== null && !this.nearBottom();
     jump.hidden = !away;
-    if (!away) jump.classList.remove("new");
+    if (!away) { this.hadAll(); jump.classList.remove("new"); }
     else if (news) jump.classList.add("new");
+    const count = away ? (this.chat?.lines ?? []).filter((line) => line.role !== "user" && !this.had.has(line.id)).length : 0;
+    const badge = jump.querySelector<HTMLElement>(".jump-count")!;
+    badge.hidden = count === 0;
+    const words = count > 99 ? "99+" : String(count);
+    if (badge.textContent !== words) badge.textContent = words;
+    jump.setAttribute("aria-label", count ? `${T.latest} ${count}` : T.latest);
   }
 
   private visible(): boolean {
@@ -601,6 +665,9 @@ export class RemoteApp {
     this.syncTimers.delete(hostId);
   }
 
+  /** A reload now would lose something: a pairing under way or words held in memory only (update.ts). */
+  get unsaved(): boolean { return this.pairBusy || this.pairLink !== null || this.pairPaste.value.trim() !== "" || this.sheet.holdsWords || !!this.composer?.restores.length; }
+
   get current(): HostState | null { return this.hostId ? this.hosts.get(this.hostId) ?? null : null; }
 
   private say(text: string, hostId: string | null): void { this.notice = { text, hostId }; }
@@ -628,6 +695,7 @@ export class RemoteApp {
         if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
         state.at = this.now();
         const held = this.entries.get(hostId) ?? new Map<string, unknown>();
+        const asked = this.now();
         const list = await host.conn.call<{ bots: Array<RemoteBot & Same>; waiting: Array<RemoteWaiting & Same>; cut?: boolean }>("bots.list", (host.conn.features ?? 0) >= 1 ? { have: [...held.keys()] } : {});
         ok = list.ok;
         if (list.ok && this.hosts.get(hostId) === host) {
@@ -636,10 +704,15 @@ export class RemoteApp {
           const waiting = filled<RemoteWaiting>(list.result.waiting, held, next);
           if (!bots || !waiting) { this.entries.delete(hostId); state.again = true; continue; }
           this.entries.set(hostId, next);
+          host.listAt = this.now();
           host.bots = bots;
           host.waiting = waiting;
           host.cut = list.result.cut === true;
           host.loaded = true;
+          host.stored = false;
+          host.listed = host.cut ? undefined : new Set(bots.map((bot) => bot.id));
+          this.dropUnseen(hostId, host.listed);
+          this.deps.offline?.list(host.pairing, bots, waiting, host.cut, asked);
           // A sent decision is said on its card while the question still waits; once it is gone, so is the note.
           const open = new Set(host.waiting.map((item) => `${hostId}/${item.botId}/${item.messageId}`));
           for (const key of [...this.sent.keys()]) if (key.startsWith(`${hostId}/`) && !open.has(key)) this.sent.delete(key);
@@ -704,10 +777,13 @@ export class RemoteApp {
         const seq = ++this.readSeq;
         const read: CallResult<RemoteChat> = await host.conn.call<RemoteChat>("chat.read", { botId, limit: short ? FIRST_LINES : this.focus ? 80 : 60, ...(deltas ? { have: [...held.keys()] } : {}) });
         const fresh = read.ok && read.result.botId === botId;
-        if (read.ok && fresh && this.hosts.get(host.pairing.hostId) === host && host.state !== "revoked") {
+        if (read.ok && fresh && this.hosts.get(host.pairing.hostId) === host && host.state !== "revoked" && (!host.listed || host.listed.has(botId))) {
           const lines = filled<RemoteLine>(read.result.lines as Array<RemoteLine & Same>, held);
           if (!lines) { this.chats.delete(key); state.again = true; continue; }
           this.keepChat(key, this.merged(this.chats.get(key), { ...read.result, lines }));
+          this.readAt.set(key, this.now());
+          this.stored.delete(key);
+          this.deps.offline?.chat(host.pairing, this.chats.get(key)!, state.at);
           // A message taken before this read was asked has its line in it now.
           this.echoes = this.echoes.filter((echo) => !(echo.state === "sent" && echo.hostId === host.pairing.hostId && echo.botId === botId && echo.after < seq));
           if (short) { state.again = true; state.urgent = true; }
@@ -741,8 +817,21 @@ export class RemoteApp {
     return next;
   }
 
+  /** Bots no longer in this device's scope: their chats leave the page (offline.ts drops the kept copies). */
+  private dropUnseen(hostId: string, listed: ReadonlySet<string> | undefined): void {
+    if (!listed) return;
+    for (const key of [...this.chats.keys()]) {
+      if (!key.startsWith(`${hostId}/`) || listed.has(key.slice(hostId.length + 1))) continue;
+      this.chats.delete(key);
+      this.stored.delete(key);
+      this.readAt.delete(key);
+      if (key === `${this.hostId}/${this.botId}`) this.chat = null;
+    }
+  }
+
   private forgetChats(hostId: string): void {
     for (const key of [...this.chats.keys()]) if (key.startsWith(`${hostId}/`)) this.chats.delete(key);
+    for (const key of [...this.stored]) if (key.startsWith(`${hostId}/`)) this.stored.delete(key);
     this.entries.delete(hostId);
     this.echoes = this.echoes.filter((echo) => echo.hostId !== hostId);
   }
@@ -779,6 +868,7 @@ export class RemoteApp {
     this.menuOpen = false;
     if (this.hostId === hostId) { this.render(); return; }
     this.hostId = hostId;
+    this.history.closed();
     this.botId = null;
     this.chat = null;
     this.focus = null;
@@ -790,16 +880,19 @@ export class RemoteApp {
   }
 
   openChat(botId: string, focus: string | null = null): void {
-    if (this.botId !== botId) this.shownChat = null;
+    if (this.botId !== botId) { this.shownChat = null; this.had.clear(); }
+    if (!this.wide()) this.history.opened();
     this.botId = botId;
     this.focus = focus;
     this.tab = "chat";
     // The lines last seen show at once; a jump to a question not among them waits for a fresh read.
     const seen = this.hostId ? this.chats.get(`${this.hostId}/${botId}`) : undefined;
     this.chat = seen && (!focus || seen.lines.some((line) => line.id === focus)) ? seen : null;
+    if (seen && this.current) this.deps.offline?.viewed(this.current.pairing, botId, this.now());
     this.leaveReads();
     this.render();
     this.syncWatch();
+    if (focus) this.sheet.open(focus);
     void this.read(true);
   }
 
@@ -811,6 +904,7 @@ export class RemoteApp {
 
   /** Back to the bot list (phone). */
   closeChat(): void {
+    this.history.closed();
     this.botId = null;
     this.chat = null;
     this.focus = null;
@@ -930,6 +1024,7 @@ export class RemoteApp {
       const host = this.hosts.get(hostId);
       if (!host) return;
       for (const item of this.deps.store.unconfirmed()) if (item.hostId === hostId && item.op === "chat.send") void this.pump(host, item.botId);
+      void this.pumpStops(host);
     });
   }
 
@@ -1018,20 +1113,20 @@ export class RemoteApp {
 
   async choose(line: RemoteLine, index: number): Promise<void> {
     const host = this.current;
-    if (host && this.botId) await this.decide(host, this.botId, line.id, line.text, "chat.choose", { index });
+    if (host && this.botId && !this.kept()) await this.decide(host, this.botId, line.id, line.text, "chat.choose", { index });
   }
 
   async answer(line: RemoteLine): Promise<void> {
     const picks = this.picks.get(this.lineKey(line.id)) ?? [];
     if (!line.questions || picks.length !== line.questions.length || picks.some((pick) => pick < 0)) return;
     const host = this.current;
-    if (host && this.botId) await this.decide(host, this.botId, line.id, line.text, "chat.answer", { picks });
+    if (host && this.botId && !this.kept()) await this.decide(host, this.botId, line.id, line.text, "chat.answer", { picks });
   }
 
   /** Sends a waiting card's picks (any host's): its option, or one option per question of its group. */
   async answerWaiting(hostId: string, item: RemoteWaiting): Promise<void> {
     const host = this.hosts.get(hostId);
-    if (!host || item.messageId === null || !item.answerable) return;
+    if (!host || host.stored || item.messageId === null || !item.answerable) return;
     const picks = this.picks.get(`${hostId}/${item.botId}/${item.messageId}`) ?? [];
     const text = item.question ?? item.text;
     if (item.choices) {
@@ -1043,24 +1138,43 @@ export class RemoteApp {
     }
   }
 
-  private async decide(host: HostState, botId: string, messageId: string, text: string, op: "chat.choose" | "chat.answer", args: { index: number } | { picks: number[] }): Promise<void> {
-    if (host.state !== "live") { this.say(T.offlineDraft, host.pairing.hostId); this.render(); return; }
+  /** The sheet's answer: a button, the user's own words, or one of either per question of a group. */
+  private async answerSheet(lineId: string, answer: SheetAnswer): Promise<boolean> {
+    const host = this.current;
+    const botId = this.botId;
+    const line = this.chat?.lines.find((item) => item.id === lineId);
+    if (!host || !botId || !line || this.kept()) return false;
+    const words = answer.others[0] ?? "";
+    if (line.choices) {
+      return words ? this.decide(host, botId, lineId, line.text, "chat.answer", { text: words })
+        : this.decide(host, botId, lineId, line.text, "chat.choose", { index: answer.picks[0]! });
+    }
+    return this.decide(host, botId, lineId, line.text, "chat.answer", { picks: answer.picks.map((pick, i) => answer.others[i] ? { other: answer.others[i]! } : pick) });
+  }
+
+  private async decide(host: HostState, botId: string, messageId: string, text: string, op: "chat.choose" | "chat.answer", args: { index: number } | { text: string } | { picks: Array<number | { other: string }> }): Promise<boolean> {
+    if (host.state !== "live") { this.say(T.offlineDraft, host.pairing.hostId); this.render(); return false; }
     const lineKey = `${host.pairing.hostId}/${botId}/${messageId}`;
     // One decision per line from this tab (a double tap does nothing), and none while one is unconfirmed.
-    if (this.deciding.has(lineKey) || this.deps.store.unconfirmed().some((x) => x.hostId === host.pairing.hostId && x.botId === botId && x.messageId === messageId)) return;
+    if (this.deciding.has(lineKey) || this.deps.store.unconfirmed().some((x) => x.hostId === host.pairing.hostId && x.botId === botId && x.messageId === messageId)) return false;
     this.deciding.add(lineKey);
     const key = actionKey();
     this.deps.store.addUnconfirmed({ key, hostId: host.pairing.hostId, botId, op, text: text.slice(0, 80), at: this.now(), messageId });
     this.render();
     try {
       const done = await this.run(host, key, () => host.conn.call<Receipt>(op, { botId, messageId, key, ...args }));
-      if (done && this.hosts.get(host.pairing.hostId) === host) this.sent.set(lineKey, "picks" in args ? args.picks : [args.index]);
+      // Words are no button: the card shows none picked.
+      if (done && this.hosts.get(host.pairing.hostId) === host) this.sent.set(lineKey, "picks" in args ? args.picks.map((pick) => typeof pick === "number" ? pick : -1) : "index" in args ? [args.index] : [-1]);
+      return done;
     } finally {
       this.deciding.delete(lineKey);
       this.picks.delete(lineKey);
       this.render();
     }
   }
+
+  /** The open chat is the kept copy, not read since the page opened. */
+  private kept(): boolean { return this.stored.has(`${this.hostId}/${this.botId}`); }
 
   /** A tap on an option: picked (for its question), nothing sent; Send sends the picks. */
   private pick(lineKey: string, question: number, option: number, count: number): void {
@@ -1087,10 +1201,78 @@ export class RemoteApp {
     this.render();
   }
 
+  /** The stop of a turn not finished with yet, if any. */
+  private stopOf(hostId: string, botId: string, turnId: string): Unconfirmed | undefined {
+    return this.deps.store.unconfirmed().find((x) => x.op === "turn.stop" && x.hostId === hostId && x.botId === botId && x.turnId === turnId);
+  }
+
+  /** Stops the reply on screen: that turn only, now or once connected. */
+  async stop(): Promise<void> {
+    const host = this.current;
+    const botId = this.botId;
+    const turnId = this.chat?.botId === botId ? this.chat?.running?.turnId : undefined;
+    if (!host || !botId || !turnId || host.features < 2 || this.stopOf(host.pairing.hostId, botId, turnId)) return;
+    this.deps.store.addUnconfirmed({ key: actionKey(), hostId: host.pairing.hostId, botId, op: "turn.stop", text: "", turnId, at: this.now(), queued: true });
+    this.render();
+    await this.pumpStops(host);
+  }
+
+  /**
+   * Sends this host's waiting stops. One that went out unanswered is asked about, and sent again under its key if the
+   * host never had it: it names its turn, so it can never stop a later reply.
+   */
+  private async pumpStops(host: HostState): Promise<void> {
+    const hostId = host.pairing.hostId;
+    if (this.stopPumps.has(hostId)) return;
+    this.stopPumps.add(hostId);
+    const store = this.deps.store;
+    let again = false;
+    try {
+      for (const item of store.unconfirmed().filter((x) => x.hostId === hostId && x.op === "turn.stop")) {
+        if (this.now() - item.at > SEND_AGE_MS) { if (await store.settle(item.key)) this.say(T.stopExpired, hostId); continue; }
+        if (this.hosts.get(hostId) !== host || host.state !== "live") break;
+        if (!item.queued) {
+          const answer = await host.conn.call<Receipt>("receipt", { key: item.key });
+          if (!answer.ok || answer.result.state === "pending") { again = true; continue; }
+          if (answer.result.state !== "unknown") { await this.settleAction(host, item.key, answer); continue; }
+        }
+        if (host.state !== "live" || !await store.markSent(item.key)) continue;
+        await this.run(host, item.key, () => host.conn.call<Receipt>("turn.stop", { botId: item.botId, turnId: item.turnId, key: item.key }));
+        if (store.unconfirmed().some((x) => x.key === item.key)) again = true;
+      }
+    } finally {
+      this.stopPumps.delete(hostId);
+    }
+    if (again && !this.stopRetries.has(hostId)) {
+      this.stopRetries.set(hostId, setTimeout(() => { this.stopRetries.delete(hostId); if (this.hosts.get(hostId) === host) void this.pumpStops(host); }, SEND_RETRY_MS * 2));
+    }
+    this.render();
+  }
+
+  /** A stop's answer: taken, or the reply had finished (said quietly), or refused; else it is still on its way. */
+  private async settleStop(host: HostState, item: Unconfirmed, result: CallResult<Receipt>): Promise<boolean> {
+    const store = this.deps.store;
+    const hostId = host.pairing.hostId;
+    const error = result.ok ? result.result.state === "failed" ? result.result.error : undefined : result.error;
+    let done = false;
+    if (result.ok && result.result.state === "done") {
+      this.stopped.add(`${hostId}/${item.botId}/${item.turnId}`);
+      done = await store.settle(item.key);
+    } else if (!result.ok && result.error.code === "offline") await store.markQueued(item.key);
+    else if (error && !(!result.ok && ["unconfirmed", "timeout", "busy"].includes(error.code))) {
+      if (await store.settle(item.key)) this.say(error.code === "finished" ? T.alreadyDone : `${T.failed}: ${errorText(error)}`, hostId);
+    }
+    this.render();
+    void this.loadHost(host);
+    if (hostId === this.hostId) void this.readChat();
+    return done;
+  }
+
   private async settleAction(host: HostState, key: string, result: CallResult<Receipt>): Promise<boolean> {
     const store = this.deps.store;
     const hostId = host.pairing.hostId;
     const item = store.unconfirmed().find((x) => x.key === key);
+    if (item?.op === "turn.stop") return this.settleStop(host, item, result);
     const message = item?.op === "chat.send" ? item : null;
     const done = result.ok && result.result.state === "done";
     const failed = async (error: { code: string; message: string } | undefined, words: string) => {
@@ -1101,6 +1283,7 @@ export class RemoteApp {
     if (result.ok) {
       const receipt = result.result;
       if (receipt.state === "done") {
+        this.decided(item);
         if (await store.settle(key) && message) this.echoes.push({ key, hostId, botId: message.botId, text: message.text, state: "sent", after: this.readSeq });
       } else if (receipt.state === "failed") await failed(receipt.error, `${T.failed}: ${errorText(receipt.error)}`);
       else if (receipt.state === "unknown" && !message) await store.markUnknown(key);
@@ -1163,12 +1346,12 @@ export class RemoteApp {
     this.checking.add(hostId);
     let unknown = false;
     try {
-      for (const item of this.deps.store.unconfirmed().filter((x) => x.hostId === hostId && x.op !== "chat.send" && !this.inFlight.has(x.key))) {
+      for (const item of this.deps.store.unconfirmed().filter((x) => x.hostId === hostId && x.op !== "chat.send" && x.op !== "turn.stop" && !this.inFlight.has(x.key))) {
         const answer = await host.conn.call<Receipt>("receipt", { key: item.key });
         if (!answer.ok || this.inFlight.has(item.key)) continue;
         const state = answer.result.state;
         const error = answer.result.error;
-        if (state === "done") await this.deps.store.settle(item.key);
+        if (state === "done") { this.decided(item); await this.deps.store.settle(item.key); }
         else if (state === "failed") { if (await this.deps.store.settle(item.key, (taken) => this.restore(taken))) this.say(`${T.failed}: ${errorText(error)}`, hostId); }
         else if (state === "unknown") { await this.deps.store.markUnknown(item.key); unknown = true; }
       }
@@ -1192,6 +1375,8 @@ export class RemoteApp {
     this.render();
     try {
       const pairing = await this.deps.pair(this.deps.url, this.pairLink, name);
+      const replaced = this.hosts.get(pairing.hostId)?.pairing;
+      if (replaced && replaced.deviceId !== pairing.deviceId) { void this.deps.offline?.purge(replaced, "removed"); this.forgetChats(pairing.hostId); }
       this.deps.store.savePairing(pairing);
       this.pairLink = null;
       this.pairPaste.value = "";
@@ -1221,6 +1406,8 @@ export class RemoteApp {
   }
 
   removeHost(hostId: string): void {
+    const gone = this.hosts.get(hostId)?.pairing;
+    if (gone) void this.deps.offline?.purge(gone, "removed");
     this.hosts.get(hostId)?.conn.stop();
     this.disarmSync(hostId);
     this.hosts.delete(hostId);
@@ -1247,7 +1434,10 @@ export class RemoteApp {
     const host = this.current;
     this.syncComposer();
     const chatOpen = this.tab === "chat" && host !== null && this.botId !== null;
-    this.el.app.className = `app tab-${this.tab}${chatOpen ? " chat-open" : ""}`;
+    // Not `classList`: `kb` is the viewport's.
+    this.el.app.className = `app tab-${this.tab}${chatOpen ? " chat-open" : ""}${this.el.app.classList.contains("kb") ? " kb" : ""}`;
+    this.syncSheet(chatOpen ? host : null);
+    this.renderStrip(host, chatOpen);
     sync(this.el.header, chatOpen && host ? this.chatHeader(host) : this.hostHeader(host));
     this.renderMenu();
     this.placeBots(host);
@@ -1261,6 +1451,70 @@ export class RemoteApp {
     else if (this.tab === "chat") this.renderChat(host);
     else sync(this.el.panes.progress, host ? this.progressView(host) : []);
     this.syncJump();
+  }
+
+  /** A host not connected, or content kept from before: what shows stays readable, with how old it is. */
+  private renderStrip(host: HostState | null, chatOpen: boolean): void {
+    const down = host !== null && (host.shown === "connecting" || host.shown === "offline") && host.loaded;
+    const kept = host !== null && host.state !== "revoked" && (chatOpen ? this.kept() : host.stored === true);
+    const at = down || kept ? chatOpen ? this.readAt.get(`${host!.pairing.hostId}/${this.botId}`) : host!.listAt : undefined;
+    const when = at === undefined ? "" : rowTime(new Date(at).toISOString(), this.now(), zh);
+    const words = host?.state === "live" ? `${T.stale} · ${when}` : T.reconnecting(when);
+    sync(this.el.strip, down || kept ? [h("div", { class: `strip${kept ? " kept" : ""}`, role: "status" }, svg(host!.state === "live" ? ICON.clock : ICON.noNet, host!.state === "live" ? T.stale : T.offline), h("span", {}, words))] : []);
+  }
+
+  /** The open chat's unanswered questions, on a phone, in the sheet. */
+  private syncSheet(host: HostState | null): void {
+    const chat = host && this.chat?.botId === this.botId && !this.kept() ? this.chat : null;
+    if (!host || !chat || this.wide()) { this.sheet.update(null); return; }
+    const hostId = host.pairing.hostId;
+    const bot = host.bots.find((item) => item.id === this.botId);
+    const mine = this.composer?.el;
+    this.sheet.update({
+      chat: `${hostId}/${chat.botId}`,
+      lines: chat.lines.filter((line) => line.answerable === true && !line.elsewhere && (line.choices || line.questions) && !this.sent.has(this.lineKey(line.id))),
+      name: bot?.name ?? chat.botId,
+      face: () => face(bot?.avatar ?? "", { color: bot?.color ?? null }),
+      words: host.features >= 2,
+      live: host.state === "live",
+      busy: (lineId) => this.deciding.has(this.lineKey(lineId)) || this.deps.store.unconfirmed().some((x) => x.hostId === hostId && x.botId === chat.botId && x.messageId === lineId),
+      over: (lineId) => chat.lines.some((line) => line.id === lineId && line.answerable !== true) && !this.deps.store.unconfirmed().some((x) => x.hostId === hostId && x.botId === chat.botId && x.messageId === lineId),
+      typing: !!mine && (mine.value.trim() !== "" || mine.ownerDocument.activeElement === mine),
+    });
+  }
+
+  /** Words typed in the sheet for a question answered elsewhere first: into the open chat's draft. */
+  private wordsBack(words: string): void {
+    if (!this.hostId || !this.botId) return;
+    this.restore({ key: "", hostId: this.hostId, botId: this.botId, op: "chat.send", text: words, at: this.now() });
+    this.say(T.alreadyAnswered, this.hostId);
+  }
+
+  /** A decision the host took: the sheet's words for it are not handed back. */
+  private decided(item: Unconfirmed | undefined): void {
+    if (item?.messageId) this.sheet.sent(`${item.hostId}/${item.botId}`, item.messageId);
+  }
+
+  /** The work pill: the reply under way (with stop), else the bot's running workers. */
+  private syncWork(chat: RemoteChat | null, bot: RemoteBot | undefined, host: HostState): void {
+    const running = chat?.running;
+    const workers = bot ? runningOf(bot) : [];
+    let work: Work | null = null;
+    if (running) {
+      const key = `${host.pairing.hostId}/${chat.botId}/${running.turnId}`;
+      let since = running.since ? Date.parse(running.since) : NaN;
+      if (Number.isNaN(since)) {
+        since = this.seenAt.get(key) ?? this.now();
+        this.seenAt.set(key, since);
+      }
+      const item = this.stopOf(host.pairing.hostId, chat.botId, running.turnId);
+      work = { text: running.steps.at(-1) ?? T.writing, since,
+        stop: host.features < 2 ? null : item ? (item.queued && host.state !== "live" ? "queued" : "stopping") : this.stopped.has(key) ? "stopping" : "ready" };
+    } else if (workers.length) {
+      work = { text: workers.length > 1 ? T.runningPill(workers.length) : workers[0]!.step ?? workers[0]!.title, since: Math.min(...workers.map((worker) => worker.startedAt)), stop: null };
+    }
+    this.work.show(work, this.visible());
+    this.el.panes.chat.classList.toggle("with-work", work !== null);
   }
 
   /** The notice, when it is the page's or the current host's. */
@@ -1317,12 +1571,14 @@ export class RemoteApp {
       h("button", { class: "chat-who", title: T.back, onclick: () => { if (!this.wide()) this.closeChat(); } },
         h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null, asleep: !(bot?.working || running) })),
         h("span", { class: "bot-name" }, bot?.name ?? this.botId ?? ""),
-        bot?.working ? h("span", { class: "chat-state" }, h("span", { class: "dot working" }), T.writing)
-          : running ? h("span", { class: "chat-state" }, T.runningPill(running)) : null,
+        // One dot for the state: the connection's when it is down, else working or idle; its words for a screen reader.
+        h("span", { class: "chat-state", title: host.shown !== "live" ? T[host.shown] : bot?.working ? T.writing : running ? T.runningPill(running) : T.live },
+          h("span", { class: `dot ${host.shown !== "live" ? host.shown : bot?.working || running ? "working" : "live"}` }),
+          h("span", { class: "sr" }, host.shown !== "live" ? T[host.shown] : bot?.working ? T.writing : running ? T.runningPill(running) : T.live)),
         svg(ICON.down, T.back)),
-      host.shown !== "live" ? h("span", { class: "net", role: "status", title: this.chat ? T.stale : T[host.shown] }, this.dot(host.shown), T[host.shown]) : null,
       h("span", { class: "spacer" }),
-      waiting ? h("span", { class: "pill wait" }, T.waitingPill) : null,
+      waiting || this.sheet.count ? h("button", { class: "pill wait", title: T.waitingPill, "aria-label": `${T.waitingPill} ${Math.max(waiting, this.sheet.count)}`, onclick: () => this.sheet.open() },
+        svg(ICON.choices, T.waitingPill), String(Math.max(waiting, this.sheet.count))) : null,
     ];
     return nodes.filter((node): node is Node => node !== null);
   }
@@ -1373,7 +1629,7 @@ export class RemoteApp {
 
   /**
    * The desktop's left column: Main bot and Maintainer, Pinned, bots with questions or work (questions first, then the
-   * most recent), the rest folded as Idle. A search is one list over them all.
+   * most recent), the rest under Idle. A search is one list over them all.
    */
   private botGroups(host: HostState): Node[] {
     const hostId = host.pairing.hostId;
@@ -1402,7 +1658,7 @@ export class RemoteApp {
     if (pinned.length) nodes.push(h("div", { class: "bot-group pinned", "data-wrap": "pinned" }, h("div", { class: "sec" }, T.pinned), ...pinned.map(row)));
     if (active.length) nodes.push(h("div", { class: "bot-group active", "data-wrap": "active" }, nodes.length ? h("div", { class: "div" }) : null, ...active.map(row)));
     if (idle.length) {
-      nodes.push(this.fold(`${hostId}/idle`, nodes.length === 0, [svg(ICON.right, T.idleFold), h("span", { class: "fold-label" }, T.idleFold), h("span", { class: "spacer" }), h("span", { class: "fold-count" }, T.botCount(idle.length))],
+      nodes.push(this.fold(`${hostId}/idle`, true, [svg(ICON.right, T.idleFold), h("span", { class: "fold-label" }, T.idleFold), h("span", { class: "spacer" }), h("span", { class: "fold-count" }, T.botCount(idle.length))],
         idle.map(row), "idle bot-group"));
     }
     return nodes;
@@ -1418,14 +1674,30 @@ export class RemoteApp {
       h("div", { class: "bot-line" },
         h("button", { class: `bot${bot.id === this.botId ? " on" : ""}`, onclick: () => this.openChat(bot.id) },
           h("span", { class: "avatar" }, face(bot.avatar, { color: bot.color ?? null, asleep: !(bot.working || running.length) })),
-          h("span", { class: "bot-name" }, bot.name),
-          waiting ? h("span", { class: "badge" }, String(waiting)) : null),
+          h("span", { class: "bot-text" },
+            h("span", { class: "bot-top" }, h("span", { class: "bot-name" }, bot.name), h("span", { class: "bot-time" }, rowTime(bot.lastAt, now, zh))),
+            this.preview(host, bot, waiting)),
+          waiting ? h("span", { class: "badge" }, String(waiting)) : bot.unread ? h("span", { class: "badge muted" }, String(bot.unread)) : null),
         running.length ? h("button", { class: `mini${open ? " on" : ""}`, title: T.runningPill(running.length), "aria-label": T.runningPill(running.length), "aria-expanded": String(open),
           onclick: () => { if (this.showWorkers.has(key)) this.showWorkers.delete(key); else this.showWorkers.add(key); this.render(); } },
         String(running.length), svg(open ? ICON.down : ICON.right, T.workers)) : null),
       ...(open ? running.map((worker) => h("div", { class: "sub" }, spinner(),
         h("span", { class: "sub-text" }, h("span", { class: "sub-title" }, worker.title), worker.step ? h("span", { class: "sub-step" }, worker.step) : null),
         h("span", { class: "sub-time" }, this.elapsed(now - worker.startedAt)))) : []));
+  }
+
+  /** A row's second line: the waiting question, else what it is doing, else what stopped it or its last sentence. */
+  private preview(host: HostState, bot: RemoteBot, waiting: number): HTMLElement {
+    const asked = waiting ? host.waiting.find((item) => item.botId === bot.id) : undefined;
+    if (asked) return h("span", { class: "preview ask-line" }, svg(ICON.choices, T.waitingPill), h("span", { class: "preview-text" }, ...inline(asked.question ?? asked.text)));
+    const running = runningOf(bot);
+    if (bot.working || running.length) {
+      const doing = bot.doing ?? running[0]?.title ?? T.writing;
+      return h("span", { class: "preview doing-line" }, h("span", { class: "dot working" }), h("span", { class: "preview-text" }, ...inline(doing)),
+        running.length ? h("span", { class: "preview-count" }, `· ${running.length} worker`) : null);
+    }
+    if (bot.problem) return h("span", { class: "preview ask-line" }, svg(ICON.alert, T.failed), h("span", { class: "preview-text" }, bot.problem));
+    return h("span", { class: "preview" }, h("span", { class: "preview-text" }, bot.last ?? ""));
   }
 
   private renderTabs(host: HostState | null): void {
@@ -1447,6 +1719,7 @@ export class RemoteApp {
       this.drawn.clear();
       this.el.jump.hidden = true;
       this.shownChat = null;
+      this.work.show(null, false);
       return;
     }
     const bot = host.bots.find((item) => item.id === this.botId);
@@ -1456,6 +1729,8 @@ export class RemoteApp {
     const chatKey = `${host.pairing.hostId}/${this.botId}`;
     if (this.shownChat !== chatKey) this.drawn.clear();
     const first = chat !== null && this.shownChat !== chatKey;
+    // Before anything is measured: it keeps room under the last line.
+    this.syncWork(chat, bot, host);
     // At its end (and no finger on it): new lines pull the chat along. Otherwise the first line in view is remembered, to
     // keep it there after the redraw.
     const pin = first || (this.nearBottom() && !this.touching);
@@ -1485,7 +1760,7 @@ export class RemoteApp {
     const news = `${chat.lines.length}/${newest?.id ?? ""}/${newest?.text.length ?? 0}`;
     const grew = this.news !== news;
     this.news = news;
-    if (pin) { if (first || changed || grew) scroller.scrollTop = scroller.scrollHeight; this.syncJump(); return; }
+    if (pin) { if (first || changed || grew) scroller.scrollTop = scroller.scrollHeight; this.hadAll(); this.syncJump(); return; }
     this.syncJump(grew);
     const kept = anchor ? lineEl(anchor.id) : undefined;
     const by = kept && anchor ? kept.getBoundingClientRect().top - top - anchor.offset : 0;
@@ -1521,14 +1796,15 @@ export class RemoteApp {
     for (const line of chat?.lines ?? []) {
       const key = this.lineKey(line.id);
       const { h: _hash, text, state, cut, ...others } = line;
-      const rest = JSON.stringify([others, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null]);
-      nodes.push(kept(line.id, `${rest}\u0000${state}${cut}\u0000${text}`, rest, (shown) => this.lineView(line, bot, shown)));
+      const away = !!line.renders?.length && this.kept() && host.state !== "live";
+      const rest = JSON.stringify([others, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null, this.kept() && !!(others.choices || others.questions), away]);
+      nodes.push(kept(line.id, `${rest}\u0000${state}${cut}\u0000${text}`, rest, (shown) => this.lineView(line, bot, shown, away)));
     }
-    const running = chat?.running;
-    if (running) {
-      nodes.push(kept("\u0000running", JSON.stringify(running), "", () =>
+    // Until the reply has words (the step it is at is on the work pill).
+    if (chat?.running && !chat.lines.some((line) => line.id === chat.running!.replyId && line.text)) {
+      nodes.push(kept("\u0000running", "", "", () =>
         h("div", { class: "line role-bot running" }, lineFace(bot),
-          h("div", { class: "bubble typing" }, h("span", { class: "dots" }, h("i"), h("i"), h("i")), h("span", { class: "step" }, running.steps.at(-1) ?? T.running)))));
+          h("div", { class: "bubble typing", role: "status", "aria-label": T.writing }, h("span", { class: "dots" }, h("i"), h("i"), h("i"))))));
     }
     for (const mine of this.outgoing(host.pairing.hostId, this.botId!, chat)) {
       // Its buttons depend on the connection too. Built anew on a change, never morphed: a button kept in place would keep
@@ -1595,7 +1871,7 @@ export class RemoteApp {
     return h("div", { class: `line role-user ${mine.state === "sent" ? "sent-line" : "pending"} ${mine.state}`, "data-out": mine.key },
       h("div", { class: "bubble" }, h("div", { class: "text" }, ...inline(mine.text))),
       h("div", { class: "out-state", title: words }, svg(mine.state === "failed" || mine.state === "unknown" ? ICON.alert : mine.state === "sent" ? ICON.check : ICON.clock, words),
-        quiet ? null : h("span", {}, words), ...actions));
+        mine.state === "queued" ? h("span", {}, T.sendWhenLive) : quiet ? null : h("span", {}, words), ...actions));
   }
 
   private dot(state: ConnState): HTMLElement { return h("span", { class: `dot ${state}`, title: T[state], "aria-label": T[state] }); }
@@ -1676,7 +1952,7 @@ export class RemoteApp {
     const sent = this.sent.get(lineKey) ?? null;
     const busy = this.deciding.has(lineKey);
     const picks = sent ?? this.picks.get(lineKey) ?? [];
-    const locked = busy || sent !== null;
+    const locked = busy || sent !== null || host.stored === true;
     const body: Child[] = [];
     let count = 0;
     if (item.choices) {
@@ -1700,7 +1976,7 @@ export class RemoteApp {
     if (count) {
       foot.push(h("span", { class: "spacer" }));
       foot.push(sent ? h("div", { class: "sent" }, svg(ICON.check, T.answered), T.sent(bot?.name ?? item.botId))
-        : h("button", { class: "answer", disabled: busy || !complete, onclick: () => { void this.answerWaiting(hostId, item); } }, busy ? T.sending : T.send));
+        : h("button", { class: "answer", disabled: busy || !complete || host.stored === true, onclick: () => { void this.answerWaiting(hostId, item); } }, busy ? T.sending : T.send));
     }
     const card = h("div", { class: `ask waiting-item${sent ? " done" : ""}`, "data-host": hostId, "data-key": `${item.botId}/${item.messageId}`,
       onclick: (event: Event) => { if (!(event.target instanceof Element) || !event.target.closest("button, select, summary, a")) this.openWaiting(hostId, item); } },
@@ -1726,14 +2002,14 @@ export class RemoteApp {
       picked ? svg(ICON.check, T.yourPick) : null);
   }
 
-  private lineView(line: RemoteLine, bot: RemoteBot | undefined, shown: ReadonlySet<string>): HTMLElement {
+  private lineView(line: RemoteLine, bot: RemoteBot | undefined, shown: ReadonlySet<string>, away = false): HTMLElement {
     const streaming = line.state === "streaming" ? " streaming" : "";
     // A relay line (a worker's note, work handed over) is a faint frame, as on the desktop; a long worker note folds.
     const folded = line.role === "relay" ? this.foldedNote(line) : null;
     if (folded) return h("div", { class: `line role-relay folded${streaming}`, "data-line": line.id }, h("div", { class: "bubble" }, folded, line.cut ? h("div", { class: "cut" }, T.cut) : null));
     const hostId = this.hostId ?? "", botId = this.botId ?? "";
     const read = (id: string) => this.hosts.get(hostId)?.conn.call<RenderDoc>("render.get", { botId, id }) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } });
-    const body: Child[] = [...this.cards.lineBody(line, `${hostId}/${botId}`, read, shown), line.cut ? h("div", { class: "cut" }, T.cut) : null];
+    const body: Child[] = [...this.cards.lineBody(line, `${hostId}/${botId}`, read, shown, away), line.cut ? h("div", { class: "cut" }, T.cut) : null];
     if (line.elsewhere) body.push(h("div", { class: "elsewhere" }, T.answerElsewhere));
     if (line.choices || line.questions) body.push(this.choiceCard(line, bot));
     // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
@@ -1776,31 +2052,32 @@ export class RemoteApp {
     const lineKey = this.lineKey(line.id);
     const busy = this.deciding.has(lineKey);
     const sent = this.sent.get(lineKey) ?? null;
-    const answerable = line.answerable === true && sent === null;
+    const open = line.answerable === true && sent === null;
+    const answerable = open && !this.kept();
     const picks = sent ?? this.picks.get(lineKey) ?? [];
     const locked = !answerable || busy;
-    const on = (qi: number, oi: number) => answerable || sent ? picks[qi] === oi : line.choices ? line.chosen === oi : line.picked?.[qi] === oi;
+    const on = (qi: number, oi: number) => open || sent ? picks[qi] === oi : line.choices ? line.chosen === oi : line.picked?.[qi] === oi;
     const body: Child[] = [];
     let count = 0;
     if (line.choices) {
       count = 1;
       body.push(h("div", { class: "choices" }, ...line.choices.map((choice, index) =>
-        this.choiceButton(choice, index, on(0, index), !answerable, locked, () => this.pick(lineKey, 0, index, 1)))));
+        this.choiceButton(choice, index, on(0, index), !open, locked, () => this.pick(lineKey, 0, index, 1)))));
     } else if (line.questions) {
       const questions = line.questions;
       count = questions.length;
       body.push(...questions.map((question, qi) => h("div", { class: "question" }, h("div", { class: "q" }, question.question),
         h("div", { class: "choices" }, ...question.options.map((option, oi) =>
-          this.choiceButton(option, oi, on(qi, oi), !answerable, locked, () => this.pick(lineKey, qi, oi, questions.length)))))));
+          this.choiceButton(option, oi, on(qi, oi), !open, locked, () => this.pick(lineKey, qi, oi, questions.length)))))));
     }
     const complete = picks.length === count && picks.every((pick) => pick >= 0);
     if (sent) body.push(h("div", { class: "sent" }, svg(ICON.check, T.answered), T.sent(bot?.name ?? "")));
     else if (answerable) {
       body.push(h("div", { class: "ask-foot" }, h("span", { class: "spacer" }), h("button", { class: "answer", disabled: busy || !complete,
         onclick: () => { void (line.choices ? this.choose(line, picks[0]!) : this.answer(line)); } }, busy ? T.sending : T.send)));
-    } else if (!line.elsewhere) body.push(h("div", { class: "answered" }, T.answered));
-    return h("div", { class: `ic${answerable ? " open" : ""}` },
-      h("div", { class: "ic-head" }, h("span", { class: "ico" }, svg(ICON.choices, T.yourPick)), h("span", {}, answerable ? T.yourPick : T.answered),
+    } else if (!open && !line.elsewhere) body.push(h("div", { class: "answered" }, T.answered));
+    return h("div", { class: `ic${open ? " open" : ""}` },
+      h("div", { class: "ic-head" }, h("span", { class: "ico" }, svg(ICON.choices, T.yourPick)), h("span", {}, open ? T.yourPick : T.answered),
         h("span", { class: "spacer" }), h("span", { class: "state" }, line.questions ? String(line.questions.length) : T.single)),
       h("div", { class: "ic-body" }, ...body));
   }
@@ -1810,6 +2087,8 @@ export class RemoteApp {
    * or what it waits on, engine, time so far), finished ones folded.
    */
   private progressView(host: HostState): Node[] {
+    // What runs is not kept: a list from before says nothing about it.
+    if (host.stored) return [h("p", { class: "empty" }, host.state === "live" || host.state === "connecting" ? T.loading : T.offline)];
     if (!host.bots.length) return [h("p", { class: "empty" }, T.idle)];
     const now = this.now();
     const query = this.query.trim().toLowerCase();
@@ -1868,7 +2147,8 @@ export class RemoteApp {
   private unconfirmedBar(host: HostState | null): HTMLElement | null {
     if (!host) return null;
     const open = this.tab === "chat" ? this.botId : null;
-    const items = this.deps.store.unconfirmed().filter((item) => item.hostId === host.pairing.hostId && !(item.op === "chat.send" && item.botId === open));
+    // A stop shows on the work pill.
+    const items = this.deps.store.unconfirmed().filter((item) => item.hostId === host.pairing.hostId && item.op !== "turn.stop" && !(item.op === "chat.send" && item.botId === open));
     if (!items.length) return null;
     const live = host.state === "live";
     return h("div", { class: "unconfirmed" }, ...items.map((item) => {
@@ -1930,8 +2210,8 @@ function svgNode(tag: string, attrs: Record<string, string>): SVGElement {
 /** The desktop's running ring (a blue arc on a dim circle), turning. */
 function spinner(): SVGSVGElement {
   const el = svgNode("svg", { viewBox: "0 0 16 16", class: "spin", "aria-hidden": "true" }) as SVGSVGElement;
-  el.append(svgNode("circle", { cx: "8", cy: "8", r: "6", fill: "none", stroke: "#2B3B5C", "stroke-width": "2" }),
-    svgNode("path", { d: "M8 2a6 6 0 0 1 6 6", fill: "none", stroke: "#4C8DFF", "stroke-width": "2", "stroke-linecap": "round" }));
+  el.append(svgNode("circle", { class: "spin-track", cx: "8", cy: "8", r: "6", fill: "none", "stroke-width": "2" }),
+    svgNode("path", { class: "spin-arc", d: "M8 2a6 6 0 0 1 6 6", fill: "none", "stroke-width": "2", "stroke-linecap": "round" }));
   return el;
 }
 

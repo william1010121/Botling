@@ -18,6 +18,8 @@ const UNCONFIRMED = `${PREFIX}unconfirmed.`;
 
 export interface Unconfirmed {
   key: string; hostId: string; botId: string; op: string; text: string; at: number; messageId?: string;
+  /** The turn a stop is for. */
+  turnId?: string;
   /** The host had no record of it when last asked (it may still be on its way): not confirmed, not failed. */
   unknown?: true;
   /** A message not sent yet (written while offline, or waiting for the one before it). */

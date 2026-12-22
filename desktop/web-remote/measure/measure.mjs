@@ -2,9 +2,11 @@
 // host agent and relay on loopback, the built page in headless Chrome at 390×844 with the CPU slowed 4×, and a bad
 // network (proxy.mjs) between page and relay. No window is shown. Needs `npm run build` first.
 //
-//   node web-remote/measure/measure.mjs [smooth,network,drops]   (default: all; drops takes about 4 minutes)
+//   node web-remote/measure/measure.mjs [smooth,network,drops,cold]   (default: all; drops takes about 4 minutes)
+// `cold`: a page opened again (closed, then the same browser profile): time to the bot list and to the chat, on the bad
+// network and with none; then, in the same real browser, what a unit test cannot show (IndexedDB, the service worker).
 import { build } from "esbuild";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -14,9 +16,11 @@ import { startProxy } from "./proxy.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktop = join(here, "../..");
-const want = new Set((process.argv[2] ?? "smooth,network,drops").split(","));
+const want = new Set((process.argv[2] ?? "smooth,network,drops,cold").split(","));
 const out = mkdtempSync(join(tmpdir(), "phone-measure-"));
 await buildWebRemote({ outdir: join(out, "page") });
+// Absent from a build older than the service worker (a "before" run).
+const writeServiceWorker = existsSync(join(here, "../sw-build.mjs")) ? (await import("../sw-build.mjs")).writeServiceWorker : null;
 await build({ entryPoints: [join(here, "host.ts")], bundle: true, platform: "node", format: "cjs", outfile: join(out, "host.cjs"), logLevel: "error",
   define: { __dirname: JSON.stringify(join(desktop, "test")), __BOTLING_BUILD_VERSION__: '"4.0.0"' } });
 const { startHost } = await import(pathToFileURL(join(out, "host.cjs")).href);
@@ -187,7 +191,91 @@ async function drops() {
   await context.close();
 }
 
+/** What the page keeps in IndexedDB, tombstones aside. */
+const kept = (page) => page.evaluate(() => new Promise((resolve) => {
+  const open = indexedDB.open("botling-remote");
+  open.onsuccess = () => {
+    if (!open.result.objectStoreNames.contains("meta")) { resolve([]); return; }
+    const keys = open.result.transaction("meta").objectStore("meta").getAllKeys();
+    keys.onsuccess = () => { open.result.close(); resolve(keys.result.filter((key) => !String(key).startsWith("X:"))); };
+  };
+}));
+
+/** Opens the page again and times the bot list and then the chat (with its lines) coming up; null: they never did. */
+async function reopen(context, limit = 90_000) {
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  const start = Date.now();
+  try {
+    await page.goto(`http://127.0.0.1:${proxy.port}/`, { timeout: limit, waitUntil: "commit" });
+    await page.click(".tab[aria-label^='Chat']", { timeout: limit });
+    await page.waitForSelector(".bot", { timeout: limit });
+    const list = Date.now() - start;
+    await page.click(".bot");
+    await page.waitForFunction(() => document.querySelectorAll(".lines .line").length >= 20, null, { timeout: limit });
+    const chat = Date.now() - start;
+    // Caught up with the host: connected, and no row saying the content is from before.
+    let current = null;
+    if (limit > 10_000) {
+      await page.waitForFunction(() => !document.querySelector(".strip") && document.querySelector(".chat-state .dot:not(.connecting):not(.offline)"), null, { timeout: limit });
+      current = Date.now() - start;
+    }
+    return { page, list, chat, current };
+  } catch (error) {
+    return { page, list: null, chat: null, why: String(error.message).split("\n")[0] };
+  }
+}
+
+async function cold() {
+  proxy.set(GOOD);
+  const { context, page } = await phone();
+  await open(page);
+  // Long enough for the worker to take the files and the chat to be written.
+  await sleep(4000);
+  await page.close();
+  for (const run of [1, 2]) {
+    proxy.set(BAD);
+    const again = await reopen(context);
+    note(`cold open ${run}, bad network (ms, bot list / chat / caught up with the host)`, `${again.list} / ${again.chat} / ${again.current}`);
+    await sleep(6000);
+    await again.page.close();
+  }
+  proxy.down(10 * 60_000);
+  const none = await reopen(context, 8_000);
+  note("cold open, no network (ms, bot list / chat)", none.list === null ? `does not open: ${none.why}` : `${none.list} / ${none.chat}`);
+  if (none.list !== null) {
+    note("no network: the row above the chat", await none.page.evaluate(() => document.querySelector(".strip")?.textContent ?? "(none)"));
+    note("kept records", JSON.stringify(await kept(none.page)));
+    const card = await none.page.goto(`http://127.0.0.1:${proxy.port}/card.html`);
+    note("card.html with no network (from worker / sandbox policy kept)", `${card.fromServiceWorker()} / ${(card.headers()["content-security-policy"] ?? "").startsWith("sandbox allow-scripts")}`);
+  }
+  await none.page.close();
+  proxy.up();
+  if (none.list !== null) {
+    // A newly deployed version: one file changed, the worker rebuilt.
+    const css = join(out, "page", "remote.css");
+    writeFileSync(css, `${readFileSync(css, "utf8")}\n:root { --deployed: two; }\n`);
+    writeServiceWorker(join(out, "page"));
+    const version = (page) => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--deployed").trim() || "one");
+    const first = await reopen(context);
+    const before = await version(first.page);
+    await until(() => first.page.evaluate(async () => (await caches.keys()).length === 1 && (await (await caches.match("/remote.css")).text()).includes("--deployed")), 30_000, 200);
+    await first.page.close();
+    const second = await reopen(context);
+    note("after a deployment (version shown on the first open / the next)", `${before} / ${await version(second.page)}`);
+    second.page.on("dialog", (dialog) => { void dialog.accept(); });
+    await second.page.click(".back");
+    await second.page.click(".host-chip");
+    await second.page.click(".host-remove");
+    await sleep(500);
+    note("after removing the host: kept records", JSON.stringify(await kept(second.page)));
+  }
+  await context.close();
+}
+
 try {
+  if (want.has("cold")) await cold();
   if (want.has("smooth")) await smooth("good network", GOOD);
   if (want.has("network")) await smooth("bad network", BAD);
   if (want.has("drops")) await drops();

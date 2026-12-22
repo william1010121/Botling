@@ -18,6 +18,8 @@ import { roomOf } from "../../../relay/src/relay";
 import { clientAddress, startRelay, type RelayServer } from "../../../relay/src/server";
 import { acceptWebSocket } from "../../../relay/src/ws-server";
 import { until } from "../helpers";
+import { get as httpGet, type IncomingHttpHeaders } from "node:http";
+import { gunzipSync } from "node:zlib";
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -141,6 +143,26 @@ describe("remote v1 relay", () => {
     expect((await again.closed).code).toBe(4403);
   });
 
+  it("says the host is offline, never denied, until the host's first allow list (a page deletes on denied)", async () => {
+    const key = randomBytes(32).toString("base64url");
+    const relay = await relayWith([key], { failedJoinsPerMinute: 1 });
+    const token = randomBytes(32).toString("base64url");
+    const join = async (room: string) => {
+      const phone = await connect(relay.port);
+      phone.send({ t: "join", v: 1, room, token });
+      return (await phone.next()) as { t: string; code?: string };
+    };
+    // A relay just redeployed, or a host just reconnected: the room is there, the list is not (and no join is charged).
+    for (const round of [1, 2]) {
+      const host = await desk(relay.port, key);
+      for (let i = 0; i < 2; i++) expect(await join(host.room), `${round}`).toEqual({ t: "error", code: "desk_offline" });
+      host.send({ t: "allow", tokens: [{ h: sha(token) }] });
+      host.send({ t: "ping" });
+      expect(await host.next()).toEqual({ t: "pong" });
+      expect((await join(host.room)).t).toBe("joined");
+    }
+  });
+
   it("passes a frame near the size limit and closes one over it", async () => {
     const key = randomBytes(32).toString("base64url");
     const relay = await relayWith([key], { maxFrameBytes: 256 * 1024 });
@@ -196,6 +218,40 @@ describe("remote v1 relay", () => {
     expect(policy).toContain("frame-ancestors 'self'");
     expect(policy.filter((part) => /^(connect|frame|child|worker)-src/.test(part))).toEqual([]);
     expect(card.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+  });
+
+  it("lets the page files be kept but asked about: 304 when unchanged, gzip when taken, the policy on both; sw.js served", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "remote-page-"));
+    writeFileSync(join(dir, "app.js"), "const words = 1;\n".repeat(200));
+    writeFileSync(join(dir, "sw.js"), "// worker");
+    writeFileSync(join(dir, "card.html"), "<!doctype html><title>card</title>");
+    const relay = await relayWith([], { staticDir: dir });
+    const get = (path: string, headers: Record<string, string> = {}) => new Promise<{ status: number; headers: IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+      httpGet({ host: "127.0.0.1", port: relay.port, path, headers }, (res) => {
+        const parts: Buffer[] = [];
+        res.on("data", (part: Buffer) => parts.push(part));
+        res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, body: Buffer.concat(parts) }));
+      }).on("error", reject);
+    });
+    const plain = await get("/app.js");
+    expect(plain.headers["cache-control"]).toBe("no-cache");
+    expect(plain.headers["content-encoding"]).toBeUndefined();
+    const zipped = await get("/app.js", { "accept-encoding": "gzip, br" });
+    expect(zipped.headers["content-encoding"]).toBe("gzip");
+    expect(zipped.body.length).toBeLessThan(plain.body.length / 5);
+    expect(gunzipSync(zipped.body).equals(plain.body)).toBe(true);
+    expect((await get("/app.js", { "accept-encoding": "gzip;q=0" })).headers["content-encoding"]).toBeUndefined();
+    const again = await get("/app.js", { "if-none-match": plain.headers.etag!, "accept-encoding": "gzip" });
+    expect([again.status, again.body.length]).toEqual([304, 0]);
+    const card = await get("/card.html");
+    const kept = await get("/card.html", { "if-none-match": card.headers.etag! });
+    expect(kept.status).toBe(304);
+    expect(kept.headers["content-security-policy"]).toContain("sandbox allow-scripts");
+    writeFileSync(join(dir, "app.js"), "const words = 2;\n");
+    const changed = await get("/app.js", { "if-none-match": plain.headers.etag! });
+    expect([changed.status, changed.body.toString()]).toEqual([200, "const words = 2;\n"]);
+    expect((await get("/sw.js")).headers["content-type"]).toContain("text/javascript");
+    expect((await get("/healthz")).headers["cache-control"]).toBe("no-store");
   });
 
   it("starts closed: loopback, no rooms; flags are checked", () => {
