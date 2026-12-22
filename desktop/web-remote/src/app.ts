@@ -1035,7 +1035,12 @@ export class RemoteApp {
     const hostKey = host.pairing.hostId;
     // Still being made small: it would be left behind.
     if (this.pictures.busy(hostKey, botId)) return;
-    const pictures = this.trayOf(hostKey, botId).map((record) => ({ id: record.id, name: record.name }));
+    const tray = this.trayOf(hostKey, botId);
+    // A computer that says it takes no pictures: the words go, the pictures stay in the tray.
+    const refused = host.state === "live" && host.features < FEATURE_PICTURES;
+    // No more than one message carries: a cancelled message's pictures may have come back onto a full tray.
+    const pictures = refused ? [] : tray.slice(0, MAX_PICTURES).map((record) => ({ id: record.id, name: record.name }));
+    if (refused && tray.length) { this.say(T.noPictures, hostKey); this.renderNotice(); }
     if (!text && !pictures.length) return;
     composer.el.value = "";
     this.fit(composer.el);
@@ -1115,6 +1120,10 @@ export class RemoteApp {
   private async picturesFor(host: HostState, item: Unconfirmed): Promise<"go" | "wait" | "gone"> {
     if (!item.pictures?.length) return "go";
     if (!this.pictures.loaded) return "wait";
+    // Another tab may have added these since this page read them.
+    await this.pictures.reread(item.pictures.map((picture) => picture.id));
+    // Taken or settled elsewhere during the read.
+    if (!this.deps.store.unconfirmed().some((other) => other.key === item.key)) return "gone";
     if (item.pictures.some((picture) => !this.pictures.get(picture.id))) {
       const hostId = host.pairing.hostId;
       if (await this.deps.store.settle(item.key, (taken) => this.restore(taken))) {
@@ -1125,6 +1134,15 @@ export class RemoteApp {
       return "gone";
     }
     return host.features >= FEATURE_PICTURES && item.pictures.every((picture) => this.pictures.state(picture.id).done) ? "go" : "wait";
+  }
+
+  /**
+   * A waiting message whose pictures cannot go now (one failed, or the computer takes none): it keeps its place in the
+   * chat with the reason and a way to take it back, and does not hold up the messages written after it.
+   */
+  private stuck(host: HostState, item: Unconfirmed): boolean {
+    if (!item.pictures?.length) return false;
+    return host.features < FEATURE_PICTURES || item.pictures.some((picture) => this.pictures.state(picture.id).error);
   }
 
   /** A message's `chat.send`. */
@@ -1177,7 +1195,7 @@ export class RemoteApp {
     try {
       while (this.hosts.get(hostId) === host && host.state === "live" && !this.retries.get(chatKey)?.timer) {
         const item = store.unconfirmed().find((x) => x.hostId === hostId && x.botId === botId && x.op === "chat.send" && !this.held.has(x.key)
-          && !(x.unknown && this.now() - x.at > SEND_AGE_MS));
+          && !(x.unknown && this.now() - x.at > SEND_AGE_MS) && !(x.queued && this.stuck(host, x)));
         if (!item || this.inFlight.has(item.key)) return;
         if (!item.queued) {
           const answer = await host.conn.call<Receipt>("receipt", { key: item.key });

@@ -57,6 +57,13 @@ export class Pictures {
     });
   }
 
+  /** Reads from storage those of these not held in memory: chosen in another tab of this browser. */
+  async reread(ids: readonly string[]): Promise<void> {
+    if (ids.every((id) => this.records.has(id))) return;
+    const stored = await this.disk.all().catch(() => [] as PictureRecord[]);
+    for (const record of stored) if (ids.includes(record.id) && !this.records.has(record.id)) this.records.set(record.id, record);
+  }
+
   /** A reload now would lose a picture: one still being made small, or one only in memory. */
   get unsaved(): boolean { return this.preparing.size > 0 || this.unstored.size > 0; }
 

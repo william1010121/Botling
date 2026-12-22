@@ -212,8 +212,11 @@ malformed frame for ever. An older page ignores the number; an older agent never
 - Before upload a picture is redrawn: longest side 2000 px, JPEG quality 0.85 aiming at 1.5 MiB at most, PNG kept only
   where there is transparency, upright, with no EXIF or GPS. What the browser cannot decode (HEIC outside Safari) is
   refused in words.
-- One piece is out at a time and aims at about 1.2 s (4 to 96 KiB), at most 10 a second, so pings, running text and
-  other calls are never behind more than one piece and the relay's 20 messages a second are kept.
+- One piece is out at a time and aims at about 2.4 s of sending (4 to 96 KiB; the line's latency, read from the shortest
+  answer, is not counted), at most 10 a second, so pings, running text and other calls are never behind more than one
+  piece and the relay's 20 messages a second are kept.
+- A message whose pictures cannot go (an upload refused, or the computer takes none) keeps its bubble with the reason
+  and does not hold up the messages written after it. While the computer takes none, sending takes the words only.
 - A message waits in the chat's ordered queue until its pictures are up, then goes once under its key. After a drop or a
   reload the upload goes on from what the host has.
 - Pictures not yet sent are kept in their own IndexedDB database (`botling-remote-pictures`), deleted when sent, removed

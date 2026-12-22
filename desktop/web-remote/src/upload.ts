@@ -1,13 +1,15 @@
 // Remote v1 page (docs/remote-v1.md): one picture sent to the host in pieces. `upload.begin` says how much the host
 // already has, so a dropped line or a reload goes on from there. One piece is out at a time and its size follows the
-// speed (about a second each), so pings, running text and other calls are never stuck behind more than one small piece,
-// and no more than 10 a second go out (the relay allows a connection 20 messages a second).
+// speed (about 2.4 s of sending each, the wait for the answer not counted), so pings, running text and other calls are
+// never stuck behind more than one piece, and no more than 10 a second go out (the relay allows a connection 20 messages
+// a second).
 import type { CallError, CallResult } from "./client";
 
 export const CHUNK_MIN = 4 * 1024;
 export const CHUNK_FIRST = 16 * 1024;
 export const CHUNK_MAX = 96 * 1024;
-const CHUNK_MS = 1_200;
+/** How long one piece should take to send, the line's latency aside. */
+const CHUNK_MS = 2_400;
 const BETWEEN_MS = 100;
 
 export interface Caller {
@@ -29,9 +31,13 @@ function base64(bytes: Uint8Array): string {
   return btoa(text);
 }
 
-/** How large the next piece is, from how long the last one took. */
-export function nextChunk(size: number, sent: number, ms: number): number {
-  const fits = sent / Math.max(ms, 1) * CHUNK_MS;
+/**
+ * How large the next piece is, from how long the last one took and the shortest answer seen (`latency`): dividing by the
+ * whole round trip would shrink the piece to the minimum on a slow far line, which then mostly waits. At most two thirds
+ * of a round trip is taken for latency, so a latency read too high cannot make the pieces run away.
+ */
+export function nextChunk(size: number, sent: number, ms: number, latency = 0): number {
+  const fits = sent / Math.max(ms - latency, ms / 3, 1) * CHUNK_MS;
   return Math.round(Math.min(CHUNK_MAX, size * 2, Math.max(CHUNK_MIN, fits)));
 }
 
@@ -53,8 +59,11 @@ export async function upload(conn: Caller, picture: Uploadable, options: UploadO
   const stopped = { error: { code: "offline", message: "" }, chunk };
   if (conn.connState !== "live") return stopped;
   const { id: uploadId, botId, size, sha256, mime } = picture;
+  const asked = now();
   const begun = await conn.call<State>("upload.begin", { botId, uploadId, size, sha256, mime });
   if (!begun.ok) return { error: begun.error, chunk };
+  // Nearly nothing is sent with it, so it is about the line's latency.
+  let latency = now() - asked;
   let { received, done } = begun.result;
   let stuck = 0;
   while (!done) {
@@ -70,7 +79,8 @@ export async function upload(conn: Caller, picture: Uploadable, options: UploadO
     stuck = answer.result.received > received || answer.result.done ? 0 : stuck + 1;
     if (stuck > 2) return { error: { code: "internal", message: "The computer is not taking the picture." }, chunk };
     ({ received, done } = answer.result);
-    chunk = nextChunk(chunk, piece.length, took);
+    latency = Math.min(latency, took);
+    chunk = nextChunk(chunk, piece.length, took, latency);
     if (!done && took < BETWEEN_MS) await wait(BETWEEN_MS - took);
   }
   options.onProgress(size);

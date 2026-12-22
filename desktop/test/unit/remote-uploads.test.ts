@@ -3,7 +3,7 @@
 // revocation are checked at every piece and at the send; a botlingd without uploads gets none, and an outbox never
 // repeats one to it.
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -74,6 +74,21 @@ describe("uploads on the host", () => {
     expect(uploads.chunk("d1", "upload-id-0003", 0, Buffer.alloc(101).toString("base64"))).toMatchObject({ ok: false, error: { code: "bad_request" } });
     for (const id of [ID, "upload-id-0002", "upload-id-0003"]) expect(uploads.file("d1", "B1", id)).toBeNull();
     expect(existsSync(join(serverData, "remote-uploads"))).toBe(true);
+  });
+
+  it("writes through no symlink planted where a part goes", () => {
+    const { uploads, serverData } = make();
+    const bytes = jpeg(100);
+    uploads.begin("d1", ID, about(bytes));
+    const outside = join(temp(), "outside");
+    writeFileSync(outside, "");
+    const folder = join(serverData, "remote-uploads");
+    uploads.chunk("d1", ID, 0, piece(bytes, 0, 10));
+    const [part] = readdirSync(folder);
+    rmSync(join(folder, part!));
+    symlinkSync(outside, join(folder, part!));
+    expect(() => uploads.chunk("d1", ID, 0, piece(bytes, 0, 100))).toThrow();
+    expect(readFileSync(outside, "utf8")).toBe("");
   });
 
   it("limits what one device has waiting, and takes nothing on a nearly full disk", () => {

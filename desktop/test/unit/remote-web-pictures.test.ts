@@ -67,6 +67,11 @@ function choose(root: HTMLElement): void {
   Object.defineProperty(input, "files", { value: [new File(["x"], "a.jpg", { type: "image/jpeg" })], configurable: true });
   input.dispatchEvent(new Event("change"));
 }
+function type(root: HTMLElement, words: string): void {
+  const input = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
+  input.value = words;
+  input.dispatchEvent(new Event("input"));
+}
 const thumbs = (root: HTMLElement) => root.querySelectorAll(".composer .shot").length;
 
 afterEach(() => { document.body.replaceChildren(); });
@@ -172,6 +177,66 @@ describe("pictures on the phone page", () => {
     await until(() => disk.records.size === 0 && !app.unsaved);
   });
 
+  it("lets words written after go while a picture cannot be uploaded", async () => {
+    const { app, root, host, store } = mount(undefined, undefined, (scripted) => {
+      scripted.answer = (op) => op === "upload.begin" ? { ok: false, error: { code: "quota", message: "Too many pictures." } } : null;
+    });
+    choose(root);
+    await until(() => root.querySelector(".composer .shot.failed") !== null);
+    await app.sendMessage();
+    await until(() => root.querySelector("[data-out] .shot.failed") !== null);
+    type(root, "words after");
+    await app.sendMessage();
+    await until(() => host.ops("chat.send").length === 1 && store.unconfirmed().length === 1);
+    expect(host.ops("chat.send")[0]).toMatchObject({ text: "words after" });
+    expect(host.ops("chat.send")[0]!.uploads).toBeUndefined();
+  });
+
+  it("sends the words alone and keeps the tray when the computer takes no pictures", async () => {
+    const { app, root, host } = mount();
+    choose(root);
+    await until(() => thumbs(root) === 1);
+    host.features = 2;
+    host.options.onState?.("live");
+    type(root, "only words");
+    await app.sendMessage();
+    await until(() => host.ops("chat.send").length === 1);
+    expect(host.ops("chat.send")[0]!.uploads).toBeUndefined();
+    expect(thumbs(root)).toBe(1);
+  });
+
+  it("sends a picture another tab chose instead of calling it missing", async () => {
+    const kv = new MemoryKeyValue(), disk = new Disk();
+    const { app, host, store } = mount(kv, disk);
+    await until(() => host.ops("bots.list").length >= 1);
+    disk.records.set("other-tab-01", { id: "other-tab-01", hostId: "H1", botId: "B1", name: "photo-11111111.jpg", mime: "image/jpeg", size: 3, sha256: "a".repeat(64), data: new Uint8Array([1, 2, 3]).buffer, thumb: "", at: 1 });
+    new PageStore(kv).addUnconfirmed({ key: "k-other-000001", hostId: "H1", botId: "B1", op: "chat.send", text: "from the other tab", at: Date.now(), queued: true, pictures: [{ id: "other-tab-01", name: "photo-11111111.jpg" }] });
+    app.resume();
+    await until(() => host.ops("chat.send").length === 1 && store.unconfirmed().length === 0);
+    expect(host.ops("chat.send")[0]).toMatchObject({ uploads: [{ uploadId: "other-tab-01" }] });
+    expect(store.draft("H1", "B1")).toBe("");
+  });
+
+  it("puts at most four pictures on a message when a cancelled one's came back to a full tray", async () => {
+    let refuse = true;
+    const { app, root, host, store } = mount(undefined, undefined, (scripted) => {
+      scripted.answer = (op) => op === "upload.begin" && refuse ? { ok: false, error: { code: "quota", message: "full" } } : null;
+    });
+    for (let i = 0; i < 4; i++) choose(root);
+    await until(() => thumbs(root) === 4);
+    await app.sendMessage();
+    await until(() => store.unconfirmed().length === 1);
+    for (let i = 0; i < 2; i++) choose(root);
+    await until(() => thumbs(root) === 2);
+    await until(() => root.querySelector<HTMLButtonElement>(`[data-out] .out-btn[title="Cancel (back to the draft)"]`) !== null);
+    root.querySelector<HTMLButtonElement>(`[data-out] .out-btn[title="Cancel (back to the draft)"]`)!.click();
+    await until(() => thumbs(root) === 6);
+    refuse = false;
+    await app.sendMessage();
+    expect(store.unconfirmed()[0]!.pictures).toHaveLength(4);
+    await until(() => thumbs(root) === 2);
+  });
+
   it("hides the + button for a host that takes no pictures", async () => {
     const { root } = mount(undefined, undefined, (host) => { host.features = 2; });
     expect(root.querySelector<HTMLButtonElement>(".composer .plus")!.hidden).toBe(true);
@@ -200,7 +265,11 @@ describe("upload pieces", () => {
     expect(result.error).toBeNull();
     expect(sent[0]).toEqual([40_000, CHUNK_MIN]);
     expect(sent.at(-1)![0] + sent.at(-1)![1]).toBe(100_000);
-    expect(nextChunk(16_384, 16_384, 8_000)).toBe(CHUNK_MIN);
+    expect(nextChunk(16_384, 16_384, 30_000)).toBe(CHUNK_MIN);
+    // A slow far line: 0.9 s of every round trip is waiting, so the piece grows instead of sinking to the minimum.
+    expect(nextChunk(CHUNK_MIN, CHUNK_MIN, 1_350, 900)).toBe(2 * CHUNK_MIN);
+    // A latency read too high cannot make a slow line's pieces run away.
+    expect(nextChunk(48_000, 48_000, 9_000, 9_000)).toBeLessThan(48_000);
     expect(nextChunk(CHUNK_MAX, CHUNK_MAX, 10)).toBe(CHUNK_MAX);
   });
 });
