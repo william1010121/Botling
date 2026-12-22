@@ -319,6 +319,38 @@ describe("remote v1 across two hosts", () => {
     await until(() => probe.hellos.length >= 2, { timeout: 5_000, what: "joined again after the probe" });
   }, 30_000);
 
+  it("the page opens a second connection beside one that stopped answering, keeps the first if it answers after all, and asks a read again on the one that took over", async () => {
+    const pairing = { hostId: "H", hostName: "h", room: "r".repeat(43), token: "t".repeat(43), deviceId: "d", expiresAt: 0 };
+    const conns: WsConnection[] = [];
+    let slow = 0;
+    const relay = await stuckRelay((msg, conn) => {
+      const d = (msg as { t?: string; d?: string }).d;
+      if (msg.t === "join") {
+        conns.push(conn);
+        conn.send(JSON.stringify({ t: "joined", peer: "p" }));
+        conn.send(JSON.stringify({ t: "d", d: JSON.stringify({ t: "ready", hostId: "H", hostName: "h", deviceId: "d", expiresAt: 0 }) }));
+      } else if (msg.t === "d" && d) {
+        const call = JSON.parse(d) as { t: string; id: string };
+        if (call.t !== "call") return;
+        const answer = () => conn.send(JSON.stringify({ t: "d", d: JSON.stringify({ t: "res", id: call.id, ok: true, result: { from: conns.indexOf(conn) } }) }));
+        // The first connection: slow for its first call (longer than `stallMs`, the second one not yet in), then dead.
+        if (conns.indexOf(conn) > 0) answer();
+        else if (slow++ === 0) setTimeout(answer, 400);
+      }
+    });
+    const conn = new HostConnection(pairing, { url: relay.url, backoffMs: [100], liveness: { pingMs: 60_000, idleMs: 60_000, stallMs: 1_000, tickMs: 50 } });
+    cleanups.push(() => conn.stop());
+    conn.start();
+    await until(() => conn.connState === "live", { timeout: 5_000, what: "live" });
+    // Slow but alive: answered before anything is replaced.
+    expect(await conn.call("bots.list")).toMatchObject({ ok: true, result: { from: 0 } });
+    expect(relay.hellos).toHaveLength(1);
+    // Now silent: the second connection takes over and the read is asked again there.
+    expect(await conn.call("bots.list")).toMatchObject({ ok: true, result: { from: 1 } });
+    expect(relay.hellos).toHaveLength(2);
+    expect(conn.connState).toBe("live");
+  }, 30_000);
+
   it("closes a device with too much waiting for it, and leaves the others alone", async () => {
     const logs: string[] = [];
     const { device } = await slowHost("peer-cap", { pacePerSecond: 2, paceBurst: 1, peerQueueBytes: 1_200 }, logs);

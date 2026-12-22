@@ -123,6 +123,7 @@ describe("remote v1 page: delivery", () => {
     store.addUnconfirmed({ key: "k-unknown-1", hostId: "H1", botId: "B1", op: "chat.send", text: "hello", at: 1 });
     host().auto = (op, args) => op === "receipt" ? { ok: true, result: { key: args.key, state: "unknown" } } : null;
     await app.checkReceipts(app.hosts.get("H1")!);
+    await flush();
     expect(store.unconfirmed()).toMatchObject([{ key: "k-unknown-1", unknown: true }]);
     expect(store.draft("H1", "B1")).toBe("");
     expect(host().ops("chat.send")).toHaveLength(0);
@@ -146,6 +147,7 @@ describe("remote v1 page: delivery", () => {
     expect(store.unconfirmed().map((item) => item.key)).toEqual([key]);
     send!.answer({ ok: true, result: { key, state: "done" } });
     await sending;
+    await flush();
     expect(store.unconfirmed()).toEqual([]);
     expect(store.draft("H1", "B1")).toBe("");
   });
@@ -231,7 +233,9 @@ describe("remote v1 page: delivery", () => {
     a.host().auto = failed;
     b.host().auto = failed;
     await a.app.checkReceipts(a.app.hosts.get("H1")!);
+    await flush();
     await b.app.checkReceipts(b.app.hosts.get("H1")!);
+    await flush();
     expect(a.store.draft("H1", "B1")).toBe("lost words\ntyped later");
     expect(a.store.unconfirmed()).toEqual([]);
     expect([...a.host().sent, ...b.host().sent].filter((item) => item.op === "chat.send")).toEqual([]);
@@ -250,6 +254,96 @@ function scrollBox(root: HTMLElement, height = 1000, view = 300): HTMLElement {
 
 const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const waitingQ1 = { botId: "B1", messageId: "q1", text: "Which way?", at: null, answerable: true };
+
+describe("remote v1 page: sending on a bad network", () => {
+  const compose = (root: HTMLElement, words: string): void => {
+    root.querySelector<HTMLTextAreaElement>(".composer-input")!.value = words;
+    root.querySelector<HTMLButtonElement>(".send")!.click();
+  };
+  const bubbles = (root: HTMLElement): string[] => [...root.querySelectorAll(".lines [data-out]")].map((el) => `${el.className.split(" ").at(-1)}:${el.querySelector(".text")!.textContent}`);
+
+  it("keeps messages written offline as waiting bubbles and sends them on reconnect, in order, one at a time, once", async () => {
+    const { app, root, store, host } = mount();
+    app.openChat("B1");
+    await flush();
+    host().options.onState!("offline");
+    compose(root, "first");
+    compose(root, "second");
+    await flush();
+    expect(bubbles(root)).toEqual(["queued:first", "queued:second"]);
+    expect(root.querySelector<HTMLTextAreaElement>(".composer-input")!.value).toBe("");
+    expect(host().ops("chat.send")).toEqual([]);
+    host().options.onState!("live");
+    await flush();
+    expect(host().ops("chat.send").map((item) => item.args.text)).toEqual(["first"]);
+    expect(host().ops("receipt")).toEqual([]); // never sent: nothing to ask about
+    const [first] = host().ops("chat.send");
+    first!.answer({ ok: true, result: { key: first!.args.key, state: "done" } });
+    await flush();
+    expect(host().ops("chat.send").map((item) => item.args.text)).toEqual(["first", "second"]);
+    const second = host().ops("chat.send")[1]!;
+    second.answer({ ok: true, result: { key: second.args.key, state: "done" } });
+    await flush();
+    expect(store.unconfirmed()).toEqual([]);
+  });
+
+  it("asks the receipt of an unanswered send and sends it again under the same key only when the host never had it; a refusal stops", async () => {
+    vi.useFakeTimers();
+    try {
+      const { app, root, store, host } = mount();
+      app.openChat("B1");
+      await vi.advanceTimersByTimeAsync(0);
+      compose(root, "hello");
+      await vi.advanceTimersByTimeAsync(0);
+      const key = host().ops("chat.send")[0]!.args.key;
+      host().auto = (op, args) => op === "receipt" ? { ok: true, result: { key: args.key, state: "unknown" } } : defaultAuto(op);
+      host().ops("chat.send")[0]!.answer({ ok: false, error: { code: "timeout", message: "" } });
+      await vi.advanceTimersByTimeAsync(900);
+      expect(host().ops("chat.send")).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(host().ops("receipt").map((item) => item.args.key)).toEqual([key]);
+      expect(host().ops("chat.send").map((item) => item.args.key)).toEqual([key, key]);
+      host().ops("chat.send")[1]!.answer({ ok: false, error: { code: "forbidden", message: "Refused." } });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(host().ops("chat.send")).toHaveLength(2);
+      expect(bubbles(root)).toEqual(["failed:hello"]);
+      expect([store.unconfirmed(), store.draft("H1", "B1")]).toEqual([[], "hello"]);
+      // Sent again from the bubble: a new action, and its words leave the draft.
+      root.querySelector<HTMLButtonElement>(".out-state .out-btn")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(host().ops("chat.send")[2]!.args.key).not.toBe(key);
+      expect(store.draft("H1", "B1")).toBe("");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("grows the watched reply in its own line, asks a newer host only for what changed, and shows a chat seen before at once", async () => {
+    let lines: unknown[] = [{ h: "aaaaaaaaaaaa", id: "u1", role: "user", text: "go", time: "", state: "done", cut: false }, { h: "bbbbbbbbbbbb", id: "r1", role: "bot", text: "one ", time: "", state: "streaming", cut: false }];
+    const { app, root, host } = mount(undefined, { frame: (run) => run(), auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines } } : defaultAuto(op) });
+    const watched: Array<string | null> = [];
+    Object.assign(host(), { features: 1, watch: (botId: string | null) => watched.push(botId) });
+    app.openChat("B1");
+    for (let i = 0; i < 4; i++) await flush();
+    expect(watched.at(-1)).toBe("B1");
+    const line = () => root.querySelector<HTMLElement>('.lines [data-line="r1"]')!;
+    const element = line();
+    host().options.onLive!({ botId: "B1", messageId: "r1", at: 4, text: "two " });
+    expect(line()).toBe(element);
+    expect(element.textContent).toContain("one two");
+    // The next read gives only hashes for what is held.
+    lines = [{ h: "aaaaaaaaaaaa", same: true }, { h: "cccccccccccc", id: "r1", role: "bot", text: "one two three", time: "", state: "done", cut: false }];
+    host().options.onChanged!(["B1"]);
+    for (let i = 0; i < 4; i++) await flush();
+    expect(host().ops("chat.read").at(-1)!.args.have).toContain("aaaaaaaaaaaa");
+    expect(line()).toBe(element);
+    expect(element.textContent).toContain("one two three");
+    expect(root.querySelector('.lines [data-line="u1"]')!.textContent).toContain("go");
+    app.closeChat();
+    expect(watched.at(-1)).toBeNull();
+    host().auto = (op) => op === "chat.read" ? null : defaultAuto(op); // no answer this time
+    app.openChat("B1");
+    expect(line().textContent).toContain("one two three");
+  });
+});
 
 describe("remote v1 page: phone UI", () => {
   it("keeps the composer and the pairing field through background updates: focus stays, nothing is replaced", async () => {
@@ -510,6 +604,7 @@ describe("remote v1 page: phone UI", () => {
     store.addUnconfirmed({ key: "k-alpha-0001", hostId: "H1", botId: "B1", op: "chat.send", text: "lost for alpha", at: 1 });
     host().auto = (op, args) => op === "receipt" ? { ok: true, result: { key: args.key, state: "failed", error: { code: "forbidden", message: "no" } } } : twoBots(op, args);
     await app.checkReceipts(app.hosts.get("H1")!);
+    await flush();
     expect([store.draft("H1", "B1"), store.draft("H1", "B2"), two.value]).toEqual(["lost for alpha\nfor alpha", "ni", "ni"]);
     two.dispatchEvent(new Event("compositionend"));
     await flush();
