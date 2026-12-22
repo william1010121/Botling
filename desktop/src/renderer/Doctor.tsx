@@ -79,7 +79,7 @@ function DoctorRow({ check, client, refresh, lang, claudeUpdate, onUpdate }: { c
     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
       <span role="img" aria-label={check.status === "ok" ? "OK" : check.status === "warning" ? "Warning" : "Failing"} style={{ width: 9, height: 9, borderRadius: "50%", background: color }} />
       <strong>{check.name}</strong><span className="settings-hint">{check.version ?? "—"}</span>
-      {(canUpdate || updating) && <span className="settings-control">
+      {(canUpdate || updating) && <span className="settings-actions" style={{ display: "flex", gap: 6, padding: 0 }}>
         <button type="button" className="doctor-update" disabled={updating} onClick={onUpdate}
           aria-label={say(lang, "shell.claudeUpdate.button", { version: check.latest ?? check.minimum })}
           title={say(lang, "shell.claudeUpdate.button", { version: check.latest ?? check.minimum })}><Icon name="download" /></button>

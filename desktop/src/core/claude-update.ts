@@ -7,7 +7,7 @@ import { delimiter, dirname, join, sep } from "node:path";
 import type { ClaudeUpdate, ClaudeUpdateBlock } from "../contract/doctor";
 import { childEnvironment } from "./agent/runner";
 import { cliVersion, compareVersions, DOCTOR_TIMEOUT_MS, locateExecutable, runCommand } from "./doctor";
-import { endTree, processTreeAdapter, type ManagedProcess } from "./process/tree";
+import { endTree, processTreeAdapter, type TreeHandle } from "./process/tree";
 
 export const CLAUDE_UPDATE_TIMEOUT_MS = 5 * 60_000;
 const OUTPUT_KEPT = 8_192;
@@ -35,7 +35,7 @@ export function claudeUpdater(options: ClaudeUpdaterOptions = {}): () => Promise
     return result && !result.timedOut ? cliVersion(result.output) : null;
   };
   // An update that outlived its time limit: no second one starts until its process group is confirmed gone.
-  let stuck: ManagedProcess | null = null;
+  let stuck: TreeHandle | null = null;
   return async () => {
     let from: string | null = null;
     const failed = (reason: NonNullable<ClaudeUpdate["reason"]>, detail: string | null = null): ClaudeUpdate => ({ state: "failed", from, to: null, reason, detail });
@@ -67,7 +67,8 @@ export function claudeUpdater(options: ClaudeUpdaterOptions = {}): () => Promise
     ]);
     clearTimeout(timer);
     if (!ended) {
-      if (!(await endTree(proc))) stuck = proc;
+      const tree: TreeHandle = { terminate: graceMs => proc.terminate(graceMs === undefined ? {} : { graceMs }), gone: () => proc.gone?.() };
+      if (!(await endTree(tree))) stuck = tree;
       return failed("timeout", lastLine(output));
     }
     if ("error" in ended) return failed("exit", lastLine(ended.error.message));
