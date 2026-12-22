@@ -286,6 +286,10 @@ describe("remote bots.list earlier questions: the user wrote after", () => {
     tick();
     expect((await list())[0]!.replied).toBe(true);
     expect(daemon.peeks).toHaveLength(2);
+    // A new question reads the chat again; the user's words are gone from it, and the old one stays written after.
+    daemon.waiting_.items.push({ botId: "B1", messageId: "q2", text: "And?", at: "2026-12-22T12:00:00.000Z" });
+    expect((await list()).map((item) => item.replied)).toEqual([true, undefined]);
+    expect(daemon.peeks).toHaveLength(3);
   });
 
   it("reads a working bot's chat again at most once per 10 s, and a new question at once", async () => {
