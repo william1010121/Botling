@@ -648,7 +648,7 @@ export function restartedNote(told: string, briefing: string): string {
 
 /** kind: restart — its tabs' tools changed, and the restart that loads them waits for its own work (`tools`: the tab tools offered now) */
 export function tabToolsPendingNote(tools: string): string {
-  return `(App: Your tabs' tools changed (now: ${tools}); they load when your own work ends or the user restarts you. Until then, say they are coming instead of saying you have no such tool.)`;
+  return `(App: Your tabs' tools changed (now: ${tools}); they load when your own work ends or the user restarts you. Until then, say any new one is coming instead of saying you have no such tool.)`;
 }
 
 /** kind: restart — native Claude children that could not be resumed after a restart */
