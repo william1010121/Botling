@@ -1,7 +1,8 @@
 // A card is shown as soon as html_preview succeeds: a draft that lives only in the running turn (html-drafts.ts).
 import { rmSync, readdirSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
-import type { BotView, ChatView, Event, MessageView } from "../../src/contract";
+import type { BotView, Event, MessageView } from "../../src/contract";
+import type { ChatView } from "../../src/contract/workspace-view";
 import { Event as ContractEvent } from "../../src/contract";
 import { apply } from "../../src/contract/workspace-view";
 import { previewChatHtml } from "../../src/core/app-tools/html-preview";
