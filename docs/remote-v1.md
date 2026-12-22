@@ -289,7 +289,11 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   `notice` is the bot list row's and the page notice's class (the first real iPhone showed every bot line held to the
   list row's 40 px, its text piled over the next lines). The chat pane and its lines never shrink; the composer is the
   pane's last child, sticky at the bottom of the scroll box, above the tab bar (and the keyboard, through the visual
-  viewport).
+  viewport). With the keyboard up (the visual viewport more than 150 px shorter than the page) the tab bar keeps no room
+  for the home indicator.
+- Updates are made in place (`web-remote/src/dom.ts`): a line whose text or state changed is changed, not rebuilt (its
+  chart frames are left alone), and other rows that look the same are kept. Further back in a chat a button jumps to the
+  newest line, with a dot when something new came.
 - Bot faces: `web-remote/src/face.ts` draws the bot's `avatar` shape (circle, square, diamond, …, as
   `desktop/src/renderer/avatars.ts` does) as an SVG built with `createElementNS`, in the colour the desktop settled for
   the bot (sent by the host; a held colour counts only while the bot keeps the shape it was held for), else the shape's

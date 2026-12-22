@@ -125,6 +125,8 @@ const NOTE_MS = 400;
 /** Chats kept in memory, and the lines a chat never seen asks for first (a newer agent; the rest follow at once). */
 const CHATS = 30;
 const FIRST_LINES = 15;
+/** The visual viewport this much shorter than the page: an on-screen keyboard (a toolbar alone is less). */
+const KEYBOARD_MIN = 150;
 
 interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean }
 type Tab = "waiting" | "chat" | "progress";
@@ -409,10 +411,12 @@ export class RemoteApp {
    */
   private followViewport(viewport: ViewportLike): void {
     const style = this.el.app.style;
-    if (viewport.scale !== 1) { style.removeProperty("--vv-height"); style.removeProperty("--vv-top"); return; }
+    if (viewport.scale !== 1) { style.removeProperty("--vv-height"); style.removeProperty("--vv-top"); this.el.app.classList.remove("kb"); return; }
     const follow = this.nearBottom();
     style.setProperty("--vv-height", `${Math.round(viewport.height)}px`);
     style.setProperty("--vv-top", `${Math.round(viewport.offsetTop)}px`);
+    // The keyboard is up (it covers the layout viewport's end, the home indicator with it): no room is kept for that.
+    this.el.app.classList.toggle("kb", this.el.app.ownerDocument.documentElement.clientHeight - viewport.height > KEYBOARD_MIN);
     if (follow) this.el.main.scrollTop = this.el.main.scrollHeight;
   }
 

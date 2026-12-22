@@ -722,6 +722,8 @@ describe("remote v1 page: phone UI", () => {
     app.openChat("B1");
     await flush();
     expect(main.scrollTop).toBe(1000);
+    const appEl = root.querySelector<HTMLElement>(".app")!;
+    Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, get: () => 800 });
     // The keyboard comes up: one frame for both events.
     viewport.height = 420;
     viewport.offsetTop = 260;
@@ -731,6 +733,7 @@ describe("remote v1 page: phone UI", () => {
     expect(style.getPropertyValue("--vv-height")).toBe("800px");
     frames.shift()!();
     expect([style.getPropertyValue("--vv-height"), style.getPropertyValue("--vv-top"), main.scrollTop]).toEqual(["420px", "260px", 1000]);
+    expect(appEl.classList.contains("kb")).toBe(true); // no room for the home indicator under the tabs
     // Zoomed in: the layout is left alone.
     viewport.scale = 2;
     listeners.resize!();
@@ -742,6 +745,7 @@ describe("remote v1 page: phone UI", () => {
     listeners.resize!();
     frames.shift()!();
     expect(main.scrollTop).toBe(100);
+    delete (document.documentElement as unknown as { clientHeight?: number }).clientHeight;
     const composer = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
     let height = 90;
     Object.defineProperty(composer, "scrollHeight", { configurable: true, get: () => height });

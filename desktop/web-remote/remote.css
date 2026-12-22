@@ -36,6 +36,7 @@ button:disabled { cursor: default; }
 .pane { display: none; flex-direction: column; gap: 10px; }
 .tab-waiting .pane-waiting, .tab-chat .pane-chat, .tab-progress .pane-progress { display: flex; }
 .tabs { grid-area: tabs; display: flex; min-height: calc(49px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); background: var(--ground); }
+.app.kb > .tabs { min-height: 49px; padding-bottom: 0; }
 
 /* ---------- Top row: the host button, icon actions; an open chat's head ---------- */
 .host-chip { display: inline-flex; align-items: center; gap: 7px; height: var(--control-h); padding: 0 8px 0 9px; border-radius: var(--control-radius); font-weight: 600; min-width: 0; }
