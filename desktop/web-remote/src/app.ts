@@ -552,7 +552,8 @@ export class RemoteApp {
     const count = away ? (this.chat?.lines ?? []).filter((line) => line.role !== "user" && !this.had.has(line.id)).length : 0;
     const badge = jump.querySelector<HTMLElement>(".jump-count")!;
     badge.hidden = count === 0;
-    badge.textContent = count > 99 ? "99+" : String(count);
+    const words = count > 99 ? "99+" : String(count);
+    if (badge.textContent !== words) badge.textContent = words;
     jump.setAttribute("aria-label", count ? `${T.latest} ${count}` : T.latest);
   }
 

@@ -15,8 +15,9 @@ export interface WorkWords { stop: string; stopping: string; stopQueued: string 
 const STOP_ICON = "M8 7h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z";
 
 export class WorkPill {
-  private readonly label = h("span", { class: "work-text" });
-  private readonly time = h("span", { class: "work-time" });
+  // Text nodes whose words change in place: nothing is added to the page as the time goes by.
+  private readonly label = document.createTextNode("");
+  private readonly time = document.createTextNode("");
   private readonly button: HTMLButtonElement;
   readonly el: HTMLElement;
   private since = 0;
@@ -26,7 +27,7 @@ export class WorkPill {
     this.button = h("button", { class: "work-stop", onclick: onStop }, svg(STOP_ICON, words.stop));
     // A tap does not take the focus from the composer (the keyboard stays up).
     this.button.addEventListener("pointerdown", (event) => event.preventDefault());
-    this.el = h("div", { class: "work", role: "status" }, h("span", { class: "dot working" }), this.label, this.time, this.button);
+    this.el = h("div", { class: "work", role: "status" }, h("span", { class: "dot working" }), h("span", { class: "work-text" }, this.label), h("span", { class: "work-time" }, this.time), this.button);
     this.el.hidden = true;
   }
 
@@ -37,7 +38,7 @@ export class WorkPill {
     this.since = work.since;
     const stopping = work.stop === "stopping" || work.stop === "queued";
     const words = work.stop === "queued" ? this.words.stopQueued : work.stop === "stopping" ? this.words.stopping : work.text;
-    if (this.label.textContent !== words) this.label.textContent = words;
+    if (this.label.data !== words) this.label.data = words;
     this.button.hidden = work.stop === null;
     this.button.disabled = stopping;
     const title = stopping ? words : this.words.stop;
@@ -50,6 +51,6 @@ export class WorkPill {
   private tickTime(): void {
     const seconds = Math.max(0, Math.floor((this.now() - this.since) / 1_000));
     const words = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-    if (this.time.textContent !== words) this.time.textContent = words;
+    if (this.time.data !== words) this.time.data = words;
   }
 }

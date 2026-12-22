@@ -40,6 +40,8 @@ export class QuestionSheet {
   private readonly closed = new Set<string>();
   private readonly seen = new Set<string>();
   private page = 0;
+  /** A question a tap came for before its chat was read. */
+  private wanted: string | null = null;
   private drawn = "";
   private readonly head = h("div", { class: "sheet-head" });
   private readonly question = h("div", { class: "sheet-q" });
@@ -74,6 +76,7 @@ export class QuestionSheet {
   /** Opens it again (the head's pill), or at a question a tap came for. */
   open(lineId?: string): void {
     const state = this.state;
+    this.wanted = lineId && !state?.lines.some((line) => line.id === lineId) ? lineId : null;
     if (!state) return;
     for (const line of state.lines) this.closed.delete(`${state.chat}/${line.id}`);
     const at = lineId ? this.pages().findIndex((page) => page.line.id === lineId) : -1;
@@ -93,6 +96,12 @@ export class QuestionSheet {
         if (this.seen.has(key)) continue;
         this.seen.add(key);
         if (state.typing) this.closed.add(key);
+      }
+      const at = this.wanted === null ? -1 : this.pages().findIndex((page) => page.line.id === this.wanted);
+      if (at >= 0) {
+        this.closed.delete(`${state.chat}/${this.wanted}`);
+        this.page = at;
+        this.wanted = null;
       }
     }
     this.draw();
