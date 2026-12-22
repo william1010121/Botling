@@ -132,6 +132,7 @@
     "subagentUnsaid": { "args": [["«names»"]], "sha": "d5afcc52aa5935bd" },
     "tabToolsPendingNote": { "args": [["«tools»"]], "sha": "a126f36213cf5365" },
     "userWroteToOther": { "args": [["«who»","«said»"]], "sha": "1d6a359e6babd436" },
+    "waitAlert": { "args": [["«name»","«headline»","«command»"]], "sha": "a7f18c693c2d0df5" },
     "watchAlert": { "args": [["«name»","«failure»","«command»","«since»"]], "sha": "309e7621ea50fdcd" },
     "workBelongsTo": { "args": [["«to»"]], "sha": "4049e0bb80bd5b01" }
   }

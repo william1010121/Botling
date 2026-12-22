@@ -107,3 +107,26 @@ describe("a routine's chip", () => {
     expect(item.title).toContain("上次執行：已交給 bot · 3 小時前");
   });
 });
+
+describe("a wait's chip", () => {
+  const now = new Date(2026, 9, 21, 12, 0).getTime();
+  it("is called 等工作, with its state and deadline", () => {
+    setLanguage("zh-Hant");
+    setTaskClock(() => now);
+    const chip: TaskChipView = {
+      id: "routine:W", kind: "cron", title: "Eval", status: "running", started: Number.MAX_SAFE_INTEGER, ended: null, detail: "Eval: !c",
+      fires: now + 300_000, schedule: "*/5 * * * *", recurring: true, routine: { state: "checkBroken", last: null, deadline: now + 3_600_000 },
+    };
+    document.body.innerHTML = "";
+    resetTaskChips();
+    const element = messageElement({ id: "m1", role: "bot", text: "ok", stamp: null, avatar: null, choices: null, chosen: null, answer: null, open: false, displays: null, attachments: null, replyTo: null, replyPreview: null, openable: false, tasks: [chip] }, {});
+    document.body.append(element);
+    element.querySelector<HTMLElement>(".task-group.waiting")!.click();
+    const row = element.querySelector<HTMLElement>(".task-item")!;
+    expect(row.title).toContain("等工作");
+    expect(row.title).toContain("期限：");
+    const dot = row.querySelector<HTMLElement>(".task-dot")!;
+    expect([dot.dataset.tone, dot.title]).toEqual(["bad", "檢查故障"]);
+    setLanguage("en");
+  });
+});

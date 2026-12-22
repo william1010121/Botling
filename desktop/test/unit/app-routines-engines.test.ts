@@ -22,7 +22,7 @@ describe("app_routines in the registry", () => {
     expect(claude.description.slice(codex.description.length + 1)).toContain(".bot/routines.cron");
     expect({ ...claude, description: "" }).toEqual({ ...codex, description: "" });
     expect(claude.inputSchema).toEqual(codex.inputSchema);
-    expect((claude.inputSchema.properties as Record<string, { enum?: string[] }>).kind.enum).toEqual(["once", "recurring", "watch"]);
+    expect((claude.inputSchema.properties as Record<string, { enum?: string[] }>).kind.enum).toEqual(["once", "recurring", "watch", "wait"]);
   });
   it("is never a worker's tool", () => {
     for (const provider of ["claude", "agy", "codex"] as const) expect(workerAppTools(provider).map((tool) => tool.name)).not.toContain("app_routines");

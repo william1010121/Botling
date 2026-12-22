@@ -419,3 +419,122 @@ it.each([true, false])("orphaned swap owner delivers a queued Codex routine only
   expect(after.session.sessionId).toBe(freshSession);
   expect(after.partners.has("claude")).toBe(false);
 });
+
+// ---- wait routines (routine-wait.ts) on the Bot: claim, hand-over, restart, pause ----
+function waitFixture() {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  fixture.sends.length = 0;
+  const t0 = Date.now();
+  const until = new Date(t0 + 600_000).toISOString();
+  const made = bot.routines.scheduledStore!.perform({ operation: "create", kind: "wait", task: "Eval", command: "./check.sh", cron: "* * * * *", timezone: "UTC", until, request_id: "w", worker: "task-7", handover: "h.md" }, t0) as { id: string };
+  const output = (text: string, exit = 0) => async () => ({ exit, output: text, timedOut: false, ranAt: Date.now() });
+  const run = vi.spyOn(watch, "runWatch").mockImplementation(output("running"));
+  const check = async (now: number, target = bot) => {
+    const claimed = target.routines.scheduledStore!.claimCheck(made.id, now);
+    if (claimed) await target.routines.startWait(claimed, now);
+  };
+  const wakes = () => fixture.sends.filter((send) => send.words.includes('Your wait "Eval"'));
+  const saved = () => bot.routines.scheduledStore!.load()[0]!;
+  return { root, profiles, bot, t0, id: made.id, run, output, check, wakes, saved, deadline: t0 + 600_000 };
+}
+
+it("a wait wakes once when done and ends; still running wakes nobody", async () => {
+  const f = waitFixture();
+  try {
+    await f.check(f.t0 + 61_000);
+    expect(f.wakes()).toHaveLength(0);
+    expect(f.saved()).toMatchObject({ state: "pending", wait: { result: "running" } });
+    f.run.mockImplementation(f.output("DONE"));
+    await f.check(f.t0 + 122_000);
+    await vi.waitFor(() => expect(f.wakes()).toHaveLength(1));
+    expect(f.saved()).toMatchObject({ state: "fired", wait: { outcome: "done" } });
+    await f.check(f.t0 + 183_000);
+    await f.check(f.deadline + 1);
+    expect(f.wakes()).toHaveLength(1);
+    expect(f.bot.routines.routinesView().routines.find((r) => r.id === f.id)).toMatchObject({ status: "fired", next: null, wait: { state: "done", worker: "task-7", handover: "h.md" } });
+  } finally { f.run.mockRestore(); }
+});
+
+it("the clock starts a wait's check, and one still running is not started twice", async () => {
+  const f = waitFixture();
+  try {
+    let finish!: (value: any) => void;
+    f.run.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    f.bot.routines.checkRoutines(f.t0 + 61_000);
+    f.bot.routines.checkRoutines(f.deadline + 1);
+    expect(f.run).toHaveBeenCalledTimes(1);
+    finish({ exit: 0, output: "FAILED", timedOut: false, ranAt: Date.now() });
+    await vi.waitFor(() => expect(f.wakes()).toHaveLength(1));
+    expect(f.saved()).toMatchObject({ state: "fired", wait: { outcome: "failed" } });
+  } finally { f.run.mockRestore(); }
+});
+
+it("at the deadline a last check runs, then overdue wakes once; an app closed past it does so at the next start, with the state it kept", async () => {
+  const f = waitFixture();
+  try {
+    f.run.mockImplementation(f.output("ssh: timed out", 255));
+    await f.check(f.t0 + 61_000);
+    await f.check(f.t0 + 122_000);
+    await f.bot.shutdown({ tidy: false });
+    const again = openStoredBot(f.root, f.profiles.eeg, []);
+    expect(again.routines.scheduledStore!.load()[0]).toMatchObject({ state: "pending", wait: { broken: 2 } });
+    again.routines.checkRoutines(f.deadline + 3_600_000);
+    await vi.waitFor(() => expect(f.wakes()).toHaveLength(1));
+    expect(f.wakes()[0]!.words).toContain("overdue");
+    expect(again.routines.scheduledStore!.load()[0]).toMatchObject({ state: "fired", wait: { outcome: "overdue", broken: 3 } });
+    again.routines.checkRoutines(f.deadline + 7_200_000);
+    expect(f.run).toHaveBeenCalledTimes(3);
+  } finally { f.run.mockRestore(); }
+});
+
+it("a wait paused or cancelled while its check runs sends nothing", async () => {
+  const f = waitFixture();
+  try {
+    f.run.mockImplementation(async () => {
+      f.bot.routines.scheduledStore!.perform({ operation: "pause", id: f.id });
+      return { exit: 0, output: "DONE", timedOut: false, ranAt: Date.now() };
+    });
+    await f.check(f.t0 + 61_000);
+    expect(f.wakes()).toHaveLength(0);
+    expect(f.saved()).toMatchObject({ state: "paused" });
+    expect(f.saved().wait!.outcome).toBeUndefined();
+  } finally { f.run.mockRestore(); }
+});
+
+it("a refused hand-over is tried again; one that may have arrived is delivery_uncertain and never resent", async () => {
+  const f = waitFixture();
+  const codex = f.bot.options.codexConfig;
+  const route = f.bot.route.bind(f.bot);
+  try {
+    f.run.mockImplementation(f.output("DONE"));
+    const refused = vi.spyOn(f.bot.group, "prepareDelivery").mockImplementationOnce(() => { throw new Error("no head"); });
+    await f.check(f.t0 + 61_000);
+    expect(f.saved()).toMatchObject({ state: "pending", wait: { result: "done" } });
+    expect(f.saved().wait!.outcome).toBeUndefined();
+    refused.mockRestore();
+    const attempts = vi.spyOn(f.bot, "route").mockImplementationOnce((turn) => { route(turn); throw new Error("Receipt unavailable after enqueue"); });
+    await f.check(f.t0 + 122_000);
+    await f.check(f.deadline + 1);
+    expect(attempts).toHaveBeenCalledTimes(1);
+    expect(f.saved()).toMatchObject({ state: "claimed", wait: { outcome: "done" } });
+    expect(f.bot.routines.routinesView().routines.find((r) => r.id === f.id)).toMatchObject({ status: "delivery_uncertain" });
+    attempts.mockRestore();
+  } finally {
+    f.bot.options.codexConfig = codex;
+    f.run.mockRestore();
+  }
+});
+
+it("a real check script: running until its flag is there, then done", async () => {
+  const f = waitFixture();
+  f.run.mockRestore();
+  process.env.BOTLING_PLAIN_SHELL = "1";
+  writeFileSync(join(f.profiles.eeg.folder, "check.sh"), "#!/bin/sh\n[ -f flag ] && echo DONE || echo running\n", { mode: 0o755 });
+  await f.check(f.t0 + 61_000);
+  expect(f.saved()).toMatchObject({ state: "pending", wait: { result: "running" } });
+  writeFileSync(join(f.profiles.eeg.folder, "flag"), "");
+  await f.check(f.t0 + 122_000);
+  await vi.waitFor(() => expect(f.wakes()).toHaveLength(1));
+  expect(f.saved()).toMatchObject({ state: "fired", wait: { outcome: "done" } });
+});
