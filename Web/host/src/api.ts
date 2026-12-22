@@ -3,8 +3,9 @@
 // working: its old members (`name`, `notify`, `web.handle`, `storage.dir`) stay beside the new.
 // What needs Botling is asked over the host's JSON-RPC (`request`, `notify`), always naming the plugin;
 // the core checks every ask (desktop/src/core/plugins/index.ts). `exec` and `spawn` run here.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { writeFileAtomic } from "../../../desktop/src/core/durable/atomic";
 import { exec, spawn } from "./exec";
 import { EVENT_NAMES, WORKSPACE_EVENT } from "./api-types";
 import type {
@@ -44,10 +45,26 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
   const limit = (opts: { limit?: number } | undefined) => (opts?.limit === undefined ? {} : { limit: opts.limit });
   let stored: Record<string, unknown> | null = null;
   const storageFile = join(plugin.spec.storageDir, "storage.json");
-  const storage = () => {
+  let keepFile = false; // a damaged file that could not be set aside is never written over
+  // Only a missing file is empty: any other read error is thrown, so nothing is saved over a file nobody has read.
+  const storage = (): Record<string, unknown> => {
     if (stored) return stored;
-    try { stored = JSON.parse(readFileSync(storageFile, "utf8")); } catch { stored = {}; }
-    return stored!;
+    let text: string;
+    try { text = readFileSync(storageFile, "utf8"); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      return (stored = {});
+    }
+    try {
+      const value: unknown = JSON.parse(text);
+      if (value && typeof value === "object" && !Array.isArray(value)) return (stored = value as Record<string, unknown>);
+    } catch { /* damaged: set aside below */ }
+    // One backup, the first: it is never written over, so there is never a second one.
+    keepFile = existsSync(`${storageFile}.bad`);
+    if (!keepFile) renameSync(storageFile, `${storageFile}.bad`);
+    host.notify("log", { plugin: name, text: keepFile
+      ? `storage.json is damaged and storage.json.bad already exists in ${plugin.spec.storageDir}: both are left as they are and nothing is saved until one is moved away`
+      : `storage.json was damaged: kept as storage.json.bad in ${plugin.spec.storageDir}, starting empty` });
+    return (stored = {});
   };
   mkdirSync(plugin.spec.storageDir, { recursive: true });
   const expose = (method: string, fn: (params: unknown) => unknown): Dispose => {
@@ -213,8 +230,10 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
       dir: plugin.spec.storageDir,
       get: (key) => storage()[key],
       set: (key, value) => {
-        storage()[key] = value;
-        writeFileSync(storageFile, JSON.stringify(storage(), null, 2));
+        const data = storage();
+        if (keepFile) throw new Error("Not saved: storage.json is damaged and storage.json.bad already exists.");
+        data[key] = value;
+        writeFileAtomic(storageFile, JSON.stringify(data, null, 2));
       },
     },
     secrets: {
