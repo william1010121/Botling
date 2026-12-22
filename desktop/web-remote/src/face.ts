@@ -1,4 +1,4 @@
-// Bot faces and chat text for the Remote v1 page (docs/remote-v1.md), built as DOM nodes (never innerHTML).
+// Bot faces for the Remote v1 page (docs/remote-v1.md), built as DOM nodes (never innerHTML).
 //
 // A bot's `avatar` is a shape name (circle, square, diamond, …); the desktop app draws it as a coloured shape with eyes
 // (desktop/src/renderer/avatars.ts, as the Swift app's Avatar.swift). The same shapes, colours and open eyes are drawn
@@ -96,27 +96,4 @@ export function face(shape: string, look: { color?: string | null; asleep?: bool
     svg.append(make("circle", { cx: f(x + radius * 0.3), cy: f(eyeY + radius * 0.05), r: f(radius * 0.58), fill: "#000" }));
   }
   return svg;
-}
-
-/** A code span (`…`, on one line) or bold (**…**, starting and ending with a non-space, on one line). */
-const INLINE = /`([^`\n]+)`|\*\*(\S|\S[^\n]*?\S)\*\*/g;
-
-/**
- * Chat text with the inline Markdown a reply uses most: `code` and **bold** (code spans first: `**x**` inside backticks
- * stays literal). Built from text nodes and elements; the text is never parsed as HTML. Anything else stays as written
- * (lines keep their breaks through the CSS's pre-wrap).
- */
-export function inline(text: string): Node[] {
-  const out: Node[] = [];
-  let at = 0;
-  for (const match of text.matchAll(INLINE)) {
-    const index = match.index ?? 0;
-    if (index > at) out.push(document.createTextNode(text.slice(at, index)));
-    const el = document.createElement(match[1] !== undefined ? "code" : "strong");
-    el.textContent = match[1] ?? match[2] ?? "";
-    out.push(el);
-    at = index + match[0].length;
-  }
-  if (at < text.length) out.push(document.createTextNode(text.slice(at)));
-  return out;
 }

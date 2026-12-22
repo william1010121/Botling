@@ -51,7 +51,9 @@ import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pair
 import { actionKey, parsePairLink } from "./client";
 import { ChatHistory, edgeSwipe, type Nav } from "./back";
 import { h, morph, svg, sync, type Child } from "./dom";
-import { face, inline } from "./face";
+import { face } from "./face";
+import { inline, plain } from "./markdown";
+import { typed } from "./typed";
 import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
 import { rowTime } from "./list";
 import type { OfflineCache, Stored } from "./offline";
@@ -1861,15 +1863,15 @@ export class RemoteApp {
   /** A row's second line: the waiting question, else what it is doing, else what stopped it or its last sentence. */
   private preview(host: HostState, bot: RemoteBot, waiting: number): HTMLElement {
     const asked = waiting ? host.waiting.find((item) => item.botId === bot.id) : undefined;
-    if (asked) return h("span", { class: "preview ask-line" }, svg(ICON.choices, T.waitingPill), h("span", { class: "preview-text" }, ...inline(asked.question ?? asked.text)));
+    if (asked) return h("span", { class: "preview ask-line" }, svg(ICON.choices, T.waitingPill), h("span", { class: "preview-text" }, ...inline(plain(asked.question ?? asked.text), false)));
     const running = runningOf(bot);
     if (bot.working || running.length) {
       const doing = bot.doing ?? running[0]?.title ?? T.writing;
-      return h("span", { class: "preview doing-line" }, h("span", { class: "dot working" }), h("span", { class: "preview-text" }, ...inline(doing)),
+      return h("span", { class: "preview doing-line" }, h("span", { class: "dot working" }), h("span", { class: "preview-text" }, ...inline(plain(doing), false)),
         running.length ? h("span", { class: "preview-count" }, `· ${running.length} worker`) : null);
     }
     if (bot.problem) return h("span", { class: "preview ask-line" }, svg(ICON.alert, T.failed), h("span", { class: "preview-text" }, bot.problem));
-    return h("span", { class: "preview" }, h("span", { class: "preview-text" }, bot.last ?? ""));
+    return h("span", { class: "preview" }, h("span", { class: "preview-text" }, ...inline(plain(bot.last ?? ""), false)));
   }
 
   private renderTabs(host: HostState | null): void {
@@ -2053,7 +2055,7 @@ export class RemoteApp {
         mine.pictures ? shots(mine.pictures.map((picture) => mine.state === "sent"
           ? { key: picture.id, name: picture.name, thumb: this.pictures.thumbOf(picture.name) }
           : this.shotOf(picture, host, false))) : null,
-        mine.text ? h("div", { class: "text" }, ...inline(mine.text)) : null),
+        mine.text ? h("div", { class: "text" }, ...typed(mine.text)) : null),
       h("div", { class: "out-state", title: words }, svg(stuck || unsupported || mine.state === "failed" || mine.state === "unknown" ? ICON.alert : mine.state === "sent" ? ICON.check : ICON.clock, words),
         held ? h("span", {}, held) : mine.state === "queued" ? h("span", {}, T.sendWhenLive) : quiet ? null : h("span", {}, words), ...actions));
   }
@@ -2097,7 +2099,7 @@ export class RemoteApp {
         away.push(h("button", { class: "waiting-item away", "data-host": hostId, "data-key": `${item.botId}/${item.messageId}`, onclick: () => this.openWaiting(hostId, item) },
           h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null })),
           h("span", { class: "waiting-body" }, h("span", { class: "waiting-bot" }, many ? `${bot?.name ?? item.botId} · ${host.pairing.hostName}` : bot?.name ?? item.botId),
-            h("span", { class: "waiting-text" }, ...inline(item.question ?? item.text)), h("span", { class: "waiting-where" }, T.onComputer))));
+            h("span", { class: "waiting-text" }, ...inline(plain(item.question ?? item.text), false)), h("span", { class: "waiting-where" }, T.onComputer))));
       }
       for (const bot of host.bots.filter((x) => (x.approvals ?? 0) > 0 && (!query || x.name.toLowerCase().includes(query)))) {
         awayCount += bot.approvals ?? 0;
@@ -2294,7 +2296,7 @@ export class RemoteApp {
           h("span", { class: "avatar" }, face(bot.avatar, { color: bot.color ?? null, asleep: !(bot.working || running.length) })),
           h("span", { class: "bot-name" }, bot.name),
           running.length ? h("span", { class: "pill run" }, T.runningPill(running.length)) : waiting ? h("span", { class: "pill wait" }, T.waitingPill) : null),
-        bot.doing ? h("div", { class: "doing" }, ...inline(bot.doing)) : null,
+        bot.doing ? h("div", { class: "doing" }, ...inline(plain(bot.doing), false)) : null,
         bot.problem ? h("div", { class: "problem" }, svg(ICON.lock, T.onComputer), h("span", {}, bot.problem)) : null,
         (bot.approvals ?? 0) > 0 ? h("div", { class: "problem" }, svg(ICON.lock, T.onComputer), h("span", {}, `${bot.approvals} ${T.approvals}`)) : null,
         ...running.map((worker) => h("div", { class: "wk" }, spinner(),

@@ -172,8 +172,40 @@ summary::-webkit-details-marker { display: none; }
 .waiting-bot { font-size: 12px; color: var(--muted); }
 .waiting-where { font-size: 12px; color: var(--faint); }
 .waiting-item.away .waiting-text { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; font-size: 14px; }
-.text code, .waiting-text code, .doing code { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--chip); padding: 1px 5px; border-radius: 5px; white-space: pre-wrap; }
-.text strong, .waiting-text strong, .doing strong { font-weight: 600; color: var(--text); }
+.text code, .waiting-text code, .doing code, .sheet-q code { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--chip); padding: 1px 5px; border-radius: 5px; white-space: pre-wrap; }
+.text strong, .waiting-text strong, .doing strong, .sheet-q strong { font-weight: 600; color: var(--text); }
+/* A bot's Markdown (markdown.ts), as the desktop's (Web/src/chat/01-page-and-messages.css `.markdown`), but code and
+   wide tables scroll inside their own box instead of wrapping: the page never scrolls sideways. */
+.md { white-space: normal; min-width: 0; }
+.md > * , .md blockquote > * { margin: 0 0 10px; }
+.md > :last-child, .md blockquote > :last-child { margin-bottom: 0; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { line-height: 1.35; font-weight: 600; font-size: 15px; margin-top: 4px; }
+.md h1 { font-size: 19px; }
+.md h2 { font-size: 17px; }
+.md > :first-child { margin-top: 0; }
+.md ul, .md ol { padding-left: 22px; }
+.md li { margin: 2px 0; }
+.md li > ul, .md li > ol, .md li > p, .md li > pre, .md li > blockquote, .md li > .md-table { margin: 4px 0; }
+.md li::marker { color: var(--muted); }
+.md li.md-task { list-style: none; position: relative; }
+.md-check { position: absolute; left: -19px; top: .36em; width: 13px; height: 13px; border: 1.5px solid var(--faint); border-radius: 4px; }
+.md-check[data-checked="true"] { background: var(--blue); border-color: var(--blue); }
+.md-check[data-checked="true"]::after { content: ""; position: absolute; left: 3px; top: 0; width: 3px; height: 7px; border: solid #fff; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.md blockquote { padding-left: 12px; border-left: 3px solid var(--strong-line); color: var(--muted); }
+.md hr { border: 0; height: 1px; background: var(--strong-line); margin: 12px 0; }
+.md a, .waiting-text a, .sheet-q a { color: var(--link); text-decoration: none; overflow-wrap: anywhere; }
+.md pre { max-width: 100%; padding: 10px 12px; background: var(--code); border-radius: 10px; overflow-x: auto; white-space: pre; overflow-wrap: normal; -webkit-overflow-scrolling: touch; }
+.md pre code { display: block; width: max-content; font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; background: none; padding: 0; white-space: pre; -webkit-text-size-adjust: 100%; }
+.md-table { max-width: 100%; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+.md table { border-collapse: collapse; min-width: 100%; font-size: 14px; line-height: 1.5; }
+.md th, .md td { padding: 6px 12px 6px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
+.md th:last-child, .md td:last-child { padding-right: 0; }
+.md th { font-weight: 600; border-bottom-color: var(--strong-line); }
+.md tbody tr:last-child td { border-bottom: 0; }
+.md .md-short { white-space: nowrap; }
+.md-cell { min-width: 9em; }
+.md .md-center { text-align: center; }
+.md .md-right { text-align: right; }
 
 /* ---------- The bot list (= the desktop's left column) ---------- */
 .search { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--chip); color: var(--faint); }
@@ -224,7 +256,8 @@ summary::-webkit-details-marker { display: none; }
 .line.role-notice { align-self: center; }
 .line.role-notice .bubble { background: none; padding: 0 8px; color: var(--faint); font-size: 12.5px; text-align: center; }
 .line.role-error .bubble { border: 1px solid var(--error); color: var(--error); }
-.line.streaming .text::after { content: " …"; color: var(--muted); }
+.line.streaming .text:not(.md)::after, .line.streaming .text.md > p:last-child::after { content: " …"; color: var(--muted); }
+.line.streaming .text.md:not(:has(> p:last-child))::after { content: "…"; display: block; color: var(--muted); }
 .line.flash .bubble { background: color-mix(in srgb, var(--blue) 22%, var(--bubble)); }
 .cut, .elsewhere, .answered { font-size: 12px; color: var(--faint); margin-top: 4px; white-space: normal; }
 .ic { margin-top: 8px; border: 1px solid var(--card-line); border-radius: 12px; background: var(--card); overflow: hidden; white-space: normal; }

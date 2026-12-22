@@ -49,6 +49,12 @@ const SLOP = 10;
 /** Let go past this (px): back. */
 const FAR = 80;
 
+/** A wide table or code block read further right: a swipe to the right there scrolls it back, it does not leave the chat. */
+function scrolledSideways(from: EventTarget | null, area: Element): boolean {
+  for (let el = from instanceof Element ? from : null; el && el !== area; el = el.parentElement) if (el.scrollLeft > 0) return true;
+  return false;
+}
+
 export function edgeSwipe(area: HTMLElement, moved: HTMLElement, enabled: () => boolean, onBack: () => void): void {
   let start: { x: number; y: number } | null = null;
   let across = false;
@@ -63,7 +69,7 @@ export function edgeSwipe(area: HTMLElement, moved: HTMLElement, enabled: () => 
   area.addEventListener("touchstart", (event) => {
     end(false);
     const touch = event.touches[0];
-    if (event.touches.length === 1 && touch && touch.clientX <= EDGE && enabled()) start = { x: touch.clientX, y: touch.clientY };
+    if (event.touches.length === 1 && touch && touch.clientX <= EDGE && enabled() && !scrolledSideways(event.target, area)) start = { x: touch.clientX, y: touch.clientY };
   }, { passive: true });
   area.addEventListener("touchmove", (event) => {
     const touch = event.touches[0];
