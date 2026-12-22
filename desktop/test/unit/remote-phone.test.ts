@@ -62,7 +62,7 @@ describe("remote turn.stop", () => {
     expect(await call("turn.stop", { botId: "B1", turnId: "T2", key: "stop-late-01" })).toMatchObject(refused);
     // The refusal is that key's outcome even if the chat later shows that turn id again.
     daemon.running_.set("B1", turn("T1"));
-    expect(await call("turn.stop", { botId: "B1", turnId: "T1", key: "stop-old-001" })).toMatchObject(refused);
+    expect(value<ActionReceipt>(await call("turn.stop", { botId: "B1", turnId: "T1", key: "stop-old-001" }))).toMatchObject({ state: "failed", error: { code: "finished" } });
     expect(daemon.actions).toEqual([]);
   });
 
