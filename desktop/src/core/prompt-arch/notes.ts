@@ -301,6 +301,11 @@ export function watchAlert(name: string, failure: string, command: string, since
   return `(App: Your watch "${name}" found a problem: ${failure}. The app ran its command in your folder: ${command}${since}\n`;
 }
 
+/** kind: watch-alert — the lead of a wait routine's wake (routine-wait.ts `waitPrompt` finishes it). */
+export function waitAlert(name: string, headline: string, command: string): string {
+  return `(App: Your wait "${name}" is ${headline}. The app ran its check in your folder: ${command}\n`;
+}
+
 // ---- interrupted -----------------------------------------------------------
 /** kind: interrupted */
 export const NOTE_BACKGROUND_LOST = "(App: This background work of yours never finished: it went away with its process before it reported. Nothing of it is running now. Start again whatever still needs doing; leave out what no longer matters.)\n";
@@ -779,6 +784,7 @@ export const NOTE_KINDS = {
   codexTidy: "tidy",
   ...WAKE_NOTE_KINDS,
   watchAlert: "watch-alert",
+  waitAlert: "watch-alert",
   NOTE_AGY_CARRIED: "worker-note.tail",
   NOTE_AGY_INSERT: "worker-note.tail",
   NOTE_AGY_RESTART: "worker-note.tail",

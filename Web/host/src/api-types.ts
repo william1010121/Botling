@@ -216,6 +216,8 @@ export interface RoutineRow {
   lastRun?: string | null; lastResult?: "sent" | "ok" | "failed" | null;
   /** A watch ("Name: !command"): the app runs the command and wakes the bot only when it fails; its last run, if any. */
   watch?: { command: string; state: "never" | "ok" | "failing"; lastRun: string | null; exit: number | null; timedOut: boolean };
+  /** A wait: the app checks a long job until it is done, failed or overdue. */
+  wait?: { command: string; state: "waiting" | "done" | "failed" | "overdue" | "broken"; until: string; lastCheck: string | null; worker?: string; handover?: string };
 }
 export interface RoutinesList { routines: RoutineRow[]; error: string | null }
 export interface UsageApi {

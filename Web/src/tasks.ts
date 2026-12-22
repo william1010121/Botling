@@ -234,7 +234,7 @@ function runningOf(task: TaskChipView): Running {
 }
 
 /** The dot's colour for a routine's state (the Routines panel's: ok green, due blue, bad red). */
-const routineTone = { scheduled: "ok", watching: "ok", due: "due", failing: "bad" } as const;
+const routineTone = { scheduled: "ok", watching: "ok", due: "due", failing: "bad", waiting: "ok", checkBroken: "bad" } as const;
 
 /** How a routine's last run went, in a sentence for its tooltip. */
 function lastWords(last: NonNullable<TaskChipView["routine"]>["last"], now: number): string {
@@ -352,9 +352,10 @@ export function taskChips(messageID: string, tasks: TaskChipView[]): HTMLElement
     if (task.schedule) item.dataset.schedule = task.schedule;
     if (task.recurring === false) item.dataset.recurring = "false";
     if (task.routine) item.dataset.routine = task.routine.state;
-    const kind = t(task.routine ? "tasks.kind.routine" : kindWords[task.kind] ?? kindWords.command);
+    const kind = t(task.routine?.deadline !== undefined ? "tasks.kind.wait" : task.routine ? "tasks.kind.routine" : kindWords[task.kind] ?? kindWords.command);
     item.title = task.detail ? t("tasks.kindDetail", { kind, detail: task.detail }) : kind;
     if (task.routine) item.title = `${item.title}\n${lastWords(task.routine.last, now)}`;
+    if (task.routine?.deadline !== undefined) item.title = `${item.title}\n${t("tasks.deadline", { time: dayWords(task.routine.deadline, now) })}`;
     const name = document.createElement("span");
     name.className = "task-name";
     name.textContent = task.title;

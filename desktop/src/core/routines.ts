@@ -24,8 +24,10 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { withFileLock, writeFileAtomic } from "./durable/atomic";
 import { fromSwiftDate, toSwiftDate } from "./store/records";
+import type { RoutineWait } from "./routine-wait";
 import { watchCommand } from "./routine-watch";
 import { parseCronFields, type CronFields } from "../contract/cron";
+import { z } from "zod";
 
 // ------------------------------------------------------------------------------------------------
 // Time in a zone
@@ -441,6 +443,8 @@ export interface ScheduledRoutine {
   lastClaim?: number;
   dispatchedAt?: number;
   requestID: string;
+  /** A wait routine (routine-wait.ts): a recurring "Name: !command" that ends itself. */
+  wait?: RoutineWait;
 }
 
 /** When it is due at `now` (ms): the occurrence it would claim, or null (`dueTime(at:)`). */
@@ -451,6 +455,8 @@ export function dueTime(job: ScheduledRoutine, now: number): number | null {
     const at = fromSwiftDate(job.at);
     return at <= now ? at : null;
   }
+  // A wait past its deadline is due at once (the last check), whatever its schedule says.
+  if (job.wait && fromSwiftDate(job.wait.until) <= now) return fromSwiftDate(job.wait.until);
   const schedule = job.cron ? CronSchedule.parse(job.cron) : null;
   if (!schedule || !isTimeZone(job.timezone)) return null;
   const time = schedule.lastTimeToday(now, job.timezone);
@@ -476,6 +482,16 @@ export function routinePayload(job: ScheduledRoutine, now: number): Record<strin
   // A watch is saved as a recurring schedule whose task is "Name: !command" (so 1.x still reads the file).
   const command = job.kind === "recurring" ? watchCommand(job.task) : null;
   if (command) { result.kind = "watch"; result.command = command; }
+  if (job.wait) {
+    const { until, worker, handover, checkedAt, result: last, outcome } = job.wait;
+    result.kind = "wait";
+    result.until = iso(fromSwiftDate(until));
+    if (worker) result.worker = worker;
+    if (handover) result.handover = handover;
+    if (checkedAt !== undefined) result.last_check = iso(fromSwiftDate(checkedAt));
+    if (last) result.last_result = last;
+    if (outcome) result.outcome = outcome;
+  }
   return result;
 }
 
@@ -492,6 +508,7 @@ function valid(job: unknown): job is ScheduledRoutine {
     && (j.creatorEngine === undefined || isEngine(j.creatorEngine))
     && typeof j.timezone === "string" && isTimeZone(j.timezone)
     && ["pending", "paused", "claimed", "fired", "cancelled"].includes(j.state as string)
+    && (j.wait === undefined || (j.kind === "recurring" && Number.isFinite((j.wait as { until?: unknown } | null)?.until)))
     && date("createdAt", true) && date("baseline", true) && date("lastClaim") && date("dispatchedAt") && date("at")
     && (j.kind === "once" ? j.at !== undefined && j.cron === undefined : j.kind === "recurring" && j.at === undefined && typeof j.cron === "string" && CronSchedule.parse(j.cron) !== null);
 }
@@ -563,7 +580,32 @@ export class ScheduledRoutineStore {
       const job = jobs.find((candidate) => candidate.id === id);
       if (!job || job.state !== "claimed") return;
       job.dispatchedAt = toSwiftDate(now);
-      job.state = job.kind === "once" ? "fired" : "pending";
+      job.state = job.kind === "once" || job.wait?.outcome ? "fired" : "pending";
+    });
+  }
+
+  /** A wait whose check is due: the occurrence is taken (it stays pending; only an ending is claimed). */
+  claimCheck(id: string, now: number): ScheduledRoutine | null {
+    return this.transaction((jobs) => {
+      const job = jobs.find((candidate) => candidate.id === id);
+      const occurrence = job?.wait ? dueTime(job, now) : null;
+      if (!job || occurrence === null) return null;
+      job.lastClaim = toSwiftDate(occurrence);
+      return { ...job };
+    });
+  }
+
+  /**
+   * Keeps what a check found, if the wait is still pending (false: paused, cancelled or gone meanwhile, so nothing is to be
+   * sent). `claim`: it ends now, so it is `claimed` before it is handed to the bot (`didDispatch` then marks it fired).
+   */
+  recordCheck(id: string, wait: RoutineWait, claim = false): boolean {
+    return this.transaction((jobs) => {
+      const job = jobs.find((candidate) => candidate.id === id);
+      if (!job?.wait || job.state !== "pending") return false;
+      job.wait = wait;
+      if (claim) job.state = "claimed";
+      return true;
     });
   }
 
@@ -581,9 +623,23 @@ export class ScheduledRoutineStore {
     if (operation === "create") {
       let task = (typeof args.task === "string" ? args.task : "").trim();
       if (!task || task.includes("\n") || task.includes("\r")) throw new RoutineError("task must be a nonempty one-line instruction, optionally 'Name: instruction' or 'Name: @file'.");
+      let wait: RoutineWait | undefined;
+      const command = typeof args.command === "string" ? args.command.trim() : "";
+      if (args.kind === "wait") {
+        if (!watchCommand(task) && (!command || /[\r\n]/.test(command))) {
+          throw new RoutineError("wait requires command, a one-line check script the app runs in this bot's folder; task is the wait's name.");
+        }
+        if (args.cron === undefined || args.at !== undefined) throw new RoutineError("wait requires cron (how often to check) with five valid fields and no at; the deadline is until.");
+        const until = parseAt(args.until, true, "until", "wait requires until, the deadline, as an ISO-8601 timestamp with Z or an explicit UTC offset.")!;
+        const worker = oneLine(args.worker, "worker");
+        const handover = oneLine(args.handover, "handover");
+        wait = { until: toSwiftDate(until), ...(worker ? { worker } : {}), ...(handover ? { handover } : {}) };
+        // "Name: !command" takes no colon in the name: one left there would save a wait that is never checked.
+        if (!watchCommand(task)) task = `${task.replace(/[:：]\s*$/, "").replace(/\s*(?:：|:\s)\s*/g, " - ").replace(/:/g, "-") || "Wait"}: !${command}`;
+        args = { ...args, kind: "recurring" };
+      }
       if (args.kind === "watch") {
         // A watch: the app runs `command` on the cron schedule and wakes the bot only when it fails. Saved as recurring "Name: !command".
-        const command = typeof args.command === "string" ? args.command.trim() : "";
         if (!watchCommand(task) && (!command || command.includes("\n") || command.includes("\r"))) throw new RoutineError("watch requires command, a one-line shell command the app runs in this bot's folder; task is the watch's name.");
         if (args.cron === undefined || args.at !== undefined) throw new RoutineError("watch requires cron with five valid fields (minute hour day month weekday) and no at.");
         if (!watchCommand(task)) task = `${task.replace(/[:：]\s*$/, "")}: !${command}`;
@@ -594,7 +650,7 @@ export class ScheduledRoutineStore {
       const zone = typeof args.timezone === "string" ? args.timezone : localZone();
       if (!isTimeZone(zone)) throw new RoutineError("Unknown timezone. Supply an IANA name such as Asia/Taipei.");
       const kind = args.kind === "once" || args.kind === "recurring" ? args.kind : null;
-      if (!kind) throw new RoutineError("create requires kind='once' with at, kind='recurring' with cron, or kind='watch' with cron and command.");
+      if (!kind) throw new RoutineError("create requires kind='once' with at, kind='recurring' with cron, kind='watch' with cron and command, or kind='wait' with cron, command and until.");
       const at = parseAt(args.at, kind === "once");
       const cron = typeof args.cron === "string" ? args.cron : args.cron === undefined ? undefined : null;
       if (cron === null) throw new RoutineError("recurring requires cron with five valid fields: minute hour day month weekday.");
@@ -604,16 +660,22 @@ export class ScheduledRoutineStore {
         const existing = jobs.find((job) => job.requestID === request);
         if (existing) {
           const sameAt = existing.at === undefined ? at === undefined : at !== undefined && Math.abs(existing.at - toSwiftDate(at)) < 1e-6;
-          if (existing.task !== task || existing.kind !== kind || !sameAt || existing.cron !== cron || (args.timezone !== undefined && existing.timezone !== zone)) {
+          const was = existing.wait;
+          const sameWait = wait === undefined || was === undefined ? wait === was
+            : Math.abs(was.until - wait.until) < 1e-3 && was.worker === wait.worker && was.handover === wait.handover;
+          if (existing.task !== task || existing.kind !== kind || !sameAt || !sameWait || existing.cron !== cron || (args.timezone !== undefined && existing.timezone !== zone)) {
             throw new RoutineError("request_id already belongs to a different schedule. List routines; use a new request_id for new work.");
           }
           return routinePayload(existing, now);
         }
         if (at !== undefined && at <= now) throw new RoutineError("at must be in the future. Supply ISO-8601 with an explicit UTC offset, e.g. 2026-10-25T09:00:00+08:00.");
+        if (wait && fromSwiftDate(wait.until) <= now) {
+          throw new RoutineError("until must be in the future. Supply the deadline as ISO-8601 with an explicit UTC offset, e.g. 2026-10-25T09:00:00+08:00.");
+        }
         const job: ScheduledRoutine = {
           id: randomUUID().toLowerCase(), kind, task, ...(at !== undefined ? { at: toSwiftDate(at) } : {}), ...(cron !== undefined ? { cron } : {}),
           ...(this.creatorEngine ? { creatorEngine: this.creatorEngine } : {}),
-          timezone: zone, state: "pending", createdAt: toSwiftDate(now), baseline: toSwiftDate(now), requestID: request,
+          timezone: zone, state: "pending", createdAt: toSwiftDate(now), baseline: toSwiftDate(now), requestID: request, ...(wait ? { wait } : {}),
         };
         jobs.push(job);
         return routinePayload(job, now);
@@ -646,17 +708,27 @@ export class ScheduledRoutineStore {
 }
 
 /** `at`: ISO-8601 with seconds and Z or an explicit offset (a zone alone does not resolve ambiguous local times). */
-function parseAt(value: unknown, required: boolean): number | undefined {
+function parseAt(value: unknown, required: boolean, name = "at", missing = "once requires at, an ISO-8601 timestamp with Z or an explicit UTC offset."): number | undefined {
   if (value === undefined || value === null) {
-    if (required) throw new RoutineError("once requires at, an ISO-8601 timestamp with Z or an explicit UTC offset.");
+    if (required) throw new RoutineError(missing);
     return undefined;
   }
   if (typeof value !== "string" || !/T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(value)) {
-    throw new RoutineError("at must be ISO-8601 with seconds and Z or an explicit UTC offset; timezone alone does not resolve ambiguous local times.");
+    throw new RoutineError(`${name} must be ISO-8601 with seconds and Z or an explicit UTC offset; timezone alone does not resolve ambiguous local times.`);
   }
   const ms = Date.parse(value);
-  if (!Number.isFinite(ms) || !/^\d{4}-\d{2}-\d{2}T/.test(value)) throw new RoutineError("Invalid at timestamp. Use e.g. 2026-10-25T09:00:00+08:00.");
+  if (!Number.isFinite(ms) || !/^\d{4}-\d{2}-\d{2}T/.test(value)) throw new RoutineError(`Invalid ${name} timestamp. Use e.g. 2026-10-25T09:00:00+08:00.`);
   return ms;
+}
+
+const OneLine = z.string().trim().max(1_000).regex(/^[^\r\n]*$/);
+
+/** An optional one-line string argument (a task_id, a file path). */
+function oneLine(value: unknown, name: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const text = OneLine.safeParse(value);
+  if (!text.success) throw new RoutineError(`${name} must be a short one-line string.`);
+  return text.data || undefined;
 }
 
 // ------------------------------------------------------------------------------------------------
