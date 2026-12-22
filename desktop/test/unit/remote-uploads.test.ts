@@ -91,6 +91,19 @@ describe("uploads on the host", () => {
     expect(readFileSync(outside, "utf8")).toBe("");
   });
 
+  it("forgets after a day what nothing touched, part and record", () => {
+    let now = Date.now();
+    const { uploads, serverData, stateDir } = make({ now: () => now });
+    const bytes = jpeg(100);
+    uploads.begin("d1", ID, about(bytes));
+    uploads.chunk("d1", ID, 0, piece(bytes, 0, 10));
+    now += 25 * 60 * 60_000;
+    uploads.begin("d1", "upload-id-0002", about(bytes));
+    expect(readdirSync(join(serverData, "remote-uploads"))).toEqual([]);
+    expect(readdirSync(join(stateDir, "uploads"))).toHaveLength(1);
+    expect(uploads.botOf("d1", ID)).toBeNull();
+  });
+
   it("limits what one device has waiting, and takes nothing on a nearly full disk", () => {
     const { uploads } = make();
     const big = { botId: "B1", size: MAX_UPLOAD_BYTES, sha256: "a".repeat(64), mime: "image/jpeg" as const };
