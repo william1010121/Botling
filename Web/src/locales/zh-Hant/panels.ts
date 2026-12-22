@@ -27,6 +27,7 @@ export const panels: Record<keyof typeof en, Word> = {
   "chart.card": "圖表",
   "chart.writing": "圖表繪製中…",
   "chart.expand": "放大",
+  "chart.checking": "還在檢查",
   "chart.more": "更多",
   "chart.bad": "這張不好",
   "chart.badQuestion": "這張圖哪裡不好？",

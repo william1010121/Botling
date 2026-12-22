@@ -306,7 +306,10 @@ export class CoreCommands {
       case "chat.react": return this.host.bot(cmd.botId).react(cmd.messageId, cmd.emoji, cmd.present);
       case "chat.history": return this.host.bot(cmd.botId).history(cmd.before, cmd.bytes, cmd.until);
       case "chat.htmlRender":
-        return { html: readHtmlRender(this.host.bot(cmd.botId).store.directory, cmd.messageId, cmd.renderId) };
+        {
+        const bot = this.host.bot(cmd.botId);
+        return { html: bot.views.htmlDraft(cmd.messageId, cmd.renderId) ?? readHtmlRender(bot.store.directory, cmd.messageId, cmd.renderId) };
+      }
       case "task.output": return this.host.bot(cmd.botId).taskOutput(cmd.messageId, cmd.taskId);
       case "subagent.view": return this.host.agentView(cmd.botId, cmd.subagentId);
       case "worker.cwd": {

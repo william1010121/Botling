@@ -2,6 +2,8 @@ import { runPromise } from "../effect/runtime";
 import { confirmRetiredHead, retireHead } from "./restart";
 import { HTML_PREVIEW_TOOL, isHtmlVisualTool, type HtmlRenderRef } from "../../contract/html-render";
 import { previewChatHtml } from "../app-tools/html-preview";
+import { readHtmlRender } from "../app-tools/html-render-store";
+import { HtmlDrafts } from "./html-drafts";
 import { isTabTool, tabMcpTools } from "../app-tools/tab-tools";
 // BotHead (M7-S51): the process of a bot and its session. Starting the head (`ensureHead`: which CLI, which session, a new one
 // when its prompt changed), what a head starts with (`sessionStart`, `settingsTarget`), taking a new model or effort in place
@@ -90,12 +92,19 @@ export class BotHead {
         project: this.profile.folder, artifacts: this.ctx.paths.artifacts, worktree: this.owner.options.worktree?.()?.cwd,
       };
       if (name === HTML_PREVIEW_TOOL) {
-        return previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", live, workspace);
+        const drafts = (turn.drafts ??= new HtmlDrafts());
+        const started = drafts.start();
+        const output = await previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", live, workspace);
+        if (live() && drafts.preview(turn.messageId, args, started, { ...output.metadata, document: output.document })) this.host.emitSteps(turn);
+        return output;
       }
       const refs = turn.record?.htmlRenders ?? [];
       const warnings: string[] = [];
       const ref = attachHtmlRender(this.owner.store.directory, turn.messageId, refs, args, workspace, { warnings });
       if (!refs.includes(ref)) {
+        // The page learns which draft this card takes over before the line carries it.
+        const document = turn.drafts && readHtmlRender(this.owner.store.directory, turn.messageId, ref.id);
+        if (document && turn.drafts!.adopt(args, Buffer.from(document, "base64").toString("utf8"), ref.id)) this.host.emitSteps(turn);
         if (turn.record) {
           turn.record.htmlRenders = [...refs, ref];
           this.host.changed(turn.record);

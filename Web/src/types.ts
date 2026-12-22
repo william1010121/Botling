@@ -90,7 +90,8 @@ export interface MessageView {
   streaming?: boolean;
   /** Historical inline charts stored on the reply. */
   chartOverlay?: ChartOverlayView | null;
-  htmlRenders?: { id: string; title: string; height?: number }[];
+  /** `draft`: a card from html_preview, not attached yet. `slot`: the page card it shares with its drafts (html-render-card.ts). */
+  htmlRenders?: { id: string; title: string; height?: number; slot?: string; draft?: boolean }[];
   attachments: FileView[] | null;
   replyTo: string | null;
   replyPreview: string | null;
