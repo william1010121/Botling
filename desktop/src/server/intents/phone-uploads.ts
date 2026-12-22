@@ -27,7 +27,8 @@ function pictureExtension(head: Buffer): ".jpg" | ".png" | null {
 function pictureName(name: string, extension: ".jpg" | ".png"): string {
   const given = extname(name);
   const fits = extension === ".png" ? /^\.png$/i : /^\.jpe?g$/i;
-  const stem = [...name.slice(0, name.length - given.length)].slice(0, 50).join("");
+  // No leading dots, spaces or control characters: `safeName` would strip them later, and the extension's dot with them.
+  const stem = [...name.slice(0, name.length - given.length).replace(/^[\s.\p{Cc}]+/u, "")].slice(0, 50).join("");
   return `${stem || "picture"}${fits.test(given) ? given : extension}`;
 }
 

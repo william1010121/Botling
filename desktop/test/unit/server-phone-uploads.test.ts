@@ -149,8 +149,11 @@ describe("chat.send with uploads", () => {
     const life = await open();
     await leaveWaiting(life);
     upload(life, "upload-0001");
-    await send(life, chat("with upload", [{ uploadId: "upload-0001", name: "a.jpg" }]));
+    // A name that is only dots before its extension still ends in ".jpg" (else it is not sent as a picture).
+    await send(life, chat("with upload", [{ uploadId: "upload-0001", name: "..jpg" }]));
     expect(userLines(life).map((line) => attached(line).length)).toEqual([1]);
+    expect(basename(attached(userLines(life)[0]!)[0]!)).toMatch(/^\d{8}-\d{6}-picture\.jpg$/);
+    expect(userLines(life)[0]!.attachments![0]!.kind).toBe("image");
     expect(life.core.pendingFiles(MAIN_BOT_ID)).toBe(1);
     expect(await send(life, chat(""))).toMatchObject({ kind: "applied" });
     expect(attached(userLines(life)[1]!).map((path) => basename(path))).toEqual([expect.stringMatching(/waiting\.txt$/)]);
