@@ -1643,10 +1643,11 @@ describe("remote v1 page: charts (html_render)", () => {
     const [sent, target] = post.mock.calls[0]! as unknown as [{ type: string; html: string }, string];
     expect(target).toBe("*");
     expect(sent.type).toBe("botling-card");
-    // The desktop's dark variables right after the chart's base style, ahead of its own styles.
-    expect(sent.html).toContain("<style>:root{--bg:#FFFFFF}</style><style>:root{color-scheme:dark;--bg:#1B1B1F;");
+    // The desktop's dark variables, for a dark phone, right after the chart's base style, ahead of its own styles.
+    const dark = "<style>@media (prefers-color-scheme: dark){:root{color-scheme:dark;";
+    expect(sent.html).toContain(`<style>:root{--bg:#FFFFFF}</style>${dark}--bg:#1B1B1F;`);
     expect(sent.html.indexOf("--bg:#1B1B1F")).toBeLessThan(sent.html.indexOf(".mine"));
-    expect(sent.html.replace(/<style>:root\{color-scheme:dark;[^<]*<\/style>/, "")).toBe(DOC);
+    expect(sent.html.replace(/<style>@media \(prefers-color-scheme: dark\)\{:root\{color-scheme:dark;[^<]*<\/style>/, "")).toBe(DOC);
     // Its height comes from the chart, bounded; anything else is ignored.
     fromFrame(frame, { type: "botling-html-height", height: 512 });
     expect(frame.style.height).toBe("512px");
