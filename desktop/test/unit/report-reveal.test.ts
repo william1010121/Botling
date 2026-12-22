@@ -36,10 +36,12 @@ vi.mock("../../src/renderer/FloatingChat", async (original) => ({
 vi.mock("../../src/renderer/report-opener", async (original) => ({
   ...await original<typeof import("../../src/renderer/report-opener")>(), setReportOpener: vi.fn(() => () => {}),
 }));
-globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 
 const running: CoreHarness[] = [];
-beforeEach(() => vi.stubEnv("BOTLING_NO_EXTERNAL", ""));
+beforeEach(() => {
+  vi.stubEnv("BOTLING_NO_EXTERNAL", "");
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+});
 afterEach(async () => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -70,7 +72,7 @@ it("shows a report's file in its folder (.md and .html, spaces and Chinese, a re
   const context = {
     core: { call: (cmd: Command) => core.call(cmd as never) }, openedResults: [] as string[],
     browserFor: () => ({ open: openedPane, openFile: openedPane }),
-  } as unknown as MainCommandContext;
+  } as Partial<MainCommandContext> as MainCommandContext;
   const { handlers } = linkCommands(context);
 
   const store = new WorkspaceStore(async (): Promise<ResultOf<"chat.snapshot">> => ({
@@ -153,7 +155,8 @@ it("shows a report's file in its folder (.md and .html, spaces and Chinese, a re
       button.dataset.url = url;
       const stand = asUserPress(button);
       toShell.mockClear();
-      (window as unknown as { webkit: { messageHandlers: { ccb: { postMessage(action: unknown): void } } } }).webkit.messageHandlers.ccb.postMessage({ type: "revealFile", url: named });
+      const { messageHandlers } = Reflect.get(window, "webkit") as { messageHandlers: { ccb: { postMessage(action: unknown): void } } };
+      messageHandlers.ccb.postMessage({ type: "revealFile", url: named });
       stand.mockRestore();
       expect(toShell.mock.calls[0]![0]).toMatchObject({ linkSource: source });
     }
