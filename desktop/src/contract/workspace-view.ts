@@ -8,7 +8,7 @@ import type {
 } from "./index";
 
 /** A turn under way and its steps so far (with two heads, two can run at once). */
-export interface RunState { turnId: string; messageId: string; head?: "claude" | "codex" | "agy"; live: StepView[] }
+export interface RunState { turnId: string; messageId: string; head?: "claude" | "codex" | "agy"; live: StepView[]; drafts?: import("./html-render").HtmlDraftView[] }
 
 export interface ChatView {
   botId: string;
@@ -119,7 +119,7 @@ export function apply(view: WorkspaceView, event: Event): WorkspaceView {
     case "turn.delta":
       return withChat(update(event.messageId, (message) => ({ ...message, text: message.text + event.text })));
     case "turn.steps": {
-      const runs = (chat.runs ?? []).map((run) => (run.turnId === event.turnId ? { ...run, live: event.steps } : run));
+      const runs = (chat.runs ?? []).map((run) => (run.turnId === event.turnId ? { ...run, live: event.steps, ...(event.drafts ? { drafts: event.drafts } : {}) } : run));
       if (chat.running?.turnId !== event.turnId) return withChat({ ...chat, runs });
       return withChat({ ...chat, runs, live: event.steps });
     }

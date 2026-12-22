@@ -219,6 +219,21 @@ describe("switch chat reconciliation", () => {
     expect(r.metas.at(-1)?.meta).toMatchObject({ running: null, runs: [], pluginData: {} });
   });
 
+  it("takes a running turn's draft cards when the chat is opened again, and drops them once its turn is over", async () => {
+    const r = rig();
+    await open(r);
+    const drafts = [{ id: "a".repeat(64), title: "Counts", height: 200, slot: "p1" }];
+    let meta: unknown = { ...running, runs: [{ ...run, live: [], drafts }] };
+    r.intercept((cmd, answer) => cmd.type === "chat.meta" ? meta : answer());
+    await pick(r);
+    await settleReads();
+    expect(r.metas.at(-1)?.meta.runs).toEqual([{ ...run, live: [], drafts }]);
+    meta = idle;
+    await pick(r);
+    await settleReads();
+    expect(r.metas.at(-1)?.meta.runs).toEqual([]);
+  });
+
   it("keeps the streamed turn, files and head changes when an earlier meta reply arrives", async () => {
     const r = rig();
     await open(r);

@@ -7,7 +7,8 @@ export class HtmlPreviewOutput {
   readonly metadata: PreviewDiagnostics & Omit<PreviewCapture, "png" | "states"> & { width: number; states: PreviewState[] };
 
   // width, contentHeight and screenshotHeight are CSS px of the preview frame; a tab sheet's own pixel size is in `sheet`.
-  constructor(capture: PreviewCapture, diagnostics: PreviewDiagnostics) {
+  // `document` is what was drawn, for the chat's draft card; it never reaches the model (`toJSON`).
+  constructor(capture: PreviewCapture, diagnostics: PreviewDiagnostics, readonly document = "") {
     const { png, states = [], contentHeight, screenshotHeight, sheet } = capture;
     this.metadata = { ...diagnostics, width: HTML_PREVIEW_WIDTH, contentHeight, screenshotHeight, states, ...(sheet ? { sheet } : {}) };
     this.png = png;
@@ -33,5 +34,5 @@ export async function previewChatHtml(input: unknown, theme: PreviewTheme, live:
   const { captureHtmlPreview } = await import("./html-preview-browser");
   const result = await captureHtmlPreview(html, theme, diagnostics, live);
   if (!live()) throw new Error("Preview scope expired.");
-  return new HtmlPreviewOutput(result, diagnostics);
+  return new HtmlPreviewOutput(result, diagnostics, html);
 }

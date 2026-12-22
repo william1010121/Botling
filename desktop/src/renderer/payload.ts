@@ -6,6 +6,7 @@ import { isMaintainer, type BotView, type ChatDecoration, type ComponentInfoView
 import type { ChartOverlayView as WebChartOverlay, ComponentInfo, DisplayView as WebDisplay, PinSize, DecorationView, ChatState, ChoiceView as WebChoice, FileView, HandoffView, MessageView as WebMessage, StepView as WebStep, TaskChipView } from "../../../Web/src/types";
 import type { ChatView } from "./store";
 import { attachmentURL } from "../contract/attachment-url";
+import type { HtmlDraftView } from "../contract/html-render";
 import { characterURL, faceURL, type Look } from "./avatars";
 import { chatLinkMenu, menuItems, slashMenu } from "./plugin-commands";
 import { appSlashCommands } from "./discuss";
@@ -201,6 +202,24 @@ export function mentionNames(bot: BotView, allBots: BotView[]): { mentions: stri
   return { mentions: first.map((other) => other.name), allMentions: [...first, ...rest].map((other) => other.name) };
 }
 
+/**
+ * A reply's cards: the attached ones, each with the slot of the draft it took over, then the drafts not on the line yet
+ * (still being checked, or attached by html_render a moment before the line says so).
+ */
+function cardsOf(message: MessageView, drafts: HtmlDraftView[] = []): NonNullable<WebMessage["htmlRenders"]> {
+  const attached = message.htmlRenders ?? [];
+  if (!drafts.length) return attached;
+  const onLine = new Set(attached.map((ref) => ref.id));
+  return [
+    ...attached.map((ref) => {
+      const slot = drafts.find((draft) => draft.adoptedBy === ref.id)?.slot;
+      return slot ? { ...ref, slot } : ref;
+    }),
+    ...drafts.filter((draft) => !draft.adoptedBy || !onLine.has(draft.adoptedBy))
+      .map(({ adoptedBy: _taken, ...draft }) => ({ ...draft, draft: true })),
+  ];
+}
+
 export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyingTo: ChatState["replyingTo"] = null,
   { components = {}, lang = null, chatAvatarSize = null, chatStyle = "bubble", look = "original", bots = [], feedback = false, plugins = null }: { components?: Record<string, ComponentInfoView>; bots?: BotView[]; feedback?: boolean; plugins?: PluginsView | null } & PageLook = {}): { state: ChatState; extras: FrameExtras } {
   const face = faceURL(bot, "original");
@@ -218,35 +237,43 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
   const two = (chat.heads?.engines.length ?? bot.heads?.length ?? 1) > 1;
   const engines = chat.heads?.engines ?? bot.heads ?? ["claude"];
   const extras: FrameExtras = { botId: bot.id, running: runs.length > 0, states: {} };
-  // A running reply shows once it has words; before that the typing bubble shows its steps.
+  // A running reply shows once it has words or a card; before that the typing bubble shows its steps.
+  // A card from html_preview (`run.drafts`) is drawn on the reply line, one made here while the reply has none yet, so the
+  // card stays in the same row when the line arrives. Nothing of it is stored; it goes with the run.
   const runningIds = new Set(runs.map((run) => run.messageId));
-  const shown = chat.messages.filter((message) => !(runningIds.has(message.id) && !message.text));
-  const runningShown = !!running && shown.some((message) => message.id === running.messageId);
+  const shown = chat.messages.filter((message) => !(runningIds.has(message.id) && !message.text && !message.htmlRenders?.length
+    && !runs.some((run) => run.messageId === message.id && run.drafts?.length)));
+  const drafted: MessageView[] = runs.filter((run) => run.drafts?.length && !chat.messages.some((message) => message.id === run.messageId))
+    .map((run) => ({ id: run.messageId, role: "bot" as const, text: "", time: now.toISOString(), turnId: run.turnId, state: "streaming" as const, ...(run.head ? { engine: run.head } : {}) }));
+  const runningShown = !!running && shown.some((message) => message.id === running.messageId && message.text);
   // ChatPayload.shownBackgroundTasks/backgroundRowIndex: one row at the latest bot reply/notice, with
   // source ids. Finished work clears with your next line; an older task finishing after it still appears.
   const lastUser = chat.messages.findLastIndex((message) => message.role === "user");
   const background: TaskChipView[] = chat.messages.flatMap((message, index) => (message.backgroundTasks ?? []).filter((task) =>
     task.status === "running" || (task.monitor && ["pending", "dispatching", "uncertain"].includes(task.monitor.callback)) || lastUser < 0 || index >= lastUser || (task.ended ?? -Infinity) > new Date(chat.messages[lastUser]!.time).getTime()
   ).map((task) => ({ ...task, message: message.id })));
-  const backgroundRow = shown.findLast((message) => message.role === "bot" || message.role === "notice")?.id;
-  if (backgroundRow) background.push(...routineChips(chat.routines ?? [], backgroundRow));
   const lastYours = shown.findLastIndex((message) => message.role === "user");
-  const messages: WebMessage[] = shown.map((message, index) => {
+  const rows = drafted.length ? [...shown, ...drafted] : shown;
+  const backgroundRow = rows.findLast((message) => message.role === "bot" || message.role === "notice")?.id;
+  if (backgroundRow) background.push(...routineChips(chat.routines ?? [], backgroundRow));
+  const messages: WebMessage[] = rows.map((message, index) => {
     if (message.state) extras.states[message.id] = message.state;
     const run = runs.find((candidate) => candidate.messageId === message.id);
     const choices: WebChoice[] | null = message.choices?.map((choice) => ({ label: choice.label, detail: choice.detail, recommended: choice.recommended, action: choice.action })) ?? null;
-    const steps = run ? run.live : message.steps;
+    // A running line without words leaves its steps to the typing bubble.
+    const steps = run ? (message.text ? run.live : []) : message.steps;
+    const htmlRenders = cardsOf(message, run?.drafts);
     const guest = guestOf(message);
     if (message.role === "bot" && message.sourceId && !guest) {
       // Said by a bot since removed.
-      return { id: message.id, role: message.role, text: message.text, stamp: stamp(shown, index, now), avatar: faceOf(message.engine), choices, chosen: message.chosen ?? null, answer: message.answer ?? null, ignoredAt: message.ignoredAt,
+      return { id: message.id, role: message.role, text: message.text, stamp: stamp(rows, index, now), avatar: faceOf(message.engine), choices, chosen: message.chosen ?? null, answer: message.answer ?? null, ignoredAt: message.ignoredAt,
         open: false, attachments: null, replyTo: null, replyPreview: null, openable: false, speaker: "A removed bot", steps: steps?.length ? steps.map(step) : null };
     }
     return {
       id: message.id,
       role: message.role,
       text: message.role === "bot" && message.state === "failed" && !message.text ? "(The reply did not finish.)" : message.text,
-      stamp: stamp(shown, index, now),
+      stamp: stamp(rows, index, now),
       avatar: guest ? guestFace(guest, message.engine) : message.role === "bot" ? faceOf(message.engine) : message.role === "notice" ? faceOf(null) : null,
       choices,
       chosen: message.chosen ?? null,
@@ -283,7 +310,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
       tasks: message.id === backgroundRow && background.length ? background : null,
       // Replies before your latest line fold their finished subagents away (still in their steps).
       earlier: index < lastYours && !!steps?.length ? true : null,
-      ...(message.htmlRenders?.length ? { htmlRenders: message.htmlRenders } : {}),
+      ...(htmlRenders.length ? { htmlRenders } : {}),
       displays: message.displays?.length ? message.displays.map(displayView) : null,
       workerCards: message.workerCards?.length ? message.workerCards.map((card) => ({ id: card.id, title: card.title, status: card.status, run: card.run, ...(card.taskId ? { taskId: card.taskId } : {}), at: card.at ?? null, ...(card.text ? { text: card.text } : {}), ...(card.warning ? { warning: card.warning } : {}), ...(card.waiting ? { waiting: card.waiting } : {}), ...(card.model ? { model: card.model } : {}), ...(card.displays?.length ? { displays: card.displays.map(displayView) } : {}), ...(card.error ? { error: card.error } : {}) })) : null,
       previews: message.previews?.length ? message.previews.map((preview) => ({ name: preview.name, data: preview.data })) : null,

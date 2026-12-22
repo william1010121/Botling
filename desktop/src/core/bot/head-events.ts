@@ -457,7 +457,8 @@ export class HeadEvents {
 
   emitSteps(turn: Turn) {
     if (turn.origin === "tidy" || turn !== this.turn) return;
-    this.emit({ type: "turn.steps", botId: this.id, turnId: turn.id, messageId: turn.messageId, steps: turn.steps.slice(-500).map((step) => stepView(step, this.subagents)) });
+    this.emit({ type: "turn.steps", botId: this.id, turnId: turn.id, messageId: turn.messageId, steps: turn.steps.slice(-500).map((step) => stepView(step, this.subagents)),
+      ...(turn.drafts ? { drafts: turn.drafts.view() } : {}) });
   }
 
   finishTurn(turn: Turn, status: Status, error?: string) {
