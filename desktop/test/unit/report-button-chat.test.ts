@@ -57,6 +57,8 @@ describe("report buttons", () => {
       const reveal = row.querySelector<HTMLButtonElement>(".report-open")!.previousElementSibling as HTMLButtonElement;
       expect([reveal.className, reveal.tagName, reveal.type, reveal.textContent]).toEqual(["report-reveal", "BUTTON", "button", ""]);
       expect([reveal.title, reveal.getAttribute("aria-label"), reveal.dataset.url]).toEqual([tip, label, "file:///p/.bot/artifacts/report.md"]);
+      // Its wrapper keeps out of the report box's own `.report-actions` styles.
+      expect(reveal.parentElement!.className).toBe("report-card-actions");
       reveal.click();
       expect(sent).toEqual([{ type: "revealFile", url: "file:///p/.bot/artifacts/report.md" }]);
     }

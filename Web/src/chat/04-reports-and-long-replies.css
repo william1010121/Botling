@@ -4,7 +4,7 @@
   border: 1px solid var(--card-line); border-radius: 14px; background: var(--card);
 }
 .report-names { flex: 1 1 8em; min-width: 0; }
-.report-actions { flex: none; display: flex; gap: 8px; margin-left: auto; }
+.report-card-actions { flex: none; display: flex; gap: 8px; margin-left: auto; }
 .report-title { font-size: 14px; font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .report-kind { margin-top: 2px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .report-open {

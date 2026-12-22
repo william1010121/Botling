@@ -77,7 +77,8 @@ export function reportCard(card: ReportButtonData): HTMLElement {
   });
   // Together, so a narrow chat moves both under the title rather than squeezing it away.
   const actions = document.createElement("div");
-  actions.className = "report-actions";
+  // Not `.report-actions`: that is the report box's button row (chat/02).
+  actions.className = "report-card-actions";
   actions.append(revealButton(card), open);
   element.append(names, actions);
   return element;

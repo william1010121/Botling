@@ -145,6 +145,19 @@ it("shows a report's file in its folder (.md and .html, spaces and Chinese, a re
     expect(shell.showItemInFolder).not.toHaveBeenCalled();
     expect(onError).toHaveBeenCalledTimes(1);
 
+    // Only that button's press counts, for its own URL: the lightbox's reveal (no such class) and another URL stay a component's.
+    const url = pathToFileURL(files[2]!).href;
+    for (const [className, named, source] of [["report-reveal", url, "user"], ["lightbox-reveal", url, "component"], ["report-reveal", `${url}x`, "component"]] as const) {
+      const button = document.createElement("button");
+      button.className = className;
+      button.dataset.url = url;
+      const stand = asUserPress(button);
+      toShell.mockClear();
+      (window as unknown as { webkit: { messageHandlers: { ccb: { postMessage(action: unknown): void } } } }).webkit.messageHandlers.ccb.postMessage({ type: "revealFile", url: named });
+      stand.mockRestore();
+      expect(toShell.mock.calls[0]![0]).toMatchObject({ linkSource: source });
+    }
+
     // Deleted after its card was drawn: the error the app shows for any link, not silence.
     onError.mockClear();
     const row = messageElement({ id: "gone", stamp: null, avatar: null, choices: null, chosen: null, answer: null, open: false, display: null,
