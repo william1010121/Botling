@@ -12,6 +12,8 @@
 const DEPTH = 8;
 /** A table wider than this stays text (each missing cell of a row would be made up: rows × columns nodes). */
 const COLUMNS = 40;
+/** Past this many cells a table's short rows are not filled out (a line of bars each would make a phone build 300,000). */
+const CELLS = 4000;
 /** Emphasis and link openers waiting for their end, at most (the oldest gives up first). */
 const OPEN = 32;
 /** The longest link destination or title read. */
@@ -94,9 +96,10 @@ function table(header: string[], align: string[], rows: string[][]): HTMLElement
   const head = el("thead"), body = el("tbody");
   // A column with any long cell keeps a readable width (the table then scrolls in its box); a short one stays on a line.
   const long = header.map((cell, column) => units(cell) > 12 || rows.some((row) => units(row[column] ?? "") > 12));
+  const sparse = header.length * rows.length > CELLS;
   const row = (tag: "th" | "td", values: string[]) => {
     const tr = el("tr");
-    header.forEach((_, column) => {
+    header.slice(0, sparse ? values.length : header.length).forEach((_, column) => {
       const cell = el(tag, [align[column] ? `md-${align[column]}` : "", long[column] ? "" : "md-short"].filter(Boolean).join(" ") || undefined);
       const nodes = inline(values[column] ?? "");
       if (long[column]) {

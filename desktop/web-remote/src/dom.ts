@@ -42,21 +42,23 @@ export function morph(old: Node, next: Node): void {
   if (old.hasAttribute("data-render")) return;
   for (const { name } of [...old.attributes]) if (!next.hasAttribute(name)) old.removeAttribute(name);
   for (const { name, value } of [...next.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
-  const have = [...old.childNodes];
-  const want = [...next.childNodes];
-  const used = new Set<Node>();
+  // The old children by name (and chart), in order: each new child takes the first one left (one pass, however many).
+  const kind = (node: Node) => `${node.nodeName} ${node instanceof Element ? node.getAttribute("data-render") ?? "" : ""}`;
+  const spare = new Map<string, ChildNode[]>();
+  for (const child of old.childNodes) {
+    const list = spare.get(kind(child));
+    if (list) list.push(child);
+    else spare.set(kind(child), [child]);
+  }
   let at = old.firstChild;
-  for (const node of want) {
-    const render = node instanceof Element ? node.getAttribute("data-render") : null;
-    const hit = have.find((child) => !used.has(child) && child.nodeName === node.nodeName
-      && (child instanceof Element ? child.getAttribute("data-render") : null) === render);
+  for (const node of [...next.childNodes]) {
+    const hit = spare.get(kind(node))?.shift();
     const kept = hit ?? node;
-    used.add(kept);
     if (kept === at) at = kept.nextSibling;
     else old.insertBefore(kept, at);
     if (hit) morph(hit, node);
   }
-  for (const child of have) if (!used.has(child)) old.removeChild(child);
+  for (const list of spare.values()) for (const child of list) old.removeChild(child);
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";

@@ -96,7 +96,7 @@ describe("remote page markdown: inline", () => {
   });
 
   it("makes no link of a hostile address", () => {
-    for (const url of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,<script>alert(1)</script>", "vbscript:x", "file:///etc/passwd", "//evil.example", "/pair#x", "https:evil", "http://a b", "botling://x", "\u0001javascript:alert(1)"]) {
+    for (const url of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,<script>alert(1)</script>", "vbscript:x", "file:///etc/passwd", "//evil.example", "/pair#x", "https:evil", "http://a b", "botling://x", "http://a.example/ b", "\u0001javascript:alert(1)"]) {
       expect(webUrl(url)).toBeNull();
       expect(words(inline(`[x](${url}) [y](<${url}>) <${url}>`)).querySelector("a")).toBeNull();
     }
@@ -143,6 +143,21 @@ describe("remote page markdown: half-written and hostile text", () => {
     expect(p!.firstChild).toBe(text);
     expect(pre!.querySelector("code")!.firstChild).toBe(code);
     expect(shown.querySelectorAll("td")).toHaveLength(2);
+  });
+
+  it("does not fill out the short rows of an enormous table", () => {
+    const names = `|${"a|".repeat(40)}\n|${"-|".repeat(40)}\n`;
+    expect(render(`${names}${"|\n".repeat(101)}`).querySelectorAll("tbody td")).toHaveLength(101);
+    expect(render(`${names}${"|\n".repeat(100)}`).querySelectorAll("tbody td")).toHaveLength(100 * 40);
+  });
+
+  it("morphs same-named children in order, adding and dropping the rest", () => {
+    const shown = render("a\n\nb\n\n- x\n\nc");
+    const [a, b, ul, c] = [...shown.children];
+    morph(shown, render("a\n\n- y\n\nb2"));
+    expect([...shown.children]).toEqual([a, ul, b]);
+    expect(shown.textContent).toBe("ayb2");
+    expect(c!.parentNode).toBeNull();
   });
 
   it("reads long hostile input quickly and nests no deeper than its cap", () => {
