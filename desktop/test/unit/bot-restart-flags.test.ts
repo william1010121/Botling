@@ -292,7 +292,8 @@ describe("the other transitions (M7-S58)", () => {
         peek.reloadPlugins();
         const before = fixture.heads[head]?.sent.length ?? 0;
         b.send("next");
-        await waitFor("the head to be sent the message", () => fixture.heads[head]?.sent.length === before + 1);
+        // Retiring a head for changed tab tools takes real time, not a count of ticks.
+        await vi.waitFor(() => expect(fixture.heads[head]?.sent).toHaveLength(before + 1), { timeout: 5_000 });
         fixture.heads[head].handlers.onItem({ kind: "result", ok: true, text: "ok", error: "", subtype: "end_turn" });
         await waitFor("the turn to end", () => !peek.turn);
       };
