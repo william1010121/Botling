@@ -109,7 +109,7 @@ describe.runIf(process.platform==='darwin')('run_command soft wait',()=>{
   const {b,cwd}=setup(100);
   const r=await run(b,"printf 'HEAD'; while [ ! -f go ]; do sleep 0.02; done; head -c 400000 /dev/zero | tr '\\0' a; printf 'TAIL'");
   writeFileSync(join(cwd,'go'),'');
-  const done=await until(()=>{const s=readFileSync(r.statusFile!,'utf8');return /^status: exited 0/.test(s)&&s;},{what:'the exit in the status file'});
+  const done=await until(()=>{const s=readFileSync(r.statusFile!,'utf8');return /^status: exited 0/.test(s)?s:'';},{what:'the exit in the status file'});
   expect(done).toContain('HEAD');expect(done.trimEnd().endsWith('TAIL')).toBe(true);expect(done.length).toBeLessThan(32_000);
  });
 });
