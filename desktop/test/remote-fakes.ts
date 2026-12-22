@@ -86,9 +86,9 @@ export class FakeDaemon implements DaemonPort {
   }
   follow(botId: string): void { this.followed.push(botId); }
   async look() { return this.look_; }
-  async lines(botId: string, ids: string[]): Promise<MessageView[]> {
+  async lines(botId: string): Promise<MessageView[]> {
     this.peeks.push(botId);
-    return (this.chats.get(botId) ?? []).filter((message) => ids.includes(message.id));
+    return [...(this.chats.get(botId) ?? [])];
   }
   /** Reads of last lines (`lastSaid`), in order. */
   saidReads: string[] = [];

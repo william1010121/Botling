@@ -170,6 +170,9 @@ summary::-webkit-details-marker { display: none; }
 .elsewhere-fold > summary { height: 40px; padding: 0 12px; }
 .elsewhere-fold > summary .icon { width: 16px; height: 16px; }
 .elsewhere-fold[open] { padding-bottom: 6px; }
+/* Earlier questions: the cards keep their look inside the fold. */
+.earlier-fold > .waiting-host { padding: 0 6px; }
+.earlier-fold > .waiting-host + .waiting-host { margin-top: 10px; }
 .waiting-item.away, .waiting-item.approval { display: flex; gap: 10px; padding: 8px 12px; align-items: flex-start; width: 100%; }
 .waiting-item.approval .icon { margin: 4px; width: 16px; height: 16px; color: var(--faint); }
 .waiting-body { display: flex; flex-direction: column; min-width: 0; }

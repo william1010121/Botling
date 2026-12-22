@@ -225,3 +225,82 @@ describe("remote bots.list child chats", () => {
     expect(bots[1]!.last).toBe("All done.");
   });
 });
+
+describe("remote bots.list earlier questions: the user wrote after", () => {
+  const ASKED = "2026-12-22T10:00:00.000Z";
+  const BEFORE = "2026-12-22T09:00:00.000Z";
+  const AFTER = "2026-12-22T11:00:00.000Z";
+  type List = { waiting: Array<{ messageId: string; replied?: true; h?: string; same?: true }> };
+
+  function asking(lines: ReturnType<typeof line>[]) {
+    const rig = setup();
+    rig.daemon.bots_ = [fakeBot("B1", "alpha", { lastActivity: ASKED })];
+    rig.daemon.chats.set("B1", lines);
+    rig.daemon.waiting_ = { items: [{ botId: "B1", messageId: "q1", text: "Which way?", at: ASKED }], doing: {} };
+    const list = async (args: Record<string, unknown> = {}) => value<List>(await rig.call("bots.list", args)).waiting;
+    return { ...rig, list };
+  }
+  const question = line("q1", "Which way?", { time: ASKED });
+  const said = (id: string, time: string, over: Record<string, unknown> = {}) => line(id, "words", { role: "user", time, ...over });
+
+  it("says so only for the user's own words written after the question", async () => {
+    expect((await asking([question, said("u1", AFTER)]).list())[0]!.replied).toBe(true);
+    for (const other of [
+      said("u1", BEFORE), said("u1", AFTER, { via: "Some plugin" }), said("u1", AFTER, { queued: true }), said("u1", AFTER, { state: "failed" }),
+      line("r1", "report", { role: "relay", time: AFTER }), line("n1", "note", { role: "notice", time: AFTER }), line("b1", "other bot", { time: AFTER }),
+    ]) {
+      expect((await asking([question, other]).list())[0]).not.toHaveProperty("replied");
+    }
+  });
+
+  it("is not known, so absent, when the chat was not read or the question has no time", async () => {
+    const failing = asking([question, said("u1", AFTER)]);
+    failing.daemon.lines = async () => { throw new Error("chat.open failed"); };
+    expect((await failing.list())[0]).not.toHaveProperty("replied");
+    const timeless = asking([question, said("u1", AFTER)]);
+    timeless.daemon.waiting_.items = [{ botId: "B1", messageId: "q1", text: "Which way?" }];
+    expect((await timeless.list())[0]).not.toHaveProperty("replied");
+  });
+
+  it("reads the chat again only when something newer is in it, then keeps it; the item's hash changes", async () => {
+    const { daemon, list } = asking([question]);
+    const [first] = await list({ have: [] });
+    expect(first).not.toHaveProperty("replied");
+    expect((await list({ have: [first!.h!] }))[0]).toEqual({ h: first!.h, same: true });
+    expect(daemon.peeks).toEqual(["B1"]);
+    daemon.chats.get("B1")!.push(said("u1", AFTER));
+    daemon.bots_ = [fakeBot("B1", "alpha", { lastActivity: AFTER })];
+    const [then] = await list({ have: [first!.h!] });
+    expect(then).toMatchObject({ messageId: "q1", replied: true });
+    expect(then!.h).not.toBe(first!.h);
+    expect(daemon.peeks).toEqual(["B1", "B1"]);
+    // Known now: newer lines, the user's words no longer among those held, read nothing and change nothing.
+    daemon.chats.set("B1", [question]);
+    daemon.bots_ = [fakeBot("B1", "alpha", { lastActivity: "2026-12-22T12:00:00.000Z" })];
+    expect((await list())[0]!.replied).toBe(true);
+    expect(daemon.peeks).toHaveLength(2);
+  });
+
+  it("reads again the chats read longest ago first, at most 12 a list", async () => {
+    const { call, daemon } = setup();
+    const ids = Array.from({ length: 14 }, (_, i) => `B${i}`);
+    const bots = (at: string) => ids.map((id) => fakeBot(id, id, { lastActivity: at }));
+    daemon.bots_ = bots(ASKED);
+    for (const id of ids) daemon.chats.set(id, [question]);
+    daemon.waiting_ = { items: ids.map((botId) => ({ botId, messageId: "q1", text: "Which way?", at: ASKED })), doing: {} };
+    await call("bots.list", {});
+    await call("bots.list", {});
+    daemon.peeks.length = 0;
+    daemon.bots_ = bots(AFTER);
+    await call("bots.list", {});
+    daemon.bots_ = bots("2026-12-22T12:00:00.000Z");
+    await call("bots.list", {});
+    expect(daemon.peeks).toHaveLength(24);
+    expect(new Set(daemon.peeks).size).toBe(14);
+  });
+
+  it("gives a bot whose questions are all earlier its last sentence", async () => {
+    const { call, daemon } = asking([question, said("u1", AFTER), line("b1", "Done.", { time: AFTER })]);
+    expect(value<RemoteBotList>(await call("bots.list", {})).bots[0]!.last).toBe("Done.");
+  });
+});

@@ -74,6 +74,9 @@ export class QuestionSheet {
   /** Open questions of the chat on screen. */
   get count(): number { return this.state ? this.pages().length : 0; }
 
+  /** As `count`, leaving out these lines' questions. */
+  countWithout(lines: ReadonlySet<string | null>): number { return this.state ? this.pages().filter((page) => !lines.has(page.line.id)).length : 0; }
+
   get isOpen(): boolean { return !this.el.hidden; }
 
   /** Opens it again (the head's pill), or at a question a tap came for. */

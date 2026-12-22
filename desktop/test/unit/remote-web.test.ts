@@ -1435,9 +1435,85 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
     app.tab = "chat";
     app.render();
     expect(root.querySelector(".pick [data-bot='B1'] .badge")!.className).toBe("badge waiting");
-    expect(root.querySelector(".pick [data-bot='B2'] .badge")!.className).toBe("badge muted");
+    expect(root.querySelector(".pick [data-bot='B2'] .badge")!.className).toBe("badge");
     expect(root.querySelector(".tabs .badge")!.className).toBe("badge waiting");
     expect(css).toContain(".badge.waiting { background: var(--orange); color: var(--on-orange); }");
+  });
+
+  const NOW = Date.parse("2026-12-22T12:00:00.000Z");
+  const WEEK = 7 * 24 * 60 * 60_000;
+  const ago = (ms: number) => new Date(NOW - ms).toISOString();
+  const open = async (bots: unknown[], waiting: unknown[]) => {
+    const rig = mount(undefined, { now: () => NOW, auto: () => listOf(bots, waiting) });
+    await rig.app.loadHost(rig.app.hosts.get("H1")!);
+    return rig;
+  };
+  const texts = (root: ParentNode, selector: string) => [...root.querySelectorAll(selector)].map((el) => el.textContent);
+  const show = (app: RemoteApp, tab: "waiting" | "chat" | "progress") => { app.tab = tab; app.render(); };
+
+  it("counts only current questions, everywhere; earlier ones are in one closed fold", async () => {
+    const { app, root } = await open(
+      [bot("B1", "alpha", { unread: 4 }), bot("B2", "beta")],
+      [
+        ask({ messageId: "old", question: "Old one?", at: ago(WEEK + 1) }),
+        ask({ messageId: "replied", question: "Replied one?", at: ago(60_000), replied: true }),
+        ask({ botId: "B2", messageId: "edge", question: "Week old?", at: ago(WEEK) }),
+        ask({ botId: "B2", messageId: "unknown", question: "No time?", at: null }),
+        ask({ botId: "B2", messageId: "desk", question: "On the computer?", at: ago(1_000), answerable: false }),
+      ]);
+    // The boundary: exactly 7 days is current, a millisecond more is earlier; an unknown time is current.
+    expect(texts(root, ".pane-waiting > .waiting-host .ask-q")).toEqual(["Week old?", "No time?"]);
+    expect(root.querySelector(".pane-waiting .list-head span")!.textContent).toBe("2 questions · 1 bots");
+    expect(root.querySelector(".tabs .badge")!.textContent).toBe("2");
+    const fold = root.querySelector<HTMLDetailsElement>(".earlier-fold")!;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary")!.textContent).toBe("Earlier questions2");
+    expect(texts(fold, ".ask-q")).toEqual(["Replied one?", "Old one?"]);
+    expect(texts(root, ".host-menu .badge")).toEqual(["2"]);
+    show(app, "chat");
+    const row = (id: string) => root.querySelector(`.pick [data-bot='${id}']`)!;
+    expect(row("B1").querySelector(".preview.ask-line")).toBeNull();
+    expect(row("B1").querySelector(".badge")!.className).toBe("badge");
+    expect(row("B1").querySelector(".badge")!.textContent).toBe("4");
+    // Its row keeps counting what needs you on the computer.
+    expect(row("B2").querySelector(".badge.waiting")!.textContent).toBe("3");
+    show(app, "progress");
+    app.progressAll = true;
+    app.render();
+    expect(texts(root, ".pcard .pill.wait")).toHaveLength(1);
+  });
+
+  it("keeps search and sort working in the fold", async () => {
+    const { app, root } = await open([bot("B1", "alpha")], [
+      ask({ messageId: "a", question: "Apples?", at: ago(WEEK + 2_000) }),
+      ask({ messageId: "b", question: "Bananas?", at: ago(WEEK + 1_000) }),
+    ]);
+    expect(texts(root, ".earlier-fold .ask-q")).toEqual(["Bananas?", "Apples?"]);
+    expect(root.querySelector(".tabs .badge")).toBeNull();
+    const sort = root.querySelector<HTMLSelectElement>(".pane-waiting .sel")!;
+    sort.value = "oldest";
+    sort.dispatchEvent(new Event("change"));
+    expect(texts(root, ".earlier-fold .ask-q")).toEqual(["Apples?", "Bananas?"]);
+    const search = app as unknown as { query: string };
+    search.query = "banana";
+    app.render();
+    expect(texts(root, ".earlier-fold .ask-q")).toEqual(["Bananas?"]);
+    expect(root.querySelector(".earlier-fold .fold-count")!.textContent).toBe("1");
+  });
+
+  it("answers an earlier question from inside the fold", async () => {
+    const { root, host } = await open([bot("B1", "alpha")], [ask({ replied: true })]);
+    const card = () => root.querySelector<HTMLElement>(".earlier-fold .ask")!;
+    card().querySelector<HTMLButtonElement>(".choice")!.click();
+    card().querySelector<HTMLButtonElement>(".answer")!.click();
+    await flush();
+    expect(host().ops("chat.choose").map((item) => [item.args.messageId, item.args.index])).toEqual([["q1", 0]]);
+  });
+
+  it("with an older host (no `replied`) files by age alone", async () => {
+    const { root } = await open([bot("B1", "alpha")], [ask({ at: ago(1_000) }), ask({ messageId: "q2", at: ago(WEEK + 1) })]);
+    expect(root.querySelector(".tabs .badge")!.textContent).toBe("1");
+    expect(root.querySelector(".earlier-fold .fold-count")!.textContent).toBe("1");
   });
 
   it("shows no heading marks in a card's question or a group's", async () => {
@@ -2279,6 +2355,6 @@ describe("remote v1 page: the phone's screens", () => {
     expect(row("B2").querySelector(".preview.doing-line")!.textContent).toBe("Editing composer");
     expect(row("B3").querySelector(".preview")!.textContent).toBe("All done.");
     expect(row("B3").querySelector(".bot-time")!.textContent).toBe("Yesterday");
-    expect(row("B3").querySelector(".badge.muted")!.textContent).toBe("2");
+    expect(row("B3").querySelector(".badge:not(.waiting)")!.textContent).toBe("2");
   });
 });
