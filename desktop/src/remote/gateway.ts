@@ -9,6 +9,7 @@ import { actionPrint, type RemoteAction } from "./action";
 import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
 import { remoteRenders, renderGet } from "./render";
 import type { Journal, JournalEntry } from "./journal";
+import { known, LiveLines } from "./live";
 import {
   fitsOneFrame, MAX_LINE_CHARS, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
   type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
@@ -70,7 +71,11 @@ export interface DaemonPort {
    */
   onOutcome(listener: (slot: string, outcome: DaemonFinal, movedFrom: string | null, print: string | null, createdAt: number | null) => void): () => void;
   /** Called when something may have changed: bot ids, or null for the bot list. */
-  onChange(listener: (bots: string[] | null) => void): () => void;
+  onChange(listener: (bots: string[] | null, liveOnly?: boolean) => void): () => void;
+  /** Called when a followed bot's running text grew (absent: this port sends no running text). */
+  onLive?(listener: (botId: string) => void): () => void;
+  /** That bot's running segment now (the turn's text since its last step). */
+  liveText?(botId: string): { turnId: string; seg: number; text: string } | null;
   /** Keeps change notices coming for a bot (bounded: the newest few followed). Only for a bot a device was checked for. */
   follow(botId: string): void;
   /** The desktop's left column look (settings.json, read only): pinned bot ids, and each bot's settled face colour. */
@@ -117,16 +122,18 @@ export class RemoteGateway {
   private rev = 0;
   private readonly inflight = new Map<string, Promise<CallResult>>();
   private readonly lineLocks = new Map<string, string>();
-  private readonly changeListeners = new Set<(rev: number, bots: string[] | null) => void>();
+  private readonly changeListeners = new Set<(rev: number, bots: string[] | null, liveOnly: boolean) => void>();
+  private readonly liveLines: LiveLines;
   /** Waiting questions' lines read so far, by bot and line (null: not among the lines botlingd holds); only open ones kept. */
   private readonly asked = new Map<string, Asked | null>();
   /** Running workers' last steps read so far, by `<botId>/<workerId>`, with when; only running ones kept. */
   private readonly steps = new Map<string, { at: number; step: string | null }>();
 
   constructor(private readonly options: GatewayOptions) {
-    options.daemon.onChange((bots) => {
+    this.liveLines = new LiveLines(options.daemon);
+    options.daemon.onChange((bots, liveOnly) => {
       this.rev++;
-      for (const listener of this.changeListeners) listener(this.rev, bots);
+      for (const listener of this.changeListeners) listener(this.rev, bots, liveOnly === true);
     });
     options.daemon.onOutcome((slot, outcome, movedFrom, print, createdAt) => {
       let entries = [...options.journal.pendingBySlot(slot), ...(movedFrom ? options.journal.pendingBySlot(movedFrom) : [])];
@@ -209,9 +216,24 @@ export class RemoteGateway {
     }
   }
 
-  onChange(listener: (rev: number, bots: string[] | null) => void): () => void {
+  onChange(listener: (rev: number, bots: string[] | null, liveOnly: boolean) => void): () => void {
     this.changeListeners.add(listener);
     return () => this.changeListeners.delete(listener);
+  }
+
+  onLive(listener: (botId: string) => void): () => void {
+    return this.options.daemon.onLive?.(listener) ?? (() => undefined);
+  }
+
+  /** A device shows this chat: its stream is followed, so its running text comes (only if it may see the bot). */
+  async watch(deviceId: string, botId: string): Promise<void> {
+    const device = this.options.devices.current(deviceId);
+    if (device) await this.followVisible(device, botId);
+  }
+
+  /** The running reply's whole text for a bot (null: no turn, or not known yet). The caller checks the device. */
+  liveLine(botId: string): Promise<{ messageId: string; text: string } | null> {
+    return this.liveLines.line(botId);
   }
 
   /** Whether this device may see this bot id now (for change notices). */
@@ -241,8 +263,8 @@ export class RemoteGateway {
         const info: HostInfo = { hostId: this.options.hostId, hostName: this.options.hostName, daemon: this.options.daemon.state(), rev: this.rev };
         return { ok: true, result: info };
       }
-      case "bots.list": return { ok: true, result: await this.botsList(device) };
-      case "chat.read": return this.chatRead(device, args.botId as string, (args.limit as number | undefined) ?? 40);
+      case "bots.list": return { ok: true, result: await this.botsList(device, args.have as string[] | undefined) };
+      case "chat.read": return this.chatRead(device, args.botId as string, (args.limit as number | undefined) ?? 40, args.have as string[] | undefined);
       case "render.get": return renderGet({
         daemon: this.options.daemon,
         sees: async (botId) => (await this.visibleBots(device)).some((bot) => bot.id === botId),
@@ -272,7 +294,7 @@ export class RemoteGateway {
     return (await this.options.daemon.bots()).filter((bot) => !bot.ephemeral && inScope(device, bot));
   }
 
-  private async botsList(device: DeviceRecord): Promise<RemoteBotList> {
+  private async botsList(device: DeviceRecord, have?: string[]): Promise<RemoteBotList> {
     const { daemon } = this.options;
     const [bots, waiting, look] = await Promise.all([
       this.visibleBots(device), daemon.waiting().catch(() => ({ items: [], doing: {} }) as WaitingView), daemon.look().catch(() => null),
@@ -280,7 +302,7 @@ export class RemoteGateway {
     const ids = new Set(bots.map((bot) => bot.id));
     const items = waiting.items.filter((item) => ids.has(item.botId)).slice(0, 100);
     const [asked, steps] = await Promise.all([this.readAsked(waiting, items), this.readSteps(bots)]);
-    return fitBotList({
+    const list = fitBotList({
       hostId: this.options.hostId, rev: this.rev,
       bots: bots.map((bot) => remoteBot(bot, waiting.doing[bot.id] ?? null, look, steps)),
       waiting: items.map((item): RemoteWaiting => {
@@ -296,6 +318,8 @@ export class RemoteGateway {
         };
       }),
     });
+    // What the page already holds goes as its hash alone (the list is fitted whole first: the page's copy is whole).
+    return have ? { ...list, bots: known(list.bots, have) as RemoteBot[], waiting: known(list.waiting, have) as RemoteWaiting[] } : list;
   }
 
   /**
@@ -352,12 +376,12 @@ export class RemoteGateway {
     return out;
   }
 
-  private async chatRead(device: DeviceRecord, botId: string, limit: number): Promise<CallResult> {
+  private async chatRead(device: DeviceRecord, botId: string, limit: number, have?: string[]): Promise<CallResult> {
     if (!(await this.visibleBots(device)).some((bot) => bot.id === botId)) return fail("not_found", "No such bot on this host.");
     const chat = await this.options.daemon.chat(botId);
     const lines = chat.messages.filter((message) => message.role !== "divider").slice(-limit).map(remoteLine);
     const view: RemoteChat = {
-      botId, lines, more: chat.history?.hasMore === true || chat.messages.length > lines.length,
+      botId, lines: have ? known(lines, have) as RemoteLine[] : lines, more: chat.history?.hasMore === true || chat.messages.length > lines.length,
       running: chat.running ? { turnId: chat.running.turnId, replyId: chat.running.messageId, steps: chat.live.slice(-3).map((step) => step.title.slice(0, 200)) } : null,
     };
     // Page by the real serialized size: drop the oldest lines until the answer fits one `d`.

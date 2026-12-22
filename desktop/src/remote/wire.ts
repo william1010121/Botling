@@ -21,6 +21,15 @@ const Id = z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/);
 /** A device's idempotency key for one action (one per tap, kept while it waits for a receipt). */
 const Key = z.string().min(8).max(80).regex(/^[A-Za-z0-9_-]+$/);
 
+/**
+ * What this agent adds beyond v1's first version, told to the page in `ready` (`features`): 1 = `watch` and `live`
+ * frames, and `have` on `chat.read` / `bots.list`. A page asks for none of it unless told (an older agent closes a
+ * device that sends a message it does not know), and an older page never asks.
+ */
+export const FEATURES = 1;
+/** A content hash of one line, bot or waiting item (`h`), as `have` lists them. */
+const Hash = z.string().regex(/^[A-Za-z0-9_-]{12}$/);
+
 /** A chart's id (html_render): 64 lowercase hex digits. */
 const RenderId = z.string().regex(HTML_RENDER_ID);
 
@@ -29,8 +38,9 @@ export type RemoteOp = (typeof REMOTE_OPS)[number];
 
 export const OpArgs = {
   "host.info": z.strictObject({}),
-  "bots.list": z.strictObject({}),
-  "chat.read": z.strictObject({ botId: Id, limit: z.number().int().min(1).max(MAX_READ_LINES).optional() }),
+  /** `have`: the `h` of bots and waiting items the page holds; those still the same come back as `{ same: h }`. */
+  "bots.list": z.strictObject({ have: z.array(Hash).max(600).optional() }),
+  "chat.read": z.strictObject({ botId: Id, limit: z.number().int().min(1).max(MAX_READ_LINES).optional(), have: z.array(Hash).max(MAX_READ_LINES * 2).optional() }),
   /** One chart a line of this bot's chat names (`RemoteLine.renders`), nothing else (remote/render.ts). */
   "render.get": z.strictObject({ botId: Id, id: RenderId }),
   "chat.send": z.strictObject({ botId: Id, text: z.string().min(1).max(MAX_SEND_CHARS), key: Key }),
@@ -45,6 +55,8 @@ export const OpArgs = {
 export const DeviceMessage = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("pair"), v: z.literal(1), name: z.string().min(1).max(60) }),
   z.strictObject({ t: z.literal("ack") }),
+  /** The chat this connection shows (null: none): its running reply is sent as `live` frames. Reads nothing new. */
+  z.strictObject({ t: z.literal("watch"), botId: Id.nullable() }),
   z.strictObject({ t: z.literal("call"), id: z.string().min(1).max(40), op: z.string().max(40), args: z.unknown() }),
 ]);
 export type DeviceMessage = z.infer<typeof DeviceMessage>;
@@ -57,7 +69,9 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number }
+  /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
+  | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }
   | { t: "res"; id: string; ok: false; error: RemoteError }
   /** Something a device may read changed (no content): `bots` null means the bot list itself. */

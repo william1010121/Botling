@@ -6,7 +6,7 @@
 // a refusal reads in the page's words; a message may be sent again only under its own key. Phone UI: each chat has its
 // own composer (a retired one's late events write and send nothing; words come back only to their own chat; a removed
 // host's never come back); refusals from the relay mark the device revoked only after at least three over at least 10 s; composing blocks sending and says so; background reads at most once a second (fake clock);
-// unchanged lines are not rebuilt; a line in view stays put when lines above it go (laid-out rows of 100 px); the page
+// unchanged lines are not rebuilt and a changed one is changed in place; a line in view stays put when lines above it go (laid-out rows of 100 px); the page
 // follows the visual viewport; the shortcuts are Ctrl/Cmd+Enter. Without notices (a bot never opened, an open chat
 // the agent no longer follows): while the page is visible, each live host's bot list is read again `syncMs` after its
 // last list read, and the open chat on its own deadline, `syncMs` after its own last read, however often another bot's
@@ -123,6 +123,7 @@ describe("remote v1 page: delivery", () => {
     store.addUnconfirmed({ key: "k-unknown-1", hostId: "H1", botId: "B1", op: "chat.send", text: "hello", at: 1 });
     host().auto = (op, args) => op === "receipt" ? { ok: true, result: { key: args.key, state: "unknown" } } : null;
     await app.checkReceipts(app.hosts.get("H1")!);
+    await flush();
     expect(store.unconfirmed()).toMatchObject([{ key: "k-unknown-1", unknown: true }]);
     expect(store.draft("H1", "B1")).toBe("");
     expect(host().ops("chat.send")).toHaveLength(0);
@@ -146,6 +147,7 @@ describe("remote v1 page: delivery", () => {
     expect(store.unconfirmed().map((item) => item.key)).toEqual([key]);
     send!.answer({ ok: true, result: { key, state: "done" } });
     await sending;
+    await flush();
     expect(store.unconfirmed()).toEqual([]);
     expect(store.draft("H1", "B1")).toBe("");
   });
@@ -231,7 +233,9 @@ describe("remote v1 page: delivery", () => {
     a.host().auto = failed;
     b.host().auto = failed;
     await a.app.checkReceipts(a.app.hosts.get("H1")!);
+    await flush();
     await b.app.checkReceipts(b.app.hosts.get("H1")!);
+    await flush();
     expect(a.store.draft("H1", "B1")).toBe("lost words\ntyped later");
     expect(a.store.unconfirmed()).toEqual([]);
     expect([...a.host().sent, ...b.host().sent].filter((item) => item.op === "chat.send")).toEqual([]);
@@ -250,6 +254,213 @@ function scrollBox(root: HTMLElement, height = 1000, view = 300): HTMLElement {
 
 const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const waitingQ1 = { botId: "B1", messageId: "q1", text: "Which way?", at: null, answerable: true };
+
+describe("remote v1 page: sending on a bad network", () => {
+  const compose = (root: HTMLElement, words: string): void => {
+    root.querySelector<HTMLTextAreaElement>(".composer-input")!.value = words;
+    root.querySelector<HTMLButtonElement>(".send")!.click();
+  };
+  const bubbles = (root: HTMLElement): string[] => [...root.querySelectorAll(".lines [data-out]")].map((el) => `${el.className.split(" ").at(-1)}:${el.querySelector(".text")!.textContent}`);
+
+  it("keeps messages written offline as waiting bubbles and sends them on reconnect, in order, one at a time, once", async () => {
+    const { app, root, store, host } = mount();
+    app.openChat("B1");
+    await flush();
+    host().options.onState!("offline");
+    compose(root, "first");
+    compose(root, "second");
+    await flush();
+    expect(bubbles(root)).toEqual(["queued:first", "queued:second"]);
+    expect(root.querySelector<HTMLTextAreaElement>(".composer-input")!.value).toBe("");
+    expect(host().ops("chat.send")).toEqual([]);
+    host().options.onState!("live");
+    await flush();
+    expect(host().ops("chat.send").map((item) => item.args.text)).toEqual(["first"]);
+    expect(host().ops("receipt")).toEqual([]); // never sent: nothing to ask about
+    const [first] = host().ops("chat.send");
+    first!.answer({ ok: true, result: { key: first!.args.key, state: "done" } });
+    await flush();
+    expect(host().ops("chat.send").map((item) => item.args.text)).toEqual(["first", "second"]);
+    const second = host().ops("chat.send")[1]!;
+    second.answer({ ok: true, result: { key: second.args.key, state: "done" } });
+    await flush();
+    expect(store.unconfirmed()).toEqual([]);
+  });
+
+  it("asks the receipt of an unanswered send and sends it again under the same key only when the host never had it; a refusal stops", async () => {
+    vi.useFakeTimers();
+    try {
+      const { app, root, store, host } = mount();
+      app.openChat("B1");
+      await vi.advanceTimersByTimeAsync(0);
+      compose(root, "hello");
+      await vi.advanceTimersByTimeAsync(0);
+      const key = host().ops("chat.send")[0]!.args.key;
+      host().auto = (op, args) => op === "receipt" ? { ok: true, result: { key: args.key, state: "unknown" } } : defaultAuto(op);
+      host().ops("chat.send")[0]!.answer({ ok: false, error: { code: "timeout", message: "" } });
+      await vi.advanceTimersByTimeAsync(900);
+      expect(host().ops("chat.send")).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(host().ops("receipt").map((item) => item.args.key)).toEqual([key]);
+      expect(host().ops("chat.send").map((item) => item.args.key)).toEqual([key, key]);
+      host().ops("chat.send")[1]!.answer({ ok: false, error: { code: "forbidden", message: "Refused." } });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(host().ops("chat.send")).toHaveLength(2);
+      expect(bubbles(root)).toEqual(["failed:hello"]);
+      expect([store.unconfirmed(), store.draft("H1", "B1")]).toEqual([[], "hello"]);
+      // Sent again from the bubble: a new action, and its words leave the draft.
+      root.querySelector<HTMLButtonElement>(".out-state .out-btn")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(host().ops("chat.send")[2]!.args.key).not.toBe(key);
+      expect(store.draft("H1", "B1")).toBe("");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("takes back only a message that still waits: one another tab sent meanwhile is not put back in the draft", async () => {
+    const { app, root, store, host } = mount();
+    app.openChat("B1");
+    await flush();
+    host().options.onState!("offline");
+    compose(root, "gone already");
+    await flush();
+    await store.markSent(store.unconfirmed()[0]!.key);
+    root.querySelector<HTMLButtonElement>(".out-state .out-btn")!.click();
+    await flush();
+    expect([store.unconfirmed().length, store.draft("H1", "B1")]).toEqual([1, ""]);
+  });
+
+  it("holds later messages behind one the host still works on, and after a day lets them go and leaves it to the user", async () => {
+    for (const [age, sent, unknown] of [[60_000, [], undefined], [25 * 60 * 60_000, ["next"], true]] as const) {
+      const { app, root, store, host } = mount(undefined, { now: () => 100 * 60 * 60_000 });
+      store.addUnconfirmed({ key: "k-pending-01", hostId: "H1", botId: "B1", op: "chat.send", text: "stuck", at: 100 * 60 * 60_000 - age });
+      host().auto = (op, args) => op === "receipt" ? { ok: true, result: { key: args.key, state: "pending" } } : defaultAuto(op);
+      app.openChat("B1");
+      await flush();
+      compose(root, "next");
+      for (let i = 0; i < 3; i++) await flush();
+      expect(host().ops("chat.send").map((item) => item.args.text)).toEqual(sent);
+      expect(store.unconfirmed()[0]!.unknown).toBe(unknown);
+      app.removeHost("H1");
+      document.body.replaceChildren();
+    }
+  });
+
+  it("enables a waiting message's buttons again when the connection is back", async () => {
+    const { app, root, store, host } = mount(undefined, { now: () => 100 * 60 * 60_000 });
+    store.addUnconfirmed({ key: "k-old-000001", hostId: "H1", botId: "B1", op: "chat.send", text: "old", at: 1, unknown: true });
+    app.openChat("B1");
+    await flush();
+    const state = (value: ConnState) => { app.hosts.get("H1")!.conn = host() as unknown as HostConnection; host().options.onState!(value); };
+    const resend = () => root.querySelector<HTMLButtonElement>(".out-state .out-btn")!.disabled;
+    state("offline");
+    await flush();
+    expect(resend()).toBe(true);
+    state("live");
+    await flush();
+    expect(resend()).toBe(false);
+  });
+
+  it("keeps a message the connection could not take as a waiting one, not a refused one", async () => {
+    const { app, root, host } = mount();
+    app.openChat("B1");
+    await flush();
+    compose(root, "not yet");
+    await flush();
+    host().ops("chat.send").at(-1)!.answer({ ok: false, error: { code: "offline", message: "Not connected." } });
+    for (let i = 0; i < 3; i++) await flush();
+    expect([root.querySelectorAll(".lines .queued").length, root.querySelectorAll(".lines .failed").length, root.querySelector<HTMLTextAreaElement>(".composer-input")!.value]).toEqual([1, 0, ""]);
+  });
+
+  it("reads a chat again whole when an answer names a line this page does not hold", async () => {
+    const whole = { botId: "B1", more: false, running: null, lines: [{ h: "aaaaaaaaaaaa", id: "u1", role: "user", text: "go", time: "", state: "done", cut: false }] };
+    let answers: unknown[] = [];
+    const { app, root, host } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: answers.shift() ?? whole } : defaultAuto(op) });
+    Object.assign(host(), { features: 1, watch: () => undefined });
+    app.openChat("B1");
+    for (let i = 0; i < 4; i++) await flush();
+    const before = host().ops("chat.read").length;
+    answers = [{ ...whole, lines: [{ h: "bbbbbbbbbbbb", same: true }] }];
+    host().options.onChanged!(["B1"]);
+    for (let i = 0; i < 6; i++) await flush();
+    expect(host().ops("chat.read").slice(before).map((read) => read.args.have).slice(0, 2)).toEqual([["aaaaaaaaaaaa"], []]);
+    expect(root.querySelector('.lines [data-line="u1"]')!.textContent).toContain("go");
+  });
+
+  it("never sends again a message whose answer was lost but whose receipt says done", async () => {
+    const { app, root, store, host } = mount();
+    app.openChat("B1");
+    await flush();
+    compose(root, "once");
+    await flush();
+    host().auto = (op) => op === "receipt" ? { ok: true, result: { state: "done" } } : defaultAuto(op);
+    host().ops("chat.send")[0]!.answer({ ok: false, error: { code: "unconfirmed", message: "No answer." } });
+    for (let i = 0; i < 3; i++) await flush();
+    host().options.onState!("live");
+    for (let i = 0; i < 6; i++) await flush();
+    expect([host().ops("chat.send").length, store.unconfirmed().length]).toEqual([1, 0]);
+  });
+
+  it("never leaves refused words where two taps send them twice: retry takes them out of the draft, sending the draft drops the bubble", async () => {
+    const { app, root, store, host } = mount();
+    app.openChat("B1");
+    await flush();
+    const composer = () => root.querySelector<HTMLTextAreaElement>(".composer-input")!;
+    const refuse = async (words: string) => {
+      compose(root, words);
+      await flush();
+      host().ops("chat.send").at(-1)!.answer({ ok: false, error: { code: "forbidden", message: "Refused." } });
+      for (let i = 0; i < 3; i++) await flush();
+    };
+    await refuse("alpha");
+    composer().value = ""; // the user clears it and writes another
+    store.setDraft("H1", "B1", "");
+    await refuse("beta");
+    composer().value = "beta\nalpha";
+    store.setDraft("H1", "B1", "beta\nalpha");
+    // The older bubble's retry: its words leave the draft wherever they stand.
+    root.querySelector<HTMLButtonElement>('.lines [data-out] .out-btn')!.click();
+    await flush();
+    expect([composer().value, host().ops("chat.send").at(-1)!.args.text]).toEqual(["beta", "alpha"]);
+    // Sending the other from the draft: its bubble goes.
+    root.querySelector<HTMLButtonElement>(".send")!.click();
+    await flush();
+    expect(root.querySelectorAll(".lines .failed")).toHaveLength(0);
+  });
+
+  it("grows the watched reply in its own line, asks a newer host only for what changed, and shows a chat seen before at once", async () => {
+    let lines: unknown[] = [{ h: "aaaaaaaaaaaa", id: "u1", role: "user", text: "go", time: "", state: "done", cut: false }, { h: "bbbbbbbbbbbb", id: "r1", role: "bot", text: "one ", time: "", state: "streaming", cut: false }];
+    const { app, root, host } = mount(undefined, { frame: (run) => run(), auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines } } : defaultAuto(op) });
+    const watched: Array<string | null> = [];
+    Object.assign(host(), { features: 1, watch: (botId: string | null) => watched.push(botId) });
+    app.openChat("B1");
+    for (let i = 0; i < 4; i++) await flush();
+    expect(watched.at(-1)).toBe("B1");
+    const line = () => root.querySelector<HTMLElement>('.lines [data-line="r1"]')!;
+    const element = line();
+    host().options.onLive!({ botId: "B1", messageId: "r1", at: 4, text: "two " });
+    expect(line()).toBe(element);
+    expect(element.textContent).toContain("one two");
+    // A piece in between was lost: the text stays as it is and the chat is read.
+    const asked = host().ops("chat.read").length;
+    host().options.onLive!({ botId: "B1", messageId: "r1", at: 99, text: "far" });
+    for (let i = 0; i < 4; i++) await flush();
+    expect(host().ops("chat.read").length).toBeGreaterThan(asked);
+    expect(element.textContent).not.toContain("far");
+    // The next read gives only hashes for what is held.
+    lines = [{ h: "aaaaaaaaaaaa", same: true }, { h: "cccccccccccc", id: "r1", role: "bot", text: "one two three", time: "", state: "done", cut: false }];
+    host().options.onChanged!(["B1"]);
+    for (let i = 0; i < 4; i++) await flush();
+    expect(host().ops("chat.read").at(-1)!.args.have).toContain("aaaaaaaaaaaa");
+    expect(line()).toBe(element);
+    expect(element.textContent).toContain("one two three");
+    expect(root.querySelector('.lines [data-line="u1"]')!.textContent).toContain("go");
+    app.closeChat();
+    expect(watched.at(-1)).toBeNull();
+    host().auto = (op) => op === "chat.read" ? null : defaultAuto(op); // no answer this time
+    app.openChat("B1");
+    expect(line().textContent).toContain("one two three");
+  });
+});
 
 describe("remote v1 page: phone UI", () => {
   it("keeps the composer and the pairing field through background updates: focus stays, nothing is replaced", async () => {
@@ -510,6 +721,7 @@ describe("remote v1 page: phone UI", () => {
     store.addUnconfirmed({ key: "k-alpha-0001", hostId: "H1", botId: "B1", op: "chat.send", text: "lost for alpha", at: 1 });
     host().auto = (op, args) => op === "receipt" ? { ok: true, result: { key: args.key, state: "failed", error: { code: "forbidden", message: "no" } } } : twoBots(op, args);
     await app.checkReceipts(app.hosts.get("H1")!);
+    await flush();
     expect([store.draft("H1", "B1"), store.draft("H1", "B2"), two.value]).toEqual(["lost for alpha\nfor alpha", "ni", "ni"]);
     two.dispatchEvent(new Event("compositionend"));
     await flush();
@@ -627,6 +839,8 @@ describe("remote v1 page: phone UI", () => {
     app.openChat("B1");
     await flush();
     expect(main.scrollTop).toBe(1000);
+    const appEl = root.querySelector<HTMLElement>(".app")!;
+    Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, get: () => 800 });
     // The keyboard comes up: one frame for both events.
     viewport.height = 420;
     viewport.offsetTop = 260;
@@ -636,6 +850,7 @@ describe("remote v1 page: phone UI", () => {
     expect(style.getPropertyValue("--vv-height")).toBe("800px");
     frames.shift()!();
     expect([style.getPropertyValue("--vv-height"), style.getPropertyValue("--vv-top"), main.scrollTop]).toEqual(["420px", "260px", 1000]);
+    expect(appEl.classList.contains("kb")).toBe(true); // no room for the home indicator under the tabs
     // Zoomed in: the layout is left alone.
     viewport.scale = 2;
     listeners.resize!();
@@ -647,6 +862,7 @@ describe("remote v1 page: phone UI", () => {
     listeners.resize!();
     frames.shift()!();
     expect(main.scrollTop).toBe(100);
+    delete (document.documentElement as unknown as { clientHeight?: number }).clientHeight;
     const composer = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
     let height = 90;
     Object.defineProperty(composer, "scrollHeight", { configurable: true, get: () => height });
@@ -1052,7 +1268,7 @@ class FakeSocket {
   addEventListener(type: string, handler: (event: { data?: unknown }) => void): void {
     this.handlers.set(type, [...(this.handlers.get(type) ?? []), handler]);
   }
-  send(): void {}
+  send(_frame?: string): void {}
   close(): void {}
   emit(type: string, data?: unknown): void { for (const handler of this.handlers.get(type) ?? []) handler({ data }); }
 }
@@ -1094,6 +1310,29 @@ describe("remote v1 page: relay refusals", () => {
       conn.stop();
       vi.unstubAllGlobals();
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("remote v1 page: an older host agent", () => {
+  it("is told of the watched chat only when it says it sends running text", () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    FakeSocket.made = [];
+    const conn = new LiveConnection(pairing, { url: "ws://relay/ws" });
+    const sent: string[] = [];
+    try {
+      conn.start();
+      const socket = FakeSocket.made.at(-1)!;
+      socket.send = (frame?: string) => { sent.push(String(frame)); };
+      const ready = (features?: number) => socket.emit("message", JSON.stringify({ t: "d", d: JSON.stringify({ t: "ready", features }) }));
+      ready();
+      conn.watch("B1");
+      expect(sent.join()).not.toContain("watch");
+      ready(1);
+      expect(sent.join()).toContain("watch");
+    } finally {
+      conn.stop();
+      vi.unstubAllGlobals();
     }
   });
 });
@@ -1724,7 +1963,7 @@ describe("remote v1 page: the iPhone's second look (2026-12-16)", () => {
   });
 
   it("hears a touch end on the line it started on even when a redraw took that line away; leaving the page clears a touch", async () => {
-    // Review of 294aa178: a finger on the streaming last line, rebuilt mid-touch; its touchend goes to the detached line.
+    // Review of 294aa178: a finger on the streaming last line, taken away mid-touch; its touchend goes to the detached line.
     let shown: RemoteChat = { botId: "B1", more: false, running: null, lines: [row("l1", { state: "streaming", text: "a" })] };
     const { app, root, host } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: shown } : defaultAuto(op) });
     const main = scrollBox(root);
@@ -1733,7 +1972,7 @@ describe("remote v1 page: the iPhone's second look (2026-12-16)", () => {
     main.scrollTop = 700; // at its end
     const finger = root.querySelector<HTMLElement>("[data-line='l1'] .text")!;
     finger.dispatchEvent(new Event("touchstart", { bubbles: true }));
-    shown = { ...shown, lines: [row("l1", { state: "streaming", text: "ab" })] };
+    shown = { ...shown, lines: [row("l1b", { state: "streaming", text: "ab" })] };
     host().options.onChanged?.(["B1"]);
     await later(20);
     expect([finger.isConnected, main.scrollTop]).toEqual([false, 700]);

@@ -4,10 +4,11 @@
 // read-modify-write of a shared list). Reading an unconfirmed action and taking it off are two steps, which two tabs could
 // interleave (localStorage has no transactions): they run under a lock per action shared by every tab of the origin (the
 // Web Locks API in the page, `main.ts`), so its outcome is applied once, and a late "unknown" never brings it back.
+// A message waiting to be sent, or sent and not confirmed, is one of these records, so it survives the page closing.
 // Without Web Locks (an old browser) the lock covers one tab only: two tabs may then both apply one outcome (the notice
 // shows in both; a failed message's words are put back once, `RemoteApp.restore` skips words already there) or a late
 // "unknown" may mark an item another tab just settled (it stays listed until its receipt is checked again). Nothing is
-// ever sent again because of it: a resend is always the user's tap, under the same key.
+// done twice because of it: a message sent again (app.ts `pump`, or the user's tap) always goes under the same key.
 import type { Pairing } from "./client";
 
 const PREFIX = "botling-remote.v1.";
@@ -19,6 +20,8 @@ export interface Unconfirmed {
   key: string; hostId: string; botId: string; op: string; text: string; at: number; messageId?: string;
   /** The host had no record of it when last asked (it may still be on its way): not confirmed, not failed. */
   unknown?: true;
+  /** A message not sent yet (written while offline, or waiting for the one before it). */
+  queued?: true;
 }
 
 export interface KeyValue {
@@ -96,6 +99,25 @@ export class PageStore {
 
   addUnconfirmed(item: Unconfirmed): void { this.storage.setItem(UNCONFIRMED + item.key, JSON.stringify(item)); }
 
+  /** A message about to go out: no longer only waiting. False when it is gone (another tab settled or took it back). */
+  markSent(key: string): Promise<boolean> {
+    return this.lock(UNCONFIRMED + key, () => {
+      const item = this.read<Unconfirmed>(UNCONFIRMED + key);
+      if (!item) return false;
+      const { queued: _queued, unknown: _unknown, ...rest } = item;
+      this.storage.setItem(UNCONFIRMED + key, JSON.stringify(rest));
+      return true;
+    });
+  }
+
+  /** A message that did not leave after all (the connection was gone): waiting again. */
+  markQueued(key: string): Promise<void> {
+    return this.lock(UNCONFIRMED + key, () => {
+      const item = this.read<Unconfirmed>(UNCONFIRMED + key);
+      if (item) this.storage.setItem(UNCONFIRMED + key, JSON.stringify({ ...item, queued: true }));
+    });
+  }
+
   /** Marks an action whose receipt the host did not know: it stays unconfirmed (it may still be on its way), never failed. */
   markUnknown(key: string): Promise<void> {
     return this.lock(UNCONFIRMED + key, () => {
@@ -106,12 +128,12 @@ export class PageStore {
 
   /**
    * Takes an unconfirmed action off and runs `then` with it, once across tabs; false when it was already gone (another
-   * tab or call settled it).
+   * tab or call settled it), or when `only` says no to it as stored now.
    */
-  settle(key: string, then: (item: Unconfirmed) => void = () => undefined): Promise<boolean> {
+  settle(key: string, then: (item: Unconfirmed) => void = () => undefined, only: (item: Unconfirmed) => boolean = () => true): Promise<boolean> {
     return this.lock(UNCONFIRMED + key, () => {
       const item = this.read<Unconfirmed>(UNCONFIRMED + key);
-      if (!item) return false;
+      if (!item || !only(item)) return false;
       this.storage.removeItem(UNCONFIRMED + key);
       then(item);
       return true;

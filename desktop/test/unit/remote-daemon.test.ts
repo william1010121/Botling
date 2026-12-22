@@ -415,6 +415,63 @@ describe("remote v1 on a real botlingd", () => {
     expect(chat.lines.filter((l) => l.role === "user" && l.text === text)).toHaveLength(1);
   }, 120_000);
 
+  it("sends the watched chat's running reply as it is written, and reads again only what changed", async () => {
+    const { daemon, MAIN } = await botlingd();
+    const stateDir = join(root, "watch");
+    const made = initHost(stateDir, { hostName: "watch-mac", relay: "ws://127.0.0.1:1/ws" });
+    const relay = await startRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.roomKey)] });
+    closers.push(() => relay.close());
+    const url = `ws://127.0.0.1:${relay.port}/ws`;
+    const config = { ...made, relay: url };
+    const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial: unixDial({ path: daemon.socket }), token: () => daemon.token, outcomeWaitMs: 30_000 });
+    closers.push(() => port.close());
+    const devices = new DeviceStore(stateDir);
+    const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(stateDir), daemon: port });
+    port.start();
+    await until(() => port.state() === "live", { timeout: 30_000, what: "daemon link live" });
+    const host = new HostLink({ config, devices, gateway });
+    closers.push(() => host.stop());
+    host.start();
+    await host.whenReady();
+    const { secret } = devices.createOffer({ bots: "*", project: null });
+    host.syncAllow();
+    await until(() => relay.relay.allows(roomOfKey(config.roomKey), secret), { what: "the pairing code in the relay's allow list" });
+    const pairing = await pair(url, { v: 1, relayRoom: roomOfKey(config.roomKey), hostId: config.hostId, hostName: config.hostName, secret }, "phone");
+    const live: Array<{ messageId: string; at: number; text: string }> = [];
+    const conn = new HostConnection(pairing, { url, onLive: (frame) => live.push(frame) });
+    closers.push(() => conn.stop());
+    conn.start();
+    await until(() => conn.connState === "live", { timeout: 10_000, what: "device live" });
+    expect(conn.features).toBe(1);
+
+    const first = await conn.call<RemoteChat>("chat.read", { botId: MAIN, have: [] });
+    expect(first.ok, JSON.stringify(first)).toBe(true);
+    conn.watch(MAIN);
+    expect(await conn.call("chat.send", { botId: MAIN, text: "/slow go", key: "e2e-watch-0001" })).toMatchObject({ ok: true });
+    await until(() => live.length >= 3, { timeout: 60_000, what: "three live frames" });
+    // Each frame continues the line it names from `at`.
+    let text = "";
+    for (const frame of live.filter((item) => item.messageId === live[0]!.messageId)) {
+      expect(frame.at).toBeLessThanOrEqual(text.length);
+      text = text.slice(0, frame.at) + frame.text;
+    }
+    expect(text).toContain("word");
+
+    // A line the page holds comes back as its hash alone; without `have` (the old page) nothing changes shape.
+    type Sent = { h?: string; same?: true; id?: string; state?: string | null };
+    const full = await conn.call<{ lines: Sent[] }>("chat.read", { botId: MAIN, have: [] });
+    const held = full.ok ? full.result.lines.filter((l) => l.state !== "streaming").map((l) => l.h!) : [];
+    expect(held.length).toBeGreaterThan(0);
+    const again = await conn.call<{ lines: Sent[] }>("chat.read", { botId: MAIN, have: held });
+    expect(again.ok && again.result.lines.filter((l) => l.same).map((l) => l.h)).toEqual(held);
+    expect(again.ok && again.result.lines.filter((l) => l.same).every((l) => l.id === undefined)).toBe(true);
+    const old = await conn.call<{ lines: Sent[] }>("chat.read", { botId: MAIN });
+    expect(old.ok && old.result.lines.every((l) => l.h === undefined && l.same === undefined && typeof l.id === "string")).toBe(true);
+
+    expect(await conn.call("chat.send", { botId: MAIN, text: "stop", key: "e2e-watch-0002" })).toMatchObject({ ok: true });
+    await until(async () => { const read = await conn.call<RemoteChat>("chat.read", { botId: MAIN, limit: 1 }); return read.ok && !read.result.running; }, { timeout: 60_000, every: 200, what: "the slow turn over" });
+  }, 120_000);
+
   // Last in the file: the worker it starts keeps working (it waits for words that never come) until botlingd stops.
   it("reads a running worker's last step with subagent.view only, one of the agent's allowed reads", async () => {
     const { daemon, MAIN } = await botlingd();
