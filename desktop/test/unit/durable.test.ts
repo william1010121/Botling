@@ -24,11 +24,11 @@ describe("durable file locks", () => {
 
 describe("durable file writes", () => {
   it.each([
-    { boundary: "writeSync", cleanupFailure: "none" },
+    { boundary: "writeFileSync", cleanupFailure: "none" },
     { boundary: "fsyncSync", cleanupFailure: "none" },
     { boundary: "closeSync", cleanupFailure: "none" },
-    { boundary: "writeSync", cleanupFailure: "closeSync" },
-    { boundary: "writeSync", cleanupFailure: "rmSync" },
+    { boundary: "writeFileSync", cleanupFailure: "closeSync" },
+    { boundary: "writeFileSync", cleanupFailure: "rmSync" },
   ] as const)("preserves the original $boundary error (cleanup failure: $cleanupFailure)", (scenario) => {
     const dir = tempDir("durable-write-failure");
     const target = join(dir, "settings.json");

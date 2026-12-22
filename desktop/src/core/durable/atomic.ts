@@ -8,7 +8,7 @@
 // Lock: `<file>.lock` created with O_EXCL holding {pid, boot, at}. A lock whose holder process is
 // gone is stale and is broken. A lock held longer than `staleMs` by a live pid is also broken,
 // since no transaction here takes that long; pids can be reused, so `boot` identifies the run.
-import { constants, closeSync, fsyncSync, fstatSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { constants, closeSync, fsyncSync, fstatSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { dirname, basename, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { ignore } from "../error-text";
@@ -36,7 +36,7 @@ export function writeFileAtomic(file: string, text: string, checkDirectory?: () 
   const fd = openSync(temp, "wx", 0o600);
   try {
     try {
-      writeSync(fd, text);
+      writeFileSync(fd, text);
       fsyncSync(fd);
       if (checkDirectory) {
         checkDirectory();
@@ -105,7 +105,7 @@ export function withFileLock<T>(file: string, body: () => T, { timeoutMs = 5_000
     }
     try {
       const owner: LockOwner = { pid: process.pid, boot: BOOT_ID, at: Date.now() };
-      writeSync(fd, JSON.stringify(owner));
+      writeFileSync(fd, JSON.stringify(owner));
       fsyncSync(fd);
     } finally {
       closeSync(fd);

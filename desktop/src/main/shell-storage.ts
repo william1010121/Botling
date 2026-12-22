@@ -4,7 +4,7 @@
 //     `O_CREAT | O_EXCL | O_NOFOLLOW`, verify `dev:ino`, fsync, one same-parent rename on write.
 //   - Enforces the 1 MiB per-plugin quota (`SHELL_STORAGE_QUOTA_BYTES`) and strict namespace validation (L-005, L-006).
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import { SHELL_STORAGE_QUOTA_BYTES, validateShellStorageNamespace } from "../contract/shell-storage";
@@ -79,7 +79,7 @@ function writeFileSymlinkSafe(file: string, text: string): void {
     if (!fstat.isFile() || !lstat.isFile() || fstat.dev !== lstat.dev || fstat.ino !== lstat.ino) {
       throw new Error(`${SHELL_STORAGE_FILE} staging file failed verification.`);
     }
-    writeSync(fd, text, undefined, "utf8");
+    writeFileSync(fd, text, "utf8");
     fsyncSync(fd);
   } catch (error) {
     try { closeSync(fd); } catch { /* ignore */ }
