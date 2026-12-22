@@ -2,7 +2,7 @@
 // each, at the thumb's reach, with the user's own words as another answer. It collapses back to the chat (the head's
 // pill opens it again). A pick sends nothing: the round button sends. The field is one element for good, so an update
 // never takes the focus or breaks an IME composition; words typed stay until their question is answered.
-import { inline } from "./markdown";
+import { markdown } from "./markdown";
 import { h, svg } from "./dom";
 
 export interface SheetOption { label: string; detail: string | null; recommended: boolean }
@@ -47,7 +47,7 @@ export class QuestionSheet {
   private wanted: string | null = null;
   private drawn = "";
   private readonly head = h("div", { class: "sheet-head" });
-  private readonly question = h("div", { class: "sheet-q" });
+  private readonly question = h("div", { class: "sheet-q md" });
   private readonly options = h("div", { class: "choices" });
   private readonly note = h("div", { class: "sheet-note", role: "status" });
   private readonly input: HTMLInputElement;
@@ -208,7 +208,7 @@ export class QuestionSheet {
         h("button", { class: `sheet-dot${at === this.page ? " on" : ""}`, "aria-label": `${at + 1} / ${pages.length}`, onclick: () => { this.page = at; this.draw(); } }))) : null;
       this.head.replaceChildren(h("span", { class: "avatar" }, state.face()), h("span", { class: "sheet-name" }, state.name), h("span", { class: "spacer" }),
         ...(dots ? [dots] : []), h("button", { class: "icon-btn sheet-collapse", title: this.words.collapse, "aria-label": this.words.collapse, onclick: () => this.collapse() }, svg(ICON.down, this.words.collapse)));
-      this.question.replaceChildren(...inline(page.question));
+      this.question.replaceChildren(...markdown(page.question));
       this.options.replaceChildren(...page.options.map((option, index) => {
         const picked = draft.picks[page.index] === index;
         return h("button", { class: `choice${option.recommended ? " recommended" : ""}${picked ? " picked" : ""}`, disabled: busy, "aria-pressed": String(picked), onclick: () => this.pick(index) },

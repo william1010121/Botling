@@ -1429,6 +1429,27 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
   });
   const listOf = (bots: unknown[], waiting: unknown[]) => (op: string): CallResult | null => op === "bots.list" ? { ok: true, result: { bots, waiting } } : null;
 
+  it("counts waiting questions in orange badges, apart from unread", async () => {
+    const { app, root } = mount(undefined, { auto: () => listOf([bot("B1", "alpha", { unread: 3 }), bot("B2", "beta", { unread: 2 })], [ask()]) });
+    await app.loadHost(app.hosts.get("H1")!);
+    app.tab = "chat";
+    app.render();
+    expect(root.querySelector(".pick [data-bot='B1'] .badge")!.className).toBe("badge waiting");
+    expect(root.querySelector(".pick [data-bot='B2'] .badge")!.className).toBe("badge muted");
+    expect(root.querySelector(".tabs .badge")!.className).toBe("badge waiting");
+    expect(css).toContain(".badge.waiting { background: var(--orange); color: var(--on-orange); }");
+  });
+
+  it("shows no heading marks in a card's question or a group's", async () => {
+    const group = ask({ messageId: "q2", choices: undefined, question: "### Decide\nWhen to update?", questions: [{ question: "## Colour?", options: [{ label: "Red", detail: null, recommended: false }] }] });
+    const { app, root } = mount(undefined, { auto: () => listOf([bot("B1", "alpha")], [group]) });
+    await app.loadHost(app.hosts.get("H1")!);
+    const card = root.querySelector(".pane-waiting .ask")!;
+    expect(card.querySelector(".ask-q")!.textContent).toBe("DecideWhen to update?");
+    expect(card.querySelector(".q")!.textContent).toBe("Colour?");
+    expect(card.textContent).not.toContain("#");
+  });
+
   it("a waiting card shows the question and one button per option, the recommended one marked; a tap picks, Send sends once, then it says sent; a bot's other questions fold", async () => {
     const { app, root, host } = mount(undefined, { auto: () => listOf([bot("B1", "alpha")], [ask({ at: "2026-12-16T09:00:00.000Z" }), ask({ messageId: "q2", question: "And then?", at: "2026-12-16T08:00:00.000Z" })]) });
     await app.loadHost(app.hosts.get("H1")!);

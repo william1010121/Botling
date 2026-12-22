@@ -200,3 +200,28 @@ describe("remote bots.list last sentence", () => {
     expect(bytes(full)).toBeLessThanOrEqual(MAX_D_BYTES);
   });
 });
+
+describe("remote bots.list child chats", () => {
+  const AT = "2026-12-22T00:00:00.000Z";
+  const workerRow = (id: string, over: Record<string, unknown> = {}) => ({
+    id, title: id, status: "running", head: "claude", outputTokens: null, startedAt: 1, endedAt: null, unsettledAt: null, settled: false, prompt: "", ...over,
+  });
+  // A child chat's row (core/server/bots.ts subBotRows): always "running", newer here than the worker.
+  const childRow = (id: string) => workerRow(id, { startedAt: 2, subBot: id });
+
+  it("are not workers: not listed or counted, no last step read, and they leave the bot idle", async () => {
+    const { call, daemon } = setup();
+    daemon.bots_ = [
+      fakeBot("B1", "alpha", { subagentRows: [workerRow("w1"), childRow("C1")] as never }),
+      fakeBot("B2", "beta", { lastActivity: AT, subagentRows: [childRow("C2")] as never }),
+    ];
+    daemon.chats.set("B2", [line("l1", "All done.")]);
+    daemon.steps_.set("B1/w1", "Reading");
+    daemon.steps_.set("B1/C1", "Chatting");
+    const { bots } = value<RemoteBotList>(await call("bots.list", {}));
+    expect(bots.map((bot) => bot.workers.map((worker) => worker.id))).toEqual([["w1"], []]);
+    expect(daemon.stepReads.join()).not.toContain("C1");
+    expect(daemon.stepReads.join()).not.toContain("C2");
+    expect(bots[1]!.last).toBe("All done.");
+  });
+});

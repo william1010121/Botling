@@ -52,7 +52,7 @@ import { actionKey, parsePairLink } from "./client";
 import { ChatHistory, edgeSwipe, type Nav } from "./back";
 import { h, morph, svg, sync, type Child } from "./dom";
 import { face } from "./face";
-import { inline, plain } from "./markdown";
+import { inline, markdown, plain } from "./markdown";
 import { typed } from "./typed";
 import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
 import { rowTime } from "./list";
@@ -1768,7 +1768,7 @@ export class RemoteApp {
         h("button", { class: "host-pick", title: state, onclick: () => { this.adding = false; this.selectHost(id); } },
           this.dot(host.shown),
           h("span", { class: "host-text" }, h("span", { class: "host-label" }, host.pairing.hostName), h("span", { class: `host-sub ${host.shown}` }, T.hostSub(state, host.bots.length))),
-          host.waiting.length ? h("span", { class: "badge" }, String(host.waiting.length)) : null),
+          host.waiting.length ? h("span", { class: "badge waiting" }, String(host.waiting.length)) : null),
         h("button", { class: "host-remove", title: T.removeHost, "aria-label": `${T.removeHost} ${host.pairing.hostName}`, onclick: () => this.askRemoveHost(id) }, svg(ICON.remove, T.removeHost)));
     });
     if (rows.length) rows.push(h("div", { class: "msep" }));
@@ -1851,7 +1851,7 @@ export class RemoteApp {
           h("span", { class: "bot-text" },
             h("span", { class: "bot-top" }, h("span", { class: "bot-name" }, bot.name), h("span", { class: "bot-time" }, rowTime(bot.lastAt, now, zh))),
             this.preview(host, bot, waiting)),
-          waiting ? h("span", { class: "badge" }, String(waiting)) : bot.unread ? h("span", { class: "badge muted" }, String(bot.unread)) : null),
+          waiting ? h("span", { class: "badge waiting" }, String(waiting)) : bot.unread ? h("span", { class: "badge muted" }, String(bot.unread)) : null),
         running.length ? h("button", { class: `mini${open ? " on" : ""}`, title: T.runningPill(running.length), "aria-label": T.runningPill(running.length), "aria-expanded": String(open),
           onclick: () => { if (this.showWorkers.has(key)) this.showWorkers.delete(key); else this.showWorkers.add(key); this.render(); } },
         String(running.length), svg(open ? ICON.down : ICON.right, T.workers)) : null),
@@ -1881,7 +1881,7 @@ export class RemoteApp {
       const count = tab === "waiting" ? total : tab === "progress" ? running : 0;
       return h("button", { class: `tab${this.tab === tab ? " on" : ""}`, "data-key": tab, title: T[tab], "aria-label": count ? `${T[tab]} ${count}` : T[tab],
         onclick: () => { if (tab === "chat" && this.tab !== "chat") this.shownChat = null; this.tab = tab; this.render(); this.syncWatch(); } },
-      svg(ICON[tab], T[tab]), count ? h("span", { class: `badge${tab === "progress" ? " muted" : ""}` }, String(count)) : null);
+      svg(ICON[tab], T[tab]), count ? h("span", { class: `badge ${tab === "progress" ? "muted" : "waiting"}` }, String(count)) : null);
     }));
   }
 
@@ -2090,7 +2090,7 @@ export class RemoteApp {
       if (cards.length) {
         blocks.push(h("div", { class: "waiting-host", "data-wrap": hostId },
           many ? h("div", { class: "waiting-host-head" }, this.dot(host.state), h("span", { class: "host-label" }, host.pairing.hostName),
-            host.waiting.length ? h("span", { class: "badge" }, String(host.waiting.length)) : null) : null,
+            host.waiting.length ? h("span", { class: "badge waiting" }, String(host.waiting.length)) : null) : null,
           ...cards));
       }
       for (const item of host.waiting.filter((x) => !(x.answerable && x.messageId !== null) && matches(x))) {
@@ -2149,7 +2149,7 @@ export class RemoteApp {
     } else if (item.questions) {
       const questions = item.questions;
       count = questions.length;
-      body.push(...questions.map((question, qi) => h("div", { class: "question" }, h("div", { class: "q" }, question.question),
+      body.push(...questions.map((question, qi) => h("div", { class: "question" }, h("div", { class: "q md" }, ...markdown(question.question)),
         h("div", { class: "choices" }, ...question.options.map((option, oi) =>
           this.choiceButton(option, oi, picks[qi] === oi, sent !== null, locked, () => this.pick(lineKey, qi, oi, questions.length)))))));
     }
@@ -2172,7 +2172,7 @@ export class RemoteApp {
       item.at ? h("span", { class: "ask-time" }, `· ${this.ago(item.at)}`) : null,
       h("span", { class: "spacer" }),
       h("button", { class: "open", title: T.openChat, "aria-label": T.openChat, onclick: () => this.openWaiting(hostId, item) }, svg(ICON.right, T.openChat))),
-    h("div", { class: "ask-q waiting-text" }, ...inline(item.question ?? item.text)),
+    h("div", { class: "ask-q waiting-text md" }, ...markdown(item.question ?? item.text)),
     ...body,
     foot.length ? h("div", { class: "ask-foot" }, ...foot) : null);
     card.hidden = hidden;
@@ -2253,7 +2253,7 @@ export class RemoteApp {
     } else if (line.questions) {
       const questions = line.questions;
       count = questions.length;
-      body.push(...questions.map((question, qi) => h("div", { class: "question" }, h("div", { class: "q" }, question.question),
+      body.push(...questions.map((question, qi) => h("div", { class: "question" }, h("div", { class: "q md" }, ...markdown(question.question)),
         h("div", { class: "choices" }, ...question.options.map((option, oi) =>
           this.choiceButton(option, oi, on(qi, oi), !open, locked, () => this.pick(lineKey, qi, oi, questions.length)))))));
     }

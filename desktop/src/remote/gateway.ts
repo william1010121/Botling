@@ -414,7 +414,7 @@ export class RemoteGateway {
    * only once a bot's chat has something newer; at most `LAST_READS` reads a list.
    */
   private async readSaid(bots: BotView[], asking: ReadonlySet<string>): Promise<Map<string, string>> {
-    const idle = bots.filter((bot) => !bot.working && !asking.has(bot.id) && bot.lastActivity && !bot.subagentRows.some((row) => row.status === "running"));
+    const idle = bots.filter((bot) => !bot.working && !asking.has(bot.id) && bot.lastActivity && !shownRows(bot.subagentRows).some((row) => row.status === "running"));
     const stale = idle.filter((bot) => this.said.get(bot.id)?.at !== bot.lastActivity)
       .sort((a, b) => b.lastActivity!.localeCompare(a.lastActivity!)).slice(0, LAST_READS);
     await Promise.all(stale.map(async (bot) => {
@@ -610,8 +610,12 @@ function fitBotList(list: RemoteBotList): RemoteBotList {
   return list;
 }
 
-/** At most 30 worker rows, in their order (oldest first): every running one, then the newest finished ones. */
-function shownRows(rows: BotView["subagentRows"]): BotView["subagentRows"] {
+/**
+ * A bot's workers, at most 30, in their order (oldest first): every running one, then the newest finished ones. A child
+ * chat's row is not a worker (always "running"; renderer/worker-panel.ts `workerRowsOf` drops it too).
+ */
+function shownRows(all: BotView["subagentRows"]): BotView["subagentRows"] {
+  const rows = all.filter((row) => !row.subBot);
   const keep = new Set([...rows.filter((row) => row.status === "running"), ...rows.filter((row) => row.status !== "running").reverse()].slice(0, 30));
   return rows.filter((row) => keep.has(row));
 }

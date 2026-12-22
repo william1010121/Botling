@@ -12,6 +12,7 @@
   --card: #232328; --card-line: #303037; --waiting-bg: #2A2116; --done-bg: #15291F; --soft-text: #C8C8CE;
   --control-h: 32px; --control-radius: 10px;
   --shade: 1;
+  --on-orange: #1A1206;
   color-scheme: dark;
 }
 /* Web/src/tokens.css's light theme. */
@@ -24,6 +25,7 @@
     --popover: #FFFFFF; --strong-line: #CFCFD6; --active: #DCE7FB; --accent-bg: #EAF1FF; --accent-line: #B9CEF5;
     --card: #FFFFFF; --card-line: #DADADF; --waiting-bg: #FFF4E2; --done-bg: #E3F4EA; --soft-text: #3F3F46;
     --shade: .35;
+    --on-orange: #fff;
     color-scheme: light;
   }
 }
@@ -79,6 +81,8 @@ button:disabled { cursor: default; }
 .dot.revoked, .dot.failed { background: var(--error); }
 .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--blue); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; flex: none; }
 .badge.muted { background: var(--raised); color: var(--soft-text); }
+/* Waiting on you: the desktop's orange badge (renderer styles `.badge.waiting`); blue stays for unread. */
+.badge.waiting { background: var(--orange); color: var(--on-orange); }
 .pill { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; font-weight: 600; white-space: nowrap; flex: none; }
 .pill.wait { background: var(--waiting-bg); color: var(--orange-text); }
 .pill.run { background: var(--accent-bg); color: var(--link); }
@@ -191,6 +195,10 @@ summary::-webkit-details-marker { display: none; }
 .md-check { position: absolute; left: -19px; top: .36em; width: 13px; height: 13px; border: 1.5px solid var(--faint); border-radius: 4px; }
 .md-check[data-checked="true"] { background: var(--blue); border-color: var(--blue); }
 .md-check[data-checked="true"]::after { content: ""; position: absolute; left: 3px; top: 0; width: 3px; height: 7px; border: solid #fff; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+/* A question on a card or the sheet: its blocks close together, a heading in the card's own size. */
+:is(.ask-q, .q, .sheet-q).md > * { margin-bottom: 4px; }
+:is(.ask-q, .q, .sheet-q).md > :last-child { margin-bottom: 0; }
+:is(.ask-q, .q, .sheet-q).md :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; margin-top: 0; }
 .md blockquote { padding-left: 12px; border-left: 3px solid var(--strong-line); color: var(--muted); }
 .md hr { border: 0; height: 1px; background: var(--strong-line); margin: 12px 0; }
 .md a, .waiting-text a, .sheet-q a { color: var(--link); text-decoration: none; overflow-wrap: anywhere; }
