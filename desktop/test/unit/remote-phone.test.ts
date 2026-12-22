@@ -6,6 +6,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { actionOf, actionPrint, commandOf, type RemoteAction } from "../../src/remote/action";
+import { finalOf } from "../../src/remote/daemon-port";
 import { DeviceStore, sha256hex, type DeviceScope } from "../../src/remote/devices";
 import { lastSentence, RemoteGateway, type CallResult } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
@@ -107,10 +109,50 @@ describe("remote chat.answer with words", () => {
     const { call, daemon } = setup();
     expect(await call("chat.answer", { botId: "B1", messageId: "a1", text: "yes", key: "words-appr-1" })).toMatchObject({ ok: false, error: { code: "not_answerable" } });
     expect(await call("chat.answer", { botId: "B1", messageId: "g1", text: "x", key: "words-grp-01" })).toMatchObject({ ok: false, error: { code: "not_answerable" } });
-    for (const args of [{}, { text: "x", picks: [0, 0] }, { text: "  " }, { picks: [0, { other: "x".repeat(1_001) }] }]) {
+    for (const args of [{}, { text: "x", picks: [0, 0] }, { text: "  " }, { text: "x".repeat(8_001) }, { picks: [0, { other: "x".repeat(1_001) }] }]) {
       expect(await call("chat.answer", { botId: "B1", messageId: "q1", key: "words-bad-01", ...args })).toMatchObject({ ok: false, error: { code: "bad_request" } });
     }
     expect(daemon.actions).toEqual([]);
+  });
+
+  it("refuses words on each kind of card that a button or the computer answers", async () => {
+    const { call, daemon } = setup();
+    daemon.chats.get("B1")!.push(
+      line("a2", "Run tool?", { choices: [option("Yes")], approval: { tool: "Bash", expires: null } }),
+      line("a3", "Allow it?", { choices: [{ ...option("Allow"), action: "allowOnce" }] }),
+      line("c1", "Done already", { choices: [option("Yes")], chosen: 0 }),
+    );
+    for (const [messageId, code] of [["a2", "not_answerable"], ["a3", "not_answerable"], ["c1", "already_answered"]]) {
+      expect(await call("chat.answer", { botId: "B1", messageId, text: "yes", key: `words-card-${messageId}` })).toMatchObject({ ok: false, error: { code } });
+    }
+    expect(daemon.actions).toEqual([]);
+  });
+
+  it("prints what goes out, the same after the command is read back", () => {
+    const actions: RemoteAction[] = [
+      { op: "turn.stop", botId: "B1", turnId: "T1" }, { op: "turn.stop", botId: "B1", turnId: "T2" },
+      { op: "chat.answer", botId: "B1", messageId: "g1", picks: [[0], []], others: [null, "XL"] },
+      { op: "chat.answer", botId: "B1", messageId: "g1", picks: [[0], []], others: [null, "XS"] },
+      { op: "chat.answer", botId: "B1", messageId: "q1", text: "mine" }, { op: "chat.answer", botId: "B1", messageId: "q1", text: "yours" },
+    ];
+    expect(new Set(actions.map(actionPrint)).size).toBe(actions.length);
+    for (const action of actions) expect(actionPrint(actionOf(commandOf(action))!)).toBe(actionPrint(action));
+  });
+});
+
+describe("remote outcomes from botlingd", () => {
+  const item = (cmd: object, outcome: object) => ({ cmd, outcome }) as never;
+
+  it("fails an answer the core did not take, so the words are not lost", () => {
+    const outcome = { kind: "applied", result: { accepted: false } };
+    for (const answer of [{ text: "mine" }, { text: "", picks: [{ options: [], other: "mine" }] }]) {
+      expect(finalOf(item({ type: "chat.answer", botId: "B1", messageId: "q1", ...answer }, outcome))).toMatchObject({ state: "failed", error: { code: "already_answered" } });
+    }
+  });
+
+  it("calls a stop refused for an ended turn `finished`", () => {
+    expect(finalOf(item({ type: "turn.stop", botId: "B1", turnId: "T1" }, { kind: "refused", reason: "changed" }))).toMatchObject({ state: "failed", error: { code: "finished" } });
+    expect(finalOf(item({ type: "turn.stop", botId: "B1", turnId: "T1" }, { kind: "refused", reason: "denied" }))).toMatchObject({ state: "failed", error: { code: "forbidden" } });
   });
 });
 

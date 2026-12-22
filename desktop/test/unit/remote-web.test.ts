@@ -352,7 +352,7 @@ describe("remote v1 page: sending on a bad network", () => {
     store.addUnconfirmed({ key: "k-old-000001", hostId: "H1", botId: "B1", op: "chat.send", text: "old", at: 1, unknown: true });
     app.openChat("B1");
     await flush();
-    const state = (value: ConnState) => { app.hosts.get("H1")!.conn = host() as unknown as HostConnection; host().options.onState!(value); };
+    const state = (value: ConnState) => { app.hosts.get("H1")!.conn = host() as never; host().options.onState!(value); };
     const resend = () => root.querySelector<HTMLButtonElement>(".out-state .out-btn")!.disabled;
     state("offline");
     await flush();
@@ -818,7 +818,7 @@ describe("remote v1 page: phone UI", () => {
     listeners.resize!();
     frames.shift()!();
     expect(main.scrollTop).toBe(100);
-    delete (document.documentElement as unknown as { clientHeight?: number }).clientHeight;
+    Reflect.deleteProperty(document.documentElement, "clientHeight");
     const composer = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
     let height = 90;
     Object.defineProperty(composer, "scrollHeight", { configurable: true, get: () => height });
@@ -2027,6 +2027,21 @@ describe("remote v1 page: the phone's screens", () => {
     expect(store.unconfirmed()).toEqual([]);
     expect(root.querySelector(".notice")!.textContent).toBe("That reply had already finished");
     expect(host().ops("turn.stop")).toHaveLength(1);
+  });
+
+  it("sends a stored stop for the turn it names, not the one the chat shows now", async () => {
+    const { host, store } = await opened(2);
+    store.addUnconfirmed({ key: "stored-stop-01", hostId: "H1", botId: "B1", op: "turn.stop", text: "", turnId: "T0", at: Date.now(), queued: true });
+    host().options.onState!("live");
+    await flush();
+    await flush();
+    expect(host().ops("turn.stop").map((item) => item.args.turnId)).toEqual(["T0"]);
+  });
+
+  it("refuses a stop at once while not connected, never holding it to go later", async () => {
+    const conn = new LiveConnection({ hostId: "H1", hostName: "Mac", room: "r".repeat(43), token: "t".repeat(43), deviceId: "d", expiresAt: 0 }, { url: "ws://127.0.0.1:1/ws" });
+    expect(await conn.call("turn.stop", { botId: "B1", turnId: "T1", key: "stop-offline-1" })).toMatchObject({ ok: false, error: { code: "offline" } });
+    conn.stop();
   });
 
   it("offers neither stop nor own words to a host that does not announce them", async () => {
