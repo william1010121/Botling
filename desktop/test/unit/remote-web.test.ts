@@ -360,6 +360,32 @@ describe("remote v1 page: sending on a bad network", () => {
     expect(resend()).toBe(false);
   });
 
+  it("keeps a message the connection could not take as a waiting one, not a refused one", async () => {
+    const { app, root, host } = mount();
+    app.openChat("B1");
+    await flush();
+    compose(root, "not yet");
+    await flush();
+    host().ops("chat.send").at(-1)!.answer({ ok: false, error: { code: "offline", message: "Not connected." } });
+    for (let i = 0; i < 3; i++) await flush();
+    expect([root.querySelectorAll(".lines .queued").length, root.querySelectorAll(".lines .failed").length, root.querySelector<HTMLTextAreaElement>(".composer-input")!.value]).toEqual([1, 0, ""]);
+  });
+
+  it("reads a chat again whole when an answer names a line this page does not hold", async () => {
+    const whole = { botId: "B1", more: false, running: null, lines: [{ h: "aaaaaaaaaaaa", id: "u1", role: "user", text: "go", time: "", state: "done", cut: false }] };
+    let answers: unknown[] = [];
+    const { app, root, host } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: answers.shift() ?? whole } : defaultAuto(op) });
+    Object.assign(host(), { features: 1, watch: () => undefined });
+    app.openChat("B1");
+    for (let i = 0; i < 4; i++) await flush();
+    const before = host().ops("chat.read").length;
+    answers = [{ ...whole, lines: [{ h: "bbbbbbbbbbbb", same: true }] }];
+    host().options.onChanged!(["B1"]);
+    for (let i = 0; i < 6; i++) await flush();
+    expect(host().ops("chat.read").slice(before).map((read) => read.args.have).slice(0, 2)).toEqual([["aaaaaaaaaaaa"], []]);
+    expect(root.querySelector('.lines [data-line="u1"]')!.textContent).toContain("go");
+  });
+
   it("never leaves refused words where two taps send them twice: retry takes them out of the draft, sending the draft drops the bubble", async () => {
     const { app, root, store, host } = mount();
     app.openChat("B1");
@@ -400,6 +426,12 @@ describe("remote v1 page: sending on a bad network", () => {
     host().options.onLive!({ botId: "B1", messageId: "r1", at: 4, text: "two " });
     expect(line()).toBe(element);
     expect(element.textContent).toContain("one two");
+    // A piece in between was lost: the text stays as it is and the chat is read.
+    const asked = host().ops("chat.read").length;
+    host().options.onLive!({ botId: "B1", messageId: "r1", at: 99, text: "far" });
+    for (let i = 0; i < 4; i++) await flush();
+    expect(host().ops("chat.read").length).toBeGreaterThan(asked);
+    expect(element.textContent).not.toContain("far");
     // The next read gives only hashes for what is held.
     lines = [{ h: "aaaaaaaaaaaa", same: true }, { h: "cccccccccccc", id: "r1", role: "bot", text: "one two three", time: "", state: "done", cut: false }];
     host().options.onChanged!(["B1"]);
@@ -1222,7 +1254,7 @@ class FakeSocket {
   addEventListener(type: string, handler: (event: { data?: unknown }) => void): void {
     this.handlers.set(type, [...(this.handlers.get(type) ?? []), handler]);
   }
-  send(): void {}
+  send(_frame?: string): void {}
   close(): void {}
   emit(type: string, data?: unknown): void { for (const handler of this.handlers.get(type) ?? []) handler({ data }); }
 }
@@ -1264,6 +1296,29 @@ describe("remote v1 page: relay refusals", () => {
       conn.stop();
       vi.unstubAllGlobals();
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("remote v1 page: an older host agent", () => {
+  it("is told of the watched chat only when it says it sends running text", () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    FakeSocket.made = [];
+    const conn = new LiveConnection(pairing, { url: "ws://relay/ws" });
+    const sent: string[] = [];
+    try {
+      conn.start();
+      const socket = FakeSocket.made.at(-1)!;
+      socket.send = (frame?: string) => { sent.push(String(frame)); };
+      const ready = (features?: number) => socket.emit("message", JSON.stringify({ t: "d", d: JSON.stringify({ t: "ready", features }) }));
+      ready();
+      conn.watch("B1");
+      expect(sent.join()).not.toContain("watch");
+      ready(1);
+      expect(sent.join()).toContain("watch");
+    } finally {
+      conn.stop();
+      vi.unstubAllGlobals();
     }
   });
 });
