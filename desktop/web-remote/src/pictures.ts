@@ -29,8 +29,8 @@ export interface PicturesDeps {
   settled(hostId: string, botId: string): void;
 }
 
-/** What tells one picture's name from another's (the host may add to it, never change its start). */
-export const stemOf = (name: string): string => /^photo-[0-9a-f]{8}/.exec(name)?.[0] ?? name;
+/** What tells one picture's name from another's (the host puts the date and time in front of it). */
+export const stemOf = (name: string): string => /photo-[0-9a-f]{8}/.exec(name)?.[0] ?? name;
 
 export class Pictures {
   private readonly records = new Map<string, PictureRecord>();

@@ -80,7 +80,7 @@ describe("pictures on the phone page", () => {
         if (op === "chat.read") return { ok: true, result: { ...chat, lines: line } };
         if (op === "chat.send") {
           const [sent] = args.uploads as Array<{ name: string }>;
-          line = [{ id: "u1", role: "user", text: "", time: "", state: "done", cut: false, attachments: [{ name: sent!.name, kind: "image" }] }];
+          line = [{ id: "u1", role: "user", text: "", time: "", state: "done", cut: false, attachments: [{ name: `20261222-173705-${sent!.name}`, kind: "image" }] }];
         }
         return null;
       };
