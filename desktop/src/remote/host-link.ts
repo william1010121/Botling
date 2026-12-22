@@ -18,7 +18,7 @@
 import { randomBytes } from "node:crypto";
 import type { DeviceStore, HostConfig } from "./devices";
 import type { RemoteGateway } from "./gateway";
-import { DeviceMessage, MAX_D_BYTES, type HostMessage } from "./wire";
+import { DeviceMessage, FEATURES, MAX_D_BYTES, MAX_LINE_CHARS, type HostMessage } from "./wire";
 
 const PAIR_ACK_MS = 15_000;
 const CHECK_MS = 2_000;
@@ -35,14 +35,31 @@ const QUEUE_FRAMES = 4_000;
 const CONTROL_BYTES = 2 * 1024 * 1024;
 const CONTROL_FRAMES = 1_000;
 const REPLACED = 4401;
+/** Least time between two `live` frames to one device; more watching devices share the pace (`LIVE_SHARE_MS` each). */
+const LIVE_MS = 150;
+const LIVE_SHARE_MS = 150;
+/** A watched chat's scope check is used again this long (revocation is checked on every frame). */
+const SEES_MS = 2_000;
 
 /** A frame waiting to go out: to one device (`peer`), or for the room (`kind`: allow list, kick, revocation notice, ping). */
 interface Queued { text: string; peer: string | null; bytes: number; urgent: boolean; kind: Control | null; about: string | null }
 type Control = "allow" | "kick" | "revoked" | "ping";
 
 type Peer =
-  | { kind: "device"; deviceId: string }
+  | { kind: "device"; deviceId: string; watch?: Watch }
   | { kind: "pairing"; offerHash: string; pending: { name: string; token: string; timer: ReturnType<typeof setTimeout> } | null };
+
+/** The chat one connection shows, and how far its running reply has been sent. */
+interface Watch {
+  botId: string;
+  sent: { messageId: string; text: string } | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  /** A frame is being made. */
+  busy: boolean;
+  again: boolean;
+  at: number;
+  seenAt: number;
+}
 
 export interface HostLinkOptions {
   config: HostConfig;
@@ -99,6 +116,7 @@ export class HostLink {
   private readonly checkTimer: ReturnType<typeof setInterval>;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly stopChanges: () => void;
+  private readonly stopLive: () => void;
   private readyWaiters: Array<() => void> = [];
 
   constructor(private readonly options: HostLinkOptions) {
@@ -107,7 +125,10 @@ export class HostLink {
     this.backoff = options.backoffMinMs ?? 1_000;
     this.checkTimer = setInterval(() => this.check(), options.checkMs ?? CHECK_MS);
     this.checkTimer.unref?.();
-    this.stopChanges = options.gateway.onChange((rev, bots) => { void this.notify(rev, bots); });
+    this.stopChanges = options.gateway.onChange((rev, bots, liveOnly) => { void this.notify(rev, bots, liveOnly); });
+    this.stopLive = options.gateway.onLive((botId) => {
+      for (const [peer, known] of this.peers) if (known.kind === "device" && known.watch?.botId === botId) this.scheduleLive(peer, known.watch);
+    });
   }
 
   start(): void { if (!this.socket && !this.stopped) { this.replaced = false; this.connect(); } }
@@ -140,7 +161,8 @@ export class HostLink {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     if (this.paceTimer) clearTimeout(this.paceTimer);
     this.stopChanges();
-    for (const peer of this.peers.values()) if (peer.kind === "pairing" && peer.pending) clearTimeout(peer.pending.timer);
+    this.stopLive();
+    for (const peer of this.peers.values()) this.clearTimers(peer);
     this.peers.clear();
     this.socket?.close(1000, "host stopping");
     this.socket = null;
@@ -162,7 +184,7 @@ export class HostLink {
     this.ready = false;
     this.allowSent = "";
     this.clearQueue();
-    for (const peer of this.peers.values()) if (peer.kind === "pairing" && peer.pending) clearTimeout(peer.pending.timer);
+    for (const peer of this.peers.values()) this.clearTimers(peer);
     this.peers.clear();
     if (this.stopped) return;
     if (code === REPLACED) {
@@ -219,7 +241,7 @@ export class HostLink {
     const device = this.options.devices.deviceByHash(h);
     if (device) {
       this.peers.set(peer, { kind: "device", deviceId: device.id });
-      this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt });
+      this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt, features: FEATURES });
       return;
     }
     if (this.options.devices.offer(h)) { this.peers.set(peer, { kind: "pairing", offerHash: h, pending: null }); return; }
@@ -229,10 +251,16 @@ export class HostLink {
   /** The device is gone (or being kicked): its state and every frame still waiting for it go. */
   private forget(peer: string): void {
     const known = this.peers.get(peer);
-    if (known?.kind === "pairing" && known.pending) clearTimeout(known.pending.timer);
+    if (known) this.clearTimers(known);
     this.peers.delete(peer);
     this.calls.delete(peer);
     this.purge(peer);
+  }
+
+  private clearTimers(peer: Peer): void {
+    if (peer.kind === "pairing") { if (peer.pending) clearTimeout(peer.pending.timer); return; }
+    if (peer.watch?.timer) clearTimeout(peer.watch.timer);
+    delete peer.watch;
   }
 
   /** A revoked device: nothing more goes to it but `revoked` and its kick, ahead of everything else. */
@@ -253,9 +281,10 @@ export class HostLink {
       parsed = result.data;
     } catch { return this.kick(peer); }
     if (known.kind === "pairing") return this.pairing(peer, known, parsed);
-    if (parsed.t !== "call") return;
+    if (parsed.t !== "call" && parsed.t !== "watch") return;
     const device = this.options.devices.current(known.deviceId);
     if (!device) { this.revoke(peer); return; }
+    if (parsed.t === "watch") return this.watch(peer, known, parsed.botId);
     // A device's calls at the gateway are bounded; one over is answered at once and never reaches the gateway (for an
     // action: nothing was done; the page keeps it unconfirmed and asks its receipt).
     const running = this.calls.get(peer) ?? 0;
@@ -292,7 +321,7 @@ export class HostLink {
       known.pending = null;
       if (!device) { this.toPeer(peer, { t: "pair.refused", reason: "This pairing code was used or has expired." }); this.kick(peer); return; }
       this.options.log?.(`remote: paired device ${device.id} (${device.name})`);
-      this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt });
+      this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt, features: FEATURES });
       // The new allow list has the device's token and no longer the spent code: the relay closes this pairing
       // connection, and the device joins again with its token.
       this.sendAllow(false);
@@ -324,13 +353,75 @@ export class HostLink {
     this.control("allow", null, text, urgent);
   }
 
-  private async notify(rev: number, bots: string[] | null): Promise<void> {
+  private async watch(peer: string, known: Extract<Peer, { kind: "device" }>, botId: string | null): Promise<void> {
+    this.clearTimers(known);
+    if (botId === null) return;
+    const watch: Watch = { botId, sent: null, timer: null, busy: false, again: false, at: 0, seenAt: 0 };
+    known.watch = watch;
+    await this.options.gateway.watch(known.deviceId, botId);
+    if (this.peers.get(peer) === known && known.watch === watch) this.scheduleLive(peer, watch);
+  }
+
+  private liveGap(): number {
+    let watching = 0;
+    for (const peer of this.peers.values()) if (peer.kind === "device" && peer.watch) watching++;
+    return Math.max(LIVE_MS, watching * LIVE_SHARE_MS);
+  }
+
+  private scheduleLive(peer: string, watch: Watch): void {
+    if (watch.busy) { watch.again = true; return; }
+    if (watch.timer) return;
+    watch.timer = setTimeout(() => { watch.timer = null; void this.sendLive(peer, watch); }, Math.max(0, watch.at + this.liveGap() - Date.now()));
+    watch.timer.unref?.();
+  }
+
+  /**
+   * What this device has not seen of the running reply, as one frame. Nothing is queued behind a frame still waiting
+   * for this device (the next one carries more instead), so running text never fills the queue or delays an answer.
+   */
+  private async sendLive(peer: string, watch: Watch): Promise<void> {
+    const current = (): Extract<Peer, { kind: "device" }> | null => {
+      const known = this.peers.get(peer);
+      return known?.kind === "device" && known.watch === watch ? known : null;
+    };
+    const known = current();
+    if (!known) return;
+    if (this.peerBytes.has(peer)) { watch.at = Date.now(); this.scheduleLive(peer, watch); return; }
+    watch.busy = true;
+    watch.again = false;
+    try {
+      if (Date.now() - watch.seenAt >= SEES_MS) {
+        if (!await this.options.gateway.sees(known.deviceId, watch.botId)) return;
+        watch.seenAt = Date.now();
+      }
+      const line = await this.options.gateway.liveLine(watch.botId);
+      if (!line || !current()) return;
+      // Checked again right before it goes: the awaits above may have outlived the pairing.
+      if (!this.options.devices.current(known.deviceId)) { this.revoke(peer); return; }
+      const text = line.text.slice(0, MAX_LINE_CHARS);
+      const sent = watch.sent?.messageId === line.messageId ? watch.sent.text : "";
+      if (text === sent) return;
+      let at = 0;
+      while (at < sent.length && at < text.length && sent[at] === text[at]) at++;
+      watch.sent = { messageId: line.messageId, text };
+      watch.at = Date.now();
+      this.toPeer(peer, { t: "live", botId: watch.botId, messageId: line.messageId, at, text: text.slice(at) });
+    } catch (error) {
+      this.options.log?.(`remote: running text failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      watch.busy = false;
+      if (watch.again && current()) this.scheduleLive(peer, watch);
+    }
+  }
+
+  private async notify(rev: number, bots: string[] | null, liveOnly: boolean): Promise<void> {
     for (const [peer, known] of this.peers) {
       if (known.kind !== "device") continue;
       let visible: string[] | null = null;
       if (bots) {
         visible = [];
-        for (const bot of bots) if (await this.options.gateway.sees(known.deviceId, bot)) visible.push(bot);
+        // Running text of the chat it watches reaches it as `live` frames: no notice, so nothing is read again for it.
+        for (const bot of bots) if (!(liveOnly && known.watch?.botId === bot) && await this.options.gateway.sees(known.deviceId, bot)) visible.push(bot);
         if (!visible.length) continue;
       }
       this.toPeer(peer, { t: "changed", rev, bots: visible });

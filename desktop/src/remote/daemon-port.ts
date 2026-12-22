@@ -48,11 +48,14 @@ type Final = DaemonFinal;
 
 export class DaemonLink implements DaemonPort {
   private readonly outcomeListeners = new Set<(slot: string, outcome: Final, movedFrom: string | null, print: string | null, createdAt: number | null) => void>();
-  private readonly changeListeners = new Set<(bots: string[] | null) => void>();
+  private readonly changeListeners = new Set<(bots: string[] | null, liveOnly?: boolean) => void>();
+  private readonly liveListeners = new Set<(botId: string) => void>();
   private readonly waiters = new Map<string, (outcome: Final) => void>();
   private readonly followed: string[] = [];
   private componentsStamp: string | undefined;
   private pendingBots = new Set<string>();
+  /** Bots whose only news is running text (a device watching them gets it as `live` frames, not as a notice). */
+  private pendingText = new Set<string>();
   private pendingList = false;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private srv: string | null = null;
@@ -111,9 +114,20 @@ export class DaemonLink implements DaemonPort {
     return () => this.outcomeListeners.delete(listener);
   }
 
-  onChange(listener: (bots: string[] | null) => void): () => void {
+  onChange(listener: (bots: string[] | null, liveOnly?: boolean) => void): () => void {
     this.changeListeners.add(listener);
     return () => this.changeListeners.delete(listener);
+  }
+
+  onLive(listener: (botId: string) => void): () => void {
+    this.liveListeners.add(listener);
+    return () => this.liveListeners.delete(listener);
+  }
+
+  /** The running segment of a followed bot's turn, as botlingd last sent it (null: none, or not followed). */
+  liveText(botId: string): { turnId: string; seg: number; text: string } | null {
+    const live = this.link.live(`bot:${botId}` as never);
+    return live && !live.stale ? { turnId: live.view.turnId, seg: live.view.seg, text: live.view.text } : null;
   }
 
   async bots(): Promise<BotView[]> {
@@ -226,6 +240,12 @@ export class DaemonLink implements DaemonPort {
       this.notice(null);
       return;
     }
+    if (event.type === "live" && event.view && !event.stale && event.stream.startsWith("bot:")) {
+      const botId = event.stream.slice(4);
+      this.notice([botId], true);
+      for (const listener of this.liveListeners) listener(botId);
+      return;
+    }
     const stream = event.type === "entries" ? event.stream : event.type === "snap" ? event.snap.stream : event.type === "reset" ? event.reset.stream
       : event.type === "live" ? event.stream : null;
     if (!stream) return;
@@ -233,19 +253,22 @@ export class DaemonLink implements DaemonPort {
     else if (stream.startsWith("srv:")) this.notice(null);
   }
 
-  private notice(bots: string[] | null): void {
+  private notice(bots: string[] | null, textOnly = false): void {
     if (bots === null) this.pendingList = true;
-    else for (const bot of bots) this.pendingBots.add(bot);
+    else for (const bot of bots) (textOnly ? this.pendingText : this.pendingBots).add(bot);
     if (this.noticeTimer) return;
     this.noticeTimer = setTimeout(() => {
       this.noticeTimer = null;
       const list = this.pendingList;
       const changed = [...this.pendingBots];
+      const textOnly = [...this.pendingText].filter((bot) => !this.pendingBots.has(bot));
       this.pendingList = false;
       this.pendingBots = new Set();
+      this.pendingText = new Set();
       for (const listener of this.changeListeners) {
         if (list) listener(null);
         if (changed.length) listener(changed);
+        if (textOnly.length) listener(textOnly, true);
       }
     }, NOTICE_MS);
     this.noticeTimer.unref?.();
