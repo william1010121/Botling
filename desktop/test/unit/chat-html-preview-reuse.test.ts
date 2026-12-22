@@ -68,9 +68,12 @@ it("takes exactly one of preview, html and file", async () => {
   drawn();
   const { preview, render } = bot();
   const code = await preview({ html: chart("a") });
-  for (const more of [{}, { preview: code, html: chart("a") }, { preview: code, file: "/tmp/x.html" }]) {
-    await expect(render("a", more)).rejects.toThrow(/exactly one of preview \(a code from html_preview\), html \(inline HTML\) or file/);
-  }
+  const one = /exactly one of preview \(a code from html_preview\), html \(inline HTML\) or file/;
+  for (const more of [{}, { preview: code, html: chart("a") }]) await expect(render("a", more)).rejects.toThrow(one);
+  // With a file the head would first resolve the bot's folders, which this harness has none of.
+  const unused = tempDir("chat-html-preview-sources");
+  dirs.push(unused);
+  expect(() => attachHtmlRender(unused, "reply", [], { requestId: "a", title: "A", preview: code, file: "/tmp/x.html" })).toThrow(one);
 });
 
 it("refuses an unknown code, another turn's and another bot's", async () => {

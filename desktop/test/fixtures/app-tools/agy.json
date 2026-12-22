@@ -787,7 +787,7 @@
     },
     "height": {
      "type": "integer",
-     "description": "Reserve this many CSS pixels (clamped to 80–2000). With preview the default is its contentHeight; otherwise use contentHeight from html_preview."
+     "description": "Reserve this many CSS pixels. Clamped to 80–2000. With preview the default is its contentHeight; otherwise use contentHeight from html_preview."
     }
    },
    "required": [

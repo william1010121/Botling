@@ -165,7 +165,7 @@ it("requires exactly one source for either tool and never reads a file without w
   const tools = coordinator(root);
   for (const args of [{}, { file, html: "<div/>" }, { file: "" }, { file, html: null }, { url: "https://example.com" }]) {
     await expect(tools.preview(args)).rejects.toThrow(/exactly one of html .* or file|unknown argument\(s\): url;/);
-    await expect(tools.render(args)).rejects.toThrow(/exactly one of html .* or file|unknown argument\(s\): url;/);
+    await expect(tools.render(args)).rejects.toThrow(/exactly one of preview .* html .* or file|unknown argument\(s\): url;/);
   }
   await expect(previewChatHtml({ file }, "light", () => true)).rejects.toThrow(/unavailable/);
   expect(() => attachHtmlRender(root, "reply", [], { file, title: "x", requestId: "x" })).toThrow(/unavailable/);
