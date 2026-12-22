@@ -6,7 +6,7 @@
 // a refusal reads in the page's words; a message may be sent again only under its own key. Phone UI: each chat has its
 // own composer (a retired one's late events write and send nothing; words come back only to their own chat; a removed
 // host's never come back); refusals from the relay mark the device revoked only after at least three over at least 10 s; composing blocks sending and says so; background reads at most once a second (fake clock);
-// unchanged lines are not rebuilt; a line in view stays put when lines above it go (laid-out rows of 100 px); the page
+// unchanged lines are not rebuilt and a changed one is changed in place; a line in view stays put when lines above it go (laid-out rows of 100 px); the page
 // follows the visual viewport; the shortcuts are Ctrl/Cmd+Enter. Without notices (a bot never opened, an open chat
 // the agent no longer follows): while the page is visible, each live host's bot list is read again `syncMs` after its
 // last list read, and the open chat on its own deadline, `syncMs` after its own last read, however often another bot's
@@ -1819,7 +1819,7 @@ describe("remote v1 page: the iPhone's second look (2026-12-16)", () => {
   });
 
   it("hears a touch end on the line it started on even when a redraw took that line away; leaving the page clears a touch", async () => {
-    // Review of 294aa178: a finger on the streaming last line, rebuilt mid-touch; its touchend goes to the detached line.
+    // Review of 294aa178: a finger on the streaming last line, taken away mid-touch; its touchend goes to the detached line.
     let shown: RemoteChat = { botId: "B1", more: false, running: null, lines: [row("l1", { state: "streaming", text: "a" })] };
     const { app, root, host } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: shown } : defaultAuto(op) });
     const main = scrollBox(root);
@@ -1828,7 +1828,7 @@ describe("remote v1 page: the iPhone's second look (2026-12-16)", () => {
     main.scrollTop = 700; // at its end
     const finger = root.querySelector<HTMLElement>("[data-line='l1'] .text")!;
     finger.dispatchEvent(new Event("touchstart", { bubbles: true }));
-    shown = { ...shown, lines: [row("l1", { state: "streaming", text: "ab" })] };
+    shown = { ...shown, lines: [row("l1b", { state: "streaming", text: "ab" })] };
     host().options.onChanged?.(["B1"]);
     await later(20);
     expect([finger.isConnected, main.scrollTop]).toEqual([false, 700]);
