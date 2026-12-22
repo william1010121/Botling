@@ -226,6 +226,12 @@ export class BotViews {
     return this.turn && this.turn.origin !== "tidy" ? this.turn : null;
   }
 
+  /** A running reply's draft card document (html-drafts.ts), or null. */
+  htmlDraft(messageId: string, id: string): string | null {
+    const turn = this.members.map(bot => bot.shownTurn).find(turn => turn?.messageId === messageId);
+    return turn?.drafts?.html(id) ?? null;
+  }
+
   snapshot(): ChatSnapshot {
     // Only the newest page of the chat: the renderer asks for older lines when it needs them.
     const page = pageBack(this.records, this.records.length, (record) => this.messageView(record));
@@ -241,7 +247,8 @@ export class BotViews {
       running: shown ? { turnId: shown.id, messageId: shown.messageId } : null,
       live: shown ? shown.steps.slice(-500).map((step) => stepView(step, owner(shown).subagents)) : [],
       routines: this.chatRoutines(),
-      runs: turns.map((turn) => ({ turnId: turn.id, messageId: turn.messageId, head: owner(turn).engine, live: turn.steps.slice(-500).map((step) => stepView(step, owner(turn).subagents)) })),
+      runs: turns.map((turn) => ({ turnId: turn.id, messageId: turn.messageId, head: owner(turn).engine, live: turn.steps.slice(-500).map((step) => stepView(step, owner(turn).subagents)),
+        ...(turn.drafts ? { drafts: turn.drafts.view() } : {}) })),
       heads: this.headsView(),
     };
   }

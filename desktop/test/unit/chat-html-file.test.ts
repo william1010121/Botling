@@ -50,7 +50,7 @@ function coordinator(root: string, directory = folder(), worktree?: string) {
     worktree: () => worktree ? { cwd: worktree, addDirs: [] } : null,
   });
   const owner = fake<Bot>({ options, store: fake<Bot["store"]>({ directory }) });
-  const host = fake<Bot>({ turn, options, owner, changed: vi.fn() });
+  const host = fake<Bot>({ turn, options, owner, changed: vi.fn(), emitSteps: vi.fn() });
   const subject = new BotHead(host, new BotContext(host));
   subject.attach(head);
   vi.mocked(captureHtmlPreview).mockResolvedValue({ contentHeight: 90, screenshotHeight: 90, png: Buffer.alloc(1) });

@@ -280,6 +280,8 @@ window.addEventListener("message", (event) => {
       frame.ccbSized = message.height;
       return;
     }
+    // A chart card's new version waiting unseen sizes itself (html-render-card.ts).
+    if (frame.ccbSizing) return frame.ccbSizing(message.height);
     const attachment = frame.closest<HTMLElement>(".chat-html-render");
     if (attachment) sizeAttachment(frame, attachment, message.height);
     else {
@@ -473,13 +475,15 @@ export function keepFrames(old: HTMLElement, fresh: HTMLElement): HTMLElement {
     return true;
   };
   const oldVisuals = new Map<string, Element>();
+  // A chart attachment's key is its own, so it is kept when a card before it comes or goes; a fence's key is its source.
+  const visualKey = (card: Element, position: number, key: string) => `${card.classList.contains("chat-html-render") ? "" : position}\n${key}`;
   old.querySelectorAll(".md-plot-card, .chat-html-render").forEach((card, position) => {
     const key = inlineVisualKeys.get(card);
-    if (key !== undefined) oldVisuals.set(`${position}\n${key}`, card);
+    if (key !== undefined) oldVisuals.set(visualKey(card, position, key), card);
   });
   fresh.querySelectorAll(".md-plot-card, .chat-html-render").forEach((card, position) => {
     const key = inlineVisualKeys.get(card);
-    const before = key === undefined ? undefined : oldVisuals.get(`${position}\n${key}`);
+    const before = key === undefined ? undefined : oldVisuals.get(visualKey(card, position, key));
     if (before) keepElement(card, before);
   });
   for (const frame of fresh.querySelectorAll<ComponentFrame>("iframe.component-frame")) {
@@ -534,6 +538,8 @@ export function keepFrames(old: HTMLElement, fresh: HTMLElement): HTMLElement {
     let cursor = target.firstChild;
     for (const node of wanted) {
       if (node === cursor) cursor = cursor.nextSibling;
+      // A node that only changes place moves without leaving the page, so a frame in it does not load again.
+      else if (node.parentNode === target && target.isConnected && "moveBefore" in target) (target as Element & { moveBefore(node: Node, before: Node | null): void }).moveBefore(node, cursor);
       else target.insertBefore(node, cursor);
     }
   };

@@ -238,6 +238,8 @@ export interface Turn {
   graphicMode?: boolean;
   reply: ReplyText;
   steps: StepRecord[];
+  /** Cards shown from html_preview while the turn runs; never stored. */
+  drafts?: import("./html-drafts").HtmlDrafts;
   /** The reply's chat line, once it has something to show. */
   record: ChatRecord | null;
   /** The gate: false once the turn ended or was stopped; nothing reaches anyone after. */

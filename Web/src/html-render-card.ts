@@ -1,5 +1,6 @@
 import { post } from "./bridge";
-import { componentElement, placeholderHeight, rememberedHeight, whenNear } from "./component-frames";
+import { componentElement, keepReading, placeholderHeight, rememberedHeight, whenNear } from "./component-frames";
+import type { ComponentFrame } from "./component-page";
 import { t } from "./i18n";
 import { icon, iconButton } from "./inline-card";
 import { inlineVisualKeys } from "./inline-visual-frame";
@@ -119,47 +120,172 @@ function copyIdButton(renderId: string): HTMLButtonElement {
   return button;
 }
 
-function showHtml(card: HTMLElement, name: string, info: ComponentInfo, key: string, title: string, html: string | null, bad: (() => HTMLButtonElement) | null, renderId: string): void {
-  if (!card.isConnected) return;
-  // A failed read must not pin the error frame across streamed redraws. Keep pending and loaded cards stable.
-  if (!html) inlineVisualKeys.delete(card);
-  const data = JSON.stringify({ title, html });
-  const component = componentElement(name, info, data, null, key);
-  const frame = component?.querySelector("iframe");
-  if (!component || !frame) return;
-  frame.setAttribute("aria-label", title);
-  // The outer frame starts empty. Reserve space on the card until a real ccb size arrives.
-  frame.style.height = "0px";
+type Ref = NonNullable<MessageView["htmlRenders"]>[number];
+type Renderer = NonNullable<typeof renderer>;
+/** One card on the page: what it should show (`ref`) and, once its frame is in, the document it drew. */
+interface Drawn { card: HTMLElement; key: string; botId: string; messageId: string; ref: Ref; html?: string | null }
+
+/**
+ * Cards with a slot (a draft from html_preview, and what takes its place): the one on screen stays (`keepFrames` keeps it by
+ * its key) and is brought up to date here, so it never goes blank or loads again for the same document.
+ */
+const slotted = new Map<string, Drawn>();
+/** The slot an attached card took over, so the finished reply (which names none) keeps the card's key. */
+const slotOf = new Map<string, string>();
+
+/** The hover actions of an attached card, or a draft's quiet "still being checked" eye. */
+function dress(drawn: Drawn, render: Renderer): void {
+  const { card, ref, html, messageId } = drawn;
+  const report = card.querySelector(".component-side");
+  card.querySelectorAll(":scope > .md-plot-actions, :scope > .html-draft-mark").forEach(old => old.remove());
+  if (ref.draft) {
+    const mark = document.createElement("span");
+    mark.className = "html-draft-mark";
+    mark.setAttribute("role", "img");
+    mark.setAttribute("aria-label", t("chart.checking"));
+    mark.title = t("chart.checking");
+    mark.append(...iconButton("eye", t("chart.checking")).childNodes);
+    card.append(mark);
+    return;
+  }
   const actions = document.createElement("div");
   actions.className = "md-plot-actions";
-  if (renderId) actions.append(copyIdButton(renderId));
+  if (ref.id) actions.append(copyIdButton(ref.id));
   if (html) {
     actions.append(iconButton("expand", t("chart.expand"), () => {
       // Separate frames let the larger chart reflow without reloading the inline chart.
-      expandHtml(title, () => componentElement(name, info, JSON.stringify({ title, html, expanded: true }), null));
+      expandHtml(ref.title, () => componentElement(render.name, render.info, JSON.stringify({ title: ref.title, html, expanded: true }), null));
     }));
   }
-  const report = component.querySelector(".component-side");
   if (report) actions.append(report);
-  if (html && bad) actions.append(bad());
-  card.append(component, actions);
+  if (html && badChart.enabled) actions.append(chartMenu(card, messageId, ref.id));
+  card.append(actions);
+}
+
+function cardFrame(render: Renderer, key: string, title: string, html: string | null): { component: HTMLElement; frame: HTMLIFrameElement } | null {
+  const component = componentElement(render.name, render.info, JSON.stringify({ title, html }), null, key);
+  const frame = component?.querySelector("iframe");
+  if (!component || !frame) return null;
+  frame.setAttribute("aria-label", title);
+  return { component, frame };
+}
+
+function showHtml(drawn: Drawn, render: Renderer, html: string | null): void {
+  const { card, key, ref } = drawn;
+  if (!card.isConnected) return;
+  // A failed read must not pin the error frame across streamed redraws. Keep pending and loaded cards stable.
+  if (!html) inlineVisualKeys.delete(card);
+  const made = cardFrame(render, key, ref.title, html);
+  if (!made) return;
+  // The outer frame starts empty. Reserve space on the card until a real ccb size arrives.
+  made.frame.style.height = "0px";
+  drawn.html = html;
+  card.append(made.component);
+  dress(drawn, render);
+}
+
+/** How long a new version's frame keeps reporting its size before it takes the old one's place, and the longest wait. */
+const SWAP_SETTLE = 250;
+const SWAP_LIMIT = 3_000;
+/** How long the old frame stays, unseen, after the page drew the new one in its place. */
+const SWAP_OVERLAP = 100;
+
+/** A new document for a card on screen: drawn unseen behind the shown one, which stays until the new one has a size. */
+function swapDocument(drawn: Drawn, render: Renderer, html: string | null): void {
+  const { card, key, ref } = drawn;
+  const made = cardFrame(render, key, ref.title, html);
+  if (!made) return;
+  drawn.html = html;
+  const { component } = made;
+  const frame = made.frame as ComponentFrame;
+  // The card keeps one report button, also when a version still waiting unseen is dropped for a newer one.
+  const side = card.querySelector(".component-side");
+  if (side) {
+    component.querySelector(".component-side")?.remove();
+    component.append(side);
+  }
+  for (const waiting of card.querySelectorAll(":scope > .html-draft-next")) waiting.remove();
+  const old = card.querySelector<HTMLElement>(":scope > .component");
+  // Nothing to keep on screen yet: the new one simply takes its place under the skeleton.
+  if (!old || card.hasAttribute("aria-busy")) {
+    frame.style.height = "0px";
+    if (old) old.replaceWith(component);
+    else card.append(component);
+    return;
+  }
+  component.classList.add("html-draft-next");
+  old.after(component);
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  const swap = () => {
+    clearTimeout(settle);
+    clearTimeout(limit);
+    frame.ccbSizing = undefined;
+    if (!component.isConnected) return;
+    const before = card.getBoundingClientRect();
+    // The old frame's picture goes the moment it leaves the page, a picture before the new one shows: it fades from sight first.
+    old.classList.add("html-draft-next");
+    component.classList.remove("html-draft-next");
+    // Counted from pictures the page has drawn, not only by time: on a busy machine one can take longer than the overlap.
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => old.remove(), SWAP_OVERLAP)));
+    keepReading(card, before, card.getBoundingClientRect().height);
+  };
+  const limit = setTimeout(swap, SWAP_LIMIT);
+  frame.ccbSizing = (height) => {
+    // As tall as it will be while it waits, so it is painted at that size when it shows.
+    frame.style.height = `${height}px`;
+    settle ??= setTimeout(swap, SWAP_SETTLE);
+  };
+}
+
+/** The card on screen now shows `drawn.ref`: another version of its draft, or the attached card that took it over. */
+function revise(drawn: Drawn, render: Renderer): void {
+  // Not drawn yet: its own load reads the latest ref.
+  if (drawn.html === undefined) return;
+  const ref = drawn.ref;
+  void render.read(drawn.botId, drawn.messageId, ref.id).catch(() => null).then((html) => {
+    if (drawn.ref !== ref || !drawn.card.isConnected) return;
+    // A draft whose turn has just ended: the card is about to go.
+    if (html === null && ref.draft) return;
+    if (html !== drawn.html) swapDocument(drawn, render, html);
+    for (const frame of drawn.card.querySelectorAll(":scope > .component > iframe")) frame.setAttribute("aria-label", ref.title);
+    dress(drawn, render);
+  });
 }
 
 /** Chat attachments use the component sandbox without entering the library or a pin toolbar. */
-export function htmlRenderCard(botId: string, messageId: string, ref: NonNullable<MessageView["htmlRenders"]>[number]): HTMLElement {
+export function htmlRenderCard(botId: string, messageId: string, ref: Ref): HTMLElement {
   const card = document.createElement("div");
   card.className = "chat-html-render figure figure-wide";
-  const key = JSON.stringify([botId, messageId, ref.id]);
+  const named = JSON.stringify([botId, messageId, ref.id]);
+  if (ref.slot) slotOf.set(named, ref.slot);
+  const slot = slotOf.get(named);
+  const key = JSON.stringify([botId, messageId, slot ?? ref.id]);
   inlineVisualKeys.set(card, key);
   const render = renderer;
   if (!render) { card.textContent = ref.title; return card; }
-  const bad = badChart.enabled ? () => chartMenu(card, messageId, ref.id) : null;
+  const drawn: Drawn = { card, key, botId, messageId, ref };
+  if (slot) {
+    // Cards drawn and gone since (another chat, an ended turn) are let go, with their frames and documents.
+    for (const [other, gone] of slotted) if (gone.html !== undefined && !gone.card.isConnected) slotted.delete(other);
+    const held = slotted.get(key);
+    if (!held?.card.isConnected) slotted.set(key, drawn);
+    else if (held.ref.id !== ref.id || !!held.ref.draft !== !!ref.draft) {
+      held.ref = ref;
+      revise(held, render);
+    }
+  }
   card.style.minHeight = `${rememberedHeight(`${key}/${render.name}`) || (ref.height ?? placeholderHeight)}px`;
   card.setAttribute("aria-busy", "true");
   card.append(plotSkeleton());
   const load = () => {
-    const show = (html: string | null) => showHtml(card, render.name, render.info, key, ref.title, html, bad, ref.id);
-    void render.read(botId, messageId, ref.id).then(show, () => show(null));
+    const wanted = drawn.ref;
+    const show = (html: string | null) => {
+      if (drawn.ref !== wanted) return load();
+      // This copy is the one on screen (the old row was replaced whole): it holds the slot from now on.
+      if (slot && card.isConnected) slotted.set(key, drawn);
+      showHtml(drawn, render, html);
+    };
+    void render.read(botId, messageId, wanted.id).then(show, () => show(null));
   };
   if (!whenNear(card, load)) load();
   return card;

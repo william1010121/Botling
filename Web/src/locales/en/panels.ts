@@ -27,6 +27,7 @@ export const panels = {
   "chart.card": "Chart",
   "chart.writing": "Drawing the chart…",
   "chart.expand": "Enlarge",
+  "chart.checking": "Still checking",
   "chart.more": "More",
   "chart.bad": "This chart is bad",
   "chart.badQuestion": "What's wrong with this chart?",

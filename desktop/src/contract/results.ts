@@ -4,6 +4,7 @@ import type { TabRow } from "./tabs";
 import { z } from "zod";
 import { DoctorView } from "./doctor";
 import { ContractId } from "./editor-card";
+import { HtmlDraftView, HTML_DRAFTS_LIMIT } from "./html-render";
 import type { ModelDiscovery } from "./model-discovery";
 import { PROTOCOL_VERSION, RequestId, BotId, Engine, StepView, SubagentView, MessageView, PendingFileView, ComponentInfoView, WaitingView } from "./views";
 import type { AgentTargetView, ApprovalAskView, MessageState } from "./views";
@@ -99,7 +100,7 @@ export interface ChatSnapshot {
 /** The narrow chat read shares these fields with the full snapshot. */
 export const ChatMeta = z.object({
   running: RunningView.nullable(), live: z.array(StepView).max(500),
-  runs: z.array(RunningView.extend({ head: Engine.optional(), live: z.array(StepView).max(500) })),
+  runs: z.array(RunningView.extend({ head: Engine.optional(), live: z.array(StepView).max(500), drafts: z.array(HtmlDraftView).max(HTML_DRAFTS_LIMIT).optional() })),
   heads: HeadsView.nullable(),
   decorations: z.array(ChatDecoration).optional(), pluginData: z.record(PluginName, z.unknown()).optional(),
   pendingFiles: z.array(PendingFileView).optional(), routines: z.array(RoutineView).optional(),
@@ -307,7 +308,7 @@ export const Event = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("turn.started"), botId, turnId: id, messageId: id, head: Engine.optional() }),
   z.strictObject({ type: z.literal("turn.delta"), botId, turnId: id, messageId: id, text: z.string() }),
   /** What the turn is doing now: its steps so far. */
-  z.strictObject({ type: z.literal("turn.steps"), botId, turnId: id, messageId: id, steps: z.array(StepView).max(500) }),
+  z.strictObject({ type: z.literal("turn.steps"), botId, turnId: id, messageId: id, steps: z.array(StepView).max(500), drafts: z.array(HtmlDraftView).max(HTML_DRAFTS_LIMIT).optional() }),
   z.strictObject({
     type: z.literal("turn.finished"), botId, turnId: id, messageId: id,
     status: z.enum(["done", "stopped", "failed"]), text: z.string(), error: z.string().optional(),

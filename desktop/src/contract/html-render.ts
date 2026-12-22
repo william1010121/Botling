@@ -33,6 +33,15 @@ export const HtmlRenderRef = z.strictObject({
 });
 export type HtmlRenderRef = z.infer<typeof HtmlRenderRef>;
 
+/**
+ * A card shown from a successful html_preview, only while its turn runs (core/bot/html-drafts.ts). `slot` names the card on the
+ * page, so a new version or html_render's attachment (`adoptedBy`) takes its place.
+ */
+export const HtmlDraftView = HtmlRenderRef.extend({ slot: z.string().min(1).max(16), adoptedBy: z.string().regex(HTML_RENDER_ID).optional() });
+export type HtmlDraftView = z.infer<typeof HtmlDraftView>;
+/** Attached drafts plus the ones still being checked. */
+export const HTML_DRAFTS_LIMIT = 2 * HTML_RENDERS_PER_LINE;
+
 /** Fetch directives (CSP3's `-elem`/`-attr` forms too): each source must be one of OFFLINE_SOURCES. */
 const FETCH_DIRECTIVE = /^[a-z]+(?:-[a-z]+)*-src(?:-(?:elem|attr))?$/;
 const OFFLINE_SOURCES = new Set(["'none'", "'unsafe-inline'", "data:"]);
