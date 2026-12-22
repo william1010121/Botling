@@ -1692,9 +1692,10 @@ export class RemoteApp {
       }
       const item = this.stopOf(host.pairing.hostId, chat.botId, running.turnId);
       work = { text: running.steps.at(-1) ?? T.writing, since,
+        writing: !chat.lines.some((line) => line.id === running.replyId && line.text),
         stop: host.features < 2 ? null : item ? (item.queued && host.state !== "live" ? "queued" : "stopping") : this.stopped.has(key) ? "stopping" : "ready" };
     } else if (workers.length) {
-      work = { text: workers.length > 1 ? T.runningPill(workers.length) : workers[0]!.step ?? workers[0]!.title, since: Math.min(...workers.map((worker) => worker.startedAt)), stop: null };
+      work = { text: workers.length > 1 ? T.runningPill(workers.length) : workers[0]!.step ?? workers[0]!.title, since: Math.min(...workers.map((worker) => worker.startedAt)), stop: null, writing: false };
     }
     this.work.show(work, this.visible());
     this.el.panes.chat.classList.toggle("with-work", work !== null);
@@ -1983,12 +1984,6 @@ export class RemoteApp {
       const away = !!line.renders?.length && this.kept() && host.state !== "live";
       const rest = JSON.stringify([others, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null, this.kept() && !!(others.choices || others.questions), away]);
       nodes.push(kept(line.id, `${rest}\u0000${state}${cut}\u0000${text}`, rest, (shown) => this.lineView(line, bot, shown, away)));
-    }
-    // Until the reply has words (the step it is at is on the work pill).
-    if (chat?.running && !chat.lines.some((line) => line.id === chat.running!.replyId && line.text)) {
-      nodes.push(kept("\u0000running", "", "", () =>
-        h("div", { class: "line role-bot running" },
-          h("div", { class: "bubble typing", role: "status", "aria-label": T.writing }, h("span", { class: "dots" }, h("i"), h("i"), h("i"))))));
     }
     for (const mine of this.outgoing(host.pairing.hostId, this.botId!, chat)) {
       // Its buttons depend on the connection too. Built anew on a change, never morphed: a button kept in place would keep

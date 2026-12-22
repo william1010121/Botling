@@ -2175,6 +2175,39 @@ describe("remote v1 page: the phone's screens", () => {
   }
   const stopButton = (root: HTMLElement) => root.querySelector<HTMLButtonElement>(".work-stop")!;
 
+  it("shows one busy sign, the work strip with its dots, and says writing until the reply has words", async () => {
+    let turn: unknown = running;
+    const lines: unknown[] = [];
+    const { root, host } = await opened(2, lines, () => turn);
+    const strip = () => root.querySelector<HTMLElement>(".work")!;
+    const read = async (step: string) => { host().options.onChanged!(["B1"]); await vi.waitFor(() => expect(strip().querySelector(".work-text")!.textContent).toBe(step)); };
+    const signs = () => [...root.querySelectorAll<HTMLElement>(".dots")].map((dots) => dots.parentElement === strip() && !strip().hidden);
+    const said = () => strip().querySelector(".sr")!.textContent;
+    expect(signs()).toEqual([true]);
+    expect(strip().getAttribute("aria-atomic")).toBe("false");
+    expect(root.querySelector(".lines .running, .lines .typing")).toBeNull();
+    expect([strip().getAttribute("role"), strip().querySelector(".work-text")!.textContent, said()]).toEqual(["status", "Read a.ts", "Writing…"]);
+    // No step yet: the strip's words already say writing, once.
+    turn = { turnId: "T1", replyId: "r1", steps: [] };
+    await read("Writing…");
+    expect(said()).toBe("");
+    turn = running;
+    lines.push({ h: "bbbbbbbbbbbb", id: "r1", role: "bot", text: "so far", time: "", state: "streaming", cut: false });
+    await read("Read a.ts");
+    expect([signs(), said()]).toEqual([[true], ""]);
+  });
+
+  it("keeps the strip as wide as the composer, clear of the jump button, and the composer nearer the keyboard", () => {
+    const css = readFileSync(join(__dirname, "../../web-remote/remote.css"), "utf8");
+    expect(css).toMatch(/^\.work \{[^}]*left: -1px; right: -1px;/m);
+    expect(css).toMatch(/^\.jump \{[^}]*right: -1px;[^}]*width: 36px;/m);
+    // The jump button's 36 px and an 8 px gap.
+    expect(css).toContain(".composer:has(> .jump:not([hidden])) > .work { right: 43px; }");
+    expect(css).toContain(".app.kb.chat-open .main { padding-bottom: 4px; }");
+    expect(css).toContain(".chat-open .main { padding: 12px 16px 8px; }");
+    expect(css).toMatch(/prefers-reduced-motion: reduce\) \{[^}]*\.work \.dots i \{ animation: none; \}/);
+  });
+
   it("stops the reply on screen by its turn and shows stopping until a read shows it over", async () => {
     let turn: unknown = running;
     const { root, host, store } = await opened(2, [], () => turn);

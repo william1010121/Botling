@@ -295,15 +295,10 @@ summary::-webkit-details-marker { display: none; }
 .relay-toggle.open .icon { transform: rotate(180deg); }
 .relay-full { font-size: 12px; border-top: 1px solid var(--line); padding-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .relay-full[hidden] { display: none; }
-.bubble.typing { display: flex; align-items: center; gap: 8px; padding: 8px 14px; font-size: 12.5px; color: var(--muted); white-space: normal; }
-.typing .dots { display: inline-flex; gap: 4px; }
-.typing .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); display: block; animation: blink 1.2s infinite; }
-.typing .dots i:nth-child(2) { animation-delay: .2s; }
-.typing .dots i:nth-child(3) { animation-delay: .4s; }
-@keyframes blink { 50% { opacity: .3; } }
-.typing .step { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Held above the tab bar (bottom: 0 is the scroll box's padding); its ground-coloured shadow hides lines scrolling under that gap. */
+/* Keyboard up: that gap is smaller, so the composer sits nearer the keyboard (the shadow still covers all of it). */
+.app.kb.chat-open .main { padding-bottom: 4px; }
 .composer { position: sticky; z-index: 2; bottom: 0; margin-top: 4px; box-shadow: 0 8px 0 8px var(--ground); display: flex; gap: 8px; align-items: flex-end; background: var(--bubble); border: 1px solid var(--border); border-radius: 16px; padding: 6px 6px 6px 14px; }
 .composer { flex-wrap: wrap; }
 .composer > .tray { flex: 1 0 100%; padding: 4px 4px 0 0; }
@@ -354,14 +349,20 @@ summary::-webkit-details-marker { display: none; }
 /* Jump to the newest line, above the composer, while the chat is read further back; a blue dot when more has come. */
 .jump-count { position: absolute; top: -6px; right: -4px; }
 .jump.new:has(.jump-count:not([hidden]))::after { display: none; }
-.jump { position: absolute; right: 4px; bottom: calc(100% + 10px); width: 36px; height: 36px; border-radius: 50%; background: var(--raised); border: 1px solid var(--strong-line); display: inline-flex; align-items: center; justify-content: center; }
+.jump { position: absolute; right: -1px; bottom: calc(100% + 10px); width: 36px; height: 36px; border-radius: 50%; background: var(--raised); border: 1px solid var(--strong-line); display: inline-flex; align-items: center; justify-content: center; }
 .jump.new::after { content: ""; position: absolute; top: 1px; right: 1px; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
 
-/* ---------- The work pill above the composer: what the bot is doing, for how long, and stop ---------- */
-.work { position: absolute; left: 2px; bottom: calc(100% + 10px); max-width: calc(100% - 56px); display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 4px 0 12px; border-radius: 18px; background: var(--raised); border: 1px solid var(--strong-line); font-size: 12.5px; color: var(--muted); white-space: nowrap; }
-.work-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* ---------- The work strip above the composer: the one busy sign, what the bot is doing, for how long, and stop ---------- */
+/* Its edges are the composer's (-1px: over the composer's border); with the jump button beside it, it ends before that. */
+.work { position: absolute; left: -1px; right: -1px; bottom: calc(100% + 10px); display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 4px 0 12px; border-radius: 18px; background: var(--raised); border: 1px solid var(--strong-line); font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.composer:has(> .jump:not([hidden])) > .work { right: 43px; }
+.work .dots { display: inline-flex; gap: 4px; flex: none; }
+.work .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--blue); display: block; animation: blink 1.2s infinite; }
+.work .dots i:nth-child(2) { animation-delay: .2s; }
+.work .dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes blink { 50% { opacity: .3; } }
+.work-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .work-time { font-variant-numeric: tabular-nums; flex: none; }
-.work-time::before { content: "· "; }
 .work-stop { width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--text); background: var(--selected); flex: none; margin-left: 2px; }
 /* The finger's target is larger than the circle. */
 .work-stop { position: relative; }
@@ -430,7 +431,7 @@ summary::-webkit-details-marker { display: none; }
 .wk-done.failed > .icon { color: var(--error); }
 .wk-done .wk-title { flex: 1; font-size: 12.5px; }
 
-@media (prefers-reduced-motion: reduce) { .spin, .typing .dots i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .spin, .work .dots i { animation: none; } }
 
 /* Phone: 16 px or more, so iOS does not zoom the page when a field takes the focus. */
 @media (max-width: 899px) {

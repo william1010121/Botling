@@ -1,5 +1,5 @@
-// The work pill above the composer (docs/remote-v1.md): what the bot is doing and for how long, with the stop button
-// while there is a reply to stop. It sits at the left, the send button at the right.
+// The work strip above the composer (docs/remote-v1.md): the one busy sign. Three moving dots, what the bot is doing and
+// for how long, with the stop button while there is a reply to stop. It is as wide as the composer.
 import { h, svg } from "./dom";
 
 export interface Work {
@@ -8,9 +8,11 @@ export interface Work {
   since: number;
   /** null: nothing to stop from here (workers only, or a host without `turn.stop`). */
   stop: "ready" | "stopping" | "queued" | null;
+  /** A reply is under way and has no words yet: said as "writing" to a screen reader. */
+  writing: boolean;
 }
 
-export interface WorkWords { stop: string; stopping: string; stopQueued: string }
+export interface WorkWords { stop: string; stopping: string; stopQueued: string; writing: string }
 
 const STOP_ICON = "M8 7h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z";
 
@@ -18,6 +20,7 @@ export class WorkPill {
   // Text nodes whose words change in place: nothing is added to the page as the time goes by.
   private readonly label = document.createTextNode("");
   private readonly time = document.createTextNode("");
+  private readonly said = document.createTextNode("");
   private readonly button: HTMLButtonElement;
   readonly el: HTMLElement;
   private since = 0;
@@ -27,7 +30,8 @@ export class WorkPill {
     this.button = h("button", { class: "work-stop", onclick: onStop }, svg(STOP_ICON, words.stop));
     // A tap does not take the focus from the composer (the keyboard stays up).
     this.button.addEventListener("pointerdown", (event) => event.preventDefault());
-    this.el = h("div", { class: "work", role: "status" }, h("span", { class: "dot working" }), h("span", { class: "work-text" }, this.label), h("span", { class: "work-time" }, this.time), this.button);
+    // Not atomic (role=status is by default): a tick is read out as the time alone, not "writing", the step and the time again.
+    this.el = h("div", { class: "work", role: "status", "aria-atomic": "false" }, h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")), h("span", { class: "sr" }, this.said), h("span", { class: "work-text" }, this.label), h("span", { class: "work-time" }, this.time), this.button);
     this.el.hidden = true;
   }
 
@@ -39,6 +43,9 @@ export class WorkPill {
     const stopping = work.stop === "stopping" || work.stop === "queued";
     const words = work.stop === "queued" ? this.words.stopQueued : work.stop === "stopping" ? this.words.stopping : work.text;
     if (this.label.data !== words) this.label.data = words;
+    // Not twice: a reply with no step yet already reads "writing" as its text.
+    const said = work.writing && words !== this.words.writing ? this.words.writing : "";
+    if (this.said.data !== said) this.said.data = said;
     this.button.hidden = work.stop === null;
     this.button.disabled = stopping;
     const title = stopping ? words : this.words.stop;
