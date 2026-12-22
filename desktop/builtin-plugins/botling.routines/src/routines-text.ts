@@ -9,7 +9,7 @@ export type Operation = "pause" | "resume" | "cancel";
 
 export const GROUPS: readonly Group[] = ["attention", "active", "paused", "done"];
 export const GROUP_LABEL: Record<Group, string> = { attention: "Needs a look", active: "Running", paused: "Paused", done: "Finished" };
-export const KIND_LABEL = { once: "Once", repeat: "Repeats", watch: "Watch" } as const;
+export const KIND_LABEL = { once: "Once", repeat: "Repeats", watch: "Watch", wait: "Wait for a job" } as const;
 
 /** The buttons a routine in this state has. */
 export function operationsFor(status: string): Operation[] {

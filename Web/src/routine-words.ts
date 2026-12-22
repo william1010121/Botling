@@ -18,6 +18,7 @@ export interface RoutineLike {
   lastRun?: string | null;
   lastResult?: "sent" | "ok" | "failed" | null;
   watch?: { command: string; state: "never" | "ok" | "failing"; lastRun: string | null; exit: number | null; timedOut: boolean };
+  wait?: { command: string; state: "waiting" | "done" | "failed" | "overdue" | "broken"; until: string; lastCheck: string | null };
 }
 
 /** Where a routine sits in a list: needs a look first, then what will run, what is paused, what is over. */
@@ -30,12 +31,17 @@ export interface Standing { word: string; tone: Tone }
 export function groupOf(routine: RoutineLike): Group {
   // Over is over: a cancelled or fired routine is never "attention", whatever its watch last did (that stays in its last-result line).
   if (routine.status === "fired" || routine.status === "cancelled") return "done";
-  if (routine.status === "delivery_uncertain" || routine.watch?.state === "failing") return "attention";
+  if (routine.status === "delivery_uncertain" || routine.watch?.state === "failing" || routine.wait?.state === "broken") return "attention";
   if (routine.status === "paused") return "paused";
   return "active";
 }
 
+const WAIT_ENDED: Record<string, Standing> = { done: { word: "Done", tone: "done" }, failed: { word: "Failed", tone: "bad" }, overdue: { word: "Overdue", tone: "warn" } };
+
 export function standing(routine: RoutineLike): Standing {
+  const wait = routine.wait;
+  if (wait && (routine.status === "pending" || routine.status === "due")) return wait.state === "broken" ? { word: "Check broken", tone: "bad" } : { word: "Waiting", tone: "ok" };
+  if (wait && routine.status === "fired" && Object.hasOwn(WAIT_ENDED, wait.state)) return WAIT_ENDED[wait.state]!;
   switch (routine.status) {
     case "pending": case "enabled": return routine.watch?.state === "failing" ? { word: "Failing", tone: "bad" } : { word: routine.watch ? "Watching" : "Scheduled", tone: "ok" };
     case "due": return { word: "Due now", tone: "due" };
@@ -47,9 +53,9 @@ export function standing(routine: RoutineLike): Standing {
   }
 }
 
-/** The kind to draw: a watch is its own thing (it runs a command and wakes the bot only when that fails). */
-export function kindOf(routine: RoutineLike): "once" | "repeat" | "watch" {
-  return routine.watch ? "watch" : routine.kind === "once" ? "once" : "repeat";
+/** The kind to draw: a watch is its own thing (it runs a command and wakes the bot only when that fails); so is a wait for a job. */
+export function kindOf(routine: RoutineLike): "once" | "repeat" | "watch" | "wait" {
+  return routine.wait ? "wait" : routine.watch ? "watch" : routine.kind === "once" ? "once" : "repeat";
 }
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -152,6 +158,18 @@ export function watchResult(routine: Pick<RoutineLike, "watch">, now: number): {
 export function lastLine(routine: RoutineLike, now: number): { word: string; detail: string; tone: Tone } | null {
   if (routine.watch) return watchResult(routine, now);
   if (routine.status === "delivery_uncertain") return null;
+  if (routine.wait) {
+    const checked = routine.wait.lastCheck ? Date.parse(routine.wait.lastCheck) : NaN;
+    if (!Number.isFinite(checked)) return { word: "Not checked yet", detail: "", tone: "off" };
+    const ago = distance(checked, now);
+    switch (routine.wait.state) {
+      case "done": return { word: "Job done", detail: ago, tone: "ok" };
+      case "failed": return { word: "Job failed", detail: ago, tone: "bad" };
+      case "overdue": return { word: "Deadline passed", detail: ago, tone: "bad" };
+      case "broken": return { word: "Check could not run", detail: ago, tone: "bad" };
+      default: return routine.lastResult === "failed" ? { word: "Last check could not run", detail: ago, tone: "bad" } : { word: "Last check: still running", detail: ago, tone: "ok" };
+    }
+  }
   const at = routine.lastRun ? Date.parse(routine.lastRun) : NaN;
   if (!Number.isFinite(at)) return { word: "Not run yet", detail: "", tone: "off" };
   const ago = distance(at, now);

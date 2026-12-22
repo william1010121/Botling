@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { RoutineRow, RoutinesList } from "../../../../Web/host/src/api";
 import {
-  GROUPS, GROUP_LABEL, KIND_LABEL, LABEL, cadence, groupOf, kindOf, lastLine, nextRun, onceTime, operationsFor, standing, summary, zoneName,
+  GROUPS, GROUP_LABEL, KIND_LABEL, LABEL, cadence, clock, groupOf, kindOf, lastLine, nextRun, onceTime, operationsFor, standing, summary, zoneName,
   type Group, type Operation,
 } from "./routines-text";
 
@@ -20,6 +20,7 @@ const ICON = {
   once: <><circle cx="8" cy="8" r="5.6" /><path d="M8 4.8V8l2.2 1.4" /></>,
   repeat: <><path d="M3 7.2V6.4A2.4 2.4 0 0 1 5.4 4H12" /><path d="m10.2 2 2 2-2 2" /><path d="M13 8.8v.8A2.4 2.4 0 0 1 10.6 12H4" /><path d="m5.8 14-2-2 2-2" /></>,
   watch: <><path d="M1.6 8S3.9 3.6 8 3.6 14.4 8 14.4 8 12.1 12.4 8 12.4 1.6 8 1.6 8Z" /><circle cx="8" cy="8" r="1.9" /></>,
+  wait: <><path d="M4.4 2.4h7.2M4.4 13.6h7.2" /><path d="M5 2.4c0 3 3 3.8 3 5.6S5 10.6 5 13.6" /><path d="M11 2.4c0 3-3 3.8-3 5.6s3 2.6 3 5.6" /></>,
 };
 function KindIcon({ kind }: { kind: keyof typeof ICON }) {
   return <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{ICON[kind]}</svg>;
@@ -33,6 +34,7 @@ function When({ routine, now }: { routine: RoutineRow; now: number }) {
   const status = routine.status;
   const over = status === "fired" || status === "cancelled" || status === "delivery_uncertain";
   const once = routine.kind === "once" ? onceTime(routine, now) : null;
+  const deadline = routine.wait ? Date.parse(routine.wait.until) : NaN;
   return (
     <>
       <div className="routine-meta">
@@ -41,6 +43,7 @@ function When({ routine, now }: { routine: RoutineRow; now: number }) {
         {zone && <span className="routine-zone" title={routine.timezone}>{zone}</span>}
       </div>
       {next && <div className="routine-next"><span>Next</span> <b>{next.at}</b> <span className="routine-away">{next.away}</span></div>}
+      {Number.isFinite(deadline) && <div className="routine-next"><span>Deadline</span> <b>{clock(deadline, now)}</b></div>}
     </>
   );
 }
@@ -54,7 +57,8 @@ function Card({ routine, now, busy, confirming, onAsk, onChange }: {
   const result = lastLine(routine, now);
   const operations = operationsFor(routine.status);
   const compact = group === "done" || group === "paused";
-  const task = routine.watch ? null : routine.task && routine.task !== routine.title ? routine.task : null;
+  const command = routine.watch?.command ?? routine.wait?.command;
+  const task = command !== undefined ? null : routine.task && routine.task !== routine.title ? routine.task : null;
   return (
     <li data-status={routine.status} data-kind={kind} data-group={group}>
       <span className="routine-icon" data-tone={state.tone}><KindIcon kind={kind} /></span>
@@ -65,7 +69,7 @@ function Card({ routine, now, busy, confirming, onAsk, onChange }: {
         </div>
         <When routine={routine} now={now} />
         {task && !compact && <div className="routine-task">{task}</div>}
-        {routine.watch && <div className="routine-watch"><code>{routine.watch.command}</code></div>}
+        {command !== undefined && <div className="routine-watch"><code>{command}</code></div>}
         {result && <div className="routine-result" data-tone={result.tone}><i />{result.word}{result.detail && <span> · {result.detail}</span>}</div>}
         {routine.status === "delivery_uncertain" && <div className="routine-note">It may not have reached the bot. Check the chat before asking again.</div>}
         {operations.length > 0 && (confirming ? (

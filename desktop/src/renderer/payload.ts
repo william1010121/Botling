@@ -78,7 +78,9 @@ export function routineChips(routines: RoutineView[], messageID: string): TaskCh
     fires: routine.next ? Date.parse(routine.next) : null,
     schedule: routine.kind === "once" ? null : routine.cron ?? null,
     recurring: routine.kind !== "once",
-    routine: { state: routine.status === "due" ? "due" : routine.watch?.state === "failing" ? "failing" : routine.watch ? "watching" : "scheduled", last: lastRun(routine) },
+    routine: routine.wait
+      ? { state: routine.wait.state === "broken" ? "checkBroken" : "waiting", last: lastRun(routine), deadline: Date.parse(routine.wait.until) }
+      : { state: routine.status === "due" ? "due" : routine.watch?.state === "failing" ? "failing" : routine.watch ? "watching" : "scheduled", last: lastRun(routine) },
   }));
 }
 
