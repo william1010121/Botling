@@ -80,11 +80,11 @@ async function photo(page, seed = 1) {
     g.fillStyle = sky; g.fillRect(0, 0, 4032, 3024);
     let r = seed * 2654435761 % 2 ** 32;
     const random = () => (r = (r * 1664525 + 1013904223) % 2 ** 32) / 2 ** 32;
-    for (let i = 0; i < 2600; i++) {
+    for (let i = 0; i < 1100; i++) {
       g.fillStyle = `hsla(${random() * 90 + seed * 40}, 45%, ${20 + random() * 50}%, .7)`;
       g.beginPath(); g.arc(random() * 4032, 1500 + random() * 1600, 10 + random() * 110, 0, 7); g.fill();
     }
-    for (let i = 0; i < 60_000; i++) { g.fillStyle = random() < .5 ? "rgba(0,0,0,.25)" : "rgba(255,255,255,.2)"; g.fillRect(random() * 4032, random() * 3024, 5, 5); }
+    for (let i = 0; i < 9_000; i++) { g.fillStyle = random() < .5 ? "rgba(0,0,0,.25)" : "rgba(255,255,255,.2)"; g.fillRect(random() * 4032, random() * 3024, 5, 5); }
     return canvas.toDataURL("image/jpeg", .92).split(",")[1];
   }, seed);
   return { name: `IMG_${seed}.jpg`, mimeType: "image/jpeg", buffer: Buffer.from(data, "base64") };
@@ -112,12 +112,7 @@ async function screenshots(theme) {
   await snap(page, `${theme}-2-uploading`);
   proxy.set(GOOD);
   await until(async () => (await pictureLines()).length > before);
-  await page.waitForFunction(() => !document.querySelector("[data-out]") && document.querySelector(".line.role-user .shots img"), null, { timeout: 30_000 }).catch(async (error) => {
-    await snap(page, "debug");
-    console.log(await page.evaluate(() => document.querySelector(".lines").innerHTML.replace(/data:[^"]{40,}/g, "data:…").slice(-2500)));
-    console.log(JSON.stringify((await pictureLines()).slice(-2)));
-    throw error;
-  });
+  await page.waitForFunction(() => !document.querySelector("[data-out]") && document.querySelector(".line.role-user .shots img"), null, { timeout: 30_000 });
   await snap(page, `${theme}-5-sent`);
   await choose(page, [await photo(page, 3)]);
   await page.waitForSelector(".composer .shot.done", { timeout: 60_000 });

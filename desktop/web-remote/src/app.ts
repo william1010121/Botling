@@ -2181,7 +2181,7 @@ export class RemoteApp {
     const hostId = this.hostId ?? "", botId = this.botId ?? "";
     const read = (id: string) => this.hosts.get(hostId)?.conn.call<RenderDoc>("render.get", { botId, id }) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } });
     const attached = line.attachments?.length
-      ? shots(line.attachments.map((attachment, index) => ({ key: `${line.id}/${index}`, name: attachment.name, thumb: this.pictures.thumbOf(attachment.name) }))) : null;
+      ? shots(line.attachments.map((attachment, index) => ({ key: `${line.id}/${index}`, name: attachment.name.replace(/^\d{8}-\d{6}-/, ""), thumb: this.pictures.thumbOf(attachment.name) }))) : null;
     const body: Child[] = [attached, ...this.cards.lineBody(line, `${hostId}/${botId}`, read, shown, away), line.cut ? h("div", { class: "cut" }, T.cut) : null];
     if (line.elsewhere) body.push(h("div", { class: "elsewhere" }, T.answerElsewhere));
     if (line.choices || line.questions) body.push(this.choiceCard(line, bot));
