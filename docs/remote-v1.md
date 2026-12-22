@@ -437,12 +437,13 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   (`Web/src/tokens.css`'s colours; a chart gets the dark variables only on a dark phone).
   - Bot rows have two lines: name and time; then the waiting question, else what it is doing (and its running workers'
     count), else what stopped it, else its last sentence. Waiting count, else unread, at the right. Idle starts unfolded.
-  - Chat head: back, face, name, one state dot; a "≡ N" pill when questions wait. Above the composer the work pill: the
-    current step, the time so far and, for a reply under way, stop (away from send); with only workers running, no stop.
+  - Chat head: back, face, name, one state dot; a "≡ N" pill when questions wait. Above the composer the work strip, as
+    wide as the composer (shorter beside the jump button), and the only busy sign: three moving dots, the current step, the
+    time so far at the right and, for a reply under way, stop; with only workers running, no stop.
   - A question that can be answered here also opens in a bottom sheet (`sheet.ts`): one question at a time with dots,
     "Other…" for the user's own words, ▾ back to the chat (the pill opens it again). A pick sends nothing until the
     round button. It does not open over words being typed. The card in the chat stays.
-  - With the keyboard up the tabs are hidden and the composer sits on the keyboard.
+  - With the keyboard up the tabs are hidden and the composer sits on the keyboard (4 px under it, 8 px otherwise).
   - Back: the system's own (one history entry per open chat, `back.ts`); in a Home Screen app, a swipe from the left
     edge (within 32 px; dropped as soon as the finger moves more down than across).
   - Not connected: what was read stays, under a thin row saying how old it is; a message says it goes once connected.
