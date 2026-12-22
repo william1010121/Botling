@@ -208,7 +208,9 @@ describe("pictures on the phone page", () => {
   it("sends a picture another tab chose instead of calling it missing", async () => {
     const kv = new MemoryKeyValue(), disk = new Disk();
     const { app, host, store } = mount(kv, disk);
-    await until(() => host.ops("bots.list").length >= 1);
+    // Only once this page has read what was stored (nothing), so the record below is one it does not hold.
+    await until(() => host.ops("chat.read").length >= 1);
+    await new Promise((resolve) => setTimeout(resolve, 10));
     disk.records.set("other-tab-01", { id: "other-tab-01", hostId: "H1", botId: "B1", name: "photo-11111111.jpg", mime: "image/jpeg", size: 3, sha256: "a".repeat(64), data: new Uint8Array([1, 2, 3]).buffer, thumb: "", at: 1 });
     new PageStore(kv).addUnconfirmed({ key: "k-other-000001", hostId: "H1", botId: "B1", op: "chat.send", text: "from the other tab", at: Date.now(), queued: true, pictures: [{ id: "other-tab-01", name: "photo-11111111.jpg" }] });
     app.resume();
