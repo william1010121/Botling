@@ -2179,20 +2179,21 @@ describe("remote v1 page: the phone's screens", () => {
     let turn: unknown = running;
     const lines: unknown[] = [];
     const { root, host } = await opened(2, lines, () => turn);
-    const read = async () => { host().options.onChanged!(["B1"]); await later(20); };
     const strip = () => root.querySelector<HTMLElement>(".work")!;
+    const read = async (step: string) => { host().options.onChanged!(["B1"]); await vi.waitFor(() => expect(strip().querySelector(".work-text")!.textContent).toBe(step)); };
     const signs = () => [...root.querySelectorAll<HTMLElement>(".dots")].map((dots) => dots.parentElement === strip() && !strip().hidden);
     const said = () => strip().querySelector(".sr")!.textContent;
     expect(signs()).toEqual([true]);
+    expect(strip().getAttribute("aria-atomic")).toBe("false");
     expect(root.querySelector(".lines .running, .lines .typing")).toBeNull();
     expect([strip().getAttribute("role"), strip().querySelector(".work-text")!.textContent, said()]).toEqual(["status", "Read a.ts", "Writing…"]);
     // No step yet: the strip's words already say writing, once.
     turn = { turnId: "T1", replyId: "r1", steps: [] };
-    await read();
-    expect([strip().querySelector(".work-text")!.textContent, said()]).toEqual(["Writing…", ""]);
+    await read("Writing…");
+    expect(said()).toBe("");
     turn = running;
     lines.push({ h: "bbbbbbbbbbbb", id: "r1", role: "bot", text: "so far", time: "", state: "streaming", cut: false });
-    await read();
+    await read("Read a.ts");
     expect([signs(), said()]).toEqual([[true], ""]);
   });
 

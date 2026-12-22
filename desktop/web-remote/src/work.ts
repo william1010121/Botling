@@ -30,7 +30,8 @@ export class WorkPill {
     this.button = h("button", { class: "work-stop", onclick: onStop }, svg(STOP_ICON, words.stop));
     // A tap does not take the focus from the composer (the keyboard stays up).
     this.button.addEventListener("pointerdown", (event) => event.preventDefault());
-    this.el = h("div", { class: "work", role: "status" }, h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")), h("span", { class: "sr" }, this.said), h("span", { class: "work-text" }, this.label), h("span", { class: "work-time" }, this.time), this.button);
+    // Not atomic (role=status is by default): a tick is read out as the time alone, not "writing", the step and the time again.
+    this.el = h("div", { class: "work", role: "status", "aria-atomic": "false" }, h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")), h("span", { class: "sr" }, this.said), h("span", { class: "work-text" }, this.label), h("span", { class: "work-time" }, this.time), this.button);
     this.el.hidden = true;
   }
 
