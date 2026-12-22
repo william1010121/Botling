@@ -2,7 +2,7 @@
 // prompts selection, and attachment / line media resolution.
 // Follows the M7-S41 bridge convention.
 import { GRAPHIC_REPLY_RULE } from "../prompt-arch/words";
-import { ruleAsNote, historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote } from "../prompt-arch/notes";
+import { ruleAsNote, historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote, tabToolsPendingNote } from "../prompt-arch/notes";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Event } from "../../contract";
@@ -34,6 +34,8 @@ export class BotDelivery {
   pendingAbout: string[] = [];
   /** What the app tells it with its next message (`queueNote`). */
   queuedNote: string | null = null;
+  /** The tab tool stamp the user was told waits for a head's own work (once per change and head: a later head has loaded). */
+  private readonly tabToolsNoticed = new WeakMap<AgentHead, string>();
   /** `note` waits for the next message. */
   queueNote(note: string) { this.queuedNote = note; }
   /** The note that waited for the next message is dropped. */
@@ -185,9 +187,19 @@ export class BotDelivery {
       turn.words = `${words}\n\n${turn.words}`;
       turn.briefed = briefed;
     }
+    // Its tabs' tools changed, but the restart that loads them waits for its own work (no restart above): it hears so, the user once.
+    const tabToolsWait = !given && head === old && this.restartPending && this.host.headRun.hasChangedTabTools();
+    if (tabToolsWait) {
+      const stamp = this.options.tabToolStamp?.() ?? "";
+      if (this.tabToolsNoticed.get(head) !== stamp) {
+        this.tabToolsNoticed.set(head, stamp);
+        this.owner.appNotice("Tab tools changed. They load when this bot's current work ends, or restart the bot to load them now.");
+      }
+    }
     const brief = waking && this.briefing;
     try {
-      const words = this.compose(turn, brief);
+      let words = this.compose(turn, brief);
+      if (tabToolsWait) words = `${tabToolsPendingNote((this.options.tabTools?.() ?? []).map((tool) => tool.name).join(", ") || "none")}\n\n${words}`;
       const history = !brief && !restarted ? this.sharedHistory(turn) : null;
       turn.catchUp = history?.ids;
       const images = this.turnImages(turn);
