@@ -154,8 +154,8 @@ describe("CoreBotOptions on BotOptionsHost", () => {
     expect(call(options, "tabToolStamp")).toBeUndefined();
     state.developer = "P1";
     expect(port.allowed()).toBe(true);
-    expect((call(options, "tabTools") as { name: string }[]).map((tool) => tool.name)).toEqual(["app_settings"]);
-    expect(call(options, "tabToolStamp")).toBe("+app_settings");
+    expect((call(options, "tabTools") as { name: string }[]).map((tool) => tool.name)).toEqual(["app_settings", "app_restart_bot"]);
+    expect(call(options, "tabToolStamp")).toBe("+app_settings+app_restart_bot");
     expect(port.view()).toEqual({ view: true });
     expect(port.change({ key: "appTheme", value: "light" })).toEqual({ changed: true });
     state.developer = "P2";

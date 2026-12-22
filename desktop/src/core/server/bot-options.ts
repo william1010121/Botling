@@ -3,6 +3,7 @@
 // used as `this.host.x`; the child-chat rows it also needs come from `CoreBots` (`BotOptionsLists`). The method is the one `CoreBots`
 // had, byte for byte.
 import { join } from "node:path";
+import type { ResultOf } from "../../contract/results";
 import { Bot } from "../bot";
 import { botName } from "../projects";
 import { launchSettings, readSettings, satellitesSwitchOn, settingsView } from "../settings";
@@ -62,6 +63,8 @@ export type BotOptionsHost = Readonly<Pick<Core,
   // commands (CoreCommands): app_settings reads and changes settings the Settings page's way
   | "settingsNow"
   | "changeSetting"
+  // app_restart_bot sends the right-click menu's bot.restart
+  | "handle"
 >>;
 
 /** The reader of the bot list that `build` also uses; `CoreBots` owns the list, so it comes from it, not from `Core`. */
@@ -84,6 +87,14 @@ export class CoreBotOptions {
       allowed: () => this.host.developerProject()?.id === profile.id,
       view: () => this.host.settingsNow(),
       change: (change) => this.host.changeSetting(change),
+      bots: () => this.host.profiles.filter((each) => this.host.bots.has(each.id))
+        .map((each) => ({ id: each.id, name: each.name, folder: each.folder, main: each.role === "main", child: !!each.parent })),
+      restart: async (id) => {
+        const done = await this.host.handle({ type: "bot.restart", botId: id }, new AbortController().signal) as ResultOf<"bot.restart">;
+        if (done.restart === "asleep") return "not-running";
+        const busy = this.host.bot(id).members.some((each) => each.restartPending && (each.turn !== null || each.restartWorkRunning));
+        return busy ? "waiting-for-work" : "next-message";
+      },
     } : undefined;
     const settingsToolOn = () => { try { return appSettings?.allowed() === true; } catch { return false; } };
     const tabToolStamp = () => appSettingsStamp(this.host.corePluginWorld.tabs.tools.stamp(profile.id), settingsToolOn());
