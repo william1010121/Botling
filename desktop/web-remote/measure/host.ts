@@ -10,6 +10,7 @@ import { DaemonLink } from "../../src/remote/daemon-port";
 import { DeviceStore, encodePairLink, initHost, roomOfKey, sha256hex } from "../../src/remote/devices";
 import { RemoteGateway } from "../../src/remote/gateway";
 import { HostLink } from "../../src/remote/host-link";
+import { Uploads } from "../../src/remote/uploads";
 import { Journal } from "../../src/remote/journal";
 import { BotlingdProcess, mainBotOf, testRoot } from "../../test/botlingd-harness";
 
@@ -34,7 +35,10 @@ export async function startHost(pageDir: string) {
   });
   const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial, token: () => daemon.token });
   const devices = new DeviceStore(stateDir);
-  const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(stateDir), daemon: port });
+  /** Set by pictures.mjs: the computer says its disk is full, so an upload is refused. */
+  const disk = { full: false };
+  const uploads = new Uploads({ serverData: join(root, "data"), stateDir, freeBytes: () => disk.full ? 0 : 10 ** 12 });
+  const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(stateDir), daemon: port, uploads });
   port.start();
   for (let i = 0; i < 600 && port.state() !== "live"; i++) await new Promise((resolve) => setTimeout(resolve, 50));
   const link = new HostLink({ config, devices, gateway });
@@ -46,7 +50,9 @@ export async function startHost(pageDir: string) {
   let keys = 0;
   const call = (op: string, args: unknown) => gateway.call(own.id, op, args);
   return {
-    botId, words, call,
+    botId, words, call, disk,
+    /** For a failed read: whether botlingd is still up, and the end of what it said. */
+    trouble: () => `botlingd exit ${daemon.child.exitCode}, link ${port.state()}\n${daemon.stderr.slice(-2_000)}\n${daemon.log.slice(-2_000)}`,
     send: (text: string) => call("chat.send", { botId, text, key: `harness-key-${++keys}` }),
     /** The fragment a new page pairs with. */
     pairFragment(): string {
