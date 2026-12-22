@@ -350,7 +350,7 @@ describe("remote v1 page: sending on a bad network", () => {
     store.addUnconfirmed({ key: "k-old-000001", hostId: "H1", botId: "B1", op: "chat.send", text: "old", at: 1, unknown: true });
     app.openChat("B1");
     await flush();
-    const state = (value: ConnState) => { app.hosts.get("H1")!.conn = host() as unknown as HostConnection; host().options.onState!(value); };
+    const state = (value: ConnState) => { host().connState = value; host().options.onState!(value); };
     const resend = () => root.querySelector<HTMLButtonElement>(".out-state .out-btn")!.disabled;
     state("offline");
     await flush();
@@ -862,7 +862,7 @@ describe("remote v1 page: phone UI", () => {
     listeners.resize!();
     frames.shift()!();
     expect(main.scrollTop).toBe(100);
-    delete (document.documentElement as unknown as { clientHeight?: number }).clientHeight;
+    Reflect.deleteProperty(document.documentElement, "clientHeight");
     const composer = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
     let height = 90;
     Object.defineProperty(composer, "scrollHeight", { configurable: true, get: () => height });
