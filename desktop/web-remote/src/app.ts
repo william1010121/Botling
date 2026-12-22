@@ -45,6 +45,8 @@
 // once: 1 s later, doubling to 16 s, for up to 24 h (then the user decides). A refusal stops and says why; its words are
 // back in the draft too. A decision (choose, answer) is never sent again by the page: offline nothing is sent, and one
 // left unconfirmed is checked by receipt only. Only a definite outcome (done, failed, refused) settles an action.
+import { MAX_PICTURES, Pictures, stemOf, type PicturesDeps } from "./pictures";
+import { pastedPictures, shots, Tray, type Shot } from "./tray";
 import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pairing, PairLink } from "./client";
 import { actionKey, parsePairLink } from "./client";
 import { ChatHistory, edgeSwipe, type Nav } from "./back";
@@ -98,6 +100,8 @@ export interface AppDeps {
   frame?: (run: () => void) => void;
   /** The browser's history (the system's back closes a chat on a phone). */
   nav?: Nav;
+  /** Tests: where chosen pictures are kept and how one is made small. */
+  pictures?: Pick<PicturesDeps, "disk" | "prepare">;
   /** Opened from the Home Screen: no back gesture of the system, so the page's edge swipe. */
   standalone?: boolean;
 }
@@ -107,10 +111,15 @@ export interface ViewportLike { height: number; offsetTop: number; scale: number
 
 /** One chat's composer: its own textarea, retired (`live` false) when another chat is opened. */
 interface Composer { el: HTMLTextAreaElement; hostId: string; botId: string; live: boolean; composing: boolean; restores: string[] }
+type PictureRefs = NonNullable<Unconfirmed["pictures"]>;
+/** The host's feature number from which it takes pictures. */
+const FEATURE_PICTURES = 3;
+/** A message whose pictures the host says it lost is uploaded again this many times before it is given back. */
+const REUPLOADS = 3;
 /** A sent message no longer tracked but still to be shown: taken (until a read brings its line) or refused. */
-interface Echo { key: string; hostId: string; botId: string; text: string; state: "sent" | "failed"; after: number; error?: string }
+interface Echo { key: string; hostId: string; botId: string; text: string; pictures?: PictureRefs; state: "sent" | "failed"; after: number; error?: string }
 /** A message of this device as it shows after a chat's lines. */
-interface Outgoing { key: string; text: string; state: "queued" | "sending" | "sent" | "unconfirmed" | "unknown" | "failed"; busy: boolean; item?: Unconfirmed; echo?: Echo }
+interface Outgoing { key: string; text: string; pictures?: PictureRefs; state: "queued" | "sending" | "sent" | "unconfirmed" | "unknown" | "failed"; busy: boolean; item?: Unconfirmed; echo?: Echo }
 interface ReadState { running: boolean; again: boolean; urgent: boolean; at: number; timer: ReturnType<typeof setTimeout> | null; wake: (() => void) | null }
 
 /** A second computer's width: the bot list stays left of the chat. */
@@ -163,6 +172,9 @@ const T = zh ? {
   minutes: (m: number) => `${m} 分`, hours: (h: number, m: number) => m ? `${h} 小時 ${m} 分` : `${h} 小時`, ago: (n: number, unit: "m" | "h" | "d") => `${n} ${unit === "m" ? "分鐘" : unit === "h" ? "小時" : "天"}前`, justNow: "剛剛",
   stop: "停止", stopping: "停止中…", stopQueued: "連上後停止", alreadyDone: "這則回覆已經完成了", sendWhenLive: "連上後送出",
   reconnecting: (at: string) => at ? `重新連線中 · ${at} 的內容` : "重新連線中", other: "其他…", collapse: "收合", nextQuestion: "下一題", sheetOffline: "目前離線，連上後才能送出",
+  addPicture: "加照片", removePicture: "移除照片", retryPicture: "再傳一次", tooMany: `一則訊息最多 ${MAX_PICTURES} 張照片`,
+  unreadable: "這張照片無法使用（這個瀏覽器讀不了）", tooLarge: "這張照片太大，無法使用", pictureGone: "這台裝置上的照片不見了，沒有送出",
+  uploading: (percent: number) => `照片上傳中 ${percent}%`, pictureFailed: "照片沒有傳上去", noPictures: "電腦端還不能收照片（請更新）",
   removeAsk: (name: string, drafts: number, pending: number) => `從這台裝置移除「${name}」？會一併刪除這台裝置上該主機的 ${drafts} 份草稿與 ${pending} 筆未確認動作。主機那邊的配對要在主機上撤銷。`,
 } : {
   waiting: "Waiting", chat: "Chat", progress: "Progress", live: "Connected", connecting: "Connecting", offline: "Offline", revoked: "Revoked",
@@ -187,6 +199,9 @@ const T = zh ? {
   minutes: (m: number) => `${m}m`, hours: (h: number, m: number) => m ? `${h}h ${m}m` : `${h}h`, ago: (n: number, unit: "m" | "h" | "d") => `${n}${unit} ago`, justNow: "just now",
   stop: "Stop", stopping: "Stopping…", stopQueued: "Stops when connected", alreadyDone: "That reply had already finished", sendWhenLive: "Sends when connected",
   reconnecting: (at: string) => at ? `Reconnecting · as of ${at}` : "Reconnecting", other: "Other…", collapse: "Collapse", nextQuestion: "Next", sheetOffline: "Offline: send once connected",
+  addPicture: "Add a picture", removePicture: "Remove the picture", retryPicture: "Upload again", tooMany: `At most ${MAX_PICTURES} pictures go with one message`,
+  unreadable: "This picture cannot be used (this browser cannot read it)", tooLarge: "This picture is too large to be used", pictureGone: "A picture is no longer on this device; nothing was sent",
+  uploading: (percent: number) => `Uploading pictures ${percent}%`, pictureFailed: "A picture did not upload", noPictures: "The computer cannot take pictures yet (update it)",
   removeAsk: (name: string, drafts: number, pending: number) => `Remove "${name}" from this device? Its ${drafts} draft(s) and ${pending} unconfirmed action(s) on this device go too. Revoke the pairing on the host itself.`,
 };
 
@@ -290,6 +305,7 @@ export class RemoteApp {
   /** Messages taken or refused that are still shown, the chats (host/bot) whose messages are going out, their retries. */
   private echoes: Echo[] = [];
   private readonly pumping = new Set<string>();
+  private pictureQueued = false;
   private readonly retries = new Map<string, { timer: ReturnType<typeof setTimeout> | null; fails: number }>();
   /** Messages the host holds but has not finished with (not sent again meanwhile). */
   private readonly held = new Set<string>();
@@ -322,6 +338,10 @@ export class RemoteApp {
   private readonly work: WorkPill;
   private readonly sheet: QuestionSheet;
   private readonly history: ChatHistory;
+  private readonly pictures: Pictures;
+  private readonly tray: Tray;
+  /** Times a message's pictures were uploaded again because the host no longer had them. */
+  private readonly reuploads = new Map<string, number>();
   private readonly el: {
     strip: HTMLElement;
     app: HTMLElement; header: HTMLElement; side: HTMLElement; main: HTMLElement; tabs: HTMLElement;
@@ -354,7 +374,16 @@ export class RemoteApp {
     this.work = new WorkPill(T, () => this.now(), () => { void this.stop(); });
     this.sheet = new QuestionSheet({ other: T.other, send: T.send, next: T.nextQuestion, collapse: T.collapse, recommended: T.recommended, offline: T.sheetOffline, sending: T.sending },
       (lineId, answer) => this.answerSheet(lineId, answer), () => this.render());
-    const composerBox = h("div", { class: "composer" }, this.work.el, jump, send);
+    this.tray = new Tray(T.addPicture, (files) => { if (this.composer) void this.addPictures(this.composer, files); });
+    this.tray.plus.addEventListener("pointerdown", (event) => event.preventDefault());
+    this.pictures = new Pictures({
+      ...deps.pictures,
+      target: (hostId) => { const host = this.hosts.get(hostId); return host && host.state === "live" && host.features >= FEATURE_PICTURES ? host.conn : null; },
+      wanted: (hostId) => this.deps.store.unconfirmed().flatMap((item) => item.hostId === hostId ? (item.pictures ?? []).map((picture) => picture.id) : []),
+      changed: () => this.paintPictures(),
+      settled: (hostId, botId) => { const host = this.hosts.get(hostId); if (host) void this.pump(host, botId); },
+    });
+    const composerBox = h("div", { class: "composer" }, this.work.el, jump, this.tray.row, this.tray.plus, send, this.tray.input);
     panes.chat.append(pick, lines, composerBox);
     const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot"), search = slot("search-slot");
     const strip = slot("strip-slot");
@@ -394,6 +423,8 @@ export class RemoteApp {
     // Kept in the (hidden) paste field: if this pairing fails, trying again needs no new link.
     if (this.pairLink) this.pairPaste.value = fragment;
     for (const pairing of deps.store.pairings()) this.addHost(pairing);
+    // Messages waiting for pictures kept from before this page opened go on once those are read.
+    void this.pictures.ready.then(() => { for (const hostId of this.hosts.keys()) this.wake(hostId); });
     this.hostId = this.hosts.keys().next().value ?? null;
     this.render();
     const viewport = deps.viewport !== undefined ? deps.viewport : typeof window !== "undefined" ? window.visualViewport ?? null : null;
@@ -865,7 +896,7 @@ export class RemoteApp {
     if (!want) return;
     const next = this.makeComposer(want.hostId, want.botId);
     this.composer = next;
-    this.el.composerBox.prepend(next.el);
+    this.el.composerBox.insertBefore(next.el, this.tray.plus.nextSibling);
     this.fit(next.el);
   }
 
@@ -876,6 +907,13 @@ export class RemoteApp {
     // Events of a retired composer (a late input, compositionend or shortcut after another chat was opened) do nothing.
     const mine = (event: Event): boolean => composer.live && this.composer === composer && event.currentTarget === el && this.hosts.has(hostId);
     el.addEventListener("input", (event) => { if (!mine(event)) return; this.fit(el); this.saveDraft(composer); });
+    el.addEventListener("paste", (event) => {
+      if (!mine(event) || (this.hosts.get(hostId)?.features ?? 0) < FEATURE_PICTURES) return;
+      const files = pastedPictures(event);
+      if (!files.length) return;
+      event.preventDefault();
+      void this.addPictures(composer, files);
+    });
     el.addEventListener("compositionstart", (event) => { if (mine(event)) composer.composing = true; });
     el.addEventListener("compositionend", (event) => {
       if (!mine(event)) return;
@@ -920,26 +958,105 @@ export class RemoteApp {
     if (!host) return;
     if (composer.composing) { this.stillComposing(composer); return; }
     const text = composer.el.value.trim();
-    if (!text) return;
+    const hostKey = host.pairing.hostId;
+    // Still being made small: it would be left behind.
+    if (this.pictures.busy(hostKey, botId)) return;
+    const pictures = this.trayOf(hostKey, botId).map((record) => ({ id: record.id, name: record.name }));
+    if (!text && !pictures.length) return;
     composer.el.value = "";
     this.fit(composer.el);
     this.deps.store.setDraft(host.pairing.hostId, botId, "");
     // Refused words sent again from the draft: their bubble goes, so its button cannot send them a second time.
-    this.echoes = this.echoes.filter((echo) => !(echo.state === "failed" && echo.hostId === host.pairing.hostId && echo.botId === botId && `\n${text}\n`.includes(`\n${echo.text}\n`)));
-    this.enqueue(host, botId, text);
+    const going = new Set(pictures.map((picture) => picture.id));
+    this.echoes = this.echoes.filter((echo) => !(echo.state === "failed" && echo.hostId === hostKey && echo.botId === botId
+      && (echo.pictures ? echo.pictures.some((picture) => going.has(picture.id)) : `\n${text}\n`.includes(`\n${echo.text}\n`))));
+    this.enqueue(host, botId, text, pictures);
     this.toLatest();
   }
 
   /** A new message: shown and kept at once, then sent after the ones before it. */
-  private enqueue(host: HostState, botId: string, text: string): void {
+  private enqueue(host: HostState, botId: string, text: string, pictures: PictureRefs = []): void {
     const key = actionKey();
     const hostId = host.pairing.hostId;
     const last = this.deps.store.unconfirmed().at(-1)?.at ?? 0;
     this.before.set(key, new Set((this.chats.get(`${hostId}/${botId}`)?.lines ?? []).filter((line) => line.role === "user").map((line) => line.id)));
-    this.deps.store.addUnconfirmed({ key, hostId, botId, op: "chat.send", text, at: Math.max(this.now(), last + 1), queued: true });
+    this.deps.store.addUnconfirmed({ key, hostId, botId, op: "chat.send", text, at: Math.max(this.now(), last + 1), queued: true, ...(pictures.length ? { pictures } : {}) });
     this.render();
     this.toLatest();
     void this.pump(host, botId);
+    this.pictures.wake(hostId);
+  }
+
+  /** A chat's pictures no message holds yet (a refused or cancelled message's come back here). */
+  private trayOf(hostId: string, botId: string) {
+    const held = new Set(this.deps.store.unconfirmed().flatMap((item) => (item.pictures ?? []).map((picture) => picture.id)));
+    return this.pictures.of(hostId, botId).filter((record) => !held.has(record.id));
+  }
+
+  private async addPictures(composer: Composer, files: File[]): Promise<void> {
+    if (!composer.live) return;
+    const { hostId, botId } = composer;
+    const room = MAX_PICTURES - this.trayOf(hostId, botId).length - this.pictures.busy(hostId, botId);
+    if (files.length > room) { this.say(T.tooMany, hostId); this.renderNotice(); }
+    const refused = await this.pictures.add(hostId, botId, files, room);
+    if (refused.length) { this.say(refused[0] === "too_large" ? T.tooLarge : T.unreadable, hostId); this.renderNotice(); }
+  }
+
+  /** A picture changed: drawn once per frame. */
+  private paintPictures(): void {
+    if (this.pictureQueued) return;
+    this.pictureQueued = true;
+    const frame = this.deps.frame ?? ((run: () => void) => { if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => run()); else queueMicrotask(run); });
+    frame(() => { this.pictureQueued = false; this.render(); });
+  }
+
+  private renderTray(host: HostState | null): void {
+    const botId = this.botId;
+    if (!host || !botId) { this.tray.show("", [], false); return; }
+    const hostId = host.pairing.hostId;
+    const items: Shot[] = this.trayOf(hostId, botId).map((record) => this.shotOf({ id: record.id, name: record.name }, host, true));
+    for (let i = 0; i < this.pictures.busy(hostId, botId); i++) items.push({ key: `preparing-${i}`, name: "", preparing: true });
+    this.tray.show(`${hostId}/${botId}`, items, host.features >= FEATURE_PICTURES);
+    this.el.composerBox.classList.toggle("preparing", this.pictures.busy(hostId, botId) > 0);
+  }
+
+  /** How a not yet taken picture shows: its thumbnail, how far it is, and why it stopped. */
+  private shotOf(picture: PictureRefs[number], host: HostState, removable: boolean): Shot {
+    const record = this.pictures.get(picture.id);
+    const state = this.pictures.state(picture.id);
+    const percent = record && state.received ? Math.min(100, Math.floor(state.received / record.size * 20) * 5) : 0;
+    return {
+      key: picture.id, name: picture.name, thumb: record?.thumb ?? this.pictures.thumbOf(picture.name),
+      progress: record && host.state === "live" && host.features >= FEATURE_PICTURES ? percent : undefined,
+      done: state.done,
+      ...(state.error ? { error: errorText(state.error), retry: { label: T.retryPicture, run: () => this.pictures.retry([picture.id]) } } : {}),
+      ...(removable ? { remove: { label: T.removePicture, run: () => this.pictures.remove(picture.id) } } : {}),
+    };
+  }
+
+  /**
+   * Whether a message may go: its pictures are all on the host. `gone`: one is no longer on this device, so the message
+   * was given back (never sent short of a picture). `wait`: it keeps its place until they are up.
+   */
+  private async picturesFor(host: HostState, item: Unconfirmed): Promise<"go" | "wait" | "gone"> {
+    if (!item.pictures?.length) return "go";
+    if (!this.pictures.loaded) return "wait";
+    if (item.pictures.some((picture) => !this.pictures.get(picture.id))) {
+      const hostId = host.pairing.hostId;
+      if (await this.deps.store.settle(item.key, (taken) => this.restore(taken))) {
+        this.echoes.push({ key: item.key, hostId, botId: item.botId, text: item.text, pictures: item.pictures, state: "failed", after: 0, error: T.pictureGone });
+        this.say(T.pictureGone, hostId);
+      }
+      this.render();
+      return "gone";
+    }
+    return host.features >= FEATURE_PICTURES && item.pictures.every((picture) => this.pictures.state(picture.id).done) ? "go" : "wait";
+  }
+
+  /** A message's `chat.send`. */
+  private sendCall(host: HostState, item: Unconfirmed): Promise<CallResult<Receipt>> {
+    const uploads = item.pictures?.map((picture) => ({ uploadId: picture.id, name: picture.name }));
+    return host.conn.call<Receipt>("chat.send", { botId: item.botId, text: item.text, key: item.key, ...(uploads ? { uploads } : {}) });
   }
 
   /** The connection is back (or the page is): every chat with a message waiting goes on, without its backoff. */
@@ -955,6 +1072,7 @@ export class RemoteApp {
       const host = this.hosts.get(hostId);
       if (!host) return;
       for (const item of this.deps.store.unconfirmed()) if (item.hostId === hostId && item.op === "chat.send") void this.pump(host, item.botId);
+      this.pictures.wake(hostId);
       void this.pumpStops(host);
     });
   }
@@ -1001,8 +1119,16 @@ export class RemoteApp {
           // The host never had it: sent again, unless it is too old to be sure it was not forgotten.
           if (this.now() - item.at > SEND_AGE_MS) { await store.markUnknown(item.key); this.render(); continue; }
         }
+        const pictures = await this.picturesFor(host, item);
+        if (pictures === "gone") continue;
+        if (pictures === "wait") {
+          // The host never had it, so it shows as waiting (and can be taken back). `pictures` calls this again.
+          if (!item.queued) { await store.markQueued(item.key); this.render(); }
+          this.pictures.wake(hostId);
+          return;
+        }
         if (host.state !== "live" || !await store.markSent(item.key)) continue;
-        await this.run(host, item.key, () => host.conn.call<Receipt>("chat.send", { botId, text: item.text, key: item.key }));
+        await this.run(host, item.key, () => this.sendCall(host, item));
         const left = store.unconfirmed().find((x) => x.key === item.key);
         if (!left) this.retries.delete(chatKey);
         // Still here (not answered, or not sent): later, never in a tight loop.
@@ -1020,12 +1146,16 @@ export class RemoteApp {
     this.echoes = this.echoes.filter((other) => other !== echo);
     const open = this.composer?.live && this.composer.hostId === echo.hostId && this.composer.botId === echo.botId ? this.composer : null;
     const draft = open ? open.el.value : this.deps.store.draft(echo.hostId, echo.botId);
-    const rest = without(draft, echo.text);
+    const rest = echo.text ? without(draft, echo.text) : draft;
     const held = open?.restores.indexOf(echo.text) ?? -1;
     if (held >= 0) open!.restores.splice(held, 1);
     this.deps.store.setDraft(echo.hostId, echo.botId, rest);
     if (open) { open.el.value = rest; this.fit(open.el); }
-    this.enqueue(host, echo.botId, echo.text);
+    const free = new Set(this.trayOf(echo.hostId, echo.botId).map((record) => record.id));
+    const pictures = (echo.pictures ?? []).filter((picture) => free.has(picture.id));
+    if (!echo.text && !pictures.length) { this.render(); return; }
+    this.pictures.retry(pictures.map((picture) => picture.id));
+    this.enqueue(host, echo.botId, echo.text, pictures);
   }
 
   /** A message not yet sent is taken back into the draft. */
@@ -1118,7 +1248,15 @@ export class RemoteApp {
   /** A message too old to be sent again by itself, sent again under its own key on the user's tap. */
   async resendSame(host: HostState, item: Unconfirmed): Promise<void> {
     if (item.op !== "chat.send" || host.state !== "live" || this.inFlight.has(item.key)) return;
-    await this.run(host, item.key, () => host.conn.call<Receipt>("chat.send", { botId: item.botId, text: item.text, key: item.key }));
+    if (item.pictures?.length) {
+      // The computer may have dropped the pictures since (a day): up again, then the same key.
+      await this.deps.store.requeue(item.key);
+      this.pictures.retry(item.pictures.map((picture) => picture.id));
+      this.render();
+      await this.pump(host, item.botId);
+      return;
+    }
+    await this.run(host, item.key, () => this.sendCall(host, item));
   }
 
   /** Stops tracking an unconfirmed action (nothing is sent; its words are not put back). */
@@ -1205,13 +1343,22 @@ export class RemoteApp {
     const done = result.ok && result.result.state === "done";
     const failed = async (error: { code: string; message: string } | undefined, words: string) => {
       if (!await store.settle(key, (taken) => this.restore(taken))) return;
-      if (message) this.echoes.push({ key, hostId, botId: message.botId, text: message.text, state: "failed", after: 0, error: errorText(error) });
+      if (message) this.echoes.push({ key, hostId, botId: message.botId, text: message.text, ...(message.pictures ? { pictures: message.pictures } : {}), state: "failed", after: 0, error: errorText(error) });
       this.say(words, hostId);
     };
-    if (result.ok) {
+    const lost = message?.pictures && (result.ok ? result.result.error : result.error)?.code === "upload_missing";
+    const reuploads = (this.reuploads.get(key) ?? 0) + 1;
+    if (lost && reuploads <= REUPLOADS) {
+      // Swept or gone on the computer: nothing was sent, so they are uploaded again and the message goes then.
+      this.reuploads.set(key, reuploads);
+      await store.markQueued(key);
+      this.pictures.retry(message.pictures!.map((picture) => picture.id));
+    } else if (result.ok) {
       const receipt = result.result;
       if (receipt.state === "done") {
-        if (await store.settle(key) && message) this.echoes.push({ key, hostId, botId: message.botId, text: message.text, state: "sent", after: this.readSeq });
+        // Off this device first: a page closed in between asks for the receipt again, and finds nothing left over.
+        if (message?.pictures) this.pictures.sent(message.pictures.map((picture) => picture.id));
+        if (await store.settle(key) && message) this.echoes.push({ key, hostId, botId: message.botId, text: message.text, ...(message.pictures ? { pictures: message.pictures } : {}), state: "sent", after: this.readSeq });
       } else if (receipt.state === "failed") await failed(receipt.error, `${T.failed}: ${errorText(receipt.error)}`);
       else if (receipt.state === "unknown" && !message) await store.markUnknown(key);
       else if (receipt.state === "pending" && message) this.held.add(key);
@@ -1238,7 +1385,7 @@ export class RemoteApp {
    * another chat's; a host removed from this device meanwhile gets nothing back.
    */
   private restore(item: Unconfirmed): void {
-    if (item.op !== "chat.send" || !this.hosts.has(item.hostId)) return;
+    if (item.op !== "chat.send" || !item.text || !this.hosts.has(item.hostId)) return;
     const composer = this.composer;
     const open = composer?.live && composer.hostId === item.hostId && composer.botId === item.botId ? composer : null;
     // The open chat's draft is the composer (it may be newer than the stored one).
@@ -1337,6 +1484,7 @@ export class RemoteApp {
     this.lists.delete(hostId);
     this.forgetChats(hostId);
     this.deps.store.removePairing(hostId);
+    this.pictures.removeHost(hostId);
     if (this.notice?.hostId === hostId) this.notice = null;
     if (this.hostId === hostId) {
       this.hostId = this.hosts.keys().next().value ?? null;
@@ -1361,6 +1509,7 @@ export class RemoteApp {
     this.el.app.className = `app tab-${this.tab}${chatOpen ? " chat-open" : ""}${this.el.app.classList.contains("kb") ? " kb" : ""}`;
     this.syncSheet(chatOpen ? host : null);
     this.renderStrip(host, chatOpen);
+    this.renderTray(chatOpen ? host : null);
     sync(this.el.header, chatOpen && host ? this.chatHeader(host) : this.hostHeader(host));
     this.renderMenu();
     this.placeBots(host);
@@ -1715,7 +1864,8 @@ export class RemoteApp {
     for (const mine of this.outgoing(host.pairing.hostId, this.botId!, chat)) {
       // Its buttons depend on the connection too. Built anew on a change, never morphed: a button kept in place would keep
       // the listener of the state before (a failed message's "Send again" would still cancel).
-      const sig = `${mine.state}/${mine.busy}/${host.state === "live"}/${mine.text}`;
+      const pictures = mine.pictures?.map((picture) => { const { thumb: _thumb, remove: _remove, retry: _retry, ...seen } = this.shotOf(picture, host, false); return seen; });
+      const sig = `${mine.state}/${mine.busy}/${host.state === "live"}/${host.features}/${JSON.stringify(pictures ?? null)}/${mine.text}`;
       nodes.push(kept(`\u0000out/${mine.key}`, sig, sig, () => this.outgoingView(mine, host)));
     }
     for (const id of [...this.drawn.keys()]) if (!used.has(id)) this.drawn.delete(id);
@@ -1739,9 +1889,9 @@ export class RemoteApp {
   private outgoing(hostId: string, botId: string, chat: RemoteChat | null): Outgoing[] {
     const items = this.deps.store.unconfirmed().filter((item) => item.hostId === hostId && item.botId === botId && item.op === "chat.send");
     const all: Outgoing[] = [
-      ...this.echoes.filter((echo) => echo.hostId === hostId && echo.botId === botId).map((echo) => ({ key: echo.key, text: echo.text, state: echo.state, busy: false, echo })),
+      ...this.echoes.filter((echo) => echo.hostId === hostId && echo.botId === botId).map((echo) => ({ key: echo.key, text: echo.text, pictures: echo.pictures, state: echo.state, busy: false, echo })),
       ...items.map((item) => ({
-        key: item.key, text: item.text, item, busy: this.inFlight.has(item.key),
+        key: item.key, text: item.text, pictures: item.pictures, item, busy: this.inFlight.has(item.key),
         state: item.queued ? "queued" as const : item.unknown ? "unknown" as const : this.inFlight.has(item.key) ? "sending" as const : "unconfirmed" as const,
       })),
     ];
@@ -1749,20 +1899,32 @@ export class RemoteApp {
     const claimed = new Set<string>();
     return all.filter((mine) => {
       const before = this.before.get(mine.key);
-      if (!before || mine.state === "failed" || mine.state === "queued") return true;
-      const line = chat?.lines.find((item) => item.role === "user" && item.text === mine.text && !before.has(item.id) && !claimed.has(item.id));
+      // A message with pictures is told by their names (made on this device, so no older line has them).
+      const stem = mine.pictures?.[0] ? stemOf(mine.pictures[0].name) : null;
+      if ((!before && !stem) || mine.state === "failed" || mine.state === "queued") return true;
+      const line = chat?.lines.find((item) => item.role === "user" && !claimed.has(item.id)
+        && (stem ? item.attachments?.some((attachment) => stemOf(attachment.name) === stem) : item.text === mine.text && !before!.has(item.id)));
       if (line) claimed.add(line.id);
       return !line;
     });
   }
 
   private outgoingView(mine: Outgoing, host: HostState): HTMLElement {
-    const words = { queued: T.queued, sending: T.sendingNote, sent: T.sendingNote, unconfirmed: T.unconfirmed, unknown: T.unknownReceipt, failed: `${T.failed}: ${mine.echo?.error ?? ""}` }[mine.state];
+    const open = mine.state === "queued" || mine.state === "sending";
+    const stuck = open && mine.pictures?.some((picture) => this.pictures.state(picture.id).error);
+    const unsupported = open && mine.pictures && host.state === "live" && host.features < FEATURE_PICTURES;
+    const sizes = mine.pictures?.map((picture) => ({ size: this.pictures.get(picture.id)?.size ?? 0, got: this.pictures.state(picture.id).received }));
+    const total = sizes?.reduce((sum, item) => sum + item.size, 0) ?? 0;
+    const uploading = mine.state === "queued" && host.state === "live" && total > 0 && mine.pictures!.some((picture) => !this.pictures.state(picture.id).done)
+      ? T.uploading(Math.floor(sizes!.reduce((sum, item) => sum + item.got, 0) / total * 20) * 5) : null;
+    const held = stuck ? T.pictureFailed : unsupported ? T.noPictures : uploading;
+    const words = held ?? { queued: T.queued, sending: T.sendingNote, sent: T.sendingNote, unconfirmed: T.unconfirmed, unknown: T.unknownReceipt, failed: `${T.failed}: ${mine.echo?.error ?? ""}` }[mine.state];
     const button = (label: string, icon: string, run: () => void, off = false) =>
       h("button", { class: "out-btn", title: label, "aria-label": label, disabled: off, onclick: run }, svg(icon, label));
     const item = mine.item;
     const live = host.state === "live";
     const actions: Child[] = [];
+    if (stuck) actions.push(button(T.retryPicture, ICON.again, () => this.pictures.retry(mine.pictures!.map((picture) => picture.id))));
     if (mine.state === "queued") actions.push(button(T.cancel, ICON.cross, () => { void this.cancel(item!); }));
     if (mine.state === "failed") {
       actions.push(button(T.retry, ICON.again, () => this.retryFailed(mine.echo!)),
@@ -1775,9 +1937,13 @@ export class RemoteApp {
     }
     const quiet = mine.state === "queued" || mine.state === "sending" || mine.state === "sent";
     return h("div", { class: `line role-user ${mine.state === "sent" ? "sent-line" : "pending"} ${mine.state}`, "data-out": mine.key },
-      h("div", { class: "bubble" }, h("div", { class: "text" }, ...inline(mine.text))),
-      h("div", { class: "out-state", title: words }, svg(mine.state === "failed" || mine.state === "unknown" ? ICON.alert : mine.state === "sent" ? ICON.check : ICON.clock, words),
-        mine.state === "queued" ? h("span", {}, T.sendWhenLive) : quiet ? null : h("span", {}, words), ...actions));
+      h("div", { class: "bubble" },
+        mine.pictures ? shots(mine.pictures.map((picture) => mine.state === "sent"
+          ? { key: picture.id, name: picture.name, thumb: this.pictures.thumbOf(picture.name) }
+          : this.shotOf(picture, host, false))) : null,
+        mine.text ? h("div", { class: "text" }, ...inline(mine.text)) : null),
+      h("div", { class: "out-state", title: words }, svg(stuck || unsupported || mine.state === "failed" || mine.state === "unknown" ? ICON.alert : mine.state === "sent" ? ICON.check : ICON.clock, words),
+        held ? h("span", {}, held) : mine.state === "queued" ? h("span", {}, T.sendWhenLive) : quiet ? null : h("span", {}, words), ...actions));
   }
 
   private dot(state: ConnState): HTMLElement { return h("span", { class: `dot ${state}`, title: T[state], "aria-label": T[state] }); }
@@ -1915,7 +2081,9 @@ export class RemoteApp {
     if (folded) return h("div", { class: `line role-relay folded${streaming}`, "data-line": line.id }, h("div", { class: "bubble" }, folded, line.cut ? h("div", { class: "cut" }, T.cut) : null));
     const hostId = this.hostId ?? "", botId = this.botId ?? "";
     const read = (id: string) => this.hosts.get(hostId)?.conn.call<RenderDoc>("render.get", { botId, id }) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } });
-    const body: Child[] = [...this.cards.lineBody(line, `${hostId}/${botId}`, read, shown), line.cut ? h("div", { class: "cut" }, T.cut) : null];
+    const attached = line.attachments?.length
+      ? shots(line.attachments.map((attachment, index) => ({ key: `${line.id}/${index}`, name: attachment.name, thumb: this.pictures.thumbOf(attachment.name) }))) : null;
+    const body: Child[] = [attached, ...this.cards.lineBody(line, `${hostId}/${botId}`, read, shown), line.cut ? h("div", { class: "cut" }, T.cut) : null];
     if (line.elsewhere) body.push(h("div", { class: "elsewhere" }, T.answerElsewhere));
     if (line.choices || line.questions) body.push(this.choiceCard(line, bot));
     // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
@@ -2057,7 +2225,8 @@ export class RemoteApp {
     return h("div", { class: "unconfirmed" }, ...items.map((item) => {
       const busy = this.inFlight.has(item.key);
       return h("div", { class: `unconfirmed-item${item.unknown ? " unknown" : ""}`, "data-key": item.key },
-        h("span", {}, `${item.unknown ? T.unknownReceipt : item.queued ? T.queued : T.unconfirmed}: ${item.text.slice(0, 60)}`),
+        h("span", {}, `${item.unknown ? T.unknownReceipt : item.queued ? T.queued : T.unconfirmed}: ${item.text.slice(0, 60)}`,
+          item.pictures ? h("span", { class: "unconfirmed-pictures" }, svg("M4 5h16v14H4zM4 16l5-5 5 5 2-2 4 4M15 9h.01", T.addPicture), String(item.pictures.length)) : null),
         h("button", { class: "check", disabled: !live || busy || this.checking.has(host.pairing.hostId), onclick: () => { void this.checkReceipts(host); } }, T.check),
         item.unknown && item.op === "chat.send" ? h("button", { class: "check", disabled: !live || busy, onclick: () => { void this.resendSame(host, item); } }, T.resendSame) : null,
         item.unknown ? h("button", { class: "check", disabled: busy, onclick: () => { void this.forget(item); } }, T.forget) : null);
