@@ -133,4 +133,28 @@ describe("app_routines kind=watch", () => {
     store.cronFile.create(["*/5 * * * * Queue: !./queue-ok.sh"]);
     expect((store.perform({ operation: "list" }) as any).routines.find((r: any) => r.id.startsWith("cron:"))).toMatchObject({ kind: "legacy_watch", command: "./queue-ok.sh" });
   });
+
+  it("a name with a colon is still saved as a check that runs; the other written forms stay; a retry is the same watch", () => {
+    const store = new ScheduledRoutineStore(join(tempDir("watch"), "scheduled-routines.json"));
+    const url = "curl -f http://host:8080/ok && ssh host:path true";
+    const forms: [task: string, command: string | undefined, saved: string][] = [
+      ["Eval: run 3", "./check.sh", "Eval - run 3: !./check.sh"],
+      ["訓練：B", "./check.sh", "訓練 - B: !./check.sh"],
+      ["09:00 job", "./check.sh", "09-00 job: !./check.sh"],
+      [":", "./check.sh", "Watch: !./check.sh"],
+      ["Disk:", "./check.sh", "Disk: !./check.sh"],
+      ["磁碟：", "./check.sh", "磁碟: !./check.sh"],
+      ["Disk: !./check.sh", undefined, "Disk: !./check.sh"],
+      ["Disk： !./check.sh", "ignored", "Disk： !./check.sh"],
+      ["Net: run", url, `Net - run: !${url}`],
+      [`Net: !${url}`, undefined, `Net: !${url}`],
+    ];
+    forms.forEach(([task, command, saved], index) => {
+      const create = { operation: "create", kind: "watch", cron: "*/10 * * * *", task, ...(command ? { command } : {}), request_id: `c${index}`, timezone: "UTC" };
+      const made = store.perform(create) as { id: string };
+      expect(made).toMatchObject({ kind: "watch", task: saved, command: watchCommand(saved) });
+      expect(store.perform(create)).toMatchObject({ id: made.id });
+    });
+    expect(store.load()).toHaveLength(forms.length);
+  });
 });
