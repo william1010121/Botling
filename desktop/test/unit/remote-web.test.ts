@@ -318,6 +318,77 @@ describe("remote v1 page: sending on a bad network", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("takes back only a message that still waits: one another tab sent meanwhile is not put back in the draft", async () => {
+    const { app, root, store, host } = mount();
+    app.openChat("B1");
+    await flush();
+    host().options.onState!("offline");
+    compose(root, "gone already");
+    await flush();
+    await store.markSent(store.unconfirmed()[0]!.key);
+    root.querySelector<HTMLButtonElement>(".out-state .out-btn")!.click();
+    await flush();
+    expect([store.unconfirmed().length, store.draft("H1", "B1")]).toEqual([1, ""]);
+  });
+
+  it("holds later messages behind one the host still works on, and after a day lets them go and leaves it to the user", async () => {
+    for (const [age, sent, unknown] of [[60_000, [], undefined], [25 * 60 * 60_000, ["next"], true]] as const) {
+      const { app, root, store, host } = mount(undefined, { now: () => 100 * 60 * 60_000 });
+      store.addUnconfirmed({ key: "k-pending-01", hostId: "H1", botId: "B1", op: "chat.send", text: "stuck", at: 100 * 60 * 60_000 - age });
+      host().auto = (op, args) => op === "receipt" ? { ok: true, result: { key: args.key, state: "pending" } } : defaultAuto(op);
+      app.openChat("B1");
+      await flush();
+      compose(root, "next");
+      for (let i = 0; i < 3; i++) await flush();
+      expect(host().ops("chat.send").map((item) => item.args.text)).toEqual(sent);
+      expect(store.unconfirmed()[0]!.unknown).toBe(unknown);
+      app.removeHost("H1");
+      document.body.replaceChildren();
+    }
+  });
+
+  it("enables a waiting message's buttons again when the connection is back", async () => {
+    const { app, root, store, host } = mount(undefined, { now: () => 100 * 60 * 60_000 });
+    store.addUnconfirmed({ key: "k-old-000001", hostId: "H1", botId: "B1", op: "chat.send", text: "old", at: 1, unknown: true });
+    app.openChat("B1");
+    await flush();
+    const state = (value: ConnState) => { app.hosts.get("H1")!.conn = host() as unknown as HostConnection; host().options.onState!(value); };
+    const resend = () => root.querySelector<HTMLButtonElement>(".out-state .out-btn")!.disabled;
+    state("offline");
+    await flush();
+    expect(resend()).toBe(true);
+    state("live");
+    await flush();
+    expect(resend()).toBe(false);
+  });
+
+  it("never leaves refused words where two taps send them twice: retry takes them out of the draft, sending the draft drops the bubble", async () => {
+    const { app, root, store, host } = mount();
+    app.openChat("B1");
+    await flush();
+    const composer = () => root.querySelector<HTMLTextAreaElement>(".composer-input")!;
+    const refuse = async (words: string) => {
+      compose(root, words);
+      await flush();
+      host().ops("chat.send").at(-1)!.answer({ ok: false, error: { code: "forbidden", message: "Refused." } });
+      for (let i = 0; i < 3; i++) await flush();
+    };
+    await refuse("alpha");
+    composer().value = ""; // the user clears it and writes another
+    store.setDraft("H1", "B1", "");
+    await refuse("beta");
+    composer().value = "beta\nalpha";
+    store.setDraft("H1", "B1", "beta\nalpha");
+    // The older bubble's retry: its words leave the draft wherever they stand.
+    root.querySelector<HTMLButtonElement>('.lines [data-out] .out-btn')!.click();
+    await flush();
+    expect([composer().value, host().ops("chat.send").at(-1)!.args.text]).toEqual(["beta", "alpha"]);
+    // Sending the other from the draft: its bubble goes.
+    root.querySelector<HTMLButtonElement>(".send")!.click();
+    await flush();
+    expect(root.querySelectorAll(".lines .failed")).toHaveLength(0);
+  });
+
   it("grows the watched reply in its own line, asks a newer host only for what changed, and shows a chat seen before at once", async () => {
     let lines: unknown[] = [{ h: "aaaaaaaaaaaa", id: "u1", role: "user", text: "go", time: "", state: "done", cut: false }, { h: "bbbbbbbbbbbb", id: "r1", role: "bot", text: "one ", time: "", state: "streaming", cut: false }];
     const { app, root, host } = mount(undefined, { frame: (run) => run(), auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines } } : defaultAuto(op) });

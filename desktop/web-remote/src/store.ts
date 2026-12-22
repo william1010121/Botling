@@ -8,7 +8,7 @@
 // Without Web Locks (an old browser) the lock covers one tab only: two tabs may then both apply one outcome (the notice
 // shows in both; a failed message's words are put back once, `RemoteApp.restore` skips words already there) or a late
 // "unknown" may mark an item another tab just settled (it stays listed until its receipt is checked again). Nothing is
-// twice because of it: a message sent again (app.ts `pump`, or the user's tap) always goes under the same key.
+// done twice because of it: a message sent again (app.ts `pump`, or the user's tap) always goes under the same key.
 import type { Pairing } from "./client";
 
 const PREFIX = "botling-remote.v1.";
@@ -130,12 +130,12 @@ export class PageStore {
 
   /**
    * Takes an unconfirmed action off and runs `then` with it, once across tabs; false when it was already gone (another
-   * tab or call settled it).
+   * tab or call settled it), or when `only` says no to it as stored now.
    */
-  settle(key: string, then: (item: Unconfirmed) => void = () => undefined): Promise<boolean> {
+  settle(key: string, then: (item: Unconfirmed) => void = () => undefined, only: (item: Unconfirmed) => boolean = () => true): Promise<boolean> {
     return this.lock(UNCONFIRMED + key, () => {
       const item = this.read<Unconfirmed>(UNCONFIRMED + key);
-      if (!item) return false;
+      if (!item || !only(item)) return false;
       this.storage.removeItem(UNCONFIRMED + key);
       then(item);
       return true;

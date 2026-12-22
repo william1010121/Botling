@@ -923,6 +923,8 @@ export class RemoteApp {
     composer.el.value = "";
     this.fit(composer.el);
     this.deps.store.setDraft(host.pairing.hostId, botId, "");
+    // Refused words sent again from the draft: their bubble goes, so its button cannot send them a second time.
+    this.echoes = this.echoes.filter((echo) => !(echo.state === "failed" && echo.hostId === host.pairing.hostId && echo.botId === botId && `\n${text}\n`.includes(`\n${echo.text}\n`)));
     this.enqueue(host, botId, text);
     this.toLatest();
   }
@@ -988,7 +990,12 @@ export class RemoteApp {
           const answer = await host.conn.call<Receipt>("receipt", { key: item.key });
           if (!answer.ok) { this.later(host, botId); return; }
           const state = answer.result.state;
-          if (state === "pending") { this.held.add(item.key); this.later(host, botId); continue; }
+          if (state === "pending") {
+            // Still pending after a day (an outcome that may never come): the user decides, and the ones after it go.
+            if (this.now() - item.at > SEND_AGE_MS) { await store.markUnknown(item.key); this.render(); }
+            else { this.held.add(item.key); this.later(host, botId); }
+            continue;
+          }
           if (state !== "unknown") { await this.settleAction(host, item.key, answer); continue; }
           // The host never had it: sent again, unless it is too old to be sure it was not forgotten.
           if (this.now() - item.at > SEND_AGE_MS) { await store.markUnknown(item.key); this.render(); continue; }
@@ -1012,7 +1019,9 @@ export class RemoteApp {
     this.echoes = this.echoes.filter((other) => other !== echo);
     const open = this.composer?.live && this.composer.hostId === echo.hostId && this.composer.botId === echo.botId ? this.composer : null;
     const draft = open ? open.el.value : this.deps.store.draft(echo.hostId, echo.botId);
-    const rest = draft === echo.text ? "" : draft.startsWith(`${echo.text}\n`) ? draft.slice(echo.text.length + 1) : draft;
+    const rest = without(draft, echo.text);
+    const held = open?.restores.indexOf(echo.text) ?? -1;
+    if (held >= 0) open!.restores.splice(held, 1);
     this.deps.store.setDraft(echo.hostId, echo.botId, rest);
     if (open) { open.el.value = rest; this.fit(open.el); }
     this.enqueue(host, echo.botId, echo.text);
@@ -1021,7 +1030,8 @@ export class RemoteApp {
   /** A message not yet sent is taken back into the draft. */
   private async cancel(item: Unconfirmed): Promise<void> {
     if (this.inFlight.has(item.key)) return;
-    await this.deps.store.settle(item.key, (taken) => this.restore(taken));
+    // Only while it still waits: another tab may have sent it since this bubble was drawn.
+    await this.deps.store.settle(item.key, (taken) => this.restore(taken), (stored) => stored.queued === true);
     this.render();
   }
 
@@ -1702,7 +1712,10 @@ export class RemoteApp {
           h("div", { class: "bubble typing", role: "status", "aria-label": T.writing }, h("span", { class: "dots" }, h("i"), h("i"), h("i"))))));
     }
     for (const mine of this.outgoing(host.pairing.hostId, this.botId!, chat)) {
-      nodes.push(kept(`\u0000out/${mine.key}`, `${mine.state}/${mine.busy}/${mine.text}`, "", () => this.outgoingView(mine, host)));
+      // Its buttons depend on the connection too. Built anew on a change, never morphed: a button kept in place would keep
+      // the listener of the state before (a failed message's "Send again" would still cancel).
+      const sig = `${mine.state}/${mine.busy}/${host.state === "live"}/${mine.text}`;
+      nodes.push(kept(`\u0000out/${mine.key}`, sig, sig, () => this.outgoingView(mine, host)));
     }
     for (const id of [...this.drawn.keys()]) if (!used.has(id)) this.drawn.delete(id);
     const look = faceKey(bot);
@@ -2069,6 +2082,13 @@ function filled<T>(items: Array<T & Same>, held: ReadonlyMap<string, unknown>, i
     out.push(whole);
   }
   return out;
+}
+
+/** A draft without these words, where they stand as whole lines (unchanged when they do not). */
+function without(draft: string, words: string): string {
+  const framed = `\n${draft}\n`;
+  const at = framed.indexOf(`\n${words}\n`);
+  return at < 0 ? draft : (framed.slice(0, at + 1) + framed.slice(at + words.length + 2)).slice(1, -1);
 }
 
 /** A bot's running workers. */
