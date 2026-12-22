@@ -51,7 +51,7 @@ export class Pictures {
     this.ready = this.disk.all().catch(() => [] as PictureRecord[]).then((stored) => {
       for (const record of stored) if (!this.records.has(record.id)) this.records.set(record.id, record);
       this.loaded = true;
-      this.deps.changed();
+      if (stored.length) this.deps.changed();
     });
   }
 

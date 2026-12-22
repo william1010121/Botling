@@ -72,7 +72,18 @@ afterEach(() => { document.body.replaceChildren(); });
 
 describe("pictures on the phone page", () => {
   it("uploads a chosen picture and sends a picture-only message once", async () => {
-    const { app, root, host, store, disk } = mount();
+    // Once the message is taken, the chat read shows its line: no words, the attachment by name.
+    let line: RemoteChat["lines"] = [];
+    const { app, root, host, store, disk } = mount(undefined, undefined, (scripted) => {
+      scripted.answer = (op, args) => {
+        if (op === "chat.read") return { ok: true, result: { ...chat, lines: line } };
+        if (op === "chat.send") {
+          const [sent] = args.uploads as Array<{ name: string }>;
+          line = [{ id: "u1", role: "user", text: "", time: "", state: "done", cut: false, attachments: [{ name: sent!.name, kind: "image" }] }];
+        }
+        return null;
+      };
+    });
     choose(root);
     await until(() => host.ops("upload.chunk").length === 1);
     expect(thumbs(root)).toBe(1);
@@ -80,7 +91,8 @@ describe("pictures on the phone page", () => {
     await until(() => host.ops("chat.send").length === 1 && store.unconfirmed().length === 0);
     expect(host.ops("chat.send")[0]).toMatchObject({ botId: "B1", text: "", uploads: [{ uploadId: host.ops("upload.begin")[0]!.uploadId }] });
     await until(() => disk.records.size === 0 && thumbs(root) === 0);
-    expect(root.querySelector(`[data-out] img`)).not.toBeNull();
+    // The host's line shows the thumbnail this page still knows, and the local bubble is gone.
+    await until(() => root.querySelector(`[data-line="u1"] img`) !== null && root.querySelector("[data-out]") === null);
   });
 
   it("keeps a picture and its waiting message over a reload, and sends it once", async () => {
