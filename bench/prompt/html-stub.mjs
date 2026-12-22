@@ -22,7 +22,7 @@ export function answer(tools, message) {
   if (method === "ping") return ok({});
   if (method === "tools/list") return ok({ tools });
   if (method === "tools/call" && params?.name === "html_preview") {
-    return text({ width: 728, contentHeight: 360, screenshotHeight: 360, states: [], console: [], pageErrors: [], blockedRequests: 0 });
+    return text({ preview: "pv-000000000001", width: 728, contentHeight: 360, screenshotHeight: 360, states: [], console: [], pageErrors: [], blockedRequests: 0 });
   }
   if (method === "tools/call" && params?.name === "html_render") {
     const ref = createHash("sha256").update(String(params.arguments?.requestId ?? "")).digest("hex").slice(0, 32);

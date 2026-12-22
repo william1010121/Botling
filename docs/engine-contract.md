@@ -52,7 +52,7 @@ Capabilities beyond the Core Contract are declared explicitly per engine, in one
 
 Codex keeps the dynamic tools set at `thread/start`. A coordinator can resume a thread with a compatible standard
 or pre-`app_read` stamp. Resuming preserves the existing inventory and stamp. A thread stamped with any other
-inventory (for example the project Workflow tools, removed on 2026-12-16, or one from before `app_archive_search`, added on 2026-12-18) is not resumed: a new coordinator thread
+inventory (for example the project Workflow tools, removed on 2026-12-16, one from before `app_archive_search`, added on 2026-12-18, or one from before `html_render` took `preview`, 2026-12-22) is not resumed: a new coordinator thread
 starts and the old thread id stays in `.previous-threads`. [check: codex.test.ts]
 
 ## 3. Adoption Rules

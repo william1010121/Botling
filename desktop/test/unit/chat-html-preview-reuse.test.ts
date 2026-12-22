@@ -7,6 +7,7 @@ import type { Bot } from "../../src/core/bot";
 import type { BotContext } from "../../src/core/bot/context";
 import { BotHead } from "../../src/core/bot/head";
 import { HtmlDrafts } from "../../src/core/bot/html-drafts";
+import { TurnControl } from "../../src/core/bot/turn-control";
 import type { AgentHead, BotOptions, Turn } from "../../src/core/bot/types";
 import { newId, toSwiftDate, type ChatRecord } from "../../src/core/store/records";
 import { tempDir } from "../helpers";
@@ -135,6 +136,17 @@ it("gives a background turn a code though it draws no draft", async () => {
 it("gives no code for a preview with page errors", async () => {
   drawn(300, ["boom"]);
   expect(await bot().preview({ html: chart("a") })).toBeUndefined();
+});
+
+it.each(["done", "stopped", "failed"] as const)("lets go of the previews when the turn ends %s", async status => {
+  drawn();
+  const { host, preview } = bot();
+  const code = (await preview({ html: chart("a") }))!;
+  const turn = host.turn!;
+  Object.assign(turn, { resolve: vi.fn() });
+  expect(turn.drafts!.kept(code)).toBeDefined();
+  new TurnControl(host, fake<BotContext>({})).settle(turn, status);
+  expect(turn.drafts!.kept(code)).toBeUndefined();
 });
 
 it("keeps a bounded number of previews, and none after the turn's end", () => {

@@ -97,11 +97,12 @@ export class BotHead {
         const started = drafts.start();
         const output = await previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", live, workspace);
         if (live()) {
-          const code = drafts.keep(args, { ...output.metadata, document: output.document });
+          const shot = { ...output.metadata, document: output.document };
+          const code = drafts.keep(args, shot);
           if (code) output.metadata.preview = code;
+          // claude's own turn shows nothing until it ends, and may end with nothing for the user: no draft to come and go.
+          if (turn.origin !== "background" && drafts.preview(turn.messageId, args, started, shot)) this.host.emitSteps(turn);
         }
-        // claude's own turn shows nothing until it ends, and may end with nothing for the user: no draft to come and go.
-        if (live() && turn.origin !== "background" && drafts.preview(turn.messageId, args, started, { ...output.metadata, document: output.document })) this.host.emitSteps(turn);
         return output;
       }
       const refs = turn.record?.htmlRenders ?? [];

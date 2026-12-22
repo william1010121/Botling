@@ -465,7 +465,6 @@ export class HeadEvents {
     if (this.unbegun?.turn === turn) this.clearUnbegun();
     if (!turn.open) return;
     turn.open = false;
-    turn.drafts?.forget();
     if (this.turn === turn) this.turns.close();
     this.clearCodexRetry();
     if (turn.origin === "tidy") {
