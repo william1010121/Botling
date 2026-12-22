@@ -69,10 +69,10 @@ it("shows a report's file in its folder (.md and .html, spaces and Chinese, a re
   running.push(core);
 
   const openedPane = vi.fn();
-  const context = {
+  const context = Object.assign({} as MainCommandContext, {
     core: { call: (cmd: Command) => core.call(cmd as never) }, openedResults: [] as string[],
     browserFor: () => ({ open: openedPane, openFile: openedPane }),
-  } as Partial<MainCommandContext> as MainCommandContext;
+  });
   const { handlers } = linkCommands(context);
 
   const store = new WorkspaceStore(async (): Promise<ResultOf<"chat.snapshot">> => ({
