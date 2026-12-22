@@ -172,7 +172,7 @@ summary::-webkit-details-marker { display: none; }
 .waiting-bot { font-size: 12px; color: var(--muted); }
 .waiting-where { font-size: 12px; color: var(--faint); }
 .waiting-item.away .waiting-text { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; font-size: 14px; }
-.text code, .relay-full code, .waiting-text code, .doing code, .sheet-q code { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--chip); padding: 1px 5px; border-radius: 5px; white-space: pre-wrap; }
+.text code, .waiting-text code, .doing code, .sheet-q code { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--chip); padding: 1px 5px; border-radius: 5px; white-space: pre-wrap; }
 .text strong, .waiting-text strong, .doing strong, .sheet-q strong { font-weight: 600; color: var(--text); }
 /* A bot's Markdown (markdown.ts), as the desktop's (Web/src/chat/01-page-and-messages.css `.markdown`), but code and
    wide tables scroll inside their own box instead of wrapping: the page never scrolls sideways. */
@@ -206,7 +206,6 @@ summary::-webkit-details-marker { display: none; }
 .md-cell { min-width: 9em; }
 .md .md-center { text-align: center; }
 .md .md-right { text-align: right; }
-.relay-full.md { white-space: normal; }
 
 /* ---------- The bot list (= the desktop's left column) ---------- */
 .search { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--chip); color: var(--faint); }

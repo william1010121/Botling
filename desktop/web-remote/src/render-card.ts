@@ -114,13 +114,13 @@ export class RenderCards {
 
   /** The line's text and charts, in place; just the text (one `.text`) for a line without charts. */
   lineBody(line: RenderLine, chatKey: string, read: ReadRender, shown: ReadonlySet<string> = new Set(), away = false): HTMLElement[] {
-    // A bot's words (a worker's note too) are Markdown; the user's own and the app's notices are kept as written.
-    const words = (text: string) => textEl(text, line.role === "bot" || line.role === "relay", line.state === "streaming");
+    // A bot's words are Markdown. The user's own, the app's notices and relay notes (as on the desktop) stay as written.
+    const words = (text: string) => textEl(text, line.role === "bot", line.state === "streaming");
     if (!line.renders?.length) return [words(line.text)];
     const parts = placeRenders(line);
     return parts.map((part, index) => {
       // Only the last part of a line can still be half written.
-      if ("text" in part) return index === parts.length - 1 ? words(part.text) : textEl(part.text, line.role === "bot" || line.role === "relay", false);
+      if ("text" in part) return index === parts.length - 1 ? words(part.text) : textEl(part.text, line.role === "bot", false);
       // A kept chat with no connection: a place holder (chart documents are never kept), not a card that would wait.
       if (away && !this.kept.has(`${chatKey}/${part.ref.id}`)) {
         const place = document.createElement("div");

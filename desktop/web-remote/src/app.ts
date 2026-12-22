@@ -52,7 +52,7 @@ import { actionKey, parsePairLink } from "./client";
 import { ChatHistory, edgeSwipe, type Nav } from "./back";
 import { h, morph, svg, sync, type Child } from "./dom";
 import { face } from "./face";
-import { inline, markdown, plain } from "./markdown";
+import { inline, plain } from "./markdown";
 import { typed } from "./typed";
 import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
 import { rowTime } from "./list";
@@ -2219,7 +2219,7 @@ export class RemoteApp {
     if (words.length <= 240 && rows.length <= 3) return null;
     const preview = Array.from(rows[0]!).slice(0, 160).join("").trimEnd();
     const key = `note/${this.lineKey(line.id)}`;
-    const full = h("div", { class: "relay-full md" }, ...markdown(line.text));
+    const full = h("div", { class: "relay-full" }, line.text);
     const label = h("span", {});
     const toggle = h("button", { class: "relay-toggle", onclick: () => { this.folds.set(key, !this.folds.get(key)); show(); } }, label, svg(ICON.down, T.showFull));
     const show = () => {
@@ -2231,7 +2231,7 @@ export class RemoteApp {
     };
     show();
     return h("div", { class: "relay-note" }, h("div", { class: "relay-title" }, header[1]!),
-      h("div", { class: "relay-preview" }, plain(preview) + (preview.length < words.length ? "…" : "")), toggle, full);
+      h("div", { class: "relay-preview" }, preview + (preview.length < words.length ? "…" : "")), toggle, full);
   }
 
   /** A chat line's options (or question group), as the desktop's choice card: a tap picks, Send sends. */

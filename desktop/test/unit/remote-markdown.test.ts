@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // A bot's Markdown on the Remote v1 page (web-remote/src/markdown.ts): the blocks and inline marks a reply uses, built as
 // nodes (reply text is never parsed as HTML), only http(s) links open, half-written and malformed text never throws and
-// long hostile input is read in linear time. In the chat: bot and worker lines are formatted, the user's own words are
-// not, a growing reply keeps the blocks already there, and one-line previews carry no block symbols.
+// long hostile input is read in linear time. In the chat: bot lines are formatted, the user's own words and relay notes
+// are not, a growing reply keeps the blocks already there, and one-line previews carry no block symbols.
 import { afterEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -105,7 +105,8 @@ describe("remote page markdown: inline", () => {
   });
 
   it("does not lose or reorder words around crossed marks", () => {
-    expect(words(inline("*a [b* c](https://example.com) d")).textContent).toBe("a b c d");
+    const linked = words(inline("*a [b* c](https://example.com) d"));
+    expect([linked.textContent, linked.querySelector("a")!.textContent]).toEqual(["*a b* c d", "b* c"]);
     expect(words(inline("**a [b** c](https://example.com)")).textContent).toBe("a [b c](https://example.com)");
     expect(words(inline("[a **b](https://example.com) c**")).textContent).toBe("a **b c**");
     expect(words(inline("*a **b* c** ] [ ![")).textContent!.replace(/\*/g, "")).toBe("a b c ] [ ![");
@@ -144,7 +145,8 @@ describe("remote page markdown: half-written and hostile text", () => {
   });
 
   it("reads long hostile input quickly and nests no deeper than its cap", () => {
-    const n = 20_000;
+    // (jsdom moves many nodes in quadratic time, so this size stays modest; a browser does not.)
+    const n = 5_000;
     const inputs = ["*a ".repeat(n), "a* ".repeat(n), "**a _b ".repeat(n) + "c_ d** ".repeat(n), "[".repeat(n), "[a](".repeat(n), "![a](<".repeat(n), "[a](b \"".repeat(n),
       "<http://".repeat(n), "`".repeat(n), "` ``".repeat(n), "$a ".repeat(n), "$$a ".repeat(n), "> ".repeat(n), "- ".repeat(n), Array.from({ length: 2000 }, (_, i) => `${" ".repeat(i)}- x`).join("\n"),
       "|".repeat(n), `|a|\n|-|\n${"|b|\n".repeat(n / 4)}`, `${"#".repeat(n)} x`, `# ${"#".repeat(n)}x`, `- ${" ".repeat(n)}`, "a\n".repeat(n), "~~a ".repeat(n)];
@@ -167,8 +169,8 @@ describe("remote page markdown: on the page", () => {
   const cards = () => new RenderCards(() => null);
   const read = () => new Promise<never>(() => undefined);
 
-  it("formats a bot's and a worker's lines, keeps the user's and a notice as written", () => {
-    for (const [role, formatted] of [["bot", true], ["relay", true], ["user", false], ["notice", false], ["error", false]] as const) {
+  it("formats a bot's lines, keeps the user's, a notice and a relay note as written", () => {
+    for (const [role, formatted] of [["bot", true], ["relay", false], ["user", false], ["notice", false], ["error", false]] as const) {
       const [el] = cards().lineBody({ text: "- a **b** *c*", role }, "k", read);
       expect(el!.querySelector("li") !== null).toBe(formatted);
       expect(el!.textContent).toBe(formatted ? "a b c" : "- a b *c*");

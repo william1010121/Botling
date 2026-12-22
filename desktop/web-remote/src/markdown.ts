@@ -396,6 +396,7 @@ export function inline(text: string, links = true): Node[] {
     for (const stack of openers.values()) while (stack.length && stack.at(-1)!.at >= from) stack.pop();
   };
   const bracketAt: number[] = [];
+  const lastLink = text.lastIndexOf("](");
   const autolink = /<(https?:\/\/[^\s<>]{1,2048})>/iy;
 
   for (let i = 0; i < text.length;) {
@@ -490,6 +491,8 @@ export function inline(text: string, links = true): Node[] {
       const usable = char !== "~" || length === 2;
       while (usable && run.close && run.length > 0 && stack.length) {
         const opener = stack.at(-1)!;
+        // A link binds tighter: marks do not reach across a "[" that may still become one.
+        if (lastLink > i && bracketAt.length && bracketAt.at(-1)! > opener.at) break;
         const use = char === "~" ? 2 : Math.min(opener.length, run.length) >= 2 ? 2 : 1;
         flush();
         const element = el(char === "~" ? "del" : use === 2 ? "strong" : "em");
