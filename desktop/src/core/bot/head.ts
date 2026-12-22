@@ -28,6 +28,7 @@ import type { HotSettings } from "../agent/hot-settings";
 import type { Bot } from "../bot";
 import { isBotTool, WORKER_DEFAULT_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
 import { APP_SETTINGS_TOOL } from "../app-tools/app-settings";
+import { APP_RESTART_BOT_TOOL } from "../app-tools/restart-bot";
 import type { BotContext } from "./context";
 import type { Engine, Heads } from "../heads";
 import { CACHE_TTL_MS, WARM_WINDOW_MS, type Outage } from "../network-resume";
@@ -122,7 +123,7 @@ export class BotHead {
     if (isTabTool(name) && (this.head !== head || this.hasChangedTabTools())) {
       throw new Error("The tab tool inventory changed. Start another turn after the bot reloads it.");
     }
-    if (name === APP_SETTINGS_TOOL && this.head !== head) throw new Error("app_settings requires the active coordinator head.");
+    if ((name === APP_SETTINGS_TOOL || name === APP_RESTART_BOT_TOOL) && this.head !== head) throw new Error(`${name} requires the active coordinator head.`);
     if (name === WORKER_DEFAULT_TOOL && (this.head !== head || this.turn?.origin === "tidy")) {
       throw new Error("Project default worker requires the active coordinator head outside a tidy turn.");
     }

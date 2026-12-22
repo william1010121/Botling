@@ -39,6 +39,7 @@ function setup(optionsExtra: object = {}) {
     get activated() { return state.activated; },
     agentPort: () => ({ port: true }),
     bot: vi.fn(),
+    bots: new Map(),
     agentWiring: () => ({ wiring: true }),
     agyWorkerPrompt: () => "agy",
     botInfo: () => ({}),
@@ -50,6 +51,7 @@ function setup(optionsExtra: object = {}) {
     developerProject: () => (state.developer ? { id: state.developer } : null) as never,
     settingsNow: () => ({ view: true }) as never,
     changeSetting: vi.fn(() => ({ changed: true }) as never),
+    handle: vi.fn(),
     event: calls.event,
     ledger: { record: vi.fn() },
     log: calls.log,
@@ -154,8 +156,8 @@ describe("CoreBotOptions on BotOptionsHost", () => {
     expect(call(options, "tabToolStamp")).toBeUndefined();
     state.developer = "P1";
     expect(port.allowed()).toBe(true);
-    expect((call(options, "tabTools") as { name: string }[]).map((tool) => tool.name)).toEqual(["app_settings"]);
-    expect(call(options, "tabToolStamp")).toBe("+app_settings");
+    expect((call(options, "tabTools") as { name: string }[]).map((tool) => tool.name)).toEqual(["app_settings", "app_restart_bot"]);
+    expect(call(options, "tabToolStamp")).toBe("+app_settings+app_restart_bot");
     expect(port.view()).toEqual({ view: true });
     expect(port.change({ key: "appTheme", value: "light" })).toEqual({ changed: true });
     state.developer = "P2";

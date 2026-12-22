@@ -42,7 +42,7 @@
     },
     "file-size": {
       "bytes|desktop/builtin-plugins/botling.tickets/src/store.ts": 45242,
-      "bytes|desktop/src/core/bot/workers.ts": 56034,
+      "bytes|desktop/src/core/bot/workers.ts": 56188,
       "bytes|desktop/src/core/plugins/index.ts": 50103,
       "bytes|desktop/src/core/plugins/registry.ts": 46560,
       "bytes|desktop/src/core/worker-core/core.ts": 57865,
