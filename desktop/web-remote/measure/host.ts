@@ -1,0 +1,60 @@
+// The host side for measure.mjs: a real botlingd (out/server/main.cjs, fake engine, a temp data folder), the host
+// agent's daemon link, gateway and relay link, and the relay serving the freshly built page. Fixture data only.
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { DEFAULT_CONFIG } from "../../../relay/src/config";
+import { startRelay } from "../../../relay/src/server";
+import { MemoryFeStorage, type Dial } from "../../src/fe-link";
+import { unixDial } from "../../src/fe-link/unix-dial";
+import { DaemonLink } from "../../src/remote/daemon-port";
+import { DeviceStore, encodePairLink, initHost, roomOfKey, sha256hex } from "../../src/remote/devices";
+import { RemoteGateway } from "../../src/remote/gateway";
+import { HostLink } from "../../src/remote/host-link";
+import { Journal } from "../../src/remote/journal";
+import { BotlingdProcess, mainBotOf, testRoot } from "../../test/botlingd-harness";
+
+export async function startHost(pageDir: string) {
+  const root = testRoot("phone-measure");
+  const daemon = new BotlingdProcess(join(root, "data"));
+  await daemon.ready();
+  const botId = mainBotOf(join(root, "data"));
+  const stateDir = join(root, "remote");
+  const made = initHost(stateDir, { hostName: "fixture-mac", relay: "ws://127.0.0.1:1/ws" });
+  const relay = await startRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.roomKey)], staticDir: pageDir });
+  const config = { ...made, relay: `ws://127.0.0.1:${relay.port}/ws` };
+  /** When each "wordN" of a streaming reply first reached the agent from botlingd. */
+  const words = new Map<number, number>();
+  const dial: Dial = (handlers) => unixDial({ path: daemon.socket })({
+    ...handlers,
+    frame: (frame) => {
+      const text = typeof frame === "string" ? frame : new TextDecoder().decode(frame);
+      if (text.includes('"live"')) for (const match of text.matchAll(/word(\d+)/g)) { const n = Number(match[1]); if (!words.has(n)) words.set(n, Date.now()); }
+      handlers.frame(frame);
+    },
+  });
+  const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial, token: () => daemon.token });
+  const devices = new DeviceStore(stateDir);
+  const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(stateDir), daemon: port });
+  port.start();
+  for (let i = 0; i < 600 && port.state() !== "live"; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  const link = new HostLink({ config, devices, gateway });
+  link.start();
+  await link.whenReady();
+  /** A device of the harness's own, to fill the chat. */
+  const offer = devices.createOffer({ bots: "*", project: null });
+  const own = devices.completePairing(sha256hex(offer.secret), "harness", "harness-token")!;
+  let keys = 0;
+  const call = (op: string, args: unknown) => gateway.call(own.id, op, args);
+  return {
+    botId, words, call,
+    send: (text: string) => call("chat.send", { botId, text, key: `harness-key-${++keys}` }),
+    /** The fragment a new page pairs with. */
+    pairFragment(): string {
+      const { secret } = devices.createOffer({ bots: "*", project: null });
+      link.syncAllow();
+      return `#pair=${encodePairLink({ v: 1, relayRoom: roomOfKey(config.roomKey), hostId: config.hostId, hostName: config.hostName, secret })}`;
+    },
+    relayPort: relay.port,
+    async close() { link.stop(); await port.close(); await relay.close(); await daemon.stop("SIGKILL"); rmSync(root, { recursive: true, force: true }); },
+  };
+}
