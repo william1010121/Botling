@@ -183,7 +183,7 @@ export class BotRoutines {
       lastRun: lastCheck, lastResult: !lastCheck ? null : wait.result === "broken" || wait.result === "failed" ? "failed" : "ok",
       wait: {
         command: clip(watchCommand(job.task) ?? "", 2_000) ?? "", state: waitState(wait), until: lastTime(fromSwiftDateMs(wait.until)) ?? "", lastCheck,
-        ...(typeof wait.worker === "string" ? { worker: clip(wait.worker, 1_000) ?? "" } : {}), ...(typeof wait.handover === "string" ? { handover: clip(wait.handover, 1_000) ?? "" } : {}),
+        ...(wait.worker ? { worker: clip(wait.worker, 1_000) ?? "" } : {}), ...(wait.handover ? { handover: clip(wait.handover, 1_000) ?? "" } : {}),
       },
     };
   }

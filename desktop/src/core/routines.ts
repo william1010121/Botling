@@ -27,6 +27,7 @@ import { fromSwiftDate, toSwiftDate } from "./store/records";
 import type { RoutineWait } from "./routine-wait";
 import { watchCommand } from "./routine-watch";
 import { parseCronFields, type CronFields } from "../contract/cron";
+import { z } from "zod";
 
 // ------------------------------------------------------------------------------------------------
 // Time in a zone
@@ -507,7 +508,7 @@ function valid(job: unknown): job is ScheduledRoutine {
     && (j.creatorEngine === undefined || isEngine(j.creatorEngine))
     && typeof j.timezone === "string" && isTimeZone(j.timezone)
     && ["pending", "paused", "claimed", "fired", "cancelled"].includes(j.state as string)
-    && (j.wait === undefined || (j.kind === "recurring" && !!j.wait && typeof j.wait === "object" && Number.isFinite((j.wait as Record<string, unknown>).until)))
+    && (j.wait === undefined || (j.kind === "recurring" && Number.isFinite((j.wait as { until?: unknown } | null)?.until)))
     && date("createdAt", true) && date("baseline", true) && date("lastClaim") && date("dispatchedAt") && date("at")
     && (j.kind === "once" ? j.at !== undefined && j.cron === undefined : j.kind === "recurring" && j.at === undefined && typeof j.cron === "string" && CronSchedule.parse(j.cron) !== null);
 }
@@ -623,9 +624,11 @@ export class ScheduledRoutineStore {
       let task = (typeof args.task === "string" ? args.task : "").trim();
       if (!task || task.includes("\n") || task.includes("\r")) throw new RoutineError("task must be a nonempty one-line instruction, optionally 'Name: instruction' or 'Name: @file'.");
       let wait: RoutineWait | undefined;
+      const command = typeof args.command === "string" ? args.command.trim() : "";
       if (args.kind === "wait") {
-        const command = typeof args.command === "string" ? args.command.trim() : "";
-        if (!watchCommand(task) && (!command || command.includes("\n") || command.includes("\r"))) throw new RoutineError("wait requires command, a one-line check script the app runs in this bot's folder; task is the wait's name.");
+        if (!watchCommand(task) && (!command || /[\r\n]/.test(command))) {
+          throw new RoutineError("wait requires command, a one-line check script the app runs in this bot's folder; task is the wait's name.");
+        }
         if (args.cron === undefined || args.at !== undefined) throw new RoutineError("wait requires cron (how often to check) with five valid fields and no at; the deadline is until.");
         const until = parseAt(args.until, true, "until", "wait requires until, the deadline, as an ISO-8601 timestamp with Z or an explicit UTC offset.")!;
         const worker = oneLine(args.worker, "worker");
@@ -637,7 +640,6 @@ export class ScheduledRoutineStore {
       }
       if (args.kind === "watch") {
         // A watch: the app runs `command` on the cron schedule and wakes the bot only when it fails. Saved as recurring "Name: !command".
-        const command = typeof args.command === "string" ? args.command.trim() : "";
         if (!watchCommand(task) && (!command || command.includes("\n") || command.includes("\r"))) throw new RoutineError("watch requires command, a one-line shell command the app runs in this bot's folder; task is the watch's name.");
         if (args.cron === undefined || args.at !== undefined) throw new RoutineError("watch requires cron with five valid fields (minute hour day month weekday) and no at.");
         if (!watchCommand(task)) task = `${task.replace(/[:：]\s*$/, "")}: !${command}`;
@@ -658,14 +660,18 @@ export class ScheduledRoutineStore {
         const existing = jobs.find((job) => job.requestID === request);
         if (existing) {
           const sameAt = existing.at === undefined ? at === undefined : at !== undefined && Math.abs(existing.at - toSwiftDate(at)) < 1e-6;
-          const sameWait = wait === undefined ? existing.wait === undefined : existing.wait !== undefined && Math.abs(existing.wait.until - wait.until) < 1e-3 && existing.wait.worker === wait.worker && existing.wait.handover === wait.handover;
+          const was = existing.wait;
+          const sameWait = wait === undefined || was === undefined ? wait === was
+            : Math.abs(was.until - wait.until) < 1e-3 && was.worker === wait.worker && was.handover === wait.handover;
           if (existing.task !== task || existing.kind !== kind || !sameAt || !sameWait || existing.cron !== cron || (args.timezone !== undefined && existing.timezone !== zone)) {
             throw new RoutineError("request_id already belongs to a different schedule. List routines; use a new request_id for new work.");
           }
           return routinePayload(existing, now);
         }
         if (at !== undefined && at <= now) throw new RoutineError("at must be in the future. Supply ISO-8601 with an explicit UTC offset, e.g. 2026-10-25T09:00:00+08:00.");
-        if (wait && fromSwiftDate(wait.until) <= now) throw new RoutineError("until must be in the future. Supply the deadline as ISO-8601 with an explicit UTC offset, e.g. 2026-10-25T09:00:00+08:00.");
+        if (wait && fromSwiftDate(wait.until) <= now) {
+          throw new RoutineError("until must be in the future. Supply the deadline as ISO-8601 with an explicit UTC offset, e.g. 2026-10-25T09:00:00+08:00.");
+        }
         const job: ScheduledRoutine = {
           id: randomUUID().toLowerCase(), kind, task, ...(at !== undefined ? { at: toSwiftDate(at) } : {}), ...(cron !== undefined ? { cron } : {}),
           ...(this.creatorEngine ? { creatorEngine: this.creatorEngine } : {}),
@@ -715,12 +721,14 @@ function parseAt(value: unknown, required: boolean, name = "at", missing = "once
   return ms;
 }
 
+const OneLine = z.string().trim().max(1_000).regex(/^[^\r\n]*$/);
+
 /** An optional one-line string argument (a task_id, a file path). */
 function oneLine(value: unknown, name: string): string | undefined {
   if (value === undefined || value === null) return undefined;
-  const text = typeof value === "string" ? value.trim() : null;
-  if (text === null || /[\r\n]/.test(text) || text.length > 1_000) throw new RoutineError(`${name} must be a short one-line string.`);
-  return text || undefined;
+  const text = OneLine.safeParse(value);
+  if (!text.success) throw new RoutineError(`${name} must be a short one-line string.`);
+  return text.data || undefined;
 }
 
 // ------------------------------------------------------------------------------------------------

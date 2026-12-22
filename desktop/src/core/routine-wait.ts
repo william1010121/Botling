@@ -73,7 +73,8 @@ export function waitPrompt(name: string, command: string, wait: RoutineWait, why
     : `check broken: the check itself could not run ${WAIT_BROKEN_LIMIT} times in a row (${exit}); this does not mean the job failed`;
   const next = why === "broken"
     ? `The routine keeps checking until ${until}: find out why the check cannot run (for example a dropped ssh) and fix it.`
-    : "The routine has ended. Collect the result with a fresh worker given the hand-over file and the earlier report; use app_send_message to the original worker only while it is still inside its cache window (past it the app refuses).";
+    : "The routine has ended. Collect the result with a fresh worker given the hand-over file and the earlier report; "
+      + "use app_send_message to the original worker only while it is still inside its cache window (past it the app refuses).";
   const refs = `${wait.worker ? `Worker task_id: ${wait.worker}\n` : ""}${wait.handover ? `Hand-over file: ${wait.handover}\n` : ""}`;
   return waitAlert(name, headline, command) + `Output (tail):\n${tail || "(none)"}\n${refs}${next})`;
 }
