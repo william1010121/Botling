@@ -107,6 +107,13 @@ export function withFileLock<T>(file: string, body: () => T, { timeoutMs = 5_000
       const owner: LockOwner = { pid: process.pid, boot: BOOT_ID, at: Date.now() };
       writeFileSync(fd, JSON.stringify(owner));
       fsyncSync(fd);
+    } catch (error) {
+      // Never held: remove it, so the next caller does not wait for this record to go stale.
+      try {
+        const opened = fstatSync(fd), named = lstatSync(lock);
+        if (opened.dev === named.dev && opened.ino === named.ino) unlinkSync(lock);
+      } catch (removeError) { ignore("file-lock: remove after failure", removeError); }
+      throw error;
     } finally {
       closeSync(fd);
     }

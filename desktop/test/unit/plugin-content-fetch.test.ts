@@ -304,6 +304,31 @@ describe("M5-08b: plugin API content.fetch(ref)", () => {
     expect(readdirSync(resolve(h.storageDir, "content"))).toEqual([]);
   });
 
+  it("3c. a copy whose write stops partway -> the write error, the earlier copy kept, no partial file", async () => {
+    const h = await createHarness();
+    cleanups.push(h.cleanup);
+    const file = join(h.root, "partial.pdf");
+    const data = makeBytes("partial", 4096);
+    writeFileSync(file, data);
+    const { id, entry } = await postLine(h.serviceA, STREAM_LOCAL, BOT_LOCAL, "l3c", file);
+    const ref = { owner: SERVER_A, id, entry };
+    const fetched = await h.api.content.fetch(ref);
+    const probe = await open(file, "r");
+    const handles = Object.getPrototypeOf(probe) as FileHandle;
+    await probe.close();
+    const spy = vi.spyOn(handles, "writeFile").mockImplementationOnce(async function (this: FileHandle, bytes: unknown) {
+      await this.write(bytes as Buffer, 0, 100);
+      throw new Error("disk full");
+    } as never);
+    try {
+      await expect(h.api.content.fetch(ref)).rejects.toThrow("disk full");
+    } finally {
+      spy.mockRestore();
+    }
+    expectSameBytes(readFileSync(fetched), data);
+    expect(readdirSync(resolve(h.storageDir, "content"))).toEqual([id]);
+  });
+
   it("4. over 500 MiB (fake the size) -> exact refusal", async () => {
     const h = await createHarness();
     cleanups.push(h.cleanup);

@@ -178,4 +178,60 @@ describe("short writes", () => {
     expect(readFileSync(target, "utf8")).toBe("committed");
     expect(readdirSync(dir)).toEqual(["settings.json"]);
   });
+
+  // Each writer with a good file in place, stopped partway through its next write.
+  const stopPartway = (failure: Error) => {
+    const write = fs.writeFileSync;
+    vi.spyOn(fs, "writeFileSync").mockImplementationOnce((fd, text) => {
+      write(fd, String(text).slice(0, 4));
+      throw failure;
+    });
+  };
+
+  it("shell storage keeps the old file and leaves no temp file when a write stops partway", () => {
+    const dir = tempDir("durable-partial-shell");
+    const storage = new DesktopShellStorage(dir);
+    storage.save("plugin", JSON.stringify({ key: "old" }));
+    const before = readdirSync(dir, { recursive: true });
+    const failure = new Error("disk full");
+    stopPartway(failure);
+    expect(() => storage.save("plugin", JSON.stringify({ key: "new" }))).toThrow(failure);
+    expect(storage.load("plugin")).toBe(JSON.stringify({ key: "old" }));
+    expect(readdirSync(dir, { recursive: true })).toEqual(before);
+  });
+
+  it("the server token file keeps the old token when a write stops partway", () => {
+    const file = join(tempDir("durable-partial-token"), "botlingd.token");
+    const token = writeToken(file);
+    const failure = new Error("disk full");
+    stopPartway(failure);
+    expect(() => writeToken(file)).toThrow(failure);
+    expect(readFileSync(file, "utf8")).toBe(token);
+  });
+
+  it.each(["writeFileSync", "fsyncSync"] as const)("a lock whose record fails at %s is removed, so the next caller gets it at once", (boundary) => {
+    const dir = tempDir("durable-partial-lock");
+    const store = join(dir, "jobs.json");
+    const failure = new Error("disk full");
+    if (boundary === "writeFileSync") stopPartway(failure);
+    else vi.spyOn(fs, "fsyncSync").mockImplementationOnce(() => { throw failure; });
+    const body = vi.fn(() => 1);
+    expect(() => withFileLock(store, body)).toThrow(failure);
+    expect(body).not.toHaveBeenCalled();
+    expect(readdirSync(dir)).toEqual([]);
+    expect(withFileLock(store, body, { timeoutMs: 0 })).toBe(1);
+  });
+
+  it("a failed lock record never removes a lock another process put in its place", () => {
+    const store = join(tempDir("durable-taken-lock"), "jobs.json");
+    const other = JSON.stringify({ pid: process.pid, boot: "someone-else", at: Date.now() });
+    const failure = new Error("disk full");
+    vi.spyOn(fs, "fsyncSync").mockImplementationOnce(() => {
+      fs.renameSync(`${store}.lock`, `${store}.moved`);
+      fs.writeFileSync(`${store}.lock`, other);
+      throw failure;
+    });
+    expect(() => withFileLock(store, () => 1)).toThrow(failure);
+    expect(readFileSync(`${store}.lock`, "utf8")).toBe(other);
+  });
 });

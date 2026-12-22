@@ -86,6 +86,25 @@ it("a split writes every chunk of a steps file whole, in order, when a write tak
   expect(lines.map(line => JSON.parse(line).step.id)).toEqual(steps.map(item => item.id));
 });
 
+it.each([["the only chunk", 2], ["a full chunk", 80]])("a split whose write of %s stops partway leaves the old file alone, and the next load splits it whole", (_, count) => {
+  const dir = folder("subagent-partial-write"), file = join(dir, "subagents.json");
+  const steps = Array.from({ length: count }, (_step, i) => step(`s${i}`, { output: "x".repeat(20_000) }));
+  const old = JSON.stringify([{ id: "a", description: "Alpha", prompt: "", status: "completed", background: false, startedAt: 1, steps }]);
+  writeFileSync(file, old);
+  const failure = new Error("disk full");
+  const write = fs.writeFileSync;
+  vi.spyOn(fs, "writeFileSync").mockImplementationOnce((fd, text) => { write(fd, String(text).slice(0, 4)); throw failure; });
+
+  expect(() => new SubagentStore(dir).load()).toThrow(failure);
+  expect(readFileSync(file, "utf8")).toBe(old);
+  const store = new SubagentStore(dir);
+  expect(existsSync(store.pathFor("a"))).toBe(false);
+
+  store.load();
+  const lines = readFileSync(store.pathFor("a"), "utf8").trimEnd().split("\n");
+  expect(lines.map(line => JSON.parse(line).step.id)).toEqual(steps.map(item => item.id));
+});
+
 it("migrates a bare array (pre-journal format) and finishes a split that crashed after its index was complete", () => {
   const dir = folder(), file = join(dir, "subagents.json");
   writeFileSync(file, JSON.stringify(oldRows()));
