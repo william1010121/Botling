@@ -3,6 +3,6 @@
   "short_name": "Botling",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0E0E10",
-  "theme_color": "#0E0E10"
+  "background_color": "#0D1120",
+  "theme_color": "#0D1120"
 }

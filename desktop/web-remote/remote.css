@@ -4,31 +4,36 @@
    row (the host button, or an open chat's head), one scrolling pane. Wide (≥ 900 px): the bot list on the
    left, the chat right. */
 :root {
-  --ground: #0E0E10; --side: #141417; --bubble: #1B1B1F; --user-bubble: #2B2B31; --notice: #16161A; --selected: #26262C;
-  --hover: #1F1F24; --line: #232327; --text: #EDEDF0; --muted: #A0A0A8; --faint: #8E8E96; --chip: #2A2A31; --blue: #4C8DFF;
-  --link: #8DB5FF; --green: #4CC38A; --orange: #F2A64A; --orange-line: #6B4A1F; --orange-text: #F7C27F; --error: #FF8A80;
-  --code: #111114; --border: #2E2E35; --raised: #2C2C33; --claude: #D97757; --codex: #6E9BFF; --agy: #8B7CF6;
-  --popover: #1F1F24; --strong-line: #3A3A42; --active: #2B3B5C; --accent-bg: #1E2A44; --accent-line: #2F4F8F;
-  --card: #232328; --card-line: #303037; --waiting-bg: #2A2116; --done-bg: #15291F; --soft-text: #C8C8CE;
+  --ground: #0D1120; --side: #111627; --bubble: #171D31; --user-bubble: #2A3560; --notice: #131929; --selected: #222A46;
+  --hover: #1A2036; --line: #252C44; --text: #E8ECF8; --muted: #A5AECC; --faint: #949EC0; --chip: #1F2640; --blue: #8AA4FF;
+  --link: #8AA4FF; --green: #56CF9C; --orange: #F7AC52; --orange-line: #8A6A38; --orange-text: #FFC978; --error: #FF9092;
+  --code: #0A0E1B; --border: #303956; --raised: #232B47; --claude: #D97757; --codex: #6E9BFF; --agy: #8B7CF6;
+  --popover: #1B2238; --strong-line: #3E486D; --active: #27325C; --accent-bg: #222D57; --accent-line: #6A82D8;
+  --card: #171D31; --card-line: #2A3250; --waiting-bg: #3A2D1C; --done-bg: #132B28; --soft-text: #C5CCE4;
   --control-h: 32px; --control-radius: 10px;
   --shade: 1;
-  --on-orange: #1A1206;
+  --on-orange: #1F1404; --on-blue: #0D1120;
   color-scheme: dark;
 }
-/* Web/src/tokens.css's light theme. */
+/* The light half of the same family (the page's own, no longer Web/src/tokens.css's; docs/remote-v1.md "Colours"). */
 @media (prefers-color-scheme: light) {
   :root {
-    --ground: #F5F5F7; --side: #EDEDF0; --bubble: #FFFFFF; --user-bubble: #E9E9EE; --notice: #F0F0F3; --selected: #E2E2E8;
-    --hover: #EAEAEE; --line: #E3E3E8; --text: #1C1C1F; --muted: #5F5F68; --faint: #7A7A83; --chip: #EEEEF2; --blue: #2F6FE0;
-    --link: #2F6FE0; --green: #1E8A55; --orange: #B26A00; --orange-line: #E8C79A; --orange-text: #9A5B00; --error: #D0342C;
-    --code: #F2F2F5; --border: #DADADF; --raised: #FFFFFF; --claude: #C2603F; --codex: #3D6FE0; --agy: #8B7CF6;
-    --popover: #FFFFFF; --strong-line: #CFCFD6; --active: #DCE7FB; --accent-bg: #EAF1FF; --accent-line: #B9CEF5;
-    --card: #FFFFFF; --card-line: #DADADF; --waiting-bg: #FFF4E2; --done-bg: #E3F4EA; --soft-text: #3F3F46;
+    --ground: #F3F5FD; --side: #EAEDF9; --bubble: #FFFFFF; --user-bubble: #DAE1FF; --notice: #F7F8FE; --selected: #E0E5F8;
+    --hover: #EAEDF9; --line: #DDE2F3; --text: #161A2E; --muted: #4A5272; --faint: #596182; --chip: #E7EAF8; --blue: #3F55D4;
+    --link: #354AC4; --green: #126B45; --orange: #C46500; --orange-line: #A9772C; --orange-text: #854700; --error: #BC2634;
+    --code: #EEF0FB; --border: #D0D6EE; --raised: #E9ECFA; --claude: #C2603F; --codex: #3D6FE0; --agy: #8B7CF6;
+    --popover: #FFFFFF; --strong-line: #C0C7E6; --active: #DBE2FF; --accent-bg: #E7EBFF; --accent-line: #5F76DA;
+    --card: #FFFFFF; --card-line: #D7DCF1; --waiting-bg: #FFEFD4; --done-bg: #DFF3EA; --soft-text: #323956;
     --shade: .35;
-    --on-orange: #fff;
+    --on-orange: #1C0E00; --on-blue: #fff;
     color-scheme: light;
   }
 }
+/* Words on the accent. A button's selector is one step stronger than its own rule further down, whose white it replaces
+   (bot/phone-allow's approval button). */
+button.approval-btn.main:not(:disabled) { color: var(--on-blue); }
+/* A field's hint, not the browser's own grey. */
+::placeholder { color: var(--faint); opacity: 1; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--ground); color: var(--text); }
@@ -77,7 +82,7 @@ button:disabled { cursor: default; }
 .dot.connecting, .dot.working, .dot.running { background: var(--blue); }
 .dot.offline { background: var(--orange); }
 .dot.revoked, .dot.failed { background: var(--error); }
-.badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--blue); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; flex: none; }
+.badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--blue); color: var(--on-blue); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; flex: none; }
 /* Waiting on you: the desktop's orange badge (renderer styles `.badge.waiting`); blue stays for unread. */
 .badge.waiting { background: var(--orange); color: var(--on-orange); }
 .pill { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; font-weight: 600; white-space: nowrap; flex: none; }
@@ -122,7 +127,7 @@ summary::-webkit-details-marker { display: none; }
 .menu-pair .pair-title { display: none; }
 .pair-title { font-weight: 600; }
 .pair-name, .pair-paste { height: 36px; border-radius: 9px; border: 1px solid var(--line); background: var(--ground); padding: 0 10px; min-width: 0; }
-.pair-btn { height: 36px; border-radius: 9px; background: var(--blue); color: #fff; text-align: center; font-weight: 600; }
+.pair-btn { height: 36px; border-radius: 9px; background: var(--blue); color: var(--on-blue); text-align: center; font-weight: 600; }
 
 /* ---------- A question's choices (in the chat) ---------- */
 .choices { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
@@ -138,7 +143,7 @@ summary::-webkit-details-marker { display: none; }
 .question { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
 .q { font-size: 13px; color: var(--muted); }
 .ask-foot { display: flex; align-items: center; gap: 8px; margin-top: 4px; min-height: var(--control-h); }
-.answer { height: var(--control-h); padding: 0 16px; border-radius: var(--control-radius); background: var(--blue); color: #fff; font-weight: 600; flex: none; }
+.answer { height: var(--control-h); padding: 0 16px; border-radius: var(--control-radius); background: var(--blue); color: var(--on-blue); font-weight: 600; flex: none; }
 .answer:disabled { background: var(--raised); color: var(--faint); }
 .sent { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--green); }
 .sent .icon { width: 14px; height: 14px; }
@@ -161,7 +166,7 @@ summary::-webkit-details-marker { display: none; }
 .md li.md-task { list-style: none; position: relative; }
 .md-check { position: absolute; left: -19px; top: .36em; width: 13px; height: 13px; border: 1.5px solid var(--faint); border-radius: 4px; }
 .md-check[data-checked="true"] { background: var(--blue); border-color: var(--blue); }
-.md-check[data-checked="true"]::after { content: ""; position: absolute; left: 3px; top: 0; width: 3px; height: 7px; border: solid #fff; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.md-check[data-checked="true"]::after { content: ""; position: absolute; left: 3px; top: 0; width: 3px; height: 7px; border: solid var(--on-blue); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 /* A question on a card or the sheet: its blocks close together, a heading in the card's own size. */
 :is(.q, .sheet-q).md > * { margin-bottom: 4px; }
 :is(.q, .sheet-q).md > :last-child { margin-bottom: 0; }
@@ -313,7 +318,7 @@ summary::-webkit-details-marker { display: none; }
 .unconfirmed-pictures .icon { width: 13px; height: 13px; }
 .composer.offline { border-color: var(--orange); }
 .composer-input { flex: 1; min-height: 24px; max-height: 160px; resize: none; border: 0; outline: 0; background: none; padding: 4px 0; overflow-y: hidden; }
-.send { width: var(--control-h); height: var(--control-h); border-radius: 50%; background: var(--text); color: var(--ground); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.send { width: var(--control-h); height: var(--control-h); border-radius: 50%; background: var(--blue); color: var(--on-blue); display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .send .icon { width: 16px; height: 16px; }
 
 /* A message of this device on its way: a line of its own with a small state under it. */

@@ -434,7 +434,7 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   if a redraw took that line away; leaving the page clears it. Known limits: the keyboard's viewport change still pulls a
   chat near its end during a touch, and a fling after the finger lifts is not told apart from rest.
 - **The phone's screens** (2026-12-22, mock `.bot/artifacts/phone-t3/mock.html`). Dark or light as the phone is set
-  (`Web/src/tokens.css`'s colours; a chart gets the dark variables only on a dark phone).
+  (the page's own palette, see Colours; a chart gets the same palette as its theme variables).
   - Bot rows have two lines: name and time; then the waiting question, else what it is doing (and its running workers'
     count), else what stopped it, else its last sentence. Waiting count, else unread, at the right.
   - Chat head: back, face, name, one state dot; a "≡ N" pill when questions wait. Above the composer the work strip, as
@@ -473,6 +473,17 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
 - Chat text, the notes for the computer and a bot's "doing" show `` `code` `` and `**bold**` (code first, one line each), built as
   text nodes and elements, never parsed as HTML; other Markdown (lists, tables, images) stays as written.
 
+## Colours
+
+The page has its own palette, "night sky blue" (the user's pick, 2026-12-23): blue-tinted dark, or a blue-tinted
+near-white, with a blue-violet accent and orange for what needs the user. It knowingly departs from UI-02 ("copy
+`Web/src/tokens.css`") for this page only; the Mac app keeps its colours. The variables are the two blocks at the top of
+`web-remote/remote.css`; `src/render-card.ts` repeats them as the charts' theme variables, and `index.html`'s
+`theme-color` and the manifest repeat the ground (the manifest holds one colour, the dark one). A change goes to all of
+them. Body text is at least 7:1 on its surfaces, muted and faint text and the words on filled buttons and badges at
+least 4.5:1, and the borders and marks that carry meaning at least 3:1; a plain option's or field's outline is quieter.
+Bot faces and engine marks keep their own colours.
+
 ## The page's charts
 
 - A bot line names the charts the bot drew for it (`renders`: id, title, the height it asked for). The page puts each
@@ -485,7 +496,7 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   inline styles and scripts, so the relay serves `card.html` under its own policy (`sandbox allow-scripts;
   default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; …;
   frame-ancestors 'self'`). The frame says it is ready, the page sends that frame's window the chart's document
-  (with the desktop's dark theme variables, for a dark phone, right after the chart's base style), and card.html writes it in, once, only
+  (with the page's theme variables, dark and light, right after the chart's base style), and card.html writes it in, once, only
   from its parent. As on the desktop the chart's own script reports its height (from an opaque origin, from that
   frame only; at most 4096 px); until then the frame is the height the bot asked for (240 px when it asked none).
   A chat at its end stays at its end when a chart grows (iOS has no scroll anchoring), unless a finger is on it.
