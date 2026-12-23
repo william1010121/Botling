@@ -141,8 +141,10 @@ export class BotTickets {
       const cards = ticketBoard(folder), filed = new Set(cards.flatMap(card => card.messages.map(message => message.reply)));
       const text = new Map(this.replies().map(record => [record.id, firstLine(record.text)]));
       return {
-        tickets: brief(cards).map((row, i) => ({ ...row, replies: cards[i]!.messages.map(message => ({ reply: message.reply, at: message.at.slice(0, 16), starts: text.get(message.reply) ?? "" })) })),
-        unfiled: this.replies().filter(record => !filed.has(record.id)).slice(-UNFILED).map(record => ({ reply: record.id, at: swiftDateISO(record.date).slice(0, 16), starts: firstLine(record.text) })),
+        tickets: brief(cards).map((row, i) => ({ ...row,
+          replies: cards[i]!.messages.map(message => ({ reply: message.reply, at: message.at.slice(0, 16), starts: text.get(message.reply) ?? "" })) })),
+        unfiled: this.replies().filter(record => !filed.has(record.id)).slice(-UNFILED)
+          .map(record => ({ reply: record.id, at: swiftDateISO(record.date).slice(0, 16), starts: firstLine(record.text) })),
       };
     }
     if (args.action === "change") {

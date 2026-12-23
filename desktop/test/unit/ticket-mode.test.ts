@@ -7,10 +7,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { fileReply, reorganise, ticketBoard, undoReorganise } from "../../plugin-sdk/tickets/chat";
 import { createTicket, listTickets } from "../../plugin-sdk/tickets/store";
 import { Command } from "../../src/contract";
+import type { Bot } from "../../src/core/bot";
+import { ticketsOf } from "../../src/core/bot/tickets";
 import { parseReply } from "../../src/core/reply";
 import { Layout } from "../../src/core/store/workspace";
 import { CoreHarness, MAIN } from "../core-harness";
 import { tempDir, until } from "../helpers";
+import { foreign } from "../helpers/typed-fakes";
 
 const BOT = "bot-a";
 const file = (folder: string, reply: string, title: string, more: Partial<Parameters<typeof fileReply>[1]> = {}) =>
@@ -82,8 +85,8 @@ describe("the research tickets' files", () => {
     const folder = tempDir("ticket-mode");
     mkdirSync(join(folder, ".bot"));
     // The one-file format kept the same fields a ticket had before one ticket was one report.
-    const { questions: _q, sections: _s, answer: _a, solvedAt: _x, ...old } = ticket;
-    writeFileSync(join(folder, ".bot", "tickets.json"), JSON.stringify({ version: 1, tickets: [{ ...old, state: "待處理", reviews: [] }] }));
+    const { questions: _q, sections: _s, answer: _a, solvedAt: _x, origin: _o, ...old } = ticket;
+    writeFileSync(join(folder, ".bot", "tickets.json"), JSON.stringify({ version: 1, tickets: [{ ...old, state: "規劃中", reviews: [] }] }));
     const titles = () => ticketBoard(folder).map(row => row.id);
     expect(titles()).toEqual(["T-01"]);
     expect(await file(folder, "r1", "New one")).toBe("T-02");
@@ -94,7 +97,8 @@ describe("the research tickets' files", () => {
 describe("reorganising", () => {
   it("absorbs several tickets into one new one that keeps their replies, conclusions and numbers; one undo restores all", async () => {
     const folder = await three();
-    const before = board(folder), files = ["T-01", "T-02", "T-03"].map(id => read(folder, `${id}/ticket.json`) + read(folder, `${id}/chat.json`));
+    const stored = () => ["T-01/ticket.json", "T-01/chat.json", "T-02/ticket.json", "T-02/chat.json", "T-03/ticket.json"].map(path => read(folder, path));
+    const before = board(folder), files = stored();
     await reorganise(folder, [{ op: "merge", from: ["T-01", "T-02", "T-03"], into: "new", title: "Looks", conclusion: "One theme." }]);
     expect(board(folder)).toEqual([{ id: "T-04", title: "Looks", state: "open", conclusion: "One theme.", parent: null, aliases: ["T-01", "T-02", "T-03"] }]);
     const [card] = ticketBoard(folder);
@@ -107,8 +111,9 @@ describe("reorganising", () => {
     await undoReorganise(folder);
     expect(board(folder).slice(0, 3).map(row => row.id)).toEqual(["T-01", "T-02", "T-03"]);
     expect(board(folder)).toEqual(before);
-    expect(["T-01", "T-02", "T-03"].map(id => read(folder, `${id}/ticket.json`) + read(folder, `${id}/chat.json`))).toEqual(files);
-    // The reply filed since is not lost.
+    expect(stored()).toEqual(files);
+    // The reply filed since is not lost: it is on the last ticket brought back.
+    expect(repliesOf(folder, "T-03")).toEqual(["r3", "r4"]);
     expect(ticketBoard(folder).flatMap(row => row.messages.map(message => message.reply)).sort()).toEqual(["r1", "r2", "r3", "r4"]);
   });
 
@@ -143,6 +148,24 @@ describe("reorganising", () => {
     await expect(reorganise(folder, [{ op: "set", id: "T-09", title: "X" }])).rejects.toThrow("no ticket");
     expect(board(folder)).toEqual(before);
     await expect(undoReorganise(folder)).rejects.toThrow("no reorganisation");
+  });
+});
+
+describe("the app_tickets tool", () => {
+  it("lists, changes with replies on no ticket yet, undoes and exports the chat, for the bot itself only", async () => {
+    const folder = tempDir("ticket-mode");
+    const records = [{ id: "u1", role: "user", text: "Which theme?", date: 0 }, { id: "r1", role: "bot", text: "Dark.", date: 1 }];
+    const tool = ticketsOf(foreign<Bot>({
+      id: BOT, profile: { folder }, records, settings: { markTicketUsed() {} }, log() {}, updated() {},
+    }));
+    expect(await tool.tool({ action: "list" }, "coordinator")).toMatchObject({ tickets: [], unfiled: [{ reply: "r1", starts: "Dark." }] });
+    await tool.tool({ action: "change", ops: [{ op: "create", ref: "a", title: "Theme" }, { op: "move", messages: ["r1"], to: "a" }] }, "coordinator");
+    expect(repliesOf(folder, "T-01")).toEqual(["r1"]);
+    const { files } = await tool.tool({ action: "export", ids: ["T-01"] }, "coordinator") as { files: string[] };
+    expect(readFileSync(files[0]!, "utf8")).toContain("Which theme?");
+    await tool.tool({ action: "undo" }, "coordinator");
+    expect(ticketBoard(folder)).toEqual([]);
+    await expect(tool.tool({ action: "list" }, "worker")).rejects.toThrow();
   });
 });
 
@@ -188,8 +211,8 @@ describe("through the core", () => {
     expect(card).toMatchObject({ id: "T-01", title: "Dark mode", state: "done", conclusion: "Yes." });
     expect(card!.messages).toHaveLength(1);
     const chat = await core.chat();
-    const said = JSON.stringify(chat);
-    expect(said).toContain(card!.messages[0]!.reply);
-    expect(said).not.toContain("<ticket");
+    const said = (chat.messages as { id: string; role: string; text: string }[]).filter(message => message.role === "bot");
+    expect(said.map(message => message.text)).toEqual(["Off.", "On."]);
+    expect(card!.messages[0]!.reply).toBe(said[1]!.id);
   });
 });
