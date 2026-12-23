@@ -674,7 +674,11 @@ describe("remote v1 on a real botlingd", () => {
     await observer.sub(stream);
     await until(() => observer.logIdOf(stream), { what: "the bot stream" });
     observer.cmd({ origin: "observer", originEpoch: observer.originEpoch, target: stream, n: 1 }, { type: "bot.configure", botId, slidesMode: true }, observer.logIdOf(stream)!);
-    await readOnNotices(notices, from, botId, async () => ((await graphic())?.slides ? true : null), "slides switched on the computer");
+    const switched = await observer.wait((m): m is MessageOf<"cmd.result"> => m.t === "cmd.result" && m.slot.target === stream, "the computer's switch");
+    expect(switched.outcome, JSON.stringify(switched.outcome)).toMatchObject({ kind: "applied" });
+    // The notice names the bot (its stream) or the whole list (`srv:` mirrors it): the page reads its list for either.
+    await until(() => notices.slice(from).some((bots) => bots === null || bots.includes(botId)), { timeout: 60_000, what: "a change notice after the computer's switch" });
+    await until(async () => (await graphic())?.slides === true, { timeout: 30_000, what: "the list with slides on" });
     expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
   }, 120_000);
 
@@ -766,6 +770,7 @@ describe("remote v1 on a real botlingd", () => {
     closers.push(() => conn.stop());
     conn.start();
     await until(() => conn.connState === "live", { timeout: 10_000, what: "device live" });
+    expect([conn.prefs, conn.graphic]).toEqual([true, true]);
     expect(await conn.call("chat.read", { botId: MAIN })).toMatchObject({ ok: true });
 
     // A change in the followed chat: the agent asks botlingd which bots the device sees, and the session ends under it.

@@ -74,14 +74,13 @@ async function until(check: () => unknown, what = "condition"): Promise<void> {
 /** The app on B1's chat, its list read. */
 async function open(options: Parameters<typeof mount>[0] = {}) {
   const world = mount(options);
-  await world.app.start();
   await until(() => world.el(".bot"), "the list");
-  world.el(".bot").click();
+  world.app.openChat("B1");
   await until(() => world.el(".composer-input"), "the chat");
   return world;
 }
 
-afterEach(() => { for (const app of apps.splice(0)) app.stop(); document.body.replaceChildren(); });
+afterEach(() => { for (const app of apps.splice(0)) app.pause(); document.body.replaceChildren(); });
 
 describe("remote v1 page: visual replies", () => {
   it("uses the Mac's words and icons", () => {
