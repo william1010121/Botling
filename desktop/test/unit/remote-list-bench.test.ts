@@ -1,4 +1,4 @@
-// Measurement only (bench/phone-list/README.md), skipped unless BOTLING_LIST_BENCH=1: a core with data shaped like a
+// Measurement only (bench/phone-list/README.md), skipped unless LIST_BENCH=1: a core with data shaped like a
 // busy real host, and what one bot list read of it costs. Prints sizes, counts and times only.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { Session } from "node:inspector";
@@ -61,7 +61,7 @@ async function profile(run: () => void): Promise<Array<[string, number]>> {
   return [...by].sort((a, b) => b[1] - a[1]).slice(0, 25);
 }
 
-describe.skipIf(process.env.BOTLING_LIST_BENCH !== "1")("bot list bench", () => {
+describe.skipIf(process.env.LIST_BENCH !== "1")("bot list bench", () => {
   let core: Core | undefined;
   afterAll(async () => { await core?.shutdown(); });
 
