@@ -25,7 +25,7 @@ import type { ModelDiscovery } from "../contract/model-discovery";
 import { FeLink, systemClock, type Dial, type FeLinkEvent, type FeStorage, type OutboxItem } from "../fe-link";
 import {
   BATCH_ENTRIES_LIMIT, Entry, ENTRY_KINDS, EntryHash, Hlc, LogId, ProtocolEntryEvent, Seq, Slot, slotKey, StreamId,
-  type Message, type Target, WELCOME_UPLOADS, WELCOME_CHAT_SEARCH,
+  type Message, type Target, WELCOME_BOTS_ONLY, WELCOME_CHAT_SEARCH, WELCOME_UPLOADS,
 } from "../protocol";
 import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
 import { PREFS_LIFE_MS, type PrefsCommand, type PrefsPort } from "./prefs";
@@ -67,6 +67,11 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   private readonly waiters = new Map<string, (outcome: Final) => void>();
   private readonly followed: string[] = [];
   private componentsStamp: string | undefined;
+  /** One in-flight `bots()` read shared by concurrent callers; cleared when any change arrives so no caller sees a pre-change read. */
+  private botsInflight: Promise<BotView[]> | null = null;
+  /** Monotonic sequence for `bots()` reads so an invalidated older read finishing late cannot roll back newer components. */
+  private botsSeq = 0;
+  private appliedBotsSeq = 0;
   /** The component library's templates as the last `chat.snapshot` that carried them gave them. */
   private templates = new Map<string, string>();
   /** The library's size hints by component (about.md's `Sizes:`), kept as the templates are. */
@@ -160,6 +165,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.botsInflight = null;
     if (this.noticeTimer) clearTimeout(this.noticeTimer);
     await this.link.close();
   }
@@ -191,16 +197,30 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     return live && !live.stale ? { turnId: live.view.turnId, seg: live.view.seg, text: live.view.text } : null;
   }
 
-  async bots(): Promise<BotView[]> {
-    const answer = await this.read({ type: "chat.snapshot", ...(this.componentsStamp ? { haveComponents: this.componentsStamp } : {}) }) as
-      { bots: BotView[]; componentsStamp?: string; components?: Record<string, { template?: unknown; sizes?: unknown }>; componentsUnchanged?: boolean };
-    // Kept with the stamp: an answer that says "unchanged" carries none. Own names only, in a Map (CS-01).
-    if (!answer.componentsUnchanged && answer.components) {
-      this.templates = new Map(Object.entries(answer.components).flatMap(([name, info]) => typeof info?.template === "string" ? [[name, info.template] as const] : []));
-      this.sizes = new Map(Object.entries(answer.components).flatMap(([name, info]) => Array.isArray(info?.sizes)
-        ? [[name, info.sizes.filter((size): size is string => typeof size === "string" && /^[1-9]x[1-9]$/.test(size)).slice(0, 16)] as const] : []));
+  bots(): Promise<BotView[]> {
+    if (this.botsInflight) return this.botsInflight;
+    const pending = this.botsInflight = this.readBots();
+    const clear = () => { if (this.botsInflight === pending) this.botsInflight = null; };
+    pending.then(clear, clear);
+    return pending;
+  }
+
+  private async readBots(): Promise<BotView[]> {
+    const seq = ++this.botsSeq;
+    const have = this.componentsStamp ? { haveComponents: this.componentsStamp } : {};
+    type BotsAnswer = { bots: BotView[]; componentsStamp?: string; components?: Record<string, { template?: unknown; sizes?: unknown }>; componentsUnchanged?: boolean };
+    const light = this.link.views?.[WELCOME_BOTS_ONLY] === 1 ? { botsOnly: true as const } : {};
+    const answer = await this.read({ type: "chat.snapshot", ...light, ...have }) as BotsAnswer;
+    if (seq > this.appliedBotsSeq) {
+      this.appliedBotsSeq = seq;
+      // Kept with the stamp: an answer that says "unchanged" carries none. Own names only, in a Map (CS-01).
+      if (!answer.componentsUnchanged && answer.components) {
+        this.templates = new Map(Object.entries(answer.components).flatMap(([name, info]) => typeof info?.template === "string" ? [[name, info.template] as const] : []));
+        this.sizes = new Map(Object.entries(answer.components).flatMap(([name, info]) => Array.isArray(info?.sizes)
+          ? [[name, info.sizes.filter((size): size is string => typeof size === "string" && /^[1-9]x[1-9]$/.test(size)).slice(0, 16)] as const] : []));
+      }
+      if (answer.componentsStamp) this.componentsStamp = answer.componentsStamp;
     }
-    if (answer.componentsStamp) this.componentsStamp = answer.componentsStamp;
     return answer.bots;
   }
 
@@ -339,6 +359,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   /** botlingd's own `chat.read`: the bot's unread count goes to 0 (the same value again changes nothing). */
   async markRead(botId: string): Promise<void> {
     await this.read({ type: "chat.read", botId });
+    this.botsInflight = null;
   }
 
   async botSettings(botId: string): Promise<BotSettingsView> {
@@ -495,6 +516,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     const stream = event.type === "entries" ? event.stream : event.type === "snap" ? event.snap.stream : event.type === "reset" ? event.reset.stream
       : event.type === "live" ? event.stream : null;
     if (!stream) return;
+    if (stream.startsWith("bot:") || stream.startsWith("srv:")) this.botsInflight = null;
     if (stream.startsWith("bot:")) this.notice([stream.slice(4)]);
     else if (stream.startsWith("srv:")) this.notice(null);
   }
