@@ -2528,7 +2528,7 @@ describe("remote v1 page: tool approvals", () => {
   it("says on the bot's row what waits, opens at its card, and keeps the lock only for what is for the computer", async () => {
     const ask = { here: 1, messageId: "a1", tool: "Bash", text: "rm -rf build" };
     const { app, root } = mount(new MemoryKeyValue(), { auto: answers([card], { ask }) });
-    await flush();
+    await app.loadHost(app.hosts.get("H1")!);
     const row = root.querySelector("[data-bot='B1']")!;
     expect(row.querySelector(".preview")!.textContent).toBe("Bash rm -rf build");
     expect(row.querySelector(".badge.waiting")!.textContent).toBe("1");

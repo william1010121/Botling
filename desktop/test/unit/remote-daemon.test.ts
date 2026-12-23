@@ -403,7 +403,7 @@ describe("remote v1 on a real botlingd", () => {
     await mac.connect(daemon.socket, daemon.token);
     closers.push(() => mac.close());
     const deny = lost.approval!.buttons.findIndex((button) => button.action === "deny");
-    mac.send({ ...frame, slot: { ...frame.slot, deviceId: mac.deviceId, originEpoch: mac.originEpoch, n: 1 }, floor: 1, cmd: { ...frame.cmd, index: deny } } as never);
+    mac.send({ ...frame, slot: { ...frame.slot, origin: mac.deviceId, originEpoch: mac.originEpoch, n: 1 }, floor: 1, cmd: { ...frame.cmd, index: deny } } as never);
     await said(third.gateway, "Denied: ");
     net.keep = false;
     net.send!(net.held!);

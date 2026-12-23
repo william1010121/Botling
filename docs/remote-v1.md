@@ -306,7 +306,7 @@ during one; no connection was opened again because of an upload.
 - On opening, the kept list shows at once, and a kept chat as soon as it is opened, under the thin status row with the
   time of the content; the host's answers replace them (`have` with the kept hashes), and kept content never replaces
   anything the host has said since the page opened. Until then nothing kept can be acted on: no stop button, waiting
-  cards and choices disabled, no question sheet. Writing a message still works (it waits for the connection).
+  cards and choices disabled, no own-words field. Writing a message still works (it waits for the connection).
 - **Deleted:** removing the pairing on the phone; the host saying `revoked`, or the relay refusing the token (the rule
   above: at least three refusals over at least 10 s, each on a connection that was answered; a lost network or an offline
   host never counts, and a relay that has a host's room but not yet its allow list, as right after a redeployment or
