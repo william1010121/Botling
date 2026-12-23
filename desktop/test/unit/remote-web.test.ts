@@ -2060,6 +2060,39 @@ describe("remote v1 page: charts (html_render)", () => {
     expect(asked().at(-1)).toBe(ids[3]);
   });
 
+  const charts = (count: number) => ({ id: "r1", role: "bot", text: "", time: "", state: "done", cut: false,
+    renders: Array.from({ length: count }, (_, i) => ({ id: String(i + 1).repeat(64), title: "Chart", height: 100 })) });
+
+  it("does not read a chart still waiting when its chat was closed", async () => {
+    const line = charts(4);
+    const { app, root, host } = await open([line]);
+    for (const { id } of line.renders) FakeObserver.near(card(root, id));
+    expect(host().ops("render.get")).toHaveLength(2);
+    app.closeChat();
+    for (const call of host().ops("render.get")) call.answer({ ok: true, result: { botId: "B1", id: call.args.id, html: DOC } });
+    await flush();
+    await flush();
+    expect(host().ops("render.get")).toHaveLength(2);
+  });
+
+  it("counts the reads out per computer: one computer's unanswered charts do not hold another's", async () => {
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    const line = charts(3);
+    const h2: Pairing = { ...pairing, hostId: "H2", hostName: "Laptop", room: "q".repeat(43) };
+    const { app, root, hosts } = mount(undefined, { pairings: [pairing, h2], auto: () => (op) => op === "chat.read"
+      ? { ok: true, result: { botId: "B1", more: false, running: null, lines: [line] } } : op === "render.get" ? null : defaultAuto(op) });
+    const near = async (hostId: string) => {
+      app.selectHost(hostId);
+      app.openChat("B1");
+      await flush();
+      for (const { id } of line.renders) FakeObserver.near(card(root, id));
+    };
+    await near("H1");
+    expect(hosts.get("H1")!.ops("render.get")).toHaveLength(2);
+    await near("H2");
+    expect(hosts.get("H2")!.ops("render.get")).toHaveLength(2);
+  });
+
   it("puts a chart frame in the page only once it is sandboxed (its sandbox set before its src and before it is inserted)", async () => {
     const { root, host } = await open();
     const inserted: Array<[string | null, string | null]> = [];
