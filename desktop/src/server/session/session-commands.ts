@@ -128,6 +128,7 @@ export class SessionCommands {
     }
     if (cmd.type === "slot.result") { await this.slotResult(message.req, cmd.slot); return; }
     if (routeOf(cmd.type).kind === "peer") { await this.peerReq(message.req, cmd); return; }
+    if (cmd.type === "chat.search") this.stopSearchesOnClose(cmd.key);
     const timing = { started: performance.now(), traceId: "switchTrace" in cmd ? cmd.switchTrace : undefined };
     try {
       const result = await this.host.engine.run(cmd);
@@ -136,6 +137,16 @@ export class SessionCommands {
       const wire = error instanceof ContractError ? error.toWire() : { code: "internal" as const, message: errorText(error).slice(0, 2_000) };
       this.sendRes({ t: "res", req: message.req, ok: false, error: wire }, cmd.type, timing);
     }
+  }
+
+  private readonly searchKeys = new Set<string>();
+
+  /** Once this connection closes, a search it asked for reads no further: one of no chats supersedes it. */
+  private stopSearchesOnClose(key: string): void {
+    if (!this.searchKeys.size) void this.closedSignal.then(() => {
+      for (const each of this.searchKeys) void this.host.engine.run({ type: "chat.search", botIds: [], query: "-", limit: 1, key: each }).catch(() => {});
+    });
+    this.searchKeys.add(key);
   }
 
   /**

@@ -120,6 +120,13 @@ export interface Results {
   "chat.open": ChatSnapshot;
   "chat.meta": ChatMeta;
   "chat.history": { messages: MessageView[]; hasMore: boolean; older: number; /** With `until`: the line is in `messages`. */ found: boolean };
+  "chat.search": {
+    /** The words around the match, on one line. */
+    hits: Array<{ botId: string; id: string; role: MessageView["role"]; time: string; before: string; match: string; after: string }>;
+    /** Older lines say it too. */
+    more: boolean;
+    superseded?: true;
+  };
   "subagent.settle": { changed: boolean };
   "agent.targets": { engine: z.infer<typeof Engine>; targets: AgentTargetView[] };
   "agent.move": { agentId: string; ownerBotId: string; mode: "owner" };

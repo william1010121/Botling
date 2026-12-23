@@ -19,7 +19,7 @@ import { RemoteGateway, type CallResult } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
 import { MAX_D_BYTES, MAX_LINE_CHARS, type ActionReceipt, type RemoteChat, type RemoteRenderDoc } from "../../src/remote/wire";
 import { actionPrint } from "../../src/remote/action";
-import { lastOwnStep } from "../../src/remote/daemon-port";
+import { DaemonLink, lastOwnStep } from "../../src/remote/daemon-port";
 import { FakeDaemon, fakeBot, gate, line, record, renderKey } from "../remote-fakes";
 import { until } from "../helpers";
 
@@ -449,6 +449,64 @@ describe("remote v1 gateway", () => {
     expect(lastOwnStep([{ title: "Read a.ts" }, { title: "Edit b.ts", queued: false }, { title: "please stop", queued: true }])).toBe("Edit b.ts");
     expect(lastOwnStep([{ title: "please stop", queued: true }])).toBeNull();
     expect(lastOwnStep([])).toBeNull();
+  });
+});
+
+describe("remote v1 gateway: chat.search", () => {
+  const hit = (botId: string, id: string) => ({ botId, id, role: "bot" as const, time: "", before: "", match: "word", after: "" });
+  const hits = (answer: CallResult) => (resultOf(answer) as { hits: Array<{ botId: string }> }).hits.map((item) => item.botId);
+
+  it("names only the bots in the device's scope, under the device's key, and drops a hit of any other", async () => {
+    const { gateway, device, daemon } = setup({ bots: ["B1"], project: null });
+    daemon.found = { hits: [hit("B1", "q1"), hit("B2", "x")], more: false };
+    expect(hits(await gateway.call(device.id, "chat.search", { query: "word" }))).toEqual(["B1"]);
+    expect(daemon.searchReads).toEqual([{ botIds: ["B1"], query: "word", key: device.id }]);
+    for (const args of [{ query: "" }, { query: "x".repeat(101) }, { query: "word", botId: "B2" }]) {
+      expect(await gateway.call(device.id, "chat.search", args), JSON.stringify(args).slice(0, 80)).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    }
+    expect(daemon.searchReads).toHaveLength(1);
+  });
+
+  it("reads the scope again after a slow search: a bot gone meanwhile and a revoked device get nothing of it", async () => {
+    const { gateway, device, devices, daemon } = setup();
+    daemon.found = { hits: [hit("B1", "q1"), hit("B2", "x")], more: false };
+    const slow = async (meanwhile: () => void) => {
+      const held = gate();
+      const asked = daemon.searchReads.length;
+      // Held after the bots are named to botlingd.
+      const search = daemon.search.bind(daemon);
+      daemon.search = async (...args) => { const found = await search(...args); await held.wait; return found; };
+      const answer = gateway.call(device.id, "chat.search", { query: "word" });
+      await until(() => daemon.searchReads.length > asked, { what: "the search" });
+      meanwhile();
+      held.open();
+      daemon.search = search;
+      return answer;
+    };
+    expect(hits(await slow(() => { daemon.bots_ = [fakeBot("B1", "alpha")]; }))).toEqual(["B1"]);
+    expect(await slow(() => { devices.revoke(device.id); })).toMatchObject({ ok: false, error: { code: "revoked" } });
+  });
+
+  it("sends chat.search only to a botlingd whose welcome says it takes it", async () => {
+    const sent: unknown[] = [];
+    const attached = (views: Record<string, number> | null) => Object.assign(Object.create(DaemonLink.prototype), {
+      link: { views }, read: async (cmd: unknown) => { sent.push(cmd); return { hits: [], more: false }; },
+    }) as DaemonLink;
+    for (const [views, takes] of [[null, null], [{}, false], [{ chatSearch: 0 }, false]] as const) {
+      expect(attached(views).searches(), JSON.stringify(views)).toBe(takes);
+      expect(await attached(views).search(["B1"], "word", 40, "phone")).toBeNull();
+    }
+    expect(sent).toEqual([]);
+    expect(attached({ chatSearch: 1 }).searches()).toBe(true);
+    expect(await attached({ chatSearch: 1 }).search(["B1"], "word", 40, "phone")).toEqual({ hits: [], more: false });
+    expect(sent).toEqual([{ type: "chat.search", botIds: ["B1"], query: "word", limit: 40, key: "phone" }]);
+  });
+
+  it("says it cannot, with an older botlingd", async () => {
+    const { gateway, device, daemon } = setup();
+    daemon.canSearch = false;
+    expect(gateway.offersSearch()).toBe(false);
+    expect(await gateway.call(device.id, "chat.search", { query: "word" })).toMatchObject({ ok: false, error: { code: "unavailable" } });
   });
 });
 

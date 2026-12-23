@@ -39,11 +39,11 @@ export function morph(old: Node, next: Node): void {
     return;
   }
   if (!(old instanceof Element) || !(next instanceof Element)) return;
-  if (old.hasAttribute("data-render")) return;
+  if (old.hasAttribute("data-render") || old.hasAttribute("data-own")) return;
   for (const { name } of [...old.attributes]) if (!next.hasAttribute(name)) old.removeAttribute(name);
   for (const { name, value } of [...next.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
   // The old children by name (and chart), in order: each new child takes the first one left (one pass, however many).
-  const kind = (node: Node) => `${node.nodeName} ${node instanceof Element ? node.getAttribute("data-render") ?? "" : ""}`;
+  const kind = (node: Node) => `${node.nodeName} ${node instanceof Element ? node.getAttribute("data-render") ?? node.getAttribute("data-own") ?? "" : ""}`;
   const spare = new Map<string, ChildNode[]>();
   for (const child of old.childNodes) {
     const list = spare.get(kind(child));
