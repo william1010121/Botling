@@ -8,7 +8,7 @@
 // a bot's own line links (files.ts), never a path a device names. `bot.settings` / `bot.configure` / `bot.pin` /
 // `bot.idle` read and change a fixed few choices of one bot (prefs.ts). Not here at all: component, plugin and install
 // approvals, any other file, any other setting, plugins, adding or removing bots, shell, anything of the machine.
-import type { BotView, MessageView, UploadRef, WaitingView } from "../contract";
+import type { BotView, MessageView, UploadRef, WaitingView, StepView, SubagentView } from "../contract";
 import { actionPrint, type RemoteAction } from "./action";
 import { approvalCard, approvalOpen } from "./approval";
 import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
@@ -16,6 +16,7 @@ import { FileReads, type FileReadArgs } from "./files";
 import { markRead } from "./mark-read";
 import { chatOlder, lineBefore } from "./older";
 import { renderGet } from "./render";
+import { workRead, type WorkArgs } from "./worklog";
 import { Widgets, type PinAction, type PinOutcome, type WidgetCaller } from "./widgets";
 import type { Journal } from "./journal";
 import { configureBot, readBotSettings, setListed, type PrefsHost, type PrefsPort } from "./prefs";
@@ -38,11 +39,14 @@ export type DaemonOutcome =
 export interface DaemonChat {
   messages: MessageView[];
   running: { turnId: string; messageId: string } | null;
-  live: Array<{ title: string }>;
+  live: StepView[];
   history?: { hasMore: boolean };
   /** botling.board's `chat.pluginData`: the bot's pinned widgets (widgets.ts copies what may go). */
   board?: unknown;
 }
+
+/** What `work.read` takes of a worker's view. */
+export type DaemonWorker = Pick<SubagentView, "status" | "prompt" | "result" | "steps">;
 
 /** A final outcome (applied or not done). */
 export type DaemonFinal = Exclude<DaemonOutcome, { state: "pending" }>;
@@ -83,6 +87,8 @@ export interface DaemonPort extends Partial<PrefsPort> {
   chat(botId: string): Promise<DaemonChat>;
   /** A page of lines before line `before` (botlingd's `chat.history`), oldest first; null: that line is not in the chat. */
   older(botId: string, before: string): Promise<{ messages: MessageView[]; more: boolean } | null>;
+  /** A worker's own view (botlingd's `subagent.view`); null: the bot has no such worker. */
+  worker(botId: string, workerId: string): Promise<DaemonWorker | null>;
   /** A chart's stored HTML (botlingd's `chat.htmlRender`, by the line that names it), or null when botlingd has none. */
   htmlRender(botId: string, messageId: string, renderId: string): Promise<string | null>;
   /**
@@ -320,6 +326,16 @@ export class RemoteGateway {
           } : null;
         },
       }, args.botId as string, args.before as string, (args.limit as number | undefined) ?? 40);
+      case "work.read": return workRead({
+        daemon: this.options.daemon,
+        sees: async (botId) => {
+          const bot = (await this.visibleBots(device)).find((item) => item.id === botId);
+          return bot ? { bot, still: () => {
+            const now = this.options.devices.current(device.id);
+            return !now ? "revoked" : inScope(now, bot) ? "ok" : "gone";
+          } } : null;
+        },
+      }, args as unknown as WorkArgs);
       case "render.get": return renderGet({
         daemon: this.options.daemon,
         sees: async (botId) => (await this.visibleBots(device)).some((bot) => bot.id === botId),

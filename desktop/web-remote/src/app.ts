@@ -69,6 +69,7 @@ import { applyLook, GEAR, SETTINGS_WORDS, SettingsPage } from "./settings";
 import { BOT_WORDS, BotSettingsPage } from "./bot-settings";
 import type { UpdateResult } from "./update";
 import { WorkPill, type Work } from "./work";
+import { WorkLogs, type LogSpec, type WorkAnswer } from "./worklog";
 import { CHAT_ICON, WIDGET_WORDS, WIDGETS_ICON, WidgetsPanel, type WidgetsDeps } from "./widgets";
 
 // The host's views (copies of desktop/src/remote/wire.ts's, kept here so the page bundles nothing of the desktop app).
@@ -93,7 +94,7 @@ export function isEarlier(item: RemoteWaiting, now: number): boolean {
   return item.replied === true || (item.at !== null && now - Date.parse(item.at) > EARLIER_MS);
 }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
-export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; approval?: RemoteApproval; closed?: string; approvalCut?: true; lasts?: true; renders?: RenderRef[]; attachments?: Array<{ name: string; kind: string }> }
+export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; work?: number; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; approval?: RemoteApproval; closed?: string; approvalCut?: true; lasts?: true; renders?: RenderRef[]; attachments?: Array<{ name: string; kind: string }> }
 export interface RemoteChat { widgets?: RemoteWidgetSummary; botId: string; lines: RemoteLine[]; more: boolean; from?: string; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
 /** A bot list or chat as the host answered it: an entry may be only the hash of one the page holds. */
 type Same = { h: string; same?: true };
@@ -216,7 +217,7 @@ const OTHER_CHARS = 1_000;
 /** The visual viewport this much shorter than the page: an on-screen keyboard (a toolbar alone is less). */
 const KEYBOARD_MIN = 150;
 
-interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; features: number; prefs?: boolean; listAt?: number; listAsked?: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean;
+interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; features: number; work?: boolean; prefs?: boolean; listAt?: number; listAsked?: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean;
   /** The list on screen is the one kept from before (no read has come yet): nothing in it can be acted on. */
   stored?: boolean;
   /** The bot ids of the last whole list read (a bot not in it keeps no chat). */
@@ -229,7 +230,7 @@ const T = zh ? {
   offlineDraft: "目前離線，沒有送出；已存成草稿", unconfirmed: "已送出、尚未確認", checking: "查回執中…", notDelivered: "沒有送達，文字留在草稿",
   answered: "已回答", pairTitle: "與這台電腦配對", deviceName: "裝置名稱", pairBtn: "配對", pairing: "配對中…", noHosts: "還沒有配對的電腦。在電腦上執行 pair，把它給的連結貼到上面。加到主畫面的 Botling 和 Safari 不共用配對，要各自配對一次。",
   pairNew: "配對一台電腦", pastePlaceholder: "貼上配對連結", badLink: "這不是配對連結；請貼上電腦 pair 給的整個連結", addHost: "加入電腦", listFailed: "讀不到 bot 清單", listCut: "清單太長，部分 worker 或待回答項目只在電腦上看得到",
-  workers: "workers", hosts: "電腦", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看", olderOffline: "離線中，連上後可看更早的訊息", olderFailed: "讀不到更早的訊息", olderLoading: "讀取更早的訊息", showFull: "顯示完整回報", hideFull: "隱藏完整回報",
+  workers: "workers", worked: (n: number) => `工作了 ${n} 步`, steps: "步驟", crew: (running: number, done: number) => [running ? `${running} 個 worker 執行中` : "", done ? `${done} 個已結束` : ""].filter(Boolean).join(" · "), logWords: { earlier: "更早的步驟", loading: "讀取步驟", failed: "讀不到步驟", retry: "重試", offline: "離線中，連上後可看步驟", empty: "沒有步驟", task: "交辦內容", report: "回報" }, hosts: "電腦", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看", olderOffline: "離線中，連上後可看更早的訊息", olderFailed: "讀不到更早的訊息", olderLoading: "讀取更早的訊息", showFull: "顯示完整回報", hideFull: "隱藏完整回報",
   removeHost: "移除", failed: "沒有完成", running: "執行中", check: "查回執",
   unknownReceipt: "電腦還沒有這個動作的紀錄；仍未確認，不會自動重送", resendSame: "以同一請求再送", forget: "不再追蹤",
   answeredElsewhere: "這題已在電腦或其他裝置回答，畫面已更新", notAnswerable: "這題請在電腦上處理", notFound: "找不到這個 bot 或這一題",
@@ -256,7 +257,7 @@ const T = zh ? {
   offlineDraft: "Offline: nothing was sent; kept as a draft", unconfirmed: "Sent, not confirmed yet", checking: "Checking its receipt…", notDelivered: "Not delivered; the words are back in the draft",
   answered: "Answered", pairTitle: "Pair with this computer", deviceName: "Device name", pairBtn: "Pair", pairing: "Pairing…", noHosts: "No paired computers yet. Run pair on a computer and paste the link it gives above. A Home Screen Botling keeps its own pairings, apart from Safari: pair each once.",
   pairNew: "Pair a computer", pastePlaceholder: "Paste the pairing link", badLink: "Not a pairing link; paste the whole link pair printed on the computer", addHost: "Add a computer", listFailed: "Could not read the bot list", listCut: "The list is long: some workers or waiting items show only on the computer",
-  workers: "workers", hosts: "Computers", cut: "(too long; cut here)", more: "Older lines are on the computer", olderOffline: "Offline: older lines load once connected", olderFailed: "Could not load older lines", olderLoading: "Loading older lines", showFull: "Show the full report", hideFull: "Hide the full report",
+  workers: "workers", worked: (n: number) => `Worked · ${n} ${n === 1 ? "step" : "steps"}`, steps: "Steps", crew: (running: number, done: number) => [running ? `${running} ${running === 1 ? "worker" : "workers"} running` : "", done ? `${done} finished` : ""].filter(Boolean).join(" · "), logWords: { earlier: "Earlier steps", loading: "Loading steps", failed: "Could not load the steps", retry: "Retry", offline: "Offline: steps load once connected", empty: "No steps", task: "Task", report: "Report" }, hosts: "Computers", cut: "(too long; cut here)", more: "Older lines are on the computer", olderOffline: "Offline: older lines load once connected", olderFailed: "Could not load older lines", olderLoading: "Loading older lines", showFull: "Show the full report", hideFull: "Hide the full report",
   removeHost: "Remove", failed: "Not done", running: "Running", check: "Check",
   unknownReceipt: "The computer has no record of it yet; still unconfirmed, never resent on its own", resendSame: "Send again (same request)", forget: "Stop tracking",
   answeredElsewhere: "Already answered on the computer or another device; updated", notAnswerable: "Handle this one on the computer", notFound: "That bot or question is not there",
@@ -343,6 +344,8 @@ export class RemoteApp {
   /** Bots whose workers and sub bots show in the bot list (host/bot), and folds the user opened or closed. */
   private readonly showWorkers = new Set<string>();
   private readonly folds = new Map<string, boolean>();
+  /** The open chat's lists of steps (worklog.ts). */
+  private readonly logs: WorkLogs;
   /** Picks a decision of this tab went out with and was done (host/bot/message): the card says it was sent. */
   private readonly sent = new Map<string, number[]>();
   private readonly picks = new Map<string, number[]>();
@@ -473,7 +476,14 @@ export class RemoteApp {
     const jump = h("button", { class: "jump", title: T.latest, "aria-label": T.latest, onclick: () => this.toLatest() }, svg(ICON.down, T.latest), h("span", { class: "badge jump-count" }));
     jump.addEventListener("pointerdown", (event) => event.preventDefault());
     jump.hidden = true;
-    this.work = new WorkPill(T, () => this.now(), () => { void this.stop(); });
+    this.work = new WorkPill(T, () => this.now(), () => { void this.stop(); }, () => this.openWork());
+    this.logs = new WorkLogs({
+      read: (spec, step) => this.hosts.get(spec.hostId)?.conn.call<WorkAnswer>("work.read", { botId: spec.botId, ...(spec.messageId ? { messageId: spec.messageId, ...this.beforeOf(spec.hostId, spec.botId, spec.messageId) } : { workerId: spec.workerId }), ...(step ? { step } : {}) }) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } }),
+      live: (hostId) => { const host = this.hosts.get(hostId); return host?.state === "live" && host.conn.work === true; },
+      visible: () => this.visible(),
+      keep: (change) => this.keepEnd(change),
+      words: (text) => markdown(text),
+    }, T.logWords);
     this.tray = new Tray(T.addPicture, (files) => { if (this.composer) void this.addPictures(this.composer, files); });
     this.tray.plus.addEventListener("pointerdown", (event) => event.preventDefault());
     this.pictures = new Pictures({
@@ -693,7 +703,7 @@ export class RemoteApp {
           if (this.hostId === pairing.hostId) this.chat = null;
           this.say(`${pairing.hostName}: ${T.revoked}`, null);
         }
-        if (state === "live") { void this.deps.offline?.revive(pairing); host.features = host.conn.features ?? 0; host.prefs = host.conn.prefs; this.armSync(host); this.wake(pairing.hostId); }
+        if (state === "live") { void this.deps.offline?.revive(pairing); host.features = host.conn.features ?? 0; host.work = host.conn.work; host.prefs = host.conn.prefs; this.armSync(host); this.wake(pairing.hostId); }
         else if (this.hosts.get(pairing.hostId) === host) { this.disarmSync(pairing.hostId); this.disarmChat(pairing.hostId); }
         this.render();
       },
@@ -924,7 +934,7 @@ export class RemoteApp {
       return;
     }
     // Anything that does something of its own keeps its tap, and a tap that ends a selection shows nothing.
-    if (target.closest("a, button, input, textarea, summary, label, pre, table, .render-card, .file-pic, .file-place, .ic, .approval, .shots")) return;
+    if (target.closest("a, button, input, textarea, summary, label, pre, table, .log, .render-card, .file-pic, .file-place, .ic, .approval, .shots")) return;
     if (target.ownerDocument.getSelection?.()?.isCollapsed === false) return;
     const line = target.closest<HTMLElement>(".line.role-bot[data-line], .line.role-user[data-line]");
     if (!line) return;
@@ -953,6 +963,50 @@ export class RemoteApp {
     composer.el.focus();
     composer.el.setSelectionRange(next.length, next.length);
     composer.el.scrollTop = composer.el.scrollHeight;
+  }
+
+  /** The pill's words: the running reply's steps, else the bot's workers, opened or closed where they are in the chat. */
+  private openWork(): void {
+    const host = this.current, chat = this.chat, botId = this.botId;
+    if (!host?.work || !botId || chat?.botId !== botId) return;
+    const running = chat.running;
+    if (running) {
+      if (this.past?.end) { this.past.end = null; this.renderChat(host); }
+      const log = this.logs.find(host.pairing.hostId, botId, running.replyId);
+      if (!log) return;
+      log.toggle();
+      if (log.open) this.reveal(log.el);
+    } else {
+      const key = `${host.pairing.hostId}/${botId}/crew`;
+      const open = !this.folds.get(key);
+      this.folds.set(key, open);
+      if (this.past?.end) this.past.end = null;
+      this.drawn.delete("\u0000foot");
+      this.renderChat(host);
+      const fold = this.el.lines.querySelector<HTMLElement>(".crew");
+      if (open && fold) this.reveal(fold);
+    }
+    this.syncWork(chat, host.bots.find((item) => item.id === botId), host);
+  }
+
+  /** A reply's list of steps, above its words. */
+  private replyLog(host: HostState, botId: string, line: RemoteLine): HTMLElement | null {
+    const running = this.chat?.running?.replyId === line.id ? this.chat.running : null;
+    if (!host.work || line.role !== "bot" || (!line.work && !running)) return null;
+    const spec: LogSpec = { hostId: host.pairing.hostId, botId, messageId: line.id, running: running !== null,
+      label: running ? running.steps.at(-1) ?? T.steps : T.worked(line.work!) };
+    return this.logs.of(spec).el;
+  }
+
+  /** The bot's workers, running first: each opens to its steps and its report. */
+  private crewFold(host: HostState, bot: RemoteBot): Node[] {
+    if (!bot.workers.length) return [];
+    const workers = [...bot.workers].sort((a, b) => Number(b.status === "running") - Number(a.status === "running") || (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt));
+    const running = runningOf(bot).length;
+    const rows = workers.map((worker) => this.logs.of({ hostId: host.pairing.hostId, botId: bot.id, workerId: worker.id, label: worker.title, running: worker.status === "running",
+      icon: worker.status === "running" ? h("span", { class: "log-mark running", "aria-hidden": "true" }) : svg(worker.status === "completed" ? ICON.check : ICON.cross, worker.status),
+      after: h("span", { class: "log-meta" }, engineIcon(worker.engine), h("span", { class: "elapsed" }, this.elapsed((worker.endedAt ?? this.now()) - worker.startedAt))) }).el);
+    return [this.fold(`${host.pairing.hostId}/${bot.id}/crew`, false, [svg(ICON.right, T.workers), h("span", { class: "fold-label" }, T.crew(running, workers.length - running))], rows, "crew")];
   }
 
   private hadAll(): void {
@@ -1337,7 +1391,7 @@ export class RemoteApp {
     this.botPage.dismiss();
     this.dropWidgets();
     if (this.botId === null && !this.wide()) this.listAt = this.el.main.scrollTop;
-    if (this.botId !== botId) { this.shownChat = null; this.had.clear(); this.past = null; this.acted = null; }
+    if (this.botId !== botId) { this.shownChat = null; this.had.clear(); this.past = null; this.logs.clear(); this.acted = null; }
     if (!this.wide()) this.history.opened();
     this.botId = botId;
     this.marks.retry(`${this.hostId}/${botId}`);
@@ -1368,7 +1422,7 @@ export class RemoteApp {
     this.chat = null;
     this.focus = null;
     this.shownChat = null;
-    this.past = null;
+    this.past = null; this.logs.clear();
     this.acted = null;
     this.leaveReads();
     this.render();
@@ -2061,7 +2115,7 @@ export class RemoteApp {
       this.menuOpen = false;
       this.addHost(pairing);
       // A chat of another computer is not this one's.
-      if (this.hostId !== pairing.hostId && this.botId !== null) { this.history.closed(); this.botId = null; this.chat = null; this.focus = null; this.shownChat = null; this.past = null; }
+      if (this.hostId !== pairing.hostId && this.botId !== null) { this.history.closed(); this.botId = null; this.chat = null; this.focus = null; this.shownChat = null; this.past = null; this.logs.clear(); }
       this.hostId = pairing.hostId;
       this.notice = null;
     } catch (error) {
@@ -2100,7 +2154,7 @@ export class RemoteApp {
     if (this.hostId === hostId) {
       this.hostId = this.hosts.keys().next().value ?? null;
       if (this.botId !== null) this.history.closed();
-      this.botId = null; this.chat = null; this.focus = null; this.shownChat = null; this.past = null;
+      this.botId = null; this.chat = null; this.focus = null; this.shownChat = null; this.past = null; this.logs.clear();
     }
     this.leaveReads();
     this.render();
@@ -2203,9 +2257,10 @@ export class RemoteApp {
       const item = this.stopOf(host.pairing.hostId, chat.botId, running.turnId);
       work = { text: running.steps.at(-1) ?? T.writing, since,
         writing: !chat.lines.some((line) => line.id === running.replyId && line.text),
-        stop: host.features < 2 ? null : item ? (item.queued && host.state !== "live" ? "queued" : "stopping") : this.stopped.has(key) ? "stopping" : "ready" };
+        stop: host.features < 2 ? null : item ? (item.queued && host.state !== "live" ? "queued" : "stopping") : this.stopped.has(key) ? "stopping" : "ready",
+        open: host.work && host.state === "live" ? this.logs.find(host.pairing.hostId, chat.botId, running.replyId)?.open === true : null };
     } else if (workers.length) {
-      work = { text: workers.length > 1 ? T.runningPill(workers.length) : workers[0]!.step ?? workers[0]!.title, since: Math.min(...workers.map((worker) => worker.startedAt)), stop: null, writing: false };
+      work = { text: workers.length > 1 ? T.runningPill(workers.length) : workers[0]!.step ?? workers[0]!.title, since: Math.min(...workers.map((worker) => worker.startedAt)), stop: null, writing: false, open: host.work && host.state === "live" && this.botId ? this.folds.get(`${host.pairing.hostId}/${this.botId}/crew`) === true : null };
     }
     this.work.show(work, this.visible());
     this.el.pane.classList.toggle("with-work", work !== null);
@@ -2527,6 +2582,10 @@ export class RemoteApp {
     const before = [...this.el.lines.children];
     this.drawLines(chat, bot, host);
     if (!chat) return;
+    // The running reply's head says its newest step without the line being drawn again.
+    const log = chat.running && host.work ? this.logs.find(host.pairing.hostId, chat.botId, chat.running.replyId) : undefined;
+    log?.update({ ...log.spec, label: chat.running!.steps.at(-1) ?? T.steps });
+    this.logs.settle();
     const after = this.el.lines.children;
     const changed = before.length !== after.length || before.some((el, index) => after[index] !== el);
     this.shownChat = chatKey;
@@ -2616,7 +2675,7 @@ export class RemoteApp {
       const away = !!line.renders?.length && this.kept() && host.state !== "live";
       const approval = others.approval ? [host.state === "live", this.kept(), this.unanswered(host, line.id)] : null;
       const rest = JSON.stringify([others, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null, this.kept() && !!(others.choices || others.questions), away, approval,
-        others.choices || others.questions ? [this.ownWords.get(key) ?? null, host.features >= 2] : null, this.files.sig(host.pairing.hostId), this.acted === line.id]);
+        others.choices || others.questions ? [this.ownWords.get(key) ?? null, host.features >= 2] : null, this.files.sig(host.pairing.hostId), this.acted === line.id, host.work === true, chat!.running?.replyId === line.id]);
       const card = line.choices || line.questions;
       // A question card is always changed in place (its field keeps the focus and an IME composition): only its shape, not
       // its state, asks for a new one.
@@ -2681,16 +2740,18 @@ export class RemoteApp {
     const carded = (chat?.lines ?? []).filter((line) => ((line.approval && line.answerable) || line.approvalCut) && !earlier.has(line.id)).length;
     const approvals = Math.max(0, (bot?.approvals ?? 0) - carded);
     const problem = bot?.problem ?? null;
-    const done = bot && !runningOf(bot).length ? bot.workers : [];
-    if (!away.length && !approvals && !problem && !done.length) return null;
+    const crew = host.work === true && !!bot?.workers.length;
+    const done = bot && !crew && !runningOf(bot).length ? bot.workers : [];
+    if (!away.length && !approvals && !problem && !done.length && !crew) return null;
     const note = (words: Child[]) => h("div", { class: "problem" }, svg(ICON.lock, T.onComputer), h("span", {}, ...words));
     return {
-      sig: JSON.stringify([away.map((item) => item.question ?? item.text), approvals, problem, done]),
+      sig: JSON.stringify([away.map((item) => item.question ?? item.text), approvals, problem, done, crew ? bot!.workers.map((worker) => [worker.id, worker.status, worker.title, worker.endedAt]) : null]),
       nodes: () => [
         ...(problem ? [note([problem])] : []),
         ...(approvals ? [note([`${approvals} ${T.approvals}`])] : []),
         ...away.map((item) => note([h("span", { class: "waiting-text" }, ...inline(plain(item.question ?? item.text), false)), h("span", { class: "waiting-where" }, T.onComputer)])),
         ...(bot && done.length ? this.finishedFold(host, bot) : []),
+        ...(bot && crew ? this.crewFold(host, bot) : []),
       ],
     };
   }
@@ -2825,7 +2886,7 @@ export class RemoteApp {
     const bubble = h("div", { class: "bubble" }, ...body);
     const actions = this.acted === line.id && (line.role === "bot" || line.role === "user") && line.text
       ? h("div", { class: "line-actions" }, actionButton("copy", COPY), line.role === "bot" ? actionButton("quote", QUOTE) : null) : null;
-    return h("div", { class: cls, "data-line": line.id }, bubble, actions);
+    return h("div", { class: cls, "data-line": line.id }, host ? this.replyLog(host, botId, line) : null, bubble, actions);
   }
 
   /**

@@ -3055,3 +3055,63 @@ describe("remote v1 page: older lines, copy and quote", () => {
     expect(root.querySelector(".line-actions")).toBeNull();
   });
 });
+
+describe("remote v1 page: a reply's and a worker's steps", () => {
+  const reply = { id: "r1", role: "bot", text: "Done.", time: "", state: "done", cut: false, work: 2 };
+  const steps = [{ id: "a", kind: "tool", title: "Read notes.md", state: "done" }, { id: "b", kind: "tool", title: "Run tests", state: "failed" }];
+  const worker = { id: "w1", title: "Tally", status: "completed", startedAt: 1, endedAt: 2, waiting: null, engine: "claude", step: null };
+
+  async function opened(work: boolean, read: (args: Record<string, unknown>) => CallResult) {
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [{ ...bot("B1", "alpha"), workers: [worker] }], waiting: [] } }
+      : op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines: [reply] } }
+      : op === "work.read" ? read(args) : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    (page.host() as unknown as { work: boolean }).work = work;
+    page.host().options.onState?.("live");
+    await flush();
+    page.app.openChat("B1");
+    await flush();
+    return page;
+  }
+  const answer = (over: Record<string, unknown> = {}): CallResult => ({ ok: true, result: { botId: "B1", steps, more: false, running: false, ...over } });
+  const press = async (root: HTMLElement, selector: string) => { root.querySelector<HTMLElement>(selector)!.click(); await flush(); await flush(); };
+
+  it("reads nothing until a list is opened, then lists the steps in place and closes again", async () => {
+    const { root, host } = await opened(true, () => answer());
+    expect(host().ops("work.read")).toHaveLength(0);
+    await press(root, '[data-line="r1"] .log-head');
+    expect(host().ops("work.read").map((sent) => sent.args)).toEqual([{ botId: "B1", messageId: "r1" }]);
+    expect([...root.querySelectorAll('[data-line="r1"] .log-title')].map((el) => el.textContent)).toEqual(["Read notes.md", "Run tests"]);
+    await press(root, '[data-line="r1"] .log-head');
+    expect(root.querySelector<HTMLElement>('[data-line="r1"] .log-body')!.hidden).toBe(true);
+    expect(host().ops("work.read")).toHaveLength(1);
+  });
+
+  it("opens a worker's steps and report", async () => {
+    const { root, host } = await opened(true, (args) => answer(args.workerId ? { task: "Add them up", report: "All **added**." } : {}));
+    await press(root, ".crew > summary");
+    await press(root, ".crew .log-head");
+    expect(host().ops("work.read").at(-1)!.args).toEqual({ botId: "B1", workerId: "w1" });
+    expect(root.querySelector(".crew .log-report")!.textContent).toBe("All added.");
+    expect(root.querySelector(".crew .log-row.message")!.textContent).toBe("Add them up");
+  });
+
+  it("keeps a retry row when the steps cannot be read, and loads earlier ones on request", async () => {
+    let fail = true;
+    const { root, host } = await opened(true, (args) => fail ? { ok: false, error: { code: "timeout", message: "" } }
+      : args.step ? answer({ steps: [{ id: "z", kind: "tool", title: "First", state: "done" }] }) : answer({ more: true }));
+    await press(root, '[data-line="r1"] .log-head');
+    fail = false;
+    await press(root, ".log-retry");
+    await press(root, ".log-more");
+    expect(host().ops("work.read").at(-1)!.args).toEqual({ botId: "B1", messageId: "r1", step: "a" });
+    expect([...root.querySelectorAll('[data-line="r1"] .log-title')].map((el) => el.textContent)).toEqual(["First", "Read notes.md", "Run tests"]);
+    expect(root.querySelector(".log-more")).toBeNull();
+  });
+
+  it("offers nothing on an older agent", async () => {
+    const { root, host } = await opened(false, () => answer());
+    expect(root.querySelector(".log, .crew")).toBeNull();
+    expect(host().ops("work.read")).toHaveLength(0);
+  });
+});

@@ -131,5 +131,7 @@ export function remoteLine(message: MessageView): RemoteLine {
   if (message.attachments?.length) line.attachments = message.attachments.slice(0, 8).map((file) => ({ name: file.name.slice(0, 200), kind: file.kind }));
   const renders = remoteRenders(message);
   if (renders) line.renders = renders;
+  const tools = message.steps?.filter((step) => step.kind !== "text").length;
+  if (tools) line.work = tools;
   return line;
 }

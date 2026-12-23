@@ -29,7 +29,7 @@ import {
 import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
 import { PREFS_LIFE_MS, type PrefsCommand, type PrefsPort } from "./prefs";
 import type { RemoteEngine } from "./wire";
-import type { ActLimits, DaemonChat, DaemonFinal, DaemonLook, DaemonOutcome, DaemonPort, OutboxRecord } from "./gateway";
+import type { ActLimits, DaemonChat, DaemonFinal, DaemonLook, DaemonOutcome, DaemonPort, DaemonWorker, OutboxRecord } from "./gateway";
 import { BOARD_PLUGIN, type PinAction, type PinOutcome } from "./widgets";
 
 declare const __BOTLING_BUILD_VERSION__: string;
@@ -285,6 +285,16 @@ export class DaemonLink implements DaemonPort, PrefsPort {
       if ((message.role === "user" || message.role === "bot") && message.text.trim()) return message.text;
     }
     return null;
+  }
+
+  /** Not followed, like `lines`. */
+  async worker(botId: string, workerId: string): Promise<DaemonWorker | null> {
+    try {
+      return (await this.read({ type: "subagent.view", botId, subagentId: workerId }) as { subagent: DaemonWorker }).subagent;
+    } catch (error) {
+      if ((error as { wire?: { code?: string } }).wire?.code === "not_found") return null;
+      throw error;
+    }
   }
 
   /** The worker's own last step: words the owner queued for it (shown last, `queued`) are not its step. */

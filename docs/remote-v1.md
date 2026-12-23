@@ -51,6 +51,7 @@ The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the g
 | `chat.markRead` | `botId`, `through` (the newest line the page showed): the bot's unread count goes to 0, on the computer too (botlingd's own `chat.read`) | a bot in the device's scope only; `changed` and nothing marked when the chat has a newer line than `through`; the device checked again after the reads (`mark-read.ts`); `ready` says `reads: true` (an older agent: never sent) |
 | `chat.read` | the last ≤ 80 lines of one bot | trimmed to fit one frame (≤ 192 KiB serialized); `running.since`: when the reply under way began |
 | `chat.older` | `botId`, `before` (a line id), `limit` ≤ 80: the lines just before that one, back to the chat's start | a bot in the device's scope only, the device and its scope checked again after the read (`older.ts`); botlingd's own `chat.history`; dividers left out, trimmed to one frame, `more` while older lines remain; for reading only (nothing in them is `answerable`); `ready` says `history: true` (an older agent: never sent); see "Older lines, copy and quote" |
+| `work.read` | the steps of one reply (`messageId`) or of one of the bot's own workers (`workerId`), newest 40 first, `step` for those before one | a bot in scope; a line the device can read (or `before`, as `render.get`); a worker only of that bot's rows; kind, short line and state of each step, never a tool's input or output; a worker's task and report with the newest page; the device checked again after the reads (`worklog.ts`); `ready` says `work: true` (an older agent: never sent) |
 | `render.get` | one chart (html_render) a line of that bot's chat names | only an id a line among the last 80 names, or, with `before`, one among those just before that line (`renders`), read through botlingd's `chat.htmlRender` by that line; over one frame `too_large`; device re-checked after the reads |
 | `file.read` | a piece (≤ 128 KiB) of a file a bot's own line links | the device names bot, line and link hash (and `before` for an older line), never a path; see "Files a bot linked" |
 | `widgets.read` | the components one bot has pinned (≤ 20): id, name, chip, state, the computer's own time text, and a hash of the template and of the data | a bot in scope; never a command, folder, detail or error; see "Pinned widgets" |
@@ -176,6 +177,8 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
 - **The whole of a chat in scope can be read.** Whoever holds an unlocked paired phone, or controls the relay, can
   read every line, chart and linked file of the chats that device could already read the end of, back to their start
   (`chat.older`). No other chat, and nothing more in an older line than in a new one.
+- **Steps can be read.** Step lines name files and commands the bot ran (not what they printed), for replies and
+  workers of the chats in that device's scope, and a worker's task and report. They are not logged or kept on the phone.
 - **Linked files can be read.** Whoever holds an unlocked paired phone, or controls the relay (or its TLS proxy), can
   read the files bots linked in the chats in that device's scope (see "Files a bot linked"). The relay sees their bytes
   in clear, and with a copied token can ask for them itself.
@@ -366,6 +369,18 @@ the chat.
 - **Measured** (`node web-remote/measure/history.mjs [folder]`, made-up chat of 1,200 lines, headless Chrome at
   390×844 with scroll anchoring off, not WebKit or an iPhone): 29 loads to the start, the line in view moved 0.00 px
   after every load and in every frame; at most 300 lines and 2,106 elements in the page.
+
+## Steps of a reply and of a worker
+
+- A reply with steps has a line above it ("Worked · 5 steps"; the running one shows its newest step) that opens in place
+  into the list, and closes again; the work pill's words do the same for the running reply, or open the bot's workers
+  when no reply is running. Under the chat, the bot's workers (running and recent) each open into their steps and report.
+  Read only: no stop or message to a worker.
+- One drawing for both (`web-remote/src/worklog.ts`): a box of at most 40% of the screen that scrolls by itself and
+  follows new steps while at its foot, so steps coming in move neither the composer nor the chat once it is full. Nothing
+  is read before a list is opened; an open list of running work is read again every 3 s while the page is visible.
+- `node web-remote/measure/worklog.mjs [folder]` (made-up data, headless Chrome at 390×844, not WebKit): with a full
+  list open and four steps arriving, the composer and the message above moved 0.00 px.
 
 ## Delivery and resend rules
 
@@ -761,6 +776,7 @@ place of the chat and composer, and back. Version 1 is look and refresh: buttons
 | `desktop/test/unit/remote-widgets.test.ts` | `widgets.*`: scope and revocation (also during an await), a pin not in the list, no command, folder, detail or error leaves the agent, hashes and pieces, size caps, refresh limits, nothing sent while offline |
 | `desktop/test/unit/remote-web-widgets.test.ts` | the page (jsdom): the button, an older agent, the frame and its messages, refresh and its notes, offline |
 | `desktop/test/unit/remote-widgets-daemon.test.ts` | a real botlingd: a pin read, its command unapproved and then allowed on the computer, run again from a device |
+| `desktop/test/unit/remote-worklog.test.ts` | `work.read`: no input or output, own workers only, scope and revocation (also during the read), paging, one frame, running and older lines |
 | `desktop/test/unit/remote-older.test.ts` | `chat.older`: scope, revoked or out of scope during the read, every line once back to the start, divider pages, one frame, read only, `from`, an older line's chart |
 | `desktop/test/unit/remote-files.test.ts` | `file.read` on real files: only a link of a shown bot line in scope, path tricks, type by name and bytes, size cap, changed file, revoked midway, one at a time |
 | `desktop/test/unit/remote-web-files.test.ts` | the page (jsdom): chips and pictures, older agent, pieces one at a time and resumed, preview closed by back, nothing asked after close, changed file, offline. A real browser: `web-remote/measure/files.mjs resume` |

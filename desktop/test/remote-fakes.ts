@@ -3,7 +3,7 @@
 // as stored at start (`restored`) for the restart cases; reads that can be made to wait; chart snapshots by bot, line and id.
 import type { BotView, MessageView, WaitingView } from "../src/contract";
 import { actionPrint, type RemoteAction } from "../src/remote/action";
-import type { ActLimits, DaemonChat, DaemonFinal, DaemonOutcome, DaemonPort, OutboxRecord } from "../src/remote/gateway";
+import type { ActLimits, DaemonChat, DaemonFinal, DaemonWorker, DaemonOutcome, DaemonPort, OutboxRecord } from "../src/remote/gateway";
 import type { PinAction, PinOutcome } from "../src/remote/widgets";
 
 export function fakeBot(id: string, name: string, over: Partial<BotView> = {}): BotView {
@@ -85,6 +85,14 @@ export class FakeDaemon implements DaemonPort {
     this.pins.push({ botId, action });
     if (this.pinGate) await this.pinGate;
     return this.pinAnswer(action);
+  }
+  /** Workers' views by `<botId>/<workerId>` (`worker`), and those asked for. */
+  workers_ = new Map<string, DaemonWorker>();
+  workerReads: string[] = [];
+  async worker(botId: string, workerId: string): Promise<DaemonWorker | null> {
+    this.workerReads.push(`${botId}/${workerId}`);
+    await this.atGate();
+    return this.workers_.get(`${botId}/${workerId}`) ?? null;
   }
   /** Pages of older lines asked for (`botId/before`), and how many lines botlingd puts in one. */
   olderReads: string[] = [];

@@ -66,7 +66,7 @@ const RenderId = z.string().regex(HTML_RENDER_ID);
 
 export const REMOTE_OPS = [
   "host.info", "bots.list", "chat.read", "chat.older", "chat.markRead", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
-  "upload.begin", "upload.chunk", "file.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "widgets.read", "widgets.part", "widgets.refresh",
+  "upload.begin", "upload.chunk", "file.read", "work.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "widgets.read", "widgets.part", "widgets.refresh",
 ] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
@@ -87,6 +87,12 @@ export const OpArgs = {
    * an agent that says `history`): the line after it, for a line further back than a read shows (as `file.read`'s).
    */
   "render.get": z.strictObject({ botId: Id, id: RenderId, before: Id.optional() }),
+  /**
+   * The steps of one reply (`messageId`) or of one of the bot's own workers (`workerId`), newest page first; `step`: the
+   * ones before it. For reading only (worklog.ts). `ready` says `work: true`; an older agent does not know it.
+   */
+  "work.read": z.strictObject({ botId: Id, messageId: Id.optional(), workerId: Id.optional(), before: Id.optional(), step: z.string().min(1).max(200).optional() })
+    .refine((args) => (args.messageId === undefined) !== (args.workerId === undefined)),
   /** `uploads`: pictures already uploaded by this device for this bot; with them the text may be empty. */
   "chat.send": z.strictObject({
     botId: Id, text: z.string().max(MAX_SEND_CHARS), key: Key,
@@ -177,7 +183,7 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; prefs?: true; widgets?: true }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; work?: true; prefs?: true; widgets?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }
@@ -264,6 +270,8 @@ export interface RemoteWaiting {
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
 export interface RemoteQuestion { question: string; options: RemoteChoice[] }
 export interface RemoteLine {
+  /** It has steps to open (`work.read`): how many tool calls. */
+  work?: number;
   id: string; role: "user" | "bot" | "relay" | "notice" | "error"; text: string; time: string; state: string | null; cut: boolean;
   /** An ordinary choice (no tool approval): its buttons, and what was picked. */
   choices?: RemoteChoice[]; chosen?: number | null;
@@ -304,6 +312,18 @@ export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean;
   /** It has pinned widgets that can be drawn (the header button). Absent: none. */
   widgets?: RemoteWidgetSummary }
 /** `chat.older`'s answer: lines before `before`, oldest first. `more`: still older ones wait; else this reaches the start. */
+/** One step, as the computer lists it: never what went into the tool or came out of it. */
+export interface RemoteStep {
+  id: string; kind: "tool" | "text" | "subagent" | "message"; title: string; state: "running" | "done" | "failed";
+  /** A `subagent` step whose worker is one of this bot's rows: its steps can be read. */
+  worker?: boolean;
+}
+export interface RemoteWork {
+  botId: string; steps: RemoteStep[]; more: boolean; running: boolean;
+  /** A worker's, on the newest page: what it was asked, and what it handed back. */
+  task?: string; report?: string | null;
+}
+
 export interface RemoteOlder { botId: string; before: string; lines: RemoteLine[]; more: boolean }
 /** How many widgets a bot has pinned, and the worst of their chips' tones. */
 export interface RemoteWidgetSummary { count: number; tone: "bad" | "warning" | null }

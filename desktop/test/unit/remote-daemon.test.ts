@@ -259,6 +259,11 @@ describe("remote v1 on a real botlingd", () => {
     expect(await conn.call("chat.older", { botId: MAIN, before: "no-such-line" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(wire.commands).toContain("req:chat.history");
 
+    // A reply's steps, from the same reads: nothing new is asked of botlingd (the command set below).
+    const replied = newest.ok ? newest.result.lines.filter((l) => l.role === "bot").at(-1)! : null;
+    expect(await conn.call("work.read", { botId: MAIN, messageId: replied!.id })).toMatchObject({ ok: true, result: { botId: MAIN, running: false } });
+    expect(await conn.call("work.read", { botId: MAIN, workerId: "no-such-worker" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+
     // Marking the chat read is botlingd's own `chat.read`: the bot's unread count is 0 afterwards.
     const seen = await conn.call<RemoteChat>("chat.read", { botId: MAIN });
     expect(await conn.call("chat.markRead", { botId: MAIN, through: seen.ok && seen.result.lines.at(-1)!.id })).toEqual({ ok: true, result: { botId: MAIN } });
