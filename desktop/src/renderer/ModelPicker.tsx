@@ -12,7 +12,7 @@ const shownLists = new WeakMap<Client, Map<string, ModelDiscovery>>();
 
 export function useModelDiscovery(client: Client, botId: string, engine: ModelEngine, enabled: boolean) {
   const key = `${engine}:${botId}`;
-  const [answer, setAnswer] = useState<{ key: string; revision: number; result: ShownDiscovery } | null>(null);
+  const [answer, setAnswer] = useState<{ key: string; revision: number; result: ShownDiscovery | null } | null>(null);
   // Refresh pressed: the engine itself is asked, and the list in view stays meanwhile.
   const [pressed, setPressed] = useState<{ key: string; revision: number } | null>(null);
   const generation = useRef(0);
@@ -30,17 +30,18 @@ export function useModelDiscovery(client: Client, botId: string, engine: ModelEn
     const take = (value: ModelDiscovery) => {
       if (generation.current !== epoch) return;
       const before = lists.get(key);
-      if (value.status === 'ready') lists.set(key, value);
-      else if (value.status === 'signed-out') lists.delete(key);
+      // No answer at all is no catalog (the picker says so), not a failure that hides a list it has.
+      if (value?.status === 'ready') lists.set(key, value);
+      else if (value?.status === 'signed-out') lists.delete(key);
       // A failure never takes a good list off the screen; its words are said under it.
-      setAnswer({ key, revision: wanted, result: value.status !== 'ready' && value.status !== 'signed-out' && before ? { ...before, message: value.message, failed: true } : value });
+      setAnswer({ key, revision: wanted, result: value && value.status !== 'ready' && value.status !== 'signed-out' && before ? { ...before, message: value.message, failed: true } : value ?? before ?? null });
     };
     void client.request({ type: 'engine.models', engine, botId, ...(refresh ? { refresh: true } : {}) }).then(
       take, () => take({ status: 'error', models: [], source: '', message: 'Could not load models. Retry.' }),
     );
     return () => { ++generation.current; };
   }, [client, botId, engine, enabled, key, wanted]);
-  const loading = enabled && (result === null || (wanted !== 0 && !(answer?.key === key && answer.revision === wanted)));
+  const loading = enabled && ((result === null && answer?.key !== key) || (wanted !== 0 && !(answer?.key === key && answer.revision === wanted)));
   return { result, loading, refresh: () => setPressed({ key, revision: ++presses.current }) };
 }
 /** `custom`: a last option "Custom model…" for an id the engine's list does not have (Claude: any `claude-*`). */
