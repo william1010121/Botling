@@ -148,6 +148,24 @@ interface ReadState { running: boolean; again: boolean; urgent: boolean; at: num
 
 /** A second computer's width: the bot list stays left of the chat. */
 const WIDE = "(min-width: 900px)";
+/**
+ * A finger moving up or down on the composer moves nothing: it is in no scroll box, so iOS would pan the page (with the
+ * keyboard up) or bounce it. Words taller than the composer still scroll, and a sideways drag stays the field's.
+ */
+function holdStill(box: HTMLElement): void {
+  let from: { x: number; y: number } | null = null;
+  box.addEventListener("touchstart", (event) => {
+    const touch = event.touches?.[0];
+    from = touch ? { x: touch.clientX, y: touch.clientY } : null;
+  }, { passive: true });
+  box.addEventListener("touchmove", (event) => {
+    const touch = event.touches?.[0], field = event.target;
+    if (field instanceof HTMLTextAreaElement && field.scrollHeight > field.clientHeight) return;
+    if (from && touch && Math.abs(touch.clientX - from.x) > Math.abs(touch.clientY - from.y)) return;
+    event.preventDefault();
+  }, { passive: false });
+}
+
 /** The composer grows with its words up to this height (px), then scrolls. */
 const COMPOSER_MAX = 160;
 /** Within this of the bottom (px), the chat follows new lines and the keyboard. */
@@ -428,17 +446,22 @@ export class RemoteApp {
       settled: (hostId, botId) => { const host = this.hosts.get(hostId); if (host) void this.pump(host, botId); },
     });
     const composerBox = h("div", { class: "composer" }, this.work.el, jump, this.tray.row, this.tray.plus, send, this.tray.input);
-    pane.append(pick, lines, composerBox);
+    pane.append(pick, lines);
     const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot");
     const strip = slot("strip-slot");
     const main = h("main", { class: "main" }, strip, pair, notice, unconfirmed, empty, pane);
     const lifted = (event: Event) => { this.touching = ((event as TouchEvent).touches?.length ?? 0) > 0; };
-    main.addEventListener("touchstart", (event) => {
-      this.touching = true;
-      // A touch ends where it started, even off the page: a redraw may take that element away (the streaming last line).
-      for (const type of ["touchend", "touchcancel"]) event.target?.addEventListener(type, lifted, { once: true, passive: true });
-    }, { passive: true });
-    for (const type of ["touchend", "touchcancel"]) main.addEventListener(type, lifted, { passive: true });
+    // The composer is below the scroll box, not in it (iOS bounces a scroll box's sticky children with its content).
+    const stack = h("div", { class: "stack" }, main, composerBox);
+    for (const area of [main, composerBox]) {
+      area.addEventListener("touchstart", (event) => {
+        this.touching = true;
+        // A touch ends where it started, even off the page: a redraw may take that element away (the streaming last line).
+        for (const type of ["touchend", "touchcancel"]) event.target?.addEventListener(type, lifted, { once: true, passive: true });
+      }, { passive: true });
+      for (const type of ["touchend", "touchcancel"]) area.addEventListener(type, lifted, { passive: true });
+    }
+    holdStill(composerBox);
     const header = h("header", { class: "top" });
     const side = h("nav", { class: "side", "aria-label": T.bots });
     const menuHosts = h("div", { class: "menu-hosts" });
@@ -455,10 +478,10 @@ export class RemoteApp {
       history: this.history,
       loadPdf: deps.loadPdf,
     });
-    const app = h("div", { class: "app" }, header, side, main, dim, menu, this.files.el);
+    const app = h("div", { class: "app" }, header, side, stack, dim, menu, this.files.el);
     main.addEventListener("scroll", () => this.syncJump(), { passive: true });
     if (deps.standalone) {
-      edgeSwipe(app, main, () => this.botId !== null && !this.wide() && !this.files.open, () => this.closeChat());
+      edgeSwipe(app, stack, () => this.botId !== null && !this.wide() && !this.files.open, () => this.closeChat());
       edgeSwipe(this.files.el, this.files.el, () => this.files.open, () => this.files.close());
     }
     this.el = { strip, app, header, side, main, pair, notice, unconfirmed, empty, pane, pick, lines, composerBox, jump, menu, menuHosts, menuPair, dim };

@@ -48,7 +48,7 @@ button:disabled { cursor: default; }
 .spacer { flex: 1; }
 
 /* On a phone the page is the visual viewport (above the soft keyboard, where the browser scrolled it; app.ts sets these at
-   scale 1), inside the safe area. The pane scrolls inside .main; nothing else does. */
+   scale 1), inside the safe area. The pane scrolls inside .main; the composer is below it. */
 .app { display: grid; position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-height, 100dvh); grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "main"; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); padding-bottom: env(safe-area-inset-bottom); }
 /* The keyboard covers the home indicator: no room is kept for it. */
 .app.kb { padding-bottom: 0; }
@@ -57,10 +57,11 @@ button:disabled { cursor: default; }
 .chat-open > .top { position: relative; z-index: 4; gap: 10px; padding-left: 16px; padding-right: 16px; box-shadow: 0 6px 8px 2px var(--ground); }
 .side { display: none; }
 .slot { display: contents; }
-.main { grid-area: main; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 10px 12px 16px; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.stack { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.main { flex: 1 1 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 10px 12px 16px; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 /* Every block keeps its own height (none is squeezed to the box and spills over); only an open chat fills the rest. */
 .main > *, .slot > *, .pane > * { flex: none; }
-.chat-open .main { padding: 12px 16px 8px; }
+.chat-open .main { padding: 12px 16px 14px; }
 .pane { display: flex; flex-direction: column; gap: 10px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
@@ -265,7 +266,7 @@ summary::-webkit-details-marker { display: none; }
 
 /* ---------- Chat (the desktop's chat below 480 px: 40 px faces, 16 px gutter) ---------- */
 .pane-chat { flex: 1 0 auto; }
-.pane-chat.no-bot .lines, .pane-chat.no-bot .composer { display: none; }
+.pane-chat.no-bot .lines, .app:not(.chat-open) .composer { display: none; }
 .lines { display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; flex: 1 0 auto; }
 .lines > * { flex: none; }
 .line { min-width: 0; border-radius: 18px; transition: background .4s; }
@@ -357,10 +358,10 @@ summary::-webkit-details-marker { display: none; }
 .relay-full[hidden] { display: none; }
 
 /* T3's one-row pill (radius 27, 12 px from the sides): plus, the words, a round send (30 px in a 44 px target).
-   Held at the foot (bottom: 0 is the scroll box's padding); its ground-coloured shadow hides lines scrolling under that gap. */
+   Below the scroll box, so it stays put when the chat bounces; the work pill and jump button stand over the box's end. */
 /* Keyboard up: that gap is smaller, so the composer sits nearer the keyboard (the shadow still covers all of it). */
-.app.kb.chat-open .main { padding-bottom: 4px; }
-.composer { position: sticky; z-index: 2; bottom: 0; margin: 4px -4px 0; box-shadow: 0 8px 0 8px var(--ground); display: flex; gap: 6px; align-items: flex-end; min-height: 48px; background: var(--composer); border: 1px solid var(--composer-line); border-radius: 27px; padding: 3px 6px 3px 16px; }
+.app.kb .composer { margin-bottom: 4px; }
+.composer { position: relative; z-index: 2; flex: none; margin: 0 12px 8px; box-shadow: 0 8px 0 8px var(--ground); display: flex; gap: 6px; align-items: flex-end; min-height: 48px; background: var(--composer); border: 1px solid var(--composer-line); border-radius: 27px; padding: 3px 6px 3px 16px; }
 .composer { flex-wrap: wrap; }
 .composer > .tray { flex: 1 0 100%; padding: 4px 4px 0 0; }
 .composer > .plus { width: 40px; height: 40px; margin-left: -10px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; }
@@ -393,7 +394,7 @@ summary::-webkit-details-marker { display: none; }
 .unconfirmed-pictures { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; }
 .unconfirmed-pictures .icon { width: 13px; height: 13px; }
 .composer.offline { border-color: var(--orange); }
-.composer-input { flex: 1; min-height: 40px; max-height: 160px; resize: none; border: 0; outline: 0; background: none; padding: 9px 0; line-height: 22px; overflow-y: hidden; }
+.composer-input { flex: 1; min-height: 40px; max-height: 160px; overscroll-behavior: contain; resize: none; border: 0; outline: 0; background: none; padding: 9px 0; line-height: 22px; overflow-y: hidden; }
 .send { width: var(--control-h); height: var(--control-h); border-radius: 50%; background: var(--blue); color: var(--on-blue); display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .send .icon { width: 16px; height: 16px; }
 .composer > .send { position: relative; width: 30px; height: 30px; margin: 5px; }
@@ -488,7 +489,9 @@ summary::-webkit-details-marker { display: none; }
   .side { display: flex; flex-direction: column; gap: 8px; grid-area: side; background: var(--side); border-right: 1px solid var(--line); padding: 10px 0; overflow-y: auto; min-height: 0; }
   .main, .app:not(.chat-open) .main { padding: 14px 24px 18px; }
   .chat-open > .top { box-shadow: none; }
-  .chat-open .main { padding: 14px 24px 8px; }
+  .chat-open .main { padding: 14px 24px; }
+  /* As wide as the column's blocks, 4 px out on each side. */
+  .composer { width: calc(100% - 40px); max-width: 768px; margin-left: auto; margin-right: auto; }
   .main > *, .main > .slot > * { width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; }
   .back { display: none; }
 }
