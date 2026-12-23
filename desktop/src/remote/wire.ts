@@ -51,7 +51,7 @@ const Hash = z.string().regex(/^[A-Za-z0-9_-]{12}$/);
 const RenderId = z.string().regex(HTML_RENDER_ID);
 
 export const REMOTE_OPS = [
-  "host.info", "bots.list", "chat.read", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
+  "host.info", "bots.list", "chat.read", "chat.markRead", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
   "upload.begin", "upload.chunk", "file.read",
 ] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
@@ -61,6 +61,8 @@ export const OpArgs = {
   /** `have`: the `h` of bots and waiting items the page holds; those still the same come back as `{ same: h }`. */
   "bots.list": z.strictObject({ have: z.array(Hash).max(600).optional() }),
   "chat.read": z.strictObject({ botId: Id, limit: z.number().int().min(1).max(MAX_READ_LINES).optional(), have: z.array(Hash).max(MAX_READ_LINES * 2).optional() }),
+  /** The chat's newest line (`through`) has been seen: its unread count goes to 0 (remote/mark-read.ts). */
+  "chat.markRead": z.strictObject({ botId: Id, through: Id }),
   /** One chart a line of this bot's chat names (`RemoteLine.renders`), nothing else (remote/render.ts). */
   "render.get": z.strictObject({ botId: Id, id: RenderId }),
   /** `uploads`: pictures already uploaded by this device for this bot; with them the text may be empty. */
@@ -137,7 +139,7 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }
@@ -198,16 +200,16 @@ export interface RemoteBot {
   /** When its chat's newest line was said (ISO-8601); null: not known. */
   lastAt: string | null;
   /**
-   * An idle bot's last said sentence (≤ 80 chars), when it was read; left out first when a list does not fit (that alone
-   * does not mark it `cut`).
+   * An idle bot's last said sentence (≤ 80 chars), when it was read; left out when a list does not fit even without
+   * finished workers (neither marks it `cut`).
    */
   last?: string;
 }
 /**
- * `bots.list`'s answer. `cut`: it did not fit one `d` whole, so the host left out, in this order, finished workers (all
- * but the newest 10, then 3, then none per bot), then the waiting items' option details, then their questions and options
- * (kept on the first half, quarter, … of the items), then running workers, then waiting items (halved), then the last
- * bots; what is left out shows only on the computer. Absent: nothing was left out.
+ * `bots.list`'s answer. A list that does not fit one `d` whole loses, in this order, finished workers (newest 3 kept per
+ * idle bot, then 10, 3, none per bot) and the `last` sentences; neither marks it `cut`. Then `cut`: the waiting items'
+ * option details, their questions and options (kept on the first half, quarter, … of the items), running workers,
+ * waiting items (halved), then the last bots; what a cut list leaves out shows only on the computer.
  */
 export interface RemoteBotList { hostId: string; rev: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; cut?: true }
 export interface RemoteWaiting {

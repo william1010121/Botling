@@ -85,6 +85,14 @@ export class FakeDaemon implements DaemonPort {
     return this.renders.get(key) ?? null;
   }
   follow(botId: string): void { this.followed.push(botId); }
+  /** Bots marked read, in order; `failMarks` makes botlingd refuse. */
+  marked: string[] = [];
+  failMarks = false;
+  async markRead(botId: string): Promise<void> {
+    if (this.failMarks) throw new Error("botlingd is not connected");
+    this.marked.push(botId);
+    this.bots_ = this.bots_.map((bot) => (bot.id === botId ? { ...bot, unread: 0 } : bot));
+  }
   async look() { return this.look_; }
   async lines(botId: string): Promise<MessageView[]> {
     this.peeks.push(botId);

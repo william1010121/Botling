@@ -56,6 +56,7 @@ import { h, morph, svg, sync, type Child } from "./dom";
 import { face } from "./face";
 import { inline, markdown, plain } from "./markdown";
 import { typed } from "./typed";
+import { ReadMarks } from "./read-state";
 import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
 import { rowTime } from "./list";
 import type { OfflineCache, Stored } from "./offline";
@@ -151,6 +152,11 @@ const WIDE = "(min-width: 900px)";
 const COMPOSER_MAX = 160;
 /** Within this of the bottom (px), the chat follows new lines and the keyboard. */
 const NEAR_BOTTOM = 48;
+/** How many of a chat's newest lines a question may be among for a tap on the bot's row to go to it. */
+const NEWEST = 3;
+/** Right after a message is taken, its chat is read at this gap until the reply shows, for this long at most (ms). */
+const REPLY_GAP_MS = 250;
+const REPLY_WAIT_MS = 3_000;
 /** How long after a live host's last bot list read (or the open chat's last read) it is read again without a notice (ms). */
 const SYNC_MS = 30_000;
 /** After a failed catch-up read: tried again this long after, doubling each time, never more than the sync time (ms). */
@@ -170,7 +176,7 @@ const OTHER_CHARS = 1_000;
 /** The visual viewport this much shorter than the page: an on-screen keyboard (a toolbar alone is less). */
 const KEYBOARD_MIN = 150;
 
-interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; features: number; listAt?: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean;
+interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; features: number; listAt?: number; listAsked?: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean;
   /** The list on screen is the one kept from before (no read has come yet): nothing in it can be acted on. */
   stored?: boolean;
   /** The bot ids of the last whole list read (a bot not in it keeps no chat). */
@@ -314,6 +320,14 @@ export class RemoteApp {
   private composer: Composer | null = null;
   /** The chat (host/bot) whose lines are on screen, to tell a first draw (open at the newest line) from an update. */
   private shownChat: string | null = null;
+  /** `focus` came from a tap on a bot's row: it is gone to only when it is among the newest lines (NEWEST). */
+  private rowFocus = false;
+  /** Where the bot list was scrolled when a chat was opened over it (phone): the list and the chat share one scroll box. */
+  private listAt = 0;
+  /** The chat whose reply is being waited for: read at `REPLY_GAP_MS` until it shows, or `until`. */
+  private awaited: { key: string; reply: string; until: number } | null = null;
+  /** Unread counts seen here (read-state.ts). */
+  private readonly marks = new ReadMarks();
   /** The lines drawn for the shown chat, by id, with what they were drawn from (unchanged lines are not rebuilt). */
   private readonly drawn = new Map<string, { sig: string; rest: string; el: HTMLElement }>();
   private viewportQueued = false;
@@ -537,6 +551,7 @@ export class RemoteApp {
    * asked again.
    */
   resume(): void {
+    this.marks.retry();
     for (const host of this.hosts.values()) {
       host.conn.resume();
       this.syncHost(host, true);
@@ -613,6 +628,8 @@ export class RemoteApp {
   /** A watched chat's reply grew: that line alone is changed, and drawn with the next frame. */
   private onLive(host: HostState, live: { botId: string; messageId: string; at: number; text: string }): void {
     const key = `${host.pairing.hostId}/${live.botId}`;
+    // The reply is coming as running text: nothing to read sooner for.
+    if (this.awaited?.key === key) this.awaited = null;
     const chat = this.chats.get(key);
     if (this.hosts.get(host.pairing.hostId) !== host || !chat) return;
     let line = chat.lines.find((item) => item.id === live.messageId);
@@ -659,6 +676,29 @@ export class RemoteApp {
     const words = count > 99 ? "99+" : String(count);
     if (badge.textContent !== words) badge.textContent = words;
     jump.setAttribute("aria-label", count ? `${T.latest} ${count}` : T.latest);
+    this.syncRead();
+  }
+
+  /**
+   * Tells the host the open chat was read, when it has an unread count and its newest line is on screen: the chat shown,
+   * the page in front, the host live and able to take it, the chat's lines from the host (not a kept copy), its end
+   * reached. The count goes at once and comes back if the host refuses.
+   */
+  private syncRead(): void {
+    const host = this.current, botId = this.botId;
+    if (!host || !botId || host.state !== "live" || !host.conn.reads || host.stored || !this.visible() || this.files.open) return;
+    const key = `${host.pairing.hostId}/${botId}`;
+    const newest = this.chat?.botId === botId ? this.chat.lines.at(-1)?.id : undefined;
+    if (newest === undefined || this.shownChat !== key || this.stored.has(key) || !this.nearBottom()) return;
+    const next = this.marks.seen(key, newest, host.listAsked);
+    if (next === "read") void this.readChat();
+    if (next !== "send") return;
+    this.marks.sending(key);
+    queueMicrotask(() => this.render());
+    void host.conn.call("chat.markRead", { botId, through: newest }).then((answer) => {
+      this.marks.answered(key, answer.ok, newest, this.now());
+      this.render();
+    });
   }
 
   private visible(): boolean {
@@ -765,6 +805,8 @@ export class RemoteApp {
           if (!bots || !waiting) { this.entries.delete(hostId); state.again = true; continue; }
           this.entries.set(hostId, next);
           host.listAt = this.now();
+          host.listAsked = asked;
+          this.marks.listed(hostId, bots, asked);
           host.bots = bots;
           host.waiting = waiting;
           host.cut = list.result.cut === true;
@@ -822,7 +864,7 @@ export class RemoteApp {
     state.urgent = now;
     try {
       do {
-        if (!state.urgent) await this.readGap(state);
+        if (!state.urgent) await this.readGap(state, key);
         // Notices that came in while waiting are all answered by this read.
         state.urgent = false;
         state.again = false;
@@ -833,15 +875,17 @@ export class RemoteApp {
         const deltas = (host.conn.features ?? 0) >= 1;
         const held = new Map<string, unknown>();
         for (const line of deltas ? this.chats.get(key)?.lines ?? [] : []) if (line.h) held.set(line.h, line);
-        const short = deltas && !this.chats.has(key) && !this.focus;
+        const short = deltas && !this.chats.has(key) && (!this.focus || this.rowFocus);
         const seq = ++this.readSeq;
-        const read: CallResult<RemoteChat> = await host.conn.call<RemoteChat>("chat.read", { botId, limit: short ? FIRST_LINES : this.focus ? 80 : 60, ...(deltas ? { have: [...held.keys()] } : {}) });
+        const read: CallResult<RemoteChat> = await host.conn.call<RemoteChat>("chat.read", { botId, limit: short ? FIRST_LINES : this.focus && !this.rowFocus ? 80 : 60, ...(deltas ? { have: [...held.keys()] } : {}) });
         const fresh = read.ok && read.result.botId === botId;
         if (read.ok && fresh && this.hosts.get(host.pairing.hostId) === host && host.state !== "revoked" && (!host.listed || host.listed.has(botId))) {
           const lines = filled<RemoteLine>(read.result.lines as Array<RemoteLine & Same>, held);
           if (!lines) { this.chats.delete(key); state.again = true; continue; }
           this.keepChat(key, this.merged(this.chats.get(key), { ...read.result, lines }));
           this.readAt.set(key, this.now());
+          this.marks.chatRead(key, state.at);
+          if (this.awaited?.key === key && replied(this.chats.get(key)!, this.awaited.reply)) this.awaited = null;
           this.stored.delete(key);
           this.deps.offline?.chat(host.pairing, this.chats.get(key)!, state.at);
           // A message taken before this read was asked has its line in it now.
@@ -897,8 +941,10 @@ export class RemoteApp {
   }
 
   /** Waits out the rest of the least gap between two reads of one chat (cut short by `wake`). */
-  private readGap(state: ReadState): Promise<void> {
-    const wait = state.at + (this.deps.readGapMs ?? 1_000) - this.now();
+  private readGap(state: ReadState, key: string): Promise<void> {
+    const usual = this.deps.readGapMs ?? 1_000;
+    const soon = this.awaited?.key === key && this.now() < this.awaited.until;
+    const wait = state.at + (soon ? Math.min(usual, REPLY_GAP_MS) : usual) - this.now();
     if (wait <= 0) return Promise.resolve();
     return new Promise((resolve) => {
       const done = (): void => {
@@ -939,17 +985,21 @@ export class RemoteApp {
     if (host && !host.loaded) void this.loadHost(host);
   }
 
-  openChat(botId: string, focus: string | null = null): void {
+  openChat(botId: string, focus: string | null = null, row = false): void {
+    if (this.botId === null && !this.wide()) this.listAt = this.el.main.scrollTop;
     if (this.botId !== botId) { this.shownChat = null; this.had.clear(); }
     if (!this.wide()) this.history.opened();
     this.botId = botId;
+    this.marks.retry(`${this.hostId}/${botId}`);
     // The lines last seen show at once; a jump to a question not among them waits for a fresh read, unless the host is
     // not live: no read will bring it, so what was seen shows.
     const seen = this.hostId ? this.chats.get(`${this.hostId}/${botId}`) : undefined;
     const host = this.current;
     const down = host !== null && host.state !== "live";
-    const has = !focus || (!!seen && (down ? this.chatLines(seen, host) : seen.lines).some((line) => line.id === focus));
+    // A row's tap opens at the newest line: nothing to wait for.
+    const has = !focus || row || (!!seen && (down ? this.chatLines(seen, host) : seen.lines).some((line) => line.id === focus));
     this.focus = down && !has ? null : focus;
+    this.rowFocus = row;
     this.chat = seen && (has || down) ? seen : null;
     if (seen && this.current) this.deps.offline?.viewed(this.current.pairing, botId, this.now());
     this.leaveReads();
@@ -967,6 +1017,7 @@ export class RemoteApp {
     this.shownChat = null;
     this.leaveReads();
     this.render();
+    if (!this.wide()) this.el.main.scrollTop = this.listAt;
     this.syncWatch();
   }
 
@@ -1554,6 +1605,10 @@ export class RemoteApp {
       // A definite refusal, or not sent at all (offline before sending): nothing happened; a message's words go back.
       await failed(result.error, result.error.code === "offline" ? (item?.op === "approval.answer" ? T.approvalOffline : T.offlineDraft) : errorText(result.error));
     }
+    if (message && result.ok) {
+      const receipt = result.result as { state: string; messageId?: string };
+      if (receipt.state === "done" && receipt.messageId) this.awaited = { key: `${hostId}/${message.botId}`, reply: receipt.messageId, until: this.now() + REPLY_WAIT_MS };
+    }
     this.render();
     // The answer may have changed the chat, its waiting questions and progress.
     void this.loadHost(host);
@@ -1689,8 +1744,13 @@ export class RemoteApp {
   private keepEnd(resize: () => void): void {
     const main = this.el.main;
     const pin = this.botId !== null && this.nearBottom() && !this.touching;
+    // Read further up, what grows above the lines in view must not push them: a browser with scroll anchoring holds them
+    // itself; one without (iOS Safari) is held here.
+    const anchored = typeof CSS !== "undefined" && CSS.supports?.("overflow-anchor", "auto");
+    const keepPlace = !pin && !anchored && !this.touching && this.botId !== null ? this.placeHeld() : null;
     resize();
     if (pin) main.scrollTop = main.scrollHeight;
+    else keepPlace?.();
   }
 
   /** A second computer's width: the bot list stays left of the chat. */
@@ -1882,8 +1942,9 @@ export class RemoteApp {
   }
 
   private openBot(host: HostState, botId: string): void {
-    // A tool approval first: the bot is held at it.
-    this.openChat(botId, host.bots.find((bot) => bot.id === botId)?.ask?.messageId ?? this.askedOf(host, botId)?.messageId ?? null);
+    // A tool approval first: the bot is held at it. Only a question among the newest lines moves the chat from its end;
+    // an older one is reached from the pill at the top of the chat.
+    this.openChat(botId, host.bots.find((bot) => bot.id === botId)?.ask?.messageId ?? this.askedOf(host, botId)?.messageId ?? null, true);
   }
 
   /**
@@ -1951,6 +2012,7 @@ export class RemoteApp {
     const open = count > 0 && this.showWorkers.has(key);
     const now = this.now();
     const needs = this.needs(host, bot);
+    const unread = this.marks.count(key, bot.unread, host.listAsked);
     const own = this.fresh(host).filter((item) => item.botId === bot.id).length;
     const family = new Set([bot.id, ...subs.map((sub) => sub.id)]);
     const theirs = host.waiting.filter((item) => family.has(item.botId));
@@ -1976,7 +2038,7 @@ export class RemoteApp {
             this.preview(host, bot, own)),
           computer ? mark(ICON.lock, T.onComputer, "computer") : null,
           earlier ? mark(ICON.clock, T.earlier, "earlier") : null,
-          needs ? h("span", { class: "badge waiting" }, String(needs)) : bot.unread ? h("span", { class: "badge" }, String(bot.unread)) : null),
+          needs ? h("span", { class: "badge waiting" }, String(needs)) : unread ? h("span", { class: "badge" }, String(unread)) : null),
         count ? h("button", { class: `mini${open ? " on" : ""}`, title: label, "aria-label": label, "aria-expanded": String(open),
           onclick: () => { if (this.showWorkers.has(key)) this.showWorkers.delete(key); else this.showWorkers.add(key); this.render(); } },
         String(count), svg(open ? ICON.down : ICON.right, T.workers)) : null),
@@ -2042,9 +2104,7 @@ export class RemoteApp {
     // At its end (and no finger on it): new lines pull the chat along. Otherwise the first line in view is remembered, to
     // keep it there after the redraw.
     const pin = first || (this.nearBottom() && !this.touching);
-    const top = scroller.getBoundingClientRect().top;
-    const anchorEl = pin ? undefined : [...this.el.lines.querySelectorAll<HTMLElement>("[data-line]")].find((el) => el.getBoundingClientRect().bottom > top);
-    const anchor = anchorEl ? { id: anchorEl.dataset.line!, offset: anchorEl.getBoundingClientRect().top - top } : null;
+    const keepPlace = pin ? null : this.placeHeld();
     const before = [...this.el.lines.children];
     this.drawLines(chat, bot, host);
     if (!chat) return;
@@ -2052,6 +2112,12 @@ export class RemoteApp {
     const changed = before.length !== after.length || before.some((el, index) => after[index] !== el);
     this.shownChat = chatKey;
     const lineEl = (id: string) => [...this.el.lines.querySelectorAll<HTMLElement>("[data-line]")].find((el) => el.dataset.line === id);
+    if (this.focus && this.rowFocus) {
+      const id = this.focus;
+      this.focus = null;
+      const target = chat.lines.slice(-NEWEST).some((line) => line.id === id) ? lineEl(id) : undefined;
+      if (target) { this.stepped = id; this.reveal(target); return; }
+    }
     if (this.focus) {
       const target = lineEl(this.focus);
       this.focus = null;
@@ -2069,10 +2135,23 @@ export class RemoteApp {
     const grew = this.news !== news;
     this.news = news;
     if (pin) { if (first || changed || grew) scroller.scrollTop = scroller.scrollHeight; this.hadAll(); this.syncJump(); return; }
+    // The place first: before it, content gone from above can look like the end of the chat.
+    keepPlace?.();
     this.syncJump(grew);
-    const kept = anchor ? lineEl(anchor.id) : undefined;
-    const by = kept && anchor ? kept.getBoundingClientRect().top - top - anchor.offset : 0;
-    if (by) scroller.scrollTop += by;
+  }
+
+  /** Holds the first line in view where it is: the answer puts the chat back after what is above it changed height. */
+  private placeHeld(): (() => void) | null {
+    const scroller = this.el.main;
+    const top = scroller.getBoundingClientRect().top;
+    const el = [...this.el.lines.querySelectorAll<HTMLElement>("[data-line]")].find((one) => one.getBoundingClientRect().bottom > top);
+    if (!el) return null;
+    const id = el.dataset.line!, offset = el.getBoundingClientRect().top - top;
+    return () => {
+      const kept = [...this.el.lines.querySelectorAll<HTMLElement>("[data-line]")].find((one) => one.dataset.line === id);
+      const by = kept ? kept.getBoundingClientRect().top - top - offset : 0;
+      if (by) scroller.scrollTop += by;
+    };
   }
 
   /**
@@ -2444,6 +2523,11 @@ function without(draft: string, words: string): string {
 function grouped(host: { bots: RemoteBot[] }): boolean { return host.bots.some((bot) => bot.idle !== undefined); }
 
 /** A bot's running workers. */
+/** Whether the chat shows the reply `replyId` finished. */
+function replied(chat: RemoteChat, replyId: string): boolean {
+  return chat.lines.some((line) => line.id === replyId && line.state !== "streaming");
+}
+
 function runningOf(bot: RemoteBot): RemoteWorker[] { return bot.workers.filter((worker) => worker.status === "running"); }
 
 /** Puts these nodes in `parent` only when they are not already its children, in order (a field moved keeps nothing; one left keeps its focus). */
