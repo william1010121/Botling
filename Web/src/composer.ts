@@ -197,7 +197,7 @@ export class Composer {
           ]),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) this.refreshSend();
-            if (update.docChanged && !update.transactions.some((tr) => tr.annotation(Transaction.remote))) this.draftChanged();
+            if (update.docChanged && !update.transactions.some((tr) => tr.annotation(Transaction.remote))) { this.submitPart.edited(update.changes); this.draftChanged(); }
             if (update.docChanged || update.selectionSet) this.refreshMentions();
             // A composition that ended without a compositionend here (the box lost focus): what waited for it runs now.
             if (this.heldChanges.size) this.settleSoon();
