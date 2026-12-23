@@ -408,6 +408,8 @@ function upgradeMermaid(pre: HTMLElement, rawText: string, linesCount: number): 
   pre.replaceWith(card);
 
   if (pre.getAttribute("data-closed") === "0") return;
+  // A streaming redraw keeps this card, picture and all, instead of drawing the same fence again (keepFrames).
+  inlineVisualKeys.set(card, `mermaid\n${trimmed}`);
   const renderer = mermaidRenderer ?? renderMermaidFlowchart;
   const applyRendered = () => {
     // Re-check target state after async render (CS-02) and fail closed on empty output (L-009).

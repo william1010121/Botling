@@ -1,0 +1,31 @@
+// @vitest-environment jsdom
+// A streaming reply is drawn again for every new word: a finished mermaid fence keeps its picture.
+import { expect, it } from "vitest";
+import { keepFrames } from "../../../Web/src/component-frames";
+import { renderMarkdown } from "../../../Web/src/markdown";
+import { enhanceMarkdownCards, setMermaidRenderer } from "../../../Web/src/markdown-cards";
+
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+
+function row(text: string): HTMLElement {
+  const element = document.createElement("div");
+  element.innerHTML = renderMarkdown(text);
+  enhanceMarkdownCards(element, true);
+  return element;
+}
+
+it("keeps the drawn diagram, the same element, when the reply grows", async () => {
+  let drawn = 0;
+  setMermaidRenderer(async (_source, preview) => { drawn += 1; preview.append(document.createElement("img")); });
+  const fence = "```mermaid\nflowchart LR\n  A --> B\n```\n";
+  const old = row(`${fence}\nfirst`);
+  document.body.append(old);
+  await Promise.resolve();
+  const card = old.querySelector<HTMLElement>(".md-mermaid-card")!;
+  expect(card.dataset.mermaidState).toBe("rendered");
+  const kept = keepFrames(old, row(`${fence}\nfirst and more`));
+  expect(kept).toBe(old);
+  expect(old.querySelector(".md-mermaid-card")).toBe(card);
+  expect(card.dataset.mermaidState).toBe("rendered");
+  expect(old.textContent).toContain("first and more");
+});
