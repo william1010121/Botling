@@ -58,13 +58,18 @@ export interface WorkspaceView {
   openTab?: { plugin: string; view: string; botId: string; seq: number } | null;
 }
 
+/** A plugin's panel goes with its plugin: none once that is turned off or removed (no plugin list: it stays). */
+export function panelFor(panel: WorkspaceView["pluginPanel"], plugins: PluginsView | null | undefined): WorkspaceView["pluginPanel"] {
+  return !panel || !plugins || plugins.plugins.some((plugin) => plugin.name === panel.plugin && plugin.enabled) ? panel : null;
+}
+
 export function apply(view: WorkspaceView, event: Event): WorkspaceView {
   // The plugin catalog's view goes to the Plugins page itself (PluginStore.tsx `usePluginStore`).
   if (event.type === "plugins.emit" || event.type === "plugins.store") return view;
   // A partial list (the server left out its biggest templates to fit one frame) updates what it names and keeps the rest
   // until a whole list arrives; a deleted component stays until then too (a resync brings the whole list).
   if (event.type === "components.updated") return { ...view, components: event.partial ? { ...view.components, ...event.components } : event.components };
-  if (event.type === "plugins.updated") return { ...view, plugins: event.plugins };
+  if (event.type === "plugins.updated") return { ...view, plugins: event.plugins, pluginPanel: panelFor(view.pluginPanel, event.plugins) };
   if (event.type === "plugins.open") return { ...view, pluginPanel: { plugin: event.plugin, panel: event.panel, title: event.title } };
   if (event.type === "plugins.openTab") return { ...view, openTab: { plugin: event.plugin, view: event.view, botId: event.botId, seq: (view.openTab?.seq ?? 0) + 1 } };
   if (event.type === "doctor.updated") return { ...view, doctor: event.doctor };

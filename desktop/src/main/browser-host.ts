@@ -477,7 +477,13 @@ export function createBrowserHost(owner: BrowserWindow, options: BrowserHostOpti
 
   function receive(message: BrowserUp) {
     switch (message.type) {
-      case "hello": for (const botId of tabs.botIds()) send({ type: "state", ...tabs.state(botId) }); sendCatalog(); break;
+      // A new app page (⌘R): the old one never said to hide its page, and the new one has no pane open yet.
+      case "hello":
+        fullscreen = false;
+        tabs.layout(null, null);
+        // A video still full screen in the hidden page would cover the new toolbar when the pane opens again.
+        if (htmlFull) { void htmlFull.webContents.executeJavaScriptInIsolatedWorld(EXTRACT_WORLD, [{ code: "document.exitFullscreen()" }], true).catch(() => {}); htmlFull = null; }
+        for (const botId of tabs.botIds()) send({ type: "state", ...tabs.state(botId) }); sendCatalog(); break;
       case "tool.run": void runTool(message.botId, message.tabId, message.toolId, message.options, null); break;
       case "tool.set": setTool(message.botId, message.tabId, message.toolId, message.on); break;
       case "mode": fullscreen = message.fullscreen; break;

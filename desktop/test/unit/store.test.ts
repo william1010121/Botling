@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { WorkspaceStore } from "../../src/renderer/store";
-import { EventEnvelope as EventEnvelopeSchema, type BotView, type EventEnvelope, type MessageView, type ResultOf } from "../../src/contract";
+import { EventEnvelope as EventEnvelopeSchema, type BotView, type EventEnvelope, type MessageView, type PluginsView, type ResultOf } from "../../src/contract";
 
 const botA: BotView = { id: "A", name: "A", role: "main", avatar: "circle", folder: "/a", phase: "awake", working: true, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
 const botB: BotView = { ...botA, id: "B", name: "B", role: "bot", working: false };
@@ -236,4 +236,39 @@ it("restores the visible rail selection and replays chat events when a switch is
   await expect(picked).rejects.toThrow("gone");
   expect(store.selected).toBe("A");
   expect(store.getView().chat?.messages[0].text).toBe("old + live");
+});
+
+describe("a plugin's panel (ui.openView)", () => {
+  const library = (enabled: boolean | null): PluginsView => ({ broken: [], host: { running: false, problem: null }, secretsProblem: null,
+    plugins: enabled === null ? [] : [{ name: "x", title: "X", version: "1", description: null, enabled, failure: null, installedFrom: null } as PluginsView["plugins"][number]] });
+
+  it.each(["turned off", "removed"] as const)("closes when its plugin is %s, by the event and by a resync", async (way) => {
+    const gone = library(way === "removed" ? null : false), open = { type: "plugins.open" as const, plugin: "x", panel: "p", title: "Panel" };
+    let plugins = library(true);
+    const store = new WorkspaceStore(async () => ({ ...snap("e1", 1), plugins }));
+    await store.resync();
+    store.receive({ v: 10, epoch: "e1", seq: 2, event: open });
+    store.receive({ v: 10, epoch: "e1", seq: 3, event: { type: "plugins.updated", plugins: library(true) } });
+    expect(store.getView().pluginPanel).toBeTruthy();
+    store.receive({ v: 10, epoch: "e1", seq: 4, event: { type: "plugins.updated", plugins: gone } });
+    expect(store.getView().pluginPanel).toBeNull();
+    store.receive({ v: 10, epoch: "e1", seq: 5, event: open });
+    plugins = gone;
+    await store.resync();
+    expect(store.getView().pluginPanel).toBeNull();
+  });
+
+  it("stays through a bot switch and a resync, and stays closed once closed", async () => {
+    const store = new WorkspaceStore(async (botId?: string) => ({ ...snap("e1", 1, "", botId ?? "A"), plugins: library(true) }));
+    await store.resync();
+    store.receive({ v: 10, epoch: "e1", seq: 2, event: { type: "plugins.open", plugin: "x", panel: "p", title: "Panel" } });
+    const panel = { plugin: "x", panel: "p", title: "Panel" };
+    await store.select("B");
+    expect(store.getView().pluginPanel).toEqual(panel);
+    await store.resync();
+    expect(store.getView().pluginPanel).toEqual(panel);
+    store.closePluginPanel();
+    await store.resync();
+    expect(store.getView().pluginPanel ?? null).toBeNull();
+  });
 });

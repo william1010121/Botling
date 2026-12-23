@@ -25,7 +25,12 @@ export interface NativeEditorOptions {
  background?:()=>string;
  /** Platform for edit shortcuts and context-menu accelerators (defaults to process.platform). */
  platform?:NodeJS.Platform|string;
+ /** The app log: each loss of the chat view's process is written there with its reason. */
+ note?:(text:string)=>void;
 }
+/** A lost chat view is replaced at most this many times a minute per window; after that it waits for a Reload. */
+const CRASH_LIMIT=3,CRASH_WINDOW_MS=60_000;
+const crashes=new WeakMap<BrowserWindow,number[]>();
 /** Each live view's background painter; syncNativeEditorBackgrounds runs them when the look changes. */
 const painters=new Set<()=>void>();
 /** Paint every native chat view's background again (the app's look changed: nativeTheme `updated`). Without it the view shows
@@ -62,6 +67,10 @@ export function editorBounds(value:unknown,size:{width:number;height:number},zoo
  * The caller uses revealWhenReady to gate window reveal on editor state and authenticated layout. */
 export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady:Promise<void>,preloadDirectory=join(desktopRoot,'out/preload'),options:NativeEditorOptions={}){
  if(owner.isVisible())throw new Error('Prepare the native editor before window reveal');
+ return buildNativeEditorHost(owner,desktopRoot,ownerReady,preloadDirectory,options);
+}
+/** `restoreKeys`: this view replaces one that had the keyboard when its process went. */
+function buildNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady:Promise<void>,preloadDirectory:string,options:NativeEditorOptions,restoreKeys=false){
  const view=new WebContentsView({webPreferences:{preload:join(preloadDirectory,'editor-host.cjs'),additionalArguments:['--botling-editor-host=1'],sandbox:true,contextIsolation:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,nodeIntegrationInWorker:false,webSecurity:true,allowRunningInsecureContent:false,navigateOnDragDrop:false,spellcheck:false}});
  let laidOut=false,initialized=false,closed=false,occluded=false,wasFocused=false,snapshotRevision=0;
  let snapshotTimer:ReturnType<typeof setTimeout>|undefined;
@@ -74,6 +83,8 @@ export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,o
  const contents=view.webContents,ownerContents=owner.webContents,boundary=new EditorHostBoundary(),host={loaded:false};hosts.set(contents,host);owners.add(ownerContents);view.setBounds({x:0,y:0,width:0,height:0});
  const paint=()=>{const color=options.background?.();if(color)view.setBackgroundColor(color);};paint();painters.add(paint);
  owner.contentView.addChildView(view);
+ // Whether the keyboard is here, kept from the events: a lost process may no longer answer isFocused.
+ let hasKeys=false;contents.on('focus',()=>{hasKeys=true;});contents.on('blur',()=>{hasKeys=false;});
  contents.setWindowOpenHandler(()=>({action:'deny'}));contents.on('will-attach-webview',event=>event.preventDefault());
  const platform=options.platform??process.platform;
  // The macOS Edit menu targets the shell's WebContents, not child WebContentsViews. Intercept only clipboard
@@ -135,7 +146,7 @@ export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,o
    return;
   }
   if(value.bounds===null){
-   stopSnapshots();occluded=false;wasFocused=false;laidOut=false;view.setVisible(false);view.setBounds({x:0,y:0,width:0,height:0});snapshot(null);
+   stopSnapshots();restoreKeys=false;occluded=false;wasFocused=false;laidOut=false;view.setVisible(false);view.setBounds({x:0,y:0,width:0,height:0});snapshot(null);
    if(owner.isVisible()&&contents.isFocused())owner.webContents.focus();return;
   }
   const bounds=editorBounds(value.bounds,owner.getContentBounds(),ownerContents.getZoomFactor());if(!bounds)return;
@@ -145,6 +156,7 @@ export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,o
   // column, square.
   const radius=value.rounded===true?FLOAT_RADIUS:0;if(radius!==cornerRadius){cornerRadius=radius;if(!htmlFullscreen)view.setBorderRadius(radius);}
   if(value.occluded===true){
+   restoreKeys=false;
    if(!occluded)wasFocused=contents.isFocused();
    // Quick settings must be usable before capture/PNG decode (or the 1s capture budget).
    // The snapshot fills the background asynchronously; other overlays keep their handoff.
@@ -159,6 +171,8 @@ export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,o
    wasFocused=false;
    stopSnapshots();occluded=false;view.setVisible(true);snapshot(null);laidOut=true;checkInitial();
    if(restoreFocus&&owner.isFocused())contents.focus();
+   // Only within the app's own focused window, and never out of a field of the shell or of a web page beside it.
+   if(restoreKeys){restoreKeys=false;if(owner.isFocused()&&!ownerContents.isFocused()&&!owner.contentView.children.some(child=>child!==view&&(child as Partial<WebContentsView>).webContents?.isFocused()))contents.focus();}
   }
  };
 
@@ -183,10 +197,34 @@ export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,o
  const bindOwner=()=>{if(closed||!host.loaded||owner.isDestroyed())return;boundary.revoke(owner.webContents);const stamp=boundary.bind(owner.webContents,contents,surfaceId);surfaceId=stamp.surfaceId;lastStamp=stamp;owner.webContents.send(EDITOR_CHANNEL.bound,stamp);contents.send(EDITOR_CHANNEL.bound,stamp);return stamp;};
  const ownerNavigation=(details:{isMainFrame:boolean})=>{if(details.isMainFrame){stopSnapshots();occluded=false;wasFocused=false;laidOut=false;initialized=false;view.setBounds({x:0,y:0,width:0,height:0});view.setVisible(false);if(owner.isVisible()&&contents.isFocused())owner.webContents.focus();invalidateOwner();}};
  const editorNavigation=(details:{isMainFrame:boolean})=>{if(details.isMainFrame&&host.loaded)dispose();};
- const ownerLoaded=()=>{if(host.loaded){try{bindOwner();}catch{dispose();}}};
+ const ownerLoaded=()=>{if(host.loaded){try{bindOwner();}catch(error){unbound(error);}}};
  const dispose=()=>{if(closed)return;closed=true;painters.delete(paint);stopSnapshots();settleInitial(false);if(lastStamp&&!ownerContents.isDestroyed())ownerContents.send(EDITOR_CHANNEL.unbound,lastStamp);boundary.revoke(contents);owner.removeListener('closed',dispose);owner.removeListener('resize',fillWindow);hosts.delete(contents);droppers.delete(contents);owners.delete(ownerContents);reloaders.delete(ownerContents);layers.delete(ownerContents);ownerContents.removeListener('did-start-navigation',ownerNavigation);ownerContents.removeListener('did-finish-load',ownerLoaded);ipcMain.removeListener(EDITOR_CHANNEL.up,up);ipcMain.removeListener(EDITOR_CHANNEL.down,down);ipcMain.removeListener(EDITOR_CHANNEL.layout,layout);if(!owner.isDestroyed())owner.contentView.removeChildView(view);if(!contents.isDestroyed())contents.close();};
  owner.webContents.on('did-start-navigation',ownerNavigation);owner.webContents.on('did-finish-load',ownerLoaded);contents.on('did-start-navigation',editorNavigation);
- owner.once('closed',dispose);contents.once('render-process-gone',dispose);contents.once('destroyed',dispose);
+ // The chat's process ended under it (crash, out of memory, killed): a new view takes its place. A page that dies
+ // again and again waits for a Reload (View → Reload or Reload Chat Page) instead of looping.
+ const replace=(keys=false)=>{if(!owner.isDestroyed()&&!owners.has(ownerContents))buildNativeEditorHost(owner,desktopRoot,Promise.resolve(),preloadDirectory,options,keys);};
+ // With no chat view left, the next load of the shell or Reload Chat Page makes one.
+ const arm=()=>{
+  if(owner.isDestroyed())return;
+  const forget=()=>{ownerContents.removeListener('did-finish-load',revive);reloaders.delete(ownerContents);owner.removeListener('closed',forget);};
+  const revive=()=>{forget();replace();};
+  ownerContents.on('did-finish-load',revive);owner.once('closed',forget);
+  reloaders.set(ownerContents,()=>{revive();return Promise.resolve(true);});
+ };
+ // The view could not load or bind (the shell's process was gone too): drop it, and keep a way back.
+ const unbound=(error:unknown)=>{if(closed)return;options.note?.(`chat view could not bind: ${String(error)}`);dispose();arm();};
+ const gone=(_event:unknown,details:{reason:string;exitCode:number})=>{
+  if(closed)return;
+  options.note?.(`chat view process gone: ${details.reason} (exit ${details.exitCode})`);
+  const keys=hasKeys||contents.isFocused();
+  dispose();
+  if(owner.isDestroyed())return;
+  const now=Date.now(),recent=(crashes.get(owner)??[]).filter(time=>now-time<CRASH_WINDOW_MS);
+  // Not inside Electron's own crash event.
+  if(recent.length<CRASH_LIMIT){crashes.set(owner,[...recent,now]);setImmediate(replace,keys);return;}
+  arm();
+ };
+ owner.once('closed',dispose);contents.once('render-process-gone',gone);contents.once('destroyed',dispose);
  const ready=Promise.all([ownerReady,contents.loadURL(EDITOR_URL)]).then(()=>{if(closed||owner.isDestroyed())throw new Error('Editor owner closed before binding');host.loaded=true;return bindOwner()!;});
  const revealWhenReady=async(hidden:boolean)=>{
   let timer:ReturnType<typeof setTimeout>|undefined;
@@ -228,12 +266,12 @@ export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,o
    try{bindOwner();}catch{/* ownerLoaded rebinds */}
    if(hadFocus&&laidOut&&owner.isVisible())contents.focus();
    return true;
-  },()=>{dispose();return false;}).finally(()=>{reloading=undefined;});
+  },error=>{unbound(error);return false;}).finally(()=>{reloading=undefined;});
   return reloading;
  };
  reloaders.set(ownerContents,reload);
  // Only a laid-out, uncovered view is on screen; its bounds are window DIPs, as the shell's own capture.
  layers.set(ownerContents,()=>closed||!laidOut||occluded||!lastBounds||contents.isDestroyed()?null
   :{bounds:{...lastBounds},capture:()=>contents.capturePage(undefined,{stayHidden:true,stayAwake:false})});
- void ready.catch(dispose);return{view,ready,dispose,revealWhenReady,reload};
+ void ready.catch(unbound);return{view,ready,dispose,revealWhenReady,reload};
 }
