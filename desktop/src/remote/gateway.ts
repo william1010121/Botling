@@ -408,9 +408,7 @@ export class RemoteGateway {
   }
 
   private async visibleBots(device: DeviceRecord): Promise<BotView[]> {
-    const bots = await this.options.daemon.bots();
-    const current = this.options.devices.current(device.id);
-    return bots.filter((bot) => !bot.ephemeral && inScope(current ?? device, bot));
+    return (await this.options.daemon.bots()).filter((bot) => !bot.ephemeral && inScope(device, bot));
   }
 
   private async botsList(device: DeviceRecord, have?: string[]): Promise<CallResult> {
@@ -418,20 +416,18 @@ export class RemoteGateway {
     const [readBots, waiting, look] = await Promise.all([
       this.visibleBots(device), daemon.waiting().catch(() => ({ items: [], doing: {} }) as WaitingView), daemon.look().then((read) => this.look = read, () => this.look),
     ]);
-    const after = this.options.devices.current(device.id);
-    if (!after) return fail("revoked", "This device is no longer paired with this host.");
-    const midBots = readBots.filter((bot) => inScope(after, bot));
-    const midIds = new Set(midBots.map((bot) => bot.id));
-    const midItems = waiting.items.filter((item) => midIds.has(item.botId)).slice(0, 100);
-    const [asked, steps, approvals] = await Promise.all([this.readAsked(waiting, midItems, midBots), this.readSteps(midBots), this.readApprovals(midBots)]);
+    const readIds = new Set(readBots.map((bot) => bot.id));
+    const readItems = waiting.items.filter((item) => readIds.has(item.botId)).slice(0, 100);
+    const [asked, steps, approvals] = await Promise.all([this.readAsked(waiting, readItems, readBots), this.readSteps(readBots), this.readApprovals(readBots)]);
+    // A bot with only earlier questions is shown as an ordinary one, so it has its last sentence too.
     const now = (this.options.now ?? Date.now)();
     const asking = new Set(waiting.items.filter((item) => !this.repliedTo(item) && !(item.at && now - Date.parse(item.at) > EARLIER_MS)).map((item) => item.botId));
-    const said = await this.readSaid(midBots, asking);
+    const said = await this.readSaid(readBots, asking);
     const current = this.options.devices.current(device.id);
     if (!current) return fail("revoked", "This device is no longer paired with this host.");
-    const bots = midBots.filter((bot) => inScope(current, bot));
+    const bots = readBots.filter((bot) => inScope(current, bot));
     const ids = new Set(bots.map((bot) => bot.id));
-    const items = midItems.filter((item) => ids.has(item.botId));
+    const items = readItems.filter((item) => ids.has(item.botId));
     const list = fitBotList({
       hostId: this.options.hostId, rev: this.rev,
       bots: bots.map((bot) => {
@@ -453,6 +449,7 @@ export class RemoteGateway {
         };
       }),
     });
+    // What the page already holds goes as its hash alone (the list is fitted whole first: the page's copy is whole).
     return { ok: true, result: have ? { ...list, bots: known(list.bots, have) as RemoteBot[], waiting: known(list.waiting, have) as RemoteWaiting[] } : list };
   }
 

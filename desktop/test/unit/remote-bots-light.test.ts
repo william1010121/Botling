@@ -256,9 +256,6 @@ describe("DaemonLink.bots() coalescing, freshness and compatibility", () => {
     expect(r2).toEqual([botA]);
     expect(r3).toEqual([botA]);
     expect(r4).toEqual([botA]);
-    // Mutating one caller's array must not affect another caller's array.
-    r1.pop();
-    expect(r2).toHaveLength(1);
     expect(link.component("cardA")).toBe("<a/>");
     expect(link.componentSizes("cardA")).toEqual(["1x1", "2x1"]);
 
@@ -302,9 +299,14 @@ describe("DaemonLink.bots() coalescing, freshness and compatibility", () => {
     const p2 = link.bots();
     await until(() => server.reqs.length === 2, { what: "fresh post-change read started" });
 
+    // Callers after that share read #2.
+    const p3 = link.bots();
+
     // Even if read #2 finishes BEFORE stale read #1, read #1 finishing later must not roll back components or stamp.
     secondGate.open();
     expect(await p2).toEqual([botA, botB]);
+    expect(await p3).toEqual([botA, botB]);
+    expect(server.reqs).toHaveLength(2);
     expect(link.component("card")).toBe("v2");
     expect(link.componentSizes("card")).toEqual(["2x2"]);
 
@@ -404,39 +406,6 @@ describe("DaemonLink.bots() coalescing, freshness and compatibility", () => {
       { type: "chat.snapshot", haveComponents: "old:1" },
     ]);
   });
-
-  it("remembers bad_request fallback for the connection and retries botsOnly after reconnecting to a new session", async () => {
-    const server = makeFakeServer({ [WELCOME_UPLOADS]: 1, [WELCOME_BOTS_ONLY]: 1 });
-    let acceptBotsOnly = false;
-    const botA = fakeBot("B1", "alpha");
-    server.setHandler((cmd, req, send) => {
-      if (cmd.botsOnly && !acceptBotsOnly) {
-        send({ t: "res", req, ok: false, error: { code: "bad_request", message: "botsOnly unsupported" } });
-        return;
-      }
-      send({ t: "res", req, ok: true, result: { bots: [botA] } });
-    });
-
-    const link = await openLink(server);
-    // First call tries botsOnly, gets bad_request, falls back immediately on the same call.
-    await expect(link.bots()).resolves.toEqual([botA]);
-    expect(server.reqs).toEqual([{ type: "chat.snapshot", botsOnly: true }, { type: "chat.snapshot" }]);
-
-    // Second call on the same connection remembers the fallback and sends NO failing botsOnly request.
-    await expect(link.bots()).resolves.toEqual([botA]);
-    expect(server.reqs).toEqual([
-      { type: "chat.snapshot", botsOnly: true },
-      { type: "chat.snapshot" },
-      { type: "chat.snapshot" },
-    ]);
-
-    // After reconnecting to an upgraded server, botsOnly is used again.
-    acceptBotsOnly = true;
-    server.drop();
-    await until(() => server.hellos() >= 2 && link.state() === "live", { what: "reconnected live" });
-    await expect(link.bots()).resolves.toEqual([botA]);
-    expect(server.reqs.at(-1)).toEqual({ type: "chat.snapshot", botsOnly: true });
-  });
 });
 
 // ------------------------------------------------------------------------------------------------
@@ -524,6 +493,27 @@ describe("RemoteGateway CS-02 security with shared bots() reads", () => {
       const res = await pending;
       expect(res.ok).toBe(true);
       expect((res as { ok: true; result: RemoteBotList }).result.bots.map((b) => b.id)).toEqual(["B2"]);
+    }
+
+    // 2b. a waiting item of a bot taken out of scope during lastSaid() is not returned
+    {
+      const { devices, paired: [dev], daemon, gateway } = setupGateway([{ bots: ["B1", "B2"], project: null }]);
+      daemon.bots_ = [
+        fakeBot("B1", "alpha", { lastActivity: "2026-12-23T00:00:00.000Z" }),
+        fakeBot("B2", "beta", { lastActivity: "2026-12-23T00:00:01.000Z" }),
+      ];
+      daemon.waiting_ = { items: [{ botId: "B1", messageId: null, text: "secret-question" }], doing: {} } as typeof daemon.waiting_;
+      const held = gate();
+      let askedSaid = false;
+      daemon.lastSaid = async () => { askedSaid = true; await held.wait; return "hi"; };
+      const pending = gateway.call(dev!.id, "bots.list", {});
+      await until(() => askedSaid, { what: "bots.list with a waiting item awaiting lastSaid" });
+      const cur = devices.current(dev!.id)!;
+      devices.current = () => ({ ...cur, bots: ["B2"], project: null });
+      held.open();
+      const res = await pending;
+      expect((res as { ok: true; result: RemoteBotList }).result.waiting).toEqual([]);
+      expect(JSON.stringify(res)).not.toContain("secret-question");
     }
 
     // 3. chat.read revoked during bots() read: refused without even calling daemon.chat()

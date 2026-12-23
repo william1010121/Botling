@@ -71,8 +71,6 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   /** Monotonic sequence for `bots()` reads so an invalidated older read finishing late cannot roll back newer components. */
   private botsSeq = 0;
   private appliedBotsSeq = 0;
-  /** Remembered per connection when a server rejects `botsOnly` despite advertising it. */
-  private botsOnlyUnsupported = false;
   /** The component library's templates as the last `chat.snapshot` that carried them gave them. */
   private templates = new Map<string, string>();
   /** The library's size hints by component (about.md's `Sizes:`), kept as the templates are. */
@@ -199,32 +197,19 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   }
 
   bots(): Promise<BotView[]> {
-    if (this.botsInflight) return this.botsInflight.then((list) => list.slice());
-    const pending = this.readBots();
-    this.botsInflight = pending;
+    if (this.botsInflight) return this.botsInflight;
+    const pending = this.botsInflight = this.readBots();
     const clear = () => { if (this.botsInflight === pending) this.botsInflight = null; };
     pending.then(clear, clear);
-    return pending.then((list) => list.slice());
+    return pending;
   }
 
   private async readBots(): Promise<BotView[]> {
     const seq = ++this.botsSeq;
     const have = this.componentsStamp ? { haveComponents: this.componentsStamp } : {};
     type BotsAnswer = { bots: BotView[]; componentsStamp?: string; components?: Record<string, { template?: unknown; sizes?: unknown }>; componentsUnchanged?: boolean };
-    const useBotsOnly = !this.botsOnlyUnsupported && this.link.views?.[WELCOME_BOTS_ONLY] === 1;
-    let answer: BotsAnswer;
-    if (useBotsOnly) {
-      try {
-        answer = await this.read({ type: "chat.snapshot", botsOnly: true, ...have }) as BotsAnswer;
-      } catch (error) {
-        const code = (error as { wire?: { code?: string } }).wire?.code;
-        if (code !== "bad_request" && code !== "not_found") throw error;
-        this.botsOnlyUnsupported = true;
-        answer = await this.read({ type: "chat.snapshot", ...have }) as BotsAnswer;
-      }
-    } else {
-      answer = await this.read({ type: "chat.snapshot", ...have }) as BotsAnswer;
-    }
+    const light = this.link.views?.[WELCOME_BOTS_ONLY] === 1 ? { botsOnly: true as const } : {};
+    const answer = await this.read({ type: "chat.snapshot", ...light, ...have }) as BotsAnswer;
     if (seq > this.appliedBotsSeq) {
       this.appliedBotsSeq = seq;
       // Kept with the stamp: an answer that says "unchanged" carries none. Own names only, in a Map (CS-01).
@@ -476,13 +461,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   }
 
   private onEvent(event: FeLinkEvent): void {
-    if (event.type === "attached") {
-      this.botsInflight = null;
-      this.botsOnlyUnsupported = false;
-      return;
-    }
     if (event.type === "outcome") {
-      this.botsInflight = null;
       if (!event.item.outcome) return;
       if (event.item.cmd.type === "plugins.call") {
         const slot = slotKey(event.item.slot);
@@ -504,7 +483,6 @@ export class DaemonLink implements DaemonPort, PrefsPort {
       return;
     }
     if (event.type === "state") {
-      this.botsInflight = null;
       const server = this.link.server;
       if (server && server !== this.srv) {
         this.srv = server;
@@ -514,7 +492,6 @@ export class DaemonLink implements DaemonPort, PrefsPort {
       return;
     }
     if (event.type === "live" && event.view && !event.stale && event.stream.startsWith("bot:")) {
-      this.botsInflight = null;
       const botId = event.stream.slice(4);
       this.notice([botId], true);
       for (const listener of this.liveListeners) listener(botId);
@@ -540,7 +517,6 @@ export class DaemonLink implements DaemonPort, PrefsPort {
       this.pendingList = false;
       this.pendingBots = new Set();
       this.pendingText = new Set();
-      this.botsInflight = null;
       for (const listener of this.changeListeners) {
         if (list) listener(null);
         if (changed.length) listener(changed);
