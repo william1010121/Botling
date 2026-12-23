@@ -13,6 +13,7 @@ import type { ComponentInfo, PinSize } from "../../../Web/src/types";
 import type { RemoteWidget, RemoteWidgetPart, RemoteWidgetRefresh, RemoteWidgets } from "../../src/remote/wire";
 import type { CallResult } from "./client";
 import { h, svg } from "./dom";
+import { schemeRule, themedQueries } from "./render-card";
 import type { ThemeChoice } from "./store";
 
 export interface WidgetsDeps {
@@ -49,16 +50,19 @@ export const WIDGETS_ICON = "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"
 export const CHAT_ICON = "M4 5h16v11h-9l-5 4v-4H4z";
 const REFRESH_ICON = "M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5";
 
-const SCHEME = /\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)/g;
+/** A template that has a look for light and one for dark. */
+const BOTH_LOOKS = /light-dark\(|prefers-color-scheme|color-scheme\s*:\s*(?:only\s+)?(?:light\s+dark|dark\s+light)/i;
 
 /**
  * A component's document for this page. A theme the user chose (not "system") is written into its media queries, which
- * its styles and its own `matchMedia` calls both go by. The data is escaped so that rewrite never changes it.
+ * its styles and its own `matchMedia` calls both go by. The data is escaped so that rewrite never changes it. A template
+ * with looks for light and dark also gets the page's color-scheme (`schemeRule`); one with a single look keeps the
+ * scheme it is drawn for (the component page's dark, with light text, when it says nothing).
  */
 export function widgetPage(template: string, data: string, theme: ThemeChoice, size: PinSize = "2x2"): string {
   const kept = data.replaceAll("prefers-color-scheme", "\\u0070refers-color-scheme");
-  const page = componentPage(template, kept, {}, size, "pinned", false, false, false, false);
-  return theme === "system" ? page : page.replace(SCHEME, (_, asked: string) => (asked === theme ? "(min-width: 0px)" : "(max-width: 0px)"));
+  const page = themedQueries(componentPage(template, kept, {}, size, "pinned", false, false, false, false), theme);
+  return BOTH_LOOKS.test(template) ? page.replace("<style>", () => `<style>${schemeRule(theme)}</style><style>`) : page;
 }
 
 async function gunzip(bytes: Uint8Array): Promise<string> {
