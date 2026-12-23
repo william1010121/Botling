@@ -60,13 +60,14 @@ import { ReadMarks } from "./read-state";
 import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
 import { rowTime } from "./list";
 import type { OfflineCache, Stored } from "./offline";
-import type { RemoteApproval } from "../../src/remote/wire";
+import type { RemoteApproval, RemoteWidgetSummary } from "../../src/remote/wire";
 import { approvalNotShown, approvalView, visible } from "./approval";
 import type { PageStore, Prefs, Unconfirmed } from "./store";
 import { applyLook, GEAR, SETTINGS_WORDS, SettingsPage } from "./settings";
 import { BOT_WORDS, BotSettingsPage } from "./bot-settings";
 import type { UpdateResult } from "./update";
 import { WorkPill, type Work } from "./work";
+import { CHAT_ICON, WIDGET_WORDS, WIDGETS_ICON, WidgetsPanel, type WidgetsDeps } from "./widgets";
 
 // The host's views (copies of desktop/src/remote/wire.ts's, kept here so the page bundles nothing of the desktop app).
 // The newer fields are optional here: an older host agent does not send them.
@@ -91,12 +92,14 @@ export function isEarlier(item: RemoteWaiting, now: number): boolean {
 }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
 export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; approval?: RemoteApproval; closed?: string; approvalCut?: true; lasts?: true; renders?: RenderRef[]; attachments?: Array<{ name: string; kind: string }> }
-export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
+export interface RemoteChat { widgets?: RemoteWidgetSummary; botId: string; lines: RemoteLine[]; more: boolean; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
 /** A bot list or chat as the host answered it: an entry may be only the hash of one the page holds. */
 type Same = { h: string; same?: true };
 interface Receipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: { code: string; message: string } }
 
 export interface AppDeps {
+  /** How widgets' gzipped contents are read (tests; default the browser's own). */
+  inflate?: WidgetsDeps["inflate"];
   store: PageStore;
   /** The bot lists and chats kept in this browser (offline.ts); none: memory only. */
   offline?: OfflineCache;
@@ -179,9 +182,9 @@ function holdStill(box: HTMLElement): void {
 const COMPOSER_MAX = 160;
 /** Within this of the bottom (px), the chat follows new lines and the keyboard. */
 const NEAR_BOTTOM = 48;
-/** Kept between a line brought into view and the composer (px): bare, and with the work pill or jump button over it. */
+/** Kept between a line brought into view and the composer (px): bare, and with the work pill or jump button over the chat. */
 const CLEAR = 8;
-const BANDED = 56;
+const UNDER_PILL = 56;
 /** How many of a chat's newest lines a question may be among for a tap on the bot's row to go to it. */
 const NEWEST = 3;
 /** Right after a message is taken, its chat is read at this gap until the reply shows, for this long at most (ms). */
@@ -411,6 +414,7 @@ export class RemoteApp {
   private stepped: string | null = null;
   private readonly history: ChatHistory;
   private readonly files: ChatFiles;
+  private readonly widgets: WidgetsPanel;
   private readonly settings: SettingsPage;
   /** One bot's settings, over its chat (bot-settings.ts). */
   private readonly botPage: BotSettingsPage;
@@ -519,11 +523,18 @@ export class RemoteApp {
       listChanged: (hostId) => { const host = this.hosts.get(hostId); if (host) void this.loadHost(host); },
       changed: () => this.render(),
     });
-    const app = h("div", { class: "app" }, header, side, stack, dim, menu, this.settings.el, this.botPage.el, this.files.el);
+    this.widgets = new WidgetsPanel({
+      call: <T>(hostId: string, op: string, args: unknown) => this.hosts.get(hostId)?.conn.call<T>(op, args) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } }),
+      live: (hostId) => this.hosts.get(hostId)?.state === "live",
+      theme: () => this.look.theme,
+      ...(deps.inflate ? { inflate: deps.inflate } : {}),
+    });
+    const app = h("div", { class: "app" }, header, side, stack, this.widgets.el, dim, menu, this.settings.el, this.botPage.el, this.files.el);
     main.addEventListener("scroll", () => this.syncJump(), { passive: true });
     if (deps.standalone) {
-      edgeSwipe(app, stack, () => this.botId !== null && !this.wide() && !this.files.open && !this.settings.open && !this.botPage.open, () => this.closeChat());
+      edgeSwipe(app, stack, () => this.botId !== null && !this.wide() && !this.files.open && !this.settings.open && !this.botPage.open && !this.widgets.open, () => this.closeChat());
       edgeSwipe(this.botPage.el, this.botPage.el, () => this.botPage.open, () => this.botPage.back());
+      edgeSwipe(this.widgets.el, this.widgets.el, () => this.widgets.open && !this.settings.open && !this.botPage.open, () => this.closeWidgets());
       edgeSwipe(this.settings.el, this.settings.el, () => this.settings.open, () => this.settings.back());
       edgeSwipe(this.files.el, this.files.el, () => this.files.open, () => this.files.close());
     }
@@ -603,7 +614,7 @@ export class RemoteApp {
       applyLook(prefs, this.el.app.ownerDocument);
       if (this.composer) this.fit(this.composer.el);
     });
-    if (old.theme !== prefs.theme) this.cards.retheme();
+    if (old.theme !== prefs.theme) { this.cards.retheme(); this.widgets.retheme(); }
     this.render();
   }
 
@@ -795,7 +806,7 @@ export class RemoteApp {
    */
   private syncRead(): void {
     const host = this.current, botId = this.botId;
-    if (!host || !botId || host.state !== "live" || !host.conn.reads || host.stored || !this.visible() || this.files.open || this.settings.open || this.botPage.open) return;
+    if (!host || !botId || host.state !== "live" || !host.conn.reads || host.stored || !this.visible() || this.files.open || this.settings.open || this.botPage.open || this.widgets.open) return;
     const key = `${host.pairing.hostId}/${botId}`;
     const newest = this.chat?.botId === botId ? this.chat.lines.at(-1)?.id : undefined;
     if (newest === undefined || this.shownChat !== key || this.stored.has(key) || !this.nearBottom()) return;
@@ -887,7 +898,10 @@ export class RemoteApp {
     void this.loadHost(host);
     this.botPage.hostChanged(host.pairing.hostId);
     if (bots === null) void this.checkReceipts(host, false);
-    if (host.pairing.hostId === this.hostId && this.botId && (bots === null || bots.includes(this.botId))) void this.readChat();
+    if (host.pairing.hostId === this.hostId && this.botId && (bots === null || bots.includes(this.botId))) {
+      void this.readChat();
+      if (this.widgets.of(host.pairing.hostId, this.botId)) this.widgets.changed();
+    }
   }
 
   /** Reads a host's bot list (waiting questions, progress): one read at a time, at most one more, spaced. */
@@ -1080,6 +1094,31 @@ export class RemoteApp {
     }
   }
 
+  /** The open bot's pinned widgets, over its chat; system back closes them first. */
+  private openWidgets(): void {
+    if (!this.hostId || !this.botId || this.widgets.open) return;
+    // A wide screen keeps the header over the bot's settings: its button closes those first (one level of back at a time).
+    if (this.botPage.open) { this.botPage.back(); return; }
+    this.composer?.el.blur();
+    this.history.overlayOpened(() => { this.widgets.hide(); this.render(); });
+    this.widgets.show(this.hostId, this.botId);
+    this.render();
+  }
+
+  private closeWidgets(): void {
+    // The bot's settings are over the widgets (and the chat): they go first, being the top level of back.
+    this.botPage.dismiss();
+    if (!this.widgets.open) return;
+    this.dropWidgets();
+    this.render();
+  }
+
+  private dropWidgets(): void {
+    if (!this.widgets.open) return;
+    this.widgets.hide();
+    this.history.overlayClosed();
+  }
+
   selectHost(hostId: string): void {
     this.menuOpen = false;
     this.settings.dismiss();
@@ -1087,6 +1126,7 @@ export class RemoteApp {
     if (this.hostId === hostId) { this.render(); return; }
     this.hostId = hostId;
     this.history.closed();
+    this.dropWidgets();
     this.botId = null;
     this.chat = null;
     this.focus = null;
@@ -1100,6 +1140,7 @@ export class RemoteApp {
   openChat(botId: string, focus: string | null = null, row = false): void {
     this.settings.dismiss();
     this.botPage.dismiss();
+    this.dropWidgets();
     if (this.botId === null && !this.wide()) this.listAt = this.el.main.scrollTop;
     if (this.botId !== botId) { this.shownChat = null; this.had.clear(); }
     if (!this.wide()) this.history.opened();
@@ -1126,6 +1167,7 @@ export class RemoteApp {
   closeChat(): void {
     this.botPage.dismiss();
     this.history.closed();
+    this.dropWidgets();
     this.botId = null;
     this.chat = null;
     this.focus = null;
@@ -1511,13 +1553,13 @@ export class RemoteApp {
   }
 
   /**
-   * The lowest a line brought into view may end: above the composer, and above the work pill and the jump button with
-   * the solid ground behind them (remote.css) when either shows.
+   * The lowest a line brought into view may end: above the composer, and above the work pill and the jump button when
+   * either shows (they lie over the chat, remote.css).
    */
   private clearBottom(): number {
     const main = this.el.main;
     const top = this.composer?.el.closest<HTMLElement>(".composer")?.getBoundingClientRect().top ?? main.getBoundingClientRect().bottom;
-    return top - (!this.work.el.hidden || !this.nearBottom() ? BANDED : CLEAR);
+    return top - (!this.work.el.hidden || !this.nearBottom() ? UNDER_PILL : CLEAR);
   }
 
   /** The open chat's current questions, in order: what the head's pill counts and steps through. */
@@ -1899,8 +1941,10 @@ export class RemoteApp {
     const host = this.current;
     this.syncComposer();
     const chatOpen = host !== null && this.botId !== null;
+    // The widgets are of the chat that is open: they go when it does.
+    if (this.widgets.open && !(chatOpen && host.state !== "revoked" && this.widgets.of(host.pairing.hostId, this.botId!))) this.dropWidgets();
     // Not `classList`: `kb` is the viewport's.
-    this.el.app.className = `app${chatOpen ? " chat-open" : ""}${this.el.app.classList.contains("kb") ? " kb" : ""}`;
+    this.el.app.className = `app${chatOpen ? " chat-open" : ""}${this.widgets.open ? " widgets-open" : ""}${this.el.app.classList.contains("kb") ? " kb" : ""}`;
     this.handBackWords(chatOpen ? host : null);
     this.files.show(chatOpen && host.state !== "revoked" ? { hostId: host.pairing.hostId, botId: this.botId! } : null);
     this.renderStrip(host, chatOpen);
@@ -1918,6 +1962,7 @@ export class RemoteApp {
     sync(this.el.unconfirmed, bar ? [bar] : []);
     sync(this.el.empty, !this.hosts.size ? [h("p", { class: "empty" }, T.noHosts)] : []);
     this.renderChat(host);
+    this.widgets.update();
     this.syncJump();
   }
 
@@ -2028,10 +2073,23 @@ export class RemoteApp {
           h("span", { class: "sr" }, host.shown !== "live" ? T[host.shown] : bot?.working ? T.writing : running ? T.runningPill(running) : T.live)),
         host.prefs ? svg(GEAR, BOT_WORDS.title) : svg(ICON.down, T.back)),
       h("span", { class: "spacer" }),
-      asks ? h("button", { class: `pill wait${bot?.ask ? " approval" : ""}`, title: T.waitingPill, "aria-label": `${T.waitingPill} ${asks}`, onclick: () => this.nextQuestion(host) },
+      asks ? h("button", { class: `pill wait${bot?.ask ? " approval" : ""}`, title: T.waitingPill, "aria-label": `${T.waitingPill} ${asks}`, onclick: () => { this.closeWidgets(); this.nextQuestion(host); } },
         svg(ICON.choices, T.waitingPill), String(asks)) : null,
+      this.widgetsButton(host),
     ];
     return nodes.filter((node): node is Node => node !== null);
+  }
+
+  /** The head's last button: this bot's pinned widgets and back. None for a bot without one, or an older host. */
+  private widgetsButton(host: HostState): HTMLElement | null {
+    if (this.widgets.open) {
+      return h("button", { class: "widgets-btn on", title: WIDGET_WORDS.chat, "aria-label": WIDGET_WORDS.chat, "aria-pressed": "true", onclick: () => this.closeWidgets() }, svg(CHAT_ICON, WIDGET_WORDS.chat));
+    }
+    const summary = this.chat?.botId === this.botId ? this.chat?.widgets : undefined;
+    if (!summary || (host.state === "live" && !host.conn.widgets)) return null;
+    const tone = summary.tone ?? "";
+    return h("button", { class: `widgets-btn ${tone}`, title: WIDGET_WORDS.title, "aria-label": WIDGET_WORDS.title, "aria-pressed": "false", onclick: () => this.openWidgets() },
+      svg(WIDGETS_ICON, WIDGET_WORDS.title), tone ? h("span", { class: "widgets-dot" }) : null);
   }
 
   /** The host menu: every host (state, bots, waiting count, removal), then adding one by a pasted link. */

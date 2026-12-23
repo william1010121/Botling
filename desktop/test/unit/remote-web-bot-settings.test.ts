@@ -208,4 +208,17 @@ describe("remote v1 bot settings page", () => {
     await flush();
     expect(host.calls).toHaveLength(1);
   });
+
+  it("goes before the pinned widgets open or close from the header a wide screen keeps", async () => {
+    const { app, el, page } = await opened();
+    const panel = app as unknown as { openWidgets(): void; closeWidgets(): void; widgets: { open: boolean } };
+    panel.openWidgets();
+    await flush();
+    expect([page().hidden, panel.widgets.open]).toEqual([true, false]);
+    el(".chat-who").click();
+    await flush();
+    panel.closeWidgets();
+    await flush();
+    expect(page().hidden).toBe(true);
+  });
 });
