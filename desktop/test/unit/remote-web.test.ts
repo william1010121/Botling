@@ -1766,7 +1766,7 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
       // No face on a line; the head's still shows the bot (awake: it works).
       expect(root.querySelector(".lines .avatar")).toBeNull();
       expect(head.querySelector(".chat-who .avatar svg")).not.toBeNull();
-      expect(css).toMatch(/--user-bubble:\s*#2A3560/);
+      expect(css).toMatch(/--user-bubble:\s*#161616/);
       expect(css).toMatch(/\.line\.role-user \.bubble\s*\{[^}]*background:\s*var\(--user-bubble\)/);
       // The bot name goes back to the bot list.
       const line = () => root.querySelector("[data-line='q1']")!;
@@ -1848,8 +1848,8 @@ describe("remote v1 page: charts (html_render)", () => {
     expect(sent.type).toBe("botling-card");
     // The page's theme variables, right after the chart's base style, ahead of its own styles.
     const dark = "<style>@media (prefers-color-scheme: dark){:root{color-scheme:dark;";
-    expect(sent.html).toContain(`<style>:root{--bg:#FFFFFF}</style>${dark}--bg:#0D1120;`);
-    expect(sent.html.indexOf("--bg:#0D1120")).toBeLessThan(sent.html.indexOf(".mine"));
+    expect(sent.html).toContain(`<style>:root{--bg:#FFFFFF}</style>${dark}--bg:#0A0A0A;`);
+    expect(sent.html.indexOf("--bg:#0A0A0A")).toBeLessThan(sent.html.indexOf(".mine"));
     expect(sent.html.replace(/<style>@media \(prefers-color-scheme: dark\)\{:root\{color-scheme:dark;[^<]*<\/style>/, "")).toBe(DOC);
     // Its height comes from the chart, bounded; anything else is ignored.
     fromFrame(frame, { type: "botling-html-height", height: 512 });

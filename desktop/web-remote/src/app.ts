@@ -1716,7 +1716,7 @@ export class RemoteApp {
       h("button", { class: "back", title: T.back, "aria-label": T.back, onclick: () => this.closeChat() }, svg(ICON.back, T.back)),
       h("button", { class: "chat-who", title: T.back, onclick: () => { if (!this.wide()) this.closeChat(); } },
         h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null, asleep: !(bot?.working || running) })),
-        h("span", { class: "bot-name" }, bot?.name ?? this.botId ?? ""),
+        h("span", { class: "chat-title" }, h("span", { class: "bot-name" }, bot?.name ?? this.botId ?? ""), h("span", { class: "chat-sub" }, host.pairing.hostName)),
         // One dot for the state: the connection's when it is down, else working or idle; its words for a screen reader.
         h("span", { class: "chat-state", title: host.shown !== "live" ? T[host.shown] : bot?.working ? T.writing : running ? T.runningPill(running) : T.live },
           h("span", { class: `dot ${host.shown !== "live" ? host.shown : bot?.working || running ? "working" : "live"}` }),

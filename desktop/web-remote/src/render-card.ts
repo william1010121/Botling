@@ -40,14 +40,14 @@ const WORDS = zh
  * The page's colours (remote.css) as the chart theme variables of `HTML_RENDER_BASE_STYLE`, whose own are the Mac
  * app's: `--bg` is the ground a reply stands on, `--surface` a card, `--c1` the accent.
  */
-const DARK_VARS = "--bg:#0D1120;--fg:#E8ECF8;--fg-2:#A5AECC;--fg-3:#949EC0;"
-  + "--grid:#252C44;--axis:#3E486D;--surface:#171D31;--border:#2A3250;--popover:#1B2238;"
-  + "--c1:#8AA4FF;--c2:#F7AC52;--c3:#56CF9C;--c4:#C792F5;--c5:#FF85AD;--c6:#4FCBDB;--c7:#E6CB62;--c8:#A3ABC4;"
-  + "--neg:#FF9092;--warn:var(--c2);";
-const LIGHT_VARS = "--bg:#F3F5FD;--fg:#161A2E;--fg-2:#4A5272;--fg-3:#596182;"
-  + "--grid:#DDE2F3;--axis:#C0C7E6;--surface:#FFFFFF;--border:#D7DCF1;--popover:#FFFFFF;"
-  + "--c1:#3F55D4;--c2:#C96A0A;--c3:#17825A;--c4:#8346C9;--c5:#C92F6C;--c6:#0C7F8E;--c7:#9A7209;--c8:#646C86;"
-  + "--neg:#BC2634;--warn:#AD5700;";
+const DARK_VARS = "--bg:#0A0A0A;--fg:#F5F5F5;--fg-2:#838383;--fg-3:#838383;"
+  + "--grid:#191919;--axis:#2E2E2E;--surface:#111111;--border:#191919;--popover:#111111;"
+  + "--c1:#4B7CF3;--c2:#FFB900;--c3:#00D492;--c4:#A684FF;--c5:#FF637E;--c6:#00BCFF;--c7:#9AE600;--c8:#A1A1A1;"
+  + "--neg:#FF6467;--warn:var(--c2);";
+const LIGHT_VARS = "--bg:#FCFCFC;--fg:#27272A;--fg-2:#6F6F79;--fg-3:#6F6F79;"
+  + "--grid:#E4E4E7;--axis:#D4D4D8;--surface:#FCFCFC;--border:#E4E4E7;--popover:#FFFFFF;"
+  + "--c1:#1B4ED8;--c2:#D26900;--c3:#008A5E;--c4:#7F22FE;--c5:#EC003F;--c6:#007BC2;--c7:#4D8A00;--c8:#71717B;"
+  + "--neg:#C10007;--warn:#BB4D00;";
 
 /** The chart's document with the page's theme set right after its base style (ahead of the bot's own styles). */
 export function darkChart(html: string): string {

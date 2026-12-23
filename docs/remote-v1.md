@@ -422,7 +422,7 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   `desktop/src/renderer/avatars.ts` does) as an SVG built with `createElementNS`, in the colour the desktop settled for
   the bot (sent by the host; a held colour counts only while the bot keeps the shape it was held for), else the shape's
   own; open eyes at work, closed when idle (bot list, chat head); an unknown or empty shape is the circle.
-- A bot line has no bubble and no face: its text runs the pane's full width from the 16 px gutter (wide layout too); a user line is a `--user-bubble` bubble on the right. Error lines keep their frame. A relay line (a worker's note,
+- A bot line has no bubble and no face: its text runs the pane's width from 20 px in on the phone (16 px gutter and 4 px); a user line is a `--user-bubble` bubble on the right. Error lines keep their frame. A relay line (a worker's note,
   work handed over) comes from the host as role `relay` and is drawn as on the desktop (`Web/src/messages.ts`): a
   centred, faint frame, not a bubble; only a `Note from worker "…"` longer than 240 characters or 3 lines is folded to
   its title and first line (160 characters), the whole note behind a show/hide toggle kept across redraws; a `Question
@@ -434,12 +434,17 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   if a redraw took that line away; leaving the page clears it. Known limits: the keyboard's viewport change still pulls a
   chat near its end during a touch, and a fling after the finger lifts is not told apart from rest.
 - **The phone's screens** (2026-12-22, mock `.bot/artifacts/phone-t3/mock.html`). Dark or light as the phone is set
-  (the page's own palette, see Colours; a chart gets the same palette as its theme variables).
-  - Bot rows have two lines: name and time; then the waiting question, else what it is doing (and its running workers'
-    count), else what stopped it, else its last sentence. Waiting count, else unread, at the right.
-  - Chat head: back, face, name, one state dot; a "≡ N" pill when questions wait. Above the composer the work strip, as
-    wide as the composer (shorter beside the jump button), and the only busy sign: three moving dots, the current step, the
-    time so far at the right and, for a reply under way, stop; with only workers running, no stop.
+  (see Colours; a chart gets the same palette as its theme variables). Type and layout follow T3 Code's phone app (the
+  header of `web-remote/remote.css`): the system font (Chinese in PingFang TC), 16/23 text (a reply 16/24), 13 px
+  second lines; no web font is loaded.
+  - Bot rows have two lines, edge to edge with an inset hairline between them: a 20 px face, name and time; then the
+    waiting question, else what it is doing (and its running workers' count), else what stopped it, else its last
+    sentence, with the marks, the waiting count (else unread) and the workers' unfold button at its right.
+  - Chat head: a round back button, face, name over the computer's name, one state dot; a "≡ N" pill when questions
+    wait. Above the composer the work pill, centred and only as wide as its words, and the only busy sign: three moving
+    dots, the current step, the time so far and, for a reply under way, stop; with only workers running, no stop.
+  - A question's card is a rounded card with its options as one grouped list (no numbers) and a full-width send. The
+    composer is one rounded pill: plus, words, a round send (dim while there is nothing to send).
   - A question that can be answered here also opens in a bottom sheet (`sheet.ts`): one question at a time with dots,
     "Other…" for the user's own words, ▾ back to the chat (the pill opens it again). A pick sends nothing until the
     round button. It does not open over words being typed. The card in the chat stays.
@@ -449,7 +454,7 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   - Not connected: what was read stays, under a thin row saying how old it is; a message says it goes once connected.
 - **The bot list** (home on a phone, the side on a wide window) is the desktop's left column
   (`renderer/rail-idle.ts`): Main bot and Maintainer; Pinned in the order pinned; the rest, newest activity first; then
-  a folded Idle row with the number of bots and the orange total of what waits on the user in them, holding exactly the
+  a folded Idle row with the number of bots and the indigo total of what waits on the user in them, holding exactly the
   bots in the Idle group (it wins over pinned; a question, unread lines or running workers move nobody out). A change
   on the computer arrives as a pin change does (the next `bots.list`). Sub bots are not rows: their questions count on
   their parent's, whose unfolding lists them, and a search finds every bot. An older host agent says no `idle`: the
@@ -457,16 +462,16 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   sub bots are rows). An older page ignores the two new fields.
 - A tap on a row opens the chat, at its current question when it has one (the sheet opens there). A question further back
   than the lines read is put at the top of the chat from the list's own copy, so it can still be answered.
-- A row's blue count (running workers; else sub bots that need a look) unfolds sub bots, running workers (title, step or
-  what it waits on in orange, engine mark, time) and the finished ones, folded. A bot with only finished workers has
+- A row's count (running workers; else sub bots that need a look) unfolds sub bots, running workers (title, step or
+  what it waits on in indigo, engine mark, time) and the finished ones, folded. A bot with only finished workers has
   them under its chat.
 - Marks on a row: a lock for tool approvals and questions not answerable here (the chat says which, under its lines, with
   what stopped the bot); a clock for earlier questions.
 - Earlier questions (`isEarlier`): the user wrote in that chat after it was asked, or it is more than 7 days old; not
   known → current. The chat head's pill applies the same rule to the chat's older questions, which the list does not
   carry. No badge or "waiting on you" pill counts them. A host's badge counts the current ones answerable here; the host
-  button shows the other hosts' total. A row's orange count adds tool approvals and computer-only items, as the desktop
-  does. Waiting counts are orange, unread blue.
+  button shows the other hosts' total. A row's waiting count adds tool approvals and computer-only items, as the desktop
+  does. Waiting counts are indigo, unread green.
 - Choices are picked, then sent once (one pick per question of a group).
 - An older host agent (no question, options, pins, colours, engines or steps) still shows each part: the item's text,
   the shape's own colour, no engine mark, no step.
@@ -475,14 +480,19 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
 
 ## Colours
 
-The page has its own palette, "night sky blue" (the user's pick, 2026-12-23): blue-tinted dark, or a blue-tinted
-near-white, with a blue-violet accent and orange for what needs the user. It knowingly departs from UI-02 ("copy
-`Web/src/tokens.css`") for this page only; the Mac app keeps its colours. The variables are the two blocks at the top of
-`web-remote/remote.css`; `src/render-card.ts` repeats them as the charts' theme variables, and `index.html`'s
-`theme-color` and the manifest repeat the ground (the manifest holds one colour, the dark one). A change goes to all of
-them. Body text is at least 7:1 on its surfaces, muted and faint text and the words on filled buttons and badges at
-least 4.5:1, and the borders and marks that carry meaning at least 3:1; a plain option's or field's outline is quieter.
-Bot faces and engine marks keep their own colours.
+The page uses T3 Code's phone colours (the user's pick, 2026-12-23; github.com/pingdotgg/t3code, MIT,
+`apps/mobile/generated-uniwind-themes.css` at 05541bb): neutral near-black or near-white with a blue accent. Its status
+colours are T3's too (`apps/mobile/src/features/threads/thread-list-items.tsx`): indigo for a question waiting on the
+user (T3 "Input"), sky for a bot at work, emerald for unread (T3 "Done"), amber for trouble (offline, unconfirmed). It
+knowingly departs from UI-02 ("copy `Web/src/tokens.css`") for this page only; the Mac app keeps its colours.
+
+The variables are the two blocks at the top of `web-remote/remote.css`; `src/render-card.ts` repeats them as the charts'
+theme variables, and `index.html`'s `theme-color` and the manifest repeat the ground (the manifest holds one colour, the
+dark one). A change goes to all of them. Body text is at least 7:1 on its surfaces; muted, faint and status text and the
+words on filled buttons and badges at least 4.5:1. Where T3's own value is below that on a surface of this page, the
+nearest passing value is used (dark `--faint` #838383 for #818181; light `--faint` #6F6F79 for #71717B), and a picked
+option's second line takes `--soft-text`. T3's surfaces and borders are close to the ground (about 1.1:1) and are kept
+so: a state never rests on a border alone. Bot faces and engine marks keep their own colours.
 
 ## The page's charts
 
