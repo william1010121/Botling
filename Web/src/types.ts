@@ -274,7 +274,7 @@ export interface StepView {
   output: string | null;
   failed: boolean;
   done: boolean;
-  /** A subagent's: running, completed, failed or stopped. */
+  /** A subagent's: running, waiting (app_wait), completed, failed or stopped. */
   status: string | null;
   /** A subagent's tool calls so far. */
   count: number | null;

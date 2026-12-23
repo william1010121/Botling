@@ -164,7 +164,7 @@ export function foldedRun(listID: string, steps: StepView[], worked: boolean, ea
   // The empty shell keeps disclosure/layout state; tool rows are built only on demand.
   let built = false;
   // Subagents stay in sight while folded, so you can open one without unfolding everything.
-  const inSight = earlier ? subagents.filter((step) => step.status === "running") : subagents;
+  const inSight = earlier ? subagents.filter((step) => step.status === "running" || step.status === "waiting") : subagents;
   const cards = document.createElement("div");
   cards.className = "step-list";
   for (const step of inSight) cards.append(subagentCard(step));
@@ -301,7 +301,7 @@ function subagentCard(step: StepView): HTMLElement {
 }
 
 export function statusWord(status: string): string {
-  const words: Record<string, Key> = { running: "status.running", completed: "status.done", failed: "status.failed", stopped: "status.stopped" };
+  const words: Record<string, Key> = { running: "status.running", waiting: "status.waiting", completed: "status.done", failed: "status.failed", stopped: "status.stopped" };
   return words[status] ? t(words[status]) : status;
 }
 

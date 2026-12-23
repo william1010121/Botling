@@ -1,9 +1,13 @@
 /* Ticket mode (tickets.ts): the next message's ticket, the number on a filed reply, and the list beside the chat. */
 .ticket-mode[hidden], .ticket-target[hidden] { display: none; }
+/* The select takes what the first row has left, up to 220px: a zero basis lets it shrink before anything wraps. */
 .ticket-target {
-  height: var(--control-h); width: 220px; flex-shrink: 1; min-width: 0; text-overflow: ellipsis; font: inherit; font-size: 12px; color: var(--link);
+  height: var(--control-h); flex: 1000 1 0; min-width: 96px; max-width: 220px; text-overflow: ellipsis; font: inherit; font-size: 12px; color: var(--link);
   background: var(--accent-bg); border: 1px solid var(--accent-line); border-radius: var(--control-radius); padding-inline: 6px;
 }
+/* In a narrow chat the other controls still wrap: send keeps its own place at the right end of the first row. */
+.composer-tools:has(> .ticket-target:not([hidden])) { position: relative; padding-right: calc(var(--chat-inset) / 2 + var(--control-h) + 8px); }
+.composer-tools:has(> .ticket-target:not([hidden])) > .send { position: absolute; top: 0; right: calc(var(--chat-inset) / 2); }
 .ticket-label {
   display: inline-block; margin: 0 6px 4px 0; padding: 0 7px; font: 11px/18px ui-monospace, Menlo, monospace;
   color: var(--link); background: var(--accent-bg); border: 1px solid var(--accent-line); border-radius: 9px; cursor: pointer;
