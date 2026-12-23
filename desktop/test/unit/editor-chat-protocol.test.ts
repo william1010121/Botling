@@ -55,6 +55,7 @@ const down = {
   state: { native: true, messages: [{ botling: "state", revision: 1, state, extras }] },
   stateDelta: { native: true, messages: [{ botling: "stateDelta", botID: botId, baseRevision: 1, revision: 2,
     patch: { order: [], changed: [] }, extras }] },
+  answerFailed: { native: true, messages: [{ botling: "answerFailed", botID: botId, messageID: "q1", words: ["neither"] }] },
   answerWithSaved: { native: true, messages: [{ botling: "answerWithSaved", botID: botId, requestID: 1, chosen: "codex" }] },
   page: { native: true, messages: [{ botling: "page", id: 1, url: "botling-card://page/test" }] },
   componentTokens: { native: true, messages: [{ botling: "componentTokens", tokens: { "--ccb-custom": "1" } }] },
