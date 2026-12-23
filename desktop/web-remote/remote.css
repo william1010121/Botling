@@ -1,8 +1,8 @@
 /* Remote v1 page (docs/remote-v1.md), the 2026-12-16 redesign (.bot/artifacts/phone-redesign): Botling's chat look, dark
    or light as the phone is set
    (tokens from Web/src/tokens.css and Web/src/chat/01-page-and-messages.css), compact controls. Phone (default): one top
-   row (the host button, or an open chat's head), one scrolling pane, icon tab bar. Wide (≥ 900 px): the bot list on the
-   left, the pane right. */
+   row (the host button, or an open chat's head), one scrolling pane. Wide (≥ 900 px): the bot list on the
+   left, the chat right. */
 :root {
   --ground: #0E0E10; --side: #141417; --bubble: #1B1B1F; --user-bubble: #2B2B31; --notice: #16161A; --selected: #26262C;
   --hover: #1F1F24; --line: #232327; --text: #EDEDF0; --muted: #A0A0A8; --faint: #8E8E96; --chip: #2A2A31; --blue: #4C8DFF;
@@ -41,7 +41,9 @@ button:disabled { cursor: default; }
 
 /* On a phone the page is the visual viewport (above the soft keyboard, where the browser scrolled it; app.ts sets these at
    scale 1), inside the safe area. The pane scrolls inside .main; nothing else does. */
-.app { display: grid; position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-height, 100dvh); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "main" "tabs"; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+.app { display: grid; position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-height, 100dvh); grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "main"; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); padding-bottom: env(safe-area-inset-bottom); }
+/* The keyboard covers the home indicator: no room is kept for it. */
+.app.kb { padding-bottom: 0; }
 .app > .top { grid-area: top; display: flex; align-items: center; gap: 4px; min-height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 8px 0 10px; border-bottom: 1px solid var(--line); min-width: 0; }
 .chat-open > .top { min-height: calc(52px + env(safe-area-inset-top)); padding-left: 2px; padding-right: 10px; }
 .side { display: none; }
@@ -50,16 +52,12 @@ button:disabled { cursor: default; }
 /* Every block keeps its own height (none is squeezed to the box and spills over); only an open chat fills the rest. */
 .main > *, .slot > *, .pane > * { flex: none; }
 .chat-open .main { padding: 12px 16px 8px; }
-.pane { display: none; flex-direction: column; gap: 10px; }
-.tab-waiting .pane-waiting, .tab-chat .pane-chat, .tab-progress .pane-progress { display: flex; }
-.tabs { grid-area: tabs; display: flex; min-height: calc(49px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); background: var(--ground); }
-.app.kb > .tabs { min-height: 49px; padding-bottom: 0; }
-/* A phone with its keyboard up: the tabs fold away and the composer sits on the keyboard. */
-@media (max-width: 899px) { .app.kb > .tabs { display: none; } }
+.pane { display: flex; flex-direction: column; gap: 10px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ---------- Top row: the host button, icon actions; an open chat's head ---------- */
 .host-chip { display: inline-flex; align-items: center; gap: 7px; height: var(--control-h); padding: 0 8px 0 9px; border-radius: var(--control-radius); font-weight: 600; min-width: 0; }
+.host-chip .badge { margin-left: -1px; }
 .host-chip .icon { width: 16px; height: 16px; color: var(--faint); }
 .host-chip.open { background: var(--selected); }
 .host-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60vw; }
@@ -80,7 +78,6 @@ button:disabled { cursor: default; }
 .dot.offline { background: var(--orange); }
 .dot.revoked, .dot.failed { background: var(--error); }
 .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--blue); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; flex: none; }
-.badge.muted { background: var(--raised); color: var(--soft-text); }
 /* Waiting on you: the desktop's orange badge (renderer styles `.badge.waiting`); blue stays for unread. */
 .badge.waiting { background: var(--orange); color: var(--on-orange); }
 .pill { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; font-weight: 600; white-space: nowrap; flex: none; }
@@ -100,13 +97,7 @@ button:disabled { cursor: default; }
 .eng { width: 14px; height: 14px; flex: none; }
 summary { list-style: none; cursor: pointer; }
 summary::-webkit-details-marker { display: none; }
-.idle[open] > summary > .icon:first-child, .elsewhere-fold[open] > summary > .icon:last-child { transform: rotate(90deg); }
-
-/* ---------- Tabs: icons only, counts as the desktop's badges ---------- */
-.tab { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--faint); position: relative; }
-.tab .icon { width: 25px; height: 25px; stroke-width: 1.7; }
-.tab.on { color: var(--blue); }
-.tab .badge { position: absolute; top: 6px; left: calc(50% + 8px); }
+.idle[open] > summary > .icon:last-child { transform: rotate(90deg); }
 
 /* ---------- Host menu ---------- */
 .menu-dim { position: absolute; left: 0; right: 0; bottom: 0; top: calc(48px + env(safe-area-inset-top)); background: rgb(0 0 0 / calc(.45 * var(--shade))); z-index: 10; }
@@ -133,19 +124,7 @@ summary::-webkit-details-marker { display: none; }
 .pair-name, .pair-paste { height: 36px; border-radius: 9px; border: 1px solid var(--line); background: var(--ground); padding: 0 10px; min-width: 0; }
 .pair-btn { height: 36px; border-radius: 9px; background: var(--blue); color: #fff; text-align: center; font-weight: 600; }
 
-/* ---------- Waiting ---------- */
-.list-head { display: flex; align-items: center; gap: 8px; padding: 0 2px; font-size: 13px; color: var(--muted); }
-.sel { height: 28px; padding: 0 6px 0 10px; border-radius: 8px; border: 0; background: var(--chip); color: var(--soft-text); font-size: 12.5px; }
-.waiting-host { display: flex; flex-direction: column; gap: 10px; }
-.waiting-host-head { display: flex; align-items: center; gap: 8px; padding: 2px; font-size: 13px; color: var(--muted); }
-.ask { background: var(--bubble); border-radius: 14px; padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; }
-.ask-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ask-head .avatar { width: 22px; height: 22px; }
-.ask-name { font-size: 13px; font-weight: 600; color: var(--soft-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ask-time { font-size: 12px; color: var(--faint); white-space: nowrap; }
-.ask-head .open { color: var(--faint); display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; margin-right: -6px; }
-.ask-head .open .icon { width: 16px; height: 16px; }
-.ask-q { font-size: 14.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* ---------- A question's choices (in the chat) ---------- */
 .choices { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
 .choice { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 7px 10px 7px 12px; border-radius: 10px; border: 1px solid var(--border); background: transparent; font-size: 13.5px; line-height: 1.4; width: 100%; }
 .choice .num { color: var(--faint); font-variant-numeric: tabular-nums; flex: none; width: 14px; }
@@ -159,28 +138,13 @@ summary::-webkit-details-marker { display: none; }
 .question { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
 .q { font-size: 13px; color: var(--muted); }
 .ask-foot { display: flex; align-items: center; gap: 8px; margin-top: 4px; min-height: var(--control-h); }
-.ask-more { font-size: 12.5px; color: var(--link); display: inline-flex; align-items: center; gap: 2px; height: var(--control-h); }
-.ask-more .icon { width: 13px; height: 13px; }
 .answer { height: var(--control-h); padding: 0 16px; border-radius: var(--control-radius); background: var(--blue); color: #fff; font-weight: 600; flex: none; }
 .answer:disabled { background: var(--raised); color: var(--faint); }
 .sent { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--green); }
 .sent .icon { width: 14px; height: 14px; }
-.elsewhere-fold { border-radius: 12px; background: var(--notice); border: 1px solid var(--line); }
-.elsewhere-fold > summary, .fold > summary { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
-.elsewhere-fold > summary { height: 40px; padding: 0 12px; }
-.elsewhere-fold > summary .icon { width: 16px; height: 16px; }
-.elsewhere-fold[open] { padding-bottom: 6px; }
-/* Earlier questions: the cards keep their look inside the fold. */
-.earlier-fold > .waiting-host { padding: 0 6px; }
-.earlier-fold > .waiting-host + .waiting-host { margin-top: 10px; }
-.waiting-item.away, .waiting-item.approval { display: flex; gap: 10px; padding: 8px 12px; align-items: flex-start; width: 100%; }
-.waiting-item.approval .icon { margin: 4px; width: 16px; height: 16px; color: var(--faint); }
-.waiting-body { display: flex; flex-direction: column; min-width: 0; }
-.waiting-bot { font-size: 12px; color: var(--muted); }
-.waiting-where { font-size: 12px; color: var(--faint); }
-.waiting-item.away .waiting-text { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; font-size: 14px; }
-.text code, .waiting-text code, .doing code, .sheet-q code { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--chip); padding: 1px 5px; border-radius: 5px; white-space: pre-wrap; }
-.text strong, .waiting-text strong, .doing strong, .sheet-q strong { font-weight: 600; color: var(--text); }
+
+.text code, .waiting-text code, .sheet-q code { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--chip); padding: 1px 5px; border-radius: 5px; white-space: pre-wrap; }
+.text strong, .waiting-text strong, .sheet-q strong { font-weight: 600; color: var(--text); }
 /* A bot's Markdown (markdown.ts), as the desktop's (Web/src/chat/01-page-and-messages.css `.markdown`), but code and
    wide tables scroll inside their own box instead of wrapping: the page never scrolls sideways. */
 .md { white-space: normal; min-width: 0; }
@@ -199,9 +163,9 @@ summary::-webkit-details-marker { display: none; }
 .md-check[data-checked="true"] { background: var(--blue); border-color: var(--blue); }
 .md-check[data-checked="true"]::after { content: ""; position: absolute; left: 3px; top: 0; width: 3px; height: 7px; border: solid #fff; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 /* A question on a card or the sheet: its blocks close together, a heading in the card's own size. */
-:is(.ask-q, .q, .sheet-q).md > * { margin-bottom: 4px; }
-:is(.ask-q, .q, .sheet-q).md > :last-child { margin-bottom: 0; }
-:is(.ask-q, .q, .sheet-q).md :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; margin-top: 0; }
+:is(.q, .sheet-q).md > * { margin-bottom: 4px; }
+:is(.q, .sheet-q).md > :last-child { margin-bottom: 0; }
+:is(.q, .sheet-q).md :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; margin-top: 0; }
 .md blockquote { padding-left: 12px; border-left: 3px solid var(--strong-line); color: var(--muted); }
 .md hr { border: 0; height: 1px; background: var(--strong-line); margin: 12px 0; }
 .md a, .waiting-text a, .sheet-q a { color: var(--link); text-decoration: none; overflow-wrap: anywhere; }
@@ -244,6 +208,12 @@ summary::-webkit-details-marker { display: none; }
 .mini { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 6px; border-radius: 6px; background: var(--accent-bg); color: var(--link); font-size: 11.5px; font-weight: 600; flex: none; }
 .mini .icon { width: 12px; height: 12px; }
 .sub { display: flex; align-items: center; gap: 8px; padding: 2px 10px 6px 46px; min-height: 36px; }
+.sub-bot { width: 100%; border-radius: 10px; }
+.sub-bot .avatar { width: 22px; height: 22px; }
+.sub-bot.on { background: var(--selected); }
+.sub-step.waiting { color: var(--orange-text) !important; }
+.mark { display: inline-flex; flex: none; margin-right: -4px; color: var(--faint); }
+.mark .icon { width: 14px; height: 14px; }
 .sub-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .sub-title { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sub-step { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -251,6 +221,7 @@ summary::-webkit-details-marker { display: none; }
 .sec { font-size: 12.5px; color: var(--faint); padding: 10px 10px 2px; }
 .div { height: 1px; background: var(--line); margin: 6px 10px; }
 .idle > summary { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px; color: var(--muted); font-size: 14px; }
+.idle > summary .fold-count { color: var(--faint); font-size: 12.5px; }
 .idle > summary .icon { width: 16px; height: 16px; }
 
 /* ---------- Chat (the desktop's chat below 480 px: 40 px faces, 16 px gutter) ---------- */
@@ -270,6 +241,15 @@ summary::-webkit-details-marker { display: none; }
 .line.streaming .text:not(.md)::after, .line.streaming .text.md > p:last-child::after { content: " …"; color: var(--muted); }
 .line.streaming .text.md:not(:has(> p:last-child))::after { content: "…"; display: block; color: var(--muted); }
 .line.flash .bubble { background: color-mix(in srgb, var(--blue) 22%, var(--bubble)); }
+/* A bot's reply has no bubble: its words start at the pane's edge, in line with the composer. A second reply right after
+   one is set further off; what stood out on the bubble (code) takes the bubble's colour and a line; the jump highlight
+   reaches past the words into the gutter. */
+.line.role-bot .bubble { padding: 0; border-radius: 6px; background: none; transition: background .4s, box-shadow .4s; }
+.line.role-bot + .line.role-bot { margin-top: 8px; }
+.line.role-bot .md pre { background: var(--bubble); border: 1px solid var(--line); }
+.line.role-bot .text code { background: var(--user-bubble); }
+.line.role-bot .md pre code { background: none; }
+.line.role-bot.flash .bubble { background: color-mix(in srgb, var(--blue) 22%, var(--ground)); box-shadow: 0 0 0 8px color-mix(in srgb, var(--blue) 22%, var(--ground)); }
 .cut, .elsewhere, .answered { font-size: 12px; color: var(--faint); margin-top: 4px; white-space: normal; }
 .ic { margin-top: 8px; border: 1px solid var(--card-line); border-radius: 12px; background: var(--card); overflow: hidden; white-space: normal; }
 .ic.open { border-color: color-mix(in srgb, var(--orange) 42%, var(--card-line)); }
@@ -296,7 +276,7 @@ summary::-webkit-details-marker { display: none; }
 .relay-full { font-size: 12px; border-top: 1px solid var(--line); padding-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .relay-full[hidden] { display: none; }
 
-/* Held above the tab bar (bottom: 0 is the scroll box's padding); its ground-coloured shadow hides lines scrolling under that gap. */
+/* Held at the foot (bottom: 0 is the scroll box's padding); its ground-coloured shadow hides lines scrolling under that gap. */
 /* Keyboard up: that gap is smaller, so the composer sits nearer the keyboard (the shadow still covers all of it). */
 .app.kb.chat-open .main { padding-bottom: 4px; }
 .composer { position: sticky; z-index: 2; bottom: 0; margin-top: 4px; box-shadow: 0 8px 0 8px var(--ground); display: flex; gap: 8px; align-items: flex-end; background: var(--bubble); border: 1px solid var(--border); border-radius: 16px; padding: 6px 6px 6px 14px; }
@@ -408,28 +388,23 @@ summary::-webkit-details-marker { display: none; }
 .sheet-send { width: 40px; height: 40px; }
 .sheet-send:disabled { background: var(--raised); color: var(--faint); border: 1px solid var(--border); }
 
-/* ---------- Progress ---------- */
-.pcard { background: var(--bubble); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
-.phead { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }
-.phead .avatar { width: 24px; height: 24px; }
-.phead .bot-name { font-weight: 600; font-size: 14.5px; }
-.doing { font-size: 12.5px; color: var(--muted); padding-left: 32px; margin-top: -2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.problem { font-size: 12.5px; color: var(--orange-text); padding-left: 32px; display: flex; gap: 6px; align-items: flex-start; line-height: 1.45; }
-.problem .icon { width: 13px; height: 13px; margin-top: 2px; }
-.wk { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0 2px 32px; }
-.wk .spin, .wk .eng { margin-top: 2px; }
-.wk .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.wk-title { font-size: 13.5px; line-height: 1.4; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wk-step { font-size: 12px; color: var(--faint); line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wk-step.waiting { color: var(--orange-text); }
-.elapsed { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; margin-top: 1px; }
-.fold > summary { padding: 4px 0 0 32px; font-size: 12.5px; color: var(--faint); }
+/* ---------- Finished workers (a bot's unfolded row, or under its chat) and what is for the computer ---------- */
+.fold > summary { display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 46px; font-size: 12.5px; color: var(--faint); }
 .fold > summary .icon { width: 13px; height: 13px; color: var(--green); }
 .fold-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wk-done { display: flex; align-items: center; gap: 8px; padding: 4px 0 0 32px; font-size: 12.5px; color: var(--muted); }
+.wk-done { display: flex; align-items: center; gap: 8px; padding: 4px 10px 0 46px; font-size: 12.5px; color: var(--muted); }
 .wk-done > .icon { width: 13px; height: 13px; color: var(--green); }
 .wk-done.failed > .icon { color: var(--error); }
-.wk-done .wk-title { flex: 1; font-size: 12.5px; }
+.wk-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wk-done .wk-title { flex: 1; }
+.elapsed { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chat-foot { display: flex; flex-direction: column; gap: 6px; }
+.chat-foot .fold > summary { padding: 4px 0; }
+.chat-foot .wk-done { padding-left: 0; padding-right: 0; }
+.problem { font-size: 12.5px; color: var(--orange-text); display: flex; gap: 6px; align-items: flex-start; line-height: 1.45; overflow-wrap: anywhere; }
+.problem .icon { width: 13px; height: 13px; margin-top: 2px; }
+.problem > span { min-width: 0; display: flex; flex-direction: column; }
+.waiting-where { font-size: 12px; color: var(--faint); }
 
 @media (prefers-reduced-motion: reduce) { .spin, .work .dots i { animation: none; } }
 
@@ -438,9 +413,9 @@ summary::-webkit-details-marker { display: none; }
   .composer-input, .pair-name, .pair-paste, .search-input { font-size: 16px; }
 }
 
-/* A second computer: the bot list on the left (its search on top), the pane right; the tabs stay for Waiting and Progress. */
+/* A second computer: the bot list on the left (its search on top), the chat right. */
 @media (min-width: 900px) {
-  .app { grid-template-columns: 300px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "top top" "side main" "side tabs"; }
+  .app { grid-template-columns: 300px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "top top" "side main"; }
   .side { display: flex; flex-direction: column; gap: 8px; grid-area: side; background: var(--side); border-right: 1px solid var(--line); padding: 10px 8px; overflow-y: auto; min-height: 0; }
   .main { padding: 14px 24px 18px; }
   .chat-open .main { padding: 14px 24px 8px; }

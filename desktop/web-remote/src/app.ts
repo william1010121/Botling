@@ -1,5 +1,5 @@
-// Remote v1 page (docs/remote-v1.md): one responsive page for a phone (390 px: Waiting / Chat / Progress tabs, a host
-// switcher on top) and a second computer (≥ 900 px: hosts and bots on the left, the chat on the right, the source host
+// Remote v1 page (docs/remote-v1.md): one responsive page for a phone (390 px: the bot list, or one bot's chat; a host
+// switcher on top) and a second computer (≥ 900 px: the bot list on the left, the chat on the right, the source host
 // and its connection state above it). It talks only to the hosts it is paired with, through the relay that serves it.
 //
 // The page is built once and updated in place: the pairing name field and the panes are never replaced, and a chat's
@@ -7,24 +7,24 @@
 // IME composition. Each chat (host + bot) gets its own composer: switching chats retires the old one first (its draft
 // saved, its late events ignored: they never write another chat's draft or send), and words coming back from an action
 // go only to their own chat. While composing, Send and Ctrl/Cmd+Enter send nothing and say to finish the composition
-// first (the IME keeps its Enter). Only the visible pane is redrawn, and a chat's lines are rebuilt only where they
+// first (the IME keeps its Enter). Only what is shown is redrawn, and a chat's lines are rebuilt only where they
 // changed. A chat opens at its newest line; reading older lines keeps the line in view where it was; a jump to a waiting
 // question stays put (one not among the lines shown is said, and the chat goes to its newest line). Bot lists are read
 // one at a time per host; a chat is read at once when opened (the lines last seen are shown meanwhile, kept in memory and
 // by `cache`), and in the background (change notices) at most once a
 // second, notices meanwhile merged, nothing left waiting once the chat is left; an answer for a chat no longer shown is
-// dropped. Waiting questions of every host are on the Waiting tab; a tap opens the right host's chat at the question; an
-// approval is marked for the computer. On a phone the page follows the visual viewport (the soft keyboard).
+// dropped. A waiting question is answered in its bot's chat (a tap on the bot's row goes to it); an approval is marked
+// for the computer. On a phone the page follows the visual viewport (the soft keyboard).
 //
 // Look (the 2026-12-16 redesign, .bot/artifacts/phone-redesign): one host button ("Mac ● ▾") whose menu holds every host,
-// its state and count, removal, adding one and the pasted link. Waiting: one card per question (the question, one button
-// per option, the recommended one marked); a tap picks, Send sends (a pick alone sends nothing); a bot's other questions
-// fold under "N more"; what is answered on the computer (approvals too) folds last. Chat: its home is the desktop's left
-// column (Main bot, Maintainer, Pinned, bots with questions or work, the rest under Idle (which folds), a search over all); a chat
-// is the desktop's (--user-bubble; no face on a line: the bot's is in the head, and a reply uses the full width), its head the bot with its state. Progress: bots with running or stuck
-// workers (or all), a row per worker with its last step, engine and time so far, finished ones folded. Tabs are icons
-// with counts. A host without the newer fields (question, options, pins, colours, engines, steps) still shows each part:
-// its question's text, the shape's own colour, no engine icon.
+// its state and count, removal, adding one and the pasted link. Home: the desktop's left column (renderer/rail-idle.ts):
+// Main bot and Maintainer, Pinned in the order pinned, the rest newest first, then a folded Idle row holding the bots
+// the user sent there, with their waiting count; sub bots are under their parent's row and in a search. A row's blue
+// count unfolds its running workers (step or what it waits on, engine, time) and the finished ones; an orange count is
+// what waits on you; a lock or a clock marks what is handled on the computer or was asked earlier. A chat is the
+// desktop's (--user-bubble; no face on a line: the bot's is in the head, and a reply uses the full width); under its
+// lines: what is for the computer, and its finished workers. A host without the newer fields still shows each part: its
+// question's text, the shape's own colour, no engine icon, and (no `idle`) the list grouped by activity.
 //
 // Catching up without notices: the host agent sends change notices only for the few bots it follows (8 for all devices
 // together; a bot never opened or pushed out by others gets none), so while the page is visible two kinds of deadline
@@ -67,6 +67,8 @@ export interface RemoteWorker { id: string; title: string; status: string; start
 export interface RemoteBot {
   id: string; name: string; role: string; avatar: string; parent: string | null; phase: string; working: boolean; unread: number; approvals?: number; problem: string | null; job: string | null; doing: string | null; workers: RemoteWorker[];
   pinned?: boolean; color?: string | null; maintainer?: boolean; lastAt?: string | null; last?: string;
+  /** In the desktop's Idle group, and its place in the group holding it; absent: an older host. */
+  idle?: boolean; rank?: number;
 }
 export interface RemoteWaiting { botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean; replied?: true; question?: string; choices?: RemoteChoice[]; questions?: Array<{ question: string; options: RemoteChoice[] }> }
 /** A question asked longer ago than this is an earlier one (also remote/gateway.ts). */
@@ -165,16 +167,14 @@ interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; 
   /** The bot ids of the last whole list read (a bot not in it keeps no chat). */
   listed?: ReadonlySet<string>;
 }
-type Tab = "waiting" | "chat" | "progress";
-
 const zh = typeof navigator !== "undefined" && /^zh/i.test(navigator.language);
 const T = zh ? {
-  waiting: "待回答", chat: "對話", progress: "進度", live: "已連線", connecting: "連線中", offline: "離線", revoked: "已撤銷",
-  nothingWaiting: "沒有等你回答的事", pickBot: "選一個 bot", send: "送出", placeholder: "輸入訊息…", answerElsewhere: "請在電腦上回答",
+  bots: "Bot 清單", live: "已連線", connecting: "連線中", offline: "離線", revoked: "已撤銷",
+  pickBot: "選一個 bot", send: "送出", placeholder: "輸入訊息…", answerElsewhere: "請在電腦上回答",
   offlineDraft: "目前離線，沒有送出；已存成草稿", unconfirmed: "已送出、尚未確認", checking: "查回執中…", notDelivered: "沒有送達，文字留在草稿",
   answered: "已回答", pairTitle: "與這台主機配對", deviceName: "裝置名稱", pairBtn: "配對", pairing: "配對中…", noHosts: "還沒有配對的主機。在主機上執行 pair，把它給的連結貼到上面。加到主畫面的 Botling 和 Safari 不共用配對，要各自配對一次。",
   pairNew: "配對一台主機", pastePlaceholder: "貼上配對連結", badLink: "這不是配對連結；請貼上主機 pair 給的整個連結", addHost: "加入主機", listFailed: "讀不到 bot 清單", listCut: "清單太長，部分 worker 或待回答項目只在電腦上看得到",
-  working: "工作中", idle: "閒置", workers: "workers", sendAnswer: "送出回答", hosts: "主機", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看", showFull: "顯示完整回報", hideFull: "隱藏完整回報",
+  workers: "workers", hosts: "主機", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看", showFull: "顯示完整回報", hideFull: "隱藏完整回報",
   removeHost: "移除", failed: "沒有完成", running: "執行中", check: "查回執",
   unknownReceipt: "主機還沒有這個動作的紀錄；仍未確認，不會自動重送", resendSame: "以同一請求再送", forget: "不再追蹤",
   answeredElsewhere: "這題已在電腦或其他裝置回答，畫面已更新", notAnswerable: "這題請在電腦上處理", notFound: "找不到這個 bot 或這一題",
@@ -182,13 +182,12 @@ const T = zh ? {
   back: "返回 bot 清單", olderTarget: "這題在較早的訊息裡，這裡只看得到最近幾十行；請在電腦上回答", approvals: "個工具批准，請在電腦上處理",
   onComputer: "請在電腦上處理", finishIme: "正在選字：請先完成選字再送出",
   queued: "等待連線後送出", sendingNote: "傳送中", retry: "再送一次", cancel: "取消（放回草稿）", dismiss: "關閉", latest: "跳到最新", loading: "讀取中", offlineEmpty: "離線中，還沒有這個對話的內容", stale: "先前的內容",
-  recommended: "建議", sending: "送出中…", sent: (bot: string) => `已送出 · ${bot} 收到了`, moreAsks: (n: number) => `還有 ${n} 題`,
-  elsewhereFold: (n: number) => `${n} 題要在電腦上處理`, waitingHead: (q: number, b: number) => `${q} 題 · ${b} 個 bot`, newest: "最新在前", oldest: "最舊在前", earlier: "較早的題目",
-  searchBots: (n: number) => `搜尋 ${n} 個 bot`, search: "搜尋", pinned: "Pinned", idleFold: "Idle", botCount: (n: number) => `${n} bots`,
-  writing: "Writing…", waitingPill: "等你回答", runningPill: (n: number) => `${n} worker 執行中`, progressHead: (w: number, b: number) => `${w} 個 worker 執行中 · ${b} 個 bot`,
-  filterRunning: "執行中", filterAll: "全部", finished: (n: number, last: string) => `已完成 ${n} 個 · 最近：${last}`, waitingOn: "等待：",
-  hostSub: (state: string, n: number) => `${state} · ${n} 個 bot`, yourPick: "等你選", single: "單選", nothingRunning: "沒有 worker 在跑", openChat: "打開對話",
-  minutes: (m: number) => `${m} 分`, hours: (h: number, m: number) => m ? `${h} 小時 ${m} 分` : `${h} 小時`, ago: (n: number, unit: "m" | "h" | "d") => `${n} ${unit === "m" ? "分鐘" : unit === "h" ? "小時" : "天"}前`, justNow: "剛剛",
+  recommended: "建議", sending: "送出中…", sent: (bot: string) => `已送出 · ${bot} 收到了`, earlier: "有較早的題目",
+  searchBots: (n: number) => `搜尋 ${n} 個 bot`, search: "搜尋", pinned: "Pinned", idleFold: "Idle", botCount: (n: number) => `${n} 個`,
+  writing: "Writing…", waitingPill: "等你回答", runningPill: (n: number) => `${n} worker 執行中`, subBots: (n: number) => `${n} 個子 bot`,
+  finished: (n: number, last: string) => `已完成 ${n} 個 · 最近：${last}`, waitingOn: "等待：",
+  hostSub: (state: string, n: number) => `${state} · ${n} 個 bot`, otherHosts: (n: number) => `其他主機有 ${n} 題`, yourPick: "等你選", single: "單選",
+  minutes: (m: number) => `${m} 分`, hours: (h: number, m: number) => m ? `${h} 小時 ${m} 分` : `${h} 小時`,
   stop: "停止", stopping: "停止中…", stopQueued: "連上後停止", alreadyDone: "這則回覆已經完成了", alreadyAnswered: "這題已經回答過了", stopExpired: "停止指令等太久沒送出，已取消", sendWhenLive: "連上後送出",
   reconnecting: (at: string) => at ? `重新連線中 · ${at} 的內容` : "重新連線中", other: "其他…", collapse: "收合", nextQuestion: "下一題", sheetOffline: "目前離線，連上後才能送出",
   addPicture: "加照片", removePicture: "移除照片", retryPicture: "再傳一次", tooMany: `一則訊息最多 ${MAX_PICTURES} 張照片`,
@@ -196,12 +195,12 @@ const T = zh ? {
   uploading: (percent: number) => `照片上傳中 ${percent}%`, pictureFailed: "照片沒有傳上去", noPictures: "電腦端還不能收照片（請更新）",
   removeAsk: (name: string, drafts: number, pending: number) => `從這台裝置移除「${name}」？會一併刪除這台裝置上該主機的 ${drafts} 份草稿與 ${pending} 筆未確認動作。主機那邊的配對要在主機上撤銷。`,
 } : {
-  waiting: "Waiting", chat: "Chat", progress: "Progress", live: "Connected", connecting: "Connecting", offline: "Offline", revoked: "Revoked",
-  nothingWaiting: "Nothing is waiting on you", pickBot: "Pick a bot", send: "Send", placeholder: "Message…", answerElsewhere: "Answer this on the computer",
+  bots: "Bots", live: "Connected", connecting: "Connecting", offline: "Offline", revoked: "Revoked",
+  pickBot: "Pick a bot", send: "Send", placeholder: "Message…", answerElsewhere: "Answer this on the computer",
   offlineDraft: "Offline: nothing was sent; kept as a draft", unconfirmed: "Sent, not confirmed yet", checking: "Checking its receipt…", notDelivered: "Not delivered; the words are back in the draft",
   answered: "Answered", pairTitle: "Pair with this host", deviceName: "Device name", pairBtn: "Pair", pairing: "Pairing…", noHosts: "No paired hosts yet. Run pair on a host and paste the link it gives above. A Home Screen Botling keeps its own pairings, apart from Safari: pair each once.",
   pairNew: "Pair a host", pastePlaceholder: "Paste the pairing link", badLink: "Not a pairing link; paste the whole link pair printed on the host", addHost: "Add a host", listFailed: "Could not read the bot list", listCut: "The list is long: some workers or waiting items show only on the computer",
-  working: "Working", idle: "Idle", workers: "workers", sendAnswer: "Send answer", hosts: "Hosts", cut: "(too long; cut here)", more: "Older lines are on the computer", showFull: "Show the full report", hideFull: "Hide the full report",
+  workers: "workers", hosts: "Hosts", cut: "(too long; cut here)", more: "Older lines are on the computer", showFull: "Show the full report", hideFull: "Hide the full report",
   removeHost: "Remove", failed: "Not done", running: "Running", check: "Check",
   unknownReceipt: "The host has no record of it yet; still unconfirmed, never resent on its own", resendSame: "Send again (same request)", forget: "Stop tracking",
   answeredElsewhere: "Already answered on the computer or another device; updated", notAnswerable: "Handle this one on the computer", notFound: "That bot or question is not there",
@@ -209,13 +208,12 @@ const T = zh ? {
   back: "Back to bots", olderTarget: "This question is further back than the lines shown here; answer it on the computer", approvals: "tool approvals: handle them on the computer",
   onComputer: "Handle this on the computer", finishIme: "Still composing: pick the characters first, then send",
   queued: "Waiting for the connection", sendingNote: "Sending", retry: "Send again", cancel: "Cancel (back to the draft)", dismiss: "Dismiss", latest: "Jump to latest", loading: "Loading", offlineEmpty: "Offline: nothing of this chat is here yet", stale: "Earlier content",
-  recommended: "Recommended", sending: "Sending…", sent: (bot: string) => `Sent · ${bot} got it`, moreAsks: (n: number) => `${n} more`,
-  elsewhereFold: (n: number) => `${n} to handle on the computer`, waitingHead: (q: number, b: number) => `${q} questions · ${b} bots`, newest: "Newest first", oldest: "Oldest first", earlier: "Earlier questions",
+  recommended: "Recommended", sending: "Sending…", sent: (bot: string) => `Sent · ${bot} got it`, earlier: "Has earlier questions",
   searchBots: (n: number) => `Search ${n} bots`, search: "Search", pinned: "Pinned", idleFold: "Idle", botCount: (n: number) => `${n} bots`,
-  writing: "Writing…", waitingPill: "Waiting on you", runningPill: (n: number) => `${n} running`, progressHead: (w: number, b: number) => `${w} workers running · ${b} bots`,
-  filterRunning: "Running", filterAll: "All", finished: (n: number, last: string) => `${n} finished · latest: ${last}`, waitingOn: "Waiting: ",
-  hostSub: (state: string, n: number) => `${state} · ${n} bots`, yourPick: "Your pick", single: "Single choice", nothingRunning: "No worker is running", openChat: "Open the chat",
-  minutes: (m: number) => `${m}m`, hours: (h: number, m: number) => m ? `${h}h ${m}m` : `${h}h`, ago: (n: number, unit: "m" | "h" | "d") => `${n}${unit} ago`, justNow: "just now",
+  writing: "Writing…", waitingPill: "Waiting on you", runningPill: (n: number) => `${n} running`, subBots: (n: number) => `${n} sub bots`,
+  finished: (n: number, last: string) => `${n} finished · latest: ${last}`, waitingOn: "Waiting: ",
+  hostSub: (state: string, n: number) => `${state} · ${n} bots`, otherHosts: (n: number) => `${n} questions on other hosts`, yourPick: "Your pick", single: "Single choice",
+  minutes: (m: number) => `${m}m`, hours: (h: number, m: number) => m ? `${h}h ${m}m` : `${h}h`,
   stop: "Stop", stopping: "Stopping…", stopQueued: "Stops when connected", alreadyDone: "That reply had already finished", alreadyAnswered: "That question had already been answered", stopExpired: "A stop waited too long to be sent and was dropped", sendWhenLive: "Sends when connected",
   reconnecting: (at: string) => at ? `Reconnecting · as of ${at}` : "Reconnecting", other: "Other…", collapse: "Collapse", nextQuestion: "Next", sheetOffline: "Offline: send once connected",
   addPicture: "Add a picture", removePicture: "Remove the picture", retryPicture: "Upload again", tooMany: `At most ${MAX_PICTURES} pictures go with one message`,
@@ -238,9 +236,6 @@ function errorText(error: { code: string; message: string } | undefined): string
 
 // The design's icons (.bot/artifacts/phone-redesign/index.html), one path each.
 const ICON = {
-  waiting: "M4 13.5 6.4 6.3A2 2 0 0 1 8.3 5h7.4a2 2 0 0 1 1.9 1.3l2.4 7.2V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 13.5h4.5l1.2 2h4.6l1.2-2H20",
-  chat: "M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-8l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5z",
-  progress: "M3 12h4l3-7 4 14 3-7h4",
   send: "M12 19V5M6 11l6-6 6 6",
   host: "M5 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 20h8M12 16v4",
   back: "m14 6-6 6 6 6",
@@ -271,7 +266,6 @@ export class RemoteApp {
   readonly hosts = new Map<string, HostState>();
   hostId: string | null = null;
   botId: string | null = null;
-  tab: Tab = "waiting";
   chat: RemoteChat | null = null;
   focus: string | null = null;
   /** A message for the user: about one host (shown only with it) or the page (`hostId` null). */
@@ -282,15 +276,9 @@ export class RemoteApp {
   adding = false;
   /** The host menu is open. */
   menuOpen = false;
-  /** The search field is shown on Waiting or Progress (the bot list always has it); what it holds filters the pane. */
-  searchOpen = false;
+  /** What the search field holds: it filters the bot list. */
   query = "";
-  /** Waiting questions newest first (or oldest first). */
-  newestFirst = true;
-  /** Progress lists every bot, not only those with running or stuck workers. */
-  progressAll = false;
-  /** Bots whose other waiting questions are unfolded (host/bot), whose running workers show in the bot list, and folds open. */
-  private readonly unfolded = new Set<string>();
+  /** Bots whose workers and sub bots show in the bot list (host/bot), and folds the user opened or closed. */
   private readonly showWorkers = new Set<string>();
   private readonly folds = new Map<string, boolean>();
   /** Picks a decision of this tab went out with and was done (host/bot/message): the card says it was sent. */
@@ -356,6 +344,8 @@ export class RemoteApp {
   private readonly searchInput: HTMLInputElement;
   private readonly searchBox: HTMLElement;
   private readonly botRows: HTMLElement;
+  /** A wide window with no chat open. */
+  private readonly pickHint = h("p", { class: "empty" }, T.pickBot);
   private readonly work: WorkPill;
   private readonly sheet: QuestionSheet;
   private readonly history: ChatHistory;
@@ -365,9 +355,9 @@ export class RemoteApp {
   private readonly reuploads = new Map<string, number>();
   private readonly el: {
     strip: HTMLElement;
-    app: HTMLElement; header: HTMLElement; side: HTMLElement; main: HTMLElement; tabs: HTMLElement;
-    pair: HTMLElement; notice: HTMLElement; unconfirmed: HTMLElement; empty: HTMLElement; search: HTMLElement;
-    panes: Record<Tab, HTMLElement>; pick: HTMLElement; lines: HTMLElement; composerBox: HTMLElement; jump: HTMLButtonElement;
+    app: HTMLElement; header: HTMLElement; side: HTMLElement; main: HTMLElement;
+    pair: HTMLElement; notice: HTMLElement; unconfirmed: HTMLElement; empty: HTMLElement;
+    pane: HTMLElement; pick: HTMLElement; lines: HTMLElement; composerBox: HTMLElement; jump: HTMLButtonElement;
     menu: HTMLElement; menuHosts: HTMLElement; menuPair: HTMLElement; dim: HTMLElement;
   };
 
@@ -386,7 +376,7 @@ export class RemoteApp {
     this.searchBox = h("label", { class: "search" }, svg(ICON.search, T.search), this.searchInput);
     this.botRows = h("div", { class: "bots" });
     const slot = (name: string) => h("div", { class: `slot ${name}` });
-    const panes = { waiting: h("section", { class: "pane pane-waiting" }), chat: h("section", { class: "pane pane-chat" }), progress: h("section", { class: "pane pane-progress" }) };
+    const pane = h("section", { class: "pane pane-chat" });
     const pick = h("div", { class: "pick" });
     const lines = h("div", { class: "lines" });
     const jump = h("button", { class: "jump", title: T.latest, "aria-label": T.latest, onclick: () => this.toLatest() }, svg(ICON.down, T.latest), h("span", { class: "badge jump-count" }));
@@ -405,10 +395,10 @@ export class RemoteApp {
       settled: (hostId, botId) => { const host = this.hosts.get(hostId); if (host) void this.pump(host, botId); },
     });
     const composerBox = h("div", { class: "composer" }, this.work.el, jump, this.tray.row, this.tray.plus, send, this.tray.input);
-    panes.chat.append(pick, lines, composerBox);
-    const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot"), search = slot("search-slot");
+    pane.append(pick, lines, composerBox);
+    const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot");
     const strip = slot("strip-slot");
-    const main = h("main", { class: "main" }, strip, pair, notice, unconfirmed, empty, search, panes.waiting, panes.chat, panes.progress);
+    const main = h("main", { class: "main" }, strip, pair, notice, unconfirmed, empty, pane);
     const lifted = (event: Event) => { this.touching = ((event as TouchEvent).touches?.length ?? 0) > 0; };
     main.addEventListener("touchstart", (event) => {
       this.touching = true;
@@ -417,22 +407,21 @@ export class RemoteApp {
     }, { passive: true });
     for (const type of ["touchend", "touchcancel"]) main.addEventListener(type, lifted, { passive: true });
     const header = h("header", { class: "top" });
-    const side = h("nav", { class: "side", "aria-label": T.chat });
-    const tabs = h("nav", { class: "tabs", "aria-label": "tabs" });
+    const side = h("nav", { class: "side", "aria-label": T.bots });
     const menuHosts = h("div", { class: "menu-hosts" });
     const menuPair = h("div", { class: "menu-pair" });
     // The host menu and its dimmer stay outside the header (redrawn on every update), so the paste field in it keeps its focus.
     const menu = h("div", { class: "host-menu", role: "menu", "aria-label": T.hosts }, menuHosts, menuPair);
     const dim = h("div", { class: "menu-dim", onclick: () => { this.menuOpen = false; this.adding = false; this.render(); } });
-    const app = h("div", { class: "app tab-waiting" }, header, side, main, tabs, this.sheet.dim, this.sheet.el, dim, menu);
+    const app = h("div", { class: "app" }, header, side, main, this.sheet.dim, this.sheet.el, dim, menu);
     main.addEventListener("scroll", () => this.syncJump(), { passive: true });
     this.history = new ChatHistory(deps.nav ?? null, () => this.closeChat());
-    if (deps.standalone) edgeSwipe(app, main, () => this.tab === "chat" && this.botId !== null && !this.wide() && !this.sheet.isOpen, () => this.closeChat());
-    this.el = { strip, app, header, side, main, tabs, pair, notice, unconfirmed, empty, search, panes, pick, lines, composerBox, jump, menu, menuHosts, menuPair, dim };
+    if (deps.standalone) edgeSwipe(app, main, () => this.botId !== null && !this.wide() && !this.sheet.isOpen, () => this.closeChat());
+    this.el = { strip, app, header, side, main, pair, notice, unconfirmed, empty, pane, pick, lines, composerBox, jump, menu, menuHosts, menuPair, dim };
     // A chart that grows once loaded (its own height) pushes the chat's end down: a chat that was at its end stays there,
     // as for a new line (not under a finger; iOS has no scroll anchoring to do it).
     this.cards = new RenderCards(() => main, (resize) => {
-      const pin = this.tab === "chat" && this.nearBottom() && !this.touching;
+      const pin = this.botId !== null && this.nearBottom() && !this.touching;
       resize();
       if (pin) main.scrollTop = main.scrollHeight;
     });
@@ -592,7 +581,7 @@ export class RemoteApp {
   /** Tells each host which chat is on screen (its running reply then comes as it is written). */
   private syncWatch(): void {
     for (const host of this.hosts.values()) {
-      const shown = this.visible() && this.tab === "chat" && this.current === host;
+      const shown = this.visible() && this.current === host;
       host.conn.watch?.(shown ? this.botId : null);
     }
   }
@@ -620,7 +609,7 @@ export class RemoteApp {
     if (this.paintQueued) return;
     this.paintQueued = true;
     const frame = this.deps.frame ?? ((run: () => void) => { requestAnimationFrame(() => run()); });
-    frame(() => { this.paintQueued = false; if (this.tab === "chat") this.renderChat(this.current); });
+    frame(() => { this.paintQueued = false; this.renderChat(this.current); });
   }
 
   private toLatest(): void {
@@ -636,7 +625,7 @@ export class RemoteApp {
   /** The jump button shows while a chat is read further back; it is marked when something new came meanwhile. */
   private syncJump(news = false): void {
     const jump = this.el.jump;
-    const away = this.tab === "chat" && this.botId !== null && !this.nearBottom();
+    const away = this.botId !== null && !this.nearBottom();
     jump.hidden = !away;
     if (!away) { this.hadAll(); jump.classList.remove("new"); }
     else if (news) jump.classList.add("new");
@@ -930,23 +919,20 @@ export class RemoteApp {
     if (this.botId !== botId) { this.shownChat = null; this.had.clear(); }
     if (!this.wide()) this.history.opened();
     this.botId = botId;
-    this.focus = focus;
-    this.tab = "chat";
-    // The lines last seen show at once; a jump to a question not among them waits for a fresh read.
+    // The lines last seen show at once; a jump to a question not among them waits for a fresh read, unless the host is
+    // not live: no read will bring it, so what was seen shows.
     const seen = this.hostId ? this.chats.get(`${this.hostId}/${botId}`) : undefined;
-    this.chat = seen && (!focus || seen.lines.some((line) => line.id === focus)) ? seen : null;
+    const host = this.current;
+    const down = host !== null && host.state !== "live";
+    const has = !focus || (!!seen && (down ? this.chatLines(seen, host) : seen.lines).some((line) => line.id === focus));
+    this.focus = down && !has ? null : focus;
+    this.chat = seen && (has || down) ? seen : null;
     if (seen && this.current) this.deps.offline?.viewed(this.current.pairing, botId, this.now());
     this.leaveReads();
     this.render();
     this.syncWatch();
     if (focus) this.sheet.open(focus);
     void this.read(true);
-  }
-
-  /** A waiting question of any host: switch to that host and open the chat at it. */
-  openWaiting(hostId: string, item: RemoteWaiting): void {
-    this.selectHost(hostId);
-    this.openChat(item.botId, item.messageId);
   }
 
   /** Back to the bot list (phone). */
@@ -1287,26 +1273,11 @@ export class RemoteApp {
     if (host && this.botId && !this.kept()) await this.decide(host, this.botId, line.id, line.text, "chat.answer", { picks });
   }
 
-  /** Sends a waiting card's picks (any host's): its option, or one option per question of its group. */
-  async answerWaiting(hostId: string, item: RemoteWaiting): Promise<void> {
-    const host = this.hosts.get(hostId);
-    if (!host || host.stored || item.messageId === null || !item.answerable) return;
-    const picks = this.picks.get(`${hostId}/${item.botId}/${item.messageId}`) ?? [];
-    const text = item.question ?? item.text;
-    if (item.choices) {
-      if (picks[0] === undefined || picks[0] < 0 || picks[0] >= item.choices.length) return;
-      await this.decide(host, item.botId, item.messageId, text, "chat.choose", { index: picks[0] });
-    } else if (item.questions) {
-      if (picks.length !== item.questions.length || picks.some((pick) => pick === undefined || pick < 0)) return;
-      await this.decide(host, item.botId, item.messageId, text, "chat.answer", { picks });
-    }
-  }
-
   /** The sheet's answer: a button, the user's own words, or one of either per question of a group. */
   private async answerSheet(lineId: string, answer: SheetAnswer): Promise<boolean> {
     const host = this.current;
     const botId = this.botId;
-    const line = this.chat?.lines.find((item) => item.id === lineId);
+    const line = host && this.chat ? this.chatLines(this.chat, host).find((item) => item.id === lineId) : undefined;
     if (!host || !botId || !line || this.kept()) return false;
     const words = answer.others[0] ?? "";
     if (line.choices) {
@@ -1615,9 +1586,9 @@ export class RemoteApp {
   render(): void {
     const host = this.current;
     this.syncComposer();
-    const chatOpen = this.tab === "chat" && host !== null && this.botId !== null;
+    const chatOpen = host !== null && this.botId !== null;
     // Not `classList`: `kb` is the viewport's.
-    this.el.app.className = `app tab-${this.tab}${chatOpen ? " chat-open" : ""}${this.el.app.classList.contains("kb") ? " kb" : ""}`;
+    this.el.app.className = `app${chatOpen ? " chat-open" : ""}${this.el.app.classList.contains("kb") ? " kb" : ""}`;
     this.syncSheet(chatOpen ? host : null);
     this.renderStrip(host, chatOpen);
     this.renderTray(chatOpen ? host : null);
@@ -1629,10 +1600,7 @@ export class RemoteApp {
     const bar = this.unconfirmedBar(host);
     sync(this.el.unconfirmed, bar ? [bar] : []);
     sync(this.el.empty, !this.hosts.size ? [h("p", { class: "empty" }, T.noHosts)] : []);
-    this.renderTabs(host);
-    if (this.tab === "waiting") sync(this.el.panes.waiting, this.waitingView());
-    else if (this.tab === "chat") this.renderChat(host);
-    else sync(this.el.panes.progress, host ? this.progressView(host) : []);
+    this.renderChat(host);
     this.syncJump();
   }
 
@@ -1655,13 +1623,14 @@ export class RemoteApp {
     const mine = this.composer?.el;
     this.sheet.update({
       chat: `${hostId}/${chat.botId}`,
-      lines: chat.lines.filter((line) => line.answerable === true && !line.elsewhere && (line.choices || line.questions) && !this.sent.has(this.lineKey(line.id))),
+      lines: this.chatLines(chat, host).filter((line) => line.answerable === true && !line.elsewhere && (line.choices || line.questions) && !this.sent.has(this.lineKey(line.id))),
       name: bot?.name ?? chat.botId,
       face: () => face(bot?.avatar ?? "", { color: bot?.color ?? null }),
       words: host.features >= 2,
       live: host.state === "live",
       busy: (lineId) => this.deciding.has(this.lineKey(lineId)) || this.deps.store.unconfirmed().some((x) => x.hostId === hostId && x.botId === chat.botId && x.messageId === lineId),
-      over: (lineId) => chat.lines.some((line) => line.id === lineId && line.answerable !== true) && !this.deps.store.unconfirmed().some((x) => x.hostId === hostId && x.botId === chat.botId && x.messageId === lineId),
+      over: (lineId) => (chat.lines.some((line) => line.id === lineId) ? chat.lines.some((line) => line.id === lineId && line.answerable !== true)
+        : !host.waiting.some((item) => item.botId === chat.botId && item.messageId === lineId)) && !this.deps.store.unconfirmed().some((x) => x.hostId === hostId && x.botId === chat.botId && x.messageId === lineId),
       typing: !!mine && (mine.value.trim() !== "" || mine.ownerDocument.activeElement === mine),
     });
   }
@@ -1698,7 +1667,7 @@ export class RemoteApp {
       work = { text: workers.length > 1 ? T.runningPill(workers.length) : workers[0]!.step ?? workers[0]!.title, since: Math.min(...workers.map((worker) => worker.startedAt)), stop: null, writing: false };
     }
     this.work.show(work, this.visible());
-    this.el.panes.chat.classList.toggle("with-work", work !== null);
+    this.el.pane.classList.toggle("with-work", work !== null);
   }
 
   /** The notice, when it is the page's or the current host's. */
@@ -1724,24 +1693,16 @@ export class RemoteApp {
 
   /** The one host button: the shown host's name and state; its menu holds the rest. */
   private hostChip(host: HostState | null): HTMLElement {
+    // The other hosts' questions, which no row on screen shows.
+    const others = [...this.hosts.values()].reduce((sum, item) => sum + (item === host ? 0 : this.counted(item).length), 0);
     return h("button", { class: `host-chip${this.menuOpen ? " open" : ""}`, title: T.hosts, "aria-haspopup": "menu", "aria-expanded": String(this.menuOpen),
       onclick: () => { this.menuOpen = !this.menuOpen; if (!this.menuOpen) this.adding = false; this.render(); } },
-    h("span", { class: "host-name" }, host ? host.pairing.hostName : "Botling"), host ? this.dot(host.shown) : null, svg(ICON.down, T.hosts));
+    h("span", { class: "host-name" }, host ? host.pairing.hostName : "Botling"), host ? this.dot(host.shown) : null,
+    others ? h("span", { class: "badge waiting", title: T.otherHosts(others), "aria-label": T.otherHosts(others) }, String(others)) : null, svg(ICON.down, T.hosts));
   }
 
   private hostHeader(host: HostState | null): Node[] {
-    const nodes: Node[] = [this.hostChip(host), h("span", { class: "spacer" })];
-    // Waiting and Progress filter with the search field; the bot list always has it (and a wide window its side).
-    if (this.tab !== "chat" && !this.wide()) {
-      nodes.push(h("button", { class: `icon-btn search-btn${this.searchOpen ? " on" : ""}`, title: T.search, "aria-label": T.search, "aria-pressed": String(this.searchOpen),
-        onclick: () => {
-          this.searchOpen = !this.searchOpen;
-          if (!this.searchOpen) this.query = "";
-          this.render();
-          if (this.searchOpen) this.searchInput.focus();
-        } }, svg(ICON.search, T.search)));
-    }
-    return nodes;
+    return [this.hostChip(host), h("span", { class: "spacer" })];
   }
 
   /** An open chat's head: back, the bot (its face, name and state; a tap goes back too) and its waiting pill. */
@@ -1790,19 +1751,17 @@ export class RemoteApp {
   }
 
   /**
-   * The search field and the bot list, moved (never rebuilt) where they show: the chat tab's home on a phone, the side
-   * on a wide window; on a phone's Waiting or Progress the field alone, once opened.
+   * The search field and the bot list, moved (never rebuilt) where they show: a phone's home, the side on a wide window.
    */
   private placeBots(host: HostState | null): void {
     const wide = this.wide();
     const list = host ? [this.searchBox, this.botRows] : [];
-    setChildren(this.el.pick, !wide && this.tab === "chat" && !this.botId ? list : []);
+    const listed = wide || !this.botId;
+    setChildren(this.el.pick, !host || this.botId ? [] : wide ? [this.pickHint] : list);
     setChildren(this.el.side, wide ? list : []);
-    setChildren(this.el.search, !wide && this.tab !== "chat" && this.searchOpen ? [this.searchBox] : []);
     if (this.searchInput.value !== this.query) this.searchInput.value = this.query;
-    const forBots = wide || this.tab === "chat";
-    this.searchInput.placeholder = forBots && host ? T.searchBots(host.bots.length) : T.search;
-    sync(this.botRows, host && (wide || (this.tab === "chat" && !this.botId)) ? this.botGroups(host) : []);
+    this.searchInput.placeholder = host ? T.searchBots(host.bots.length) : T.search;
+    sync(this.botRows, host && listed ? this.botGroups(host) : []);
   }
 
   /** A fold's state: what the user last chose, else its default. Toggled by its summary. */
@@ -1812,63 +1771,144 @@ export class RemoteApp {
     return details;
   }
 
+  /** A bot's sub bots and theirs (none from a host that does not say the Idle group: its rows are all listed). */
+  private subBots(host: HostState, botId: string, depth = 0): RemoteBot[] {
+    if (depth > 8 || !grouped(host)) return [];
+    return host.bots.filter((bot) => bot.parent === botId && bot.id !== botId).flatMap((sub) => [sub, ...this.subBots(host, sub.id, depth + 1)]);
+  }
+
+  /** The orange number: this bot's current questions and tool approvals, its sub bots' included (as the desktop counts). */
+  private needs(host: HostState, bot: RemoteBot): number {
+    const fresh = this.fresh(host);
+    return [bot, ...this.subBots(host, bot.id)].reduce((sum, one) => sum + (one.approvals ?? 0) + fresh.filter((item) => item.botId === one.id).length, 0);
+  }
+
+  /** The question a tap on the bot's row goes to: a current one of its own, one answerable here first. */
+  private askedOf(host: HostState, botId: string): RemoteWaiting | undefined {
+    const own = this.fresh(host).filter((item) => item.botId === botId);
+    return own.find((item) => item.answerable && item.messageId !== null) ?? own.find((item) => item.messageId !== null) ?? own[0];
+  }
+
+  private openBot(host: HostState, botId: string): void {
+    this.openChat(botId, this.askedOf(host, botId)?.messageId ?? null);
+  }
+
   /**
-   * The desktop's left column: Main bot and Maintainer, Pinned, bots with questions or work (questions first, then the
-   * most recent), the rest under Idle. A search is one list over them all.
+   * The desktop's left column (renderer/rail-idle.ts): Main bot and Maintainer, Pinned in the order pinned, the rest
+   * newest first, then the folded Idle row with the bots the user sent there; a sub bot is under its parent's row. An
+   * older host says no Idle group: bots with questions or work follow Pinned and the rest are Idle. A search is one
+   * list over every bot (sub bots and idle ones too), by name or waiting question.
    */
   private botGroups(host: HostState): Node[] {
     const hostId = host.pairing.hostId;
-    const waitingOf = new Map<string, number>();
-    for (const item of this.fresh(host)) waitingOf.set(item.botId, (waitingOf.get(item.botId) ?? 0) + 1);
-    const row = (bot: RemoteBot) => this.botRow(host, bot, waitingOf.get(bot.id) ?? 0);
-    const rest = [...host.bots];
+    const modern = grouped(host);
+    const row = (bot: RemoteBot) => this.botRow(host, bot);
+    const ids = new Set(host.bots.map((bot) => bot.id));
+    // A sub bot whose parent this device does not see has no row to be under.
+    const isSub = (bot: RemoteBot) => modern && bot.parent !== null && ids.has(bot.parent);
+    let rest = host.bots.filter((bot) => !isSub(bot));
     const take = (test: (bot: RemoteBot) => boolean): RemoteBot[] => {
       const out = rest.filter(test);
-      for (const bot of out) rest.splice(rest.indexOf(bot), 1);
+      rest = rest.filter((bot) => !out.includes(bot));
       return out;
     };
+    const ranked = (a: RemoteBot, b: RemoteBot) => (a.rank ?? 0) - (b.rank ?? 0);
+    const time = (bot: RemoteBot) => { const at = bot.lastAt ? Date.parse(bot.lastAt) : NaN; return Number.isNaN(at) ? -Number.MAX_VALUE : at; };
     const top = [...take((bot) => bot.role === "main"), ...take((bot) => bot.maintainer === true)];
-    const pinned = take((bot) => bot.pinned === true);
-    const time = (bot: RemoteBot) => { const at = bot.lastAt ? Date.parse(bot.lastAt) : NaN; return Number.isNaN(at) ? -Infinity : at; };
-    const active = take((bot) => (waitingOf.get(bot.id) ?? 0) > 0 || bot.working || runningOf(bot).length > 0)
-      .sort((a, b) => Number((waitingOf.get(b.id) ?? 0) > 0) - Number((waitingOf.get(a.id) ?? 0) > 0) || time(b) - time(a));
-    const idle = rest;
+    let idle = modern ? take((bot) => bot.idle === true).sort(ranked) : [];
+    const pinned = take((bot) => bot.pinned === true).sort(ranked);
+    let others: RemoteBot[];
+    if (modern) others = take(() => true).sort((a, b) => time(b) - time(a));
+    else {
+      const asks = (bot: RemoteBot) => Number(this.fresh(host).some((item) => item.botId === bot.id));
+      others = take((bot) => asks(bot) > 0 || bot.working || runningOf(bot).length > 0).sort((a, b) => asks(b) - asks(a) || time(b) - time(a));
+      idle = rest;
+    }
     const query = this.query.trim().toLowerCase();
     if (query) {
-      const found = [...top, ...pinned, ...active, ...idle].filter((bot) => bot.name.toLowerCase().includes(query));
+      const matches = (bot: RemoteBot) => bot.name.toLowerCase().includes(query)
+        || host.waiting.some((item) => item.botId === bot.id && (item.question ?? item.text).toLowerCase().includes(query));
+      const found = [...top, ...pinned, ...others, ...idle, ...host.bots.filter(isSub)].filter(matches);
       return found.length ? [h("div", { class: "bot-group found", "data-wrap": "found" }, ...found.map(row))] : [h("p", { class: "empty" }, T.pickBot)];
     }
     const nodes: Node[] = [];
     if (top.length) nodes.push(h("div", { class: "bot-group top", "data-wrap": "top" }, ...top.map(row)));
     if (pinned.length) nodes.push(h("div", { class: "bot-group pinned", "data-wrap": "pinned" }, h("div", { class: "sec" }, T.pinned), ...pinned.map(row)));
-    if (active.length) nodes.push(h("div", { class: "bot-group active", "data-wrap": "active" }, nodes.length ? h("div", { class: "div" }) : null, ...active.map(row)));
+    if (others.length) nodes.push(h("div", { class: "bot-group rest", "data-wrap": "rest" }, nodes.length ? h("div", { class: "div" }) : null, ...others.map(row)));
     if (idle.length) {
-      nodes.push(this.fold(`${hostId}/idle`, true, [svg(ICON.right, T.idleFold), h("span", { class: "fold-label" }, T.idleFold), h("span", { class: "spacer" }), h("span", { class: "fold-count" }, T.botCount(idle.length))],
-        idle.map(row), "idle bot-group"));
+      const needs = idle.reduce((sum, bot) => sum + this.needs(host, bot), 0);
+      // Folded unless the user opens it. An older host's Idle is only a guess from activity: left open, as it was.
+      nodes.push(this.fold(`${hostId}/idle`, !modern, [h("span", { class: "fold-label" }, T.idleFold), h("span", { class: "fold-count" }, T.botCount(idle.length)), h("span", { class: "spacer" }),
+        ...(needs ? [h("span", { class: "badge waiting" }, String(needs))] : []), svg(ICON.right, T.idleFold)], idle.map(row), "idle bot-group"));
     }
+    if (host.cut) nodes.push(h("p", { class: "more list-cut" }, T.listCut));
     return nodes;
   }
 
-  /** A bot's row: face (eyes open at work), name, waiting count, and its running workers' count, which unfolds them. */
-  private botRow(host: HostState, bot: RemoteBot, waiting: number): HTMLElement {
+  /**
+   * A bot's row: face (eyes open at work), name, marks, what waits on you, and the count of its running workers (or of
+   * sub bots that need a look), which unfolds them.
+   */
+  private botRow(host: HostState, bot: RemoteBot): HTMLElement {
     const key = `${host.pairing.hostId}/${bot.id}`;
     const running = runningOf(bot);
-    const open = running.length > 0 && this.showWorkers.has(key);
+    const subs = this.subBots(host, bot.id);
+    const busy = subs.filter((sub) => sub.working || runningOf(sub).length > 0 || this.needs(host, sub) > 0);
+    const count = running.length || busy.length;
+    const open = count > 0 && this.showWorkers.has(key);
     const now = this.now();
+    const needs = this.needs(host, bot);
+    const own = this.fresh(host).filter((item) => item.botId === bot.id).length;
+    const family = new Set([bot.id, ...subs.map((sub) => sub.id)]);
+    const theirs = host.waiting.filter((item) => family.has(item.botId));
+    const here = (item: RemoteWaiting) => item.answerable && item.messageId !== null;
+    const computer = [bot, ...subs].some((one) => (one.approvals ?? 0) > 0) || theirs.some((item) => !here(item));
+    const earlier = theirs.some((item) => here(item) && isEarlier(item, now));
+    const label = running.length ? T.runningPill(running.length) : T.subBots(busy.length);
+    const mark = (icon: string, words: string, cls: string) => h("span", { class: `mark ${cls}`, role: "img", title: words, "aria-label": words }, svg(icon, words));
+    const unfolded: Node[] = !open ? [] : [
+      ...subs.map((sub) => this.subBotRow(host, sub)),
+      ...running.map((worker) => h("div", { class: "sub" }, spinner(),
+        h("span", { class: "sub-text" }, h("span", { class: "sub-title" }, worker.title),
+          worker.waiting ? h("span", { class: "sub-step waiting" }, `${T.waitingOn}${worker.waiting}`) : worker.step ? h("span", { class: "sub-step" }, worker.step) : null),
+        engineIcon(worker.engine), h("span", { class: "sub-time" }, this.elapsed(now - worker.startedAt)))),
+      ...this.finishedFold(host, bot),
+    ];
     return h("div", { class: "bot-row", "data-bot": bot.id, "data-key": key },
       h("div", { class: "bot-line" },
-        h("button", { class: `bot${bot.id === this.botId ? " on" : ""}`, onclick: () => this.openChat(bot.id) },
+        h("button", { class: `bot${bot.id === this.botId ? " on" : ""}`, onclick: () => this.openBot(host, bot.id) },
           h("span", { class: "avatar" }, face(bot.avatar, { color: bot.color ?? null, asleep: !(bot.working || running.length) })),
           h("span", { class: "bot-text" },
             h("span", { class: "bot-top" }, h("span", { class: "bot-name" }, bot.name), h("span", { class: "bot-time" }, rowTime(bot.lastAt, now, zh))),
-            this.preview(host, bot, waiting)),
-          waiting ? h("span", { class: "badge waiting" }, String(waiting)) : bot.unread ? h("span", { class: "badge" }, String(bot.unread)) : null),
-        running.length ? h("button", { class: `mini${open ? " on" : ""}`, title: T.runningPill(running.length), "aria-label": T.runningPill(running.length), "aria-expanded": String(open),
+            this.preview(host, bot, own)),
+          computer ? mark(ICON.lock, T.onComputer, "computer") : null,
+          earlier ? mark(ICON.clock, T.earlier, "earlier") : null,
+          needs ? h("span", { class: "badge waiting" }, String(needs)) : bot.unread ? h("span", { class: "badge" }, String(bot.unread)) : null),
+        count ? h("button", { class: `mini${open ? " on" : ""}`, title: label, "aria-label": label, "aria-expanded": String(open),
           onclick: () => { if (this.showWorkers.has(key)) this.showWorkers.delete(key); else this.showWorkers.add(key); this.render(); } },
-        String(running.length), svg(open ? ICON.down : ICON.right, T.workers)) : null),
-      ...(open ? running.map((worker) => h("div", { class: "sub" }, spinner(),
-        h("span", { class: "sub-text" }, h("span", { class: "sub-title" }, worker.title), worker.step ? h("span", { class: "sub-step" }, worker.step) : null),
-        h("span", { class: "sub-time" }, this.elapsed(now - worker.startedAt)))) : []));
+        String(count), svg(open ? ICON.down : ICON.right, T.workers)) : null),
+      ...unfolded);
+  }
+
+  /** A sub bot under its parent's unfolded row: its face, name and what waits on you; a tap opens its chat. */
+  private subBotRow(host: HostState, sub: RemoteBot): HTMLElement {
+    const needs = this.needs(host, sub);
+    const running = runningOf(sub).length;
+    return h("button", { class: `sub sub-bot${sub.id === this.botId ? " on" : ""}`, "data-bot": sub.id, onclick: () => this.openBot(host, sub.id) },
+      h("span", { class: "avatar" }, face(sub.avatar, { color: sub.color ?? null, asleep: !(sub.working || running) })),
+      h("span", { class: "sub-text" }, h("span", { class: "sub-title" }, sub.name), sub.doing ? h("span", { class: "sub-step" }, sub.doing) : null),
+      needs ? h("span", { class: "badge waiting" }, String(needs)) : sub.working || running ? h("span", { class: "dot working" }) : null);
+  }
+
+  /** A bot's finished workers, folded: title, engine and how long each ran. */
+  private finishedFold(host: HostState, bot: RemoteBot): Node[] {
+    const finished = bot.workers.filter((worker) => worker.status !== "running").sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
+    if (!finished.length) return [];
+    const words = T.finished(finished.length, finished[0]!.title);
+    return [this.fold(`${host.pairing.hostId}/${bot.id}/finished`, false, [svg(ICON.check, T.answered), h("span", { class: "fold-label" }, words)],
+      finished.map((worker) => h("div", { class: `wk-done ${worker.status}` }, svg(worker.status === "completed" ? ICON.check : ICON.cross, worker.status),
+        h("span", { class: "wk-title" }, worker.title), engineIcon(worker.engine),
+        h("span", { class: "elapsed" }, this.elapsed((worker.endedAt ?? this.now()) - worker.startedAt)))), "fold")];
   }
 
   /** A row's second line: the waiting question, else what it is doing, else what stopped it or its last sentence. */
@@ -1885,19 +1925,8 @@ export class RemoteApp {
     return h("span", { class: "preview" }, h("span", { class: "preview-text" }, ...inline(plain(bot.last ?? ""), false)));
   }
 
-  private renderTabs(host: HostState | null): void {
-    const total = [...this.hosts.values()].reduce((sum, item) => sum + this.counted(item).length, 0);
-    const running = host ? host.bots.reduce((sum, bot) => sum + runningOf(bot).length, 0) : 0;
-    sync(this.el.tabs, (["waiting", "chat", "progress"] as Tab[]).map((tab) => {
-      const count = tab === "waiting" ? total : tab === "progress" ? running : 0;
-      return h("button", { class: `tab${this.tab === tab ? " on" : ""}`, "data-key": tab, title: T[tab], "aria-label": count ? `${T[tab]} ${count}` : T[tab],
-        onclick: () => { if (tab === "chat" && this.tab !== "chat") this.shownChat = null; this.tab = tab; this.render(); this.syncWatch(); } },
-      svg(ICON[tab], T[tab]), count ? h("span", { class: `badge ${tab === "progress" ? "muted" : "waiting"}` }, String(count)) : null);
-    }));
-  }
-
   private renderChat(host: HostState | null): void {
-    const pane = this.el.panes.chat;
+    const pane = this.el.pane;
     pane.classList.toggle("no-bot", !host || !this.botId);
     if (!host || !this.botId) {
       this.el.lines.replaceChildren();
@@ -1978,7 +2007,7 @@ export class RemoteApp {
       const words = host.state === "live" || host.state === "connecting" ? T.loading : T.offlineEmpty;
       nodes.push(kept("\u0000none", words, "", () => h("p", { class: "empty loading" }, words)));
     }
-    for (const line of chat?.lines ?? []) {
+    for (const line of chat ? this.chatLines(chat, host) : []) {
       const key = this.lineKey(line.id);
       const { h: _hash, text, state, cut, ...others } = line;
       const away = !!line.renders?.length && this.kept() && host.state !== "live";
@@ -1992,6 +2021,8 @@ export class RemoteApp {
       const sig = `${mine.state}/${mine.busy}/${host.state === "live"}/${host.features}/${JSON.stringify(pictures ?? null)}/${mine.text}`;
       nodes.push(kept(`\u0000out/${mine.key}`, sig, sig, () => this.outgoingView(mine, host)));
     }
+    const foot = this.chatFoot(chat, bot, host);
+    if (foot) nodes.push(kept("\u0000foot", foot.sig, foot.sig, () => h("div", { class: "chat-foot" }, ...foot.nodes())));
     for (const id of [...this.drawn.keys()]) if (!used.has(id)) this.drawn.delete(id);
     // Only what changed is moved: a line left in place keeps its chart frames loaded (a frame moved loads again).
     const list = this.el.lines;
@@ -2002,6 +2033,41 @@ export class RemoteApp {
       if (at === node) at = node.nextElementSibling;
       else list.insertBefore(node, at);
     }
+  }
+
+  /**
+   * The chat's lines, after the waiting questions of it that are further back than the lines read (asked long ago), as
+   * lines of their own, so they can still be answered here.
+   */
+  private chatLines(chat: RemoteChat, host: HostState): RemoteLine[] {
+    if (host.stored || this.kept()) return chat.lines;
+    const beyond = host.waiting.filter((item) => item.botId === chat.botId && item.answerable && item.messageId !== null && (item.choices || item.questions)
+      && !chat.lines.some((line) => line.id === item.messageId));
+    return [...beyond.map((item): RemoteLine => ({ id: item.messageId!, role: "bot", text: item.question ?? item.text, time: item.at ?? "", state: "done", cut: false,
+      ...(item.choices ? { choices: item.choices, chosen: null } : {}), ...(item.questions ? { questions: item.questions, picked: null } : {}), answerable: true })), ...chat.lines];
+  }
+
+  /**
+   * Under a chat's lines: what stopped the bot, what waits for the computer (tool approvals, questions not answerable
+   * here), and, with no worker running, its finished workers. Null: none of it.
+   */
+  private chatFoot(chat: RemoteChat | null, bot: RemoteBot | undefined, host: HostState): { sig: string; nodes: () => Node[] } | null {
+    const said = new Set((chat?.lines ?? []).filter((line) => line.elsewhere).map((line) => line.id));
+    const away = host.waiting.filter((item) => item.botId === this.botId && !(item.answerable && item.messageId !== null) && !(item.messageId !== null && said.has(item.messageId)));
+    const approvals = bot?.approvals ?? 0;
+    const problem = bot?.problem ?? null;
+    const done = bot && !runningOf(bot).length ? bot.workers : [];
+    if (!away.length && !approvals && !problem && !done.length) return null;
+    const note = (words: Child[]) => h("div", { class: "problem" }, svg(ICON.lock, T.onComputer), h("span", {}, ...words));
+    return {
+      sig: JSON.stringify([away.map((item) => item.question ?? item.text), approvals, problem, done]),
+      nodes: () => [
+        ...(problem ? [note([problem])] : []),
+        ...(approvals ? [note([`${approvals} ${T.approvals}`])] : []),
+        ...away.map((item) => note([h("span", { class: "waiting-text" }, ...inline(plain(item.question ?? item.text), false)), h("span", { class: "waiting-where" }, T.onComputer)])),
+        ...(bot && done.length ? this.finishedFold(host, bot) : []),
+      ],
+    };
   }
 
   /** This chat's messages not among its lines yet, oldest first. */
@@ -2074,7 +2140,7 @@ export class RemoteApp {
   private earlierLines(host: HostState): Set<string> {
     const now = this.now();
     const listed = new Map(host.waiting.filter((item) => item.botId === this.botId).map((item) => [item.messageId, item]));
-    const lines = this.chat?.botId === this.botId ? this.chat.lines : [];
+    const lines = this.chat?.botId === this.botId ? this.chatLines(this.chat, host) : [];
     const lastUser = lines.map((line) => line.role).lastIndexOf("user");
     return new Set(lines.filter((line, at) => {
       const item = listed.get(line.id);
@@ -2088,136 +2154,9 @@ export class RemoteApp {
     return host.waiting.filter((item) => !isEarlier(item, now));
   }
 
-  /** The current questions answerable here: what the waiting tab's head, its badge and a host's badge count. */
+  /** The current questions answerable here: what a host's badge counts. */
   private counted(host: HostState): RemoteWaiting[] {
     return this.fresh(host).filter((item) => item.answerable && item.messageId !== null);
-  }
-
-  /** Every host's waiting questions as cards (a bot's others folded), then what is answered on the computer, folded. */
-  private waitingView(): Node[] {
-    const query = this.query.trim().toLowerCase();
-    const many = this.hosts.size > 1;
-    const blocks: Node[] = [];
-    const earlier: Node[] = [];
-    let earlierCount = 0;
-    const now = this.now();
-    const away: Node[] = [];
-    let awayCount = 0;
-    let questions = 0;
-    const asking = new Set<string>();
-    for (const host of this.hosts.values()) {
-      const hostId = host.pairing.hostId;
-      const botOf = (id: string) => host.bots.find((bot) => bot.id === id);
-      const matches = (item: RemoteWaiting) => !query || `${botOf(item.botId)?.name ?? ""}\n${item.question ?? item.text}`.toLowerCase().includes(query);
-      const answerable = this.ordered(host.waiting.filter((item) => item.answerable && item.messageId !== null && matches(item)));
-      const open = answerable.filter((item) => !isEarlier(item, now));
-      const old = answerable.filter((item) => isEarlier(item, now));
-      const hostHead = (count: number) => many ? h("div", { class: "waiting-host-head" }, this.dot(host.state), h("span", { class: "host-label" }, host.pairing.hostName),
-        count ? h("span", { class: "badge waiting" }, String(count)) : null) : null;
-      // In the fold the cards are not folded again by bot.
-      if (old.length) earlier.push(h("div", { class: "waiting-host", "data-wrap": hostId }, hostHead(0), ...old.map((item) => this.askCard(host, item, null, false))));
-      earlierCount += old.length;
-      // Each bot's questions together, the bots in the order of their first question.
-      const byBot = new Map<string, RemoteWaiting[]>();
-      for (const item of open) byBot.set(item.botId, [...(byBot.get(item.botId) ?? []), item]);
-      const cards: Node[] = [];
-      for (const [botId, items] of byBot) {
-        const key = `${hostId}/${botId}`;
-        const unfolded = this.unfolded.has(key);
-        items.forEach((item, index) => cards.push(this.askCard(host, item, index === 0 && items.length > 1 ? { key, count: items.length - 1, open: unfolded } : null, index > 0 && !unfolded)));
-        questions += items.length;
-        asking.add(key);
-      }
-      if (cards.length) {
-        blocks.push(h("div", { class: "waiting-host", "data-wrap": hostId },
-          hostHead(this.counted(host).length), ...cards));
-      }
-      for (const item of host.waiting.filter((x) => !(x.answerable && x.messageId !== null) && matches(x))) {
-        const bot = botOf(item.botId);
-        awayCount++;
-        away.push(h("button", { class: "waiting-item away", "data-host": hostId, "data-key": `${item.botId}/${item.messageId}`, onclick: () => this.openWaiting(hostId, item) },
-          h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null })),
-          h("span", { class: "waiting-body" }, h("span", { class: "waiting-bot" }, many ? `${bot?.name ?? item.botId} · ${host.pairing.hostName}` : bot?.name ?? item.botId),
-            h("span", { class: "waiting-text" }, ...inline(plain(item.question ?? item.text), false)), h("span", { class: "waiting-where" }, T.onComputer))));
-      }
-      for (const bot of host.bots.filter((x) => (x.approvals ?? 0) > 0 && (!query || x.name.toLowerCase().includes(query)))) {
-        awayCount += bot.approvals ?? 0;
-        away.push(h("div", { class: "waiting-item approval", "data-key": `${hostId}/${bot.id}` }, svg(ICON.lock, T.onComputer),
-          h("span", { class: "waiting-body" }, h("span", { class: "waiting-bot" }, many ? `${bot.name} · ${host.pairing.hostName}` : bot.name), h("span", { class: "waiting-where" }, `${bot.approvals} ${T.approvals}`))));
-      }
-    }
-    const nodes: Node[] = [];
-    if (questions || earlierCount) {
-      const sort = h("select", { class: "sel", "aria-label": T.newest, onchange: (event: Event) => { this.newestFirst = (event.target as HTMLSelectElement).value !== "oldest"; this.render(); } },
-        h("option", { value: "newest" }, T.newest), h("option", { value: "oldest" }, T.oldest));
-      sort.value = this.newestFirst ? "newest" : "oldest";
-      nodes.push(h("div", { class: "list-head" }, h("span", {}, questions ? T.waitingHead(questions, asking.size) : T.nothingWaiting), h("span", { class: "spacer" }), sort), ...blocks);
-    }
-    if (earlierCount) nodes.push(this.fold("earlier", false, [svg(ICON.clock, T.earlier), h("span", { class: "fold-label" }, T.earlier), h("span", { class: "spacer" }),
-      h("span", { class: "fold-count" }, String(earlierCount)), svg(ICON.right, T.earlier)], earlier, "elsewhere-fold earlier-fold"));
-    if (awayCount) nodes.push(this.fold("elsewhere", false, [svg(ICON.lock, T.onComputer), h("span", { class: "fold-label" }, T.elsewhereFold(awayCount)), h("span", { class: "spacer" }), svg(ICON.right, T.onComputer)], away, "elsewhere-fold"));
-    return nodes.length ? nodes : [h("p", { class: "empty" }, T.nothingWaiting)];
-  }
-
-  /** Waiting items newest first (or oldest first); those with no time keep their order, last. */
-  private ordered(items: RemoteWaiting[]): RemoteWaiting[] {
-    const time = (item: RemoteWaiting) => { const at = item.at ? Date.parse(item.at) : NaN; return Number.isNaN(at) ? null : at; };
-    return items.map((item, index) => ({ item, index, at: time(item) })).sort((a, b) => {
-      if (a.at === null || b.at === null) return a.at === b.at ? a.index - b.index : a.at === null ? 1 : -1;
-      return (this.newestFirst ? b.at - a.at : a.at - b.at) || a.index - b.index;
-    }).map((x) => x.item);
-  }
-
-  /**
-   * One waiting question: its bot and time, the question, one button per option (the recommended one marked); a tap
-   * picks, Send sends the pick(s) once; then it says it was sent. A tap elsewhere on the card opens the chat at it.
-   */
-  private askCard(host: HostState, item: RemoteWaiting, more: { key: string; count: number; open: boolean } | null, hidden: boolean): HTMLElement {
-    const hostId = host.pairing.hostId;
-    const bot = host.bots.find((x) => x.id === item.botId);
-    const lineKey = `${hostId}/${item.botId}/${item.messageId}`;
-    const sent = this.sent.get(lineKey) ?? null;
-    const busy = this.deciding.has(lineKey);
-    const picks = sent ?? this.picks.get(lineKey) ?? [];
-    const locked = busy || sent !== null || host.stored === true;
-    const body: Child[] = [];
-    let count = 0;
-    if (item.choices) {
-      count = 1;
-      const choices = item.choices;
-      body.push(h("div", { class: "choices" }, ...choices.map((choice, index) =>
-        this.choiceButton(choice, index, picks[0] === index, sent !== null, locked, () => this.pick(lineKey, 0, index, 1)))));
-    } else if (item.questions) {
-      const questions = item.questions;
-      count = questions.length;
-      body.push(...questions.map((question, qi) => h("div", { class: "question" }, h("div", { class: "q md" }, ...markdown(question.question)),
-        h("div", { class: "choices" }, ...question.options.map((option, oi) =>
-          this.choiceButton(option, oi, picks[qi] === oi, sent !== null, locked, () => this.pick(lineKey, qi, oi, questions.length)))))));
-    }
-    const complete = count > 0 && picks.length === count && picks.every((pick) => pick >= 0);
-    const foot: Child[] = [];
-    if (more) {
-      foot.push(h("button", { class: "ask-more", "aria-expanded": String(more.open), onclick: () => { if (this.unfolded.has(more.key)) this.unfolded.delete(more.key); else this.unfolded.add(more.key); this.render(); } },
-        T.moreAsks(more.count), svg(more.open ? ICON.down : ICON.right, T.moreAsks(more.count))));
-    }
-    if (count) {
-      foot.push(h("span", { class: "spacer" }));
-      foot.push(sent ? h("div", { class: "sent" }, svg(ICON.check, T.answered), T.sent(bot?.name ?? item.botId))
-        : h("button", { class: "answer", disabled: busy || !complete || host.stored === true, onclick: () => { void this.answerWaiting(hostId, item); } }, busy ? T.sending : T.send));
-    }
-    const card = h("div", { class: `ask waiting-item${sent ? " done" : ""}`, "data-host": hostId, "data-key": `${item.botId}/${item.messageId}`,
-      onclick: (event: Event) => { if (!(event.target instanceof Element) || !event.target.closest("button, select, summary, a")) this.openWaiting(hostId, item); } },
-    h("div", { class: "ask-head" },
-      h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null })),
-      h("span", { class: "ask-name" }, bot?.name ?? item.botId),
-      item.at ? h("span", { class: "ask-time" }, `· ${this.ago(item.at)}`) : null,
-      h("span", { class: "spacer" }),
-      h("button", { class: "open", title: T.openChat, "aria-label": T.openChat, onclick: () => this.openWaiting(hostId, item) }, svg(ICON.right, T.openChat))),
-    h("div", { class: "ask-q waiting-text md" }, ...markdown(item.question ?? item.text)),
-    ...body,
-    foot.length ? h("div", { class: "ask-foot" }, ...foot) : null);
-    card.hidden = hidden;
-    return card;
   }
 
   /** An option: its number, label and detail, the recommended tag; picked (blue), the others faded once sent. */
@@ -2310,71 +2249,15 @@ export class RemoteApp {
       h("div", { class: "ic-body" }, ...body));
   }
 
-  /**
-   * Progress: bots with running workers or something stuck (or every bot), a row per running worker (title, last step
-   * or what it waits on, engine, time so far), finished ones folded.
-   */
-  private progressView(host: HostState): Node[] {
-    // What runs is not kept: a list from before says nothing about it.
-    if (host.stored) return [h("p", { class: "empty" }, host.state === "live" || host.state === "connecting" ? T.loading : T.offline)];
-    if (!host.bots.length) return [h("p", { class: "empty" }, T.idle)];
-    const now = this.now();
-    const query = this.query.trim().toLowerCase();
-    const busy = host.bots.filter((bot) => runningOf(bot).length > 0);
-    const workers = busy.reduce((sum, bot) => sum + runningOf(bot).length, 0);
-    const shown = host.bots.filter((bot) => (this.progressAll || runningOf(bot).length > 0 || bot.problem || (bot.approvals ?? 0) > 0)
-      && (!query || bot.name.toLowerCase().includes(query)));
-    const filter = h("select", { class: "sel", "aria-label": T.filterRunning, onchange: (event: Event) => { this.progressAll = (event.target as HTMLSelectElement).value === "all"; this.render(); } },
-      h("option", { value: "running" }, T.filterRunning), h("option", { value: "all" }, T.filterAll));
-    filter.value = this.progressAll ? "all" : "running";
-    const nodes: Node[] = [h("div", { class: "list-head" }, h("span", {}, workers ? T.progressHead(workers, busy.length) : T.nothingRunning), h("span", { class: "spacer" }), filter)];
-    for (const bot of shown) {
-      const running = runningOf(bot);
-      const finished = bot.workers.filter((worker) => worker.status !== "running").sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
-      const waiting = this.fresh(host).filter((item) => item.botId === bot.id).length;
-      nodes.push(h("div", { class: "pcard", "data-key": `${host.pairing.hostId}/${bot.id}` },
-        h("button", { class: "phead", title: T.openChat, onclick: () => this.openChat(bot.id) },
-          h("span", { class: "avatar" }, face(bot.avatar, { color: bot.color ?? null, asleep: !(bot.working || running.length) })),
-          h("span", { class: "bot-name" }, bot.name),
-          running.length ? h("span", { class: "pill run" }, T.runningPill(running.length)) : waiting ? h("span", { class: "pill wait" }, T.waitingPill) : null),
-        bot.doing ? h("div", { class: "doing" }, ...inline(plain(bot.doing), false)) : null,
-        bot.problem ? h("div", { class: "problem" }, svg(ICON.lock, T.onComputer), h("span", {}, bot.problem)) : null,
-        (bot.approvals ?? 0) > 0 ? h("div", { class: "problem" }, svg(ICON.lock, T.onComputer), h("span", {}, `${bot.approvals} ${T.approvals}`)) : null,
-        ...running.map((worker) => h("div", { class: "wk" }, spinner(),
-          h("div", { class: "t" }, h("span", { class: "wk-title" }, worker.title),
-            worker.waiting ? h("span", { class: "wk-step waiting" }, `${T.waitingOn}${worker.waiting}`) : worker.step ? h("span", { class: "wk-step" }, worker.step) : null),
-          engineIcon(worker.engine), h("span", { class: "elapsed" }, this.elapsed(now - worker.startedAt)))),
-        finished.length ? this.fold(`${host.pairing.hostId}/${bot.id}/finished`, false,
-          [svg(ICON.check, T.answered), h("span", { class: "fold-label" }, T.finished(finished.length, finished[0]!.title))],
-          finished.map((worker) => h("div", { class: `wk-done ${worker.status}` }, svg(worker.status === "completed" ? ICON.check : ICON.cross, worker.status),
-            h("span", { class: "wk-title" }, worker.title), engineIcon(worker.engine),
-            h("span", { class: "elapsed" }, this.elapsed((worker.endedAt ?? now) - worker.startedAt)))), "fold") : null));
-    }
-    if (!shown.length) nodes.push(h("p", { class: "empty" }, T.nothingRunning));
-    if (host.cut) nodes.push(h("p", { class: "more list-cut" }, T.listCut));
-    return nodes;
-  }
-
   /** Time so far: "12m", "1h 2m". */
   private elapsed(ms: number): string {
     const minutes = Math.max(0, Math.floor(ms / 60_000));
     return minutes < 60 ? T.minutes(minutes) : T.hours(Math.floor(minutes / 60), minutes % 60);
   }
 
-  /** How long ago: "just now", "5m ago", "2h ago", "3d ago". */
-  private ago(at: string): string {
-    const ms = this.now() - Date.parse(at);
-    if (Number.isNaN(ms)) return "";
-    const minutes = Math.floor(ms / 60_000);
-    if (minutes < 1) return T.justNow;
-    if (minutes < 60) return T.ago(minutes, "m");
-    const hours = Math.floor(minutes / 60);
-    return hours < 24 ? T.ago(hours, "h") : T.ago(Math.floor(hours / 24), "d");
-  }
-
   private unconfirmedBar(host: HostState | null): HTMLElement | null {
     if (!host) return null;
-    const open = this.tab === "chat" ? this.botId : null;
+    const open = this.botId;
     // A stop shows on the work pill.
     const items = this.deps.store.unconfirmed().filter((item) => item.hostId === host.pairing.hostId && item.op !== "turn.stop" && !(item.op === "chat.send" && item.botId === open));
     if (!items.length) return null;
@@ -2409,6 +2292,9 @@ function without(draft: string, words: string): string {
   const at = framed.indexOf(`\n${words}\n`);
   return at < 0 ? draft : (framed.slice(0, at + 1) + framed.slice(at + words.length + 2)).slice(1, -1);
 }
+
+/** The host says the desktop's Idle group (a newer agent): the list follows the left column. */
+function grouped(host: { bots: RemoteBot[] }): boolean { return host.bots.some((bot) => bot.idle !== undefined); }
 
 /** A bot's running workers. */
 function runningOf(bot: RemoteBot): RemoteWorker[] { return bot.workers.filter((worker) => worker.status === "running"); }

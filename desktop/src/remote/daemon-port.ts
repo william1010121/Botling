@@ -3,7 +3,7 @@
 // `remote-v1`, never `desktop`, so botlingd never takes it for the window (no `shell.*` asks reach it) and its commands
 // carry their own slot origin. It sends only what the gateway asks: six reads (`chat.snapshot` for the bot list,
 // `waiting.list`, `chat.open`, `chat.htmlRender` for one chart a line names, and for the phone's bot list `settings.get`
-// (pins, face colours) and `subagent.view` (a running worker's last step)) as `req`, and four actions (`chat.send`,
+// (pins, the Idle group, face colours) and `subagent.view` (a running worker's last step)) as `req`, and four actions (`chat.send`,
 // `chat.choose`, `chat.answer`, `turn.stop`) as slots in
 // its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. It reads the outbox
 // as stored before it connects (`restored`), names each slot the moment the outbox holds it (`act`'s `stored`), and
@@ -156,8 +156,8 @@ export class DaemonLink implements DaemonPort {
   }
 
   async look(): Promise<DaemonLook> {
-    const settings = await this.read({ type: "settings.get" }) as { pinnedBots?: string[]; botColors?: DaemonLook["colors"] };
-    return { pinned: settings.pinnedBots ?? [], colors: settings.botColors ?? {} };
+    const settings = await this.read({ type: "settings.get" }) as { pinnedBots?: string[]; idleBots?: string[]; botColors?: DaemonLook["colors"] };
+    return { pinned: settings.pinnedBots ?? [], colors: settings.botColors ?? {}, ...(settings.idleBots ? { idle: settings.idleBots } : {}) };
   }
 
   /** Not followed: reading a waiting question's options must not push a device's open chat out of the followed few. */

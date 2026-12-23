@@ -141,6 +141,10 @@ export interface RemoteBot {
   workers: RemoteWorker[];
   /** Pinned in the desktop's left column (settings.json `pinnedBots`). */
   pinned: boolean;
+  /** In the desktop's Idle group (settings.json `idleBots`); absent: not known (an older agent or app). */
+  idle?: boolean;
+  /** Its place in the group that holds it: in Idle the order sent there, else the order pinned. */
+  rank?: number;
   /** Its face colour as the desktop settled it (`#RRGGBB`, settings.json `botColors`); null: its shape's own. */
   color: string | null;
   /** The Maintainer bot. */

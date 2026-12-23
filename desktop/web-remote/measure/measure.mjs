@@ -80,7 +80,6 @@ async function phone() {
   await page.waitForSelector(".host-chip .dot.live", { timeout: 15_000 }).catch(async (error) => { console.log(await page.evaluate(() => document.body.innerText)); throw error; });
   const cdp = await context.newCDPSession(page);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
-  await page.click(".tab[aria-label^='Chat']");
   await page.waitForSelector(".bot");
   return { context, page, sockets };
 }
@@ -209,7 +208,6 @@ async function reopen(context, limit = 90_000) {
   const start = Date.now();
   try {
     await page.goto(`http://127.0.0.1:${proxy.port}/`, { timeout: limit, waitUntil: "commit" });
-    await page.click(".tab[aria-label^='Chat']", { timeout: limit });
     await page.waitForSelector(".bot", { timeout: limit });
     const list = Date.now() - start;
     await page.click(".bot");

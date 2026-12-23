@@ -92,7 +92,11 @@ export interface DaemonPort {
   lastSaid(botId: string): Promise<string | null>;
 }
 
-export interface DaemonLook { pinned: string[]; colors: Record<string, { avatar: string; color: string }> }
+export interface DaemonLook {
+  pinned: string[]; colors: Record<string, { avatar: string; color: string }>;
+  /** The Idle group (settings.json `idleBots`), in the order sent there; absent: this app has none. */
+  idle?: string[];
+}
 
 /** Bots whose chat one bot list reads at most for their waiting questions (the rest on a later list). */
 const QUESTION_READS = 12;
@@ -151,6 +155,8 @@ export class RemoteGateway {
    */
   private readonly wrote = new Map<string, { seen: string; userAt: number | null; at: number; turn: number }>();
   private chatReads = 0;
+  /** The look last read: one failed read must not move the list back to the older grouping (and drop pins, colours). */
+  private look: DaemonLook | null = null;
   /** Running workers' last steps read so far, by `<botId>/<workerId>`, with when; only running ones kept. */
   private readonly steps = new Map<string, { at: number; step: string | null }>();
   /** Idle bots' last sentences, by bot, with the chat time they were read at. */
@@ -336,7 +342,7 @@ export class RemoteGateway {
   private async botsList(device: DeviceRecord, have?: string[]): Promise<RemoteBotList> {
     const { daemon } = this.options;
     const [bots, waiting, look] = await Promise.all([
-      this.visibleBots(device), daemon.waiting().catch(() => ({ items: [], doing: {} }) as WaitingView), daemon.look().catch(() => null),
+      this.visibleBots(device), daemon.waiting().catch(() => ({ items: [], doing: {} }) as WaitingView), daemon.look().then((read) => this.look = read, () => this.look),
     ]);
     const ids = new Set(bots.map((bot) => bot.id));
     const items = waiting.items.filter((item) => ids.has(item.botId)).slice(0, 100);
@@ -654,6 +660,21 @@ function shownRows(all: BotView["subagentRows"]): BotView["subagentRows"] {
 
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 
+/**
+ * Where the desktop's left column has this bot (renderer/rail-idle.ts): in Idle or pinned, and its place there. Idle wins
+ * over pinned; the Main bot, Maintainer and sub bots cannot be idle. Nothing when the settings were not read or the app
+ * has no Idle group: the page then groups as before. Ids are compared without case (settings keep them upper case).
+ */
+function placeOf(bot: BotView, look: DaemonLook | null): Pick<RemoteBot, "pinned" | "idle" | "rank"> {
+  const id = bot.id.toLowerCase();
+  const at = (list: string[]) => list.findIndex((item) => item.toLowerCase() === id);
+  const pin = look ? at(look.pinned) : -1;
+  if (!look?.idle) return { pinned: pin >= 0 };
+  const away = bot.role === "main" || bot.maintainer === true || bot.parent ? -1 : at(look.idle);
+  const rank = away >= 0 ? away : pin;
+  return { pinned: pin >= 0, idle: away >= 0, ...(rank >= 0 ? { rank } : {}) };
+}
+
 function remoteBot(bot: BotView, doing: string | null, look: DaemonLook | null, steps: Map<string, string>): RemoteBot {
   // A settled colour counts only while the bot keeps the shape it was settled on (renderer/avatars.ts heldBotColors).
   const held = look && Object.hasOwn(look.colors, bot.id) ? look.colors[bot.id] : undefined;
@@ -666,7 +687,7 @@ function remoteBot(bot: BotView, doing: string | null, look: DaemonLook | null, 
       waiting: row.waitingOn ? row.waitingOn.title.slice(0, 200) : null,
       engine: row.workerEngine ?? row.pick?.engine ?? row.head ?? null, step: steps.get(`${bot.id}/${row.id}`) ?? null,
     })),
-    pinned: !!look?.pinned.includes(bot.id), color: held && held.avatar === bot.avatar && HEX.test(held.color) ? held.color : null,
+    ...placeOf(bot, look), color: held && held.avatar === bot.avatar && HEX.test(held.color) ? held.color : null,
     maintainer: bot.maintainer === true, lastAt: bot.lastActivity ?? null,
   };
 }

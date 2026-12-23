@@ -39,7 +39,7 @@ function batch(entries: Array<{ kind: string; body: Record<string, unknown> }>, 
 }
 
 /** A fake botlingd for one DaemonLink: welcome, a snap then `afterSnap` on the srv stream, `res` to reads. */
-function fakeServer(afterSnap: Frame | Frame[]) {
+function fakeServer(afterSnap: Frame | Frame[], answer: Record<string, unknown> = { bots: [] }) {
   const sent: Frame[] = [];
   let hellos = 0;
   let current: SocketHandlers | null = null;
@@ -58,7 +58,7 @@ function fakeServer(afterSnap: Frame | Frame[]) {
           deliver(handlers, { t: "snap", stream: SRV, logId: LOG, seq: 1, hash: SNAP_HASH, view: {} });
           for (const frame of Array.isArray(afterSnap) ? afterSnap : [afterSnap]) deliver(handlers, frame);
         } else if (frame.t === "req") {
-          deliver(handlers, { t: "res", req: frame.req, ok: true, result: { bots: [] } });
+          deliver(handlers, { t: "res", req: frame.req, ok: true, result: answer });
         }
       },
       close() { if (current === handlers) { current = null; queueMicrotask(() => handlers.close("closed by the front end")); } },
@@ -78,6 +78,17 @@ async function open(afterSnap: Frame | Frame[], log?: (text: string) => void) {
 }
 
 describe("remote daemon link and a botlingd of another build", () => {
+  it("reads the Idle group with the pins and colours, and says none for an app without it", async () => {
+    for (const settings of [{ pinnedBots: ["A"], idleBots: ["B"], botColors: {}, other: 1 }, { pinnedBots: ["A"] }] as const) {
+      link = await DaemonLink.open({ storage: new MemoryFeStorage(), dial: fakeServer([], settings).dial, token: () => undefined });
+      link.start();
+      await until(() => link!.state() === "live", { what: "the link live" });
+      await expect(link.look()).resolves.toStrictEqual({ pinned: ["A"], colors: {}, ..."idleBots" in settings ? { idle: ["B"] } : {} });
+      await link.close();
+      link = null;
+    }
+  });
+
   it("takes a batch whose contract event body this build does not know, and the bot list still reads", async () => {
     const skewed = batch([
       { kind: "turn.finished", body: finished({ workflow: { review: { state: "planning" } } }) },
