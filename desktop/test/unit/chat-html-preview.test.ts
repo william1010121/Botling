@@ -26,7 +26,7 @@ it("prepares the same offline chart document and returns height, diagnostics and
 it("refuses malformed and over-budget input before opening the browser", async () => {
   vi.mocked(captureHtmlPreview).mockClear();
   await expect(previewChatHtml({ html: "<p>x</p>", path: "/tmp/x" }, "dark", () => true)).rejects.toThrow(
-    "unknown argument(s): path; html_preview takes only html (inline HTML) or file (absolute local path), exactly one.");
+    "unknown argument(s): path; html_preview takes only html (inline HTML) or file (absolute local path), exactly one, and data ([{file, name}]).");
   // An unknown key is named, the source rule follows; the strict schema still refuses it (no key is dropped).
   await expect(previewChatHtml({ html: "<p>x</p>", width: 780 }, "dark", () => true)).rejects.toThrow(/^unknown argument\(s\): width; /);
   // Neither or both sources: the old wording.

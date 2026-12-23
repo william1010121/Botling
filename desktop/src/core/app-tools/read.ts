@@ -20,6 +20,16 @@ function inside(root: string, path: string): string | null {
   return rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel) ? null : rel;
 }
 
+/** One page of a text, by characters: what app_read answers for a file. A bad offset or limit reads from the start. */
+export function textPage(text: string, args: { offset?: unknown; limit?: unknown }) {
+  const whole = (value: unknown, least: number) => typeof value === "number" && Number.isSafeInteger(value) && value >= least ? value : null;
+  const offset = whole(args.offset, 0) ?? 0;
+  const characters = Array.from(text);
+  const page = characters.slice(offset, offset + Math.min(whole(args.limit, 1) ?? APP_READ_PAGE_LIMIT, APP_READ_PAGE_LIMIT));
+  const next = offset + page.length;
+  return { success: true, payload: { text: page.join(""), next_offset: next < characters.length ? next : null } };
+}
+
 // Hold the workspace identity for the session, so later replacement of its path cannot grant access.
 export function workspaceRead(cwd: string) {
   const fail = (error: string) => ({ success: false, payload: { error } });
@@ -82,10 +92,7 @@ export function workspaceRead(cwd: string) {
         try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(content); }
         catch { return fail("Binary files are unavailable."); }
 
-        const characters = Array.from(text);
-        const page = characters.slice(offset, offset + limit);
-        const next = offset + page.length;
-        return { success: true, payload: { text: page.join(""), next_offset: next < characters.length ? next : null } };
+        return textPage(text, { offset, limit });
       } finally { closeSync(fd); }
     } catch { return unavailable(); }
   };

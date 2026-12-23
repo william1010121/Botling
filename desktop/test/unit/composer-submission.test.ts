@@ -45,3 +45,29 @@ it('does not clear an attachment-only composer until acceptance and blocks repea
   request.fail(); await vi.waitFor(() => expect(document.querySelector('[role=status]')?.textContent).toContain('offline'));
   expect(document.querySelectorAll('.pending')).toHaveLength(1);
 });
+it('removes what was sent and keeps what was typed after it while pending', async () => {
+  const request = setup(); composer.submit(); composer.view.dispatch({ changes: { from: 8, insert: ' and more' } });
+  request.accept(); await vi.waitFor(() => expect(composer.text).toBe(' and more'));
+});
+
+it('does the same for a chat left while pending', async () => {
+  const request = setup(); composer.submit(); composer.view.dispatch({ changes: { from: 8, insert: ' and more' } });
+  composer.update(state('B')); request.accept();
+  await Promise.resolve(); await Promise.resolve(); composer.update(state()); expect(composer.text).toBe(' and more');
+});
+
+it('leaves no blank first line before words put on their own line while pending', async () => {
+  const request = setup(); composer.submit(); composer.append('\nWhy?');
+  request.accept(); await vi.waitFor(() => expect(composer.text).toBe('Why?'));
+  composer.setText('original'); composer.submit(); composer.append('\nAnd then?');
+  composer.update(state('B')); request.accept();
+  await Promise.resolve(); await Promise.resolve(); composer.update(state()); expect(composer.text).toBe('And then?');
+});
+
+it('keeps new words that only start like the sent ones', async () => {
+  const request = setup(); composer.submit();
+  composer.view.dispatch({ changes: { from: 0, to: 8, insert: '' } });
+  composer.view.dispatch({ changes: { from: 0, insert: 'originally, no' } });
+  request.accept(); await Promise.resolve(); await Promise.resolve();
+  expect(composer.text).toBe('originally, no');
+});

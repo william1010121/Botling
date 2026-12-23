@@ -43,7 +43,7 @@ class FakeAdapter implements WorkerAdapter {
   async close() {}
 }
 
-function setup(note: ((n: WorkerNote, text: string) => boolean) | null = () => true) {
+function setup(note: ((n: WorkerNote, text: string) => boolean) | null = () => true, messaged?: (id: string) => void) {
   const adapter = new FakeAdapter();
   const reports: string[] = [];
   const port: CoordinatorPort = { ack: "none", deliver: (_r, text) => { reports.push(text); return "taken"; } };
@@ -51,12 +51,28 @@ function setup(note: ((n: WorkerNote, text: string) => boolean) | null = () => t
   const notes: { note: WorkerNote; text: string }[] = [];
   let n = 0;
   const core = new WorkerCore({
+    ...(messaged ? { messaged } : {}),
     store: new MemoryStore(), port, sink: { item: (item) => items.push(item) }, adapters: [adapter], ownerSessionId: () => "coord", log: () => {},
     newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`, now: () => 1000, processStartTime: () => "t",
     ...(note ? { note: (nt: WorkerNote, text: string) => { notes.push({ note: nt, text }); return note(nt, text); } } : {}),
   });
   return { core, adapter, reports, items, notes };
 }
+
+describe("WorkerCore messages", () => {
+  it("names the worker that took the coordinator's follow-up, not the user's or a plugin's", async () => {
+    const told: string[] = [];
+    const { core } = setup(undefined, id => told.push(id));
+    const { task_id } = await core.handoff("claude-process", { instructions: "Import", name: "Importer" });
+    await core.message({ task_id, message: "Also the dates" });
+    await core.sendToWorker(task_id, "From a plugin", "owner", { plugin: "x.y", hash: "abc" });
+    await core.sendToWorker(task_id, "From the user");
+    await core.sendToWorker("nobody", "Lost", "coordinator");
+    expect(told).toEqual([task_id]);
+    await core.sendToWorker(task_id, "From Codex's coordinator", "coordinator", undefined, true);
+    expect(told).toEqual([task_id, task_id]);
+  });
+});
 
 describe("WorkerCore.notifyOwner", () => {
   it("a report reaches the coordinator as <app_worker_note> while the run stays under way", async () => {
@@ -126,13 +142,13 @@ describe("app_notify_owner is a worker's tool only", () => {
     for (const provider of ["claude", "agy", "codex"] as const) {
       expect(appTools(provider).map((tool) => tool.name)).not.toContain("app_notify_owner");
       const [tool, ...rest] = workerAppTools(provider);
-      expect(rest.map((each) => each.name)).toEqual(["app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
+      expect(rest.map((each) => each.name)).toEqual(["app_wait", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
       expect(tool).toMatchObject({ name: "app_notify_owner", inputSchema: { required: ["kind", "message"], properties: { kind: { enum: ["report", "question"] }, files: { type: "array" } } } });
       expect(tool!.description).toMatch(/app_send_message|joins this run/);
       expect(tool!.description).toContain("never the user or another bot");
     }
     expect(CLAUDE_APP_TOOLS.map((tool) => tool.name)).not.toContain("app_notify_owner");
-    expect(CLAUDE_WORKER_TOOLS.map((tool) => tool.name)).toEqual(["app_notify_owner", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
+    expect(CLAUDE_WORKER_TOOLS.map((tool) => tool.name)).toEqual(["app_notify_owner", "app_wait", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
     expect(CLAUDE_WORKER_POLICY).toContain("app_notify_owner");
     expect(CLAUDE_WORKER_POLICY).toContain('kind "report"');
     expect(CLAUDE_WORKER_POLICY).toContain('kind "question"');
@@ -184,7 +200,7 @@ describe("Codex workers' app_notify_owner", () => {
     const handed = h.call(COORD, "t1", "app_handoff", { instructions: "Import DAFAWU", name: "Importer" });
     const task = JSON.parse(handed[0].result.contentItems[0].text).task_id as string;
     const start = handed.find((w) => w.method === "thread/start");
-    expect(start.params.dynamicTools.map((tool: { name: string }) => tool.name)).toEqual(["app_notify_owner", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
+    expect(start.params.dynamicTools.map((tool: { name: string }) => tool.name)).toEqual(["app_notify_owner", "app_wait", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
     const started = h.answer(start.id, { thread: { id: "w1" } });
     h.answer(started.find((w) => w.method === "turn/start").id, { turn: { id: "wt1" } });
     const [sent] = h.call("w1", "wt1", "app_notify_owner", { kind: "report", message: "Plan ready", files: ["/tmp/bot/progress.md"] });

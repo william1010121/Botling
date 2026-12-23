@@ -30,7 +30,7 @@ export interface ProgressHost {
   add(record: ChatRecord, options?: { archive?: boolean }): void;
   bumpUnread(): void;
   updated(): void;
-  deliverTo(head: Engine, words: string, userId: string | null, extra?: Partial<Pick<Turn, "origin" | "briefed" | "automaticRecovery">>): Pick<Turn, "relayTo">;
+  deliverTo(head: Engine, words: string, userId: string | null, extra?: Partial<Pick<Turn, "origin" | "briefed" | "automaticRecovery" | "report">>): Pick<Turn, "relayTo">;
   finishTurn(turn: Turn, status: Status, error?: string): void;
 }
 
@@ -83,9 +83,10 @@ export class BotProgress {
   /** Quiet spells already reminded of ("": its own turn; else a subagent's id), once each (`stallReminded`). */
   private stallReminded = new Set<string>();
 
-  recordOutage({ turnFailed = false, subagents = [], lostSession = null }: Partial<Pick<Outage, "turnFailed" | "subagents" | "lostSession">>) {
+  recordOutage({ turnFailed = false, subagents = [], lostSession = null, report }: Partial<Pick<Outage, "turnFailed" | "subagents" | "lostSession" | "report">>) {
     const record: Outage = this.outage ? { ...this.outage, subagents: [...this.outage.subagents] } : { since: Date.now(), turnFailed: false, subagents: [], lostSession: null };
     if (turnFailed) record.turnFailed = true;
+    if (report) record.report = true;
     for (const id of subagents) if (!record.subagents.includes(id)) record.subagents.push(id);
     if (lostSession) record.lostSession = lostSession;
     this.outage = record;
@@ -108,6 +109,7 @@ export class BotProgress {
     queueMicrotask(() => this.checkSettingsHold());
     const elapsed = Math.max(0, now - outage.since);
     const warm = elapsed <= WARM_WINDOW_MS;
+    const carried = outage.report ? { report: true as const } : {};
     const cut: CutOff[] = outage.subagents.flatMap((id) => {
       const subagent = this.subagents.get(id);
       return subagent ? [{ description: subagent.description, type: subagent.type ?? null, prompt: subagent.prompt, agentId: subagent.agentID ?? null }] : [];
@@ -121,10 +123,10 @@ export class BotProgress {
       this.sessionResumed(outage.lostSession);
       this.store.saveHead(this.session);
       const { words, briefed } = this.withSavedMemory(note);
-      this.deliverTo(this.engine, words, null, { origin: "app", briefed, automaticRecovery: true });
+      this.deliverTo(this.engine, words, null, { origin: "app", briefed, automaticRecovery: true, ...carried });
       return;
     }
-    this.deliverTo(this.engine, note, null, { origin: "app", automaticRecovery: true });
+    this.deliverTo(this.engine, note, null, { origin: "app", automaticRecovery: true, ...carried });
   }
 
   /**
@@ -150,7 +152,7 @@ export class BotProgress {
       this.apiRetryTimer = null;
       if (this.shuttingDown || this.problem) return;
       try {
-        const next = this.deliverTo(this.engine, API_RETRY_NOTE, null, { origin: "app", automaticRecovery: true });
+        const next = this.deliverTo(this.engine, API_RETRY_NOTE, null, { origin: "app", automaticRecovery: true, ...(turn.report ? { report: true as const } : {}) });
         if (relay) next.relayTo = relay;
       } catch (error) { this.log(`API retry not delivered: ${(error as Error).message}`); }
     }, delay);

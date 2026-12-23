@@ -24,7 +24,7 @@ import { fromPromise } from "../effect/from-promise";
 import { endTree, type TreeHandle } from "../process/tree";
 import type { BotContext } from "./context";
 import { displayName, type Engine } from "../heads";
-import { CONTINUE_NOTE, type SwapEntry, type SwapQueued } from "../hot-swap";
+import { CONTINUE_NOTE, ticketOf, type SwapEntry, type SwapQueued } from "../hot-swap";
 import { PLUGINS_RESTART, type AgentHead, type BotOptions, type Origin, type Turn } from "./types";
 import { RESEND_WAITING, RESTART_NOTE, restartPausedNotice, type RestartEntry } from "../restart-continuation";
 import { newId, toSwiftDate } from "../store/records";
@@ -56,8 +56,9 @@ function queuedSnapshot(turn: Turn): SwapQueued {
   return { words: turn.words, userId: turn.userId, origin: turn.origin,
     ...(turn.tabRequestId ? { tabRequestId: turn.tabRequestId } : {}),
     ...(turn.automaticRecovery ? { automaticRecovery: true } : {}),
+    ...(turn.report ? { report: true as const } : {}),
     ...(turn.plugin ? { plugin: turn.plugin } : {}), ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}),
-    ...chartSnapshot(turn) };
+    ...chartSnapshot(turn), ...ticketOf(turn.ticket) };
 }
 
 /** Older queued entries follow their owning session. A saved target identifies an already-routed routine. */
@@ -496,7 +497,7 @@ export class BotRestart {
         (bot.engine === this.engine || !!bot.head?.running);
       entries.push({ botId: this.owner.id, engine: bot.engine, sessionId, continue: carryOn, queued,
         ...(carryOn && bot.restarts.interruptedChart ? { chart: bot.restarts.interruptedChart } : {}),
-        ...(bot.turn?.plugin ? { plugin: bot.turn.plugin } : {}) });
+        ...(bot.turn?.plugin ? { plugin: bot.turn.plugin } : {}), ...(bot.turn?.report ? { report: true as const } : {}), ...ticketOf(bot.turn?.ticket) });
     }
     return entries;
   }
@@ -545,7 +546,7 @@ export class BotRestart {
         : active && !bot.session.started ? "Provider session creation was not confirmed." : undefined;
       // Its workers are not written here: the member's ledger keeps what each needs to go on (`restartedAt` finds them).
       return [{botId:this.owner.id,engine:bot.engine,sessionId:bot.session.sessionId,sessionStarted:bot.session.started,
-        continue:active||!!nativeChildren?.length||!!claudeWorkers?.length,queued,nativeChildren,nativeCwd:nativeConfig?.cwd,nativeConfigDir:nativeConfig?claudeConfigFolder({...process.env,...nativeConfig.env}):undefined,turnId:turn?.id,messageId:turn?.messageId,userId:turn?.userId,handoffId:turn?.handoffId,...(turn?.plugin?{plugin:turn.plugin}:{}),
+        continue:active||!!nativeChildren?.length||!!claudeWorkers?.length,queued,nativeChildren,nativeCwd:nativeConfig?.cwd,nativeConfigDir:nativeConfig?claudeConfigFolder({...process.env,...nativeConfig.env}):undefined,turnId:turn?.id,messageId:turn?.messageId,userId:turn?.userId,handoffId:turn?.handoffId,...(turn?.plugin?{plugin:turn.plugin}:{}),...(turn?.report?{report:true as const}:{}),...ticketOf(turn?.ticket),
         ...(active ? chartSnapshot(turn) : {}),
         blocked,restartedAt:Date.now(),providerTurnId:bot.head?.restartTurn}];
     });
@@ -605,7 +606,9 @@ export class BotRestart {
         turn.id = saved.turnId; turn.messageId = saved.messageId; turn.handoffId = saved.handoffId; turn.conducted = saved.conducted;
         Object.assign(turn, restoredRoutine(saved));
         if (saved.automaticRecovery === true) turn.automaticRecovery = true;
+        if (saved.report === true) turn.report = true;
         if (saved.plugin) turn.plugin = saved.plugin;
+        Object.assign(turn, ticketOf(saved.ticket));
         turn.chart = this.restoreChart(saved.chart)?.chart;
         bot.turns.enqueue(turn);
       }
@@ -633,6 +636,8 @@ export class BotRestart {
       turn.handoffId=entry.handoffId??null;
       // The turn that was cut off stems from the same plugin, if one (M7-O05).
       if(entry.plugin)turn.plugin=entry.plugin;
+      if(entry.report===true)turn.report=true;
+      Object.assign(turn, ticketOf(entry.ticket));
       turn.chart = chart?.chart;
       // Keep task correlation, but use a new transport turn: the prior turn is visibly interrupted.
       turn.retried=true; // A failed resume must never fall back to a fresh session/replay.
@@ -646,7 +651,9 @@ export class BotRestart {
       turn.id=saved.turnId;turn.messageId=saved.messageId;turn.handoffId=saved.handoffId;turn.conducted=saved.conducted;turn.retried=true;
       Object.assign(turn, restoredRoutine(saved));
       if (saved.automaticRecovery === true) turn.automaticRecovery = true;
+      if (saved.report === true) turn.report = true;
       if(saved.plugin)turn.plugin=saved.plugin;
+      Object.assign(turn, ticketOf(saved.ticket));
       turn.chart = this.restoreChart(saved.chart)?.chart;
       pending.push(turn);
     }
@@ -680,7 +687,7 @@ export class BotRestart {
         const chart = this.restoreSwapChart(entry.chart, "interrupted");
         if (chart !== null) {
           this.deliverTo(entry.engine, chart ? `${chart.note}\n\n${CONTINUE_NOTE}` : CONTINUE_NOTE, null,
-            { origin: "app", chart: chart?.chart, ...(entry.plugin ? { plugin: entry.plugin } : {}) });
+            { origin: "app", chart: chart?.chart, ...(entry.plugin ? { plugin: entry.plugin } : {}), ...(entry.report ? { report: true } : {}), ...ticketOf(entry.ticket) });
         }
       }
       for (const turn of entry.queued) {
@@ -695,7 +702,8 @@ export class BotRestart {
             ...restoredRoutine(turn), origin: userId || turn.tabRequestId ? origin : origin === "user" ? "app" : origin,
             tabRequestId: turn.tabRequestId,
             chart: chart?.chart,
-            ...(turn.automaticRecovery === true ? { automaticRecovery: true } : {}), ...(turn.plugin ? { plugin: turn.plugin } : {}),
+            ...(turn.automaticRecovery === true ? { automaticRecovery: true } : {}), ...(turn.report === true ? { report: true } : {}), ...(turn.plugin ? { plugin: turn.plugin } : {}),
+            ...ticketOf(turn.ticket),
           });
         } catch (error) {
           if (!turn.routineEngine) throw error;

@@ -1,4 +1,5 @@
-import { HTML_RENDER_ID } from "./html-render";
+import { HTML_DATA_NAME, HTML_PARTS_LIMIT, HTML_RENDER_ID } from "./html-render";
+import { TicketTarget } from "./tickets";
 import { TabViewSource } from "./tabs";
 // Commands: the request schemas (`Command`, `CommandType`) and the views the plugin and machine commands carry (moved out of index.ts, M7-S02c).
 import { z } from "zod";
@@ -205,8 +206,16 @@ const BASE_COMMANDS = [
    * about `bytes` of them (default 1 MiB). With `until`, the page reaches back far enough to hold that line.
    */
   z.strictObject({ type: z.literal("chat.history"), botId, before: id, bytes: z.number().int().min(1024).max(8 * 1024 * 1024).optional(), until: id.optional() }),
+  /**
+   * The newest lines of these bots' chats that say `query` (any case), newest first (core/chat-search.ts). Read only. A
+   * later one under the same `key` supersedes it. botlingd says it takes this in `welcome.views`.
+   */
+  z.strictObject({ type: z.literal("chat.search"), botIds: z.array(botId).max(1000), query: z.string().min(1).max(100), limit: z.number().int().min(1).max(100), key: id }),
   /** Read only the output of a stored background task (never a renderer-supplied path). */
-  z.strictObject({ type: z.literal("chat.htmlRender"), botId, messageId: id, renderId: z.string().regex(HTML_RENDER_ID) }),
+  /** `part`: one piece of a document too long for one frame (the answer's `split`). */
+  z.strictObject({ type: z.literal("chat.htmlRender"), botId, messageId: id, renderId: z.string().regex(HTML_RENDER_ID), part: z.number().int().min(0).max(HTML_PARTS_LIMIT - 1).optional() }),
+  /** Main only: the file a shown html_render card reads as its data file `name` now (main then streams it to the chat page). */
+  z.strictObject({ type: z.literal("chat.htmlData"), botId, messageId: id, renderId: z.string().regex(HTML_RENDER_ID), name: z.string().regex(HTML_DATA_NAME) }),
   z.strictObject({ type: z.literal("task.output"), botId, messageId: id, taskId: z.string().min(1).max(200) }),
   /** A message; while a reply is being written it joins or follows that turn (as 1.x steers). `replyTo`: a line it answers. */
   /** Your words and the files waiting in the input box (either may be empty, not both). */
@@ -492,7 +501,8 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("bot.restart"), botId }),
   /** Changes a bot's model, effort, subagents' model or Codex model (null: the default); a running head keeps its own until it next wakes. */
   z.strictObject({
-    type: z.literal("bot.configure"), botId, graphicMode: z.boolean().optional(), model: ModelId.nullable().optional(), effort: Effort.nullable().optional(),
+    type: z.literal("bot.configure"), botId, ticketMode: z.boolean().optional(), ticketTarget: TicketTarget.nullable().optional(),
+    graphicMode: z.boolean().optional(), polishedMode: z.boolean().optional(), slidesMode: z.boolean().optional(), model: ModelId.nullable().optional(), effort: Effort.nullable().optional(),
     codexWorkerFast: z.boolean().nullable().optional(),
     subagentModel: ModelId.nullable().optional(), subagentEffort: Effort.nullable().optional(), codexModel: ModelId.nullable().optional(), agyModel: ModelId.nullable().optional(),
     /** Its Antigravity workers' model and effort (null: the same as its Antigravity head). */
@@ -517,7 +527,11 @@ const BASE_COMMANDS = [
   /** Takes one off that list without answering it. */
   z.strictObject({ type: z.literal("waiting.ignore"), botId, text: z.string().min(1).max(400) }),
   /** Every enabled plugin's web part, for the chat page. */
-  z.strictObject({ type: z.literal("plugins.web") }),
+  z.strictObject({
+    type: z.literal("plugins.web"),
+    /** The version the caller holds (an earlier answer's `stamp`): when it still matches, `specs` comes back empty with `unchanged`. */
+    have: z.string().min(1).max(100).optional(),
+  }),
   /** The chat page loaded a plugin's web part (kept as the one to fall back to). */
   z.strictObject({ type: z.literal("plugins.loaded"), name: PluginName }),
   /** A plugin's web part threw in the chat page: off until its files change (1.x's `markFailed`). */

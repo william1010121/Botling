@@ -308,6 +308,7 @@ export class Bot {
     // A new session at every start: the app starting is a wake (1.x).
     this.session = { sessionId: randomUUID(), started: false };
     this.alwaysAllowed = (primary ?? this).store.loadAlwaysAllowed();
+    if (!primary) this.questions.loadHeadAllowed();
     this.recordsBook.unread = primary ? 0 : this.store.loadUnread();
     // Kept from trimming: the ones another bot owns now (their rows and steps are its to show).
     this.subagents = new SubagentBook(this.recordsBook.readList("subagents.json", readSubagent), () => new Set(this.options.agents?.retained(this.engine) ?? []));
@@ -333,7 +334,7 @@ export class Bot {
       this.headsSettings = primary.headsSettings;
     } else {
       const settings = this.store.loadSettings();
-      this.settings.graphicMode = settings.graphicMode === true;
+      this.settings.loadModes(settings);
       this.headsSettings = readHeads(settings.heads, settings.engine);
       // 1.x's `engine`: the primary's head when it is one of the bot's heads.
       const saved = settings.engine === "agy" || settings.engine === "codex" || settings.engine === "claude" ? settings.engine : null;
@@ -411,7 +412,7 @@ export class Bot {
   }
 
   relay(text: string, options?: Parameters<BotRecords["relay"]>[1]): ResultOf<"chat.send"> { return this.recordsBook.relay(text, options); }
-  appMessage(text: string, engine?: string | null): string | null { return this.recordsBook.appMessage(text, engine); }
+  appMessage(text: string, engine?: string | null, report?: true): string | null { return this.recordsBook.appMessage(text, engine, report); }
 
   // ------------------------------------------------------------------------------------------
   // Turns in other chats (1.x's `groupTurn`, `post`, `keepCallIn`)
@@ -466,6 +467,16 @@ export class Bot {
   workerNote(note: Pick<WorkerNote, "kind" | "name" | "message" | "files"> & Partial<Pick<WorkerNote, "id" | "run" | "stillRunning">>, text: string, engine?: Engine): boolean { return this.workers.workerNote(note, text, engine); }
 
   onWorkerOutput(item: HeadItem) { this.workers.onWorkerOutput(item); }
+
+  // Worker waits (app_wait): the workers side and the routines side reach each other through here.
+  createWorkerWait(...args: Parameters<BotRoutines["createWorkerWait"]>) { return this.routines.createWorkerWait(...args); }
+  cancelWorkerWait(routine: string) { this.routines.cancelWorkerWait(routine); }
+  waitingWorker(...args: Parameters<BotWorkers["waitingWorker"]>) { return this.workers.waitingWorker(...args); }
+  waitingWorkers() { return this.workers.waitingWorkers(); }
+  waitingTask(...args: Parameters<BotWorkers["waitingTask"]>) { return this.workers.waitingTask(...args); }
+  wakeWorker(...args: Parameters<BotWorkers["wakeWorker"]>) { return this.workers.wakeWorker(...args); }
+  endWorkerWait(...args: Parameters<BotWorkers["endWorkerWait"]>) { return this.workers.endWorkerWait(...args); }
+  workerWaitChecked(...args: Parameters<BotWorkers["workerWaitChecked"]>) { this.workers.workerWaitChecked(...args); }
 
   private projectWorker(record: WorkerLedgerRecord, atStart?: boolean) { this.workers.projectWorker(record, atStart); }
 
@@ -707,8 +718,10 @@ export class Bot {
   ask(head: AgentHead, item: Extract<StreamItem, { kind: "permission" }>, turn: Turn | null) { return this.questions.ask(head, item, turn); }
   private tellReviewOutcome(approval: Approval, allowed: boolean, words?: string) { return this.questions.tellReviewOutcome(approval, allowed, words); }
   get allowRules(): string[] { return this.questions.allowRules; }
-  /** Every "Always allow" entry in effect for this bot: each head holds its own list (the primary's is read at start). */
-  get alwaysAllowedEntries(): string[] { return [...new Set(this.members.flatMap((bot) => bot.questions.alwaysAllowed))]; }
+  /** Every "Always allow" entry of this bot: each head's list, and those kept for an engine, its head made or not. */
+  get alwaysAllowedEntries(): string[] {
+    return [...new Set([...this.members.flatMap((bot) => bot.questions.alwaysAllowed), ...Object.values(this.owner.questions.headAllowed).flat()])];
+  }
   /**
    * The user takes one entry back, from every head of this bot, and from the claude processes already running (a shorter
    * list replaces the one they were given: head.ts `start`). One that is not there changes nothing.

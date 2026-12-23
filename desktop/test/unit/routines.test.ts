@@ -235,6 +235,21 @@ describe("scheduled-routines.json (ScheduledRoutineStoreTests)", () => {
     expect(existsSync(`${store.file}.botling2.lock`)).toBe(false);
     mkdirSync(join(store.file, ".."), { recursive: true });
   });
+  it("load() reads without creating a lock file or missing parent folder, and sees atomic writes", () => {
+    const missingDir = join(tempDir("schedule-readonly"), "nested");
+    const store = new ScheduledRoutineStore(join(missingDir, "scheduled-routines.json"));
+    expect(store.load()).toEqual([]);
+    expect(existsSync(missingDir)).toBe(false);
+    expect(existsSync(`${store.file}.botling2.lock`)).toBe(false);
+    store.perform(once("ro-1"), now);
+    expect(store.load()).toHaveLength(1);
+    expect(existsSync(`${store.file}.botling2.lock`)).toBe(false);
+  });
+  it("load() throws RoutineError on non-ENOENT read errors such as EISDIR instead of returning empty", () => {
+    const asDir = join(tempDir("schedule-eisdir"), "scheduled-routines.json");
+    mkdirSync(asDir);
+    expect(() => new ScheduledRoutineStore(asDir).load()).toThrow(/Cannot read routine state/);
+  });
 });
 
 describe("@once lines in routines.cron (a script waking its bot)", () => {

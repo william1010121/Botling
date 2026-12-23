@@ -13,18 +13,18 @@
 // thread: unify the wording in one planned Codex tool update, not piecemeal.
 
 import {
-  HTML_FILE_PATH_LIMIT, HTML_INPUT_LIMIT, HTML_PREVIEW_TOOL, HTML_RENDER_TOOL, HTML_PREVIEW_WIDTH, HTML_COLUMN_WIDEST, HTML_REQUEST_ID,
+  HTML_DATA_FILES_LIMIT, HTML_FILE_PATH_LIMIT, HTML_INPUT_LIMIT, HTML_PREVIEW_TOOL, HTML_RENDER_TOOL, HTML_PREVIEW_WIDTH, HTML_COLUMN_WIDEST, HTML_REQUEST_ID,
   HTML_TITLE_LIMIT, HTML_VISUAL_TOOLS, type HtmlVisualTool,
 } from "../../contract/html-render";
 
 export type AppToolProvider = "claude" | "agy" | "codex";
 export type AppToolName = "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
   | "app_routines" | "app_monitor_start" | "app_monitor_status" | "app_monitor_cancel"
-  | HtmlVisualTool | "app_read" | typeof ARCHIVE_SEARCH_TOOL | "app_list_models" | "app_worker_default" | "app_notify_owner" | "app_component_usage"
+  | HtmlVisualTool | "app_read" | typeof ARCHIVE_SEARCH_TOOL | "app_list_models" | "app_worker_default" | "app_notify_owner" | "app_wait" | "app_component_usage"
   | "app_browser_tabs" | "app_browser_open" | "app_browser_requests" | "app_browser_extract"
   | "app_note_outline" | "app_note_read" | "app_note_search"
   | "app_note_edit" | "app_note_insert" | "app_note_delete" | "app_note_move" | "app_note_split" | "app_note_merge" | "app_note_branch"
-  | "app_settings" | "app_restart_bot";
+  | "app_settings" | "app_restart_bot" | "app_tickets";
 type JsonSchema = Record<string, unknown>;
 /** A tool as an MCP server lists it (Claude's `appMcp`, the agy bridge). */
 export interface McpTool { name: string; description: string; inputSchema: JsonSchema }
@@ -51,12 +51,18 @@ import { ARCHIVE_LINE_CHARS, ARCHIVE_MAX_LINES, ARCHIVE_PATTERN_LENGTH, ARCHIVE_
 
 const text = { type: "string" };
 const run = { type: "integer", minimum: 1 };
+/** `data` of html_preview / html_render; `copy` only where a card is attached. */
+const dataSchema = (copy: boolean) => ({ type: "array", minItems: 1, maxItems: HTML_DATA_FILES_LIMIT, description: "Local files the page reads by name while it is shown.",
+  items: { type: "object", properties: { file: { ...text, description: "Absolute local path." }, name: { ...text, description: "Name in the page; default the file name." },
+    ...(copy ? { copy: { type: "boolean", description: "Keep the file as it is when the card is attached, instead of reading the original each time it opens." } } : {}) }, required: ["file"], additionalProperties: false } });
+
 const PARAMS = {
   instructions: () => text,
   requestId: () => ({ ...text, pattern: HTML_REQUEST_ID.source }),
   file: () => ({ ...text, minLength: 1, maxLength: HTML_FILE_PATH_LIMIT, description: "Absolute local .html, .htm or .svg path in your working folder or artifacts." }),
   html: () => ({ ...text, minLength: 1, maxLength: HTML_INPUT_LIMIT }),
   title: () => ({ ...text, minLength: 1, maxLength: HTML_TITLE_LIMIT }),
+  data: () => dataSchema(true),
   preview: () => ({ ...text, description: "The preview code html_preview returned in this turn." }),
   height: () => ({ type: "integer", description: "Reserve this many CSS pixels. Clamped to 80–2000. With preview the default is its contentHeight; otherwise use contentHeight from html_preview." }),
   name: () => text,
@@ -100,6 +106,9 @@ const PARAMS = {
   worker: () => text,
   handover: () => text,
   monitor_id: () => text,
+  label: () => ({ type: "string", description: "A short name the user sees, e.g. \"job 1234 training\"." }),
+  every_minutes: () => ({ type: "integer", minimum: 1, maximum: 60, description: "Check at each multiple of this many minutes within the hour (default 5)." }),
+  max_minutes: () => ({ type: "integer", minimum: 1, maximum: 20160, description: "The deadline, from now (default 1440)." }),
   files: () => ({ type: "array", items: text, maxItems: 20, description: "Full paths of files the note is about (a plan, a progress file, a result)." }),
   // The in-app browser tools (browser-bot.ts, core/browser-tools.ts).
   tab_id: () => ({ type: "string", description: "A tab of your browser pane, from app_browser_tabs (e.g. t3). Default: the tab the user has selected." }),
@@ -134,6 +143,8 @@ const PARAMS = {
   clear: () => ({ type: "boolean" }),
   // app_settings' own (appSettingsForm).
   change: () => ({ type: "object" }),
+  // app_tickets' own (ticketsForm).
+  ops: () => ({ type: "array" }),
   // app_restart_bot's own (restartBotForm).
   bots: () => ({ type: "array", items: text, minItems: 1, maxItems: RESTART_BOTS_LIMIT, description: "Bot names or ids." }),
   // app_archive_search's own (its form's `schemas` give each one's words).
@@ -167,7 +178,12 @@ const htmlLayout = `The chat frame is as wide as the reply's text column (about 
   `html_preview previews at ${HTML_PREVIEW_WIDTH}px. ${htmlCardLayout}`;
 /** The same layout for a worker, which draws no chat card: its cards sit in a text column such as a ticket report's. */
 const htmlWorkerLayout = `A card is as wide as the text column it is placed in; html_preview previews at ${HTML_PREVIEW_WIDTH}px. ${htmlCardLayout}`;
-const htmlSource = "Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. ";
+const htmlFiles = "Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. " +
+  "Do not print file contents into the page: data names local files of any size, and its script reads them with await botling.text(name), botling.json(name) or botling.blob(name). ";
+const htmlPageLimit = "The page itself may be 2 MiB, data files aside; inline html 48 KiB. ";
+const htmlSource = htmlFiles +
+  "The card reads the original file each time it opens and so shows it as it is then; a data entry with copy: true keeps it as it is instead, the copy taken when the card is attached. " +
+  "A page saved in artifacts is a template: pass the same file with other data, keeping each name. " + htmlPageLimit;
 /**
  * html_preview per engine: one shared text plus how that engine gets the PNG (CS-18: each sentence only where it holds).
  * agy: ACP offloads the MCP image to a file (capabilities.ts `toolResultImages: false`). Codex: in exec code mode the
@@ -185,7 +201,7 @@ const htmlPreviewForm = (engine: AppToolProvider): ToolForm => ({
     "Returns the tallest 728px contentHeight, each state's height, console diagnostics and, when the page has no errors, " +
     "a short `preview` code: give it to html_render to attach exactly this document without sending it again. " +
     htmlPreviewImage[engine] + htmlSource + htmlLayout,
-  params: ["html", "file"],
+  params: ["html", "file", "data"],
 });
 /**
  * html_preview as an app-managed worker has it (user decision 2026-12-15: ticket workers draw and check report cards as the
@@ -196,17 +212,18 @@ const htmlPreviewWorkerForm = (engine: AppToolProvider): ToolForm => ({
     "Captures every tab once at 728px (up to 12 states) and checks each at 360px. " +
     `The preview width is fixed at ${HTML_PREVIEW_WIDTH}px; there is no width argument. ` +
     "Returns the tallest 728px contentHeight, each state's height and console diagnostics. " +
-    htmlPreviewImage[engine] + htmlSource + htmlWorkerLayout,
-  params: ["html", "file"],
+    htmlPreviewImage[engine] + htmlFiles + "Data files work only in this preview. " + htmlPageLimit + htmlWorkerLayout,
+  params: ["html", "file", "data"], schemas: { data: dataSchema(false) },
 });
 const htmlRenderForm: ToolForm = {
   description: 'Attach an offline snapshot of HTML or SVG to the current reply. Call html_preview first and inspect the result, then pass ' +
     'the `preview` code it returned: that attaches exactly the previewed document, so you do not write it again. ' +
     'Supply exactly one of preview, html (inline) or file (absolute local path). Use html or file when you have no code from this turn; ' +
-    'relative CSS, JS and images under the file’s folder are embedded offline. ' +
+    'relative CSS, JS and images under the file’s folder are embedded offline, and data (as in html_preview; a code already holds its data) ' +
+    'gives it files to read by name; copy: true takes the copy now. The same saved page takes other data without being rewritten. ' +
     'Place it with a standalone <render id="ID"/> line. Unreferenced charts appear above the reply. ' +
     'Reuse requestId only to retry the same attachment.',
-  params: ["requestId", "preview", "html", "file", "title", "height"], required: ["requestId", "title"],
+  params: ["requestId", "preview", "html", "file", "data", "title", "height"], required: ["requestId", "title"],
 };
 
 /** R13: app_handoff's `host` (shown only with `AppToolOptions.satellites`), the part every form shares. */
@@ -307,6 +324,34 @@ const restartBotForm: ToolForm = {
   params: ["bots"], required: ["bots"],
 };
 
+/**
+ * app_tickets (core/bot/tickets.ts, user decision 2026-12-24): the bot reorganises the project's tickets freely. The safety
+ * is the tool's (one record per call, undone as a whole; nothing lost), not limits on what it may do.
+ */
+function ticketsForm(): ToolForm {
+  const string = { type: "string" }, strings = { type: "array", items: string };
+  return {
+    description: "The project's tickets (ticket mode and the research tickets tab). list: every ticket with the replies on it, " +
+      "and recent replies on none. change: apply ops in one call, all or nothing, as many as you like: " +
+      "create {ref?, title, parent?, state?, conclusion?}; set {id, title?, state?, conclusion?, parent? (\"\" for none), open? (questions still unanswered, one line each)}; " +
+      "renumber {map: {\"T-05\": \"T-01\", …}}; " +
+      "merge {from: [ids], into: an id, a ref or \"new\", title?, conclusion?, state?} " +
+      "(the merged tickets leave the list and are kept inside, their old numbers still lead there); " +
+      "move {messages: [reply ids], to: id or ref} (split: create, then move); remove {id}. state is open, waiting (on the user) or done. " +
+      "undo: takes back the last change as a whole. export: write the tickets' chat to their data/chat.md, for a full report the user asked for.",
+    params: ["action", "ops", "ids"], required: ["action"],
+    schemas: {
+      action: { type: "string", enum: ["list", "change", "undo", "export"] },
+      ops: { type: "array", items: { type: "object", required: ["op"], properties: {
+        op: { type: "string", enum: ["create", "set", "renumber", "merge", "move", "remove"] },
+        id: string, ref: string, title: string, parent: string, state: { type: "string", enum: ["open", "waiting", "done"] }, conclusion: string,
+        open: strings, map: { type: "object", additionalProperties: string }, from: strings, into: string, messages: strings, to: string,
+      } } },
+      ids: { type: "array", items: string, description: "export: the ticket ids." },
+    },
+  };
+}
+
 const APP_TOOLS: readonly AppToolDef[] = [
   { name: ARCHIVE_SEARCH_TOOL, forms: { codex: archiveSearchForm, agy: archiveSearchForm } },
   { name: "app_read", forms: { codex: {
@@ -364,7 +409,9 @@ const APP_TOOLS: readonly AppToolDef[] = [
       params: ["monitor_id"], required: ["monitor_id"] },
   } },
   { name: "app_notify_owner", forms: notifyForms() },
+  { name: "app_wait", forms: waitForms() },
   { name: "app_component_usage", forms: componentUsageForms() },
+  { name: "app_tickets", forms: { claude: ticketsForm(), agy: ticketsForm(), codex: ticketsForm() } },
   ...browserTools(),
   ...noteTools(),
   { name: "app_settings", forms: { claude: appSettingsForm, agy: appSettingsForm, codex: appSettingsForm } },
@@ -476,6 +523,15 @@ function notifyForms(): Partial<Record<AppToolProvider, ToolForm>> {
   return { claude: form, agy: form, codex: form };
 }
 
+/** app_wait, a worker's own: the app watches a long job so no model call is spent meanwhile (worker-core/wait.ts). */
+function waitForms(): Partial<Record<AppToolProvider, ToolForm>> {
+  const form: ToolForm = {
+    description: "Hand the wait for a long job to the app, then end your turn: nothing runs on your side meanwhile. Use it instead of sleeping or polling when a job will take more than a few minutes and runs elsewhere (a cluster queue, a remote host) or detached in the background. Start the job first. command is a one-line check the app runs in your working folder, with a 2-minute limit: print a line starting DONE or FAILED when the job is over (indent echoed log lines); otherwise exit 0 while it runs and non-zero if the check itself could not run. On DONE, FAILED, the deadline, or 3 broken checks in a row, the app resumes you here with the output; if your prompt cache is cold by then, it gives the output to your owner for a fresh worker instead. handover: a file path or one line telling that worker what to collect; required when max_minutes goes past your cache window.",
+    params: ["label", "command", "every_minutes", "max_minutes", "handover"], required: ["label", "command"],
+  };
+  return { claude: form, agy: form, codex: form };
+}
+
 /**
  * app_component_usage (2026-11-11, components on demand; 2026-11-21, list mode): omit `name` or pass "*" / "" to get a
  * 1-line-per-component summary of the bot's own and shared library components; pass a specific component name to read
@@ -502,10 +558,10 @@ function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
 const PROVIDER_TOOLS: Record<AppToolProvider, readonly AppToolName[]> = {
   claude: [
     "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default",
-    "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS,
+    "app_component_usage", "app_tickets", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS,
   ],
-  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default", "app_component_usage", ARCHIVE_SEARCH_TOOL, ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
-  codex: ["app_read", ARCHIVE_SEARCH_TOOL, "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_worker_default", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
+  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default", "app_component_usage", "app_tickets", ARCHIVE_SEARCH_TOOL, ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
+  codex: ["app_read", ARCHIVE_SEARCH_TOOL, "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_worker_default", "app_component_usage", "app_tickets", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
 };
 
 /** Whether a provider's head Greps its chat archive itself: app_archive_search is only for the heads with no Grep of their own. */
@@ -522,7 +578,7 @@ export function supportsHtmlReplies(provider: AppToolProvider): boolean {
  * The tools an app-managed worker gets (never a coordinator): app_notify_owner, the browser tools, the Note read tools and
  * html_preview in its worker form (2026-12-15: a ticket worker checks its report cards as it draws them; html_render stays the coordinator's).
  */
-export const WORKER_APP_TOOLS: readonly AppToolName[] = ["app_notify_owner", ...BROWSER_TOOL_NAMES, ...NOTE_READ_TOOL_NAMES, HTML_PREVIEW_TOOL];
+export const WORKER_APP_TOOLS: readonly AppToolName[] = ["app_notify_owner", "app_wait", ...BROWSER_TOOL_NAMES, ...NOTE_READ_TOOL_NAMES, HTML_PREVIEW_TOOL];
 /** A worker's own form of a tool, where it differs from the coordinator's. */
 const WORKER_FORMS: Partial<Record<AppToolName, Record<AppToolProvider, ToolForm>>> = {
   [HTML_PREVIEW_TOOL]: { claude: htmlPreviewWorkerForm("claude"), codex: htmlPreviewWorkerForm("codex"), agy: htmlPreviewWorkerForm("agy") },

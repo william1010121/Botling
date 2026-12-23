@@ -126,6 +126,14 @@ export class ComposerHistory {
     return { text: draft, cursor: Math.min(browse.draftCursor, draft.length) };
   }
 
+  /** While chat `key`'s box shows an earlier message as it was (`current`): the draft from before Up, else null. */
+  behind(key: string, current: string): { text: string; cursor: number } | null {
+    const browse = this.browses.get(key);
+    if (!browse || current !== browse.entries[browse.index]) return null;
+    const draft = browse.slots.get(-1) ?? "";
+    return { text: draft, cursor: Math.min(browse.draftCursor, draft.length) };
+  }
+
   /**
    * Chat `key`'s kept draft `text` was put in the box. A parked browse goes on with `text` in the slot it left (changed
    * meanwhile, e.g. a quote into that chat, it is still what the box shows), so the draft from before Up stays one Down

@@ -1,19 +1,22 @@
+import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Command } from "../../src/contract";
 import { FeLink, MemoryFeStorage } from "../../src/fe-link";
 import { RendererAdapter } from "../../src/main-v3/renderer-adapter";
 import { Host } from "../../../Web/host/src/host";
 import { isReadOnlyPluginCall } from "../../src/core/plugins/host-events";
-import type { CmdBody, Message } from "../../src/protocol";
+import { decodeFrame, FrameSplitter, packFrame, type CmdBody, type Message, type SessionKind } from "../../src/protocol";
+import { PluginHostClient } from "../../src/core/plugins/host-client";
 import { ownTableStream, putRow } from "../../src/server/replica/tables";
 import {
   deletePrunableReceiptsBatch, findReceipt, PRUNED_SLOT_DETAIL, pruneReceipts, readAckedFloor, readNext, SlotEngine,
   writeAckedFloor, type ApplyFn,
 } from "../../src/server/slots";
 import { SessionServer, type SessionHost } from "../../src/server/session";
+import { Session } from "../../src/server/session/session";
 import { LiveChannel } from "../../src/server/live";
 import { ensureStream, LogHub } from "../../src/server/log";
 import { IntentRuntime } from "../../src/server/intents";
@@ -56,45 +59,78 @@ function makeHarness(over: Partial<ConstructorParameters<typeof SlotEngine>[0]> 
 const receiptCount = (db: Db) => Number(db.prepare("SELECT COUNT(*) AS c FROM receipts").get()!.c);
 
 describe("receipts ackedFloor tracking and safe pruning (Part 2b)", () => {
-  it("migrates pre-v23 slots with default ackedFloor=1 (L-036): prunes nothing until a real cmd advances floor", async () => {
+  it("adds no schema step: existing queues prune nothing (L-036), and an App at schema 22 opens the file after pruning", async () => {
     const dir = mkdtempSync(join(tmpdir(), "botling-rcpt-v22-"));
     dirs.push(dir);
-    const v22 = MIGRATIONS.filter((m) => m.version <= 22);
-    const storeV22 = await openServerStore(dir, { migrations: v22, compaction: false });
+    const appAt22 = MIGRATIONS.filter((m) => m.version <= 22);
     const q = { origin: "desktop", originEpoch: EPOCH_A, target: "bot:b1" };
-    await storeV22.submit((tx) => {
+    const before22 = await openServerStore(dir, { migrations: appAt22, compaction: false });
+    await before22.submit((tx) => {
       tx.prepare("INSERT INTO slots (origin, originEpoch, target, next) VALUES (?, ?, ?, ?)").run(q.origin, q.originEpoch, q.target, 151);
       const ins = tx.prepare("INSERT INTO receipts (origin, originEpoch, target, n, cmdHash, outcome, seq) VALUES (?, ?, ?, ?, ?, ?, ?)");
       for (let n = 1; n <= 150; n++) ins.run(q.origin, q.originEpoch, q.target, n, "h".repeat(64), JSON.stringify({ kind: "applied", result: { n } }), n);
     });
-    await storeV22.close();
+    await before22.close();
 
     const store = await openServerStore(dir, { compaction: false });
-    cleanups.push(() => store.close());
-    expect(store.migrated).toEqual([23]);
-    expect(schemaVersion(store.openReader())).toBe(LATEST_SCHEMA_VERSION);
-    const reader = store.openReader();
-    cleanups.push(() => reader.close());
-    expect(readAckedFloor(reader, q)).toBe(1);
-
-    // Before any new cmd advances floor, nothing is deleted.
-    const before = await pruneReceipts({ submit: (cmd, label) => store.submit(cmd, label), keepRecent: 10, pause: async () => {} });
-    expect(before.deleted).toBe(0);
-    expect(receiptCount(reader)).toBe(150);
-
-    // One cmd with floor=151 proves 1..150 are durably settled -> 1..140 become prunable (141..151 kept).
-    const log = new FakeLog();
-    const engine = new SlotEngine({ submit: (cmd) => store.submit(cmd), log, apply: () => ({ result: { ok: true } }) });
+    expect(store.migrated).toEqual([]);
+    const prune = () => pruneReceipts({ submit: (cmd, label) => store.submit(cmd, label), keepRecent: 10, pause: async () => {} });
+    expect((await prune()).deleted).toBe(0);
+    const engine = new SlotEngine({ submit: (cmd) => store.submit(cmd), log: new FakeLog(), apply: () => ({ result: { ok: true } }) });
     await engine.receive(react(151, { floor: 151 }), { scope: "local" });
-    expect(readAckedFloor(reader, q)).toBe(151);
+    // A stored floor that does not parse prunes nothing of its own.
+    await store.submit((tx) => {
+      const put = tx.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
+      put.run("ackedFloor:not json", "500");
+      put.run(`ackedFloor:${JSON.stringify(["desktop", EPOCH_A])}`, "500");
+    });
+    expect(await prune()).toMatchObject({ deleted: 140, queues: 1 });
+    await store.close();
 
-    const after = await pruneReceipts({ submit: (cmd, label) => store.submit(cmd, label), keepRecent: 10, pause: async () => {} });
-    expect(after.deleted).toBe(140);
-    expect(after.queues).toBe(1);
+    const old = await openServerStore(dir, { migrations: appAt22, compaction: false });
+    cleanups.push(() => old.close());
+    const reader = old.openReader();
+    cleanups.push(() => reader.close());
+    expect(old.migrated).toEqual([]);
+    expect(schemaVersion(reader)).toBe(22);
+    expect(reader.prepare("SELECT name FROM pragma_table_info('slots')").all().map((row) => String(row.name))).toEqual(["origin", "originEpoch", "target", "next"]);
     expect(receiptCount(reader)).toBe(11); // 141..151
     expect(findReceipt(reader, slot(140))).toBeNull();
     expect(findReceipt(reader, slot(141))).not.toBeNull();
-    expect(findReceipt(reader, slot(151))).not.toBeNull();
+    expect(readAckedFloor(reader, q)).toBe(151);
+  });
+
+  it("only ever raises ackedFloor: a lower floor after a higher one keeps pruned slots from answering slot conflict", async () => {
+    const h = makeHarness();
+    for (let n = 1; n <= 80; n++) await h.send(react(n, { floor: n }));
+    // The default margin: 64 receipts below the floor are kept, so 1..15 go.
+    const report = await pruneReceipts({ submit: (cmd, label) => h.writer.submit(cmd, label), pause: async () => {} });
+    expect(report.deleted).toBe(15);
+    expect(receiptCount(h.db)).toBe(65);
+
+    await h.send(react(81, { floor: 5 }));
+    expect(readAckedFloor(h.db, slot(1))).toBe(80);
+    expect(await h.send(react(10, { floor: 5 }))).toMatchObject({ message: { outcome: { kind: "refused", reason: "invalid", detail: PRUNED_SLOT_DETAIL } } });
+    expect(h.applied).toHaveLength(81);
+  });
+
+  it("flushes once per command and writes the floor only when it rises (no extra fsync)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "botling-rcpt-flush-"));
+    dirs.push(dir);
+    const flushes: boolean[] = [];
+    const store = await openServerStore(dir, { compaction: false, onBatch: (info) => { flushes.push(info.flushMs > 0); } });
+    cleanups.push(() => store.close());
+    const engine = new SlotEngine({ submit: (cmd) => store.submit(cmd), log: new FakeLog(), apply: () => ({ result: { ok: true } }) });
+    const batchesOf = async (body: CmdBody) => {
+      flushes.length = 0;
+      await engine.receive(body, { scope: "local" });
+      return [...flushes];
+    };
+    await batchesOf(react(1, { floor: 1 }));
+    expect(await batchesOf(react(2, { floor: 2 }))).toEqual([true]); // receipt, next and floor: one flush
+    expect(await batchesOf(react(2, { floor: 2 }))).toEqual([false]); // a re-send changes nothing
+    expect(await batchesOf(react(1, { floor: 1 }))).toEqual([false]); // an older floor changes nothing
+    expect(await batchesOf(react(4, { floor: 2 }))).toEqual([false]); // held: nothing is stored
   });
 
   it("never re-runs a pruned slot (even from a restored fe-link.sqlite) and answers late cancel cleanly without throwing", async () => {
@@ -250,7 +286,8 @@ describe("receipts ackedFloor tracking and safe pruning (Part 2b)", () => {
     const q = { origin: "desktop", originEpoch: EPOCH_A, target: "srv:s1" };
     const big = JSON.stringify({ kind: "applied", result: { text: "A".repeat(80_000) } });
     await store.submit((tx) => {
-      tx.prepare("INSERT INTO slots (origin, originEpoch, target, next, ackedFloor) VALUES (?, ?, ?, ?, ?)").run(q.origin, q.originEpoch, q.target, 16, 16);
+      tx.prepare("INSERT INTO slots (origin, originEpoch, target, next) VALUES (?, ?, ?, ?)").run(q.origin, q.originEpoch, q.target, 16);
+      writeAckedFloor(tx, q, 16);
       const ins = tx.prepare("INSERT INTO receipts (origin, originEpoch, target, n, cmdHash, outcome, seq) VALUES (?, ?, ?, ?, ?, ?, ?)");
       for (let n = 1; n <= 15; n++) ins.run(q.origin, q.originEpoch, q.target, n, "h".repeat(64), big, n);
     });
@@ -293,7 +330,6 @@ describe("receipts ackedFloor tracking and safe pruning (Part 2b)", () => {
     expect(receiptCount(reader)).toBe(5); // 11..15 kept
     // Pages were freed to freelist, not shrunk/vacuumed.
     expect(Number(reader.pragma("freelist_count"))).toBeGreaterThan(0);
-    expect(writeAckedFloor).toBeTypeOf("function");
   });
 });
 
@@ -349,6 +385,111 @@ describe("read-only plugin calls leave no stored receipt or log entry (Part 2a)"
     state.failure = null;
     hostRunning = false;
     expect(isReadOnlyPluginCall(plugins as never, "p.ro", "read")).toBe(false);
+    hostRunning = true;
+    state.web = undefined;
+    expect(isReadOnlyPluginCall(plugins as never, "p.ro", "read")).toBe(false);
+  });
+
+  it("a host that ended declares nothing read-only any more", () => {
+    const client = {
+      exposed: new Map(), readOnlyExposed: new Map([["p.ro", new Set(["read"])]]), events: new Set(), loaded: new Set(),
+    } as unknown as PluginHostClient;
+    const readOnly = () => PluginHostClient.prototype.isReadOnlyExposed.call(client, "p.ro", "read");
+    expect(readOnly()).toBe(true);
+    (PluginHostClient.prototype as unknown as { clearRegistration(this: PluginHostClient): void }).clearRegistration.call(client);
+    expect(readOnly()).toBe(false);
+  });
+
+  it("only this machine's own client of a primary is told pluginReadReq and may ask a read-only call as a req", async () => {
+    const call: Command = { type: "plugins.call", name: "botling.note", method: "read", params: {}, from: "frame" };
+    const open = async (satellite: object | null) => {
+      const writes: Uint8Array[] = [];
+      const socket = Object.assign(new EventEmitter(), {
+        destroyed: false, writableLength: 0, write: (bytes: Uint8Array) => { writes.push(bytes); return true; }, end() {}, destroy() {},
+      });
+      const host = {
+        serverId: "s1", serverName: "test", startedAt: 0, minFeVersion: "3.0.0", token: () => "t".repeat(64), satellite,
+        hub: { attach: () => ({ close() {} }), reader: () => null }, live: { subscribe: () => ({ close() {} }) },
+        engine: { isReadOnlyPluginCall: () => true }, shell: { attach() {}, detach() {} },
+        nextFor: () => ({}), ensureBotStream: async () => false, log: () => {},
+      } as unknown as SessionHost;
+      const session = new Session(socket as never, host, { helloTimeoutMs: 60_000, pingAfterMs: 60_000, deadAfterMs: 120_000 });
+      cleanups.push(() => { socket.emit("close"); });
+      socket.emit("data", Buffer.from(packFrame(JSON.stringify({
+        t: "hello", deviceId: "botlingd-cli", feVersion: "4.0.0", protocol: 1, originEpoch: EPOCH_A, cursors: {}, outbox: [], want: [], token: "t".repeat(64),
+      }))));
+      const welcome = () => {
+        const splitter = new FrameSplitter();
+        for (const chunk of writes) {
+          const split = splitter.push(chunk);
+          if (!split.ok) throw new Error(split.detail);
+          for (const frame of split.frames) {
+            const decoded = decodeFrame(frame, "server", { local: true });
+            if (decoded.ok && decoded.message.t === "welcome") return decoded.message;
+          }
+        }
+        throw new Error("no welcome");
+      };
+      const inner = session as unknown as { kind: SessionKind; reqRefusal(cmd: Command): { code: string } | null };
+      await vi.waitFor(welcome);
+      return { session, inner, welcome };
+    };
+
+    const own = await open(null);
+    expect(own.welcome().views?.pluginReadReq).toBe(1);
+    expect(own.inner.reqRefusal(call)).toBeNull();
+
+    const satellite = await open({});
+    expect(satellite.welcome().views?.pluginReadReq).toBeUndefined();
+    expect(satellite.inner.reqRefusal(call)).toMatchObject({ code: "bad_request" });
+
+    // A session that is not local, and a peer session: refused, and a welcome to a peer does not name the ability.
+    const welcome = own.welcome();
+    own.inner.kind = { local: false } as unknown as SessionKind;
+    expect(own.inner.reqRefusal(call)).toMatchObject({ code: "bad_request" });
+    own.inner.kind = { local: false, peer: { primary: "p1" } };
+    expect(own.inner.reqRefusal(call)).toMatchObject({ code: "forbidden" });
+    const sent: unknown[] = [];
+    const base = Object.getPrototypeOf(Session.prototype) as { send(message: Message): boolean };
+    const spy = vi.spyOn(base, "send").mockImplementation((message) => { sent.push(message); return true; });
+    own.session.send({ ...welcome, views: {} });
+    spy.mockRestore();
+    expect(sent).toEqual([expect.objectContaining({ views: {} })]);
+  });
+
+  it("a refused req keeps a method on cmd for a short while only (a plugin host still loading refuses once)", async () => {
+    const server = new FakeServer();
+    server.views = { pluginReadReq: 1 };
+    let loading = true;
+    let asked = 0;
+    server.onMessage = (msg) => {
+      if (msg.t !== "req" || msg.cmd.type !== "plugins.call") return;
+      asked += 1;
+      server.send(loading
+        ? { t: "res", req: msg.req, ok: false, error: { code: "bad_request", message: "plugins.call changes state: send it as a cmd, not a req." } }
+        : { t: "res", req: msg.req, ok: true, result: { result: "read" } });
+    };
+    const link = await FeLink.open({
+      storage: new MemoryFeStorage(), dial: server.dial, deviceId: "desktop", feVersion: "3.0.0", clock: new FakeClock(),
+      newEpoch: () => EPOCH_A, local: true,
+    });
+    // The adapter's own clock, so advancing it moves no link timer.
+    const clock = new FakeClock();
+    const adapter = new RendererAdapter({ link, clock, emit: () => {} });
+    cleanups.push(async () => { adapter.stop(); await link.stop(); });
+    adapter.start();
+    link.start();
+    await flush();
+    const read = () => adapter.request({ type: "plugins.call", name: "botling.note", method: "read", params: {}, from: "frame" });
+
+    await read();
+    loading = false;
+    await read();
+    expect([asked, server.copies.length]).toEqual([1, 2]);
+    clock.advance(10_001);
+    expect(await read()).toEqual({ ok: true, result: { result: "read" } });
+    await read();
+    expect([asked, server.copies.length]).toEqual([3, 2]);
   });
 
   it("end-to-end Session + FeLink + RendererAdapter: readOnly plugins.call uses req (0 receipts/entries), mutating falls back to cmd once, spoofed via never uses req", async () => {
@@ -363,7 +504,7 @@ describe("read-only plugin calls leave no stored receipt or log entry (Part 2a)"
 
     const calls: Array<{ name: string; method: string }> = [];
     class ReadOnlyFakeTurnEngine extends FakeTurnEngine {
-      isReadOnlyPluginCall = (name: string, method: string) => name === "botling.note" && method === "read";
+      isReadOnlyPluginCall = (_name: string, method: string) => method === "read";
     }
     const engine = new ReadOnlyFakeTurnEngine();
     const baseRun = engine.run.bind(engine);
@@ -464,6 +605,14 @@ describe("read-only plugin calls leave no stored receipt or log entry (Part 2a)"
     );
     expect(spoofed.ok).toBe(false);
     expect(calls.filter((c) => c.method === "read")).toHaveLength(1); // still only the 1 legitimate read
+
+    // 5. A via with no plugin row here cannot be attributed: never a req (which carries no via).
+    const rowless = await adapter.request(
+      { type: "plugins.call", name: "ghost.plugin", method: "read", params: { botId: "b1" }, from: "frame" },
+      { plugin: "ghost.plugin" },
+    );
+    expect(rowless.ok).toBe(false);
+    expect(calls.filter((c) => c.method === "read")).toHaveLength(1);
   });
 
   it("older server without welcome.views.pluginReadReq sends plugins.call straight to cmd without probing req (CS-25)", async () => {

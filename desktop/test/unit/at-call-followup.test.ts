@@ -92,6 +92,20 @@ describe("a bot called in with @ that starts a worker reports back to the bot th
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
 
+  it("tells the caller when the @ run's report is answered only by updating a card", async () => {
+    const h = fixture();
+    try {
+      h.conversations.receiveBotMention({ id: "R1", role: "bot", text: ASK, date: 0 }, h.caller);
+      await vi.waitFor(() => expect(h.flux.turn?.callIn).toBe(BOTLING));
+      started(h.flux, "W1", 1);
+      await answer(h.flux, '已經開始部署。\n<show name="status" id="deploy">{"step":1}</show>');
+      await vi.waitFor(() => expect(h.woken).toHaveLength(1));
+      report(h.flux, "W1", 1);
+      await answer(h.flux, '<show name="status" id="deploy">{"step":2}</show>', "app");
+      await vi.waitFor(() => expect(h.caller.appNotice).toHaveBeenCalledWith(expect.stringContaining("it said nothing")));
+    } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+  });
+
   it("hands a restarted Claude worker's outstanding @ to the run that resumes it", async () => {
     const h = fixture();
     const before = claudeHarness();

@@ -1,7 +1,7 @@
-// Unsent drafts across a reload of the native chat page (View → Reload Chat Page). The desktop does
-// not persist Web/src's `draft` actions, so the page mirrors them into its own tab's sessionStorage:
-// it survives a reload of this web contents only (never another window, never a restart), and is
-// handed back to Composer.setDrafts when the new document starts.
+// Unsent drafts across a reload of the native chat page (View → Reload Chat Page) and a restart of the
+// app. The desktop does not persist Web/src's `draft` actions, so the page mirrors them into its own
+// localStorage (an emptied or sent box removes its draft) and hands them back to Composer.setDrafts
+// when a new document starts.
 export interface DraftStore { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
 export interface KeptDraft { text: string; cursor: number }
 export const DRAFTS_KEY = "botling.chatDrafts.v1";
@@ -32,6 +32,11 @@ export function keepDraft(store: DraftStore | null, chat: string, draft: { text:
     if (Object.keys(drafts).length === 0) store.removeItem(DRAFTS_KEY);
     else if (text.length <= LIMIT) store.setItem(DRAFTS_KEY, text);
   } catch { /* storage refused (quota, privacy): the draft simply does not survive a reload */ }
+}
+
+/** Where drafts are kept: the page's localStorage, which outlives the app, or null where it has none. */
+export function keptDraftStore(): DraftStore | null {
+  try { return window.localStorage ?? null; } catch { return null; }
 }
 
 /** This tab's sessionStorage, or null where the page has none. */

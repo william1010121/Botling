@@ -189,6 +189,29 @@ it("validates the swap handover ticket ID and restores the user turn and its del
   expect(ticketDelivery(b.profile.storeDir, requestId).read()).toBe("sent");
 });
 
+it("keeps the ticket choice of waiting and cut-off messages through a restart and a swap", async () => {
+  const mode = (dir: string) => writeFileSync(join(dir, 'bot.json'), JSON.stringify({ engine: 'claude', model: 'm', ticketMode: true, heads: { engines: ['claude'], answerWith: 'claude' } }));
+  const { b } = make({}, mode);
+  const id = b.restartPaused({
+    botId: b.id, engine: "claude", sessionId: "s-1", continue: true, queued: [{
+      words: "走 A", origin: "user", userId: null, turnId: "waiting", messageId: "waiting-message", handoffId: null, conducted: false, ticket: { target: "T-05" },
+    }],
+  }, "Recovery paused.");
+  expect(b.choose(id, 0)).toMatchObject({ accepted: true });
+  await until(() => fixture.heads[0]?.sent.length === 1);
+  expect(b.turn?.ticket).toEqual({ target: "T-05" });
+  const waiting = b.newTurn("app", "later", null);
+  waiting.ticket = { target: "T-06" };
+  b.queue.push(waiting);
+  const [entry] = b.swapEntries(true);
+  expect(entry?.ticket).toEqual({ target: "T-05" });
+  expect(entry?.queued.map(row => row.ticket)).toEqual([{ target: "T-06" }]);
+
+  const { b: next } = make({}, mode);
+  next.adoptSwap([{ botId: next.id, engine: "claude", sessionId: null, continue: false, queued: entry!.queued }]);
+  expect(next.turn?.ticket).toEqual({ target: "T-06" });
+});
+
 it("queues a hidden ticket behind a live chat turn even when ordinary user words can steer it", async () => {
   const { b } = make();
   b.send("Current question");

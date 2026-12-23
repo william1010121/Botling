@@ -72,6 +72,7 @@ export function createUtilityHostLauncher(options: UtilityHostLauncherOptions): 
       }
     });
     child.stdout?.on("data", () => {});
+    child.stderr?.setEncoding("utf8"); // A character cut between two chunks stays whole.
     child.stderr?.on("data", (chunk) => handlers.stderr(String(chunk)));
     child.once("spawn", () => {
       pid = child.pid ?? 0;

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserServer, BrowserType, Page } from "playwright-core";
 import { HTML_COLUMN_WIDEST, HTML_MAX_HEIGHT, HTML_PREVIEW_WIDTH, HTML_RESERVED_HEIGHT_MAX } from "../../contract/html-render";
-import { contactSheet, measurePreview, previewTabs, type PreviewSheet, type PreviewShot, type PreviewState } from "./html-preview-tabs";
+import { contactSheet, measurePreview, previewTabs, type PreviewSheet, type PreviewShot, type PreviewState, type PreviewTab } from "./html-preview-tabs";
 import { HTML_RENDER_CSP } from "./html-render";
 
 const url = "http://render.invalid/";
@@ -37,6 +37,46 @@ async function within<T>(operation: Promise<T>, ms: number): Promise<T> {
 const loadRuntime = () => require(join(__dirname, "../chart-preview-runtime/index.js")) as typeof import("playwright-core");
 
 export type PreviewTheme = "light" | "dark" | "system";
+/** Data files of the previewed page, by the name the page reads them with and the real file on disk. */
+export type PreviewFile = { name: string; path: string };
+
+/**
+ * The preview's side of `botling.text(name)` (the chat page's, in a shown card): the page is the top frame here, so it asks
+ * itself. The files come in through a file input that Chromium fills by path (same host), so their bytes are never sent to it.
+ */
+const DATA_HOST = `{
+  const asked = [];
+  let files;
+  const answer = ({ id, name }) => postMessage({ type: 'botling-data', id, blob: files.get(name) }, '*');
+  addEventListener('message', event => {
+    if (event.data?.type !== 'botling-data-request') return;
+    if (files) answer(event.data); else asked.push(event.data);
+  });
+  window.__botlingFiles = list => { files = new Map(list); asked.splice(0).forEach(answer); };
+}`;
+
+async function giveData(page: Page, files: readonly PreviewFile[]) {
+  // Not Playwright's setInputFiles: over `connect` it sends every byte through the WebSocket (200 MiB takes 20 s).
+  const session = await page.context().newCDPSession(page);
+  const { result } = await session.send("Runtime.evaluate", { expression: `(() => {
+    const element = document.createElement("input");
+    element.type = "file";
+    element.multiple = true;
+    element.hidden = true;
+    document.documentElement.append(element);
+    return window.__botlingInput = element;
+  })()` });
+  await session.send("DOM.setFileInputFiles", { files: files.map(file => file.path), objectId: result.objectId! });
+  const input = await page.evaluateHandle(() => (window as unknown as { __botlingInput: HTMLInputElement }).__botlingInput);
+  await input.evaluate((element, names) => {
+    (window as unknown as { __botlingFiles(list: Array<[string, File]>): void })
+      .__botlingFiles(names.map((name, index) => [name, element.files![index]!]));
+    element.remove();
+  }, files.map(file => file.name));
+  // What the page does with the bytes (parse, draw) starts in message tasks; let those and a paint run.
+  await page.evaluate(() => new Promise<void>(done => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => done())), 100)));
+}
+
 export type PreviewDiagnostics = { console: string[]; pageErrors: string[]; blockedRequests: number };
 /** Heights are CSS px of the 728px frame (screenshotHeight: the tallest crop); `sheet` is the image itself when tabs are composed. */
 export type PreviewCapture = { contentHeight: number; screenshotHeight: number; png: Buffer; states?: PreviewState[]; sheet?: PreviewSheet };
@@ -70,7 +110,7 @@ function frameWarnings(measurement: Measurement, width: number) {
 }
 
 async function screenshot(chromium: BrowserType, server: BrowserServer, html: string, theme: PreviewTheme,
-  diagnostics: PreviewDiagnostics, live: () => boolean): Promise<PreviewCapture> {
+  diagnostics: PreviewDiagnostics, live: () => boolean, files: readonly PreviewFile[]): Promise<PreviewCapture> {
   const started = Date.now();
   const browser = await chromium.connect(server.wsEndpoint(), { timeout: renderLimit });
   const context = await browser.newContext({
@@ -92,6 +132,7 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
       await route.abort("blockedbyclient");
     }
   });
+  if (files.length) await context.addInitScript(DATA_HOST);
   const page = await context.newPage();
   // The author's messages have their own cap, so the tool's warnings never push them out (or the reverse).
   let authored = 0;
@@ -103,6 +144,29 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
   page.on("pageerror", error => { if (diagnostics.pageErrors.length < 24) diagnostics.pageErrors.push(error.message.slice(0, 512)); });
   if (!live()) throw new Error("Preview scope expired.");
   await page.goto(url, { waitUntil: "load", timeout: renderLimit });
+  // Waits for the data reads still out, inside the capture budget; says once when it stops waiting.
+  let gaveUp = false;
+  const settle = async () => {
+    const read = await page.evaluate(async limit => {
+      const reading = () => (window as unknown as { botlingReading?(): number }).botlingReading?.();
+      for (const end = Date.now() + limit; reading() && Date.now() < end;) await new Promise(next => setTimeout(next, 20));
+      return !reading();
+    }, Math.max(0, captureBudget - (Date.now() - started)));
+    if (read || gaveUp) return;
+    gaveUp = true;
+    warn("Stopped waiting for a data file read; the image may show the page before its data.");
+  };
+  // A tab may read its data when opened: wait, then measure what it drew, without clicking again.
+  const measure = async (tab?: PreviewTab) => {
+    const opened = await measurePreview(page, tab);
+    if (!files.length || !tab) return opened;
+    await settle();
+    return { ...await measurePreview(page), warnings: opened.warnings };
+  };
+  if (files.length) {
+    await giveData(page, files);
+    await settle();
+  }
   if (!live()) throw new Error("Preview scope expired.");
   const { tabs, total } = await previewTabs(page);
   if (total > tabs.length) warn(`Tab preview capped at ${tabs.length} of ${total} tab states. Heights cover captured states only.`);
@@ -119,7 +183,7 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
   for (const tab of runs) {
     if (!live()) throw new Error("Preview scope expired.");
     if (shots.length && late()) { stop = `the ${captureBudget / 1000} s time budget`; break; }
-    const measurement = await measurePreview(page, tab);
+    const measurement = await measure(tab);
     const { height } = measurement;
     if (!Number.isSafeInteger(height) || height < 0 || height > HTML_MAX_HEIGHT) throw new Error("Preview exceeds height limit.");
     const warnings = frameWarnings(measurement, HTML_PREVIEW_WIDTH);
@@ -161,7 +225,7 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
       break;
     }
     checked++;
-    const measurement = await measurePreview(page, tab);
+    const measurement = await measure(tab);
     const { height } = measurement;
     if (!Number.isSafeInteger(height) || height < 0) throw new Error("Preview exceeds height limit.");
     const warnings = frameWarnings(measurement, phoneWidth);
@@ -181,7 +245,7 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
 let queue: Promise<unknown> = Promise.resolve();
 
 export function captureHtmlPreview(html: string, theme: PreviewTheme, diagnostics: PreviewDiagnostics,
-  live: () => boolean, load = loadRuntime): Promise<PreviewCapture> {
+  live: () => boolean, load = loadRuntime, files: readonly PreviewFile[] = []): Promise<PreviewCapture> {
   const result = queue.then(async () => {
     if (!live()) throw new Error("Preview scope expired.");
     const { chromium, errors } = load();
@@ -198,7 +262,7 @@ export function captureHtmlPreview(html: string, theme: PreviewTheme, diagnostic
       throw new Error("Sandboxed Chromium is unavailable. Install Chrome or configure BOTLING_HTML_CHROMIUM on the Botling host.");
     }
     try {
-      return await within(screenshot(chromium, server, html, theme, diagnostics, live), renderLimit);
+      return await within(screenshot(chromium, server, html, theme, diagnostics, live, files), renderLimit);
     } finally {
       await within(server.close(), exitLimit).catch(() => within(server.kill(), exitLimit));
     }

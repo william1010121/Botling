@@ -14,7 +14,7 @@ import { HTML_RENDER_BASE_STYLE } from "../../../src/contract/html-render-style"
 import chatPage from "../../../../Web/src/chat/01-page-and-messages.css";
 import chatCards from "../../../../Web/src/chat/06-markdown-cards.css";
 import tokens from "tickets-theme";
-import { CARD_NAME, reportRules } from "./report-md";
+import { CARD_NAME, reportRules } from "../../../plugin-sdk/tickets/report-md";
 import { type ReportMarks, cleanDocument, markStyle, reportHead } from "./report-frame";
 import { declarationOf, frameTokens, pickRules, scopeCardCss } from "./report-css";
 

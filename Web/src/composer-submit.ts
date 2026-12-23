@@ -1,3 +1,4 @@
+import type { ChangeSet } from "@codemirror/state";
 import { post } from "./bridge";
 import { composerHost, DeliveryUncertain, type DeliveryResult } from "./composer-host";
 import { el, iconButton } from "./inline-card";
@@ -17,6 +18,12 @@ export class ComposerSubmit {
   private readonly host: Composer;
 
   readonly graphicButton = iconButton("chart", "");
+  /** The visual-replies switch with its two refinements attached; they show only while visual replies are on and usable. */
+  readonly graphicGroup = el("span", "graphic-group");
+  private readonly refinements = ([["polishedMode", "sparkle", "graphic.polished"], ["slidesMode", "slides", "graphic.slides"]] as const)
+    .map(([key, name, label]) => ({ key, label, button: iconButton(name, "") }));
+  /** By chat: the text on its way, while it still stands unedited at the start of the box (only typed after). */
+  private readonly unedited = new Map<string, string>();
   private graphicMode?: boolean;
   /** Why it cannot be turned on here now; an on mode can still be turned off. */
   private graphicBlocked?: GraphicBlocked;
@@ -27,6 +34,16 @@ export class ComposerSubmit {
     this.graphicButton.append(el("span", "graphic-switch"));
     this.graphicButton.disabled = true;
     this.graphicButton.onclick = () => this.submit(true);
+    this.graphicGroup.append(this.graphicButton);
+    for (const { key, label, button } of this.refinements) {
+      button.className = `graphic-mode graphic-extra ${key === "polishedMode" ? "polished-mode" : "slides-mode"}`;
+      button.title = t(label);
+      button.setAttribute("aria-label", t(label));
+      button.setAttribute("aria-pressed", "false");
+      button.hidden = true;
+      button.onclick = () => this.toggleRefinement(key, button);
+      this.graphicGroup.append(button);
+    }
   }
 
   // Bridge: the whole interface to `Composer`, one forwarder per name. The setters go away when the refinement
@@ -64,6 +81,7 @@ export class ComposerSubmit {
   private get sending(): Set<string> { return this.host["sending"]; }
   private get submissionStates() { return this.host["submissionStates"]; }
   private saveDraft(): void { this.host["saveDraft"](); }
+  private afterComposition(name: string, change: () => void): void { this.host["afterComposition"](name, change); }
   private switchDraft(key: string): void { this.host["switchDraft"](key); }
   private setWords(): void { this.host["setWords"](); }
   private refreshMentions(): void { this.host["refreshMentions"](); }
@@ -91,6 +109,12 @@ export class ComposerSubmit {
     if (state.subagent) this.showGraphicMode(undefined, "unsupported");
     else if (!composerHost?.configureModels) this.showGraphicMode(undefined, "host");
     else this.showGraphicMode(state.graphicMode, state.graphicModeBlocked ?? (state.graphicMode === undefined ? "unsupported" : undefined));
+
+    for (const { key, label, button } of this.refinements) {
+      button.setAttribute("aria-pressed", String(state[key] === true));
+      button.title = t(label);
+      button.setAttribute("aria-label", t(label));
+    }
 
     if (state.replyingTo) {
       this.replyBar.hidden = false;
@@ -140,11 +164,33 @@ export class ComposerSubmit {
     this.graphicButton.title = title;
     this.graphicButton.setAttribute("aria-label", title.split("\n")[0]!);
     this.graphicButton.setAttribute("aria-pressed", String(mode === true));
+    // The refinements act only on visual replies, so they show only while those are on and usable.
+    for (const { button } of this.refinements) button.hidden = !(mode === true && !blocked);
     const item = this.slashItems.find(row => row.graphicMode !== undefined);
     if (item && item.graphicMode !== mode) {
       item.graphicMode = mode;
       this.refreshMentions();
     }
+  }
+
+  private toggleRefinement(mode: "polishedMode" | "slidesMode", button: HTMLButtonElement): void {
+    const key = this.draftKey;
+    if (!key || !composerHost?.configureModels) return;
+    const failed = (error: unknown) => {
+      this.submissionStates.set(key, { text: t("graphic.failed", { error: error instanceof Error ? error.message : String(error) }) });
+      this.drawSubmissionStatus();
+    };
+    void composerHost.configureModels(key, { [mode]: button.getAttribute("aria-pressed") !== "true" }).then(saved => {
+      // A view leaves an off refinement out.
+      if (saved.botId === key && this.draftKey === key) button.setAttribute("aria-pressed", String(saved[mode] === true));
+    }, failed);
+  }
+
+  /** The user edited the open chat's box: a change inside the text on its way makes it new words. */
+  edited(changes: ChangeSet): void {
+    const sent = this.draftKey ? this.unedited.get(this.draftKey) : undefined;
+    if (sent === undefined) return;
+    changes.iterChangedRanges((from) => { if (from < sent.length) this.unedited.delete(this.draftKey!); });
   }
 
   /** Sends what is typed (and any files). Returns true so Return does not also add a line. */
@@ -180,6 +226,7 @@ export class ComposerSubmit {
       this.saveDraft();
       this.sending.add(key);
       this.submissionStates.delete(key);
+      if (original) this.unedited.set(key, original);
       this.drawSubmissionStatus();
       this.refreshSend();
       // Keep the text editable and recoverable until the core has actually accepted it.
@@ -188,14 +235,8 @@ export class ComposerSubmit {
         this.submissionStates.delete(key);
         for (const { entry, text } of chips) if (entry.chip.serialize() === text) this.removeChip(key, entry);
         if (buttonToggle) return;
-        if (this.draftKey === key) {
-          if (this.text === original) { this.recall.end(key); this.setText(after); this.saveDraft(); }
-        } else if (this.drafts.get(key)?.text === original) {
-          this.recall.end(key);
-          if (after) this.drafts.set(key, { text: after, cursor: after.length });
-          else this.drafts.delete(key);
-          post({ type: "draft", botID: key, text: after, cursor: after.length });
-        }
+        // Not while an input method composes what was typed after it.
+        this.afterComposition(`sent:${key}`, () => this.removeSent(key, original, after));
         this.drawSubmissionStatus();
       };
       let uncertainID: string | undefined;
@@ -230,6 +271,29 @@ export class ComposerSubmit {
     this.setText(after);
     this.saveDraft();
     return true;
+  }
+
+  /** Takes the accepted text out of chat `key`'s box: what was typed after it stays. */
+  private removeSent(key: string, original: string, after: string): void {
+    const unedited = this.unedited.delete(key);
+    const here = this.draftKey === key;
+    const now = here ? this.text : this.drafts.get(key)?.text;
+    if (now === undefined || (now !== original && !(unedited && now.startsWith(original)))) return;
+    const all = now === original;
+    // The newline that set words added meanwhile apart from the sent ones goes too: no blank first line.
+    const cut = original.length + (now[original.length] === "\n" ? 1 : 0);
+    const rest = all ? after : now.slice(cut);
+    // With a draft set aside by Up still to reach, the browse goes on.
+    if (all || !after) this.recall.end(key);
+    if (here) {
+      if (all) this.setText(after);
+      else this.view.dispatch({ changes: { from: 0, to: cut } });
+      this.saveDraft();
+      return;
+    }
+    if (rest) this.drafts.set(key, { text: rest, cursor: rest.length });
+    else this.drafts.delete(key);
+    post({ type: "draft", botID: key, text: rest, cursor: rest.length });
   }
 
   drawSubmissionStatus(): void {

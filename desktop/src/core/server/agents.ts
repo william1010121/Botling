@@ -28,6 +28,7 @@ export type AgentsHost = Readonly<Pick<Core,
   | "options"
   | "profiles"
   | "removed"
+  | "language"
 >>;
 
 export class CoreAgents {
@@ -435,7 +436,7 @@ export class CoreAgents {
       turnId = owner.appMessage(agentReportNote({
         engine: record.engine, title: record.summary.description || "Agent", from: this.agentBotName(from), host: this.agentBotName(record.host.botId),
         run: report.run, status: record.state === "failed" ? "failed" : record.state === "stopped" ? "stopped" : "completed", report: record.summary.lastReport ?? "", agentId, statusFile,
-      }), record.engine); // the owner's head of the worker's engine when it has one, else its main head (`headOr`)
+      }), record.engine, true); // the owner's head of the worker's engine when it has one, else its main head (`headOr`)
     } finally { this.reportStarts = null; }
     if (!turnId) return;
     this.reportsHanded.add(key);
@@ -502,6 +503,18 @@ export class CoreAgents {
     return { record, how: result.how, run: result.how === "stopped" ? null : result.run };
   }
 
+  /** It waits on the app (app_wait): a stop ends the wait, not a run. */
+  private waitingAgent(ownerBotId: string, key: string): boolean {
+    const record = this.ownedAgent(ownerBotId, key);
+    const row = record && this.host.bots.get(record.host.botId)?.subagents.get(record.nativeId);
+    return !!row?.wait && row.status !== "running";
+  }
+
+  private stopNotice(title: string, waiting: boolean): string {
+    if (!waiting) return `Stopped "${title}".`;
+    return this.host.language() === "zh-Hant" ? `已停止等待「${title}」；工作本身可能仍在執行。` : `Stopped waiting for "${title}"; the job itself may still be running.`;
+  }
+
   /** `agent.message` from a row's "Send a message…", or a worker view's Resume (`resumeRun`). */
   async agentMessageCommand(botId: string, subagentId: string, text: string, resumeRun?: number): Promise<ResultOf<"agent.message">> {
     const done = await this.commandAgent(botId, subagentId, { kind: "message", text, ...(resumeRun === undefined ? {} : { resumeRun }) });
@@ -514,8 +527,9 @@ export class CoreAgents {
 
   /** `agent.stop` from a row's "Stop". */
   async agentStopCommand(botId: string, subagentId: string): Promise<ResultOf<"agent.stop">> {
+    const waiting = this.waitingAgent(botId, subagentId);
     const done = await this.commandAgent(botId, subagentId, { kind: "stop" });
-    this.host.bots.get(botId)?.appNotice(`Stopped "${done.record.summary.description || "Agent"}".`, undefined, undefined, { sourceID: done.record.host.botId });
+    this.host.bots.get(botId)?.appNotice(this.stopNotice(done.record.summary.description || "Agent", waiting), undefined, undefined, { sourceID: done.record.host.botId });
     return { agentId: done.record.id, stopped: true };
   }
 
@@ -523,9 +537,10 @@ export class CoreAgents {
   async agentTag(bot: Bot, request: Extract<BotRequest, { kind: "agentMessage" | "agentStop" }>) {
     const owner = this.host.bots.get(bot.id) ?? bot;
     try {
+      const waiting = request.kind === "agentStop" && this.waitingAgent(owner.id, request.to);
       const done = await this.commandAgent(owner.id, request.to, request.kind === "agentMessage" ? { kind: "message", text: request.text } : { kind: "stop" });
       const title = done.record.summary.description || "Agent";
-      if (done.how === "stopped") owner.appNotice(`Stopped "${title}".`, undefined, undefined, { sourceID: done.record.host.botId });
+      if (done.how === "stopped") owner.appNotice(this.stopNotice(title, waiting), undefined, undefined, { sourceID: done.record.host.botId });
       else owner.appNotice(agentMessageNotice({ title, how: done.how, run: done.run ?? 0 }), undefined, undefined, { sourceID: done.record.host.botId });
     } catch (error) {
       const record = this.agents.get(request.to) ?? this.agents.all.find((candidate) => candidate.nativeId === request.to);

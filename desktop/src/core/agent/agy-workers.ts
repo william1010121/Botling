@@ -91,6 +91,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
   private lastModel:string|null|undefined;
   /** app_notify_owner from a worker's run (its core's `notifyOwner`, set by the facade once the core exists). */
   notify?:(id:string,args:Record<string,unknown>)=>unknown;
+  /** app_wait from a worker's run (its core's `registerWait`; `ask`: the engine did not ask the user itself). */
+  wait?:(id:string,args:Record<string,unknown>,ask:boolean)=>Promise<unknown>;
   /**
    * `processStartTime`: a process's start time (identity); a replay maps its recorded processes. `item`: the head's item
    * sink, told a worker's conversation once ACP names it (after the run's opening items, which had none).
@@ -153,7 +155,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const carried=this.carried.get(record.id);this.carried.delete(record.id);
     if(carried?.length)words=`${CARRIED_NOTE}\n${carried.join('\n\n')}\n\n${words}`;
     this.lastEffort=chosen.effort;this.lastModel=chosen.model;
-    const notify=this.notify;
+    const notify=this.notify, wait=this.wait;
     // Its mode is read now, not taken from the coordinator's start: a change in Settings reaches the next worker (agy-worker-policy.ts).
     // Its run_command answers "still running in background" 10 s inside its model's cache window (a bad source: no window).
     let windowMs:number|null=null;try{windowMs=this.config.cacheWindowMs?.(workerEngine,chosen.model)??null;}catch{windowMs=null;}
@@ -162,6 +164,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
       extraTools: record.startedBy ? [] : this.config.extraTools,
       // Its one app tool: a note to its owner, only from this run while it is under way.
       ...(notify?{workerNotify:(args:Record<string,unknown>)=>{if(!current())throw new Error("This worker's run is not under way: say it in your final report instead.");return notify(record.id,args);}}:{}),
+      // Its wait for a long job (not a plugin's worker). `ask`: its head could not ask (Codex's dynamic tool), so the app does.
+      ...(wait&&!record.startedBy?{workerWait:async(args:Record<string,unknown>,ask?:boolean)=>{if(!current())throw new Error("This worker's run is not under way. Nothing is waiting.");return wait(record.id,args,ask===true);}}:{}),
       processStarted:pid=>{
       // A process the app cannot identify could outlive it unseen: refused (the head then stops it).
       if(!current())throw Error('Stale worker process registration.');
@@ -336,6 +340,7 @@ export class AgyWorkers {
     const options:WorkerCoreOptions={store,sink:{item:emit},adapters:[this.adapter],ownerSessionId:()=>config.sessionId,pendingSignal:true,log:()=>undefined,
       port:{ack:'checkpoint',deliver:(r,text)=>{report(r.id,text,r.run);return 'queued';}}};
     this.core=core?.({...options,sessionScoped:true},{agy:{acpHome,sessionId:config.sessionId}})??new WorkerCore(options);
+    this.adapter.wait=(id,args,ask)=>this.core.registerWait(id,args,{ask});
     this.adapter.notify=(id,args)=>({...this.core.notifyOwner(id,args),message:'Sent to your owner. Keep working; an answer, if any, reaches this run at your next tool call.'});
     this.core.redeliver();
   }
@@ -348,8 +353,8 @@ export class AgyWorkers {
   /** A follow-up from the app (workers.ts `sendToWorker`): an idle worker's next run; a busy ACP worker takes no steering. */
   continueTask(id:string,text:string){return this.core.sendToWorker(id,text);}
   /** Stops one worker and its tools (the sub-bot hand-off: a busy ACP worker cannot be messaged). False: no such worker, or not at work. */
-  async cancelTask(id:string):Promise<boolean>{
-    if(!await this.core.stopWorker(id))return false;
+  async cancelTask(id:string,waitNote?:string):Promise<boolean>{
+    if(!await this.core.stopWorker(id,waitNote))return false;
     if(this.core.get(id)?.cleanup==='failed')throw new Error(CLEANUP_INCOMPLETE);
     return true;
   }
@@ -413,7 +418,7 @@ export function agyWorkerHost(workers:()=>AgyWorkers|undefined):WorkerHost{
     workerHostKind:'agy-acp',steersRunning:false,
     listWorkers:()=>workers()?.list()??[],
     sendToWorker:(id,text):WorkerSendResult|Promise<WorkerSendResult>=>workers()?.continueTask(id,text)??{ok:false,reason:'This Antigravity head has no workers.'},
-    stopWorker:async id=>(await workers()?.cancelTask(id))??false,
+    stopWorker:async(id,waitNote)=>(await workers()?.cancelTask(id,waitNote))??false,
     cancelManaged:async id=>(await workers()?.cancelManaged(id))??false,
     setWorkerOwner:(id,owner)=>workers()?.setOwner(id,owner)??{ok:false,reason:'This Antigravity head has no workers.'},
     answer:(id,allow,input,message)=>workers()?.answer(id,allow,input,message)??false,

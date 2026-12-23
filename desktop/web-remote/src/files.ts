@@ -271,6 +271,16 @@ export class ChatFiles {
     return file.got && (file.wants.open || file.wants.show) ? `${Math.floor(file.got / file.meta.size * 100)}% · ${sizeText(file.meta.size)}` : sizeText(file.meta.size);
   }
 
+  /** Lets go of the files of lines not in `drawn` (older lines scrolled far off): a redraw of the line reads them again. */
+  prune(drawn: ReadonlySet<string>): void {
+    for (const [key, file] of this.files) {
+      if (drawn.has(file.messageId) || file === this.viewing) continue;
+      for (const place of file.places.values()) this.observer?.unobserve(place);
+      file.parts = []; file.blob = null; file.src = null; file.places.clear();
+      this.files.delete(key);
+    }
+  }
+
   /** The chat shown (null: none): another one, and what was held of the last goes. */
   show(chat: { hostId: string; botId: string } | null): void {
     const next = chat ? `${chat.hostId}/${chat.botId}` : null;

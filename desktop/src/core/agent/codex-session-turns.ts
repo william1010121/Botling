@@ -22,7 +22,7 @@ import { codexWorkerTools } from "./codex-types";
 import { HTML_PREVIEW_TOOL, isHtmlVisualTool } from "../../contract/html-render";
 import { isBotTool, LIST_MODELS_TOOL, WORKER_DEFAULT_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
-import { workspaceRead } from "../app-tools/read";
+import { workspaceRead, textPage } from "../app-tools/read";
 import { appRoutinesCall } from "../routines";
 import { bounded, isActive as monitorActive, MONITOR_OUTPUT_LIMIT, monitorPayload, monitorSummary, type CommandMonitor } from "./monitors";
 import { toSwiftDate } from "../store/records";
@@ -396,7 +396,8 @@ export class CodexSessionTurns {
     for (const record of this.monitorRecords) {
       if (ids && !ids.has(record.id)) continue;
       const monitor = this.monitors.get(record.id)!;
-      if (!monitorActive(monitor) && monitor.wake !== "pending") continue;
+      // Naming a monitor also clears a callback whose outcome is uncertain; nothing is run or sent again.
+      if (!monitorActive(monitor) && monitor.wake !== "pending" && !(ids && monitor.wake === "uncertain")) continue;
       monitor.wake = "suppressed";
       if (!monitorActive(monitor) || monitor.state === "cancelling") continue;
       const running = monitor.state === "running";
@@ -444,10 +445,16 @@ export class CodexSessionTurns {
     return this.core.listWorkers();
   }
   /** A follow-up for one worker (workers.ts `sendToWorker`): joined into its turn at work, else its next run. */
-  sendToWorker(task: string, text: string): { result: WorkerSendResult; out: CodexOutput[] } {
+  sendToWorker(task: string, text: string, from = "owner"): { result: WorkerSendResult; out: CodexOutput[] } {
     if (this.stopped) return { result: { ok: false, reason: "No such worker." }, out: [] };
-    const result = syncResult(this.core.sendToWorker(task, text), { ok: false, reason: "This worker is starting or stopping; try again in a moment.", busy: true });
+    const result = syncResult(this.core.sendToWorker(task, text, from, undefined, from !== "owner"), { ok: false, reason: "This worker is starting or stopping; try again in a moment.", busy: true });
     return { result, out: [...this.take(), ...this.pendingChanged()] };
+  }
+
+  /** Ends a waiting worker's wait (workers.ts `stopWorker`): its held report goes out. */
+  async endWorkerWait(task: string, waitNote?: string): Promise<{ ended: boolean; out: CodexOutput[] }> {
+    const ended = !this.stopped && await this.core.stopWorker(task, waitNote);
+    return { ended, out: [...this.take(), ...this.pendingChanged()] };
   }
 
   pendingChanged(): CodexOutput[] {
@@ -498,6 +505,9 @@ export class CodexSessionTurns {
         this.toolReplies.set(cacheKey, { intent, response });
         return [{ kind: "write", value: response }];
       }
+      const wait = this.config.workerWait;
+      // Codex asks nobody about a dynamic tool: the app asks, unless this thread runs unsandboxed and unasked anyway.
+      if (tool === "app_wait" && wait) return replay() ?? awaitWorkerTool(() => wait(args, this.config.bypassPermissions !== true));
       if (tool && isBotTool(tool) && codexWorkerTools(this.config.extraTools).some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
       return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
     }
@@ -519,6 +529,12 @@ export class CodexSessionTurns {
     if (tool && tool !== LIST_MODELS_TOOL && tool !== WORKER_DEFAULT_TOOL && isBotTool(tool)) {
       // The bot tools (the user's browser pane, the Note): the coordinator's or a worker's call, answered by the bot.
       return [{ kind: "browser", rpcId, tool, args, ...(params.threadId !== this.threadId ? { worker: true } : {}) }];
+    }
+    if (tool === "app_wait") {
+      const requester = params.threadId !== this.threadId ? this.threads.requester(params.threadId) : null;
+      if (!requester) return [{ kind: "write", value: reply({ error: "Only an app-managed worker can use app_wait." }, false) }];
+      // Codex asks nobody about a dynamic tool: the app asks, unless this thread runs unsandboxed and unasked anyway.
+      return replay() ?? awaitWorkerTool(async () => ({ ...await this.core.registerWait(requester.id, args, { ask: this.config.bypassPermissions !== true }) }));
     }
     if (tool === "app_notify_owner") {
       // A worker's note to its owner (never the coordinator's tool): its run goes on.
@@ -542,7 +558,8 @@ export class CodexSessionTurns {
       if (!turn?.id || turn.interruptAsked || params.turnId !== turn.id || !this.readWorkspace) {
         return [{ kind: "write", value: reply({ error: "Workspace reads require the current Codex coordinator turn." }, false) }];
       }
-      const { success, payload } = this.readWorkspace(args);
+      const method = typeof args.path === "string" ? this.config.drawingMethod?.(args.path) ?? null : null;
+      const { success, payload } = method === null ? this.readWorkspace(args) : textPage(method, args);
       return [{ kind: "write", value: reply(payload, success) }];
     }
     if (tool === LIST_MODELS_TOOL) {
@@ -669,7 +686,7 @@ export class CodexSessionTurns {
       // settled (Antigravity's contract, which has app_reconcile_report), while a Codex coordinator's follow-up
       // supersedes a report it has not been shown (1.x's contract; it has no reconcile tool); and `message()` is async,
       // where this answers the tool call with the outputs it causes. Owner and task checks are the same (above).
-      const { result, out: sent } = this.sendToWorker(args.task_id, args.message);
+      const { result, out: sent } = this.sendToWorker(args.task_id, args.message, "coordinator");
       out.push(...sent);
       response = result.ok ? reply({ task_id: args.task_id, status: result.how === "steered" ? "queued" : "accepted" }, true) : reply({ error: result.reason }, false);
     } else if (tool === "app_task_checkpoint") {

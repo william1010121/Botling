@@ -175,7 +175,8 @@ export interface BotlingApi {
     showTab(botId: string, viewId: string, on: boolean, opts?: { open?: boolean }): Promise<void>;
     /** An item of this plugin's in the status area (null: gone). */
     setStatus(id: string, item: StatusItem | null): void;
-    /** Opens `method` to this plugin's own frames (panels) and web part: the only methods they can call. Pass `{ readOnly: true }` for reads that leave no stored receipt. */
+    /** Opens `method` to this plugin's own frames (panels) and web part: the only methods they can call. Pass `{ readOnly: true }` for reads that leave no stored receipt:
+     * such a call has no once-only guarantee, so the method must be safe to run again. */
     expose(method: string, fn: (params: unknown) => unknown, opts?: { readOnly?: boolean }): Dispose;
     /**
      * Pushes `data` (JSON, at most 1 MB) to this plugin's frames as event `event` (`ccb.on(event, fn)` there): those of bot `opts.botId`

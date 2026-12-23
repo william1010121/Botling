@@ -444,7 +444,6 @@ export class SlotEngine {
         this.options.audit?.(tx, { kind: "slot conflict", slot: input.slot });
         return { kind: "result", message: this.result(tx, input.slot, { kind: "refused", reason: "slot conflict" }, null), fresh: false, next };
       case "hold":
-        if (input.floor > 1 && this.denies(tx, input) === null) writeAckedFloor(tx, queue, Math.min(input.floor, next));
         return { kind: "hold", next };
       case "ready": {
         const { outcome, seq } = admission.cancelled ? this.appendCancelled(tx, input) : this.decide(tx, input, targetRefusal);

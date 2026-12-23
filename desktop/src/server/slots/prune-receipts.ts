@@ -1,9 +1,10 @@
 // Background cleanup of acknowledged slot receipts (protocol v1 §11.3): deletes receipts strictly below
-// `slots.ackedFloor - keepRecent` in small row- and byte-budgeted writer transactions so the event loop is never
-// blocked for long (target < 10 ms per batch). Never deletes a skip range covering >= cut, and never triggers VACUUM.
+// each queue's stored ackedFloor minus `keepRecent` in small row- and byte-budgeted writer transactions so the event loop is never
+// blocked for long. On a synthetic database (Mac, F_FULLFSYNC, 2026-12-24) one batch took p50 6.6 ms, p95 14 ms,
+// max 39 ms; with 255 KB rows p50 12 ms, max 61 ms. Never deletes a skip range covering >= cut, and never triggers VACUUM.
 import type { Db, WriterLabel } from "../store";
 import { WriterClosedError } from "../store/writer";
-import { deletePrunableReceiptsBatch, type QueueRef } from "./tables";
+import { deletePrunableReceiptsBatch, queuesWithAckedFloor } from "./tables";
 
 /** Always keep at least this many acknowledged receipts below `ackedFloor` (guards against in-flight cancel/cmd races). */
 export const RECEIPT_KEEP_RECENT = 64;
@@ -31,12 +32,8 @@ export interface ReceiptPruneDeps {
 
 const pausing = () => new Promise<void>((resolve) => setTimeout(resolve, 25));
 
-interface PrunableQueue extends QueueRef {
-  ackedFloor: number;
-}
-
 /**
- * Deletes acknowledged receipts strictly below `ackedFloor - keepRecent` for every queue in `slots`.
+ * Deletes acknowledged receipts strictly below `ackedFloor - keepRecent` for every queue with a stored floor.
  * Resumable: stopping between batches leaves the store consistent; the next run picks up where this one stopped.
  */
 export async function pruneReceipts(deps: ReceiptPruneDeps): Promise<ReceiptPruneReport> {
@@ -47,18 +44,7 @@ export async function pruneReceipts(deps: ReceiptPruneDeps): Promise<ReceiptPrun
   const stopped = () => deps.stopped?.() === true;
   const report: ReceiptPruneReport = { queues: 0, deleted: 0, bytes: 0, batches: 0, stopped: false };
   try {
-    const queues = await deps.submit((db) => {
-      const hasCol = db.prepare("SELECT 1 FROM pragma_table_info('slots') WHERE name = 'ackedFloor'").get();
-      if (!hasCol) return [] as PrunableQueue[];
-      return db.prepare("SELECT origin, originEpoch, target, ackedFloor FROM slots WHERE ackedFloor > ? ORDER BY origin, originEpoch, target")
-        .all(keepRecent + 1)
-        .map((row) => ({
-          origin: String(row.origin),
-          originEpoch: String(row.originEpoch),
-          target: String(row.target),
-          ackedFloor: Number(row.ackedFloor),
-        } as PrunableQueue));
-    }, "prune:scan");
+    const queues = await deps.submit((db) => queuesWithAckedFloor(db, keepRecent + 1), "prune:scan");
     for (const queue of queues) {
       if (stopped()) { report.stopped = true; break; }
       const cut = Math.max(1, queue.ackedFloor - keepRecent);

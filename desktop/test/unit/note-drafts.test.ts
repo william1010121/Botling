@@ -208,6 +208,25 @@ describe("how often the words are sent", () => {
     drafts.stop();
   });
 
+  it("sends what waits when the pointer leaves, and nothing more while it rests outside", async () => {
+    const { call, drafts, wait } = await sender();
+    const leave = () => document.documentElement.dispatchEvent(new MouseEvent("mouseleave"));
+    leave();
+    expect(call).toHaveBeenCalledTimes(0); // nothing waits
+    drafts.touch();
+    leave();
+    expect(call).toHaveBeenCalledTimes(1);
+    // Typing on with the pointer outside: no crossing, so the usual pace.
+    for (let i = 0; i < 10; i++) { drafts.touch(); await wait(200); }
+    expect(call).toHaveBeenCalledTimes(2);
+    document.dispatchEvent(new Event("compositionstart"));
+    drafts.touch();
+    leave();
+    expect(call).toHaveBeenCalledTimes(2);
+    document.dispatchEvent(new Event("compositionend"));
+    drafts.stop();
+  });
+
   it("holds an input method's text until the composition ends", async () => {
     const { call, drafts, wait } = await sender();
     document.dispatchEvent(new Event("compositionstart"));

@@ -3,6 +3,7 @@
 // the room expanded, its parent and sibling chats folded to one line each. A row opens the worker in the chat's place,
 // read only, the same view a left-column click opens (the chat page renders its transcript like any chat). Under it,
 // "Ask <owner>" sends your question to the owner bot as your message, never to the worker.
+import { railWaitDetail } from "./rail-workers";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { BotView, SubagentRowView } from "../contract";
 import { formatDuration } from "../contract/duration";
@@ -14,7 +15,7 @@ import { askState, clock, ownerSummary, sectionedWorkers, shortPath, workerFamil
 const ENGINE = { claude: { mark: "C", name: "Claude" }, codex: { mark: "X", name: "Codex" }, agy: { mark: "A", name: "Antigravity" } } as const;
 const possessive = (name: string) => `${name}’s`;
 
-function StatusMark({ status }: { status: SubagentRowView["status"] }) {
+function StatusMark({ status }: { status: SubagentRowView["status"] | "waiting" }) {
   const glyph = status === "completed" ? "✓" : status === "failed" ? "!" : status === "stopped" ? "■" : "";
   return <span className={`wk-s ${status}`} aria-hidden="true">{glyph}</span>;
 }
@@ -30,11 +31,13 @@ function OwnerMark({ bot }: { bot: BotView }) {
 
 function WorkerRow({ row, now, onOpen }: { row: SubagentRowView; now: number; onOpen: () => void }) {
   const when = row.status === "running" ? formatDuration(now - row.startedAt, { style: "rounded" }) : clock(row.endedAt ?? row.startedAt);
-  const note = row.prompt.split("\n")[0] ?? "";
+  const parked = row.status !== "running" && row.wait ? row.wait : null;
+  const note = parked ? `Waiting · ${parked.label} · ${railWaitDetail(parked, now, "en")}` : row.prompt.split("\n")[0] ?? "";
+  const status = parked ? "waiting" : row.status;
   return (
-    <button type="button" className="wk-row" data-worker={row.id} data-status={row.status} onClick={onOpen} title={row.prompt}
-      aria-label={`${row.title || "Worker"}, ${row.status}`}>
-      <StatusMark status={row.status} />
+    <button type="button" className="wk-row" data-worker={row.id} data-status={status} onClick={onOpen} title={parked ? note : row.prompt}
+      aria-label={`${row.title || "Worker"}, ${status}`}>
+      <StatusMark status={status} />
       <span className="wk-nm">{row.title || "Worker"}</span>
       <EngineMark engine={row.head} />
       <SatelliteBadge satellite={row.satellite} className="wk-host" />
@@ -47,7 +50,9 @@ function WorkerRow({ row, now, onOpen }: { row: SubagentRowView; now: number; on
 
 function OwnerRows({ owner, now, onOpen }: { owner: BotView; now: number; onOpen: (row: SubagentRowView) => void }) {
   const [more, setMore] = useState(false);
-  const { running, today, earlier } = sectionedWorkers(workerRowsOf(owner), now);
+  const rows = workerRowsOf(owner);
+  const waiting = rows.filter((row) => row.status !== "running" && row.wait);
+  const { running, today, earlier } = sectionedWorkers(rows, now);
   const section = (name: string, rows: SubagentRowView[]) => rows.length > 0 && (
     <>
       <div className="wk-sec">{name} · {rows.length}</div>
@@ -57,6 +62,7 @@ function OwnerRows({ owner, now, onOpen }: { owner: BotView; now: number; onOpen
   return (
     <>
       {section("Running", running)}
+      {section("Waiting", waiting)}
       {section("Today", today)}
       {earlier.length > 0 && (
         <>

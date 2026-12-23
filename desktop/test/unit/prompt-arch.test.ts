@@ -357,7 +357,7 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
     // Custom orchestration rules
     collect(composeSystem(makeMatrixCtx({ kind: "projectHead", engine: "claude", claudeWorkers: true, delegation: "always", withHeads: false, customRules: true })).manifest);
     // Worker & specialized roles
-    collect(composeClaudeWorker({ coordinatorName: "Proj1", workingFolder: "/tmp/p-1", shotCommand: "shot", agentDefinition: "Specialist." }).manifest);
+    collect(composeClaudeWorker({ coordinatorName: "Proj1", workingFolder: "/tmp/p-1", shotCommand: "shot", agentDefinition: "Specialist.", waits: true }).manifest);
     collect(composeComponentEditorV2({ model: "sonnet" }).manifest);
     collect(composeSummarizer({ language: "en" }).manifest);
     const codexCtx = makeMatrixCtx({

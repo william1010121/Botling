@@ -9,13 +9,15 @@ import { PickMark } from "./worker-pick";
 import { SatelliteBadge } from "./satellite-badge";
 import { satelliteBadgeText } from "./satellites-text";
 import {
-  railJobCounts, railJobMany, railJobMeta, railJobParts, railJobState, railStateWord, railWords, railWorkerTime,
+  railJobCounts, railJobMany, railJobMeta, railJobParts, railJobState, railStateWord, railWaitDetail, railWords, railWorkerTime,
   type RailEntry, type RailJob, type RailWorkerItem, type RailWorkerList as List,
 } from "./rail-workers";
 
 export interface RailWorkerActions {
   onOpen: (ownerId: string, row: SubagentRowView) => void;
   onSettle: (ownerId: string, row: SubagentRowView) => void;
+  /** End a waiting worker's wait (app_wait). */
+  onStopWait?: (ownerId: string, row: SubagentRowView) => void;
   /** "N more" / "Show fewer" for a bot, or a job (its key). */
   onAll: (key: string) => void;
   /** A job clicked open or folded (its key). */
@@ -27,7 +29,7 @@ function SegBar({ members }: { members: RailJob["members"] }) {
   const counts = railJobCounts(members);
   return (
     <span className="rail-wk-seg" aria-hidden="true">
-      {(["running", "done", "failed", "stopped"] as const).filter((state) => counts[state] > 0)
+      {(["running", "parked", "done", "failed", "stopped"] as const).filter((state) => counts[state] > 0)
         .map((state) => <span key={state} className={`rail-wk-segpart ${state}`} style={{ flexGrow: counts[state] }} />)}
     </span>
   );
@@ -35,6 +37,7 @@ function SegBar({ members }: { members: RailJob["members"] }) {
 
 function StateMark({ state, viewed }: { state: RailWorkerItem["state"]; viewed: boolean }) {
   if (state === "running") return <span className="rail-wk-mark running" aria-hidden="true" />;
+  if (state === "parked") return <span className="rail-wk-mark parked" aria-hidden="true"><Icon name="clock" size={12} /></span>;
   if (state === "failed") return <span className="rail-wk-mark failed" aria-hidden="true">!</span>;
   if (state === "stopped") return <span className="rail-wk-mark stopped" aria-hidden="true">■</span>;
   return <span className={`rail-wk-mark done${viewed ? " viewed" : ""}`} aria-hidden="true"><Icon name="check" size={8} /></span>;
@@ -48,12 +51,14 @@ function WorkerItem({ item, now, lang, actions }: { item: RailWorkerItem; now: n
   const state = railStateWord(item, lang);
   const time = railWorkerTime(item, now, lang);
   const waiting = item.state === "running" && !!item.row.waitingOn;
+  const parked = item.state === "parked" ? item.row.wait! : null;
+  const checks = parked ? railWaitDetail(parked, now, lang) : "";
   const classes = ["rail-wk-row", item.state, waiting ? "waiting" : "", item.viewed ? "viewed" : "", item.selected ? "selected" : ""].filter(Boolean).join(" ");
   return (
     <div className={classes} data-worker={item.row.id}>
       <button type="button" className="rail-wk-open" title={[name, item.row.prompt].filter(Boolean).join("\n")} onClick={() => actions.onOpen(item.ownerId, item.row)}
         aria-current={item.selected ? "page" : undefined}
-        aria-label={[name, subBot ? w.ofSubBot(subBot.name) : "", item.row.satellite ? satelliteBadgeText(item.row.satellite, lang) : "", state, time].filter(Boolean).join(", ")}>
+        aria-label={[name, subBot ? w.ofSubBot(subBot.name) : "", item.row.satellite ? satelliteBadgeText(item.row.satellite, lang) : "", state, time, checks].filter(Boolean).join(", ")}>
         <span className="subagent-arrow" aria-hidden="true"><Icon name="turnDownRight" size={11} /></span>
         <StateMark state={item.state} viewed={item.viewed} />
         <span className="rail-wk-text">
@@ -64,11 +69,17 @@ function WorkerItem({ item, now, lang, actions }: { item: RailWorkerItem; now: n
             <SatelliteBadge satellite={item.row.satellite} lang={lang} className="rail-wk-machine" />
             {/* Before the state text: an ellipsis on a narrow rail cuts the text, never the icon. */}
             <PickMark pick={item.row.pick} lang={lang} className="rail-wk-pick" />
-            <span className="rail-wk-state" title={waiting ? state : undefined}>{state}</span>{time && <>・{time}</>}
+            <span className="rail-wk-state" title={waiting || parked ? state : undefined}>{state}</span>{time && <>・{time}</>}
           </span>
+          {parked && <span className="rail-wk-meta rail-wk-checks" title={checks}>{checks}</span>}
         </span>
       </button>
-      {item.state !== "running" && (
+      {parked && actions.onStopWait && (
+        <button type="button" className="rail-wk-settle" title={w.stopWaitHint} aria-label={`${w.stopWait} ${name}`} onClick={() => actions.onStopWait!(item.ownerId, item.row)}>
+          <Icon name="stop" size={12} />
+        </button>
+      )}
+      {item.state !== "running" && !parked && (
         <button type="button" className="rail-wk-settle" title={w.settleHint} aria-label={`${w.settle} ${name}`} onClick={() => actions.onSettle(item.ownerId, item.row)}>
           <Icon name="clock" size={12} />
         </button>

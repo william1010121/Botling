@@ -33,6 +33,14 @@ export function reply(said: { text: string; phase: string | null }[]): string {
 // Which Codex thread each bot session is (`CodexThreads`): codex names its threads itself, while a
 // bot names its session (a UUID) before it starts. Under <core>/codex-threads/, as 1.x.
 
+// app_tickets is additive too (2026-12-24): a thread started without it resumes on its fixed list.
+// A signature is the tool list, or `{ tools, revision }` when there are extra tools.
+const withoutTickets = (signature: string) => {
+  const made = JSON.parse(signature) as { name: string }[] | { tools: { name: string }[] };
+  const kept = (tools: { name: string }[]) => tools.filter(tool => tool.name !== "app_tickets");
+  return JSON.stringify(Array.isArray(made) ? kept(made) : { ...made, tools: kept(made.tools) });
+};
+
 // app_read is additive. A coordinator that predates it can still resume its fixed tool list.
 const PRE_READ_TOOL_SIGNATURE = JSON.stringify(MANAGED_TOOLS.filter(tool => tool.name !== "app_read"));
 // From 2026-12-17 to 2026-12-19 app_read's text said it read only the bot's own files (.bot). A thread started then still
@@ -80,9 +88,10 @@ export class CodexThreads {
     try {
       const stamp = JSON.parse(readFileSync(this.file(session, ".managed"), "utf8"));
       if (stamp?.thread !== thread) return false;
-      if (options.extraTools?.length) return stamp.tools === managedSignature(options);
+      if (options.extraTools?.length) return stamp.tools === managedSignature(options) || stamp.tools === withoutTickets(managedSignature(options));
       // The standard inventories are also valid for project bots. Additive tools arrive at the next thread/start.
-      return stamp.tools === MANAGED_TOOL_SIGNATURE || stamp.tools === OWN_FILES_READ_TOOL_SIGNATURE || stamp.tools === PRE_READ_TOOL_SIGNATURE;
+      return [MANAGED_TOOL_SIGNATURE, OWN_FILES_READ_TOOL_SIGNATURE, PRE_READ_TOOL_SIGNATURE]
+        .some(signature => stamp.tools === signature || stamp.tools === withoutTickets(signature));
     } catch {
       return false;
     }
@@ -139,6 +148,8 @@ export interface CodexHeadConfig extends ManagedInventory {
   instructions: string;
   workerInstructions: string | null;
   workerNotify?: (args: Record<string, unknown>) => unknown;
+  /** A standalone Codex worker's app_wait. */
+  workerWait?: (args: Record<string, unknown>, ask?: boolean) => Promise<unknown>;
   workerInstructionsFor?: () => string;
   model?: string | null;
   workerModel?: string | null;
@@ -160,6 +171,8 @@ export interface CodexHeadConfig extends ManagedInventory {
   retryLog?: string | null;
   /** `CodexConfig.graphicRule`: graphic mode's rule for its worker-report turns, read as each goes out. */
   graphicRule?: () => string | null;
+  /** `CodexConfig.drawingMethod`. */
+  drawingMethod?: (path: string) => string | null;
 }
 
 /** One long-lived `codex app-server` for one bot session: `CodexSession` over its stdio. */
@@ -213,6 +226,7 @@ export class CodexHead implements HeadAdapter {
       extraTools: config.extraTools,
       model: config.model ?? null, workerModel: config.workerModel ?? null, effort: config.effort ?? null,
       workerNotify: config.workerNotify,
+      workerWait: config.workerWait,
       asyncOutput: outputs => this.perform(outputs),
       workerEffort: config.workerEffort ?? null, workerFast: config.workerFast ?? null,
       restartWorkers: config.restartWorkers, restartRecovery: config.restartRecovery, strictResume:config.strictResume, restartTurn:config.restartTurn,
@@ -224,6 +238,7 @@ export class CodexHead implements HeadAdapter {
       writableRoots: config.writableRoots ?? [],
       componentEditor: config.componentEditor,
       ...(config.graphicRule ? { graphicRule: config.graphicRule } : {}),
+      ...(config.drawingMethod ? { drawingMethod: config.drawingMethod } : {}),
     });
     this.savedWorkers = JSON.stringify(this.session.workerRecords);
     this.savedMonitors = JSON.stringify(restoredMonitors);
@@ -469,7 +484,7 @@ export class CodexHead implements HeadAdapter {
   readonly steersRunning = true;
   listWorkers(): WorkerInfo[] { return this.workerHost.listWorkers(); }
   sendToWorker(id: string, text: string): WorkerSendResult { return this.workerHost.sendToWorker(id, text) as WorkerSendResult; }
-  stopWorker(id: string): Promise<boolean> { return this.workerHost.stopWorker(id); }
+  stopWorker(id: string, waitNote?: string): Promise<boolean> { return this.workerHost.stopWorker(id, waitNote); }
   setWorkerOwner(id: string, owner: WorkerOwner | null): WorkerOwnerResult { return this.workerHost.setWorkerOwner(id, owner); }
 
   /** The sub-bot hand-off's wrap-up request to one worker at work (false: it is not at work, nothing was sent). */
@@ -508,8 +523,12 @@ export function codexWorkerHost(session: CodexSession, perform: (out: CodexOutpu
       perform(out);
       return result;
     },
-    async stopWorker(id) {
-      if (!session.runningWorkers.includes(id)) return false;
+    async stopWorker(id, waitNote) {
+      if (waitNote !== undefined || !session.runningWorkers.includes(id)) {
+        const { ended, out } = await session.endWorkerWait(id, waitNote);
+        perform(out);
+        return ended;
+      }
       perform(session.cancelWorkers(new Set([id])));
       return true;
     },

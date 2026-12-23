@@ -1,4 +1,5 @@
 import { ComposerModels } from './composer-models';
+import { TicketControls } from "./tickets";
 import { SessionSettings } from './session-settings';
 import { el } from "./inline-card";
 import { renderFilePreview, fileReference, emphasizePath } from "./file-preview";
@@ -40,6 +41,7 @@ export function quoteAppend(draft: string, quote: string): string {
 }
 
 export class Composer {
+  readonly tickets = new TicketControls();
   readonly root: HTMLElement;
   readonly view: EditorView;
   private readonly placeholder = new Compartment();
@@ -173,7 +175,7 @@ export class Composer {
     const gap = document.createElement("span");
     gap.className = "composer-gap";
     row.append(editorHost);
-    tools.append(plus, this.submitPart.graphicButton, this.answerRow, this.answerHint, gap, this.session.button, this.sendButton);
+    tools.append(plus, this.submitPart.graphicGroup, this.tickets.button, this.tickets.target, this.answerRow, this.answerHint, gap, this.session.button, this.sendButton);
     this.mentionList = document.createElement("div");
     this.mentionList.className = "mention-list";
     this.mentionList.setAttribute("role", "listbox");
@@ -197,7 +199,7 @@ export class Composer {
           ]),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) this.refreshSend();
-            if (update.docChanged && !update.transactions.some((tr) => tr.annotation(Transaction.remote))) this.draftChanged();
+            if (update.docChanged && !update.transactions.some((tr) => tr.annotation(Transaction.remote))) { this.submitPart.edited(update.changes); this.draftChanged(); }
             if (update.docChanged || update.selectionSet) this.refreshMentions();
             // A composition that ended without a compositionend here (the box lost focus): what waited for it runs now.
             if (this.heldChanges.size) this.settleSoon();
@@ -306,6 +308,11 @@ export class Composer {
     this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text } });
   }
 
+  /** Types `text` after what is in the box; what is there is not rewritten (some of it may be on its way). */
+  append(text: string): void {
+    this.view.dispatch({ changes: { from: this.view.state.doc.length, insert: text } });
+  }
+
   focus(): void {
     this.view.focus();
   }
@@ -382,7 +389,7 @@ export class Composer {
   /** The text changed: kept in memory now, told to the app once typing pauses. */
   private draftChanged(): void {
     if (this.draftKey === null) return;
-    if (!this.view.composing) this.drafts.set(this.draftKey, this.currentDraft());
+    if (!this.view.composing) this.drafts.set(this.draftKey, this.draftToKeep());
     if (this.draftTimer !== null) clearTimeout(this.draftTimer);
     this.draftTimer = setTimeout(() => {
       this.draftTimer = null;
@@ -396,13 +403,18 @@ export class Composer {
     return { text: this.text, cursor: this.view.state.selection.main.head };
   }
 
+  /** The box as a draft; while Up shows an earlier message untouched, the draft from before Up instead. */
+  draftToKeep(): Draft {
+    return this.recall.behind(this.draftKey ?? "", this.text) ?? this.currentDraft();
+  }
+
   /** Tells the app this chat's draft (committed text only), when it changed. */
   private saveDraft(): void {
     if (this.draftTimer !== null) clearTimeout(this.draftTimer);
     this.draftTimer = null;
     const key = this.draftKey;
     if (key === null) return;
-    const draft = this.view.composing ? this.drafts.get(key) ?? { text: "", cursor: 0 } : this.currentDraft();
+    const draft = this.view.composing ? this.drafts.get(key) ?? { text: "", cursor: 0 } : this.draftToKeep();
     if (draft.text === "") this.drafts.delete(key);
     else this.drafts.set(key, draft);
     if (draft.text === this.savedDraft.text && draft.cursor === this.savedDraft.cursor) return;
@@ -664,7 +676,7 @@ export class Composer {
     this.afterComposition("label", () => this.view.dispatch({ effects: this.label.reconfigure(EditorView.contentAttributes.of({ "aria-label": label })) }));
   }
 
-  update(state: ChatState): void { this.recall.sync(state.messages ?? [], !!state.subagent); this.submitPart.update(state); }
+  update(state: ChatState): void { this.recall.sync(state.messages ?? [], !!state.subagent); this.submitPart.update(state); this.tickets.update(state); }
   submit(): boolean { return this.submitPart.submit(); }
   answerWithSaved(ack: { botID: string; requestID: number; chosen: string }): void { this.submitPart.answerWithSaved(ack); }
   private drawSubmissionStatus(): void { this.submitPart.drawSubmissionStatus(); }

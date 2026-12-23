@@ -1,9 +1,9 @@
 // A scripted botlingd for remote v1's gateway tests (the real one is in remote-daemon.test.ts): bots, waiting items and
 // chats held in memory; actions recorded; outcomes given at once, or held back to test `pending` receipts; an outbox
 // as stored at start (`restored`) for the restart cases; reads that can be made to wait; chart snapshots by bot, line and id.
-import type { BotView, MessageView, WaitingView } from "../src/contract";
+import type { BotView, MessageView, WaitingView, ResultOf } from "../src/contract";
 import { actionPrint, type RemoteAction } from "../src/remote/action";
-import type { ActLimits, DaemonChat, DaemonFinal, DaemonOutcome, DaemonPort, OutboxRecord } from "../src/remote/gateway";
+import type { ActLimits, DaemonChat, DaemonFinal, DaemonWorker, DaemonOutcome, DaemonPort, OutboxRecord } from "../src/remote/gateway";
 import type { PinAction, PinOutcome } from "../src/remote/widgets";
 
 export function fakeBot(id: string, name: string, over: Partial<BotView> = {}): BotView {
@@ -85,6 +85,37 @@ export class FakeDaemon implements DaemonPort {
     this.pins.push({ botId, action });
     if (this.pinGate) await this.pinGate;
     return this.pinAnswer(action);
+  }
+  /** Workers' views by `<botId>/<workerId>` (`worker`), and those asked for. */
+  workers_ = new Map<string, DaemonWorker>();
+  workerReads: string[] = [];
+  async worker(botId: string, workerId: string): Promise<DaemonWorker | null> {
+    this.workerReads.push(`${botId}/${workerId}`);
+    await this.atGate();
+    return this.workers_.get(`${botId}/${workerId}`) ?? null;
+  }
+  /** Searches asked for, and what botlingd answers one; `canSearch` false: an older botlingd. */
+  searchReads: Array<{ botIds: string[]; query: string; key: string }> = [];
+  canSearch = true;
+  found: ResultOf<"chat.search"> = { hits: [], more: false };
+  searches(): boolean { return this.canSearch; }
+  async search(botIds: string[], query: string, _limit: number, key: string): Promise<ResultOf<"chat.search"> | null> {
+    if (!this.canSearch) return null;
+    this.searchReads.push({ botIds, query, key });
+    await this.atGate();
+    return this.found;
+  }
+  /** Pages of older lines asked for (`botId/before`), and how many lines botlingd puts in one. */
+  olderReads: string[] = [];
+  olderPage = 100;
+  async older(botId: string, before: string): Promise<{ messages: MessageView[]; more: boolean } | null> {
+    this.olderReads.push(`${botId}/${before}`);
+    await this.atGate();
+    const all = this.chats.get(botId) ?? [];
+    const at = all.findIndex((message) => message.id === before);
+    if (at < 0) return null;
+    const from = Math.max(0, at - this.olderPage);
+    return { messages: all.slice(from, at), more: from > 0 };
   }
   /** Stored chart snapshots (html_render), by `renderKey(bot, line, id)`; what was asked for, in order. */
   renders = new Map<string, string>();

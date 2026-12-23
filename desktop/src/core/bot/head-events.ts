@@ -26,7 +26,7 @@ import { parseHeadTags } from "../heads";
 import { headTurnContent, headTurnEnd } from "../head-turn";
 import { connectionErrorLine, lostText, mentionsConnectionError } from "../network-resume";
 import { apiGaveUpText, apiRetryDelays } from "../api-retry";
-import { parseReply, unsupportedRequest, type BotRequest, type Display } from "../reply";
+import { parseReply, ticketLine, unsupportedRequest, type BotRequest, type Display } from "../reply";
 import { scheduleCall, scheduledTask, scheduleCancellation, type ScheduleCancellation } from "../session-schedules";
 import { markGraphicReply, newId, toSwiftDate, type ChatRecord, type StepRecord } from "../store/records";
 import type { BotStore, HeadState } from "../store/bot-store";
@@ -37,6 +37,7 @@ import { costDelta, hasVisibleContent } from "../worker-core";
 import type { BotContext } from "./context";
 import { NEW_SESSION_DIVIDER, NO_LONGER_NEEDED, type AgentHead, type BotOptions, type Origin, type PresetTurnIds, type Turn } from "./types";
 import { stepView, streamingText, subagentOf, union } from "./view-functions";
+import { ticketsOf } from "./tickets";
 
 export class HeadEvents {
   constructor(private readonly host: Bot, private readonly ctx: BotContext) {}
@@ -385,7 +386,7 @@ export class HeadEvents {
         // Its turn ended with claude's connection error: say so, and wait for the network instead of going to sleep (`showNetworkLoss`).
         if (end.status === "failed" && turn.lostConnection && turn.origin !== "tidy") {
           turn.reply = new ReplyText();
-          this.recordOutage({ turnFailed: true });
+          this.recordOutage({ turnFailed: true, report: turn.report });
           this.finishTurn(turn, "failed", lostText(item.error || item.text));
           this.bumpUnread();
           return;
@@ -478,15 +479,20 @@ export class HeadEvents {
     const raw = turn.reply.text;
     const parsed = parseReply(raw);
     // A hand-off to the other head is the app's, not the chat's.
-    const tags = status === "done" ? parseHeadTags(parsed.body) : { body: parsed.body, handoff: null };
+    const headTags = status === "done" ? parseHeadTags(parsed.body) : { body: parsed.body, handoff: null };
+    // Ticket mode's filing line leaves the chat only on a turn that is filed; otherwise it is the reply's own words.
+    const filing = status === "done" && ticketsOf(this.owner).files(turn) ? ticketLine(headTags.body) : { body: headTags.body };
+    const tags = { ...headTags, body: filing.body }, ticket = "ticket" in filing ? filing.ticket : undefined;
     const ended = turn.origin === "background" ? [...this.turns.takeEnded(), ...turn.ended] : turn.ended;
+    const unshown = () => { if (ticket) ticketsOf(this.owner).replied(turn, null, ticket, ended); };
     if (status === "done") this.applyReactions(parsed.reactions);
     if (status === "done" && parsed.pluginTags) this.options.pluginTags?.(this.owner, parsed.pluginTags);
     // Nothing for the user, whoever started the turn: no bubble (`headTurnContent` says what the head keeps out).
-    const content = headTurnContent({ status, origin: turn.origin, sharesChat: this.sharesChat, raw, parsed, body: tags.body, handoff: !!tags.handoff, steps: turn.steps.length, error: error ?? null });
+    const content = headTurnContent({ status, origin: turn.origin, sharesChat: this.sharesChat, raw, parsed: ticket ? { ...parsed, body: tags.body } : parsed, body: tags.body, handoff: !!tags.handoff, steps: turn.steps.length, error: error ?? null });
     // A turn cut off with no words of its own (`steeredNow`) shows nothing either: an interrupted reply has no bubble.
     if (!turn.record?.htmlRenders?.length && (!hasVisibleContent(content) || (status === "stopped" && !tags.body.trim()))) {
       if (turn.record) this.remove(turn.record);
+      unshown();
       this.keepTasks(turn, null);
       this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
       this.turns.settle(turn, status);
@@ -526,9 +532,14 @@ export class HeadEvents {
         record.text = text;
         if (this.owner.cards.updateCards(record) && !turn.steps.length) {
           if (!fresh) this.remove(record);
+          unshown();
           this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
           this.turns.settle(turn, status);
+          // No words of its own, but whoever asked for this turn still hears that it ended (as an empty reply does).
+          this.relayFollowUp(turn, status, null);
           this.afterTurn();
+          // A hand-off in it goes on, and handed work goes back, as after any reply.
+          if (this.sharesChat || tags.handoff) this.owner.group.headReplied(record, this.engine, tags.handoff, this.takeHandback(turn), turn.handoffId);
           if (this.sharesChat) this.headStopped(this.engine);
           this.next();
           return;
@@ -561,6 +572,7 @@ export class HeadEvents {
         this.notice(`Botling 2.0 cannot do this yet, so nothing happened: ${what.join("; ")}.`);
       }
       this.afterReplyHooks(record);
+      ticketsOf(this.owner).replied(turn, record, ticket, ended);
       // What it said covers the subagents that ended so far.
       this.turns.clearEnded();
     }
@@ -674,7 +686,7 @@ export class HeadEvents {
       this.store.saveHead(this.session);
       if (lostToNetwork) {
         const shown = this.outage !== null;
-        this.recordOutage({ subagents: cutOff, lostSession });
+        this.recordOutage({ subagents: cutOff, lostSession, report: failedTurn ? turn?.report : undefined });
         if (!shown) {
           this.add({ id: newId(), role: "error", text: lostText(connectionErrorLine(exit.stderr)), date: toSwiftDate() });
           this.bumpUnread();

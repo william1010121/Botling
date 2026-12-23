@@ -138,6 +138,7 @@ html.col-resizing, html.col-resizing * { cursor: col-resize !important; user-sel
 /* Its words wait for its process to finish background work: the reason truncates, the time it has waited stays. */
 .rail-wk-row.waiting .rail-wk-meta { display: flex; align-items: baseline; }
 .rail-wk-row.waiting .rail-wk-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--orange-text, var(--link)); }
+.rail-wk-row.parked .rail-wk-state { color: var(--orange-text, var(--link)); }
 .rail-wk-row.done:not(.viewed) .rail-wk-state { color: var(--green); }
 .rail-wk-row.failed .rail-wk-state { color: var(--error); }
 /* One job's workers as one item: a dot per worker, its workers indented under it once opened (no blue dot). */
@@ -149,11 +150,13 @@ html.col-resizing, html.col-resizing * { cursor: col-resize !important; user-sel
 .rail-wk-pip { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
 .rail-wk-pip.running { background: var(--blue); }
 .rail-wk-pip.done { background: var(--green); }
+.rail-wk-pip.parked { background: var(--orange); }
 .rail-wk-pip.failed { background: var(--error); }
 .rail-wk-members { display: flex; flex-direction: column; padding-left: 14px; }
 .rail-wk-mark { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 8px; font-weight: 800; color: #fff; line-height: 1; }
 .rail-wk-mark.running { border: 2px solid var(--blue); border-right-color: var(--accent-line); animation: wk-spin 1s linear infinite; }
 .rail-wk-mark.done { background: var(--green); }
+.rail-wk-mark.parked { color: var(--orange); }
 .rail-wk-mark.done.viewed { background: var(--faint); }
 .rail-wk-mark.failed { background: var(--error); color: #1A0E0D; }
 .rail-wk-mark.stopped { background: var(--faint); font-size: 6px; }
@@ -176,6 +179,7 @@ html.col-resizing, html.col-resizing * { cursor: col-resize !important; user-sel
 .rail-wk-segpart { flex-basis: 0; min-width: 2px; background: var(--faint); }
 .rail-wk-segpart.running { background: var(--blue); }
 .rail-wk-segpart.done { background: var(--green); }
+.rail-wk-segpart.parked { background: var(--orange); }
 .rail-wk-segpart.failed { background: var(--error); }
 
 .rail-wk-machine { margin-right: 5px; color: var(--muted); }

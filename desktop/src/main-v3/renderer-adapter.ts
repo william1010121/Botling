@@ -58,7 +58,15 @@ export type { AdapterAnswer, LinkPort, RendererAdapterOptions } from "./adapter-
 export const RequestViaSchema = z.strictObject({ plugin: PluginName });
 
 const WINDOW_CLOSING = "The window is closing.";
+/** How long a refused `req` keeps a plugin method on `cmd` before the `req` is tried again. */
+const PLUGIN_CMD_MODE_MS = 10_000;
 const closingAnswer = (): AdapterAnswer => ({ ok: false, error: { code: "core_unavailable", message: WINDOW_CLOSING } });
+/** `plugins.*` commands that can change `plugins.web`; runtime plugin calls (`plugins.call`, etc.) do not. */
+const PLUGINS_WEB_MUTATING: ReadonlySet<Command["type"]> = new Set([
+  "plugins.enable", "plugins.storeInstall", "plugins.revert", "plugins.remove", "plugins.setting",
+]);
+const PluginsWebUnchanged = z.object({ unchanged: z.literal(true), stamp: z.string().min(1).max(100).optional() }).passthrough();
+const PluginsWebStamped = z.object({ specs: z.array(z.unknown()), stamp: z.string().min(1).max(100) }).passthrough();
 
 export class RendererAdapter {
   private readonly entries: AdapterEntries;
@@ -82,15 +90,19 @@ export class RendererAdapter {
    * the library: kept until a `plugins.updated` event, a plugins command, or a new epoch (M1 demo bug 1).
    */
   private pluginsWeb: Promise<unknown> | null = null;
+  /** Bumps on every `pluginsWeb` invalidation so an in-flight answer never updates `pluginsWebBase` stale. */
+  private pluginsWebGen = 0;
+  /** Last stamped raw server `plugins.web` answer (before `specsByRef`), reused on `unchanged: true`. */
+  private pluginsWebBase: { server: string | null; stamp: string; raw: unknown } | null = null;
   /** M7-09b: the row key (code hash and bundle reference) each plugin's web part was last answered from, to tell a row that moved. */
   private readonly webKeys = new Map<string, string>();
-  /** Cached routing for `plugins.call` methods on a server that advertises `welcome.views.pluginReadReq === 1`. */
-  private readonly pluginCallMode = new Map<string, "req" | "cmd">();
+  /** `plugins.call` methods whose `req` the server refused lately: sent as `cmd` until this time (clock ms). */
+  private readonly pluginCmdUntil = new Map<string, number>();
 
   constructor(private readonly options: RendererAdapterOptions) {
     this.entries = new AdapterEntries(options, {
       models: this.models, chatBase: this.chatBase, shown: () => this.shown,
-      clearPluginsWeb: () => { this.pluginsWeb = null; this.pluginCallMode.clear(); },
+      clearPluginsWeb: () => { this.invalidatePluginsWeb(); },
       forgetBot: (botId) => {
         this.chatBase.delete(botId);
         const model = this.models.get(botId);
@@ -213,40 +225,91 @@ export class RendererAdapter {
     return this.options.link.views?.pluginReadReq === 1;
   }
 
-  private rememberPluginCallMode(key: string, mode: "req" | "cmd"): void {
-    if (this.pluginCallMode.size >= 500 && !this.pluginCallMode.has(key)) {
-      const oldest = this.pluginCallMode.keys().next().value;
-      if (oldest !== undefined) this.pluginCallMode.delete(oldest);
+  /** Remembers that a `req` for `key` was refused, for PLUGIN_CMD_MODE_MS only: a host still loading refuses every method. */
+  private rememberPluginCmd(key: string): void {
+    if (this.pluginCmdUntil.size >= 500 && !this.pluginCmdUntil.has(key)) {
+      const oldest = this.pluginCmdUntil.keys().next().value;
+      if (oldest !== undefined) this.pluginCmdUntil.delete(oldest);
     }
-    this.pluginCallMode.set(key, mode);
+    this.pluginCmdUntil.set(key, this.options.clock.now() + PLUGIN_CMD_MODE_MS);
   }
 
   /** Sends declared read-only `plugins.call` methods as non-persisted `req`s, falling back to a slot `cmd` for writes. */
   private async pluginCall(cmd: Extract<Command, { type: "plugins.call" }>, via?: RequestVia): Promise<AdapterAnswer> {
     const key = `${cmd.name}\u0000${cmd.method}`;
-    const mode = this.pluginCallMode.get(key);
-    if (mode === "cmd" || (!this.attached() && mode !== "req")) return await this.command(cmd, via);
+    if (!this.attached() || (this.pluginCmdUntil.get(key) ?? 0) > this.options.clock.now()) return await this.command(cmd, via);
     try {
-      const answer = await this.read(cmd);
-      if (answer.ok) this.rememberPluginCallMode(key, "req");
-      return answer;
+      return await this.read(cmd);
     } catch (error) {
       const wire = (error as { wire?: WireError }).wire;
       if (wire?.code === "bad_request" && wire.message.includes("send it as a cmd")) {
-        this.rememberPluginCallMode(key, "cmd");
+        this.rememberPluginCmd(key);
         return await this.command(cmd, via);
       }
       throw error;
     }
   }
 
+  private invalidatePluginsWeb(): void {
+    this.pluginsWeb = null;
+    this.pluginsWebGen += 1;
+    this.pluginCmdUntil.clear();
+  }
+
   private pluginsWebAnswer(): Promise<unknown> {
     if (this.pluginsWeb) return this.pluginsWeb;
-    const asked = this.options.link.request({ type: "plugins.web" }).then((answer) => specsByRef(answer, this.bySource(), this.webKeys));
+    const gen = this.pluginsWebGen;
+    const asked = this.fetchPluginsWeb(gen);
     this.pluginsWeb = asked;
     // A failed answer is not kept: the next ask goes to the server again.
     asked.catch(() => { if (this.pluginsWeb === asked) this.pluginsWeb = null; });
     return asked;
+  }
+
+  private async fetchPluginsWeb(gen: number): Promise<unknown> {
+    const server = this.options.link.server;
+    const held = this.pluginsWebBase && this.pluginsWebBase.server === server ? this.pluginsWebBase : null;
+    let answer: unknown;
+    if (held) {
+      try {
+        answer = await this.options.link.request({ type: "plugins.web", have: held.stamp });
+      } catch (error) {
+        // Older servers reject unknown `have` with bad_request (CS-25): drop the stamp and ask whole once.
+        if ((error as { wire?: WireError } | null)?.wire?.code !== "bad_request") throw error;
+        if (this.pluginsWebBase === held) this.pluginsWebBase = null;
+        answer = await this.options.link.request({ type: "plugins.web" });
+      }
+    } else {
+      answer = await this.options.link.request({ type: "plugins.web" });
+    }
+    const raw = await this.resolvePluginsWebRaw(answer, held, server, gen);
+    return specsByRef(raw, this.bySource(), this.webKeys);
+  }
+
+  private async resolvePluginsWebRaw(
+    answer: unknown,
+    held: { server: string | null; stamp: string; raw: unknown } | null,
+    server: string | null,
+    gen: number,
+  ): Promise<unknown> {
+    const unchanged = PluginsWebUnchanged.safeParse(answer);
+    if (unchanged.success) {
+      if (held && unchanged.data.stamp === held.stamp) return held.raw;
+      // Mismatched or unexpected `unchanged` (CS-19 / CS-12): never return empty specs; ask whole once.
+      if (this.pluginsWebBase === held) this.pluginsWebBase = null;
+      const fresh = await this.options.link.request({ type: "plugins.web" });
+      if (PluginsWebUnchanged.safeParse(fresh).success) throw new Error("The server returned an unchanged plugins.web answer without a held copy.");
+      this.rememberPluginsWebBase(fresh, server, gen);
+      return fresh;
+    }
+    this.rememberPluginsWebBase(answer, server, gen);
+    return answer;
+  }
+
+  private rememberPluginsWebBase(answer: unknown, server: string | null, gen: number): void {
+    if (this.stopped || gen !== this.pluginsWebGen || this.options.link.server !== server) return;
+    const stamped = PluginsWebStamped.safeParse(answer);
+    this.pluginsWebBase = stamped.success ? { server, stamp: stamped.data.stamp, raw: answer } : null;
   }
 
   /** M7-09b: where a plugin's web part is read from by its row (the attached server's own rows, the adapter's bundle fetcher). */
@@ -268,7 +331,7 @@ export class RendererAdapter {
     const server = this.options.link.server;
     const rows = server ? this.options.link.table?.(server)?.rows : undefined;
     const names = new Set([...keys.map((key) => key.slice("plugin:".length)), ...this.webKeys.keys()]);
-    if (keys.length) { this.pluginsWeb = null; this.pluginCallMode.clear(); }
+    if (keys.length) this.invalidatePluginsWeb();
     let moved = false;
     for (const name of names) {
       const served = this.webKeys.get(name);
@@ -278,7 +341,7 @@ export class RendererAdapter {
       moved = true;
       if (now === null) this.webKeys.delete(name); else this.webKeys.set(name, now);
     }
-    if (moved) this.pluginsWeb = null;
+    if (moved) this.invalidatePluginsWeb();
     const full = this.base?.plugins;
     if (moved && this.served && full) this.emitEvent({ type: "plugins.updated", plugins: full });
   }
@@ -301,7 +364,7 @@ export class RendererAdapter {
     const botId = botIdOf(cmd);
     const missing = (): AdapterAnswer => ({ ok: false, error: { code: "forbidden", message: "not sent: the plugin is not installed on this machine" } });
     if (via && !this.resolveVia(via)) return missing();
-    if (cmd.type.startsWith("plugins.")) this.pluginsWeb = null;
+    if (PLUGINS_WEB_MUTATING.has(cmd.type)) this.invalidatePluginsWeb();
     let target: Target;
     if (botId) target = streamOf(botId);
     else {
@@ -623,7 +686,7 @@ export class RendererAdapter {
       // The renderer's view may be behind on what changed while detached: a new epoch makes it take a fresh snapshot.
       if (!this.wasAttached && this.everAttached && this.served) this.bumpEpoch();
       this.everAttached = true;
-    } else { this.pluginsWeb = null; this.pluginCallMode.clear(); }
+    } else this.invalidatePluginsWeb();
     this.wasAttached = attached;
     if (attached) this.entries.refreshConfirmed();
     this.renderNotice();

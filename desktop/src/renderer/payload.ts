@@ -6,6 +6,7 @@ import { isMaintainer, type BotView, type ChatDecoration, type ComponentInfoView
 import type { ChartOverlayView as WebChartOverlay, ComponentInfo, DisplayView as WebDisplay, PinSize, DecorationView, ChatState, ChoiceView as WebChoice, FileView, HandoffView, MessageView as WebMessage, StepView as WebStep, TaskChipView } from "../../../Web/src/types";
 import type { ChatView } from "./store";
 import { attachmentURL } from "../contract/attachment-url";
+import { TICKET_LINE_WRITING } from "../contract/tickets";
 import type { HtmlDraftView } from "../contract/html-render";
 import { characterURL, faceURL, type Look } from "./avatars";
 import { chatLinkMenu, menuItems, slashMenu } from "./plugin-commands";
@@ -274,7 +275,9 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
     return {
       id: message.id,
       role: message.role,
-      text: message.role === "bot" && message.state === "failed" && !message.text ? "(The reply did not finish.)" : message.text,
+      // Ticket mode's filing line is taken out of a finished reply by the core; a streaming one hides it here.
+      text: message.role === "bot" && message.state === "failed" && !message.text ? "(The reply did not finish.)"
+        : bot.ticketMode && message.state === "streaming" ? message.text.replace(TICKET_LINE_WRITING, "") : message.text,
       stamp: stamp(rows, index, now),
       avatar: guest ? guestFace(guest, message.engine) : message.role === "bot" ? faceOf(message.engine) : message.role === "notice" ? faceOf(null) : null,
       choices,
@@ -328,6 +331,10 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
   const state: ChatState = {
     botID: bot.id,
     graphicMode: bot.graphicMode,
+    ...(bot.ticketMode ? { ticketMode: true } : {}),
+    ...(bot.polishedMode ? { polishedMode: true } : {}),
+    ...(bot.slidesMode ? { slidesMode: true } : {}),
+    ...(bot.tickets ? { tickets: bot.tickets } : {}),
     ...(bot.graphicModeBlocked ? { graphicModeBlocked: bot.graphicModeBlocked } : {}),
     botName: bot.name,
     messages,
@@ -454,6 +461,7 @@ export function subagentState(bot: BotView, subagent: SubagentView): { state: Ch
       startedAt: new Date(subagent.startedAt).getTime(), endedAt: subagent.endedAt ? new Date(subagent.endedAt).getTime() : null,
       ...(waiting ? { waitingOn: waiting } : {}),
       resumeRun: subagent.resumeRun ?? null,
+      ...(subagent.wait ? { wait: subagent.wait } : {}),
       // R16: a worker on a satellite: the header's host badge, offline / gone (its transcript is drawn like a local one's).
       ...(subagent.satellite ? { satellite: subagent.satellite } : {}),
     },

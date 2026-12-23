@@ -12,6 +12,7 @@ export function deliverWorkerReport(host: ReportHost, core: WorkerCore, ref: Rep
   const relayTo = workers.callInWork.relay(ref.id, "report", ref.run);
   const turn = group.deliverTo(workers.hostFacts().engine, text, null, {
     origin: "app",
+    report: true,
     ...workers.pluginBehind(ref.id),
     relayTo,
     prepareReport: () => {

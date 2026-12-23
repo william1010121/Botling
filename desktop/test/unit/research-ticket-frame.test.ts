@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readdirSync, readFileSync } from "node:fs";
-import type { Answer, Ask, Question, Section, Submission, Ticket } from "../../builtin-plugins/botling.tickets/src/store";
-import type { State } from "../../builtin-plugins/botling.tickets/src/model";
+import type { Answer, Ask, Question, Section, Submission, Ticket } from "../../plugin-sdk/tickets/store";
+import type { State } from "../../plugin-sdk/tickets/model";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { chromeIconPaths } from "../../src/contract/chrome-icon-paths";
@@ -15,7 +15,7 @@ import { LABEL_CHARS, LIVE_LINES, ago, drawProgress, left, patchLive, progressOf
 import { desktop } from "../helpers";
 import { EXAMPLE_REPORT, helpFor } from "../../builtin-plugins/botling.tickets/src/args";
 import { CARD_LINES, CARD_THEME_VARS } from "../../builtin-plugins/botling.tickets/src/live-card";
-import { CARD_COUNT_LIMIT } from "../../builtin-plugins/botling.tickets/src/report-md";
+import { CARD_COUNT_LIMIT } from "../../plugin-sdk/tickets/report-md";
 import { LIVE_TAIL_BYTES, type LiveReading } from "../../plugin-sdk/live-source";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });

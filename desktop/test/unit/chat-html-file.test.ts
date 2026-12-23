@@ -225,16 +225,16 @@ it("applies containment and file type checks to each asset, including nested CSS
 it("enforces source and snapshot limits including JSON escapes and base64 expansion", async () => {
   const root = folder(), file = join(root, "chart.html");
   const tools = coordinator(root);
-  writeFileSync(file, "x".repeat(HTML_INPUT_LIMIT));
+  // A file on disk is bounded by the finished document, not by the 48 KiB of typed html.
+  writeFileSync(file, "x".repeat(HTML_INPUT_LIMIT + 1));
   await tools.preview({ file });
-  for (const input of ["x".repeat(HTML_INPUT_LIMIT + 1), '"'.repeat(HTML_INPUT_LIMIT)]) {
-    writeFileSync(file, input);
-    await expect(tools.preview({ file })).rejects.toThrow(/48 KiB/);
-  }
+  writeFileSync(file, "x".repeat(CHAT_HTML_DOCUMENT_LIMIT + 1));
+  await expect(tools.preview({ file })).rejects.toThrow(/2 MiB.*html file 2048 KiB/);
   writeFileSync(file, '<img src="large.png">');
-  for (const size of [CHAT_HTML_DOCUMENT_LIMIT + 1, 100 * 1024]) {
+  // The file itself over the limit, and one that only base64 pushes over.
+  for (const size of [CHAT_HTML_DOCUMENT_LIMIT + 1, 1600 * 1024]) {
     writeFileSync(join(root, "large.png"), Buffer.alloc(size));
-    await expect(tools.preview({ file })).rejects.toThrow(/128 KiB/);
+    await expect(tools.preview({ file })).rejects.toThrow(/2 MiB.*asset large\.png/);
   }
   expect(captureHtmlPreview).toHaveBeenCalledTimes(1);
 });
@@ -307,14 +307,14 @@ it("blocks hidden and protected asset names and directories even when the refere
 
 it.each([
   { size: CHAT_HTML_DOCUMENT_LIMIT + 1, copies: 1, allowed: 0 },
-  { size: 100 * 1024, copies: 4, allowed: 1 },
+  { size: 1200 * 1024, copies: 4, allowed: 1 },
 ])("stops before allocating or reading beyond the asset budget ($copies × $size bytes)", async ({ size, copies, allowed }) => {
   const root = folder(), tools = coordinator(root), file = join(root, "page.html");
   writeFileSync(file, '<img src="a.png">'.repeat(copies));
   writeFileSync(join(root, "a.png"), Buffer.alloc(size));
   const alloc = vi.spyOn(Buffer, "alloc");
   try {
-    await expect(tools.preview({ file })).rejects.toThrow(/128 KiB/);
+    await expect(tools.preview({ file })).rejects.toThrow(/2 MiB/);
     // The bounded reader reserves one extra byte for growth and reads through EOF.
     expect(alloc.mock.calls.filter(([length]) => length === size + 1)).toHaveLength(allowed);
     const buffers = vi.mocked(readSync).mock.calls.map(([, buffer]) => buffer).filter(buffer => buffer.byteLength === size + 1);

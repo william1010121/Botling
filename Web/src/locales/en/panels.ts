@@ -31,6 +31,7 @@ export const panels = {
   "chart.writing": "Drawing the chart…",
   "chart.expand": "Enlarge",
   "chart.checking": "Still checking",
+  "chart.dataMissing": "The data file “{name}” is missing or cannot be read.",
   "chart.more": "More",
   "chart.bad": "This chart is bad",
   "chart.badQuestion": "What's wrong with this chart?",

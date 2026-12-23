@@ -17,7 +17,7 @@ import { alwaysAllows } from "../permission-rules";
 import { isOpenQuestion, newId, swiftDateISO, toSwiftDate, type ChatRecord, type ChoiceRecord } from "../store/records";
 import { RECENT_TOOL_CALLS, NO_LONGER_NEEDED, NO_ANSWER, NEVER_ALWAYS, type AgentHead, type Turn, type Approval } from "./types";
 import { isReviewRefusal, isRule, allowRule, permissionText, approvalSummary } from "./view-functions";
-import type { Engine } from "../heads";
+import { ENGINES, type Engine } from "../heads";
 import type { SubagentBook } from "../subagents";
 import type { BotStore } from "../store/bot-store";
 import type { Bot } from "../bot";
@@ -55,6 +55,11 @@ export class BotQuestions {
   approvals = new Map<string, Approval>();
   /** Tools and rules allowed for good (the bot's store); `Bot`'s constructor fills it. */
   alwaysAllowed: string[] = [];
+  /**
+   * "Always allow" given on a head that is not the primary, for that head's engine only. Kept on the primary (the one
+   * read at start), in its `headAlwaysAllowed`; `alwaysAllowed` is every head's.
+   */
+  headAllowed: Partial<Record<Engine, string[]>> = {};
   /** Calls auto mode blocked that wait in the chat for your Allow, by message id (1.x's `denialAsks`). Nothing waits on them. */
   denialAsks = new Map<string, Denial>();
   /** Blocked calls allowed once: rules for this run of the app. */
@@ -67,12 +72,36 @@ export class BotQuestions {
   deniedFrames = new Map<string, { tool: string | null; reason: string }>();
   deniedCalls = new Set<string>();
 
+  /** The entries that hold for this head now: every head's, and those given on its engine. */
+  get inEffect(): string[] {
+    return [...new Set([...this.alwaysAllowed, ...(this.owner.questions.headAllowed[this.engine] ?? [])])];
+  }
+
+  loadHeadAllowed() {
+    const saved = this.store.loadSettings().headAlwaysAllowed as Record<string, unknown> | null | undefined;
+    for (const engine of ENGINES) {
+      const list = saved?.[engine];
+      if (Array.isArray(list)) this.headAllowed[engine] = list.filter((entry): entry is string => typeof entry === "string");
+    }
+  }
+
+  private allowAlways(entry: string) {
+    if (!this.options.primary) {
+      this.alwaysAllowed.push(entry);
+      this.store.saveSetting("alwaysAllowed", this.alwaysAllowed);
+      return;
+    }
+    const { headAllowed } = this.owner.questions;
+    headAllowed[this.engine] = [...(headAllowed[this.engine] ?? []), entry];
+    this.owner.store.saveSetting("headAlwaysAllowed", headAllowed);
+  }
+
   // ---- Moved from `Bot` ----
   /** A worker another bot owns asks for an approval: the owner's chat shows the card (the host's own standing rules still answer what they cover). */
   routeWorkerApproval(head: ApprovalAnswerer, item: Extract<StreamItem, { kind: "permission" }>): boolean {
     const port = this.options.agents;
     if (!item.workerId || !port?.approval || isReviewRefusal(item.requestId) || !port.movedOut(this.engine).has(item.workerId)) return false;
-    if (!this.singleActionApprovals && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.alwaysAllowed, item, this.host.commandFolder)) {
+    if (!this.singleActionApprovals && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.inEffect, item, this.host.commandFolder)) {
       head.answer(item.requestId, true, item.input);
       return true;
     }
@@ -116,7 +145,7 @@ export class BotQuestions {
   ask(head: AgentHead, item: Extract<StreamItem, { kind: "permission" }>, turn: Turn | null) {
     if (isReviewRefusal(item.requestId)) return this.showReviewRefusal(head, item);
     // A bare tool name or a 1.x rule ("Bash(npm test)", "Edit(//…)", "WebFetch(domain:…)"): permission-rules.ts.
-    if (!this.singleActionApprovals && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.alwaysAllowed, item, this.host.commandFolder)) {
+    if (!this.singleActionApprovals && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.inEffect, item, this.host.commandFolder)) {
       head.answer(item.requestId, true, item.input);
       return;
     }
@@ -186,23 +215,26 @@ export class BotQuestions {
 
   /**
    * Takes back one "Always allow" entry from this head: its saved list and this run's rules of the same text.
-   * False: this head did not have it.
    */
-  forgetAlwaysAllowed(entry: string): boolean {
+  forgetAlwaysAllowed(entry: string): void {
     const kept = this.alwaysAllowed.filter((candidate) => candidate !== entry);
-    const had = kept.length !== this.alwaysAllowed.length;
     // Saved first: a save that fails leaves the entry in effect, and still listed.
-    if (had) {
+    if (kept.length !== this.alwaysAllowed.length) {
       this.store.saveSetting("alwaysAllowed", kept);
       this.alwaysAllowed = kept;
     }
+    // The primary also holds what was given on the other heads, made or not.
+    if (Object.values(this.headAllowed).some((list) => list.includes(entry))) {
+      const left = Object.fromEntries(Object.entries(this.headAllowed).map(([engine, list]) => [engine, list.filter((candidate) => candidate !== entry)]));
+      this.store.saveSetting("headAlwaysAllowed", left);
+      this.headAllowed = left;
+    }
     this.sessionRules = this.sessionRules.filter((rule) => rule !== entry);
-    return had;
   }
 
   /** Rules for calls you allowed after auto mode blocked them: always, then this run's. */
   get allowRules(): string[] {
-    const always = this.alwaysAllowed.filter(isRule);
+    const always = this.inEffect.filter(isRule);
     return [...always, ...this.sessionRules.filter((rule) => !always.includes(rule))];
   }
 
@@ -281,10 +313,7 @@ export class BotQuestions {
       this.host.tellHead(autoModeDenied(what, on));
     } else {
       if (choice.action === "alwaysAllow") {
-        if (!this.alwaysAllowed.includes(denial.rule)) {
-          this.alwaysAllowed.push(denial.rule);
-          this.store.saveSetting("alwaysAllowed", this.alwaysAllowed);
-        }
+        if (!this.inEffect.includes(denial.rule)) this.allowAlways(denial.rule);
       } else if (!this.sessionRules.includes(denial.rule)) this.sessionRules.push(denial.rule);
       this.rulesGivenAfter.set(denial.rule, [...this.toolCalls.keys()].at(-1) ?? null);
       if (this.host.head?.running) this.host.head.allow(this.allowRules);
@@ -380,9 +409,8 @@ export class BotQuestions {
     approval.head.answer(approval.requestId, allow, approval.input, allow ? undefined : "The user did not allow it.");
     this.tellReviewOutcome(approval, allow);
     this.host.log(`${approval.tool}: ${allow ? (always ? "always allowed" : "allowed once") : "not allowed"}`);
-    if (always && !this.alwaysAllowed.includes(approval.tool)) {
-      this.alwaysAllowed.push(approval.tool);
-      this.store.saveSetting("alwaysAllowed", this.alwaysAllowed);
+    if (always && !this.inEffect.includes(approval.tool)) {
+      this.allowAlways(approval.tool);
       // Other questions for the same tool are settled by "always".
       for (const [id, other] of [...this.approvals]) {
         if (other.tool !== approval.tool) continue;

@@ -1,6 +1,6 @@
 // The panel's small DOM helpers and its icons (the app's chrome icons plus the ticket tab's own).
-import type { Ticket } from "./store";
-import type { State } from "./model";
+import type { Ticket } from "../../../plugin-sdk/tickets/store";
+import type { State } from "../../../plugin-sdk/tickets/model";
 import { chromeIconPaths } from "../../../plugin-sdk/icons";
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cssClass = "", text = ""): HTMLElementTagNameMap[K] {

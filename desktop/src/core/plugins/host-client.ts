@@ -234,9 +234,9 @@ export class PluginHostClient {
     return this.running && this.loaded.has(plugin);
   }
 
-  /** Whether `plugin` is running here and explicitly declared `method` as `{ readOnly: true }`. */
+  /** Whether the host last said `plugin` declared `method` as `{ readOnly: true }` (a host that ended: nothing is). */
   isReadOnlyExposed(plugin: string, method: string): boolean {
-    return this.runs(plugin) && this.readOnlyExposed.get(plugin)?.has(method) === true;
+    return this.readOnlyExposed.get(plugin)?.has(method) === true;
   }
 
   /** Hands a reply's tag to the plugin that declared it (`replyTags.on`); dropped while the host is not running. */

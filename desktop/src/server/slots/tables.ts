@@ -29,17 +29,42 @@ export function writeNext(tx: Db, q: QueueRef, next: number): void {
     .run(q.origin, q.originEpoch, q.target, next);
 }
 
+// A queue's ackedFloor lives in `meta`, not in a column of `slots`: no schema change, so an App one version back still
+// opens the file. The key is the queue as a JSON array (unambiguous whatever the ids hold); no row means 1. A queue's
+// `slots` row is never deleted, and its receipts only by the prune below (which needs the floor), so the key stays.
+const FLOOR_PREFIX = "ackedFloor:";
+
+const floorKey = (q: QueueRef) => `${FLOOR_PREFIX}${JSON.stringify([q.origin, q.originEpoch, q.target])}`;
+
 export function readAckedFloor(tx: Db, q: QueueRef): number {
-  const row = tx.prepare("SELECT ackedFloor FROM slots WHERE origin = ? AND originEpoch = ? AND target = ?").get(q.origin, q.originEpoch, q.target);
-  return row ? Number(row.ackedFloor) : 1;
+  const row = tx.prepare("SELECT value FROM meta WHERE key = ?").get(floorKey(q));
+  const floor = row ? Number(row.value) : 1;
+  return Number.isSafeInteger(floor) && floor > 1 ? floor : 1;
 }
 
+/** Only ever raises: a floor at or below the stored one writes nothing (no row change, so nothing to flush). */
 export function writeAckedFloor(tx: Db, q: QueueRef, ackedFloor: number): void {
-  const safe = Math.max(1, Math.floor(ackedFloor));
+  const floor = Math.floor(ackedFloor);
+  if (!(floor > 1)) return;
   tx.prepare(
-    "INSERT INTO slots (origin, originEpoch, target, next, ackedFloor) VALUES (?, ?, ?, 1, ?) " +
-    "ON CONFLICT (origin, originEpoch, target) DO UPDATE SET ackedFloor = max(slots.ackedFloor, excluded.ackedFloor)",
-  ).run(q.origin, q.originEpoch, q.target, safe);
+    "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value " +
+    "WHERE CAST(excluded.value AS INTEGER) > CAST(meta.value AS INTEGER)",
+  ).run(floorKey(q), String(floor));
+}
+
+/** Every queue with a stored floor above `above`. A key or value that does not parse is left alone (nothing pruned). */
+export function queuesWithAckedFloor(tx: Db, above: number): Array<QueueRef & { ackedFloor: number }> {
+  // ";" is the character after ":", so this is the primary-key range of the prefix.
+  const rows = tx.prepare("SELECT key, value FROM meta WHERE key >= ? AND key < ? ORDER BY key").all(FLOOR_PREFIX, "ackedFloor;");
+  return rows.flatMap((row) => {
+    const ackedFloor = Number(row.value);
+    if (!Number.isSafeInteger(ackedFloor) || ackedFloor <= above) return [];
+    let parts: unknown;
+    try { parts = JSON.parse(String(row.key).slice(FLOOR_PREFIX.length)); } catch { return []; }
+    if (!Array.isArray(parts) || parts.length !== 3 || !parts.every((part) => typeof part === "string")) return [];
+    const [origin, originEpoch, target] = parts as string[];
+    return [{ origin, originEpoch, target, ackedFloor } as QueueRef & { ackedFloor: number }];
+  });
 }
 
 export interface PruneReceiptsBatchResult {

@@ -284,8 +284,9 @@ export class SshTransport {
         if (outBytes > maxStdout) end(new SshError("output", `ssh to ${this.alias} sent more than ${maxStdout} bytes.`));
         else out.push(chunk);
       });
-      child.child.stderr.on("data", (chunk: Buffer) => {
-        if (err.length < STDERR_KEEP) err += chunk.toString("utf8").slice(0, STDERR_KEEP - err.length);
+      child.child.stderr.setEncoding("utf8");
+      child.child.stderr.on("data", (chunk: string) => {
+        if (err.length < STDERR_KEEP) err += chunk.slice(0, STDERR_KEEP - err.length);
       });
       child.child.on("error", (error) => end(new SshError("spawn", `Could not start ${this.program}: ${oneLine(error.message)}`)));
       child.child.stdin.on("error", () => { /* the remote end closed stdin early; its exit code tells */ });
@@ -324,8 +325,9 @@ export class SshTransport {
     this.state = "starting";
     this.log("master starting");
     let err = "";
-    master.child.stderr.on("data", (chunk: Buffer) => {
-      if (err.length < STDERR_KEEP) err += chunk.toString("utf8").slice(0, STDERR_KEEP - err.length);
+    master.child.stderr.setEncoding("utf8");
+    master.child.stderr.on("data", (chunk: string) => {
+      if (err.length < STDERR_KEEP) err += chunk.slice(0, STDERR_KEEP - err.length);
     });
     master.child.stdout.resume();
     master.child.stdin.end();

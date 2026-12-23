@@ -3,12 +3,12 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { LIVE_TAIL_BYTES, parseLiveSource } from "../../../plugin-sdk/live-source";
 import { HTML_RENDER_BASE_STYLE } from "../../../plugin-sdk/research-tickets";
-import { LIVE_CARD_LIMIT } from "./card-file";
-import type { WatchChange } from "./store";
+import { LIVE_CARD_LIMIT } from "../../../plugin-sdk/tickets/card-file";
+import type { WatchChange } from "../../../plugin-sdk/tickets/store";
 import { CARD_LINES, CARD_MAX_HEIGHT, CARD_THEME_VARS } from "./live-card";
-import { ANSWER_LIMIT, CITE_LIMIT, SECTION_LIMIT } from "./model";
+import { ANSWER_LIMIT, CITE_LIMIT, SECTION_LIMIT } from "../../../plugin-sdk/tickets/model";
 import { PREVIEW_PAGE, PREVIEW_PAGES, PREVIEW_WIDTH } from "./preview";
-import { CARD_COUNT_LIMIT, CARD_LIMIT as REPORT_CARD_LIMIT, REPORT_MD_LIMIT, REPORT_TOTAL_LIMIT } from "./report-md";
+import { CARD_COUNT_LIMIT, CARD_LIMIT as REPORT_CARD_LIMIT, REPORT_MD_LIMIT, REPORT_TOTAL_LIMIT } from "../../../plugin-sdk/tickets/report-md";
 
 const KiB = (bytes: number) => `${bytes / 1024} KiB`;
 /** The example report shipped beside the skill (bin/ and src/ are both one level under the plugin folder). */

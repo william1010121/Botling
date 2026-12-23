@@ -342,6 +342,8 @@ export interface SubagentHeaderView {
   waitingOn?: SubagentWaitingOn | null;
   /** An app-managed worker's interrupted run with a saved conversation (the core's word): a Resume icon asks for exactly it. */
   resumeRun?: number | null;
+  /** app_wait: its run ended and the app waits on its job; times in ms. */
+  wait?: { label: string; until: number; lastCheck: number | null; broken?: boolean } | null;
   /** R16: a worker on a satellite: the header's host badge; offline adds a status line, never clearing what is shown. */
   satellite?: SatelliteHost | null;
 }
@@ -349,10 +351,22 @@ export interface SubagentHeaderView {
 /** "apiRetry": its turn waits to be tried again after an API error that passes; `title` is the whole line. */
 export interface SubagentWaitingOn { kind: "command" | "monitor" | "agent" | "process" | "apiRetry" | "monitorRunning"; title: string; since: number; queued: number }
 
+/** A ticket in ticket mode (tickets.ts); `replies`: this chat's replies filed on it, oldest first. */
+export interface TicketItemView {
+  id: string; title: string; state: "open" | "waiting" | "done"; conclusion: string | null; parent: string | null; replies: string[];
+  parts: { id: string; title: string; conclusion: string | null; replies: string[] }[];
+  open: string[];
+}
+
 export interface ChatState {
+  ticketMode?: boolean;
+  tickets?: { items: TicketItemView[]; target: string | null; picked: boolean };
   graphicMode?: boolean;
   /** Why graphic mode cannot be turned on now (it can still be turned off unless read-only). */
   graphicModeBlocked?: "readOnly" | "unsupported";
+  /** Visual replies' refinements, sent only while saved on. */
+  polishedMode?: boolean;
+  slidesMode?: boolean;
   /** The head's own token speed; absent or null: nothing timed yet. */
   tokenSpeed?: { tokPerSec: number; estimated: boolean; engine?: string } | null;
   /** Message avatar size; absent keeps the responsive CSS defaults. */
@@ -491,6 +505,7 @@ export type Action =
   | { type: "closeSubagent" }
   /** The watched worker's Resume: continue that interrupted run in its saved conversation. */
   | { type: "resumeWorker"; id: string; run: number }
+  | { type: "stopWorkerWait"; id: string }
   | { type: "feedback"; messageID: string; text: string; images: { name: string; base64: string }[] }
   /** 「這張不好」 on a chat chart (html_render card): the bot redraws it, a copy goes to the chart case library (`chat.badChart`). */
   | { type: "badChart"; messageID: string; renderID: string; text: string }

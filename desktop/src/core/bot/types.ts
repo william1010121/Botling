@@ -236,6 +236,12 @@ export interface Turn {
   /** The bundled catalog opened by this user turn, scoped to its provider request. */
   chart?: ChartTurn;
   graphicMode?: boolean;
+  /** It brings a worker's report: the visual note then attaches a finished picture rather than handing it out again. */
+  report?: true;
+  /** Ticket mode was on as it was sent, with the composer's choice then. */
+  ticket?: { target: string | null };
+  /** Workers this turn sent a follow-up to: their reports are filed with its reply. */
+  followed?: string[];
   reply: ReplyText;
   steps: StepRecord[];
   /** Cards shown from html_preview while the turn runs; never stored. */

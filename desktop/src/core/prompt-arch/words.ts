@@ -26,16 +26,63 @@ const VISUAL_CODE_IN_TEXT = "keep code and commands in text so they can be copie
  * lesson's RAM layout and MMU flow as styled text boxes until asked for a real picture). Said in words only, no layout recipe
  * or example: the shape is the model's (an example makes every card look the same).
  */
-export const GRAPHIC_REPLY_RULE = [
-  "For this reply only, when html_render is available: the user turned on visual replies, and this note overrides the reply rules about tables and charts.",
-  "The html_render cards carry the answer and the text around them only supports them, so design each card with care, and where the content has a shape (a layout, steps, what maps to what) draw that shape rather than setting text in boxes.",
-  'Use one card or several, as the content needs, each on its own <render id="ID"/> line wherever it helps, up to the whole reply as one card.',
-  VISUAL_FREE_FORM,
-  visualTables("html_render cards"),
-  VISUAL_THEME,
-  "Check each card with html_preview, then attach it by giving html_render the preview code rather than writing the card again.",
-  `A decision still ends with a <choices> block in text; ${VISUAL_CODE_IN_TEXT}`,
-].join(" ");
+const REPLY_LEAD = "For this reply only, when html_render is available: the user turned on visual replies, and this note overrides the reply rules about tables and charts.";
+const SHAPE = "where the content has a shape (a layout, steps, what maps to what) draw that shape rather than setting text in boxes.";
+const CARDS_CARRY = `The html_render cards carry the answer and the text around them only supports them, so design each card with care, and ${SHAPE}`;
+const SLIDES_CARRY = `The html_render cards carry the answer as presentation slides, so design each card with care: few words on a card, what still needs saying in short text around it, and ${SHAPE}`;
+const SLIDES_FORM = "Draw in the slide style the chart skill's references/slides.md describes; read it before drawing if you have not in this chat.";
+const ONE_OR_SEVERAL = 'Use one card or several, as the content needs, each on its own <render id="ID"/> line wherever it helps, up to the whole reply as one card.';
+const CHECK_CARD = "Check each card with html_preview, then attach it by giving html_render the preview code rather than writing the card again.";
+
+/**
+ * Where the drawing methods are. A head has the chart skill among its own skills; the folder is said as well because a /chart turn
+ * alone named it before, and a drawing worker's brief needs a path it can read.
+ */
+const skillFiles = (folder: string | undefined) => folder
+  ? `The chart skill is in your skills, and its folder is ${JSON.stringify(folder)}.`
+  : "The chart skill is in your skills.";
+/**
+ * The same, for a head that reads no file but its working folder's: app_read serves the methods of the switches that are on
+ * under these paths (`HeadControl.drawingMethod`).
+ */
+const methodsByAppRead = (slides: boolean, polished: boolean) => {
+  const names = [...(polished ? ["polished"] : []), ...(slides ? ["slides"] : [])];
+  return `Read the chart skill's drawing methods with app_read: ${names.map(name => `path "method:${name}" is its references/${name}.md`).join(" and ")}.`;
+};
+/** The polished switch is the user's request for an Opus worker: what that worker is told. */
+const polishedBrief = (slides: boolean, folder: string | undefined) => {
+  const files = ["references/polished.md", ...(slides ? ["references/slides.md"] : [])].map(file => folder ? JSON.stringify(`${folder}/${file}`) : `the chart skill's ${file}`);
+  return `through app_handoff (engine claude, model opus, effort high), with a brief that says exactly what the picture must contain, tells the worker to read ${files.join(" and ")} (its chart skill, botling-bundled:chart), and names one output HTML file in your artifacts folder`;
+};
+const polishedAsk = (slides: boolean, folder: string | undefined) =>
+  `The user also turned on polished pictures, which is their request for an Opus worker. A picture worth keeping you do not draw yourself: hand it to a Claude worker ${polishedBrief(slides, folder)}, and tell the user it is on its way. Small everyday cards you still draw yourself. When app_handoff or a Claude worker is not available, draw the picture yourself following those same files. When the worker reports, open its file with html_preview and attach it with html_render; never hand the same drawing out again.`;
+const polishedReport = (slides: boolean, folder: string | undefined) =>
+  `The user also turned on polished pictures, and this turn brings a worker's report. If it is a picture you handed out, open its HTML file with html_preview and attach it with html_render, and do not hand that drawing out again: when the file is missing or wrong, fix it or draw it yourself. Only a different picture worth keeping, which no worker has been given yet, may go to a Claude worker ${polishedBrief(slides, folder)}.`;
+
+/** Which refinements of visual replies are on; `report`: the turn brings a worker's report back. */
+export interface VisualModes { slides?: boolean; polished?: boolean; report?: boolean; skillFolder?: string; appRead?: boolean }
+
+/**
+ * The per-turn visual note. With both refinements off it is GRAPHIC_REPLY_RULE, byte for byte; with one or both on it is the same
+ * sentences rewritten where they would disagree (slides: few words and the skill's style instead of free form), not a paragraph
+ * added at the end.
+ */
+export function visualReplyNote({ slides = false, polished = false, report = false, skillFolder, appRead = false }: VisualModes = {}): string {
+  return [
+    REPLY_LEAD,
+    slides ? SLIDES_CARRY : CARDS_CARRY,
+    ONE_OR_SEVERAL,
+    slides ? SLIDES_FORM : VISUAL_FREE_FORM,
+    visualTables("html_render cards"),
+    VISUAL_THEME,
+    ...(slides || polished ? [appRead ? methodsByAppRead(slides, polished) : skillFiles(skillFolder)] : []),
+    ...(polished ? [(report ? polishedReport : polishedAsk)(slides, skillFolder)] : []),
+    CHECK_CARD,
+    `A decision still ends with a <choices> block in text; ${VISUAL_CODE_IN_TEXT}`,
+  ].join(" ");
+}
+
+export const GRAPHIC_REPLY_RULE = visualReplyNote();
 
 /**
  * The same visual mode for a research-ticket report, always on for report work rather than following Chat's visual-replies
@@ -52,6 +99,27 @@ export const GRAPHIC_REPORT_RULE = [
   "A report card is one file drawn without scripts: inline <style> and SVG, images only as data: URLs.",
   `When html_preview is available, check each card with it as you draw it (file: the card's absolute path), then the whole report with report --preview. Outside the cards, ${VISUAL_CODE_IN_TEXT}`,
 ].join(" ");
+
+/**
+ * Ticket mode's note on each turn (user decision 2026-12-24): the bot files its reply in the reply itself, so filing costs
+ * no extra model turn. Few rules; reorganising is the app_tickets tool's.
+ */
+export function ticketNote(rows: readonly string[], picked: string | null, latest: string | null): string {
+  const belongs = picked === "new" ? "The user marked this message as a new ticket."
+    : picked ? `The user's composer says this message belongs to ${picked}.`
+      : latest ? `The composer expects this message to continue ${latest}; file it where it really belongs.` : "";
+  return [
+    "For this reply only: the user turned on ticket mode, so they can see what they are working on.",
+    "Answer as you usually would, then file the reply: make its very last line, which the user does not see,",
+    '<ticket id="T-07" state="open" conclusion="one sentence" open="what is unsolved | another"/>',
+    'A new matter is id="new" with title="a short title", and parent="T-07" when it grew out of that one; otherwise title= renames.',
+    "state is open (being worked on), waiting (on the user) or done (concluded). open= replaces the ticket's unsolved list: leave it out to keep it, open=\"\" when nothing is.",
+    "Work you hand to workers stays on its ticket: file the reply that brings their result under it.",
+    "To rename, renumber, merge, split or move tickets, use app_tickets when you have it.",
+    ...(belongs ? [belongs] : []),
+    ...(rows.length ? ["Tickets now:", ...rows] : ["There are no tickets yet."]),
+  ].join("\n");
+}
 
 /** `AppLanguage.promptName`: its name as bots are told it. */
 export const LANGUAGE_PROMPT_NAMES: Record<AppLanguage, string> = {

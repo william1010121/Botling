@@ -156,9 +156,16 @@ export class EventTap {
       this.pending.push(event);
       return;
     }
+    const botId = botOfEvent(event);
     for (let i = this.pending.length - 1; i >= 0; i -= 1) {
-      const other = snapshotKey(this.pending[i]);
-      if (other === null) break;
+      const queued = this.pending[i]!;
+      const other = snapshotKey(queued);
+      if (other === null) {
+        // Only a non-snapshot event on the same bot (or server-wide) is an ordering barrier for this bot's snapshot.
+        const queuedBot = botOfEvent(queued);
+        if (queuedBot === null || queuedBot === botId) break;
+        continue;
+      }
       if (other === key) {
         this.pending[i] = event;
         return;

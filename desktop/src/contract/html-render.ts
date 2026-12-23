@@ -14,10 +14,35 @@ export const HTML_COLUMN_WIDEST = 1000;
 export const HTML_RESERVED_HEIGHT_MIN = 80;
 export const HTML_RESERVED_HEIGHT_MAX = 2000;
 export const HTML_RENDER_COMPONENT = "botling-html-render";
-export const HTML_DOCUMENT_LIMIT = 256 * 1024;
-// A single local base64 document plus its RPC headers must fit a 256 KiB frame.
-export const CHAT_HTML_DOCUMENT_LIMIT = 128 * 1024;
-const CHAT_HTML_BASE64_LIMIT = 4 * Math.ceil(CHAT_HTML_DOCUMENT_LIMIT / 3);
+/** A finished chat document: author markup, embedded assets and Botling's own head. Data files are not in it. */
+export const CHAT_HTML_DOCUMENT_LIMIT = 2 * 1024 * 1024;
+// One part in base64 plus its RPC headers must fit a 256 KiB frame; a longer document crosses in parts (`chat.htmlRender`).
+export const HTML_PART_BYTES = 128 * 1024;
+export const HTML_PARTS_LIMIT = Math.ceil(CHAT_HTML_DOCUMENT_LIMIT / HTML_PART_BYTES);
+const HTML_PART_BASE64_LIMIT = 4 * Math.ceil(HTML_PART_BYTES / 3);
+/** Data files one page takes. */
+export const HTML_DATA_FILES_LIMIT = 16;
+/** A data file's name inside the page (`botling.text(name)`): no control characters and nothing an attribute would escape. */
+export const HTML_DATA_NAME = /^[\p{L}\p{N} ._()+@,=-]{1,128}$/u;
+/**
+ * Where the chat page fetches a card's data file from its own origin (`chat.htmlData`; CHAT_CSP allows this one path). The
+ * values go in the query: a name like `..` would be folded away in a path.
+ */
+export const HTML_DATA_PATH = "/html-data";
+
+/** The start of a document's list of data files; a document that holds it cannot be shown where the files are not. */
+export const DATA_MANIFEST = '<script type="application/json" data-botling-files>';
+export const htmlDataUrl = (botId: string, messageId: string, renderId: string, name: string) =>
+  `${HTML_DATA_PATH.slice(1)}?${new URLSearchParams({ bot: botId, message: messageId, render: renderId, name })}`;
+export function htmlDataTarget(url: URL): { botId: string; messageId: string; renderId: string; name: string } | null {
+  const [botId, messageId, renderId, name] = ["bot", "message", "render", "name"].map(key => url.searchParams.get(key));
+  return url.pathname === HTML_DATA_PATH && botId && messageId && renderId && name ? { botId, messageId, renderId, name } : null;
+}
+/** A card read that may work if asked again (the core was busy or away), unlike an answer that there is nothing to show. */
+export class TransientRead extends Error {}
+/** Wire error codes that will be the same next time; any other failure of a card read is worth asking again. */
+const DEFINITE_ERRORS = new Set(["bad_request", "unsupported_version", "forbidden", "not_found", "conflict"]);
+export const isPassingError = (code: string | undefined) => code === undefined || !DEFINITE_ERRORS.has(code);
 export const HTML_MAX_HEIGHT = 4096;
 export const HTML_RENDERS_PER_LINE = 8;
 export const HTML_INPUT_LIMIT = 48 * 1024;
@@ -32,6 +57,16 @@ export const HtmlRenderRef = z.strictObject({
   height: z.number().int().min(HTML_RESERVED_HEIGHT_MIN).max(HTML_RESERVED_HEIGHT_MAX).optional(),
 });
 export type HtmlRenderRef = z.infer<typeof HtmlRenderRef>;
+
+/** What a document too long for one frame is made of; every part of it carries the same three. */
+export interface HtmlSplit { parts: number; bytes: number; sha256: string }
+export function isHtmlSplit(value: unknown): value is HtmlSplit {
+  const split = value as HtmlSplit | null;
+  return !!split && typeof split === "object" && Object.keys(split).length === 3
+    && Number.isInteger(split.bytes) && split.bytes > HTML_PART_BYTES && split.bytes <= CHAT_HTML_DOCUMENT_LIMIT
+    && split.parts === Math.ceil(split.bytes / HTML_PART_BYTES)
+    && typeof split.sha256 === "string" && HTML_RENDER_ID.test(split.sha256);
+}
 
 /**
  * A card shown from a successful html_preview, only while its turn runs (core/bot/html-drafts.ts). `slot` names the card on the
@@ -81,21 +116,23 @@ export function offlinePolicy(policy: string): boolean {
  * charset and viewport `<meta>` tags. This places the policy before any author markup.
  */
 export function offlineDocument(bytes: Uint8Array): string | null {
-  if (!bytes.length || bytes.length > HTML_DOCUMENT_LIMIT) return null;
+  if (!bytes.length || bytes.length > CHAT_HTML_DOCUMENT_LIMIT) return null;
   let text: string;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return null; }
   const head = HEAD_POLICY.exec(text);
   return head && offlinePolicy(head[1]!) ? text : null;
 }
 
+/** One answer's base64: a whole small document, or one part of a long one. */
 export function isChatHtmlBase64(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= CHAT_HTML_BASE64_LIMIT
+  return typeof value === "string" && value.length > 0 && value.length <= HTML_PART_BASE64_LIMIT
     && value.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(value);
 }
 
 /**
  * The card (a component template; the chat wraps it with the `ccb` runtime, whose listener answers only its parent). Built with
- * the DOM only. `ccb.data` supplies the title, base64 document and whether Esc should close the enlarged view.
+ * the DOM only. `ccb.data` supplies the title, base64 document and whether Esc should close the enlarged view. A long document
+ * does not fit the card page's own size cap: `ccb.data.later` asks the chat page for it (`want-document` → `ccbDocument`).
  */
 // Insert the close shortcut inside enlarged documents, including saved documents without a keyboard listener.
 const escapeScript = "<script>addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.isComposing)"
@@ -117,7 +154,7 @@ const TEMPLATE = [
   "  const box = document.querySelector('.hr-box');",
   "  const data = (window.ccb && window.ccb.data) || {};",
   "  const title = typeof data.title === 'string' ? data.title.slice(0, 120) : '';",
-  "  const note = () => {",
+  "  const warning = (words) => {",
   "    const NS = 'http://www.w3.org/2000/svg';",
   "    const svg = document.createElementNS(NS, 'svg');",
   "    for (const [k, v] of [['viewBox', '0 0 16 16'], ['width', '14'], ['height', '14'], ['aria-hidden', 'true']]) svg.setAttribute(k, v);",
@@ -128,17 +165,22 @@ const TEMPLATE = [
   "    const p = document.createElement('p');",
   "    p.className = 'hr-note';",
   "    p.setAttribute('role', 'note');",
-  "    p.title = '無法載入這個視覺內容';",
+  "    p.title = words;",
   "    const name = document.createElement('span');",
   "    name.className = 'hr-title';",
-  "    name.textContent = title ? title + '：無法載入這個視覺內容' : '無法載入這個視覺內容';",
+  "    name.textContent = words;",
   "    p.append(svg, name);",
-  "    box.replaceChildren(p);",
+  "    return p;",
   "  };",
+  "  const note = () => {",
+  "    const words = '無法載入這個視覺內容';",
+  "    box.replaceChildren(warning(title ? title + '：' + words : words));",
+  "  };",
+  "  const show = (encoded) => {",
   "  let html = null;",
-  "  if (typeof data.html === 'string' && data.html) {",
+  "  if (typeof encoded === 'string' && encoded) {",
   "    try {",
-  "      const bin = atob(data.html);",
+  "      const bin = atob(encoded);",
   "      const bytes = new Uint8Array(bin.length);",
   "      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);",
   "      html = new TextDecoder('utf-8', { fatal: true }).decode(bytes);",
@@ -157,8 +199,20 @@ const TEMPLATE = [
   "  paint();",
   "  look.addEventListener('change', paint);",
   "  window.addEventListener('message', (event) => {",
+  // The chat page's answer about a data file, passed down; a file it cannot read is also said above the page.
+  "    const answer = event.source === parent ? event.data?.ccbFile : null;",
+  "    if (answer) {",
+  "      const error = typeof answer.error === 'string' ? answer.error : undefined;",
+  "      if (error && ![...box.querySelectorAll('.hr-note')].some((note) => note.title === error)) box.prepend(warning(error));",
+  "      frame.contentWindow?.postMessage({ type: 'botling-data', id: answer.id, blob: answer.blob, error }, '*');",
+  "      return;",
+  "    }",
   "    if (!frame.contentWindow || event.source !== frame.contentWindow || event.origin !== 'null') return;",
   "    const message = event.data;",
+  "    if (message?.type === 'botling-data-request' && typeof message.id === 'number' && typeof message.name === 'string') {",
+  "      parent.postMessage({ ccb: 'want-data', id: message.id, name: message.name }, '*');",
+  "      return;",
+  "    }",
   "    if (data.expanded && message?.type === 'botling-html-escape') {",
   "      parent.postMessage({ ccb: 'html-render-escape' }, '*');",
   "      return;",
@@ -180,6 +234,15 @@ const TEMPLATE = [
   "  }",
   "  frame.srcdoc = html;",
   "  box.replaceChildren(frame);",
+  "  };",
+  "  if (!data.later) { show(data.html); return; }",
+  "  let shown = false;",
+  "  window.addEventListener('message', (event) => {",
+  "    if (shown || event.source !== parent || typeof event.data?.ccbDocument !== 'string') return;",
+  "    shown = true;",
+  "    show(event.data.ccbDocument);",
+  "  });",
+  "  parent.postMessage({ ccb: 'want-document' }, '*');",
   "})();",
   "</script>",
 ].join("\n");

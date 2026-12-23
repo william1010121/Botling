@@ -27,6 +27,9 @@
     "QUOTE_USER_AGREED": { "sha": "f935a1c00c278182" },
     "QUOTE_USER_ALLOWED": { "sha": "087a99e15f5978c2" },
     "TIDY_LEAD": { "sha": "4855a3c76be88ce7" },
+    "WAIT_WAKE_LEAD": { "sha": "dc8031c5f9614bb9" },
+    "WORKER_COLD_LEAD": { "sha": "23c1f3850e9fd406" },
+    "WORKER_COLD_SENTENCE": { "sha": "29e38fc68ea91a09" },
     "WAKE_LEAD": { "sha": "bb660433215a3775" },
     "agentHandedAway": { "args": [["«title»","«nativeId»","«to»"]], "sha": "5c65a62bd9a34d20" },
     "agentHandedToYou": { "args": [["«from»","«engine»","«title»","«nativeId»","«host»","«statusFile»","«tagsHelp»"]], "sha": "ed4f6ea7060cda3d" },
@@ -134,6 +137,8 @@
     "userWroteToOther": { "args": [["«who»","«said»"]], "sha": "1d6a359e6babd436" },
     "waitAlert": { "args": [["«name»","«headline»","«command»"]], "sha": "a7f18c693c2d0df5" },
     "watchAlert": { "args": [["«name»","«failure»","«command»","«since»"]], "sha": "309e7621ea50fdcd" },
-    "workBelongsTo": { "args": [["«to»"]], "sha": "4049e0bb80bd5b01" }
+    "workBelongsTo": { "args": [["«to»"]], "sha": "4049e0bb80bd5b01" },
+    "workerWaitNote": { "args": [["«name»","«headline»","«command»","«tail»","«next»"]], "sha": "73e9f04a20a1a7b6" },
+    "workerColdNote": { "args": [["«wait»","«headline»","«command»","«tail»",{"id":"«id»","name":"«name»","group":"«group»","task":"«task»"},"«handover»"]], "sha": "adc6e23e09800a4b" }
   }
 }

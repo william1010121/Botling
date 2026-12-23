@@ -41,12 +41,12 @@
       "core/server|compare": 2
     },
     "file-size": {
-      "bytes|desktop/builtin-plugins/botling.tickets/src/store.ts": 45242,
+      "bytes|desktop/plugin-sdk/tickets/store.ts": 45242,
       "bytes|desktop/src/core/bot/workers.ts": 56188,
       "bytes|desktop/src/core/plugins/index.ts": 50103,
       "bytes|desktop/src/core/plugins/registry.ts": 46560,
       "bytes|desktop/src/core/worker-core/core.ts": 57865,
-      "lines|desktop/builtin-plugins/botling.tickets/src/store.ts": 902,
+      "lines|desktop/plugin-sdk/tickets/store.ts": 902,
       "lines|desktop/src/core/bot/workers.ts": 872,
       "lines|desktop/src/core/plugins/index.ts": 848,
       "lines|desktop/src/core/plugins/registry.ts": 836,
