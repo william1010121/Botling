@@ -10,6 +10,8 @@ export interface Work {
   stop: "ready" | "stopping" | "queued" | null;
   /** A reply is under way and has no words yet: said as "writing" to a screen reader. */
   writing: boolean;
+  /** A tap on its words opens or closes what it is about (null: nothing to open). */
+  open: boolean | null;
 }
 
 export interface WorkWords { stop: string; stopping: string; stopQueued: string; writing: string }
@@ -22,16 +24,19 @@ export class WorkPill {
   private readonly time = document.createTextNode("");
   private readonly said = document.createTextNode("");
   private readonly button: HTMLButtonElement;
+  private readonly text: HTMLButtonElement;
   readonly el: HTMLElement;
   private since = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private readonly words: WorkWords, private readonly now: () => number, onStop: () => void) {
+  constructor(private readonly words: WorkWords, private readonly now: () => number, onStop: () => void, onOpen: () => void) {
+    this.text = h("button", { class: "work-text", onclick: onOpen }, this.label);
+    this.text.addEventListener("pointerdown", (event) => event.preventDefault());
     this.button = h("button", { class: "work-stop", onclick: onStop }, svg(STOP_ICON, words.stop));
     // A tap does not take the focus from the composer (the keyboard stays up).
     this.button.addEventListener("pointerdown", (event) => event.preventDefault());
     // Not atomic (role=status is by default): a tick is read out as the time alone, not "writing", the step and the time again.
-    this.el = h("div", { class: "work", role: "status", "aria-atomic": "false" }, h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")), h("span", { class: "sr" }, this.said), h("span", { class: "work-text" }, this.label), h("span", { class: "work-time" }, this.time), this.button);
+    this.el = h("div", { class: "work", role: "status", "aria-atomic": "false" }, h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")), h("span", { class: "sr" }, this.said), this.text, h("span", { class: "work-time" }, this.time), this.button);
     this.el.hidden = true;
   }
 
@@ -51,6 +56,9 @@ export class WorkPill {
     const title = stopping ? words : this.words.stop;
     this.button.title = title;
     this.button.setAttribute("aria-label", title);
+    this.text.disabled = work.open === null;
+    if (work.open === null) this.text.removeAttribute("aria-expanded");
+    else this.text.setAttribute("aria-expanded", String(work.open));
     this.tickTime();
     if (tick && !this.timer) this.timer = setInterval(() => this.tickTime(), 1_000);
   }

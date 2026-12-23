@@ -401,6 +401,25 @@ summary::-webkit-details-marker { display: none; }
 /* Nothing to send yet: T3's dim circle. */
 .composer:has(.composer-input:placeholder-shown):not(:has(.shot)) > .send { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--muted); }
 
+/* Above the oldest line drawn: a row of one height, so what it says coming and going moves little. */
+.older { display: flex; justify-content: center; align-items: center; min-height: 28px; margin: 0; color: var(--faint); font-size: 13px; }
+.older .spin { width: 16px; height: 16px; }
+.older-retry { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; color: var(--muted); }
+.older-retry .icon { width: 15px; height: 15px; }
+/* Copy and quote: under a tapped message, and on each code block. */
+.line-actions { display: flex; gap: 4px; margin-top: 2px; }
+.line.role-user { display: flex; flex-direction: column; align-items: flex-end; }
+.line.role-user .line-actions { justify-content: flex-end; }
+.line .act { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; color: var(--muted); -webkit-user-select: none; user-select: none; }
+.line .act .icon { width: 16px; height: 16px; }
+.line .act.done { color: var(--text); }
+.code-wrap { position: relative; }
+.code-wrap > pre { padding-top: 34px; }
+.code-wrap > .act { position: absolute; top: 3px; right: 3px; background: var(--code); }
+.composer > .quote-sel { width: 30px; height: 30px; margin: 5px 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--text); background: var(--selected); }
+.composer > .quote-sel[hidden] { display: none; }
+.composer > .quote-sel .icon { width: 16px; height: 16px; }
+
 /* A message of this device on its way: a line of its own with a small state under it. */
 .line.role-user.pending, .line.role-user.sent-line { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .line.pending .bubble { opacity: .7; }
@@ -604,6 +623,8 @@ summary::-webkit-details-marker { display: none; }
 .bot-switch:disabled > :not(.set-label), .bot-switch:disabled .set-label { opacity: .45; }
 
 /* ---------- Pinned widgets (widgets.ts): the head's last button, and a layer over the chat, which stays as it was ---------- */
+.next-bot { width: 44px; height: 44px; border-radius: 50%; background: var(--ask-bg); color: var(--ask); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.next-bot .icon { width: 18px; height: 18px; }
 .widgets-btn { position: relative; width: 44px; height: 44px; border-radius: 50%; background: var(--chip); border: 1px solid var(--composer-line); display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .widgets-btn.on { background: var(--selected); border-color: var(--strong-line); }
 .widgets-dot { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); border: 1.5px solid var(--chip); box-sizing: content-box; }
@@ -642,5 +663,58 @@ summary::-webkit-details-marker { display: none; }
   .chat-open > .top:has(.widgets-btn) { gap: 6px; padding-left: 10px; padding-right: 10px; }
   .chat-open > .top:has(.widgets-btn) .pill.wait { padding: 0 10px; }
 }
+/* A phone's head with the waiting pill, » and the widgets at once: smaller shapes, each still 44 px to tap, and tighter
+   gaps, so the name keeps some of its characters. */
+@media (max-width: 430px) {
+  .top:has(.pill.wait):has(.next-bot):has(.widgets-btn) { gap: 6px; padding-left: 10px; padding-right: 10px; }
+  .top:has(.pill.wait):has(.next-bot):has(.widgets-btn) :is(.back, .next-bot, .widgets-btn) { position: relative; width: 36px; height: 36px; }
+  .top:has(.pill.wait):has(.next-bot):has(.widgets-btn) .pill.wait { position: relative; height: 36px; padding: 0 10px; }
+  .top:has(.pill.wait):has(.next-bot):has(.widgets-btn) :is(.back, .next-bot, .widgets-btn, .pill.wait)::after { content: ""; position: absolute; inset: -5px; }
+  .top:has(.pill.wait):has(.next-bot):has(.widgets-btn) .widgets-dot { top: 5px; right: 5px; }
+  .top:has(.pill.wait):has(.next-bot):has(.widgets-btn) .chat-who { gap: 5px; }
+  .top:has(.pill.wait):has(.next-bot):has(.widgets-btn) .chat-who .avatar { width: 22px; height: 22px; }
+}
 @media (min-width: 900px) { .widgets { padding: 14px 24px 18px; } }
 @media (prefers-reduced-motion: reduce) { .widget-refresh.spinning .icon { animation: none; } }
+
+/* The steps of a reply or a worker (worklog.ts), as the computer's chat lists them: a faint line that opens in place into
+   one line per step. The box has its own bounded scroll, so steps coming in move nothing around it. */
+.log { display: flex; flex-direction: column; align-self: stretch; min-width: 0; }
+.log-head { display: flex; align-items: center; gap: 6px; min-height: 28px; min-width: 0; color: var(--faint); font-size: 13px; }
+.log-head > .icon { width: 12px; height: 12px; flex: none; transition: transform .15s; }
+.log.open > .log-head > .icon { transform: rotate(90deg); }
+.log-lead, .log-tail { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.log-lead:empty, .log-tail:empty { display: none; }
+.log-lead .icon { width: 13px; height: 13px; }
+.log-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-head.running .log-label { color: var(--muted); }
+.log-meta { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; font-size: 12px; }
+.log-meta .icon { width: 13px; height: 13px; }
+.log-head.running .log-lead:empty { display: inline-flex; }
+.log-head.running .log-lead:empty::before, .log-mark.running, .log-note .spinner { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--blue); animation: spin .8s linear infinite; display: inline-block; flex: none; }
+.log-body { display: flex; flex-direction: column; gap: 8px; margin: 2px 0 6px 5px; padding-left: 12px; border-left: 1px solid var(--line); min-width: 0; }
+.log-body[hidden] { display: none; }
+.log-box { display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; min-width: 0; }
+.log-box > * { flex: none; }
+.log-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 26px; padding: 3px 0; color: var(--muted); font: 12px/18px ui-monospace, "SF Mono", Menlo, monospace; text-align: left; }
+.log-row.text, .log-row.message { font: 13px/19px inherit; font-family: inherit; }
+.log-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-row.text .log-title, .log-row.message .log-title { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.log-row.message { padding-left: 8px; border-left: 2px solid var(--line); }
+.log-row.all .log-title { white-space: pre-wrap; overflow-wrap: anywhere; display: block; }
+.log-row.failed { color: var(--error); }
+.log-mark { width: 10px; flex: none; text-align: center; }
+.log-mark.done::before { content: "•"; color: var(--green); }
+.log-mark.failed::before { content: "✕"; color: var(--error); }
+.log-more { align-self: center; width: 44px; height: 28px; display: inline-flex; align-items: center; justify-content: center; color: var(--faint); }
+.log-more .icon { width: 16px; height: 16px; }
+.log-note { display: flex; justify-content: center; margin: 4px 0; color: var(--faint); font-size: 12px; }
+.log-retry { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; color: var(--muted); font-size: 12px; }
+.log-retry .icon { width: 14px; height: 14px; }
+.log-report { font-size: calc(14px * var(--chat-scale, 1)); line-height: 1.5; color: var(--text); overflow-wrap: anywhere; max-height: 50vh; overflow-y: auto; }
+.line > .log { margin-bottom: 4px; }
+.crew > summary { display: flex; align-items: center; gap: 6px; min-height: 32px; color: var(--faint); font-size: 13px; cursor: pointer; }
+.crew > summary .icon { width: 12px; height: 12px; }
+.crew[open] > summary .icon { transform: rotate(90deg); }
+button.work-text { font: inherit; white-space: nowrap; }
+button.work-text:disabled { color: inherit; }

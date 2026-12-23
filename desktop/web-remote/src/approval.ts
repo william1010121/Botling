@@ -23,7 +23,7 @@ export function visible(text: string): Node[] {
 
 const WORDS = {
   zh: {
-    asking: "等你批准", answered: "已回答", worker: (name: string) => ["worker「", name, "」"], subagent: (name: string) => ["subagent「", name, "」"],
+    asking: "等你批准", answered: "已回答", over: "已不在等待回答", worker: (name: string) => ["worker「", name, "」"], subagent: (name: string) => ["subagent「", name, "」"],
     wants: "想執行", blocked: "被 auto mode 擋下", deny: "拒絕", myself: "我自己執行", once: "允許一次",
     always: { "Always allow this command": "永遠允許這個指令", "Always allow editing this file": "永遠允許編輯這個檔案", "Always allow this site": "永遠允許這個網站" } as Record<string, string>,
     alwaysTool: (tool: string) => `永遠允許 ${tool}`, fromNow: (name: string) => `之後 ${name} 都自動允許`,
@@ -31,7 +31,7 @@ const WORDS = {
     notShown: "這裡看不到它要做的全部內容：請在電腦上回答",
   },
   en: {
-    asking: "Waiting for approval", answered: "Answered", worker: (name: string) => ["Worker “", name, "”"], subagent: (name: string) => ["Subagent “", name, "”"],
+    asking: "Waiting for approval", answered: "Answered", over: "No longer waiting", worker: (name: string) => ["Worker “", name, "”"], subagent: (name: string) => ["Subagent “", name, "”"],
     wants: "wants to run", blocked: "blocked by auto mode", deny: "Don't allow", myself: "I'll run it myself", once: "Allow once",
     always: {} as Record<string, string>, alwaysTool: (tool: string) => `Always allow ${tool}`, fromNow: (name: string) => `For ${name}, from now on`,
     sending: "Sending…", sent: (label: string) => `Sent · ${label}`, unconfirmed: "Sent, not confirmed yet", offline: "Offline: answer once connected",
@@ -63,6 +63,10 @@ export interface ApprovalCardState {
   /** How the card was closed, as the host reads it. */
   chosen: number | null;
   closed: string | null;
+  /** Said under a card that is not answerable here and that nobody answered. */
+  elsewhere?: string;
+  /** Not answerable here, and the host no longer has it waiting. */
+  over?: boolean;
   pick(index: number): void;
 }
 
@@ -79,6 +83,7 @@ function label(card: RemoteApproval, index: number, state: ApprovalCardState): s
 export function approvalView(card: RemoteApproval, state: ApprovalCardState): HTMLElement {
   const words = WORDS[state.zh ? "zh" : "en"];
   const open = state.open && state.sent === null;
+  const unanswered = !open && state.elsewhere !== undefined && state.sent === null && state.chosen === null && state.closed === null;
   const off = !state.live || state.busy || state.unconfirmed;
   const button = (index: number, cls: string): HTMLButtonElement => {
     const entry = card.buttons[index]!;
@@ -107,13 +112,15 @@ export function approvalView(card: RemoteApproval, state: ApprovalCardState): HT
     if (always.length) body.push(h("div", { class: "approval-always" }, ...always.map((index) => button(index, "always"))));
     const note = state.busy ? words.sending : state.unconfirmed ? words.unconfirmed : state.live ? null : words.offline;
     if (note) body.push(h("div", { class: "approval-state" }, note));
-  } else {
+  } else if (unanswered && !state.over) {
+    body.push(h("div", { class: "elsewhere" }, state.elsewhere!));
+  } else if (!unanswered) {
     const picked = state.sent ?? state.chosen;
     const said = picked !== null && card.buttons[picked] ? label(card, picked, state) : state.closed;
     body.push(h("div", { class: "sent" }, svg(ICONS.check, words.answered), ...(state.sent !== null && said ? [words.sent(said)] : visible(said ?? words.answered))));
   }
   return h("div", { class: `ic approval${open ? " open" : ""}` },
-    h("div", { class: "ic-head" }, h("span", { class: "ico" }, svg(ICONS.shield, words.asking)), h("span", {}, open ? words.asking : words.answered),
+    h("div", { class: "ic-head" }, h("span", { class: "ico" }, svg(ICONS.shield, words.asking)), h("span", {}, unanswered && state.over ? words.over : open || unanswered ? words.asking : words.answered),
       h("span", { class: "spacer" }), h("span", { class: "state" }, ...visible(card.tool))),
     h("div", { class: "ic-body" }, ...body));
 }

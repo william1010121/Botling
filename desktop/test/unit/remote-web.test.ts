@@ -25,6 +25,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RemoteApp, type AppDeps, type RemoteChat } from "../../web-remote/src/app";
+import { lastBefore, Past } from "../../web-remote/src/history";
 import { inline } from "../../web-remote/src/markdown";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
 import { HostConnection as LiveConnection, type ConnState } from "../../web-remote/src/client";
@@ -35,6 +36,8 @@ interface Sent { op: string; args: Record<string, unknown>; answer: (result: Cal
 /** A host connection the test answers by hand (or by `auto`). */
 class ScriptedHost {
   connState: "live" | "connecting" | "offline" | "revoked" = "live";
+  /** The host advertises `chat.older`. */
+  history = false;
   sent: Sent[] = [];
   options!: HostConnectionOptions;
   auto: (op: string, args: Record<string, unknown>) => CallResult | null = () => null;
@@ -2024,7 +2027,7 @@ describe("remote v1 page: charts (html_render)", () => {
     expect(card(root, A).querySelector(".render-note")!.textContent).toMatch(/computer|電腦/);
     expect(card(root, A).querySelector("button")).toBeNull();
     FakeObserver.near(card(root, B));
-    await answerLast(host(), { ok: false, error: { code: "busy", message: "" } });
+    await answerLast(host(), { ok: false, error: { code: "unavailable", message: "" } });
     const retry = card(root, B).querySelector<HTMLButtonElement>(".render-retry")!;
     expect(retry.getAttribute("aria-label")).toBeTruthy();
     expect(retry.querySelector("svg")).not.toBeNull();
@@ -2033,6 +2036,64 @@ describe("remote v1 page: charts (html_render)", () => {
     expect(host().ops("render.get").map((call) => call.args.id)).toEqual([A, B, B]);
     await answerLast(host(), { ok: true, result: { botId: "B1", id: B, html: DOC } });
     expect(card(root, B).querySelector("iframe")!.style.height).toBe("240px");
+  });
+
+  it("reads at most two charts at once, the nearest to the screen next, and tries a busy answer again", async () => {
+    const ids = ["1", "2", "3", "4", "5"].map((c) => c.repeat(64));
+    const line = { id: "r1", role: "bot", text: "", time: "", state: "done", cut: false, renders: ids.map((id) => ({ id, title: "Chart", height: 100 })) };
+    const { root, host } = await open([line]);
+    // The chat's visible part is 0..600; where each chart's card is.
+    const tops = [-500, -350, -200, 1100, 100];
+    root.querySelector<HTMLElement>(".main")!.getBoundingClientRect = () => ({ top: 0, bottom: 600 }) as DOMRect;
+    ids.forEach((id, i) => { card(root, id).getBoundingClientRect = () => ({ top: tops[i]!, bottom: tops[i]! + 100 }) as DOMRect; });
+    for (const id of ids) FakeObserver.near(card(root, id));
+    const asked = () => host().ops("render.get").map((call) => call.args.id);
+    const answer = async (n: number, result: CallResult) => { host().ops("render.get")[n]!.answer(result); await flush(); await flush(); };
+    const drawn = (id: string): CallResult => ({ ok: true, result: { botId: "B1", id, html: DOC } });
+    expect(asked()).toEqual([ids[0], ids[1]]);
+    await answer(0, drawn(ids[0]!));
+    expect(asked()).toEqual([ids[0], ids[1], ids[4]]);
+    await answer(1, drawn(ids[1]!));
+    expect(asked()).toEqual([ids[0], ids[1], ids[4], ids[2]]);
+    await answer(2, { ok: false, error: { code: "busy", message: "" } });
+    await vi.waitFor(() => expect(asked()).toEqual([ids[0], ids[1], ids[4], ids[2], ids[4]]), { timeout: 5_000 });
+    expect(card(root, ids[4]!).querySelector(".render-note")).toBeNull();
+    await answer(4, drawn(ids[4]!));
+    expect(card(root, ids[4]!).querySelector("iframe")).not.toBeNull();
+    expect(asked().at(-1)).toBe(ids[3]);
+  });
+
+  const charts = (count: number) => ({ id: "r1", role: "bot", text: "", time: "", state: "done", cut: false,
+    renders: Array.from({ length: count }, (_, i) => ({ id: String(i + 1).repeat(64), title: "Chart", height: 100 })) });
+
+  it("does not read a chart still waiting when its chat was closed", async () => {
+    const line = charts(4);
+    const { app, root, host } = await open([line]);
+    for (const { id } of line.renders) FakeObserver.near(card(root, id));
+    expect(host().ops("render.get")).toHaveLength(2);
+    app.closeChat();
+    for (const call of host().ops("render.get")) call.answer({ ok: true, result: { botId: "B1", id: call.args.id, html: DOC } });
+    await flush();
+    await flush();
+    expect(host().ops("render.get")).toHaveLength(2);
+  });
+
+  it("counts the reads out per computer: one computer's unanswered charts do not hold another's", async () => {
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    const line = charts(3);
+    const h2: Pairing = { ...pairing, hostId: "H2", hostName: "Laptop", room: "q".repeat(43) };
+    const { app, root, hosts } = mount(undefined, { pairings: [pairing, h2], auto: () => (op) => op === "chat.read"
+      ? { ok: true, result: { botId: "B1", more: false, running: null, lines: [line] } } : op === "render.get" ? null : defaultAuto(op) });
+    const near = async (hostId: string) => {
+      app.selectHost(hostId);
+      app.openChat("B1");
+      await flush();
+      for (const { id } of line.renders) FakeObserver.near(card(root, id));
+    };
+    await near("H1");
+    expect(hosts.get("H1")!.ops("render.get")).toHaveLength(2);
+    await near("H2");
+    expect(hosts.get("H2")!.ops("render.get")).toHaveLength(2);
   });
 
   it("puts a chart frame in the page only once it is sandboxed (its sandbox set before its src and before it is inserted)", async () => {
@@ -2967,5 +3028,558 @@ describe("remote v1 page: where a chat opens, and marking it read", () => {
       expect(main.scrollTop).toBe(300);
       expect(page.marks()).toHaveLength(0);
     } finally { HTMLElement.prototype.getBoundingClientRect = rect; }
+  });
+});
+
+describe("remote v1 page: older lines, copy and quote", () => {
+  const said = (i: number) => ({ id: `n${i}`, role: i % 2 ? "bot" : "user", text: `words ${i}`, time: "", state: "done", cut: false });
+  const run = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => said(from + i));
+  const settle = async () => { await later(220); await flush(); await flush(); };
+  const drawn = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(".chat [data-line], [data-line]")].map((el) => el.dataset.line!);
+
+  /** Opens B1, whose read gives lines `n<total-10>` on; `older` answers `chat.older` (null: the host is an old one). */
+  async function opened(total: number, older: ((args: Record<string, unknown>) => CallResult) | null) {
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "chat.read"
+      ? { ok: true, result: { botId: "B1", more: true, from: `n${total - 10}`, running: null, lines: run(total - 10, total) } }
+      : op === "chat.older" && older ? older(args) : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    if (older) page.host().history = true;
+    await flush();
+    page.app.openChat("B1");
+    await flush();
+    const main = scrollBox(page.root, 5000, 600);
+    const top = async () => { main.scrollTop = 0; main.dispatchEvent(new Event("scroll")); await settle(); };
+    return { ...page, main, top };
+  }
+  const pageOf = (args: Record<string, unknown>): CallResult => {
+    const end = Number(String(args.before).slice(1)), start = Math.max(0, end - (args.limit as number));
+    return { ok: true, result: { lines: run(start, end), more: start > 0 } };
+  };
+
+  it("reads page by page back to the chat's start, each line once, with at most 300 in the page and nothing above the first", async () => {
+    const { root, host, top } = await opened(500, pageOf);
+    for (let i = 0; i < 30 && drawn(root)[0] !== "n0"; i++) await top();
+    expect(drawn(root)[0]).toBe("n0");
+    expect(drawn(root)).toEqual(run(0, drawn(root).length).map((line) => line.id));
+    expect(drawn(root).length).toBeLessThanOrEqual(300);
+    await top();
+    expect(root.querySelector(".older, .more")).toBeNull();
+    const befores = host().ops("chat.older").map((sent) => sent.args.before);
+    expect(new Set(befores).size).toBe(befores.length);
+  });
+
+  it("reads the charts of older lines two at a time, each naming the line after it", async () => {
+    const charted = (args: Record<string, unknown>): CallResult => ({ ok: true, result: { more: false,
+      lines: run(0, Number(String(args.before).slice(1))).map((line, i) => ({ ...line, role: "bot", renders: [{ id: `c${i}`, title: "c", height: null }] })) } });
+    const { host, top } = await opened(15, charted);
+    await top();
+    const asked = () => host().ops("render.get");
+    expect(asked()).toHaveLength(2);
+    for (let i = 0; i < asked().length; i++) { asked()[i]!.answer({ ok: true, result: { botId: "B1", id: String(asked()[i]!.args.id), html: "<style></style>" } }); await flush(); }
+    expect(asked()).toHaveLength(5);
+    expect(asked().map((sent) => sent.args.before).sort()).toEqual(["n1", "n2", "n3", "n4", "n5"]);
+    expect(asked().map((sent) => sent.args.before)).toEqual(asked().map((sent) => `n${Number(String(sent.args.id).slice(1)) + 1}`));
+  });
+
+  it("asks an old agent nothing and says the older lines are on the computer", async () => {
+    const { root, host, top } = await opened(500, null);
+    await top();
+    expect(host().ops("chat.older")).toHaveLength(0);
+    expect(root.querySelector(".more")).not.toBeNull();
+  });
+
+  it("keeps what is shown when a page fails, and reads it on the retry button only", async () => {
+    let fail = true;
+    const { root, host, top } = await opened(100, (args) => fail ? { ok: false, error: { code: "timeout", message: "" } } : pageOf(args));
+    await top();
+    await top();
+    expect(host().ops("chat.older")).toHaveLength(1);
+    expect(drawn(root)).toEqual(run(90, 100).map((line) => line.id));
+    fail = false;
+    root.querySelector<HTMLButtonElement>(".older-retry")!.click();
+    await settle();
+    expect(drawn(root).slice(-10)).toEqual(run(90, 100).map((line) => line.id));
+    expect(drawn(root).length).toBeGreaterThan(10);
+  });
+
+  it("keeps naming the line after a chart's line once the chat is left, for a busy chart asked again", () => {
+    let now: { before?: string } = {};
+    const before = lastBefore(() => now);
+    expect(before()).toEqual({});
+    now = { before: "n5" };
+    expect(before()).toEqual({ before: "n5" });
+    now = {};
+    expect(before()).toEqual({ before: "n5" });
+  });
+
+  it("keeps a page that came in front while it read back to close a gap", async () => {
+    const past = new Past("k");
+    const prev = { botId: "B1", more: true, from: "n90", running: null, lines: run(90, 100) };
+    const next = { botId: "B1", more: true, from: "n200", running: null, lines: run(200, 210) };
+    past.add(prev, "n90", { lines: run(50, 90), more: true });
+    expect(past.slide(prev, next, false)).toBe(false);
+    let added = false;
+    await past.bridge(prev, next, async (before) => {
+      if (!added) { added = true; expect(past.add(prev, "n50", { lines: run(0, 50), more: false })).toBe(true); }
+      const end = Number(before.slice(1));
+      return { lines: run(Math.max(0, end - 40), end), more: true };
+    });
+    expect([past.lines[0]!.id, past.lines.length]).toEqual(["n0", 200]);
+    expect(past.more(next)).toBe(false);
+  });
+
+  it("puts the buttons on a tapped message's own element and takes them off it, and says a copied long one was shortened", async () => {
+    const written: string[] = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { written.push(text); } } });
+    const lines = [said(0), { ...said(1), cut: true }];
+    const { app, root } = mount(new MemoryKeyValue(), { auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, from: "n0", running: null, lines } } : defaultAuto(op) });
+    await flush();
+    app.openChat("B1");
+    await flush();
+    const line = root.querySelector<HTMLElement>('[data-line="n1"]')!;
+    const bubble = line.querySelector<HTMLElement>(".bubble")!;
+    bubble.click();
+    expect(root.querySelector('[data-line="n1"]')).toBe(line);
+    line.querySelector<HTMLButtonElement>('.line-actions button[data-act="copy"]')!.click();
+    await flush();
+    expect(written[0]!.startsWith("words 1\n")).toBe(true);
+    expect(written[0]!.length).toBeGreaterThan("words 1\n".length);
+    bubble.click();
+    expect(root.querySelector(".line-actions")).toBeNull();
+    expect(line.querySelector(".bubble")).toBe(bubble);
+  });
+
+  it("keeps a waiting question answerable after paging back to it", async () => {
+    const choices = [{ label: "Fast", detail: null, recommended: false }];
+    const waiting = [{ botId: "B1", messageId: "n51", text: "Which?", question: "Which?", at: null, answerable: true, choices }];
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => {
+      if (op === "bots.list") return { ok: true, result: { bots: [bot("B1", "alpha")], waiting } };
+      if (op === "chat.read") return { ok: true, result: { botId: "B1", more: true, from: "n90", running: null, lines: run(90, 100) } };
+      if (op === "chat.older") {
+        const end = Number(String(args.before).slice(1)), start = Math.max(0, end - 40);
+        return { ok: true, result: { lines: run(start, end).map((line) => line.id === "n51" ? { ...line, choices, chosen: null, answerable: false, elsewhere: true } : line), more: start > 0 } };
+      }
+      return defaultAuto(op);
+    };
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    page.host().history = true;
+    await flush();
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    page.app.openChat("B1");
+    await flush();
+    const main = scrollBox(page.root, 5000, 600);
+    const usable = () => page.root.querySelectorAll('[data-line="n51"] .choices button:not([disabled])').length;
+    expect(usable()).toBe(1);
+    main.scrollTop = 0; main.dispatchEvent(new Event("scroll")); await settle();
+    expect(page.host().ops("chat.older").length).toBeGreaterThan(0);
+    expect(page.root.querySelectorAll('[data-line="n51"]')).toHaveLength(1);
+    expect(drawn(page.root).indexOf("n51")).toBe(drawn(page.root).indexOf("n50") + 1);
+    expect(usable()).toBe(1);
+  });
+
+  it("does not say a question read only further back was answered", async () => {
+    const question = { id: "q", role: "bot", text: "Which?", time: "", state: "done", cut: false, choices: [{ label: "A", detail: null, recommended: false }], chosen: null, answerable: false, elsewhere: true };
+    const approval = { id: "ap", role: "bot", text: "Run?", time: "", state: "done", cut: false, answerable: false, elsewhere: true, chosen: null,
+      approval: { tool: "Bash", command: "ls", note: null, asker: null, blocked: false, hash: "h", buttons: [{ label: "Allow", action: "allowOnce", detail: null }] } };
+    const { app, root } = mount(new MemoryKeyValue(), { auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, from: "q", running: null, lines: [question, approval] } } : defaultAuto(op) });
+    await flush();
+    app.openChat("B1");
+    await flush();
+    for (const id of ["q", "ap"]) {
+      const card = root.querySelector(`[data-line="${id}"]`)!;
+      expect(card.querySelector(".ic-head")!.textContent, id).not.toMatch(/Answered|已回答/);
+      expect(card.querySelector(".elsewhere"), id).not.toBeNull();
+      expect(card.querySelector(".sent, .answered, .faded"), id).toBeNull();
+    }
+  });
+
+  it("copies a message and a code block, and quotes a reply into the composer", async () => {
+    const written: string[] = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { written.push(text); } } });
+    const reply = { id: "r1", role: "bot", text: "First\n\n```\nnpm run build\n```", time: "", state: "done", cut: false };
+    const { app, root } = mount(new MemoryKeyValue(), { auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, from: "r1", running: null, lines: [reply] } } : defaultAuto(op) });
+    await flush();
+    app.openChat("B1");
+    await flush();
+    expect(root.querySelector(".line-actions")).toBeNull();
+    root.querySelector<HTMLButtonElement>('.code-wrap button[data-act="code"]')!.click();
+    await flush();
+    expect(written).toEqual(["npm run build"]);
+    const tap = () => root.querySelector<HTMLElement>('[data-line="r1"] .bubble')!.click();
+    tap();
+    root.querySelector<HTMLButtonElement>('.line-actions button[data-act="copy"]')!.click();
+    await flush();
+    expect(written.at(-1)).toBe(reply.text);
+    const input = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
+    input.value = "my words";
+    root.querySelector<HTMLButtonElement>('.line-actions button[data-act="quote"]')!.click();
+    expect(input.value.startsWith("my words\n\n> First\n")).toBe(true);
+    expect(input.value).toContain("> npm run build");
+    expect(root.querySelector(".line-actions")).toBeNull();
+  });
+});
+
+describe("remote v1 page: a reply's and a worker's steps", () => {
+  const reply = { id: "r1", role: "bot", text: "Done.", time: "", state: "done", cut: false, work: 2 };
+  const steps = [{ id: "a", kind: "tool", title: "Read notes.md", state: "done" }, { id: "b", kind: "tool", title: "Run tests", state: "failed" }];
+  const worker = { id: "w1", title: "Tally", status: "completed", startedAt: 1, endedAt: 2, waiting: null, engine: "claude", step: null };
+
+  async function opened(work: boolean, read: (args: Record<string, unknown>) => CallResult) {
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [{ ...bot("B1", "alpha"), workers: [worker] }], waiting: [] } }
+      : op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines: [reply] } }
+      : op === "work.read" ? read(args) : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    (page.host() as unknown as { work: boolean }).work = work;
+    page.host().options.onState?.("live");
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    page.app.openChat("B1");
+    await flush();
+    return page;
+  }
+  const answer = (over: Record<string, unknown> = {}): CallResult => ({ ok: true, result: { botId: "B1", steps, more: false, running: false, ...over } });
+  const press = async (root: HTMLElement, selector: string) => { root.querySelector<HTMLElement>(selector)!.click(); await flush(); await flush(); };
+
+  it("reads nothing until a list is opened, then lists the steps in place and closes again", async () => {
+    const { root, host } = await opened(true, () => answer());
+    expect(host().ops("work.read")).toHaveLength(0);
+    await press(root, '[data-line="r1"] .log-head');
+    expect(host().ops("work.read").map((sent) => sent.args)).toEqual([{ botId: "B1", messageId: "r1" }]);
+    expect([...root.querySelectorAll('[data-line="r1"] .log-title')].map((el) => el.textContent)).toEqual(["Read notes.md", "Run tests"]);
+    await press(root, '[data-line="r1"] .log-head');
+    expect(root.querySelector<HTMLElement>('[data-line="r1"] .log-body')!.hidden).toBe(true);
+    expect(host().ops("work.read")).toHaveLength(1);
+  });
+
+  it("opens a worker's steps and report", async () => {
+    const { root, host } = await opened(true, (args) => answer(args.workerId ? { task: "Add them up", report: "All **added**." } : {}));
+    await press(root, ".crew > summary");
+    await press(root, ".crew .log-head");
+    expect(host().ops("work.read").at(-1)!.args).toEqual({ botId: "B1", workerId: "w1" });
+    expect(root.querySelector(".crew .log-report")!.textContent).toBe("All added.");
+    expect(root.querySelector(".crew .log-row.message")!.textContent).toBe("Add them up");
+  });
+
+  it("keeps a retry row when the steps cannot be read, and loads earlier ones on request", async () => {
+    let fail = true;
+    const { root, host } = await opened(true, (args) => fail ? { ok: false, error: { code: "timeout", message: "" } }
+      : args.step ? answer({ steps: [{ id: "z", kind: "tool", title: "First", state: "done" }] }) : answer({ more: true }));
+    await press(root, '[data-line="r1"] .log-head');
+    fail = false;
+    await press(root, ".log-retry");
+    await press(root, ".log-more");
+    expect(host().ops("work.read").at(-1)!.args).toEqual({ botId: "B1", messageId: "r1", step: "a" });
+    expect([...root.querySelectorAll('[data-line="r1"] .log-title')].map((el) => el.textContent)).toEqual(["First", "Read notes.md", "Run tests"]);
+    expect(root.querySelector(".log-more")).toBeNull();
+  });
+
+  it("offers nothing on an older agent", async () => {
+    const { root, host } = await opened(false, () => answer());
+    expect(root.querySelector(".log, .crew")).toBeNull();
+    expect(host().ops("work.read")).toHaveLength(0);
+  });
+});
+
+describe("remote v1 page: lists of steps while the page is read again", () => {
+  const reply = { id: "r1", role: "bot", text: "Done.", time: "", state: "done", cut: false, work: 2 };
+  const steps = [{ id: "a", kind: "tool", title: "Read notes.md", state: "done" }, { id: "b", kind: "tool", title: "Run tests", state: "done" }];
+  const worker = { id: "w1", title: "Tally", status: "running", startedAt: 1, endedAt: null, waiting: null, engine: "claude", step: null };
+
+  async function opened(lines: unknown[], running: unknown = null, over: Record<string, unknown> = {}) {
+    const clock = { now: 100_000 };
+    const auto = (op: string): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [{ ...bot("B1", "alpha"), workers: [worker] }], waiting: [] } }
+      : op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running, lines } }
+      : op === "work.read" ? { ok: true, result: { botId: "B1", steps, more: false, running: running !== null, ...over } } : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto, now: () => clock.now });
+    (page.host() as unknown as { work: boolean }).work = true;
+    page.host().options.onState?.("live");
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    page.app.openChat("B1");
+    await flush();
+    return { ...page, clock };
+  }
+  const press = async (root: HTMLElement, selector: string) => { root.querySelector<HTMLElement>(selector)!.click(); await flush(); await flush(); };
+
+  it("a finished reply's list opened while offline loads once connected", async () => {
+    const { root, host } = await opened([reply]);
+    host().options.onState?.("connecting");
+    (host() as unknown as { state: string }).state = "connecting";
+    await press(root, '[data-line="r1"] .log-head');
+    expect(root.querySelector('[data-line="r1"] .log-note')).not.toBeNull();
+    (host() as unknown as { state: string }).state = "live";
+    host().options.onState?.("live");
+    await later(3_400); await flush();
+    expect(root.querySelectorAll('[data-line="r1"] .log-row')).toHaveLength(2);
+  }, 15_000);
+
+  it("a step opened to read it all stays open when a running list is read again", async () => {
+    const { root, host } = await opened([{ ...reply, state: "streaming" }], { turnId: "T", replyId: "r1", steps: ["x"] });
+    await press(root, '[data-line="r1"] .log-head');
+    root.querySelector<HTMLElement>('[data-step="a"]')!.click();
+    expect(root.querySelector('[data-step="a"]')!.classList.contains("all")).toBe(true);
+    const reads = host().ops("work.read").length;
+    await later(3_400); await flush();
+    expect(host().ops("work.read").length).toBeGreaterThan(reads);
+    expect(root.querySelector('[data-step="a"]')!.classList.contains("all")).toBe(true);
+  }, 15_000);
+
+  it("a running worker's elapsed time in the chat's list moves on", async () => {
+    const { app, root, clock } = await opened([reply]);
+    const time = () => root.querySelector(".crew .elapsed")!.textContent;
+    const before = time();
+    clock.now += 600_000;
+    await app.loadHost(app.hosts.get("H1")!);
+    await app.readChat();
+    await flush();
+    expect(time()).not.toBe(before);
+  });
+
+  it("a worker list under a closed workers fold is not read", async () => {
+    const { root, host } = await opened([reply], null, { running: true });
+    await press(root, ".crew > summary");
+    await press(root, ".crew .log-head");
+    const fold = root.querySelector<HTMLDetailsElement>(".crew")!;
+    root.querySelector<HTMLElement>(".crew > summary")!.click();
+    await flush();
+    expect(fold.open).toBe(false);
+    const reads = host().ops("work.read").length;
+    await later(3_400); await flush();
+    expect(host().ops("work.read").length).toBe(reads);
+  }, 15_000);
+
+  it("an expired approval read further back is not said to wait", async () => {
+    const approval = { id: "ap", role: "bot", text: "Run?", time: "", state: "done", cut: false, answerable: false, elsewhere: true, chosen: null, closed: "No answer in time",
+      approval: { tool: "Bash", command: "ls", note: null, asker: null, blocked: false, hash: "h", buttons: [{ label: "Allow", action: "allowOnce", detail: null }] } };
+    const { root } = await opened([approval]);
+    const card = root.querySelector('[data-line="ap"]')!;
+    expect(card.querySelector(".ic-head")!.textContent).toMatch(/Answered|已回答/);
+    expect(card.querySelector(".elsewhere")).toBeNull();
+    expect(card.querySelector(".sent")!.textContent).toContain("No answer in time");
+  });
+
+  it("changes a running list in place: a list inside it and a step's line are not moved as steps come in", async () => {
+    let extra: Array<Record<string, unknown>> = [];
+    let state = "running";
+    const sub = { id: "w1", kind: "subagent", title: "Tally", state: "running", worker: true };
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha")], waiting: [] } }
+      : op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: { turnId: "T", replyId: "r1", steps: ["x"] }, lines: [{ ...reply, state: "streaming" }] } }
+      : op === "work.read" ? { ok: true, result: { botId: "B1", more: !args.workerId && !args.step, running: true,
+        steps: args.workerId ? steps : args.step ? [{ id: "z", kind: "tool", title: "First", state: "done" }] : [sub, { id: "c", kind: "tool", title: "Run it", state }, ...extra] } } : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    (page.host() as unknown as { work: boolean }).work = true;
+    page.host().options.onState?.("live");
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    page.app.openChat("B1");
+    await flush();
+    const { root } = page;
+    await press(root, '[data-line="r1"] .log-head');
+    await press(root, '[data-line="r1"] .log-box .log-head');
+    const box = root.querySelector<HTMLElement>('[data-line="r1"] .log-box')!;
+    const inner = box.querySelector<HTMLElement>(".log")!;
+    const row = box.querySelector<HTMLElement>('[data-step="c"]')!;
+    const removed: Node[] = [];
+    const watch = new MutationObserver((records) => { for (const record of records) removed.push(...record.removedNodes); });
+    watch.observe(box, { childList: true });
+    // A step comes in and one finishes; then the earlier ones are asked for, and their button goes.
+    extra = [{ id: "d", kind: "tool", title: "Then this", state: "running" }];
+    state = "failed";
+    await later(3_400); await flush();
+    await press(root, '[data-line="r1"] .log-more');
+    watch.disconnect();
+    expect(box.querySelector('[data-step="d"]')).not.toBeNull();
+    expect(box.querySelector(".log-more")).toBeNull();
+    expect(box.querySelector('[data-step="z"]')).not.toBeNull();
+    expect(removed).not.toContain(inner);
+    expect(removed).not.toContain(row);
+    expect(box.querySelector('[data-step="c"]')).toBe(row);
+    expect(row.classList.contains("failed")).toBe(true);
+    expect(row.querySelector(".log-mark")!.className).toBe("log-mark failed");
+    expect(inner.querySelectorAll(".log-row")).toHaveLength(2);
+  }, 15_000);
+
+  it("a list that finished under a closed workers fold is read once the fold is shown again", async () => {
+    let status = "running";
+    const auto = (op: string): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [{ ...bot("B1", "alpha"), workers: [{ ...worker, status }] }], waiting: [] } }
+      : op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines: [reply] } }
+      : op === "work.read" ? { ok: true, result: { botId: "B1", steps, more: false, running: status === "running" } } : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    (page.host() as unknown as { work: boolean }).work = true;
+    page.host().options.onState?.("live");
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    page.app.openChat("B1");
+    await flush();
+    const { root, app, host } = page;
+    await press(root, ".crew > summary");
+    await press(root, ".crew .log-head");
+    await press(root, ".crew > summary");
+    const reads = host().ops("work.read").length;
+    status = "completed";
+    await app.loadHost(app.hosts.get("H1")!);
+    await flush(); await flush();
+    expect(host().ops("work.read").length).toBe(reads);
+    await press(root, ".crew > summary");
+    await later(3_400); await flush();
+    expect(host().ops("work.read").length).toBe(reads + 1);
+  }, 15_000);
+
+  it("a question or approval held further back that the host no longer lists does not say it waits", async () => {
+    const said = (i: number) => ({ id: `n${i}`, role: "bot", text: `words ${i}`, time: "", state: "done", cut: false });
+    const question = { id: "q", role: "bot", text: "Which way?", time: "", state: "done", cut: false, choices: [{ label: "Fast", detail: null, recommended: false }], chosen: null, answerable: true };
+    const approval = { id: "ap", role: "bot", text: "Run?", time: "", state: "done", cut: false, answerable: true, chosen: null,
+      approval: { tool: "Bash", command: "ls", note: null, asker: null, blocked: false, hash: "h", buttons: [{ label: "Allow", action: "allowOnce", detail: null }] } };
+    let read: RemoteChat = { botId: "B1", more: true, from: "q", running: null, lines: [question, approval, said(1)] };
+    let waiting: unknown[] = [{ botId: "B1", messageId: "q", text: "Which way?", at: null, answerable: true }];
+    const auto = (op: string): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha")], waiting } }
+      : op === "chat.read" ? { ok: true, result: read } : defaultAuto(op);
+    const { app, root } = mount(new MemoryKeyValue(), { auto: () => auto });
+    await flush();
+    await app.loadHost(app.hosts.get("H1")!);
+    app.openChat("B1");
+    await flush();
+    scrollBox(root, 5000, 600).scrollTop = 0;
+    read = { botId: "B1", more: true, from: "n1", running: null, lines: [said(1), said(2)] };
+    await app.readChat();
+    await flush();
+    const head = (id: string) => root.querySelector(`[data-line="${id}"] .ic-head`)!.textContent!;
+    const elsewhere = (id: string) => root.querySelector(`[data-line="${id}"] .elsewhere`);
+    expect(elsewhere("q")).not.toBeNull();
+    expect(head("q")).not.toMatch(/No longer waiting|已不在等待回答/);
+    expect(head("ap")).toMatch(/No longer waiting|已不在等待回答/);
+    expect(elsewhere("ap")).toBeNull();
+    waiting = [];
+    await app.loadHost(app.hosts.get("H1")!);
+    await flush();
+    expect(head("q")).toMatch(/Earlier question|較早的提問/);
+    expect(elsewhere("q")!.textContent).toMatch(/If not answered yet|若還沒回答/);
+  });
+});
+
+describe("remote v1 page: on to the next bot that waits", () => {
+  it("shows one button only while another bot waits, and goes through them in the list's order", async () => {
+    let waiting = ["B2", "B3"];
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list"
+      ? { ok: true, result: { bots: [bot("B1", "alpha"), bot("B2", "beta"), bot("B3", "gamma")], waiting: waiting.map((botId) => ({ botId, messageId: "m", text: "Which?", question: "Which?", at: new Date().toISOString(), answerable: false })) } }
+      : op === "chat.read" ? { ok: true, result: { botId: args.botId, more: false, running: null, lines: [] } } : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    const list = () => page.app.loadHost(page.app.hosts.get("H1")!);
+    await flush();
+    await list();
+    page.app.openChat("B1");
+    await flush();
+    const button = () => page.root.querySelector<HTMLButtonElement>(".next-bot");
+    expect(button()!.getAttribute("aria-label")).toContain("beta");
+    button()!.click();
+    await flush();
+    expect(page.app.botId).toBe("B2");
+    button()!.click();
+    await flush();
+    expect(page.app.botId).toBe("B3");
+    waiting = [];
+    await list();
+    await flush();
+    expect(button()).toBeNull();
+  });
+});
+
+describe("remote v1 page: a question read further back that the list no longer names", () => {
+  const said = (i: number) => ({ id: `n${i}`, role: "bot", text: `words ${i}`, time: "", state: "done", cut: false });
+  const question = (id: string) => ({ id, role: "bot", text: `Which ${id}?`, time: "", state: "done", cut: false, choices: [{ label: "Fast", detail: null, recommended: false }], chosen: null, answerable: true });
+  const item = (id: string) => ({ botId: "B1", messageId: id, text: `Which ${id}?`, question: `Which ${id}?`, choices: [{ label: "Fast", detail: null, recommended: false }], at: null, answerable: true });
+
+  /** `q1` is shown; `newer` then pushes it further back and the list names only `q2`. */
+  async function opened() {
+    let read: RemoteChat = { botId: "B1", more: true, from: "q1", running: null, lines: [question("q1"), said(1)] };
+    let waiting = [item("q1")];
+    let listed = true;
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list" ? listed ? { ok: true, result: { bots: [bot("B1", "alpha")], waiting } } : null
+      : op === "chat.read" ? { ok: true, result: read } : op === "chat.choose" ? { ok: true, result: { key: args.key, state: "done" } } : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    await flush();
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    page.app.openChat("B1");
+    await flush();
+    const newer = async () => {
+      scrollBox(page.root, 5000, 600).scrollTop = 0;
+      read = { botId: "B1", more: true, from: "n1", running: null, lines: [said(1), question("q2")] };
+      waiting = [item("q2")];
+      if (listed) await page.app.loadHost(page.app.hosts.get("H1")!);
+      await page.app.readChat();
+      await flush();
+    };
+    const card = () => page.root.querySelector<HTMLElement>('[data-line="q1"]')!;
+    const drop = async () => {
+      waiting = [item("q2")];
+      await page.app.loadHost(page.app.hosts.get("H1")!);
+      await flush();
+      listed = false;
+    };
+    return { ...page, newer, card, drop };
+  }
+
+  it("an older question still unanswered but covered by a newer one is not said to be over", async () => {
+    const { newer, card } = await opened();
+    await newer();
+    expect(card().querySelector(".ic-head")!.textContent).toMatch(/Earlier question|較早的提問/);
+    expect(card().textContent).not.toMatch(/No longer waiting|已不在等待回答/);
+    expect(card().querySelector(".elsewhere")!.textContent).toMatch(/If not answered yet|若還沒回答/);
+  });
+
+  it("one answered from the phone shows the sent state alone", async () => {
+    // The list has let the question go before the answer's receipt comes, and is not read again meanwhile.
+    const { newer, card, drop, host } = await opened();
+    await drop();
+    card().querySelector<HTMLButtonElement>(".choice")!.click();
+    await flush();
+    card().querySelector<HTMLButtonElement>(".answer")!.click();
+    await flush(); await flush();
+    expect(host().ops("chat.choose")).toHaveLength(1);
+    await newer();
+    expect(card().querySelector(".sent")).not.toBeNull();
+    expect(card().querySelector(".elsewhere")).toBeNull();
+    expect(card().querySelector(".ic-head")!.textContent).not.toMatch(/Earlier question|較早的提問/);
+  });
+});
+
+describe("remote v1 page: the next-bot button and memory-file items", () => {
+  it("counts and visits only bots whose question or approval is in their chat", async () => {
+    const waits = (botId: string, messageId: string | null) => ({ botId, messageId, text: "Which?", at: null, answerable: messageId !== null });
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list"
+      ? { ok: true, result: { bots: [bot("B1", "alpha", { idle: false }), bot("B2", "beta", { idle: false }), bot("B3", "gamma", { idle: false }), bot("B4", "delta", { idle: false, approvals: 1 })], waiting: [waits("B2", null), waits("B3", "m")] } }
+      : op === "chat.read" ? { ok: true, result: { botId: args.botId, more: false, running: null, lines: [] } } : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    await flush();
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    page.app.openChat("B1");
+    await flush();
+    const button = () => page.root.querySelector<HTMLButtonElement>(".next-bot")!;
+    expect(button().getAttribute("aria-label")).toContain("gamma (2)");
+    button().click();
+    await flush();
+    expect(page.app.botId).toBe("B3");
+    button().click();
+    await flush();
+    expect(page.app.botId).toBe("B4");
+  });
+});
+
+describe("remote v1 page: the next-bot button and the home list's order", () => {
+  it("goes to the next waiting bot below the open one as the list shows them, and around to the top", async () => {
+    const one = (id: string, over: Record<string, unknown> = {}) => bot(id, id.toLowerCase(), { idle: false, approvals: 1, ...over });
+    const day = (n: number) => `2026-12-0${n}T00:00:00.000Z`;
+    const bots = [one("OLD", { lastAt: day(1) }), one("SUB", { parent: "PIN", lastAt: day(9) }), one("IDLE", { idle: true, lastAt: day(8) }),
+      one("PIN", { pinned: true, lastAt: day(2) }), one("MAIN", { role: "main" }), one("NEW", { lastAt: day(3) })];
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list" ? { ok: true, result: { bots, waiting: [] } }
+      : op === "chat.read" ? { ok: true, result: { botId: args.botId, more: false, running: null, lines: [] } } : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    await flush();
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    page.app.openChat("PIN");
+    await flush();
+    const seen: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      page.root.querySelector<HTMLButtonElement>(".next-bot")!.click();
+      await flush();
+      seen.push(page.app.botId!);
+    }
+    expect(seen).toEqual(["SUB", "NEW", "OLD", "IDLE", "MAIN", "PIN"]);
   });
 });
