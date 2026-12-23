@@ -2870,6 +2870,76 @@ describe("remote v1 page: where a chat opens, and marking it read", () => {
     }
   });
 
+  it("marks a chat opened on an older copy once its fresh lines are drawn, though read further up by then", async () => {
+    const page = reading();
+    const main = scrollBox(page.root);
+    page.state.unread = 0;
+    await page.list();
+    await page.tapRow();
+    page.app.closeChat();
+    await later(5);
+    page.state.unread = 3;
+    page.state.lines = [...long.lines, say("f")];
+    await page.list();
+    // The read is slow: the copy shows, and the finger goes up to read before the answer.
+    page.host().lag = 40;
+    page.root.querySelector<HTMLButtonElement>(".pick .bot")!.click();
+    await flush();
+    expect(page.marks()).toHaveLength(0);
+    main.scrollTop = 100;
+    await later(150);
+    expect(page.root.querySelector(".lines [data-line='f']")).not.toBeNull();
+    expect(main.scrollTop).toBe(100);
+    expect(page.marks().map((sent) => sent.args)).toEqual([{ botId: "B1", through: "f" }]);
+    // What arrives after that, while still further up, stays unread.
+    page.marks()[0]!.answer({ ok: true, result: {} });
+    page.host().lag = 0;
+    await later(5);
+    page.state.unread = 1;
+    page.state.lines = [...page.state.lines, say("g")];
+    await page.list();
+    await page.app.readChat();
+    await settle();
+    expect(page.root.querySelector(".lines [data-line='g']")).not.toBeNull();
+    expect(page.marks()).toHaveLength(1);
+  });
+
+  it("keeps a reply that was still being written when the chat was opened unread, if it finishes while read further up", async () => {
+    const page = reading();
+    const main = scrollBox(page.root);
+    page.state.unread = 0;
+    page.state.lines = [...long.lines, { ...say("f"), state: "streaming" }];
+    await page.list();
+    await page.tapRow();
+    main.scrollTop = 100;
+    await later(5);
+    page.state.unread = 1;
+    page.state.lines = [...long.lines, say("f")];
+    await page.list();
+    await page.app.readChat();
+    await settle();
+    expect(page.marks()).toHaveLength(0);
+    main.scrollTop = 700;
+    main.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(page.marks().map((sent) => sent.args)).toEqual([{ botId: "B1", through: "f" }]);
+  });
+
+  it("marks a chat a row's tap opens at a question far from its end", async () => {
+    const original = Element.prototype.scrollIntoView;
+    let main: HTMLElement | null = null;
+    Element.prototype.scrollIntoView = function () { main!.scrollTop = 100; };
+    try {
+      const page = reading();
+      main = scrollBox(page.root);
+      page.state.waiting = [{ ...waitingQ1, messageId: "c" }];
+      await page.list();
+      await page.tapRow();
+      expect(main.scrollTop).toBeLessThan(1000 - 300 - 48);
+      expect(page.marks().map((sent) => sent.args)).toEqual([{ botId: "B1", through: "e" }]);
+    } finally { Element.prototype.scrollIntoView = original; }
+  });
+
   it("does not take a redraw that drops lines above for the end of the chat, before its place is restored", async () => {
     const page = reading();
     const main = scrollBox(page.root);

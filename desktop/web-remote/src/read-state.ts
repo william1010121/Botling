@@ -1,5 +1,6 @@
 // Remote v1 (docs/remote-v1.md): which unread counts the page has seen the lines of. A bot's count comes with the bot
-// list; the page asks for `chat.markRead` once the open chat's newest line is on screen (app.ts `syncRead` says when),
+// list; the page asks for `chat.markRead` once the open chat's newest line is on screen, or was there when the chat was
+// opened (app.ts `syncRead` says when),
 // and shows the count as gone from then on, until a list asked after the host took it says otherwise. A bot's own
 // object is never changed: it is kept by its `h` and reused by later lists.
 
@@ -20,6 +21,9 @@ interface Mark {
 export class ReadMarks {
   private readonly marks = new Map<string, Mark>();
 
+  /** The chat last opened: reads numbered after `after` are of this opening; `newest` is the first one's last line. */
+  private opening: { key: string; after: number; newest?: string } | null = null;
+
   private of(key: string): Mark {
     let mark = this.marks.get(key);
     if (!mark) this.marks.set(key, mark = {});
@@ -37,6 +41,18 @@ export class ReadMarks {
 
   /** The chat was read from the host; `asked` is when it was asked. */
   chatRead(key: string, asked: number): void { this.of(key).read = asked; }
+
+  /** The chat was opened, `after` being the number of the last read asked before. */
+  opened(key: string, after: number): void { this.opening = { key, after }; }
+
+  /** Read `seq` of the chat, whose last line is `newest`, is drawn from now on. */
+  fresh(key: string, seq: number, newest: string | undefined): void {
+    const opening = this.opening;
+    if (opening?.key === key && seq > opening.after) opening.newest ??= newest;
+  }
+
+  /** `newest` was the chat's last line as the host had it when it was opened: seen wherever the chat is scrolled. */
+  atOpening(key: string, newest: string): boolean { return this.opening?.key === key && this.opening.newest === newest; }
 
   /** The count a row shows, from a list asked at `listAsked`. */
   count(key: string, unread: number, listAsked: number | undefined): number {

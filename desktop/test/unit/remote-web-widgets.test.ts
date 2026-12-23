@@ -20,11 +20,11 @@ function mount(options: { widgets?: boolean; serves?: boolean; nav?: AppDeps["na
   const root = document.createElement("div");
   document.body.append(root);
   const sent: Sent[] = [];
-  const state = { data: `{"n":1}`, ranAt: "10:42", refresh: "started" as string };
+  const state = { data: `{"n":1}`, ranAt: "10:42", refresh: "started" as string, unread: 0 };
   const held: Array<() => void> = [];
   const summary = options.widgets === false ? {} : { widgets: { count: 2, tone: "bad" as const } };
   const chat: RemoteChat = { botId: "B1", more: false, running: null, lines: [{ id: "a1", role: "bot", text: "hello", time: "", state: "done", cut: false }], ...summary };
-  const host = { connState: "live", widgets: options.serves ?? true, features: 2, watch: () => undefined, stop: () => undefined, resume: () => undefined } as Record<string, unknown>;
+  const host = { connState: "live", reads: true, widgets: options.serves ?? true, features: 2, watch: () => undefined, stop: () => undefined, resume: () => undefined } as Record<string, unknown>;
   let connection!: HostConnectionOptions;
   host.start = () => connection.onState?.("live");
   const hashes = () => ({ template: "T".repeat(16), data: (state.data.length + state.data).replace(/\W/g, "x").padEnd(16, "d").slice(0, 16) });
@@ -32,7 +32,7 @@ function mount(options: { widgets?: boolean; serves?: boolean; nav?: AppDeps["na
     sent.push({ op, args });
     const ok = (result: unknown): CallResult => ({ ok: true, result });
     let answer: CallResult = { ok: false, error: { code: "not_found", message: "" } };
-    if (op === "bots.list") answer = ok({ bots: [{ id: "B1", name: "alpha", role: "bot", avatar: "", parent: null, phase: "awake", working: false, unread: 0, approvals: 0, problem: null, job: null, doing: null, workers: [] }], waiting: [] });
+    if (op === "bots.list") answer = ok({ bots: [{ id: "B1", name: "alpha", role: "bot", avatar: "", parent: null, phase: "awake", working: false, unread: state.unread, approvals: 0, problem: null, job: null, doing: null, workers: [] }], waiting: [] });
     else if (op === "chat.read") answer = ok(chat);
     else if (op === "widgets.read") answer = ok({ botId: "B1", items: [
       { id: "p1", name: "usage", chip: { text: "3 open", tone: "bad" }, state: "ok", ranAt: state.ranAt, refreshable: true, ...hashes() },
@@ -64,7 +64,7 @@ function mount(options: { widgets?: boolean; serves?: boolean; nav?: AppDeps["na
   const ops = (op: string) => sent.filter((item) => item.op === op);
   const setState = (next: "live" | "offline") => { host.connState = next; connection.onState?.(next); };
   const changed = () => connection.onChanged?.(["B1"]);
-  return { app, root, sent, ops, state, held, $, button, card, setState, changed };
+  return { app, root, chat, sent, ops, state, held, $, button, card, setState, changed };
 }
 
 async function opened(options: Parameters<typeof mount>[0] = {}) {
@@ -214,6 +214,20 @@ describe("remote v1 page: pinned widgets", () => {
     expect(ops("widgets.read").length).toBeGreaterThan(reads);
     expect(ops("widgets.refresh")).toHaveLength(refreshes);
     expect($(".widgets-strip")!.hidden).toBe(true);
+  });
+
+  it("does not mark the chat they cover read, and marks it on the way back", async () => {
+    const { app, chat, state, ops, button, $, changed } = await opened();
+    state.unread = 1;
+    chat.lines.push({ id: "a2", role: "bot", text: "new", time: "", state: "done", cut: false });
+    changed();
+    await until(() => $("[data-line='a2']"));
+    await app.loadHost(app.hosts.get("H1")!);
+    await pause();
+    expect(ops("chat.markRead")).toEqual([]);
+    button()!.click();
+    await until(() => ops("chat.markRead").length);
+    expect(ops("chat.markRead").map((item) => item.args)).toEqual([{ botId: "B1", through: "a2" }]);
   });
 
   it("closes the widgets before the chat on the system's back", async () => {
