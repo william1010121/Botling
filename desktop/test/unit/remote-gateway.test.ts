@@ -214,7 +214,7 @@ describe("remote v1 gateway", () => {
     // A real host (2026-12-23): 59 bots, 48 idle. Every row lost its second line and the page said the list was cut.
     const { gateway, device, daemon } = setup();
     const rows = (b: number) => Array.from({ length: 12 }, (_, w) => ({ id: `w${b}-${w}`, title: "工".repeat(150), status: "completed", head: "claude", startedAt: 1, endedAt: 2, waitingOn: null }));
-    daemon.bots_ = Array.from({ length: 50 }, (_, b) => fakeBot(`B${b}`, `bot ${b}`, { subagentRows: rows(b) } as never));
+    daemon.bots_ = Array.from({ length: 50 }, (_, b) => fakeBot(`B${b}`, `bot ${b}`, { subagentRows: rows(b), lastActivity: "2026-12-23T00:00:00.000Z" } as never));
     daemon.look_ = { pinned: [], idle: daemon.bots_.slice(2).map((b) => b.id), colors: {} };
     for (const bot of daemon.bots_) daemon.chats.set(bot.id, [line(`n-${bot.id}`, "done for today")]);
     const list = resultOf(await gateway.call(device.id, "bots.list", {})) as { bots: Array<{ idle?: boolean; last?: string; workers: unknown[] }>; cut?: boolean };

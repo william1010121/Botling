@@ -321,7 +321,7 @@ export class RemoteApp {
   /** Where the bot list was scrolled when a chat was opened over it (phone): the list and the chat share one scroll box. */
   private listAt = 0;
   /** The chat whose reply is being waited for: read at `REPLY_GAP_MS` until it shows, or `until`. */
-  private awaited: { key: string; after: string; until: number } | null = null;
+  private awaited: { key: string; reply: string; until: number } | null = null;
   /** Unread counts seen here (read-state.ts). */
   private readonly marks = new ReadMarks();
   /** The lines drawn for the shown chat, by id, with what they were drawn from (unchanged lines are not rebuilt). */
@@ -878,7 +878,7 @@ export class RemoteApp {
           this.keepChat(key, this.merged(this.chats.get(key), { ...read.result, lines }));
           this.readAt.set(key, this.now());
           this.marks.chatRead(key, state.at);
-          if (this.awaited?.key === key && replied(this.chats.get(key)!, this.awaited.after)) this.awaited = null;
+          if (this.awaited?.key === key && replied(this.chats.get(key)!, this.awaited.reply)) this.awaited = null;
           this.stored.delete(key);
           this.deps.offline?.chat(host.pairing, this.chats.get(key)!, state.at);
           // A message taken before this read was asked has its line in it now.
@@ -1600,7 +1600,7 @@ export class RemoteApp {
     }
     if (message && result.ok) {
       const receipt = result.result as { state: string; messageId?: string };
-      if (receipt.state === "done" && receipt.messageId) this.awaited = { key: `${hostId}/${message.botId}`, after: receipt.messageId, until: this.now() + REPLY_WAIT_MS };
+      if (receipt.state === "done" && receipt.messageId) this.awaited = { key: `${hostId}/${message.botId}`, reply: receipt.messageId, until: this.now() + REPLY_WAIT_MS };
     }
     this.render();
     // The answer may have changed the chat, its waiting questions and progress.
@@ -2498,10 +2498,9 @@ function without(draft: string, words: string): string {
 function grouped(host: { bots: RemoteBot[] }): boolean { return host.bots.some((bot) => bot.idle !== undefined); }
 
 /** A bot's running workers. */
-/** Whether the chat shows the bot's finished answer to the message `after`. */
-function replied(chat: RemoteChat, after: string): boolean {
-  const at = chat.lines.findIndex((line) => line.id === after);
-  return at >= 0 && chat.lines.slice(at + 1).some((line) => line.role === "bot" && line.state === "done");
+/** Whether the chat shows the reply `replyId` finished. */
+function replied(chat: RemoteChat, replyId: string): boolean {
+  return chat.lines.some((line) => line.id === replyId && line.state !== "streaming");
 }
 
 function runningOf(bot: RemoteBot): RemoteWorker[] { return bot.workers.filter((worker) => worker.status === "running"); }

@@ -2695,7 +2695,7 @@ describe("remote v1 page: where a chat opens, and marking it read", () => {
     const mine = { ...say("m1"), role: "user", text: "hi" };
     const state = { lines: [say("a")] as unknown[] };
     const { app, root, host } = mount(undefined, { readGapMs: 60_000, auto: () => (op, args) => op === "chat.read" ? { ok: true, result: { ...long, lines: state.lines } }
-      : op === "chat.send" ? { ok: true, result: { key: args.key, state: "done", messageId: "m1" } } : defaultAuto(op) });
+      : op === "chat.send" ? { ok: true, result: { key: args.key, state: "done", messageId: "r1" } } : defaultAuto(op) });
     app.openChat("B1");
     await settle();
     const reads = () => host().ops("chat.read").length;

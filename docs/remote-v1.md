@@ -47,7 +47,8 @@ The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the g
 | op | does | notes |
 |---|---|---|
 | `host.info` | host id/name, device expiry | |
-| `bots.list` | bots in the device's scope: name, state, progress, pinned, `idle` and `rank` (the desktop's Idle group and the order within it or within Pinned; settings `pinnedBots`/`idleBots`, ids compared case-insensitively; Main bot, Maintainer and sub bots are never idle), colour (the one the desktop settled, same shape only), Maintainer, last activity; workers (every running one, then the newest finished, ≤ 30) with engine and, for the 12 newest running, the last step (≤ 200 chars); waiting items with, when answerable here, the question (its last paragraph, ≤ 400 chars) and options (≤ 200-char labels) or a single-choice group | no folders, no paths; read with `chat.snapshot`, `waiting.list`, `settings.get` (pins, the Idle group and colours only are copied), `subagent.view` (running workers' last steps) and `chat.open` (the lines of new waiting questions, ≤ 12 bots a list, cached per question, never followed; `replied: true` on an item when the user's own words in that chat are newer than the question (not a plugin's, queued or failed words), read again only when the bot's last activity moved and at most once per 10 s, absent when not known; and for `last`, an idle bot's last sentence as plain words, ≤ 80 chars, ≤ 12 bots read a list, newest first, read again only when the bot's last activity moved, only bots in scope); an approval, an action choice, a multi-select or a too large group is `answerable: false`; a bot with tool approvals a device can answer also has `ask` (how many, and the oldest one's line, tool and command, ≤ 200 chars), and its `approvals` count includes the open cards that never expire (see below); fitted to one frame by its serialized size: the `last` sentences go first (without marking the list cut), then finished workers (newest 10, 3, 0 kept), then options' details, then the question and options of waiting items after the first ones (halving), then running workers, then waiting items (halved), then the last bots; marked `cut` and said under the bot list |
+| `bots.list` | bots in the device's scope: name, state, progress, pinned, `idle` and `rank` (the desktop's Idle group and the order within it or within Pinned; settings `pinnedBots`/`idleBots`, ids compared case-insensitively; Main bot, Maintainer and sub bots are never idle), colour (the one the desktop settled, same shape only), Maintainer, last activity; workers (every running one, then the newest finished, ≤ 30) with engine and, for the 12 newest running, the last step (≤ 200 chars); waiting items with, when answerable here, the question (its last paragraph, ≤ 400 chars) and options (≤ 200-char labels) or a single-choice group | no folders, no paths; read with `chat.snapshot`, `waiting.list`, `settings.get` (pins, the Idle group and colours only are copied), `subagent.view` (running workers' last steps) and `chat.open` (the lines of new waiting questions, ≤ 12 bots a list, cached per question, never followed; `replied: true` on an item when the user's own words in that chat are newer than the question (not a plugin's, queued or failed words), read again only when the bot's last activity moved and at most once per 10 s, absent when not known; and for `last`, an idle bot's last sentence as plain words, ≤ 80 chars, ≤ 12 bots read a list, newest first, read again only when the bot's last activity moved, only bots in scope); an approval, an action choice, a multi-select or a too large group is `answerable: false`; a bot with tool approvals a device can answer also has `ask` (how many, and the oldest one's line, tool and command, ≤ 200 chars), and its `approvals` count includes the open cards that never expire (see below); fitted to one frame by its serialized size: finished workers go first (newest 3 kept per idle bot, then 10, 3, 0 per bot) and then the `last` sentences (neither marks the list cut), then options' details, then the question and options of waiting items after the first ones (halving), then running workers, then waiting items (halved), then the last bots; marked `cut` and said under the bot list |
+| `chat.markRead` | `botId`: its unread count goes to 0, on the computer too (botlingd's own `chat.read`) | a bot in the device's scope only, the device checked again after the bots are read (`mark-read.ts`); `ready` says `reads: true` (an older agent: never sent) |
 | `chat.read` | the last ≤ 80 lines of one bot | trimmed to fit one frame (≤ 192 KiB serialized); `running.since`: when the reply under way began |
 | `render.get` | one chart (html_render) a line of that bot's chat names | only an id a line among the last 80 names (`renders`), read through botlingd's `chat.htmlRender` by that line; over one frame `too_large`; device re-checked after the reads |
 | `chat.send` | send text (≤ 8000 chars) | journaled by `(device, key)` |
@@ -147,7 +148,8 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   at most 8 bot streams for all devices together (newest first): a bot whose chat a device read, or that an action went
   to once the gateway's checks passed (a resend of a key still pending follows it again; a refused or settled key
   follows nothing). Their changes reach devices as `changed` notices, gathered for 0.5 s; the page reads the bot list
-  (waiting questions, progress) and, if open, that chat (at most once a second). A bot outside those 8 (never opened,
+  (waiting questions, progress) and, if open, that chat (at most once a second; after a message is taken, at most every
+  250 ms until its reply shows or comes as running text, for 3 s at most, so a short reply does not wait a second). A bot outside those 8 (never opened,
   or pushed out by other reads) gets no notice, so while the page is visible two deadlines run apart: each live host's
   bot list is read again 30 s after its last successful list read (a notice's read counts), and the open chat 30 s
   after its own last successful read, whatever the list does (another bot's notices, however frequent, and a list that
@@ -454,6 +456,13 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   centred, faint frame, not a bubble; only a `Note from worker "…"` longer than 240 characters or 3 lines is folded to
   its title and first line (160 characters), the whole note behind a show/hide toggle kept across redraws; a `Question
   from worker` and short notes are shown whole.
+- Read on the phone: with the open chat's newest line on screen (within 48 px of its end), the page in front, the host
+  live and saying `reads`, and the lines read from the host (not a kept copy, and no older than the list that brought
+  the count), a bot with an unread count is marked read (`chat.markRead`). The count goes at once and comes back if the
+  host refuses (asked again once a newer line shows, the chat is reopened or the page resumes); offline nothing is
+  queued. Lines that arrive while the chat is read at its end are marked the same way.
+- A chart that grows above the lines in view does not push them where the browser has no scroll anchoring (iOS).
+- The bot list and the chat share one scroll box: going back puts the list where it was.
 - Scrolling: the chat is pulled to its end only on its first draw, or when its lines changed while it was within 48 px
   of its end and no finger is on it; a redraw that changes nothing never sets the scroll, and reading older lines keeps
   the first line in view where it was (on the iPhone a slow drag up from the end was pulled back by every redraw, and
@@ -486,8 +495,9 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   their parent's, whose unfolding lists them, and a search finds every bot. An older host agent says no `idle`: the
   page then groups as before (Main bot, Maintainer, Pinned, bots with questions or work, the rest under an open Idle;
   sub bots are rows). An older page ignores the two new fields.
-- A tap on a row opens the chat, at its current question when it has one (a long message is shown at its end, with the card). A question further back
-  than the lines read is put at the top of the chat from the list's own copy, so it can still be answered.
+- A tap on a row opens the chat at its newest line; only a current question among the newest 3 lines is gone to (a long
+  message is shown at its end, with the card). An older one is reached with the pill at the top of the chat. A question
+  further back than the lines read is put at the top of the chat from the list's own copy, so it can still be answered.
 - A row's blue count (running workers; else sub bots that need a look) unfolds sub bots, running workers (title, step or
   what it waits on in orange, engine mark, time) and the finished ones, folded. A bot with only finished workers has
   them under its chat.
