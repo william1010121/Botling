@@ -178,7 +178,13 @@ it("draws the sending line again when a worker's wait ends and nothing else chan
   row.wait = { routine: "R", label: "training", until: 816_252_600 };
   const drawn = () => f.events.flatMap((event) => (event.type === "message.updated" && event.message.id === NEW ? [event.message.steps?.[0]?.status] : []));
   f.primary.subagentChanged(row);
+  expect(drawn().at(-1)).toBe("waiting");
+  f.events.length = 0;
   delete row.wait;
   f.primary.subagentChanged(row);
-  expect(drawn()).toEqual(["waiting", "completed"]);
+  expect(drawn()).toEqual(["completed"]);
+  // Nothing changed: not drawn again.
+  f.events.length = 0;
+  f.primary.subagentChanged(row);
+  expect(drawn()).toEqual([]);
 });
