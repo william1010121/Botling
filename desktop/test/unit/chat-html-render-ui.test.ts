@@ -341,7 +341,7 @@ it("answers a card page's request for a data file with the Blob of that card's a
   for (const [id, name] of [[1, "d.log"], [2, "gone.log"]]) {
     window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: { ccb: "want-data", id, name } }));
   }
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.waitFor(() => expect(posted).toHaveBeenCalledTimes(2));
   expect(asked).toEqual([["bot", "data-reply", ref.id, "d.log"], ["bot", "data-reply", ref.id, "gone.log"]]);
   expect(posted).toHaveBeenCalledWith({ ccbFile: { id: 1, blob } }, "*");
   expect(posted).toHaveBeenCalledWith({ ccbFile: { id: 2, error: expect.stringContaining("gone.log") } }, "*");

@@ -58,7 +58,7 @@ const PARAMS = {
   html: () => ({ ...text, minLength: 1, maxLength: HTML_INPUT_LIMIT }),
   title: () => ({ ...text, minLength: 1, maxLength: HTML_TITLE_LIMIT }),
   data: () => ({ type: "array", minItems: 1, maxItems: HTML_DATA_FILES_LIMIT, description: "Local files the page reads by name while it is shown.",
-    items: { type: "object", properties: { file: { ...text, description: "Absolute local path." }, name: { ...text, description: "Name in the page; default the file name." }, copy: { type: "boolean", description: "Keep the file as it is when html_render attaches it, instead of reading the original each time the card opens." } }, required: ["file"], additionalProperties: false } }),
+    items: { type: "object", properties: { file: { ...text, description: "Absolute local path." }, name: { ...text, description: "Name in the page; default the file name." }, copy: { type: "boolean", description: "Keep the file as it is when the card is attached, instead of reading the original each time it opens." } }, required: ["file"], additionalProperties: false } }),
   preview: () => ({ ...text, description: "The preview code html_preview returned in this turn." }),
   height: () => ({ type: "integer", description: "Reserve this many CSS pixels. Clamped to 80–2000. With preview the default is its contentHeight; otherwise use contentHeight from html_preview." }),
   name: () => text,
@@ -171,7 +171,7 @@ const htmlLayout = `The chat frame is as wide as the reply's text column (about 
 const htmlWorkerLayout = `A card is as wide as the text column it is placed in; html_preview previews at ${HTML_PREVIEW_WIDTH}px. ${htmlCardLayout}`;
 const htmlSource = "Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. " +
   "Do not print file contents into the page: data names local files of any size, and its script reads them with await botling.text(name), botling.json(name) or botling.blob(name). " +
-  "The card reads the original file each time it opens and so shows it as it is then; a data entry with copy: true keeps it as it is instead, the copy taken at html_render. " +
+  "The card reads the original file each time it opens and so shows it as it is then; a data entry with copy: true keeps it as it is instead, the copy taken when the card is attached. " +
   "A page saved in artifacts is a template: pass the same file with other data, keeping each name. " +
   "The page itself may be 2 MiB, data files aside; inline html 48 KiB. ";
 /**
