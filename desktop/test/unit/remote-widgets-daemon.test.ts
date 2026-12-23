@@ -41,12 +41,14 @@ describe("remote v1 widgets on a real botlingd", () => {
     const computer = await FeLink.open({ storage: new MemoryFeStorage(), dial: unixDial({ path: daemon.socket }), get token() { return daemon.token; }, deviceId: "script-window", feVersion: "3.0.0", clock: systemClock });
     closers.push(() => computer.close());
     computer.start();
-    const outcomes = new Map<number, unknown>();
-    computer.on((event) => { if (event.type === "outcome") outcomes.set(event.item.slot.n, event.item.outcome); });
+    // By target and number: each target counts its own slots.
+    const outcomes = new Map<string, unknown>();
+    computer.on((event) => { if (event.type === "outcome") outcomes.set(`${event.item.slot.target}/${event.item.slot.n}`, event.item.outcome); });
     await until(() => computer.status.attached && computer.server, { timeout: 30_000, what: "the computer attached" });
-    const onComputer = async (cmd: Command): Promise<unknown> => {
-      const item = await computer.submit(`srv:${computer.server}` as Target, cmd);
-      const outcome = await until(() => (item.outcome ?? outcomes.get(item.slot.n)) as { kind: string; result?: unknown } | undefined, { timeout: 30_000, what: cmd.type });
+    // A card's approval goes on its bot's stream, as the window sends it; the rest on the server's.
+    const onComputer = async (cmd: Command, target = `srv:${computer.server}`): Promise<unknown> => {
+      const item = await computer.submit(target as Target, cmd);
+      const outcome = await until(() => (item.outcome ?? outcomes.get(`${item.slot.target}/${item.slot.n}`)) as { kind: string; result?: unknown } | undefined, { timeout: 30_000, what: cmd.type });
       expect(outcome.kind, JSON.stringify(outcome)).toBe("applied");
       await computer.dismiss(item.slot);
       return outcome.result;
@@ -80,8 +82,8 @@ describe("remote v1 widgets on a real botlingd", () => {
     expect(resultOf<RemoteWidgetRefresh>(refused)).toEqual({ state: "needs_approval", ids: [PIN] });
     expect(JSON.stringify([refused, await list()])).not.toContain("printf");
 
-    const ask = (await onComputer({ type: "plugins.approvalAsk", name: "botling.board", botId: MAIN, command: `printf '{"n":3}'`, folder: await folderOf(), card: `pin/${PIN}`, component: "gitlog" } as Command)) as { needsApproval: { command: string; folder: string; detail?: string } };
-    expect(await onComputer({ type: "plugins.approve", name: "botling.board", botId: MAIN, command: ask.needsApproval.command, folder: ask.needsApproval.folder, component: "gitlog", detail: ask.needsApproval.detail } as Command)).toEqual({ accepted: true });
+    const ask = (await onComputer({ type: "plugins.approvalAsk", name: "botling.board", botId: MAIN, command: `printf '{"n":3}'`, folder: await folderOf(), card: `pin/${PIN}`, component: "gitlog" } as Command, `bot:${MAIN}`)) as { needsApproval: { command: string; folder: string; detail?: string } };
+    expect(await onComputer({ type: "plugins.approve", name: "botling.board", botId: MAIN, command: ask.needsApproval.command, folder: ask.needsApproval.folder, component: "gitlog", detail: ask.needsApproval.detail } as Command, `bot:${MAIN}`)).toEqual({ accepted: true });
 
     async function folderOf(): Promise<string> {
       const chat = (await port.chat(MAIN)).board as { pins: Array<{ display: { folder: string } }> };

@@ -52,6 +52,9 @@ The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the g
 | `chat.read` | the last ≤ 80 lines of one bot | trimmed to fit one frame (≤ 192 KiB serialized); `running.since`: when the reply under way began |
 | `render.get` | one chart (html_render) a line of that bot's chat names | only an id a line among the last 80 names (`renders`), read through botlingd's `chat.htmlRender` by that line; over one frame `too_large`; device re-checked after the reads |
 | `file.read` | a piece (≤ 128 KiB) of a file a bot's own line links | the device names bot, line and link hash, never a path; see "Files a bot linked" |
+| `widgets.read` | the components one bot has pinned (≤ 20): id, name, chip, state, the computer's own time text, and a hash of the template and of the data | a bot in scope; never a command, folder, detail or error; see "Pinned widgets" |
+| `widgets.part` | one template or data of a listed pin, gzipped, in pieces ≤ 96 KiB (≤ 1 MiB before gzip) | by bot, pin id and hash, never a component name or path; changed content is `changed` |
+| `widgets.refresh` | run again what the computer already allowed: one pin (its ↻), or the bot's "when shown" pins | no command in the request; 30 s per pin, one at a time per device, nothing queued |
 | `chat.send` | send text (≤ 8000 chars) | journaled by `(device, key)` |
 | `chat.choose` | pick one ordinary choice | not approvals, not action choices; once per line |
 | `chat.answer` | answer a single-choice question group (`picks`: an option's index or `{other}`, the user's own words ≤ 1000 chars, per question), or an ordinary choice in words (`text` ≤ 8000 chars, recorded as that question's answer) | exactly one of `picks`/`text`; never an approval or an action choice; multi-select → "answer elsewhere"; once per line, the same lock as `chat.choose` |
@@ -59,8 +62,9 @@ The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the g
 | `turn.stop` | stop one reply of a bot in scope: `{botId, turnId, key}` | only while that turn is the one running (else `finished`); botlingd refuses an ended turn as well, so an old tap never stops a newer reply; journaled by `(device, key)` |
 | `receipt` | result of an earlier action by its key | `done` / `pending` / `failed` / `unknown` |
 
-Anything else (`turn.start`, `component.approve`, `shell.*`, `shell.done`, install, settings, plugins, raw RPC, any other
-file) is refused before parsing. Component, plugin, install and remove cards are answered only on the computer.
+Anything else (`turn.start`, `component.approve`, `shell.*`, `shell.done`, install, settings, plugin calls, raw RPC, any other
+file) is refused before parsing. Component, plugin, install and remove cards are answered only on the computer; a pin's
+command is allowed, changed or added only there too.
 
 ### Tool approvals from the phone
 
@@ -167,6 +171,9 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
 - **Linked files can be read.** Whoever holds an unlocked paired phone, or controls the relay (or its TLS proxy), can
   read the files bots linked in the chats in that device's scope (see "Files a bot linked"). The relay sees their bytes
   in clear, and with a copied token can ask for them itself.
+- **Pinned widgets can be read and re-run.** Whoever holds an unlocked paired phone, or controls the relay, can read
+  the templates and data of the widgets pinned on bots in that device's scope, and can make the computer run again a
+  pin's command that was already allowed there (at most once in 30 s per pin), never another command.
 - **The relay sees everything in clear.** TLS (`wss://`) ends at the relay (or at its TLS proxy), and there is no
   end-to-end layer in v1, so whoever runs the relay or the proxy, or can read its memory, sees: the room key a host
   opens its room with (which is the room's credential), every device's **raw access token** at `join` (the relay
@@ -646,6 +653,25 @@ so: a state never rests on a border alone. Bot faces and engine marks keep their
 - A relay still serving the old four files (no `card.html`, no `frame-src`) shows no chart: the relay must be redeployed
   with this page.
 
+## Pinned widgets
+
+The head of an open chat has a button at the right when the bot has pinned widgets (botling.board); it shows them in
+place of the chat and composer, and back. Version 1 is look and refresh: buttons inside a widget do nothing.
+
+- **Agent** (`desktop/src/remote/widgets.ts`): `chat.read` adds `widgets: {count, tone}` when at least one pin's
+  component exists. Everything a device gets is copied field by field from the plugin's `chat.pluginData` and the
+  component library. `ready` says `widgets: true`; a page on an older agent shows no button.
+- **Refresh:** opening the page sends `widgets.refresh` without an id (the plugin's `pinShown` for the pins set to
+  refresh when shown); ↻ sends one id (`pinCommand`, `force`). The plugin's approval request is dropped and the page
+  says to allow it on the computer. `pinsVisible` is never sent. The new data is read again after 2, 5 and 10 s as well
+  as on the chat's change notice (a notice over botlingd's size limit does not arrive).
+- **Page** (`web-remote/src/widgets.ts`): each widget is drawn in `card.html`'s frame (`sandbox allow-scripts`, its own
+  policy, nothing fetched) with the computer's component page and the data escaped into it. From the frame only
+  "ready", a height and "live" are taken. A forced theme rewrites the component's `prefers-color-scheme` queries.
+- **Not kept offline:** templates and data are held in memory only. Offline, what is on screen stays, ↻ is disabled
+  and nothing is queued. A pin whose component is gone shows one line; a bot with only such pins shows no button.
+- Needs the new agent and the page the relay serves; the relay's code and botlingd are unchanged.
+
 ## Tests
 
 | file | covers |
@@ -663,10 +689,13 @@ so: a state never rests on a border alone. Bot faces and engine marks keep their
 | `desktop/test/unit/server-phone-uploads.test.ts` | botlingd takes `uploads` through its engine wrapper, refuses a bad one, shows the error of a turn whose picture is gone |
 | `desktop/test/unit/remote-web.test.ts` | the page over a scripted host (jsdom): charts placed at their marker line in the bot's bubble, read only when near (a fake IntersectionObserver) and once, in a frame sandboxed `allow-scripts` alone loading `card.html` (the chart never in the page), sent only to that frame's window from an opaque origin with the dark variables first, its height from it (bounded), the frame sandboxed before it is inserted, a chat at its end kept there when a chart grows (not under a finger, not read further back), `card.html`'s own script (only its parent's first `botling-card` message written, nothing opened on its own), a new line leaving its frame in place, too large → "on the computer", other failures → try again; the bot list (the desktop's left column: pin order, newest first, the folded Idle group and its count, sub bots, search, an Idle change reaching an open page, an older host's grouping; marks, running count and unfolding, finished workers; no tab bar); the host button and its menu; answering in the chat (also a question further back than the lines read, once; own words on the card, handed back when answered elsewhere), what is for the computer under the lines; no face on a chat line, `--user-bubble`, head with state and waiting pill, a chat option picked then sent); a bot's chat line laid out as a bubble with `remote.css` loaded (not the bot list row's 40 px), the composer below the scroll box, not in it (its growth keeps a chat at its end there; a finger on it holds the chat and moves no page), every face an SVG of its shape (never its name as text; unknown → circle), `code` and **bold** as elements (HTML in the text stays text); a relay line centred and faint, a long worker note folded with its toggle kept open across redraws (short notes and questions whole); a redraw with nothing new, or a new line while a finger is on the chat, leaves the scroll where it is, and a chat read further back gets no scroll set at all; a bot list that never loaded says why, a cut list says so under it, a pasted pairing link pairs (a non-link is refused, nothing asked), the paste field behind `+` with a host paired, a failed pairing from the opened link retried from the field; messages written offline wait as bubbles and go out in order, once; an unanswered one is asked by receipt and sent again under its key after 1 s only when unknown, a refusal stops; the watched reply grows in its own line, later reads send `have`, a chat seen before shows at once; unknown decisions stay unconfirmed, no receipt asked for a call still out, one decision per double tap, two tabs (with and without Web Locks); phone UI: the composer and pairing field kept through updates, one composer per chat (a retired one's late events write and send nothing, returned words go to their own chat, a removed host's never come back), no sending while composing (said, IME Enter kept), background reads at most once a second with notices merged and a left chat's read dropped (fake clock), unchanged lines not rebuilt, a line in view kept in place when lines above go (100 px rows: 230 → 130), a missing jump target said and the chat at its end, the visual viewport followed at scale 1 per frame, the composer up to 160 px, Ctrl/Cmd+Enter; without notices (fake clock): a bot never opened is read again 30 s after the host's last list read (a notice's read counts), an open chat no longer followed 30 s after its own last read; with another bot's notices every 5 s for 120 s the open chat still shows its new reply within about 30 s and is read every 30 s, also while the list keeps failing; failing reads back off 5/10/20/30 s; no two reads of a chat or a list out at once; only while visible and live, per host, once at once when back in front, no stray timer after a removal or a reconnect; relay refusals (fake socket, fake clock): the phone's screens (stop by turn, kept offline for that turn only, "already finished" quiet; neither stop nor "Other…" for an older host; a card's pick-then-Send, own words, group, IME Enter and the pill's stepping; the system's back; the bot rows' second line); the page treats itself as revoked only after ≥ 3 denials lasting ≥ 10 s (quick ones from a restarting relay only reconnect; a join in between starts the run over) |
 
+| `desktop/test/unit/remote-widgets.test.ts` | `widgets.*`: scope and revocation (also during an await), a pin not in the list, no command, folder, detail or error leaves the agent, hashes and pieces, size caps, refresh limits, nothing sent while offline |
+| `desktop/test/unit/remote-web-widgets.test.ts` | the page (jsdom): the button, an older agent, the frame and its messages, refresh and its notes, offline |
+| `desktop/test/unit/remote-widgets-daemon.test.ts` | a real botlingd: a pin read, its command unapproved and then allowed on the computer, run again from a device |
 | `desktop/test/unit/remote-files.test.ts` | `file.read` on real files: only a link of a shown bot line in scope, path tricks, type by name and bytes, size cap, changed file, revoked midway, one at a time |
 | `desktop/test/unit/remote-web-files.test.ts` | the page (jsdom): chips and pictures, older agent, pieces one at a time and resumed, preview closed by back, nothing asked after close, changed file, offline. A real browser: `web-remote/measure/files.mjs resume` |
 
 ## Not in v1 / next
 
-E2E encryption between page and host; multi-select answers; push notifications; approving components, plugins or installs from the phone; other files from the phone, or reading host files a bot did not link; the page in the desktop app's
+E2E encryption between page and host; multi-select answers; push notifications; approving components, plugins or installs from the phone; buttons inside widgets, pinning or unpinning from the phone, widgets kept offline; other files from the phone, or reading host files a bot did not link; the page in the desktop app's
 settings; deployment guide. Each needs its own review. Deployment needs a security review first.

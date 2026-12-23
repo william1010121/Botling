@@ -607,5 +607,10 @@ summary::-webkit-details-marker { display: none; }
 .widgets-cut { order: 998; }
 /* A narrow head: the time gives way to the name. */
 @media (max-width: 359px) { .widget-time { font-size: 11px; } .widget-chip { display: none; } }
+/* The narrowest phones: the head's new button must not cost the bot its name. */
+@media (max-width: 359px) {
+  .chat-open > .top:has(.widgets-btn) { gap: 6px; padding-left: 10px; padding-right: 10px; }
+  .chat-open > .top:has(.widgets-btn) .pill.wait { padding: 0 10px; }
+}
 @media (min-width: 900px) { .widgets { padding: 14px 24px 18px; } }
 @media (prefers-reduced-motion: reduce) { .widget-refresh.spinning .icon { animation: none; } }
