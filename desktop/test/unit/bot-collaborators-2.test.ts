@@ -78,6 +78,7 @@ describe("BotRoutines over a RoutinesHost", () => {
       problem: null,
       shuttingDown: false,
       notice() {},
+      waitingTask: () => null,
       add: (record) => { added.push(record); },
       deliverTo: () => { throw new Error("not used here"); },
       waitingWorker: () => "gone", waitingWorkers: () => [], wakeWorker: async () => "gone", endWorkerWait: async () => false, workerWaitChecked() {},

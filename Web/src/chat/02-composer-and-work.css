@@ -289,6 +289,12 @@ body.watching #messages { gap: 2px; justify-content: flex-start; max-width: 720p
 #subagent-bar .parked-icon { display: inline-flex; }
 #subagent-bar .parked-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #subagent-bar .waiting-on.parked.broken { color: var(--error); }
+/* Narrow and waiting: the header takes a second line, so the worker's name stays readable and the deadline whole. */
+@media (max-width: 640px) {
+  #subagent-bar:has(.waiting-on.parked) { flex-wrap: wrap; row-gap: 6px; }
+  #subagent-bar:has(.waiting-on.parked) .title { flex: 10 1 0; min-width: 5em; max-width: max-content; }
+  #subagent-bar:has(.waiting-on.parked) .meta { flex: 1 1 0; }
+}
 .sub-waiting { padding: 6px 0 0; font-size: 13px; color: var(--orange-text); overflow-wrap: anywhere; }
 
 /* Pictures going with a component report. */

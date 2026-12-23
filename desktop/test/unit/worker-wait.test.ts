@@ -280,6 +280,7 @@ describe("a wake past the cache window", () => {
     expect(h.adapter.starts).toHaveLength(1);
     expect(h.reports).toHaveLength(1);
     expect(h.toBot).toEqual([]);
+    expect(h.reports[0]).not.toContain("To continue this worker");
     for (const part of [says, "gone cold", `continues task ${task_id}`, '"Trainer"', '"nightly"', "/work/handover.md", "Train the model.", "clipped", "cat state.txt", "Job 1234 submitted."])
       expect(h.reports[0]).toContain(part);
     expect(h.reports[0]).not.toContain("END-OF-TASK");
@@ -387,6 +388,8 @@ describe("a wait and the app going away", () => {
     await look(after, 0);
     expect(after.core.get(id)).toMatchObject({ status: "interrupted", wait: { label: "job 1234" } });
     expect(after.scheduled()[0]!.state).toBe("pending");
+    // The cache's age counts from the run's last known activity, not from this load.
+    if (how === "crash") expect(record(after, id).endedAt).toBe(record(after, id).runStartedAt);
     after.state("DONE\n");
     await after.tick();
     expect(after.adapter.starts).toHaveLength(1);

@@ -157,7 +157,9 @@ const MAX_WORDS = 64_000;
  */
 export function settleAtLoad(record: WorkerLedgerRecord, by: "restart" | "crash", now: number): boolean {
   if (record.status === "running") {
-    Object.assign(record, { status: "interrupted", interruptedBy: by, recovery: "required", endedAt: now, report: { ...noReport(), text: withWake(record, INTERRUPTED_REPORT[by]), status: "interrupted" } });
+    Object.assign(record, { status: "interrupted", interruptedBy: by, recovery: "required",
+      // A waiting run cut by the app going away was last known active when it started, not at this load (unknown: cold).
+      endedAt: record.wait ? record.runStartedAt ?? 0 : now, report: { ...noReport(), text: withWake(record, INTERRUPTED_REPORT[by]), status: "interrupted" } });
     delete record.cleanup;
     return true;
   }

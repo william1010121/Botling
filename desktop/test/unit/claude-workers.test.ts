@@ -451,7 +451,10 @@ describe("agent definitions", () => {
     writeFileSync(join(h.cwd, ".claude", "agents", "reviewer.md"), "---\nname: reviewer\ndescription: Reviews code\nmodel: haiku\ntools: Read, Grep\n---\nYou review code carefully.\n");
     await h.workers.tool("app_handoff", { instructions: "Review", subagent_type: "reviewer" });
     expect(h.heads[0]!.config).toMatchObject({ model: "haiku", tools: ["Read", "Grep"] });
-    expect(h.heads[0]!.config.systemPrompt).toBe(composeClaudeWorker({ waits: true, workingFolder: h.cwd, agentDefinition: "You review code carefully." }).text);
+    // No Bash, so no app_wait (it runs a shell command), in the tools or the prompt.
+    expect(h.heads[0]!.config.appMcp?.tools.map((tool: { name: string }) => tool.name)).not.toContain("app_wait");
+    expect(h.heads[0]!.config.systemPrompt).not.toContain("app_wait");
+    expect(h.heads[0]!.config.systemPrompt).toBe(composeClaudeWorker({ waits: false, workingFolder: h.cwd, agentDefinition: "You review code carefully." }).text);
     await h.workers.tool("app_handoff", { instructions: "Quick", subagent_type: "reviewer", model: "opus" });
     expect(h.heads[1]!.config.model).toBe("opus");
   });
