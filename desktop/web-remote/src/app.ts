@@ -513,7 +513,7 @@ export class RemoteApp {
         const host = this.hosts.get(hostId);
         if (!host || host.state === "revoked" || (host.loaded && !host.stored && !host.cut && !host.bots.some((bot) => bot.id === botId))) return null;
         const live = host.state === "live" && host.conn.prefs;
-        return { live, older: host.state === "live" && !host.conn.prefs, name: host.pairing.hostName, call: (op, args) => host.conn.call(op, args) };
+        return { live, older: host.state === "live" && !host.conn.prefs, name: host.pairing.hostName, call: <T>(op: string, args: unknown) => host.conn.call<T>(op, args) };
       },
       engineIcon: (engine) => ({ name: ENGINES[engine]?.name ?? engine, icon: engineIcon(engine) }),
       listChanged: (hostId) => { const host = this.hosts.get(hostId); if (host) void this.loadHost(host); },

@@ -2,8 +2,8 @@
 // settings"). The page holds no setting of its own: it shows what the computer answers, one change at a time, and after
 // each (also a refused or unclear one) reads again. Nothing is changed, or kept to be sent, while the computer is not
 // live. The parts are the settings page's (settings.ts, remote.css `.set-*`); it closes with the system's back.
-import type { CallResult } from "../../src/remote/gateway";
 import type { PrefField, RemoteBotSettings, RemoteEffort, RemoteEngine, RemoteEngineSettings } from "../../src/remote/wire";
+import type { CallResult } from "./client";
 import { h, svg, sync } from "./dom";
 
 const zh = typeof navigator !== "undefined" && /^zh/i.test(navigator.language);
@@ -43,7 +43,7 @@ export interface BotSettingsHost {
   /** Live, and the agent offers no such thing (an older one took over): the page goes. */
   older: boolean;
   name: string;
-  call<T>(op: string, args: unknown): Promise<CallResult<T> | { ok: false; error: { code: string; message: string } }>;
+  call<T>(op: string, args: unknown): Promise<CallResult<T>>;
 }
 export interface BotSettingsDeps {
   history: { overlayOpened(close: () => void): void; overlayClosed(levels?: number): void };
