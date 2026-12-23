@@ -2687,7 +2687,7 @@ export class RemoteApp {
       const card = line.choices || line.questions;
       // A question card is always changed in place (its field keeps the focus and an IME composition): only its shape, not
       // its state, asks for a new one.
-      const shape = card ? JSON.stringify(["card", line.choices?.length, line.questions?.map((item) => item.options.length), line.renders?.length, away]) : rest;
+      const shape = card ? JSON.stringify(["card", line.choices?.length, line.questions?.map((item) => item.options.length), line.renders?.length, away, over]) : rest;
       nodes.push(kept(line.id, `${rest}\u0000${state}${cut}\u0000${text}`, shape, (shown) => this.lineView(line, bot, shown, away, over)));
     }
     // What is on its way and what is under the chat follow its newest line: not drawn while that is not.

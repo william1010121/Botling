@@ -3358,11 +3358,12 @@ describe("remote v1 page: lists of steps while the page is read again", () => {
 
   it("changes a running list in place: a list inside it and a step's line are not moved as steps come in", async () => {
     let extra: Array<Record<string, unknown>> = [];
-    let more = true, state = "running";
+    let state = "running";
     const sub = { id: "w1", kind: "subagent", title: "Tally", state: "running", worker: true };
     const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha")], waiting: [] } }
       : op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: { turnId: "T", replyId: "r1", steps: ["x"] }, lines: [{ ...reply, state: "streaming" }] } }
-      : op === "work.read" ? { ok: true, result: { botId: "B1", more: args.workerId ? false : more, running: true, steps: args.workerId ? steps : [sub, { id: "c", kind: "tool", title: "Run it", state }, ...extra] } } : defaultAuto(op);
+      : op === "work.read" ? { ok: true, result: { botId: "B1", more: !args.workerId && !args.step, running: true,
+        steps: args.workerId ? steps : args.step ? [{ id: "z", kind: "tool", title: "First", state: "done" }] : [sub, { id: "c", kind: "tool", title: "Run it", state }, ...extra] } } : defaultAuto(op);
     const page = mount(new MemoryKeyValue(), { auto: () => auto });
     (page.host() as unknown as { work: boolean }).work = true;
     page.host().options.onState?.("live");
@@ -3378,13 +3379,15 @@ describe("remote v1 page: lists of steps while the page is read again", () => {
     const removed: Node[] = [];
     const watch = new MutationObserver((records) => { for (const record of records) removed.push(...record.removedNodes); });
     watch.observe(box, { childList: true });
-    // A step comes in, one finishes, and "earlier steps" goes.
+    // A step comes in and one finishes; then the earlier ones are asked for, and their button goes.
     extra = [{ id: "d", kind: "tool", title: "Then this", state: "running" }];
-    more = false; state = "failed";
+    state = "failed";
     await later(3_400); await flush();
+    await press(root, '[data-line="r1"] .log-more');
     watch.disconnect();
     expect(box.querySelector('[data-step="d"]')).not.toBeNull();
     expect(box.querySelector(".log-more")).toBeNull();
+    expect(box.querySelector('[data-step="z"]')).not.toBeNull();
     expect(removed).not.toContain(inner);
     expect(removed).not.toContain(row);
     expect(box.querySelector('[data-step="c"]')).toBe(row);
