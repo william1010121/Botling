@@ -117,6 +117,7 @@ describe("CoreAgents on AgentsHost", () => {
     const host: { -readonly [K in keyof AgentsHost]: AgentsHost[K] } = {
       activated: false,
       bot: vi.fn(),
+      language: () => "en",
       bots,
       log: vi.fn(),
       maintainerId: "maintainer",

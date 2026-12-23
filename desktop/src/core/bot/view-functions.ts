@@ -10,7 +10,7 @@ import type { Engine } from "../heads";
 import { readTotals, speedView } from "../token-speed";
 import { characterCount, characterPrefix } from "../briefing";
 import { masked, parseReply, pluginTagNames } from "../reply";
-import { readExecution, toolCount, reportedOutputTokens, type SubagentBook, type SubagentRecord, type SubagentExecution } from "../subagents";
+import { readExecution, toolCount, reportedOutputTokens, type SubagentBook, type SubagentRecord, type SubagentExecution, waitView } from "../subagents";
 import type { SubagentHistory } from "../store/subagent-store";
 import type { DisplayData } from "../components/service";
 import { savedPicks, savedQuestions } from "../questions";
@@ -193,6 +193,7 @@ export function subagentView(subagent: SubagentRecord, owner: string, book: Suba
     outputTokens: reportedOutputTokens(subagent),
     tokenSpeed: speedView(readTotals(subagent.speed)),
     waitingOn: book.waitOf(subagent),
+    ...waitView(subagent),
     execution: execution ? { run: execution.run, ownerSessionId: execution.ownerSessionId, threadId: execution.threadId, turnId: execution.turnId } : null,
     resumeRun,
     prompt: clip(subagent.prompt, 20_000) ?? "",

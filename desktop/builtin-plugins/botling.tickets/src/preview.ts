@@ -8,7 +8,7 @@ import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { HTML_PREVIEW_WIDTH } from "../../../plugin-sdk/research-tickets";
 import { bodyChars, repeatLines, repeatedNumbers } from "./report-facts";
-import { projectRoot, readMdReport, ticketOf } from "./store";
+import { projectRoot, readMdReport, ticketOf } from "../../../plugin-sdk/tickets/store";
 
 /** The report's width in the preview: the width the app previews a chat card at. */
 export const PREVIEW_WIDTH = HTML_PREVIEW_WIDTH;

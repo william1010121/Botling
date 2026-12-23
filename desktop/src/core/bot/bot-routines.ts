@@ -4,6 +4,7 @@
 // It owns the eight fields below; `Bot` keeps a one-line delegate for every method and accessor of this class.
 // The bridge block follows the convention of `context.ts` (M7-S41): one forwarder per name borrowed from `Bot`.
 import { dirname, join } from "node:path";
+import { writeFileAtomic } from "../durable/atomic";
 import { ContractError, type ResultOf, type RoutineView } from "../../contract";
 import type { Bot } from "../bot";
 import { isEngine, resolvePrimary, type Engine } from "../heads";
@@ -11,17 +12,23 @@ import {
   appRoutinesCall, CronSchedule, DAILY_SUMMARY, RoutineFile, routine, ScheduledRoutineStore, dueTime, fromRoutineRuns, legacyRoutineLines, routineDivider, routinePrompt,
   routineStatus, routineTitle, scheduledRoutine, type Routine, type ScheduledRoutine,
 } from "../routines";
-import { nextWaitState, WAIT_RETRY_MS, waitPrompt, waitState } from "../routine-wait";
+import { nextWaitState, WAIT_RETRY_MS, waitPrompt, waitState, workerColdPrompt, workerWaitPrompt, type RoutineWait, type WaitOutcome } from "../routine-wait";
+import type { WaitRequest } from "../worker-core";
 import { fromRoutineLast, lastTime, type LastRun } from "../routine-last";
-import { fromRoutineWatches, nextWatchState, runWatch, watchCommand, watchPrompt, type WatchState } from "../routine-watch";
+import { fromRoutineWatches, nextWatchState, runWatch, watchCommand, watchLine, watchPrompt, type WatchResult, type WatchState } from "../routine-watch";
 import { fromSwiftDate as fromSwiftDateMs, newId, toSwiftDate, type ChatRecord } from "../store/records";
 import type { BotStore } from "../store/bot-store";
 import type { BotContext } from "./context";
 import type { BotOptions } from "./types";
 import { clip, iso, routinesKey } from "./view-functions";
 
+/** After this many tries to hand a finished wait to a host that is not there, the bot is told alone. */
+const WAIT_HANDOVER_TRIES = 3;
+/** How much of the original task the cold-cache message carries. */
+const COLD_TASK_SHOWN = 2_000;
+
 /** What `BotRoutines` borrows from the `Bot` it belongs to: exactly these members. */
-export type RoutinesHost = Readonly<Pick<Bot, "readOnly" | "problem" | "shuttingDown" | "notice" | "add" | "deliverTo">> & {
+export type RoutinesHost = Readonly<Pick<Bot, "readOnly" | "problem" | "shuttingDown" | "notice" | "add" | "deliverTo" | "waitingWorker" | "wakeWorker" | "waitingTask" | "endWorkerWait" | "workerWaitChecked" | "waitingWorkers">> & {
   readonly group: { prepareDelivery(...args: Parameters<Bot["group"]["prepareDelivery"]>): () => unknown };
 };
 
@@ -64,6 +71,8 @@ export class BotRoutines {
   private watchesRunning = new Set<string>();
   /** When each wait's check past its deadline last started. Not kept: a start after the app was closed checks at once. */
   private waitLastChecks = new Map<string, number>();
+  /** How often a worker's wait found its host not there to hand over to. */
+  private waitHandoverTries = new Map<string, number>();
   private routineError: string | null = null;
   /** The error the clock last told in the chat: any read of the routines sets `routineError`, so it cannot be what says the notice was given. */
   private routineTold: string | null = null;
@@ -222,6 +231,103 @@ export class BotRoutines {
     return payload;
   }
 
+  /** A worker's app_wait, kept as a wait routine of this bot (the primary's store); its id. */
+  createWorkerWait(engine: Engine, worker: { id: string; run: number }, request: WaitRequest, folder: string): string {
+    if (this.options.primary) return this.options.primary.routines.createWorkerWait(engine, worker, request, folder);
+    if (!this.scheduledStore || this.readOnly) throw new Error("This bot's routines cannot be changed here. Nothing is waiting.");
+    const store = new ScheduledRoutineStore(this.scheduledStore.file, engine);
+    const job = store.perform({
+      // The line holds the approved command; a label with its own ": !…" must not stand in for it.
+      operation: "create", kind: "wait", task: watchLine(request.label, request.command, "Wait"), command: request.command, cron: request.cron, until: new Date(request.until).toISOString(),
+      worker: worker.id, ...(request.handover ? { handover: request.handover } : {}), request_id: `app-wait:${worker.id}:${newId()}`,
+    });
+    store.resumeWorker(String(job.id), folder);
+    queueMicrotask(() => this.routinesChanged());
+    return String(job.id);
+  }
+
+  /** Its worker no longer waits for it (another run, a cancel): the routine goes. */
+  cancelWorkerWait(routine: string): void {
+    if (this.options.primary) return this.options.primary.routines.cancelWorkerWait(routine);
+    try {
+      const job = this.scheduledStore?.load().find((candidate) => candidate.id === routine);
+      if (job && (job.state === "pending" || job.state === "paused")) this.scheduledStore!.perform({ operation: "cancel", id: routine });
+    } catch (error) { this.log(`worker wait ${routine}: ${(error as Error).message}`); }
+  }
+
+  /**
+   * Both directions of a worker's wait, each tick: a routine whose worker moved on is cancelled, and a worker whose routine
+   * was cancelled (or claimed by an app that went away before waking it) hands its owner what it had said.
+   */
+  private sweepWorkerWaits(scheduled: ScheduledRoutine[]) {
+    if (this.routineError) return;
+    const open = new Set<string>();
+    for (const job of scheduled) {
+      if (!job.wait?.resume) continue;
+      // A wake cut off by the app going away (claimed, nobody at it): checked again while the worker still waits, else done.
+      if (job.state === "claimed" && !this.watchesRunning.has(job.id)) {
+        const state = this.host.waitingWorker(job.creatorEngine!, job.wait.worker!, job.id);
+        if (state === "waiting" || state === "running") { this.scheduledStore!.unclaim(job.id); open.add(job.id); }
+        else this.scheduledStore!.didDispatch(job.id, Date.now());
+        continue;
+      }
+      if (job.state !== "pending" && job.state !== "paused") continue;
+      open.add(job.id);
+      if (!this.watchesRunning.has(job.id) && this.host.waitingWorker(job.creatorEngine!, job.wait.worker!, job.id) === "dropped") this.cancelWorkerWait(job.id);
+    }
+    for (const { engine, id, routine: waiting } of this.host.waitingWorkers()) {
+      if (open.has(waiting) || this.watchesRunning.has(waiting)) continue;
+      const ended = scheduled.some((job) => job.id === waiting && job.state === "fired");
+      void this.host.endWorkerWait(engine, id, ended ? "The wait's check has ended, and you may already have been told of it; this is the report the worker had left."
+        : "The wait was cancelled; the job itself may still be running.");
+    }
+  }
+
+  /**
+   * A worker's own wait ended: it is resumed. Past its cache window, or when it cannot be resumed, the bot is woken once
+   * with what a fresh worker needs.
+   */
+  private async wakeWaitingWorker(job: ScheduledRoutine, command: string, wait: RoutineWait, why: WaitOutcome | "broken", result: WatchResult) {
+    const title = routineTitle(job.task);
+    const engine = job.creatorEngine ?? this.mainHead();
+    const worker = wait.worker!;
+    if (!this.scheduledStore!.recordCheck(job.id, wait, true)) return;
+    const sent = await this.host.wakeWorker(engine, worker, job.id, workerWaitPrompt(title, command, wait, why, result));
+    if (this.shuttingDown) return;
+    if (sent === "busy") return this.scheduledStore!.unclaim(job.id);
+    if (sent === "cold" || sent === "gone") {
+      const message = sent === "cold" ? this.coldWaitMessage(engine, title, command, wait, why, result)
+        : `Its session could not be resumed.\n${waitPrompt(title, command, wait, why, result)}`;
+      // With the report it left, when its core still holds it; else the bot alone, as the coordinator's own wait does.
+      if (!await this.host.endWorkerWait(engine, worker, message, job.id)) {
+        // The core still holds the wait (its host did not start just now): try again at a later check, a few times.
+        const state = this.host.waitingWorker(engine, worker, job.id);
+        const tries = (this.waitHandoverTries.get(job.id) ?? 0) + 1;
+        if ((state === "waiting" || state === "running") && tries < WAIT_HANDOVER_TRIES) {
+          this.waitHandoverTries.set(job.id, tries);
+          return this.scheduledStore!.unclaim(job.id);
+        }
+        this.add({ id: newId(), role: "divider", text: routineDivider(scheduledRoutine(job), result.ranAt), date: toSwiftDate(result.ranAt) });
+        this.deliverTo(this.reachableHead(engine), message, null, { origin: "app", routine: true });
+      }
+    }
+    this.waitHandoverTries.delete(job.id);
+    this.scheduledStore!.didDispatch(job.id, result.ranAt);
+  }
+
+  /** The bot's message for a worker whose cache went cold; a long task is clipped, the whole of it kept beside the routines. */
+  private coldWaitMessage(engine: Engine, title: string, command: string, wait: RoutineWait, why: WaitOutcome | "broken", result: WatchResult): string {
+    const found = this.host.waitingTask(engine, wait.worker!);
+    let task = found?.instructions ?? "(not kept)";
+    if (task.length > COLD_TASK_SHOWN) {
+      const file = join(dirname(this.scheduledStore!.file), `wait-task-${wait.worker}.md`);
+      let rest = "the rest is in your app_handoff call for this task";
+      try { writeFileAtomic(file, task); rest = `the whole task is in ${file}`; } catch (error) { this.log(`wait "${title}": task not kept: ${(error as Error).message}`); }
+      task = `${task.slice(0, COLD_TASK_SHOWN)}… (clipped; ${rest})`;
+    }
+    return workerColdPrompt(title, command, wait, why, result, { id: wait.worker!, name: found?.name ?? title, group: found?.group, task });
+  }
+
   /** `isDue`: its latest time today has passed and it has not run since; a job seen for the first time starts from now. */
   isDue(job: Routine, now: number): boolean {
     if (!job.enabled) return false;
@@ -259,6 +365,23 @@ export class BotRoutines {
     return by && this.ctx.members.some((bot) => bot.engine === by) ? by : undefined;
   }
 
+  /** The head a job of `engine`'s wakes: that one while this chat still reaches it, else the main head (as `cronHead`). */
+  private reachableHead(engine: Engine | undefined): Engine {
+    return engine && this.ctx.allowsEngineRoute(engine) ? engine : this.mainHead();
+  }
+
+  /**
+   * A one-time or recurring job left `claimed` with an engine this chat no longer reaches (refused before it was routed).
+   * Whether that occurrence was sent cannot be told, so it is never sent again: a recurring job waits for its next time,
+   * a one-time job is closed with a notice. A wait is checked and claimed differently and is left alone.
+   */
+  private releaseStuck(job: ScheduledRoutine) {
+    if (job.state !== "claimed" || job.wait || !job.creatorEngine || this.ctx.allowsEngineRoute(job.creatorEngine)) return;
+    if (this.scheduledStore!.release(job.id) === "cancelled") {
+      this.notice(`Routines: "${routineTitle(job.task)}" was never confirmed as sent, so it was closed and not sent again. Create it again if you still need it.`);
+    }
+  }
+
   saveRoutineRuns() {
     if (!this.readOnly) this.store.saveSetting("routineRuns", this.routineRuns);
   }
@@ -290,9 +413,12 @@ export class BotRoutines {
       ran = true;
     }
     for (const job of scheduled) {
-      if (dueTime(job, now) === null) continue;
       try {
+        this.releaseStuck(job);
+        if (dueTime(job, now) === null) continue;
         if (job.wait) {
+          // A worker's run still under way: its check waits for that run to end, its occurrence unused.
+          if (job.wait.resume && this.host.waitingWorker(job.creatorEngine!, job.wait.worker!, job.id) === "running") continue;
           // A check still running is not started twice, and its occurrence is not used up.
           if (this.watchesRunning.has(job.id)) continue;
           // Past the deadline it stays due until it ends: a failed hand-over must not rerun the check on every tick.
@@ -314,6 +440,7 @@ export class BotRoutines {
       }
       ran = true;
     }
+    this.sweepWorkerWaits(this.loadRoutines().scheduled);
     this.forgetWatches(jobs, scheduled);
     if (this.routineError && this.routineError !== this.routineTold) this.notice(`Routines: ${this.routineError}`);
     this.routineTold = this.routineError;
@@ -327,7 +454,7 @@ export class BotRoutines {
     const command = watchCommand(job.task);
     if (command) this.startWatch(key, job, command, engine);
     else {
-      this.dispatchRoutine(job, now, engine ?? this.mainHead());
+      this.dispatchRoutine(job, now, this.reachableHead(engine));
       // A record that cannot be kept (a full disk) never disturbs the run itself: the routine was sent, the row only loses its time.
       try {
         this.routineLast[key] = { at: now, result: "sent" };
@@ -353,7 +480,7 @@ export class BotRoutines {
       let dispatch: (() => void) | undefined;
       if (wake) {
         try {
-          dispatch = this.host.group.prepareDelivery(engine ?? this.mainHead(), watchPrompt(title, command, result, state.failingSince), null, { origin: "app", routine: true });
+          dispatch = this.host.group.prepareDelivery(this.reachableHead(engine), watchPrompt(title, command, result, state.failingSince), null, { origin: "app", routine: true });
         } catch (error) {
           // Nothing was handed to the router. Keep the streak, including its last actual attempt.
           state.wokeAt = previous?.wokeAt ?? null;
@@ -383,16 +510,23 @@ export class BotRoutines {
     this.watchesRunning.add(job.id);
     const title = routineTitle(job.task);
     this.log(`wait "${title}" checks`);
-    return runWatch(command, this.profile.folder, undefined, (pid, alive) => (alive ? this.options.ledger.record(pid) : this.options.ledger.forget(pid))).then((result) => {
+    return runWatch(command, job.wait?.folder ?? this.profile.folder, undefined, (pid, alive) => (alive ? this.options.ledger.record(pid) : this.options.ledger.forget(pid))).then(async (result) => {
       if (this.shuttingDown || this.readOnly) return;
       // Read again: it may have been paused or cancelled while the check ran.
       const fresh = this.scheduledStore!.load().find((candidate) => candidate.id === job.id);
       if (!fresh?.wait || fresh.state !== "pending") return;
       let { wait, wake } = nextWaitState(fresh.wait, result, startedAt);
+      if (fresh.wait.resume) {
+        this.host.workerWaitChecked(fresh.creatorEngine ?? this.mainHead(), wait.worker!, job.id, result.ranAt, wait.result === "broken");
+        if (wake) await this.wakeWaitingWorker(fresh, command, wait, wake, result);
+        else this.scheduledStore!.recordCheck(job.id, wait);
+        this.routinesChanged();
+        return;
+      }
       let dispatch: (() => void) | undefined;
       if (wake) {
         try {
-          dispatch = this.host.group.prepareDelivery(fresh.creatorEngine ?? this.mainHead(), waitPrompt(title, command, wait, wake, result), null, { origin: "app", routine: true });
+          dispatch = this.host.group.prepareDelivery(this.reachableHead(fresh.creatorEngine), waitPrompt(title, command, wait, wake, result), null, { origin: "app", routine: true });
         } catch (error) {
           // Nothing was handed to the router: keep the check, not the wake, so a later one tries again.
           wait = { ...wait, told: fresh.wait.told, outcome: undefined };

@@ -1,4 +1,4 @@
-import { SECTION_ID } from "./model";
+import { SECTION_ID } from "../../../plugin-sdk/tickets/model";
 
 /**
  * The one script the report frame runs (watchReport's other half): it says the content's height (the root's box, or the

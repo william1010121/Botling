@@ -6,6 +6,7 @@ const port = vi.hoisted(() => ({ receive: (_message: ShellMessage) => {}, discon
 vi.mock('../../src/renderer/chat-frame/transport', () => ({
   fromShell: (receive: typeof port.receive) => { port.receive = receive; return () => {}; },
   onTransportDisconnect: (disconnect: () => void) => { port.disconnect = disconnect; return () => {}; },
+  nativeChat: undefined,
   toShell: (message: unknown) => { port.sent.push(message); return true; },
 }));
 let composer: Composer;

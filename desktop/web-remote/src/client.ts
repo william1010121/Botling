@@ -139,6 +139,7 @@ export class HostConnection {
   private hostFeatures = 0;
   private hostReads = false;
   private hostHistory = false;
+  private hostSearch = false;
   private hostWork = false;
   private hostFiles = false;
   private hostPrefs = false;
@@ -159,6 +160,8 @@ export class HostConnection {
 
   /** Whether the host gives older lines (`chat.older`; false: an older agent, or not live). */
   get history(): boolean { return this.state === "live" && this.hostHistory; }
+  /** The host searches its chats (`chat.search`). */
+  get search(): boolean { return this.state === "live" && this.hostSearch; }
   /** The host reads a reply's and a worker's steps (`work.read`). */
   get work(): boolean { return this.state === "live" && this.hostWork; }
 
@@ -363,7 +366,7 @@ export class HostConnection {
     this.waitingSince = [...this.outstanding.values()].some((call) => call.sent) ? this.heardAt : 0;
     this.dropSpare();
     let msg: { t: string; d?: string; code?: string };
-    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; history?: boolean; work?: boolean; prefs?: boolean; widgets?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
+    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; history?: boolean; search?: boolean; work?: boolean; prefs?: boolean; widgets?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
     try {
       msg = JSON.parse(text) as typeof msg;
       if (msg.t === "joined") { this.joined = true; this.denied = 0; this.deniedSince = 0; return; }
@@ -379,6 +382,7 @@ export class HostConnection {
       this.hostFeatures = typeof inner.features === "number" ? inner.features : 0;
       this.hostReads = inner.reads === true;
       this.hostHistory = inner.history === true;
+      this.hostSearch = inner.search === true;
       this.hostWork = inner.work === true;
       this.hostFiles = inner.files === true;
       this.hostPrefs = inner.prefs === true;

@@ -115,6 +115,7 @@ function mount(root, ccb) {
     clearTimeout(st.notice);
     for (const off of offs) off();
     api.marginStop?.();
+    api.stopDrafts?.();
     window.removeEventListener("pagehide", hide);
     document.removeEventListener("visibilitychange", hide);
     document.removeEventListener("mousedown", onDocDown, true);

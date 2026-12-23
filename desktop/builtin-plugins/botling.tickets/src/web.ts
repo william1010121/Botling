@@ -1,9 +1,9 @@
 import type { TicketWorkerCapacity } from "../../../plugin-sdk/research-tickets";
-import type { Origin, Ticket } from "./store";
-import { TEXT_LIMIT, TITLE_LIMIT, TYPES, VIEW, sectionLabel, shownTitle, ticketState } from "./model";
+import type { Origin, Ticket } from "../../../plugin-sdk/tickets/store";
+import { TEXT_LIMIT, TITLE_LIMIT, TYPES, VIEW, sectionLabel, shownTitle, ticketState } from "../../../plugin-sdk/tickets/model";
 import { menus } from "./menu";
 import { isComposingEnter } from "../../../plugin-sdk/ime";
-import { type Place, foldMemory, placeMemory, progressMemory } from "./memory";
+import { type Place, draftMemory, foldMemory, placeMemory, progressMemory } from "./memory";
 import { tickProgress } from "./progress";
 import { liveView } from "./live-view";
 import { type ReportView, reportFrame, watchReport } from "./report-frame";
@@ -34,6 +34,13 @@ type Request = { requestId: string; text: string; type: Ticket["type"]; parentId
 /** A text box's draft per ticket (null: a new ticket). `fork`: the question or section a sub-ticket would come from. */
 type Draft = { text: string; type: Ticket["type"]; fork: Origin | null; request?: Request };
 
+/** A stored draft as this panel writes it, or null. */
+function readDraft(value: unknown): Draft | null {
+  const raw = value as Partial<Draft> | null;
+  if (!raw || typeof raw.text !== "string" || !raw.text || !TYPES.includes(raw.type!)) return null;
+  return { text: raw.text.slice(0, TEXT_LIMIT), type: raw.type!, fork: raw.fork ?? null, ...(typeof raw.request?.requestId === "string" ? { request: raw.request } : {}) };
+}
+
 const asRow = (ticket: Ticket, queued = false): TicketRow => ({ ...ticket, state: ticketState(ticket), queued });
 
 export function activate(ccb: Ccb) {
@@ -57,7 +64,26 @@ export function activate(ccb: Ccb) {
     const progressFolds = progressMemory(ccb.storage, botId, () => { if (!disposed && loaded) draw(); }, () => tickets.map(row => row.id));
     const current = () => tickets.find(ticket => ticket.id === selected);
     const visible = () => showSolved ? tickets : tickets.filter(ticket => ticket.state !== "已解");
-    const draft = (): Draft => drafts.get(selected) ?? { text: "", type: current()?.type ?? TYPES[0], fork: null };
+    // What was typed and not sent, also before this mount (memory.ts): the app removes the panel on every tab switch.
+    const unsent = draftMemory(ccb.storage, botId, drafts, readDraft, () => {
+      if (disposed) return;
+      if (loaded && !busy) dropSent(); // the list answered first
+      if (drafts.has(selected) || !unsent.stored(selected)) return;
+      input.value = draft().text;
+      if (loaded) draw();
+    });
+    const draft = (): Draft => drafts.get(selected) ?? unsent.stored(selected) ?? { text: "", type: current()?.type ?? TYPES[0], fork: null };
+    const setDraft = (data: Draft) => { drafts.set(selected, data); unsent.save(); };
+    // A draft whose send the panel never heard back from (it was removed first) is dropped once its request is a ticket's.
+    const dropSent = () => {
+      for (const ticket of tickets) for (const id of [null, ticket.id, ticket.parentId]) {
+        const data = drafts.get(id) ?? unsent.stored(id), request = data?.request;
+        if (!request || data.text.trim() !== request.text) continue;
+        if (![ticket.requestId, ...ticket.questions.map(question => question.requestId)].includes(request.requestId)) continue;
+        unsent.forget(id);
+        if (id === selected) input.value = "";
+      }
+    };
     // The fold and, per project, the last ticket, view, reading mode and scroll (memory.ts); a click, or any press, key, wheel or draft, before an answer wins.
     const rails = foldMemory(ccb.storage, () => { if (!disposed) { collapsed = true; if (loaded) draw(); } });
     const fold = (next: boolean) => { rails.fold(next, collapsed !== next); collapsed = next; };
@@ -213,7 +239,7 @@ export function activate(ccb: Ccb) {
     function fork(origin: Origin | null) {
       if (busy || !selected) return;
       menu.close();
-      drafts.set(selected, { ...draft(), fork: origin });
+      setDraft({ ...draft(), fork: origin });
       drawComposer();
       input.focus();
     }
@@ -247,7 +273,7 @@ export function activate(ccb: Ccb) {
         tools.append(picker("type", "工單類型", data.type, () => [
           heading("工單類型"), ...TYPES.map(type => option(type, type === data.type, () => {
             if (busy) return;
-            drafts.set(selected, { ...draft(), type });
+            setDraft({ ...draft(), type });
             drawComposer();
             input.focus();
           })),
@@ -563,6 +589,7 @@ export function activate(ccb: Ccb) {
           if (!loaded && !resumed && !narrow && !focus && !drafts.has(null) && !busy && !selected) choose(visible()[0]?.id ?? null, true);
           if (!loaded) loading.remove();
           loaded = true;
+          if (!busy) dropSent();
           draw();
           if (resumed) restoreScroll();
         }
@@ -702,14 +729,15 @@ export function activate(ccb: Ccb) {
           data.request = { requestId: crypto.randomUUID(), ...wanted };
         }
         drafts.set(at, data);
+        unsent.saveNow();
         const request = data.request!;
         const result = await (asking
           ? call("ask", { question: { requestId: request.requestId, text: request.text, id: at } })
           : call("submit", { submission: {
             requestId: request.requestId, text: request.text, type: request.type, parentId: request.parentId, origin: request.origin,
           } })) as Ticket;
+        unsent.forget(at);
         if (disposed) return;
-        drafts.delete(at);
         if (asking) replace(result);
         else if (!tickets.some(row => row.id === result.id)) tickets.push(asRow(result));
         if (selected === at) {
@@ -733,7 +761,7 @@ export function activate(ccb: Ccb) {
       scroll.top = messages.scrollTop;
       place.remember();
     };
-    input.oninput = () => { drafts.set(selected, { ...draft(), text: input.value }); resizeInput(); };
+    input.oninput = () => { setDraft({ ...draft(), text: input.value }); resizeInput(); };
     input.onkeydown = event => {
       if (event.key === "Enter" && !event.shiftKey && !isComposingEnter(event)) {
         event.preventDefault();
@@ -766,6 +794,7 @@ export function activate(ccb: Ccb) {
     document.addEventListener("visibilitychange", shown);
     return () => {
       place.close();
+      unsent.close();
       disposed = true;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", shown);

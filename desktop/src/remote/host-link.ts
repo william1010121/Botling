@@ -108,6 +108,9 @@ export class HostLink {
   private replaced = false;
   /** What `ready` adds when linked files can be read. */
   private files(): { files?: true } { return this.options.gateway.readsFiles() ? { files: true } : {}; }
+  /** What `ready` adds when chats can be searched. */
+  private search(): { search?: true } { this.searchTold = this.options.gateway.offersSearch(); return this.searchTold ? { search: true } : {}; }
+  private searchTold = false;
   /** What `ready` adds when a bot's settings can be read and changed. */
   private prefs(): { prefs?: true } { return this.options.gateway.offersPrefs() ? { prefs: true } : {}; }
   /** The `features` the devices were last told. */
@@ -128,7 +131,11 @@ export class HostLink {
     this.backoff = options.backoffMinMs ?? 1_000;
     this.checkTimer = setInterval(() => this.check(), options.checkMs ?? CHECK_MS);
     this.checkTimer.unref?.();
-    this.stopChanges = options.gateway.onChange((rev, bots, liveOnly) => { void this.notify(rev, bots, liveOnly); });
+    this.stopChanges = options.gateway.onChange((rev, bots, liveOnly) => {
+      // With botlingd away nothing can say which bots a device sees: this notice is dropped. The link attaching again
+      // sends every device `changed` with no bots, so each reads again what it missed (daemon-port.ts).
+      this.notify(rev, bots, liveOnly).catch((error) => this.options.log?.(`remote: change notice failed: ${error instanceof Error ? error.message : String(error)}`));
+    });
     this.stopLive = options.gateway.onLive((botId) => {
       for (const [peer, known] of this.peers) if (known.kind === "device" && known.watch?.botId === botId) this.scheduleLive(peer, known.watch);
     });
@@ -246,7 +253,7 @@ export class HostLink {
       this.peers.set(peer, { kind: "device", deviceId: device.id });
       this.toPeer(peer, {
         t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName,
-        deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()), reads: true, history: true, work: true, widgets: true, ...this.files(), ...this.prefs(),
+        deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()), reads: true, history: true, work: true, widgets: true, ...this.search(), ...this.files(), ...this.prefs(),
       });
       return;
     }
@@ -329,7 +336,7 @@ export class HostLink {
       this.options.log?.(`remote: paired device ${device.id} (${device.name})`);
       this.toPeer(peer, {
         t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName,
-        deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()), reads: true, history: true, work: true, widgets: true, ...this.files(), ...this.prefs(),
+        deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()), reads: true, history: true, work: true, widgets: true, ...this.search(), ...this.files(), ...this.prefs(),
       });
       // The new allow list has the device's token and no longer the spent code: the relay closes this pairing
       // connection, and the device joins again with its token.
@@ -424,12 +431,12 @@ export class HostLink {
   /** botlingd was swapped for one with or without pictures: every device is told `ready` again with what is so now. */
   private tellFeatures(): void {
     const features = this.options.gateway.features();
-    if (features === this.features) return;
+    if (features === this.features && this.options.gateway.offersSearch() === this.searchTold) return;
     this.features = features;
     for (const [peer, known] of this.peers) {
       const device = known.kind === "device" ? this.options.devices.current(known.deviceId) : null;
       if (device) this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt,
-        features, reads: true, history: true, work: true, widgets: true, ...this.files(), ...this.prefs() });
+        features, reads: true, history: true, work: true, widgets: true, ...this.search(), ...this.files(), ...this.prefs() });
     }
   }
 

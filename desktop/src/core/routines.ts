@@ -532,25 +532,32 @@ export class ScheduledRoutineStore {
     return new RoutineFile(join(dirname(this.file), "routines.cron"));
   }
 
+  /** Reads and validates scheduled-routines.json without taking a write lock (writes use writeFileAtomic). */
+  private readDocument(): { version: number; routines: ScheduledRoutine[] } {
+    let rawText: string;
+    try {
+      rawText = readFileSync(this.file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, routines: [] };
+      throw new RoutineError(`Cannot read routine state. Preserve scheduled-routines.json and check its data/storage before retrying: ${(error as Error).message}`);
+    }
+    let value: any;
+    try { value = JSON.parse(rawText); } catch (error) {
+      throw new RoutineError(`Cannot read routine state. Preserve scheduled-routines.json and check its data/storage before retrying: ${(error as Error).message}`);
+    }
+    if (!value || typeof value !== "object" || !Array.isArray(value.routines)) throw new RoutineError("Invalid routine state. Preserve scheduled-routines.json for recovery; no schedules were changed or dispatched.");
+    if (value.version !== 1) throw new RoutineError("Unsupported routine state version. Update Botling before changing schedules.");
+    const routines = value.routines as unknown[];
+    if (!routines.every(valid) || new Set(routines.map((job) => job.id)).size !== routines.length || new Set(routines.map((job) => job.requestID)).size !== routines.length) {
+      throw new RoutineError("Invalid routine state. Preserve scheduled-routines.json for recovery; no schedules were changed or dispatched.");
+    }
+    return { version: 1, routines: routines.map((job) => ({ ...job })) };
+  }
+
   private transaction<T>(body: (jobs: ScheduledRoutine[]) => T): T {
     mkdirSync(dirname(this.file), { recursive: true });
     return withFileLock(`${this.file}.botling2`, () => {
-      let document: { version: number; routines: ScheduledRoutine[] };
-      if (existsSync(this.file)) {
-        let value: any;
-        try { value = JSON.parse(readFileSync(this.file, "utf8")); } catch (error) {
-          throw new RoutineError(`Cannot read routine state. Preserve scheduled-routines.json and check its data/storage before retrying: ${(error as Error).message}`);
-        }
-        if (!value || typeof value !== "object" || !Array.isArray(value.routines)) throw new RoutineError("Invalid routine state. Preserve scheduled-routines.json for recovery; no schedules were changed or dispatched.");
-        if (value.version !== 1) throw new RoutineError("Unsupported routine state version. Update Botling before changing schedules.");
-        const routines = value.routines as unknown[];
-        if (!routines.every(valid) || new Set(routines.map((job) => job.id)).size !== routines.length || new Set(routines.map((job) => job.requestID)).size !== routines.length) {
-          throw new RoutineError("Invalid routine state. Preserve scheduled-routines.json for recovery; no schedules were changed or dispatched.");
-        }
-        document = { version: 1, routines: routines.map((job) => ({ ...job })) };
-      } else {
-        document = { version: 1, routines: [] };
-      }
+      const document = this.readDocument();
       const before = encode(document);
       const result = body(document.routines);
       const after = encode(document);
@@ -560,7 +567,7 @@ export class ScheduledRoutineStore {
   }
 
   load(): ScheduledRoutine[] {
-    return this.transaction((jobs) => jobs.map((job) => ({ ...job })));
+    return this.readDocument().routines;
   }
 
   /** Persistence precedes dispatch: a crash after this leaves `claimed`, never a retry. */
@@ -580,7 +587,18 @@ export class ScheduledRoutineStore {
       const job = jobs.find((candidate) => candidate.id === id);
       if (!job || job.state !== "claimed") return;
       job.dispatchedAt = toSwiftDate(now);
-      job.state = job.kind === "once" || job.wait?.outcome ? "fired" : "pending";
+      // A worker's own wait also ends when its check kept breaking: that worker is resumed and waits anew.
+      job.state = job.kind === "once" || job.wait?.outcome || (job.wait?.resume && job.wait.told) ? "fired" : "pending";
+    });
+  }
+
+  /** Ends a claim that will not be sent again (`lastClaim` keeps its occurrence used): recurring goes on, once is closed. */
+  release(id: string): ScheduledState | null {
+    return this.transaction((jobs) => {
+      const job = jobs.find((candidate) => candidate.id === id);
+      if (!job || job.state !== "claimed") return null;
+      job.state = job.kind === "once" ? "cancelled" : "pending";
+      return job.state;
     });
   }
 
@@ -592,6 +610,22 @@ export class ScheduledRoutineStore {
       if (!job || occurrence === null) return null;
       job.lastClaim = toSwiftDate(occurrence);
       return { ...job };
+    });
+  }
+
+  /** Marks a wait just created as a worker's own (app_wait): never from a tool's arguments. */
+  resumeWorker(id: string, folder: string) {
+    this.transaction((jobs) => {
+      const job = jobs.find((candidate) => candidate.id === id);
+      if (job?.wait) job.wait = { ...job.wait, resume: true, folder };
+    });
+  }
+
+  /** A claimed wake that could not be handed over just now (its worker was busy): due again. */
+  unclaim(id: string) {
+    this.transaction((jobs) => {
+      const job = jobs.find((candidate) => candidate.id === id);
+      if (job?.wait && job.state === "claimed") { job.state = "pending"; job.wait = { ...job.wait, outcome: undefined, told: false }; }
     });
   }
 

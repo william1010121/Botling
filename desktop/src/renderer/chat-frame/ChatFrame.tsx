@@ -1,5 +1,5 @@
 import { isChatDiagramId } from "../../contract/chat-diagram";
-import { HTML_RENDER_ID } from "../../contract/html-render";
+import { HTML_PARTS_LIMIT, HTML_RENDER_ID, isPassingError, type HtmlSplit } from "../../contract/html-render";
 import { forwardChatDiagram } from "./diagram-transport";
 // The reused chat page in a frame: the app page's side of it (moved out of App.tsx; the lines below are unchanged).
 import { chatAnswerCommand, sendChatAnswer } from "./card-answer";
@@ -135,17 +135,24 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
   // Plugins' web parts, asked for again whenever the library changes (only what changed reloads in the page).
   const plugins = useSyncExternalStore(store.subscribe, () => store.getView().plugins);
   const lastSpecs = useRef("");
+  const pluginsFailed = useRef(false);
+  const pluginsAsk = useRef(0);
   const pushPlugins = useCallback(() => {
+    const seq = ++pluginsAsk.current;
     void client.request({ type: "plugins.web" }).then((result) => {
+      if (seq === pluginsAsk.current) pluginsFailed.current = false;
       const text = JSON.stringify(result.specs);
       const target = frame.current?.contentWindow;
       if ((!editor() && !target) || !ready.current || text === lastSpecs.current) return;
       lastSpecs.current = text;
       const message: ShellMessage = { botling: "plugins", specs: result.specs };
       postToChat(message);
-    }, () => {});
+    }, () => { if (seq === pluginsAsk.current) pluginsFailed.current = true; });
   }, [client, editor, postToChat]);
   useEffect(() => { if (ready.current) pushPlugins(); }, [pushPlugins, plugins]);
+  // Retry a failed plugins.web on chat switch without re-asking when the last ask succeeded.
+  const shownBotId = view.chat?.botId;
+  useEffect(() => { if (ready.current && pluginsFailed.current) pushPlugins(); }, [pushPlugins, shownBotId]);
   // The component tokens plugins set: this page's own pages (the Note tab's cards) are built with them from now on, and the chat page, which
   // draws the chat's, Board's and pins' frames, is told the whole set (again when it reloads), so frames on screen change at once.
   const tokenText = JSON.stringify(plugins?.componentTokens ?? {});
@@ -310,18 +317,20 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       };
       switch (action?.type) {
         case "readHtmlRender": {
-          const { id, botID, messageID, renderID } = action;
+          const { id, botID, messageID, renderID, part } = action;
           if (!chat || botID !== chat.botId || !isChatDiagramId(id) ||
-              typeof messageID !== "string" || typeof renderID !== "string" || !HTML_RENDER_ID.test(renderID)) return;
+              typeof messageID !== "string" || typeof renderID !== "string" || !HTML_RENDER_ID.test(renderID) ||
+              !(part === undefined || typeof part === "number" && Number.isInteger(part) && part >= 0 && part < HTML_PARTS_LIMIT)) return;
           const start = editor()?.current();
-          const reply = (html: string | null) => {
+          const reply = (html: string | null, split?: HtmlSplit, retry?: boolean) => {
             const current = editor()?.current();
             if (store.getView().chat?.botId !== botID || current?.surfaceId !== start?.surfaceId ||
                 current?.documentGeneration !== start?.documentGeneration) return;
-            postToChat({ botling: "htmlRender", id, html });
+            postToChat({ botling: "htmlRender", id, html, ...(split ? { split } : {}), ...(retry ? { retry } : {}) });
           };
-          void client.request({ type: "chat.htmlRender", botId: chat.botId, messageId: messageID, renderId: renderID })
-            .then(result => reply(result.html), () => reply(null));
+          void client.request({ type: "chat.htmlRender", botId: chat.botId, messageId: messageID, renderId: renderID, ...(part === undefined ? {} : { part }) })
+            .then(result => reply(result.html, result.split),
+              error => reply(null, undefined, isPassingError(error instanceof RequestFailed ? error.error.code : undefined)));
           return;
         }
         case "renderChatDiagram": {
@@ -572,6 +581,12 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           void client.request({ type: "agent.message", botId: chat.botId, subagentId: shown.id, resumeRun: shown.resumeRun,
             text: "Continue this task from the saved conversation. Check the current state before continuing any interrupted action." })
             .catch(onError).finally(() => resuming.delete(shown.id));
+          return;
+        }
+        case "stopWorkerWait": {
+          const shown = store.getView().subagent;
+          if (!chat || !shown || shown.id !== action.id || !shown.wait || !paced(`stopWait:${shown.id}`)) return;
+          void client.request({ type: "agent.stop", botId: chat.botId, subagentId: shown.id }).catch(onError);
           return;
         }
         // Files for the next message: main's picker, a pasted or dropped file the page read, taking one out.

@@ -8,6 +8,7 @@ import { isNoteTool, type NoteToolName, type ToolCaller } from "./note-tools";
 import { ARCHIVE_SEARCH_TOOL } from "./app-tools/archive-search";
 import { APP_SETTINGS_TOOL } from "./app-tools/app-settings";
 import { APP_RESTART_BOT_TOOL } from "./app-tools/restart-bot";
+import { TICKET_TOOL } from "../contract/tickets";
 
 
 export type { ToolCaller } from "./note-tools";
@@ -17,10 +18,10 @@ export const LIST_MODELS_TOOL = "app_list_models";
 export const WORKER_DEFAULT_TOOL = "app_worker_default";
 export type BotToolName = TabToolName
   | HtmlVisualTool | typeof LIST_MODELS_TOOL | typeof WORKER_DEFAULT_TOOL | BrowserToolName | NoteToolName | typeof COMPONENT_USAGE_TOOL | typeof ARCHIVE_SEARCH_TOOL
-  | typeof APP_SETTINGS_TOOL | typeof APP_RESTART_BOT_TOOL;
+  | typeof APP_SETTINGS_TOOL | typeof APP_RESTART_BOT_TOOL | typeof TICKET_TOOL;
 export const isBotTool = (name: string): name is BotToolName =>
   isTabTool(name) || isBrowserTool(name) || isNoteTool(name) ||
   name === COMPONENT_USAGE_TOOL || name === ARCHIVE_SEARCH_TOOL || name === APP_SETTINGS_TOOL || name === APP_RESTART_BOT_TOOL ||
-  name === LIST_MODELS_TOOL || name === WORKER_DEFAULT_TOOL || isHtmlVisualTool(name);
+  name === TICKET_TOOL || name === LIST_MODELS_TOOL || name === WORKER_DEFAULT_TOOL || isHtmlVisualTool(name);
 /** Runs one bot tool call (bot.ts `botTool`); `caller` defaults to the coordinator. */
 export type BotToolRunner = (name: BotToolName, args: Record<string, unknown>, caller?: ToolCaller) => Promise<unknown>;

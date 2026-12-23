@@ -306,6 +306,23 @@ export function waitAlert(name: string, headline: string, command: string): stri
   return `(App: Your wait "${name}" is ${headline}. The app ran its check in your folder: ${command}\n`;
 }
 
+/** How the note that resumes a waiting worker (app_wait) begins: the ledger keeps the note until that run ends. */
+export const WAIT_WAKE_LEAD = `${APP_LEAD}The wait `;
+
+/** kind: watch-alert */
+export function workerWaitNote(name: string, headline: string, command: string, tail: string, next: string): string {
+  return `(App: The wait "${name}" is over, ${headline}. The app ran its check: ${command}\nOutput (tail):\n${tail}\n${next})`;
+}
+
+/** The cold note's start and one sentence of it: the report envelope around it then does not offer to continue that worker. */
+export const WORKER_COLD_LEAD = `${APP_LEAD}Your worker `;
+export const WORKER_COLD_SENTENCE = "Its prompt cache has gone cold, so it was not resumed.";
+
+/** kind: watch-alert */
+export function workerColdNote(wait: string, headline: string, command: string, tail: string, worker: { id: string; name: string; group?: string; task: string }, handover: string): string {
+  return `${WORKER_COLD_LEAD}"${worker.name}" (task ${worker.id}) handed the app a wait, "${wait}", which is over, ${headline}. ${WORKER_COLD_SENTENCE} Start a fresh worker with app_handoff, with the same name${worker.group ? ` and the group "${worker.group}"` : ""}, and say in its instructions that it continues task ${worker.id}; give it what is below and the worker's report.\nThe app ran its check: ${command}\nOutput (tail):\n${tail}\nHand-over: ${handover}\nThe original task:\n${worker.task}\n)`;
+}
+
 // ---- interrupted -----------------------------------------------------------
 /** kind: interrupted */
 export const NOTE_BACKGROUND_LOST = "(App: This background work of yours never finished: it went away with its process before it reported. Nothing of it is running now. Start again whatever still needs doing; leave out what no longer matters.)\n";
@@ -785,6 +802,8 @@ export const NOTE_KINDS = {
   ...WAKE_NOTE_KINDS,
   watchAlert: "watch-alert",
   waitAlert: "watch-alert",
+  workerWaitNote: "watch-alert",
+  workerColdNote: "watch-alert",
   NOTE_AGY_CARRIED: "worker-note.tail",
   NOTE_AGY_INSERT: "worker-note.tail",
   NOTE_AGY_RESTART: "worker-note.tail",

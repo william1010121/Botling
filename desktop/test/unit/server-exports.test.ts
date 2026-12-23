@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Event as ContractEvent } from "../../src/contract";
 import { FileBotStore, type BotStore } from "../../src/core/store/bot-store";
 import { HISTORY_LIMIT, type ChatRecord } from "../../src/core/store/records";
-import { DbBotStores } from "../../src/server/botstore";
+import { DbBotStores, readCommittedBot } from "../../src/server/botstore";
 import { BotExports, botExportCallbacks, EXPORT_FILES, type ExportResult } from "../../src/server/exports";
 import type { Clock, TimerHandle } from "../../src/server/live/clock";
 import { openServerStore, type ServerStore } from "../../src/server/store";
@@ -293,6 +293,122 @@ describe("when exports are written", () => {
     await stores.durable();
     clock.advance(500);
     expect(JSON.parse(readFileSync(join(dir, "chat.json"), "utf8"))).toHaveLength(2);
+  });
+  it("dirty-part tracking skips untouched chat reads and retries a failed chat export on later commits", async () => {
+    const dir = temp("botling-exports-3x-"), store = stores.open("bot-1", dir);
+    store.saveMessages([line(1)]);
+    store.commitSubagents([{ id: "sa-1", description: "first", prompt: "", status: "running", background: false, startedAt: 1 }]);
+    await stores.durable();
+    clock.advance(500);
+    expect(results.at(-1)?.written).toEqual(["chat.json", "subagents.json"]);
+
+    // Filtered reader only loads the requested parts.
+    const reader = server.openReader();
+    try {
+      const partial = readCommittedBot(reader, "bot-1", new Set(["subagents.json"]));
+      expect(partial.chat).toBeNull();
+      expect(partial.subagents).toHaveLength(1);
+    } finally { reader.close(); }
+
+    // A subagent-only commit exports only subagents.json and leaves chat.json untouched.
+    store.commitSubagents([{ id: "sa-1", description: "first", prompt: "", status: "completed", background: false, startedAt: 1, endedAt: 5 }]);
+    await stores.durable();
+    clock.advance(500);
+    expect(results.at(-1)?.written).toEqual(["subagents.json"]);
+
+    // A failed chat export remains dirty and is retried even when the next commit only writes a non-exported setting.
+    const parent = temp("botling-exports-retry-"), blocked = join(parent, "bot");
+    writeFileSync(blocked, "blocking file");
+    const retryStore = stores.open("bot-retry", blocked);
+    retryStore.saveMessages([line(10)]);
+    await stores.durable();
+    clock.advance(500);
+    expect(errors).toHaveLength(1);
+    rmSync(blocked);
+    retryStore.saveSetting("unread", 1);
+    await stores.durable();
+    clock.advance(500);
+    expect(JSON.parse(readFileSync(join(blocked, "chat.json"), "utf8"))).toEqual([line(10)]);
+  });
+  it("a store opened after start() repairs a damaged specs.json on its first commit", async () => {
+    await close();
+    await open({ wire: false });
+    const dir = temp("botling-exports-after-start-");
+    const seeded = stores.open("bot-late", dir);
+    seeded.saveMessages([line(1)]);
+    seeded.saveList("specs.json", [{ id: "spec-1", title: "Plan", body: "keep me" }]);
+    await stores.durable();
+    writeFileSync(join(dir, "specs.json"), ""); // emptied / damaged before the store opens
+
+    await close();
+    await open();
+    // start() ran without bot-late (opened afterwards).
+    expect(exports.start([])).toEqual([]);
+    const late = stores.open("bot-late", dir);
+    late.saveMessages([line(1), line(2)]); // only marks chat.json dirty, not specs.json
+    await stores.durable();
+    clock.advance(500);
+    expect(JSON.parse(readFileSync(join(dir, "chat.json"), "utf8"))).toEqual([line(1), line(2)]);
+    expect(JSON.parse(readFileSync(join(dir, "specs.json"), "utf8"))).toEqual([{ id: "spec-1", title: "Plan", body: "keep me" }]);
+  });
+
+  it("when start() throws while reading server.db, all files stay dirty and repair on the next commit", async () => {
+    await close();
+    await open({ wire: false });
+    const dir = temp("botling-exports-throw-start-");
+    const seeded = stores.open("bot-1", dir);
+    seeded.saveMessages([line(1)]);
+    seeded.saveList("specs.json", [{ id: "spec-1", title: "Plan" }]);
+    await stores.durable();
+    writeFileSync(join(dir, "specs.json"), ""); // damaged on disk
+
+    let readerCalls = 0;
+    const flakyErrors: unknown[] = [];
+    const flaky = new BotExports({
+      openReader: () => {
+        readerCalls += 1;
+        if (readerCalls === 1) throw new Error("transient read failure");
+        return server.openReader();
+      },
+      clock,
+      onError: (_botId, error) => flakyErrors.push(error),
+    });
+    try {
+      expect(flaky.start([{ botId: "bot-1", directory: dir }])).toEqual([]);
+      expect(flakyErrors).toHaveLength(1);
+      expect(readFileSync(join(dir, "specs.json"), "utf8")).toBe("");
+      // Next commit touches only a non-exported setting (part = null), yet every file is still dirty and gets repaired.
+      flaky.committed("bot-1", dir, null);
+      clock.advance(500);
+      expect(JSON.parse(readFileSync(join(dir, "chat.json"), "utf8"))).toEqual([line(1)]);
+      expect(JSON.parse(readFileSync(join(dir, "specs.json"), "utf8"))).toEqual([{ id: "spec-1", title: "Plan" }]);
+    } finally { flaky.close(); }
+  });
+
+  it("changing a bot's folder marks every export file dirty, and committed() without a part marks every file dirty", async () => {
+    const dir1 = temp("botling-exports-dir1-"), dir2 = temp("botling-exports-dir2-");
+    const store = stores.open("bot-1", dir1);
+    store.saveMessages([line(1)]);
+    store.saveList("pins.json", [{ id: "p1" }]);
+    await stores.durable();
+    clock.advance(500);
+    expect(results.at(-1)?.written).toEqual(["chat.json", "pins.json"]);
+
+    // Folder change with part = null must still mark all files dirty and export them to the new folder.
+    exports.committed("bot-1", dir2, null);
+    clock.advance(500);
+    expect(JSON.parse(readFileSync(join(dir2, "chat.json"), "utf8"))).toEqual([line(1)]);
+    expect(JSON.parse(readFileSync(join(dir2, "pins.json"), "utf8"))).toEqual([{ id: "p1" }]);
+
+    // Write directly via an unwired store so exports does not see a part, then notify committed() with part omitted.
+    const unwired = new DbBotStores(server);
+    try {
+      unwired.open("bot-1", dir2).saveMessages([line(1), line(2)]);
+      await unwired.durable();
+    } finally { await unwired.close(); }
+    exports.committed("bot-1", dir2);
+    clock.advance(500);
+    expect(JSON.parse(readFileSync(join(dir2, "chat.json"), "utf8"))).toEqual([line(1), line(2)]);
   });
 });
 

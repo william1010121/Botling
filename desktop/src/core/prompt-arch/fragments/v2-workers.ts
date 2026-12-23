@@ -36,6 +36,9 @@ const EXEC_WORKER_INVARIANTS =
 const WORKER_NOTIFY_ACTION =
   '- app_notify_owner: interim note to coordinator only—kind "report" for milestones/ready files (full paths in files), kind "question" when an answer changes work (carry on meanwhile). No chatter; final message is your report.';
 
+const WORKER_WAIT_WORK =
+  "A job that will take more than a few minutes elsewhere or detached: start it, give app_wait a check and a handover a fresh worker could use, and end your turn; never sleep or poll for it.";
+
 // ---------------------------------------------------------------------------
 // 1. Codex & Antigravity workers (PromptContext-driven fragments in ALL_FRAGMENTS)
 
@@ -93,6 +96,7 @@ export const V2_WORKER_FRAGMENTS: Fragment[] = [
     text: (ctx) => lines(EXEC_WORKER_WORK_BODY, ctx.input.rules.workerRules().lookup.text),
     why: "M6/M8 (design §2.1, B1): authorization boundary, completion, validation default, file ownership, read-only memory, and orchestration lookup rule.",
   },
+  { id: "v2.worker.wait", section: "work", text: () => WORKER_WAIT_WORK, why: "app_wait (2026-12): waiting on a long job costs model calls; the app checks instead and resumes the worker." },
   { id: "v2.worker.notify", section: "actions", text: () => WORKER_NOTIFY_ACTION, why: "M6/M8 (design §2.1): app_notify_owner interim note contract within 300-char actions budget." },
   { id: "v2.worker.codex.engine", section: "engine", text: () => MONITOR_HANDBACK, why: "M6/M8 (design §2.1): Codex monitor hand-back composed into <engine>." },
   { id: "v2.worker.agy.engine", section: "engine", text: () => AGY_WORKER_ENGINE, why: "M6/M8 (design §2.1): Antigravity worker runtime semantics." },
@@ -144,6 +148,7 @@ export function claudeWorkerV2Sections(input: ClaudeWorkerInput): V2SectionParts
       section: "work",
       parts: [
         { id: "v2.worker.claude.work", text: lines(CLAUDE_WORKER_WORK, workerRules.lookup.text) },
+        ...(input.waits ? [{ id: "v2.worker.wait", text: WORKER_WAIT_WORK }] : []),
         ...(input.shotCommand ? [{ id: "v2.worker.claude.shot", text: shotWorkerRule(input.shotCommand) }] : []),
       ],
     },

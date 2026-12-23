@@ -3,7 +3,7 @@
 // read before it is opened; a list still being worked on is read again while it is in the page. Each list keeps its own
 // elements, so a redraw of the chat moves them and leaves what is open, and where it is scrolled, as it was. For reading
 // only.
-import { h, svg } from "./dom";
+import { h, svg, sync } from "./dom";
 
 export interface Step { id: string; kind: "tool" | "text" | "subagent" | "message"; title: string; state: "running" | "done" | "failed"; worker?: boolean }
 export interface WorkAnswer { botId: string; steps: Step[]; more: boolean; running: boolean; task?: string; report?: string | null }
@@ -48,8 +48,13 @@ class Log {
   private readonly label = h("span", { class: "log-label" });
   private readonly lead = h("span", { class: "log-lead" });
   private readonly tail = h("span", { class: "log-tail" });
-  private readonly body = h("div", { class: "log-body" });
   private readonly box = h("div", { class: "log-box" });
+  private readonly body = h("div", { class: "log-body" }, this.box);
+  /** The box's lines by name (a step's by its id), kept: a read changes only what changed. */
+  private lines = new Map<string, HTMLElement>();
+  private report: { text: string; el: HTMLElement } | null = null;
+  /** It finished, and how has not been read yet. */
+  private stale = false;
   private steps: Step[] = [];
   private more = false;
   private answer: WorkAnswer | null = null;
@@ -72,10 +77,13 @@ class Log {
     if (this.label.textContent !== spec.label) this.label.textContent = spec.label;
     this.head.title = spec.label;
     this.head.classList.toggle("running", spec.running);
-    this.lead.replaceChildren(...(spec.icon ? [spec.icon] : []));
-    this.tail.replaceChildren(...(spec.after ? [spec.after] : []));
-    // It finished while open: one more read brings how.
-    if (this.open && this.wasRunning && !spec.running) void this.read();
+    sync(this.lead, spec.icon ? [spec.icon] : []);
+    sync(this.tail, spec.after ? [spec.after] : []);
+    // It finished while open: one more read brings how (once the page is drawn, and only if the list is shown).
+    if (this.open && this.wasRunning && !spec.running) {
+      this.stale = true;
+      queueMicrotask(() => { if (this.stale && this.shown) void this.read(); });
+    }
     this.wasRunning = spec.running;
   }
 
@@ -91,8 +99,11 @@ class Log {
     this.owner.arm();
   }
 
-  /** Under way and on screen: to be read again. */
-  get due(): boolean { return this.open && this.el.isConnected && (this.spec.running || this.answer?.running === true); }
+  /** Open, and not inside a fold or a list that is closed. */
+  private get shown(): boolean { return this.open && this.el.isConnected && !this.el.closest("details:not([open]), [hidden]"); }
+
+  /** Shown, and under way or still to be read: to be read again. */
+  get due(): boolean { return this.shown && (this.spec.running || this.answer?.running === true || this.stale || this.error === "offline"); }
 
   /** Where the box was: a box moved in the page starts at its top again. */
   settle(): void {
@@ -102,11 +113,12 @@ class Log {
   async read(earlier = false): Promise<void> {
     if (this.busy) return;
     if (!this.owner.host.live(this.spec.hostId)) {
-      if (!this.answer) { this.error = "offline"; this.draw(); }
+      if (!this.answer && this.error !== "offline") { this.error = "offline"; this.draw(); }
       return;
     }
     const step = earlier ? this.steps[0]?.id : undefined;
     this.busy = true;
+    this.stale = false;
     if (this.error) { this.error = null; this.draw(); }
     const got = await this.owner.host.read(this.spec, step);
     this.busy = false;
@@ -139,30 +151,54 @@ class Log {
   private draw(): void {
     const words = this.owner.words;
     const answer = this.answer;
-    const note = (text: string) => h("p", { class: "log-note", role: "status" }, text);
-    const rows: Node[] = [];
-    if (answer?.task) rows.push(this.row({ id: "task", kind: "message", title: answer.task, state: "done" }, words.task));
-    if (this.more) rows.push(h("button", { class: "log-more", title: words.earlier, "aria-label": words.earlier, onclick: () => void this.read(true) }, svg(UP, words.earlier)));
-    rows.push(...this.steps.map((step) => this.row(step)));
-    if (this.error === "failed") rows.push(h("button", { class: "log-retry", "aria-label": `${words.failed} ${words.retry}`, onclick: () => void this.read() }, svg(AGAIN, words.retry), h("span", {}, words.failed)));
-    else if (this.error === "offline") rows.push(note(words.offline));
-    else if (!answer) rows.push(h("p", { class: "log-note", role: "status", "aria-label": words.loading }, h("span", { class: "spinner", "aria-hidden": "true" })));
-    else if (!this.steps.length && !answer.report) rows.push(note(words.empty));
-    const report = answer?.report ? h("div", { class: "log-report", "aria-label": words.report }, ...this.owner.host.words(answer.report)) : null;
+    const lines = new Map<string, HTMLElement>();
+    const line = (name: string, make: (held: HTMLElement | undefined) => HTMLElement) => { lines.set(name, make(this.lines.get(name))); };
+    const note = (text: string) => line(`\u0000${text}`, (held) => held ?? h("p", { class: "log-note", role: "status" }, text));
+    if (answer?.task) line("\u0000task", (held) => this.row({ id: "task", kind: "message", title: answer.task!, state: "done" }, held, words.task));
+    if (this.more) line("\u0000more", (held) => held ?? h("button", { class: "log-more", title: words.earlier, "aria-label": words.earlier, onclick: () => void this.read(true) }, svg(UP, words.earlier)));
+    for (const step of this.steps) line(step.id, (held) => this.row(step, held));
+    if (this.error === "failed") line("\u0000retry", (held) => held ?? h("button", { class: "log-retry", "aria-label": `${words.failed} ${words.retry}`, onclick: () => void this.read() }, svg(AGAIN, words.retry), h("span", {}, words.failed)));
+    else if (this.error === "offline") note(words.offline);
+    else if (!answer) line("\u0000loading", (held) => held ?? h("p", { class: "log-note", role: "status", "aria-label": words.loading }, h("span", { class: "spinner", "aria-hidden": "true" })));
+    else if (!this.steps.length && !answer.report) note(words.empty);
+    this.lines = lines;
     const at = this.at;
-    this.box.replaceChildren(...rows);
-    this.body.replaceChildren(this.box, ...(report ? [report] : []));
+    // Only what is new or gone moves: a line moved in the page loses a selection, and a list inside it its scroll.
+    const keep = new Set<Element>(lines.values());
+    for (const child of [...this.box.children]) if (!keep.has(child)) child.remove();
+    let next = this.box.firstElementChild;
+    for (const el of keep) {
+      if (el === next) next = el.nextElementSibling;
+      else this.box.insertBefore(el, next);
+    }
+    const report = answer?.report || null;
+    if (report !== (this.report?.text ?? null)) {
+      this.report?.el.remove();
+      this.report = report ? { text: report, el: h("div", { class: "log-report", "aria-label": words.report }, ...this.owner.host.words(report)) } : null;
+      if (this.report) this.body.append(this.report.el);
+    }
     this.box.scrollTop = at ?? this.box.scrollHeight;
   }
 
-  /** A step's line; a tap shows all of it. A worker's opens its own list under it. */
-  private row(step: Step, label?: string): Node {
+  /** A step's line, `held` changed in place where it can be; a tap shows all of it. A worker's opens its own list under it. */
+  private row(step: Step, held: HTMLElement | undefined, label?: string): HTMLElement {
     if (step.kind === "subagent" && step.worker) {
-      const log = this.owner.of({ hostId: this.spec.hostId, botId: this.spec.botId, workerId: step.id, label: step.title, running: step.state === "running", icon: mark(step.state) }, this.key);
-      return log.el;
+      return this.owner.of({ hostId: this.spec.hostId, botId: this.spec.botId, workerId: step.id, label: step.title, running: step.state === "running", icon: mark(step.state) }, this.key).el;
     }
-    const row = h("button", { class: `log-row ${step.kind}${step.state === "failed" ? " failed" : ""}`, "data-step": step.id, ...(label ? { "aria-label": `${label}: ${step.title}` } : {}), onclick: () => row.classList.toggle("all") },
-      step.kind === "tool" || step.kind === "subagent" ? mark(step.state) : null, h("span", { class: "log-title" }, step.title));
+    let row = held;
+    if (row?.tagName !== "BUTTON") {
+      const made = h("button", { "data-step": step.id, onclick: () => made.classList.toggle("all") }, h("span", { class: "log-title" }));
+      row = made;
+    }
+    const cls = `log-row ${step.kind}${step.state === "failed" ? " failed" : ""}${row.classList.contains("all") ? " all" : ""}`;
+    if (row.className !== cls) row.className = cls;
+    if (label) row.setAttribute("aria-label", `${label}: ${step.title}`);
+    const title = row.querySelector(".log-title")!;
+    const dot = title.previousElementSibling;
+    if (step.kind !== "tool" && step.kind !== "subagent") dot?.remove();
+    else if (!dot) row.prepend(mark(step.state));
+    else if (dot.className !== `log-mark ${step.state}`) dot.className = `log-mark ${step.state}`;
+    if (title.textContent !== step.title) title.textContent = step.title;
     return row;
   }
 }

@@ -187,3 +187,17 @@ it('a line sent with a chip\'s prefix comes back as the user typed it', async ()
   composer.update(state('A', [line('@p-0001 hello card'), line('reply', { role: 'bot' })]));
   press('ArrowUp'); expect(composer.text).toBe('hello card');
 });
+
+it('keeps the half-typed words, not the recalled message, as the draft while Up shows it untouched', () => {
+  setup([line('one'), line('two')]);
+  const drafts = () => composer.draftToKeep().text;
+  composer.setText('half typed'); caret(4);
+  press('ArrowUp'); expect(composer.text).toBe('two');
+  expect(composer.draftToKeep()).toEqual({ text: 'half typed', cursor: 4 });
+  // Leaving the box saves at once: what a restart would bring back.
+  composer.view.contentDOM.dispatchEvent(new FocusEvent('blur'));
+  expect(composer['drafts'].get('A')).toEqual({ text: 'half typed', cursor: 4 });
+  // Edited, the recall is the draft.
+  composer.view.dispatch({ changes: { from: 3, insert: '!' } });
+  expect(drafts()).toBe('two!');
+});

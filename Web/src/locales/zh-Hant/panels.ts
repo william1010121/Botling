@@ -31,6 +31,7 @@ export const panels: Record<keyof typeof en, Word> = {
   "chart.writing": "圖表繪製中…",
   "chart.expand": "放大",
   "chart.checking": "還在檢查",
+  "chart.dataMissing": "找不到或無法讀取資料檔「{name}」。",
   "chart.more": "更多",
   "chart.bad": "這張不好",
   "chart.badQuestion": "這張圖哪裡不好？",

@@ -18,13 +18,14 @@
 // botlingd may be another build than this agent (the installed app against the repo's build): a batch whose only fault
 // is a contract event body this build does not know is taken anyway (`tolerateBatch`), as the agent never reads those
 // bodies; refusing it ended the session and replayed the same batch from the same cursor forever.
+import { DATA_MANIFEST } from "../contract/html-render";
 import { z } from "zod";
-import type { BotSettingsView, BotView, ChatSnapshot, Command, MessageView, WaitingView } from "../contract";
+import type { BotSettingsView, BotView, ChatSnapshot, Command, MessageView, ResultOf, WaitingView } from "../contract";
 import type { ModelDiscovery } from "../contract/model-discovery";
 import { FeLink, systemClock, type Dial, type FeLinkEvent, type FeStorage, type OutboxItem } from "../fe-link";
 import {
   BATCH_ENTRIES_LIMIT, Entry, ENTRY_KINDS, EntryHash, Hlc, LogId, ProtocolEntryEvent, Seq, Slot, slotKey, StreamId,
-  type Message, type Target, WELCOME_BOTS_ONLY, WELCOME_UPLOADS,
+  type Message, type Target, WELCOME_BOTS_ONLY, WELCOME_CHAT_SEARCH, WELCOME_UPLOADS,
 } from "../protocol";
 import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
 import { PREFS_LIFE_MS, type PrefsCommand, type PrefsPort } from "./prefs";
@@ -323,6 +324,17 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     return lastOwnStep(view.subagent.steps);
   }
 
+  /** Whether the botlingd attached now takes `chat.search`; null while none is attached. */
+  searches(): boolean | null {
+    const views = this.link.views;
+    return views ? views[WELCOME_CHAT_SEARCH] === 1 : null;
+  }
+
+  async search(botIds: string[], query: string, limit: number, key: string): Promise<ResultOf<"chat.search"> | null> {
+    if (!this.searches()) return null;
+    return await this.read({ type: "chat.search", botIds, query, limit, key }) as ResultOf<"chat.search">;
+  }
+
   /** Not followed: a page of older lines asks nothing new of the stream (the open chat is followed by its own read). */
   async older(botId: string, before: string): Promise<{ messages: MessageView[]; more: boolean } | null> {
     try {
@@ -335,9 +347,13 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   }
 
   /** A chart's stored HTML by the line that names it (botlingd checks its line, offline policy and size), or null. */
-  async htmlRender(botId: string, messageId: string, renderId: string): Promise<string | null> {
-    const answer = await this.read({ type: "chat.htmlRender", botId, messageId, renderId }) as { html: string | null };
-    return typeof answer.html === "string" ? Buffer.from(answer.html, "base64").toString("utf8") : null;
+  async htmlRender(botId: string, messageId: string, renderId: string): Promise<string | null | { tooLarge: true }> {
+    const answer = await this.read({ type: "chat.htmlRender", botId, messageId, renderId }) as { html: string | null; split?: unknown };
+    // A document given in parts is far past a device's one frame: not fetched.
+    if (answer.split !== undefined) return { tooLarge: true };
+    const html = typeof answer.html === "string" ? Buffer.from(answer.html, "base64").toString("utf8") : null;
+    // Data files are read on this computer only: a device gets the same answer as for a document too big for it.
+    return html?.includes(DATA_MANIFEST) ? { tooLarge: true } : html;
   }
 
   /** botlingd's own `chat.read`: the bot's unread count goes to 0 (the same value again changes nothing). */

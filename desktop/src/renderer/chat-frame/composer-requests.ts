@@ -19,7 +19,8 @@ export class ComposerRequests {
       const records: unknown = JSON.parse(storage?.getItem(JOURNAL_KEY) ?? '[]');
       if (Array.isArray(records)) for (const record of records.slice(0, 128)) {
         if (record && typeof record.requestID === 'string' && record.requestID.length <= 80 &&
-          typeof record.botID === 'string' && record.botID.length <= 160 && ['send', 'addFileData', 'pickFiles'].includes(record.type)) {
+          typeof record.botID === 'string' && record.botID.length <= 160 && record.type === 'send') {
+          // Sends only: nothing waits on an earlier document's attachment requests, and they would pile up to the limit.
           this.journal.set(record.requestID, { requestID: record.requestID, botID: record.botID, type: record.type, uncertain: true });
         }
       }
@@ -54,6 +55,8 @@ export class ComposerRequests {
     if (!result.ok && result.uncertain) { this.uncertain(requestID); return; }
     const pending = this.pending.get(requestID), late = this.late.get(requestID);
     if (!pending && !this.journal.has(requestID)) return;
+    // An earlier document's request: its draft came back with the warning, which stays until the user dismisses it.
+    if (!pending && !late && result.ok) return;
     if (pending) { clearTimeout(pending.timer); this.pending.delete(requestID); }
     if (late) this.late.delete(requestID);
     this.journal.delete(requestID); this.persist();
@@ -70,6 +73,6 @@ export class ComposerRequests {
     try {
       if (this.journal.size) this.storage?.setItem(JOURNAL_KEY, JSON.stringify([...this.journal.values()]));
       else this.storage?.removeItem(JOURNAL_KEY);
-    } catch { /* Session storage may be unavailable or full. */ }
+    } catch { /* Storage may be unavailable or full. */ }
   }
 }

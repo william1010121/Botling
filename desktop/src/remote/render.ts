@@ -40,7 +40,7 @@ export async function renderGet(host: RenderHost, botId: string, id: string, bef
   // The last moment: the device may have been revoked while botlingd was read.
   if (!host.paired()) return fail("revoked", "This device is no longer paired with this host.");
   if (html === null) return fail("not_found", "That chart is not on this host any more.");
-  const doc: RemoteRenderDoc = { botId, id, html };
-  if (!fitsOneFrame(doc)) return fail("too_large", "This chart is too large to send; open it on the computer.");
+  const doc: RemoteRenderDoc | null = typeof html === "string" ? { botId, id, html } : null;
+  if (!doc || !fitsOneFrame(doc)) return fail("too_large", "This chart is too large to send; open it on the computer.");
   return { ok: true, result: doc };
 }

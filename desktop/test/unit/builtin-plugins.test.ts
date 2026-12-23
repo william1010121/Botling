@@ -242,7 +242,7 @@ describe("botling.note (built in since 2.7.0: the Note tab every download has)",
     expect(readdirSync(join(dir, "plugins"))).toEqual([]);
     const plugins = registry(join(dir, "plugins"));
     const note = plugins.plugin("botling.note")!;
-    expect(note).toMatchObject({ builtIn: true, enabled: true, failure: null, manifest: { version: "1.19.1", engines: { ccb: "^2.6.0" }, license: "GPL-3.0-or-later" } });
+    expect(note).toMatchObject({ builtIn: true, enabled: true, failure: null, manifest: { version: "1.19.2", engines: { ccb: "^2.6.0" }, license: "GPL-3.0-or-later" } });
     expect(note.manifest.ccb?.permissions).toEqual(["files"]);
     expect(plugins.problems).toEqual({});
     const surfaces = viewSurfaces(plugins.contributions(), (name) => !!plugins.webPart(name));

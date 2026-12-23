@@ -3,8 +3,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { tempDir } from "../helpers";
-import { createTicket, listTickets, saveModelTitle, setTitle } from "../../builtin-plugins/botling.tickets/src/store";
-import { shownTitle } from "../../builtin-plugins/botling.tickets/src/model";
+import { createTicket, listTickets, saveModelTitle, setTitle } from "../../plugin-sdk/tickets/store";
+import { shownTitle } from "../../plugin-sdk/tickets/model";
 import { TITLE_MODEL, Titler, cleanTitle, codexTitle, titleArguments, titlePrompt } from "../../builtin-plugins/botling.tickets/src/title";
 
 const submission = (text: string, parentId: string | null = null) =>

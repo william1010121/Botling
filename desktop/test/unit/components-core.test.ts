@@ -4,6 +4,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ticketBoard } from "../../plugin-sdk/tickets/chat";
+import { Layout } from "../../src/core/store/workspace";
 import { tempDir, until } from "../helpers";
 import { CoreHarness, MAIN } from "../core-harness";
 import { writeLibrary } from "../fixtures/components";
@@ -98,6 +100,18 @@ describe("components", () => {
     const moved = await turn(c, `/say Done now. <show name="status" id="build">{"ok":true}</show>`);
     expect((await line(c, first)).displays).toBeUndefined();
     expect((await line(c, moved)).displays[0]).toMatchObject({ name: "status" });
+  });
+
+  it("a reply that only updates a card is still filed under a ticket", async () => {
+    const dir = tempDir("components");
+    writeLibrary(dir);
+    const c = core(dir);
+    await turn(c, `/say Building… <show name="status" id="build">{"ok":false}</show>`);
+    await c.call({ type: "bot.configure", botId: MAIN, ticketMode: true });
+    await turn(c, `/say <show name="status" id="build">{"ok":true}</show> <ticket id="new" title="Build" state="done"/>`);
+    // It shows no line, so none is on the ticket.
+    await until(() => ticketBoard(Layout.mainBot(dir))[0]?.title === "Build");
+    expect(ticketBoard(Layout.mainBot(dir))[0]).toMatchObject({ state: "done", messages: [] });
   });
 
   it("a command card asks first, runs once allowed on the app page's sheet (in the bot's folder, as shown), and its Detail command only then", async () => {

@@ -78,6 +78,9 @@ The file is not an agent-editable scheduling interface.
   be cancelled as if delivery had been prevented.
 - Cancellation cannot recall already routed/queued work or stop an active agent.
   Cancelling an already fired once job returns its truthful fired state.
+- A job runs on the head that created it. When the chat no longer reaches that engine (the bot was switched to or
+  away from Antigravity), it runs on the main head. A job already left `claimed` by such an engine is never sent
+  again: recurring returns to pending for its next time, once is cancelled with a notice in chat.
 - If persistence fails before claiming, no message is routed; the UI/tool surfaces
   the error. Corruption never causes an empty replacement state to be written.
 

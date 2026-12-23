@@ -171,6 +171,16 @@ export const WaitingOnView = z.strictObject({
 });
 export type WaitingOnView = z.infer<typeof WaitingOnView>;
 
+/** A worker the app is waiting for (app_wait): its run ended and a check on the job resumes it. Times are ms since 1970. */
+export const WorkerWaitView = z.strictObject({
+  label: z.string().max(200),
+  until: z.number(),
+  lastCheck: z.number().nullable(),
+  /** The last check itself could not run. */
+  broken: z.boolean().optional(),
+});
+export type WorkerWaitView = z.infer<typeof WorkerWaitView>;
+
 /** A subagent's own conversation, read only. */
 export const SubagentView = z.strictObject({
   id: z.string().max(200),
@@ -209,6 +219,8 @@ export const SubagentView = z.strictObject({
   host: z.string().max(200).nullable().optional(),
   /** Running, its words not delivered yet: what it waits for. */
   waitingOn: WaitingOnView.nullable().optional(),
+  /** Not running: the app waits for its job (app_wait). */
+  wait: WorkerWaitView.optional(),
   /** A worker on a satellite (R16): its host badge and the satellite's state. */
   satellite: SatelliteHostView.optional(),
 });
@@ -448,6 +460,8 @@ export const SubagentRowView = z.strictObject({
   waitingForNetwork: z.boolean().optional(),
   /** Running, its words not delivered yet: what it waits for (SubagentView's). */
   waitingOn: WaitingOnView.optional(),
+  /** Not running: the app waits for its job (app_wait); the row stays listed. */
+  wait: WorkerWaitView.optional(),
   /** The start of what it was asked (the row's tooltip): at most `SUBAGENT_ROW_PROMPT_CHARS` from this build, up to 1,000 from an older core. */
   prompt: z.string().max(1_000),
   /** A child chat (a hidden bot under this one: a /discuss room, a plugin's chat): the row opens its chat, with an input box, and this is its bot id. */
@@ -492,10 +506,10 @@ export const LISTED_AT_MOST = 4;
  * `TraceBook.listed`: the rows the left column lists at `now` — running, or ended (or brought back from
  * "Settled") less than 10 minutes ago, and not settled; running first, then newest first. `limit` null: all.
  */
-export function listedRows<T extends Pick<SubagentRowView, "status" | "startedAt" | "endedAt" | "unsettledAt" | "settled">>(rows: T[], now: number, limit: number | null = LISTED_AT_MOST): T[] {
+export function listedRows<T extends Pick<SubagentRowView, "status" | "startedAt" | "endedAt" | "unsettledAt" | "settled" | "wait">>(rows: T[], now: number, limit: number | null = LISTED_AT_MOST): T[] {
   const shown = ordered(rows.filter((row) => {
     if (row.settled) return false;
-    if (row.status === "running") return true;
+    if (row.status === "running" || row.wait) return true;
     if (row.endedAt === null) return false;
     const since = Math.max(row.endedAt, row.unsettledAt ?? row.endedAt);
     return now - since < LISTED_AFTER_ENDING_MS;

@@ -293,6 +293,7 @@ export class AgyAcpHead implements HeadAdapter {
       {},
       this.config.extraTools, this.config.worker === true,
       this.config.worker === true ? this.config.commandWaitMs : undefined,
+      this.config.worker === true ? this.config.workerWait : undefined,
     );
     this.bridge.attach = () => this.takeInserts();
     return this.bridge.start().then(server => [server]);
@@ -461,7 +462,7 @@ export class AgyAcpHead implements HeadAdapter {
   readonly steersRunning = false;
   listWorkers(): WorkerInfo[] { return this.workerHost.listWorkers(); }
   sendToWorker(id: string, text: string): WorkerSendResult | Promise<WorkerSendResult> { return this.workerHost.sendToWorker(id, text); }
-  stopWorker(id: string): Promise<boolean> { return this.workerHost.stopWorker(id); }
+  stopWorker(id: string, waitNote?: string): Promise<boolean> { return this.workerHost.stopWorker(id, waitNote); }
   setWorkerOwner(id: string, owner: WorkerOwner | null): WorkerOwnerResult { return this.workerHost.setWorkerOwner(id, owner); }
   finish() { this.requestStop(500); }
   private requestStop(graceMs: number) { void this.terminate(graceMs).catch(() => this.cleanupIncomplete()); }

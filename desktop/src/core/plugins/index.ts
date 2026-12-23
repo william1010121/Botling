@@ -686,15 +686,8 @@ export class Plugins {
   }
 
   /** Every web part for the chat page; each style becomes a URL the chat origin serves. */
-  webSpecs(): WebPluginSpecView[] {
-    return this.registry.webSpecs().slice(0, 100).map((spec) => ({
-      name: spec.name, version: spec.version.slice(0, 100), source: spec.source.slice(0, 5_000_000),
-      styles: spec.styles.slice(0, 20).map((style) => `botling-chat://chat/plugin-files/${spec.name}/${style.split("/").map(encodeURIComponent).join("/")}`),
-      settings: spec.settings,
-      ...(spec.builtIn ? { builtIn: true } : {}),
-      commands: spec.commands.slice(0, 100).map((command) => ({ id: command.id.slice(0, 200), title: command.title.slice(0, 200), ...(command.key ? { key: command.key.slice(0, 40) } : {}) })),
-    }));
-  }
+  webSpecs(): WebPluginSpecView[] { return this.registry.webSpecsAnswer("").specs; }
+  webSpecsAnswer(epoch: string, have?: string) { return this.registry.webSpecsAnswer(epoch, have); }
 
   /** The chat page loaded a web part. */
   webLoaded(name: string) {

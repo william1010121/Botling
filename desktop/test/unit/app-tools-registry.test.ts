@@ -58,7 +58,12 @@ describe("app tools, byte for byte", () => {
       const workerTools = workerAppTools(engine);
       expect(workerTools.some(tool => tool.name === name)).toBe(false);
       const workerPreview = workerTools.find(tool => tool.name === preview)!;
-      expect(workerPreview.inputSchema).toEqual(appTools(engine).find(entry => entry.name === preview)!.inputSchema);
+      // The same parameters, without `copy`: a worker attaches no card to keep a copy for.
+      const shared = structuredClone(appTools(engine).find(entry => entry.name === preview)!.inputSchema) as
+        { properties: { data: { items: { properties: { copy?: unknown } } } } };
+      expect(shared.properties.data.items.properties.copy).toBeDefined();
+      delete shared.properties.data.items.properties.copy;
+      expect(workerPreview.inputSchema).toEqual(shared);
       expect(workerPreview.description).not.toContain("html_render");
       expect(workerPreview.description).not.toContain("chat frame");
       expect(workerPreview.description).toContain("The preview width is fixed at 728px; there is no width argument.");
@@ -184,6 +189,6 @@ describe("app tools, byte for byte", () => {
   it("Codex's dynamic tools and their signature", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("19dd022f53949f71ceeb402f394c356f1259370041828a9696b7e6272346fe54");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("02ae0887ee5a45952fe7ab99f993c3046d599ea7248467454bac0087b6989d47");
   });
 });

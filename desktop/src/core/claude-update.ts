@@ -54,7 +54,10 @@ export function claudeUpdater(options: ClaudeUpdaterOptions = {}): () => Promise
     env.PATH = [dirname(path), env.PATH ?? ""].join(delimiter); // npm installs: the npm beside that claude
     const proc = processTreeAdapter().spawn(path, ["update"], { env, cwd: options.home ?? homedir() });
     let output = "";
-    const keep = (chunk: Buffer) => { output = (output + chunk.toString("utf8")).slice(-OUTPUT_KEPT); };
+    const keep = (chunk: string) => { output = (output + chunk).slice(-OUTPUT_KEPT); };
+    // Each stream decodes on its own, across its chunks.
+    proc.child.stdout.setEncoding("utf8");
+    proc.child.stderr.setEncoding("utf8");
     proc.child.stdout.on("data", keep);
     proc.child.stderr.on("data", keep);
     proc.child.stdin.on("error", () => {});

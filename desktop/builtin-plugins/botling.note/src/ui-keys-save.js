@@ -7,6 +7,7 @@
 
 import { importImage, localizeNote, IMAGE_API_AVAILABLE } from "./assets.js";
 import { SAVE_MS } from "./ui-css.js";
+import { draftSender } from "./draft.js";
 import { openAnchor, setBots, classify, QUOTE_LEAD } from "./ui-text.js";
 
 export function install(st, api) {
@@ -246,11 +247,16 @@ export function install(st, api) {
     }
   });
 
+  // The words also go to the program part as they are typed (draft.js): this frame can be removed at any moment.
+  const ed = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const drafts = draftSender(ccb, () => (st.dirty && st.loaded && !st.gone ? { botId: st.botId, text: text(), base: st.mtime, ed } : null));
+
   function changed() {
     st.dirty = true;
     showState("dirty");
     clearTimeout(st.timer);
     st.timer = setTimeout(flush, SAVE_MS);
+    drafts.touch();
   }
 
   st.soon = false; // a save was asked for while one was on its way: the next one goes right after it
@@ -259,11 +265,12 @@ export function install(st, api) {
     if (st.saving && st.dirty) st.soon = true;
     if (!st.dirty || st.saving || !st.loaded || st.gone) return;
     st.saving = true;
+    drafts.cancel();
     const sent = text();
     st.dirty = false;
     showState("saving");
     try {
-      const res = await ccb.host.call("write", { botId: st.botId, text: sent, base: st.mtime });
+      const res = await ccb.host.call("write", { botId: st.botId, text: sent, base: st.mtime, ed });
       if (res.saved) {
         st.mtime = res.mtime;
         if (!st.dirty) showState("saved");
@@ -294,6 +301,8 @@ export function install(st, api) {
       warn.hidden = true;
       st.mtime = theirMtime;
       st.dirty = false;
+      drafts.cancel();
+      ccb.host.call("discard", { botId: st.botId }).catch(() => {});
       setText(theirs);
       st.active = -1;
       render();
@@ -316,7 +325,7 @@ export function install(st, api) {
       const view = initial ? ccb.host.call("viewGet", { botId: st.botId }).catch(() => null) : null;
       // the bots of the left column, for the @Name chips (none from an app that cannot say: the names stay text)
       const bots = initial ? Promise.resolve().then(() => ccb.host.call("bots")).then(setBots, () => setBots([])) : null;
-      const note = await ccb.host.call("read", { botId: st.botId });
+      const note = await ccb.host.call("read", { botId: st.botId, initial, ed });
       if (initial) {
         const v = await view;
         await bots;
@@ -328,14 +337,21 @@ export function install(st, api) {
       }
       if (st.gone) return;
       if (!initial && (note.mtime === st.mtime || st.dirty || st.saving || st.drag)) return; // mid-drag: the next poll picks it up
-      st.mtime = note.mtime;
-      setText(note.text);
+      // Words left unsaved last time are shown again, based on the version they were typed on.
+      const left = initial ? note.draft : null;
+      st.mtime = left ? left.base : note.mtime;
+      setText(left ? left.text : note.text);
+      st.dirty = !!left;
       st.loaded = true;
       checkCut(text());
       if (initial) st.active = -1;
       if (st.active >= st.lines.length) st.active = -1;
       render();
       showState("saved");
+      if (left) {
+        if (left.base === note.mtime) changed();
+        else conflict(note.text, note.mtime);
+      }
       if (initial) {
         restorePos();
         st.viewReady = true;
@@ -361,5 +377,6 @@ export function install(st, api) {
   // What the rest of `mount` (ui.js) and the earlier parts' forwarders read through `api`.
   Object.assign(api, {
     keydown, flash, changed, flush, load,
+    stopDrafts: drafts.stop,
   });
 }

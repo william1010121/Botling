@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, type Stats } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
-import { withFileLock, writeFileAtomic } from "../../../plugin-sdk/storage";
+import { withFileLock, writeFileAtomic } from "../storage";
 import {
   ANSWER_LIMIT, CITE_LIMIT, LEGACY_ANSWER_LIMIT, LEGACY_REPLY_LIMIT, QUESTION_KEEP, QUESTION_LIMIT, SECTION_ID, SECTION_KEEP,
   SECTION_LIMIT, SECTION_LOG, STATES, TEXT_LIMIT, TITLE_LIMIT, TYPES, sectionLabel, ticketState, topicFor, type TopicRule,
@@ -12,9 +12,10 @@ import { CARD_COUNT_LIMIT, CARD_LIMIT, CARD_NAME, REPORT_MD_LIMIT, REPORT_TOTAL_
 import { reportCards, reportMdSections } from "./report-md-sections";
 import { errno, readFile, sameFile } from "./files";
 import { cardFile, cardPath, readLiveCardFile } from "./card-file";
-import { LIVE_SOURCE_MAX, LIVE_VIEW_SOURCES, parseLiveSource } from "../../../plugin-sdk/live-source";
+import { parseChat, readChatIn } from "./chat-file";
+import { LIVE_SOURCE_MAX, LIVE_VIEW_SOURCES, parseLiveSource } from "../live-source";
 
-const idSchema = z.string().regex(/^T-(?:0[1-9]|[1-9][0-9]{1,8})$/);
+export const idSchema = z.string().regex(/^T-(?:0[1-9]|[1-9][0-9]{1,8})$/);
 // Control characters other than tab and line breaks, refused in the user's text and the coordinator's answer alike.
 const controls = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const textSchema = z.string().trim().min(1).max(TEXT_LIMIT).refine(text => !controls.test(text));
@@ -142,7 +143,7 @@ export const submissionSchema = z.strictObject({
   origin: originSchema.nullable().optional(),
 }).refine(input => !input.origin || input.parentId !== null);
 
-const ticketSchema = z.strictObject({
+export const ticketSchema = z.strictObject({
   id: idSchema,
   requestId: z.uuid(),
   text: textSchema,
@@ -246,20 +247,29 @@ const topicsSchema = z.array(z.strictObject({
   name: topicName, keywords: z.array(z.string().trim().min(1).max(100)).max(50),
 })).max(100).optional();
 
-/** Tickets in id order: ids are unique, a parent comes before its children, and no request id is used twice. */
-function consistent(tickets: readonly Ticket[]) {
+/** Ids are unique, every parent is there and no ticket is its own ancestor, and no request id is used twice. */
+export function consistent(tickets: readonly Ticket[]) {
   const ids = new Set<string>();
   // The core keys its delivery receipts by request id, so tickets and questions share one namespace.
   const requests = new Set<string>();
   for (const ticket of tickets) {
-    if (ids.has(ticket.id) || (ticket.parentId !== null && !ids.has(ticket.parentId))) return false;
+    if (ids.has(ticket.id)) return false;
     ids.add(ticket.id);
     for (const requestId of [ticket.requestId, ...ticket.questions.map(question => question.requestId)]) {
       if (requests.has(requestId)) return false;
       requests.add(requestId);
     }
   }
-  return true;
+  // Ticket mode may renumber or move a ticket under one with a higher number, so a parent is looked for anywhere.
+  const parents = new Map(tickets.map(ticket => [ticket.id, ticket.parentId]));
+  return tickets.every(({ id }) => {
+    const seen = new Set([id]);
+    for (let parent = parents.get(id); parent !== null; parent = parents.get(parent!)) {
+      if (parent === undefined || seen.has(parent)) return false;
+      seen.add(parent);
+    }
+    return true;
+  });
 }
 
 /** `.bot/tickets.json` from before each ticket had its own file: every ticket of the project in one file. */
@@ -281,7 +291,7 @@ export type Submission = z.infer<typeof submissionSchema>;
 export type Ask = z.infer<typeof askSchema>;
 const now = () => new Date().toISOString();
 
-function directory(path: string, create: boolean) {
+export function directory(path: string, create: boolean) {
   if (create) {
     try { mkdirSync(path, { mode: 0o700 }); }
     catch (error) { if (errno(error) !== "EEXIST") throw error; }
@@ -298,7 +308,7 @@ export function projectRoot(folder: string) {
   return root;
 }
 
-function ticketDir(root: string, id: string, create: boolean) {
+export function ticketDir(root: string, id: string, create: boolean) {
   const bot = join(root, ".bot");
   if (!directory(bot, create)) return null;
   const tickets = join(bot, "tickets");
@@ -309,14 +319,14 @@ function ticketDir(root: string, id: string, create: boolean) {
 }
 
 
-function sameDirectory(root: string, id: string, identity: Stats, message: string) {
+export function sameDirectory(root: string, id: string, identity: Stats, message: string) {
   return () => {
     if (!sameFile(identity, ticketDir(root, id, false)?.identity)) throw new Error(message);
   };
 }
 
 /** The ids of the ticket folders, in number order (a folder without a ticket file is skipped by the reader). */
-function ticketIds(root: string) {
+export function ticketIds(root: string) {
   const bot = join(root, ".bot");
   if (!directory(bot, false)) return [];
   const tickets = join(bot, "tickets");
@@ -324,20 +334,53 @@ function ticketIds(root: string) {
   return readdirSync(tickets).filter(name => idSchema.safeParse(name).success).sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)));
 }
 
+/** The chat.json of ticket `id` (chat-file.ts), or null. */
+export function readChat(root: string, id: string) {
+  const dir = ticketDir(root, id, false);
+  if (!dir) return null;
+  // One that cannot be read (too big, not a file) costs that ticket its chat, not the project its list.
+  try { return parseChat(readChatIn(dir.path, sameDirectory(root, id, dir.identity, "Ticket directory changed."))); }
+  catch { return null; }
+}
+
+/** The ticket `id` is now: itself, or the one that took an old number over (renumbered or merged). */
+export function resolveId(root: string, id: string) {
+  const ids = ticketIds(root);
+  if (ids.includes(id) && readTicket(root, id)) return id;
+  return ids.find(other => readChat(root, other)?.aliases.includes(id)) ?? id;
+}
+
+/** The next free number: past every ticket and every number that still leads to one. */
+export function nextNumber(root: string, tickets: readonly { id: string }[]) {
+  const used = tickets.flatMap(row => [row.id, ...(readChat(root, row.id)?.aliases ?? [])]);
+  // A number set aside by a reorganisation (removed, or waiting for its undo) is not given out again.
+  const past = join(root, ".bot", "tickets", ".history");
+  if (directory(past, false)) used.push(...readdirSync(past, { recursive: true, encoding: "utf8" }).flatMap(name => /(?:^|\/)(T-\d+)$/.exec(name)?.[1] ?? []));
+  return Math.max(0, ...used.map(id => Number(id.slice(2)))) + 1;
+}
+
+export const ticketId = (number: number) => idSchema.parse(`T-${String(number).padStart(2, "0")}`);
+
 /** A ticket file, with the text it had when it is still of the old format (kept as a backup when it is rewritten). */
-function loadTicket(root: string, id: string): { ticket: Ticket; legacy: string | null } | null {
+export function loadTicket(root: string, id: string): { ticket: Ticket; legacy: string | null } | null {
   const dir = ticketDir(root, id, false);
   if (!dir) return null;
   const raw = readFile(join(dir.path, ticketName), ticketLimit, sameDirectory(root, id, dir.identity, "Ticket directory changed."));
   if (raw === null) return null;
+  const ticket = parseTicket(id, raw);
+  return { ticket, legacy: JSON.parse(raw).version === 1 ? raw : null };
+}
+
+/** The ticket that `raw`, the text of `id`'s ticket file (either format), holds. */
+export function parseTicket(id: string, raw: string): Ticket {
   try {
     const data = JSON.parse(raw);
     if (data?.version === 1) {
       const { ticket } = legacyFileSchema.parse(data);
-      if (ticket.id === id) return { ticket: fromLegacy(ticket), legacy: raw };
+      if (ticket.id === id) return fromLegacy(ticket);
     } else {
       const { ticket } = ticketFileSchema.parse(data);
-      if (ticket.id === id) return { ticket, legacy: null };
+      if (ticket.id === id) return ticket;
     }
   } catch { /* refused below */ }
   throw new Error(`.bot/tickets/${id}/${ticketName} is invalid or uses an unsupported format.`);
@@ -345,7 +388,7 @@ function loadTicket(root: string, id: string): { ticket: Ticket; legacy: string 
 
 const readTicket = (root: string, id: string) => loadTicket(root, id)?.ticket ?? null;
 
-const ticketText = (ticket: Ticket) => JSON.stringify({ version: 2, ticket }, null, 2) + "\n";
+export const ticketText = (ticket: Ticket) => JSON.stringify({ version: 2, ticket }, null, 2) + "\n";
 
 /** Keeps `raw` in the first free backup name of `folder`; a backup already holding other text is never replaced. */
 function keepBackup(folder: string, name: (n: number) => string, raw: string, limit: number, checkParent: () => void) {
@@ -358,16 +401,21 @@ function keepBackup(folder: string, name: (n: number) => string, raw: string, li
 }
 
 /** Writes a ticket file; an old-format file it replaces is first kept as `ticket.v1.json` beside it. */
-function writeTicket(root: string, ticket: Ticket, legacy: string | null = null) {
+export function sizedTicket(ticket: Ticket) {
   const text = ticketText(ticket);
   if (Buffer.byteLength(text) > ticketLimit) throw new Error(`${ticket.id} 的資料已達 2 MiB 上限，存不下這次變更。`);
+  return text;
+}
+
+export function writeTicket(root: string, ticket: Ticket, legacy: string | null = null) {
+  const text = sizedTicket(ticket);
   const dir = ticketDir(root, ticket.id, true)!;
   const check = sameDirectory(root, ticket.id, dir.identity, "Ticket directory changed.");
   if (legacy !== null) keepBackup(dir.path, legacyBackup, legacy, ticketLimit, check);
   writeFileAtomic(join(dir.path, ticketName), text, check);
 }
 
-function readAll(root: string) {
+export function readAll(root: string) {
   const tickets = ticketIds(root).flatMap(id => readTicket(root, id) ?? []);
   if (!consistent(tickets)) throw new Error("The ticket files are invalid: a parent ticket is missing or a request id is used twice.");
   return tickets;
@@ -415,7 +463,7 @@ type Store = { root: string; topics: readonly TopicRule[]; all(): Ticket[]; save
 // Allow long pauses of a live writer while bounding how long a reused PID can retain a stale lock.
 const ticketLockStaleMs = 15 * 60_000;
 /** One project-wide lock (the same `tickets.json.lock` as before ticket files) serializes every writer. */
-async function change<T>(folder: string, edit: (store: Store) => T): Promise<T> {
+export async function change<T>(folder: string, edit: (store: Store) => T): Promise<T> {
   const root = projectRoot(folder);
   const bot = join(root, ".bot");
   const parent = directory(bot, true)!;
@@ -434,7 +482,7 @@ async function change<T>(folder: string, edit: (store: Store) => T): Promise<T> 
  */
 function changeTicket<T>(folder: string, id: string, edit: (ticket: Ticket, root: string) => T): Promise<T> {
   return change(folder, store => {
-    const loaded = loadTicket(store.root, idSchema.parse(id));
+    const loaded = loadTicket(store.root, resolveId(store.root, idSchema.parse(id)));
     if (!loaded) throw new Error("Unknown ticket.");
     const { ticket, legacy } = loaded;
     const before = ticketText(ticket);
@@ -490,8 +538,7 @@ export function createTicket(folder: string, input: Submission) {
     if (parent && origin && "section" in origin && !liveSection(parent, origin.section)) {
       throw new Error(`${parent.id} 的報告沒有 ${sectionLabel(origin.section)} 這一段。`);
     }
-    const number = Math.max(0, ...tickets.map(row => Number(row.id.slice(2)))) + 1;
-    const id = idSchema.parse(`T-${String(number).padStart(2, "0")}`);
+    const id = ticketId(nextNumber(store.root, tickets));
     const createdAt = now();
     const ticket: Ticket = {
       id, requestId: data.requestId, text: data.text, type: data.type, parentId: data.parentId, judgement: false, origin,
@@ -798,7 +845,7 @@ export type ReportMd = { format: "md"; md: string; cards: { name: string; hash: 
 
 export function ticketOf(root: string, id: string) {
   const tickets = readStore(root);
-  const ticket = tickets ? findTicket(tickets, id) : readTicket(root, idSchema.parse(id));
+  const ticket = tickets ? findTicket(tickets, id) : readTicket(root, resolveId(root, idSchema.parse(id)));
   if (!ticket) throw new Error("Unknown ticket.");
   return ticket;
 }

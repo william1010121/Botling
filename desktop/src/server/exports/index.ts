@@ -1,8 +1,8 @@
 // Exports for bots (protocol v1 §7.5): Botling 3 keeps a bot's chat in server.db, but bots and plugin authors read the
 // 2.x files in the bot's data folder (the bot guides point at chat.json and pins.json; plugins at specs.json). So the
-// server writes chat.json, pins.json, subagents.json, specs.json and tasks.json there, in the 2.x format, from what
-// server.db committed. The files are written by 2.x's own writer (`FileBotStore`: the same JSON, the same atomic
-// write, subagents.json through `SubagentStore`), so they are what 2.x would have written for the same chat.
+// server writes chat.json, pins.json, subagents.json, specs.json and tasks.json there, in the 2.x format (`HISTORY_LIMIT`
+// for chat.json, `INDEX_FORMAT` + `indexEntry` for subagents.json), from what server.db committed. Only dirty files are
+// queried and rewritten via non-fsync atomic temp-and-rename (`writeDerivedAtomic`); server.db is the durable source of truth.
 //
 // When:
 //   - after a commit that touched the bot (`committed`, wired to `DbBotStores`' `onCommitted`): debounced. The first
@@ -19,14 +19,18 @@
 // or subagent index rewrites a file that is there, as 2.x would.
 //
 // subagents/<id>.jsonl (each subagent's steps) is not exported: the bot guides do not point at it, and rewriting a
-// growing step log from rows on every debounce costs far more than the index.
-import { rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+// growing step log from rows on every debounce costs far more than the index. Because subagents.json is written directly
+// instead of through `SubagentStore`, removing a subagent no longer deletes any leftover subagents/<id>.jsonl on disk,
+// and an old-format subagents.json is overwritten in place without creating a .bak file.
+import { createHash, randomBytes } from "node:crypto";
+import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { Event as ContractEvent } from "../../contract";
-import { FileBotStore, readJSON, type ChatFile } from "../../core/store/bot-store";
-import type { ChatRecord } from "../../core/store/records";
-import { INDEX_FORMAT } from "../../core/store/subagent-store";
-import { readCommittedBot, type CommittedBot } from "../botstore";
+import { replaceFile } from "../../core/durable/atomic";
+import { readJSON, type ChatFile } from "../../core/store/bot-store";
+import { HISTORY_LIMIT } from "../../core/store/records";
+import { INDEX_FORMAT, indexEntry } from "../../core/store/subagent-store";
+import { readCommittedBot, type CommittedBot, type CommittedPart } from "../botstore";
 import { systemClock, type Clock, type TimerHandle } from "../live/clock";
 import type { Db } from "../store/sqlite";
 
@@ -49,11 +53,39 @@ export interface BotExportsOptions {
   onExported?: (result: ExportResult) => void;
 }
 
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/**
+ * Atomic temp-and-rename write for derived export files (stage beside target with O_EXCL, same-parent rename).
+ * Skips fsyncSync/fsyncDir because server.db is the durable source of truth and BotExports.start() repairs stale files.
+ */
+function writeDerivedAtomic(file: string, text: string): void {
+  const dir = dirname(file);
+  mkdirSync(dir, { recursive: true });
+  const temp = join(dir, `.${basename(file)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
+  const fd = openSync(temp, "wx", 0o600);
+  try {
+    try {
+      writeFileSync(fd, text);
+    } finally {
+      closeSync(fd);
+    }
+    replaceFile(temp, file);
+  } catch (error) {
+    try { rmSync(temp, { force: true }); } catch { /* best effort cleanup */ }
+    throw error;
+  }
+}
+
 interface BotEntry {
   directory: string;
   timer?: TimerHandle;
-  /** file → the content it has on disk, as far as this exporter knows (JSON of what was written or found). */
+  /** file → SHA-256 digest of the canonical payload on disk (64 B instead of holding a multi-MB chat string in heap). */
   readonly written: Map<ExportFile, string>;
+  /** Files whose committed DB rows changed since their last successful export (CS-19: untouched files are skipped). */
+  readonly dirty: Set<ExportFile>;
+  /** True once part-level tracking from DbBotStores.onCommitted has been observed for this bot. */
+  tracked: boolean;
 }
 
 /** What one export wrote. */
@@ -78,10 +110,11 @@ export class BotExports {
   private entry(botId: string, directory?: string): BotEntry | undefined {
     if (this.retired.has(botId)) return undefined;
     let entry = this.bots.get(botId);
-    if (!entry && directory !== undefined) this.bots.set(botId, entry = { directory, written: new Map() });
+    if (!entry && directory !== undefined) this.bots.set(botId, entry = { directory, written: new Map(), dirty: new Set(EXPORT_FILES), tracked: false });
     if (entry && directory !== undefined && entry.directory !== directory) {
       entry.directory = directory;
       entry.written.clear(); // another folder: nothing known about its files
+      for (const file of EXPORT_FILES) entry.dirty.add(file);
     }
     return entry;
   }
@@ -97,14 +130,21 @@ export class BotExports {
   /** Whether an export of `botId` is waiting for its debounce timer. */
   pending(botId: string): boolean { return !!this.bots.get(botId)?.timer; }
 
-  /** A commit touched bot `botId` (kept in `directory`): export within `debounceMs`. */
-  committed(botId: string, directory: string): void {
+  /** A commit touched bot `botId` (kept in `directory`): export within `debounceMs`. `part` narrows which file changed (null: non-exported part). */
+  committed(botId: string, directory: string, part?: CommittedPart): void {
     if (this.closed) return;
     const entry = this.entry(botId, directory);
-    if (!entry || entry.timer) return; // joins the export already scheduled
+    if (!entry) return;
+    if (part === undefined) {
+      for (const file of EXPORT_FILES) entry.dirty.add(file);
+    } else {
+      entry.tracked = true;
+      if (part !== null) entry.dirty.add(part);
+    }
+    if (entry.timer) return; // joins the export already scheduled
     entry.timer = this.clock.setTimeout(() => {
       entry.timer = undefined;
-      this.tryExport(botId);
+      this.tryExport(botId, true);
     }, this.debounceMs);
   }
 
@@ -117,7 +157,7 @@ export class BotExports {
     const entry = this.entry(botId);
     if (!entry || this.closed) return null;
     if (entry.timer) { this.clock.clearTimeout(entry.timer); entry.timer = undefined; }
-    return this.tryExport(botId);
+    return this.tryExport(botId, entry.tracked);
   }
 
   /** The core's contract events: `turn.finished` is a turn end. Returns the export it started, if any. */
@@ -139,31 +179,40 @@ export class BotExports {
   }
 
   /** Exports bot `botId` now, from what server.db committed. Throws what failed. */
-  exportNow(botId: string, directory?: string): ExportResult {
+  exportNow(botId: string, directory?: string, dirtyOnly = false): ExportResult {
     const entry = this.entry(botId, directory);
     if (!entry) throw new Error(`no data folder known for bot ${botId}`);
     if (entry.timer) { this.clock.clearTimeout(entry.timer); entry.timer = undefined; }
     if (this.closed) throw new Error("exports are closed");
-    const committed = readCommittedBot(this.reader ??= this.options.openReader(), botId);
+    const files: ExportFile[] = dirtyOnly ? EXPORT_FILES.filter((file) => entry.dirty.has(file)) : [...EXPORT_FILES];
     const written: ExportFile[] = [];
-    let failure: unknown;
-    for (const file of EXPORT_FILES) {
-      try { if (writeExport(entry, file, committed)) written.push(file); } catch (error) { failure ??= error; }
+    if (files.length) {
+      const committed = readCommittedBot(this.reader ??= this.options.openReader(), botId, new Set(files));
+      let failure: unknown;
+      for (const file of files) {
+        try {
+          if (writeExport(entry, file, committed)) written.push(file);
+          entry.dirty.delete(file);
+        } catch (error) {
+          entry.dirty.add(file); // retry on the next commit or turn end
+          failure ??= error;
+        }
+      }
+      if (failure) throw failure;
     }
-    if (failure) throw failure;
     const result = { botId, written };
     try { this.options.onExported?.(result); } catch { /* an observer never fails an export */ }
     return result;
   }
 
-  private tryExport(botId: string): ExportResult | null {
-    try { return this.exportNow(botId); } catch (error) { this.options.onError?.(botId, error); return null; }
+  private tryExport(botId: string, dirtyOnly = false): ExportResult | null {
+    try { return this.exportNow(botId, undefined, dirtyOnly); } catch (error) { this.options.onError?.(botId, error); return null; }
   }
 
   /** Writes the exports still waiting for their timer, then closes the read connection. */
   close(): void {
     if (this.closed) return;
-    for (const [botId, entry] of this.bots) if (entry.timer) this.tryExport(botId);
+    for (const [botId, entry] of this.bots) if (entry.timer) this.tryExport(botId, entry.tracked);
     this.closed = true;
     this.reader?.close();
     this.reader = undefined;
@@ -173,7 +222,7 @@ export class BotExports {
 /** Connects database store events to the exports for currently opened stores. */
 export function botExportCallbacks(opened: Map<string, string>, exports: BotExports) {
   return {
-    onCommitted: (botId: string, directory: string) => exports.committed(botId, directory),
+    onCommitted: (botId: string, directory: string, part?: CommittedPart) => exports.committed(botId, directory, part),
     onRetireExports: (directory: string) => {
       for (const [key, path] of opened) {
         // A second head exports to its own partner-<engine> directory inside the primary store.
@@ -209,20 +258,22 @@ function onDisk(path: string, file: ExportFile): string | undefined {
 function writeExport(entry: BotEntry, file: ExportFile, committed: CommittedBot): boolean {
   const path = join(entry.directory, file);
   const known = entry.written.get(file);
-  const value = wanted(file, committed, () => known !== undefined || onDisk(path, file) !== undefined);
+  let disk: string | undefined;
+  let diskLoaded = false;
+  const readDisk = () => { if (!diskLoaded) { disk = onDisk(path, file); diskLoaded = true; } return disk; };
+  const value = wanted(file, committed, () => known !== undefined || readDisk() !== undefined);
   if (value === null) return false;
-  const text = JSON.stringify(value);
-  if (text === (known ?? onDisk(path, file))) { entry.written.set(file, text); return false; }
-  // 2.x's writer, on a store of its own each time (SubagentStore reads the index on disk first: nothing is cached).
-  const store = new FileBotStore(entry.directory);
-  if (file === "chat.json") store.saveMessages(value as ChatRecord[]);
-  else if (file === "subagents.json") {
-    try { store.saveList(file, value); } catch {
-      // A broken index (derived, never read back) would stop every later export: replace it.
-      rmSync(path, { force: true });
-      new FileBotStore(entry.directory).saveList(file, value);
-    }
-  } else store.saveList(file, value);
-  entry.written.set(file, text);
+  const payload = file === "chat.json" && value.length > HISTORY_LIMIT
+    ? value.slice(-HISTORY_LIMIT)
+    : file === "subagents.json"
+      ? value.map((item) => indexEntry(item as Record<string, unknown>))
+      : value;
+  const text = JSON.stringify(payload);
+  const hash = digest(text);
+  const current = known ?? (readDisk() !== undefined ? digest(readDisk()!) : undefined);
+  if (hash === current) { entry.written.set(file, hash); return false; }
+  const out = file === "subagents.json" ? `{"format":"${INDEX_FORMAT}","subagents":${text}}` : text;
+  writeDerivedAtomic(path, out);
+  entry.written.set(file, hash);
   return true;
 }

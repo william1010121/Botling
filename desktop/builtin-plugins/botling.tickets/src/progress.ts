@@ -4,7 +4,7 @@
 // and the live slot, or a custom card in their place: `custom`) over every step on a timeline (done, now, still to come;
 // a step that changed the total says so). A click toggles it; web.ts keeps the choice per ticket (memory.ts
 // `progressMemory`). The ages, the time used and the time left keep moving between polls (`tickProgress`).
-import type { Ticket } from "./store";
+import type { Ticket } from "../../../plugin-sdk/tickets/store";
 import { el, stamp, svgIcon } from "./dom";
 import { type History, chartable, feed } from "./metrics";
 import { spark, syncCharts } from "./chart";

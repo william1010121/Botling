@@ -16,7 +16,7 @@ import { randomBytes } from "node:crypto";
 import { canonicalJson, Entry, GENESIS_HASH, type EntryContent, type Hlc, type Slot, type StreamId } from "../../protocol";
 import { FRAME_LIMIT } from "../../protocol/frame";
 import type { Db, SqlRow, SqlValue } from "../store";
-import { hashEntry, verifyChain, type ChainCheck } from "./chain";
+import { hashEntry, hashEntryJson, verifyChain, type ChainCheck } from "./chain";
 import { applyPatch, diffJson, DiffError, type PatchOp } from "./diff";
 import { applyReadModel } from "./read-model";
 
@@ -143,6 +143,8 @@ interface ObjState {
   /** The state, parsed lazily from `json` (a baseline row read as it is stored). */
   value: unknown;
   json: string | null;
+  /** Canonical JSON of this state when known, for O(1) `sameAsStored` comparison without JSON.parse + diffJson. */
+  canonical: string | null;
   baseSeq: number;
   baseBytes: number;
   diffCount: number;
@@ -159,11 +161,11 @@ const valueOf = (state: ObjState): unknown => {
 
 /** The next state of an object after its row: a baseline replaces it, a diff (hanging on the same baseline) patches it. */
 function step(state: ObjState | null, row: { seq: number; body: string; base: number | null; hash: string }): ObjState {
-  if (row.base === null) return { value: null, json: row.body, baseSeq: row.seq, baseBytes: row.body.length, diffCount: 0, diffBytes: 0, seq: row.seq, hash: row.hash };
+  if (row.base === null) return { value: null, json: row.body, canonical: row.body, baseSeq: row.seq, baseBytes: row.body.length, diffCount: 0, diffBytes: 0, seq: row.seq, hash: row.hash };
   if (!state || state.baseSeq !== row.base) throw new DiffError(`entry ${row.seq} hangs on baseline ${row.base}, which is not the object's state`);
   const base = state.json !== null ? JSON.parse(state.json) : state.value;
   const value = applyPatch(base, JSON.parse(row.body));
-  return { value, json: null, baseSeq: state.baseSeq, baseBytes: state.baseBytes, diffCount: state.diffCount + 1, diffBytes: state.diffBytes + row.body.length, seq: row.seq, hash: row.hash };
+  return { value, json: null, canonical: null, baseSeq: state.baseSeq, baseBytes: state.baseBytes, diffCount: state.diffCount + 1, diffBytes: state.diffBytes + row.body.length, seq: row.seq, hash: row.hash };
 }
 
 /** The hash before `seq` (GENESIS_HASH for 1), from the entry before it or the stream's tail; null when unknown. */
@@ -177,8 +179,13 @@ function hashBefore(db: Db, stream: string, seq: number): string | null {
 }
 
 /** Whether `body` is what row `row` of `stream` hashes: the check every decoded diff passes before it is used. */
-function hashesRight(stream: string, row: SqlRow, body: unknown, prevHash: string | null): boolean {
+function hashesRight(stream: string, row: SqlRow, body: unknown, prevHash: string | null, bodyJson?: string): boolean {
   if (prevHash === null) return false;
+  if (bodyJson !== undefined) {
+    const hlcJson = canonicalJson(JSON.parse(String(row.hlc)));
+    const slotJson = row.slot != null ? canonicalJson(JSON.parse(String(row.slot))) : null;
+    return hashEntryJson(prevHash, { stream: stream as StreamId, logId: String(row.logId), seq: Number(row.seq), kind: String(row.kind) }, bodyJson, hlcJson, slotJson) === String(row.hash);
+  }
   const content: EntryContent = {
     stream: stream as StreamId, logId: String(row.logId), seq: Number(row.seq), hlc: JSON.parse(String(row.hlc)) as Hlc, kind: String(row.kind),
     body: body as Record<string, unknown>, ...(row.slot != null ? { slot: JSON.parse(String(row.slot)) as Slot } : {}),
@@ -196,6 +203,8 @@ const ROW_COLUMNS = "seq, logId, hlc, kind, body, slot, hash, okey, base";
  */
 export const CURRENT_STATE_SQL =
   "SELECT seq, base FROM entries INDEXED BY entries_by_okey WHERE stream = ? AND okey IS NOT NULL AND okey = ? ORDER BY seq DESC LIMIT 1";
+export const PREV_OKEY_SQL =
+  "SELECT seq, hash FROM entries INDEXED BY entries_by_okey WHERE stream = ? AND okey IS NOT NULL AND okey = ? AND seq < ? ORDER BY seq DESC LIMIT 1";
 export const LOAD_CHAIN_SQL =
   `SELECT ${ROW_COLUMNS} FROM entries INDEXED BY entries_by_okey WHERE stream = ? AND okey IS NOT NULL AND okey = ? AND seq >= ? AND seq < ? ORDER BY seq`;
 export const REBASE_UPDATE_SQL =
@@ -222,21 +231,27 @@ function loadChain(db: Db, stream: string, okey: string, base: number, before: n
   return state;
 }
 
-/** The writer's cache of object states, one per connection; every use re-checks that the cached row is still the stored one. */
+/** The writer's cache of newest object states, one per connection; every use re-checks that the cached row is still stored. */
 const caches = new WeakMap<Db, Map<string, ObjState>>();
 const cacheSizes = new WeakMap<Db, number>();
+/** Separate reader cache (used only by readEntries/decodeDiff) so historical reads on a writer db never overwrite newest-state cache. */
+const readerCaches = new WeakMap<Db, Map<string, ObjState>>();
+const readerCacheSizes = new WeakMap<Db, number>();
 
-function cacheOf(db: Db): Map<string, ObjState> {
-  let cache = caches.get(db);
-  if (!cache) { cache = new Map(); caches.set(db, cache); cacheSizes.set(db, 0); }
+function mapOf(store: WeakMap<Db, Map<string, ObjState>>, sizes: WeakMap<Db, number>, db: Db): Map<string, ObjState> {
+  let cache = store.get(db);
+  if (!cache) { cache = new Map(); store.set(db, cache); sizes.set(db, 0); }
   return cache;
 }
 
+function cacheOf(db: Db): Map<string, ObjState> { return mapOf(caches, cacheSizes, db); }
+function readerCacheOf(db: Db): Map<string, ObjState> { return mapOf(readerCaches, readerCacheSizes, db); }
+
 const sizeOf = (state: ObjState): number => state.baseBytes + state.diffBytes + 64;
 
-function remember(db: Db, key: string, state: ObjState): void {
-  const cache = cacheOf(db);
-  let total = cacheSizes.get(db)!;
+function rememberIn(store: WeakMap<Db, Map<string, ObjState>>, sizes: WeakMap<Db, number>, db: Db, key: string, state: ObjState): void {
+  const cache = mapOf(store, sizes, db);
+  let total = sizes.get(db)!;
   const old = cache.get(key);
   if (old) { total -= sizeOf(old); cache.delete(key); }
   cache.set(key, state);
@@ -246,8 +261,11 @@ function remember(db: Db, key: string, state: ObjState): void {
     cache.delete(oldest);
     total -= sizeOf(value);
   }
-  cacheSizes.set(db, total);
+  sizes.set(db, total);
 }
+
+function remember(db: Db, key: string, state: ObjState): void { rememberIn(caches, cacheSizes, db, key, state); }
+function rememberRead(db: Db, key: string, state: ObjState): void { rememberIn(readerCaches, readerCacheSizes, db, key, state); }
 
 /** The object's newest stored state: from the cache when its row is still there, else rebuilt from the table (null: none). */
 function currentState(db: Db, stream: string, okey: string): ObjState | null {
@@ -268,11 +286,19 @@ function currentState(db: Db, stream: string, okey: string): ObjState | null {
  * Whether `body` is what the object's newest stored state already is (a redraw of the same state, nothing to log).
  * Only the snapshot kinds have a state to compare with; every other kind, and an object not seen yet, is never "same".
  */
-export function sameAsStored(db: Db, stream: string, kind: string, body: Record<string, unknown>): boolean {
+function sameAsStoredJson(db: Db, stream: string, kind: string, body: Record<string, unknown>, bodyJson: string): boolean {
   const okey = okeyOf(kind, body);
   if (!okey) return false;
   const state = currentState(db, stream, okey);
-  return !!state && diffJson(valueOf(state), JSON.parse(canonicalJson(body))).length === 0;
+  if (!state) return false;
+  if (state.canonical === null) state.canonical = canonicalJson(valueOf(state));
+  return state.canonical === bodyJson;
+}
+
+export function sameAsStored(db: Db, stream: string, kind: string, body: Record<string, unknown>): boolean {
+  const okey = okeyOf(kind, body);
+  if (!okey) return false;
+  return sameAsStoredJson(db, stream, kind, body, canonicalJson(body));
 }
 
 interface StoredBody { okey: string | null; base: number | null; body: string }
@@ -284,7 +310,7 @@ function encodeBody(db: Db, stream: string, seq: number, kind: string, bodyJson:
   const key = `${stream}\u0000${okey}`;
   const next = JSON.parse(bodyJson) as unknown;
   const baseline = (): StoredBody => {
-    remember(db, key, { value: next, json: null, baseSeq: seq, baseBytes: bodyJson.length, diffCount: 0, diffBytes: 0, seq, hash });
+    remember(db, key, { value: next, json: null, canonical: bodyJson, baseSeq: seq, baseBytes: bodyJson.length, diffCount: 0, diffBytes: 0, seq, hash });
     return { okey, base: null, body: bodyJson };
   };
   if (storedWhole(stream) || bodyJson.length < MIN_DIFF_BODY_BYTES) return baseline();
@@ -293,7 +319,7 @@ function encodeBody(db: Db, stream: string, seq: number, kind: string, bodyJson:
   const patch = JSON.stringify(diffJson(valueOf(prev), next) satisfies PatchOp[]);
   // A new baseline when the diffs since the last one would outweigh a whole body, or are too many to apply one by one.
   if (patch.length >= bodyJson.length || prev.diffCount + 1 > MAX_DIFFS_PER_BASE || prev.diffBytes + patch.length > prev.baseBytes) return baseline();
-  remember(db, key, { value: next, json: null, baseSeq: prev.baseSeq, baseBytes: prev.baseBytes, diffCount: prev.diffCount + 1, diffBytes: prev.diffBytes + patch.length, seq, hash });
+  remember(db, key, { value: next, json: null, canonical: bodyJson, baseSeq: prev.baseSeq, baseBytes: prev.baseBytes, diffCount: prev.diffCount + 1, diffBytes: prev.diffBytes + patch.length, seq, hash });
   return { okey, base: prev.baseSeq, body: patch };
 }
 
@@ -309,7 +335,7 @@ export function nextHlc(last: Hlc | null, now: number): Hlc {
  * previous one; the read models follow (read-model.ts). Must run inside a writer command; returns the entries as
  * stored. A malformed or oversized entry throws and the command rolls back to its savepoint.
  */
-export function appendEntries(db: Db, stream: StreamId, items: readonly AppendItem[], options: { now?: number } = {}): Entry[] {
+export function appendEntries(db: Db, stream: StreamId, items: readonly AppendItem[], options: { now?: number; skipSame?: boolean } = {}): Entry[] {
   requireTransaction(db, "appendEntries");
   const row = readStream(db, stream);
   if (!row) throw new LogError("unknown stream", `no stream ${stream}`);
@@ -329,20 +355,25 @@ export function appendEntries(db: Db, stream: StreamId, items: readonly AppendIt
     if (botId && typeof item.body.botId === "string" && item.body.botId !== botId) {
       throw new LogError("invalid entry", `entry ${item.kind} names bot ${item.body.botId}, not the stream's bot`);
     }
+    const bodyJson = canonicalJson(item.body);
+    if (options.skipSame && sameAsStoredJson(db, stream, item.kind, item.body, bodyJson)) continue;
     seq += 1;
     const hlc = item.hlc ?? nextHlc(last, now);
     last = hlc;
+    const hlcJson = canonicalJson(hlc);
+    const slotJson = item.slot ? canonicalJson(item.slot) : null;
     const content: EntryContent = { stream, logId: row.logId, seq, hlc, kind: item.kind, body: item.body, ...(item.slot ? { slot: item.slot } : {}) };
-    const entry = { ...content, hash: hashEntry(prevHash, content) } as Entry;
+    const entry = { ...content, hash: hashEntryJson(prevHash, content, bodyJson, hlcJson, slotJson) } as Entry;
     const parsed = Entry.safeParse(entry);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       throw new LogError("invalid entry", `entry ${item.kind}: ${issue?.path.join(".") ?? ""} ${issue?.message ?? "invalid"}`.trim());
     }
-    const size = Buffer.byteLength(JSON.stringify(entry));
+    const envelope = JSON.stringify({ ...content, body: null, hash: entry.hash });
+    const size = Buffer.byteLength(envelope) - 4 + Buffer.byteLength(bodyJson);
     if (size > ENTRY_BYTES_LIMIT) throw new LogError("too large", `entry ${item.kind} is ${size} bytes; one entry is at most ${ENTRY_BYTES_LIMIT}`);
-    const stored = encodeBody(db, stream, seq, item.kind, canonicalJson(item.body), item.body, entry.hash);
-    insert.run(stream, seq, row.logId, canonicalJson(hlc), item.kind, stored.body, item.slot ? canonicalJson(item.slot) : null, entry.hash, stored.okey, stored.base);
+    const stored = encodeBody(db, stream, seq, item.kind, bodyJson, item.body, entry.hash);
+    insert.run(stream, seq, row.logId, hlcJson, item.kind, stored.body, slotJson, entry.hash, stored.okey, stored.base);
     applyReadModel(db, entry);
     prevHash = entry.hash;
     out.push(entry);
@@ -398,9 +429,16 @@ export function readEntries(db: Db, stream: string, from: number, options: ReadO
       const seq = Number(row.seq);
       if (seq !== next) break outer; // never hand out a gap
       let body: Record<string, unknown>;
+      let bodyText: string;
       if (row.base == null) {
-        if (row.okey != null) states.set(String(row.okey), step(null, { seq, body: String(row.body), base: null, hash: String(row.hash) }));
-        body = JSON.parse(String(row.body)) as Record<string, unknown>;
+        bodyText = String(row.body);
+        if (row.okey != null) {
+          const okey = String(row.okey);
+          const baseState = step(null, { seq, body: bodyText, base: null, hash: String(row.hash) });
+          states.set(okey, baseState);
+          rememberRead(db, `${stream}\u0000${okey}`, baseState);
+        }
+        body = JSON.parse(bodyText) as Record<string, unknown>;
       } else {
         const decoded = decodeDiff(db, stream, row, states, entries.length ? entries[entries.length - 1].hash : undefined);
         if (!decoded) {
@@ -408,10 +446,12 @@ export function readEntries(db: Db, stream: string, from: number, options: ReadO
           options.log?.(`${stream}: entry ${seq} is stored as a diff that does not rebuild its body; readers get a snap`);
           break outer;
         }
-        body = decoded;
+        body = decoded.body;
+        bodyText = decoded.text;
       }
       const entry = rowToEntry(stream, row, body);
-      const size = Buffer.byteLength(JSON.stringify(entry));
+      const envelope = JSON.stringify({ ...entry, body: null });
+      const size = Buffer.byteLength(envelope) - 4 + Buffer.byteLength(bodyText);
       if (entries.length > 0 && bytes + size > options.maxBytes) break outer;
       entries.push(entry);
       sizes.push(size);
@@ -423,20 +463,34 @@ export function readEntries(db: Db, stream: string, from: number, options: ReadO
 }
 
 /** The whole body of a diff row, or null when it does not rebuild (the chain is broken, the patch does not fit, the hash is wrong). */
-function decodeDiff(db: Db, stream: string, row: SqlRow, states: Map<string, ObjState>, previousHash: string | undefined): Record<string, unknown> | null {
+function decodeDiff(db: Db, stream: string, row: SqlRow, states: Map<string, ObjState>, previousHash: string | undefined): { body: Record<string, unknown>; text: string } | null {
   const seq = Number(row.seq);
   const okey = row.okey == null ? null : String(row.okey);
   if (okey === null) return null;
+  const base = Number(row.base);
+  const cacheKey = `${stream}\u0000${okey}`;
   try {
     let before = states.get(okey) ?? null;
-    if (!before) before = loadChain(db, stream, okey, Number(row.base), seq);
+    if (!before) {
+      // Reuse the connection's reader cache when it matches the immediately preceding row of this object.
+      const cached = readerCacheOf(db).get(cacheKey);
+      if (cached && cached.baseSeq === base && cached.seq < seq) {
+        const prev = db.prepare(PREV_OKEY_SQL).get(stream, okey, seq);
+        if (prev && Number(prev.seq) === cached.seq && String(prev.hash) === cached.hash) before = cached;
+      }
+    }
+    if (!before) before = loadChain(db, stream, okey, base, seq);
     if (!before) return null;
-    const state = step(before, { seq, body: String(row.body), base: Number(row.base), hash: String(row.hash) });
+    // Clone when `before` has a parsed object in place so `applyPatch` never mutates a cached state.
+    const safeBefore = before.json !== null ? before : { ...before, value: null, json: before.canonical ?? canonicalJson(before.value) };
+    const state = step(safeBefore, { seq, body: String(row.body), base, hash: String(row.hash) });
     const text = canonicalJson(valueOf(state));
     const body = JSON.parse(text) as Record<string, unknown>;
-    if (!hashesRight(stream, row, body, previousHash ?? hashBefore(db, stream, seq))) return null;
-    states.set(okey, { ...state, value: null, json: text });
-    return body;
+    if (!hashesRight(stream, row, body, previousHash ?? hashBefore(db, stream, seq), text)) return null;
+    const next: ObjState = { ...state, value: null, json: text, canonical: text };
+    states.set(okey, next);
+    rememberRead(db, cacheKey, next);
+    return { body, text };
   } catch (error) {
     if (error instanceof DiffError || error instanceof SyntaxError || error instanceof TypeError) return null;
     throw error;

@@ -342,7 +342,7 @@ describe("the ⚙ popover", () => {
   });
 
   it("the chat page's relay lets exactly these fields through", () => {
-    expect([...COMPOSER_MODEL_KEYS].sort()).toEqual(["agyModel", "agyWorkerEffort", "agyWorkerModel", "codexModel", "codexWorkers", "effort", "efforts", "graphicMode", "model", "subagentEffort", "subagentModel"]);
+    expect([...COMPOSER_MODEL_KEYS].sort()).toEqual(["agyModel", "agyWorkerEffort", "agyWorkerModel", "codexModel", "codexWorkers", "effort", "efforts", "graphicMode", "model", "subagentEffort", "subagentModel", "ticketMode", "ticketTarget"]);
   });
 
   it("styles it as a grid with a model column and an effort column", () => {

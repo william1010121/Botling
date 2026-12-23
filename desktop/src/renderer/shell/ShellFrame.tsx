@@ -19,7 +19,7 @@
 //
 // A slot the page draws itself, inside its own layout, is left out of the frame's list (`inline`; M7-05a: the left column, `app/rail`, sits
 // beside the chat pane in the page's flex row, so the page places it: shell/SidebarRail.tsx `RailSlot`).
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ROOT_SLOTS } from "../../../../Web/src/plugin-kernel";
 import type { PluginsView } from "../../contract";
 import { rendererKernel, SHELL_SURFACE } from "../renderer-kernel";
@@ -43,9 +43,10 @@ let framesMade = 0;
 /** How long the first `plugins.web` answer is waited for: after it the feed goes on without the web versions (null) until one comes. */
 export const FIRST_WEB_WAIT_MS = 2000;
 
-export function ShellFrame({ legacy, regions, frames: services, plugins = null, client, inline = [] }: { /** The page as App draws it: its layout, with a `<RegionSlot>` where each region sits. */ legacy: ReactNode;
+export function ShellFrame({ legacy, regions, frames: services, plugins = null, client, botId, inline = [] }: { /** The page as App draws it: its layout, with a `<RegionSlot>` where each region sits. */ legacy: ReactNode;
   /** What the page draws in the chat column (`main`), the right panel (`side`) and the bottom panels (`bottom`): drawn where `legacy` has a `<RegionSlot>` (regions.tsx, M7-03c, M7-07a). */ regions?: ShellRegions; frames?: SlotFrames; /** The plugin list App has now (null: none yet). */ plugins?: PluginsView | null;
   /** Asked for `plugins.web` whenever the list changes: the web parts' versions are part of the feed's fingerprints (M7-02c F3). */ client?: Pick<Client, "request">;
+  /** Shown chat id: retries a failed `plugins.web` on chat switch without re-asking when the last ask succeeded. */ botId?: string | null;
   /** Root slots the page draws itself (not drawn again here). */ inline?: readonly string[] }) {
   // A name for this frame's entries (not useId: that would move the ids every other component of the page gets).
   const named = useRef("");
@@ -53,15 +54,29 @@ export function ShellFrame({ legacy, regions, frames: services, plugins = null, 
   // The `plugins.web` answer (undefined: not answered yet; null: it failed). With a client the feed waits for the first answer (at most
   // FIRST_WEB_WAIT_MS), so the web parts' versions do not reload (and reorder) the plugins that have one right after the first load.
   const [web, setWeb] = useState<FeedWeb>(client ? undefined : null);
-  useEffect(() => {
+  const webFailed = useRef(false);
+  const webAsk = useRef(0);
+  const fetchWeb = useCallback(() => {
     if (!client) return;
-    let live = true;
-    const answer = (next: FeedWeb) => { if (live) setWeb((held) => (JSON.stringify(held) === JSON.stringify(next) ? held : next)); };
+    const seq = ++webAsk.current;
     void (async () => {
-      try { answer({ specs: (await client.request({ type: "plugins.web" })).specs.map(({ name, version }) => ({ name, version })) }); } catch { answer(null); }
+      try {
+        const next = { specs: (await client.request({ type: "plugins.web" })).specs.map(({ name, version }) => ({ name, version })) };
+        if (seq !== webAsk.current) return;
+        webFailed.current = false;
+        setWeb((held) => (JSON.stringify(held) === JSON.stringify(next) ? held : next));
+      } catch {
+        if (seq !== webAsk.current) return;
+        webFailed.current = true;
+        setWeb((held) => (held === null ? held : null));
+      }
     })();
-    return () => { live = false; };
-  }, [client, plugins]);
+  }, [client]);
+  useEffect(() => {
+    fetchWeb();
+    return () => { webAsk.current += 1; };
+  }, [fetchWeb, plugins]);
+  useEffect(() => { if (webFailed.current) fetchWeb(); }, [fetchWeb, botId]);
   // A request that never settles must not keep the feed empty (the plugins' own Settings pages are read from it).
   useEffect(() => {
     if (!client) return;

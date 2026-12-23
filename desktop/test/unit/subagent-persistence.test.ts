@@ -176,3 +176,31 @@ it('#4 a run that ended before its opening items arrived (Codex buffers them) sh
   expect(f.bot.subagents.get('w4')).toMatchObject({status:'failed',result:'The worker could not start: no definition'});
   expect(f.disk()[0]).toMatchObject({status:'failed'});
 });
+
+it('caches immutable earlier runs per run count and skips duplicate message.updated when step-visible fields do not change',async()=>{
+  const f=fixture();
+  const record: ChatRecord = { id: 'msg-1', role: 'bot', text: 'launching', date: 1, steps: [{ id: 'worker', kind: 'subagent', title: 'Worker', done: false, failed: false }] };
+  f.bot.records.push(record);
+  f.start('worker');
+  f.text('run 1 work');
+  f.send({kind:'subagentEnded',id:'worker',status:'completed',summary:'run 1 done'});
+  // Start run 2 (runs becomes 1); earlier runs are read once and cached while run 2 streams.
+  const readSpy = vi.spyOn(f.bot.store, 'readSubagentSteps');
+  f.start('worker');
+  const beforeMsgs = f.events.filter(e=>e.type==='message.updated').length;
+  f.text('run 2 delta 1');
+  f.text('run 2 delta 2');
+  f.send({kind:'subagentOutput',id:'worker',counter:'run',tokens:100});
+  f.send({kind:'subagentOutput',id:'worker',counter:'run',tokens:200});
+  expect(readSpy).toHaveBeenCalledTimes(1);
+  // Step-visible fields (description/status/toolCount) did not change during text/token deltas, so no redundant message.updated.
+  expect(f.events.filter(e=>e.type==='message.updated').length).toBe(beforeMsgs);
+  // A tool use increments toolCount and emits message.updated; ending changes status and emits message.updated.
+  f.send({kind:'toolUse',id:'t1',tool:'Read',title:'Read',detail:'a.ts',parent:'worker',input:{}});
+  expect(f.events.filter(e=>e.type==='message.updated').length).toBe(beforeMsgs + 1);
+  f.send({kind:'subagentEnded',id:'worker',status:'completed',summary:'run 2 done'});
+  expect(f.events.filter(e=>e.type==='message.updated').length).toBe(beforeMsgs + 2);
+  // Starting run 3 increments runs to 2 and refreshes the cached earlier runs.
+  f.start('worker');
+  expect(readSpy).toHaveBeenCalledTimes(2);
+});

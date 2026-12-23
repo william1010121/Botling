@@ -2,7 +2,7 @@
 // (progress.ts, metrics.ts), the program part's pushes (`ui.emit("live")`), the shown ticket's `--watch` readings every 5 s
 // (live.ts; one slot per source) with the allow button for a host not allowed yet, and the worker's own card
 // (live-card.ts) fed every reading of each source.
-import type { Ticket } from "./store";
+import type { Ticket } from "../../../plugin-sdk/tickets/store";
 import { type LiveSlot, type LiveTail, patchLive, slotKey } from "./progress";
 import { type History, feed } from "./metrics";
 import { allowHost, liveTickets, sourceLabels } from "./live";

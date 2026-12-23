@@ -70,7 +70,8 @@ export interface WorkerInfo {
 /** What a follow-up did: joined the run under way (`steered`), or started the next run (`newRun`). */
 export type WorkerSendResult =
   | { ok: true; how: "steered" | "newRun"; run: number }
-  | { ok: false; reason: string; busy?: boolean };
+  /** `cold`: the wake after a wait was refused because the worker's prompt cache has gone cold. */
+  | { ok: false; reason: string; busy?: boolean; cold?: true };
 
 /**
  * A host of app-managed workers. Every method addresses one worker by its task id; nothing here touches the
@@ -85,8 +86,11 @@ export interface WorkerHost {
   listWorkers(): WorkerInfo[];
   /** A follow-up: steers a running worker where the engine can, else starts its next run on an idle one. */
   sendToWorker(id: string, text: string): WorkerSendResult | Promise<WorkerSendResult>;
-  /** Stops one worker; false when there is no such worker or it is not at work. No report is made. */
-  stopWorker(id: string): Promise<boolean>;
+  /**
+   * Stops one worker; false when there is no such worker or it is not at work. No report is made. A worker waiting on a
+   * job (app_wait) has its wait ended instead, and its report goes to its owner; `waitNote` does only that.
+   */
+  stopWorker(id: string, waitNote?: string): Promise<boolean>;
   /** Stop a managed task and confirm its cleanup, including on retry. */
   cancelManaged?(id: string): Promise<boolean>;
   /**

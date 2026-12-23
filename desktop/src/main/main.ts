@@ -1,3 +1,4 @@
+import { htmlDataTarget, isPassingError } from "../contract/html-render";
 import { chatVisualDir, createChatDiagramRenderer, registerChatDiagramIpc } from "./chat-diagram";
 import { isInlineVisualUrl } from "../editor-host-wire";
 // Electron main: thin. It owns windows, sessions and protocols, checks every IPC message (who sent
@@ -170,7 +171,8 @@ function note(entry: string) {
 protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true } },
   { scheme: "botling-card", privileges: { standard: true, secure: true } },
-  { scheme: "botling-chat", privileges: { standard: true, secure: true } },
+  // Fetch: the chat page reads a chart card's data files from its own origin (CHAT_CSP allows that path only).
+  { scheme: "botling-chat", privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 
 if (!shotMode && !app.requestSingleInstanceLock({ dataDir })) {
@@ -567,7 +569,7 @@ function createWindow() {
   window.on("closed", () => { appContents.delete(id); browserHosts.delete(id); if (mainWindow === window) mainWindow = null; });
   window.webContents.once('did-finish-load',()=>startup.mark('window.loaded'));
   const ownerReady=window.loadURL(`${APP_ORIGIN}/index.html`);
-  const editor=prepareNativeEditorHost(window,root,ownerReady,preloadDir,{onDroppedFile:droppedFile,background:()=>windowBackground(appDark())});
+  const editor=prepareNativeEditorHost(window,root,ownerReady,preloadDir,{onDroppedFile:droppedFile,background:()=>windowBackground(appDark()),note});
   const opening=editor.revealWhenReady(hidden);
   // First paint: the window revealed (with the chat's input ready, or after the reveal gate's timeout).
   void opening.then(shown=>{if(shown)startup.mark('window.shown');},()=>{});
@@ -614,6 +616,18 @@ async function chatFile(url: URL, request: Request): Promise<Response | null> {
     const { path: file, type } = answer.result as { path: string; type: string };
     try {
       return new Response(readFileSync(file), { headers: { "Content-Type": type, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'", ...NO_SNIFF, "Cache-Control": "no-store" } });
+    } catch { return null; }
+  }
+  // A data file of an html_render card in this chat: the core says which file that attachment's name means now.
+  const data = htmlDataTarget(url);
+  if (data) {
+    const answer = await core.request({ type: "chat.htmlData", ...data });
+    // The core was busy or away: the card asks again.
+    if (!answer.ok && isPassingError(answer.error.code)) return new Response("Unavailable", { status: 503 });
+    const file = answer.ok ? (answer.result as ResultOf<"chat.htmlData">).path : null;
+    if (!file) return null;
+    try {
+      return await previewResponse(file, request, { type: "application/octet-stream", follow: false, csp: "default-src 'none'" });
     } catch { return null; }
   }
   // A file a message (or the input box) in this bot's chat has attached, or a picture or video a line

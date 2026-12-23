@@ -132,6 +132,9 @@ export function claudeSessionPermissionConfig(session: { autoMode?: boolean; all
 }
 
 /** claude's arguments for a long-lived head (cf. `ClaudeAgentProcess.arguments`). */
+/** App tools that run a command of the model's choosing: asked about like any command, never pre-allowed. */
+const ASKED_APP_TOOLS: ReadonlySet<string> = new Set(["app_wait"]);
+
 export function headArguments(config: HeadConfig): string[] {
   const args = [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
@@ -149,7 +152,7 @@ export function headArguments(config: HeadConfig): string[] {
     ...(layer ? [...ENGINE_OFF_TOOLS, ...(guard ? APP_WORKERS_OFF_TOOLS : []), ...(config.keepArtifact ? [] : [ARTIFACT_TOOL])] : [])])];
   if (disallowed.length) args.push("--disallowedTools", disallowed.join(","));
   const app = config.appMcp && !config.harmless ? config.appMcp : null;
-  const allowed = config.harmless ? [] : [...new Set([...config.allowedTools, ...(app?.tools.map((tool) => `mcp__${app.server}__${tool.name}`) ?? [])])];
+  const allowed = config.harmless ? [] : [...new Set([...config.allowedTools, ...(app?.tools.filter((tool) => !ASKED_APP_TOOLS.has(tool.name)).map((tool) => `mcp__${app.server}__${tool.name}`) ?? [])])];
   if (allowed.length) args.push("--allowedTools", allowed.join(","));
   if (config.tools && !config.harmless) args.push("--tools", config.tools.join(","));
   if (config.model) args.push("--model", config.model);

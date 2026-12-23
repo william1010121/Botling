@@ -469,7 +469,7 @@ export class AgyAcpProtocol {
         toolName,
         botlingName: isTabTool(bName) ? chartTool : bName,
         autoApp: !!bName && !isTabTool(bName) && (AGY_AUTO_ALLOWED_TOOLS.has(bName) || isBotTool(bName) || bName === "app_routines" || bName === "app_notify_owner"),
-        isLocalBridge: !!bName && AGY_LOCAL_TOOLS.some((t) => t.name === bName),
+        isLocalBridge: !!bName && (bName === "app_wait" || AGY_LOCAL_TOOLS.some((t) => t.name === bName)),
         worker: this.config.worker === true,
         full: this.mode === "yolo",
         fullPermissionActive: this.fullPermissionActive,

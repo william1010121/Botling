@@ -583,7 +583,7 @@ export class CodexSessionRpc {
       params.config = { ...COORDINATOR_CONFIG, ...codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions) };
     }
     if (this.config.workerNotify) {
-      params.dynamicTools = codexWorkerTools(this.config.extraTools);
+      params.dynamicTools = codexWorkerTools(this.config.extraTools, !!this.config.workerWait);
       Object.assign(params, codexWorkerTier(this.config.workerFast));
       params.config = { ...codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions), "features.multi_agent": false, "agents.enabled": false };
     }

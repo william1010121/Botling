@@ -1,7 +1,9 @@
-import { readHtmlRender } from "../app-tools/html-render-store";
+import { htmlDataPath, htmlDraftDataPath, htmlRenderAnswer, readHtmlRender } from "../app-tools/html-render-store";
 // M7-S67: `CoreCommands` cut out of `Core` (core/server.ts). The command switch: `handle` (one case per contract command), `snapshot`, the
 // settings view and `changeSetting`, and the two fields they own (`shownChat`, `snapshotHeld`). What it borrows from `Core` is the narrow
 // `CommandsHost` below, used as `host.<member>` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
+import { ChatSearch } from "../chat-search";
+import type { ChatRecord } from "../store/records";
 import type { Core } from "../server";
 import { isAbsolute, join } from "node:path";
 import { rmSync, statSync } from "node:fs";
@@ -133,6 +135,8 @@ export class CoreCommands {
     }));
   }
 
+  private readonly chatSearch = new ChatSearch();
+
   /** The chat the main window shows now, as it last said (`chat.shown`); null: none, or not said yet. */
   shownChat: ShownChat | null = null;
   /** Whether the first chat.snapshot was held already (`firstSnapshotDelayMs`). */
@@ -187,7 +191,7 @@ export class CoreCommands {
       case "plugins.tileImages": return this.host.plugins.tileImages(cmd.name, cmd.botId, cmd.data);
       case "plugins.noteSnapshot": return this.host.plugins.noteSnapshot(cmd.name, cmd.botId, cmd.picture);
       case "plugins.linkTarget": return this.host.plugins.linkTarget(cmd.name, cmd.botId, cmd.href);
-      case "plugins.web": return { specs: this.host.activated ? this.host.plugins.webSpecs() : [] };
+      case "plugins.web": return this.host.activated ? this.host.plugins.webSpecsAnswer(this.host.epoch, cmd.have) : { specs: [] };
       case "settings.get": return this.settingsNow();
       case "agy.runtime.install": {
         if (process.env.BOTLING_AGY_ACP_PATH) throw new Error('BOTLING_AGY_ACP_PATH overrides saved settings. Remove it and restart Botling before installing from Doctor.');
@@ -310,9 +314,18 @@ export class CoreCommands {
       }
       case "chat.react": return this.host.bot(cmd.botId).react(cmd.messageId, cmd.emoji, cmd.present);
       case "chat.history": return this.host.bot(cmd.botId).history(cmd.before, cmd.bytes, cmd.until);
+      case "chat.search": return this.chatSearch.run(cmd.botIds.flatMap((botId) => {
+        const bot = this.host.bots.get(botId);
+        return bot ? [{ botId, records: bot.records, view: (record: ChatRecord) => bot.messageView(record) }] : [];
+      }), cmd.query, cmd.limit, cmd.key);
       case "chat.htmlRender": {
         const bot = this.host.bot(cmd.botId);
-        return { html: bot.views.htmlDraft(cmd.messageId, cmd.renderId) ?? readHtmlRender(bot.store.directory, cmd.messageId, cmd.renderId) };
+        return htmlRenderAnswer(bot.views.htmlDraft(cmd.messageId, cmd.renderId) ?? readHtmlRender(bot.store.directory, cmd.messageId, cmd.renderId), cmd.part);
+      }
+      case "chat.htmlData": {
+        const bot = this.host.bot(cmd.botId);
+        const draft = bot.views.htmlDraftData(cmd.messageId, cmd.renderId);
+        return { path: draft ? htmlDraftDataPath(draft, cmd.name) : htmlDataPath(bot.store.directory, cmd.messageId, cmd.renderId, cmd.name) };
       }
       case "task.output": return this.host.bot(cmd.botId).taskOutput(cmd.messageId, cmd.taskId);
       case "subagent.view": return this.host.agentView(cmd.botId, cmd.subagentId);

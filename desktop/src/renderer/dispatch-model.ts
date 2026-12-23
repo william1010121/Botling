@@ -48,7 +48,7 @@ export interface Lane {
 }
 
 const laneStatus = (row: SubagentRowView): LaneStatus =>
-  row.status === "running" && (row.waitingOn || row.waitingForNetwork) ? "waiting" : row.status;
+  row.wait || row.status === "running" && (row.waitingOn || row.waitingForNetwork) ? "waiting" : row.status;
 
 /** Today's workers of these bots: every running one, and those that ended since midnight. */
 export function todayLanes(bots: readonly BotView[], now: number): Lane[] {
@@ -58,7 +58,7 @@ export function todayLanes(bots: readonly BotView[], now: number): Lane[] {
     for (const row of workerRowsOf(owner)) {
       const running = row.status === "running";
       const end = running ? now : row.endedAt ?? row.startedAt;
-      if (!running && end < midnight) continue;
+      if (!running && !row.wait && end < midnight) continue;
       const from = Math.min(Math.max(row.startedAt, midnight), end);
       const since = running && row.waitingOn ? Math.min(Math.max(row.waitingOn.since, from), now) : null;
       lanes.push({ key: JSON.stringify([owner.id, row.id]), owner, row, status: laneStatus(row), engine: row.workerEngine ?? row.head ?? null,
@@ -70,8 +70,10 @@ export function todayLanes(bots: readonly BotView[], now: number): Lane[] {
 
 /** Running lanes by start (earliest first), ended ones newest first; ended beyond `shown` fold away, except failed ones. */
 export function orderLanes(lanes: readonly Lane[], shown = ENDED_SHOWN) {
-  const running = lanes.filter(lane => lane.row.status === "running").sort((a, b) => a.from - b.from || a.key.localeCompare(b.key));
-  const ended = lanes.filter(lane => lane.row.status !== "running").sort((a, b) => b.to - a.to || a.key.localeCompare(b.key));
+  // A waiting one (app_wait) is not over: it stays with the running lanes.
+  const live = (lane: Lane) => lane.row.status === "running" || !!lane.row.wait;
+  const running = lanes.filter(live).sort((a, b) => a.from - b.from || a.key.localeCompare(b.key));
+  const ended = lanes.filter(lane => !live(lane)).sort((a, b) => b.to - a.to || a.key.localeCompare(b.key));
   const visible: Lane[] = [];
   const folded: Lane[] = [];
   for (const [index, lane] of ended.entries()) (index < shown || lane.status === "failed" ? visible : folded).push(lane);

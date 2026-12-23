@@ -2,8 +2,8 @@
 // one-line answer and chips citing report sections (a chip jumps the report to its section; one whose section changed
 // after the answer says 「已更新」). The open question walks 已送出 → 主 bot 收到 → 研究中 → 已答 with its steps.
 // Sub-tickets follow the question they were opened from. Design: .bot/artifacts/ticket-topic/mock/index.html.
-import type { Answer, Origin, Question, Section, Ticket } from "./store";
-import { type State, sectionLabel, shownTitle } from "./model";
+import type { Answer, Origin, Question, Section, Ticket } from "../../../plugin-sdk/tickets/store";
+import { type State, sectionLabel, shownTitle } from "../../../plugin-sdk/tickets/model";
 import { type LiveSlot, drawProgress } from "./progress";
 import { type ReportMarks, sectionHeading } from "./report-frame";
 import { button, divider, el, heading, icon, stamp, stateLabel, svgIcon } from "./dom";

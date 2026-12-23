@@ -17,8 +17,8 @@ import { LiveSources } from "../../src/core/live-sources/service";
 import { TABLE_HANDLERS } from "../../src/core/plugins/handlers";
 import { parseCommand } from "../../builtin-plugins/botling.tickets/src/args";
 import { activate, shownCard } from "../../builtin-plugins/botling.tickets/src/host";
-import { LIVE_CARD_LIMIT } from "../../builtin-plugins/botling.tickets/src/card-file";
-import { addStep, answerQuestion, createTicket, listTickets, readCard } from "../../builtin-plugins/botling.tickets/src/store";
+import { LIVE_CARD_LIMIT } from "../../plugin-sdk/tickets/card-file";
+import { addStep, answerQuestion, createTicket, listTickets, readCard } from "../../plugin-sdk/tickets/store";
 import { desktop, tempDir } from "../helpers";
 
 // openSync is spied on (a folder checked before the open); an ES module namespace cannot be, so a plain copy stands in.

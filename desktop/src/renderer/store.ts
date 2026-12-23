@@ -6,7 +6,7 @@ import { switchClock, switchPerf, type SwitchTrace } from "../../../Web/src/swit
 // on its way are buffered and replayed if newer than it. Chat events for other bots are not
 // kept (their chats are fetched when shown); `bot.updated` is kept for every bot.
 import type { BotView, EventEnvelope, ResultOf, SubagentView } from "../contract";
-import { apply, type ChatView, type RunState, type WorkspaceView } from "../contract/workspace-view";
+import { panelFor, apply, type ChatView, type RunState, type WorkspaceView } from "../contract/workspace-view";
 
 // The view types and the reducer live in `contract/workspace-view.ts` (main's adapter uses them too); re-exported here.
 export { apply };
@@ -177,6 +177,7 @@ export class WorkspaceStore {
       const trusted = unchanged && held !== null && snapshot.componentsStamp === held;
       if (unchanged && !trusted) this.again = true;
       this.componentsStamp = unchanged && !trusted ? null : snapshot.componentsStamp ?? null;
+      const sameEpoch = snapshot.epoch === this.epoch;
       this.epoch = snapshot.epoch;
       this.seq = snapshot.seq;
       const subagent = this.view.subagent && snapshot.chat?.botId === this.view.chat?.botId ? this.view.subagent : null;
@@ -186,7 +187,11 @@ export class WorkspaceStore {
         this.appliedNavigation = navigation;
         switchPerf("switch.applied", navigation, chat.botId, { gen: generation });
       }
-      this.set({ ready: true, bots: snapshot.bots, imported: snapshot.imported, chat, subagent, resyncs: this.view.resyncs + 1, components: unchanged ? this.view.components : snapshot.components ?? {}, plugins: snapshot.plugins ?? null, settings: snapshot.settings ?? this.view.settings, doctor: snapshot.doctor ?? this.view.doctor, waiting: snapshot.waiting ?? this.view.waiting, coreSwap: null });
+      // Keep the same `plugins` reference across same-epoch bot switches when unchanged so frames do not re-ask `plugins.web`.
+      const plugins = sameEpoch && this.view.plugins !== null && snapshot.plugins !== undefined
+        && JSON.stringify(snapshot.plugins) === JSON.stringify(this.view.plugins)
+        ? this.view.plugins : snapshot.plugins ?? null;
+      this.set({ ready: true, bots: snapshot.bots, imported: snapshot.imported, chat, subagent, resyncs: this.view.resyncs + 1, components: unchanged ? this.view.components : snapshot.components ?? {}, plugins, settings: snapshot.settings ?? this.view.settings, doctor: snapshot.doctor ?? this.view.doctor, waiting: snapshot.waiting ?? this.view.waiting, coreSwap: null, pluginPanel: panelFor(this.view.pluginPanel, snapshot.plugins) });
     } catch (error) {
       // A failed obsolete request must not discard a later user's selection.
       if (generation !== this.selectionGeneration) return;

@@ -162,7 +162,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
       onOpenSettings: openSettings, onCreateBot: createBot,
       onSelectBot: (botId) => selectBot(botId),
       onAddProject: addProject, onToggleRail: toggleRail, onTogglePin: togglePin, onSetIdle: setIdle,
-      onMenu: (candidate, x, y) => dialogs.setMenu({ bot: candidate, x, y }), onOpenSubagent: openSubagent, onSettleSubagent: settleSubagent,
+      onMenu: (candidate, x, y) => dialogs.setMenu({ bot: candidate, x, y }), onOpenSubagent: openSubagent, onSettleSubagent: settleSubagent, onStopSubagent: stopSubagent,
       onAsked: () => { const maintainer = store.getView().bots.find(isMaintainer); if (maintainer) void store.select(maintainer.id); },
       onShowMain: () => { const main = view.bots.find((one) => one.role === "main"); if (main) void store.select(main.id); },
     }} />
@@ -173,7 +173,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
     else { openingBotSettings.current = botId; if (rightPinned && collapsed) toggleRight(); selectBot(botId); }
   };
 
-  return <ShellFrame plugins={view.plugins} client={client} regions={{ main: mainRegion, side: sideRegion, bottom: bottomRegion, away: { source: { client, store },
+  return <ShellFrame plugins={view.plugins} client={client} botId={view.chat?.botId} regions={{ main: mainRegion, side: sideRegion, bottom: bottomRegion, away: { source: { client, store },
     parts: { lead: web?.headerLead, header: <>{botCardButton(false)}{bottomControlsSlot}</>, bar: switchBar, alerts, page: nativePage, worker: workerBar, error: errorBar } } }}
     inline={[RAIL_SLOT]} legacy={(
     <LegacyShell client={client} store={store} view={view} web={web} bot={bot} rail={rail} railCollapsed={railCollapsed} rightFolded={rightFolded} takeover={takeover} pane={pane}

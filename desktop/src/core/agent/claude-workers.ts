@@ -133,6 +133,8 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
   private closed = false;
   /** app_notify_owner from a worker's process (its core's `notifyOwner`, set by the facade once the core exists). */
   notify?: (id: string, args: Record<string, unknown>) => unknown;
+  /** app_wait from a worker's process: the CLI asked the user about the call itself (it is not pre-allowed). */
+  wait?: (id: string, args: Record<string, unknown>) => Promise<unknown>;
 
   constructor(private options: ClaudeAdapterOptions, private factory: (config: HeadConfig, handlers: HeadHandlers) => ClaudeWorkerHead) {}
 
@@ -217,9 +219,10 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
           if (!this.options.browser) throw new Error("That tool is not available here.");
           return this.options.browser(name, args, "worker");
         }
-        if (name !== "app_notify_owner" || !this.notify) throw new Error(`Unknown app tool ${name}.`);
+        const tool = name === "app_notify_owner" ? this.notify : name === "app_wait" ? this.wait : undefined;
+        if (!tool) throw new Error(`Unknown app tool ${name}.`);
         if (this.procs.get(r.id)?.head !== head) throw new Error("This worker's run is not under way: say it in your final report instead.");
-        return this.notify(r.id, args);
+        return tool.call(this, r.id, args);
       },
     };
     const head: ClaudeWorkerHead = this.factory(config, handlers);
@@ -616,13 +619,14 @@ export class ClaudeWorkers implements WorkerHost {
       log: (line) => options.log?.(line),
     };
     this.core = options.core?.(core, { claudeFile: options.file }) ?? new WorkerCore(core);
+    this.adapter.wait = (id, args) => this.core.registerWait(id, args);
     this.adapter.notify = (id, args) => ({ ...this.core.notifyOwner(id, args), message: "Sent to your owner. Keep working; an answer, if any, joins this run as a message." });
   }
 
   listWorkers(): WorkerInfo[] { return this.core.listWorkers(); }
   /** `via`: the plugin that sends (plugin-workers.ts): the words reach the worker with a line that says so. */
   sendToWorker(id: string, words: string, via?: StartedBy): WorkerSendResult | Promise<WorkerSendResult> { return this.core.sendToWorker(id, words, "owner", via); }
-  stopWorker(id: string): Promise<boolean> { return this.core.stopWorker(id); }
+  stopWorker(id: string, waitNote?: string): Promise<boolean> { return this.core.stopWorker(id, waitNote); }
   cancelManaged(id: string): Promise<boolean> { return this.core.cancelManaged(id); }
   /** settings.json's `claudeWorkerLimit` changed: a raised limit lets waiting workers start now. */
   slotsChanged(): void { this.core.slotsChanged(); }

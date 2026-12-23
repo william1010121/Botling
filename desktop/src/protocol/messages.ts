@@ -100,6 +100,8 @@ export const WELCOME_UPLOADS = "uploads";
  * `chat.snapshot` without triggering a malformed-frame disconnect.
  */
 export const WELCOME_BOTS_ONLY = "botsOnly";
+/** The same for `chat.search` (value: the version, 1): a front end offers no search of chats without it. */
+export const WELCOME_CHAT_SEARCH = "chatSearch";
 
 export const Welcome = msg("welcome", {
   serverId: ServerId,

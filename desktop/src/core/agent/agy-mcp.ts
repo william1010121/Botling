@@ -129,6 +129,7 @@ export class AgyMcpBridge {
     private onToolEvent?: (item: StreamItem) => void, extraRoots: string[] = [], private notify?: (args: Args) => unknown,
     private browser?: (name: BotToolName, args: Args) => Promise<unknown>, private routines?: (args: Args) => unknown,
     appToolOptions: AppToolOptions = {}, extraTools: readonly TabMcpTool[] = [], isWorker = false, commandWaitMs?: number,
+    private wait?: (args: Args) => Promise<unknown>,
   ) {
     // Already resolved by the caller (agyCommandWaitMs); a bad value keeps the plain wait, and it never exceeds it.
     this.commandWaitMs = typeof commandWaitMs === 'number' && Number.isFinite(commandWaitMs) && commandWaitMs > 0
@@ -138,7 +139,7 @@ export class AgyMcpBridge {
     // Worker transport is deliberately unavailable until live isolation/recovery validation.
     const baseTools = delegate && agyWorkerRuntimeEnabled()
       ? appTools('agy', appToolOptions)
-      : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy')] : AGY_LOCAL_TOOLS;
+      : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy').filter(tool => wait || tool.name !== 'app_wait')] : AGY_LOCAL_TOOLS;
     // Direct mode (no app workers): the chart tools and app_archive_search, answered by the bot like the others.
     const directVisualTool = !isWorker && browser && baseTools === AGY_LOCAL_TOOLS
       ? AGY_APP_TOOLS.filter(tool => isHtmlVisualTool(tool.name) || tool.name === ARCHIVE_SEARCH_TOOL) : [];
@@ -246,9 +247,10 @@ export class AgyMcpBridge {
     this.server=createServer(async(req,res)=>{
       if (req.url!==`/${this.token}` || req.method!=='POST' || req.headers.origin) { res.writeHead(403).end(); return; }
       const requestEpoch = this.epoch;
-      let body='';
-      for await(const chunk of req) { body+=chunk; if(body.length>4*1024*1024){res.writeHead(413).end();return;} }
-      let request:any;try{request=JSON.parse(body);}catch{res.writeHead(400).end();return;}
+      // Decoded whole: a character cut between two chunks must not become U+FFFD.
+      const chunks:Buffer[]=[];let bytes=0;
+      for await(const chunk of req) { bytes+=chunk.length; if(bytes>4*1024*1024){res.writeHead(413).end();return;} chunks.push(chunk); }
+      let request:any;try{request=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{res.writeHead(400).end();return;}
       res.setHeader('Content-Type','application/json');
       if(request.id===undefined){res.writeHead(202).end();return;}
       if (this.stopped || requestEpoch !== this.epoch) { res.writeHead(409).end(); return; }
@@ -317,6 +319,13 @@ export class AgyMcpBridge {
     if (name === 'app_notify_owner') {
       if (!this.notify) throw new Error('Only an app-managed worker can use app_notify_owner.');
       return this.notify(args);
+    }
+    if (name === 'app_wait') {
+      if (!this.wait) throw new Error('Only an app-managed worker can use app_wait.');
+      // Its check is a command the app will run: the same approval as run_command (a grant, or a turn with full permission).
+      if (grants.length) { grants.shift(); this.grants.set(key,grants); }
+      else if (!(this.fullTurn && this.fullPermissionActive()) && (!(await this.requestApproval(name,args)) || this.stopped)) throw new Error('The user did not approve the check command. Nothing is waiting.');
+      return this.wait(args);
     }
     if (AGY_AUTO_ALLOWED_TOOLS.has(name)) {
       if(!agyWorkerRuntimeEnabled() || !this.delegate)throw new Error('Workers unavailable.');
@@ -407,10 +416,12 @@ export class AgyMcpBridge {
         try{writeFileAtomic(job.file,status(code),()=>{if(this.jobs!==jobs)throw new Error('Command status folder closed.');});}
         catch(error){ignore('agy-mcp: command status file',error);}
       };
-      const capture=(chunk:Buffer)=>{
-        let s=chunk.toString();if(head.length<half){const take=half-head.length;head+=s.slice(0,take);s=s.slice(take);}tail+=s;if(tail.length>half){dropped+=tail.length-half;tail=tail.slice(-half);}
+      const capture=(s:string)=>{
+        if(head.length<half){const take=half-head.length;head+=s.slice(0,take);s=s.slice(take);}tail+=s;if(tail.length>half){dropped+=tail.length-half;tail=tail.slice(-half);}
         if(job&&!job.timer)job.timer=setTimeout(()=>{if(job)job.timer=undefined;if(!ended)writeStatus('running');},500);
       };
+      // Each stream decodes on its own, across its chunks.
+      child.child.stdout.setEncoding('utf8');child.child.stderr.setEncoding('utf8');
       child.child.stdout.on('data',capture);child.child.stderr.on('data',capture);
       // Soft wait: past it the command keeps running (Stop and close still end it); the call answers now with where to look.
       const timer=setTimeout(()=>{

@@ -87,6 +87,7 @@ const listTag = () => /<(give|take)-component\s+bot\s*=\s*(?:"([^"]*)"|'([^']*)'
 const declinedTag = () => /<component-declined\s+id\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:\/>|>\s*([\s\S]*?)\s*<\/component-declined>)/g;
 const taskTag = () => /<task((?:\s+[A-Za-z-]+\s*=\s*(?:"[^"]*"|'[^']*'))+)\s*\/?>(?:[ \t]*<\/task>)?/g;
 const noReplyTag = () => /<no-reply\s*\/>|<no-reply>\s*<\/no-reply>/g;
+const ticketTag = () => /<ticket(\s+(?:[A-Za-z-]+\s*=\s*(?:"[^"]*"|'[^']*')\s*)+)(?:\/>|>\s*<\/ticket>)/g;
 const openQuestionTag = () => /<open-question\s+from\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:\/>|>\s*<\/open-question>)/g;
 const projectTag = () => /<new-project\s+folder\s*=\s*"([^"]+)"(?:\s+machine\s*=\s*"([^"]*)")?\s*(?:\/>|>\s*([\s\S]*?)\s*<\/new-project>)/g;
 export const showTag = () => /<show((?:\s+[A-Za-z-]+\s*=\s*(?:"[^"]*"|'[^']*'))+)\s*(?:\/>|>\s*([\s\S]*?)\s*<\/show>)/g;
@@ -127,6 +128,26 @@ export function attributes(text: string): Record<string, string> {
     found[match[1]!.toLowerCase()] = value;
   }
   return found;
+}
+
+/**
+ * Ticket mode's filing line: the tag that ends the reply's last line, taken out. A tag anywhere else, or in code, a quote,
+ * an indented block or an unclosed html-reply, is words like any other. Only a turn that is filed is read for one.
+ */
+export function ticketLine(reply: string): { body: string; ticket?: Record<string, string> } {
+  let body = reply;
+  let ticket: Record<string, string> | undefined;
+  for (;;) {
+    const text = body.trimEnd(), mask = masked(text);
+    const hit = hits(new RegExp(`${ticketTag().source}$`, "g"), mask)[0];
+    if (!hit) break;
+    const before = mask.slice(0, hit.index), line = text.slice(before.lastIndexOf("\n") + 1);
+    if (/^(?: {4}|\t| {0,3}>)/.test(line) || before.split("<html-reply").length > before.split("</html-reply>").length
+      || hits(quotedHTMLRegion(), mask).some(quote => quote.index <= hit.index && hit.index < quote.index + quote.length)) break;
+    ticket = attributes(group(text, hit, 0));
+    body = trimAll(text.slice(0, hit.index));
+  }
+  return { body, ...(ticket ? { ticket } : {}) };
 }
 
 /** The text with every code character replaced by a space (same length). */
@@ -398,7 +419,8 @@ export function parseReply(reply: string, tags: readonly string[] = declaredTags
 
   const { body, places } = placing(text, displays.length);
   displays.forEach((display, i) => { if (places[i] != null) display.at = places[i]!; });
-  return { body, choices, requests, reactions, displays, completionSignals, decisionReference, ...(pluginTags.length ? { pluginTags } : {}), ...(questions ? { questions } : {}) };
+  return { body, choices, requests, reactions, displays, completionSignals, decisionReference,
+    ...(pluginTags.length ? { pluginTags } : {}), ...(questions ? { questions } : {}) };
 }
 
 /** The text without its markers, trimmed, and where each marker was (UTF-16 offsets); a kind whose markers do not match its count gets no places. */

@@ -104,6 +104,7 @@ button.wk-owner:hover { background: var(--hover); }
 .wk-s { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 8px; font-weight: 800; color: #fff; line-height: 1; }
 .wk-s.running { border: 2px solid var(--blue); border-right-color: var(--accent-line); animation: wk-spin 1s linear infinite; }
 .wk-s.completed { background: var(--green); }
+.wk-s.waiting { border: 2px solid var(--orange); border-right-color: var(--orange-line); }
 .wk-s.failed { background: var(--error); color: #1A0E0D; }
 .wk-s.stopped { background: var(--faint); }
 @keyframes wk-spin { to { transform: rotate(360deg); } }

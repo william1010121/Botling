@@ -10,8 +10,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { desktop, tempDir } from "../helpers";
 import {
   answerQuestion, attachReport, createTicket, listTickets, readReport, readReportCard,
-} from "../../builtin-plugins/botling.tickets/src/store";
-import { reportMdSections } from "../../builtin-plugins/botling.tickets/src/report-md-sections";
+} from "../../plugin-sdk/tickets/store";
+import { reportMdSections } from "../../plugin-sdk/tickets/report-md-sections";
 
 vi.mock("node:fs", async original => ({ ...await original<typeof fs>() }));
 afterEach(() => { vi.restoreAllMocks(); });

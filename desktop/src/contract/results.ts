@@ -1,3 +1,4 @@
+import type { HtmlSplit } from "./html-render";
 import type { TabRow } from "./tabs";
 // Results, storage rows, result links and the error types (moved out of index.ts, M7-S02a), and the events, envelopes and
 // `parseInbound` (moved out of index.ts, M7-S02c).
@@ -121,6 +122,13 @@ export interface Results {
   "chat.open": ChatSnapshot;
   "chat.meta": ChatMeta;
   "chat.history": { messages: MessageView[]; hasMore: boolean; older: number; /** With `until`: the line is in `messages`. */ found: boolean };
+  "chat.search": {
+    /** The words around the match, on one line. */
+    hits: Array<{ botId: string; id: string; role: MessageView["role"]; time: string; before: string; match: string; after: string }>;
+    /** Older lines say it too. */
+    more: boolean;
+    superseded?: true;
+  };
   "subagent.settle": { changed: boolean };
   "agent.targets": { engine: z.infer<typeof Engine>; targets: AgentTargetView[] };
   "agent.move": { agentId: string; ownerBotId: string; mode: "owner" };
@@ -158,7 +166,8 @@ export interface Results {
   "chat.answer": { accepted: boolean };
   "chat.ignoreQuestion": { accepted: boolean };
   "chat.react": { changed: boolean };
-  "chat.htmlRender": { html: string | null };
+  "chat.htmlRender": { html: string | null; split?: HtmlSplit };
+  "chat.htmlData": { path: string | null };
   "task.output": { text: string };
   "subagent.view": { subagent: SubagentView };
   "chat.read": { read: true };
@@ -202,7 +211,13 @@ export interface Results {
   "plugins.noteSnapshot": { ref: string; url: string | null };
   "plugins.openLink": { opened: boolean; previewURL?: string };
   "plugins.linkTarget": { kind: "web"; url: string } | { kind: "file"; path: string };
-  "plugins.web": { specs: WebPluginSpecView[] };
+  "plugins.web": {
+    specs: WebPluginSpecView[];
+    /** The version of the web specs (core epoch and web-specs stamp); a caller sending it back as `have` is spared the sources while unchanged. Absent from an older core. */
+    stamp?: string;
+    /** `specs` is left out (empty) because the caller's `have` still matches: keep the specs held. */
+    unchanged?: true;
+  };
   "settings.get": SettingsView;
   "agy.runtime.install": DoctorView;
   "agy.runtime.check": { saved: string | null; override: string | null; effective: string | null; valid: boolean; message: string };

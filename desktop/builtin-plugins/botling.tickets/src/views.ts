@@ -1,7 +1,7 @@
 // The ticket list, question tree, open-work board and the progress and worker menus.
 import type { TicketWorkerCapacity } from "../../../plugin-sdk/research-tickets";
-import type { Ticket } from "./store";
-import { STATES, shownTitle, type State } from "./model";
+import type { Ticket } from "../../../plugin-sdk/tickets/store";
+import { STATES, shownTitle, type State } from "../../../plugin-sdk/tickets/model";
 import { button, divider, el, heading, ident, stateLabel, svgIcon, updated } from "./dom";
 import { questionDelivery, questionsOf, stepsOf } from "./qa";
 import { shortNote } from "./progress";

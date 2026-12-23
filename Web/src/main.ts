@@ -1,7 +1,9 @@
 import { switchPerf, type SwitchTrace } from "./switch-perf";
+import { TicketPanel } from "./tickets";
 import { setLanguage, t } from "./i18n";
 import { post } from "./bridge";
 import { buildNear, detailReply, keepFrames, releaseFrames } from "./components";
+import { parkCards, restoreCards } from "./card-park";
 import { startTaskTicks, taskOutput } from "./tasks";
 import { Composer, sendFile } from "./composer";
 import { extensions, jumpTo, messageElement, refreshRetryNote, replyTools, refreshThinkNote, typingElement, updateTypingElement } from "./messages";
@@ -39,6 +41,7 @@ class Chat {
   private readonly scroller: HTMLElement;
   private readonly list: HTMLElement;
   private readonly composer: Composer;
+  private readonly ticketPanel: TicketPanel;
   /**
    * Each message drawn: its element, and the key it was drawn from. `message` and `mark` are what
    * the key was made of, so an update that hands back the same message object (`patchState`)
@@ -120,6 +123,7 @@ class Chat {
       if (typeof id === "string") this.revealMessage(id);
     });
     this.composer = new Composer(document.getElementById("composer-slot")!);
+    this.ticketPanel = new TicketPanel(this.composer);
     // Where botling.board draws pins (its web part fills it; empty, it takes no room).
     const slots = { pinArea: slot("pin-area", "div"), topArea: slot("top-area", "div", "scroller"), overlay: document.body };
     const composer = this.composer;
@@ -152,6 +156,7 @@ class Chat {
 
   /** Every message gone from the page (another bot's chat, or all drawn again). */
   private clearList(): void {
+    parkCards(this.list);
     releaseFrames(this.list);
     this.list.innerHTML = "";
     this.drawn.clear();
@@ -411,12 +416,14 @@ class Chat {
     showMainSpeed(state, this.list);
     this.plugins.chatState(state);
     this.composer.update(state);
+    this.ticketPanel.update(state, this.list);
     // Live activity belongs at the latest end, not after an older window.
     for (const row of this.typing.values()) row.style.display = this.historyLatest.hidden ? "" : "none";
     if (this.workerWaiting) this.workerWaiting.style.display = this.historyLatest.hidden ? "" : "none";
     for (const row of this.callInRows) row.style.display = this.historyLatest.hidden ? "" : "none";
     // The notes board: each turn's rows go in one `.board` under your line (the Bubble style has none, nor has a subagent's view, which has no
     // question rows). After the live rows are shown or hidden above: a board with nothing shown is marked empty.
+    restoreCards(this.list);
     groupBoards(this.list, this.board && !state.subagent);
     this.boardFollow.update();
     // Something you just sent always shows, even if you had scrolled up.
@@ -581,6 +588,10 @@ class Chat {
     this.composer.setDrafts(drafts);
   }
 
+  draftToKeep(): Draft {
+    return this.composer.draftToKeep();
+  }
+
   quote(botID: string, text: string, focus: boolean): boolean {
     return this.composer.quote(botID, text, focus);
   }
@@ -709,6 +720,7 @@ declare global {
       setState(state: ChatState, trace?: SwitchTrace): void;
       /** The drafts the app kept, by chat: sent once when the page loads. */
       setDrafts(drafts: Record<string, Draft>): void;
+      draftToKeep(): Draft;
       /** A block quoted into chat `botID`'s input box (after its draft, the caret at the end); false: nothing written. */
       quote(botID: string, text: string, focus: boolean): boolean;
       /** Goes to line `id` of chat `botID` once that chat shows (a plugin's botling.openChat(botId, messageId)). */
@@ -771,6 +783,7 @@ chat.plugins.onPanels = () => drawPanel();
 window.ccb = {
   setState: (state, trace) => chat.setState(state, false, trace),
   setDrafts: (drafts) => chat.setDrafts(drafts),
+  draftToKeep: () => chat.draftToKeep(),
   quote: (botID, text, focus) => chat.quote(botID, text, focus),
   jumpTo: (botID, id) => chat.jumpTo(botID, id),
   answerWithSaved: (ack) => chat.answerWithSaved(ack),

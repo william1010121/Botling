@@ -160,6 +160,8 @@ export interface ClaudeWorkerInput {
   rules?: OrchestrationRules;
   /** Component-shot command given to a plugin-started worker that has Bash (null/absent: omitted). */
   shotCommand?: string | null;
+  /** It has `app_wait` (not a satellite's worker, not one a plugin started). */
+  waits?: boolean;
   /** Coordinator bot's name (rendered in `<bot>`). */
   coordinatorName?: string | null;
   /** Working folder or worktree (rendered in `<bot>`). */

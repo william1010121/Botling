@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { helpFor, parseCommand } from "./args";
 import { previewReport } from "./preview";
-import { addStep, answerQuestion, attachReport, listTickets, withState } from "./store";
+import { addStep, answerQuestion, attachReport, listTickets, withState } from "../../../plugin-sdk/tickets/store";
 
 async function main() {
   const parsed = parseCommand(process.argv.slice(2));
