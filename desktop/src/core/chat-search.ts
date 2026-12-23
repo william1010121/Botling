@@ -13,7 +13,8 @@ const BEFORE = 30, AFTER = 80;
 export interface SearchedChat { botId: string; records: ChatRecord[]; view(record: ChatRecord): MessageView }
 type Hit = ResultOf<"chat.search">["hits"][number];
 
-const squeeze = (text: string) => text.replace(/\s+/g, " ").replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, "");
+/** Around the match: one run of words, without the marks of bold and code. */
+const squeeze = (text: string) => text.replace(/\*\*|`+/g, "").replace(/\s+/g, " ").replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, "");
 
 export class ChatSearch {
   private readonly latest = new Map<string, number>();
@@ -50,7 +51,7 @@ export class ChatSearch {
         if (!found) continue;
         const from = Math.max(0, found.index - BEFORE), end = found.index + found[0].length;
         const hit = { botId: chat.botId, id: view.id, role: view.role, time: view.time, date: record.date,
-          before: `${from ? "…" : ""}${squeeze(text.slice(from, found.index))}`, match: squeeze(found[0]),
+          before: `${from ? "…" : ""}${squeeze(text.slice(from, found.index))}`, match: found[0].replace(/\s+/g, " "),
           after: `${squeeze(text.slice(end, end + AFTER))}${text.length > end + AFTER ? "…" : ""}` };
         const place = hits.findIndex((other) => other.date < record.date);
         hits.splice(place < 0 ? hits.length : place, 0, hit);

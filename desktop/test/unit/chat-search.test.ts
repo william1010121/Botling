@@ -10,9 +10,10 @@ const search = (chats: SearchedChat[], query: string, limit = 10, key = "k") => 
 
 describe("chat.search", () => {
   it("finds lines of the named chats newest first, whatever their case, taking the words literally", async () => {
-    const found = await search([chat("B1", [rec("a", "The Cache (v2) is warm", 1), rec("b", "nothing", 3)]), chat("B2", [rec("c", "cache (V2) again", 2, "user"), rec("d", "cache v2", 4)])], "cache (v2)");
+    const found = await search([chat("B1", [rec("a", "The **Cache (v2)** is `warm`", 1), rec("b", "nothing", 3)]), chat("B2", [rec("c", "cache (V2) again", 2, "user"), rec("d", "cache v2", 4)])], "cache (v2)");
     expect(found.hits.map((hit) => [hit.botId, hit.id, hit.match])).toEqual([["B2", "c", "cache (V2)"], ["B1", "a", "Cache (v2)"]]);
     expect(found.more).toBe(false);
+    expect(found.hits[1]).toMatchObject({ before: "The ", after: " is warm" });
   });
 
   it("stops at the limit, keeping the newest of all the chats and saying there are more", async () => {
