@@ -47,6 +47,7 @@ const chatAdoptedTokens: Record<string, { dark: string; light: string }> = {
   "--side": { dark: "#141417", light: "#EDEDF0" }, // Notes board band.
   "--orange": { dark: "#F2A64A", light: "#B26A00" }, // Pending and warning states on inline cards.
   "--agy": { dark: "#8B7CF6", light: "#8B7CF6" }, // Antigravity marks keep their original violet.
+  "--hover": { dark: "#1F1F24", light: "#EAEAEE" }, // A ticket row and its step under the pointer (chat/09-tickets.css).
 };
 // The light look (Botling 2's Settings → Appearance → App) moved the shell's and chat's remaining
 // hard-coded colours onto tokens; each dark value is the colour that was written there before.
