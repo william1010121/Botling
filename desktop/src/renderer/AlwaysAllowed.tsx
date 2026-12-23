@@ -58,7 +58,7 @@ export function AlwaysAllowed({ client, botId, phase, lang }: { client: Client; 
     <Group title={title} className="always-allowed">
       <Row label={label}>
         <button type="button" className="always-allowed-open" aria-expanded={open} aria-label={`${label}: ${entries?.length ?? "…"}`} disabled={!entries} onClick={() => setOpen(!open)}>
-          {entries?.length ?? "…"} <span aria-hidden="true">{open ? "▴" : "▾"}</span>
+          {entries?.length ?? "…"} <span className="always-allowed-arrow" aria-hidden="true">▾</span>
         </button>
       </Row>
       {unread !== null && <p className="always-allowed-problem" role="alert">{tIn(lang, "shell.alwaysAllowed.unread", { error: unread })}</p>}
