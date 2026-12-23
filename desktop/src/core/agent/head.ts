@@ -266,7 +266,11 @@ export class ClaudeHead implements HeadAdapter {
   get nativeConfig(): HeadConfig { return this.config; }
 
   start() {
-    const args = [...(this.config.prefixArgs ?? []), ...headArguments(this.config)];
+    // The app's allow rules do not go in `--settings`: claude keeps those for the process's life, whatever a later
+    // `apply_flag_settings` says (seen with 2.1.354), so one the user takes back would still pass. `allow` below gives
+    // them, where a later, shorter list replaces them.
+    const rules = this.config.harmless ? [] : this.config.allowRules ?? [];
+    const args = [...(this.config.prefixArgs ?? []), ...headArguments({ ...this.config, allowRules: [] })];
     const env = claudeEnvironment(this.config.env);
     const managed = this.adapter.spawn(resolveExecutable(this.config.command, env), args, { cwd: this.config.cwd, env });
     this.process = managed;
@@ -314,6 +318,8 @@ export class ClaudeHead implements HeadAdapter {
       this.write({ type: "control_request", request_id: this.monitorInit, request: { subtype: "initialize",
         ...(hooks.length ? { hooks: { PreToolUse: hooks } } : {}), ...(app ? { sdkMcpServers: [app.server] } : {}) } });
     }
+    // Ahead of any input: what waits for the policy above is written only once claude answers it.
+    if (rules.length) this.allow(rules);
   }
 
   private read(chunk: string) {

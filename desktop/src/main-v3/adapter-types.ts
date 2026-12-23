@@ -66,7 +66,7 @@ export interface RendererAdapterOptions {
  */
 export const READ_COMMANDS: ReadonlySet<CommandType> = new Set<CommandType>([
   "chat.snapshot", "chat.open", "chat.meta", "chat.history", "chat.read", "chat.shown", "tabs.list", "chat.htmlRender", "task.output", "subagent.view", "turn.await", "routines.list",
-  "results.list", "storage.list", "attachment.file", "link.authorize", "settings.get", "bot.settings", "engine.models", "codex.models",
+  "results.list", "storage.list", "attachment.file", "link.authorize", "settings.get", "bot.settings", "bot.alwaysAllowed", "engine.models", "codex.models",
   "usage.view", "doctor.view", "doctor.run", "skills.view", "externalMcp.view", "waiting.list", "plugins.list", "plugins.store",
   "plugins.panel", "plugins.web", "plugins.file", "plugins.linkTarget", "plugins.loaded", "plugins.failed", "plugins.notice", "card.image",
   "project.files", "project.preview", "worker.cwd", "agent.targets", "agy.runtime.check", "component.detail", "slot.result",
