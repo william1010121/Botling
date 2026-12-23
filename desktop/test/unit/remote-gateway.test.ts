@@ -286,6 +286,12 @@ describe("remote v1 gateway", () => {
     const places = async () => (resultOf(await gateway.call(device.id, "bots.list", {})) as { bots: Array<{ id: string; pinned?: boolean; idle?: boolean; rank?: number }> })
       .bots.map((b) => [b.id, b.pinned, b.idle, b.rank]);
     expect(await places()).toEqual([["MB", false, false, undefined], ["M1", false, false, undefined], ["ab-1", true, true, 1], ["ab-2", true, false, 0], ["S1", false, false, undefined]]);
+    // The settings not read once: the look read before is kept, nothing moves.
+    const before = await places();
+    const look = daemon.look;
+    daemon.look = async () => { throw new Error("settings not read"); };
+    expect(await places()).toEqual(before);
+    daemon.look = look;
     // An app without the setting: nothing is said about Idle, so the page groups as before.
     daemon.look_ = { pinned: ["AB-2"], colors: {} };
     expect((await places()).map((row) => row[2])).toEqual([undefined, undefined, undefined, undefined, undefined]);

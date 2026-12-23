@@ -919,10 +919,14 @@ export class RemoteApp {
     if (this.botId !== botId) { this.shownChat = null; this.had.clear(); }
     if (!this.wide()) this.history.opened();
     this.botId = botId;
-    this.focus = focus;
-    // The lines last seen show at once; a jump to a question not among them waits for a fresh read.
+    // The lines last seen show at once; a jump to a question not among them waits for a fresh read, unless the host is
+    // not live: no read will bring it, so what was seen shows.
     const seen = this.hostId ? this.chats.get(`${this.hostId}/${botId}`) : undefined;
-    this.chat = seen && (!focus || seen.lines.some((line) => line.id === focus)) ? seen : null;
+    const host = this.current;
+    const down = host !== null && host.state !== "live";
+    const has = !focus || (!!seen && (down ? this.chatLines(seen, host) : seen.lines).some((line) => line.id === focus));
+    this.focus = down && !has ? null : focus;
+    this.chat = seen && (has || down) ? seen : null;
     if (seen && this.current) this.deps.offline?.viewed(this.current.pairing, botId, this.now());
     this.leaveReads();
     this.render();

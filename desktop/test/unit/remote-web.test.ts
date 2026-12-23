@@ -1486,6 +1486,20 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
     expect(host().ops("chat.choose").map((item) => [item.args.botId, item.args.messageId, item.args.index])).toEqual([["B1", "q1", 1]]);
   });
 
+  it("shows the lines seen when a row's question is not among them and the host is not live", async () => {
+    const { app, root, host } = await serving([bot("B1", "alpha")], [ask({ answerable: false, question: undefined, choices: undefined })],
+      [{ id: "b1", role: "bot", text: "Seen before.", time: ago(1_000), state: "done", cut: false }]);
+    app.openChat("B1");
+    await flush();
+    const seen = () => root.querySelector(".lines [data-line='b1']")?.textContent;
+    expect(seen()).toContain("Seen before.");
+    app.closeChat();
+    host().options.onState?.("offline");
+    root.querySelector<HTMLButtonElement>(".pick .bot-row[data-bot='B1'] .bot")!.click();
+    expect(app.botId).toBe("B1");
+    expect(seen()).toContain("Seen before.");
+  });
+
   it("leaves earlier questions out of the chat head's count", async () => {
     const options = [{ label: "Red", detail: null, recommended: false }];
     const asks = (id: string, age: number) => ({ id, role: "bot", text: `${id}?`, time: ago(age), state: "done", cut: false, answerable: true, choices: options, chosen: null });

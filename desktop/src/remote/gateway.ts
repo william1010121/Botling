@@ -155,6 +155,8 @@ export class RemoteGateway {
    */
   private readonly wrote = new Map<string, { seen: string; userAt: number | null; at: number; turn: number }>();
   private chatReads = 0;
+  /** The look last read: one failed read must not move the list back to the older grouping (and drop pins, colours). */
+  private look: DaemonLook | null = null;
   /** Running workers' last steps read so far, by `<botId>/<workerId>`, with when; only running ones kept. */
   private readonly steps = new Map<string, { at: number; step: string | null }>();
   /** Idle bots' last sentences, by bot, with the chat time they were read at. */
@@ -340,7 +342,7 @@ export class RemoteGateway {
   private async botsList(device: DeviceRecord, have?: string[]): Promise<RemoteBotList> {
     const { daemon } = this.options;
     const [bots, waiting, look] = await Promise.all([
-      this.visibleBots(device), daemon.waiting().catch(() => ({ items: [], doing: {} }) as WaitingView), daemon.look().catch(() => null),
+      this.visibleBots(device), daemon.waiting().catch(() => ({ items: [], doing: {} }) as WaitingView), daemon.look().then((read) => this.look = read, () => this.look),
     ]);
     const ids = new Set(bots.map((bot) => bot.id));
     const items = waiting.items.filter((item) => ids.has(item.botId)).slice(0, 100);
