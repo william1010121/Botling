@@ -277,12 +277,21 @@ summary::-webkit-details-marker { display: none; }
 .line.role-error .bubble { border: 1px solid var(--error); color: var(--error); font-size: 14px; line-height: 20px; }
 .line.streaming .text:not(.md)::after, .line.streaming .text.md > p:last-child::after { content: " …"; color: var(--muted); }
 .line.streaming .text.md:not(:has(> p:last-child))::after { content: "…"; display: block; color: var(--muted); }
-.line.flash .bubble { background: color-mix(in srgb, var(--blue) 22%, var(--bubble)); }
+/* A jump's highlight is a brief hint: held a moment, then faded to the line's own look (the class stays on the line).
+   A step to the same line again starts it anew: app.ts takes the class off and scrolls, which settles the style. */
+.line.flash .bubble { animation: flash 1.6s ease-out; }
+@keyframes flash { 0%, 25% { background-color: color-mix(in srgb, var(--blue) 22%, var(--bubble)); } }
 /* A bot's reply has no bubble: its words stand 4 px inside the feed (T3's px-1), 20 px to the next line; the jump
    highlight reaches past the words into the gutter. */
 .line.role-bot { margin-bottom: 12px; }
 .line.role-bot .bubble { padding: 0 4px; border-radius: 6px; background: none; transition: background .4s, box-shadow .4s; }
-.line.role-bot.flash .bubble { background: color-mix(in srgb, var(--blue) 22%, var(--ground)); box-shadow: 0 0 0 8px color-mix(in srgb, var(--blue) 22%, var(--ground)); }
+.line.role-bot.flash .bubble { animation-name: flash-reply; }
+@keyframes flash-reply {
+  0%, 25% { background-color: color-mix(in srgb, var(--blue) 22%, var(--ground)); box-shadow: 0 0 0 8px color-mix(in srgb, var(--blue) 22%, var(--ground)); }
+  100% { box-shadow: 0 0 0 8px transparent; }
+}
+/* No fade: the colour shows, then goes. */
+@media (prefers-reduced-motion: reduce) { .line.flash .bubble { animation-timing-function: step-end; } }
 .cut, .elsewhere, .answered { font-size: 12px; color: var(--faint); margin-top: 4px; white-space: normal; }
 /* A question's card (T3's PendingUserInputCard): radius 20, padding 16, a small spaced heading, its options one grouped
    list (ListSection) with a hairline between them. */
