@@ -733,7 +733,7 @@ export class RemoteApp {
 
   /** Cmd/Ctrl+K: search; Alt+Up/Down: the bot above or below; Cmd/Ctrl+,: settings. None while words are composed. */
   private shortcut(event: KeyboardEvent): void {
-    if (event.defaultPrevented || !this.desktop()) return;
+    if (event.defaultPrevented || !this.el.app.isConnected || !this.desktop()) return;
     if (event.isComposing || event.keyCode === 229 || this.composer?.composing || this.searchComposing || this.composingAnswer) return;
     const command = event.metaKey || event.ctrlKey;
     if (command && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {

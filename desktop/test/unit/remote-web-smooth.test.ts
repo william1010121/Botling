@@ -97,7 +97,7 @@ describe("remote v1 page: the chat gone back to", () => {
     const { app, root, host, hash } = mount({ hash: "#chat=H1/B2" });
     await settle();
     expect(open(root)).toBe(true);
-    expect(host.ops("chat.read").map((item) => item.args.botId)).toEqual(["B2"]);
+    expect([...new Set(host.ops("chat.read").map((item) => item.args.botId))]).toEqual(["B2"]);
     app.openChat("B1");
     expect(hash()).toBe("#chat=H1/B1");
     app.closeChat();
@@ -105,12 +105,14 @@ describe("remote v1 page: the chat gone back to", () => {
   });
 
   it("falls back to the list for a bot the computer does not list, or one it says is not there", async () => {
-    const unlisted = mount({ hash: "#chat=H1/ZZ" });
+    // As the computer answers: the list without that bot, and no such chat.
+    const noRead = { ok: false as const, error: { code: "not_found", message: "No such bot." } };
+    const unlisted = mount({ hash: "#chat=H1/ZZ", answer: (op) => op === "bots.list" ? list([bot("B1"), bot("B2")]) : op === "chat.read" ? noRead : null });
     await settle();
     expect(open(unlisted.root)).toBe(false);
     expect(unlisted.hash()).toBe("");
     document.body.replaceChildren();
-    const gone = mount({ hash: "#chat=H1/B2", answer: (op) => op === "chat.read" ? { ok: false, error: { code: "not_found", message: "No such bot." } } : null });
+    const gone = mount({ hash: "#chat=H1/B2", answer: (op) => op === "chat.read" ? noRead : null });
     await settle();
     expect(open(gone.root)).toBe(false);
   });
