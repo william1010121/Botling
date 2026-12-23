@@ -139,7 +139,7 @@ export class AgyMcpBridge {
     // Worker transport is deliberately unavailable until live isolation/recovery validation.
     const baseTools = delegate && agyWorkerRuntimeEnabled()
       ? appTools('agy', appToolOptions)
-      : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy')] : AGY_LOCAL_TOOLS;
+      : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy').filter(tool => wait || tool.name !== 'app_wait')] : AGY_LOCAL_TOOLS;
     // Direct mode (no app workers): the chart tools and app_archive_search, answered by the bot like the others.
     const directVisualTool = !isWorker && browser && baseTools === AGY_LOCAL_TOOLS
       ? AGY_APP_TOOLS.filter(tool => isHtmlVisualTool(tool.name) || tool.name === ARCHIVE_SEARCH_TOOL) : [];

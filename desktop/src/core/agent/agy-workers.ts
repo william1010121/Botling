@@ -164,8 +164,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
       extraTools: record.startedBy ? [] : this.config.extraTools,
       // Its one app tool: a note to its owner, only from this run while it is under way.
       ...(notify?{workerNotify:(args:Record<string,unknown>)=>{if(!current())throw new Error("This worker's run is not under way: say it in your final report instead.");return notify(record.id,args);}}:{}),
-      // Its wait for a long job. Codex calls its dynamic tools without asking, so the app asks unless nothing is asked at all.
-      ...(wait?{workerWait:async(args:Record<string,unknown>)=>{if(!current())throw new Error("This worker's run is not under way. Nothing is waiting.");return wait(record.id,args,workerEngine==='codex'&&!agyWorkerBypass(this.config));}}:{}),
+      // Its wait for a long job (not a plugin's worker). `ask`: its head could not ask (Codex's dynamic tool), so the app does.
+      ...(wait&&!record.startedBy?{workerWait:async(args:Record<string,unknown>,ask?:boolean)=>{if(!current())throw new Error("This worker's run is not under way. Nothing is waiting.");return wait(record.id,args,ask===true);}}:{}),
       processStarted:pid=>{
       // A process the app cannot identify could outlive it unseen: refused (the head then stops it).
       if(!current())throw Error('Stale worker process registration.');

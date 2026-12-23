@@ -720,7 +720,8 @@ export class BotWorkers {
     const record = this.waitHolder(engine, id)?.workers.workerViews.get(id);
     if (!record) return "gone";
     if (record.wait?.routine !== routine) return record.status === "running" ? "running" : "dropped";
-    return record.status === "running" || record.cleanup === "pending" ? "running" : "waiting";
+    // A report on its way to the coordinator goes first: a wake now would start a run that drops it.
+    return record.status === "running" || record.cleanup === "pending" || record.report.state === "pending" || record.report.state === "dispatching" ? "running" : "waiting";
   }
 
   /** Every member's workers that wait. */
@@ -730,12 +731,20 @@ export class BotWorkers {
       .map((record) => ({ engine: bot.engine, id: record.id, routine: record.wait!.routine })));
   }
 
-  /** Resumes it in its own session ("gone": it cannot be). */
-  async wakeWorker(engine: Engine, id: string, routine: string, words: string): Promise<"sent" | "busy" | "gone"> {
-    if (this.waitingWorker(engine, id, routine) !== "waiting") return "gone";
+  /** What a fresh worker is told of the one that waited. */
+  waitingTask(engine: Engine, id: string): { name: string; group?: string; instructions: string } | null {
+    const record = this.waitHolder(engine, id)?.workers.workerViews.get(id);
+    return record ? { name: record.name, ...(record.group ? { group: record.group } : {}), instructions: record.instructions } : null;
+  }
+
+  /** Resumes it in its own session ("cold": its cache window has passed; "gone": it cannot be; "dropped": it moved on). */
+  async wakeWorker(engine: Engine, id: string, routine: string, words: string): Promise<"sent" | "busy" | "cold" | "gone" | "dropped"> {
+    const state = this.waitingWorker(engine, id, routine);
+    if (state !== "waiting") return state === "running" ? "busy" : state;
     try {
       const sent = await this.commandWorker(id, { kind: "message", text: words });
       if (sent.ok) return "sent";
+      if ("cold" in sent && sent.cold) return "cold";
       this.log(`worker ${id}: not woken after its wait: ${sent.reason}`);
       return "busy" in sent && sent.busy ? "busy" : "gone";
     } catch (error) {

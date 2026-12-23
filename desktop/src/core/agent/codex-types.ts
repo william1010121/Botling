@@ -98,7 +98,7 @@ export interface WorkerRecord {
 export interface CodexConfig {
   extraTools?: readonly TabMcpTool[];
   workerNotify?: (args: Record<string, unknown>) => unknown;
-  workerWait?: (args: Record<string, unknown>) => Promise<unknown>;
+  workerWait?: (args: Record<string, unknown>, ask?: boolean) => Promise<unknown>;
   asyncOutput?: (outputs: CodexOutput[]) => void;
   /**
    * Graphic mode for a turn this head starts itself (a worker's report, which never passes the bot's `Delivery.compose`):
@@ -194,8 +194,9 @@ export function managedSignature(inventory: ManagedInventory = {}): string {
   return JSON.stringify({ tools: [...MANAGED_TOOLS, ...codexDynamicTools(tabMcpTools(inventory.extraTools))], revision: inventory.tabToolStamp ?? null });
 }
 
-export function codexWorkerTools(extraTools: readonly TabMcpTool[] | undefined) {
-  return [...WORKER_TOOLS, ...codexDynamicTools(tabMcpTools(extraTools, true))];
+/** `waits` false: a worker whose app_wait would always be refused (a plugin's) is not offered it. */
+export function codexWorkerTools(extraTools: readonly TabMcpTool[] | undefined, waits = true) {
+  return [...WORKER_TOOLS.filter(tool => waits || tool.name !== "app_wait"), ...codexDynamicTools(tabMcpTools(extraTools, true))];
 }
 
 /** A worker thread's base dynamic tools, fixed at thread start. */

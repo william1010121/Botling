@@ -472,6 +472,7 @@ export class Bot {
   cancelWorkerWait(routine: string) { this.routines.cancelWorkerWait(routine); }
   waitingWorker(...args: Parameters<BotWorkers["waitingWorker"]>) { return this.workers.waitingWorker(...args); }
   waitingWorkers() { return this.workers.waitingWorkers(); }
+  waitingTask(...args: Parameters<BotWorkers["waitingTask"]>) { return this.workers.waitingTask(...args); }
   wakeWorker(...args: Parameters<BotWorkers["wakeWorker"]>) { return this.workers.wakeWorker(...args); }
   endWorkerWait(...args: Parameters<BotWorkers["endWorkerWait"]>) { return this.workers.endWorkerWait(...args); }
   workerWaitChecked(...args: Parameters<BotWorkers["workerWaitChecked"]>) { this.workers.workerWaitChecked(...args); }

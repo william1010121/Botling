@@ -136,6 +136,7 @@
     "waitAlert": { "args": [["«name»","«headline»","«command»"]], "sha": "a7f18c693c2d0df5" },
     "watchAlert": { "args": [["«name»","«failure»","«command»","«since»"]], "sha": "309e7621ea50fdcd" },
     "workBelongsTo": { "args": [["«to»"]], "sha": "4049e0bb80bd5b01" },
-    "workerWaitNote": { "args": [["«name»","«headline»","«command»","«tail»","«next»"]], "sha": "73e9f04a20a1a7b6" }
+    "workerWaitNote": { "args": [["«name»","«headline»","«command»","«tail»","«next»"]], "sha": "73e9f04a20a1a7b6" },
+    "workerColdNote": { "args": [["«wait»","«headline»","«command»","«tail»",{"id":"«id»","name":"«name»","group":"«group»","task":"«task»"},"«handover»"]], "sha": "adc6e23e09800a4b" }
   }
 }

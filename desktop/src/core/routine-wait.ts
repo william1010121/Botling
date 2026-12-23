@@ -8,7 +8,7 @@
 // otherwise (non-zero, timeout) the check itself broke, which says nothing of the job: after WAIT_BROKEN_LIMIT in a row the bot
 // is told once, and a good check re-arms that. A check begun at or after the deadline that reports neither is "overdue".
 // The watch's storm rule (`nextWatchState`) is not used here.
-import { waitAlert, workerWaitNote } from "./prompt-arch/notes";
+import { waitAlert, workerColdNote, workerWaitNote } from "./prompt-arch/notes";
 import type { WatchResult } from "./routine-watch";
 import { fromSwiftDate, toSwiftDate } from "./store/records";
 
@@ -73,7 +73,14 @@ export function workerWaitPrompt(name: string, command: string, wait: RoutineWai
   return workerWaitNote(name, headline, command, tail, next);
 }
 
-/** The headline and output tail both wake messages carry. */
+/** What the bot is told of a worker it must replace: its cache went cold while the app waited. */
+export function workerColdPrompt(name: string, command: string, wait: RoutineWait, why: WaitOutcome | "broken", result: WatchResult,
+  worker: { id: string; name: string; group?: string; task: string }): string {
+  const { headline, tail } = waitFacts(wait, why, result);
+  return workerColdNote(name, headline, command, tail, worker, wait.handover ?? "(none given)");
+}
+
+/** The headline and output tail every wake message carries. */
 function waitFacts(wait: RoutineWait, why: WaitOutcome | "broken", result: WatchResult): { headline: string; tail: string; until: string } {
   let tail = result.output.trimEnd();
   if (tail.length > SHOWN_OUTPUT) tail = `…${tail.slice(-SHOWN_OUTPUT)}`;

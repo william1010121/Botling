@@ -1094,3 +1094,35 @@ it.each([
   const active = new Out(session.receive(JSON.stringify({ id: turn.id, result: { turn: { id: "worker-turn" } } })));
   expect(active.of("subagentRuntime")).toMatchObject([{ id: accepted.task_id, runtime: { reasoningEffort: expectedEffort } }]);
 });
+
+// Codex calls its dynamic tools without asking: the app asks, unless the thread runs unsandboxed and unasked anyway.
+describe("Codex head: app_wait asks", () => {
+  const wait = { label: "job", command: "cat state.txt" };
+  const call = (threadId: string, turnId: string) => JSON.stringify({ method: "item/tool/call", id: ++serverId, params: { threadId, turnId, callId: `call-${serverId}`, tool: "app_wait", arguments: wait } });
+
+  it.each([{ bypass: false }, { bypass: true }])("a worker thread of the coordinator (%j)", async ({ bypass }) => {
+    const session = new CodexSession(config({ bypassPermissions: bypass, asyncOutput: () => {} }));
+    ready(session);
+    session.send("Build it");
+    session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+    session.receive(toolCall("app_handoff", { instructions: "Train", name: "Trainer" }));
+    replay(session, [note("turn/completed", { threadId: COORD, turn: { id: "t1", status: "completed" } })]);
+    session.receive(JSON.stringify({ id: 4, result: { thread: { id: "w1" } } }));
+    session.receive(JSON.stringify({ id: 5, result: { turn: { id: "wt1" } } }));
+    const registered = vi.spyOn(session.core, "registerWait").mockResolvedValue({ waiting: true, label: "job", until: "", message: "" });
+    session.receive(call("w1", "wt1"));
+    expect(registered).toHaveBeenCalledWith(expect.any(String), wait, { ask: !bypass });
+    await session.core.close();
+  });
+
+  it.each([{ bypass: false }, { bypass: true }])("a standalone worker (%j)", async ({ bypass }) => {
+    const workerWait = vi.fn(async () => ({}));
+    const session = new CodexSession(config({ bypassPermissions: bypass, asyncOutput: () => {}, workerNotify: () => ({}), workerWait }));
+    ready(session);
+    session.send("Train");
+    session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+    session.receive(call(COORD, "t1"));
+    expect(workerWait).toHaveBeenCalledWith(wait, !bypass);
+    await session.core.close();
+  });
+});

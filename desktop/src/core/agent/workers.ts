@@ -70,7 +70,8 @@ export interface WorkerInfo {
 /** What a follow-up did: joined the run under way (`steered`), or started the next run (`newRun`). */
 export type WorkerSendResult =
   | { ok: true; how: "steered" | "newRun"; run: number }
-  | { ok: false; reason: string; busy?: boolean };
+  /** `cold`: the wake after a wait was refused because the worker's prompt cache has gone cold. */
+  | { ok: false; reason: string; busy?: boolean; cold?: true };
 
 /**
  * A host of app-managed workers. Every method addresses one worker by its task id; nothing here touches the

@@ -5,7 +5,7 @@ import { t, type Key } from "./i18n";
 import { queuedBadge } from "./util";
 import { renderMarkdown } from "./markdown";
 import { foldedRun, liveElement, statusWord } from "./steps";
-import { iconButton } from "./inline-card";
+import { iconButton, icon } from "./inline-card";
 import type { MessageView, StepView, SubagentHeaderView, SubagentWaitingOn } from "./types";
 import { satelliteHostBadge } from "./satellite-host";
 
@@ -155,7 +155,7 @@ export function fillSubagentBar(bar: HTMLElement, header: SubagentHeaderView): v
   const resumeRun = status !== "running" && typeof header.resumeRun === "number" ? header.resumeRun : null;
   meta.textContent = [header.host ? `Host: ${header.host}` : null, header.model, worker ? null : type, t("subagent.effort", { effort }), engine === "codex" ? fast : null,
     waiting || parked ? null : statusWord(status), resumeRun === null ? t("subagent.watchOnly") : null].filter(Boolean).join(" · ");
-  meta.title = t("subagent.runtimeHelp") + (engine === "codex" && tier ? ` (${tier})` : "");
+  meta.title = `${meta.textContent}\n${t("subagent.runtimeHelp")}${engine === "codex" && tier ? ` (${tier})` : ""}`;
   bar.append(back, separator, name, badge);
   // R16: a worker on a satellite: where it runs, after the engine badge.
   const satellite = header.satellite ?? null;
@@ -165,13 +165,17 @@ export function fillSubagentBar(bar: HTMLElement, header: SubagentHeaderView): v
   if (parked) {
     const clock = (at: number) => new Date(at).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23",
       ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { month: "numeric", day: "numeric" }) });
-    const line = document.createElement("span");
-    line.className = "waiting-on";
+    // A clock, the label (cut when narrow) and the deadline (never cut); the last check is in the tooltip.
+    const span = (cls: string, text: string) => { const part = document.createElement("span"); part.className = cls; part.textContent = text; return part; };
+    const until = t("subagent.parkedUntil", { at: clock(parked.until) });
+    const checked = parked.broken ? t("subagent.parkedBroken") : parked.lastCheck === null ? t("subagent.parkedUnchecked") : t("subagent.parkedChecked", { at: clock(parked.lastCheck) });
+    const line = span(`waiting-on parked${parked.broken ? " broken" : ""}`, "");
     line.setAttribute("role", "status");
-    line.textContent = [t("subagent.parked", { label: parked.label }),
-      parked.broken ? t("subagent.parkedBroken") : parked.lastCheck === null ? t("subagent.parkedUnchecked") : t("subagent.parkedChecked", { at: clock(parked.lastCheck) }),
-      t("subagent.parkedUntil", { at: clock(parked.until) })].join(" · ");
-    line.title = line.textContent;
+    line.title = [t("subagent.parked", { label: parked.label }), checked, until].join(" · ");
+    line.setAttribute("aria-label", line.title);
+    const glyph = span("parked-icon", "");
+    glyph.innerHTML = icon("clock", 13);
+    line.append(glyph, span("parked-label", parked.label), span("parked-until", until));
     bar.append(line, iconButton("stop", t("subagent.stopWait"), () => post({ type: "stopWorkerWait", id: header.id }), "resume-worker"));
   }
   if (satellite?.state === "offline" && status === "running") {

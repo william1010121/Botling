@@ -290,7 +290,7 @@ export class WorkerLives {
   get completionDependencies(): WorkerDependency[] {
     return [...this.records.values()].filter((r) => this.visible(r) && !r.owner).flatMap((r): WorkerDependency[] => {
       const task = typeof r.engineData.ownershipInstructions === "string" ? r.engineData.ownershipInstructions : r.instructions;
-      if (r.status === "running" || r.cleanup === "pending" || r.wait) return [{ id: r.id, run: r.run, task, state: "running", callback: "app_task_result", taskTruncated: false }];
+      if (r.status === "running" || r.cleanup === "pending" || (r.wait && !reportOwed(r.report.state))) return [{ id: r.id, run: r.run, task, state: "running", callback: "app_task_result", taskTruncated: false }];
       if (reportOwed(r.report.state))
         return [{ id: r.id, run: r.run, task, state: "reportQueued", callback: "app_task_result", ...(r.report.status ? { outcome: wireStatus(r.report.status) } : {}), taskTruncated: false }];
       return [];
@@ -320,9 +320,9 @@ export class WorkerLives {
     else { r.run += 1; delete r.segment; }
     Object.assign(r, { status: "running", report: noReport(), runStartedAt: this.now(), endedAt: null });
     delete r.interruptedBy;
-    delete r.wait;
-    // Read at the run's end if the session turns out to be gone: the owner then gets what the check said.
-    if (words.startsWith(WAIT_WAKE_LEAD)) r.engineData.waitWake = words;
+    // Only the wake ends a wait: any other run carries it. The wake's words are read at the run's end if the session
+    // turns out to be gone, so the owner then gets what the check said.
+    if (words.startsWith(WAIT_WAKE_LEAD)) { delete r.wait; r.engineData.waitWake = words; }
     this.queued.delete(r.id);
     const hadActiveReport = this.activeReports.get(r.id) === before.run;
     this.activeReports.delete(r.id);
@@ -490,9 +490,12 @@ export class WorkerLives {
     delete r.engineData.waitWake;
     if (typeof woke === "string" && verdict.status === "failed") text = `${text}\n\n${woke}`.slice(0, REPORT_LIMIT);
     this.cancelApprovals(r, live);
-    // A run that ended well with a wait holds its report: the resumed run's report is the one its owner reads.
-    const waiting = !!r.wait && verdict.status === "done";
-    if (r.wait && !waiting) { this.options.waits?.cancel(r.wait.routine); delete r.wait; }
+    // A run that ended well with a wait it registered holds its report: the resumed run's report is the one its owner
+    // reads. A run that only carried the wait reports as usual.
+    const registered = !!r.wait && r.wait.run === r.run;
+    const waiting = registered && verdict.status === "done";
+    if (r.wait && registered && !waiting) { this.options.waits?.cancel(r.wait.routine); delete r.wait; }
+    else if (r.wait && !registered) text = `${text}\n\n(Still waiting on "${r.wait.label}": the app resumes this worker when its check reports.)`.slice(0, REPORT_LIMIT);
     Object.assign(r, { status: verdict.status, endedAt: this.now(), report: { state: waiting ? "none" : "pending", text, status: verdict.status, attempts: 0 } });
     this.options.log(`worker ${r.id} run ${r.run}: ${verdict.status} (${verdict.reason}; engine ${end.how}${end.detail ? ` ${end.detail}` : ""})`);
     const adapter = this.adapterOf(r);

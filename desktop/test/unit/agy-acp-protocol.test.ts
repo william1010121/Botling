@@ -399,3 +399,25 @@ it("opens the permission route only for a tab tool registered for this ACP sessi
     await turn;
   } finally { client.close(); }
 });
+
+it("app_wait on ACP 1.5 follows run_command: a card, except in a full-permission turn", async () => {
+  for (const full of [false, true]) {
+    const { client, prompt, turn, write, emit } = pendingPrompt(true);
+    try {
+      await prompt;
+      Object.assign(client, { acpVersion: "1.5", mode: full ? "yolo" : "default" });
+      client.receive({ jsonrpc: "2.0", method: "session/request_permission", id: 401, params: {
+        sessionId: config.sessionId, toolCall: { name: "mcp_botling_app_wait", title: "Run mcp_botling_app_wait", toolCallId: "w" },
+        options: [{ kind: "allow_once", optionId: "allow" }, { kind: "reject_once", optionId: "deny" }],
+      } });
+      const card = expect.objectContaining({ kind: "permission", requestId: "acp:401" });
+      if (full) {
+        expect(write).toHaveBeenCalledWith({ jsonrpc: "2.0", id: 401, result: { outcome: { outcome: "selected", optionId: "allow" } } });
+        expect(emit).not.toHaveBeenCalledWith(card);
+      } else expect(emit).toHaveBeenCalledWith(card);
+    } finally {
+      client.close();
+      await turn.catch(() => {});
+    }
+  }
+});

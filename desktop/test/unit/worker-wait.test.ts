@@ -2,7 +2,7 @@
 // with no model call) and resumes that worker in its own session. Run here end to end: the real WorkerCore, the real
 // BotRoutines and BotWorkers sides of a wait, the real routine store and a real check command.
 import { describe, expect, it } from "vitest";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir, until } from "../helpers";
 import { BotContext } from "../../src/core/bot/context";
@@ -49,7 +49,9 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore()) {
   const reports: string[] = [];
   const toBot: string[] = [];
   const events: unknown[] = [];
-  const port: CoordinatorPort = { ack: "none", deliver: (_r, text) => { reports.push(text); return "taken"; } };
+  /** What a test changes about the bot: the cache window, a coordinator too busy for reports, a host or a wake that fails. */
+  const hooks: { window?: number; queue?: boolean; wake?: RoutinesHost["wakeWorker"]; end?: RoutinesHost["endWorkerWait"] } = {};
+  const port: CoordinatorPort = { ack: "none", deliver: (_r, text) => { if (hooks.queue) return "queued"; reports.push(text); return "taken"; } };
   let core!: WorkerCore;
   let routines!: BotRoutines;
   let n = 0;
@@ -58,10 +60,12 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore()) {
     Object.create(BotContext.prototype, Object.fromEntries(Object.entries(parts).map(([key, value]) => [key, { value }])));
   const workers = new BotWorkers({} as never, ctx({ members: [bot], log: () => {} }));
   Object.defineProperty(workers, "workerViews", { get: () => new Map(core.all().map((record) => [record.id, record])) });
+  Object.defineProperty(workers, "workerHostFor", { value: () => core });
   bot.workers = workers;
   core = new WorkerCore({
     store, port, sink: { item: (item) => events.push(item) }, adapters: [adapter], ownerSessionId: () => "coord", log: () => {},
     newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`, processStartTime: () => "t",
+    workerPreset: () => ({ model: "claude-test", effort: null }), cacheWindowMs: () => hooks.window ?? null,
     waits: {
       create: (worker, request) => routines.createWorkerWait("claude", worker, request, folder),
       cancel: (routine) => routines.cancelWorkerWait(routine),
@@ -73,11 +77,9 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore()) {
     group: { prepareDelivery: (_head: unknown, text: string) => () => { toBot.push(text); } } as never,
     waitingWorker: (...args) => workers.waitingWorker(...args),
     waitingWorkers: () => workers.waitingWorkers(),
-    wakeWorker: (...args) => workers.wakeWorker(...args),
-    endWorkerWait: (engine, id, note, routine) => {
-      const record = core.get(id);
-      return !record?.wait || (routine && record.wait.routine !== routine) ? Promise.resolve(false) : core.stopWorker(id, note);
-    },
+    waitingTask: (...args) => workers.waitingTask(...args),
+    wakeWorker: (...args) => (hooks.wake ?? workers.wakeWorker.bind(workers))(...args),
+    endWorkerWait: (...args) => (hooks.end ?? workers.endWorkerWait.bind(workers))(...args),
     workerWaitChecked() {},
   };
   routines = new BotRoutines(host, ctx({
@@ -98,9 +100,9 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore()) {
   /** The clock's next look, six minutes on: a check every five is due. */
   const tick = async () => {
     clock += 6 * MINUTE;
-    const before = JSON.stringify(scheduled());
     routines.checkRoutines(clock);
-    await until(() => JSON.stringify(scheduled()) !== before && scheduled().every((job) => job.state !== "claimed" || job.dispatchedAt !== undefined));
+    // Every check it started is over, its wake included.
+    await until(() => (routines as unknown as { watchesRunning: Set<string> }).watchesRunning.size === 0);
     await new Promise((resolve) => setTimeout(resolve, 100));
   };
   /** A worker that started a job, asked the app to wait for it, and ended its run. */
@@ -113,7 +115,7 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore()) {
     return task_id;
   };
   writeFileSync(join(folder, "state.txt"), "epoch 3\n");
-  return { core, routines, workers, adapter, events, reports, toBot, store, folder, scheduled, tick, waiting, state: (words: string) => writeFileSync(join(folder, "state.txt"), words) };
+  return { hooks, core, routines, workers, adapter, events, reports, toBot, store, folder, scheduled, tick, waiting, state: (words: string) => writeFileSync(join(folder, "state.txt"), words) };
 }
 
 describe("a worker's app_wait", () => {
@@ -235,5 +237,292 @@ describe("a worker's app_wait", () => {
     expect(parseWaitArgs({ label: "job", command: "squeue -j 1" }, now)).toMatchObject({ cron: "*/5 * * * *", until: now + 1440 * MINUTE });
     for (const bad of [{ command: "x" }, { label: "a\nb", command: "x" }, { label: "a", command: "x\ny" }, { label: "a", command: "x", every_minutes: 0 }, { label: "a", command: "x", max_minutes: 100_000 }])
       expect(() => parseWaitArgs(bad, now)).toThrow();
+  });
+});
+
+const WINDOW = 50 * MINUTE;
+type App = ReturnType<typeof app>;
+const record = (h: App, id: string) => (h.core as unknown as { records: Map<string, WorkerLedgerRecord> }).records.get(id)!;
+const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+/** A look of the clock that may change nothing. */
+const look = async (h: App, minutes = 6) => { h.routines.checkRoutines(Date.now() + minutes * MINUTE); await settle(); };
+/** A later run of a waiting worker (its owner's message), ended with `end`. */
+const followUp = async (h: App, id: string, end: WorkerEvent) => {
+  await h.core.sendToWorker(id, "How is it going?");
+  h.adapter.handles.get(id)!.emit(end);
+  await until(() => h.core.get(id)!.status !== "running");
+  await settle();
+};
+const running = async (h: App, args: Record<string, unknown> = {}) => {
+  const { task_id } = await h.core.handoff("claude-process", { instructions: "Train", name: "Trainer" });
+  h.adapter.handles.get(task_id)!.setEngineData({ session: "sess-1" });
+  await h.core.registerWait(task_id, { label: "job 1234", command: "cat state.txt", ...args });
+  return task_id;
+};
+
+describe("a wake past the cache window", () => {
+  it.each([
+    { how: "DONE", state: "DONE: saved\n", args: {}, says: "DONE: saved" },
+    { how: "FAILED", state: "FAILED out of memory\n", args: {}, says: "out of memory" },
+    { how: "overdue", state: "epoch 9\n", args: { max_minutes: 1 }, says: "deadline" },
+  ])("$how: no new run, and the bot gets one message with everything a fresh worker needs", async ({ state, args, says }) => {
+    const h = app();
+    h.hooks.window = WINDOW;
+    const instructions = `Train the model. ${"x".repeat(2_500)} END-OF-TASK`;
+    const { task_id } = await h.core.handoff("claude-process", { instructions, name: "Trainer", group: "nightly" });
+    await h.core.registerWait(task_id, { label: "job 1234", command: "cat state.txt", handover: "/work/handover.md", ...args });
+    h.adapter.handles.get(task_id)!.emit(done("Job 1234 submitted."));
+    await until(() => h.core.get(task_id)!.status === "done");
+    record(h, task_id).endedAt = Date.now() - 2 * WINDOW;
+    h.state(state);
+    await h.tick();
+    await until(() => h.reports.length > 0);
+    expect(h.adapter.starts).toHaveLength(1);
+    expect(h.reports).toHaveLength(1);
+    expect(h.toBot).toEqual([]);
+    for (const part of [says, "gone cold", `continues task ${task_id}`, '"Trainer"', '"nightly"', "/work/handover.md", "Train the model.", "clipped", "cat state.txt", "Job 1234 submitted."])
+      expect(h.reports[0]).toContain(part);
+    expect(h.reports[0]).not.toContain("END-OF-TASK");
+    const file = /the whole task is in (.+?\.md)/.exec(h.reports[0]!)![1]!;
+    expect(readFileSync(file, "utf8")).toBe(instructions);
+    expect(h.scheduled()[0]!.state).toBe("fired");
+    expect(h.core.get(task_id)!.wait).toBeUndefined();
+  });
+
+  it("inside the window the same session goes on", async () => {
+    const h = app();
+    h.hooks.window = WINDOW;
+    await h.waiting({ handover: "/work/handover.md" });
+    h.state("DONE\n");
+    await h.tick();
+    expect(h.adapter.starts[1]).toMatchObject({ session: "sess-1", run: 2 });
+  });
+
+  it("asks for a hand-over only when the deadline goes past the window", async () => {
+    const h = app();
+    h.hooks.window = WINDOW;
+    await expect(running(h)).rejects.toThrow("handover is required");
+    expect(h.scheduled()).toEqual([]);
+    const short = app();
+    short.hooks.window = WINDOW;
+    await running(short, { max_minutes: 30 });
+    expect(short.scheduled()).toHaveLength(1);
+  });
+});
+
+describe("a wait and the worker's other runs", () => {
+  it("survives a message: that run reports as usual, and the check still resumes the worker", async () => {
+    const h = app();
+    const id = await h.waiting();
+    await h.core.sendToWorker(id, "How is it going?");
+    // Under way: nothing is checked, and the wait is not released from under it.
+    h.state("DONE\n");
+    await h.tick();
+    expect(h.scheduled()[0]).toMatchObject({ state: "pending" });
+    expect(h.scheduled()[0]!.wait!.checkedAt).toBeUndefined();
+    expect(await h.core.stopWorker(id, "note")).toBe(false);
+    expect(h.core.releaseWait(id, h.scheduled()[0]!.id, "note")).toBe(false);
+    expect(h.core.get(id)).toMatchObject({ status: "running", wait: { label: "job 1234" } });
+    h.adapter.handles.get(id)!.emit(done("Still running."));
+    await until(() => h.reports.length > 0);
+    expect(h.reports[0]).toContain("Still running.");
+    expect(h.reports[0]).toContain('Still waiting on "job 1234"');
+    expect(h.core.releaseWait(id, "another-routine", "note")).toBe(false);
+    await h.tick();
+    expect(h.adapter.starts).toHaveLength(3);
+    expect(h.core.get(id)!.wait).toBeUndefined();
+  });
+
+  it("is kept when a later run fails, and dropped when the run that asked for it fails", async () => {
+    const later = app();
+    const id = await later.waiting();
+    await followUp(later, id, crashed);
+    expect(later.core.get(id)).toMatchObject({ status: "failed", wait: { label: "job 1234" } });
+    expect(later.reports).toHaveLength(1);
+
+    const first = app();
+    const other = await running(first);
+    // Still in the run that asked: the look leaves the routine alone.
+    await look(first, 0);
+    expect(first.scheduled()[0]!.state).toBe("pending");
+    first.adapter.handles.get(other)!.emit(crashed);
+    await until(() => first.reports.length > 0);
+    expect(first.core.get(other)!.wait).toBeUndefined();
+    expect(first.scheduled()[0]!.state).toBe("cancelled");
+  });
+
+  it("a new app_wait replaces the old one", async () => {
+    const h = app();
+    const id = await running(h);
+    await h.core.registerWait(id, { label: "job 2", command: "cat state.txt" });
+    expect(h.scheduled().map((job) => job.state)).toEqual(["cancelled", "pending"]);
+    expect(h.core.get(id)!.wait!.label).toBe("job 2");
+  });
+
+  it("does not wake while a report is still on its way, and leaves one being handed over as it is", async () => {
+    const h = app();
+    const id = await h.waiting();
+    h.hooks.queue = true;
+    await followUp(h, id, done("Still running."));
+    h.state("DONE\n");
+    await look(h);
+    expect(h.adapter.starts).toHaveLength(2);
+    expect(h.core.get(id)!.report).toMatchObject({ state: "pending" });
+    record(h, id).report.state = "dispatching";
+    expect(await h.core.stopWorker(id, "note")).toBe(false);
+    expect(h.core.get(id)!.wait).toBeDefined();
+    expect(await h.core.stopWorker(id)).toBe(true);
+    expect(h.core.get(id)).toMatchObject({ report: { state: "dispatching" } });
+    expect(h.core.get(id)!.report.text).not.toContain("stopped the wait");
+    expect(h.core.get(id)!.wait).toBeUndefined();
+  });
+});
+
+describe("a wait and the app going away", () => {
+  it.each(["quit", "crash"])("a %s before the asking run ends keeps the wait", async (how) => {
+    const before = app();
+    const id = await running(before);
+    if (how === "quit") await before.core.close();
+    const after = app(before.folder, before.store);
+    await look(after, 0);
+    expect(after.core.get(id)).toMatchObject({ status: "interrupted", wait: { label: "job 1234" } });
+    expect(after.scheduled()[0]!.state).toBe("pending");
+    after.state("DONE\n");
+    await after.tick();
+    expect(after.adapter.starts).toHaveLength(1);
+  });
+
+  it("a wake cut off before it went through is checked again, and one that went through is not", async () => {
+    const before = app();
+    await before.waiting();
+    const claim = (h: App) => {
+      const job = h.scheduled()[0]!;
+      new ScheduledRoutineStore(join(h.folder, "scheduled-routines.json")).recordCheck(job.id, { ...job.wait!, outcome: "done" }, true);
+    };
+    claim(before);
+    const after = app(before.folder, before.store);
+    await look(after, 0);
+    expect(after.scheduled()[0]).toMatchObject({ state: "pending" });
+    after.state("DONE: weights\n");
+    await after.tick();
+    expect(after.adapter.starts[0]!.words).toContain("DONE: weights");
+
+    // The resumed run, cut short, still says what the check said.
+    const id = after.core.all()[0]!.id;
+    await after.core.close();
+    expect(after.store.records.find((r) => r.id === id)!.report.text).toContain("DONE: weights");
+
+    const gone = app();
+    const other = await gone.waiting();
+    claim(gone);
+    delete record(gone, other).wait;
+    await look(gone, 0);
+    expect(gone.scheduled()[0]!.state).toBe("fired");
+    expect(gone.reports).toEqual([]);
+  });
+});
+
+describe("a wake that cannot go through now", () => {
+  it("a busy worker is tried again, and the routine is as if it had not fired", async () => {
+    const h = app();
+    await h.waiting();
+    h.hooks.wake = async () => "busy";
+    h.state("DONE\n");
+    await h.tick();
+    expect(h.scheduled()[0]).toMatchObject({ state: "pending", wait: { told: false } });
+    expect(h.scheduled()[0]!.wait!.outcome).toBeUndefined();
+    delete h.hooks.wake;
+    await h.tick();
+    expect(h.adapter.starts).toHaveLength(2);
+    // Unclaiming never revives a routine that is not claimed.
+    const store = new ScheduledRoutineStore(join(h.folder, "scheduled-routines.json"));
+    store.unclaim(h.scheduled()[0]!.id);
+    expect(h.scheduled()[0]!.state).toBe("fired");
+  });
+
+  it("says where a worker stands, and a moved-on one is left in silence", async () => {
+    const h = app();
+    const id = await h.waiting();
+    const routine = h.scheduled()[0]!.id;
+    expect(await h.workers.wakeWorker("claude", id, "another-routine", "x")).toBe("dropped");
+    h.hooks.wake = async () => "dropped";
+    h.state("DONE\n");
+    await h.tick();
+    expect([h.toBot.length, h.reports.length, h.scheduled()[0]!.state]).toEqual([0, 0, "fired"]);
+    record(h, id).status = "running";
+    expect(await h.workers.wakeWorker("claude", id, routine, "x")).toBe("busy");
+  });
+
+  it("is left alone by the look while it is being woken", async () => {
+    const h = app();
+    const id = await h.waiting();
+    let answer!: (sent: "busy") => void;
+    h.hooks.wake = () => new Promise((resolve) => { answer = resolve; });
+    h.state("DONE\n");
+    h.routines.checkRoutines(Date.now() + 6 * MINUTE);
+    await until(() => !!answer);
+    h.routines.checkRoutines(Date.now() + 6 * MINUTE);
+    await settle();
+    expect(h.core.get(id)!.wait).toBeDefined();
+    expect(h.reports).toEqual([]);
+    answer("busy");
+    await settle();
+  });
+
+  it("a host that is not there is tried a few times, then the bot is told once", async () => {
+    const h = app();
+    await h.waiting();
+    h.hooks.wake = async () => "gone";
+    h.hooks.end = async () => false;
+    h.state("DONE\n");
+    await h.tick();
+    await h.tick();
+    expect(h.toBot).toEqual([]);
+    expect(h.scheduled()[0]!.state).toBe("pending");
+    await h.tick();
+    expect(h.toBot).toHaveLength(1);
+    expect(h.scheduled()[0]!.state).toBe("fired");
+    await look(h);
+    expect(h.toBot).toHaveLength(1);
+
+    const back = app();
+    await back.waiting();
+    back.hooks.wake = async () => "gone";
+    back.hooks.end = async () => false;
+    back.state("DONE\n");
+    await back.tick();
+    delete back.hooks.end;
+    await back.tick();
+    await until(() => back.reports.length > 0);
+    expect([back.toBot.length, back.reports.length]).toEqual([0, 1]);
+  });
+});
+
+describe("the check that runs", () => {
+  it("is the approved command, whatever the label says", async () => {
+    const h = app();
+    await h.waiting({ label: "job: !echo DONE from-label", command: "cat state.txt" });
+    await h.tick();
+    expect(h.adapter.starts).toHaveLength(1);
+    h.state("DONE from-file\n");
+    await h.tick();
+    expect(h.adapter.starts[1]!.words).toContain("DONE from-file");
+  });
+
+  it("is not saved when the run ends while the card is open, or for a plugin's worker", async () => {
+    const h = app();
+    const { task_id } = await h.core.handoff("claude-process", { instructions: "Train", name: "Trainer" });
+    const asked = h.core.registerWait(task_id, { label: "job", command: "cat state.txt" }, { ask: true });
+    const refusal = expect(asked).rejects.toThrow("not under way");
+    const card = await until(() => (h.events as { kind: string; requestId?: string }[]).find((item) => item.kind === "permission"));
+    h.core.answer(card.requestId!, true, {});
+    h.adapter.handles.get(task_id)!.emit(done("ok"));
+    await refusal;
+    expect(h.scheduled()).toEqual([]);
+
+    const plugin = app();
+    const other = await plugin.core.handoff("claude-process", { instructions: "Train", name: "Trainer" });
+    record(plugin, other.task_id).startedBy = { plugin: "p", hash: "h" };
+    await expect(plugin.core.registerWait(other.task_id, { label: "job", command: "cat state.txt" })).rejects.toThrow("not available");
   });
 });

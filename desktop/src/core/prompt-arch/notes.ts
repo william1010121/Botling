@@ -314,6 +314,11 @@ export function workerWaitNote(name: string, headline: string, command: string, 
   return `(App: The wait "${name}" is over, ${headline}. The app ran its check: ${command}\nOutput (tail):\n${tail}\n${next})`;
 }
 
+/** kind: watch-alert */
+export function workerColdNote(wait: string, headline: string, command: string, tail: string, worker: { id: string; name: string; group?: string; task: string }, handover: string): string {
+  return `(App: Your worker "${worker.name}" (task ${worker.id}) handed the app a wait, "${wait}", which is over, ${headline}. Its prompt cache has gone cold, so it was not resumed. Start a fresh worker with app_handoff, with the same name${worker.group ? ` and the group "${worker.group}"` : ""}, and say in its instructions that it continues task ${worker.id}; give it what is below and the worker's report.\nThe app ran its check: ${command}\nOutput (tail):\n${tail}\nHand-over: ${handover}\nThe original task:\n${worker.task}\n)`;
+}
+
 // ---- interrupted -----------------------------------------------------------
 /** kind: interrupted */
 export const NOTE_BACKGROUND_LOST = "(App: This background work of yours never finished: it went away with its process before it reported. Nothing of it is running now. Start again whatever still needs doing; leave out what no longer matters.)\n";
@@ -794,6 +799,7 @@ export const NOTE_KINDS = {
   watchAlert: "watch-alert",
   waitAlert: "watch-alert",
   workerWaitNote: "watch-alert",
+  workerColdNote: "watch-alert",
   NOTE_AGY_CARRIED: "worker-note.tail",
   NOTE_AGY_INSERT: "worker-note.tail",
   NOTE_AGY_RESTART: "worker-note.tail",

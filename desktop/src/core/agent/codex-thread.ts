@@ -313,7 +313,7 @@ export class CodexThreadAdapter implements WorkerAdapter {
     if (resumed) { params.threadId = w.thread; params.excludeTurns = true; }
     else {
       const plugin = this.o.records?.().find(record => record.id === w.id)?.startedBy;
-      params.dynamicTools = codexWorkerTools(plugin ? undefined : c.extraTools);
+      params.dynamicTools = codexWorkerTools(plugin ? undefined : c.extraTools, !plugin);
     }
     this.call(w, run, resumed ? "thread/resume" : "thread/start", params, (result, error) => this.threadReady(w, run, resumed, result, error));
   }

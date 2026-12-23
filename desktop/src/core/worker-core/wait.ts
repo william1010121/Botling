@@ -9,6 +9,8 @@ export interface WorkerWait {
   label: string;
   /** The deadline, epoch ms. */
   until: number;
+  /** The run that asked: only that run's end holds its report back. */
+  run: number;
   handover?: string;
 }
 
@@ -34,7 +36,7 @@ export const WAIT_DEFAULT_MINUTES = 24 * 60;
 const WAIT_MAX_MINUTES = 14 * 24 * 60;
 
 /** What a worker reads once its wait is registered. */
-export const WAIT_REGISTERED = "The app is waiting now and costs nothing meanwhile. End your turn: say in a sentence what you started and what you will do when it finishes. The app resumes you here with the check's last output. This message is not sent to your owner. Another message to you before then ends the wait: call app_wait again if the job still runs.";
+export const WAIT_REGISTERED = "The app is waiting now and costs nothing meanwhile. End your turn: say in a sentence what you started and what you will do when it finishes; this is not sent to your owner. When the check reports, the app resumes you here, or, if your prompt cache is cold by then, gives its output, your report and your hand-over to your owner for a fresh worker. Another message meanwhile does not end the wait; a new app_wait replaces it.";
 
 function line(value: unknown, name: string, max: number): string {
   const text = typeof value === "string" ? value.trim() : "";
@@ -61,6 +63,6 @@ export function parseWaitArgs(args: Record<string, unknown>, now: number): WaitR
 export function readWorkerWait(value: unknown): WorkerWait | undefined {
   const w = value as Partial<WorkerWait> | null | undefined;
   return w && typeof w === "object" && typeof w.routine === "string" && w.routine && typeof w.label === "string" && typeof w.until === "number" && Number.isFinite(w.until)
-    ? { routine: w.routine, label: w.label.slice(0, 200), until: w.until, ...(typeof w.handover === "string" && w.handover ? { handover: w.handover.slice(0, 1_000) } : {}) }
+    ? { routine: w.routine, label: w.label.slice(0, 200), until: w.until, run: typeof w.run === "number" ? w.run : 0, ...(typeof w.handover === "string" && w.handover ? { handover: w.handover.slice(0, 1_000) } : {}) }
     : undefined;
 }

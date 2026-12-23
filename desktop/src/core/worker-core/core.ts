@@ -35,7 +35,8 @@ import { reportOwed, workerState, type WorkerStatus } from "./status";
 import { parseWaitArgs, WAIT_REGISTERED, type WorkerWaits } from "./wait";
 import { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
 import { REPORT_WRITER_GROUP, REPORT_WRITER_KEEP_MS } from "../../contract/research-tickets";
-import { refuseColdCache } from "./cache-window";
+import { ranModel, refuseColdCache, type RanModelSources } from "./cache-window";
+import { WAIT_WAKE_LEAD } from "../prompt-arch/notes";
 import { knownWriterModel } from "./writer-model";
 import { effortForModel } from "../../contract/efforts";
 import { capabilitiesOf } from "../agent/capabilities";
@@ -156,9 +157,8 @@ const MAX_WORDS = 64_000;
  */
 export function settleAtLoad(record: WorkerLedgerRecord, by: "restart" | "crash", now: number): boolean {
   if (record.status === "running") {
-    Object.assign(record, { status: "interrupted", interruptedBy: by, recovery: "required", endedAt: now, report: { ...noReport(), text: INTERRUPTED_REPORT[by], status: "interrupted" } });
+    Object.assign(record, { status: "interrupted", interruptedBy: by, recovery: "required", endedAt: now, report: { ...noReport(), text: withWake(record, INTERRUPTED_REPORT[by]), status: "interrupted" } });
     delete record.cleanup;
-    delete record.wait;
     return true;
   }
   if (record.cleanup !== "pending") return false;
@@ -166,6 +166,9 @@ export function settleAtLoad(record: WorkerLedgerRecord, by: "restart" | "crash"
   record.recovery = "required";
   return true;
 }
+
+/** A woken run cut short keeps what the check said in the report it leaves. */
+const withWake = (r: WorkerLedgerRecord, text: string) => (typeof r.engineData.waitWake === "string" ? `${text}\n\n${r.engineData.waitWake}`.slice(0, REPORT_LIMIT) : text);
 
 const firstText = (...values: unknown[]) => values.find((value): value is string => typeof value === "string" && !!value.trim());
 /** The engine, model and effort a report writer runs on (`WorkerCore.reportWriterChoice`). */
@@ -318,6 +321,11 @@ export class WorkerCore implements WorkerHost {
       return steered ? { ok: true, how: "steered", run: r.run } : { ok: false, busy: true, reason: "This worker is starting or stopping; try again in a moment." };
     }, () => WorkerCore.BUSY);
     if (r.cleanup === "pending") return { ok: false, busy: true, reason: "This worker is still cleaning up after its run; try again in a moment." };
+    // The app's wake after a wait obeys the cache window as the coordinator's messages do: cold, its owner starts a fresh worker.
+    if (words.startsWith(WAIT_WAKE_LEAD)) {
+      try { refuseColdCache(r, this.now(), this.options.cacheWindowMs, this.ranModelSources(r)); }
+      catch (error) { return { ok: false, cold: true, reason: (error as Error).message }; }
+    }
     const run = r.run;
     const owner = r.owner;
     return this.ops.exclusive(r.id, () => {
@@ -400,7 +408,7 @@ export class WorkerCore implements WorkerHost {
     return Promise.resolve(this.ops.exclusive(r.id, () => {
       if (this.closed || this.records.get(r.id) !== r || r.run !== run) return false;
       // A waiting worker is not at work: stopping it ends the wait and hands its owner what it said.
-      if (r.status !== "running") return r.wait ? this.releaseWait(r.id, r.wait.routine, waitNote ?? `The user stopped the wait "${r.wait.label}"; the job itself may still be running.`) : false;
+      if (r.status !== "running") return r.wait ? this.releaseWait(r.id, r.wait.routine, waitNote ?? `The user stopped the wait "${r.wait.label}"; the job itself may still be running.`, waitNote === undefined) : false;
       if (waitNote !== undefined) return false;
       return then(this.stop(r), () => true);
     }, "wait"));
@@ -421,13 +429,17 @@ export class WorkerCore implements WorkerHost {
     if (!r || r.status !== "running" || !live || live.done) throw new Error("This worker's run is not under way. Nothing is waiting.");
     if (!waits || r.startedBy) throw new Error("app_wait is not available to this worker: wait for the job inside your run.");
     const request = parseWaitArgs(args, this.now());
+    const model = ranModel(r, this.ranModelSources(r));
+    const window = model ? this.options.cacheWindowMs?.(r.engine, model) : null;
+    if (window && window > 0 && !request.handover && request.until - this.now() > window)
+      throw new Error(`handover is required: max_minutes goes past your ${Math.round(window / 60_000)}-minute cache window, so a fresh worker may be the one to collect the result. Give a file path or one line saying what to collect and where. Nothing is waiting.`);
     const run = r.run;
     if (options.ask && !(await this.askCard(r, live, "Wait check", `${request.label}\n${request.command}`, { command: request.command })))
       throw new Error("The user did not approve the check command. Nothing is waiting.");
     if (this.closed || this.records.get(id) !== r || r.run !== run || r.status !== "running" || live.done) throw new Error("This worker's run is not under way. Nothing is waiting.");
     const routine = waits.create({ id, run }, request);
     if (r.wait) waits.cancel(r.wait.routine);
-    r.wait = { routine, label: request.label, until: request.until, ...(request.handover ? { handover: request.handover } : {}) };
+    r.wait = { routine, label: request.label, until: request.until, run, ...(request.handover ? { handover: request.handover } : {}) };
     this.save();
     return { waiting: true, label: request.label, until: new Date(request.until).toISOString(), message: WAIT_REGISTERED };
   }
@@ -441,14 +453,24 @@ export class WorkerCore implements WorkerHost {
     });
   }
 
-  /** Ends a wait with no resume: its owner gets the report the worker had left, with `note` in front. */
-  releaseWait(id: string, routine: string, note: string): boolean {
+  /**
+   * Ends a wait with no resume: its owner gets the report the worker had left, with `note` in front (a note that is a
+   * whole "(App: …)" message goes as it is). A report being handed over is not rewritten: false, unless the user
+   * stopped the wait (`byUser`), which only ends the wait then.
+   */
+  releaseWait(id: string, routine: string, note: string, byUser = false): boolean {
     const r = this.records.get(id);
     if (!r || this.closed || r.wait?.routine !== routine || r.status === "running") return false;
+    const handingOver = r.report.state === "dispatching";
+    if (handingOver && !byUser) return false;
     // The routine goes with it (already claimed or cancelled: nothing to do).
     this.options.waits?.cancel(routine);
     delete r.wait;
-    r.report = { state: "pending", text: `(${note})\n${r.report.text ?? ""}`.slice(0, REPORT_LIMIT), status: r.report.status ?? "done", attempts: 0 };
+    if (!handingOver) {
+      const old = r.report.text ?? "";
+      const text = note.startsWith("(") ? `${note}\n\nThe report it left:\n${old}` : `(${note})\n${old}`;
+      r.report = { state: "pending", text: text.slice(0, REPORT_LIMIT), status: r.report.status ?? "done", attempts: 0 };
+    }
     this.save();
     this.deliver(r);
     return true;
@@ -517,8 +539,7 @@ export class WorkerCore implements WorkerHost {
       const live = this.lives.get(r.id);
       if (live) { live.done = true; live.waiting = undefined; this.runs.unwatch(live); live.pipeline.flush(); this.cancelApprovals(r, live); }
       const verdict = classifyRun({ end: null, reply: "", stoppedByApp: false, interruptedBy: by, requireReply: true, failedTools: 0 });
-      Object.assign(r, { status: "interrupted", interruptedBy: by, recovery: "required", endedAt: this.now(), report: { ...noReport(), text: verdict.report, status: "interrupted" } });
-      delete r.wait;
+      Object.assign(r, { status: "interrupted", interruptedBy: by, recovery: "required", endedAt: this.now(), report: { ...noReport(), text: withWake(r, verdict.report), status: "interrupted" } });
       this.emit({ kind: "subagentEnded", id: r.id, status: wireStatus("interrupted"), summary: verdict.report });
     }
     this.save();
@@ -802,8 +823,7 @@ export class WorkerCore implements WorkerHost {
     if (this.closed) throw new Error("Workers are closed: the app is stopping.");
     const r = this.owned(args.task_id, args.run);
     this.requirePriorReport(r);
-    refuseColdCache(r, this.now(), this.options.cacheWindowMs,
-      { receipt: () => this.receipts.get(r)?.model, resolve: model => this.modelId(r.engine, model), fallback: () => this.workerDefault(r.engine)?.model });
+    refuseColdCache(r, this.now(), this.options.cacheWindowMs, this.ranModelSources(r));
     const words = typeof args.message === "string" ? args.message : "";
     // A plugin's turn (M7-O05): the gate sent it, or refused it; no other turn is gated.
     const run = r.run;
@@ -816,6 +836,10 @@ export class WorkerCore implements WorkerHost {
     const sent = await this.sendToWorker(r.id, words, "coordinator");
     if (!sent.ok) throw new Error(sent.reason);
     return { task_id: r.id, run: sent.run, status: sent.how === "steered" ? "steered" : "accepted" };
+  }
+
+  private ranModelSources(r: WorkerLedgerRecord): RanModelSources {
+    return { receipt: () => this.receipts.get(r)?.model, resolve: model => this.modelId(r.engine, model), fallback: () => this.workerDefault(r.engine)?.model };
   }
 
   private requirePriorReport(r: WorkerLedgerRecord): void {

@@ -254,7 +254,7 @@ body.panel-mode #scroller, body.panel-mode #composer-slot { display: none; }
 .engine-badge.codex { border-color: var(--blue); color: var(--link); }
 .engine-badge.agy { border-color: var(--blue); color: var(--link); }
 #subagent-bar .resume-worker { flex-shrink: 0; }
-#subagent-bar .meta { flex: 1 1 auto; min-width: 0; text-align: right; font-size: 12px; color: var(--faint); line-height: 1.5; white-space: normal; }
+#subagent-bar .meta { flex: 1 1 auto; min-width: 0; text-align: right; font-size: 12px; color: var(--faint); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.watching #composer-slot, #composer-slot[hidden] { display: none; }
 
 /* Its conversation: what the bot sent it as compact boxes, its work one dense line per step. */
@@ -284,6 +284,10 @@ body.watching #messages { gap: 2px; justify-content: flex-start; max-width: 720p
 .sub-dots { padding: 6px 0 0; }
 /* Its words not delivered yet: what they wait for, in the header (instead of "Running") and under its work. */
 #subagent-bar .waiting-on { flex: 0 1 auto; min-width: 0; font-size: 12px; line-height: 1.5; color: var(--orange-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#subagent-bar .waiting-on.parked { display: flex; align-items: center; gap: 5px; }
+#subagent-bar .parked-icon, #subagent-bar .parked-until { flex: none; display: inline-flex; }
+#subagent-bar .parked-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#subagent-bar .waiting-on.parked.broken { color: var(--error); }
 .sub-waiting { padding: 6px 0 0; font-size: 13px; color: var(--orange-text); overflow-wrap: anywhere; }
 
 /* Pictures going with a component report. */

@@ -505,7 +505,8 @@ export class CodexSessionTurns {
         return [{ kind: "write", value: response }];
       }
       const wait = this.config.workerWait;
-      if (tool === "app_wait" && wait) return replay() ?? awaitWorkerTool(() => wait(args));
+      // Codex asks nobody about a dynamic tool: the app asks, unless this thread runs unsandboxed and unasked anyway.
+      if (tool === "app_wait" && wait) return replay() ?? awaitWorkerTool(() => wait(args, this.config.bypassPermissions !== true));
       if (tool && isBotTool(tool) && codexWorkerTools(this.config.extraTools).some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
       return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
     }

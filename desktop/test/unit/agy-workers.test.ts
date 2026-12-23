@@ -580,3 +580,19 @@ it("passes tab tools to an ordinary worker and strips them from plugin-started w
  expect(h.starts[0]?.config.extraTools).toEqual(extras);
  expect(h.starts[1]?.config.extraTools).toEqual([]);
 });
+
+// Its head says whether it could ask (Codex's dynamic tool cannot); a plugin's worker is not given the wait at all.
+it('app_wait goes to the app with the head\'s ask, and not from a plugin\'s worker',async()=>{
+ const {AgyAcpAdapter}=await import('../../src/core/agent/agy-workers');
+ const {mkdtempSync}=await import('node:fs');const {tmpdir}=await import('node:os');const {join:joinPath}=await import('node:path');
+ const asked:unknown[]=[];let config:AgyConfig|undefined;
+ const head={start(){},send(){},answer(){},terminate:async()=>({killed:[],forced:false})};
+ const adapter=new AgyAcpAdapter(fake<AgyConfig>({acpHome:mkdtempSync(joinPath(tmpdir(),'agy-wait-'))}),c=>{config=c;return fake<AgyWorkerHead>(head);},{processStartTime:()=>null});
+ adapter.wait=async(_id,_args,ask)=>{asked.push(ask);};
+ const start=(extra:object)=>{const record=fake<WorkerLedgerRecord>({id:'22222222-2222-4222-8222-222222222222',engine:'codex',conversationId:null,processes:[],engineData:{},run:1,...extra});adapter.start(record,'go',fake<RunHandle>({workerId:record.id,run:1,emit(){},setEngineData(){}}));};
+ start({});
+ await config!.workerWait!({},true);await config!.workerWait!({});
+ expect(asked).toEqual([true,false]);
+ start({id:'33333333-3333-4333-8333-333333333333',startedBy:{plugin:'p',hash:'h'}});
+ expect(config!.workerWait).toBeUndefined();
+});
