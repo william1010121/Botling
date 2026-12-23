@@ -284,13 +284,15 @@ export interface RemoteWidget {
   gone?: true; large?: true;
   /** ↻ applies (it has a command on the computer). */
   refreshable?: true;
+  /** Its component's size hints; the page draws it at the size the computer's opened pin would. */
+  sizes?: string[];
   /** Hashes of its template and data (`widgets.part`); absent with `gone` or `large`. */
   template?: string; data?: string;
 }
 export interface RemoteWidgets { botId: string; items: RemoteWidget[]; cut?: true }
 /** A gzipped piece from `offset` (base64); `total`: the gzipped size. */
 export interface RemoteWidgetPart { hash: string; offset: number; total: number; data: string }
-export interface RemoteWidgetRefresh { state: "started" | "needs_approval" | "not_run" | "nothing"; ids: string[] }
+export interface RemoteWidgetRefresh { state: "started" | "needs_approval" | "not_run" | "nothing" | /** Sent to botlingd with no answer: it may have run. */ "unconfirmed"; ids: string[] }
 
 export interface HostInfo { hostId: string; hostName: string; daemon: "live" | "connecting" | "offline"; rev: number }
 export interface ActionReceipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: RemoteError }

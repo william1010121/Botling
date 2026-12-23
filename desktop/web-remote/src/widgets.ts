@@ -8,7 +8,8 @@
 //
 // Nothing here is kept: lists and contents live in this page's memory. A refresh is never queued (client.ts treats it as
 // an action), and contents are asked for one piece at a time.
-import { componentPage } from "../../../Web/src/component-page";
+import { chatSize, componentPage } from "../../../Web/src/component-page";
+import type { ComponentInfo, PinSize } from "../../../Web/src/types";
 import type { RemoteWidget, RemoteWidgetPart, RemoteWidgetRefresh, RemoteWidgets } from "../../src/remote/wire";
 import type { CallResult } from "./client";
 import { h, svg } from "./dom";
@@ -36,12 +37,12 @@ export const WIDGET_WORDS = zh ? {
   title: "釘選的組件", chat: "回到聊天", refresh: "重新整理", at: (time: string) => `更新於 ${time}`, loading: "讀取中…", running: "更新中…",
   approve: "要先在電腦上允許", failed: "上次更新失敗", gone: "元件已經不在了", large: "太大了，請在電腦上看", unread: "讀不到，稍後再試",
   offline: "離線中：無法重新整理", away: "連上後顯示", soon: "剛更新過，稍等一下", busy: "正在更新別的組件", notRun: "電腦沒有執行", empty: "沒有釘選的組件",
-  cut: "其餘的請在電腦上看", foot: "組件裡的操作請用電腦",
+  unsure: "沒收到回覆，可能已經執行", cut: "其餘的請在電腦上看", foot: "組件裡的操作請用電腦",
 } : {
   title: "Pinned widgets", chat: "Back to chat", refresh: "Refresh", at: (time: string) => `Updated ${time}`, loading: "Loading…", running: "Updating…",
   approve: "Allow it on the computer first", failed: "The last update failed", gone: "This component is gone", large: "Too large: see it on the computer", unread: "Could not load it; try again later",
   offline: "Offline: cannot refresh", away: "Shown once connected", soon: "Just updated; wait a moment", busy: "Another refresh is under way", notRun: "The computer did not run it", empty: "No pinned widgets",
-  cut: "See the rest on the computer", foot: "Use the computer for a widget's buttons",
+  unsure: "No answer; it may have run", cut: "See the rest on the computer", foot: "Use the computer for a widget's buttons",
 };
 
 export const WIDGETS_ICON = "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z";
@@ -54,9 +55,9 @@ const SCHEME = /\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)/g;
  * A component's document for this page. A theme the user chose (not "system") is written into its media queries, which
  * its styles and its own `matchMedia` calls both go by. The data is escaped so that rewrite never changes it.
  */
-export function widgetPage(template: string, data: string, theme: ThemeChoice): string {
+export function widgetPage(template: string, data: string, theme: ThemeChoice, size: PinSize = "2x2"): string {
   const kept = data.replaceAll("prefers-color-scheme", "\\u0070refers-color-scheme");
-  const page = componentPage(template, kept, {}, "2x2", "pinned", false, false, false, false);
+  const page = componentPage(template, kept, {}, size, "pinned", false, false, false, false);
   return theme === "system" ? page : page.replace(SCHEME, (_, asked: string) => (asked === theme ? "(min-width: 0px)" : "(max-width: 0px)"));
 }
 
@@ -156,12 +157,17 @@ export class WidgetsPanel {
   /** Something of this bot changed on the host. */
   changed(): void { void this.read(); }
 
+  /** The size the computer draws an opened pin of this component at. */
+  private sizeOf(item: RemoteWidget): PinSize {
+    return chatSize({ sizes: item.sizes } as ComponentInfo);
+  }
+
   /** The user chose another theme: each widget is drawn again in a new frame. */
   retheme(): void {
     for (const card of this.cards.values()) {
       if (!card.drawn) continue;
       const template = this.contents.get(card.drawn.template), data = this.contents.get(card.drawn.data);
-      if (template !== undefined && data !== undefined) this.frameFor(card, widgetPage(template, data, this.deps.theme()));
+      if (template !== undefined && data !== undefined) this.frameFor(card, widgetPage(template, data, this.deps.theme(), this.sizeOf(card.item)));
     }
   }
 
@@ -205,7 +211,7 @@ export class WidgetsPanel {
       if (turn !== this.turn) return;
       card.unread = page === null || values === null;
       if (page !== null && values !== null) {
-        const doc = widgetPage(page, values, this.deps.theme());
+        const doc = widgetPage(page, values, this.deps.theme(), this.sizeOf(card.item));
         // Only its data changed and it takes new data: the frame stays.
         if (card.frame && card.live && card.drawn?.template === template) {
           card.doc = doc;
@@ -258,6 +264,8 @@ export class WidgetsPanel {
         this.list.append(card.el);
       }
       const before = this.asked.get(item.id);
+      // What was said of the last tap goes once the widget shows something else.
+      if (card.said === WIDGET_WORDS.unsure && shownOf(card.item) !== shownOf(item)) card.said = null;
       card.item = item;
       if (before !== undefined && before !== shownOf(item)) this.asked.delete(item.id);
       if (item.gone || item.large) { card.frame = null; card.drawn = null; card.body.replaceChildren(); }
@@ -328,8 +336,12 @@ export class WidgetsPanel {
     if (id !== undefined) mark([id]);
     const answer = await this.deps.call<RemoteWidgetRefresh>(at.hostId, "widgets.refresh", { botId: at.botId, ...(id === undefined ? {} : { id }) });
     if (turn !== this.turn) return;
-    // Sent, with no answer: it may have run.
-    if (!answer.ok && answer.error.code === "unconfirmed") { this.readAgain(turn); return; }
+    // Sent, with no answer (from the computer, or from botlingd to it): it may have run.
+    if (answer.ok ? answer.result.state === "unconfirmed" : answer.error.code === "unconfirmed") {
+      if (id !== undefined) say([id], WIDGET_WORDS.unsure);
+      this.readAgain(turn);
+      return;
+    }
     if (!answer.ok) {
       // On opening, a refusal is not worth a word: what is shown is what there is.
       if (id !== undefined) say([id], answer.error.code === "too_soon" ? WIDGET_WORDS.soon : answer.error.code === "busy" ? WIDGET_WORDS.busy

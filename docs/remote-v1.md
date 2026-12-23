@@ -663,7 +663,9 @@ place of the chat and composer, and back. Version 1 is look and refresh: buttons
   component library. `ready` says `widgets: true`; a page on an older agent shows no button.
 - **Refresh:** opening the page sends `widgets.refresh` without an id (the plugin's `pinShown` for the pins set to
   refresh when shown); ↻ sends one id (`pinCommand`, `force`). The plugin's approval request is dropped and the page
-  says to allow it on the computer. `pinsVisible` is never sent. The new data is read again after 2, 5 and 10 s as well
+  says to allow it on the computer. A refresh is checked again (still asked for, within 5 s, the device still allowed)
+  as it is written to botlingd; one written with no answer keeps the 30 s limit and the page says it may have run.
+  `pinsVisible` is never sent. The new data is read again after 2, 5 and 10 s as well
   as on the chat's change notice (a notice over botlingd's size limit does not arrive).
 - **Page** (`web-remote/src/widgets.ts`): each widget is drawn in `card.html`'s frame (`sandbox allow-scripts`, its own
   policy, nothing fetched) with the computer's component page and the data escaped into it. From the frame only

@@ -585,6 +585,8 @@ summary::-webkit-details-marker { display: none; }
 .widgets-list { display: flex; flex-direction: column; gap: 12px; }
 .widget { border: 1px solid var(--card-line); border-radius: 16px; background: var(--card); overflow: hidden; min-width: 0; flex: none; }
 .widget-head { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 2px 0 14px; min-width: 0; }
+/* Without ↻ the head's last words get the card's own padding. */
+.widget-head:has(> .widget-refresh[hidden]) { padding-right: 14px; }
 .widget-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 15px; }
 .widget-chip { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); background: var(--group); border-radius: 6px; padding: 0 7px; line-height: 20px; }
 .widget-chip.good { color: var(--green); }

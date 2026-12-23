@@ -32,7 +32,8 @@ const CHIP_CHARS = 40;
 
 /** The only two things a device's refresh asks of the plugin. */
 export type PinAction = { type: "pinCommand"; id: string; force: true } | { type: "pinShown"; ids: string[] };
-export type PinOutcome = { ok: true; result: unknown } | { ok: false; code: "unavailable" | "revoked" };
+/** `unavailable`: never sent. `refused`: botlingd did not apply it. `unconfirmed`: sent, no answer: it may have run. */
+export type PinOutcome = { ok: true; result: unknown } | { ok: false; code: "unavailable" | "revoked" | "refused" | "unconfirmed" };
 
 /** What the widgets need of botlingd. */
 export interface WidgetDaemon {
@@ -41,6 +42,8 @@ export interface WidgetDaemon {
   chat(botId: string): Promise<{ board?: unknown }>;
   /** A component's template, from the library as `bots()` last read it; null: there is none. */
   component(name: string): string | null;
+  /** The sizes its about.md hints at, by which the computer picks the one an opened pin is drawn at. */
+  componentSizes(name: string): string[];
   pinAction(botId: string, action: PinAction, limits: ActLimits): Promise<PinOutcome>;
 }
 
@@ -133,7 +136,8 @@ export class Widgets {
       };
       if (template === null) return { ...view, gone: true };
       if (!fits(template) || !fits(pin.data)) return { ...view, large: true };
-      return { ...view, ...(pin.command ? { refreshable: true as const } : {}), template: hashOf(template), data: hashOf(pin.data) };
+      const sizes = this.daemon.componentSizes(pin.name);
+      return { ...view, ...(sizes.length ? { sizes } : {}), ...(pin.command ? { refreshable: true as const } : {}), template: hashOf(template), data: hashOf(pin.data) };
     });
     const result: RemoteWidgets = { botId, items, ...(pins.length > MAX_WIDGETS ? { cut: true as const } : {}) };
     return { ok: true, result };
@@ -187,12 +191,14 @@ export class Widgets {
     const ids = wanted.map((pin) => pin.id);
     const outcome = await this.daemon.pinAction(botId, id === undefined ? { type: "pinShown", ids } : { type: "pinCommand", id, force: true },
       { lifeMs: REFRESH_LIFE_MS, allowed: () => caller.allowed(botId) });
+    // Nothing ran: it may be asked again at once. One that may have run keeps its 30 s.
+    if (!outcome.ok && outcome.code !== "unconfirmed") for (const key of keys) this.ran.delete(key);
+    if (!caller.allowed(botId)) return fail("revoked", "This device is no longer paired with this host.");
     if (!outcome.ok) {
-      // Nothing ran (as far as is known): it may be asked again at once.
-      for (const key of keys) this.ran.delete(key);
+      if (outcome.code === "unconfirmed") return answer("unconfirmed", ids);
+      if (outcome.code === "refused") return answer("not_run", ids);
       return outcome.code === "revoked" ? fail("revoked", "This device is no longer paired with this host.") : offline();
     }
-    if (!caller.allowed(botId)) return fail("revoked", "This device is no longer paired with this host.");
     const result = record(outcome.result);
     if (id === undefined) return result && typeof result.ran === "number" && result.ran > 0 ? answer("started", ids) : answer("nothing");
     // Its request names the command: dropped here.

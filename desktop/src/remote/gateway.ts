@@ -112,6 +112,8 @@ export interface DaemonPort {
   look(): Promise<DaemonLook>;
   /** A component's template from the library as `bots()` last read it; null: there is none. */
   component(name: string): string | null;
+  /** Its size hints (about.md's `Sizes:`), as read with the template. */
+  componentSizes(name: string): string[];
   /** botling.board's ↻ or "shown" (widgets.ts), given up after `limits.lifeMs`; nothing while botlingd is away. */
   pinAction(botId: string, action: PinAction, limits: ActLimits): Promise<PinOutcome>;
   /** The same read for a bot's approval cards (`readApprovals`), followed by none. */

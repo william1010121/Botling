@@ -184,6 +184,20 @@ describe("remote v1 page: pinned widgets", () => {
     expect(card("p1").querySelector(".widget-time")!.textContent).toContain("10:43");
   });
 
+  it("says a refresh with no answer may have run, until the widget changes", async () => {
+    const { card, state, changed } = await opened();
+    const refresh = card("p1").querySelector<HTMLButtonElement>(".widget-refresh")!;
+    const note = () => card("p1").querySelector(".widget-note")!.textContent;
+    await until(() => !refresh.disabled);
+    state.refresh = "unconfirmed";
+    refresh.click();
+    await pause();
+    expect(note()).toBe("No answer; it may have run");
+    state.ranAt = "10:43";
+    changed();
+    await until(() => note() !== "No answer; it may have run");
+  });
+
   it("sends and keeps nothing while offline, and goes on reading once back", async () => {
     const { card, setState, ops, $ } = await opened();
     setState("offline");
@@ -223,6 +237,10 @@ describe("remote v1 page: pinned widgets", () => {
   it("does not hold a refresh for later: the connection settles it as an action", async () => {
     const connection = new HostConnection(pairing, { url: "ws://relay.test/ws" });
     expect(await connection.call("widgets.refresh", { botId: "B1" })).toMatchObject({ ok: false, error: { code: "offline" } });
+  });
+
+  it("draws a component at the size it is given", () => {
+    expect(widgetPage(TEMPLATE, "{}", "system", "4x2")).toContain('data-size="4x2"');
   });
 
   it("writes a chosen theme into the component's document, never into its data", () => {

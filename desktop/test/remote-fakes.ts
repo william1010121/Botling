@@ -74,6 +74,8 @@ export class FakeDaemon implements DaemonPort {
   boards = new Map<string, unknown>();
   templates = new Map<string, string>();
   component(name: string): string | null { return this.templates.get(name) ?? null; }
+  sizes = new Map<string, string[]>();
+  componentSizes(name: string): string[] { return this.sizes.get(name) ?? []; }
   /** Pin actions asked of the plugin, what it answers (by action type), and a wait before it does. */
   pins: Array<{ botId: string; action: PinAction }> = [];
   pinAnswer: (action: PinAction) => PinOutcome = (action) => ({ ok: true, result: action.type === "pinShown" ? { ran: action.ids.length } : { accepted: true } });

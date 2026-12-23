@@ -98,5 +98,23 @@ describe("remote v1 widgets on a real botlingd", () => {
     const after = await until(async () => { const item = (await list()).items[0]!; return item.state === "ok" && item.data !== before.data ? item : null; }, { timeout: 30_000, every: 300, what: "the new data" });
     const piece = resultOf<RemoteWidgetPart>(await call("widgets.part", { botId: MAIN, id: PIN, part: "data", hash: after.data!, offset: 0 }));
     expect(gunzipSync(Buffer.from(piece.data, "base64")).toString()).toBe(`{"n":3}`);
+
+    // What the link itself holds to, as the command is written. Nothing here runs a command (the pin is not "shown").
+    const ask = (lifeMs: number, allowed: () => boolean = () => true) => port.pinAction(MAIN, { type: "pinShown", ids: [PIN] }, { lifeMs, allowed });
+    // Revoked between the call and the write: never written, and the queue goes on.
+    let asked = 0;
+    expect(await ask(5_000, () => ++asked === 1)).toEqual({ ok: false, code: "revoked" });
+    expect(asked).toBeGreaterThan(1);
+    expect(await ask(5_000)).toEqual({ ok: true, result: { ran: 0 } });
+    // Too late to write it: not sent.
+    expect(await ask(0)).toEqual({ ok: false, code: "unavailable" });
+    expect(await ask(5_000)).toEqual({ ok: true, result: { ran: 0 } });
+    // Written, and botlingd does not answer: it may run.
+    daemon.child.kill("SIGSTOP");
+    try {
+      expect(await ask(300)).toEqual({ ok: false, code: "unconfirmed" });
+    } finally {
+      daemon.child.kill("SIGCONT");
+    }
   }, 120_000);
 });

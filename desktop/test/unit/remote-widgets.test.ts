@@ -194,6 +194,25 @@ describe("remote v1 widgets: refresh", () => {
     expect(JSON.stringify(thrown)).not.toContain("SECRET");
   });
 
+  it("keeps the 30 s for a refresh that may have run, not for one botlingd did not apply", async () => {
+    const { call, daemon } = setup();
+    daemon.pinAnswer = () => ({ ok: false, code: "unconfirmed" });
+    expect(state(await call("widgets.refresh", { botId: "B1", id: "p1" }))).toEqual({ state: "unconfirmed", ids: ["p1"] });
+    expect(code(await call("widgets.refresh", { botId: "B1", id: "p1" }))).toBe("too_soon");
+    expect(daemon.pins).toHaveLength(1);
+    daemon.pinAnswer = () => ({ ok: false, code: "refused" });
+    expect(state(await call("widgets.refresh", { botId: "B1", id: "p2" }))).toEqual({ state: "not_run", ids: ["p2"] });
+    expect(state(await call("widgets.refresh", { botId: "B1", id: "p2" }))).toEqual({ state: "not_run", ids: ["p2"] });
+  });
+
+  it("gives the component's size hints with its pin", async () => {
+    const { call, daemon } = setup();
+    daemon.sizes.set("usage", ["2x2", "4x2"]);
+    const [first, second] = resultOf<RemoteWidgets>(await call("widgets.read", { botId: "B1" })).items;
+    expect(first!.sizes).toEqual(["2x2", "4x2"]);
+    expect(second!.sizes).toBeUndefined();
+  });
+
   it("runs a pin at most once in 30 s", async () => {
     const { call, daemon, later } = setup();
     state(await call("widgets.refresh", { botId: "B1", id: "p1" }));
