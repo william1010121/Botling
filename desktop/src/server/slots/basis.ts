@@ -11,8 +11,8 @@ export const CARD_COMMANDS: ReadonlySet<string> = new Set(["chat.choose", "chat.
 
 /**
  * The default reader over server.db's read models (§7.3): `bots.liveTurnId` is the running turn; `cards` holds open
- * questions and approvals, `state = 'open'` while they can be answered and `rev` = the seq of the entry that last
- * changed the card.
+ * questions and approvals, `state = 'open'` while they can be answered and `decisionRev` = the seq of the entry that
+ * last changed what the user decides on (read-model.ts; a row from before that column: `rev`, any change).
  */
 export const dbBasisReader: BasisReader = {
   turnRunning(tx, botId, turnId) {
@@ -20,7 +20,7 @@ export const dbBasisReader: BasisReader = {
     return !!row && row.liveTurnId === turnId;
   },
   card(tx, botId, cardId) {
-    const row = tx.prepare("SELECT rev, state FROM cards WHERE botId = ? AND cardId = ?").get(botId, cardId);
+    const row = tx.prepare("SELECT COALESCE(decisionRev, rev) AS rev, state FROM cards WHERE botId = ? AND cardId = ?").get(botId, cardId);
     return row ? { open: row.state === "open", rev: Number(row.rev) } : null;
   },
   line(tx, botId, messageId) {

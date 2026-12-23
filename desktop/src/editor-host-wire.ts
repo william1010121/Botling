@@ -91,6 +91,9 @@ const messageGuards: Record<Direction, Record<string, MessageGuard>> = {
     &&['idle','working','waiting'].includes(chrome.tone)&&typeof chrome.docked==='boolean'
     &&(chrome.face===null||typeof chrome.face==='string'&&chrome.face.startsWith('data:image/')&&chrome.face.length<=4*1024*1024);
   },
+  // A card's pick or typed answer did not land (chat-frame/ChatFrame.tsx): the typed words go back to the card.
+  answerFailed: value => keys(value,['botling','botID','messageID','words'])&&typeof value.botID==='string'&&value.botID.length>0&&value.botID.length<=160
+   &&typeof value.messageID==='string'&&value.messageID.length>0&&value.messageID.length<=4000&&Array.isArray(value.words)&&value.words.length<=16&&value.words.every(word=>typeof word==='string'),
   // A plugin command that a chat web part registered, run from the app page (App.tsx runPluginCommand).
   runCommand: value => keys(value,['botling','id'])&&typeof value.id==='string'&&/^[A-Za-z0-9_.:-]{1,200}$/.test(value.id),
   previewReply: value => keys(value,['botling','request'])&&isPreviewRequest(value.request),

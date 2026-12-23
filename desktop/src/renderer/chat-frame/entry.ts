@@ -158,6 +158,8 @@ fromShell(message => {
     window.ccb.runCommand(message.id);
   } else if (message.botling === "answerWithSaved") {
     window.ccb.answerWithSaved({ botID: message.botID, requestID: message.requestID, chosen: message.chosen });
+  } else if (message.botling === "answerFailed") {
+    window.ccb.answerFailed({ botID: message.botID, messageID: message.messageID, words: message.words });
   } else if (message.botling === "componentTokens") {
     setComponentTokens(message.tokens);
   } else if (message.botling === "plugins") {

@@ -90,6 +90,8 @@ export type ShellMessage =
   | { botling: "stateDelta"; avatarSources?: string[]; botID: string; baseRevision: number; revision: number; patch: StatePatch; extras: FrameExtras; traceId?: string; switchTrace?: SwitchTrace }
   /** The composer's Both/Claude/Codex pick was saved (`ccb.answerWithSaved`). */
   | { botling: "answerWithSaved"; botID: string; requestID: number; chosen: string }
+  /** A pick or typed answer on this card did not land: the page opens it again and gives the typed words back. */
+  | { botling: "answerFailed"; botID: string; messageID: string; words: string[] }
   /** Where a component frame's page is served (null: refused). */
   | { botling: "page"; id: number; url: string | null }
   /** The component tokens plugins set (`contributes.componentTokens`), the whole set: every component frame takes them, live (Web/src/component-tokens.ts). */

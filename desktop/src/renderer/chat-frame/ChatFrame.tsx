@@ -2,7 +2,7 @@ import { isChatDiagramId } from "../../contract/chat-diagram";
 import { HTML_PARTS_LIMIT, HTML_RENDER_ID, isPassingError, type HtmlSplit } from "../../contract/html-render";
 import { forwardChatDiagram } from "./diagram-transport";
 // The reused chat page in a frame: the app page's side of it (moved out of App.tsx; the lines below are unchanged).
-import { chatAnswerCommand, sendChatAnswer } from "./card-answer";
+import { chatAnswerCommand, deliverCardAnswer, sendChatAnswer, typedWords } from "./card-answer";
 import { composerBarMessage } from "../ComposerBar";
 import { inputTrace } from "../input-trace";
 import { ReportViewer } from "../ReportViewer";
@@ -435,10 +435,8 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "choose": {
           if (!chat || typeof action.messageID !== "string" || typeof action.index !== "number") return;
           const notes = typeof action.text === "string" && action.text.trim() ? { text: action.text } : {};
-          // A card gone by the time the pick arrives (answered in another window, or closed when its wait ended) was already
-          // answered: nothing to tell you, its row leaves the chat on its own.
-          void client.request({ type: "chat.choose", botId: chat.botId, messageId: action.messageID, index: action.index, ...notes })
-            .catch((failure) => { if (!(failure instanceof RequestFailed && failure.error.code === "not_found")) onError(failure); });
+          const command = { type: "chat.choose" as const, botId: chat.botId, messageId: action.messageID, index: action.index, ...notes };
+          deliverCardAnswer(command, { client, onError, onLost: () => postToChat({ botling: "answerFailed", botID: command.botId, messageID: command.messageId, words: typedWords(command) }) });
           return;
         }
         case "ignoreQuestion":
@@ -447,7 +445,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "answer": {
           // The card answer (a tool approval is one): sent only while the chat plugin is the code the build shipped (card-answer.ts, Q-M7-C5).
           const command = chatAnswerCommand(action, chat?.botId);
-          if (command) sendChatAnswer(command, { client, onError });
+          if (command) sendChatAnswer(command, { client, onError, onLost: () => postToChat({ botling: "answerFailed", botID: command.botId, messageID: command.messageId, words: typedWords(command) }) });
           return;
         }
         case "setReaction": {

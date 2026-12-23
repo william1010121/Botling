@@ -5,7 +5,9 @@
 //   2.x messageId), `rev` = the seq of the entry that last changed it, `state` "open" while it can be answered and
 //   "closed" after (picked, answered, ignored, or waiting for a called-in bot). The §11.5 basis checks
 //   (src/server/slots/basis.ts) read it: an answer to a closed card, or to a newer revision than the front end showed,
-//   is refused with `changed`. A removed line takes its card with it.
+//   is refused with `changed`. A removed line takes its card with it. The revision compared is `decisionRev`: a reply's
+//   line is patched every few seconds while its workers run (step counts, background tasks), which moves `rev` but
+//   nothing the user decides on.
 // The bot row (`bots`) and `lists` are written by their own owners (src/server/effects, src/server/botstore).
 import { canonicalJson, interruptedLine, type Entry } from "../../protocol";
 import type { MessageView } from "../../contract";
@@ -21,6 +23,34 @@ export function isOpenCard(message: MessageView): boolean {
   return isCard(message) && message.chosen == null && message.answer == null && message.ignoredAt == null && !message.queued;
 }
 
+/**
+ * The parts of a line that only report on it. Everything else counts as what the user decides on, a field added later
+ * too (fail closed).
+ */
+const DISPLAY_ONLY: ReadonlySet<string> = new Set<keyof MessageView>([
+  "state", "steps", "backgroundTasks", "workerCards", "reactions", "seenBy", "previews", "chartOverlay", "specs",
+]);
+/** The same inside a component (`displays`): how its command's last run went. Its command, folder, Detail and data count. */
+const RUN_STATE: ReadonlySet<string> = new Set(["status", "error", "ranAt"]);
+
+const without = (value: object, drop: ReadonlySet<string>) => Object.fromEntries(Object.entries(value).filter(([key]) => !drop.has(key)));
+
+function decisionKey(message: MessageView): string {
+  const kept = without(message, DISPLAY_ONLY) as Partial<MessageView>;
+  if (kept.displays) kept.displays = kept.displays.map((display) => without(display, RUN_STATE) as typeof display);
+  return canonicalJson(kept);
+}
+
+/** Writes the card row of `line` as of entry `seq`. A row without a `decisionRev` yet keeps its `rev` as that. */
+function writeCard(db: Db, botId: string, line: MessageView, seq: number): void {
+  const old = db.prepare("SELECT rev, decisionRev, body FROM cards WHERE botId = ? AND cardId = ?").get(botId, line.id);
+  const same = !!old && decisionKey(JSON.parse(String(old.body)) as MessageView) === decisionKey(line);
+  db.prepare(
+    "INSERT INTO cards (botId, cardId, rev, decisionRev, state, body) VALUES (?, ?, ?, ?, ?, ?) " +
+    "ON CONFLICT (botId, cardId) DO UPDATE SET rev = excluded.rev, decisionRev = excluded.decisionRev, state = excluded.state, body = excluded.body",
+  ).run(botId, line.id, seq, same ? Number(old.decisionRev ?? old.rev) : seq, isOpenCard(line) ? "open" : "closed", canonicalJson(line));
+}
+
 export function applyReadModel(db: Db, entry: Entry): void {
   const body = entry.body as { botId?: string; message?: MessageView; messageId?: string };
   switch (entry.kind) {
@@ -32,10 +62,7 @@ export function applyReadModel(db: Db, entry: Entry): void {
         "ON CONFLICT (botId, msgId) DO UPDATE SET rev = excluded.rev, body = excluded.body",
       ).run(body.botId!, message.id, entry.seq, entry.seq, canonicalJson(message));
       if (isCard(message)) {
-        db.prepare(
-          "INSERT INTO cards (botId, cardId, rev, state, body) VALUES (?, ?, ?, ?, ?) " +
-          "ON CONFLICT (botId, cardId) DO UPDATE SET rev = excluded.rev, state = excluded.state, body = excluded.body",
-        ).run(body.botId!, message.id, entry.seq, isOpenCard(message) ? "open" : "closed", canonicalJson(message));
+        writeCard(db, body.botId!, message, entry.seq);
       } else {
         db.prepare("DELETE FROM cards WHERE botId = ? AND cardId = ?").run(body.botId!, message.id);
       }
@@ -50,7 +77,7 @@ export function applyReadModel(db: Db, entry: Entry): void {
       if (!row) return;
       const line = interruptedLine(JSON.parse(String(row.body)) as MessageView, interrupted, { id: interrupted.messageId, time: "" });
       db.prepare("UPDATE messages SET rev = ?, body = ? WHERE botId = ? AND msgId = ?").run(entry.seq, canonicalJson(line), interrupted.botId, interrupted.messageId);
-      if (isCard(line)) db.prepare("UPDATE cards SET rev = ?, state = ?, body = ? WHERE botId = ? AND cardId = ?").run(entry.seq, isOpenCard(line) ? "open" : "closed", canonicalJson(line), interrupted.botId, interrupted.messageId);
+      if (isCard(line)) writeCard(db, interrupted.botId, line, entry.seq);
       return;
     }
     case "message.removed":

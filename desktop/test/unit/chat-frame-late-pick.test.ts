@@ -57,13 +57,14 @@ async function mount(code: "not_found" | "internal") {
   const onError = vi.fn();
   await act(async () => root.render(createElement(ChatFrame, { client, store, onError, onSent() {}, onAsk() {} })));
   const frame = host.querySelector("iframe")!.contentWindow!;
-  vi.spyOn(frame, "postMessage").mockImplementation(() => {});
+  const posted = vi.spyOn(frame, "postMessage").mockImplementation(() => {});
   const deliver = (data: FrameMessage) => window.dispatchEvent(new MessageEvent("message", { source: frame, origin: CHAT_ORIGIN, data }));
   const pick = () => act(async () => {
     deliver({ botling: "action", action: { type: "choose", messageID: "hold-card", index: 1 } });
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
   });
-  return { onError, chosen, pick, unmount: () => act(async () => root.unmount()) };
+  const lost = () => posted.mock.calls.map(([message]) => message as { botling?: string }).filter((message) => message.botling === "answerFailed");
+  return { onError, chosen, pick, lost, unmount: () => act(async () => root.unmount()) };
 }
 
 it("a pick on a card that is already gone shows no error", async () => {
@@ -82,5 +83,6 @@ it("any other failure of a pick is still shown", async () => {
     expect(view.chosen).toHaveLength(1);
     expect(view.onError).toHaveBeenCalledOnce();
     expect(view.onError.mock.calls[0]![0]).toBeInstanceOf(RequestFailed);
+    expect(view.lost()).toEqual([{ botling: "answerFailed", botID: bot.id, messageID: "hold-card", words: [] }]);
   } finally { await view.unmount(); }
 });

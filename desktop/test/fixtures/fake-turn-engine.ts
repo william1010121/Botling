@@ -96,6 +96,11 @@ export class FakeTurnEngine implements TurnEngine {
     });
   }
 
+  /** The core changing a line of its own accord (a worker's step count, a changed question). */
+  patchLine(id: string, change: Partial<MessageView>): void {
+    this.updateLine(id, change);
+  }
+
   private updateLine(id: string, change: Partial<MessageView>): MessageView {
     const line = this.lines.get(id);
     if (!line) throw new ContractError("not_found", "No such line.");
