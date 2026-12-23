@@ -535,9 +535,13 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   centred, faint frame, not a bubble; only a `Note from worker "…"` longer than 240 characters or 3 lines is folded to
   its title and first line (160 characters), the whole note behind a show/hide toggle kept across redraws; a `Question
   from worker` and short notes are shown whole.
-- Read on the phone: with the open chat's newest line on screen (within 48 px of its end), the page in front, the host
-  live and saying `reads`, and the lines read from the host (not a kept copy, and no older than the list that brought
-  the count), and no file preview over it, a bot with an unread count is marked read (`chat.markRead`). The count goes at once and comes back if the
+- Read on the phone: with the page in front, the host live and saying `reads`, the lines read from the host (not a kept
+  copy, and no older than the list that brought the count) and no file preview or settings over them, a bot with an
+  unread count is marked read (`chat.markRead`) when the chat's newest line either was there when the chat was opened
+  (the first read asked since; wherever the chat is scrolled, as the computer marks a chat it shows; a reply still being
+  written then no longer counts as that line once it finishes) or is on screen (within 48 px of the end). A line that arrives later while the chat is read further up stays unread until its end is
+  reached; the mark clears the whole count, so what waited at the opening stays counted with it if the first read did
+  not get there before. The count goes at once and comes back if the
   host refuses (asked again once a newer line shows, the chat is reopened or the page resumes); offline nothing is
   queued. Lines that arrive while the chat is read at its end are marked the same way.
 - A chart that grows above the lines in view does not push them where the browser has no scroll anchoring (iOS).

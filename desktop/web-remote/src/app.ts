@@ -314,6 +314,9 @@ const ENGINES: Record<string, { name: string; color: string; d: string; circle?:
   agy: { name: "Antigravity", color: "#8B7CF6", d: "M8 2.2 13.8 13H2.2Z" },
 };
 
+/** A line as `ReadMarks` knows it at a chat's opening: a reply still being written then is not the finished one. */
+const asOpened = (line: RemoteLine | undefined): string | undefined => line?.state === "streaming" ? `${line.id} streaming` : line?.id;
+
 export class RemoteApp {
   readonly hosts = new Map<string, HostState>();
   hostId: string | null = null;
@@ -800,16 +803,18 @@ export class RemoteApp {
   }
 
   /**
-   * Tells the host the open chat was read, when it has an unread count and its newest line is on screen: the chat shown,
-   * the page in front, the host live and able to take it, the chat's lines from the host (not a kept copy), its end
-   * reached. The count goes at once and comes back if the host refuses.
+   * Tells the host the open chat was read, when it has an unread count and its newest line was seen: the chat shown,
+   * the page in front, the host live and able to take it, the chat's lines from the host (not a kept copy), and either
+   * its end reached or the newest line there since the chat was opened (wherever it is scrolled: opening it is reading
+   * what waited, as on the computer). The count goes at once and comes back if the host refuses.
    */
   private syncRead(): void {
     const host = this.current, botId = this.botId;
     if (!host || !botId || host.state !== "live" || !host.conn.reads || host.stored || !this.visible() || this.files.open || this.settings.open || this.botPage.open || this.widgets.open) return;
     const key = `${host.pairing.hostId}/${botId}`;
-    const newest = this.chat?.botId === botId ? this.chat.lines.at(-1)?.id : undefined;
-    if (newest === undefined || this.shownChat !== key || this.stored.has(key) || !this.nearBottom()) return;
+    const last = this.chat?.botId === botId ? this.chat.lines.at(-1) : undefined;
+    const newest = last?.id;
+    if (newest === undefined || this.shownChat !== key || this.stored.has(key) || !(this.nearBottom() || this.marks.atOpening(key, asOpened(last)!))) return;
     const next = this.marks.seen(key, newest, host.listAsked);
     if (next === "read") void this.readChat();
     if (next !== "send") return;
@@ -1009,6 +1014,7 @@ export class RemoteApp {
           this.keepChat(key, this.merged(this.chats.get(key), { ...read.result, lines }));
           this.readAt.set(key, this.now());
           this.marks.chatRead(key, state.at);
+          this.marks.fresh(key, seq, asOpened(this.chats.get(key)!.lines.at(-1)));
           if (this.awaited?.key === key && replied(this.chats.get(key)!, this.awaited.reply)) this.awaited = null;
           this.stored.delete(key);
           this.deps.offline?.chat(host.pairing, this.chats.get(key)!, state.at);
@@ -1146,6 +1152,7 @@ export class RemoteApp {
     if (!this.wide()) this.history.opened();
     this.botId = botId;
     this.marks.retry(`${this.hostId}/${botId}`);
+    this.marks.opened(`${this.hostId}/${botId}`, this.readSeq);
     // The lines last seen show at once; a jump to a question not among them waits for a fresh read, unless the host is
     // not live: no read will bring it, so what was seen shows.
     const seen = this.hostId ? this.chats.get(`${this.hostId}/${botId}`) : undefined;
