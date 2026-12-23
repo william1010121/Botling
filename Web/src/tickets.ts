@@ -16,13 +16,15 @@ function configure(botID: string, change: ModelChange, failed: (reason: string) 
 
 /** The switch like the visual-replies one, and where the next message is expected to go (one press to change). */
 export class TicketControls {
-  readonly button = iconButton("ticket", "", undefined, "graphic-mode ticket-mode");
+  readonly button = iconButton("ticket", "");
   readonly target = el("select", "ticket-target");
   private botID = "";
   private on = false;
   private drawn = "";
 
   constructor() {
+    // The visual-replies switch's look (composer-submit.ts), not the plain icon button's.
+    this.button.className = "graphic-mode ticket-mode";
     this.button.append(el("span", "graphic-switch"));
     this.button.hidden = this.target.hidden = true;
     this.button.addEventListener("click", () => configure(this.botID, { ticketMode: !this.on }, reason => { this.button.title = t("tickets.failed", { error: reason }); }));
