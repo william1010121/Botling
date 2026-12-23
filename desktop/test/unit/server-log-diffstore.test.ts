@@ -13,7 +13,7 @@ import { EventTap } from "../../src/server/effects/tap";
 import {
   appendEntries, ensureStream, evictEntries, hashEntry, LogHub, readEntries, readStream, sameAsStored, verifyStream,
 } from "../../src/server/log";
-import { CURRENT_STATE_SQL, LOAD_CHAIN_SQL, MAX_DIFFS_PER_BASE, REBASE_UPDATE_SQL } from "../../src/server/log/log-store";
+import { CURRENT_STATE_SQL, LOAD_CHAIN_SQL, MAX_DIFFS_PER_BASE, PREV_OKEY_SQL, REBASE_UPDATE_SQL } from "../../src/server/log/log-store";
 import { migrate, MIGRATIONS, type Db } from "../../src/server/store";
 import { openDb } from "../../src/server/store/sqlite";
 import { FakeFe, quickStore, type QuickStore } from "./server-log-helpers";
@@ -166,6 +166,32 @@ describe("snapshot entries stored as diffs", () => {
     const rows = raw(store.db, A);
     expect(rows.at(-1)!.base).toBe(baseBefore); // it hung on the same baseline: the chain was rebuilt from the rows
     expect(readAll(store.db, A).unreadable).toBeUndefined();
+    expect(verifyStream(store.db, A)).toMatchObject({ ok: true });
+  });
+  it("incremental reads use the reader cache without disturbing the writer cache on the same db, and skipSame skips identical redraws", async () => {
+    const store = await setup(A);
+    const sent: Entry[] = [];
+    await store.submit((db) => {
+      for (let i = 0; i < 10; i++) sent.push(...appendEntries(db, A, [upd("m1", `step ${i} ` + "w".repeat(i + 1))]));
+      // skipSame omits an identical body without advancing head.
+      expect(appendEntries(db, A, [upd("m1", `step 9 ` + "w".repeat(10))], { skipSame: true })).toEqual([]);
+    });
+    const reader = store.openReader();
+    try {
+      for (let i = 0; i < sent.length; i++) {
+        const page = readEntries(reader, A, i + 1, { maxEntries: 1, maxBytes: 1e12 });
+        expect(page.unreadable).toBeUndefined();
+        expect(page.entries).toEqual([sent[i]]);
+      }
+    } finally { reader.close(); }
+    // Reading an older slice on the writer's own db must not poison the writer's newest-state cache.
+    expect(readEntries(store.db, A, 1, { maxEntries: 2, maxBytes: 1e12 }).entries).toHaveLength(2);
+    await store.submit((db) => {
+      sent.push(...appendEntries(db, A, [upd("m1", "step 10 after mid-read")]));
+    });
+    const all = readAll(store.db, A);
+    expect(all.unreadable).toBeUndefined();
+    expect(all.entries).toEqual(sent);
     expect(verifyStream(store.db, A)).toMatchObject({ ok: true });
   });
 });
@@ -321,7 +347,7 @@ describe("object-key lookups stay on the partial index", () => {
   // `WHERE stream = ? AND okey = ?` and reads every row of the stream (each with its huge body), which hung botlingd's start
   // for minutes on a 93k-row stream. `INDEXED BY entries_by_okey` pins the partial index.
   const PARAMS: Record<string, unknown[]> = {
-    current: [A, "m:x"], chain: [A, "m:x", 1, 100], rebase: [5, A, "m:x", 1, 1],
+    current: [A, "m:x"], prev: [A, "m:x", 100], chain: [A, "m:x", 1, 100], rebase: [5, A, "m:x", 1, 1],
   };
   it("currentState, loadChain and the rebase update use entries_by_okey on a stream whose rows all have okey NULL", () => {
     const dir = mkdtempSync(join(tmpdir(), "botling-okey-plan-"));
@@ -337,7 +363,7 @@ describe("object-key lookups stay on the partial index", () => {
       db.exec("COMMIT");
       expect(db.prepare("SELECT count(*) AS n FROM entries WHERE stream = ? AND okey IS NULL").get(A)!.n).toBe(400);
       const plans: [string, string, unknown[]][] = [
-        ["currentState", CURRENT_STATE_SQL, PARAMS.current], ["loadChain", LOAD_CHAIN_SQL, PARAMS.chain], ["rebase update", REBASE_UPDATE_SQL, PARAMS.rebase],
+        ["currentState", CURRENT_STATE_SQL, PARAMS.current], ["prevOkey", PREV_OKEY_SQL, PARAMS.prev], ["loadChain", LOAD_CHAIN_SQL, PARAMS.chain], ["rebase update", REBASE_UPDATE_SQL, PARAMS.rebase],
       ];
       for (const [name, sql, params] of plans) {
         const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params as never[]).map((r) => String(r.detail)).join("\n");

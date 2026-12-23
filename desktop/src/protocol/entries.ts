@@ -125,17 +125,40 @@ export function entryCursor(entry: Pick<Entry, "logId" | "seq">): Cursor {
  * (§8.1) and command hashes (§11.1) are taken over this text, on the server and on every front end alike.
  */
 export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value === "boolean" || typeof value === "string") return JSON.stringify(value);
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new TypeError("canonicalJson: a number must be finite");
-    return JSON.stringify(value);
+  if (value === null) return "null";
+  const type = typeof value;
+  if (type === "string") return JSON.stringify(value);
+  if (type === "boolean") return value ? "true" : "false";
+  if (type === "number") {
+    if (!Number.isFinite(value as number)) throw new TypeError("canonicalJson: a number must be finite");
+    return String(value);
   }
-  if (Array.isArray(value)) return `[${value.map((item) => (item === undefined ? "null" : canonicalJson(item))).join(",")}]`;
-  if (typeof value === "object") {
-    const keys = Object.keys(value as object).filter((key) => (value as Record<string, unknown>)[key] !== undefined).sort();
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`).join(",")}}`;
+  if (Array.isArray(value)) {
+    let out = "[";
+    for (let i = 0; i < value.length; i += 1) {
+      if (i > 0) out += ",";
+      const item = value[i];
+      out += item === undefined ? "null" : canonicalJson(item);
+    }
+    return out + "]";
   }
-  throw new TypeError(`canonicalJson: cannot encode a ${typeof value}`);
+  if (type === "object") {
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj);
+    if (keys.length > 1) keys.sort();
+    let out = "{";
+    let first = true;
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i]!;
+      const member = obj[key];
+      if (member === undefined) continue;
+      if (!first) out += ",";
+      first = false;
+      out += JSON.stringify(key) + ":" + canonicalJson(member);
+    }
+    return out + "}";
+  }
+  throw new TypeError(`canonicalJson: cannot encode a ${type}`);
 }
 
 /** The text an entry's hash is taken over: the previous hash, a newline, the canonical entry without `hash`. */

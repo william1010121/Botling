@@ -13,7 +13,6 @@
 // Steps (`turn.steps`, a line's `steps`, a sub-agent's `steps`) are cut from the oldest end: the newest steps are what a reader
 // needs. A `subagent.updated` is never dropped whole (a dropped one froze the rail row until a resync, 440 times in one run).
 // `components.updated` loses its biggest templates first when the record is over a frame.
-import { canonicalJson } from "../../protocol";
 import { ENTRY_BYTES_LIMIT } from "../log";
 
 /** Room for the entry's own fields around its body (stream, logId, seq, hlc, slot, hash, kind). */
@@ -32,7 +31,8 @@ export interface Fitted {
   dropped: boolean;
 }
 
-const bytes = (value: unknown) => Buffer.byteLength(canonicalJson(value));
+// Sorting object keys never changes UTF-8 byte length; V8 native JSON.stringify matches canonicalJson's exact byte count.
+const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 /** The longest prefix of `text` whose UTF-8 size is at most `budget` bytes, never splitting a surrogate pair. */
 export function prefixWithin(text: string, budget: number): string {
@@ -69,26 +69,33 @@ function cutText(whole: Record<string, unknown>, holder: Record<string, unknown>
  * measured once and the kept run is found by one walk from the newest end, so a body with hundreds of steps is not
  * serialised again for every try (the check at the end is the only whole-body measure, and it normally passes at once).
  */
-function cutSteps(whole: Record<string, unknown>, holder: Record<string, unknown>, limit: number): void {
+/**
+ * Walks backwards from the newest step so discarded older steps are never serialized. Returns true if all steps fit.
+ */
+function cutSteps(whole: Record<string, unknown>, holder: Record<string, unknown>, limit: number): boolean {
   const steps = holder.steps;
-  if (!Array.isArray(steps) || !steps.length) return;
-  const sizes = steps.map((step) => bytes(step));
-  // What the body costs with no step: the whole minus every step and the commas between them.
-  const rest = bytes(whole) - sizes.reduce((sum, size) => sum + size, 0) - (steps.length - 1);
+  if (!Array.isArray(steps) || !steps.length) return bytes(whole) <= limit;
+  holder.steps = [];
+  const rest = bytes(whole);
   let start = steps.length;
   let used = rest;
   while (start > 0) {
-    const next = used + sizes[start - 1] + (start < steps.length ? 1 : 0);
+    const next = used + bytes(steps[start - 1]) + (start < steps.length ? 1 : 0);
     if (next > limit) break;
     used = next;
     start -= 1;
   }
+  if (start === 0 && used <= limit) {
+    holder.steps = steps;
+    return true;
+  }
   holder.steps = steps.slice(start);
-  // The sum is exact for canonical JSON; should it ever be off, step the start forward until the real size fits.
+  // Should byte sums ever differ, step forward until the real size fits.
   while (start < steps.length && bytes(whole) > limit) {
     start += 1;
     holder.steps = steps.slice(start);
   }
+  return false;
 }
 
 /**
@@ -125,13 +132,28 @@ function cutComponents(whole: Record<string, unknown>, limit: number): void {
  * `turn.interrupted`) cut it; kinds with steps drop the oldest. Bodies that already fit come back unchanged (same object).
  */
 export function fitBody(kind: string, body: Record<string, unknown>, limit = BODY_BYTES_LIMIT): Fitted {
+  // Fast path for step-heavy updates: walk newest steps first without serializing or cloning discarded history.
+  if (kind === "subagent.updated" && body.subagent && typeof body.subagent === "object" && Array.isArray((body.subagent as Record<string, unknown>).steps) && ((body.subagent as Record<string, unknown>).steps as unknown[]).length > 0) {
+    const subagent = { ...(body.subagent as Record<string, unknown>) };
+    const copy: Record<string, unknown> = { ...body, subagent };
+    if (cutSteps(copy, subagent, limit)) return { body, full: null, dropped: false };
+    const size = (key: string) => (typeof subagent[key] === "string" ? Buffer.byteLength(subagent[key] as string) : 0);
+    for (const key of size("result") >= size("prompt") ? ["result", "prompt"] : ["prompt", "result"]) cutText(copy, subagent, key, limit);
+    return { body: copy, full: null, dropped: bytes(copy) > limit };
+  }
+  if (kind === "turn.steps" && Array.isArray(body.steps) && body.steps.length > 0) {
+    const copy: Record<string, unknown> = { ...body };
+    if (cutSteps(copy, copy, limit)) return { body, full: null, dropped: false };
+    return { body: copy, full: null, dropped: bytes(copy) > limit };
+  }
   if (bytes(body) <= limit) return { body, full: null, dropped: false };
-  const copy = structuredClone(body);
+  let copy: Record<string, unknown>;
   let full: string | null = null;
   switch (kind) {
     case "message.added":
     case "message.updated": {
-      const message = copy.message as Record<string, unknown> | undefined;
+      const message = body.message && typeof body.message === "object" ? { ...(body.message as Record<string, unknown>) } : undefined;
+      copy = message ? { ...body, message } : { ...body };
       if (message) {
         cutSteps(copy, message, limit);
         full = cutText(copy, message, "text", limit);
@@ -140,26 +162,29 @@ export function fitBody(kind: string, body: Record<string, unknown>, limit = BOD
     }
     case "turn.finished":
     case "turn.interrupted":
+      copy = { ...body };
       full = cutText(copy, copy, "text", limit);
       break;
     case "turn.steps":
+      copy = { ...body };
       cutSteps(copy, copy, limit);
       break;
     case "subagent.updated": {
-      // A sub-agent's view holds up to 500 steps of 10 KB output each: the oldest steps go, as in a turn's steps.
-      const subagent = copy.subagent as Record<string, unknown> | undefined;
+      const subagent = body.subagent && typeof body.subagent === "object" ? { ...(body.subagent as Record<string, unknown>) } : undefined;
+      copy = subagent ? { ...body, subagent } : { ...body };
       if (subagent) {
         cutSteps(copy, subagent, limit);
-        // The longer text is cut first: a short result must not be cut because the prompt is the one that is too long.
         const size = (key: string) => (typeof subagent[key] === "string" ? Buffer.byteLength(subagent[key] as string) : 0);
         for (const key of size("result") >= size("prompt") ? ["result", "prompt"] : ["prompt", "result"]) cutText(copy, subagent, key, limit);
       }
       break;
     }
     case "components.updated":
+      copy = { ...body };
       cutComponents(copy, limit);
       break;
     default:
+      copy = structuredClone(body);
       break;
   }
   return { body: copy, full, dropped: bytes(copy) > limit };

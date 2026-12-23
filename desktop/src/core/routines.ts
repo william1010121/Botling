@@ -532,25 +532,32 @@ export class ScheduledRoutineStore {
     return new RoutineFile(join(dirname(this.file), "routines.cron"));
   }
 
+  /** Reads and validates scheduled-routines.json without taking a write lock (writes use writeFileAtomic). */
+  private readDocument(): { version: number; routines: ScheduledRoutine[] } {
+    let rawText: string;
+    try {
+      rawText = readFileSync(this.file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, routines: [] };
+      throw new RoutineError(`Cannot read routine state. Preserve scheduled-routines.json and check its data/storage before retrying: ${(error as Error).message}`);
+    }
+    let value: any;
+    try { value = JSON.parse(rawText); } catch (error) {
+      throw new RoutineError(`Cannot read routine state. Preserve scheduled-routines.json and check its data/storage before retrying: ${(error as Error).message}`);
+    }
+    if (!value || typeof value !== "object" || !Array.isArray(value.routines)) throw new RoutineError("Invalid routine state. Preserve scheduled-routines.json for recovery; no schedules were changed or dispatched.");
+    if (value.version !== 1) throw new RoutineError("Unsupported routine state version. Update Botling before changing schedules.");
+    const routines = value.routines as unknown[];
+    if (!routines.every(valid) || new Set(routines.map((job) => job.id)).size !== routines.length || new Set(routines.map((job) => job.requestID)).size !== routines.length) {
+      throw new RoutineError("Invalid routine state. Preserve scheduled-routines.json for recovery; no schedules were changed or dispatched.");
+    }
+    return { version: 1, routines: routines.map((job) => ({ ...job })) };
+  }
+
   private transaction<T>(body: (jobs: ScheduledRoutine[]) => T): T {
     mkdirSync(dirname(this.file), { recursive: true });
     return withFileLock(`${this.file}.botling2`, () => {
-      let document: { version: number; routines: ScheduledRoutine[] };
-      if (existsSync(this.file)) {
-        let value: any;
-        try { value = JSON.parse(readFileSync(this.file, "utf8")); } catch (error) {
-          throw new RoutineError(`Cannot read routine state. Preserve scheduled-routines.json and check its data/storage before retrying: ${(error as Error).message}`);
-        }
-        if (!value || typeof value !== "object" || !Array.isArray(value.routines)) throw new RoutineError("Invalid routine state. Preserve scheduled-routines.json for recovery; no schedules were changed or dispatched.");
-        if (value.version !== 1) throw new RoutineError("Unsupported routine state version. Update Botling before changing schedules.");
-        const routines = value.routines as unknown[];
-        if (!routines.every(valid) || new Set(routines.map((job) => job.id)).size !== routines.length || new Set(routines.map((job) => job.requestID)).size !== routines.length) {
-          throw new RoutineError("Invalid routine state. Preserve scheduled-routines.json for recovery; no schedules were changed or dispatched.");
-        }
-        document = { version: 1, routines: routines.map((job) => ({ ...job })) };
-      } else {
-        document = { version: 1, routines: [] };
-      }
+      const document = this.readDocument();
       const before = encode(document);
       const result = body(document.routines);
       const after = encode(document);
@@ -560,7 +567,7 @@ export class ScheduledRoutineStore {
   }
 
   load(): ScheduledRoutine[] {
-    return this.transaction((jobs) => jobs.map((job) => ({ ...job })));
+    return this.readDocument().routines;
   }
 
   /** Persistence precedes dispatch: a crash after this leaves `claimed`, never a retry. */

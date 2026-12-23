@@ -104,12 +104,16 @@ class BotState {
   readonly inflight = new Set<Promise<unknown>>();
 }
 
+/** Which exported 2.x file a bot-store commit can affect (null: non-exported parts like bot.json, head.json, substeps). */
+export type CommittedPart = "chat.json" | "pins.json" | "subagents.json" | "specs.json" | "tasks.json" | null;
+
 export interface DbBotStoresOptions {
   /**
    * Called after a write of bot `botId` committed (exports, src/server/exports, schedule their files from it). Never
    * called for a write that failed. An observer that throws does not change the write's outcome.
+   * `part` names which exported file the write touched, or null when only non-exported rows changed.
    */
-  onCommitted?: (botId: string, directory: string) => void;
+  onCommitted?: (botId: string, directory: string, part?: CommittedPart) => void;
   onRetireExports?: (directory: string) => void;
 }
 
@@ -140,14 +144,14 @@ export class DbBotStores {
   }
 
   /** @internal Submits one synchronous command for `state`'s bot. Throws the bot's earlier failure, if any. */
-  write(state: BotState, command: Command<void>, settled?: (ok: boolean) => void, label?: WriterLabel): void {
+  write(state: BotState, command: Command<void>, settled?: (ok: boolean) => void, label?: WriterLabel, part: CommittedPart = null): void {
     if (state.failure) throw state.failure;
     if (this.closed) throw new Error("bot stores are closed");
     const promise = this.backend.submit(command, label).then(
       () => {
         state.inflight.delete(promise);
         settled?.(true);
-        try { this.options.onCommitted?.(state.botId, state.directory); } catch { /* an observer never fails a write */ }
+        try { this.options.onCommitted?.(state.botId, state.directory, part); } catch { /* an observer never fails a write */ }
       },
       (error) => { state.failure ??= error; state.inflight.delete(promise); settled?.(false); },
     );
@@ -275,7 +279,7 @@ export class DbBotStore implements BotStore {
       const put = db.prepare(SQL.putRow), drop = db.prepare(SQL.dropRow);
       for (const key of drops) drop.run(stream, key);
       for (const [key, rev, body] of bodies) put.run(stream, key, rev, body);
-    }, undefined, "botstore:save");
+    }, undefined, "botstore:save", "chat.json");
     this.state.messages = next;
     this.state.maxSeq = maxSeq;
   }
@@ -341,7 +345,8 @@ export class DbBotStore implements BotStore {
     if (this.state.failure) throw this.state.failure;
     if (this.state.lists.get(name) === text) return;
     const botId = this.botId;
-    this.host.write(this.state, (db) => { db.prepare(SQL.putList).run(botId, name, text); });
+    const part: CommittedPart = name === "pins.json" || name === "specs.json" || name === "tasks.json" ? name : null;
+    this.host.write(this.state, (db) => { db.prepare(SQL.putList).run(botId, name, text); }, undefined, undefined, part);
     this.state.lists.set(name, text);
   }
 
@@ -474,7 +479,7 @@ export class DbBotStore implements BotStore {
       for (const id of removed) { drop.run(stream, id); dropSteps.run(stepsStream(botId, id)); }
       for (const [id, row] of puts) put.run(stream, id, row.rev, row.body);
       if (orderChanged) db.prepare(SQL.putList).run(botId, SUBAGENTS_ORDER, orderText);
-    });
+    }, undefined, undefined, "subagents.json");
     this.state.order = order;
     if (orderChanged) this.state.lists.set(SUBAGENTS_ORDER, orderText);
   }
@@ -538,11 +543,20 @@ export interface CommittedBot {
  * Reads bot `botId`'s committed parts from `db` (a read connection, never the writer's) in one read transaction, so
  * they are one snapshot. What nothing has committed yet is not here: unlike the stores' caches, this is server.db.
  */
-export function readCommittedBot(db: Db, botId: string): CommittedBot {
+/**
+ * Reads bot `botId`'s committed parts from `db` in one read transaction. When `files` is given, only the named
+ * parts are queried and parsed (untouched parts return null and are skipped by the caller, CS-19).
+ */
+export function readCommittedBot(db: Db, botId: string, files?: ReadonlySet<string>): CommittedBot {
+  const want = (name: string) => !files || files.has(name);
   db.exec("BEGIN");
   try {
-    const chatRows = db.prepare(SQL.rows).all(chatStream(botId)).map((row) => parse(`server.db chat line ${String(row.key)} of ${botId}`, String(row.body)) as { seq: number; record: unknown });
-    chatRows.sort((a, b) => a.seq - b.seq);
+    let chat: unknown[] | null = null;
+    if (want("chat.json")) {
+      const chatRows = db.prepare(SQL.rows).all(chatStream(botId)).map((row) => parse(`server.db chat line ${String(row.key)} of ${botId}`, String(row.body)) as { seq: number; record: unknown });
+      chatRows.sort((a, b) => a.seq - b.seq);
+      if (chatRows.length) chat = chatRows.map((row) => row.record);
+    }
     const listText = (name: string) => { const row = db.prepare(SQL.list).get(botId, name); return typeof row?.body === "string" ? row.body : null; };
     const list = (name: string): unknown[] | null => {
       const text = listText(name);
@@ -550,15 +564,22 @@ export function readCommittedBot(db: Db, botId: string): CommittedBot {
       const value = parse(`server.db list ${name} of ${botId}`, text);
       return Array.isArray(value) ? value : [];
     };
-    const index = new Map<string, string>();
-    for (const row of db.prepare(SQL.rows).all(subagentsStream(botId))) index.set(String(row.key), String(row.body));
-    const order = list(SUBAGENTS_ORDER);
-    const subagents = order === null && !index.size ? null
-      : (order ?? []).map(String).filter((id) => index.has(id)).map((id) => parse(`server.db subagent ${id} of ${botId}`, index.get(id)!));
+    let subagents: unknown[] | null = null;
+    if (want("subagents.json")) {
+      const index = new Map<string, string>();
+      for (const row of db.prepare(SQL.rows).all(subagentsStream(botId))) index.set(String(row.key), String(row.body));
+      const order = list(SUBAGENTS_ORDER);
+      subagents = order === null && !index.size ? null
+        : (order ?? []).map(String).filter((id) => index.has(id)).map((id) => parse(`server.db subagent ${id} of ${botId}`, index.get(id)!));
+    }
     return {
-      chat: chatRows.length ? chatRows.map((row) => row.record) : null,
+      chat,
       subagents,
-      lists: { "pins.json": list("pins.json"), "specs.json": list("specs.json"), "tasks.json": list("tasks.json") },
+      lists: {
+        "pins.json": want("pins.json") ? list("pins.json") : null,
+        "specs.json": want("specs.json") ? list("specs.json") : null,
+        "tasks.json": want("tasks.json") ? list("tasks.json") : null,
+      },
     };
   } finally {
     db.exec("COMMIT");

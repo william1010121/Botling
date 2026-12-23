@@ -8,6 +8,18 @@ export function hashEntry(prevHash: string, content: EntryContent | Entry): stri
   return createHash("sha256").update(entryHashInput(prevHash, content), "utf8").digest("hex");
 }
 
+/** Same hash as `hashEntry`, reusing already-encoded canonical JSON of body, hlc and slot (exact alphabetical key order). */
+export function hashEntryJson(
+  prevHash: string,
+  header: Pick<EntryContent, "stream" | "logId" | "seq" | "kind">,
+  bodyJson: string,
+  hlcJson: string,
+  slotJson: string | null,
+): string {
+  const input = `${prevHash}\n{"body":${bodyJson},"hlc":${hlcJson},"kind":${JSON.stringify(header.kind)},"logId":${JSON.stringify(header.logId)},"seq":${header.seq}${slotJson ? `,"slot":${slotJson}` : ""},"stream":${JSON.stringify(header.stream)}}`;
+  return createHash("sha256").update(input, "utf8").digest("hex");
+}
+
 export type ChainCheck = { ok: true; lastHash: string } | { ok: false; seq: number; reason: "hash" | "gap" };
 
 /**
