@@ -32,7 +32,7 @@ function resultOf<T>(answer: CallResult): T {
 describe("remote v1 widgets on a real botlingd", () => {
   it("reads a pin, runs it only once the computer allowed its command, and hears the change", async () => {
     const data = join(root, "data");
-    writeLibrary(join(data, "core"), ["gitlog"]);
+    writeLibrary(data, ["gitlog"]);
     const daemon = new BotlingdProcess(data);
     closers.push(() => daemon.stop("SIGKILL"));
     await daemon.ready();

@@ -44,7 +44,8 @@ function mount(options: { widgets?: boolean; serves?: boolean; nav?: AppDeps["na
       const offset = args.offset as number, half = Math.ceil(whole.length / 2);
       answer = ok({ hash: args.hash, offset, total: whole.length, data: whole.subarray(offset, offset + half).toString("base64") });
     } else if (op === "widgets.refresh") {
-      answer = ok({ state: state.refresh, ids: ["p1"] });
+      // Opening refreshes nothing here; a tap answers with what the test says.
+      answer = ok(args.id ? { state: state.refresh, ids: ["p1"] } : { state: "nothing", ids: [] });
       if (options.hold && args.id) return new Promise<CallResult>((resolve) => { held.push(() => resolve(answer)); });
     }
     return Promise.resolve(answer);
@@ -155,8 +156,10 @@ describe("remote v1 page: pinned widgets", () => {
   });
 
   it("spins while a refresh is out, says what the computer needs, and reads again", async () => {
-    const { card, held, state, ops } = await opened({ hold: true });
+    const { card, held, state, ops, changed } = await opened({ hold: true });
     const refresh = card("p1").querySelector<HTMLButtonElement>(".widget-refresh")!;
+    const note = () => card("p1").querySelector(".widget-note")!.textContent;
+    await until(() => !refresh.disabled);
     state.refresh = "needs_approval";
     refresh.click();
     expect(refresh.disabled).toBe(true);
@@ -166,15 +169,19 @@ describe("remote v1 page: pinned widgets", () => {
     const reads = ops("widgets.read").length;
     held.shift()!();
     await pause();
-    // The answer was made before the state changed: "started", still spinning until the data changes.
-    expect(refresh.classList.contains("spinning")).toBe(true);
-    refresh.disabled = false;
+    expect(note()).toBe("Allow it on the computer first");
+    expect(refresh.disabled).toBe(false);
+    expect(ops("widgets.read").length).toBeGreaterThan(reads);
+    // Started: it spins until what it shows has changed.
+    state.refresh = "started";
     refresh.click();
     held.shift()!();
     await pause();
-    expect(card("p1").querySelector(".widget-note")!.textContent).toBe("Allow it on the computer first");
-    expect(refresh.disabled).toBe(false);
-    expect(ops("widgets.read").length).toBeGreaterThan(reads);
+    expect(refresh.classList.contains("spinning")).toBe(true);
+    state.ranAt = "10:43";
+    changed();
+    await until(() => !refresh.classList.contains("spinning"));
+    expect(card("p1").querySelector(".widget-time")!.textContent).toContain("10:43");
   });
 
   it("sends and keeps nothing while offline, and goes on reading once back", async () => {
