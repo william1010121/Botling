@@ -31,7 +31,7 @@ export function PluginsButton({ client, plugins, bots, onAsked, lang = null, onS
   initialStore?: PluginStoreView | null }) {
   const [open, setOpen] = useState(false);
   const [panel, setPanel] = useState<{ plugin: string; id: string; title: string } | null>(null);
-  const [store] = usePluginStore(client, initialStore);
+  const { store } = usePluginStore(client, initialStore);
   const broken = (plugins?.plugins.some((plugin) => plugin.failure) ?? false) || (plugins?.broken.length ?? 0) > 0;
   const updates = store?.updates ?? 0;
   const waiting = waitingForAllow(plugins?.plugins).length;
@@ -58,7 +58,7 @@ export function PluginsPanel({ client, plugins, bots, onPanel, onClose, onAsked,
   const [problem, setProblem] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [tab, setTab] = useState<PluginsTab>(initialTab);
-  const [store, setStore] = usePluginStore(client, initialStore);
+  const { store, setStore, fresh: storeFresh, failure: storeFailure, drop: dropStore } = usePluginStore(client, initialStore);
   const [picked, setPicked] = useState<string | null>(null);
   const [card, setCard] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -85,6 +85,8 @@ export function PluginsPanel({ client, plugins, bots, onPanel, onClose, onAsked,
   const list = plugins?.plugins ?? [];
   const waiting = waitingForAllow(list);
   const hasUpdate = (plugin: PluginView) => { const entry = catalog.get(plugin.name); return entry?.state === "update" && entry.installedVersion === plugin.version; };
+  // The catalog shown is the one from before and it could not be read again: said, its buttons stay off.
+  useEffect(() => { if (storeFailure) setProblem(say(lang, "plugins.fetchFailed", { error: storeFailure })); }, [storeFailure, lang]);
   // The toast under the page fades after a few seconds.
   useEffect(() => {
     if (!result) return;
@@ -113,6 +115,7 @@ export function PluginsPanel({ client, plugins, bots, onPanel, onClose, onAsked,
     updateRuns.current.add(plugin.name);
     setUpdating((names) => withName(names, plugin.name, true));
     setProblem(null);
+    dropStore();
     void client.request({ type: "plugins.storeInstall", name: plugin.name, direct: true }).then((view) => {
       setStore(view);
       const status = view.entries.find((entry) => entry.name === plugin.name)?.status;
@@ -155,7 +158,7 @@ export function PluginsPanel({ client, plugins, bots, onPanel, onClose, onAsked,
         <span className="plugins-summary">{w("plugins.summary", { n: list.length, on: list.filter((plugin) => plugin.enabled && !canInstall(plugin)).length })}</span>
       </div>
       {problem && <p className="plugins-problem plugins-page-problem" role="alert">{problem}</p>}
-      {tab === "explore" && <StoreList key="explore" client={client} store={store} setStore={setStore} lang={lang} onProblem={setProblem} {...(onShowMain ? { onShowCard: onShowMain } : {})} />}
+      {tab === "explore" && <StoreList key="explore" client={client} store={store} setStore={setStore} fresh={storeFresh} drop={dropStore} lang={lang} onProblem={setProblem} {...(onShowMain ? { onShowCard: onShowMain } : {})} />}
       {tab === "deps" && <DepsTab client={client} plugins={plugins} lang={lang} />}
       {tab === "installed" && (
         <div className="plugins-split">
@@ -176,7 +179,7 @@ export function PluginsPanel({ client, plugins, bots, onPanel, onClose, onAsked,
                     {group.items.map((plugin) => (
                       <PluginRow key={plugin.name} plugin={plugin} lang={lang} catalog={catalog.get(plugin.name) ?? null} selected={selected?.name === plugin.name}
                         updating={updating.has(plugin.name) || catalog.get(plugin.name)?.status?.kind === "checking"} updated={updated.has(plugin.name)}
-                        onPick={() => setPicked(plugin.name)} onAllow={() => { setPicked(plugin.name); setCard(plugin.name); }} onUpdate={() => update(plugin)}
+                        onPick={() => setPicked(plugin.name)} onAllow={() => { setPicked(plugin.name); setCard(plugin.name); }} onUpdate={() => update(plugin)} stale={!storeFresh}
                         onEnable={(enabled) => run(client.request({ type: "plugins.enable", name: plugin.name, enabled }))} />
                     ))}
                   </ul>
@@ -196,7 +199,7 @@ export function PluginsPanel({ client, plugins, bots, onPanel, onClose, onAsked,
               <PluginDetail key={selected.name} plugin={selected} lang={lang} catalog={catalog.get(selected.name) ?? null}
                 updating={updating.has(selected.name) || catalog.get(selected.name)?.status?.kind === "checking"} updated={updated.has(selected.name)}
                 busy={catalog.get(selected.name)?.status?.kind === "checking" || catalog.get(selected.name)?.status?.kind === "asking"}
-                onAllow={() => setCard(selected.name)} onUpdate={() => update(selected)}
+                onAllow={() => setCard(selected.name)} onUpdate={() => update(selected)} stale={!storeFresh}
                 onRemove={() => run(client.request({ type: "plugins.remove", name: selected.name }))}
                 onEnable={(enabled) => run(client.request({ type: "plugins.enable", name: selected.name, enabled }))}
                 onSetting={(key, value) => run(client.request({ type: "plugins.setting", name: selected.name, key, value }))}
@@ -239,7 +242,8 @@ function AskMaintainer({ onSend, lang }: { onSend: (text: string) => void; lang:
 const letterOf = (title: string) => Array.from(title.trim())[0]?.toUpperCase() ?? "?";
 
 /** One line of the plugin list: pick it, Allow / Update it, switch it on or off. */
-function PluginRow({ plugin, lang, catalog, selected, updating, updated, onPick, onAllow, onUpdate, onEnable }: {
+function PluginRow({ plugin, lang, catalog, selected, updating, updated, stale, onPick, onAllow, onUpdate, onEnable }: {
+  stale: boolean;
   plugin: PluginView; lang: Lang | null; catalog: PluginStoreEntryView | null; selected: boolean; updating: boolean; updated: boolean;
   onPick: () => void; onAllow: () => void; onUpdate: () => void; onEnable: (enabled: boolean) => void;
 }) {
@@ -259,7 +263,7 @@ function PluginRow({ plugin, lang, catalog, selected, updating, updated, onPick,
         </span>
       </button>
       {needsAllow && <button type="button" className="plugin-allow-open" onClick={onAllow}>{w("plugins.allow")}</button>}
-      {!needsAllow && update && !updating && !updated && <button type="button" className="plugin-update" onClick={onUpdate}>{w("plugins.updateShort")}</button>}
+      {!needsAllow && update && !updating && !updated && <button type="button" className="plugin-update" disabled={stale} onClick={onUpdate}>{w("plugins.updateShort")}</button>}
       {updating && <span className="plugin-spinner" role="status" aria-label={w("plugins.updating")} />}
       {updated && !updating && <span className="plugin-updated">{w("plugins.updated")}</span>}
       {/* Not allowed yet, it does not run, whatever its on/off setting says: the switch shows off and waits for Allow. */}
@@ -343,7 +347,8 @@ const Section = ({ title, children }: { title: string; children: ReactNode }) =>
 );
 
 /** The chosen plugin: what to do first (Allow, Update), what it is, what it may do, its settings, commands and panels. */
-function PluginDetail({ plugin, lang, catalog, updating, updated, busy, onAllow, onUpdate, onRemove, onEnable, onSetting, onSecret, onCommand, onPanel }: {
+function PluginDetail({ plugin, lang, catalog, updating, updated, busy, stale, onAllow, onUpdate, onRemove, onEnable, onSetting, onSecret, onCommand, onPanel }: {
+  stale: boolean;
   plugin: PluginView;
   lang: Lang | null;
   /** The same plugin in the public catalog, if it is there. */
@@ -397,7 +402,7 @@ function PluginDetail({ plugin, lang, catalog, updating, updated, busy, onAllow,
         <div className="plugin-update-box">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11" /><path d="M7 10l5 5 5-5" /><path d="M5 20h14" /></svg>
           <div className="plugin-update-text"><div className="plugin-update-title">{w("plugins.updateBox", { version: catalog.version })}</div><div>{w("plugins.updateBody")}</div></div>
-          <button type="button" className="plugin-update" disabled={busy} onClick={onUpdate}>{w("plugins.update", { version: catalog.version })}</button>
+          <button type="button" className="plugin-update" disabled={busy || stale} onClick={onUpdate}>{w("plugins.update", { version: catalog.version })}</button>
         </div>
       )}
       {updating && (

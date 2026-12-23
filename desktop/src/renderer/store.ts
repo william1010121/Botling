@@ -25,6 +25,10 @@ const chatBotKey = (bot: BotView): string => {
 
 type Snapshot = ResultOf<"chat.snapshot">;
 
+/** The most workers whose last view is kept, the one left longest ago going first. */
+const WORKERS_KEPT = 12;
+const workerKey = (botId: string, subagentId: string) => `${botId}\0${subagentId}`;
+
 export class WorkspaceStore {
   private view: WorkspaceView = { ready: false, bots: [], imported: null, chat: null, subagent: null, resyncs: 0, components: {}, plugins: null, settings: null, waiting: { items: [], doing: {} } };
   private epoch: string | null = null;
@@ -37,6 +41,11 @@ export class WorkspaceStore {
   private appliedNavigation: SwitchTrace | undefined;
   private buffer: EventEnvelope[] = [];
   private listeners = new Set<() => void>();
+  /** Moves with every chat or worker the user turns to: an answer for one left meanwhile does not bring it back. */
+  private turn = 0;
+  private workers = new Map<string, SubagentView>();
+  /** Drawn from the row or the kept view while the core's answer is on its way. */
+  private standIns = new WeakSet<SubagentView>();
 
   /**
    * The version of `view.components` as the last snapshot gave it (`componentsStamp`); null once a `components.updated` event
@@ -127,6 +136,8 @@ export class WorkspaceStore {
     // A navigation must not wait behind an older snapshot (which may never reply).
     // Its eventual response must not overwrite the newer chat or release its buffer.
     this.selectionGeneration++;
+    this.keepShownWorker();
+    this.turn++;
     this.syncing = false;
     this.again = false;
     this.buffer = [];
@@ -147,7 +158,70 @@ export class WorkspaceStore {
 
   /** Watches one of the shown bot's subagents (null: back to the chat). */
   watch(subagent: SubagentView | null) {
+    this.keepShownWorker();
+    this.turn++;
     this.set({ ...this.view, subagent });
+  }
+
+  /**
+   * Opens one of a bot's workers at once, with what the window already knows (its row, and what it showed last time),
+   * then fills in the core's answer. An answer for a worker the user has left since changes nothing on screen.
+   * Nothing is acted on from the stand-in: it names no run to resume.
+   */
+  async openWorker(botId: string, subagentId: string, ask: () => Promise<{ subagent: SubagentView }>): Promise<void> {
+    const selected = this.selected === botId && this.view.chat?.botId === botId ? null : this.select(botId);
+    const turn = ++this.turn;
+    const current = () => turn === this.turn && this.view.chat?.botId === botId;
+    let answered = false;
+    const standIn = () => {
+      if (answered || !current() || this.view.subagent?.id === subagentId) return;
+      const known = this.knownWorker(botId, subagentId);
+      if (known) this.set({ ...this.view, subagent: known });
+    };
+    if (selected) void selected.then(standIn);
+    else standIn();
+    try {
+      const { subagent } = await ask();
+      answered = true;
+      if (selected) await selected;
+      this.keep(botId, subagent);
+      if (current()) this.set({ ...this.view, subagent });
+    } catch (failure) {
+      answered = true;
+      if (selected) await selected;
+      // A stand-in with nothing kept to show goes back to the chat; content seen before stays.
+      const shown = this.view.subagent;
+      if (current() && shown?.id === subagentId && this.standIns.has(shown) && !this.workers.has(workerKey(botId, subagentId))) this.set({ ...this.view, subagent: null });
+      throw failure;
+    }
+  }
+
+  private keep(botId: string, subagent: SubagentView) {
+    const key = workerKey(botId, subagent.id);
+    this.workers.delete(key);
+    this.workers.set(key, subagent);
+    if (this.workers.size > WORKERS_KEPT) this.workers.delete(this.workers.keys().next().value!);
+  }
+
+  private keepShownWorker() {
+    const { chat, subagent } = this.view;
+    if (chat && subagent && !this.standIns.has(subagent)) this.keep(chat.botId, subagent);
+  }
+
+  private knownWorker(botId: string, subagentId: string): SubagentView | null {
+    const bot = this.view.bots.find((candidate) => candidate.id === botId);
+    const row = bot?.subagentRows.find((candidate) => candidate.id === subagentId && !candidate.subBot);
+    const held = this.workers.get(workerKey(botId, subagentId));
+    if (!bot || (!row && !held)) return null;
+    const base: SubagentView = held ?? { id: subagentId, title: row!.title, owner: bot.name, status: row!.status, type: null, model: row!.workerModel ?? null,
+      engine: row!.workerEngine ?? null, prompt: row!.prompt, steps: [], result: null, startedAt: "", endedAt: null };
+    // The row is live; the kept words are only for reading.
+    const known: SubagentView = { ...base, resumeRun: null, execution: null, ...(row ? {
+      title: row.title, status: row.status, startedAt: new Date(row.startedAt).toISOString(), endedAt: row.endedAt === null ? null : new Date(row.endedAt).toISOString(),
+      waitingOn: row.waitingOn ?? null, wait: row.wait, host: row.host?.name ?? null, result: row.status === "running" ? null : base.result,
+    } : {}) };
+    this.standIns.add(known);
+    return known;
   }
 
   get selected(): string | undefined {

@@ -7,13 +7,16 @@ import { CLAUDE_MODEL_HINT } from "../contract/claude-model";
 import { defaultWorkerModel, effectiveWorkerRoute } from "../contract/worker-default-model";
 import type { Client } from "./client";
 import { ModelPicker, useModelDiscovery } from "./ModelPicker";
-import { BotSkills } from "./BotSkills";
+import { BotSkills, useSkillsView } from "./BotSkills";
 import { ENGINE_ICONS } from "../../../Web/src/engine-icons";
-import { BotExternalMcp } from "./BotExternalMcp";
+import { BotExternalMcp, useExternalMcp } from "./BotExternalMcp";
+import { useLastAnswer } from "./last-answer";
 import { AlwaysAllowed } from "./AlwaysAllowed";
 import { Group, Row, SelectSetting, Toggle, claudeCustom, effortChoices, effortInModel, modelEfforts, why } from "./settings-controls";
 import { botSettingsWords } from "./bot-settings-text";
 import { choiceLabel, defaultsChange, sameAsHead, engineChoices, ENGINE_NAMES, type ChoiceRow, type ConfigureChange, type EngineId } from "./bot-defaults";
+
+const isBotSettings = (value: unknown): value is BotSettingsView => Array.isArray((value as Partial<BotSettingsView> | null)?.engines);
 
 export function BotSettings({ client, bot, settings = null, onOpenAppSettings, onOpenSkills }: { client: Client; bot: BotView; settings?: SettingsView | null; onOpenAppSettings?: () => void; onOpenSkills?: () => void }) {
   const [problem, setProblem] = useState<string | null>(null);
@@ -26,7 +29,10 @@ export function BotSettings({ client, bot, settings = null, onOpenAppSettings, o
 }
 
 function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpenSkills }: { client: Client; bot: BotView; appSettings: SettingsView | null; onProblem: (problem: string | null) => void; onOpenAppSettings?: () => void; onOpenSkills?: () => void }) {
-  const [view, setView] = useState<BotSettingsView | null>(null);
+  // The last view of this bot is drawn at once; its controls wait for this opening's own answer.
+  const answer = useLastAnswer(client, `bot.settings:${bot.id}`, () => client.request({ type: "bot.settings", botId: bot.id }), isBotSettings,
+    { again: bot.heads.length, onError: (failure) => { if (failure !== null) onProblem(why(failure)); } });
+  const view = answer.view;
   const [fetched, setFetched] = useState<SettingsView | null>(null);
   // The app's defaults, to compare with (asked for when the caller has none; a reply without them compares nothing).
   const settings = appSettings ?? (fetched?.engineDefaults ? fetched : null);
@@ -39,15 +45,22 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
     codex: useModelDiscovery(client, bot.id, "codex", discovers("codex")),
     agy: useModelDiscovery(client, bot.id, "agy", discovers("agy")),
   };
-  useEffect(() => { void client.request({ type: "bot.settings", botId: bot.id }).then(setView, (failure) => onProblem(why(failure))); }, [client, bot.id, bot.heads.length, onProblem]);
+  // Asked beside the settings, not after them: the panel's parts arrive together.
+  const skills = useSkillsView(client, engines.includes("claude"), onProblem);
+  const externalMcp = useExternalMcp(client, bot.id, engines.includes("claude"), onProblem);
   useEffect(() => { if (!appSettings) void client.request({ type: "settings.get" }).then(setFetched, () => {}); }, [client, appSettings]);
+  const changed = (request: Promise<unknown>) => {
+    void request.then(answer.take, (failure) => { onProblem(why(failure)); void answer.refresh(); });
+  };
   const configure = (change: ConfigureChange) => {
     onProblem(null);
-    void client.request({ type: "bot.configure", botId: bot.id, ...change }).then(setView, (failure) => onProblem(why(failure)));
+    answer.drop();
+    changed(client.request({ type: "bot.configure", botId: bot.id, ...change }));
   };
   const setHeads = (next: EngineId[]) => {
     onProblem(null);
-    void client.request({ type: "heads.set", botId: bot.id, engines: next }).then(() => client.request({ type: "bot.settings", botId: bot.id })).then(setView, (failure) => onProblem(why(failure)));
+    answer.drop();
+    changed(client.request({ type: "heads.set", botId: bot.id, engines: next }).then(() => client.request({ type: "bot.settings", botId: bot.id })));
   };
   if (!view) return null;
   const two = view.engines.length > 1;
@@ -103,6 +116,7 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
 
   return (
     <>
+      <fieldset className="kept-view" disabled={!answer.fresh}>
       <Group title={words.engines} note={words.enginesHelp}>
         {(["claude", "codex", "agy"] as const).map((engine) => {
           const on = view.engines.includes(engine);
@@ -181,9 +195,10 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
           </Group>
         );
       })}
+      </fieldset>
       <AlwaysAllowed client={client} botId={bot.id} phase={bot.phase} lang={lang ?? null} />
-      {view.engines.includes("claude") && <BotSkills client={client} botId={bot.id} lang={lang ?? null} onProblem={onProblem} onOpenSkills={onOpenSkills} />}
-      {view.engines.includes("claude") && <BotExternalMcp client={client} botId={bot.id} lang={lang ?? null} onProblem={onProblem} />}
+      {view.engines.includes("claude") && <BotSkills client={client} botId={bot.id} lang={lang ?? null} onProblem={onProblem} onOpenSkills={onOpenSkills} answer={skills} />}
+      {view.engines.includes("claude") && skills.settled && <BotExternalMcp client={client} botId={bot.id} lang={lang ?? null} onProblem={onProblem} answer={externalMcp} />}
       {onOpenAppSettings && <p className="settings-note"><button type="button" className="settings-link" onClick={onOpenAppSettings}>{words.openDefaults}</button></p>}
     </>
   );

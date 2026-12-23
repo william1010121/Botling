@@ -2,30 +2,43 @@
 // Botling, Install / Update (downloaded and checked by the core, then asked on the usual install card in the main bot's
 // chat), and how an install went. Drawn with the Plugins list's own parts (.plugin cards, .plugin-buttons); words through
 // the app's dictionaries (`say`).
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useLastAnswer } from "./last-answer";
 import type { PluginStoreEntryView, PluginStoreView } from "../contract";
 import type { Client } from "./client";
 import { say } from "./shortcut-labels";
 import type { Lang } from "../../../Web/src/i18n";
 import type { Key } from "../../../Web/src/locales/en";
 
-/** The catalog's view: asked for once (the cached copy, no network), then kept up to date by the core's `plugins.store` events. */
-export function usePluginStore(client: Client, initial: PluginStoreView | null = null): [PluginStoreView | null, (view: PluginStoreView) => void] {
-  const [store, setStore] = useState<PluginStoreView | null>(initial);
+const isStoreView = (value: unknown): value is PluginStoreView => Array.isArray((value as Partial<PluginStoreView> | null)?.entries);
+
+/**
+ * The catalog's view: the last one at once, asked for again (the cached copy, no network), then kept up to date by the
+ * core's `plugins.store` events. `fresh`: answered since this mount; until then nothing is installed from what is shown.
+ */
+export function usePluginStore(client: Client, initial: PluginStoreView | null = null) {
+  const alive = useRef(true);
+  // Why the kept view could not be read again.
+  const [failure, setFailure] = useState<string | null>(null);
+  const ask = async (tries: number): Promise<unknown> => {
+    try { return await client.request({ type: "plugins.store" }); } catch (failure) {
+      // Before the core is ready it refuses; ask again shortly (a few times).
+      if (tries <= 0 || !alive.current) throw failure;
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      return ask(tries - 1);
+    }
+  };
+  // (A view handed in, by tests, is not replaced by the first answer.)
+  const answer = useLastAnswer(client, "plugins.store", () => initial ? ask(5).then(() => initial) : ask(5), isStoreView,
+    { onError: (why, shown) => { if (shown && why !== null) setFailure(String((why as Error)?.message ?? why)); } });
+  const { take } = answer;
   useEffect(() => {
-    let live = true;
+    alive.current = true;
     // (Some shell tests hand the app a client with only `request`.)
-    const off = typeof client.onEvent === "function" ? client.onEvent(({ event }) => { if (event.type === "plugins.store" && live) setStore(event.store); }) : () => {};
-    const ask = (tries: number) => {
-      void Promise.resolve(client.request({ type: "plugins.store" })).then((view) => { if (live && Array.isArray(view?.entries)) setStore((now) => now ?? view); }, () => {
-        // Before the core is ready it refuses; ask again shortly (a few times).
-        if (live && tries > 0) setTimeout(() => ask(tries - 1), 2_000);
-      });
-    };
-    ask(5);
-    return () => { live = false; off(); };
-  }, [client]);
-  return [store, setStore];
+    const off = typeof client.onEvent === "function" ? client.onEvent(({ event }) => { if (event.type === "plugins.store") take(event.store); }) : () => {};
+    return () => { alive.current = false; off(); };
+  }, [client, take]);
+  return { store: answer.view ?? initial, setStore: take, fresh: answer.fresh || initial !== null, failure: answer.fresh ? null : failure, drop: answer.drop };
 }
 
 const PERMISSION_KEYS: Record<string, Key> = {
@@ -64,14 +77,14 @@ function CatalogHead({ store, lang, onRefresh }: { store: PluginStoreView | null
 }
 
 /** One catalog plugin: what it is and asks for, and what can be done with it here. */
-function StoreItem({ entry, lang, onInstall, onShowCard, onDismiss }: { entry: PluginStoreEntryView; lang: Lang | null; onInstall: () => void; onShowCard?: () => void; onDismiss: () => void }) {
+function StoreItem({ entry, lang, stale, onInstall, onShowCard, onDismiss }: { entry: PluginStoreEntryView; lang: Lang | null; stale: boolean; onInstall: () => void; onShowCard?: () => void; onDismiss: () => void }) {
   const w = (key: Key, values?: Record<string, string | number>) => say(lang, key, values);
   const status = entry.status;
   const busy = status?.kind === "checking" || status?.kind === "asking";
   const permissions = permissionWords(lang, entry.permissions);
   let action: React.ReactNode;
   if (entry.state === "available" || entry.state === "update") {
-    action = <button type="button" className="plugin-store-install" disabled={busy} onClick={onInstall}>
+    action = <button type="button" className="plugin-store-install" disabled={busy || stale} onClick={onInstall}>
       {status?.kind === "checking" ? w("plugins.checking") : entry.state === "update" ? w("plugins.update", { version: entry.version }) : w("plugins.install")}
     </button>;
   } else {
@@ -103,7 +116,7 @@ function StoreItem({ entry, lang, onInstall, onShowCard, onDismiss }: { entry: P
           <span className={status.kind === "failed" ? "plugins-problem" : status.kind === "installed" ? "plugins-result" : "plugin-meta"} role="status">
             {status.kind === "failed" ? status.message : status.kind === "installed" ? w("plugins.didInstall") : w("plugins.declined")}
           </span>
-          <span className="plugin-buttons"><button type="button" onClick={onDismiss}>{w("plugins.dismiss")}</button></span>
+          <span className="plugin-buttons"><button type="button" disabled={stale} onClick={onDismiss}>{w("plugins.dismiss")}</button></span>
         </div>
       )}
     </li>
@@ -111,8 +124,12 @@ function StoreItem({ entry, lang, onInstall, onShowCard, onDismiss }: { entry: P
 }
 
 /** The Store tab: every plugin of the public catalog, two to a row. */
-export function StoreList({ client, store, setStore, lang, onShowCard, onProblem }: {
+export function StoreList({ client, store, setStore, lang, onShowCard, onProblem, fresh = true, drop }: {
   client: Client; store: PluginStoreView | null; setStore: (view: PluginStoreView) => void; lang: Lang | null;
+  /** False: `store` is the kept view from before, and its buttons wait. */
+  fresh?: boolean;
+  /** A change is being sent: the kept view is no longer true. */
+  drop?: () => void;
   onShowCard?: () => void; onProblem: (problem: string | null) => void;
 }) {
   const w = (key: Key, values?: Record<string, string | number>) => say(lang, key, values);
@@ -128,9 +145,9 @@ export function StoreList({ client, store, setStore, lang, onShowCard, onProblem
       {store && !store.loading && !entries.length && (store.fetchedAt || !store.error) && <p className="plugins-empty">{w("plugins.exploreEmpty")}</p>}
       <ul>
         {entries.map((entry) => (
-          <StoreItem key={entry.name} entry={entry} lang={lang} onShowCard={onShowCard}
-            onInstall={() => act(client.request({ type: "plugins.storeInstall", name: entry.name, ...(entry.state === "update" ? { direct: true } : {}) }))}
-            onDismiss={() => act(client.request({ type: "plugins.storeDismiss", name: entry.name }))} />
+          <StoreItem key={entry.name} entry={entry} lang={lang} stale={!fresh} onShowCard={onShowCard}
+            onInstall={() => { drop?.(); act(client.request({ type: "plugins.storeInstall", name: entry.name, ...(entry.state === "update" ? { direct: true } : {}) })); }}
+            onDismiss={() => { drop?.(); act(client.request({ type: "plugins.storeDismiss", name: entry.name })); }} />
         ))}
       </ul>
     </div>

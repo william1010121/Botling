@@ -1,6 +1,7 @@
 // Compact External MCP opt-in block in BotPanelSettings (Claude heads only).
 // Reuses existing settings-group/row/tag/link/switch classes (UI-02, L-030) and guards double-taps via ref (L-007).
 import { useEffect, useRef, useState } from "react";
+import { useLastAnswer, type LastAnswer } from "./last-answer";
 import type { ExternalMcpServerView, ExternalMcpView } from "../contract";
 import type { Client } from "./client";
 import { externalMcpWords } from "./external-mcp-text";
@@ -20,31 +21,37 @@ function RefreshIcon() {
   );
 }
 
+export function useExternalMcp(client: Client, botId: string, enabled: boolean, onProblem: (problem: string | null) => void): LastAnswer<ExternalMcpView> {
+  return useLastAnswer(client, `externalMcp.view:${botId}`, () => client.request({ type: "externalMcp.view", botId }), isExternalMcpView,
+    { enabled, onError: (failure, shown) => { if (shown && failure !== null) onProblem(why(failure)); } });
+}
+
 export function BotExternalMcp({
   client,
   botId,
   lang,
   onProblem,
+  answer: asked,
 }: {
   client: Client;
   botId: string;
   lang: string | null;
   onProblem: (problem: string | null) => void;
+  /** Already asked for by the panel. */
+  answer?: LastAnswer<ExternalMcpView>;
 }) {
   const words = externalMcpWords(lang);
-  const [view, setView] = useState<ExternalMcpView | null>(null);
+  const own = useExternalMcp(client, botId, !asked, onProblem);
+  const answer = asked ?? own;
+  const view = answer.view;
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const alive = useRef(true);
 
   useEffect(() => {
     alive.current = true;
-    void client.request({ type: "externalMcp.view", botId }).then(
-      (answer) => { if (alive.current) setView(isExternalMcpView(answer) ? answer : null); },
-      () => { if (alive.current) setView(null); },
-    );
     return () => { alive.current = false; };
-  }, [client, botId]);
+  }, []);
 
   if (!view) return null;
 
@@ -58,10 +65,8 @@ export function BotExternalMcp({
     setBusy(true);
     onProblem(null);
     try {
-      const answer = await client.request({ type: "externalMcp.view", botId });
-      if (alive.current) setView(isExternalMcpView(answer) ? answer : null);
-    } catch (failure) {
-      if (alive.current) onProblem(why(failure));
+      // A read that fails leaves the list and says why.
+      await answer.refresh();
     } finally {
       inFlight.current = false;
       if (alive.current) setBusy(false);
@@ -73,8 +78,9 @@ export function BotExternalMcp({
     inFlight.current = true;
     setBusy(true);
     onProblem(null);
+    answer.drop();
     try {
-      const answer = await client.request({
+      const done = await client.request({
         type: "externalMcp.setBot",
         botId,
         name: server.name,
@@ -82,13 +88,10 @@ export function BotExternalMcp({
         on,
         ...(on && server.configHash ? { configHash: server.configHash } : {}),
       });
-      if (alive.current) setView(isExternalMcpView(answer) ? answer : null);
+      if (!answer.take(done)) await answer.refresh();
     } catch (failure) {
       if (alive.current) onProblem(why(failure));
-      void client.request({ type: "externalMcp.view", botId }).then(
-        (answer) => { if (alive.current && isExternalMcpView(answer)) setView(answer); },
-        () => {},
-      );
+      void answer.refresh();
     } finally {
       inFlight.current = false;
       if (alive.current) setBusy(false);
@@ -156,7 +159,7 @@ export function BotExternalMcp({
               <button
                 type="button"
                 className="settings-link"
-                disabled={busy}
+                disabled={busy || !answer.fresh}
                 onClick={() => void setServer(server, true)}
               >
                 {words.retrust}
@@ -167,7 +170,7 @@ export function BotExternalMcp({
               role="switch"
               aria-label={words.toggle(server.name, server.source)}
               checked={server.enabled}
-              disabled={busy || Boolean(server.conflict) || (!server.enabled && (full || !server.configHash))}
+              disabled={busy || !answer.fresh || Boolean(server.conflict) || (!server.enabled && (full || !server.configHash))}
               onChange={(event) => void setServer(server, event.target.checked)}
             />
           </Row>

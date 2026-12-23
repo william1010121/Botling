@@ -1,20 +1,29 @@
 // The Skills block in a bot's settings (Claude heads only: special skills are linked into a Claude head's --plugin-dir). The skills only this bot has,
 // by category, with a switch each (at most `view.max`); the shared skills are said once, with a link to Settings › Skills, where that list is
 // edited: a bot's page cannot make a skill shared.
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { SkillsView } from "../contract";
 import type { Client } from "./client";
 import { Group, Row, why } from "./settings-controls";
+import { useLastAnswer, type LastAnswer } from "./last-answer";
 import { botChoices, groupSkills, isSkillsView } from "./skills-model";
 import { skillsWords } from "./skills-text";
 
-export function BotSkills({ client, botId, lang, onProblem, onOpenSkills }: { client: Client; botId: string; lang: string | null; onProblem: (problem: string | null) => void; onOpenSkills?: () => void }) {
+/** `skills.view`: one answer for every bot and Settings › Skills. A failure is said only when older content stays up. */
+export function useSkillsView(client: Client, enabled: boolean, onProblem: (problem: string | null) => void): LastAnswer<SkillsView> {
+  return useLastAnswer(client, "skills.view", () => client.request({ type: "skills.view" }), isSkillsView,
+    { enabled, onError: (failure, shown) => { if (shown && failure !== null) onProblem(why(failure)); } });
+}
+
+export function BotSkills({ client, botId, lang, onProblem, onOpenSkills, answer: asked }: { client: Client; botId: string; lang: string | null; onProblem: (problem: string | null) => void; onOpenSkills?: () => void;
+  /** Already asked for by the panel. */
+  answer?: LastAnswer<SkillsView> }) {
   const words = skillsWords(lang);
-  const [view, setView] = useState<SkillsView | null>(null);
+  const own = useSkillsView(client, !asked, onProblem);
+  const answer = asked ?? own;
+  const view = answer.view;
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
-  const read = (answer: unknown) => setView(isSkillsView(answer) ? answer : null);
-  useEffect(() => { void client.request({ type: "skills.view" }).then(read, () => setView(null)); }, [client, botId]);
   if (!view) return null;
   const me = view.bots.find((bot) => bot.id === botId);
   if (!me) return null;
@@ -25,8 +34,9 @@ export function BotSkills({ client, botId, lang, onProblem, onOpenSkills }: { cl
   const give = async (skill: string, on: boolean) => {
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true); onProblem(null);
-    try { read(await client.request({ type: "skills.setBot", botId, skill, on })); }
-    catch (failure) { onProblem(why(failure)); void client.request({ type: "skills.view" }).then(read, () => {}); }
+    answer.drop();
+    try { if (!answer.take(await client.request({ type: "skills.setBot", botId, skill, on }))) await answer.refresh(); }
+    catch (failure) { onProblem(why(failure)); void answer.refresh(); }
     finally { inFlight.current = false; setBusy(false); }
   };
   return (
@@ -45,7 +55,7 @@ export function BotSkills({ client, botId, lang, onProblem, onOpenSkills }: { cl
               label={<>{skill.name}{skill.missing && <span className="settings-tag">{words.missing}</span>}</>}
               hint={skill.missing ? undefined : <>{skill.description && <div>{skill.description}</div>}<div>{skill.where}</div></>}>
               <input type="checkbox" role="switch" aria-label={words.botToggle(skill.name)} checked={special.has(skill.name)}
-                disabled={busy || (!special.has(skill.name) && full)} onChange={(event) => void give(skill.name, event.target.checked)} />
+                disabled={!answer.fresh || busy || (!special.has(skill.name) && full)} onChange={(event) => void give(skill.name, event.target.checked)} />
             </Row>
           ))}
         </Group>
