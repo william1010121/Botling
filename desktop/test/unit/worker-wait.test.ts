@@ -50,7 +50,7 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore()) {
   const toBot: string[] = [];
   const events: unknown[] = [];
   /** What a test changes about the bot: the cache window, a coordinator too busy for reports, a host or a wake that fails. */
-  const hooks: { window?: number; queue?: boolean; wake?: RoutinesHost["wakeWorker"]; end?: RoutinesHost["endWorkerWait"] } = {};
+  const hooks: { window?: number; queue?: boolean; creator?: "agy"; delivered?: string[]; wake?: RoutinesHost["wakeWorker"]; end?: RoutinesHost["endWorkerWait"] } = {};
   const port: CoordinatorPort = { ack: "none", deliver: (_r, text) => { if (hooks.queue) return "queued"; reports.push(text); return "taken"; } };
   let core!: WorkerCore;
   let routines!: BotRoutines;
@@ -67,13 +67,13 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore()) {
     newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`, processStartTime: () => "t",
     workerPreset: () => ({ model: "claude-test", effort: null }), cacheWindowMs: () => hooks.window ?? null,
     waits: {
-      create: (worker, request) => routines.createWorkerWait("claude", worker, request, folder),
+      create: (worker, request) => routines.createWorkerWait(hooks.creator ?? "claude", worker, request, folder),
       cancel: (routine) => routines.cancelWorkerWait(routine),
     },
   });
   const host: RoutinesHost = {
     readOnly: false, problem: null, shuttingDown: false, notice() {}, add() {},
-    deliverTo: (_head, text) => { toBot.push(text); return undefined as never; },
+    deliverTo: (head, text) => { hooks.delivered?.push(head); toBot.push(text); return undefined as never; },
     group: { prepareDelivery: (_head: unknown, text: string) => () => { toBot.push(text); } } as never,
     waitingWorker: (...args) => workers.waitingWorker(...args),
     waitingWorkers: () => workers.waitingWorkers(),
@@ -308,6 +308,27 @@ describe("a wake past the cache window", () => {
     short.hooks.window = WINDOW;
     await running(short, { max_minutes: 30 });
     expect(short.scheduled()).toHaveLength(1);
+  });
+});
+
+describe("a cold wait of an engine this chat no longer reaches", () => {
+  it("is delivered once, to the main head", async () => {
+    const h = app();
+    h.hooks.creator = "agy";
+    h.hooks.delivered = [];
+    await h.waiting();
+    h.hooks.wake = async () => "cold";
+    h.hooks.end = async () => false;
+    h.state("DONE\n");
+    // The core still holds the wait, so the hand-over is tried three times before the bot is told alone.
+    await h.tick();
+    await h.tick();
+    expect(h.hooks.delivered).toEqual([]);
+    await h.tick();
+    await look(h);
+    expect(h.hooks.delivered).toEqual(["claude"]);
+    expect(h.toBot).toHaveLength(1);
+    expect(h.scheduled()[0]).toMatchObject({ state: "fired", creatorEngine: "agy" });
   });
 });
 

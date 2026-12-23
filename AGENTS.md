@@ -41,6 +41,7 @@
   - User decision 2026-12-01: for narrow-interface refactor cards (`XHost = Readonly<Pick<…>>`), `--typecheck-only` runs do not count toward the limits above.
   - Over the limit: stop and say so in your report; do not rerun. A run lost to an ssh drop or that returned no
     result does not count.
+  - A check batch that came out void (baseline failed, wrong command, nothing evaluated) may be rerun once without asking (user decision 2026-12-24); a second failure is reported.
   - A `remote-test.sh` call answered from the memo (`remote-test: cached result from …`, nothing was run) does not
     count toward these limits; only real runs count, and a `--fresh` run is a real run.
 - **No `test:changed`, `tsc` or `npm run typecheck` on the Mac** (the biggest CPU load, and it typechecks). Locally

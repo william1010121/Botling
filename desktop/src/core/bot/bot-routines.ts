@@ -308,7 +308,7 @@ export class BotRoutines {
           return this.scheduledStore!.unclaim(job.id);
         }
         this.add({ id: newId(), role: "divider", text: routineDivider(scheduledRoutine(job), result.ranAt), date: toSwiftDate(result.ranAt) });
-        this.deliverTo(engine, message, null, { origin: "app", routine: true });
+        this.deliverTo(this.reachableHead(engine), message, null, { origin: "app", routine: true });
       }
     }
     this.waitHandoverTries.delete(job.id);

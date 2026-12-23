@@ -45,7 +45,6 @@ export function ownedWorkerReport(w: { id: string; run: number; engine: Engine; 
   return { kind: "workerReport", id: w.id, run: w.run, engine: w.engine, status: w.status, report: cut(w.report) };
 }
 
-/** The <app_task_result> message (Claude and Antigravity coordinators). */
 /** The tail after a report. A cold wait's note asks for a fresh worker, so the offer to continue this one is left out. */
 function reportTail(text: string, ack: AckPolicy): string {
   const tail = REPORT_TAIL[ack];
@@ -54,6 +53,7 @@ function reportTail(text: string, ack: AckPolicy): string {
     .replace(" or same-task app_send_message", "").trimEnd();
 }
 
+/** The <app_task_result> message (Claude and Antigravity coordinators). */
 export function reportTag(r: WorkerReport, ack: AckPolicy): string {
   return workerReportText({ id: r.id, run: r.run, engine: r.engine, status: wireStatus(r.status), report: r.text, ...(r.host ? { host: r.host } : {}) }, reportTail(r.text, ack));
 }
