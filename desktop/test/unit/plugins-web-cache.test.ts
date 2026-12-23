@@ -142,12 +142,18 @@ describe("plugins.web contract and Core conditional stamp", () => {
     expect(afterEdit.stamp).not.toBe(afterEnable.stamp);
     expect(afterEdit.specs[0]!.source).toContain("v = 2");
 
-    // Mark loaded, then fail: falls back to lastGood with a new stamp.
+    // Mark v = 2 loaded as lastGood, then edit to broken v = 3, scan, and fail -> falls back to lastGood (v = 2) with new stamp.
     await callCore(core, { type: "plugins.loaded", name: "demo-web" });
+    writeFileSync(webFile, "export const v = 3; // broken-version");
+    const evenLater = new Date(Date.now() + 10_000);
+    utimesSync(webFile, evenLater, evenLater);
+    core.plugins.scan();
+    const afterBroken = await callCore(core, { type: "plugins.web", have: afterEdit.stamp });
+    expect(afterBroken.specs[0]!.source).toContain("v = 3");
     await callCore(core, { type: "plugins.failed", name: "demo-web", message: "boom" });
-    const afterFail = await callCore(core, { type: "plugins.web", have: afterEdit.stamp });
+    const afterFail = await callCore(core, { type: "plugins.web", have: afterBroken.stamp });
     expect(afterFail.unchanged).toBeUndefined();
-    expect(afterFail.stamp).not.toBe(afterEdit.stamp);
+    expect(afterFail.stamp).not.toBe(afterBroken.stamp);
     expect(afterFail.specs).toHaveLength(1);
     expect(afterFail.specs[0]!.source).toContain("v = 2");
 
