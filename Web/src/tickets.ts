@@ -9,6 +9,10 @@ import type { ChatState, TicketItemView } from "./types";
 
 const FOLDED = "botling.tickets.folded";
 const GROUPS = ["open", "waiting", "done"] as const;
+/** A window this narrow has no room beside the chat: the list is a strip until opened, and then ends above the input box. */
+const NARROW = "(max-width: 640px)";
+/** A second press on 整理成報告 within this time asks for nothing more. */
+const REPORT_AGAIN_MS = 5000;
 
 function configure(botID: string, change: ModelChange, failed: (reason: string) => void) {
   void composerHost?.configureModels?.(botID, change).catch((error: unknown) => failed(error instanceof Error ? error.message : String(error)));
@@ -46,16 +50,19 @@ export class TicketControls {
     if (drawn === this.drawn) return;
     this.drawn = drawn;
     // "" lets the bot decide; the current expectation is named there until the user picks one.
-    const options = [new Option(value && !tickets?.picked ? `${value} ·` : t("tickets.auto"), ""), new Option(t("tickets.new"), "new"),
-      ...rows.map(row => new Option(`${row.id}  ${row.title}`, row.id))];
+    const name = (id: string) => [id, rows.find(row => row.id === id)?.title].filter(Boolean).join(" ");
+    const guess = value && !tickets?.picked ? name(value) : "";
+    const options = [new Option(guess ? t("tickets.autoMaybe", { ticket: guess }) : t("tickets.auto"), ""), new Option(t("tickets.new"), "new"),
+      ...rows.map(row => new Option(name(row.id), row.id))];
     this.target.replaceChildren(...options);
     this.target.value = tickets?.picked ? value : "";
-    this.target.title = t("tickets.target");
+    this.target.title = !tickets?.picked ? guess ? t("tickets.targetMaybe", { ticket: guess }) : t("tickets.targetAuto")
+      : value === "new" ? t("tickets.targetNew") : t("tickets.target", { ticket: name(value) });
   }
 }
 
 export interface TicketHost {
-  /** Puts words in the input box, without sending. */
+  /** Puts words on a line of their own in the input box, once, without sending. */
   fill(text: string): void;
 }
 
@@ -65,13 +72,22 @@ export class TicketPanel {
   private state: ChatState | null = null;
   private opened: string | null = null;
   private picking: Set<string> | null = null;
-  private folded = localStorage.getItem(FOLDED) === "1";
+  private readonly narrow = window.matchMedia?.(NARROW);
+  private foldedWide = localStorage.getItem(FOLDED) === "1";
+  private foldedNarrow = true;
+  private reported = { key: "", at: 0 };
   private drawn = "";
   private failed = "";
 
   constructor(private readonly host: TicketHost) {
     this.root.hidden = true;
     document.body.append(this.root);
+    this.narrow?.addEventListener("change", () => { if (this.state) this.draw(); });
+    const composer = document.getElementById("composer-slot");
+    // The narrow window's opened list stops where the input box begins.
+    if (composer && typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(() => this.root.style.setProperty("--ticket-bottom", `${window.innerHeight - composer.getBoundingClientRect().top}px`)).observe(composer);
+    }
   }
 
   update(state: ChatState, list: HTMLElement): void {
@@ -85,7 +101,7 @@ export class TicketPanel {
   private label(list: HTMLElement): void {
     const state = this.state!;
     const of = new Map<string, TicketItemView>();
-    if (!state.subagent) for (const item of state.tickets?.items ?? []) for (const reply of item.replies) of.set(reply, item);
+    if (state.ticketMode === true && !state.subagent) for (const item of state.tickets?.items ?? []) for (const reply of item.replies) of.set(reply, item);
     for (const row of list.querySelectorAll<HTMLElement>(".row.bot[data-id]")) {
       const item = of.get(row.dataset.id!);
       const body = row.querySelector<HTMLElement>(".bot-bubble, .bot-body");
@@ -106,9 +122,14 @@ export class TicketPanel {
     }
   }
 
+  private get folded() { return this.narrow?.matches ? this.foldedNarrow : this.foldedWide; }
+
   private fold(folded: boolean): void {
-    this.folded = folded;
-    localStorage.setItem(FOLDED, folded ? "1" : "0");
+    if (this.narrow?.matches) this.foldedNarrow = folded;
+    else {
+      this.foldedWide = folded;
+      localStorage.setItem(FOLDED, folded ? "1" : "0");
+    }
     this.draw();
   }
 
@@ -226,17 +247,26 @@ export class TicketPanel {
 
   /** 整理成報告: the user's press is a message in the chat, and the bot runs the report writer as for any request. */
   private report(items: readonly TicketItemView[]): void {
-    if (!items.length) return;
+    const about = items.find(item => item.id === this.opened) ?? items[0];
+    if (!about) return;
+    const key = items.map(item => item.id).join();
+    if (this.reported.key === key && Date.now() - this.reported.at < REPORT_AGAIN_MS) return;
+    this.reported = { key, at: Date.now() };
     const text = t("tickets.reportMessage", { tickets: items.map(item => `${item.id}「${item.title}」`).join("、") });
     const botID = this.state!.botID;
     this.picking = null;
     this.failed = "";
-    if (composerHost) {
-      void composerHost.send({ type: "send", botID, text }).catch((error: unknown) => {
-        this.failed = t("tickets.failed", { error: error instanceof Error ? error.message : String(error) });
-        this.draw();
-      });
-    } else post({ type: "send", text });
+    const send = async () => {
+      // The message is filed on the ticket it asks about.
+      await composerHost?.configureModels?.(botID, { ticketTarget: about.id });
+      if (composerHost) await composerHost.send({ type: "send", botID, text });
+      else post({ type: "send", text });
+    };
+    void send().catch((error: unknown) => {
+      this.reported = { key: "", at: 0 };
+      this.failed = t("tickets.failed", { error: error instanceof Error ? error.message : String(error) });
+      this.draw();
+    });
     this.draw();
   }
 }

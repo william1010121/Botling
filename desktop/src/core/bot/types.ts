@@ -238,6 +238,8 @@ export interface Turn {
   graphicMode?: boolean;
   /** Ticket mode was on as it was sent, with the composer's choice then. */
   ticket?: { target: string | null };
+  /** Workers this turn sent a follow-up to: their reports are filed with its reply. */
+  followed?: string[];
   reply: ReplyText;
   steps: StepRecord[];
   /** Cards shown from html_preview while the turn runs; never stored. */

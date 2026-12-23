@@ -26,7 +26,7 @@ import { parseHeadTags } from "../heads";
 import { headTurnContent, headTurnEnd } from "../head-turn";
 import { connectionErrorLine, lostText, mentionsConnectionError } from "../network-resume";
 import { apiGaveUpText, apiRetryDelays } from "../api-retry";
-import { parseReply, unsupportedRequest, type BotRequest, type Display } from "../reply";
+import { parseReply, ticketLine, unsupportedRequest, type BotRequest, type Display } from "../reply";
 import { scheduleCall, scheduledTask, scheduleCancellation, type ScheduleCancellation } from "../session-schedules";
 import { markGraphicReply, newId, toSwiftDate, type ChatRecord, type StepRecord } from "../store/records";
 import type { BotStore, HeadState } from "../store/bot-store";
@@ -479,13 +479,16 @@ export class HeadEvents {
     const raw = turn.reply.text;
     const parsed = parseReply(raw);
     // A hand-off to the other head is the app's, not the chat's.
-    const tags = status === "done" ? parseHeadTags(parsed.body) : { body: parsed.body, handoff: null };
+    const headTags = status === "done" ? parseHeadTags(parsed.body) : { body: parsed.body, handoff: null };
+    // Ticket mode's filing line leaves the chat only on a turn that is filed; otherwise it is the reply's own words.
+    const filing = status === "done" && ticketsOf(this.owner).files(turn) ? ticketLine(headTags.body) : { body: headTags.body };
+    const tags = { ...headTags, body: filing.body }, ticket = "ticket" in filing ? filing.ticket : undefined;
     const ended = turn.origin === "background" ? [...this.turns.takeEnded(), ...turn.ended] : turn.ended;
-    const unshown = () => { if (status === "done" && parsed.ticket) ticketsOf(this.owner).replied(turn, null, parsed.ticket, ended); };
+    const unshown = () => { if (ticket) ticketsOf(this.owner).replied(turn, null, ticket, ended); };
     if (status === "done") this.applyReactions(parsed.reactions);
     if (status === "done" && parsed.pluginTags) this.options.pluginTags?.(this.owner, parsed.pluginTags);
     // Nothing for the user, whoever started the turn: no bubble (`headTurnContent` says what the head keeps out).
-    const content = headTurnContent({ status, origin: turn.origin, sharesChat: this.sharesChat, raw, parsed, body: tags.body, handoff: !!tags.handoff, steps: turn.steps.length, error: error ?? null });
+    const content = headTurnContent({ status, origin: turn.origin, sharesChat: this.sharesChat, raw, parsed: ticket ? { ...parsed, body: tags.body } : parsed, body: tags.body, handoff: !!tags.handoff, steps: turn.steps.length, error: error ?? null });
     // A turn cut off with no words of its own (`steeredNow`) shows nothing either: an interrupted reply has no bubble.
     if (!turn.record?.htmlRenders?.length && (!hasVisibleContent(content) || (status === "stopped" && !tags.body.trim()))) {
       if (turn.record) this.remove(turn.record);
@@ -564,7 +567,7 @@ export class HeadEvents {
         this.notice(`Botling 2.0 cannot do this yet, so nothing happened: ${what.join("; ")}.`);
       }
       this.afterReplyHooks(record);
-      ticketsOf(this.owner).replied(turn, record, parsed.ticket, ended);
+      ticketsOf(this.owner).replied(turn, record, ticket, ended);
       // What it said covers the subagents that ended so far.
       this.turns.clearEnded();
     }

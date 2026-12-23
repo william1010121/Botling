@@ -1,12 +1,17 @@
 /* Ticket mode (tickets.ts): the next message's ticket, the number on a filed reply, and the list beside the chat. */
 .ticket-mode[hidden], .ticket-target[hidden] { display: none; }
 .ticket-target {
-  height: var(--control-h); max-width: 150px; flex-shrink: 1; min-width: 0; font: inherit; font-size: 12px; color: var(--link);
+  height: var(--control-h); width: 220px; flex-shrink: 1; min-width: 0; text-overflow: ellipsis; font: inherit; font-size: 12px; color: var(--link);
   background: var(--accent-bg); border: 1px solid var(--accent-line); border-radius: var(--control-radius); padding-inline: 6px;
 }
 .ticket-label {
   display: inline-block; margin: 0 6px 4px 0; padding: 0 7px; font: 11px/18px ui-monospace, Menlo, monospace;
   color: var(--link); background: var(--accent-bg); border: 1px solid var(--accent-line); border-radius: 9px; cursor: pointer;
+}
+/* A jump to a filed reply lights the reply, not the whole row. */
+.row.bot.flash:has(.ticket-label) { background: transparent; }
+.row.bot.flash .bot-bubble:has(> .ticket-label), .row.bot.flash .bot-body:has(> .ticket-label) {
+  background-image: linear-gradient(rgba(76, 141, 255, 0.12), rgba(76, 141, 255, 0.12)); border-radius: 8px;
 }
 body.tickets-open { padding-right: 260px; }
 body.tickets-folded { padding-right: 36px; }
@@ -45,4 +50,7 @@ body.tickets-folded { padding-right: 36px; }
 .ticket-empty { margin: 12px 6px; color: var(--muted); }
 .ticket-report { margin: 8px; height: var(--control-h); border: 1px solid var(--accent-line); border-radius: var(--control-radius); background: var(--accent-bg); color: var(--link); cursor: pointer; }
 .ticket-failed { margin: 0 8px 8px; font-size: 12px; color: var(--error); }
-@media (max-width: 640px) { body.tickets-open { padding-right: 0; } }
+@media (max-width: 640px) {
+  body.tickets-open { padding-right: 36px; }
+  .ticket-panel:not(.folded) { bottom: var(--ticket-bottom, 0px); }
+}

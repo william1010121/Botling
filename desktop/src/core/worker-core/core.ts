@@ -93,6 +93,8 @@ export interface WorkerCoreOptions {
   gateMessage?(taskId: string, words: string, receiving?: (run: number) => boolean): Promise<{ run: number; how: string } | undefined>;
   /** The coordinator's conversation now (a new worker's ownerSessionId, a run's execution.ownerSessionId). */
   ownerSessionId(): string;
+  /** A worker took a message from the user or the coordinator (not a plugin's). */
+  messaged?(taskId: string): void;
   /** Workers at work at once (absent: no limit). More wait for a slot, listed at work with a line saying so. */
   maxRunning?(): number;
   log(line: string): void;
@@ -285,6 +287,13 @@ export class WorkerCore implements WorkerHost {
 
   /** `from`: who is speaking, as the worker's own view shows it ("owner" for the host path, "coordinator" for app_send_message; the view names both by the owner bot). */
   sendToWorker(id: string, words: string, from = "owner", via?: StartedBy): Maybe<WorkerSendResult> {
+    return then(this.deliverMessage(id, words, from, via), (result) => {
+      if (result.ok && !via) this.options.messaged?.(this.find(id)?.id ?? id);
+      return result;
+    });
+  }
+
+  private deliverMessage(id: string, words: string, from: string, via?: StartedBy): Maybe<WorkerSendResult> {
     const r = this.find(id);
     if (!r || this.closed) return { ok: false, reason: "No such worker." };
     if (typeof words !== "string" || !words.trim() || words.length > MAX_WORDS) return { ok: false, reason: `Message required (maximum ${MAX_WORDS} characters).` };

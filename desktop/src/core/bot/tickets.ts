@@ -81,28 +81,42 @@ export class BotTickets {
     return { ...(mode ? { ticketMode: true as const } : {}), tickets: { items, target: picked ?? this.latest(), picked: picked !== null } };
   }
 
-  /** The note a turn gets while ticket mode is on; the composer's choice goes with this one turn. */
+  /** The composer's choice, taken by the message being sent now (also one that waits in line); none with the mode off. */
+  take(): Turn["ticket"] {
+    if (!this.bot.settings.ticketMode) return undefined;
+    const target = this.bot.settings.ticketTarget;
+    if (target !== null) {
+      this.bot.settings.setTicketTarget(null);
+      this.bot.updated();
+    }
+    return { target };
+  }
+
+  /** Whether this turn's reply is filed: a message sent with ticket mode on, or the app's own turn while it is on. */
+  private sent(turn: Turn): Turn["ticket"] {
+    return turn.ticket ?? (turn.origin !== "user" && this.bot.settings.ticketMode ? { target: null } : undefined);
+  }
+
+  files(turn: Turn) { return this.sent(turn) !== undefined; }
+
+  /** The note a turn gets while ticket mode is on. */
   compose(turn: Turn): string | null {
     if (!this.bot.settings.ticketMode) { delete turn.ticket; return null; }
     this.forget();
-    // A retry of the same turn keeps the choice it was sent with.
-    turn.ticket ??= { target: this.bot.settings.ticketTarget };
-    this.bot.settings.setTicketTarget(null);
+    // The composer's choice came with the message (`take`); the app's own turns have none.
+    turn.ticket ??= { target: null };
     const rows = [...this.board()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, NOTE_TICKETS)
       .sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)))
       .map(card => `${card.id} [${card.state}]${card.parent ? ` under ${card.parent}` : ""} ${card.title}${card.conclusion ? ` — ${clip(card.conclusion, 80)}` : ""}`);
     return ticketNote(rows, turn.ticket.target, this.latest());
   }
 
-  /**
-   * Files a finished reply (`record`: its chat line; null when it showed nothing). The user's turns are filed while ticket
-   * mode was on as they were sent; the app's own turns (a worker's report) while it is on.
-   */
+  /** Files a finished reply (`record`: its chat line; null when it showed nothing). */
   replied(turn: Turn, record: ChatRecord | null, tag: TicketTag | undefined, ended: readonly string[]) {
     this.forget();
-    const sent = turn.ticket ?? (turn.origin !== "user" && this.bot.settings.ticketMode ? { target: null } : null);
+    const sent = this.sent(turn);
     if (!sent) return;
-    const started = this.bot.subagents.list.filter(row => !row.parentID && row.startedAt >= turn.started).map(row => row.id);
+    const started = [...this.bot.subagents.list.filter(row => !row.parentID && row.startedAt >= turn.started).map(row => row.id), ...turn.followed ?? []];
     const ask = this.bot.records.find(row => row.id === turn.userId);
     this.filed = fileReply(this.bot.profile.folder, {
       bot: this.bot.id, ...(record ? { reply: record.id } : {}), ...(turn.userId ? { ask: turn.userId } : {}),

@@ -1,15 +1,17 @@
 // Ticket mode (chat): filing replies under tickets, reorganising tickets in one call, undoing that as a whole, the
 // research tickets' old files, and the whole way from a sent message to the ticket files through the built core.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { fileReply, reorganise, ticketBoard, undoReorganise } from "../../plugin-sdk/tickets/chat";
-import { createTicket, listTickets } from "../../plugin-sdk/tickets/store";
+import { askTicket, createTicket, listTickets } from "../../plugin-sdk/tickets/store";
 import { Command } from "../../src/contract";
+import { TICKET_LINE_WRITING } from "../../src/contract/tickets";
+import { CodexThreads } from "../../src/core/agent/codex-head";
 import type { Bot } from "../../src/core/bot";
 import { ticketsOf } from "../../src/core/bot/tickets";
-import { parseReply } from "../../src/core/reply";
+import { parseReply, ticketLine } from "../../src/core/reply";
 import { Layout } from "../../src/core/store/workspace";
 import { CoreHarness, MAIN } from "../core-harness";
 import { tempDir, until } from "../helpers";
@@ -21,6 +23,13 @@ const file = (folder: string, reply: string, title: string, more: Partial<Parame
 const board = (folder: string) => ticketBoard(folder).map(({ id, title, state, conclusion, parent, aliases }) => ({ id, title, state, conclusion, parent, aliases }));
 const repliesOf = (folder: string, id: string) => ticketBoard(folder).find(row => row.id === id)?.messages.map(row => row.reply);
 const read = (folder: string, path: string) => readFileSync(join(folder, ".bot", "tickets", path), "utf8");
+const put = (folder: string, path: string, text: string) => writeFileSync(join(folder, ".bot", "tickets", path), text);
+/** Changes a ticket.json as the 研究工單 tab would. */
+function tab(folder: string, id: string, edit: (ticket: Record<string, unknown>) => void) {
+  const data = JSON.parse(read(folder, `${id}/ticket.json`));
+  edit(data.ticket);
+  put(folder, `${id}/ticket.json`, JSON.stringify(data));
+}
 
 /** Three tickets: T-01, T-02 under it, T-03. */
 async function three() {
@@ -151,6 +160,173 @@ describe("reorganising", () => {
   });
 });
 
+describe("reorganising: what must not be lost", () => {
+  it.each([
+    ["a merge into a new ticket renumbered to an old one", [{ op: "merge", from: ["T-01", "T-02", "T-03"], into: "new", title: "Big" }, { op: "renumber", map: { "T-04": "T-01" } }]],
+    ["a removed number taken by a new ticket", [{ op: "remove", id: "T-02" }, { op: "create", ref: "n", title: "N" }, { op: "renumber", map: { n: "T-02" } }]],
+  ] as const)("undoes %s", async (_name, ops) => {
+    const folder = await three();
+    const before = board(folder);
+    await reorganise(folder, ops as unknown as Parameters<typeof reorganise>[1]);
+    await undoReorganise(folder);
+    expect(board(folder)).toEqual(before);
+    expect(["T-01", "T-02", "T-03"].map(id => repliesOf(folder, id))).toEqual([["r1"], ["r2"], ["r3"]]);
+  });
+
+  it("merges a ticket into its grandchild without making a circle", async () => {
+    const folder = tempDir("ticket-mode");
+    await file(folder, "r1", "A");
+    await file(folder, "r2", "B", { tag: { id: "new", title: "B", parent: "T-01" } });
+    await file(folder, "r3", "C", { tag: { id: "new", title: "C", parent: "T-02" } });
+    await reorganise(folder, [{ op: "merge", from: ["T-01"], into: "T-03" }]);
+    expect(board(folder).map(row => [row.id, row.parent])).toEqual([["T-02", "T-03"], ["T-03", null]]);
+  });
+
+  it("takes everything back when it fails half way", async () => {
+    const folder = await three();
+    const before = board(folder);
+    // A file where the merged folders go: the last move fails.
+    put(folder, "T-02/merged", "in the way");
+    await expect(reorganise(folder, [{ op: "set", id: "T-03", title: "X" }, { op: "merge", from: ["T-01"], into: "T-02" }])).rejects.toThrow();
+    expect(board(folder)).toEqual(before);
+    expect(repliesOf(folder, "T-01")).toEqual(["r1"]);
+    await expect(undoReorganise(folder)).rejects.toThrow("no reorganisation");
+  });
+
+  it("takes back a reorganisation a crash cut off, on the next change", async () => {
+    const folder = await three();
+    const before = board(folder);
+    await reorganise(folder, [{ op: "merge", from: ["T-01", "T-03"], into: "T-02" }, { op: "renumber", map: { "T-02": "T-01" } }]);
+    const journal = JSON.parse(read(folder, ".history/1.json"));
+    put(folder, ".history/1.json", JSON.stringify({ ...journal, stage: "in" }));
+    expect(await file(folder, "r4", "Later", { tag: { id: "T-03" } })).toBe("T-03");
+    expect(board(folder)).toEqual(before);
+    expect(repliesOf(folder, "T-03")).toEqual(["r3", "r4"]);
+  });
+
+  it("never writes over a chat.json it cannot read, and still lists the rest", async () => {
+    const folder = await three();
+    put(folder, "T-01/chat.json", "{ not json");
+    expect(board(folder).map(row => row.id)).toEqual(["T-01", "T-02", "T-03"]);
+    await expect(fileReply(folder, { bot: BOT, reply: "r9", words: "x", tag: { id: "T-01" } })).rejects.toThrow("cannot be read");
+    await expect(reorganise(folder, [{ op: "set", id: "T-01", title: "X" }])).rejects.toThrow("cannot be read");
+    expect(read(folder, "T-01/chat.json")).toBe("{ not json");
+  });
+
+  it("uses another name when merged/ already has the number", async () => {
+    const folder = await three();
+    await reorganise(folder, [{ op: "merge", from: ["T-01"], into: "T-02" }]);
+    await reorganise(folder, [{ op: "renumber", map: { "T-02": "T-05", "T-03": "T-01" } }]);
+    await reorganise(folder, [{ op: "merge", from: ["T-01"], into: "T-05" }]);
+    expect(existsSync(join(folder, ".bot", "tickets", "T-05", "merged", "T-01-2", "ticket.json"))).toBe(true);
+  });
+
+  it("keeps a later title, 已解 and worker task through undo", async () => {
+    const folder = await three();
+    await reorganise(folder, [{ op: "set", id: "T-03", title: "X" }]);
+    const solved = new Date().toISOString();
+    tab(folder, "T-03", ticket => { ticket.solvedAt = solved; ticket.title = { text: "Mine", by: "user" }; });
+    await fileReply(folder, { bot: BOT, reply: "r4", words: "x", tag: { id: "T-03" }, started: ["task-9"] });
+    await undoReorganise(folder);
+    expect(listTickets(folder)[2]).toMatchObject({ title: { text: "Mine" }, solvedAt: solved });
+    expect(ticketBoard(folder)[2]!.tasks).toEqual(["task-9"]);
+  });
+
+  it("keeps the question of a merged tab ticket in sight", async () => {
+    const folder = tempDir("ticket-mode");
+    await createTicket(folder, { requestId: randomUUID(), text: "Which queue?", type: "想測的想法", parentId: null });
+    await file(folder, "r1", "B");
+    await reorganise(folder, [{ op: "merge", from: ["T-01"], into: "T-02" }]);
+    expect(ticketBoard(folder)[0]!.open).toEqual(["Which queue?"]);
+  });
+
+  it("refuses an undo over later work or a missing folder", async () => {
+    const asked = await three();
+    await reorganise(asked, [{ op: "set", id: "T-01", title: "X" }]);
+    await askTicket(asked, "T-01", { requestId: randomUUID(), text: "And the icons?" });
+    await expect(undoReorganise(asked)).rejects.toThrow("changed since");
+    const gone = await three();
+    await reorganise(gone, [{ op: "merge", from: ["T-01"], into: "T-02" }]);
+    rmSync(join(gone, ".bot", "tickets", "T-02", "merged", "T-01"), { recursive: true });
+    await expect(undoReorganise(gone)).rejects.toThrow("is gone");
+  });
+
+  it("refuses taking a number twice over, filing a circle and an oversized chat", async () => {
+    const folder = await three();
+    await expect(reorganise(folder, [{ op: "renumber", map: { "T-01": "T-03" } }])).rejects.toThrow("is taken");
+    await expect(reorganise(folder, [{ op: "renumber", map: { "T-01": "T-07", "T-03": "T-07" } }])).rejects.toThrow("one number");
+    await fileReply(folder, { bot: BOT, words: "x", tag: { id: "T-01", parent: "T-02" } });
+    expect(board(folder).map(row => row.parent)).toEqual([null, "T-01", null]);
+    const chat = JSON.parse(read(folder, "T-03/chat.json"));
+    chat.messages = [{ bot: BOT, reply: "big", ask: "a".repeat(512 * 1024 - 600), at: new Date().toISOString() }];
+    put(folder, "T-03/chat.json", JSON.stringify(chat));
+    await expect(fileReply(folder, { bot: BOT, reply: "b".repeat(700), words: "x", tag: { id: "T-03" } })).rejects.toThrow("holds too much");
+  });
+
+  it("refuses a project whose ticket hangs under a missing one", async () => {
+    const folder = await three();
+    tab(folder, "T-02", ticket => { ticket.parentId = "T-09"; });
+    expect(() => ticketBoard(folder)).toThrow("invalid");
+  });
+});
+
+describe("what chat writes on a ticket", () => {
+  it("sets the unsolved list, shows a newer tab answer and moves a followed-up worker", async () => {
+    const folder = tempDir("ticket-mode");
+    await file(folder, "r1", "A", { started: ["task-1"] });
+    await fileReply(folder, { bot: BOT, reply: "r2", words: "x", tag: { id: "T-01", conclusion: "Old.", open: "Why? | How?" } });
+    expect(ticketBoard(folder)[0]).toMatchObject({ conclusion: "Old.", open: ["Why?", "How?"] });
+    const at = new Date(Date.now() + 60_000).toISOString();
+    tab(folder, "T-01", ticket => { ticket.answer = { text: "Newer.", at, cites: [] }; });
+    expect(ticketBoard(folder)[0]!.conclusion).toBe("Newer.");
+    await fileReply(folder, { bot: BOT, reply: "r3", words: "x", tag: { id: "T-01", open: "" } });
+    expect(ticketBoard(folder)[0]).toMatchObject({ conclusion: "Newer.", open: [] });
+    await file(folder, "r4", "B", { started: ["task-1"] });
+    expect(ticketBoard(folder).map(row => row.tasks)).toEqual([[], ["task-1"]]);
+    expect(await fileReply(folder, { bot: BOT, reply: "r5", words: "done", reports: ["task-1"] })).toBe("T-02");
+  });
+});
+
+describe("the composer's choice and the bot's turns", () => {
+  const fake = (folder: string) => {
+    const settings = {
+      ticketMode: true, ticketTarget: "T-02" as string | null, ticketUsed: false,
+      setTicketTarget(target: string | null) { this.ticketTarget = target; }, markTicketUsed() {},
+    };
+    const bot = foreign<Bot>({ id: BOT, profile: { folder }, records: [], subagents: { list: [] }, settings, log() {}, updated() {} });
+    return { settings, tickets: ticketsOf(bot) };
+  };
+
+  it("goes with the message sent, not with a report that runs first; a follow-up is the turn's work", async () => {
+    const folder = await three();
+    const { settings, tickets } = fake(folder);
+    const report = foreign<Parameters<typeof tickets.compose>[0]>({ origin: "background", started: 0 });
+    tickets.compose(report);
+    expect(report.ticket).toEqual({ target: null });
+    expect(settings.ticketTarget).toBe("T-02");
+    expect(tickets.take()).toEqual({ target: "T-02" });
+    expect(settings.ticketTarget).toBeNull();
+    const sent = foreign<Parameters<typeof tickets.compose>[0]>({ origin: "user", started: 0, ticket: { target: "T-02" }, followed: ["task-7"] });
+    tickets.replied(sent, null, undefined, []);
+    await tickets.filed;
+    expect(ticketBoard(folder)[1]!.tasks).toEqual(["task-7"]);
+    settings.ticketMode = false;
+    expect(tickets.take()).toBeUndefined();
+  });
+});
+
+it("resumes a Codex thread with extra tools that predates app_tickets", () => {
+  const threads = new CodexThreads(tempDir("ticket-mode-codex"));
+  const inventory = { extraTools: [{ name: "app_extra", description: "x", inputSchema: { type: "object", properties: {} } }] };
+  const session = "6a0b0000-0000-4000-8000-0000000000aa", path = join(threads.folder, `${session}.managed`);
+  threads.markManaged("thread", session, inventory);
+  const stamp = JSON.parse(readFileSync(path, "utf8"));
+  const tools = JSON.stringify((JSON.parse(stamp.tools) as { name: string }[]).filter(tool => tool.name !== "app_tickets"));
+  expect(tools).not.toBe(stamp.tools);
+  writeFileSync(path, JSON.stringify({ ...stamp, tools }));
+  expect(threads.isManaged(session, "thread", inventory)).toBe(true);
+});
+
 describe("the app_tickets tool", () => {
   it("lists, changes with replies on no ticket yet, undoes and exports the chat, for the bot itself only", async () => {
     const folder = tempDir("ticket-mode");
@@ -171,12 +347,25 @@ describe("the app_tickets tool", () => {
 
 describe("the filing line", () => {
   it("is taken out of the reply, not from code", () => {
-    const parsed = parseReply('Done.\n\n<ticket id="new" title="Dark mode" state="done" conclusion="Yes."/>');
+    const parsed = ticketLine('Done.\n\n<ticket id="new" title="Dark mode" state="done" conclusion="Yes."/>');
     expect(parsed.body).toBe("Done.");
     expect(parsed.ticket).toEqual({ id: "new", title: "Dark mode", state: "done", conclusion: "Yes." });
-    const quoted = parseReply('Write `<ticket id="T-01"/>` last.');
-    expect(quoted.ticket).toBeUndefined();
-    expect(quoted.body).toContain("<ticket");
+    expect(ticketLine('ok\n<ticket id="T-07" conclusion="a -> b"/>')).toEqual({ body: "ok", ticket: { id: "T-07", conclusion: "a -> b" } });
+    // Elsewhere, or in code, a quote or an html-reply, it is words.
+    for (const words of [
+      'Write `<ticket id="T-01"/>`.', 'Ex:\n```\n<ticket id="T-01"/>', 'Ex:\n~~~\n<ticket id="T-01"/>\n~~~', '> <ticket id="T-01"/>',
+      'Ex:\n\n    <ticket id="T-01"/>', 'In XML write <ticket id="5"/> here.', '<html-reply>\n<p>x</p>\n<ticket id="T-01"/>',
+      '<ticket id="T-01"/>\nthen more.',
+    ]) {
+      expect(ticketLine(words)).toEqual({ body: words });
+      expect(parseReply(words).body).toBe(words.trim());
+    }
+  });
+
+  it("is hidden from its first character while the reply is written", () => {
+    const full = 'Done.\n\n<ticket id="T-07" state="open" conclusion="a -> b"/>';
+    for (let end = 6; end <= full.length; end++) expect(full.slice(0, end).replace(TICKET_LINE_WRITING, "")).toBe("Done.");
+    expect("Use <table> here".replace(TICKET_LINE_WRITING, "")).toBe("Use <table> here");
   });
 
   it("comes with the composer's choice and the switch on bot.configure", () => {
@@ -202,6 +391,9 @@ describe("through the core", () => {
     };
     const line = '<ticket id="new" title="Dark mode" state="done" conclusion="Yes."/>';
     await send(`/say Off. ${line}`);
+    // With the mode off the line is the reply's own words.
+    const said = async () => ((await core.chat()).messages as { id: string; role: string; text: string }[]).filter(message => message.role === "bot");
+    expect((await said())[0]!.text).toContain("<ticket");
     expect(readFileSync(log, "utf8")).not.toContain("app_tickets");
     await core.call({ type: "bot.configure", botId: MAIN, ticketMode: true });
     await send(`/say On. ${line}`);
@@ -210,9 +402,14 @@ describe("through the core", () => {
     const [card] = ticketBoard(folder);
     expect(card).toMatchObject({ id: "T-01", title: "Dark mode", state: "done", conclusion: "Yes." });
     expect(card!.messages).toHaveLength(1);
-    const chat = await core.chat();
-    const said = (chat.messages as { id: string; role: string; text: string }[]).filter(message => message.role === "bot");
-    expect(said.map(message => message.text)).toEqual(["Off.", "On."]);
-    expect(card!.messages[0]!.reply).toBe(said[1]!.id);
+    const replies = await said();
+    expect(replies[1]!.text).toBe("On.");
+    expect(card!.messages[0]!.reply).toBe(replies[1]!.id);
+    // The composer's pick goes with the message sent and is then spent.
+    await core.call({ type: "bot.configure", botId: MAIN, ticketTarget: "T-01" });
+    await send("/say Plain.");
+    await until(() => ticketBoard(folder)[0]!.messages.length === 2);
+    await send("/say Unpicked.");
+    expect(ticketBoard(folder)).toHaveLength(1);
   });
 });

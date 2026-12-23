@@ -18,10 +18,11 @@ import type { BotOptions, Origin, PresetTurnIds, Turn } from "./types";
 import { preview, union } from "./view-functions";
 
 import { ticketDelivery } from "./ticket-delivery";
+import { ticketsOf } from "./tickets";
 import type { TicketDeliveryStatus } from "../../contract/research-tickets";
 
 type DeliveryOptions = Partial<Pick<Turn,
-  "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery" | "chart" | "tabRequestId" | "prepareReport" | "relayTo"
+  "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery" | "chart" | "ticket" | "tabRequestId" | "prepareReport" | "relayTo"
 >> & { ids?: PresetTurnIds };
 
 interface SendOptions {
@@ -181,8 +182,10 @@ export class BotGroup {
     if (kept.length) lines.push(attachmentList(kept.map((file) => file.path)));
     const message = lines.join("\n\n");
     const actions = this.conductor.userMessage(words);
+    const ticket = ticketsOf(this.owner).take();
     if (!two) {
       const made = this.host.newTurn("user", message, user.id, ids);
+      if (ticket) made.ticket = ticket;
       if (from) made.plugin = from;
       if (chart) made.chart = chart;
       const turn = this.route(this.watchDelivery(made, onDelivery));
@@ -191,10 +194,10 @@ export class BotGroup {
     this.conduct(actions);
     if (decisionOwner) {
       // A shared decision has one owner: no copy goes to the other head as context.
-      const turn = this.deliverTo(decisionOwner, message, user.id, { delivery: onDelivery, ids, chart, ...(from ? { plugin: from } : {}) });
+      const turn = this.deliverTo(decisionOwner, message, user.id, { delivery: onDelivery, ids, chart, ticket, ...(from ? { plugin: from } : {}) });
       return { messageId: turn.messageId, turnId: turn.id };
     }
-    const turn = this.deliverTo(target, message, user.id, { delivery: onDelivery, ids, chart, ...(from ? { plugin: from } : {}) });
+    const turn = this.deliverTo(target, message, user.id, { delivery: onDelivery, ids, chart, ticket, ...(from ? { plugin: from } : {}) });
     return { messageId: turn.messageId, turnId: turn.id };
   }
 
@@ -269,6 +272,7 @@ export class BotGroup {
     if (extra.plugin) turn.plugin = extra.plugin;
     if (extra.tabRequestId) bot.group.watchTicketDelivery(turn, extra.tabRequestId);
     if (extra.chart) turn.chart = extra.chart;
+    if (extra.ticket) turn.ticket = extra.ticket;
     if (extra.prepareReport) turn.prepareReport = extra.prepareReport;
     if (extra.relayTo) turn.relayTo = extra.relayTo;
     if (extra.routine) { turn.routine = true; turn.routineEngine = head; }

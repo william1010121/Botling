@@ -2,6 +2,8 @@
 import { z } from "zod";
 
 export const TICKET_TOOL = "app_tickets";
+/** The start of a filing line at the end of a reply still being written, up to the whole tag: hidden until it is filed. */
+export const TICKET_LINE_WRITING = /\s*<(?:t|ti|tic|tick|ticke|ticket(?:\s(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^>"'])*>?)?)?\s*$/;
 export const TicketTarget = z.string().regex(/^(?:new|T-\d{2,10})$/);
 export const TicketState = z.enum(["open", "waiting", "done"]);
 const id = z.string().max(16);

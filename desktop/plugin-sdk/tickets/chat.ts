@@ -2,7 +2,7 @@
 // The store is the research tickets' own (store.ts, the same lock and ticket.json); what only chat needs is in chat.json
 // (chat-file.ts). The app's core writes through here (core/tickets); the 研究工單 tab reads the same files.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeFileAtomic } from "../storage";
 import {
@@ -12,8 +12,8 @@ import {
 import { readFile } from "./files";
 import { TITLE_LIMIT, shownTitle, topicFor } from "./model";
 import {
-  change, directory, idSchema, listTickets, loadTicket, nextNumber, projectRoot, readAll, readChat, ticketDir, ticketId, ticketText,
-  writeTicket, type Ticket,
+  change, consistent, directory, idSchema, listTickets, loadTicket, nextNumber, projectRoot, readAll, readChat, sizedTicket, ticketDir,
+  ticketId, ticketText, writeTicket, type Ticket,
 } from "./store";
 
 export { CHAT_STATES, CONCLUSION_LIMIT, type ChatState, type TicketMessage } from "./chat-file";
@@ -50,8 +50,16 @@ function derived(ticket: Ticket): TicketChat {
   };
 }
 
+/** `chat` with the ticket's own answer as its conclusion, when that answer is newer than what chat concluded. */
+function adopt(ticket: Ticket, chat: TicketChat): TicketChat {
+  const latest = [ticket.answer, ...ticket.questions.map(row => row.answer)].flatMap(row => row?.text ? [{ text: row.text, at: row.at }] : [])
+    .sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+  if (!latest || latest.at <= (chat.concludedAt ?? "")) return chat;
+  return { ...chat, conclusion: oneLine(latest.text, CONCLUSION_LIMIT), concludedAt: latest.at };
+}
+
 function card(ticket: Ticket, chat: TicketChat | null): TicketCard {
-  const own = chat ?? derived(ticket);
+  const own = chat ? adopt(ticket, chat) : derived(ticket);
   return {
     id: ticket.id, title: shownTitle(ticket), parent: ticket.parentId, updatedAt: ticket.updatedAt,
     // The tab's own questions and its 已解 come first: they are newer than what chat last wrote.
@@ -88,11 +96,26 @@ const emptyChat = (): TicketChat => ({
   version: 1, made: true, state: "open", conclusion: null, messages: [], aliases: [], parts: [], open: [], tasks: [],
 });
 
-/** Writes `chat.json` of a ticket whose folder is there. */
-function writeChat(root: string, id: string, chat: TicketChat) {
+/** Refuses a ticket whose chat.json is there but cannot be read: writing would lose what it holds. */
+function writable(root: string, id: string) {
+  const dir = ticketDir(root, id, false);
+  if (dir && !readChat(root, id) && lstatSync(join(dir.path, CHAT_NAME), { throwIfNoEntry: false })) {
+    throw new Error(`${id}/chat.json cannot be read; it is left as it is.`);
+  }
+}
+
+/** What `chat.json` would hold; throws when that is more than a reader takes. */
+function sizedChat(id: string, chat: TicketChat) {
   chat.messages = chat.messages.slice(-MESSAGE_KEEP);
   const text = chatText(chat);
   if (Buffer.byteLength(text) > CHAT_LIMIT) throw new Error(`${id} holds too much to save (chat.json).`);
+  return text;
+}
+
+/** Writes `chat.json` of a ticket whose folder is there. */
+function writeChat(root: string, id: string, chat: TicketChat) {
+  writable(root, id);
+  const text = sizedChat(id, chat);
   const dir = ticketDir(root, id, true)!;
   writeFileAtomic(join(dir.path, CHAT_NAME), text, () => {
     if (ticketDir(root, id, false)?.identity.ino !== dir.identity.ino) throw new Error("Ticket directory changed.");
@@ -102,7 +125,7 @@ function writeChat(root: string, id: string, chat: TicketChat) {
 // ---- Filing ----------------------------------------------------------------------------------------------------------
 
 /** What a reply's <ticket …/> line says. */
-export interface TicketTag { id?: string; title?: string; state?: string; conclusion?: string; parent?: string }
+export interface TicketTag { id?: string; title?: string; state?: string; conclusion?: string; parent?: string; open?: string }
 
 export interface Filing {
   bot: string;
@@ -140,6 +163,7 @@ function mayParent(cards: readonly { id: string; parent: string | null }[], id: 
  */
 export function fileReply(folder: string, filing: Filing): Promise<string | null> {
   return change(folder, store => {
+    recover(store.root);
     const tickets = store.all();
     const cards = tickets.map(ticket => card(ticket, readChat(store.root, ticket.id)));
     const tag = filing.tag ?? {};
@@ -155,7 +179,8 @@ export function fileReply(folder: string, filing: Filing): Promise<string | null
     let ticket: Ticket, chat: TicketChat;
     if (found) {
       ticket = tickets.find(row => row.id === found!.id)!;
-      chat = readChat(store.root, ticket.id) ?? derived(ticket);
+      writable(store.root, ticket.id);
+      chat = adopt(ticket, readChat(store.root, ticket.id) ?? derived(ticket));
       if (title) ticket.title = { text: title, by: "user" };
     } else {
       const id = ticketId(nextNumber(store.root, tickets));
@@ -168,17 +193,21 @@ export function fileReply(folder: string, filing: Filing): Promise<string | null
     if (parent && mayParent(cards, ticket.id, parent.id)) ticket.parentId = parent.id;
     chat.state = stateOf(tag.state) ?? chat.state;
     const conclusion = oneLine(tag.conclusion, CONCLUSION_LIMIT);
-    if (conclusion) chat.conclusion = conclusion;
+    if (conclusion) { chat.conclusion = conclusion; chat.concludedAt = at; }
+    if (tag.open !== undefined) chat.open = tag.open.split("|").map(line => oneLine(line, CONCLUSION_LIMIT)).filter(Boolean).slice(0, 30);
     chat.tasks = [...new Set([...chat.tasks, ...filing.started ?? []])].slice(-100);
+    // A reply is on one ticket, and a worker asked again reports to the ticket it was asked from.
+    for (const other of cards) {
+      if (other.id === ticket.id) continue;
+      const moved = other.tasks.some(task => filing.started?.includes(task));
+      if (!moved && !other.messages.some(message => message.reply === filing.reply)) continue;
+      const theirs = readChat(store.root, other.id);
+      if (!theirs) continue;
+      theirs.messages = theirs.messages.filter(message => message.reply !== filing.reply);
+      theirs.tasks = theirs.tasks.filter(task => !filing.started?.includes(task));
+      writeChat(store.root, other.id, theirs);
+    }
     if (filing.reply) {
-      // A reply is on one ticket.
-      for (const other of cards) {
-        if (other.id === ticket.id || !other.messages.some(message => message.reply === filing.reply)) continue;
-        const theirs = readChat(store.root, other.id);
-        if (!theirs) continue;
-        theirs.messages = theirs.messages.filter(message => message.reply !== filing.reply);
-        writeChat(store.root, other.id, theirs);
-      }
       chat.messages = [...chat.messages.filter(message => message.reply !== filing.reply),
         { bot: filing.bot, reply: filing.reply, ...(filing.ask ? { ask: filing.ask } : {}), at }];
     }
@@ -206,7 +235,8 @@ export type ReplyLookup = (reply: string) => Omit<TicketMessage, "reply"> | null
 interface Files { ticket: string; chat: string | null }
 /** One ticket a reorganisation touched: its number before and after, and its two files as they were and became. */
 interface Entry { from: string | null; to: string | null; place?: string; before: Files | null; after: Files | null }
-interface Journal { at: string; summary: string; entries: Entry[]; undone?: true }
+/** `stage` is there while its files are being moved: "out" until every original has left its folder, then "in". */
+interface Journal { at: string; summary: string; entries: Entry[]; undone?: true; stage?: "out" | "in" }
 
 interface Draft {
   id: string;
@@ -233,16 +263,64 @@ function history(root: string) {
 
 const journalNumbers = (path: string) => readdirSync(path).flatMap(name => /^(\d+)\.json$/.exec(name)?.[1] ?? []).map(Number).sort((a, b) => a - b);
 
+const readJournal = (path: string, n: number) => {
+  const raw = readFile(join(path, `${n}.json`), JOURNAL_LIMIT, () => {});
+  return raw === null ? null : JSON.parse(raw) as Journal;
+};
+const writeJournal = (root: string, n: number, journal: Journal) => writeFileAtomic(join(history(root), `${n}.json`), JSON.stringify(journal) + "\n");
+
+/** Puts back everything a reorganisation that did not finish had moved or written. */
+function rollBack(root: string, number: number, journal: Journal) {
+  const tickets = join(root, ".bot", "tickets"), held = join(history(root), String(number));
+  const move = (from: string, to: string) => { if (existsSync(from) && !existsSync(to)) renameSync(from, to); };
+  if (journal.stage === "in") {
+    for (const entry of journal.entries) {
+      if (entry.place && !entry.place.startsWith(HISTORY)) move(join(tickets, entry.place), join(held, entry.from!));
+    }
+    for (const entry of journal.entries) {
+      if (!entry.to || entry.to === entry.from) continue;
+      if (entry.from) move(join(tickets, entry.to), join(held, entry.from));
+      else {
+        mkdirSync(join(held, "new"), { recursive: true });
+        move(join(tickets, entry.to), join(held, "new", entry.to));
+      }
+    }
+  }
+  for (const entry of journal.entries) {
+    if (!entry.from) continue;
+    const home = join(tickets, entry.from);
+    if (entry.to !== entry.from) move(join(held, entry.from), home);
+    if (journal.stage !== "in") continue;
+    writeFileAtomic(join(home, "ticket.json"), entry.before!.ticket);
+    if (entry.before!.chat !== null) writeFileAtomic(join(home, CHAT_NAME), entry.before!.chat);
+    else if (existsSync(join(home, CHAT_NAME))) unlinkSync(join(home, CHAT_NAME));
+  }
+  journal.undone = true;
+  delete journal.stage;
+  writeJournal(root, number, journal);
+}
+
+/** A reorganisation cut off by a crash is taken back before anything else changes. */
+function recover(root: string) {
+  const path = join(root, ".bot", "tickets", HISTORY);
+  if (!existsSync(path)) return;
+  const number = journalNumbers(path).at(-1);
+  const journal = number === undefined ? null : readJournal(path, number);
+  if (journal?.stage) rollBack(root, number!, journal);
+}
+
 /** Applies `ops` to the whole project at once: all of them or, when one cannot be done, none. */
 export function reorganise(folder: string, ops: readonly TicketOp[], lookup: ReplyLookup = () => null): Promise<{ undo: number; tickets: TicketCard[] }> {
   if (!ops.length) return Promise.reject(new Error("No operations."));
   return change(folder, store => {
-    const root = store.root, at = new Date().toISOString();
+    const root = store.root, at = new Date().toISOString(), tickets = join(root, ".bot", "tickets");
+    recover(root);
     const drafts: Draft[] = store.all().map(current => {
       const loaded = loadTicket(root, current.id)!;
       const chat = readChat(root, current.id);
       return {
-        id: current.id, from: current.id, ticket: loaded.ticket, legacy: loaded.legacy, chat: chat ?? derived(loaded.ticket),
+        id: current.id, from: current.id, ticket: loaded.ticket, legacy: loaded.legacy,
+        chat: chat ? adopt(loaded.ticket, chat) : derived(loaded.ticket),
         before: { ticket: loaded.legacy ?? ticketText(loaded.ticket), chat: chat ? chatText(chat) : null },
       };
     });
@@ -276,7 +354,10 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
         draft.chat.state = state;
         if (state !== "done") draft.ticket.solvedAt = null;
       }
-      if (fields.conclusion !== undefined) draft.chat.conclusion = oneLine(fields.conclusion, CONCLUSION_LIMIT) || null;
+      if (fields.conclusion !== undefined) {
+        draft.chat.conclusion = oneLine(fields.conclusion, CONCLUSION_LIMIT) || null;
+        draft.chat.concludedAt = at;
+      }
       if (fields.open !== undefined) draft.chat.open = fields.open.map(line => oneLine(line, CONCLUSION_LIMIT)).filter(Boolean).slice(0, 30);
       if (fields.parent !== undefined) {
         if (!fields.parent) draft.ticket.parentId = null;
@@ -341,10 +422,16 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
           });
           target.chat.messages = [...target.chat.messages, ...mine.messages].sort((a, b) => a.at.localeCompare(b.at));
           target.chat.aliases = [...new Set([...target.chat.aliases, ...mine.aliases, source.id])];
-          target.chat.open = [...target.chat.open, ...mine.open];
+          // A question asked in the tab and not answered stays in sight.
+          const asked = [
+            ...!mine.made && source.ticket.answer === null ? [source.ticket.text] : [],
+            ...source.ticket.questions.filter(row => row.answer === null).map(row => row.text),
+          ];
+          target.chat.open = [...new Set([...target.chat.open, ...mine.open, ...asked.map(text => oneLine(text, CONCLUSION_LIMIT))])];
           target.chat.tasks = [...new Set([...target.chat.tasks, ...mine.tasks])];
-          // The target leaves the source's line first, so it can never end up under itself.
-          if (target.ticket.parentId === source.id) target.ticket.parentId = source.ticket.parentId;
+          // A target anywhere below the source takes the source's place first, so it can never end up under itself.
+          const rows = live().map(row => ({ id: row.id, parent: row.ticket.parentId }));
+          if (target.ticket.parentId && !mayParent(rows, source.id, target.ticket.parentId)) target.ticket.parentId = source.ticket.parentId;
           source.removed = true;
           source.into = target;
           reparent(source.id, target.id);
@@ -373,38 +460,62 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
       } else throw new Error(`Unknown operation ${String((op as { op?: unknown }).op)}.`);
     }
 
+    if (!consistent(live().map(draft => draft.ticket))) throw new Error("That would leave a ticket under a missing one, or in a circle.");
     const number = (journalNumbers(history(root)).at(-1) ?? 0) + 1;
     const changed = drafts.filter(draft => (draft.from !== null || !draft.removed) && (draft.touched || draft.removed));
+    const moving = (draft: Draft) => draft.from !== null && (draft.removed || draft.id !== draft.from);
+    // Everything that could refuse a write is checked before the first folder moves.
     for (const draft of changed) {
+      if (draft.from) writable(root, draft.from);
       if (draft.removed) continue;
       sync(draft.ticket, draft.chat, at);
       draft.ticket.updatedAt = at;
+      sizedTicket(draft.ticket);
+      sizedChat(draft.id, draft.chat);
+      if (draft.id !== draft.from && existsSync(join(tickets, draft.id)) && !changed.some(other => other.from === draft.id && moving(other))) {
+        throw new Error(`${draft.id} is taken: there is a folder of that name.`);
+      }
     }
     const entries: Entry[] = changed.map(draft => {
       let survivor = draft.into;
       while (survivor?.into) survivor = survivor.into;
-      const place = !draft.removed ? undefined : survivor && !survivor.removed ? `${survivor.id}/merged/${draft.from}` : `${HISTORY}/${number}/${draft.from}`;
+      let place: string | undefined;
+      if (draft.removed && survivor && !survivor.removed) {
+        // A number used again may already have a folder there.
+        let name = draft.from!;
+        for (let n = 2; survivor.from && existsSync(join(tickets, survivor.from, "merged", name)); n++) name = `${draft.from}-${n}`;
+        place = `${survivor.id}/merged/${name}`;
+      } else if (draft.removed) place = `${HISTORY}/${number}/${draft.from}`;
       return {
         from: draft.from, to: draft.removed ? null : draft.id, ...(place ? { place } : {}), before: draft.before,
         after: draft.removed ? null : { ticket: ticketText(draft.ticket), chat: chatText(draft.chat) },
       };
     });
-    // Recorded before anything moves, so a cut-short run leaves what it was doing.
-    const journal: Journal = { at, summary: ops.map(op => op.op).join(", "), entries };
-    const tickets = join(root, ".bot", "tickets"), held = join(history(root), String(number));
-    writeFileAtomic(join(history(root), `${number}.json`), JSON.stringify(journal) + "\n");
-    mkdirSync(held, { recursive: true });
-    for (const draft of changed) if (draft.from && (draft.removed || draft.id !== draft.from)) renameSync(join(tickets, draft.from), join(held, draft.from));
-    for (const draft of changed) {
-      if (draft.removed) continue;
-      if (draft.from && draft.id !== draft.from) renameSync(join(held, draft.from), join(tickets, draft.id));
-      writeTicket(root, draft.ticket, draft.legacy);
-      writeChat(root, draft.id, draft.chat);
-    }
-    for (const entry of entries) {
-      if (!entry.place || entry.place.startsWith(HISTORY)) continue;
-      mkdirSync(dirname(join(tickets, entry.place)), { recursive: true });
-      renameSync(join(held, entry.from!), join(tickets, entry.place));
+    // Recorded before anything moves, so a cut-short run can be taken back.
+    const journal: Journal = { at, summary: ops.map(op => op.op).join(", "), entries, stage: "out" };
+    const held = join(history(root), String(number));
+    writeJournal(root, number, journal);
+    try {
+      mkdirSync(held, { recursive: true });
+      for (const draft of changed) if (moving(draft)) renameSync(join(tickets, draft.from!), join(held, draft.from!));
+      journal.stage = "in";
+      writeJournal(root, number, journal);
+      for (const draft of changed) {
+        if (draft.removed) continue;
+        if (draft.from && draft.id !== draft.from) renameSync(join(held, draft.from), join(tickets, draft.id));
+        writeTicket(root, draft.ticket, draft.legacy);
+        writeChat(root, draft.id, draft.chat);
+      }
+      for (const entry of entries) {
+        if (!entry.place || entry.place.startsWith(HISTORY)) continue;
+        mkdirSync(dirname(join(tickets, entry.place)), { recursive: true });
+        renameSync(join(held, entry.from!), join(tickets, entry.place));
+      }
+      delete journal.stage;
+      writeJournal(root, number, journal);
+    } catch (error) {
+      rollBack(root, number, journal);
+      throw error;
     }
     return { undo: number, tickets: readAll(root).map(ticket => card(ticket, readChat(root, ticket.id))) };
   });
@@ -414,53 +525,71 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
 const work = (ticket: Ticket) => JSON.stringify([ticket.reportPath, ticket.questions.map(row => [row.requestId, row.answer?.text]), ticket.steps.length, ticket.sections.map(row => row.hash)]);
 
 /**
- * Undoes the last reorganisation not undone yet, as a whole. Replies filed since stay on their tickets. Refused when a
- * ticket it made or changed got a report, a step or a question since.
+ * Undoes the last reorganisation not undone yet, as a whole. Replies filed since stay on their tickets, and so do a later
+ * title, 已解 and worker tasks. Refused when a ticket it made or changed got a report, a step or a question since.
  */
 export function undoReorganise(folder: string): Promise<{ undone: number; tickets: TicketCard[] }> {
   return change(folder, store => {
     const root = store.root, path = history(root), tickets = join(root, ".bot", "tickets");
+    recover(root);
     let number = 0, journal: Journal | null = null;
     for (const n of journalNumbers(path).reverse()) {
-      const raw = readFile(join(path, `${n}.json`), JOURNAL_LIMIT, () => {});
-      const read = raw === null ? null : JSON.parse(raw) as Journal;
+      const read = readJournal(path, n);
       if (read && !read.undone) { number = n; journal = read; break; }
     }
     if (!journal) throw new Error("There is no reorganisation to undo.");
-    const extra = new Map<Entry, TicketMessage[]>();
+    const extra = new Map<Entry, TicketMessage[]>(), tasks = new Map<Entry, string[]>();
+    const later = new Map<Entry, Partial<Pick<Ticket, "title" | "solvedAt">>>();
     for (const entry of journal.entries) {
       if (entry.place && !existsSync(join(tickets, entry.place))) throw new Error(`Cannot undo: ${entry.place} is gone.`);
       if (!entry.to) continue;
       const current = loadTicket(root, entry.to)?.ticket;
       const was = JSON.parse(entry.after!.ticket).ticket as Ticket;
       if (!current || work(current) !== work(was)) throw new Error(`Cannot undo: ${entry.to} changed since (a report, a step or a question).`);
-      const known = new Set(parseChat(entry.after!.chat)?.messages.map(row => row.reply));
-      extra.set(entry, readChat(root, entry.to)?.messages.filter(row => !known.has(row.reply)) ?? []);
+      writable(root, entry.to);
+      const after = parseChat(entry.after!.chat), now = readChat(root, entry.to);
+      const known = new Set(after?.messages.map(row => row.reply));
+      extra.set(entry, now?.messages.filter(row => !known.has(row.reply)) ?? []);
+      tasks.set(entry, now?.tasks.filter(task => !after?.tasks.includes(task)) ?? []);
+      later.set(entry, {
+        ...(current.title && JSON.stringify(current.title) !== JSON.stringify(was.title) ? { title: current.title } : {}),
+        ...(current.solvedAt !== was.solvedAt ? { solvedAt: current.solvedAt } : {}),
+      });
     }
     // Replies filed since on a ticket this undo takes away go to the last one it brings back.
-    const orphans = journal.entries.filter(entry => !entry.from).flatMap(entry => extra.get(entry) ?? []);
+    const made = journal.entries.filter(entry => !entry.from);
+    const orphans = made.flatMap(entry => extra.get(entry) ?? []), orphaned = made.flatMap(entry => tasks.get(entry) ?? []);
     const heir = journal.entries.filter(entry => entry.from && !entry.to).at(-1) ?? journal.entries.find(entry => entry.from);
-    const held = join(path, String(number), "undo");
-    mkdirSync(held, { recursive: true });
+    // What goes back waits in before/ under its old number, what was made in after/ under its new one: the two can be alike.
+    const held = join(path, String(number), "undo"), before = join(held, "before"), after = join(held, "after");
+    mkdirSync(before, { recursive: true });
+    mkdirSync(after, { recursive: true });
     // Folders nested in another ticket move out first.
-    for (const entry of journal.entries) if (entry.place) renameSync(join(tickets, entry.place), join(held, entry.from!));
+    for (const entry of journal.entries) if (entry.place) renameSync(join(tickets, entry.place), join(before, entry.from!));
     for (const entry of journal.entries) {
-      if (entry.to && (entry.to !== entry.from)) renameSync(join(tickets, entry.to), join(held, entry.from ?? entry.to));
+      if (entry.to && entry.to !== entry.from) renameSync(join(tickets, entry.to), entry.from ? join(before, entry.from) : join(after, entry.to));
     }
     const back = new Map(journal.entries.flatMap(entry => entry.to && entry.to !== entry.from ? [[entry.to, entry.from] as const] : []));
     for (const entry of journal.entries) {
       if (!entry.from) continue;
       const home = join(tickets, entry.from);
-      if (entry.from !== entry.to) renameSync(join(held, entry.from), home);
+      if (entry.from !== entry.to) renameSync(join(before, entry.from), home);
       writeFileAtomic(join(home, "ticket.json"), entry.before!.ticket);
       let chat = parseChat(entry.before!.chat);
       const added = [...extra.get(entry) ?? [], ...entry === heir ? orphans : []];
-      if (added.length) {
+      const working = [...tasks.get(entry) ?? [], ...entry === heir ? orphaned : []];
+      if (entry.before!.chat !== null) writeFileAtomic(join(home, CHAT_NAME), entry.before!.chat);
+      else if (existsSync(join(home, CHAT_NAME))) unlinkSync(join(home, CHAT_NAME));
+      if (added.length || working.length) {
         chat ??= derived(loadTicket(root, entry.from)!.ticket);
         chat.messages = [...chat.messages.filter(row => !added.some(item => item.reply === row.reply)), ...added];
+        chat.tasks = [...new Set([...chat.tasks, ...working])];
         writeChat(root, entry.from, chat);
-      } else if (entry.before!.chat !== null) writeFileAtomic(join(home, CHAT_NAME), entry.before!.chat);
-      else if (existsSync(join(home, CHAT_NAME))) unlinkSync(join(home, CHAT_NAME));
+      }
+      if (Object.keys(later.get(entry) ?? {}).length) {
+        const loaded = loadTicket(root, entry.from)!;
+        writeTicket(root, Object.assign(loaded.ticket, later.get(entry)), loaded.legacy);
+      }
     }
     // A ticket made since under one that moved or went follows it back.
     const restored = new Set(journal.entries.flatMap(entry => entry.from ?? []));
@@ -472,7 +601,7 @@ export function undoReorganise(folder: string): Promise<{ undone: number; ticket
       writeTicket(root, ticket);
     }
     journal.undone = true;
-    writeFileAtomic(join(path, `${number}.json`), JSON.stringify(journal) + "\n");
+    writeJournal(root, number, journal);
     return { undone: number, tickets: readAll(root).map(ticket => card(ticket, readChat(root, ticket.id))) };
   });
 }

@@ -83,7 +83,7 @@ export class CodexThreads {
     try {
       const stamp = JSON.parse(readFileSync(this.file(session, ".managed"), "utf8"));
       if (stamp?.thread !== thread) return false;
-      if (options.extraTools?.length) return stamp.tools === managedSignature(options);
+      if (options.extraTools?.length) return stamp.tools === managedSignature(options) || stamp.tools === withoutTickets(managedSignature(options));
       // The standard inventories are also valid for project bots. Additive tools arrive at the next thread/start.
       return [MANAGED_TOOL_SIGNATURE, OWN_FILES_READ_TOOL_SIGNATURE, PRE_READ_TOOL_SIGNATURE]
         .some(signature => stamp.tools === signature || stamp.tools === withoutTickets(signature));

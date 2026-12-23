@@ -1,6 +1,6 @@
 // `.bot/tickets/T-xx/chat.json`: what ticket mode keeps about a ticket, beside its ticket.json (whose format does not
 // change, so a build from before ticket mode still reads the project). Read leniently: unknown fields are skipped, and a
-// file that cannot be read counts as none.
+// file that cannot be read counts as none when reading and is never written over.
 import { join } from "node:path";
 import { z } from "zod";
 import { readFile } from "./files";
@@ -22,6 +22,8 @@ const chatSchema = z.object({
   made: z.boolean().default(false),
   state: z.enum(CHAT_STATES),
   conclusion: z.string().nullable(),
+  /** When chat last wrote the conclusion: an answer the ticket got later is shown instead. */
+  concludedAt: z.string().optional(),
   messages: z.array(message).default([]),
   /** Numbers that led here before (renumbered or merged). */
   aliases: z.array(z.string()).default([]),

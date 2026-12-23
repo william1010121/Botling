@@ -248,7 +248,7 @@ const topicsSchema = z.array(z.strictObject({
 })).max(100).optional();
 
 /** Ids are unique, every parent is there and no ticket is its own ancestor, and no request id is used twice. */
-function consistent(tickets: readonly Ticket[]) {
+export function consistent(tickets: readonly Ticket[]) {
   const ids = new Set<string>();
   // The core keys its delivery receipts by request id, so tickets and questions share one namespace.
   const requests = new Set<string>();
@@ -337,7 +337,10 @@ export function ticketIds(root: string) {
 /** The chat.json of ticket `id` (chat-file.ts), or null. */
 export function readChat(root: string, id: string) {
   const dir = ticketDir(root, id, false);
-  return dir ? parseChat(readChatIn(dir.path, sameDirectory(root, id, dir.identity, "Ticket directory changed."))) : null;
+  if (!dir) return null;
+  // One that cannot be read (too big, not a file) costs that ticket its chat, not the project its list.
+  try { return parseChat(readChatIn(dir.path, sameDirectory(root, id, dir.identity, "Ticket directory changed."))); }
+  catch { return null; }
 }
 
 /** The ticket `id` is now: itself, or the one that took an old number over (renumbered or merged). */
@@ -392,9 +395,14 @@ function keepBackup(folder: string, name: (n: number) => string, raw: string, li
 }
 
 /** Writes a ticket file; an old-format file it replaces is first kept as `ticket.v1.json` beside it. */
-export function writeTicket(root: string, ticket: Ticket, legacy: string | null = null) {
+export function sizedTicket(ticket: Ticket) {
   const text = ticketText(ticket);
   if (Buffer.byteLength(text) > ticketLimit) throw new Error(`${ticket.id} 的資料已達 2 MiB 上限，存不下這次變更。`);
+  return text;
+}
+
+export function writeTicket(root: string, ticket: Ticket, legacy: string | null = null) {
+  const text = sizedTicket(ticket);
   const dir = ticketDir(root, ticket.id, true)!;
   const check = sameDirectory(root, ticket.id, dir.identity, "Ticket directory changed.");
   if (legacy !== null) keepBackup(dir.path, legacyBackup, legacy, ticketLimit, check);

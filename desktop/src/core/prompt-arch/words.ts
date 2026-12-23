@@ -63,10 +63,10 @@ export function ticketNote(rows: readonly string[], picked: string | null, lates
       : latest ? `The composer expects this message to continue ${latest}; file it where it really belongs.` : "";
   return [
     "For this reply only: the user turned on ticket mode, so they can see what they are working on.",
-    "Answer as you usually would, then file the reply by ending it with one line:",
-    '<ticket id="T-07" state="open" conclusion="one sentence"/>',
-    'For a new matter write id="new" title="a short title", with parent="T-07" when it grew out of that one. ' +
-    'state is open (still being worked on), waiting (on the user) or done (there is a conclusion). Add title= only to name or rename. The user does not see this line.',
+    "Answer as you usually would, then file the reply: make its very last line, which the user does not see,",
+    '<ticket id="T-07" state="open" conclusion="one sentence" open="what is unsolved | another"/>',
+    'A new matter is id="new" with title="a short title", and parent="T-07" when it grew out of that one; otherwise title= renames.',
+    "state is open (being worked on), waiting (on the user) or done (concluded). open= replaces the ticket's unsolved list: leave it out to keep it, open=\"\" when nothing is.",
     "Work you hand to workers stays on its ticket: file the reply that brings their result under it.",
     "To rename, renumber, merge, split or move tickets, use app_tickets when you have it.",
     ...(belongs ? [belongs] : []),

@@ -43,7 +43,7 @@ class FakeAdapter implements WorkerAdapter {
   async close() {}
 }
 
-function setup(note: ((n: WorkerNote, text: string) => boolean) | null = () => true) {
+function setup(note: ((n: WorkerNote, text: string) => boolean) | null = () => true, messaged?: (id: string) => void) {
   const adapter = new FakeAdapter();
   const reports: string[] = [];
   const port: CoordinatorPort = { ack: "none", deliver: (_r, text) => { reports.push(text); return "taken"; } };
@@ -51,12 +51,25 @@ function setup(note: ((n: WorkerNote, text: string) => boolean) | null = () => t
   const notes: { note: WorkerNote; text: string }[] = [];
   let n = 0;
   const core = new WorkerCore({
+    ...(messaged ? { messaged } : {}),
     store: new MemoryStore(), port, sink: { item: (item) => items.push(item) }, adapters: [adapter], ownerSessionId: () => "coord", log: () => {},
     newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`, now: () => 1000, processStartTime: () => "t",
     ...(note ? { note: (nt: WorkerNote, text: string) => { notes.push({ note: nt, text }); return note(nt, text); } } : {}),
   });
   return { core, adapter, reports, items, notes };
 }
+
+describe("WorkerCore messages", () => {
+  it("names the worker that took a follow-up, but not a plugin's", async () => {
+    const told: string[] = [];
+    const { core } = setup(undefined, id => told.push(id));
+    const { task_id } = await core.handoff("claude-process", { instructions: "Import", name: "Importer" });
+    await core.message({ task_id, message: "Also the dates" });
+    await core.sendToWorker(task_id, "From a plugin", "owner", { plugin: "x.y", hash: "abc" });
+    await core.sendToWorker("nobody", "Lost");
+    expect(told).toEqual([task_id]);
+  });
+});
 
 describe("WorkerCore.notifyOwner", () => {
   it("a report reaches the coordinator as <app_worker_note> while the run stays under way", async () => {

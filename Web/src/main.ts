@@ -122,7 +122,11 @@ class Chat {
       if (typeof id === "string") this.revealMessage(id);
     });
     this.composer = new Composer(document.getElementById("composer-slot")!);
-    this.ticketPanel = new TicketPanel({ fill: (text) => { this.composer.insert(text); this.composer.focus(); } });
+    this.ticketPanel = new TicketPanel({ fill: (text) => {
+      const written = this.composer.text;
+      if (!written.split("\n").includes(text)) this.composer.setText(written.trim() ? `${written.replace(/\n+$/, "")}\n${text}` : text);
+      this.composer.focus();
+    } });
     // Where botling.board draws pins (its web part fills it; empty, it takes no room).
     const slots = { pinArea: slot("pin-area", "div"), topArea: slot("top-area", "div", "scroller"), overlay: document.body };
     const composer = this.composer;

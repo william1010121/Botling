@@ -425,7 +425,8 @@ export class TurnControl {
     current.words = next.words;
     // The reply now answers the steered words, sent with the mode of that moment.
     current.graphicMode = next.graphicMode;
-    if (next.ticket) current.ticket = next.ticket;
+    // A ticket picked in the composer is not lost to a later message that picked none.
+    if (next.ticket && (next.ticket.target || !current.ticket)) current.ticket = next.ticket;
     current.about.push(...next.about);
     for (const id of next.peer) current.peer.add(id);
     this.markSeen([...next.about, ...(next.userId ? [next.userId] : [])], this.engine);
@@ -457,6 +458,7 @@ export class TurnControl {
     if (waiting) this.setAside(waiting);
     const turn = this.newTurn("user", next.words, next.userId);
     if (next.plugin) turn.plugin = next.plugin;
+    if (next.ticket) turn.ticket = next.ticket;
     turn.head = head;
     turn.sent = true;
     turn.about = [...next.about];
