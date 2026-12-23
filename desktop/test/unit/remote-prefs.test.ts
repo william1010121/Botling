@@ -100,11 +100,13 @@ describe("remote v1 bot settings: gateway", () => {
     expect(daemon.look_.pinned).toEqual(["B2", "GONE", "B1"]);
     expect(code(await call("bot.idle", { botId: "B1", value: true, was: false }))).toBe("ok");
     expect(daemon.look_.idle).toEqual(["OTHER", "B1"]);
-    // The Mac offers no pin on an idle bot.
-    expect(code(await call("bot.pin", { botId: "B1", value: false, was: true }))).toBe("ok");
-    expect(code(await call("bot.pin", { botId: "B1", value: true, was: false }))).toBe("forbidden");
+    // The Mac's idle row has no pin: neither on nor off while there.
+    expect(code(await call("bot.pin", { botId: "B1", value: false, was: true }))).toBe("forbidden");
     expect(code(await call("bot.idle", { botId: "B1", value: false, was: true }))).toBe("ok");
-    expect([daemon.look_.pinned, daemon.look_.idle]).toEqual([["B2", "GONE"], ["OTHER"]]);
+    expect(code(await call("bot.pin", { botId: "B1", value: false, was: true }))).toBe("ok");
+    expect(code(await call("bot.idle", { botId: "B1", value: true, was: false }))).toBe("ok");
+    expect(code(await call("bot.pin", { botId: "B1", value: true, was: false }))).toBe("forbidden");
+    expect([daemon.look_.pinned, daemon.look_.idle]).toEqual([["B2", "GONE"], ["OTHER", "B1"]]);
   });
 
   it("answers `changed` when the computer's value is not what the page showed, and writes nothing for the value already there", async () => {
