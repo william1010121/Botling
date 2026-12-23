@@ -191,7 +191,8 @@ describe("cards: chat.choose / chat.answer / chat.ignoreQuestion", () => {
     const card = h.engine.addCard("B1");
     await h.runtime.scope.submit(() => undefined);
     const stale = cursorAt(h.db, B1);
-    await h.send({ type: "chat.react", botId: "B1", messageId: card.id, emoji: "👀", present: true });
+    h.engine.patchLine(card.id, { text: "Which one now?" });
+    await h.runtime.scope.submit(() => undefined);
     expect(outcomeOf(await h.send({ type: "chat.choose", botId: "B1", messageId: card.id, index: 0 }, { basis: stale }))).toMatchObject({ kind: "refused", reason: "changed" });
     expect(outcomeOf(await h.send({ type: "chat.ignoreQuestion", botId: "B1", messageId: card.id }))).toMatchObject({ kind: "applied" });
     expect(outcomeOf(await h.send({ type: "chat.answer", botId: "B1", messageId: card.id, text: "late" }))).toMatchObject({ kind: "refused", reason: "changed" });
