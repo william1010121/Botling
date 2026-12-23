@@ -32,7 +32,7 @@ import { CodexSession, CodexThreads } from "../../src/core/agent/codex";
 import * as watch from "../../src/core/routine-watch";
 import { RESTART_FILE, RestartJournal } from "../../src/core/restart-continuation";
 import { SWAP_FILE, writeHandover, takeHandover } from "../../src/core/hot-swap";
-import { parseRoutine } from "../../src/core/routines";
+import { parseRoutine, ScheduledRoutineStore } from "../../src/core/routines";
 import { tempDir } from "../helpers";
 
 const bots: Bot[] = [];
@@ -613,4 +613,76 @@ it("a real check script: running until its flag is there, then done", async () =
   await f.check(f.t0 + 122_000);
   await vi.waitFor(() => expect(f.wakes()).toHaveLength(1));
   expect(f.saved()).toMatchObject({ state: "fired", wait: { outcome: "done" } });
+});
+
+// A routine keeps the engine that created it; once the bot's heads no longer reach that engine, it wakes the main head.
+const storeOf = (bot: Bot) => new ScheduledRoutineStore((bot.routines as any).scheduledStore.file, "agy");
+const woke = (words: string) => fixture.sends.filter(send => send.words.includes(words)).map(send => send.engine);
+const inTwoMinutes = () => Date.now() + 120_000;
+
+it.each([
+  ["recurring", { kind: "recurring", cron: "* * * * *" }, "pending"],
+  ["once", { kind: "once", at: new Date(Date.now() + 60_000).toISOString() }, "fired"],
+] as const)("a %s schedule of an unreachable engine wakes the main head once", async (_name, schedule, state) => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  storeOf(bot).perform({ operation: "create", ...schedule, task: "Fixture: unreachable creator", request_id: "r" });
+  fixture.sends.length = 0;
+  const now = inTwoMinutes();
+  bot.checkRoutines(now);
+  await vi.waitFor(() => expect(woke("unreachable creator")).toEqual(["Claude"]));
+  bot.checkRoutines(now);
+  expect(woke("unreachable creator")).toHaveLength(1);
+  expect(storeOf(bot).load()).toMatchObject([{ state, creatorEngine: "agy" }]);
+});
+
+it("a watch and a wait of an unreachable engine wake the main head", async () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  const run = vi.spyOn(watch, "runWatch").mockResolvedValue({ exit: 1, output: "FAILED", timedOut: false, ranAt: Date.now() });
+  fixture.sends.length = 0;
+  try {
+    await bot.routines.startWatch("w", parseRoutine("* * * * * Lost watch: !false")!, "false", "agy");
+    await vi.waitFor(() => expect(woke("Lost watch")).toEqual(["Claude"]));
+    if (bot.turn) bot.finishTurn(bot.turn, "done");
+    storeOf(bot).perform({ operation: "create", kind: "wait", task: "Lost wait: !false", command: "false", cron: "* * * * *", until: new Date(Date.now() + 3_600_000).toISOString(), request_id: "w" });
+    bot.checkRoutines(inTwoMinutes());
+    await vi.waitFor(() => expect(woke("Lost wait")).toEqual(["Claude"]));
+    await vi.waitFor(() => expect(storeOf(bot).load()).toMatchObject([{ state: "fired" }]));
+  } finally { run.mockRestore(); }
+});
+
+it("a Claude schedule keeps waking Claude while the bot still reaches it", async () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  bot.headsSettings.engines = ["claude", "codex"];
+  bot.settings.switchEngine("codex");
+  bot.ensureHead();
+  const store = new ScheduledRoutineStore((bot.routines as any).scheduledStore.file, "claude");
+  store.perform({ operation: "create", kind: "recurring", cron: "* * * * *", task: "Fixture: still Claude", request_id: "r" });
+  fixture.sends.length = 0;
+  bot.checkRoutines(inTwoMinutes());
+  await vi.waitFor(() => expect(woke("still Claude")).toEqual(["Claude"]));
+});
+
+it("releases jobs already stuck claimed by an unreachable engine, without sending the claimed occurrence", () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  const store = storeOf(bot);
+  store.perform({ operation: "create", kind: "recurring", cron: "* * * * *", task: "Stuck recurring: x", request_id: "a" });
+  store.perform({ operation: "create", kind: "once", at: new Date(Date.now() + 60_000).toISOString(), task: "Stuck once: x", request_id: "b" });
+  const mine = new ScheduledRoutineStore(store.file, "claude");
+  mine.perform({ operation: "create", kind: "recurring", cron: "* * * * *", task: "Uncertain Claude: x", request_id: "c" });
+  const now = inTwoMinutes();
+  for (const job of store.load()) store.claim(job.id, now);
+  expect(store.load().map(job => job.state)).toEqual(["claimed", "claimed", "claimed"]);
+  fixture.sends.length = 0;
+  bot.checkRoutines(now);
+  bot.checkRoutines(now);
+  expect(woke("Stuck")).toHaveLength(0);
+  expect(woke("Uncertain")).toHaveLength(0);
+  // A claim whose engine is still reachable stays uncertain, as before.
+  expect(store.load().map(job => job.state)).toEqual(["pending", "cancelled", "claimed"]);
+  const notices = bot.snapshot().messages.filter(message => message.text.includes("Stuck once"));
+  expect(notices).toHaveLength(1);
 });
