@@ -56,6 +56,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "chat.meta": read,
   "chat.history": read,
   "chat.htmlRender": read,
+  "chat.htmlData": read,
   "tabs.list": read,
   "task.output": read,
   "attachment.file": read,

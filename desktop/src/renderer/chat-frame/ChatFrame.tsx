@@ -1,5 +1,5 @@
 import { isChatDiagramId } from "../../contract/chat-diagram";
-import { HTML_RENDER_ID } from "../../contract/html-render";
+import { HTML_PARTS_LIMIT, HTML_RENDER_ID, isPassingError, type HtmlSplit } from "../../contract/html-render";
 import { forwardChatDiagram } from "./diagram-transport";
 // The reused chat page in a frame: the app page's side of it (moved out of App.tsx; the lines below are unchanged).
 import { chatAnswerCommand, sendChatAnswer } from "./card-answer";
@@ -310,18 +310,20 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       };
       switch (action?.type) {
         case "readHtmlRender": {
-          const { id, botID, messageID, renderID } = action;
+          const { id, botID, messageID, renderID, part } = action;
           if (!chat || botID !== chat.botId || !isChatDiagramId(id) ||
-              typeof messageID !== "string" || typeof renderID !== "string" || !HTML_RENDER_ID.test(renderID)) return;
+              typeof messageID !== "string" || typeof renderID !== "string" || !HTML_RENDER_ID.test(renderID) ||
+              !(part === undefined || typeof part === "number" && Number.isInteger(part) && part >= 0 && part < HTML_PARTS_LIMIT)) return;
           const start = editor()?.current();
-          const reply = (html: string | null) => {
+          const reply = (html: string | null, split?: HtmlSplit, retry?: boolean) => {
             const current = editor()?.current();
             if (store.getView().chat?.botId !== botID || current?.surfaceId !== start?.surfaceId ||
                 current?.documentGeneration !== start?.documentGeneration) return;
-            postToChat({ botling: "htmlRender", id, html });
+            postToChat({ botling: "htmlRender", id, html, ...(split ? { split } : {}), ...(retry ? { retry } : {}) });
           };
-          void client.request({ type: "chat.htmlRender", botId: chat.botId, messageId: messageID, renderId: renderID })
-            .then(result => reply(result.html), () => reply(null));
+          void client.request({ type: "chat.htmlRender", botId: chat.botId, messageId: messageID, renderId: renderID, ...(part === undefined ? {} : { part }) })
+            .then(result => reply(result.html, result.split),
+              error => reply(null, undefined, isPassingError(error instanceof RequestFailed ? error.error.code : undefined)));
           return;
         }
         case "renderChatDiagram": {

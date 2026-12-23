@@ -1,6 +1,7 @@
 import { historicalInlineComponent } from "./historical-inline";
 import { inlineVisualKeys } from "./inline-visual-frame";
 import { post } from "./bridge";
+import { t } from "./i18n";
 import { openMedia } from "./lightbox";
 import { mediaSrc } from "./markdown";
 import { frameOf } from "./frame-protocol";
@@ -294,6 +295,16 @@ window.addEventListener("message", (event) => {
   } else if (message.ccb === "hover") {
     // A sandboxed frame can take the pointer out of the host document’s :hover chain.
     frame.closest(".board-card, .pin-sheet, .float-card, .chat-html-render")?.classList.toggle("hovered", !!(message as { on?: unknown }).on);
+  } else if (message.ccb === "want-document") {
+    // A long html_render document, which the card page is too small to carry (html-render-card.ts).
+    if (frame.ccbDocument) (event.source as Window).postMessage({ ccbDocument: frame.ccbDocument }, "*");
+  } else if (message.ccb === "want-data") {
+    // An html_render page reading a data file; it names a file of its own attachment, never a path.
+    const { id, name } = message as { id?: unknown; name?: unknown };
+    const source = event.source as Window;
+    if (!frame.ccbFile || typeof id !== "number" || typeof name !== "string") return;
+    const answer = (blob: Blob | null) => source.postMessage({ ccbFile: blob ? { id, blob } : { id, error: t("chart.dataMissing", { name }) } }, "*");
+    void frame.ccbFile(name).then(answer, () => answer(null));
   } else if (message.ccb === "html-render-escape") {
     frame.closest<HTMLDialogElement>("dialog.html-render-dialog")?.close();
   } else if (message.ccb === "answer" && frame.ccbAnswer) {

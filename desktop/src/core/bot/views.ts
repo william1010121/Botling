@@ -226,6 +226,11 @@ export class BotViews {
     return this.turn && this.turn.origin !== "tidy" ? this.turn : null;
   }
 
+  /** A running reply's draft card's data files (html-drafts.ts). */
+  htmlDraftData(messageId: string, id: string) {
+    return this.members.map(bot => bot.shownTurn).find(turn => turn?.messageId === messageId)?.drafts?.data(id);
+  }
+
   /** A running reply's draft card document (html-drafts.ts), or null. */
   htmlDraft(messageId: string, id: string): string | null {
     const turn = this.members.map(bot => bot.shownTurn).find(turn => turn?.messageId === messageId);

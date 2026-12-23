@@ -1,3 +1,4 @@
+import { TransientRead } from "../../desktop/src/contract/html-render";
 import { post } from "./bridge";
 import { componentElement, keepReading, placeholderHeight, rememberedHeight, whenNear } from "./component-frames";
 import type { ComponentFrame } from "./component-page";
@@ -9,10 +10,25 @@ import { openReportBox } from "./report-box";
 import type { ComponentInfo, MessageView } from "./types";
 
 type ReadHtmlRender = (botId: string, messageId: string, renderId: string) => Promise<string | null>;
-let renderer: { name: string; info: ComponentInfo; read: ReadHtmlRender } | undefined;
+type ReadHtmlData = (botId: string, messageId: string, renderId: string, name: string) => Promise<Blob | null>;
+let renderer: { name: string; info: ComponentInfo; read: ReadHtmlRender; data: ReadHtmlData } | undefined;
 
-export function setHtmlRenderCard(name: string, info: ComponentInfo, read: ReadHtmlRender): void {
-  renderer = { name, info, read };
+export function setHtmlRenderCard(name: string, info: ComponentInfo, read: ReadHtmlRender, data: ReadHtmlData = async () => null): void {
+  renderer = { name, info, read, data };
+}
+
+/** The waits before a read that failed for a passing reason is made again; after the last, the card says it cannot load. */
+const RETRY_WAITS = [1_000, 3_000, 9_000];
+
+/**
+ * `read`, asked again while it fails for a passing reason and the card is still `wanted`. A failed answer is never kept.
+ * By callback, so an answer that comes at once reaches the card in the same tick as a bare read.
+ */
+function patiently<T>(read: () => Promise<T>, wanted: () => boolean, done: (value: T) => void, failed: (error: unknown) => void, attempt = 0): void {
+  void read().then(done, (error: unknown) => {
+    if (!(error instanceof TransientRead) || attempt >= RETRY_WAITS.length || !wanted()) return failed(error);
+    setTimeout(() => wanted() ? patiently(read, wanted, done, failed, attempt + 1) : failed(error), RETRY_WAITS[attempt]);
+  });
 }
 
 /** Whether a chart card offers 「這張不好」 (its ⋯ menu): only in a chat the app says can take it (`ChatState.badChart`), never a read-only view. */
@@ -87,6 +103,23 @@ function plotSkeleton(): HTMLElement {
   return skeleton;
 }
 
+/** The longest base64 document that goes inside the card page; a longer one is handed to the loaded page as a message. */
+const INLINE_DOCUMENT = 180_000;
+
+/** The card's component: its data holds the document, or (a long one) says to ask for it. */
+function htmlComponent(drawn: Drawn, render: Renderer, html: string | null, expanded: boolean, key?: string): HTMLElement | null {
+  const { title } = drawn.ref;
+  const later = html !== null && html.length > INLINE_DOCUMENT;
+  const data = { title, ...(later ? { later } : { html }), ...(expanded ? { expanded } : {}) };
+  const component = componentElement(render.name, render.info, JSON.stringify(data), null, key);
+  const frame = component?.querySelector<ComponentFrame>("iframe");
+  if (frame && later) frame.ccbDocument = html;
+  // Read when the page asks, by the card's attachment as it is then (a draft's frame stays when html_render attaches it).
+  if (frame) frame.ccbFile = name => new Promise((resolve, reject) =>
+    patiently(() => render.data(drawn.botId, drawn.messageId, drawn.ref.id, name), () => frame.isConnected, resolve, reject));
+  return component;
+}
+
 function expandHtml(label: string, mount: () => HTMLElement | null): void {
   const component = mount();
   if (!component) return;
@@ -123,7 +156,7 @@ function copyIdButton(renderId: string): HTMLButtonElement {
 type Ref = NonNullable<MessageView["htmlRenders"]>[number];
 type Renderer = NonNullable<typeof renderer>;
 /** One card on the page: what it should show (`ref`) and, once its frame is in, the document it drew. */
-interface Drawn { card: HTMLElement; key: string; botId: string; messageId: string; ref: Ref; html?: string | null }
+interface Drawn { card: HTMLElement; key: string; botId: string; messageId: string; ref: Ref; html?: string | null; shownId?: string }
 
 /**
  * Cards with a slot (a draft from html_preview, and what takes its place): the one on screen stays (`keepFrames` keeps it by
@@ -154,7 +187,7 @@ function dress(drawn: Drawn, render: Renderer): void {
   if (html) {
     actions.append(iconButton("expand", t("chart.expand"), () => {
       // Separate frames let the larger chart reflow without reloading the inline chart.
-      expandHtml(ref.title, () => componentElement(render.name, render.info, JSON.stringify({ title: ref.title, html, expanded: true }), null));
+      expandHtml(ref.title, () => htmlComponent(drawn, render, html, true));
     }));
   }
   if (report) actions.append(report);
@@ -162,24 +195,25 @@ function dress(drawn: Drawn, render: Renderer): void {
   card.append(actions);
 }
 
-function cardFrame(render: Renderer, key: string, title: string, html: string | null): { component: HTMLElement; frame: HTMLIFrameElement } | null {
-  const component = componentElement(render.name, render.info, JSON.stringify({ title, html }), null, key);
+function cardFrame(drawn: Drawn, render: Renderer, html: string | null): { component: HTMLElement; frame: HTMLIFrameElement } | null {
+  const component = htmlComponent(drawn, render, html, false, drawn.key);
   const frame = component?.querySelector("iframe");
   if (!component || !frame) return null;
-  frame.setAttribute("aria-label", title);
+  frame.setAttribute("aria-label", drawn.ref.title);
   return { component, frame };
 }
 
 function showHtml(drawn: Drawn, render: Renderer, html: string | null): void {
-  const { card, key, ref } = drawn;
+  const { card } = drawn;
   if (!card.isConnected) return;
   // A failed read must not pin the error frame across streamed redraws. Keep pending and loaded cards stable.
   if (!html) inlineVisualKeys.delete(card);
-  const made = cardFrame(render, key, ref.title, html);
+  const made = cardFrame(drawn, render, html);
   if (!made) return;
   // The outer frame starts empty. Reserve space on the card until a real ccb size arrives.
   made.frame.style.height = "0px";
   drawn.html = html;
+  drawn.shownId = drawn.ref.id;
   card.append(made.component);
   dress(drawn, render);
 }
@@ -192,10 +226,11 @@ const SWAP_OVERLAP = 100;
 
 /** A new document for a card on screen: drawn unseen behind the shown one, which stays until the new one has a size. */
 function swapDocument(drawn: Drawn, render: Renderer, html: string | null): void {
-  const { card, key, ref } = drawn;
-  const made = cardFrame(render, key, ref.title, html);
+  const { card } = drawn;
+  const made = cardFrame(drawn, render, html);
   if (!made) return;
   drawn.html = html;
+  drawn.shownId = drawn.ref.id;
   const { component } = made;
   const frame = made.frame as ComponentFrame;
   // The card keeps one report button, also when a version still waiting unseen is dropped for a newer one.
@@ -242,14 +277,19 @@ function revise(drawn: Drawn, render: Renderer): void {
   // Not drawn yet: its own load reads the latest ref.
   if (drawn.html === undefined) return;
   const ref = drawn.ref;
-  void render.read(drawn.botId, drawn.messageId, ref.id).catch(() => null).then((html) => {
-    if (drawn.ref !== ref || !drawn.card.isConnected) return;
+  const wanted = () => drawn.ref === ref && drawn.card.isConnected;
+  const show = (html: string | null | undefined) => {
+    if (!wanted()) return;
     // A draft whose turn has just ended: the card is about to go.
     if (html === null && ref.draft) return;
-    if (html !== drawn.html) swapDocument(drawn, render, html);
+    // A draft of the same page under another id was given other data: its frame holds the old, so it is drawn again.
+    if (html !== undefined && (html !== drawn.html || ref.draft && ref.id !== drawn.shownId)) swapDocument(drawn, render, html);
     for (const frame of drawn.card.querySelectorAll(":scope > .component > iframe")) frame.setAttribute("aria-label", ref.title);
     dress(drawn, render);
-  });
+  };
+  // A read that only failed for now leaves what is on screen (`undefined`).
+  patiently<string | null | undefined>(() => render.read(drawn.botId, drawn.messageId, ref.id), wanted, show,
+    error => show(error instanceof TransientRead ? undefined : null));
 }
 
 /** Chat attachments use the component sandbox without entering the library or a pin toolbar. */
@@ -285,7 +325,7 @@ export function htmlRenderCard(botId: string, messageId: string, ref: Ref): HTML
       if (slot && card.isConnected) slotted.set(key, drawn);
       showHtml(drawn, render, html);
     };
-    void render.read(botId, messageId, wanted.id).then(show, () => show(null));
+    patiently(() => render.read(botId, messageId, wanted.id), () => card.isConnected && drawn.ref === wanted, show, () => show(null));
   };
   if (!whenNear(card, load)) load();
   return card;

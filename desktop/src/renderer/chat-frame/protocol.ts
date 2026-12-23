@@ -1,3 +1,4 @@
+import type { HtmlSplit } from "../../contract/html-render";
 import type { SwitchTrace } from "../../../../Web/src/switch-perf";
 import type { ChatDiagram } from "../../contract/chat-diagram";
 // What the app page (the React shell) and its chat frame (the reused Web/src chat page) say to
@@ -64,7 +65,7 @@ export interface ComposerBarSpec { plugin: string; view: string; title: string; 
 
 /** Shell → frame. */
 export type ShellMessage =
-  | { botling: "htmlRender"; id: string; html: string | null }
+  | { botling: "htmlRender"; id: string; html: string | null; split?: HtmlSplit }
   | { botling: "chatDiagram"; id: string; value: ChatDiagram | null }
   /** The `composerBar` view at the right end of the row above the input box (null: none). */
   | { botling: "composerBar"; bar: ComposerBarSpec | null }

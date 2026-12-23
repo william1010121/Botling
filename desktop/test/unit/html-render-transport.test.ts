@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { setHtmlRenderCard } from "../../../Web/src/html-render-card";
+import { TransientRead } from "../../src/contract/html-render";
 import { installHtmlRenderTransport } from "../../src/renderer/chat-frame/html-render-transport";
 import { fromShell, toShell } from "../../src/renderer/chat-frame/transport";
 
@@ -27,4 +28,15 @@ it("settles the card immediately when base64 decoding throws", async () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }
+});
+
+it("says an unanswered read failed only for now, so the card asks again", async () => {
+  vi.useFakeTimers();
+  try {
+    installHtmlRenderTransport();
+    const read = vi.mocked(setHtmlRenderCard).mock.calls.at(-1)![2];
+    const failed = expect(read("bot", "message", "attachment")).rejects.toBeInstanceOf(TransientRead);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await failed;
+  } finally { vi.useRealTimers(); }
 });

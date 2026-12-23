@@ -1,12 +1,20 @@
 // Snapshot the local inputs before Chromium sees the document. Never give the frame a file URL or a filesystem bridge.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { defaultTreeAdapter, type DefaultTreeAdapterTypes } from "parse5";
-import { CHAT_HTML_DOCUMENT_LIMIT, HTML_INPUT_LIMIT } from "../../contract/html-render";
+import { CHAT_HTML_DOCUMENT_LIMIT } from "../../contract/html-render";
 import { PREVIEW_TYPES } from "../../contract/preview-policy";
 import { protectedPath } from "./read";
 
 type Element = DefaultTreeAdapterTypes.Element;
+
+/** One thing a finished document is made of, for the "too large" message. */
+export interface HtmlPart { label: string; bytes: number }
+const kib = (bytes: number) => `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KiB`;
+export const tooLargeMessage = (parts: readonly HtmlPart[]) =>
+  `The finished HTML document may be at most ${CHAT_HTML_DOCUMENT_LIMIT / 1024 / 1024} MiB. Too large. Parts: `
+  + `${parts.map(part => `${part.label} ${kib(part.bytes)}`).join(", ")}. Read large data with data instead of putting it in the page, `
+  + "or drop assets, and try again; nothing was cut.";
 /**
  * Where a local HTML file may come from: the working folder (the worktree, else the project), and inside the project its
  * `artifacts` folder and any of `shared` (folders under the project's hidden .bot that this caller may read too: a worker's
@@ -15,7 +23,8 @@ type Element = DefaultTreeAdapterTypes.Element;
 export type HtmlWorkspace = { project: string; artifacts: string; worktree?: string; shared?: readonly string[] };
 class FileError extends Error {}
 const unavailable = () => new FileError("Local HTML file or asset unavailable. Use regular files inside this bot's workspace without links.");
-const tooLarge = () => new FileError("HTML source exceeds 48 KiB or its offline snapshot exceeds 128 KiB.");
+/** A file that does not fit what is left of the document; `bytes` is its size. */
+class TooLarge extends FileError { constructor(readonly bytes: number) { super("too large"); } }
 const below = (root: string, path: string) => {
   const rel = relative(root, path);
   return !!rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
@@ -57,7 +66,7 @@ function read(path: string, limit: number) {
       const current = lstatSync(path, { bigint: true });
       if (!opened.isFile() || opened.nlink !== 1n || opened.dev !== before.dev || opened.ino !== before.ino ||
           current.dev !== opened.dev || current.ino !== opened.ino || realpathSync.native(path) !== path) throw unavailable();
-      if (opened.size > limit) throw tooLarge();
+      if (opened.size > limit) throw new TooLarge(Number(opened.size));
       return Number(opened.size);
     };
     const size = verify();
@@ -72,6 +81,9 @@ function read(path: string, limit: number) {
     return buffer.subarray(0, count);
   } finally { closeSync(fd); }
 }
+
+/** An asset's file name for a message: one clean line, capped. */
+const assetName = (path: string) => basename(path).replace(/[^\p{L}\p{N} ._()+@,=-]/gu, "?").slice(0, 64);
 
 function utf8(bytes: Buffer) {
   if (bytes.includes(0)) throw unavailable();
@@ -103,13 +115,24 @@ export function htmlFile(file: string, workspace?: HtmlWorkspace) {
   if (!workspace) throw unavailable();
   const path = checked(() => locate(file, workspace));
   const base = dirname(path);
-  const html = checked(() => utf8(read(path, HTML_INPUT_LIMIT)));
+  const parts: HtmlPart[] = [];
+  const sized = (label: string, target: string, limit: number) => {
+    try {
+      const bytes = read(target, limit);
+      parts.push({ label, bytes: bytes.length });
+      return bytes;
+    } catch (error) {
+      if (!(error instanceof TooLarge)) throw error;
+      throw new FileError(tooLargeMessage([...parts, { label, bytes: error.bytes }]));
+    }
+  };
+  const html = checked(() => utf8(sized("html file", path, CHAT_HTML_DOCUMENT_LIMIT)));
   // Bound synchronous I/O and repeated references before serialization (including recursive CSS imports).
   let remaining = CHAT_HTML_DOCUMENT_LIMIT;
   let references = 0;
   const asset = (target: string) => {
     if (++references > 256) throw new FileError("Too many local HTML assets (maximum 256 references).");
-    const bytes = read(target, remaining);
+    const bytes = sized(`asset ${assetName(target)}`, target, remaining);
     remaining -= bytes.length;
     return bytes;
   };
@@ -182,5 +205,5 @@ export function htmlFile(file: string, workspace?: HtmlWorkspace) {
       }
     }
   }
-  return { html, inline: (node: Element) => checked(() => inline(node)), deferred };
+  return { html, inline: (node: Element) => checked(() => inline(node)), deferred, parts };
 }
