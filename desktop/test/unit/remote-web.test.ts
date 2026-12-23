@@ -1471,9 +1471,11 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
   });
 
   it("answers in the chat a question further back than the lines read, once", async () => {
-    const { app, root, host } = await serving([bot("B1", "alpha")], [ask({ replied: true })]);
+    const { app, root, host } = await serving([bot("B1", "alpha"), bot("B2", "beta")], [ask({ replied: true }), ask({ botId: "B2", messageId: "q2" })]);
     app.openChat("B1");
     await flush();
+    // Another bot's question never comes into this chat.
+    expect(root.querySelector(".lines [data-line='q2']")).toBeNull();
     const line = () => root.querySelector<HTMLElement>(".lines [data-line='q1']")!;
     const choices = () => [...line().querySelectorAll<HTMLButtonElement>(".choice")];
     expect(choices().map((c) => c.querySelector(".label")!.textContent)).toEqual(["Fast", "Slow"]);
@@ -1498,6 +1500,14 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
     root.querySelector<HTMLButtonElement>(".pick .bot-row[data-bot='B1'] .bot")!.click();
     expect(app.botId).toBe("B1");
     expect(seen()).toContain("Seen before.");
+  });
+
+  it("adds no question from a list that is still the kept one", async () => {
+    const { app, root } = await serving([bot("B1", "alpha")], [ask()]);
+    app.hosts.get("H1")!.stored = true;
+    app.openChat("B1");
+    await flush();
+    expect(root.querySelector(".lines [data-line='q1']")).toBeNull();
   });
 
   it("leaves earlier questions out of the chat head's count", async () => {

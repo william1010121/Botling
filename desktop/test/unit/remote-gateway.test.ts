@@ -282,10 +282,10 @@ describe("remote v1 gateway", () => {
       fakeBot("MB", "Main bot", { role: "main" } as never), fakeBot("M1", "Maintainer", { maintainer: true } as never),
       fakeBot("ab-1", "one"), fakeBot("ab-2", "two"), fakeBot("S1", "sub", { parent: "ab-2" } as never),
     ];
-    daemon.look_ = { pinned: ["AB-2", "AB-1"], idle: ["M1", "AB-1", "MB", "S1"], colors: {} };
+    daemon.look_ = { pinned: ["AB-2", "AB-1"], idle: ["AB-1", "M1", "MB", "S1"], colors: {} };
     const places = async () => (resultOf(await gateway.call(device.id, "bots.list", {})) as { bots: Array<{ id: string; pinned?: boolean; idle?: boolean; rank?: number }> })
       .bots.map((b) => [b.id, b.pinned, b.idle, b.rank]);
-    expect(await places()).toEqual([["MB", false, false, undefined], ["M1", false, false, undefined], ["ab-1", true, true, 1], ["ab-2", true, false, 0], ["S1", false, false, undefined]]);
+    expect(await places()).toEqual([["MB", false, false, undefined], ["M1", false, false, undefined], ["ab-1", true, true, 0], ["ab-2", true, false, 0], ["S1", false, false, undefined]]);
     // The settings not read once: the look read before is kept, nothing moves.
     const before = await places();
     const look = daemon.look;
