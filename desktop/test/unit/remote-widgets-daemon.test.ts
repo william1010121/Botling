@@ -100,19 +100,19 @@ describe("remote v1 widgets on a real botlingd", () => {
     expect(gunzipSync(Buffer.from(piece.data, "base64")).toString()).toBe(`{"n":3}`);
 
     // What the link itself holds to, as the command is written. Nothing here runs a command (the pin is not "shown").
-    const ask = (lifeMs: number, allowed: () => boolean = () => true) => port.pinAction(MAIN, { type: "pinShown", ids: [PIN] }, { lifeMs, allowed });
+    const press = (lifeMs: number, allowed: () => boolean = () => true) => port.pinAction(MAIN, { type: "pinShown", ids: [PIN] }, { lifeMs, allowed });
     // Revoked between the call and the write: never written, and the queue goes on.
     let asked = 0;
-    expect(await ask(5_000, () => ++asked === 1)).toEqual({ ok: false, code: "revoked" });
+    expect(await press(5_000, () => ++asked === 1)).toEqual({ ok: false, code: "revoked" });
     expect(asked).toBeGreaterThan(1);
-    expect(await ask(5_000)).toEqual({ ok: true, result: { ran: 0 } });
+    expect(await press(5_000)).toEqual({ ok: true, result: { ran: 0 } });
     // Too late to write it: not sent.
-    expect(await ask(0)).toEqual({ ok: false, code: "unavailable" });
-    expect(await ask(5_000)).toEqual({ ok: true, result: { ran: 0 } });
+    expect(await press(0)).toEqual({ ok: false, code: "unavailable" });
+    expect(await press(5_000)).toEqual({ ok: true, result: { ran: 0 } });
     // Written, and botlingd does not answer: it may run.
     daemon.child.kill("SIGSTOP");
     try {
-      expect(await ask(300)).toEqual({ ok: false, code: "unconfirmed" });
+      expect(await press(300)).toEqual({ ok: false, code: "unconfirmed" });
     } finally {
       daemon.child.kill("SIGCONT");
     }
