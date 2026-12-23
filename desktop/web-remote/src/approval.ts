@@ -63,6 +63,8 @@ export interface ApprovalCardState {
   /** How the card was closed, as the host reads it. */
   chosen: number | null;
   closed: string | null;
+  /** Said under a card that is not answerable here and that nobody answered. */
+  elsewhere?: string;
   pick(index: number): void;
 }
 
@@ -79,6 +81,7 @@ function label(card: RemoteApproval, index: number, state: ApprovalCardState): s
 export function approvalView(card: RemoteApproval, state: ApprovalCardState): HTMLElement {
   const words = WORDS[state.zh ? "zh" : "en"];
   const open = state.open && state.sent === null;
+  const unanswered = !open && state.elsewhere !== undefined && state.sent === null && state.chosen === null && state.closed === null;
   const off = !state.live || state.busy || state.unconfirmed;
   const button = (index: number, cls: string): HTMLButtonElement => {
     const entry = card.buttons[index]!;
@@ -107,13 +110,15 @@ export function approvalView(card: RemoteApproval, state: ApprovalCardState): HT
     if (always.length) body.push(h("div", { class: "approval-always" }, ...always.map((index) => button(index, "always"))));
     const note = state.busy ? words.sending : state.unconfirmed ? words.unconfirmed : state.live ? null : words.offline;
     if (note) body.push(h("div", { class: "approval-state" }, note));
+  } else if (unanswered) {
+    body.push(h("div", { class: "elsewhere" }, state.elsewhere!));
   } else {
     const picked = state.sent ?? state.chosen;
     const said = picked !== null && card.buttons[picked] ? label(card, picked, state) : state.closed;
     body.push(h("div", { class: "sent" }, svg(ICONS.check, words.answered), ...(state.sent !== null && said ? [words.sent(said)] : visible(said ?? words.answered))));
   }
   return h("div", { class: `ic approval${open ? " open" : ""}` },
-    h("div", { class: "ic-head" }, h("span", { class: "ico" }, svg(ICONS.shield, words.asking)), h("span", {}, open ? words.asking : words.answered),
+    h("div", { class: "ic-head" }, h("span", { class: "ico" }, svg(ICONS.shield, words.asking)), h("span", {}, open || unanswered ? words.asking : words.answered),
       h("span", { class: "spacer" }), h("span", { class: "state" }, ...visible(card.tool))),
     h("div", { class: "ic-body" }, ...body));
 }

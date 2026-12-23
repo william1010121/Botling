@@ -414,8 +414,8 @@ summary::-webkit-details-marker { display: none; }
 .line .act .icon { width: 16px; height: 16px; }
 .line .act.done { color: var(--text); }
 .code-wrap { position: relative; }
-.code-wrap > pre { padding-right: 40px; }
-.code-wrap > .act { position: absolute; top: 5px; right: 3px; background: var(--code); }
+.code-wrap > pre { padding-top: 34px; }
+.code-wrap > .act { position: absolute; top: 3px; right: 3px; background: var(--code); }
 .composer > .quote-sel { width: 30px; height: 30px; margin: 5px 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--text); background: var(--selected); }
 .composer > .quote-sel[hidden] { display: none; }
 .composer > .quote-sel .icon { width: 16px; height: 16px; }

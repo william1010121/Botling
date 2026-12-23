@@ -919,7 +919,8 @@ export class RemoteApp {
       const line = host && this.chat ? this.chatLines(this.chat, host).find((item) => item.id === id) : undefined;
       if (!line) return;
       const words = line.role === "bot" ? spoken(line.text) : line.text;
-      if (button.getAttribute("data-act") === "copy") void copy(words, button);
+      // A long message comes cut: what is copied says so.
+      if (button.getAttribute("data-act") === "copy") void copy(line.cut ? `${words}\n${T.cut}` : words, button);
       else { this.acted = null; this.quoteInto(words); this.renderChat(host); }
       return;
     }
@@ -2616,7 +2617,7 @@ export class RemoteApp {
       const away = !!line.renders?.length && this.kept() && host.state !== "live";
       const approval = others.approval ? [host.state === "live", this.kept(), this.unanswered(host, line.id)] : null;
       const rest = JSON.stringify([others, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null, this.kept() && !!(others.choices || others.questions), away, approval,
-        others.choices || others.questions ? [this.ownWords.get(key) ?? null, host.features >= 2] : null, this.files.sig(host.pairing.hostId), this.acted === line.id]);
+        others.choices || others.questions ? [this.ownWords.get(key) ?? null, host.features >= 2] : null, this.files.sig(host.pairing.hostId)]);
       const card = line.choices || line.questions;
       // A question card is always changed in place (its field keeps the focus and an IME composition): only its shape, not
       // its state, asks for a new one.
@@ -2643,10 +2644,24 @@ export class RemoteApp {
       if (at === node) at = node.nextElementSibling;
       else list.insertBefore(node, at);
     }
+    this.actionRow(all);
     // A field kept in place shows the words held for it (a pick empties them), except while composing.
     for (const input of this.composingAnswer ? [] : list.querySelectorAll<HTMLInputElement>("input.other-input")) {
       const value = this.ownWords.get(input.getAttribute("data-key")!)?.[Number(input.getAttribute("data-question"))] ?? "";
       if (input.value !== value) input.value = value;
+    }
+  }
+
+  /**
+   * The tapped message's buttons, put on its element and taken off it: the line is not drawn again for them (its charts
+   * would load again, its height jump and its sideways scroll be lost).
+   */
+  private actionRow(all: RemoteLine[]): void {
+    for (const el of this.el.lines.querySelectorAll<HTMLElement>("[data-line]")) {
+      const line = el.dataset.line === this.acted ? all.find((item) => item.id === this.acted) : undefined;
+      const row = el.querySelector(":scope > .line-actions");
+      if (!line || (line.role !== "bot" && line.role !== "user") || !line.text) row?.remove();
+      else if (!row) el.append(h("div", { class: "line-actions" }, actionButton("copy", COPY), line.role === "bot" ? actionButton("quote", QUOTE) : null));
     }
   }
 
@@ -2656,17 +2671,25 @@ export class RemoteApp {
   }
 
   /**
-   * The chat's lines, after the waiting questions of it that are further back than the lines read (asked long ago), as
-   * lines of their own, so they can still be answered here.
+   * The chat's lines. A waiting question of it that is further back than the newest read (asked long ago) can still be
+   * answered here: on its line where the older lines read hold it, else as a line of its own before them.
    */
   private chatLines(chat: RemoteChat, host: HostState): RemoteLine[] {
     const past = this.past?.key === `${host.pairing.hostId}/${chat.botId}` ? this.past : null;
     const lines = past ? past.all(chat) : chat.lines;
     if (host.stored || this.kept()) return lines;
-    const beyond = host.waiting.filter((item) => item.botId === chat.botId && item.answerable && item.messageId !== null && (item.choices || item.questions)
-      && !lines.some((line) => line.id === item.messageId));
-    return [...beyond.map((item): RemoteLine => ({ id: item.messageId!, role: "bot", text: item.question ?? item.text, time: item.at ?? "", state: "done", cut: false,
-      ...(item.choices ? { choices: item.choices, chosen: null } : {}), ...(item.questions ? { questions: item.questions, picked: null } : {}), answerable: true })), ...lines];
+    const newest = new Set(chat.lines.map((line) => line.id));
+    const beyond = new Map(host.waiting.filter((item) => item.botId === chat.botId && item.answerable && item.messageId !== null && (item.choices || item.questions)
+      && !newest.has(item.messageId)).map((item) => [item.messageId!, item]));
+    const asked = (item: RemoteWaiting) => ({ ...(item.choices ? { choices: item.choices, chosen: null } : {}), ...(item.questions ? { questions: item.questions, picked: null } : {}), answerable: true });
+    const placed = lines.map((line): RemoteLine => {
+      const item = beyond.get(line.id);
+      if (!item) return line;
+      beyond.delete(line.id);
+      const { elsewhere: _readOnly, ...rest } = line;
+      return { ...rest, ...asked(item) };
+    });
+    return [...[...beyond.values()].map((item): RemoteLine => ({ id: item.messageId!, role: "bot", text: item.question ?? item.text, time: item.at ?? "", state: "done", cut: false, ...asked(item) })), ...placed];
   }
 
   /**
@@ -2813,6 +2836,7 @@ export class RemoteApp {
     if (card && host) {
       body.push(approvalView(card, {
         zh, bot: bot?.name ?? "", open: line.answerable === true, live: host.state === "live" && !this.kept(),
+        ...(line.elsewhere ? { elsewhere: T.answerElsewhere } : {}),
         busy: this.deciding.has(this.lineKey(line.id)), unconfirmed: this.unanswered(host, line.id),
         sent: this.sent.get(this.lineKey(line.id))?.[0] ?? null, chosen: line.chosen ?? null, closed: line.closed ?? null,
         pick: (index) => { void this.approve(botId, line, index); },
@@ -2822,10 +2846,7 @@ export class RemoteApp {
     if (line.choices || line.questions) body.push(this.choiceCard(line, bot));
     // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
     const cls = `line role-${line.role}${card ? " has-approval" : ""}${streaming}${line.renders?.length ? " has-renders" : ""}`;
-    const bubble = h("div", { class: "bubble" }, ...body);
-    const actions = this.acted === line.id && (line.role === "bot" || line.role === "user") && line.text
-      ? h("div", { class: "line-actions" }, actionButton("copy", COPY), line.role === "bot" ? actionButton("quote", QUOTE) : null) : null;
-    return h("div", { class: cls, "data-line": line.id }, bubble, actions);
+    return h("div", { class: cls, "data-line": line.id }, h("div", { class: "bubble" }, ...body));
   }
 
   /**
@@ -2887,14 +2908,17 @@ export class RemoteApp {
       if (words) words[qi] = "";
       this.pick(lineKey, qi, oi, count);
     };
+    // A question read only here (further back) that nobody answered is not shown as answered.
+    const unanswered = !open && !sent && line.elsewhere === true;
+    const settled = !open && !unanswered;
     const body: Child[] = [];
     if (line.choices) {
       body.push(h("div", { class: "choices" }, ...line.choices.map((choice, index) =>
-        this.choiceButton(choice, index, on(0, index), !open, locked, () => pick(0, index)))), field(0));
+        this.choiceButton(choice, index, on(0, index), settled, locked, () => pick(0, index)))), field(0));
     } else if (line.questions) {
       body.push(...line.questions.map((question, qi) => h("div", { class: "question" }, h("div", { class: "q md" }, ...markdown(question.question)),
         h("div", { class: "choices" }, ...question.options.map((option, oi) =>
-          this.choiceButton(option, oi, on(qi, oi), !open, locked, () => pick(qi, oi)))), field(qi))));
+          this.choiceButton(option, oi, on(qi, oi), settled, locked, () => pick(qi, oi)))), field(qi))));
     }
     const complete = count > 0 && Array.from({ length: count }, (_, i) => (picks[i] ?? -1) >= 0 || (takesWords && held(i).trim() !== "")).every(Boolean);
     if (sent) body.push(h("div", { class: "sent" }, svg(ICON.check, T.answered), T.sent(bot?.name ?? "")));
@@ -2905,7 +2929,7 @@ export class RemoteApp {
       body.push(h("div", { class: "ask-foot" }, h("span", { class: "spacer" }), send));
     } else if (!open && !line.elsewhere) body.push(h("div", { class: "answered" }, T.answered));
     return h("div", { class: `ic${open ? " open" : ""}` },
-      h("div", { class: "ic-head" }, h("span", { class: "ico" }, svg(ICON.choices, T.yourPick)), h("span", {}, open ? T.yourPick : T.answered),
+      h("div", { class: "ic-head" }, h("span", { class: "ico" }, svg(ICON.choices, T.yourPick)), h("span", {}, settled ? T.answered : T.yourPick),
         h("span", { class: "spacer" }), h("span", { class: "state" }, line.questions ? String(line.questions.length) : T.single)),
       h("div", { class: "ic-body" }, ...body));
   }
