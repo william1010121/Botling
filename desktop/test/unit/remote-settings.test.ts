@@ -82,6 +82,12 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const theme = () => document.documentElement.dataset.theme;
 const scale = () => document.documentElement.style.getPropertyValue("--chat-scale");
 
+/** The window becomes wide: the host button (and so the gear row) is there beside an open chat too. */
+function widen(app: RemoteApp): void {
+  window.matchMedia = ((text: string) => ({ matches: text.includes("min-width"), addEventListener: () => undefined })) as never;
+  app.render();
+}
+
 function system(light: boolean): { turn(light: boolean): void } {
   let change: () => void = () => undefined;
   const query = { matches: light, addEventListener: (_type: string, run: () => void) => { change = run; } };
@@ -201,17 +207,13 @@ describe("remote v1 settings: the theme in chart cards", () => {
     let loads = 0;
     const src = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!;
     Object.defineProperty(frame, "src", { configurable: true, get: () => src.get!.call(frame), set: (value: string) => { loads++; src.set!.call(frame, value); } });
-    app.closeChat();
-    app.openChat("B1");
-    await flush();
+    widen(app);
     settings();
     choose(".set-theme", "light");
-    const shown = root.querySelector<HTMLIFrameElement>(".render-card iframe")!;
-    if (shown === frame) {
-      expect(loads).toBe(1);
-      ready();
-      expect(sent()).toContain(":root{color-scheme:light;--bg:#FCFCFC;");
-    } else throw new Error("the chart's frame was replaced");
+    expect(root.querySelector(".render-card iframe")).toBe(frame);
+    expect(loads).toBe(1);
+    ready();
+    expect(sent()).toContain(":root{color-scheme:light;--bg:#FCFCFC;");
   });
 });
 
@@ -267,6 +269,7 @@ describe("remote v1 settings: the page", () => {
     await flush();
     app.openChat("B1");
     await flush();
+    widen(app);
     expect(root.querySelector(".lines")!.textContent).toContain("kept words");
     store.setDraft("H1", "B2", "a draft");
     store.addUnconfirmed({ key: "k-queued-0001", hostId: "H1", botId: "B1", op: "chat.send", text: "waiting", at: 1, queued: true, pictures: [{ id: "p1", name: "a.png" }] });
@@ -318,6 +321,7 @@ describe("remote v1 settings: back", () => {
     const { app, settings, el } = mount({ nav });
     await flush();
     app.openChat("B1");
+    widen(app);
     settings();
     el(".set-host").click();
     expect(nav.depth).toBe(3);
@@ -350,6 +354,7 @@ describe("remote v1 settings: back", () => {
     const { app, settings, el } = mount({ nav, confirm: () => true });
     await flush();
     app.openChat("B1");
+    widen(app);
     settings();
     el(".set-host").click();
     el(".set-remove").click();

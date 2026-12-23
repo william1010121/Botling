@@ -21,7 +21,7 @@ export function applyLook(prefs: Prefs, doc: Document = document): void {
   doc.documentElement.dataset.theme = shown;
   doc.documentElement.style.setProperty("--chat-scale", String(CHAT_SCALE[prefs.textSize]));
   for (const meta of doc.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
-    const own = meta.media.includes("light") || meta.getAttribute("media")?.includes("light") ? "light" : "dark";
+    const own = meta.getAttribute("media")?.includes("light") ? "light" : "dark";
     meta.content = GROUND[prefs.theme === "system" ? own : prefs.theme];
   }
   const scheme = doc.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
