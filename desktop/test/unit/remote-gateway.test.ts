@@ -452,6 +452,49 @@ describe("remote v1 gateway", () => {
   });
 });
 
+describe("remote v1 gateway: chat.search", () => {
+  const hit = (botId: string, id: string) => ({ botId, id, role: "bot" as const, time: "", before: "", match: "word", after: "" });
+  const hits = (answer: CallResult) => (resultOf(answer) as { hits: Array<{ botId: string }> }).hits.map((item) => item.botId);
+
+  it("names only the bots in the device's scope, under the device's key, and drops a hit of any other", async () => {
+    const { gateway, device, daemon } = setup({ bots: ["B1"], project: null });
+    daemon.found = { hits: [hit("B1", "q1"), hit("B2", "x")], more: false };
+    expect(hits(await gateway.call(device.id, "chat.search", { query: "word" }))).toEqual(["B1"]);
+    expect(daemon.searchReads).toEqual([{ botIds: ["B1"], query: "word", key: device.id }]);
+    for (const args of [{ query: "" }, { query: "x".repeat(101) }, { query: "word", botId: "B2" }]) {
+      expect(await gateway.call(device.id, "chat.search", args), JSON.stringify(args).slice(0, 80)).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    }
+    expect(daemon.searchReads).toHaveLength(1);
+  });
+
+  it("reads the scope again after a slow search: a bot gone meanwhile and a revoked device get nothing of it", async () => {
+    const { gateway, device, devices, daemon } = setup();
+    daemon.found = { hits: [hit("B1", "q1"), hit("B2", "x")], more: false };
+    const slow = async (meanwhile: () => void) => {
+      const held = gate();
+      const asked = daemon.searchReads.length;
+      // Held after the bots are named to botlingd.
+      const search = daemon.search.bind(daemon);
+      daemon.search = async (...args) => { const found = await search(...args); await held.wait; return found; };
+      const answer = gateway.call(device.id, "chat.search", { query: "word" });
+      await until(() => daemon.searchReads.length > asked, { what: "the search" });
+      meanwhile();
+      held.open();
+      daemon.search = search;
+      return answer;
+    };
+    expect(hits(await slow(() => { daemon.bots_ = [fakeBot("B1", "alpha")]; }))).toEqual(["B1"]);
+    expect(await slow(() => { devices.revoke(device.id); })).toMatchObject({ ok: false, error: { code: "revoked" } });
+  });
+
+  it("says it cannot, with an older botlingd", async () => {
+    const { gateway, device, daemon } = setup();
+    daemon.canSearch = false;
+    expect(gateway.offersSearch()).toBe(false);
+    expect(await gateway.call(device.id, "chat.search", { query: "word" })).toMatchObject({ ok: false, error: { code: "unavailable" } });
+  });
+});
+
 describe("remote v1 change notices: following the bot an action is for", () => {
   it("follows only after every check passed; a resend of a pending key follows again; a refused or settled key does not", async () => {
     const { dir, devices, device, daemon, journal, gateway } = setup({ bots: ["B1"], project: null });

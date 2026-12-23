@@ -24,7 +24,7 @@ import type { ModelDiscovery } from "../contract/model-discovery";
 import { FeLink, systemClock, type Dial, type FeLinkEvent, type FeStorage, type OutboxItem } from "../fe-link";
 import {
   BATCH_ENTRIES_LIMIT, Entry, ENTRY_KINDS, EntryHash, Hlc, LogId, ProtocolEntryEvent, Seq, Slot, slotKey, StreamId,
-  type Message, type Target, WELCOME_UPLOADS,
+  type Message, type Target, WELCOME_UPLOADS, WELCOME_CHAT_SEARCH,
 } from "../protocol";
 import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
 import { PREFS_LIFE_MS, type PrefsCommand, type PrefsPort } from "./prefs";
@@ -301,6 +301,17 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   async lastStep(botId: string, workerId: string): Promise<string | null> {
     const view = await this.read({ type: "subagent.view", botId, subagentId: workerId }) as { subagent: { steps: Array<{ title: string; queued?: boolean }> } };
     return lastOwnStep(view.subagent.steps);
+  }
+
+  /** Whether the botlingd attached now takes `chat.search`; null while none is attached. */
+  searches(): boolean | null {
+    const views = this.link.views;
+    return views ? views[WELCOME_CHAT_SEARCH] === 1 : null;
+  }
+
+  async search(botIds: string[], query: string, limit: number, key: string): Promise<ResultOf<"chat.search"> | null> {
+    if (!this.searches()) return null;
+    return await this.read({ type: "chat.search", botIds, query, limit, key }) as ResultOf<"chat.search">;
   }
 
   /** Not followed: a page of older lines asks nothing new of the stream (the open chat is followed by its own read). */

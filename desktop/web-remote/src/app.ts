@@ -46,7 +46,7 @@
 // back in the draft too. A decision (choose, answer) is never sent again by the page: offline nothing is sent, and one
 // left unconfirmed is checked by receipt only. Only a definite outcome (done, failed, refused) settles an action.
 import { actionButton, copy, COPY, decorateCode, QUOTE, quoteAppend, quoteOf, ACTION_WORDS, selectedReply, spoken } from "./actions";
-import { Past, PAGE, lastBefore } from "./history";
+import { Past, PAGE, lastBefore, DRAWN, SEEK_PAGE } from "./history";
 import { MAX_PICTURES, Pictures, stemOf, type PicturesDeps } from "./pictures";
 import { pastedPictures, shots, Tray, type Shot } from "./tray";
 import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pairing, PairLink } from "./client";
@@ -62,7 +62,7 @@ import { ReadMarks } from "./read-state";
 import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
 import { rowTime } from "./list";
 import type { OfflineCache, Stored } from "./offline";
-import type { RemoteApproval, RemoteWidgetSummary } from "../../src/remote/wire";
+import type { RemoteApproval, RemoteHit, RemoteWidgetSummary } from "../../src/remote/wire";
 import { approvalNotShown, approvalView, visible } from "./approval";
 import type { PageStore, Prefs, Unconfirmed } from "./store";
 import { applyLook, GEAR, SETTINGS_WORDS, SettingsPage } from "./settings";
@@ -217,6 +217,11 @@ const OTHER_CHARS = 1_000;
 /** The visual viewport this much shorter than the page: an on-screen keyboard (a toolbar alone is less). */
 const KEYBOARD_MIN = 150;
 
+/** A search of the chats waits this long after the last keystroke; words shorter than this are not searched. */
+const SEARCH_PAUSE_MS = 350, SEARCH_CHARS = 2;
+/** Pages of older lines read to reach a line found, at most. */
+const SEEK_PAGES = 300;
+
 interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; features: number; work?: boolean; prefs?: boolean; listAt?: number; listAsked?: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean;
   /** The list on screen is the one kept from before (no read has come yet): nothing in it can be acted on. */
   stored?: boolean;
@@ -230,7 +235,7 @@ const T = zh ? {
   offlineDraft: "目前離線，沒有送出；已存成草稿", unconfirmed: "已送出、尚未確認", checking: "查回執中…", notDelivered: "沒有送達，文字留在草稿",
   answered: "已回答", pairTitle: "與這台電腦配對", deviceName: "裝置名稱", pairBtn: "配對", pairing: "配對中…", noHosts: "還沒有配對的電腦。在電腦上執行 pair，把它給的連結貼到上面。加到主畫面的 Botling 和 Safari 不共用配對，要各自配對一次。",
   pairNew: "配對一台電腦", pastePlaceholder: "貼上配對連結", badLink: "這不是配對連結；請貼上電腦 pair 給的整個連結", addHost: "加入電腦", listFailed: "讀不到 bot 清單", listCut: "清單太長，部分 worker 或待回答項目只在電腦上看得到",
-  nextBot: "下一個等你的 bot：", workers: "workers", worked: (n: number) => `工作了 ${n} 步`, steps: "步驟", crew: (running: number, done: number) => [running ? `${running} 個 worker 執行中` : "", done ? `${done} 個已結束` : ""].filter(Boolean).join(" · "), logWords: { earlier: "更早的步驟", loading: "讀取步驟", failed: "讀不到步驟", retry: "重試", offline: "離線中，連上後可看步驟", empty: "沒有步驟", task: "交辦內容", report: "回報" }, hosts: "電腦", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看", olderOffline: "離線中，連上後可看更早的訊息", olderFailed: "讀不到更早的訊息", olderLoading: "讀取更早的訊息", showFull: "顯示完整回報", hideFull: "隱藏完整回報",
+  searchAll: "搜尋 bot 和訊息", seekFailed: "讀不到那則訊息，請在電腦上看", messages: "訊息", searching: "搜尋中", searchFailed: "搜尋失敗", moreHits: "只列出最新的結果", seeking: "讀取到那則訊息（點一下回到最新）", nextBot: "下一個等你的 bot：", workers: "workers", worked: (n: number) => `工作了 ${n} 步`, steps: "步驟", crew: (running: number, done: number) => [running ? `${running} 個 worker 執行中` : "", done ? `${done} 個已結束` : ""].filter(Boolean).join(" · "), logWords: { earlier: "更早的步驟", loading: "讀取步驟", failed: "讀不到步驟", retry: "重試", offline: "離線中，連上後可看步驟", empty: "沒有步驟", task: "交辦內容", report: "回報" }, hosts: "電腦", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看", olderOffline: "離線中，連上後可看更早的訊息", olderFailed: "讀不到更早的訊息", olderLoading: "讀取更早的訊息", showFull: "顯示完整回報", hideFull: "隱藏完整回報",
   removeHost: "移除", failed: "沒有完成", running: "執行中", check: "查回執",
   unknownReceipt: "電腦還沒有這個動作的紀錄；仍未確認，不會自動重送", resendSame: "以同一請求再送", forget: "不再追蹤",
   answeredElsewhere: "這題已在電腦或其他裝置回答，畫面已更新", notAnswerable: "這題請在電腦上處理", notFound: "找不到這個 bot 或這一題",
@@ -257,7 +262,7 @@ const T = zh ? {
   offlineDraft: "Offline: nothing was sent; kept as a draft", unconfirmed: "Sent, not confirmed yet", checking: "Checking its receipt…", notDelivered: "Not delivered; the words are back in the draft",
   answered: "Answered", pairTitle: "Pair with this computer", deviceName: "Device name", pairBtn: "Pair", pairing: "Pairing…", noHosts: "No paired computers yet. Run pair on a computer and paste the link it gives above. A Home Screen Botling keeps its own pairings, apart from Safari: pair each once.",
   pairNew: "Pair a computer", pastePlaceholder: "Paste the pairing link", badLink: "Not a pairing link; paste the whole link pair printed on the computer", addHost: "Add a computer", listFailed: "Could not read the bot list", listCut: "The list is long: some workers or waiting items show only on the computer",
-  nextBot: "Next bot waiting for you:", workers: "workers", worked: (n: number) => `Worked · ${n} ${n === 1 ? "step" : "steps"}`, steps: "Steps", crew: (running: number, done: number) => [running ? `${running} ${running === 1 ? "worker" : "workers"} running` : "", done ? `${done} finished` : ""].filter(Boolean).join(" · "), logWords: { earlier: "Earlier steps", loading: "Loading steps", failed: "Could not load the steps", retry: "Retry", offline: "Offline: steps load once connected", empty: "No steps", task: "Task", report: "Report" }, hosts: "Computers", cut: "(too long; cut here)", more: "Older lines are on the computer", olderOffline: "Offline: older lines load once connected", olderFailed: "Could not load older lines", olderLoading: "Loading older lines", showFull: "Show the full report", hideFull: "Hide the full report",
+  searchAll: "Search bots and messages", seekFailed: "Could not reach that message; see it on the computer", messages: "Messages", searching: "Searching", searchFailed: "Search failed", moreHits: "Only the newest results are listed", seeking: "Reading back to that message (tap for the latest)", nextBot: "Next bot waiting for you:", workers: "workers", worked: (n: number) => `Worked · ${n} ${n === 1 ? "step" : "steps"}`, steps: "Steps", crew: (running: number, done: number) => [running ? `${running} ${running === 1 ? "worker" : "workers"} running` : "", done ? `${done} finished` : ""].filter(Boolean).join(" · "), logWords: { earlier: "Earlier steps", loading: "Loading steps", failed: "Could not load the steps", retry: "Retry", offline: "Offline: steps load once connected", empty: "No steps", task: "Task", report: "Report" }, hosts: "Computers", cut: "(too long; cut here)", more: "Older lines are on the computer", olderOffline: "Offline: older lines load once connected", olderFailed: "Could not load older lines", olderLoading: "Loading older lines", showFull: "Show the full report", hideFull: "Hide the full report",
   removeHost: "Remove", failed: "Not done", running: "Running", check: "Check",
   unknownReceipt: "The computer has no record of it yet; still unconfirmed, never resent on its own", resendSame: "Send again (same request)", forget: "Stop tracking",
   answeredElsewhere: "Already answered on the computer or another device; updated", notAnswerable: "Handle this one on the computer", notFound: "That bot or question is not there",
@@ -314,6 +319,7 @@ const ICON = {
   edit: "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4",
   again: "M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5",
   next: "m6 6 6 6-6 6M13 6l6 6-6 6",
+  message: "M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-8l-5 3.5V17H5a1.5 1.5 0 0 1-1.500-1.500v-9A1.500 1.500 0 0 1 5 5z",
 };
 
 /** Each engine's mark (16 × 16, the desktop's engine colours) and name, for its tooltip. */
@@ -419,6 +425,11 @@ export class RemoteApp {
   private readonly partial = new Set<string>();
   /** The message whose copy and quote buttons show, and the words of a reply selected now. */
   private acted: string | null = null;
+  /** What the search field's words found in the chats of one computer; null: nothing is searched. */
+  private found: { hostId: string; query: string; state: "wait" | "done" | "failed"; hits: RemoteHit[]; more: boolean } | null = null;
+  private searchTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A found line being read back to in the open chat. */
+  private seek: { botId: string; id: string; busy: boolean } | null = null;
   private selected = "";
   private readonly pairName: HTMLInputElement;
   /** A pairing link pasted by hand: a Home Screen app has no address bar to open one (and keeps its own storage). */
@@ -467,7 +478,7 @@ export class RemoteApp {
     // A tap on Send does not take the focus from the composer (the keyboard stays up, the composition is not cut).
     send.addEventListener("pointerdown", (event) => event.preventDefault());
     this.searchInput = h("input", { class: "search-input", type: "search", autocomplete: "off", autocapitalize: "off", spellcheck: "false", "aria-label": T.search });
-    this.searchInput.addEventListener("input", () => { this.query = this.searchInput.value; this.render(); });
+    this.searchInput.addEventListener("input", () => { this.query = this.searchInput.value; this.searchSoon(); this.render(); });
     this.searchBox = h("label", { class: "search" }, svg(ICON.search, T.search), this.searchInput);
     this.botRows = h("div", { class: "bots" });
     const slot = (name: string) => h("div", { class: `slot ${name}` });
@@ -824,6 +835,7 @@ export class RemoteApp {
   }
 
   private toLatest(): void {
+    this.seek = null;
     if (this.past?.end) { this.past.end = null; this.renderChat(this.current); }
     this.el.main.scrollTop = this.el.main.scrollHeight;
     this.hadAll();
@@ -854,7 +866,7 @@ export class RemoteApp {
   /** Brings in what is near an end of what is drawn: held lines at once (at rest), older ones from the host. */
   private edges(): void {
     const host = this.current, botId = this.botId, chat = this.chat;
-    if (!host || !botId || chat?.botId !== botId || this.widgets.open || this.settings.open || this.botPage.open) return;
+    if (this.seek || !host || !botId || chat?.botId !== botId || this.widgets.open || this.settings.open || this.botPage.open) return;
     const past = this.pastOf(`${host.pairing.hostId}/${botId}`);
     const main = this.el.main;
     const all = this.chatLines(chat, host);
@@ -869,14 +881,14 @@ export class RemoteApp {
     } else void this.loadOlder(host, past);
   }
 
-  private async loadOlder(host: HostState, past: Past): Promise<void> {
+  private async loadOlder(host: HostState, past: Past, limit = PAGE): Promise<void> {
     const botId = this.botId!, chat = this.chat;
     if (!chat || past.loading || past.failed || past.full || host.state !== "live" || !host.conn.history || this.kept() || this.partial.has(past.key) || !past.more(chat)) return;
     const cursor = past.cursor(chat);
     if (cursor === undefined) return;
     past.loading = true;
     this.renderChat(host);
-    const answer = await host.conn.call<{ lines: RemoteLine[]; more: boolean }>("chat.older", { botId, before: cursor, limit: PAGE });
+    const answer = await host.conn.call<{ lines: RemoteLine[]; more: boolean }>("chat.older", { botId, before: cursor, limit });
     const open = () => this.past === past && this.showing(host, botId);
     if (answer.ok && open()) await this.atRest();
     past.loading = false;
@@ -888,6 +900,99 @@ export class RemoteApp {
     this.renderChat(host);
     // Still not far enough above the lines in view (a page of short lines): the next one.
     if (answer.ok) queueMicrotask(() => this.edges());
+  }
+
+  // ----------------------------------------------------------------------------------------------
+  // Searching the chats (`chat.search`): the list's field, a short pause after the last keystroke; an answer to words
+  // no longer asked for is dropped. A found line further back is read back to as older lines are.
+
+  private searchSoon(): void {
+    clearTimeout(this.searchTimer);
+    const host = this.current, query = this.query.trim();
+    if (!host || query.length < SEARCH_CHARS || !host.conn.search) { this.found = null; return; }
+    if (this.found?.query === query && this.found.hostId === host.pairing.hostId && this.found.state !== "failed") return;
+    const want = { hostId: host.pairing.hostId, query, state: "wait" as const, hits: [], more: false };
+    this.found = want;
+    this.searchTimer = setTimeout(() => { void this.searchChats(); }, SEARCH_PAUSE_MS);
+  }
+
+  private async searchChats(): Promise<void> {
+    const want = this.found, host = this.current;
+    if (!want || !host || host.pairing.hostId !== want.hostId) return;
+    const answer = await host.conn.call<{ hits: RemoteHit[]; more: boolean; superseded?: true }>("chat.search", { query: want.query });
+    if (this.found !== want) return;
+    if (answer.ok && !answer.result.superseded) Object.assign(want, { state: "done", hits: answer.result.hits, more: answer.result.more });
+    else want.state = "failed";
+    this.render();
+  }
+
+  /** The message results under the bots the words name: none where the host does not search. */
+  private foundRows(host: HostState): Node[] {
+    if (host.state !== "live" || !host.conn.search) return [];
+    // The computer was changed, or came back, under the words.
+    if (this.found?.hostId !== host.pairing.hostId) this.searchSoon();
+    const found = this.found;
+    if (!found || found.hostId !== host.pairing.hostId) return [];
+    if (found.state === "wait") return [h("p", { class: "found-state", role: "status", "aria-label": T.searching }, spinner())];
+    if (found.state === "failed") {
+      return [h("p", { class: "found-state" }, h("button", { class: "older-retry", title: T.retry, "aria-label": `${T.searchFailed} ${T.retry}`, onclick: () => { this.searchSoon(); this.render(); } }, svg(ICON.again, T.retry), h("span", {}, T.searchFailed)))];
+    }
+    if (!found.hits.length) return [];
+    const now = this.now();
+    const rows = found.hits.map((hit) => {
+      const bot = host.bots.find((item) => item.id === hit.botId);
+      // `data-key`: a row kept in place keeps its tap.
+      return h("button", { class: "hit", "data-key": `${host.pairing.hostId}/${hit.botId}/${hit.id}`, onclick: () => this.openHit(host, hit) },
+        h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null, asleep: true })),
+        h("span", { class: "bot-name" }, bot?.name ?? hit.botId), h("span", { class: "bot-time" }, rowTime(hit.time, now, zh)),
+        h("span", { class: "hit-text" }, hit.before, h("mark", {}, hit.match), hit.after));
+    });
+    return [h("div", { class: "bot-group hits", "data-wrap": "hits" }, h("div", { class: "sec", title: T.messages }, svg(ICON.message, T.messages)), ...rows,
+      found.more ? h("p", { class: "more" }, T.moreHits) : null)];
+  }
+
+  private openHit(host: HostState, hit: RemoteHit): void {
+    this.openChat(hit.botId);
+    this.seek = { botId: hit.botId, id: hit.id, busy: false };
+    // Read back from a fresh read, not from the lines last seen.
+    if (host.state === "live") this.chat = null;
+    this.render();
+  }
+
+  /** Reads older pages until the found line is held, then shows it. Redrawing calls it again while it has to wait. */
+  private async seekLine(host: HostState): Promise<void> {
+    const seek = this.seek;
+    if (!seek || seek.busy || this.botId !== seek.botId || this.chat?.botId !== seek.botId) return;
+    const key = `${host.pairing.hostId}/${seek.botId}`;
+    if (this.partial.has(key)) return;
+    seek.busy = true;
+    const open = () => this.seek === seek && this.showing(host, seek.botId);
+    let stalls = 0;
+    for (let page = 0; page < SEEK_PAGES && open() && this.chat; page++) {
+      const past = this.pastOf(key);
+      const all = this.chatLines(this.chat, host);
+      const at = all.findIndex((line) => line.id === seek.id);
+      if (at >= 0) {
+        past.end = at + DRAWN / 2 < all.length ? all[at + DRAWN / 2]!.id : null;
+        this.renderChat(host);
+        const target = [...this.el.lines.querySelectorAll<HTMLElement>("[data-line]")].find((el) => el.dataset.line === seek.id);
+        this.seek = null;
+        if (target) { this.stepped = seek.id; this.reveal(target); }
+        this.syncJump();
+        return;
+      }
+      // Another read of older lines is out: its redraw comes back here.
+      if (past.loading) { seek.busy = false; return; }
+      if (!past.more(this.chat) || past.full || past.failed || !host.conn.history) break;
+      const held = past.lines.length;
+      await this.loadOlder(host, past, SEEK_PAGE);
+      stalls = past.lines.length === held ? stalls + 1 : 0;
+      if (stalls > 2) break;
+    }
+    if (!open()) return;
+    this.seek = null;
+    this.say(T.seekFailed, host.pairing.hostId);
+    this.render();
   }
 
   /** The line after an older one, which `render.get` and `file.read` name to find it (nothing for a newest line). */
@@ -1018,8 +1123,10 @@ export class RemoteApp {
   /** The jump button shows while a chat is read further back; it is marked when something new came meanwhile. */
   private syncJump(news = false): void {
     const jump = this.el.jump;
+    const seeking = this.seek !== null && this.seek.botId === this.botId;
     const away = this.botId !== null && !this.nearBottom();
-    jump.hidden = !away;
+    jump.hidden = !away && !seeking;
+    jump.classList.toggle("seeking", seeking);
     if (!away) { this.hadAll(); jump.classList.remove("new"); }
     else if (news) jump.classList.add("new");
     const count = away ? (this.chat?.lines ?? []).filter((line) => line.role !== "user" && !this.had.has(line.id)).length : 0;
@@ -1027,7 +1134,7 @@ export class RemoteApp {
     badge.hidden = count === 0;
     const words = count > 99 ? "99+" : String(count);
     if (badge.textContent !== words) badge.textContent = words;
-    jump.setAttribute("aria-label", count ? `${T.latest} ${count}` : T.latest);
+    jump.setAttribute("aria-label", seeking ? T.seeking : count ? `${T.latest} ${count}` : T.latest);
     this.syncRead();
   }
 
@@ -1389,6 +1496,7 @@ export class RemoteApp {
   }
 
   openChat(botId: string, focus: string | null = null, row = false): void {
+    this.seek = null;
     this.settings.dismiss();
     this.botPage.dismiss();
     this.dropWidgets();
@@ -1417,6 +1525,7 @@ export class RemoteApp {
 
   /** Back to the bot list (phone). */
   closeChat(): void {
+    this.seek = null;
     this.botPage.dismiss();
     this.history.closed();
     this.dropWidgets();
@@ -2400,7 +2509,7 @@ export class RemoteApp {
     setChildren(this.el.pick, !host || this.botId ? [] : wide ? [this.pickHint] : list);
     setChildren(this.el.side, wide ? list : []);
     if (this.searchInput.value !== this.query) this.searchInput.value = this.query;
-    this.searchInput.placeholder = host ? T.searchBots(host.bots.length) : T.search;
+    this.searchInput.placeholder = host ? host.conn.search ? T.searchAll : T.searchBots(host.bots.length) : T.search;
     sync(this.botRows, host && listed ? this.botGroups(host) : []);
   }
 
@@ -2471,7 +2580,9 @@ export class RemoteApp {
       const matches = (bot: RemoteBot) => bot.name.toLowerCase().includes(query)
         || host.waiting.some((item) => item.botId === bot.id && (item.question ?? item.text).toLowerCase().includes(query));
       const found = [...top, ...pinned, ...others, ...idle, ...host.bots.filter(isSub)].filter(matches);
-      return found.length ? [h("div", { class: "bot-group found", "data-wrap": "found" }, ...found.map(row))] : [h("p", { class: "empty" }, T.pickBot)];
+      const messages = this.foundRows(host);
+      const named = found.length ? [h("div", { class: "bot-group found", "data-wrap": "found" }, ...found.map(row))] : [];
+      return named.length || messages.length ? [...named, ...messages] : [h("p", { class: "empty" }, T.pickBot)];
     }
     const nodes: Node[] = [];
     if (top.length) nodes.push(h("div", { class: "bot-group top", "data-wrap": "top" }, ...top.map(row)));
@@ -2598,10 +2709,11 @@ export class RemoteApp {
     const pin = first || (this.nearBottom() && !this.touching);
     const keepPlace = pin ? null : this.placeHeld();
     // At its end again: of much read back, the oldest go.
-    if (pin && !first) past?.trim();
+    if (pin && !first && !this.seek) past?.trim();
     const before = [...this.el.lines.children];
     this.drawLines(chat, bot, host);
     if (!chat) return;
+    if (this.seek && host.state === "live") queueMicrotask(() => { void this.seekLine(host); });
     // The running reply's head says its newest step without the line being drawn again.
     const log = chat.running && host.work ? this.logs.find(host.pairing.hostId, chat.botId, chat.running.replyId) : undefined;
     log?.update({ ...log.spec, label: chat.running!.steps.at(-1) ?? T.steps });

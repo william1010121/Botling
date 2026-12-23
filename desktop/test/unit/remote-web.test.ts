@@ -38,6 +38,8 @@ class ScriptedHost {
   connState: "live" | "connecting" | "offline" | "revoked" = "live";
   /** The host advertises `chat.older`. */
   history = false;
+  /** The host advertises `chat.search`. */
+  search = false;
   sent: Sent[] = [];
   options!: HostConnectionOptions;
   auto: (op: string, args: Record<string, unknown>) => CallResult | null = () => null;
@@ -3232,5 +3234,71 @@ describe("remote v1 page: on to the next bot that waits", () => {
     await list();
     await flush();
     expect(button()).toBeNull();
+  });
+});
+
+describe("remote v1 page: searching the chats", () => {
+  const said = (i: number) => ({ id: `n${i}`, role: "bot", text: `words ${i}`, time: "", state: "done", cut: false });
+  const run = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => said(from + i));
+  const hit = (id: string, match: string) => ({ botId: "B1", id, role: "bot", time: "2026-12-14T00:00:00.000Z", before: "said ", match, after: " then" });
+  const pause = async () => { await later(400); await flush(); };
+
+  async function listed(search: boolean) {
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => {
+      if (op === "chat.read") return { ok: true, result: { botId: "B1", more: true, from: "n190", running: null, lines: run(190, 200) } };
+      if (op !== "chat.older") return op === "chat.search" ? null : defaultAuto(op);
+      const end = Number(String(args.before).slice(1)), start = Math.max(0, end - (args.limit as number));
+      return { ok: true, result: { lines: run(start, end), more: start > 0 } };
+    };
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    page.host().history = true;
+    page.host().search = search;
+    await flush();
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    const field = page.root.querySelector<HTMLInputElement>(".search input, input[type=search]")!;
+    const type = (text: string) => { field.value = text; field.dispatchEvent(new Event("input")); };
+    return { ...page, type };
+  }
+  const rows = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(".hit")];
+
+  it("asks once after a pause, and drops the answer to words no longer typed", async () => {
+    const { root, host, type } = await listed(true);
+    type("w"); type("wo"); type("wor");
+    await pause();
+    expect(host().ops("chat.search").map((sent) => sent.args)).toEqual([{ query: "wor" }]);
+    type("word");
+    await pause();
+    const [old, now] = host().ops("chat.search");
+    old!.answer({ ok: true, result: { hits: [hit("n1", "OLD")], more: false } });
+    await flush();
+    expect(rows(root)).toHaveLength(0);
+    now!.answer({ ok: true, result: { hits: [hit("n20", "word")], more: false } });
+    await flush();
+    expect(rows(root)).toHaveLength(1);
+    expect(rows(root)[0]!.querySelector("mark")!.textContent).toBe("word");
+    expect(rows(root)[0]!.textContent).toContain("alpha");
+  });
+
+  it("opens the chat at a line further back than a read gives, and the jump button goes back to the newest", async () => {
+    const { app, root, host, type } = await listed(true);
+    type("words");
+    await pause();
+    host().ops("chat.search")[0]!.answer({ ok: true, result: { hits: [hit("n20", "words")], more: false } });
+    await flush();
+    rows(root)[0]!.click();
+    for (let i = 0; i < 20 && !root.querySelector('[data-line="n20"].flash'); i++) await later(20);
+    expect(app.botId).toBe("B1");
+    expect(root.querySelector('[data-line="n20"]')!.classList.contains("flash")).toBe(true);
+    expect(host().ops("chat.older").length).toBeGreaterThan(1);
+    expect(root.querySelector(".jump.seeking")).toBeNull();
+  });
+
+  it("searches the bots' names only where the computer cannot search chats", async () => {
+    const { root, host, type } = await listed(false);
+    type("alp");
+    await pause();
+    expect(host().ops("chat.search")).toHaveLength(0);
+    expect(root.querySelector(".found")).not.toBeNull();
+    expect(root.querySelector(".hits, .found-state")).toBeNull();
   });
 });

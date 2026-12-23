@@ -34,7 +34,7 @@ import { DeviceStore, initHost, roomOfKey, sha256hex } from "../../src/remote/de
 import { RemoteGateway } from "../../src/remote/gateway";
 import { HostLink } from "../../src/remote/host-link";
 import { Journal } from "../../src/remote/journal";
-import type { ActionReceipt, RemoteBot, RemoteBotSettings, RemoteChat, RemoteLine, RemoteOlder, RemoteRenderDoc } from "../../src/remote/wire";
+import type { ActionReceipt, RemoteBot, RemoteBotSettings, RemoteChat, RemoteLine, RemoteOlder, RemoteFound, RemoteRenderDoc } from "../../src/remote/wire";
 import { HostConnection, pair } from "../../web-remote/src/client";
 import { BotlingdProcess, mainBotOf, ScriptClient, testRoot } from "../botlingd-harness";
 import { until } from "../helpers";
@@ -94,7 +94,7 @@ function recordingDial(socketPath: string): { dial: Dial; inbound: string[]; out
 }
 
 /** The reads and actions the agent may ask botlingd for: nine reads, one mark (`chat.read`), four actions, two bot setting writes, nothing else. */
-const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:chat.htmlRender", "req:chat.history", "req:chat.read", "req:bot.settings", "req:engine.models", "cmd:settings.set", "cmd:bot.configure", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer", "cmd:turn.stop"]);
+const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:chat.htmlRender", "req:chat.history", "req:chat.read", "req:chat.search", "req:bot.settings", "req:engine.models", "cmd:settings.set", "cmd:bot.configure", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer", "cmd:turn.stop"]);
 
 /** What the agent may send botlingd: session frames only, never admin, content or shell answers. */
 const AGENT_SENDS = new Set(["hello", "sub", "unsub", "ack", "history", "live.resync", "cmd", "cancel", "req", "ping", "bye"]);
@@ -258,6 +258,11 @@ describe("remote v1 on a real botlingd", () => {
     expect(older.ok && older.result.more).toBe(false);
     expect(await conn.call("chat.older", { botId: MAIN, before: "no-such-line" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(wire.commands).toContain("req:chat.history");
+
+    // Searching the chats is botlingd's own read-only scan, over the bots the agent names.
+    const words = older.ok ? older.result.lines.find((l) => l.role === "user" && l.text.length > 4)! : null;
+    const found = await conn.call<RemoteFound>("chat.search", { query: words!.text.slice(0, 40) });
+    expect(found.ok && found.result.hits.map((hit) => [hit.botId, hit.id])).toContainEqual([MAIN, words!.id]);
 
     // A reply's steps, from the same reads: nothing new is asked of botlingd (the command set below).
     const replied = newest.ok ? newest.result.lines.filter((l) => l.role === "bot").at(-1)! : null;

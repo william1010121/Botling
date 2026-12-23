@@ -9,6 +9,8 @@ export const DRAWN = 300;
 /** Lines brought back into the page in one step, and asked of the host in one. */
 export const STEP = 60;
 export const PAGE = 40;
+/** Asked in one while reading back to a line found (the most a read takes). */
+export const SEEK_PAGE = 80;
 /** Older lines kept once the chat is at its end again (further ones are read again when scrolled to). */
 export const KEPT_AT_END = 200;
 /** Older lines held for one chat, at most: past this the start is on the computer. */

@@ -623,6 +623,17 @@ summary::-webkit-details-marker { display: none; }
 .bot-switch:disabled > :not(.set-label), .bot-switch:disabled .set-label { opacity: .45; }
 
 /* ---------- Pinned widgets (widgets.ts): the head's last button, and a layer over the chat, which stays as it was ---------- */
+.hit { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: 6px; row-gap: 2px; align-items: center; width: 100%; padding: 8px 20px; text-align: left; -webkit-tap-highlight-color: transparent; }
+.hit > .avatar { width: 20px; height: 20px; }
+.hit > .bot-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hit > .bot-time { color: var(--faint); font-size: 12px; }
+.hit-text { grid-column: 2 / -1; color: var(--muted); font-size: 13px; line-height: 18px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.hit-text mark { background: var(--ask-bg); color: var(--text); border-radius: 3px; }
+.hits > .sec .icon { width: 14px; height: 14px; }
+.found-state { display: flex; justify-content: center; padding: 12px; margin: 0; }
+.jump.seeking .icon { visibility: hidden; }
+.jump.seeking::before { content: ""; position: absolute; inset: 9px; border-radius: 50%; border: 2px solid var(--muted); border-top-color: transparent; animation: seek-turn .8s linear infinite; }
+@keyframes seek-turn { to { transform: rotate(360deg); } }
 .next-bot { width: 44px; height: 44px; border-radius: 50%; background: var(--ask-bg); color: var(--ask); display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .next-bot .icon { width: 18px; height: 18px; }
 .widgets-btn { position: relative; width: 44px; height: 44px; border-radius: 50%; background: var(--chip); border: 1px solid var(--composer-line); display: inline-flex; align-items: center; justify-content: center; flex: none; }

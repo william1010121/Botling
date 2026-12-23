@@ -205,6 +205,11 @@ const BASE_COMMANDS = [
    * about `bytes` of them (default 1 MiB). With `until`, the page reaches back far enough to hold that line.
    */
   z.strictObject({ type: z.literal("chat.history"), botId, before: id, bytes: z.number().int().min(1024).max(8 * 1024 * 1024).optional(), until: id.optional() }),
+  /**
+   * The newest lines of these bots' chats that say `query` (any case), newest first (core/chat-search.ts). Read only. A
+   * later one under the same `key` supersedes it. botlingd says it takes this in `welcome.views`.
+   */
+  z.strictObject({ type: z.literal("chat.search"), botIds: z.array(botId).max(1000), query: z.string().min(1).max(100), limit: z.number().int().min(1).max(100), key: id }),
   /** Read only the output of a stored background task (never a renderer-supplied path). */
   z.strictObject({ type: z.literal("chat.htmlRender"), botId, messageId: id, renderId: z.string().regex(HTML_RENDER_ID) }),
   z.strictObject({ type: z.literal("task.output"), botId, messageId: id, taskId: z.string().min(1).max(200) }),

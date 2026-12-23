@@ -8,13 +8,14 @@
 // a bot's own line links (files.ts), never a path a device names. `bot.settings` / `bot.configure` / `bot.pin` /
 // `bot.idle` read and change a fixed few choices of one bot (prefs.ts). Not here at all: component, plugin and install
 // approvals, any other file, any other setting, plugins, adding or removing bots, shell, anything of the machine.
-import type { BotView, MessageView, UploadRef, WaitingView, StepView, SubagentView } from "../contract";
+import type { BotView, MessageView, UploadRef, WaitingView, StepView, SubagentView, ResultOf } from "../contract";
 import { actionPrint, type RemoteAction } from "./action";
 import { approvalCard, approvalOpen } from "./approval";
 import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
 import { FileReads, type FileReadArgs } from "./files";
 import { markRead } from "./mark-read";
 import { chatOlder, lineBefore } from "./older";
+import { chatSearch } from "./search";
 import { renderGet } from "./render";
 import { workRead, type WorkArgs } from "./worklog";
 import { Widgets, type PinAction, type PinOutcome, type WidgetCaller } from "./widgets";
@@ -87,6 +88,10 @@ export interface DaemonPort extends Partial<PrefsPort> {
   chat(botId: string): Promise<DaemonChat>;
   /** A page of lines before line `before` (botlingd's `chat.history`), oldest first; null: that line is not in the chat. */
   older(botId: string, before: string): Promise<{ messages: MessageView[]; more: boolean } | null>;
+  /** `chat.search` over these bots; null: the botlingd attached cannot. */
+  search(botIds: string[], query: string, limit: number, key: string): Promise<ResultOf<"chat.search"> | null>;
+  /** Whether the botlingd attached now takes `chat.search`; null while none is attached. */
+  searches?(): boolean | null;
   /** A worker's own view (botlingd's `subagent.view`); null: the bot has no such worker. */
   worker(botId: string, workerId: string): Promise<DaemonWorker | null>;
   /** A chart's stored HTML (botlingd's `chat.htmlRender`, by the line that names it), or null when botlingd has none. */
@@ -263,6 +268,11 @@ export class RemoteGateway {
     return this.tookUploads ? FEATURES_UPLOADS : FEATURES;
   }
 
+  /** What botlingd last said of searching chats (kept while none is attached). */
+  private searches = false;
+  /** Whether `ready` says chats can be searched. */
+  offersSearch(): boolean { return (this.searches = this.options.daemon.searches?.() ?? this.searches); }
+
   /** Whether `ready` says linked files can be read. */
   readsFiles(): boolean { return this.fileReads !== null; }
 
@@ -326,6 +336,10 @@ export class RemoteGateway {
           } : null;
         },
       }, args.botId as string, args.before as string, (args.limit as number | undefined) ?? 40);
+      case "chat.search": return chatSearch({
+        daemon: this.options.daemon,
+        bots: async () => this.options.devices.current(device.id) ? this.visibleBots(this.options.devices.current(device.id)!) : null,
+      }, args.query as string, device.id);
       case "work.read": return workRead({
         daemon: this.options.daemon,
         sees: async (botId) => {

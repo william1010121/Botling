@@ -65,7 +65,7 @@ const Listed = z.strictObject({ botId: Id, value: z.boolean(), was: z.boolean() 
 const RenderId = z.string().regex(HTML_RENDER_ID);
 
 export const REMOTE_OPS = [
-  "host.info", "bots.list", "chat.read", "chat.older", "chat.markRead", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
+  "host.info", "bots.list", "chat.read", "chat.older", "chat.search", "chat.markRead", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
   "upload.begin", "upload.chunk", "file.read", "work.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "widgets.read", "widgets.part", "widgets.refresh",
 ] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
@@ -80,6 +80,11 @@ export const OpArgs = {
    * that takes it says `history: true` in `ready`.
    */
   "chat.older": z.strictObject({ botId: Id, before: Id, limit: z.number().int().min(1).max(MAX_READ_LINES).optional() }),
+  /**
+   * The newest lines of the device's chats that say `query` (search.ts). For reading only. An agent whose botlingd can
+   * search says `search: true` in `ready`.
+   */
+  "chat.search": z.strictObject({ query: z.string().min(1).max(100) }),
   /** The chat's newest line (`through`) has been seen: its unread count goes to 0 (remote/mark-read.ts). */
   "chat.markRead": z.strictObject({ botId: Id, through: Id }),
   /**
@@ -183,7 +188,7 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; work?: true; prefs?: true; widgets?: true }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; search?: true; work?: true; prefs?: true; widgets?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }
@@ -210,6 +215,10 @@ export interface RemoteApproval {
   note: string;
   buttons: Array<{ label: string; detail: string | null; action: "allowOnce" | "alwaysAllow" | "deny" }>;
 }
+
+/** A line that says the words searched for, with the words around them. */
+export interface RemoteHit { botId: string; id: string; role: string; time: string; before: string; match: string; after: string }
+export interface RemoteFound { hits: RemoteHit[]; more: boolean; superseded?: true }
 
 export interface RemoteWorker {
   id: string; title: string; status: "running" | "completed" | "failed" | "stopped"; startedAt: number; endedAt: number | null; waiting: string | null;

@@ -51,6 +51,7 @@ The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the g
 | `chat.markRead` | `botId`, `through` (the newest line the page showed): the bot's unread count goes to 0, on the computer too (botlingd's own `chat.read`) | a bot in the device's scope only; `changed` and nothing marked when the chat has a newer line than `through`; the device checked again after the reads (`mark-read.ts`); `ready` says `reads: true` (an older agent: never sent) |
 | `chat.read` | the last ≤ 80 lines of one bot | trimmed to fit one frame (≤ 192 KiB serialized); `running.since`: when the reply under way began |
 | `chat.older` | `botId`, `before` (a line id), `limit` ≤ 80: the lines just before that one, back to the chat's start | a bot in the device's scope only, the device and its scope checked again after the read (`older.ts`); botlingd's own `chat.history`; dividers left out, trimmed to one frame, `more` while older lines remain; for reading only (nothing in them is `answerable`); `ready` says `history: true` (an older agent: never sent); see "Older lines, copy and quote" |
+| `chat.search` | `query` (1–100) | only the bots in the device's scope are named to botlingd, and the device and its scope are read again after the search (`search.ts`); a read-only scan of the chats botlingd holds (`core/chat-search.ts`), dividers left out, the newest 40 matching lines with a short excerpt, one frame; the words and excerpts are never logged; `ready` says `search: true` (an older agent or botlingd: never sent); see "Searching the chats" |
 | `work.read` | the steps of one reply (`messageId`) or of one of the bot's own workers (`workerId`), newest 40 first, `step` for those before one | a bot in scope; a line the device can read (or `before`, as `render.get`); a worker only of that bot's rows; kind, short line and state of each step, never a tool's input or output; a worker's task and report with the newest page; the device checked again after the reads (`worklog.ts`); `ready` says `work: true` (an older agent: never sent) |
 | `render.get` | one chart (html_render) a line of that bot's chat names | only an id a line among the last 80 names, or, with `before`, one among those just before that line (`renders`), read through botlingd's `chat.htmlRender` by that line; over one frame `too_large`; device re-checked after the reads |
 | `file.read` | a piece (≤ 128 KiB) of a file a bot's own line links | the device names bot, line and link hash (and `before` for an older line), never a path; see "Files a bot linked" |
@@ -369,6 +370,19 @@ the chat.
 - **Measured** (`node web-remote/measure/history.mjs [folder]`, made-up chat of 1,200 lines, headless Chrome at
   390×844 with scroll anchoring off, not WebKit or an iPhone): 29 loads to the start, the line in view moved 0.00 px
   after every load and in every frame; at most 300 lines and 2,106 elements in the page.
+
+## Searching the chats
+
+The list's search field finds bots by name as before, and under them the lines that say the words.
+
+- **Asking.** 350 ms after the last keystroke, from 2 characters; an answer to words no longer typed is dropped. Only
+  the computer shown is searched.
+- **botlingd** (`welcome.views.chatSearch`). No index: the chats are already in memory. The scan gives the event loop
+  back every 8 ms, stops once 40 newer lines are found, and stops when the same device searches again or the agent's
+  connection closes. Words are taken literally, whatever their case; the first 16,000 characters of a line are searched.
+  A phone that disconnects does not by itself stop a scan under way.
+- **Jumping.** A row opens the chat and reads older lines (80 at a time) until the line is held; the jump button spins
+  meanwhile, and a tap on it (or on it afterwards) goes back to the newest.
 
 ## Steps of a reply and of a worker
 
@@ -777,6 +791,7 @@ place of the chat and composer, and back. Version 1 is look and refresh: buttons
 | `desktop/test/unit/remote-web-widgets.test.ts` | the page (jsdom): the button, an older agent, the frame and its messages, refresh and its notes, offline |
 | `desktop/test/unit/remote-widgets-daemon.test.ts` | a real botlingd: a pin read, its command unapproved and then allowed on the computer, run again from a device |
 | `desktop/test/unit/remote-worklog.test.ts` | `work.read`: no input or output, own workers only, scope and revocation (also during the read), paging, one frame, running and older lines |
+| `desktop/test/unit/chat-search.test.ts` | `chat.search` in the Core: newest first, the limit, markers, excerpts, the loop given back, superseded |
 | `desktop/test/unit/remote-older.test.ts` | `chat.older`: scope, revoked or out of scope during the read, every line once back to the start, divider pages, one frame, read only, `from`, an older line's chart |
 | `desktop/test/unit/remote-files.test.ts` | `file.read` on real files: only a link of a shown bot line in scope, path tricks, type by name and bytes, size cap, changed file, revoked midway, one at a time |
 | `desktop/test/unit/remote-web-files.test.ts` | the page (jsdom): chips and pictures, older agent, pieces one at a time and resumed, preview closed by back, nothing asked after close, changed file, offline. A real browser: `web-remote/measure/files.mjs resume` |

@@ -2,6 +2,8 @@ import { readHtmlRender } from "../app-tools/html-render-store";
 // M7-S67: `CoreCommands` cut out of `Core` (core/server.ts). The command switch: `handle` (one case per contract command), `snapshot`, the
 // settings view and `changeSetting`, and the two fields they own (`shownChat`, `snapshotHeld`). What it borrows from `Core` is the narrow
 // `CommandsHost` below, used as `host.<member>` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
+import { ChatSearch } from "../chat-search";
+import type { ChatRecord } from "../store/records";
 import type { Core } from "../server";
 import { isAbsolute, join } from "node:path";
 import { rmSync, statSync } from "node:fs";
@@ -132,6 +134,8 @@ export class CoreCommands {
       changed: (botId) => { this.host.bots.get(botId)?.reloadPlugins(); },
     }));
   }
+
+  private readonly chatSearch = new ChatSearch();
 
   /** The chat the main window shows now, as it last said (`chat.shown`); null: none, or not said yet. */
   shownChat: ShownChat | null = null;
@@ -310,6 +314,10 @@ export class CoreCommands {
       }
       case "chat.react": return this.host.bot(cmd.botId).react(cmd.messageId, cmd.emoji, cmd.present);
       case "chat.history": return this.host.bot(cmd.botId).history(cmd.before, cmd.bytes, cmd.until);
+      case "chat.search": return this.chatSearch.run(cmd.botIds.flatMap((botId) => {
+        const bot = this.host.bots.get(botId);
+        return bot ? [{ botId, records: bot.records, view: (record: ChatRecord) => bot.messageView(record) }] : [];
+      }), cmd.query, cmd.limit, cmd.key);
       case "chat.htmlRender": {
         const bot = this.host.bot(cmd.botId);
         return { html: bot.views.htmlDraft(cmd.messageId, cmd.renderId) ?? readHtmlRender(bot.store.directory, cmd.messageId, cmd.renderId) };
