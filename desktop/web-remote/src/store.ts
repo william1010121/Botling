@@ -15,6 +15,14 @@ const PREFIX = "botling-remote.v1.";
 const PAIRING = `${PREFIX}pairing.`;
 const DRAFT = `${PREFIX}draft.`;
 const UNCONFIRMED = `${PREFIX}unconfirmed.`;
+const PREFS = `${PREFIX}prefs`;
+
+/** How this browser shows the page (the settings page): no host is told. */
+export const THEMES = ["system", "light", "dark"] as const;
+export const TEXT_SIZES = ["small", "standard", "large"] as const;
+export type ThemeChoice = (typeof THEMES)[number];
+export type TextSize = (typeof TEXT_SIZES)[number];
+export interface Prefs { theme: ThemeChoice; textSize: TextSize }
 
 export interface Unconfirmed {
   key: string; hostId: string; botId: string; op: string; text: string; at: number; messageId?: string;
@@ -81,6 +89,17 @@ export class PageStore {
 
   /** Adds or replaces the pairing of that host. */
   savePairing(pairing: Pairing): void { this.storage.setItem(PAIRING + pairing.hostId, JSON.stringify(pairing)); }
+
+  /** The stored choices; a missing or unknown value is its default. */
+  prefs(): Prefs {
+    const kept = this.read<{ theme?: unknown; textSize?: unknown }>(PREFS);
+    return { theme: THEMES.find((value) => value === kept?.theme) ?? "system", textSize: TEXT_SIZES.find((value) => value === kept?.textSize) ?? "standard" };
+  }
+
+  /** False when this browser would not keep it (full, or storage refused): the choice then lasts for this page only. */
+  setPrefs(prefs: Prefs): boolean {
+    try { this.storage.setItem(PREFS, JSON.stringify(prefs)); return true; } catch { return false; }
+  }
 
   /** Forgets a host: its pairing, its unconfirmed actions and its drafts (`drafts(hostId)` says how many will go). */
   removePairing(hostId: string): void {

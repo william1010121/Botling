@@ -165,6 +165,37 @@ export class OfflineCache {
     }));
   }
 
+  /** How many bytes of bot lists and chats are kept (what waits to be written included); null: storage did not say. */
+  async size(): Promise<number | null> {
+    if (!this.backend) return 0;
+    void this.flush();
+    let total: number | null = null;
+    await this.run(() => this.backend!.transact((metas) => {
+      total = [...metas.values()].reduce<number>((sum, meta) => sum + (isMeta(meta) && meta.kind !== "dead" ? meta.size : 0), 0);
+      return {};
+    }));
+    return total;
+  }
+
+  /**
+   * Deletes every kept bot list and chat, those waiting to be written too. Pairings, drafts and messages not sent are
+   * store.ts's and picture-store.ts's, untouched; the tombstones stay. A later read is kept again. False: the storage
+   * would not (a `size` afterwards cannot tell, a later read may already be in it).
+   */
+  async clear(): Promise<boolean> {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.pending.clear();
+    let done = !this.backend;
+    await this.run(async () => {
+      await this.backend!.transact((metas) => ({
+        remove: [...metas].filter(([, meta]) => !(isMeta(meta) && meta.kind === "dead")).map(([key]) => key),
+      }));
+      done = true;
+    });
+    return done;
+  }
+
   /** What is kept for these pairings. Everything else (unpaired, or not readable) is deleted on the way. */
   async load(owners: Owner[]): Promise<Map<string, Stored>> {
     const out = new Map<string, Stored>();

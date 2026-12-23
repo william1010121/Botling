@@ -11,9 +11,10 @@
 <link rel="icon" href="data:,">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/remote.css">
+<!-- In the head and not deferred: the chosen theme is set before anything is painted. -->
+<script src="/app.js"></script>
 </head>
 <body>
 <div id="app"></div>
-<script src="/app.js"></script>
 </body>
 </html>

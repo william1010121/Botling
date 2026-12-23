@@ -75,7 +75,7 @@ export function pair(url: string, link: PairLink, name: string, timeoutMs = 20_0
     ws.addEventListener("message", (event) => {
       const msg = JSON.parse(String(event.data)) as { t: string; d?: string; code?: string };
       if (msg.t === "joined") { ws.send(JSON.stringify({ t: "d", d: JSON.stringify({ t: "pair", v: 1, name: name.slice(0, 60) || "Device" }) })); return; }
-      if (msg.t === "error") { finish(new Error(msg.code === "denied" ? "This pairing code was used or has expired." : "The host is not connected to the relay.")); return; }
+      if (msg.t === "error") { finish(new Error(msg.code === "denied" ? "This pairing code was used or has expired." : "The computer is not connected to the relay.")); return; }
       if (msg.t !== "d" || !msg.d) return;
       const inner = JSON.parse(msg.d) as { t: string; token?: string; deviceId?: string; expiresAt?: number; hostName?: string; reason?: string };
       if (inner.t === "paired" && inner.token) { token = inner.token; ws.send(JSON.stringify({ t: "d", d: JSON.stringify({ t: "ack" }) })); return; }
@@ -288,13 +288,13 @@ export class HostConnection {
   }
 
   call<T = unknown>(op: string, args: unknown = {}): Promise<CallResult<T>> {
-    if (this.state === "revoked") return Promise.resolve({ ok: false, error: { code: "revoked", message: "This device is no longer paired with this host." } });
+    if (this.state === "revoked") return Promise.resolve({ ok: false, error: { code: "revoked", message: "This device is no longer paired with this computer." } });
     if (ACTIONS.has(op) && this.state !== "live") return Promise.resolve({ ok: false, error: { code: "offline", message: "Not connected: nothing was sent." } });
     const id = `${this.prefix}${++this.counter}`;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         const call = this.outstanding.get(id);
-        if (call) this.settle(id, call, call.sent && ACTIONS.has(op) ? { ok: false, error: { code: "unconfirmed", message: "No answer yet; checking its receipt." } } : { ok: false, error: { code: "timeout", message: "No answer from the host." } });
+        if (call) this.settle(id, call, call.sent && ACTIONS.has(op) ? { ok: false, error: { code: "unconfirmed", message: "No answer yet; checking its receipt." } } : { ok: false, error: { code: "timeout", message: "No answer from the computer." } });
       }, CALL_TIMEOUT_MS);
       const call: Outstanding = { op, args, resolve: resolve as (result: CallResult) => void, timer, sent: false };
       this.outstanding.set(id, call);
@@ -394,7 +394,7 @@ export class HostConnection {
     this.dropSpare();
     this.ws?.close(1000, "revoked");
     this.ws = null;
-    this.dropOutstanding("revoked", "This device is no longer paired with this host.");
+    this.dropOutstanding("revoked", "This device is no longer paired with this computer.");
   }
 
   private onClose(ws: WebSocket): void {
