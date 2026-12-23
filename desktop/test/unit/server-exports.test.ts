@@ -469,19 +469,25 @@ describe("while a turn runs", () => {
   it("a turn that ended unheard is replaced by the head's next one", async () => {
     const { dir, save } = await midTurn();
     exports.feed(started("t-2"));
-    await exports.feed(finished("t-2"));
-    await save(2);
+    await save(2); // the new turn's first commit
     clock.advance(500);
-    expect(texts(dir)).toBe(2);
+    await exports.feed(finished("t-2"));
+    await save(3);
+    clock.advance(500);
+    expect(texts(dir)).toBe(3);
   });
 
   it("another head's turn still running keeps the long window", async () => {
     const { dir, save } = await midTurn();
     exports.feed(started("t-2", "codex"));
-    await exports.feed(finished("t-2"));
     await save(2);
     clock.advance(500);
-    expect(texts(dir)).toBe(1);
+    await exports.feed(finished("t-2"));
+    await save(3);
+    clock.advance(500);
+    expect(texts(dir)).toBe(2);
+    clock.advance(4_500);
+    expect(texts(dir)).toBe(3);
   });
 
   it("a component's saved data is written in the short window, also when a long one is already waiting", async () => {
