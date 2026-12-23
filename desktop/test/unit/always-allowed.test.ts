@@ -174,6 +174,92 @@ describe("taking an entry back", () => {
   });
 });
 
+describe("a rule allowed on a head that is not the primary", () => {
+  const codexSecond = { engine: "claude", heads: { engines: ["claude", "codex"], answerWith: "claude", codexModel: "m" } };
+  const claudeSecond = { engine: "codex", heads: { engines: ["claude", "codex"], answerWith: "codex", codexModel: "m" } };
+  const partnerOf = (bot: Bot) => bot.members.find((member) => member !== bot)!;
+  const write = (requestId: string) => ({ kind: "permission" as const, requestId, tool: "Write", summary: "a.txt", input: { file_path: "/x/a.txt" } });
+  const asks = (bot: Bot, dir: string, requestId: string) => {
+    const { head, answer } = running(bot, dir);
+    bot.ask(head, write(requestId), null);
+    return answer.mock.calls.length === 0;
+  };
+  /** "Always allow Write" pressed on the codex partner's own card. */
+  function allowedOnCodex(dir: string) {
+    const first = open(dir, codexSecond);
+    const partner = partnerOf(first.bot);
+    expect(asks(partner, dir, "r1")).toBe(true);
+    first.bot.choose(partner.records.find((record) => record.permissionTool)!.id, 1);
+    return first;
+  }
+
+  it("a tool: still allowed after a restart, on that engine only, and listed", () => {
+    const dir = tempDir("always-partner");
+    const first = allowedOnCodex(dir);
+    expect(first.bot.alwaysAllowedEntries).toEqual(["Write"]);
+    const again = open(dir);
+    expect(again.bot.alwaysAllowedEntries).toEqual(["Write"]);
+    expect(asks(partnerOf(again.bot), dir, "r2")).toBe(false);
+    expect(asks(again.bot, dir, "r3")).toBe(true);
+  });
+
+  it("goes with its engine when that one leads", () => {
+    const dir = tempDir("always-partner-leads");
+    allowedOnCodex(dir);
+    const again = open(dir, { ...claudeSecond, headAlwaysAllowed: open(dir).bot.store.loadSettings().headAlwaysAllowed });
+    expect(asks(again.bot, dir, "r2")).toBe(false);
+    expect(asks(partnerOf(again.bot), dir, "r3")).toBe(true);
+  });
+
+  it("removed: gone from the list and asked again after a restart", () => {
+    const dir = tempDir("always-partner-removed");
+    allowedOnCodex(dir);
+    const again = open(dir);
+    expect(again.bot.removeAlwaysAllowed("Write")).toEqual([]);
+    expect(asks(partnerOf(again.bot), dir, "r2")).toBe(true);
+    const third = open(dir);
+    expect(third.bot.alwaysAllowedEntries).toEqual([]);
+    expect(asks(partnerOf(third.bot), dir, "r3")).toBe(true);
+  });
+
+  it("a head the bot no longer has: its rule is still listed, and can be removed", () => {
+    const dir = tempDir("always-partner-gone");
+    allowedOnCodex(dir);
+    const { headAlwaysAllowed } = open(dir).bot.store.loadSettings();
+    const alone = open(dir, { engine: "claude", headAlwaysAllowed });
+    expect(alone.bot.members.length).toBe(1);
+    expect(alone.bot.alwaysAllowedEntries).toEqual(["Write"]);
+    expect(asks(alone.bot, dir, "r2")).toBe(true);
+    expect(alone.bot.removeAlwaysAllowed("Write")).toEqual([]);
+    expect(partnerOf(open(dir, { ...codexSecond, headAlwaysAllowed: alone.bot.store.loadSettings().headAlwaysAllowed }).bot).alwaysAllowedEntries).toEqual([]);
+  });
+
+  it("a blocked command (auto mode): the partner's claude gets the rule again after a restart, the primary does not", () => {
+    const dir = tempDir("always-partner-blocked");
+    const first = open(dir, claudeSecond);
+    const partner = partnerOf(first.bot);
+    const { head } = running(partner, dir);
+    vi.spyOn(head, "send").mockImplementation(() => {});
+    partner.onItem(head, { kind: "toolUse", id: "t1", tool: "Bash", title: "Run make", detail: "make", parent: null, input: { command: "make" } });
+    partner.onItem(head, { kind: "permissionDenied", toolUseId: "t1", tool: "Bash", reason: "runs things", confirmed: true });
+    first.bot.choose(partner.records.find((record) => record.permissionTool)!.id, 1);
+    expect(partner.allowRules).toEqual(["Bash(make)"]);
+    const again = open(dir);
+    expect(partnerOf(again.bot).allowRules).toEqual(["Bash(make)"]);
+    expect(again.bot.allowRules).toEqual([]);
+  });
+
+  it("what an older build left in the partner's own bot.json is not picked up: it may hold rules since removed", () => {
+    const dir = tempDir("always-partner-old");
+    const partnerDir = join(mainProfile(dir).storeDir, "partner-codex");
+    mkdirSync(partnerDir, { recursive: true });
+    writeFileSync(join(partnerDir, "bot.json"), JSON.stringify({ alwaysAllowed: ["Write"] }));
+    const { bot } = open(dir, codexSecond);
+    expect(bot.alwaysAllowedEntries).toEqual([]);
+    expect(asks(partnerOf(bot), dir, "r1")).toBe(true);
+  });
+});
+
 /** A claude process that records what is written to it and answers `initialize`. */
 function transport(config: Partial<HeadConfig> = {}) {
   const writes: any[] = [];
