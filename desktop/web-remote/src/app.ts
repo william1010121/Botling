@@ -1054,7 +1054,7 @@ export class RemoteApp {
     const composer: Composer = { el, hostId, botId, live: true, composing: false, restores: [] };
     // Events of a retired composer (a late input, compositionend or shortcut after another chat was opened) do nothing.
     const mine = (event: Event): boolean => composer.live && this.composer === composer && event.currentTarget === el && this.hosts.has(hostId);
-    el.addEventListener("input", (event) => { if (!mine(event)) return; this.keepEnd(() => this.fit(el)); this.saveDraft(composer); });
+    el.addEventListener("input", (event) => { if (!mine(event)) return; this.composerResize(() => this.fit(el)); this.saveDraft(composer); });
     el.addEventListener("paste", (event) => {
       if (!mine(event) || (this.hosts.get(hostId)?.features ?? 0) < FEATURE_PICTURES) return;
       const files = pastedPictures(event);
@@ -1766,6 +1766,17 @@ export class RemoteApp {
     else keepPlace?.();
   }
 
+  /**
+   * The composer's own change of height (its words, its pictures): a chat at its end stays there. Only a change moves
+   * it, so a redraw leaves a chat the finger put just above its end where it is.
+   */
+  private composerResize(change: () => void): void {
+    const pin = this.botId !== null && this.nearBottom() && !this.touching;
+    const height = this.el.composerBox.offsetHeight;
+    change();
+    if (pin && this.el.composerBox.offsetHeight !== height) this.el.main.scrollTop = this.el.main.scrollHeight;
+  }
+
   /** A second computer's width: the bot list stays left of the chat. */
   private wide(): boolean { return typeof window !== "undefined" && window.matchMedia?.(WIDE).matches === true; }
 
@@ -1779,7 +1790,7 @@ export class RemoteApp {
     this.files.show(chatOpen && host.state !== "revoked" ? { hostId: host.pairing.hostId, botId: this.botId! } : null);
     this.renderStrip(host, chatOpen);
     // Pictures make the composer taller: a chat at its end stays there.
-    this.keepEnd(() => this.renderTray(chatOpen ? host : null));
+    this.composerResize(() => this.renderTray(chatOpen ? host : null));
     sync(this.el.header, chatOpen && host ? this.chatHeader(host) : this.hostHeader(host));
     this.renderMenu();
     this.placeBots(host);
