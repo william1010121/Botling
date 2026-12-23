@@ -37,6 +37,12 @@ export function readHtmlRender(directory: string, messageId: string, id: string)
 /** Where an attachment keeps its copies of data files: beside its sidecar, so they go when the bot's chat does. */
 const copyFolder = (directory: string, id: string) => join(directory, `html-render-${id}.data`);
 
+/** Removes an attachment that no reply line will name: its sidecar and its copies. */
+export function removeHtmlRender(directory: string, id: string): void {
+  rmSync(copyFolder(directory, id), { recursive: true, force: true });
+  rmSync(join(directory, `html-render-${id}.json`), { force: true });
+}
+
 /** A copy left to make once the attachment is written; a failure removes the attachment's files and throws. */
 export type PendingCopy = () => Promise<void>;
 
@@ -51,10 +57,6 @@ export function writeHtmlRender(directory: string, id: string, saved: { messageI
   const folder = copyFolder(directory, id);
   rmSync(folder, { recursive: true, force: true });
   const later: PendingCopy[] = [];
-  const remove = () => {
-    rmSync(folder, { recursive: true, force: true });
-    rmSync(join(directory, `html-render-${id}.json`), { force: true });
-  };
   try {
     for (const [index, { name, file: source, copy }] of (saved.data ?? []).entries()) {
       if (!copy) continue;
@@ -66,7 +68,7 @@ export function writeHtmlRender(directory: string, id: string, saved: { messageI
           if (!copying) copyFileSync(from, to);
           // Under another name until whole, so a card never reads half a copy.
           else later.push(() => copyFile(from, `${to}.part`).then(() => rename(`${to}.part`, to))
-            .catch((failed: unknown) => { remove(); throw dataError(index, name, failed); }));
+            .catch((failed: unknown) => { removeHtmlRender(directory, id); throw dataError(index, name, failed); }));
         }
       } catch (error) { throw dataError(index, name, error); }
     }

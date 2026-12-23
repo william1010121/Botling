@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserServer, BrowserType, Page } from "playwright-core";
 import { HTML_COLUMN_WIDEST, HTML_MAX_HEIGHT, HTML_PREVIEW_WIDTH, HTML_RESERVED_HEIGHT_MAX } from "../../contract/html-render";
-import { contactSheet, measurePreview, previewTabs, type PreviewSheet, type PreviewShot, type PreviewState } from "./html-preview-tabs";
+import { contactSheet, measurePreview, previewTabs, type PreviewSheet, type PreviewShot, type PreviewState, type PreviewTab } from "./html-preview-tabs";
 import { HTML_RENDER_CSP } from "./html-render";
 
 const url = "http://render.invalid/";
@@ -144,14 +144,28 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
   page.on("pageerror", error => { if (diagnostics.pageErrors.length < 24) diagnostics.pageErrors.push(error.message.slice(0, 512)); });
   if (!live()) throw new Error("Preview scope expired.");
   await page.goto(url, { waitUntil: "load", timeout: renderLimit });
-  if (files.length) {
-    await giveData(page, files);
+  // Waits for the data reads still out, inside the capture budget; says once when it stops waiting.
+  let gaveUp = false;
+  const settle = async () => {
     const read = await page.evaluate(async limit => {
       const reading = () => (window as unknown as { botlingReading?(): number }).botlingReading?.();
       for (const end = Date.now() + limit; reading() && Date.now() < end;) await new Promise(next => setTimeout(next, 20));
       return !reading();
     }, Math.max(0, captureBudget - (Date.now() - started)));
-    if (!read) warn("Stopped waiting for a data file read; the image may show the page before its data.");
+    if (read || gaveUp) return;
+    gaveUp = true;
+    warn("Stopped waiting for a data file read; the image may show the page before its data.");
+  };
+  // A tab may read its data when opened: wait, then measure what it drew, without clicking again.
+  const measure = async (tab?: PreviewTab) => {
+    const opened = await measurePreview(page, tab);
+    if (!files.length || !tab) return opened;
+    await settle();
+    return { ...await measurePreview(page), warnings: opened.warnings };
+  };
+  if (files.length) {
+    await giveData(page, files);
+    await settle();
   }
   if (!live()) throw new Error("Preview scope expired.");
   const { tabs, total } = await previewTabs(page);
@@ -169,7 +183,7 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
   for (const tab of runs) {
     if (!live()) throw new Error("Preview scope expired.");
     if (shots.length && late()) { stop = `the ${captureBudget / 1000} s time budget`; break; }
-    const measurement = await measurePreview(page, tab);
+    const measurement = await measure(tab);
     const { height } = measurement;
     if (!Number.isSafeInteger(height) || height < 0 || height > HTML_MAX_HEIGHT) throw new Error("Preview exceeds height limit.");
     const warnings = frameWarnings(measurement, HTML_PREVIEW_WIDTH);
@@ -211,7 +225,7 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
       break;
     }
     checked++;
-    const measurement = await measurePreview(page, tab);
+    const measurement = await measure(tab);
     const { height } = measurement;
     if (!Number.isSafeInteger(height) || height < 0) throw new Error("Preview exceeds height limit.");
     const warnings = frameWarnings(measurement, phoneWidth);

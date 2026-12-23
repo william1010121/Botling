@@ -405,3 +405,27 @@ it("waits for data reads that are still out, and says so when it stops waiting",
     expect(warnings.console.some((line: string) => line.includes("Stopped waiting"))).toBe(warned);
   }
 });
+
+it("waits for what a tab reads when it is opened before it measures that tab", async () => {
+  vi.useFakeTimers();
+  const { page, context, load } = runtime();
+  Object.assign(context, { addInitScript: vi.fn(async () => {}) });
+  Object.assign(page, { context: () => ({ newCDPSession: async () => ({ send: async () => ({ result: { objectId: "1" } }) }) }) });
+  page.evaluateHandle.mockImplementation(async () => ({ evaluate: async () => 1 }));
+  let out = 0;
+  vi.stubGlobal("botlingReading", () => out > 0 ? out-- : 0);
+  page.evaluate.mockImplementation(async (fn, arg) => {
+    if (String(fn).includes("botlingReading")) return (fn as (limit: unknown) => unknown)(arg);
+    const given = (arg ?? {}) as { limit?: number; shots?: unknown; targets?: unknown[] };
+    if (given.shots) return { png: "", width: 1, height: 1, scale: 1 };
+    if (given.limit) return { tabs: [{ label: "A", targets: [{ index: 0, name: "A", label: "A" }] }], total: 1 };
+    // Opening the tab starts a read; until it ends the tab is short.
+    if (given.targets?.length) out = 3;
+    return { height: out ? 100 : 500, width: 320, textOverflow: false, clipped: false, warnings: [] };
+  });
+  const warnings = diagnostics();
+  const result = captureHtmlPreview("<p>x</p>", "light", warnings, () => true, load, [{ name: "d", path: "/tmp/d" }]);
+  await vi.advanceTimersByTimeAsync(1_000);
+  await expect(result).resolves.toMatchObject({ states: [{ width: 728, contentHeight: 500 }, { width: 360, contentHeight: 500 }] });
+  expect(warnings.console).toEqual([]);
+});

@@ -2,7 +2,7 @@ import { runPromise } from "../effect/runtime";
 import { confirmRetiredHead, retireHead } from "./restart";
 import { HTML_PREVIEW_TOOL, isHtmlVisualTool, type HtmlRenderRef } from "../../contract/html-render";
 import { previewChatHtml } from "../app-tools/html-preview";
-import { readHtmlRender } from "../app-tools/html-render-store";
+import { readHtmlRender, removeHtmlRender } from "../app-tools/html-render-store";
 import { HtmlDrafts } from "./html-drafts";
 import { isTabTool, tabMcpTools } from "../app-tools/tab-tools";
 // BotHead (M7-S51): the process of a bot and its session. Starting the head (`ensureHead`: which CLI, which session, a new one
@@ -113,7 +113,10 @@ export class BotHead {
       if (copying.length) {
         // A data copy across volumes is slow and runs beside the daemon; the reply may have ended meanwhile (CS-02).
         for (const copy of copying) await copy();
-        if (!live()) throw new Error("HTML attachments require the current coordinator reply.");
+        if (!live()) {
+          removeHtmlRender(this.owner.store.directory, ref.id);
+          throw new Error("HTML attachments require the current coordinator reply.");
+        }
       }
       if (!refs.includes(ref)) {
         // Read again: another attachment may have joined the line during a copy.

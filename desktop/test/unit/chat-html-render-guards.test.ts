@@ -28,6 +28,24 @@ const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
   }) => { window: Window & typeof globalThis };
 };
 
+// A volume that cannot clone, and a moment to act in while the slow copy runs.
+const copying = vi.hoisted(() => ({ cannotClone: false, during: undefined as (() => void) | undefined }));
+vi.mock("node:fs", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  const copyFileSync: typeof fs.copyFileSync = (from, to, mode) => {
+    if (copying.cannotClone && mode === fs.constants.COPYFILE_FICLONE_FORCE) throw new Error("cannot clone");
+    fs.copyFileSync(from, to, mode);
+  };
+  return { ...fs, default: { ...fs, copyFileSync }, copyFileSync };
+});
+vi.mock("node:fs/promises", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  const copyFile: typeof fs.copyFile = async (from, to, mode) => {
+    await fs.copyFile(from, to, mode);
+    copying.during?.();
+  };
+  return { ...fs, default: { ...fs, copyFile }, copyFile };
+});
 vi.mock("../../src/core/app-tools/html-preview", async importOriginal => ({
   ...await importOriginal<typeof import("../../src/core/app-tools/html-preview")>(),
   previewChatHtml: vi.fn(),
@@ -100,6 +118,35 @@ it("refuses a chart whose turn is replaced while html-render.ts loads (CS-02)", 
   expect(next.htmlRenders).toBeUndefined();
   expect(changed).not.toHaveBeenCalled();
   expect(readdirSync(directory)).toEqual([]);
+});
+
+it.each([true, false])("attaches after a slow data copy only if the reply is still open (ended: %s), and leaves no files if not (CS-02)", async ended => {
+  const directory = folder(), file = join(folder(), "d.log");
+  writeFileSync(file, "x");
+  const head = fake<AgentHead>({ running: true });
+  const record: ChatRecord = { id: newId(), date: toSwiftDate(), role: "bot", text: "" };
+  const turn = fake<Turn>({ head, open: true, origin: "user", messageId: record.id, record });
+  const changed = vi.fn();
+  const host = fake<Bot>({ readOnly: false, shuttingDown: false, turn, changed });
+  const owner = fake<Bot>({ store: fake<Bot["store"]>({ directory }) });
+  const subject = new BotHead(host, fake<BotContext>({ owner, options: fake<BotOptions>({}) }));
+  subject.attach(head);
+  const during = vi.fn(() => { if (ended) host.turn = null; });
+  Object.assign(copying, { cannotClone: true, during });
+  try {
+    const outcome = subject["botTool"](head, "html_render", { ...args, data: [{ file, copy: true }] }, "coordinator");
+    if (ended) {
+      await expect(outcome).rejects.toThrow("HTML attachments require the current coordinator reply.");
+      expect(record.htmlRenders).toBeUndefined();
+      expect(changed).not.toHaveBeenCalled();
+      expect(readdirSync(directory)).toEqual([]);
+    } else {
+      await outcome;
+      expect(record.htmlRenders).toHaveLength(1);
+      expect(readdirSync(directory)).toHaveLength(2);
+    }
+    expect(during).toHaveBeenCalledOnce();
+  } finally { Object.assign(copying, { cannotClone: false, during: undefined }); }
 });
 
 it("gives the coordinator a preview of its active turn, and hands a worker's to the bot's workers", async () => {
