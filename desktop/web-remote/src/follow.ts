@@ -11,7 +11,8 @@ interface Following { session: number; f: number; botId: string; limit: number |
 
 export type Pushed =
   | { kind: "changed"; part: PushPart; botId: string; value: Record<string, unknown> }
-  | { kind: "same" | "resync"; part: PushPart; botId: string };
+  | { kind: "same"; part: PushPart; botId: string }
+  | { kind: "resync"; part: PushPart; botId: string };
 
 /** After this many `resync` in a row a part is only read, as with an older computer, until the next connection. */
 const RESYNCS = 2;

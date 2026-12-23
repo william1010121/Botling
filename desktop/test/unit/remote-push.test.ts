@@ -59,7 +59,7 @@ async function setup(scope: DeviceScope = { bots: "*", project: null }) {
   follows = new Follows(() => conn);
   closers.push(() => conn.stop());
   conn.start();
-  await until(() => state === "live" && conn.push, "live");
+  await until(() => state === "live" && conn.push, { what: "live" });
 
   const call = async <T>(op: string, args: object): Promise<T> => {
     const answer = await conn.call<T>(op, args);
@@ -99,14 +99,14 @@ describe("remote v1 pushed changes", () => {
     await t.followList();
     await t.followChat();
     t.say("B1", "c", "third");
-    await until(() => t.pushes.some((item) => item.part === "chat"), "chat push");
+    await until(() => t.pushes.some((item) => item.part === "chat"), { what: "chat push" });
     expect(t.lines(t.pushes.find((item) => item.part === "chat"))).toEqual(["first", "second", "third"]);
     expect((t.frames.find((frame) => frame.part === "chat")!.lines as unknown[])).toEqual([[0, 2], expect.objectContaining({ id: "c", text: "third" })]);
 
     t.daemon.bots_ = [t.daemon.bots_[0]!, fakeBot("B2", "beta", { folder: "/other/beta", working: true })];
     const before = t.frames.filter((frame) => frame.part === "list").length;
     t.daemon.changed(["B2"]);
-    await until(() => t.frames.filter((frame) => frame.part === "list").length > before, "list push");
+    await until(() => t.frames.filter((frame) => frame.part === "list").length > before, { what: "list push" });
     expect(t.frames.filter((frame) => frame.part === "list").at(-1)!.bots).toEqual([[0, 1], expect.objectContaining({ id: "B2", working: true })]);
   });
 
@@ -117,11 +117,11 @@ describe("remote v1 pushed changes", () => {
     t.say("B2", "y", "more secret words");
     t.daemon.bots_ = [fakeBot("B1", "alpha", { working: true }), fakeBot("B2", "beta", { folder: "/other/beta", working: true })];
     t.daemon.changed(null);
-    await until(() => t.pushes.some((item) => item.part === "list"), "list push");
+    await until(() => t.pushes.some((item) => item.part === "list"), { what: "list push" });
     expect(JSON.stringify(t.frames)).not.toMatch(/beta|secret|B2/);
     // Said by a hand-written follow too: the scope is the gateway's to say, at each push.
     t.conn.tell({ t: "follow", part: "chat", f: 500, botId: "B2", lines: [] });
-    await until(() => t.frames.some((frame) => frame.f === 500), "answer");
+    await until(() => t.frames.some((frame) => frame.f === 500), { what: "answer" });
     expect(t.frames.filter((frame) => frame.f === 500)).toEqual([{ t: "push", part: "chat", f: 500, resync: true }]);
   });
 
@@ -130,7 +130,7 @@ describe("remote v1 pushed changes", () => {
     await t.followChat();
     t.daemon.bots_ = [t.daemon.bots_[1]!];
     t.say("B1", "c", "after it left");
-    await until(() => t.pushes.some((item) => item.kind === "resync"), "resync");
+    await until(() => t.pushes.some((item) => item.kind === "resync"), { what: "resync" });
     expect(JSON.stringify(t.frames)).not.toContain("after it left");
     expect(t.follows.on("chat", "B1")).toBe(false);
   });
@@ -141,12 +141,12 @@ describe("remote v1 pushed changes", () => {
     const slow = gate();
     t.daemon.readGate = slow.wait;
     t.say("B1", "c", "too late");
-    await until(() => t.daemon.gatedReads > 0, "the push is being read");
+    await until(() => t.daemon.gatedReads > 0, { what: "the push is being read" });
     new DeviceStore(t.dir).revoke(t.device.id);
     t.devices.reload();
     t.daemon.readGate = null;
     slow.open();
-    await until(() => t.state() === "revoked", "revoked");
+    await until(() => t.state() === "revoked", { what: "revoked" });
     expect(t.frames).toEqual([]);
   });
 
@@ -155,19 +155,19 @@ describe("remote v1 pushed changes", () => {
     const { f } = await t.followChat();
     t.stopApplying();
     t.say("B1", "c", "one");
-    await until(() => t.frames.length === 1, "first");
+    await until(() => t.frames.length === 1, { what: "first" });
     t.say("B1", "d", "two");
-    await until(() => t.frames.length === 2, "second");
+    await until(() => t.frames.length === 2, { what: "second" });
     t.say("B1", "e", "three");
     t.say("B1", "g", "four");
     // A later part's push arriving says the feed has been through those changes.
     await t.followList();
     t.daemon.bots_ = [fakeBot("B1", "alpha", { working: true }), t.daemon.bots_[1]!];
     t.daemon.changed(["B1"]);
-    await until(() => t.frames.some((frame) => frame.part === "list"), "list push");
+    await until(() => t.frames.some((frame) => frame.part === "list"), { what: "list push" });
     expect(t.frames.filter((frame) => frame.part === "chat")).toHaveLength(2);
     t.conn.tell({ t: "got", part: "chat", f, n: 2 });
-    await until(() => t.frames.filter((frame) => frame.part === "chat").length === 3, "third");
+    await until(() => t.frames.filter((frame) => frame.part === "chat").length === 3, { what: "third" });
     const third = t.frames.filter((frame) => frame.part === "chat")[2]!;
     expect((third.lines as unknown[]).slice(1)).toEqual([expect.objectContaining({ text: "three" }), expect.objectContaining({ text: "four" })]);
     expect(third.n).toBe(3);
@@ -177,13 +177,13 @@ describe("remote v1 pushed changes", () => {
     const t = await setup();
     const { f } = await t.followChat();
     t.follows.ask("chat");
-    await until(() => t.pushes.length === 1, "same");
+    await until(() => t.pushes.length === 1, { what: "same" });
     expect(t.frames[0]).toEqual({ t: "push", part: "chat", f, n: 0, same: true });
     t.conn.tell({ t: "check", part: "chat", f: f + 1, n: 0 });
-    await until(() => t.frames.length === 2, "resync");
+    await until(() => t.frames.length === 2, { what: "resync" });
     expect(t.frames[1]).toMatchObject({ f: f + 1, resync: true });
     t.conn.tell({ t: "check", part: "chat", f, n: 7 });
-    await until(() => t.frames.length === 3, "resync ahead");
+    await until(() => t.frames.length === 3, { what: "resync ahead" });
     expect(t.frames[2]).toMatchObject({ f, resync: true });
   });
 
@@ -193,7 +193,7 @@ describe("remote v1 pushed changes", () => {
     t.follows.stop("chat");
     t.daemon.chats.set("B1", [...t.daemon.chats.get("B1")!, line("c", "missed")]);
     expect(t.follows.follow("chat", "B1", 60, { lines: chat.lines } as Lists)).toBe(true);
-    await until(() => t.pushes.some((item) => item.kind === "changed"), "catch up");
+    await until(() => t.pushes.some((item) => item.kind === "changed"), { what: "catch up" });
     expect(t.frames.at(-1)!.lines).toEqual([[0, 2], expect.objectContaining({ text: "missed" })]);
     expect(t.lines(t.pushes.at(-1))).toEqual(["first", "second", "missed"]);
   });
@@ -208,7 +208,7 @@ describe("remote v1 pushed changes", () => {
     await t.followList();
     t.daemon.bots_ = [fakeBot("B1", "alpha", { working: true }), t.daemon.bots_[1]!];
     t.daemon.changed(["B1"]);
-    await until(() => t.frames.length > 0, "list push");
+    await until(() => t.frames.length > 0, { what: "list push" });
     expect(t.frames.map((frame) => frame.part)).toEqual(["list"]);
   });
 
@@ -244,7 +244,7 @@ describe("remote v1 push feed", () => {
     const t = feed();
     t.set("two");
     t.made.adopt("p", "chat", 1, { botId: "B1" }, { botId: "B1", lines: held });
-    await until(() => t.sent.length === 1, "sent");
+    await until(() => t.sent.length === 1, { what: "sent" });
     expect(t.sent[0]).toMatchObject({ n: 1, lines: [{ text: "two" }] });
   });
 
@@ -254,10 +254,10 @@ describe("remote v1 push feed", () => {
     t.made.adopt("p", "chat", 1, { botId: "B1" }, { botId: "B1", lines: held });
     t.set("two");
     t.set("three");
-    await until(() => asked > 2, "held back, more than once");
+    await until(() => asked > 2, { what: "held back, more than once" });
     expect(t.reads()).toBe(0);
     stuck = false;
-    await until(() => t.sent.length === 1, "sent");
+    await until(() => t.sent.length === 1, { what: "sent" });
     expect(t.sent[0]).toMatchObject({ n: 1, lines: [{ text: "three", h: contentHash({ id: "a", text: "three" }) }] });
     expect(t.reads()).toBe(1);
   });
@@ -267,7 +267,7 @@ describe("remote v1 push feed", () => {
     const t = feed({ device: () => (++calls === 1 ? "d1" : null) });
     t.set("two");
     t.made.adopt("p", "chat", 1, { botId: "B1" }, { botId: "B1", lines: held });
-    await until(() => calls >= 2, "checked again");
+    await until(() => calls >= 2, { what: "checked again" });
     await settle();
     expect(t.sent).toEqual([]);
   });
@@ -276,13 +276,13 @@ describe("remote v1 push feed", () => {
     const t = feed({ fits: false });
     t.set("two");
     t.made.adopt("p", "chat", 1, { botId: "B1" }, { botId: "B1", lines: held });
-    await until(() => t.sent.length === 2, "push then resync");
+    await until(() => t.sent.length === 2, { what: "push then resync" });
     expect(t.sent[1]).toEqual({ t: "push", part: "chat", f: 1, resync: true });
     t.made.adopt("q", "chat", 1, { botId: "B1" }, { botId: "B1", lines: held });
     t.made.drop("q");
     t.made.dirty(null);
     t.made.adopt("r", "chat", 2, { botId: "B1" }, { botId: "B1", lines: held });
-    await until(() => t.sent.length === 4, "r only");
+    await until(() => t.sent.length === 4, { what: "r only" });
     expect(t.reads()).toBe(2);
   });
 });

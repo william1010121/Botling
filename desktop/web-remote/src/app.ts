@@ -1422,7 +1422,7 @@ export class RemoteApp {
       if (pushed.kind === "same") host.listAt = this.now();
       else {
         const list = pushed.value as unknown as { bots: RemoteBot[]; waiting: RemoteWaiting[]; cut?: boolean; peek?: boolean };
-        this.applyList(host, list, new Map([...list.bots, ...list.waiting].map((item) => [(item as Same).h!, item])), this.now());
+        this.applyList(host, list, new Map([...list.bots, ...list.waiting].map((item) => [(item as unknown as Same).h!, item])), this.now());
       }
       this.armSync(host);
       return;
