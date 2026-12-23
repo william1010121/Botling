@@ -284,8 +284,9 @@ body.watching #messages { gap: 2px; justify-content: flex-start; max-width: 720p
 .sub-dots { padding: 6px 0 0; }
 /* Its words not delivered yet: what they wait for, in the header (instead of "Running") and under its work. */
 #subagent-bar .waiting-on { flex: 0 1 auto; min-width: 0; font-size: 12px; line-height: 1.5; color: var(--orange-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#subagent-bar .waiting-on.parked { display: flex; align-items: center; gap: 5px; }
-#subagent-bar .parked-icon, #subagent-bar .parked-until { flex: none; display: inline-flex; }
+/* A grid whose middle column can go to nothing: the row never gets narrower than its clock and deadline. */
+#subagent-bar .waiting-on.parked { display: grid; grid-template-columns: auto minmax(0, max-content) auto; align-items: center; column-gap: 5px; min-width: min-content; overflow: visible; }
+#subagent-bar .parked-icon { display: inline-flex; }
 #subagent-bar .parked-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #subagent-bar .waiting-on.parked.broken { color: var(--error); }
 .sub-waiting { padding: 6px 0 0; font-size: 13px; color: var(--orange-text); overflow-wrap: anywhere; }
