@@ -14,10 +14,18 @@ export class ChatHistory {
   private pushed = false;
   /** Pops of our own `back` still to come: not the user's. */
   private ignore = 0;
+  /** A preview over the page has an entry of its own, above the chat's: back closes it first. */
+  private over: (() => void) | null = null;
 
   constructor(private readonly nav: Nav | null, close: () => void) {
     nav?.onPop(() => {
       if (this.ignore > 0) { this.ignore--; return; }
+      if (this.over) {
+        const run = this.over;
+        this.over = null;
+        run();
+        return;
+      }
       if (!this.pushed) return;
       this.pushed = false;
       close();
@@ -31,6 +39,20 @@ export class ChatHistory {
     if (!this.nav || this.pushed) return;
     this.pushed = true;
     this.nav.push();
+  }
+
+  overlayOpened(close: () => void): void {
+    if (!this.nav || this.over) return;
+    this.over = close;
+    this.nav.push();
+  }
+
+  /** The preview was closed by the page itself. */
+  overlayClosed(): void {
+    if (!this.nav || !this.over) return;
+    this.over = null;
+    this.ignore++;
+    this.nav.back();
   }
 
   /** The chat was closed by the page itself: its entry goes too. */

@@ -136,6 +136,7 @@ export class HostConnection {
   private swaps = 0;
   private hostFeatures = 0;
   private hostReads = false;
+  private hostFiles = false;
   private watched: string | null = null;
 
   constructor(readonly pairing: Pairing, private readonly options: HostConnectionOptions) {
@@ -149,6 +150,9 @@ export class HostConnection {
 
   /** Whether the host takes `chat.markRead` (false: an older agent, or not live). */
   get reads(): boolean { return this.state === "live" && this.hostReads; }
+
+  /** Whether the host reads linked files (false: an older agent, or not live). */
+  get files(): boolean { return this.state === "live" && this.hostFiles; }
 
   /** The chat shown (null: none); told to a host that sends running text, and again after each reconnect. */
   watch(botId: string | null): void {
@@ -325,6 +329,7 @@ export class HostConnection {
     this.waitingSince = 0;
     this.hostFeatures = 0;
     this.hostReads = false;
+    this.hostFiles = false;
     this.stopBeat();
     this.beat = setInterval(() => this.tick(), this.timing.tickMs);
     ws.addEventListener("open", () => ws.send(JSON.stringify({ t: "join", v: 1, room: this.pairing.room, token: this.pairing.token })));
@@ -340,7 +345,7 @@ export class HostConnection {
     this.waitingSince = [...this.outstanding.values()].some((call) => call.sent) ? this.heardAt : 0;
     this.dropSpare();
     let msg: { t: string; d?: string; code?: string };
-    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; reads?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
+    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
     try {
       msg = JSON.parse(text) as typeof msg;
       if (msg.t === "joined") { this.joined = true; this.denied = 0; this.deniedSince = 0; return; }
@@ -355,6 +360,7 @@ export class HostConnection {
       this.deniedSince = 0;
       this.hostFeatures = typeof inner.features === "number" ? inner.features : 0;
       this.hostReads = inner.reads === true;
+      this.hostFiles = inner.files === true;
       const wasLive = this.state === "live";
       this.setState("live");
       this.sendWatch();

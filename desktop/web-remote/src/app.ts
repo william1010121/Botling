@@ -50,6 +50,8 @@ import { pastedPictures, shots, Tray, type Shot } from "./tray";
 import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pairing, PairLink } from "./client";
 import { actionKey, parsePairLink } from "./client";
 import { ChatHistory, edgeSwipe, type Nav } from "./back";
+import { ChatFiles, type ChatFilesDeps } from "./files";
+import type { FilePiece } from "../../src/remote/wire";
 import { h, morph, svg, sync, type Child } from "./dom";
 import { face } from "./face";
 import { inline, markdown, plain } from "./markdown";
@@ -124,6 +126,8 @@ export interface AppDeps {
   pictures?: Pick<PicturesDeps, "disk" | "prepare">;
   /** Opened from the Home Screen: no back gesture of the system, so the page's edge swipe. */
   standalone?: boolean;
+  /** Tests: the PDF drawer. */
+  loadPdf?: ChatFilesDeps["loadPdf"];
 }
 
 /** What the page reads of `window.visualViewport`. */
@@ -376,6 +380,7 @@ export class RemoteApp {
   /** The question the head's pill last stepped to. */
   private stepped: string | null = null;
   private readonly history: ChatHistory;
+  private readonly files: ChatFiles;
   private readonly pictures: Pictures;
   private readonly tray: Tray;
   /** Times a message's pictures were uploaded again because the host no longer had them. */
@@ -438,23 +443,25 @@ export class RemoteApp {
     // The host menu and its dimmer stay outside the header (redrawn on every update), so the paste field in it keeps its focus.
     const menu = h("div", { class: "host-menu", role: "menu", "aria-label": T.hosts }, menuHosts, menuPair);
     const dim = h("div", { class: "menu-dim", onclick: () => { this.menuOpen = false; this.adding = false; this.render(); } });
-    const app = h("div", { class: "app" }, header, side, main, dim, menu);
-    main.addEventListener("scroll", () => this.syncJump(), { passive: true });
     this.history = new ChatHistory(deps.nav ?? null, () => this.closeChat());
-    if (deps.standalone) edgeSwipe(app, main, () => this.botId !== null && !this.wide(), () => this.closeChat());
+    this.files = new ChatFiles({
+      call: (hostId, args) => this.hosts.get(hostId)?.conn.call<FilePiece>("file.read", args) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } }),
+      host: (hostId) => { const host = this.hosts.get(hostId); return { live: host?.state === "live", files: host?.conn.files === true }; },
+      scroller: () => main,
+      onResize: (resize) => this.keepEnd(resize),
+      history: this.history,
+      loadPdf: deps.loadPdf,
+    });
+    const app = h("div", { class: "app" }, header, side, main, dim, menu, this.files.el);
+    main.addEventListener("scroll", () => this.syncJump(), { passive: true });
+    if (deps.standalone) {
+      edgeSwipe(app, main, () => this.botId !== null && !this.wide() && !this.files.open, () => this.closeChat());
+      edgeSwipe(this.files.el, this.files.el, () => this.files.open, () => this.files.close());
+    }
     this.el = { strip, app, header, side, main, pair, notice, unconfirmed, empty, pane, pick, lines, composerBox, jump, menu, menuHosts, menuPair, dim };
     // A chart that grows once loaded (its own height) pushes the chat's end down: a chat that was at its end stays there,
     // as for a new line (not under a finger; iOS has no scroll anchoring to do it).
-    this.cards = new RenderCards(() => main, (resize) => {
-      const pin = this.botId !== null && this.nearBottom() && !this.touching;
-      // Read further up, a chart above the lines in view must not push them: a browser with scroll anchoring holds them
-      // itself; one without (iOS Safari) is held here.
-      const anchored = typeof CSS !== "undefined" && CSS.supports?.("overflow-anchor", "auto");
-      const keepPlace = !pin && !anchored && !this.touching && this.botId !== null ? this.placeHeld() : null;
-      resize();
-      if (pin) main.scrollTop = main.scrollHeight;
-      else keepPlace?.();
-    });
+    this.cards = new RenderCards(() => main, (resize) => this.keepEnd(resize));
     root.replaceChildren(app);
     // A second computer: the bot list sits left of the chat (and moves when the window crosses 900 px).
     if (typeof window !== "undefined" && typeof window.matchMedia === "function") window.matchMedia(WIDE).addEventListener?.("change", () => this.render());
@@ -758,7 +765,7 @@ export class RemoteApp {
   }
 
   /** A reload now would lose something: a pairing under way or words held in memory only (update.ts). */
-  get unsaved(): boolean { return this.pairBusy || this.pairLink !== null || this.pairPaste.value.trim() !== "" || [...this.ownWords.values()].some((words) => words.some((word) => word?.trim())) || !!this.composer?.restores.length
+  get unsaved(): boolean { return this.files.open || this.pairBusy || this.pairLink !== null || this.pairPaste.value.trim() !== "" || [...this.ownWords.values()].some((words) => words.some((word) => word?.trim())) || !!this.composer?.restores.length
     || this.pictures.unsaved; }
 
   get current(): HostState | null { return this.hostId ? this.hosts.get(this.hostId) ?? null : null; }
@@ -1719,6 +1726,7 @@ export class RemoteApp {
     this.deps.store.removePairing(hostId);
     for (const map of [this.ownWords, this.picks]) for (const key of [...map.keys()]) if (key.startsWith(`${hostId}/`)) map.delete(key);
     this.pictures.removeHost(hostId);
+    this.files.forget(hostId);
     if (this.notice?.hostId === hostId) this.notice = null;
     if (this.hostId === hostId) {
       this.hostId = this.hosts.keys().next().value ?? null;
@@ -1732,6 +1740,19 @@ export class RemoteApp {
   // Rendering: in place. The open chat's composer, the pairing and search fields and the panes stay; only the visible
   // pane is redrawn.
 
+  /** Something in the chat grew (a chart, a picture): a chat at its end stays there, unless a finger is on it. */
+  private keepEnd(resize: () => void): void {
+    const main = this.el.main;
+    const pin = this.botId !== null && this.nearBottom() && !this.touching;
+    // Read further up, what grows above the lines in view must not push them: a browser with scroll anchoring holds them
+    // itself; one without (iOS Safari) is held here.
+    const anchored = typeof CSS !== "undefined" && CSS.supports?.("overflow-anchor", "auto");
+    const keepPlace = !pin && !anchored && !this.touching && this.botId !== null ? this.placeHeld() : null;
+    resize();
+    if (pin) main.scrollTop = main.scrollHeight;
+    else keepPlace?.();
+  }
+
   /** A second computer's width: the bot list stays left of the chat. */
   private wide(): boolean { return typeof window !== "undefined" && window.matchMedia?.(WIDE).matches === true; }
 
@@ -1742,6 +1763,7 @@ export class RemoteApp {
     // Not `classList`: `kb` is the viewport's.
     this.el.app.className = `app${chatOpen ? " chat-open" : ""}${this.el.app.classList.contains("kb") ? " kb" : ""}`;
     this.handBackWords(chatOpen ? host : null);
+    this.files.show(chatOpen && host.state !== "revoked" ? { hostId: host.pairing.hostId, botId: this.botId! } : null);
     this.renderStrip(host, chatOpen);
     this.renderTray(chatOpen ? host : null);
     sync(this.el.header, chatOpen && host ? this.chatHeader(host) : this.hostHeader(host));
@@ -2163,7 +2185,7 @@ export class RemoteApp {
       const away = !!line.renders?.length && this.kept() && host.state !== "live";
       const approval = others.approval ? [host.state === "live", this.kept(), this.unanswered(host, line.id)] : null;
       const rest = JSON.stringify([others, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null, this.kept() && !!(others.choices || others.questions), away, approval,
-        others.choices || others.questions ? [this.ownWords.get(key) ?? null, host.features >= 2] : null]);
+        others.choices || others.questions ? [this.ownWords.get(key) ?? null, host.features >= 2] : null, this.files.sig(host.pairing.hostId)]);
       const card = line.choices || line.questions;
       // A question card is always changed in place (its field keeps the focus and an IME composition): only its shape, not
       // its state, asks for a new one.
@@ -2350,7 +2372,9 @@ export class RemoteApp {
       ? shots(line.attachments.map((attachment, index) => ({ key: `${line.id}/${index}`, name: attachment.name.replace(/^\d{8}-\d{6}-/, ""), thumb: this.pictures.thumbOf(attachment.name) }))) : null;
     // A tool approval shown whole is its card alone (the line's text is what the card shows).
     const card = line.approval;
-    const body: Child[] = card ? [attached] : [attached, ...this.cards.lineBody(line, `${hostId}/${botId}`, read, shown, away), line.cut ? h("div", { class: "cut" }, T.cut) : null];
+    const words = card ? [] : this.cards.lineBody(line, `${hostId}/${botId}`, read, shown, away);
+    if (line.role === "bot") this.files.decorate(words, hostId, botId, line.id);
+    const body: Child[] = card ? [attached] : [attached, ...words, line.cut ? h("div", { class: "cut" }, T.cut) : null];
     const host = this.current;
     if (card && host) {
       body.push(approvalView(card, {

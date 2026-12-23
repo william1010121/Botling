@@ -38,7 +38,7 @@ export async function startHost(pageDir: string) {
   /** Set by pictures.mjs: the computer says its disk is full, so an upload is refused. */
   const disk = { full: false };
   const uploads = new Uploads({ serverData: join(root, "data"), stateDir, freeBytes: () => disk.full ? 0 : 10 ** 12 });
-  const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(stateDir), daemon: port, uploads });
+  const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(stateDir), daemon: port, serverData: join(root, "data"), uploads });
   port.start();
   for (let i = 0; i < 600 && port.state() !== "live"; i++) await new Promise((resolve) => setTimeout(resolve, 50));
   const link = new HostLink({ config, devices, gateway });

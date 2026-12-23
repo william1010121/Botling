@@ -4,19 +4,23 @@
 // expired: refused), checks the bot against the device's scope, and an action checks both again right before it goes
 // to botlingd. `turn.stop` stops one named reply of a bot in scope, only while it is the one running. `upload.*` takes
 // pictures for one `chat.send` (uploads.ts). `approval.answer` picks one button of a tool approval card the device was
-// shown whole (approval.ts); `chat.choose` and `chat.answer` still refuse approvals. Not here at all: component, plugin
-// and install approvals, reading files, settings, plugins, bots, shell, anything of the machine.
-import type { BotView, ChoiceView, MessageView, UploadRef, WaitingView } from "../contract";
+// shown whole (approval.ts); `chat.choose` and `chat.answer` still refuse approvals. `file.read` gives a piece of a file
+// a bot's own line links (files.ts), never a path a device names. Not here at all: component, plugin and install
+// approvals, any other file, settings, plugins, bots, shell, anything of the machine.
+import type { BotView, MessageView, UploadRef, WaitingView } from "../contract";
 import { actionPrint, type RemoteAction } from "./action";
 import { approvalCard, approvalOpen } from "./approval";
 import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
+import { FileReads, type FileReadArgs } from "./files";
 import { markRead } from "./mark-read";
-import { remoteRenders, renderGet } from "./render";
-import type { Journal, JournalEntry } from "./journal";
+import { renderGet } from "./render";
+import type { Journal } from "./journal";
 import type { Upload, Uploads } from "./uploads";
+import { actionFor, answerRefusal, approvalRefusal, askedOf, chooseRefusal, fail, remoteLine, type ActionOp, type Asked, type Pick_ } from "./lines";
 import { known, LiveLines } from "./live";
+import { reconcile } from "./reconcile";
 import {
-  FEATURES, FEATURES_UPLOADS, fitsOneFrame, MAX_LINE_CHARS, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
+  FEATURES, FEATURES_UPLOADS, fitsOneFrame, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
   type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
 } from "./wire";
 
@@ -131,9 +135,6 @@ const WROTE_TTL_MS = 10_000;
 const STEP_READS = 12;
 /** A worker's last step read is used again for this long (ms): bot lists come up to once a second per device. */
 const STEP_TTL_MS = 10_000;
-/** Longest question, option label and option detail a bot list carries. */
-const QUESTION_CHARS = 400;
-const LABEL_CHARS = 200;
 const STEP_CHARS = 200;
 /** Idle bots whose last sentence one bot list reads at most (newest first; the rest on a later list), kept until said again. */
 const LAST_READS = 12;
@@ -146,12 +147,7 @@ const CHUNK_SCOPE_MS = 10_000;
  * that never expire still count (the app's own count of a bot's approvals leaves them out) and what the row says.
  */
 type Cards = { seen: string; at: number; turn: number; lasting: number; ask?: NonNullable<RemoteBot["ask"]> };
-/** What a waiting question's line adds to it: the question and its options, or that it is answered on the computer. */
-type Asked = { question: string; choices?: RemoteChoice[]; questions?: RemoteQuestion[]; answerable: boolean };
-
 export type CallResult = { ok: true; result: unknown } | { ok: false; error: RemoteError };
-
-const fail = (code: RemoteError["code"], message: string): CallResult => ({ ok: false, error: { code, message } });
 
 export interface GatewayOptions {
   hostId: string;
@@ -159,6 +155,10 @@ export interface GatewayOptions {
   devices: Pick<DeviceStore, "current">;
   journal: Journal;
   daemon: DaemonPort;
+  /** botlingd's data folder, with which linked files are read (absent: no file is). */
+  serverData?: string;
+  /** Test hook: runs between opening a linked file and reading its piece. */
+  beforeFileRead?: () => void | Promise<void>;
   /** Where uploaded pictures go (absent: none are taken). */
   uploads?: Uploads;
   log?: (text: string) => void;
@@ -196,8 +196,13 @@ export class RemoteGateway {
   private readonly chunkBots = new Map<string, { at: number; bot: BotView }>();
   /** Whether botlingd took uploads when last attached (what `ready` says while it is away). */
   private tookUploads = false;
+  private readonly fileReads: FileReads | null;
 
   constructor(private readonly options: GatewayOptions) {
+    this.fileReads = options.serverData === undefined ? null : new FileReads({
+      devices: options.devices, serverData: options.serverData, now: options.now, beforeRead: options.beforeFileRead,
+      bots: (device) => this.visibleBots(device), messages: async (botId) => (await options.daemon.chat(botId)).messages,
+    });
     this.liveLines = new LiveLines(options.daemon);
     options.daemon.onChange((bots, liveOnly) => {
       this.rev++;
@@ -218,72 +223,7 @@ export class RemoteGateway {
       // Only once the journal holds the outcome may the outbox forget it; an unclaimed one is left for the next start.
       if (entries.length) options.daemon.release(slot);
     });
-    this.reconcile();
-  }
-
-  /**
-   * Ties every pending journal entry to the outbox again (run once, before botlingd is reached, so no outcome can come in
-   * meanwhile). Every slot any journal entry names is taken already, settled or not (an item the outbox still holds for
-   * a settled entry is never given to another). Then, per pending entry:
-   * - its slot, or an item moved from its slot, is in the outbox: that item (an outcome kept there is applied);
-   * - it has a slot the outbox lost track of: an item moved more than once (`movedFrom` set) with its print, oldest first;
-   * - it never got a slot (the agent stopped between its two writes): the oldest unclaimed item with its print that has
-   *   no outcome and never moved (nothing could have answered it while the agent was down);
-   * - none: without a slot it never reached the outbox (failed, nothing went out), unless an older unclaimed waiting item
-   *   has its print (the clock went back?): then, as with a slot, an orphan (pending, unknown).
-   * A print match only takes an item written after the entry began (`begin` comes before the outbox write; `createdAt`
-   * stays across moves), so an item left from an action the journal has since dropped is never taken for a new one.
-   * Nothing is marked done here unless the outbox itself kept that slot's outcome. Last, every item the outbox kept an
-   * outcome for whose entry is settled already is released (the journal has its receipt), so it cannot outlive that entry.
-   */
-  private reconcile(): void {
-    const { journal, daemon } = this.options;
-    const records = [...daemon.restored()].sort((a, b) => a.createdAt - b.createdAt || a.n - b.n);
-    const bySlot = new Map(records.map((record) => [record.slot, record]));
-    const byMoved = new Map(records.filter((record) => record.movedFrom).map((record) => [record.movedFrom!, record]));
-    // Taken: every slot an entry names, and an item moved from one of them.
-    const claimed = new Set<string>(journal.slots());
-    for (const record of records) if (record.movedFrom !== null && claimed.has(record.movedFrom)) claimed.add(record.slot);
-    const released = new Set<string>();
-    const apply = (entry: JournalEntry, record: OutboxRecord): void => {
-      claimed.add(record.slot);
-      if (entry.slot !== record.slot) journal.update(entry.k, { slot: record.slot });
-      if (record.outcome && journal.settle(entry.k, record.outcome)) { released.add(record.slot); daemon.release(record.slot); }
-      // An approval still waiting from before the restart is not sent now.
-      else if (!record.outcome && entry.op === "approval.answer") daemon.abandon(record.slot);
-    };
-    const rest: JournalEntry[] = [];
-    for (const entry of journal.pending()) {
-      const record = entry.slot ? bySlot.get(entry.slot) ?? byMoved.get(entry.slot) : undefined;
-      if (record) apply(entry, record);
-      else rest.push(entry);
-    }
-    for (const entry of rest) {
-      const fits = (candidate: OutboxRecord): boolean => !claimed.has(candidate.slot) && candidate.print === entry.print && candidate.createdAt >= entry.at;
-      const record = !entry.print ? undefined
-        : entry.slot ? records.find((candidate) => fits(candidate) && candidate.movedFrom !== null)
-          : records.find((candidate) => fits(candidate) && candidate.movedFrom === null && candidate.outcome === null);
-      if (record) apply(entry, record);
-      else if (!entry.slot && entry.print
-        && records.some((candidate) => !claimed.has(candidate.slot) && candidate.print === entry.print && candidate.movedFrom === null && candidate.outcome === null)) {
-        // An unclaimed waiting item with its print, only written "before" the entry began: the clock went back, or it is
-        // left from an action the journal dropped. Which one is not known, so never "not sent" (its words would go back
-        // to the draft and be sent twice): unknown (pending), and the line is not held.
-        if (!entry.orphan) {
-          journal.update(entry.k, { orphan: true });
-          this.options.log?.(`remote: ${entry.k.split(":")[0]} action ${entry.op} has no slot and only an older outbox item matches it; its outcome is unknown`);
-        }
-      } else if (!entry.slot) journal.settle(entry.k, { state: "failed", error: { code: "unavailable", message: "Not sent: the host agent stopped before it was stored." } });
-      else if (!entry.orphan) {
-        journal.update(entry.k, { orphan: true });
-        this.options.log?.(`remote: ${entry.k.split(":")[0]} action ${entry.op} on slot ${entry.slot} is no longer in the outbox; its outcome is unknown`);
-      }
-    }
-    const settled = new Set(journal.settledSlots());
-    for (const record of records) {
-      if (released.has(record.slot) || !record.outcome) continue;
-      if (settled.has(record.slot) || (record.movedFrom !== null && settled.has(record.movedFrom))) daemon.release(record.slot);
-    }
+    reconcile(options);
   }
 
   onChange(listener: (rev: number, bots: string[] | null, liveOnly: boolean) => void): () => void {
@@ -297,6 +237,9 @@ export class RemoteGateway {
     if (now !== null) this.tookUploads = now;
     return this.tookUploads ? FEATURES_UPLOADS : FEATURES;
   }
+
+  /** Whether `ready` says linked files can be read. */
+  readsFiles(): boolean { return this.fileReads !== null; }
 
   onLive(listener: (botId: string) => void): () => void {
     return this.options.daemon.onLive?.(listener) ?? (() => undefined);
@@ -361,6 +304,7 @@ export class RemoteGateway {
       }
       case "chat.send": case "chat.choose": case "chat.answer": case "approval.answer": case "turn.stop": return this.action(device, op, args);
       case "upload.begin": case "upload.chunk": return this.upload(device, op, args);
+      case "file.read": return this.fileReads?.read(device, args as FileReadArgs) ?? fail("forbidden", "file.read is not available remotely.");
     }
   }
 
@@ -813,122 +757,3 @@ function userWroteAt(lines: MessageView[]): number | null {
 
 const askedKey = (botId: string, messageId: string): string => `${botId}\u0000${messageId}`;
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
-
-/** The asking line's last paragraph: the question itself, after any context. */
-function questionOf(text: string): string {
-  const paragraphs = text.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
-  return (paragraphs.at(-1) ?? "").slice(0, QUESTION_CHARS);
-}
-
-const shortChoice = (choice: ChoiceView): RemoteChoice => ({ label: choice.label.slice(0, LABEL_CHARS), detail: choice.detail ? choice.detail.slice(0, LABEL_CHARS) : null, recommended: choice.recommended });
-
-/**
- * What a waiting question's line adds to it on a phone: an ordinary choice's options, or a single-choice question group,
- * answerable as `chat.choose` / `chat.answer` take them; an approval, a tool action, a multi-choice question, or more
- * options than those take, is answered on the computer.
- */
-function askedOf(line: MessageView): Asked {
-  const question = questionOf(line.text);
-  if (line.choices?.length) {
-    if (line.approval || line.choices.some((choice) => choice.action !== null) || line.choices.length > 20) return { question, answerable: false };
-    return { question, choices: line.choices.map(shortChoice), answerable: choiceOpen(line) };
-  }
-  if (line.questions?.length) {
-    const fits = line.questions.length <= 5 && line.questions.every((item) => item.options.length <= 12);
-    if (line.approval || line.questions.some((item) => item.multiple) || !fits) return { question, answerable: false };
-    return { question, questions: line.questions.map((item) => ({ question: item.question.slice(0, QUESTION_CHARS), options: item.options.map(shortChoice) })), answerable: questionsOpen(line) };
-  }
-  return { question, answerable: !line.approval };
-}
-
-const plainChoice = (choice: ChoiceView): RemoteChoice => ({ label: choice.label, detail: choice.detail, recommended: choice.recommended });
-
-/** A choice the device may answer: no approval, no tool action on any button, not answered, not set aside, not waiting. */
-function choiceOpen(line: MessageView): boolean {
-  return !!line.choices?.length && !line.approval && line.choices.every((choice) => choice.action === null)
-    && (line.chosen ?? null) === null && !line.answer && !line.ignoredAt && !line.queued;
-}
-
-function questionsOpen(line: MessageView): boolean {
-  return !!line.questions?.length && !line.approval && line.questions.every((question) => !question.multiple) && !line.picks?.length
-    && !line.answer && !line.ignoredAt && !line.queued;
-}
-
-function chooseRefusal(line: MessageView, index: number): CallResult | null {
-  if (!line.choices?.length || line.approval || line.choices.some((choice) => choice.action !== null)) return fail("not_answerable", "This one is answered on the computer.");
-  if (!choiceOpen(line)) return fail("already_answered", "This question was already answered.");
-  if (index >= line.choices.length) return fail("bad_request", "No such option.");
-  return null;
-}
-
-/** A tool approval's button: the card is whole and open, reads as the page showed it, and that button does what it said. */
-function approvalRefusal(line: MessageView, index: number, action: string, hash: string): CallResult | null {
-  if (!line.approval) return fail("not_answerable", "This one is answered on the computer.");
-  if (!approvalOpen(line)) return fail("already_answered", "This question was already answered.");
-  const card = approvalCard(line);
-  if (!card) return fail("not_answerable", "This one is answered on the computer.");
-  if (card.hash !== hash) return fail("changed", "That card changed; nothing was sent.");
-  if (card.buttons[index]?.action !== action) return fail("bad_request", "No such option.");
-  return null;
-}
-
-/** A question group takes `picks`; an ordinary choice takes words instead of a button (no `picks`). */
-function answerRefusal(line: MessageView, picks: Pick_[] | undefined): CallResult | null {
-  if (picks === undefined) {
-    if (!line.choices?.length || line.approval || line.choices.some((choice) => choice.action !== null)) return fail("not_answerable", "This one is answered on the computer.");
-    return choiceOpen(line) ? null : fail("already_answered", "This question was already answered.");
-  }
-  if (!line.questions?.length || line.approval || line.questions.some((question) => question.multiple)) return fail("not_answerable", "This one is answered on the computer.");
-  if (!questionsOpen(line)) return fail("already_answered", "These questions were already answered.");
-  if (picks.length !== line.questions.length || picks.some((pick, i) => typeof pick === "number" && pick >= line.questions![i]!.options.length)) return fail("bad_request", "One option per question.");
-  return null;
-}
-
-/** One question's pick: an option's index, or the user's own words. */
-type Pick_ = number | { other: string };
-type ActionOp = "chat.send" | "chat.choose" | "chat.answer" | "approval.answer" | "turn.stop";
-
-/** The action of a checked call. */
-function actionFor(op: ActionOp, botId: string, args: Record<string, unknown>, uploads: UploadRef[] = []): RemoteAction {
-  if (op === "chat.send") return { op, botId, text: args.text as string, ...(uploads.length ? { uploads } : {}) };
-  if (op === "turn.stop") return { op, botId, turnId: args.turnId as string };
-  const messageId = args.messageId as string;
-  // botlingd takes an approval's pick as any other: what differs is what the gateway checks and how long it may wait.
-  if (op === "chat.choose" || op === "approval.answer") return { op: "chat.choose", botId, messageId, index: args.index as number };
-  const picks = args.picks as Pick_[] | undefined;
-  if (!picks) return { op, botId, messageId, text: args.text as string };
-  const others = picks.map((pick) => typeof pick === "number" ? null : pick.other);
-  return { op, botId, messageId, picks: picks.map((pick) => typeof pick === "number" ? [pick] : []), ...(others.some((other) => other !== null) ? { others } : {}) };
-}
-
-function remoteLine(message: MessageView): RemoteLine {
-  // A relay line (a worker's note, work handed over) is drawn apart from the bot's replies, as on the computer.
-  const role = message.role === "user" || message.role === "error" || message.role === "bot" || message.role === "relay" ? message.role : "notice";
-  const cut = message.text.length > MAX_LINE_CHARS;
-  const line: RemoteLine = { id: message.id, role, text: cut ? message.text.slice(0, MAX_LINE_CHARS) : message.text, time: message.time, state: message.state ?? null, cut };
-  if (message.choices?.length) {
-    if (message.approval || message.choices.some((choice) => choice.action !== null)) line.elsewhere = true;
-    else { line.choices = message.choices.map(plainChoice); line.chosen = message.chosen ?? null; line.answerable = choiceOpen(message); }
-  } else if (message.questions?.length) {
-    if (message.approval || message.questions.some((question) => question.multiple)) line.elsewhere = true;
-    else {
-      line.questions = message.questions.map((question) => ({ question: question.question, options: question.options.map(plainChoice) }));
-      line.picked = message.picks?.length ? message.picks.map((pick) => pick.options[0] ?? -1) : null;
-      line.answerable = questionsOpen(message);
-    }
-  } else if (message.approval) line.elsewhere = true;
-  if (message.approval) {
-    const card = approvalCard(message);
-    if (card) {
-      line.approval = card;
-      line.answerable = approvalOpen(message);
-      line.chosen = message.chosen ?? null;
-      if (message.answer) line.closed = message.answer.slice(0, LABEL_CHARS);
-    } else if (approvalOpen(message)) line.approvalCut = true;
-    if (message.approval.expires === null && approvalOpen(message)) line.lasts = true;
-  }
-  if (message.attachments?.length) line.attachments = message.attachments.slice(0, 8).map((file) => ({ name: file.name.slice(0, 200), kind: file.kind }));
-  const renders = remoteRenders(message);
-  if (renders) line.renders = renders;
-  return line;
-}

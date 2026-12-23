@@ -469,6 +469,12 @@ const BASE_COMMANDS = [
   /** A bot's own choices (bot.json). */
   z.strictObject({ type: z.literal("bot.settings"), botId }),
   /**
+   * A bot's "Always allow" entries (tool names and permission rules), and taking one back. The user's own window only: no
+   * plugin, device or peer sends either (`USER_ONLY_COMMAND_TYPES`, scope `admin`). Nothing adds one by command.
+   */
+  z.strictObject({ type: z.literal("bot.alwaysAllowed"), botId }),
+  z.strictObject({ type: z.literal("bot.alwaysAllowed.remove"), botId, entry: z.string().min(1).max(1_000_000) }),
+  /**
    * Settings → Skills. `skills.view`: every skill, each bot's special ones, the shared set and its pending edits. `skills.setBot`: give a bot a
    * special skill or take it away (settings.json `botSkills`, at most 12 each; read by its head's next start). `skills.common`: edit the shared
    * set: `add` / `remove` only mark the skill pending (the shared set changes every bot's prompt cache), `undo` drops the mark; with no bot running
@@ -523,14 +529,16 @@ const BASE_COMMANDS = [
   /** Main only: the picture a component's data named, by its token. */
   z.strictObject({ type: z.literal("card.image"), token: z.string().regex(/^[0-9a-f]{40}$/) }),
 ] as const;
+/** The user's own lists of what a bot may do unasked: never granted to a plugin (`grantAllows` refuses them too). */
+export const USER_ONLY_COMMAND_TYPES = ["bot.alwaysAllowed", "bot.alwaysAllowed.remove"] as const;
 type BaseCommandType = (typeof BASE_COMMANDS)[number]["shape"]["type"]["value"];
 const BASE_COMMAND_TYPES = BASE_COMMANDS.map((schema) => schema.shape.type.value) as [BaseCommandType, ...BaseCommandType[]];
 /**
  * Every contract command name a plugin may be granted; bounds `plugin.grant.requests` (§11.7). The `peer` commands are
  * left out: only a peer link asks them, never a plugin. The `satellites` commands too: only the user in this machine's
- * window adds a satellite or its allowed folders (design P), whatever a plugin's install or grant says.
+ * window adds a satellite or its allowed folders (design P), whatever a plugin's install or grant says. Nor `USER_ONLY_COMMAND_TYPES`.
  */
-export const CommandTypeEnum = z.enum([...BASE_COMMAND_TYPES, "plugin.grant"]).exclude([...PEER_COMMAND_TYPES, ...SATELLITE_COMMAND_TYPES]);
+export const CommandTypeEnum = z.enum([...BASE_COMMAND_TYPES, "plugin.grant"]).exclude([...PEER_COMMAND_TYPES, ...SATELLITE_COMMAND_TYPES, ...USER_ONLY_COMMAND_TYPES]);
 
 export const Command = z.discriminatedUnion("type", [
   ...BASE_COMMANDS,
