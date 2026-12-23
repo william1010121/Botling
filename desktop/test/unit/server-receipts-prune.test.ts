@@ -15,7 +15,7 @@ import {
 } from "../../src/server/slots";
 import { SessionServer, type SessionHost } from "../../src/server/session";
 import { LiveChannel } from "../../src/server/live";
-import { LogHub } from "../../src/server/log";
+import { ensureStream, LogHub } from "../../src/server/log";
 import { IntentRuntime } from "../../src/server/intents";
 import { ShellBridge } from "../../src/server/shell-bridge";
 import { unixDial } from "../../src/fe-link/unix-dial";
@@ -25,7 +25,8 @@ import {
 import { activate as activateNote } from "../../builtin-plugins/botling.note/src/host";
 import { EPOCH_A, FakeLog, memoryStore, react, slot } from "./server-slots-harness";
 import { FakeClock, FakeServer, flush } from "./fe-link-harness";
-import { FakeEngine } from "./server-intents-harness";
+import { FakeTurnEngine } from "../fixtures/fake-turn-engine";
+import { TableFeeds } from "../../src/server/replica";
 
 const dbs: Db[] = [];
 const dirs: string[] = [];
@@ -361,8 +362,10 @@ describe("read-only plugin calls leave no stored receipt or log entry (Part 2a)"
     cleanups.push(() => live.close());
 
     const calls: Array<{ name: string; method: string }> = [];
-    const engine = new FakeEngine();
-    engine.isReadOnlyPluginCall = (name, method) => name === "botling.note" && method === "read";
+    class ReadOnlyFakeTurnEngine extends FakeTurnEngine {
+      isReadOnlyPluginCall = (name: string, method: string) => name === "botling.note" && method === "read";
+    }
+    const engine = new ReadOnlyFakeTurnEngine();
     const baseRun = engine.run.bind(engine);
     engine.run = async (cmd: Command) => {
       if (cmd.type === "plugins.call") {
@@ -373,11 +376,7 @@ describe("read-only plugin calls leave no stored receipt or log entry (Part 2a)"
       return baseRun(cmd);
     };
 
-    const runtime = new IntentRuntime({ store, engine, hub, live });
-    cleanups.push(() => runtime.close());
-    await runtime.start();
-
-    const serverId = store.meta("serverId")!;
+    const serverId = "testserver01";
     const HASH = "sha256:" + "11".repeat(32);
     const noteRow = {
       codeHash: HASH,
@@ -386,18 +385,28 @@ describe("read-only plugin calls leave no stored receipt or log entry (Part 2a)"
       grants: { [HASH]: { tier: "write", reads: [], requests: [], grantedBy: "builtin", at: 1 } },
     };
     await store.submit((tx) => {
+      tx.prepare("INSERT INTO meta (key, value) VALUES ('serverId', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(serverId);
+      ensureStream(tx, `srv:${serverId}`);
       putRow(tx, ownTableStream(tx), "plugin:botling.note", noteRow);
       putRow(tx, ownTableStream(tx), "plugin:other.plugin", noteRow);
     });
+
+    const runtime = new IntentRuntime({ store, engine, hub, live });
+    cleanups.push(() => runtime.close());
+    await runtime.start();
 
     const token = "t".repeat(32);
     const socketPath = join(dir, "d.sock");
     const shell = new ShellBridge({ appDataDir: null, pid: process.pid, bundle: null, serverDataDir: dir, stopServer: () => {} });
     cleanups.push(() => shell.close());
+    const feeds = new TableFeeds({ reader: () => hub.reader(), ownStream: `srv:${serverId}` as `srv:${string}` });
+    feeds.start();
+    cleanups.push(() => feeds.close());
     const host: SessionHost = {
       serverId, serverName: "test", startedAt: Date.now(), minFeVersion: "3.0.0",
       token: () => token, hub, live, runtime, engine, content: null, shell,
       nextFor: () => ({}), ensureBotStream: async () => false, log: () => {},
+      tables: { isOwnTable: (s) => s === feeds.ownStream, subscribe: (s, c, sink) => feeds.subscribe(s, c, sink) },
     };
     const server = new SessionServer(socketPath, host);
     cleanups.push(() => server.close());
@@ -417,13 +426,19 @@ describe("read-only plugin calls leave no stored receipt or log entry (Part 2a)"
       const off = link.on((e) => { if (e.type === "attached" && e.attached) { clearTimeout(deadline); off(); resolve(); } });
       if (link.attached) { clearTimeout(deadline); off(); resolve(); }
     });
-    // Wait for srv: rows or inject table check via direct adapter request without via + with via after own rows arrive.
+    // Wait for srv: plugin: rows to arrive in link.table(serverId) so via attribution can resolve.
+    await new Promise<void>((resolve, reject) => {
+      const deadline = setTimeout(() => reject(new Error("timed out waiting for own plugin rows")), 5_000);
+      const ready = () => link.table(serverId)?.rows.has("plugin:botling.note") === true;
+      if (ready()) { clearTimeout(deadline); resolve(); return; }
+      const off = link.on(() => { if (ready()) { clearTimeout(deadline); off(); resolve(); } });
+    });
     const reader = store.openReader();
     cleanups.push(() => reader.close());
     expect(link.views?.pluginReadReq).toBe(1);
 
-    // 1. Read-only plugins.call (320 KB payload, over one frame -> streamed via res.part): 0 receipts, 0 cmd.applied, 0 slot_results!
-    const readAns = await adapter.request({ type: "plugins.call", name: "botling.note", method: "read", params: { botId: "b1" }, from: "frame" });
+    // 1. Read-only plugins.call with via (320 KB payload, over one frame -> streamed via res.part): 0 receipts, 0 cmd.applied, 0 slot_results!
+    const readAns = await adapter.request({ type: "plugins.call", name: "botling.note", method: "read", params: { botId: "b1" }, from: "frame" }, { plugin: "botling.note" });
     expect(readAns.ok).toBe(true);
     expect((readAns as { ok: true; result: { result: { text: string; mtime: number } } }).result.result.text.length).toBe(320_000);
     expect(receiptCount(reader)).toBe(0);

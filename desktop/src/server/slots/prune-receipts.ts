@@ -8,9 +8,9 @@ import { deletePrunableReceiptsBatch, type QueueRef } from "./tables";
 /** Always keep at least this many acknowledged receipts below `ackedFloor` (guards against in-flight cancel/cmd races). */
 export const RECEIPT_KEEP_RECENT = 64;
 /** Maximum receipt rows deleted in one short writer transaction. */
-export const RECEIPT_BATCH_ROWS = 100;
+export const RECEIPT_BATCH_ROWS = 50;
 /** Maximum total outcome bytes deleted in one short writer transaction (at least one row is always taken). */
-export const RECEIPT_BATCH_BYTES = 512 * 1024;
+export const RECEIPT_BATCH_BYTES = 128 * 1024;
 
 export interface ReceiptPruneReport {
   queues: number;

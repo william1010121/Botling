@@ -60,7 +60,7 @@ export function deletePrunableReceiptsBatch(
 ): PruneReceiptsBatchResult {
   if (cut <= 1) return { deleted: 0, bytes: 0, more: false };
   const rows = tx.prepare(
-    "SELECT n, cmdHash, length(CAST(outcome AS BLOB)) AS bytes FROM receipts WHERE origin = ? AND originEpoch = ? AND target = ? AND n < ? ORDER BY n ASC LIMIT ?",
+    "SELECT n, cmdHash, octet_length(outcome) AS bytes FROM receipts WHERE origin = ? AND originEpoch = ? AND target = ? AND n < ? ORDER BY n ASC LIMIT ?",
   ).all(q.origin, q.originEpoch, q.target, cut, limits.maxRows + 1);
   const picks: Array<{ n: number; bytes: number }> = [];
   let bytes = 0;
