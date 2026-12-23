@@ -13,7 +13,7 @@ const now = Date.UTC(2026, 11, 24, 9);
 const bot: BotView = { id: "B", name: "Main", role: "main", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
 const wait: RoutineView = {
   id: "R", kind: "recurring", task: "訓練: !c", title: "訓練", schedule: "*/5 * * * *", cron: "*/5 * * * *", timezone: "UTC", status: "pending", next: new Date(now).toISOString(),
-  lastRun: null, lastResult: null, wait: { command: "c", state: "waiting", until: new Date(now + 3_600_000).toISOString(), lastCheck: null, worker: "w1" },
+  lastRun: null, lastResult: null, wait: { command: "c", state: "waiting", until: new Date(now + 3_600_000).toISOString(), worker: "w1" },
 };
 const worker = () => readSubagent({ id: "w1", description: "模型訓練", prompt: "train", type: "claude-worker", status: "completed", background: true, startedAt: 0, endedAt: 1, steps: [] })!;
 
@@ -35,7 +35,7 @@ it("shows a parked worker as waiting on its card and counts it once", async () =
   document.body.innerHTML = '<main id="scroller"><div id="messages"></div></main><div id="composer-slot"></div>';
   await import("../../../Web/src/main");
   const row = worker();
-  row.wait = { routine: "R", label: "訓練", until: toSwiftDate(now + 3_600_000), lastCheck: null };
+  row.wait = { routine: "R", label: "訓練", until: toSwiftDate(now + 3_600_000) };
 
   const parked = draw(row, [wait]);
   expect(parked.card.classList.contains("waiting")).toBe(true);
