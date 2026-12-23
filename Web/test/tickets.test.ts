@@ -15,7 +15,7 @@ const list = () => {
   made.innerHTML = '<div class="row bot" data-id="r1"><div class="bot-bubble">Hi</div></div>';
   return made;
 };
-const box = { text: "", setText() {}, focus() {} };
+const box = { text: "", setText() {}, append() {}, focus() {} };
 const configureModels = vi.fn(async () => {});
 const send = vi.fn(async () => {});
 
@@ -42,7 +42,7 @@ describe("the composer's ticket", () => {
 
 describe("the list", () => {
   it("puts an open question on a line of its own, once", () => {
-    const input = { text: "Mine", setText(text: string) { this.text = text; }, focus() {} };
+    const input = { text: "Mine", setText(text: string) { this.text = text; }, append(text: string) { this.text += text; }, focus() {} };
     const panel = new TicketPanel(input);
     panel.update(state({ tickets: { items: [{ ...item("T-05", "Dark mode"), replies: [], open: ["Why?"] }], target: null, picked: false } }), list());
     document.querySelector<HTMLButtonElement>(".ticket-main")!.click();

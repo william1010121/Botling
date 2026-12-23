@@ -12,7 +12,7 @@ import {
 import { readFile } from "./files";
 import { TITLE_LIMIT, shownTitle, topicFor } from "./model";
 import {
-  change, consistent, directory, idSchema, listTickets, loadTicket, nextNumber, projectRoot, readAll, readChat, sizedTicket, ticketDir,
+  change, consistent, directory, idSchema, listTickets, loadTicket, nextNumber, parseTicket, projectRoot, readAll, readChat, sizedTicket, ticketDir,
   ticketId, ticketText, writeTicket, type Ticket,
 } from "./store";
 
@@ -46,12 +46,18 @@ function derived(ticket: Ticket): TicketChat {
   const answered = ticket.answer !== null && !openQuestion(ticket);
   return {
     version: 1, made: false, state: ticket.solvedAt ? "done" : answered ? "waiting" : "open", conclusion: lastAnswer(ticket),
-    messages: [], aliases: [], parts: [], open: [], tasks: [],
+    ...(ticket.solvedAt ? { solved: true } : {}), messages: [], aliases: [], parts: [], open: [], tasks: [],
   };
 }
 
-/** `chat` with the ticket's own answer as its conclusion, when that answer is newer than what chat concluded. */
+/**
+ * `chat` brought up to date with the ticket: the user's 已解 holds (and so does taking it back), and the ticket's own
+ * answer is its conclusion when that answer is newer than what chat concluded.
+ */
 function adopt(ticket: Ticket, chat: TicketChat): TicketChat {
+  if (ticket.solvedAt) chat = { ...chat, state: "done", solved: true };
+  // `done` that no 已解 stands behind any more was taken back: by reopening, or by a follow-up question.
+  else if (chat.state === "done" && (chat.solved || chat.made && !ticket.questions.length)) chat = { ...chat, state: "waiting", solved: undefined };
   const latest = [ticket.answer, ...ticket.questions.map(row => row.answer)].flatMap(row => row?.text ? [{ text: row.text, at: row.at }] : [])
     .sort((a, b) => a.at.localeCompare(b.at)).at(-1);
   if (!latest || latest.at <= (chat.concludedAt ?? "")) return chat;
@@ -81,6 +87,14 @@ function sync(ticket: Ticket, chat: TicketChat, at: string) {
   if (chat.state === "open") ticket.answer = null;
   else if (!ticket.answer || ticket.answer.text !== text) ticket.answer = { text, at, cites: ticket.answer?.cites ?? [] };
   ticket.solvedAt = chat.state === "done" ? ticket.solvedAt ?? at : null;
+  if (ticket.solvedAt) chat.solved = true;
+}
+
+/** A state other than done takes the 已解 back, also on a ticket `sync` leaves alone. */
+function reopen(ticket: Ticket, chat: TicketChat) {
+  if (chat.state === "done") return;
+  ticket.solvedAt = null;
+  delete chat.solved;
 }
 
 function madeTicket(id: string, title: string, parent: string | null, topic: string, at: string): Ticket {
@@ -191,10 +205,14 @@ export function fileReply(folder: string, filing: Filing): Promise<string | null
     }
     const parent = find(cards, tag.parent);
     if (parent && mayParent(cards, ticket.id, parent.id)) ticket.parentId = parent.id;
-    chat.state = stateOf(tag.state) ?? chat.state;
+    const stated = stateOf(tag.state);
+    chat.state = stated ?? chat.state;
     const conclusion = oneLine(tag.conclusion, CONCLUSION_LIMIT);
     if (conclusion) { chat.conclusion = conclusion; chat.concludedAt = at; }
     if (tag.open !== undefined) chat.open = tag.open.split("|").map(line => oneLine(line, CONCLUSION_LIMIT)).filter(Boolean).slice(0, 30);
+    // Something left open takes a solved ticket up again.
+    if (!stated && tag.open !== undefined && chat.open.length && chat.state === "done") chat.state = "open";
+    reopen(ticket, chat);
     chat.tasks = [...new Set([...chat.tasks, ...filing.started ?? []])].slice(-100);
     // A reply is on one ticket, and a worker asked again reports to the ticket it was asked from.
     for (const other of cards) {
@@ -235,8 +253,17 @@ export type ReplyLookup = (reply: string) => Omit<TicketMessage, "reply"> | null
 interface Files { ticket: string; chat: string | null }
 /** One ticket a reorganisation touched: its number before and after, and its two files as they were and became. */
 interface Entry { from: string | null; to: string | null; place?: string; before: Files | null; after: Files | null }
-/** `stage` is there while its files are being moved: "out" until every original has left its folder, then "in". */
-interface Journal { at: string; summary: string; entries: Entry[]; undone?: true; stage?: "out" | "in" }
+/** What an undo puts back, worked out before its first folder moves so that a cut-short one can be finished. */
+interface Undo {
+  restore: (Files & { id: string; later?: Partial<Pick<Ticket, "title" | "solvedAt">> })[];
+  /** Tickets made since the reorganisation that go back under their parent's old number. */
+  reparent: { id: string; parent: string | null }[];
+}
+/**
+ * `stage` is there while files are being moved. Applying: "out" until every original has left its folder, then "in";
+ * "back" once a cut-short run has them all out again. Undoing: "undo-out" until what it made has left, then "undo-in".
+ */
+interface Journal { at: string; summary: string; entries: Entry[]; undone?: true; stage?: "out" | "in" | "back" | "undo-out" | "undo-in"; undo?: Undo }
 
 interface Draft {
   id: string;
@@ -269,11 +296,13 @@ const readJournal = (path: string, n: number) => {
 };
 const writeJournal = (root: string, n: number, journal: Journal) => writeFileAtomic(join(history(root), `${n}.json`), JSON.stringify(journal) + "\n");
 
+const move = (from: string, to: string) => { if (existsSync(from) && !existsSync(to)) renameSync(from, to); };
+
 /** Puts back everything a reorganisation that did not finish had moved or written. */
 function rollBack(root: string, number: number, journal: Journal) {
   const tickets = join(root, ".bot", "tickets"), held = join(history(root), String(number));
-  const move = (from: string, to: string) => { if (existsSync(from) && !existsSync(to)) renameSync(from, to); };
-  if (journal.stage === "in") {
+  let stage = journal.stage;
+  if (stage === "in") {
     for (const entry of journal.entries) {
       if (entry.place && !entry.place.startsWith(HISTORY)) move(join(tickets, entry.place), join(held, entry.from!));
     }
@@ -285,28 +314,79 @@ function rollBack(root: string, number: number, journal: Journal) {
         move(join(tickets, entry.to), join(held, "new", entry.to));
       }
     }
+    // Said before anything goes home: run again from "in", the moves above would take the originals for what was made.
+    stage = "back";
+    writeJournal(root, number, { ...journal, stage });
   }
   for (const entry of journal.entries) {
     if (!entry.from) continue;
     const home = join(tickets, entry.from);
     if (entry.to !== entry.from) move(join(held, entry.from), home);
-    if (journal.stage !== "in") continue;
+    if (stage === "out") continue;
     writeFileAtomic(join(home, "ticket.json"), entry.before!.ticket);
     if (entry.before!.chat !== null) writeFileAtomic(join(home, CHAT_NAME), entry.before!.chat);
     else if (existsSync(join(home, CHAT_NAME))) unlinkSync(join(home, CHAT_NAME));
   }
-  journal.undone = true;
-  delete journal.stage;
-  writeJournal(root, number, journal);
+  writeJournal(root, number, { ...journal, stage: undefined, undone: true });
 }
 
-/** A reorganisation cut off by a crash is taken back before anything else changes. */
-function recover(root: string) {
+/** Carries an undo through from where its journal says it is; every step can be run again. */
+function finishUndo(root: string, number: number, journal: Journal) {
+  const tickets = join(root, ".bot", "tickets"), held = join(history(root), String(number), "undo");
+  // What goes back waits in before/ under its old number, what was made in after/ under its new one: the two can be alike.
+  const before = join(held, "before"), after = join(held, "after");
+  if (journal.stage === "undo-out") {
+    mkdirSync(before, { recursive: true });
+    mkdirSync(after, { recursive: true });
+    // Folders nested in another ticket move out first.
+    for (const entry of journal.entries) if (entry.place) move(join(tickets, entry.place), join(before, entry.from!));
+    for (const entry of journal.entries) {
+      if (entry.to && entry.to !== entry.from) move(join(tickets, entry.to), entry.from ? join(before, entry.from) : join(after, entry.to));
+    }
+    journal = { ...journal, stage: "undo-in" };
+    writeJournal(root, number, journal);
+  }
+  for (const entry of journal.entries) {
+    if (entry.from && entry.from !== entry.to) move(join(before, entry.from), join(tickets, entry.from));
+  }
+  for (const { id, ticket, chat, later } of journal.undo!.restore) {
+    const home = join(tickets, id);
+    writeFileAtomic(join(home, "ticket.json"), ticket);
+    if (chat !== null) writeFileAtomic(join(home, CHAT_NAME), chat);
+    else if (existsSync(join(home, CHAT_NAME))) unlinkSync(join(home, CHAT_NAME));
+    if (later) {
+      const loaded = loadTicket(root, id)!;
+      writeTicket(root, Object.assign(loaded.ticket, later), loaded.legacy);
+    }
+  }
+  for (const { id, parent } of journal.undo!.reparent) {
+    const ticket = loadTicket(root, id)?.ticket;
+    if (!ticket) continue;
+    ticket.parentId = parent;
+    writeTicket(root, ticket);
+  }
+  writeJournal(root, number, { ...journal, stage: undefined, undo: undefined, undone: true });
+}
+
+/**
+ * A reorganisation or undo cut off by a crash or a failed write is dealt with before anything else changes: the first
+ * is taken back, the second finished. Returns the number of the reorganisation whose undo was finished here.
+ */
+function recover(root: string): number | null {
   const path = join(root, ".bot", "tickets", HISTORY);
-  if (!existsSync(path)) return;
-  const number = journalNumbers(path).at(-1);
-  const journal = number === undefined ? null : readJournal(path, number);
-  if (journal?.stage) rollBack(root, number!, journal);
+  if (!existsSync(path)) return null;
+  // An undo is of an older one when the newer are undone already, so the search goes on past those.
+  for (const number of journalNumbers(path).reverse()) {
+    const journal = readJournal(path, number);
+    if (!journal?.stage) {
+      if (journal?.undone) continue;
+      return null;
+    }
+    if (journal.stage === "undo-out" || journal.stage === "undo-in") { finishUndo(root, number, journal); return number; }
+    rollBack(root, number, journal);
+    return null;
+  }
+  return null;
 }
 
 /** Applies `ops` to the whole project at once: all of them or, when one cannot be done, none. */
@@ -352,7 +432,7 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
         const state = stateOf(fields.state);
         if (!state) throw new Error(`state is one of ${CHAT_STATES.join(", ")}.`);
         draft.chat.state = state;
-        if (state !== "done") draft.ticket.solvedAt = null;
+        reopen(draft.ticket, draft.chat);
       }
       if (fields.conclusion !== undefined) {
         draft.chat.conclusion = oneLine(fields.conclusion, CONCLUSION_LIMIT) || null;
@@ -511,8 +591,8 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
         mkdirSync(dirname(join(tickets, entry.place)), { recursive: true });
         renameSync(join(held, entry.from!), join(tickets, entry.place));
       }
-      delete journal.stage;
-      writeJournal(root, number, journal);
+      // `journal` keeps its stage: should this write fail, what is above must still be taken back.
+      writeJournal(root, number, { ...journal, stage: undefined });
     } catch (error) {
       rollBack(root, number, journal);
       throw error;
@@ -527,11 +607,14 @@ const work = (ticket: Ticket) => JSON.stringify([ticket.reportPath, ticket.quest
 /**
  * Undoes the last reorganisation not undone yet, as a whole. Replies filed since stay on their tickets, and so do a later
  * title, 已解 and worker tasks. Refused when a ticket it made or changed got a report, a step or a question since.
+ * An undo that was cut off is finished instead, and no further one is started.
  */
 export function undoReorganise(folder: string): Promise<{ undone: number; tickets: TicketCard[] }> {
   return change(folder, store => {
     const root = store.root, path = history(root), tickets = join(root, ".bot", "tickets");
-    recover(root);
+    const result = (undone: number) => ({ undone, tickets: readAll(root).map(ticket => card(ticket, readChat(root, ticket.id))) });
+    const finished = recover(root);
+    if (finished !== null) return result(finished);
     let number = 0, journal: Journal | null = null;
     for (const n of journalNumbers(path).reverse()) {
       const read = readJournal(path, n);
@@ -539,7 +622,7 @@ export function undoReorganise(folder: string): Promise<{ undone: number; ticket
     }
     if (!journal) throw new Error("There is no reorganisation to undo.");
     const extra = new Map<Entry, TicketMessage[]>(), tasks = new Map<Entry, string[]>();
-    const later = new Map<Entry, Partial<Pick<Ticket, "title" | "solvedAt">>>();
+    const later = new Map<Entry, Undo["restore"][number]["later"]>();
     for (const entry of journal.entries) {
       if (entry.place && !existsSync(join(tickets, entry.place))) throw new Error(`Cannot undo: ${entry.place} is gone.`);
       if (!entry.to) continue;
@@ -551,58 +634,43 @@ export function undoReorganise(folder: string): Promise<{ undone: number; ticket
       const known = new Set(after?.messages.map(row => row.reply));
       extra.set(entry, now?.messages.filter(row => !known.has(row.reply)) ?? []);
       tasks.set(entry, now?.tasks.filter(task => !after?.tasks.includes(task)) ?? []);
-      later.set(entry, {
+      const changes = {
         ...(current.title && JSON.stringify(current.title) !== JSON.stringify(was.title) ? { title: current.title } : {}),
         ...(current.solvedAt !== was.solvedAt ? { solvedAt: current.solvedAt } : {}),
-      });
+      };
+      if (Object.keys(changes).length) later.set(entry, changes);
     }
     // Replies filed since on a ticket this undo takes away go to the last one it brings back.
     const made = journal.entries.filter(entry => !entry.from);
     const orphans = made.flatMap(entry => extra.get(entry) ?? []), orphaned = made.flatMap(entry => tasks.get(entry) ?? []);
     const heir = journal.entries.filter(entry => entry.from && !entry.to).at(-1) ?? journal.entries.find(entry => entry.from);
-    // What goes back waits in before/ under its old number, what was made in after/ under its new one: the two can be alike.
-    const held = join(path, String(number), "undo"), before = join(held, "before"), after = join(held, "after");
-    mkdirSync(before, { recursive: true });
-    mkdirSync(after, { recursive: true });
-    // Folders nested in another ticket move out first.
-    for (const entry of journal.entries) if (entry.place) renameSync(join(tickets, entry.place), join(before, entry.from!));
-    for (const entry of journal.entries) {
-      if (entry.to && entry.to !== entry.from) renameSync(join(tickets, entry.to), entry.from ? join(before, entry.from) : join(after, entry.to));
-    }
-    const back = new Map(journal.entries.flatMap(entry => entry.to && entry.to !== entry.from ? [[entry.to, entry.from] as const] : []));
-    for (const entry of journal.entries) {
-      if (!entry.from) continue;
-      const home = join(tickets, entry.from);
-      if (entry.from !== entry.to) renameSync(join(before, entry.from), home);
-      writeFileAtomic(join(home, "ticket.json"), entry.before!.ticket);
-      let chat = parseChat(entry.before!.chat);
+    const restore = journal.entries.flatMap(entry => {
+      if (!entry.from) return [];
       const added = [...extra.get(entry) ?? [], ...entry === heir ? orphans : []];
       const working = [...tasks.get(entry) ?? [], ...entry === heir ? orphaned : []];
-      if (entry.before!.chat !== null) writeFileAtomic(join(home, CHAT_NAME), entry.before!.chat);
-      else if (existsSync(join(home, CHAT_NAME))) unlinkSync(join(home, CHAT_NAME));
+      let text = entry.before!.chat;
       if (added.length || working.length) {
-        chat ??= derived(loadTicket(root, entry.from)!.ticket);
+        const chat = parseChat(text) ?? derived(parseTicket(entry.from, entry.before!.ticket));
         chat.messages = [...chat.messages.filter(row => !added.some(item => item.reply === row.reply)), ...added];
         chat.tasks = [...new Set([...chat.tasks, ...working])];
-        writeChat(root, entry.from, chat);
+        text = sizedChat(entry.from, chat);
       }
-      if (Object.keys(later.get(entry) ?? {}).length) {
-        const loaded = loadTicket(root, entry.from)!;
-        writeTicket(root, Object.assign(loaded.ticket, later.get(entry)), loaded.legacy);
-      }
-    }
+      const changes = later.get(entry);
+      return [{ id: entry.from, ticket: entry.before!.ticket, chat: text, ...(changes ? { later: changes } : {}) }];
+    });
     // A ticket made since under one that moved or went follows it back.
-    const restored = new Set(journal.entries.flatMap(entry => entry.from ?? []));
-    for (const name of readdirSync(tickets)) {
-      if (!idSchema.safeParse(name).success || restored.has(name)) continue;
-      const ticket = loadTicket(root, name)?.ticket;
-      if (!ticket?.parentId || !back.has(ticket.parentId)) continue;
-      ticket.parentId = back.get(ticket.parentId)!;
-      writeTicket(root, ticket);
-    }
-    journal.undone = true;
-    writeJournal(root, number, journal);
-    return { undone: number, tickets: readAll(root).map(ticket => card(ticket, readChat(root, ticket.id))) };
+    const back = new Map(journal.entries.flatMap(entry => entry.to && entry.to !== entry.from ? [[entry.to, entry.from] as const] : []));
+    const own = new Set(journal.entries.flatMap(entry => [entry.from, entry.to]));
+    const reparent = readdirSync(tickets).flatMap(name => {
+      if (!idSchema.safeParse(name).success || own.has(name)) return [];
+      const parent = loadTicket(root, name)?.ticket.parentId;
+      return parent && back.has(parent) ? [{ id: name, parent: back.get(parent)! }] : [];
+    });
+    // Recorded before anything moves, so a cut-short undo can be finished.
+    const started: Journal = { ...journal, stage: "undo-out", undo: { restore, reparent } };
+    writeJournal(root, number, started);
+    finishUndo(root, number, started);
+    return result(number);
   });
 }
 

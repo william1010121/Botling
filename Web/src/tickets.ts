@@ -65,6 +65,7 @@ export class TicketControls {
 export interface TicketHost {
   readonly text: string;
   setText(text: string): void;
+  append(text: string): void;
   focus(): void;
 }
 
@@ -250,7 +251,8 @@ export class TicketPanel {
   /** Puts words on a line of their own in the input box, once, without sending. */
   private fill(words: string): void {
     const written = this.host.text;
-    if (!written.split("\n").includes(words)) this.host.setText(written.trim() ? `${written.replace(/\n+$/, "")}\n${words}` : words);
+    if (!written.trim()) this.host.setText(words);
+    else if (!written.split("\n").includes(words)) this.host.append(`${written.endsWith("\n") ? "" : "\n"}${words}`);
     this.host.focus();
   }
 

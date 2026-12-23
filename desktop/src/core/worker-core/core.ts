@@ -93,7 +93,7 @@ export interface WorkerCoreOptions {
   gateMessage?(taskId: string, words: string, receiving?: (run: number) => boolean): Promise<{ run: number; how: string } | undefined>;
   /** The coordinator's conversation now (a new worker's ownerSessionId, a run's execution.ownerSessionId). */
   ownerSessionId(): string;
-  /** A worker took a message from the user or the coordinator (not a plugin's). */
+  /** A worker took a follow-up from the coordinator (not the user's own, nor a plugin's). */
   messaged?(taskId: string): void;
   /** Workers at work at once (absent: no limit). More wait for a slot, listed at work with a line saying so. */
   maxRunning?(): number;
@@ -286,14 +286,15 @@ export class WorkerCore implements WorkerHost {
   all(): WorkerLedgerRecord[] { return [...this.records.values()].map((r) => structuredClone(r)); }
 
   /** `from`: who is speaking, as the worker's own view shows it ("owner" for the host path, "coordinator" for app_send_message; the view names both by the owner bot). */
-  sendToWorker(id: string, words: string, from = "owner", via?: StartedBy): Maybe<WorkerSendResult> {
-    return then(this.deliverMessage(id, words, from, via), (result) => {
-      if (result.ok && !via) this.options.messaged?.(this.find(id)?.id ?? id);
+  /** `supersedes`: the follow-up stands for a report the coordinator was not shown yet (Codex's own `app_send_message`). */
+  sendToWorker(id: string, words: string, from = "owner", via?: StartedBy, supersedes = false): Maybe<WorkerSendResult> {
+    return then(this.deliverMessage(id, words, from, via, supersedes), (result) => {
+      if (result.ok && from === "coordinator") this.options.messaged?.(this.find(id)?.id ?? id);
       return result;
     });
   }
 
-  private deliverMessage(id: string, words: string, from: string, via?: StartedBy): Maybe<WorkerSendResult> {
+  private deliverMessage(id: string, words: string, from: string, via?: StartedBy, supersedes = false): Maybe<WorkerSendResult> {
     const r = this.find(id);
     if (!r || this.closed) return { ok: false, reason: "No such worker." };
     if (typeof words !== "string" || !words.trim() || words.length > MAX_WORDS) return { ok: false, reason: `Message required (maximum ${MAX_WORDS} characters).` };
@@ -329,7 +330,7 @@ export class WorkerCore implements WorkerHost {
       return then(this.recover(r, adapter), (blocker) => {
         if (blocker) return { ok: false, reason: blocker };
         if (this.closed || this.find(r.id) !== r || r.run !== run || r.owner !== owner || r.status === "running") return WorkerCore.BUSY;
-        if (from === "coordinator") this.requirePriorReport(r);
+        if (from === "coordinator" && !supersedes) this.requirePriorReport(r);
         return then(this.launch(r, words, false, false), (error): WorkerSendResult => (error ? { ok: false, reason: error } : { ok: true, how: "newRun", run: r.run }));
       });
     }, () => WorkerCore.BUSY);

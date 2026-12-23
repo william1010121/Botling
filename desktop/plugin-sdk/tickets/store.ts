@@ -367,14 +367,20 @@ export function loadTicket(root: string, id: string): { ticket: Ticket; legacy: 
   if (!dir) return null;
   const raw = readFile(join(dir.path, ticketName), ticketLimit, sameDirectory(root, id, dir.identity, "Ticket directory changed."));
   if (raw === null) return null;
+  const ticket = parseTicket(id, raw);
+  return { ticket, legacy: JSON.parse(raw).version === 1 ? raw : null };
+}
+
+/** The ticket that `raw`, the text of `id`'s ticket file (either format), holds. */
+export function parseTicket(id: string, raw: string): Ticket {
   try {
     const data = JSON.parse(raw);
     if (data?.version === 1) {
       const { ticket } = legacyFileSchema.parse(data);
-      if (ticket.id === id) return { ticket: fromLegacy(ticket), legacy: raw };
+      if (ticket.id === id) return fromLegacy(ticket);
     } else {
       const { ticket } = ticketFileSchema.parse(data);
-      if (ticket.id === id) return { ticket, legacy: null };
+      if (ticket.id === id) return ticket;
     }
   } catch { /* refused below */ }
   throw new Error(`.bot/tickets/${id}/${ticketName} is invalid or uses an unsupported format.`);

@@ -60,14 +60,17 @@ function setup(note: ((n: WorkerNote, text: string) => boolean) | null = () => t
 }
 
 describe("WorkerCore messages", () => {
-  it("names the worker that took a follow-up, but not a plugin's", async () => {
+  it("names the worker that took the coordinator's follow-up, not the user's or a plugin's", async () => {
     const told: string[] = [];
     const { core } = setup(undefined, id => told.push(id));
     const { task_id } = await core.handoff("claude-process", { instructions: "Import", name: "Importer" });
     await core.message({ task_id, message: "Also the dates" });
     await core.sendToWorker(task_id, "From a plugin", "owner", { plugin: "x.y", hash: "abc" });
-    await core.sendToWorker("nobody", "Lost");
+    await core.sendToWorker(task_id, "From the user");
+    await core.sendToWorker("nobody", "Lost", "coordinator");
     expect(told).toEqual([task_id]);
+    await core.sendToWorker(task_id, "From Codex's coordinator", "coordinator", undefined, true);
+    expect(told).toEqual([task_id, task_id]);
   });
 });
 

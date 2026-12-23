@@ -308,6 +308,11 @@ export class Composer {
     this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text } });
   }
 
+  /** Types `text` after what is in the box; what is there is not rewritten (some of it may be on its way). */
+  append(text: string): void {
+    this.view.dispatch({ changes: { from: this.view.state.doc.length, insert: text } });
+  }
+
   focus(): void {
     this.view.focus();
   }

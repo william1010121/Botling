@@ -532,6 +532,7 @@ export class HeadEvents {
         record.text = text;
         if (this.owner.cards.updateCards(record) && !turn.steps.length) {
           if (!fresh) this.remove(record);
+          unshown();
           this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
           this.turns.settle(turn, status);
           this.afterTurn();

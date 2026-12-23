@@ -5,10 +5,11 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { fileReply, reorganise, ticketBoard, undoReorganise } from "../../plugin-sdk/tickets/chat";
-import { askQuestion, createTicket, listTickets } from "../../plugin-sdk/tickets/store";
+import { answerQuestion, askQuestion, createTicket, listTickets, reopenTicket, solveTicket } from "../../plugin-sdk/tickets/store";
 import { Command } from "../../src/contract";
 import { TICKET_LINE_WRITING } from "../../src/contract/tickets";
 import { CodexThreads } from "../../src/core/agent/codex-head";
+import { takeHandover, writeHandover } from "../../src/core/hot-swap";
 import type { Bot } from "../../src/core/bot";
 import { ticketsOf } from "../../src/core/bot/tickets";
 import { parseReply, ticketLine } from "../../src/core/reply";
@@ -285,6 +286,72 @@ describe("what chat writes on a ticket", () => {
     expect(ticketBoard(folder).map(row => row.tasks)).toEqual([[], ["task-1"]]);
     expect(await fileReply(folder, { bot: BOT, reply: "r5", words: "done", reports: ["task-1"] })).toBe("T-02");
   });
+});
+
+describe("the user's 已解", () => {
+  const again = (folder: string, reply: string, id: string, tag: Record<string, string> = {}) =>
+    fileReply(folder, { bot: BOT, reply, words: "more", tag: { id, ...tag } });
+  const seen = (folder: string, id: string) => ({
+    state: ticketBoard(folder).find(row => row.id === id)!.state,
+    solved: listTickets(folder).find(row => row.id === id)!.solvedAt !== null,
+  });
+  const done = { state: "done", solved: true }, waiting = { state: "waiting", solved: false };
+
+  it("stays through a filing that says no state, and so does taking it back", async () => {
+    const folder = await three();
+    // The tab marks 已解 only what has an answer.
+    await again(folder, "r3b", "T-03", { state: "waiting", conclusion: "Mono." });
+    await solveTicket(folder, "T-03");
+    await again(folder, "r4", "T-03");
+    expect(seen(folder, "T-03")).toEqual(done);
+    await reopenTicket(folder, "T-03");
+    expect(seen(folder, "T-03")).toEqual(waiting);
+    await again(folder, "r5", "T-03");
+    expect(seen(folder, "T-03")).toEqual(waiting);
+    // Also one chat itself marked done.
+    await reopenTicket(folder, "T-01");
+    await again(folder, "r6", "T-01");
+    expect(seen(folder, "T-01")).toEqual(waiting);
+  });
+
+  it("gives way to a stated state and to something left open", async () => {
+    const folder = await three();
+    await again(folder, "r4", "T-01", { state: "waiting" });
+    expect(seen(folder, "T-01")).toEqual(waiting);
+    await again(folder, "r5", "T-01", { state: "done" });
+    await again(folder, "r6", "T-01", { open: "" });
+    expect(seen(folder, "T-01")).toEqual(done);
+    await again(folder, "r7", "T-01", { open: "Contrast?" });
+    expect(seen(folder, "T-01")).toEqual({ state: "open", solved: false });
+    await again(folder, "r8", "T-01", { state: "done", open: "Later" });
+    expect(seen(folder, "T-01")).toEqual(done);
+  });
+
+  it("is taken back by a follow-up asked in the tab, on a tab ticket too", async () => {
+    const folder = await three();
+    const requestId = randomUUID().toUpperCase();
+    await askQuestion(folder, { id: "T-01", requestId, text: "And high contrast?" });
+    await answerQuestion(folder, "T-01", { text: "Also the system's." });
+    await again(folder, "r4", "T-01");
+    expect(seen(folder, "T-01")).toEqual(waiting);
+    await createTicket(folder, { requestId: randomUUID().toUpperCase(), text: "Which queue?", type: "想測的想法", parentId: null });
+    const tab4 = listTickets(folder).at(-1)!.id;
+    await answerQuestion(folder, tab4, { text: "The short one." });
+    await solveTicket(folder, tab4);
+    await again(folder, "r5", tab4);
+    await reopenTicket(folder, tab4);
+    await again(folder, "r6", tab4);
+    expect(seen(folder, tab4)).toEqual(waiting);
+  });
+});
+
+it("keeps a ticket choice through a swap file, and drops one that is none", () => {
+  const folder = tempDir("ticket-mode-handover");
+  const queued = (ticket: unknown) => ({ words: "go", origin: "user", userId: null, ticket: ticket as { target: string | null } });
+  writeHandover(folder, [{ botId: BOT, engine: "claude", sessionId: null, continue: false, ticket: { target: "new" }, queued: [queued({ target: "T-05" }), queued({ target: 5 })] }]);
+  const [entry] = takeHandover(folder)!.entries;
+  expect(entry!.ticket).toEqual({ target: "new" });
+  expect(entry!.queued.map(row => row.ticket)).toEqual([{ target: "T-05" }, undefined]);
 });
 
 describe("the composer's choice and the bot's turns", () => {

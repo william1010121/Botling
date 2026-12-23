@@ -21,6 +21,8 @@ const chatSchema = z.object({
   /** The ticket was made from chat (its ticket.json follows this file's state and conclusion). */
   made: z.boolean().default(false),
   state: z.enum(CHAT_STATES),
+  /** `done` here stands for the ticket's 已解, so taking that back takes it back too. */
+  solved: z.boolean().optional(),
   conclusion: z.string().nullable(),
   /** When chat last wrote the conclusion: an answer the ticket got later is shown instead. */
   concludedAt: z.string().optional(),
