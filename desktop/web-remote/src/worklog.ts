@@ -16,6 +16,8 @@ export interface LogSpec {
   label: string; icon?: Node | null; after?: Node | null;
   /** Its work is under way: a spinner on the head, and the list is read again while open. */
   running: boolean;
+  /** The user closed the list by its head. */
+  closed?(): void;
 }
 
 export interface LogHost {
@@ -66,7 +68,7 @@ class Log {
   private wasRunning = false;
 
   constructor(private readonly owner: WorkLogs, public spec: LogSpec, readonly key: string) {
-    this.head = h("button", { class: "log-head", "aria-expanded": "false", onclick: () => this.toggle() }, svg(CHEVRON, ""), this.lead, this.label, this.tail);
+    this.head = h("button", { class: "log-head", "aria-expanded": "false", onclick: () => { this.toggle(); if (!this.open) this.spec.closed?.(); } }, svg(CHEVRON, ""), this.lead, this.label, this.tail);
     this.box.addEventListener("scroll", () => { this.at = this.box.scrollHeight - this.box.scrollTop - this.box.clientHeight < FOOT ? null : this.box.scrollTop; }, { passive: true });
     this.body.hidden = true;
     this.el = h("div", { class: "log", "data-own": key }, this.head, this.body);

@@ -1839,7 +1839,7 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
     expect(names(root, ".pick .bot-group.rest")).toEqual(["alpha"]);
   });
 
-  it("unfolds a row's running workers with step or wait, engine and time, the finished ones folded; a bot with only finished ones has them under its chat", async () => {
+  it("unfolds a row's running workers with step or wait, engine and time; ended ones are listed nowhere", async () => {
     const bots = [
       bot("B1", "alpha", { idle: false, workers: [worker("w0", { status: "completed", endedAt: NOW - 1_000, title: "old job" }), worker("w1", { step: "Read core/x.ts" }), worker("w2", { engine: "codex", waiting: "job 3649", startedAt: NOW - 62 * 60_000 })] }),
       bot("B3", "done", { idle: false, workers: [worker("w9", { status: "completed", endedAt: NOW, title: "shipped" })] }),
@@ -1856,13 +1856,11 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
     expect(running[1]!.querySelector(".sub-step.waiting")!.textContent).toContain("job 3649");
     expect(running.map((item) => item.querySelector<SVGElement>(".eng")!.dataset.engine)).toEqual(["claude", "codex"]);
     expect(running.map((item) => item.querySelector(".sub-time")!.textContent)).toEqual(["12m", "1h 2m"]);
-    const fold = row("B1").querySelector<HTMLDetailsElement>("details.fold")!;
-    expect(fold.open).toBe(false);
-    expect(fold.querySelector("summary")!.textContent).toMatch(/1 finished.*old job/);
+    expect(row("B1").textContent).not.toContain("old job");
     app.openChat("B3");
     await flush();
-    expect(root.querySelector(".chat-foot .fold summary")!.textContent).toMatch(/1 finished.*shipped/);
-    expect(root.querySelector(".chat-foot .wk-done .eng")).not.toBeNull();
+    expect(root.querySelector(".chat-foot")?.textContent ?? "").not.toContain("shipped");
+    expect(root.querySelector(".crew")).toBeNull();
   });
 
   it("has no tab bar, and opens the list whatever the page held before", async () => {
@@ -3224,7 +3222,7 @@ describe("remote v1 page: older lines, copy and quote", () => {
 describe("remote v1 page: a reply's and a worker's steps", () => {
   const reply = { id: "r1", role: "bot", text: "Done.", time: "", state: "done", cut: false, work: 2 };
   const steps = [{ id: "a", kind: "tool", title: "Read notes.md", state: "done" }, { id: "b", kind: "tool", title: "Run tests", state: "failed" }];
-  const worker = { id: "w1", title: "Tally", status: "completed", startedAt: 1, endedAt: 2, waiting: null, engine: "claude", step: null };
+  const worker = { id: "w1", title: "Tally", status: "running", startedAt: 1, endedAt: null, waiting: null, engine: "claude", step: null };
 
   async function opened(work: boolean, read: (args: Record<string, unknown>) => CallResult) {
     const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [{ ...bot("B1", "alpha"), workers: [worker] }], waiting: [] } }
@@ -3398,30 +3396,72 @@ describe("remote v1 page: lists of steps while the page is read again", () => {
     expect(inner.querySelectorAll(".log-row")).toHaveLength(2);
   }, 15_000);
 
-  it("a list that finished under a closed workers fold is read once the fold is shown again", async () => {
-    let status = "running";
-    const auto = (op: string): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [{ ...bot("B1", "alpha"), workers: [{ ...worker, status }] }], waiting: [] } }
+  const crewOfTwo = async (work = true) => {
+    let workers: Array<Record<string, unknown>> = [];
+    const set = (first: string, second: string) => {
+      workers = [first, second].map((status, i) => ({ ...worker, id: `w${i + 1}`, title: `job ${i + 1}`, status, startedAt: 2 - i, endedAt: status === "running" ? null : 3 }));
+    };
+    set("running", "running");
+    const auto = (op: string): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [{ ...bot("B1", "alpha"), workers }], waiting: [] } }
       : op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines: [reply] } }
-      : op === "work.read" ? { ok: true, result: { botId: "B1", steps, more: false, running: status === "running" } } : defaultAuto(op);
+      : op === "work.read" ? { ok: true, result: { botId: "B1", steps, more: false, running: false, report: "All added." } } : defaultAuto(op);
     const page = mount(new MemoryKeyValue(), { auto: () => auto });
-    (page.host() as unknown as { work: boolean }).work = true;
+    (page.host() as unknown as { work: boolean }).work = work;
     page.host().options.onState?.("live");
     await page.app.loadHost(page.app.hosts.get("H1")!);
     page.app.openChat("B1");
     await flush();
-    const { root, app, host } = page;
+    const end = async (first: string, second: string) => { set(first, second); await page.app.loadHost(page.app.hosts.get("H1")!); await flush(); await flush(); };
+    const listed = () => [...page.root.querySelectorAll(".crew > .log .log-label")].map((el) => el.textContent);
+    return { ...page, end, listed };
+  };
+
+  it("lists only running workers: one that ends or fails leaves, and with none running there is no part", async () => {
+    const { root, end, listed } = await crewOfTwo();
+    await press(root, ".crew > summary");
+    expect(listed()).toEqual(["job 1", "job 2"]);
+    await end("completed", "running");
+    expect(listed()).toEqual(["job 2"]);
+    expect(root.querySelector(".crew > summary")!.textContent).toMatch(/1 (worker running|個 worker 執行中)$/);
+    await end("completed", "failed");
+    expect(root.querySelector(".crew, .chat-foot")).toBeNull();
+  });
+
+  it("keeps the worker whose list is open when it ends, until the user closes it", async () => {
+    const { root, end, listed } = await crewOfTwo();
+    await press(root, ".crew > summary");
+    await press(root, ".crew .log-head");
+    await end("completed", "failed");
+    expect(listed()).toEqual(["job 1"]);
+    expect(root.querySelector(".crew .log-report")!.textContent).toBe("All added.");
+    await press(root, ".crew .log-head");
+    expect(root.querySelector(".crew, .chat-foot")).toBeNull();
+  });
+
+  it("lets a kept ended worker go when the part is closed", async () => {
+    const { root, end } = await crewOfTwo();
+    await press(root, ".crew > summary");
+    await press(root, ".crew .log-head");
+    await end("cancelled", "completed");
+    await press(root, ".crew > summary");
+    expect(root.querySelector(".crew")).toBeNull();
+  });
+
+  it("does not keep an ended worker whose list is out of sight in a closed part", async () => {
+    const { root, end, listed } = await crewOfTwo();
     await press(root, ".crew > summary");
     await press(root, ".crew .log-head");
     await press(root, ".crew > summary");
-    const reads = host().ops("work.read").length;
-    status = "completed";
-    await app.loadHost(app.hosts.get("H1")!);
-    await flush(); await flush();
-    expect(host().ops("work.read").length).toBe(reads);
-    await press(root, ".crew > summary");
-    await later(3_400); await flush();
-    expect(host().ops("work.read").length).toBe(reads + 1);
-  }, 15_000);
+    await end("completed", "running");
+    expect(listed()).toEqual(["job 2"]);
+  });
+
+  it("lists no workers for an older agent, running or ended", async () => {
+    const { root, end } = await crewOfTwo(false);
+    expect(root.querySelector(".crew, .chat-foot")).toBeNull();
+    await end("completed", "failed");
+    expect(root.querySelector(".crew, .chat-foot")).toBeNull();
+  });
 
   it("a question or approval held further back that the host no longer lists does not say it waits", async () => {
     const said = (i: number) => ({ id: `n${i}`, role: "bot", text: `words ${i}`, time: "", state: "done", cut: false });

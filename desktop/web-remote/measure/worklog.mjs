@@ -97,9 +97,10 @@ for (const scheme of ["light", "dark"]) {
   await sleep(500);
   await shot("4-worker-running");
   await page.click(".crew > .log:nth-of-type(1) > .log-head");
-  await page.click(".crew > .log:nth-of-type(2) > .log-head");
-  await page.waitForSelector(".crew .log-report", { timeout: 15_000 });
-  await page.evaluate(() => { const main = document.querySelector(".main"); main.scrollTop = main.scrollHeight; });
+  // The finished worker is not under the chat: its report is reached through the reply that started it.
+  await page.click('[data-line="r1"] .log-box > .log > .log-head');
+  await page.waitForSelector('[data-line="r1"] .log-report', { timeout: 15_000 });
+  await page.evaluate(() => document.querySelector('[data-line="r1"] .log-report').scrollIntoView({ block: "end" }));
   await sleep(500);
   await shot("5-worker-report");
   await context.close();
