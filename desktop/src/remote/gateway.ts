@@ -10,6 +10,7 @@ import type { BotView, ChoiceView, MessageView, UploadRef, WaitingView } from ".
 import { actionPrint, type RemoteAction } from "./action";
 import { approvalCard, approvalOpen } from "./approval";
 import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
+import { markRead } from "./mark-read";
 import { remoteRenders, renderGet } from "./render";
 import type { Journal, JournalEntry } from "./journal";
 import type { Upload, Uploads } from "./uploads";
@@ -104,6 +105,8 @@ export interface DaemonPort {
   look(): Promise<DaemonLook>;
   /** The same read for a bot's approval cards (`readApprovals`), followed by none. */
   cardLines(botId: string): Promise<MessageView[]>;
+  /** Takes a bot's unread count to 0 (botlingd's `chat.read`). Only for a bot a device was checked for. */
+  markRead(botId: string): Promise<void>;
   /** The lines of a bot's chat that botlingd holds now, its recent ones (read only; follows nothing). */
   lines(botId: string): Promise<MessageView[]>;
   /** A worker's last step's title (read only); null: none yet. */
@@ -344,6 +347,11 @@ export class RemoteGateway {
         sees: async (botId) => (await this.visibleBots(device)).some((bot) => bot.id === botId),
         paired: () => this.options.devices.current(device.id) !== null,
       }, args.botId as string, args.id as string);
+      case "chat.markRead": return markRead({
+        daemon: this.options.daemon,
+        sees: async (botId) => (await this.visibleBots(device)).some((bot) => bot.id === botId),
+        paired: () => this.options.devices.current(device.id) !== null,
+      }, args.botId as string);
       case "receipt": {
         const key = args.key as string;
         const k = `${device.id}:${key}`;
@@ -707,18 +715,20 @@ export class RemoteGateway {
  */
 function fitBotList(list: RemoteBotList): RemoteBotList {
   if (fitsOneFrame(list)) return list;
-  // The last sentences are only a preview: they go first, and alone do not mark the list cut.
-  for (const bot of list.bots) delete bot.last;
-  if (fitsOneFrame(list)) return list;
-  list.cut = true;
-  for (const keep of [10, 3, 0]) {
+  // Finished workers are folded away on the phone: they go first, the Idle group's before the others', and alone do not
+  // mark the list cut. Then the last sentences (a row's second line), which do not mark it either.
+  for (const [keep, idleOnly] of [[3, true], [10, false], [3, false], [0, false]] as const) {
     for (const bot of list.bots) {
+      if (idleOnly && !bot.idle) continue;
       const finished = bot.workers.filter((worker) => worker.status !== "running");
       const kept = new Set(keep ? finished.slice(-keep) : []);
       bot.workers = bot.workers.filter((worker) => worker.status === "running" || kept.has(worker));
     }
     if (fitsOneFrame(list)) return list;
   }
+  for (const bot of list.bots) delete bot.last;
+  if (fitsOneFrame(list)) return list;
+  list.cut = true;
   // Option details, then questions and options (kept on the first half, quarter, … of the items that have them).
   for (const item of list.waiting) {
     for (const choice of item.choices ?? []) choice.detail = null;

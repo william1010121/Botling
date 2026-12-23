@@ -92,8 +92,8 @@ function recordingDial(socketPath: string): { dial: Dial; inbound: string[]; out
   return { dial, inbound, outbound, commands, first };
 }
 
-/** The reads and actions the agent may ask botlingd for: six reads, four actions, nothing else. */
-const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:chat.htmlRender", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer", "cmd:turn.stop"]);
+/** The reads and actions the agent may ask botlingd for: six reads, one mark (`chat.read`), four actions, nothing else. */
+const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:chat.htmlRender", "req:chat.read", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer", "cmd:turn.stop"]);
 
 /** What the agent may send botlingd: session frames only, never admin, content or shell answers. */
 const AGENT_SENDS = new Set(["hello", "sub", "unsub", "ack", "history", "live.resync", "cmd", "cancel", "req", "ping", "bye"]);
@@ -246,6 +246,14 @@ describe("remote v1 on a real botlingd", () => {
     expect(await conn.call("render.get", { botId: MAIN, id: "f".repeat(64) })).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(await conn.call("render.get", { botId: MAIN, id: "../chat.json" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
     expect(wire.commands.filter((command) => command === "req:chat.htmlRender").length).toBe(htmlReadsBefore + 1);
+
+    // Marking the chat read is botlingd's own `chat.read`: the bot's unread count is 0 afterwards.
+    expect(await conn.call("chat.markRead", { botId: MAIN })).toEqual({ ok: true, result: { botId: MAIN } });
+    expect(wire.commands.filter((command) => command === "req:chat.read")).toHaveLength(1);
+    await until(async () => {
+      const listed = await conn.call<{ bots: Array<{ id: string; unread: number }> }>("bots.list");
+      return listed.ok && listed.result.bots.find((b) => b.id === MAIN)?.unread === 0;
+    }, { timeout: 30_000, every: 300, what: "the chat marked read" });
 
     // Every read and action the agent asked botlingd for, the whole run: the six reads and the actions the device sent.
     expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);

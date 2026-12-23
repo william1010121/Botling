@@ -61,6 +61,28 @@ describe("remote v1 gateway", () => {
     expect(daemon.actions).toEqual([]);
   });
 
+  it("marks a chat read only for a bot the device sees, and never for a device revoked meanwhile", async () => {
+    const { gateway, device, daemon, devices } = setup();
+    expect(await gateway.call(device.id, "chat.markRead", { botId: "nobody" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await gateway.call(device.id, "chat.markRead", { botId: "B1", upTo: "x" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    expect(daemon.marked).toEqual([]);
+    expect(await gateway.call(device.id, "chat.markRead", { botId: "B1" })).toEqual({ ok: true, result: { botId: "B1" } });
+    expect(daemon.marked).toEqual(["B1"]);
+    let open = () => {};
+    daemon.readGate = new Promise<void>((resolve) => { open = resolve; });
+    const late = gateway.call(device.id, "chat.markRead", { botId: "B1" });
+    devices.revoke(device.id);
+    open();
+    expect(await late).toMatchObject({ ok: false, error: { code: "revoked" } });
+    expect(daemon.marked).toEqual(["B1"]);
+  });
+
+  it("marks nothing for a bot outside the device's scope", async () => {
+    const { gateway, device, daemon } = setup({ bots: ["B1"], project: null });
+    expect(await gateway.call(device.id, "chat.markRead", { botId: "B2" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(daemon.marked).toEqual([]);
+  });
+
   it("shows approvals and multi-choice questions as answered elsewhere and refuses them", async () => {
     const { gateway, device, daemon } = setup();
     const read = await gateway.call(device.id, "chat.read", { botId: "B1" });
@@ -166,10 +188,10 @@ describe("remote v1 gateway", () => {
     };
     type List = { bots: Array<{ id: string; workers: Array<{ id: string; status: string }> }>; waiting: unknown[]; cut?: boolean };
     const fits = (list: List) => Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result: list })) <= MAX_D_BYTES;
-    // Finished workers go; every running one and every waiting item stay.
+    // Finished workers go; every running one and every waiting item stay, and the list does not call itself cut.
     const first = resultOf(await ask(20)) as List;
     expect(fits(first)).toBe(true);
-    expect(first.cut).toBe(true);
+    expect(first.cut).toBeUndefined();
     expect(first.bots.map((b) => b.id)).toEqual(daemon.bots_.map((b) => b.id));
     expect(first.bots.map((b) => b.workers.map((w) => w.id))).toEqual(daemon.bots_.map((_, b) => [`r${b}`]));
     expect(first.waiting).toHaveLength(20);
@@ -186,6 +208,21 @@ describe("remote v1 gateway", () => {
     expect(small.cut).toBeUndefined();
     expect(small.bots[0]!.workers.map((w) => w.id)).toEqual([...Array.from({ length: 9 }, (_, w) => `w1-${11 + w}`), "r1", ...Array.from({ length: 20 }, (_, w) => `w1-${20 + w}`)]);
     expect(small.waiting).toHaveLength(1);
+  });
+
+  it("trims the Idle group's finished workers first and keeps the rows' last sentences, without calling the list cut", async () => {
+    // A real host (2026-12-23): 59 bots, 48 idle. Every row lost its second line and the page said the list was cut.
+    const { gateway, device, daemon } = setup();
+    const rows = (b: number) => Array.from({ length: 12 }, (_, w) => ({ id: `w${b}-${w}`, title: "工".repeat(150), status: "completed", head: "claude", startedAt: 1, endedAt: 2, waitingOn: null }));
+    daemon.bots_ = Array.from({ length: 50 }, (_, b) => fakeBot(`B${b}`, `bot ${b}`, { subagentRows: rows(b) } as never));
+    daemon.look_ = { pinned: [], idle: daemon.bots_.slice(2).map((b) => b.id), colors: {} };
+    for (const bot of daemon.bots_) daemon.chats.set(bot.id, [line(`n-${bot.id}`, "done for today")]);
+    const list = resultOf(await gateway.call(device.id, "bots.list", {})) as { bots: Array<{ idle?: boolean; last?: string; workers: unknown[] }>; cut?: boolean };
+    expect(Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(40), ok: true, result: list }))).toBeLessThanOrEqual(MAX_D_BYTES);
+    expect(list.cut).toBeUndefined();
+    expect(list.bots.filter((b) => b.idle).map((b) => b.workers.length)).toEqual(Array(48).fill(3));
+    expect(list.bots.filter((b) => !b.idle).map((b) => b.workers.length)).toEqual([12, 12]);
+    expect(list.bots.filter((b) => b.last === "done for today").length).toBeGreaterThan(0);
   });
 
   it("halves the waiting items when they alone overflow the frame, and keeps every bot", async () => {
