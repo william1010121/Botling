@@ -1,7 +1,9 @@
 import { monitorEventLoopDelay, PerformanceObserver } from "node:perf_hooks";
+import { setSlowPerfLog } from "../core/perf-slow";
 
 /** Timings share the daemon log; only stalls produce records. */
 export function observeLoopTiming(log: (line: string) => void): () => void {
+  const unsetSlow = setSlowPerfLog(log);
   const delay = monitorEventLoopDelay({ resolution: 20 });
   delay.enable();
   const gc = new PerformanceObserver((list) => {
@@ -25,5 +27,5 @@ export function observeLoopTiming(log: (line: string) => void): () => void {
     sinceMs = atMs;
     delay.reset();
   }, 1_000).unref();
-  return () => { clearInterval(timer); gc.disconnect(); delay.disable(); };
+  return () => { unsetSlow(); clearInterval(timer); gc.disconnect(); delay.disable(); };
 }

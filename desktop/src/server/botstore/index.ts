@@ -30,6 +30,7 @@
 //     makes the bot's store failed: `durable()` rejects with it and every later save throws it (2.x throws from the
 //     save itself; here it is the next save, and `durable()`, that report it).
 // One host per server.db (the server process): two hosts on one file would each trust their own cache.
+import { slowPerf } from "../../core/perf-slow";
 import { encodeLine, foldLines, indexEntry, READ_TAIL_BYTES, type SubagentHistory, type SubagentLine } from "../../core/store/subagent-store";
 import { StoreError, type BotStore, type ChatFile, type HeadState } from "../../core/store/bot-store";
 import { HISTORY_LIMIT, isChatRecord, type ChatRecord } from "../../core/store/records";
@@ -446,6 +447,11 @@ export class DbBotStore implements BotStore {
 
   /** Appends the staged lines, writes the index entries that changed, and removes subagents that left the list. */
   commitSubagents(list: unknown[], changedIds?: ReadonlySet<string>): void {
+    const began = performance.now();
+    try { this.saveSubagentIndex(list, changedIds); } finally { slowPerf("subagents.json", began); }
+  }
+
+  private saveSubagentIndex(list: unknown[], changedIds?: ReadonlySet<string>): void {
     if (this.state.failure) throw this.state.failure;
     const index = this.subagentIndex();
     const before = this.subagentOrder();

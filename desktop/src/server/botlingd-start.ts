@@ -271,7 +271,7 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Run
   // R-wire: every link and SSH master ends with botlingd (CS-15: the close waits for each group to be confirmed gone;
   // one that is not is logged, and the next start's supervisors ask the control socket before any new master).
   yield* lifetime.finalize("pluginPoll", "satellite servers", () => { satellitesClosed = true; return satellitesLoaded?.close(); });
-  const engine = new BotlingdEngine(coreEngine, { live, feed: (event) => { void exports.feed(event)?.catch?.(() => undefined); }, serverRun });
+  const engine = new BotlingdEngine(coreEngine, { live, feed: (event) => { void exports.feed(event)?.catch?.(() => undefined); }, componentSaving: (botId) => exports.hurry(botId), serverRun });
   const content = yield* lifetime.acquire("content", Effect.sync(() => new ContentService({
     store, dataDir: paths.dataDir, serverId, onCommitted: (streams: StreamId[]) => hub.committed(streams), audit: (text) => log(`content: ${text}`),
   })), "content", (content) => content.close());

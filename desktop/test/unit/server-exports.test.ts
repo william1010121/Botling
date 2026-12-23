@@ -5,11 +5,14 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Event as ContractEvent } from "../../src/contract";
 import { FileBotStore, type BotStore } from "../../src/core/store/bot-store";
 import { HISTORY_LIMIT, type ChatRecord } from "../../src/core/store/records";
+import { setSlowPerfLog, slowPerf } from "../../src/core/perf-slow";
 import { DbBotStores, readCommittedBot } from "../../src/server/botstore";
+import { BotlingdEngine } from "../../src/server/botlingd-engine";
+import type { TurnEngine } from "../../src/server/effects";
 import { BotExports, botExportCallbacks, EXPORT_FILES, type ExportResult } from "../../src/server/exports";
 import type { Clock, TimerHandle } from "../../src/server/live/clock";
 import { openServerStore, type ServerStore } from "../../src/server/store";
@@ -410,6 +413,133 @@ describe("when exports are written", () => {
     clock.advance(500);
     expect(JSON.parse(readFileSync(join(dir2, "chat.json"), "utf8"))).toEqual([line(1), line(2)]);
   });
+});
+
+describe("while a turn runs", () => {
+  const started = (turnId: string, head = "claude") => ({ type: "turn.started", botId: "bot-1", turnId, messageId: uuid(2), head }) as ContractEvent;
+  const finished = (turnId: string) => ({ type: "turn.finished", botId: "bot-1", turnId, messageId: uuid(2), status: "done", text: "" }) as ContractEvent;
+  const texts = (dir: string) => (JSON.parse(readFileSync(join(dir, "chat.json"), "utf8")) as ChatRecord[]).length;
+
+  /** A turn under way whose first line is already exported (in the short window). */
+  async function midTurn() {
+    const dir = temp("botling-exports-turn-"), store = stores.open("bot-1", dir);
+    expect(exports.feed(started("t-1"))).toBeNull();
+    const save = async (n: number) => { store.saveMessages(Array.from({ length: n }, (_, i) => line(i + 1))); await stores.durable(); };
+    await save(1);
+    clock.advance(500);
+    expect(texts(dir)).toBe(1);
+    return { dir, save };
+  }
+
+  it("the turn's first commit keeps the short window; later ones join a 5 s window", async () => {
+    const { dir, save } = await midTurn();
+    await save(2);
+    clock.advance(4_000);
+    await save(3);
+    clock.advance(999);
+    expect(texts(dir)).toBe(1);
+    clock.advance(1);
+    expect(texts(dir)).toBe(3);
+    expect(results).toHaveLength(2);
+  });
+
+  it("the turn's end writes the last content at once, and the next window is short again", async () => {
+    const { dir, save } = await midTurn();
+    await save(2);
+    await exports.feed(finished("t-1"));
+    expect(texts(dir)).toBe(2);
+    expect(clock.pending).toBe(0);
+    await save(3);
+    clock.advance(500);
+    expect(texts(dir)).toBe(3);
+  });
+
+  it("the turn's end writes a second head's store too", async () => {
+    const partner = join(temp("botling-exports-turn-"), "partner-codex");
+    const store = stores.open("bot-1/partner-codex", partner);
+    exports.feed(started("t-1", "codex"));
+    store.saveMessages([line(1)]);
+    await stores.durable();
+    clock.advance(500);
+    expect(existsSync(join(partner, "chat.json"))).toBe(false); // mid-turn: the long window
+    await exports.feed(finished("t-1"));
+    await vi.waitFor(() => expect(texts(partner)).toBe(1));
+  });
+
+  it("a turn that ended unheard is replaced by the head's next one", async () => {
+    const { dir, save } = await midTurn();
+    exports.feed(started("t-2"));
+    await exports.feed(finished("t-2"));
+    await save(2);
+    clock.advance(500);
+    expect(texts(dir)).toBe(2);
+  });
+
+  it("another head's turn still running keeps the long window", async () => {
+    const { dir, save } = await midTurn();
+    exports.feed(started("t-2", "codex"));
+    await exports.feed(finished("t-2"));
+    await save(2);
+    clock.advance(500);
+    expect(texts(dir)).toBe(1);
+  });
+
+  it("a component's saved data is written in the short window, also when a long one is already waiting", async () => {
+    const { dir, save } = await midTurn();
+    const saving: string[] = [];
+    const engine = new BotlingdEngine({ run: async () => null } as unknown as TurnEngine, { componentSaving: (botId) => { saving.push(botId); exports.hurry(botId); } });
+    await save(2);
+    await engine.run({ type: "component.save", botId: "bot-1", messageId: uuid(2), index: 0, data: "{}" });
+    expect(saving).toEqual(["bot-1"]);
+    clock.advance(500);
+    expect(texts(dir)).toBe(2);
+    await save(3); // the save's own commit
+    clock.advance(500);
+    expect(texts(dir)).toBe(3);
+  });
+
+  it("close writes what waits in a long window", async () => {
+    const { dir, save } = await midTurn();
+    await save(2);
+    exports.close();
+    expect(texts(dir)).toBe(2);
+  });
+
+  it("a mid-turn export that failed is written at the turn's end", async () => {
+    const { dir, save } = await midTurn();
+    rmSync(dir, { recursive: true });
+    writeFileSync(dir, "a file where the folder should be");
+    await save(2);
+    clock.advance(5_000);
+    expect(errors).toHaveLength(1);
+    rmSync(dir);
+    await exports.feed(finished("t-1"));
+    expect(texts(dir)).toBe(2);
+  });
+
+  it("close tries an export that failed again, with no timer waiting", async () => {
+    const { dir, save } = await midTurn();
+    rmSync(dir, { recursive: true });
+    writeFileSync(dir, "a file where the folder should be");
+    await save(2);
+    clock.advance(5_000);
+    expect(errors).toHaveLength(1);
+    expect(clock.pending).toBe(0);
+    rmSync(dir);
+    exports.close();
+    expect(texts(dir)).toBe(2);
+  });
+});
+
+it("a job over 50 ms writes one perf line; a faster one, or no log, writes none", () => {
+  const lines: string[] = [];
+  const unset = setSlowPerfLog((text) => lines.push(text));
+  slowPerf("export", performance.now() - 10);
+  slowPerf("export", performance.now() - 80, { botId: "bot-1" });
+  unset();
+  slowPerf("export", performance.now() - 80);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatch(/^perf slow \{"what":"export","durationMs":\d+,"botId":"bot-1","atMs":[\d.]+\}$/);
 });
 
 describe("at start: stale exports are rewritten", () => {

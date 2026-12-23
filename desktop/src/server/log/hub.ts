@@ -11,6 +11,7 @@
 //   and the next goes after `ack`; a reader at the head gets new entries pushed until the window is full (§10.4).
 //   Batches are also cut to fit one frame. The owner never waits on a reader: `send` must not block.
 // - Every frame is read from committed state (a reader connection), so nothing uncommitted ever leaves.
+import { slowPerf } from "../../core/perf-slow";
 import { BATCH_ENTRIES_LIMIT, type Cursor, type Entry, type Message, type MessageOf, type StreamId } from "../../protocol";
 import { FRAME_LIMIT } from "../../protocol/frame";
 import type { Command, Db } from "../store";
@@ -177,6 +178,7 @@ export class LogReader {
     this.emit(snap.frame);
     this.follow(stream, snap.row.logId, snap.row.head);
     const total = performance.now() - began;
+    slowPerf("snap", began, { stream: stream.slice(0, 48) });
     if (total >= 100) this.hub.log?.(`timing: snap of ${stream.slice(0, 48)}: read ${Math.round(read)} ms, send and follow ${Math.round(total - read)} ms, all ${Math.round(total)} ms`);
   }
 

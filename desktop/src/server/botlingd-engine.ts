@@ -1,6 +1,6 @@
 // The engine as botlingd hands it to the intent runtime (M1 step 9): the 2.x core (CoreEngine) with two things added
 // on its way to the event tap.
-// - Every contract event also goes to the exports (BotExports.feed: a turn's end exports the bot's files at once).
+// - Every contract event also goes to the exports (BotExports.feed: while a turn runs the bot's files are written less often, at its end at once).
 // - At each step boundary of a running turn (a `turn.steps` with more steps than before: a tool call or card started),
 //   a `message.updated` of the reply line with the text so far goes into the log first (step 11's need 5): the live
 //   segment is closed at that boundary, so a window that attaches later sees the earlier segments' text in the line
@@ -20,6 +20,8 @@ interface RunningLine {
 export interface BotlingdEngineOptions {
   /** Each contract event, as it goes to the tap (BotExports.feed). */
   feed?: (event: ContractEvent) => void;
+  /** A component is about to save its data into a line of bot `botId` (BotExports.hurry). */
+  componentSaving?: (botId: string) => void;
   /** The live channel the tap feeds (the text so far of a running turn). */
   live?: LiveChannel | null;
   /** Commands botlingd answers itself (the satellite registry, R04): a promise, or undefined to let the core answer. */
@@ -58,7 +60,10 @@ export class BotlingdEngine implements TurnEngine {
   discardTurn(botId: string, turnId: string): void { this.inner.discardTurn(botId, turnId); }
   removeBot(botId: string): Promise<void> { return this.inner.removeBot(botId); }
   isReadOnlyPluginCall(name: string, method: string): boolean { return this.inner.isReadOnlyPluginCall?.(name, method) === true; }
-  run(cmd: Command): Promise<unknown> { return this.options.serverRun?.(cmd) ?? this.inner.run(cmd); }
+  run(cmd: Command): Promise<unknown> {
+    if (cmd.type === "component.save") this.options.componentSaving?.(cmd.botId);
+    return this.options.serverRun?.(cmd) ?? this.inner.run(cmd);
+  }
 
   /** What goes into the log before `event` (a step boundary's line update), if anything. */
   private before(event: ContractEvent): ContractEvent | null {

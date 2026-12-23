@@ -17,6 +17,7 @@
 // (TxScope.onEnter), which the tap submits itself when nothing else runs. So entries keep the order the engine
 // emitted them in, whichever path they take. Each event is written in its own savepoint: one the log refuses (it does
 // not validate) is logged and skipped, never failing the command it rode in.
+import { slowPerf } from "../../core/perf-slow";
 import { randomUUID } from "node:crypto";
 import { Slowest } from "../../core/phase-marks";
 import type { Event as ContractEvent } from "../../contract";
@@ -249,6 +250,7 @@ export class EventTap {
       slowest.add(`${event.type} ${botOfEvent(event) ?? "server"}`, ms);
     }
     const total = performance.now() - began;
+    slowPerf("tap-flush", began, { events: taken.length });
     if (total >= 100 && this.options.log) {
       const types = [...byType].sort((a, b) => b[1].ms - a[1].ms).slice(0, 5).map(([type, entry]) => `${type} ${entry.n}x ${Math.round(entry.ms)}`).join(", ");
       this.options.log(`timing: event tap flush: ${taken.length} events, entries ${Math.round(writeMs)} ms, summary and push hooks ${Math.round(hookMs)} ms, all ${Math.round(total)} ms`);

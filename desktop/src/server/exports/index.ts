@@ -8,8 +8,12 @@
 //   - after a commit that touched the bot (`committed`, wired to `DbBotStores`' `onCommitted`): debounced. The first
 //     commit starts a `debounceMs` (500 ms) timer and later commits join it, so a busy turn exports at most twice a
 //     second and the last commit is never more than `debounceMs` behind on disk;
+//   - while a turn of the bot runs (`feed` with `turn.started`), the window is `turnDebounceMs` (5 s): rewriting a
+//     multi-MB chat.json takes about 100 ms of the main thread. `hurry` keeps the next window short (the turn's first
+//     commit, a component's saved data, which the bot is told to read from chat.json);
 //   - at turn end (`turnEnded`, or `feed` with the core's `turn.finished`): at once, after the bot's writes in flight
 //     have committed;
+//   - at `close`: what waits for a timer, and what failed last time;
 //   - at start (`start`): every export whose file differs from server.db (missing, older, or edited by hand) is
 //     rewritten.
 // A file is rewritten only when its content changed since this exporter last wrote or checked it.
@@ -27,6 +31,7 @@ import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { Event as ContractEvent } from "../../contract";
 import { replaceFile } from "../../core/durable/atomic";
+import { slowPerf } from "../../core/perf-slow";
 import { readJSON, type ChatFile } from "../../core/store/bot-store";
 import { HISTORY_LIMIT } from "../../core/store/records";
 import { INDEX_FORMAT, indexEntry } from "../../core/store/subagent-store";
@@ -39,12 +44,15 @@ export const EXPORT_FILES = ["chat.json", "pins.json", "subagents.json", "specs.
 export type ExportFile = (typeof EXPORT_FILES)[number];
 
 export const EXPORT_DEBOUNCE_MS = 500;
+export const EXPORT_TURN_DEBOUNCE_MS = 5_000;
 
 export interface BotExportsOptions {
   /** A read connection to server.db (opened once, closed by `close`). */
   openReader(): Db;
   clock?: Clock;
   debounceMs?: number;
+  /** The window while a turn of the bot runs. */
+  turnDebounceMs?: number;
   /** Resolves once bot `botId`'s writes submitted so far have committed (`DbBotStores.settled`). */
   settled?: (botId: string) => Promise<void>;
   /** An export that failed (the next commit or turn end tries again). */
@@ -80,6 +88,10 @@ function writeDerivedAtomic(file: string, text: string): void {
 interface BotEntry {
   directory: string;
   timer?: TimerHandle;
+  /** When `timer` fires (the clock's ms). */
+  due?: number;
+  /** The last export threw: `close` tries once more. */
+  failed?: boolean;
   /** file → SHA-256 digest of the canonical payload on disk (64 B instead of holding a multi-MB chat string in heap). */
   readonly written: Map<ExportFile, string>;
   /** Files whose committed DB rows changed since their last successful export (CS-19: untouched files are skipped). */
@@ -99,12 +111,18 @@ export class BotExports {
   private readonly retired = new Set<string>();
   private readonly clock: Clock;
   private readonly debounceMs: number;
+  private readonly turnDebounceMs: number;
+  /** Running turns: botId → head → turnId (one a head, so a turn that ended unheard is replaced by the next). */
+  private readonly turns = new Map<string, Map<string, string>>();
+  /** Bots whose next window is the short one even though a turn runs. */
+  private readonly hurried = new Set<string>();
   private reader?: Db;
   private closed = false;
 
   constructor(private readonly options: BotExportsOptions) {
     this.clock = options.clock ?? systemClock;
     this.debounceMs = options.debounceMs ?? EXPORT_DEBOUNCE_MS;
+    this.turnDebounceMs = options.turnDebounceMs ?? EXPORT_TURN_DEBOUNCE_MS;
   }
 
   private entry(botId: string, directory?: string): BotEntry | undefined {
@@ -124,13 +142,33 @@ export class BotExports {
     const timer = this.bots.get(botId)?.timer;
     if (timer) this.clock.clearTimeout(timer);
     this.bots.delete(botId);
+    this.turns.delete(botId);
+    this.hurried.delete(botId);
     this.retired.add(botId);
   }
 
   /** Whether an export of `botId` is waiting for its debounce timer. */
   pending(botId: string): boolean { return !!this.bots.get(botId)?.timer; }
 
-  /** A commit touched bot `botId` (kept in `directory`): export within `debounceMs`. `part` narrows which file changed (null: non-exported part). */
+  /** The next commit of bot `botId` exports within `debounceMs`, turn or no turn; so does one already waiting. */
+  hurry(botId: string): void {
+    if (this.closed || this.retired.has(botId)) return;
+    this.hurried.add(botId);
+    const entry = this.bots.get(botId);
+    if (!entry?.timer || entry.due! <= this.clock.now() + this.debounceMs) return;
+    this.clock.clearTimeout(entry.timer);
+    this.schedule(botId, entry, this.debounceMs);
+  }
+
+  private schedule(botId: string, entry: BotEntry, delayMs: number): void {
+    entry.due = this.clock.now() + delayMs;
+    entry.timer = this.clock.setTimeout(() => {
+      entry.timer = undefined;
+      this.tryExport(botId, true);
+    }, delayMs);
+  }
+
+  /** A commit touched bot `botId` (kept in `directory`): export within `debounceMs` (`turnDebounceMs` mid-turn). `part` narrows which file changed (null: non-exported part). */
   committed(botId: string, directory: string, part?: CommittedPart): void {
     if (this.closed) return;
     const entry = this.entry(botId, directory);
@@ -142,10 +180,9 @@ export class BotExports {
       if (part !== null) entry.dirty.add(part);
     }
     if (entry.timer) return; // joins the export already scheduled
-    entry.timer = this.clock.setTimeout(() => {
-      entry.timer = undefined;
-      this.tryExport(botId, true);
-    }, this.debounceMs);
+    // A second head's store is "<botId>/partner-<engine>": its turns are the bot's.
+    const short = this.hurried.delete(botId) || !this.turns.has(botId.split("/")[0]!);
+    this.schedule(botId, entry, short ? this.debounceMs : this.turnDebounceMs);
   }
 
   /** A turn of bot `botId` ended: export at once, once its writes in flight committed. */
@@ -160,9 +197,22 @@ export class BotExports {
     return this.tryExport(botId, entry.tracked);
   }
 
-  /** The core's contract events: `turn.finished` is a turn end. Returns the export it started, if any. */
+  /** The core's contract events: a turn's start and end. Returns the export of the bot's store it started, if any. */
   feed(event: ContractEvent): Promise<ExportResult | null> | null {
-    return event.type === "turn.finished" ? this.turnEnded(event.botId) : null;
+    if (event.type === "turn.started") {
+      const heads = this.turns.get(event.botId) ?? new Map<string, string>();
+      this.turns.set(event.botId, heads.set(event.head ?? "", event.turnId));
+      this.hurry(event.botId); // the line that started the turn
+      return null;
+    }
+    if (event.type !== "turn.finished") return null;
+    const heads = this.turns.get(event.botId);
+    for (const [head, turnId] of heads ?? []) if (turnId === event.turnId) heads!.delete(head);
+    if (heads && !heads.size) this.turns.delete(event.botId);
+    const partners = [...this.bots.keys()].filter((key) => key.startsWith(`${event.botId}/`));
+    const result = this.turnEnded(event.botId);
+    for (const key of partners) void this.turnEnded(key);
+    return result;
   }
 
   /** At start: compares every bot's exports with server.db and rewrites those that differ. */
@@ -187,6 +237,8 @@ export class BotExports {
     const files: ExportFile[] = dirtyOnly ? EXPORT_FILES.filter((file) => entry.dirty.has(file)) : [...EXPORT_FILES];
     const written: ExportFile[] = [];
     if (files.length) {
+      const began = performance.now();
+      entry.failed = true; // until every file went through (a throw on the way leaves it set)
       const committed = readCommittedBot(this.reader ??= this.options.openReader(), botId, new Set(files));
       let failure: unknown;
       for (const file of files) {
@@ -198,7 +250,9 @@ export class BotExports {
           failure ??= error;
         }
       }
+      slowPerf("export", began, { botId, files: files.join(","), written: written.join(",") });
       if (failure) throw failure;
+      entry.failed = false;
     }
     const result = { botId, written };
     try { this.options.onExported?.(result); } catch { /* an observer never fails an export */ }
@@ -209,10 +263,12 @@ export class BotExports {
     try { return this.exportNow(botId, undefined, dirtyOnly); } catch (error) { this.options.onError?.(botId, error); return null; }
   }
 
-  /** Writes the exports still waiting for their timer, then closes the read connection. */
+  /** Writes the exports still waiting for their timer or that failed last, then closes the read connection. */
   close(): void {
     if (this.closed) return;
-    for (const [botId, entry] of this.bots) if (entry.timer) this.tryExport(botId, entry.tracked);
+    for (const [botId, entry] of this.bots) if (entry.timer || entry.failed) {
+      this.tryExport(botId, entry.tracked);
+    }
     this.closed = true;
     this.reader?.close();
     this.reader = undefined;

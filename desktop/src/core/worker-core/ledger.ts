@@ -4,6 +4,7 @@
 // which implement the same `WorkerStore`.
 import { readFileSync, statSync } from "node:fs";
 import { writeFileAtomic } from "../durable/atomic";
+import { slowPerf } from "../perf-slow";
 import type { Engine } from "../heads";
 import { readWorkerOwner, type ProcessIdentity, type WorkerOwner } from "../agent/workers";
 import type { RunStatus } from "./classify";
@@ -178,7 +179,9 @@ export class WorkerLedger implements WorkerStore {
   }
 
   save(records: readonly WorkerLedgerRecord[]): void {
+    const began = performance.now();
     const file: LedgerFile = { version: 3, imported: this.imported, records: trimRecords(records) };
     writeFileAtomic(this.file, JSON.stringify(file));
+    slowPerf("worker-ledger.json", began);
   }
 }

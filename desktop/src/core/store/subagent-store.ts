@@ -11,6 +11,7 @@ import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, 
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { writeFileAtomic } from "../durable/atomic";
+import { slowPerf } from "../perf-slow";
 import { readLegacyRows, type LegacyRow } from "./legacy-history";
 import type { StepRecord } from "./records";
 
@@ -250,6 +251,7 @@ export class SubagentStore {
     if (!this.loaded) { try { this.load(); } catch { /* reported below */ } }
     if (this.broken) throw this.broken;
     this.flush();
+    const began = performance.now();
     const ids = new Set<string>();
     for (const record of list) {
       const id = String(record.id);
@@ -261,6 +263,7 @@ export class SubagentStore {
     if (text !== this.lastIndex) { writeFileAtomic(this.file, text); this.lastIndex = text; }
     for (const id of this.known) if (!ids.has(id)) { try { rmSync(this.pathFor(id), { force: true }); } catch { /* an orphan only */ } }
     this.known = ids;
+    slowPerf("subagents.json", began);
   }
 
   private encode(list?: readonly Record<string, unknown>[]): string {

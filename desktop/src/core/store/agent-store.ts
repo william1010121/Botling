@@ -8,6 +8,7 @@
 import { existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../durable/atomic";
+import { slowPerf } from "../perf-slow";
 import { readJSON } from "./bot-store";
 import { INDEX_FORMAT } from "./subagent-store";
 import { readHeads, type Engine } from "../heads";
@@ -71,7 +72,13 @@ export class AgentStore {
   save(file: AgentsFile): void {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.latest = null;
+    this.write(file);
+  }
+
+  private write(file: AgentsFile): void {
+    const began = performance.now();
     writeFileAtomic(this.file, JSON.stringify(persisted(file)));
+    slowPerf("agents.json", began);
   }
 
   saveSoon(file: () => AgentsFile): void {
@@ -82,7 +89,7 @@ export class AgentStore {
       const take = this.latest;
       this.latest = null;
       if (!take) return;
-      try { writeFileAtomic(this.file, JSON.stringify(persisted(take()))); } catch (error) { this.log(`agents.json save failed: ${(error as Error).message}`); }
+      try { this.write(take()); } catch (error) { this.log(`agents.json save failed: ${(error as Error).message}`); }
     }, PROGRESS_SAVE_MS);
     this.timer.unref?.();
   }
@@ -91,7 +98,7 @@ export class AgentStore {
     const take = this.latest;
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.latest = null;
-    if (take) writeFileAtomic(this.file, JSON.stringify(persisted(take())));
+    if (take) this.write(take());
   }
 }
 

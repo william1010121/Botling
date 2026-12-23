@@ -2,6 +2,7 @@ import { htmlDataPath, htmlDraftDataPath, htmlRenderAnswer, readHtmlRender } fro
 // M7-S67: `CoreCommands` cut out of `Core` (core/server.ts). The command switch: `handle` (one case per contract command), `snapshot`, the
 // settings view and `changeSetting`, and the two fields they own (`shownChat`, `snapshotHeld`). What it borrows from `Core` is the narrow
 // `CommandsHost` below, used as `host.<member>` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
+import { slowPerf } from "../perf-slow";
 import { ChatSearch } from "../chat-search";
 import type { ChatRecord } from "../store/records";
 import type { Core } from "../server";
@@ -407,6 +408,13 @@ export class CoreCommands {
    * (the stamp starts with the epoch) and the same library stamp, the one that makes `components.updated` fire.
    */
   snapshot(botId?: string, haveComponents?: string, botsOnly?: boolean): ResultOf<"chat.snapshot"> {
+    const began = performance.now();
+    const snapshot = this.assembleSnapshot(botId, haveComponents, botsOnly);
+    slowPerf("snapshot", began, { bots: snapshot.bots.length });
+    return snapshot;
+  }
+
+  private assembleSnapshot(botId?: string, haveComponents?: string, botsOnly?: boolean): ResultOf<"chat.snapshot"> {
     const componentsStamp = `${this.host.epoch}:${this.host.components.library.stamp}`;
     const unchanged = haveComponents === componentsStamp;
     const views = this.host.order.map((id) => this.host.botView(this.host.bots.get(id)!));
