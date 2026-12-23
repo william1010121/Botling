@@ -36,12 +36,8 @@ const EXPECTED_START: string[] = [
   "log core",
   "log recovery",
   // M7-09a (9d2c2160): the first read of the installed plugins keeps each plugin's web part as a content bundle, which
-  // creates the folder. The summary rows (and their log line between) went with stage 3b-3a (a3b968bbb), so the folder now
-  // appears in the same step as the core's own folders; the plugin rows (startContent) still come after it, so every row
-  // names a bundle that is already kept.
-  "files +children.json +plugin-bundles +plugin-data",
-  "log core",
-  "interval 60000",
+  // creates the folder. Content recovery still comes before the socket listens; the plugin rows' first sync (which keeps
+  // the bundles) and the 2.x exports moved after it (botlingd-after-listen.ts), so their lines are at the end.
   "log content recovery",
   // The own table's poll (feeds.start in startSessions), then the token file, then the one Unix socket: a single-machine
   // server has no TCP listener, listen file, peer cache or cluster keys any more (stage 3b-3a).
@@ -56,6 +52,10 @@ const EXPECTED_START: string[] = [
   // memory-sentinel.ts: the memory look every 10 s, started last so nothing before it is moved.
   "interval 10000",
   "log started",
+  // startContent: run in place here (no `deferAfterListen`), held until the window's first view in the app.
+  "files +children.json +plugin-bundles +plugin-data",
+  "log core",
+  "interval 60000",
 ];
 /** What stop did, in order. */
 const EXPECTED_STOP: string[] = [

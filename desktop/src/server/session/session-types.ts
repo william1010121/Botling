@@ -34,6 +34,8 @@ export interface SessionHost {
   minFeVersion: string;
   /** A `chat.snapshot` answer to a local front end has left this process (start-up work waits for the first one). */
   viewSent?(): void;
+  /** Resolves when the `plugin:` rows have had their first sync (held at start-up; asking releases it). */
+  pluginRows?(): Promise<void>;
   /** The local token as it is now (§6.1). */
   token(): string;
   hub: LogHub;

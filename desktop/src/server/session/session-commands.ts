@@ -71,6 +71,14 @@ export class SessionCommands {
     void this.cancel(message, true);
   }
 
+  /**
+   * A plugin command reads grants from the `plugin:` rows, stale after an update until the first sync: it waits for that
+   * sync. `plugins.web` (the window's own first read) does not; the rows' change reaches it as an event.
+   */
+  private async pluginRowsFor(type: string): Promise<void> {
+    if (type.startsWith("plugins.") && type !== "plugins.web") await this.host.pluginRows?.();
+  }
+
   async cmd(body: CmdBody): Promise<void> {
     if (this.state === "closed") return;
     // F5 (R01 review): a `peer` command is never a `cmd`; refused by name here, never left to the default branch below
@@ -79,6 +87,7 @@ export class SessionCommands {
     const stated = this.cmdScope(body);
     if (!("scope" in stated)) { this.bye(stated.reason, stated.detail); return; }
     const { scope } = stated;
+    await this.pluginRowsFor(body.cmd.type);
     const reply = (message: Message) => { this.send(message, body.cmd.type); };
     const route = routeOf(body.cmd.type).kind;
     try {
@@ -127,6 +136,7 @@ export class SessionCommands {
       return;
     }
     if (cmd.type === "slot.result") { await this.slotResult(message.req, cmd.slot); return; }
+    await this.pluginRowsFor(cmd.type);
     if (routeOf(cmd.type).kind === "peer") { await this.peerReq(message.req, cmd); return; }
     if (cmd.type === "chat.search") this.stopSearchesOnClose(cmd.key);
     const timing = { started: performance.now(), traceId: "switchTrace" in cmd ? cmd.switchTrace : undefined };

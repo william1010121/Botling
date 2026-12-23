@@ -107,6 +107,20 @@ describe("botlingd with held start-up work", () => {
     await until(() => pluginRows() > 0, { what: "plugin rows" });
   });
 
+  it("a front end's plugin command runs the held sync before it is answered", async () => {
+    const { daemon, pluginRows } = await start();
+    const link = await FeLink.open({
+      storage: new MemoryFeStorage(), dial: unixDial({ path: daemon.paths.socket }), deviceId: "desktop",
+      feVersion: MIN_FE_VERSION, clock: systemClock, token: daemon.token,
+    });
+    cleanups.push(() => link.close());
+    link.start();
+    await until(() => link.status.attached, { what: "attach" });
+    expect(pluginRows()).toBe(0);
+    await link.request({ type: "plugins.list" });
+    expect(pluginRows()).toBeGreaterThan(0);
+  });
+
   it("a plugin admin request runs the held sync before it answers", async () => {
     const { daemon } = await start();
     const admin = await AdminClient.connect(daemon.paths.socket, daemon.token);

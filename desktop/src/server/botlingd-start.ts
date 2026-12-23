@@ -421,6 +421,7 @@ export function startSessions(s: ContentInput): SessionStage {
     // Satellite mode: peer hellos with `peer.token` and the peer request dispatcher. A primary has none and refuses both.
     satellite,
     viewSent: () => afterListen.viewSent(),
+    pluginRows: () => afterListen.now(),
   };
   const server = new SessionServer(paths.socket, sessionHost, options.session);
   feeds.start();
