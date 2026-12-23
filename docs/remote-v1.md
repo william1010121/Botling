@@ -17,7 +17,7 @@ phone / 2nd computer ──wss──▶ user's relay ◀──wss── host age
   its local socket as an ordinary local front end with device id `remote-v1`, and connects **out** to the relay. It
   opens no port.
 - **Relay** (`relay/src`, built to `out/relay/main.cjs`): forwards opaque frames between a host and its paired
-  devices, and serves the page's six static files. It knows no bots and no commands.
+  devices, and serves the page's eight static files. It knows no bots and no commands.
 - **Page** (`desktop/web-remote`, built to `out/web-remote/`): the bot list (home) or one bot's chat, no tab bar;
   one host button (name, state, ▾) whose menu lists the hosts (state, bots, waiting count, removal) and adds one
   by a pasted pairing link; on wide screens the bot list sits left of the chat. Look: the 2026-12-16 redesign,
@@ -31,7 +31,7 @@ for a later phase. The user has since chosen **a self-owned relay** for this pha
 | | `remote-server-ssh.md` (SSH-managed remote) | Remote v1 |
 |---|---|---|
 | Who connects | the desktop app, over SSH | a paired phone/browser, over the user's relay |
-| What it reaches | the full front-end protocol | 9 whitelisted ops (below), nothing else |
+| What it reaches | the full front-end protocol | the whitelisted ops below, nothing else |
 | Relay | none | user-run `relay/src`, room allowlist, no default address |
 | botlingd | unchanged | unchanged (the agent is just another local front end) |
 | Old `wss://relay.driseam.com/ws` (`docs/mobile-relay.md`) | not used | **not used, never a default**; the agent needs an explicit `--relay` |
@@ -50,14 +50,15 @@ The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the g
 | `bots.list` | bots in the device's scope: name, state, progress, pinned, `idle` and `rank` (the desktop's Idle group and the order within it or within Pinned; settings `pinnedBots`/`idleBots`, ids compared case-insensitively; Main bot, Maintainer and sub bots are never idle), colour (the one the desktop settled, same shape only), Maintainer, last activity; workers (every running one, then the newest finished, ≤ 30) with engine and, for the 12 newest running, the last step (≤ 200 chars); waiting items with, when answerable here, the question (its last paragraph, ≤ 400 chars) and options (≤ 200-char labels) or a single-choice group | no folders, no paths; read with `chat.snapshot`, `waiting.list`, `settings.get` (pins, the Idle group and colours only are copied), `subagent.view` (running workers' last steps) and `chat.open` (the lines of new waiting questions, ≤ 12 bots a list, cached per question, never followed; `replied: true` on an item when the user's own words in that chat are newer than the question (not a plugin's, queued or failed words), read again only when the bot's last activity moved and at most once per 10 s, absent when not known; and for `last`, an idle bot's last sentence as plain words, ≤ 80 chars, ≤ 12 bots read a list, newest first, read again only when the bot's last activity moved, only bots in scope); an approval, an action choice, a multi-select or a too large group is `answerable: false`; fitted to one frame by its serialized size: the `last` sentences go first (without marking the list cut), then finished workers (newest 10, 3, 0 kept), then options' details, then the question and options of waiting items after the first ones (halving), then running workers, then waiting items (halved), then the last bots; marked `cut` and said under the bot list |
 | `chat.read` | the last ≤ 80 lines of one bot | trimmed to fit one frame (≤ 192 KiB serialized); `running.since`: when the reply under way began |
 | `render.get` | one chart (html_render) a line of that bot's chat names | only an id a line among the last 80 names (`renders`), read through botlingd's `chat.htmlRender` by that line; over one frame `too_large`; device re-checked after the reads |
+| `file.read` | a piece (≤ 128 KiB) of a file a bot's own line links | the device names bot, line and link hash, never a path; see "Files a bot linked" |
 | `chat.send` | send text (≤ 8000 chars) | journaled by `(device, key)` |
 | `chat.choose` | pick one ordinary choice | not approvals, not action choices; once per line |
 | `chat.answer` | answer a single-choice question group (`picks`: an option's index or `{other}`, the user's own words ≤ 1000 chars, per question), or an ordinary choice in words (`text` ≤ 8000 chars, recorded as that question's answer) | exactly one of `picks`/`text`; never an approval or an action choice; multi-select → "answer elsewhere"; once per line, the same lock as `chat.choose` |
 | `turn.stop` | stop one reply of a bot in scope: `{botId, turnId, key}` | only while that turn is the one running (else `finished`); botlingd refuses an ended turn as well, so an old tap never stops a newer reply; journaled by `(device, key)` |
 | `receipt` | result of an earlier action by its key | `done` / `pending` / `failed` / `unknown` |
 
-Anything else (`turn.start`, `component.approve`, `shell.*`, `shell.done`, install, settings, plugins, raw RPC, files)
-is refused before parsing. Approvals and sensitive cards show as "answer on the computer". No approve right is added.
+Anything else (`turn.start`, `component.approve`, `shell.*`, `shell.done`, install, settings, plugins, raw RPC, any
+other file) is refused before parsing. Approvals and sensitive cards show as "answer on the computer". No approve right is added.
 
 `turn.stop` stops the bot's current reply only, as the desktop's Stop button does. App workers in their own process
 (Claude) keep running; a native subagent inside the reply stops with it. Codex's and Antigravity's workers run inside
@@ -134,6 +135,9 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
 
 ### Threat model and limits of v1
 
+- **Linked files can be read.** Whoever holds an unlocked paired phone, or controls the relay (or its TLS proxy), can
+  read the files bots linked in the chats in that device's scope (see "Files a bot linked"). The relay sees their bytes
+  in clear, and with a copied token can ask for them itself.
 - **The relay sees everything in clear.** TLS (`wss://`) ends at the relay (or at its TLS proxy), and there is no
   end-to-end layer in v1, so whoever runs the relay or the proxy, or can read its memory, sees: the room key a host
   opens its room with (which is the room's credential), every device's **raw access token** at `join` (the relay
@@ -174,7 +178,7 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
 ## Pictures from the phone (features 3)
 
 The composer's `+` (the photo library or the camera, through a file input) and paste add up to 4 pictures to a message;
-the text may then be empty. Only pictures: no other files, no viewing of host files, no new right to approve.
+the text may then be empty. Only pictures: no other files, no new right to approve.
 
 ### Protocol
 
@@ -239,6 +243,61 @@ relay, headless Chrome at 390×844; a 1099 KiB photo shrunk to 293 KiB in about 
 A reply's running text on the bad network arrived median/p95 542–557/688–690 ms without an upload and 555–565/704–710 ms
 during one; no connection was opened again because of an upload.
 
+## Files a bot linked (`file.read`)
+
+A link or picture in a bot's reply to a file on the host (`file://` or an absolute path) can be previewed and
+downloaded on the phone: PDF (`pdf`), video (`mp4`, `m4v`, `mov`, `webm`), picture (`png`, `jpg`, `gif`, `webp`), and
+`svg`/`heic` as a download only (never shown). Every other link stays its name. The host says `files: true` in `ready`;
+with an older agent the links stay names.
+
+**What may be read** (`desktop/src/remote/files.ts`): the device names `{botId, messageId, link}`, `link` being the hash
+of the link as written (`file-links.ts`, which both sides use); the path comes from that line's text on the host.
+All of these hold, or nothing is given:
+
+- the bot is in the device's scope, the device is not revoked (read again on every piece), the line is one of the last
+  80 `chat.read` would show and is the **bot's own** (not the user's, not a relay note or notice: a device can write a
+  user line itself, and a relayed line is another bot's or a worker's text), and the link is outside code;
+- the real path (every symlink followed, `/System/Volumes/Data` folded) is a regular file, and neither it nor the path
+  as written is on the desktop's protected list (`server/content/files.ts`: keys, keychains, `.ssh`, browser profiles,
+  botlingd's data folder except `imported/`);
+- the real file's extension is one above **and** its first bytes are that type's;
+- it is at most 100 MB.
+
+The answer is `{name, kind, type, size, version, offset, data}`; `length: 0` asks only what the file is. `version`
+(device, inode, size and time, hashed) is sent with every later piece: a file changed meanwhile answers `changed` and
+nothing is mixed. One read per device at a time (`busy`). The relay's protocol is unchanged.
+
+**On the phone** (`web-remote/src/files.ts`): a chip (type, the link's words, size once known); a picture is read by
+itself when it comes near (up to 6 MB); a PDF or video only on a tap. One piece is asked at a time, of one file, at
+least 90 ms apart and sized to take about a second (8–128 KiB), so chat traffic waits for at most one piece; a lost
+connection goes on from the last piece. The full screen preview closes by its button, Escape, the system's back (its own
+history entry) or a Home Screen app's edge swipe, which leaves the chat open. Download is the system's share sheet on a
+touch device (Save to Files, Photos), else a download link. Bytes are held in memory only while shown (the preview's
+until it closes, an inline picture's until the chat is left), never written to the offline store. Offline, a chip says it
+needs a connection.
+
+- **PDF**: pdf.js (`pdfjs-dist` 5.4.624, Apache-2.0, its build for older browsers) as `pdfview.js` + `pdf.worker.js`,
+  loaded only when a PDF is opened; pages are drawn as they come near and dropped as they leave. No scripting, forms or
+  WebAssembly (the CSP has no `unsafe-eval`), links only http(s) in a new tab. 5.4.624 is outside the range of
+  GHSA-hq66-cqwq-w95j (5.6.83 to 6.2.108); 6.x builds need Safari 18. Not served: CMap and standard font files (a PDF
+  that relies on a CJK font it does not embed shows blank text) and the WASM decoders (JBIG2 and JPEG 2000 pictures in a
+  PDF do not show).
+- **Video** plays once the whole file has arrived (from a `blob:` address). Playing while it arrives would need
+  fragmented MP4 through Media Source (ManagedMediaSource on iOS) or a service worker answering range requests; neither
+  is built.
+
+**Measured** (`node web-remote/measure/files.mjs [shots,times] [folder]`, headless Chrome at 390×844, local relay,
+2026-12-23; "slow" is 80±20 ms and 500 KB/s):
+
+| file | fast | slow | a message to its reply during it (idle) |
+|---|---|---|---|
+| 0.9 MB PDF | 2.1 s | 5.2 s | slow: 598 ms (425) |
+| 5.8 MB PDF | 4.4 s | 25 s | slow: 1092 ms (515) |
+| 30 MB video | 22 s | 123 s | slow: 619 ms (477) |
+
+On a fast network the pace (90 ms × 128 KiB, about 1.4 MB/s) is the limit; it leaves the host's 15 messages a second to
+the chat.
+
 ## Delivery and resend rules
 
 - Every action carries a random per-action key made by the tab. The host journals `deviceId:key`; a repeat (same
@@ -300,6 +359,7 @@ during one; no connection was opened again because of an upload.
 
 ### The page's own files (`web-remote/sw.js`)
 
+- `pdfview.js` and `pdf.worker.js` are not among them: they are fetched when a PDF is first opened (ETag).
 - A service worker keeps `index.html`, `app.js`, `remote.css`, `manifest.webmanifest` and `card.html`, and answers only
   `GET`s for those on the page's origin: never `/ws`, chat data or another origin. A kept response keeps its headers,
   so `card.html` stays under its sandbox policy and the page under its CSP (`worker-src` falls back to `script-src 'self'`).
@@ -333,7 +393,7 @@ Differences (an old relay cannot serve v1 unchanged; a v1 relay is needed):
 | WebSocket | `ws` package | `relay/src/ws-server.ts` (text only, masked client frames; 1003 binary, 1009 oversize, 1007 bad UTF-8; pings, idle drop, backpressure drop) |
 | client address | socket address | socket address, or `X-Forwarded-For` only from `--trust-proxy` addresses |
 | allow after reconnect | sent once | re-sent on every host `ready` |
-| static page | separate | the relay serves exactly `index.html`, `app.js`, `remote.css`, `manifest.webmanifest`, `card.html` (the chart frame, its own policy), `sw.js` |
+| static page | separate | the relay serves exactly `index.html`, `app.js`, `remote.css`, `manifest.webmanifest`, `card.html` (the chart frame, its own policy), `sw.js`, `pdfview.js`, `pdf.worker.js`; the page's policy adds `media-src blob:` for the video preview |
 
 ## Use (local only until reviewed)
 
@@ -510,7 +570,9 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
 | `desktop/test/unit/server-phone-uploads.test.ts` | botlingd takes `uploads` through its engine wrapper, refuses a bad one, shows the error of a turn whose picture is gone |
 | `desktop/test/unit/remote-web.test.ts` | the page over a scripted host (jsdom): charts placed at their marker line in the bot's bubble, read only when near (a fake IntersectionObserver) and once, in a frame sandboxed `allow-scripts` alone loading `card.html` (the chart never in the page), sent only to that frame's window from an opaque origin with the dark variables first, its height from it (bounded), the frame sandboxed before it is inserted, a chat at its end kept there when a chart grows (not under a finger, not read further back), `card.html`'s own script (only its parent's first `botling-card` message written, nothing opened on its own), a new line leaving its frame in place, too large → "on the computer", other failures → try again; the bot list (the desktop's left column: pin order, newest first, the folded Idle group and its count, sub bots, search, an Idle change reaching an open page, an older host's grouping; marks, running count and unfolding, finished workers; no tab bar); the host button and its menu; answering in the chat (also a question further back than the lines read, once), what is for the computer under the lines; no face on a chat line, `--user-bubble`, head with state and waiting pill, a chat option picked then sent); a bot's chat line laid out as a bubble with `remote.css` loaded (not the bot list row's 40 px), the composer the chat pane's sticky last child, every face an SVG of its shape (never its name as text; unknown → circle), `code` and **bold** as elements (HTML in the text stays text); a relay line centred and faint, a long worker note folded with its toggle kept open across redraws (short notes and questions whole); a redraw with nothing new, or a new line while a finger is on the chat, leaves the scroll where it is, and a chat read further back gets no scroll set at all; a bot list that never loaded says why, a cut list says so under it, a pasted pairing link pairs (a non-link is refused, nothing asked), the paste field behind `+` with a host paired, a failed pairing from the opened link retried from the field; messages written offline wait as bubbles and go out in order, once; an unanswered one is asked by receipt and sent again under its key after 1 s only when unknown, a refusal stops; the watched reply grows in its own line, later reads send `have`, a chat seen before shows at once; unknown decisions stay unconfirmed, no receipt asked for a call still out, one decision per double tap, two tabs (with and without Web Locks); phone UI: the composer and pairing field kept through updates, one composer per chat (a retired one's late events write and send nothing, returned words go to their own chat, a removed host's never come back), no sending while composing (said, IME Enter kept), background reads at most once a second with notices merged and a left chat's read dropped (fake clock), unchanged lines not rebuilt, a line in view kept in place when lines above go (100 px rows: 230 → 130), a missing jump target said and the chat at its end, the visual viewport followed at scale 1 per frame, the composer up to 160 px, Ctrl/Cmd+Enter; without notices (fake clock): a bot never opened is read again 30 s after the host's last list read (a notice's read counts), an open chat no longer followed 30 s after its own last read; with another bot's notices every 5 s for 120 s the open chat still shows its new reply within about 30 s and is read every 30 s, also while the list keeps failing; failing reads back off 5/10/20/30 s; no two reads of a chat or a list out at once; only while visible and live, per host, once at once when back in front, no stray timer after a removal or a reconnect; relay refusals (fake socket, fake clock): the phone's screens (stop by turn, kept offline for that turn only, "already finished" quiet; neither stop nor "Other…" for an older host; the sheet's pick-then-Send, words, group, collapse and no sheet for approvals; the system's back; the bot rows' second line); the page treats itself as revoked only after ≥ 3 denials lasting ≥ 10 s (quick ones from a restarting relay only reconnect; a join in between starts the run over) |
 
+| `desktop/test/unit/remote-files.test.ts` | `file.read` on real files: only a link of a shown bot line in scope, path tricks, type by name and bytes, size cap, changed file, revoked midway, one at a time; the page's chips, preview, pieces, resume, cancel, back, older agent |
+
 ## Not in v1 / next
 
-E2E encryption between page and host; multi-select answers; push notifications; approving from the phone; other files from the phone, or viewing the host's files; the page in the desktop app's
+E2E encryption between page and host; multi-select answers; push notifications; approving from the phone; other files from the phone, or reading host files a bot did not link; the page in the desktop app's
 settings; deployment guide. Each needs its own review. Deployment needs a security review first.

@@ -19,9 +19,11 @@ const PAGE_FILES: Record<string, string> = {
   "manifest.webmanifest": "application/manifest+json",
   "card.html": "text/html; charset=utf-8",
   "sw.js": "text/javascript; charset=utf-8",
+  "pdfview.js": "text/javascript; charset=utf-8",
+  "pdf.worker.js": "text/javascript; charset=utf-8",
 };
 
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob:; connect-src 'self'; manifest-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 /**
  * The chart frame (web-remote/card.html): a bot's chart is written into it, so it runs that chart's inline styles and
  * scripts (a srcdoc frame would take the page's own policy, which allows neither). `sandbox allow-scripts` gives it an

@@ -69,7 +69,7 @@ async function run(args: Args): Promise<void> {
   });
   const devices = new DeviceStore(dir);
   // The gateway ties the journal to the outbox as stored (reconcile) before botlingd is reached.
-  const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(dir), daemon, uploads: new Uploads({ serverData: server, stateDir: dir }), log });
+  const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(dir), daemon, serverData: server, uploads: new Uploads({ serverData: server, stateDir: dir }), log });
   daemon.start();
   const link = new HostLink({ config, devices, gateway, log });
   link.start();

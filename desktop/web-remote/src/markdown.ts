@@ -5,9 +5,12 @@
 // numbered, nested and task lists, tables, fenced and indented code, block quotes, rules, bold, italic, strikethrough,
 // code and links, with the desktop's CJK-friendly emphasis. Anything else, raw HTML and math included, stays as written.
 // Links open only http(s), in a new tab; another link (file://, a path) is its name as text, and a picture its caption.
+// A link to a file a device may read is that text in a marked span, which files.ts turns into its chip or picture.
 //
 // Replies are long at times and arrive half written: every scan here is linear (or has a fixed cap), and nesting stops
 // at `DEPTH`.
+
+import { destination, fileKind, isFileLink, linkHash } from "../../src/remote/file-links";
 
 const DEPTH = 8;
 /** A table wider than this stays text (each missing cell of a row would be made up: rows × columns nodes). */
@@ -16,8 +19,6 @@ const COLUMNS = 40;
 const CELLS = 4000;
 /** Emphasis and link openers waiting for their end, at most (the oldest gives up first). */
 const OPEN = 32;
-/** The longest link destination or title read. */
-const URL_MAX = 2048;
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
@@ -328,38 +329,6 @@ function nameOf(url: string): string {
   try { return decodeURIComponent(name); } catch { return name; }
 }
 
-/** `(url)` or `(<url with spaces> "title")` at `at`: the address and where it ends. */
-function destination(text: string, at: number): { url: string; end: number } | null {
-  if (text[at] !== "(") return null;
-  let i = at + 1;
-  const space = () => { while (i < at + URL_MAX && (text[i] === " " || text[i] === "\n")) i++; };
-  space();
-  let url = "";
-  if (text[i] === "<") {
-    const from = ++i;
-    while (i < from + URL_MAX && i < text.length && text[i] !== ">" && text[i] !== "\n") i++;
-    if (text[i] !== ">") return null;
-    url = text.slice(from, i++);
-  } else {
-    const from = i;
-    for (let depth = 0; i < text.length && i < from + URL_MAX && !SPACE.test(text[i]!); i++) {
-      if (text[i] === "(") depth++;
-      else if (text[i] === ")" && depth-- === 0) break;
-    }
-    url = text.slice(from, i);
-  }
-  space();
-  const quote = text[i];
-  if (quote === '"' || quote === "'") {
-    const from = ++i;
-    while (i < from + URL_MAX && i < text.length && text[i] !== quote) i++;
-    if (text[i] !== quote) return null;
-    i++;
-    space();
-  }
-  return text[i] === ")" ? { url, end: i + 1 } : null;
-}
-
 /**
  * One block's words: **bold**, *italic*, ~~struck~~, `code`, links and picture captions; a newline is a line break.
  * `links: false` for text inside a button (a preview): a link is its words.
@@ -469,6 +438,7 @@ export function inline(text: string, links = true): Node[] {
       if (open.image) shown = [document.createTextNode(said || nameOf(to.url))];
       else if (!said || (!url && said === to.url)) shown = [document.createTextNode(url ? to.url : nameOf(to.url))];
       if (url && links) out.append(anchor(url, shown));
+      else if (links && isFileLink(to.url) && fileKind(nameOf(to.url))) out.append(fileMark(to.url, open.image, shown));
       else out.append(...shown);
       open.node.remove();
       // Links do not nest: an earlier "[" is now just a bracket.
@@ -525,6 +495,15 @@ export function inline(text: string, links = true): Node[] {
   flush();
   out.normalize();
   return [...out.childNodes];
+}
+
+function fileMark(url: string, picture: boolean, shown: Node[]): HTMLElement {
+  const span = el("span", "md-file");
+  span.dataset.file = linkHash(url);
+  span.dataset.name = nameOf(url);
+  if (picture) span.dataset.picture = "";
+  span.append(...shown);
+  return span;
 }
 
 function anchor(url: string, shown: Node[]): HTMLAnchorElement {

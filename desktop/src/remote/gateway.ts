@@ -3,11 +3,12 @@
 // dispatch and never forwards a device's frame as a `cmd` or `req`. Every call re-reads the device record (revoked or
 // expired: refused), checks the bot against the device's scope, and an action checks both again right before it goes
 // to botlingd. `turn.stop` stops one named reply of a bot in scope, only while it is the one running. `upload.*` takes
-// pictures for one `chat.send` (uploads.ts). Not here at all: approvals (tool approvals and approval cards), reading
-// files, settings, plugins, bots, shell, install, anything of the machine.
+// pictures for one `chat.send` (uploads.ts). `file.read` gives a piece of a file a bot's own line links (files.ts), never
+// a path a device names. Not here at all: approvals (tool approvals and approval cards), any other file, settings, plugins, bots, shell, install, anything of the machine.
 import type { BotView, ChoiceView, MessageView, UploadRef, WaitingView } from "../contract";
 import { actionPrint, type RemoteAction } from "./action";
 import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
+import { FileReads, type FileReadArgs } from "./files";
 import { remoteRenders, renderGet } from "./render";
 import type { Journal, JournalEntry } from "./journal";
 import type { Upload, Uploads } from "./uploads";
@@ -131,6 +132,10 @@ export interface GatewayOptions {
   devices: Pick<DeviceStore, "current">;
   journal: Journal;
   daemon: DaemonPort;
+  /** botlingd's data folder, with which linked files are read (absent: no file is). */
+  serverData?: string;
+  /** Test hook: runs between opening a linked file and reading its piece. */
+  beforeFileRead?: () => void | Promise<void>;
   /** Where uploaded pictures go (absent: none are taken). */
   uploads?: Uploads;
   log?: (text: string) => void;
@@ -165,8 +170,13 @@ export class RemoteGateway {
   private readonly chunkBots = new Map<string, { at: number; bot: BotView }>();
   /** Whether botlingd took uploads when last attached (what `ready` says while it is away). */
   private tookUploads = false;
+  private readonly fileReads: FileReads | null;
 
   constructor(private readonly options: GatewayOptions) {
+    this.fileReads = options.serverData === undefined ? null : new FileReads({
+      devices: options.devices, serverData: options.serverData, now: options.now, beforeRead: options.beforeFileRead,
+      bots: (device) => this.visibleBots(device), messages: async (botId) => (await options.daemon.chat(botId)).messages,
+    });
     this.liveLines = new LiveLines(options.daemon);
     options.daemon.onChange((bots, liveOnly) => {
       this.rev++;
@@ -265,6 +275,9 @@ export class RemoteGateway {
     return this.tookUploads ? FEATURES_UPLOADS : FEATURES;
   }
 
+  /** Whether `ready` says linked files can be read. */
+  readsFiles(): boolean { return this.fileReads !== null; }
+
   onLive(listener: (botId: string) => void): () => void {
     return this.options.daemon.onLive?.(listener) ?? (() => undefined);
   }
@@ -323,6 +336,7 @@ export class RemoteGateway {
       }
       case "chat.send": case "chat.choose": case "chat.answer": case "turn.stop": return this.action(device, op, args);
       case "upload.begin": case "upload.chunk": return this.upload(device, op, args);
+      case "file.read": return this.fileReads?.read(device, args as unknown as FileReadArgs) ?? fail("forbidden", "file.read is not available remotely.");
     }
   }
 
