@@ -13,7 +13,7 @@ import { openDb } from "../../desktop/src/server/store/sqlite";
 import { Writer } from "../../desktop/src/server/store/writer";
 
 const view = (id: string, unread: number): BotView => ({
-  id, name: `Bot ${id}`, role: "manager", avatar: "circle", folder: `/work/${"f".repeat(30_000)}`, phase: "awake", working: false,
+  id, name: `Bot ${id}`, role: "manager", avatar: "circle", folder: `/work/${id}`, phase: "awake", working: false,
   approvals: 0, unread, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [],
 });
 
@@ -39,6 +39,8 @@ function build(file: string): void {
   for (let b = 0; b < 60; b++) db.prepare("INSERT INTO bots (botId) VALUES (?)").run(`B${b}`);
   ensureStream(db, "srv:s1" as StreamId, "s1");
   for (let i = 0; i < 3000; i++) appendEntries(db, "srv:s1" as StreamId, [{ kind: "bot.updated", body: { bot: view(`B${i % 60}`, i) } }]);
+  // The user's `bot.updated` rows are about 40 KB (big worker lists): pad with JSON white space, which parses the same.
+  db.prepare("UPDATE entries SET body = body || ? WHERE stream = 'srv:s1'").run(" ".repeat(30_000));
   db.exec("CREATE TABLE bench_probe (n INTEGER)");
   db.exec("COMMIT");
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
