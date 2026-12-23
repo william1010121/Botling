@@ -1,8 +1,6 @@
 // Times the hourly server.db prune on a synthetic database, the code of a base commit against this checkout's (README.md).
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, statSync } from "node:fs";
 import type { BotView } from "../../desktop/src/contract";
 import type { StreamId } from "../../desktop/src/protocol";
 import { appendEntries, ensureStream } from "../../desktop/src/server/log";
@@ -22,7 +20,7 @@ function build(file: string): void {
   const db = openDb(file);
   db.exec("PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = WAL; PRAGMA synchronous = OFF;");
   migrate(db, MIGRATIONS);
-  const lengths = [2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 8000, 8000];
+  const lengths = [1200, 1200, 1200, 1200, 1200, 1200, 1200, 1200, 4000, 4000];
   lengths.forEach((count, s) => {
     const stream = `bot:b${s}` as StreamId;
     db.exec("BEGIN");
@@ -38,7 +36,7 @@ function build(file: string): void {
   db.exec("BEGIN");
   for (let b = 0; b < 60; b++) db.prepare("INSERT INTO bots (botId) VALUES (?)").run(`B${b}`);
   ensureStream(db, "srv:s1" as StreamId, "s1");
-  for (let i = 0; i < 3000; i++) appendEntries(db, "srv:s1" as StreamId, [{ kind: "bot.updated", body: { bot: view(`B${i % 60}`, i) } }]);
+  for (let i = 0; i < 2000; i++) appendEntries(db, "srv:s1" as StreamId, [{ kind: "bot.updated", body: { bot: view(`B${i % 60}`, i) } }]);
   // The user's `bot.updated` rows are about 40 KB (big worker lists): pad with JSON white space, which parses the same.
   db.prepare("UPDATE entries SET body = body || ? WHERE stream = 'srv:s1'").run(" ".repeat(30_000));
   db.exec("CREATE TABLE bench_probe (n INTEGER)");
@@ -69,7 +67,7 @@ function digest(file: string): { kept: string; rows: number } {
 const percentile = (values: number[], p: number) => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * p))] ?? 0;
 const round = (n: number) => Math.round(n * 10) / 10;
 
-async function measure(file: string, prune: typeof pruneInBackground) {
+async function measure(file: string) {
   const db = openWriterDb(file);
   const batches: Array<{ label: string; ms: number; sql: number; commit: number }> = [];
   const writer = new Writer(db, {
@@ -91,7 +89,7 @@ async function measure(file: string, prune: typeof pruneInBackground) {
     }
   })();
   const started = performance.now();
-  const report = await prune({ minDbBytes: 0, recurring: true, submit: (command, label) => writer.submit(command, label) });
+  const report = await pruneInBackground({ minDbBytes: 0, recurring: true, submit: (command, label) => writer.submit(command, label) });
   const total = (performance.now() - started) / 1000;
   done = true;
   await requests;
@@ -110,29 +108,11 @@ async function measure(file: string, prune: typeof pruneInBackground) {
   };
 }
 
-export async function bench(base: string, desktopDir: string): Promise<void> {
-  const dir = join(desktopDir, ".cache", "bench-prune");
-  const beforeLog = join(desktopDir, "src/server/log/__before_log_store.ts");
-  const beforeCompaction = join(desktopDir, "src/server/store/__before_compaction.ts");
-  const show = (path: string) => execFileSync("git", ["show", `${base}:desktop/${path}`], { cwd: desktopDir, encoding: "utf8", maxBuffer: 1 << 24 });
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  try {
-    writeFileSync(beforeLog, show("src/server/log/log-store.ts"));
-    writeFileSync(beforeCompaction, show("src/server/store/compaction.ts").replace("\"../log/log-store\"", "\"../log/__before_log_store\""));
-    const old = (await import(/* @vite-ignore */ beforeCompaction)) as { pruneInBackground: typeof pruneInBackground };
-    const seed = join(dir, "seed.db");
-    build(seed);
-    console.log(`BENCH synthetic server.db ${Math.round(statSync(seed).size / 1048576)} MiB`);
-    for (const [name, prune] of [["before", old.pruneInBackground], ["after", pruneInBackground]] as const) {
-      const file = join(dir, `${name}.db`);
-      copyFileSync(seed, file);
-      const result = await measure(file, prune);
-      console.log(`BENCH ${name} ${JSON.stringify({ ...result, ...digest(file) })}`);
-    }
-  } finally {
-    rmSync(beforeLog, { force: true });
-    rmSync(beforeCompaction, { force: true });
-    rmSync(dir, { recursive: true, force: true });
-  }
+const [command, seed, work] = process.argv.slice(2);
+if (command === "build") {
+  build(seed);
+  console.log(`BENCH synthetic server.db ${Math.round(statSync(seed).size / 1048576)} MiB`);
+} else {
+  copyFileSync(seed, work);
+  measure(work).then((result) => console.log(`BENCH ${command} ${JSON.stringify({ ...result, ...digest(work) })}`), (error) => { console.error(error); process.exitCode = 1; });
 }

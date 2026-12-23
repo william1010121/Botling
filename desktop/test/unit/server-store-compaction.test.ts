@@ -265,7 +265,7 @@ describe("prune: each command sized by time and bytes, so it never holds the eve
     const quick = await steps({ clock: takes(1), batchEntries: 80 });
     expect(quick.taken.slice(0, 5)).toEqual([10, 20, 40, 80, 80]);
     const slow = await steps({ clock: takes(400) });
-    expect(slow.taken.slice(0, 4)).toEqual([10, 3, 1, 1]);
+    expect(slow.taken.slice(0, 4)).toEqual([10, 8, 8, 8]); // never under the floor
     expect(slow.rests[0]).toBe(400); // the pause follows the command's time
     const onTarget = await steps({ clock: takes(20) });
     expect(new Set(onTarget.taken)).toEqual(new Set([10]));
@@ -274,12 +274,12 @@ describe("prune: each command sized by time and bytes, so it never holds the eve
   it("stops at evictBytes of body, and a larger entry goes alone", async () => {
     const two = await steps({ clock: takes(1), evictBytes: 9_000 }); // each entry is a little over 4 000 bytes
     expect(Math.max(...two.taken)).toBe(2);
-    const one = await steps({ clock: takes(1), evictBytes: 1 });
+    const one = await steps({ clock: takes(400), evictBytes: 1 }); // the byte cap goes under the floor
     expect(new Set(one.taken)).toEqual(new Set([1]));
   });
 
-  it("rests three times as long as the last command, never under 50 ms nor over 500", () => {
-    expect([pauseFor(0), pauseFor(30), pauseFor(60), pauseFor(5_000)]).toEqual([50, 90, 180, 500]);
+  it("rests three times as long as the last command, never under 50 ms nor over 250", () => {
+    expect([pauseFor(0), pauseFor(30), pauseFor(60), pauseFor(5_000)]).toEqual([50, 90, 180, 250]);
   });
 });
 
@@ -371,7 +371,10 @@ describe("eviction of diff rows: the same rows are kept and rewritten as when ev
       const before = new Map(rows(db).map((row) => [Number(row.seq), row.base]));
       db.exec("BEGIN IMMEDIATE");
       evictEntries(db, A, to);
-      const made = rows(db).filter((row) => row.base === null && before.get(Number(row.seq)) !== null).map((row) => Number(row.seq));
+      const after = rows(db);
+      // Every diff that stayed hangs on a whole body that stayed (the rows after a rewritten one moved onto it).
+      expect(after.filter((row) => row.base !== null && !after.some((other) => other.seq === row.base && other.base === null))).toEqual([]);
+      const made = after.filter((row) => row.base === null && before.get(Number(row.seq)) !== null).map((row) => Number(row.seq));
       expect(made).toEqual(expected);
       expect(verifyStream(db, A).ok).toBe(true);
       db.exec("ROLLBACK");

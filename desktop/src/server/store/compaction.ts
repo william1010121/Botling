@@ -345,17 +345,22 @@ export interface PruneDeps extends CompactionOptions {
   stopped?: () => boolean;
 }
 
-/** The rest after a command that took `ms`: three times as long (the prune holds the loop at most a quarter of the time), 50 to 500 ms so `stop()` stays prompt. */
-export const pauseFor = (ms: number): number => Math.min(500, Math.max(50, ms * 3));
+/** The rest after a command that took `ms`: three times as long (the prune holds the loop about a quarter of the time), 50 to 250 ms. */
+export const pauseFor = (ms: number): number => Math.min(250, Math.max(50, ms * 3));
 const pausing = (lastMs = 0) => new Promise<void>((resolve) => setTimeout(resolve, pauseFor(lastMs)));
 
-/** The size of the next command of one kind, from how long the last one took: at most double, at least a quarter. */
-function batchSizer(initial: number, most: number, targetMs: number) {
-  let size = Math.max(1, Math.min(initial, most));
+/**
+ * The size of the next command of one kind, from how long the last one took: at most double, at least a quarter, never
+ * under `least`. The floor is what keeps the prune up with an hour of writes on a busy machine, where every command is
+ * slow whatever its size (a commit, a checkpoint): without it the sizes fall to one and the run takes hours.
+ */
+function batchSizer(initial: number, least: number, most: number, targetMs: number) {
+  const floor = Math.min(least, most);
+  let size = Math.max(floor, Math.min(initial, most));
   return {
     get size() { return size; },
     took(ms: number) {
-      size = Math.max(1, Math.min(most, Math.round(size * Math.max(0.25, Math.min(2, targetMs / Math.max(ms, 0.1))))));
+      size = Math.max(floor, Math.min(most, Math.round(size * Math.max(0.25, Math.min(2, targetMs / Math.max(ms, 0.1))))));
     },
   };
 }
@@ -366,10 +371,10 @@ type Sizer = ReturnType<typeof batchSizer>;
 function sizers(deps: PruneDeps) {
   const target = deps.batchMs ?? 20;
   return {
-    scan: batchSizer(10, Math.max(1, deps.scanSpan ?? 200), target),
-    carry: batchSizer(4, 200, target),
-    evict: batchSizer(10, Math.max(1, deps.batchEntries ?? 200), target),
-    vacuum: batchSizer(32, Math.max(1, deps.reclaimPages ?? 1_000), target),
+    scan: batchSizer(10, 5, Math.max(1, deps.scanSpan ?? 200), target),
+    carry: batchSizer(4, 1, 200, target),
+    evict: batchSizer(10, 8, Math.max(1, deps.batchEntries ?? 200), target),
+    vacuum: batchSizer(32, 16, Math.max(1, deps.reclaimPages ?? 1_000), target),
   };
 }
 

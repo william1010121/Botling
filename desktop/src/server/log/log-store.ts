@@ -207,8 +207,14 @@ export const PREV_OKEY_SQL =
   "SELECT seq, hash FROM entries INDEXED BY entries_by_okey WHERE stream = ? AND okey IS NOT NULL AND okey = ? AND seq < ? ORDER BY seq DESC LIMIT 1";
 export const LOAD_CHAIN_SQL =
   `SELECT ${ROW_COLUMNS} FROM entries INDEXED BY entries_by_okey WHERE stream = ? AND okey IS NOT NULL AND okey = ? AND seq >= ? AND seq < ? ORDER BY seq`;
+/**
+ * Moves the diffs after a rebased row onto it (parameters: first, stream, okey, old base, first, stream, okey, first).
+ * They all come before the object's next baseline, so the search stops there: reading `base` of every later row would
+ * walk each big body behind it.
+ */
 export const REBASE_UPDATE_SQL =
-  "UPDATE entries INDEXED BY entries_by_okey SET base = ? WHERE stream = ? AND okey IS NOT NULL AND okey = ? AND base = ? AND seq > ?";
+  "UPDATE entries INDEXED BY entries_by_okey SET base = ? WHERE stream = ? AND okey IS NOT NULL AND okey = ? AND base = ? AND seq > ? AND seq < coalesce("
+  + "(SELECT seq FROM entries INDEXED BY entries_by_okey WHERE stream = ? AND okey IS NOT NULL AND okey = ? AND seq > ? AND base IS NULL ORDER BY seq LIMIT 1), 9223372036854775807)";
 
 /**
  * Walks the object's rows from its baseline `base` up to (not including) `before`, or to its newest row when `before` is
@@ -595,7 +601,7 @@ function rebaseKept(db: Db, stream: string, to: number): void {
     if (!state || state.seq !== first) continue; // not provable: leave it (see above)
     const body = canonicalJson(valueOf(state));
     db.prepare("UPDATE entries SET body = ?, base = NULL WHERE stream = ? AND seq = ?").run(body, stream, first);
-    db.prepare(REBASE_UPDATE_SQL).run(first, stream, okey, Number(base), first);
+    db.prepare(REBASE_UPDATE_SQL).run(first, stream, okey, Number(base), first, stream, okey, first);
     cacheOf(db).delete(`${stream}\u0000${okey}`);
   }
 }
