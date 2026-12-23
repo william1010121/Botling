@@ -34,10 +34,11 @@ import { DeviceStore, initHost, roomOfKey, sha256hex } from "../../src/remote/de
 import { RemoteGateway } from "../../src/remote/gateway";
 import { HostLink } from "../../src/remote/host-link";
 import { Journal } from "../../src/remote/journal";
-import type { ActionReceipt, RemoteBot, RemoteChat, RemoteLine, RemoteRenderDoc } from "../../src/remote/wire";
+import type { ActionReceipt, RemoteBot, RemoteBotSettings, RemoteChat, RemoteLine, RemoteRenderDoc } from "../../src/remote/wire";
 import { HostConnection, pair } from "../../web-remote/src/client";
 import { BotlingdProcess, mainBotOf, ScriptClient, testRoot } from "../botlingd-harness";
 import { until } from "../helpers";
+import type { MessageOf } from "../../src/protocol";
 
 const root = testRoot("remote-daemon");
 const closers: Array<() => unknown> = [];
@@ -92,8 +93,8 @@ function recordingDial(socketPath: string): { dial: Dial; inbound: string[]; out
   return { dial, inbound, outbound, commands, first };
 }
 
-/** The reads and actions the agent may ask botlingd for: six reads, one mark (`chat.read`), four actions, nothing else. */
-const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:chat.htmlRender", "req:chat.read", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer", "cmd:turn.stop"]);
+/** The reads and actions the agent may ask botlingd for: eight reads, one mark (`chat.read`), four actions, two bot setting writes, nothing else. */
+const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:chat.htmlRender", "req:chat.read", "req:bot.settings", "req:engine.models", "cmd:settings.set", "cmd:bot.configure", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer", "cmd:turn.stop"]);
 
 /** What the agent may send botlingd: session frames only, never admin, content or shell answers. */
 const AGENT_SENDS = new Set(["hello", "sub", "unsub", "ack", "history", "live.resync", "cmd", "cancel", "req", "ping", "bye"]);
@@ -592,6 +593,51 @@ describe("remote v1 on a real botlingd", () => {
 
     expect(await conn.call("chat.send", { botId: MAIN, text: "stop", key: "e2e-watch-0002" })).toMatchObject({ ok: true });
     await until(async () => { const read = await conn.call<RemoteChat>("chat.read", { botId: MAIN, limit: 1 }); return read.ok && !read.result.running; }, { timeout: 60_000, every: 200, what: "the slow turn over" });
+  }, 120_000);
+
+  it("reads and changes one bot's settings: pin, Idle and effort, as this botlingd then holds them", async () => {
+    const { daemon, MAIN } = await botlingd();
+    const observer = new ScriptClient("observer");
+    closers.push(() => observer.close());
+    await observer.connect(daemon.socket, daemon.token);
+    await observer.sub(observer.srv);
+    await until(() => observer.logIdOf(observer.srv), { what: "the srv stream" });
+    observer.cmd({ origin: "observer", originEpoch: observer.originEpoch, target: observer.srv, n: 1 }, { type: "bots.create", name: "Scout", job: "Look around" }, observer.logIdOf(observer.srv)!);
+    const made = await observer.wait((m): m is MessageOf<"cmd.result"> => m.t === "cmd.result" && m.slot.origin === "observer", "bots.create");
+    expect(made.outcome.kind).toBe("applied");
+    const botId = (made.outcome as { result: { botId: string } }).result.botId;
+    const read = async (command: Record<string, unknown>) => ((await observer.req(command)) as { result: unknown }).result;
+
+    const stateDir = join(root, "prefs");
+    initHost(stateDir, { hostName: "prefs-mac", relay: "ws://127.0.0.1:1/ws" });
+    const devices = new DeviceStore(stateDir);
+    const device = devices.completePairing(sha256hex(devices.createOffer({ bots: "*", project: null }).secret), "phone", "p".repeat(43))!;
+    const wire = recordingDial(daemon.socket);
+    const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial: wire.dial, token: () => daemon.token, outcomeWaitMs: 30_000, prefsLifeMs: 30_000 });
+    closers.push(() => port.close());
+    const gateway = new RemoteGateway({ hostId: "HP", hostName: "prefs-mac", devices, journal: new Journal(stateDir), daemon: port });
+    port.start();
+    await until(() => port.state() === "live", { timeout: 30_000, what: "daemon link live" });
+    const call = (op: string, args: unknown) => gateway.call(device.id, op, args);
+    const shown = async () => (await call("bot.settings", { botId }) as { result: RemoteBotSettings }).result;
+
+    const before = await shown();
+    expect(before.list, JSON.stringify(before)).toEqual({ pinned: false, idle: false });
+    const engine = before.engines[0]!;
+    expect(await call("bot.pin", { botId, value: true, was: false })).toMatchObject({ ok: true });
+    expect(await call("bot.idle", { botId, value: true, was: false })).toMatchObject({ ok: true });
+    const settings = await read({ type: "settings.get" }) as { pinnedBots: string[]; idleBots: string[] };
+    expect([settings.pinnedBots, settings.idleBots].map((ids) => ids.map((id) => id.toLowerCase()))).toEqual([[botId.toLowerCase()], [botId.toLowerCase()]]);
+
+    const level = engine.effort.levels[0]!;
+    expect(await call("bot.configure", { botId, engine: engine.engine, field: "effort", value: level, was: engine.effort.value })).toMatchObject({ ok: true });
+    const view = await read({ type: "bot.settings", botId }) as { efforts: Record<string, string | null> };
+    expect(view.efforts[engine.engine]).toBe(level);
+    expect((await shown()).engines[0]!.effort.value).toBe(level);
+    expect(await call("bot.configure", { botId, engine: engine.engine, field: "effort", value: null, was: "xhigh" })).toMatchObject({ ok: false, error: { code: "changed" } });
+    expect((await shown()).list).toEqual({ pinned: true, idle: true });
+    expect(settings.pinnedBots.map((id) => id.toLowerCase())).not.toContain(MAIN.toLowerCase());
+    expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
   }, 120_000);
 
   // Last in the file: the worker it starts keeps working (it waits for words that never come) until botlingd stops.

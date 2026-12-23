@@ -5,7 +5,9 @@
 // `waiting.list`, `chat.open`, `chat.htmlRender` for one chart a line names, and for the phone's bot list `settings.get`
 // (pins, the Idle group, face colours) and `subagent.view` (a running worker's last step)) as `req`, one mark (`chat.read`, a chat's unread count to 0), and four actions (`chat.send`,
 // `chat.choose`, `chat.answer`, `turn.stop`) as slots in
-// its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. It reads the outbox
+// its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. For one bot's
+// settings (prefs.ts) it also reads `bot.settings` and `engine.models`, and writes `bot.configure` or `settings.set` (the
+// pin or Idle list only) as a slot that is given up after 5 s, or at the next start: never applied late. It reads the outbox
 // as stored before it connects (`restored`), names each slot the moment the outbox holds it (`act`'s `stored`), and
 // drops a slot's item only when the gateway says the journal has its outcome (`release`).
 // Change notices come from the bot streams it follows (`follow`): a bot whose chat a device read or that an action went
@@ -16,13 +18,16 @@
 // is a contract event body this build does not know is taken anyway (`tolerateBatch`), as the agent never reads those
 // bodies; refusing it ended the session and replayed the same batch from the same cursor forever.
 import { z } from "zod";
-import type { BotView, ChatSnapshot, Command, MessageView, WaitingView } from "../contract";
+import type { BotSettingsView, BotView, ChatSnapshot, Command, MessageView, WaitingView } from "../contract";
+import type { ModelDiscovery } from "../contract/model-discovery";
 import { FeLink, systemClock, type Dial, type FeLinkEvent, type FeStorage, type OutboxItem } from "../fe-link";
 import {
   BATCH_ENTRIES_LIMIT, Entry, ENTRY_KINDS, EntryHash, Hlc, LogId, ProtocolEntryEvent, Seq, Slot, slotKey, StreamId,
   type Message, type Target, WELCOME_UPLOADS,
 } from "../protocol";
 import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
+import { PREFS_LIFE_MS, type PrefsCommand, type PrefsPort } from "./prefs";
+import type { RemoteEngine } from "./wire";
 import type { ActLimits, DaemonChat, DaemonFinal, DaemonLook, DaemonOutcome, DaemonPort, OutboxRecord } from "./gateway";
 
 declare const __BOTLING_BUILD_VERSION__: string;
@@ -43,11 +48,13 @@ export interface DaemonLinkOptions {
   token: () => string | undefined;
   log?: (text: string) => void;
   outcomeWaitMs?: number;
+  /** How long a settings change may wait for botlingd (default `PREFS_LIFE_MS`). */
+  prefsLifeMs?: number;
 }
 
 type Final = DaemonFinal;
 
-export class DaemonLink implements DaemonPort {
+export class DaemonLink implements DaemonPort, PrefsPort {
   private readonly outcomeListeners = new Set<(slot: string, outcome: Final, movedFrom: string | null, print: string | null, createdAt: number | null) => void>();
   private readonly changeListeners = new Set<(bots: string[] | null, liveOnly?: boolean) => void>();
   private readonly liveListeners = new Set<(botId: string) => void>();
@@ -84,7 +91,13 @@ export class DaemonLink implements DaemonPort {
       },
       get token() { return options.token(); },
     });
-    return new DaemonLink(link, options, saved.items.filter((item) => item.slot.origin === REMOTE_DEVICE_ID).map(recordOf));
+    const own = saved.items.filter((item) => item.slot.origin === REMOTE_DEVICE_ID);
+    const port = new DaemonLink(link, options, own.filter((item) => !isPrefs(item.cmd)).map(recordOf));
+    // A settings change left by an agent that stopped is never sent now: given up before the first connection.
+    for (const item of own.filter((one) => isPrefs(one.cmd))) {
+      port.abandoning.push(link.giveUp(item.slot).then(() => link.dismiss(item.slot)).catch((error) => options.log?.(`remote: giving up a settings change failed: ${error instanceof Error ? error.message : String(error)}`)));
+    }
+    return port;
   }
 
   /** Connects to botlingd (once). */
@@ -203,6 +216,37 @@ export class DaemonLink implements DaemonPort {
   /** botlingd's own `chat.read`: the bot's unread count goes to 0 (the same value again changes nothing). */
   async markRead(botId: string): Promise<void> {
     await this.read({ type: "chat.read", botId });
+  }
+
+  async botSettings(botId: string): Promise<BotSettingsView> {
+    return await this.read({ type: "bot.settings", botId }) as BotSettingsView;
+  }
+
+  async engineModels(botId: string, engine: RemoteEngine): Promise<ModelDiscovery> {
+    return await this.read({ type: "engine.models", botId, engine }) as ModelDiscovery;
+  }
+
+  /**
+   * A settings change (prefs.ts): botlingd takes it only as an outbox slot. Submitted only while connected, given up
+   * after `lifeMs` (never sent after that) and dropped from the outbox once it has an outcome.
+   */
+  async write(command: PrefsCommand, allowed: () => boolean): Promise<Final> {
+    const nothing = (message: string): Final => ({ state: "failed", error: { code: "unavailable", message } });
+    const server = this.link.server;
+    if (!this.link.status.attached || !server) return nothing("The Botling server is not connected; nothing was sent.");
+    const target = (command.type === "settings.set" ? `srv:${server}` : `bot:${command.botId}`) as Target;
+    if (!allowed()) return { state: "failed", error: { code: "revoked", message: "This device is no longer paired with this host." } };
+    const item = await this.link.submit(target, command);
+    const key = slotKey(item.slot);
+    const outcome = item.outcome ? finalOf(item) : await new Promise<Final>((resolve) => {
+      // Writes go one at a time (gateway.ts), so every settings item here is this one, also if botlingd moved its slot.
+      const giveUp = () => Promise.all(this.link.pending().filter((view) => isPrefs(view.cmd)).map((view) => this.link.giveUp(view.slot)));
+      const life = setTimeout(() => { void giveUp().catch(() => { this.waiters.delete(key); resolve(nothing("Botling did not answer in time.")); }); }, this.options.prefsLifeMs ?? PREFS_LIFE_MS);
+      life.unref?.();
+      this.waiters.set(key, (final) => { clearTimeout(life); resolve(final); });
+    });
+    for (const view of this.link.pending()) if (isPrefs(view.cmd)) await this.link.dismiss(view.slot).catch(() => undefined);
+    return outcome;
   }
 
   private async read(cmd: Command): Promise<unknown> {
@@ -360,6 +404,8 @@ function noteOnce(log: ((text: string) => void) | undefined, text: string): void
   noted.add(line);
   log(line);
 }
+
+const isPrefs = (cmd: Command): boolean => cmd.type === "settings.set" || cmd.type === "bot.configure";
 
 function recordOf(item: OutboxItem): OutboxRecord {
   const action = actionOf(item.cmd);
