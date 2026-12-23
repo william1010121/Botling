@@ -202,7 +202,13 @@ export interface Results {
   "plugins.noteSnapshot": { ref: string; url: string | null };
   "plugins.openLink": { opened: boolean; previewURL?: string };
   "plugins.linkTarget": { kind: "web"; url: string } | { kind: "file"; path: string };
-  "plugins.web": { specs: WebPluginSpecView[] };
+  "plugins.web": {
+    specs: WebPluginSpecView[];
+    /** The version of the web specs (core epoch and web-specs stamp); a caller sending it back as `have` is spared the sources while unchanged. Absent from an older core. */
+    stamp?: string;
+    /** `specs` is left out (empty) because the caller's `have` still matches: keep the specs held. */
+    unchanged?: true;
+  };
   "settings.get": SettingsView;
   "agy.runtime.install": DoctorView;
   "agy.runtime.check": { saved: string | null; override: string | null; effective: string | null; valid: boolean; message: string };

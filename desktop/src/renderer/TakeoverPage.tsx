@@ -24,20 +24,26 @@ export function TakeoverPage({ client, plugin, view, title, botId, wide, plugins
   const frame = useRef<HTMLIFrameElement>(null);
   const ready = useRef(false);
   const sent = useRef("");
+  const failed = useRef(false);
+  const askSeq = useRef(0);
   const post = useCallback((message: ShellMessage) => frame.current?.contentWindow?.postMessage(message, CHAT_TARGET), []);
 
   // Its plugin's web part, and again when it changes.
   const pushPlugin = useCallback(() => {
     if (!ready.current) return;
+    const seq = ++askSeq.current;
     void client.request({ type: "plugins.web" }).then((result) => {
+      if (seq === askSeq.current) failed.current = false;
       const specs = result.specs.filter((spec) => spec.name === plugin);
       const text = JSON.stringify(specs);
       if (text === sent.current) return;
       sent.current = text;
       post({ botling: "plugins", specs });
-    }, () => {});
+    }, () => { if (seq === askSeq.current) failed.current = true; });
   }, [client, plugin, post]);
   useEffect(pushPlugin, [pushPlugin, plugins]);
+  // Retry a failed plugins.web on chat switch without re-asking when the last ask succeeded.
+  useEffect(() => { if (failed.current) pushPlugin(); }, [pushPlugin, botId]);
 
   // What the program part pushes to this panel (its bot's frames).
   useEffect(() => client.onEvent(({ event }) => {

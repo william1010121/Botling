@@ -135,17 +135,24 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
   // Plugins' web parts, asked for again whenever the library changes (only what changed reloads in the page).
   const plugins = useSyncExternalStore(store.subscribe, () => store.getView().plugins);
   const lastSpecs = useRef("");
+  const pluginsFailed = useRef(false);
+  const pluginsAsk = useRef(0);
   const pushPlugins = useCallback(() => {
+    const seq = ++pluginsAsk.current;
     void client.request({ type: "plugins.web" }).then((result) => {
+      if (seq === pluginsAsk.current) pluginsFailed.current = false;
       const text = JSON.stringify(result.specs);
       const target = frame.current?.contentWindow;
       if ((!editor() && !target) || !ready.current || text === lastSpecs.current) return;
       lastSpecs.current = text;
       const message: ShellMessage = { botling: "plugins", specs: result.specs };
       postToChat(message);
-    }, () => {});
+    }, () => { if (seq === pluginsAsk.current) pluginsFailed.current = true; });
   }, [client, editor, postToChat]);
   useEffect(() => { if (ready.current) pushPlugins(); }, [pushPlugins, plugins]);
+  // Retry a failed plugins.web on chat switch without re-asking when the last ask succeeded.
+  const shownBotId = view.chat?.botId;
+  useEffect(() => { if (ready.current && pluginsFailed.current) pushPlugins(); }, [pushPlugins, shownBotId]);
   // The component tokens plugins set: this page's own pages (the Note tab's cards) are built with them from now on, and the chat page, which
   // draws the chat's, Board's and pins' frames, is told the whole set (again when it reloads), so frames on screen change at once.
   const tokenText = JSON.stringify(plugins?.componentTokens ?? {});
