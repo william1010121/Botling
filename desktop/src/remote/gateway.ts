@@ -102,6 +102,8 @@ export interface DaemonPort {
   follow(botId: string): void;
   /** The desktop's left column look (settings.json, read only): pinned bot ids, and each bot's settled face colour. */
   look(): Promise<DaemonLook>;
+  /** The same read for a bot's approval cards (`readApprovals`), followed by none. */
+  cardLines(botId: string): Promise<MessageView[]>;
   /** The lines of a bot's chat that botlingd holds now, its recent ones (read only; follows nothing). */
   lines(botId: string): Promise<MessageView[]>;
   /** A worker's last step's title (read only); null: none yet. */
@@ -428,7 +430,7 @@ export class RemoteGateway {
       || (b.lastActivity ?? "").localeCompare(a.lastActivity ?? ""));
     await Promise.all([...live.slice(0, APPROVAL_READS), ...others.slice(0, APPROVAL_READS)].map(async (bot) => {
       try {
-        const lines = await this.options.daemon.lines(bot.id);
+        const lines = await this.options.daemon.cardLines(bot.id);
         const userAt = userWroteAt(lines);
         const counted = lines.filter((line) => {
           if (!approvalOpen(line)) return false;

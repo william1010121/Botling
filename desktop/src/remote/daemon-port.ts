@@ -176,6 +176,9 @@ export class DaemonLink implements DaemonPort {
   }
 
   /** Not followed, like `lines`. */
+  async cardLines(botId: string): Promise<MessageView[]> { return this.lines(botId); }
+
+  /** Not followed, like `lines`. */
   async lastSaid(botId: string): Promise<string | null> {
     const chat = await this.read({ type: "chat.open", botId }) as ChatSnapshot;
     for (let i = chat.messages.length - 1; i >= 0; i--) {

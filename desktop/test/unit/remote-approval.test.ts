@@ -148,25 +148,25 @@ describe("remote v1: a blocked call's card on the bot list (it never expires; th
     const s = list([line("r1", "working", { time: at(5) })], { working: true });
     await s.read();
     await s.read();
-    expect(s.daemon.peeks).toEqual(["B1"]);
+    expect(s.daemon.cardReads).toEqual(["B1"]);
     s.daemon.chats.set("B1", [blocked("d1")]);
     s.daemon.bots_ = [fakeBot("B1", "alpha", { working: true, lastActivity: at(4) })];
     expect((await s.read()).approvals).toBe(0);
     s.clock.now += 10_000;
     expect((await s.read()).approvals).toBe(1);
-    expect(s.daemon.peeks).toEqual(["B1", "B1"]);
+    expect(s.daemon.cardReads).toEqual(["B1", "B1"]);
     const quiet = list([blocked("d1", { time: at(9 * day) })], { lastActivity: at(9 * day) });
     expect((await quiet.read()).approvals).toBe(0);
-    expect(quiet.daemon.peeks).toEqual([]);
+    expect(quiet.daemon.cardReads).toEqual([]);
   });
 
   it("reads at most twelve such chats a list, the rest on later ones", async () => {
     const s = list([blocked("d1")]);
     s.daemon.bots_ = Array.from({ length: 15 }, (_, i) => fakeBot(`B${i}`, `bot${i}`, { lastActivity: at(5) }));
     await s.read();
-    expect(s.daemon.peeks).toHaveLength(12);
+    expect(s.daemon.cardReads).toHaveLength(12);
     await s.read();
-    expect(new Set(s.daemon.peeks).size).toBe(15);
+    expect(new Set(s.daemon.cardReads).size).toBe(15);
   });
 });
 

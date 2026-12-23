@@ -90,6 +90,12 @@ export class FakeDaemon implements DaemonPort {
     this.peeks.push(botId);
     return [...(this.chats.get(botId) ?? [])];
   }
+  /** Reads of chats for approval cards (`cardLines`), in order. */
+  cardReads: string[] = [];
+  async cardLines(botId: string): Promise<MessageView[]> {
+    this.cardReads.push(botId);
+    return [...(this.chats.get(botId) ?? [])];
+  }
   /** Reads of last lines (`lastSaid`), in order. */
   saidReads: string[] = [];
   async lastSaid(botId: string): Promise<string | null> {

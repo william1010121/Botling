@@ -2558,9 +2558,10 @@ describe("remote v1 page: tool approvals", () => {
     await flush();
     const pill = () => root.querySelector<HTMLButtonElement>(".top .pill.wait")!;
     expect(pill().textContent).toBe("3");
+    const flashed = () => [...root.querySelectorAll<HTMLElement>(".line.flash")].map((el) => el.dataset.line);
     const seen: unknown[] = [];
-    for (let i = 0; i < 3; i++) { pill().click(); seen.push(root.querySelector<HTMLElement>(".line.flash")?.dataset.line); }
-    expect(seen).toEqual(["live", "new", "long"]);
+    for (let i = 0; i < 3; i++) { pill().click(); seen.push(flashed()); }
+    expect(seen).toEqual([["live"], ["new"], ["long"]]);
     // All three are cards in the chat: nothing more is said under it.
     expect(root.querySelector(".chat-foot")).toBeNull();
     expect(root.querySelectorAll("[data-line='old'] .approval-btn")).toHaveLength(3);
