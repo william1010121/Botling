@@ -3,18 +3,23 @@
 // dispatch and never forwards a device's frame as a `cmd` or `req`. Every call re-reads the device record (revoked or
 // expired: refused), checks the bot against the device's scope, and an action checks both again right before it goes
 // to botlingd. `turn.stop` stops one named reply of a bot in scope, only while it is the one running. `upload.*` takes
-// pictures for one `chat.send` (uploads.ts). `file.read` gives a piece of a file a bot's own line links (files.ts), never
-// a path a device names. Not here at all: approvals (tool approvals and approval cards), any other file, settings, plugins, bots, shell, install, anything of the machine.
-import type { BotView, ChoiceView, MessageView, UploadRef, WaitingView } from "../contract";
+// pictures for one `chat.send` (uploads.ts). `approval.answer` picks one button of a tool approval card the device was
+// shown whole (approval.ts); `chat.choose` and `chat.answer` still refuse approvals. `file.read` gives a piece of a file
+// a bot's own line links (files.ts), never a path a device names. Not here at all: component, plugin and install
+// approvals, any other file, settings, plugins, bots, shell, anything of the machine.
+import type { BotView, MessageView, UploadRef, WaitingView } from "../contract";
 import { actionPrint, type RemoteAction } from "./action";
+import { approvalCard, approvalOpen } from "./approval";
 import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
 import { FileReads, type FileReadArgs } from "./files";
-import { remoteRenders, renderGet } from "./render";
-import type { Journal, JournalEntry } from "./journal";
+import { renderGet } from "./render";
+import type { Journal } from "./journal";
 import type { Upload, Uploads } from "./uploads";
+import { actionFor, answerRefusal, approvalRefusal, askedOf, chooseRefusal, fail, remoteLine, type ActionOp, type Asked, type Pick_ } from "./lines";
 import { known, LiveLines } from "./live";
+import { reconcile } from "./reconcile";
 import {
-  FEATURES, FEATURES_UPLOADS, fitsOneFrame, MAX_LINE_CHARS, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
+  FEATURES, FEATURES_UPLOADS, fitsOneFrame, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
   type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
 } from "./wire";
 
@@ -49,6 +54,20 @@ export interface OutboxRecord {
   n: number;
 }
 
+/** What an action that must not go out late asks of the port. */
+export interface ActLimits {
+  /** Given up this long after the outbox holds it, when botlingd has not answered. */
+  lifeMs: number;
+  /** Asked again right before it goes into the outbox. */
+  allowed(): boolean;
+}
+
+/** An approval botlingd has not answered this soon is given up. */
+export const APPROVAL_LIFE_MS = 5_000;
+/** Bots whose approval cards one bot list reads at most. */
+const APPROVAL_READS = 12;
+const ASK_CHARS = 200;
+
 /** The gateway's only way to botlingd (daemon-port.ts over the local socket; a fake in unit tests). */
 export interface DaemonPort {
   state(): "live" | "connecting" | "offline";
@@ -61,7 +80,9 @@ export interface DaemonPort {
    * Puts one action in botlingd's durable outbox and waits a while for its outcome. `stored` is called with its slot as
    * soon as the outbox holds it, before botlingd can answer; a `failed` outcome without `stored` means nothing went out.
    */
-  act(action: RemoteAction, stored: (slot: string) => void): Promise<DaemonOutcome>;
+  act(action: RemoteAction, stored: (slot: string) => void, limits?: ActLimits): Promise<DaemonOutcome>;
+  /** Gives up an item of the outbox: it is never sent again (an approval must not run long after it was given). */
+  abandon(slot: string): void;
   /** The outbox as it was when the agent started (for `RemoteGateway.reconcile`). */
   restored(): OutboxRecord[];
   /** The journal has a slot's outcome: the outbox may drop it. */
@@ -85,6 +106,8 @@ export interface DaemonPort {
   follow(botId: string): void;
   /** The desktop's left column look (settings.json, read only): pinned bot ids, and each bot's settled face colour. */
   look(): Promise<DaemonLook>;
+  /** The same read for a bot's approval cards (`readApprovals`), followed by none. */
+  cardLines(botId: string): Promise<MessageView[]>;
   /** The lines of a bot's chat that botlingd holds now, its recent ones (read only; follows nothing). */
   lines(botId: string): Promise<MessageView[]>;
   /** A worker's last step's title (read only); null: none yet. */
@@ -109,9 +132,6 @@ const WROTE_TTL_MS = 10_000;
 const STEP_READS = 12;
 /** A worker's last step read is used again for this long (ms): bot lists come up to once a second per device. */
 const STEP_TTL_MS = 10_000;
-/** Longest question, option label and option detail a bot list carries. */
-const QUESTION_CHARS = 400;
-const LABEL_CHARS = 200;
 const STEP_CHARS = 200;
 /** Idle bots whose last sentence one bot list reads at most (newest first; the rest on a later list), kept until said again. */
 const LAST_READS = 12;
@@ -119,12 +139,12 @@ const LAST_KEPT = 500;
 const LAST_CHARS = 80;
 /** A bot a chunk was checked for is not read from botlingd again for this long (the device is checked every time). */
 const CHUNK_SCOPE_MS = 10_000;
-/** What a waiting question's line adds to it: the question and its options, or that it is answered on the computer. */
-type Asked = { question: string; choices?: RemoteChoice[]; questions?: RemoteQuestion[]; answerable: boolean };
-
+/**
+ * A bot's chat as last read for approval cards: the chat time it was read at, when, the read's turn, how many open cards
+ * that never expire still count (the app's own count of a bot's approvals leaves them out) and what the row says.
+ */
+type Cards = { seen: string; at: number; turn: number; lasting: number; ask?: NonNullable<RemoteBot["ask"]> };
 export type CallResult = { ok: true; result: unknown } | { ok: false; error: RemoteError };
-
-const fail = (code: RemoteError["code"], message: string): CallResult => ({ ok: false, error: { code, message } });
 
 export interface GatewayOptions {
   hostId: string;
@@ -164,6 +184,9 @@ export class RemoteGateway {
   private look: DaemonLook | null = null;
   /** Running workers' last steps read so far, by `<botId>/<workerId>`, with when; only running ones kept. */
   private readonly steps = new Map<string, { at: number; step: string | null }>();
+  /** Bots read for approval cards, by bot (`readApprovals`). */
+  private readonly cards = new Map<string, Cards>();
+  private cardReads = 0;
   /** Idle bots' last sentences, by bot, with the chat time they were read at. */
   private readonly said = new Map<string, { at: string; text: string | null }>();
   /** Bots read for a chunk's scope check, by device and bot. */
@@ -197,70 +220,7 @@ export class RemoteGateway {
       // Only once the journal holds the outcome may the outbox forget it; an unclaimed one is left for the next start.
       if (entries.length) options.daemon.release(slot);
     });
-    this.reconcile();
-  }
-
-  /**
-   * Ties every pending journal entry to the outbox again (run once, before botlingd is reached, so no outcome can come in
-   * meanwhile). Every slot any journal entry names is taken already, settled or not (an item the outbox still holds for
-   * a settled entry is never given to another). Then, per pending entry:
-   * - its slot, or an item moved from its slot, is in the outbox: that item (an outcome kept there is applied);
-   * - it has a slot the outbox lost track of: an item moved more than once (`movedFrom` set) with its print, oldest first;
-   * - it never got a slot (the agent stopped between its two writes): the oldest unclaimed item with its print that has
-   *   no outcome and never moved (nothing could have answered it while the agent was down);
-   * - none: without a slot it never reached the outbox (failed, nothing went out), unless an older unclaimed waiting item
-   *   has its print (the clock went back?): then, as with a slot, an orphan (pending, unknown).
-   * A print match only takes an item written after the entry began (`begin` comes before the outbox write; `createdAt`
-   * stays across moves), so an item left from an action the journal has since dropped is never taken for a new one.
-   * Nothing is marked done here unless the outbox itself kept that slot's outcome. Last, every item the outbox kept an
-   * outcome for whose entry is settled already is released (the journal has its receipt), so it cannot outlive that entry.
-   */
-  private reconcile(): void {
-    const { journal, daemon } = this.options;
-    const records = [...daemon.restored()].sort((a, b) => a.createdAt - b.createdAt || a.n - b.n);
-    const bySlot = new Map(records.map((record) => [record.slot, record]));
-    const byMoved = new Map(records.filter((record) => record.movedFrom).map((record) => [record.movedFrom!, record]));
-    // Taken: every slot an entry names, and an item moved from one of them.
-    const claimed = new Set<string>(journal.slots());
-    for (const record of records) if (record.movedFrom !== null && claimed.has(record.movedFrom)) claimed.add(record.slot);
-    const released = new Set<string>();
-    const apply = (entry: JournalEntry, record: OutboxRecord): void => {
-      claimed.add(record.slot);
-      if (entry.slot !== record.slot) journal.update(entry.k, { slot: record.slot });
-      if (record.outcome && journal.settle(entry.k, record.outcome)) { released.add(record.slot); daemon.release(record.slot); }
-    };
-    const rest: JournalEntry[] = [];
-    for (const entry of journal.pending()) {
-      const record = entry.slot ? bySlot.get(entry.slot) ?? byMoved.get(entry.slot) : undefined;
-      if (record) apply(entry, record);
-      else rest.push(entry);
-    }
-    for (const entry of rest) {
-      const fits = (candidate: OutboxRecord): boolean => !claimed.has(candidate.slot) && candidate.print === entry.print && candidate.createdAt >= entry.at;
-      const record = !entry.print ? undefined
-        : entry.slot ? records.find((candidate) => fits(candidate) && candidate.movedFrom !== null)
-          : records.find((candidate) => fits(candidate) && candidate.movedFrom === null && candidate.outcome === null);
-      if (record) apply(entry, record);
-      else if (!entry.slot && entry.print
-        && records.some((candidate) => !claimed.has(candidate.slot) && candidate.print === entry.print && candidate.movedFrom === null && candidate.outcome === null)) {
-        // An unclaimed waiting item with its print, only written "before" the entry began: the clock went back, or it is
-        // left from an action the journal dropped. Which one is not known, so never "not sent" (its words would go back
-        // to the draft and be sent twice): unknown (pending), and the line is not held.
-        if (!entry.orphan) {
-          journal.update(entry.k, { orphan: true });
-          this.options.log?.(`remote: ${entry.k.split(":")[0]} action ${entry.op} has no slot and only an older outbox item matches it; its outcome is unknown`);
-        }
-      } else if (!entry.slot) journal.settle(entry.k, { state: "failed", error: { code: "unavailable", message: "Not sent: the host agent stopped before it was stored." } });
-      else if (!entry.orphan) {
-        journal.update(entry.k, { orphan: true });
-        this.options.log?.(`remote: ${entry.k.split(":")[0]} action ${entry.op} on slot ${entry.slot} is no longer in the outbox; its outcome is unknown`);
-      }
-    }
-    const settled = new Set(journal.settledSlots());
-    for (const record of records) {
-      if (released.has(record.slot) || !record.outcome) continue;
-      if (settled.has(record.slot) || (record.movedFrom !== null && settled.has(record.movedFrom))) daemon.release(record.slot);
-    }
+    reconcile(options);
   }
 
   onChange(listener: (rev: number, bots: string[] | null, liveOnly: boolean) => void): () => void {
@@ -334,7 +294,7 @@ export class RemoteGateway {
         if (this.inflight.has(k)) return { ok: true, result: { key, state: "pending" } satisfies ActionReceipt };
         return { ok: true, result: this.options.journal.receipt(k, key) };
       }
-      case "chat.send": case "chat.choose": case "chat.answer": case "turn.stop": return this.action(device, op, args);
+      case "chat.send": case "chat.choose": case "chat.answer": case "approval.answer": case "turn.stop": return this.action(device, op, args);
       case "upload.begin": case "upload.chunk": return this.upload(device, op, args);
       case "file.read": return this.fileReads?.read(device, args as FileReadArgs) ?? fail("forbidden", "file.read is not available remotely.");
     }
@@ -360,7 +320,7 @@ export class RemoteGateway {
     ]);
     const ids = new Set(bots.map((bot) => bot.id));
     const items = waiting.items.filter((item) => ids.has(item.botId)).slice(0, 100);
-    const [asked, steps] = await Promise.all([this.readAsked(waiting, items, bots), this.readSteps(bots)]);
+    const [asked, steps, approvals] = await Promise.all([this.readAsked(waiting, items, bots), this.readSteps(bots), this.readApprovals(bots)]);
     // A bot with only earlier questions is shown as an ordinary one, so it has its last sentence too.
     const now = (this.options.now ?? Date.now)();
     const asking = new Set(waiting.items.filter((item) => !this.repliedTo(item) && !(item.at && now - Date.parse(item.at) > EARLIER_MS)).map((item) => item.botId));
@@ -370,7 +330,8 @@ export class RemoteGateway {
       bots: bots.map((bot) => {
         const view = remoteBot(bot, waiting.doing[bot.id] ?? null, look, steps);
         const last = said.get(bot.id);
-        return last ? { ...view, last } : view;
+        const cards = approvals.get(bot.id);
+        return { ...view, approvals: view.approvals + (cards?.lasting ?? 0), ...(last ? { last } : {}), ...(cards?.ask ? { ask: cards.ask } : {}) };
       }),
       waiting: items.map((item): RemoteWaiting => {
         const base = { botId: item.botId, messageId: item.messageId, text: item.text.slice(0, 400), at: item.at ?? null, ...(this.repliedTo(item) ? { replied: true as const } : {}) };
@@ -387,6 +348,55 @@ export class RemoteGateway {
     });
     // What the page already holds goes as its hash alone (the list is fitted whole first: the page's copy is whole).
     return have ? { ...list, bots: known(list.bots, have) as RemoteBot[], waiting: known(list.waiting, have) as RemoteWaiting[] } : list;
+  }
+
+  /**
+   * The open approval cards per bot: the oldest a device may answer (and how many), and how many never expire (auto
+   * mode's blocked call: the app's `approvals` count leaves those out). One of those is counted as a question is: not
+   * once the user wrote in that chat after it, or after 7 days. No chat is followed. Read, at most `APPROVAL_READS` of
+   * each kind a list: a bot with approvals waiting, every list; else one whose chat has something newer than the last
+   * read (at most once per `WROTE_TTL_MS` while it works) or had a card open, so an answered one is gone from the next
+   * list. A chat quiet for 7 days holds no card that counts and is not read. A failed read is none.
+   */
+  private async readApprovals(bots: BotView[]): Promise<Map<string, Cards>> {
+    const now = (this.options.now ?? Date.now)();
+    const recent = bots.filter((bot) => bot.approvals > 0 || (!!bot.lastActivity && now - Date.parse(bot.lastActivity) <= EARLIER_MS));
+    const ids = new Set(recent.map((bot) => bot.id));
+    for (const id of [...this.cards.keys()]) if (!ids.has(id)) this.cards.delete(id);
+    const open = (bot: BotView) => { const read = this.cards.get(bot.id); return !!read && (read.lasting > 0 || !!read.ask); };
+    const live = recent.filter((bot) => bot.approvals > 0);
+    for (const bot of live.slice(APPROVAL_READS)) this.cards.delete(bot.id);
+    const others = recent.filter((bot) => {
+      if (bot.approvals > 0) return false;
+      const read = this.cards.get(bot.id);
+      return !read || open(bot) || (read.seen !== bot.lastActivity && (!bot.working || now - read.at >= WROTE_TTL_MS));
+    }).sort((a, b) => Number(open(b)) - Number(open(a)) || (this.cards.get(a.id)?.turn ?? 0) - (this.cards.get(b.id)?.turn ?? 0)
+      || (b.lastActivity ?? "").localeCompare(a.lastActivity ?? ""));
+    await Promise.all([...live.slice(0, APPROVAL_READS), ...others.slice(0, APPROVAL_READS)].map(async (bot) => {
+      try {
+        const lines = await this.options.daemon.cardLines(bot.id);
+        const userAt = userWroteAt(lines);
+        const counted = lines.filter((line) => {
+          if (!approvalOpen(line)) return false;
+          if (line.approval!.expires !== null) return true;
+          const at = Date.parse(line.time);
+          return !((userAt !== null && userAt > at) || now - at > EARLIER_MS);
+        });
+        const answerable = counted.flatMap((line) => {
+          const card = approvalCard(line);
+          return card ? [{ line, card }] : [];
+        });
+        const first = answerable[0];
+        this.cards.set(bot.id, {
+          seen: bot.lastActivity ?? "", at: now, turn: ++this.cardReads, lasting: counted.filter((line) => line.approval!.expires === null).length,
+          ...(first ? { ask: { here: answerable.length, messageId: first.line.id, tool: first.card.tool.slice(0, ASK_CHARS), text: oneLine(first.card.command).slice(0, ASK_CHARS) } } : {}),
+        });
+      } catch (error) {
+        this.cards.delete(bot.id);
+        this.options.log?.(`remote: reading ${bot.id.slice(0, 80)}'s approvals failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }));
+    return this.cards;
   }
 
   /**
@@ -490,7 +500,12 @@ export class RemoteGateway {
   private async chatRead(device: DeviceRecord, botId: string, limit: number, have?: string[]): Promise<CallResult> {
     if (!(await this.visibleBots(device)).some((bot) => bot.id === botId)) return fail("not_found", "No such bot on this host.");
     const chat = await this.options.daemon.chat(botId);
-    const lines = chat.messages.filter((message) => message.role !== "divider").slice(-limit).map(remoteLine);
+    const all = chat.messages.filter((message) => message.role !== "divider");
+    // An open approval further back than the lines asked for comes too: it must be answerable where it is read.
+    const older = all.slice(0, -limit).filter(approvalOpen).slice(-5);
+    const messages = [...older, ...all.slice(-limit)];
+    const held = messages.map(approvalOpen);
+    const lines = messages.map(remoteLine);
     const view: RemoteChat = {
       botId, lines: have ? known(lines, have) as RemoteLine[] : lines, more: chat.history?.hasMore === true || chat.messages.length > lines.length,
       running: chat.running ? { turnId: chat.running.turnId, replyId: chat.running.messageId, steps: chat.live.slice(-3).map((step) => step.title.slice(0, 200)) } : null,
@@ -499,7 +514,9 @@ export class RemoteGateway {
     if (view.running && since) view.running.since = since;
     // Page by the real serialized size: drop the oldest lines until the answer fits one `d`.
     while (view.lines.length > 1 && !fitsOneFrame(view)) {
-      view.lines.shift();
+      const at = Math.max(0, held.indexOf(false));
+      view.lines.splice(at, 1);
+      held.splice(at, 1);
       view.more = true;
     }
     return { ok: true, result: view };
@@ -556,7 +573,7 @@ export class RemoteGateway {
   private async runAction(device: DeviceRecord, op: ActionOp, args: Record<string, unknown>, k: string, key: string): Promise<CallResult> {
     const { journal, daemon } = this.options;
     const botId = args.botId as string;
-    const messageId = op === "chat.choose" || op === "chat.answer" ? args.messageId as string : undefined;
+    const messageId = op === "chat.choose" || op === "chat.answer" || op === "approval.answer" ? args.messageId as string : undefined;
     const base = { k, op, botId, ...(messageId ? { messageId } : {}) };
     // A refusal is this key's outcome for good: the same key asked again (another tab, a late copy) gets it back.
     const refuse = (result: CallResult): CallResult => {
@@ -580,7 +597,8 @@ export class RemoteGateway {
           const chat = await daemon.chat(botId);
           const line = chat.messages.find((message) => message.id === messageId);
           checked = !line ? fail("not_found", "That question is not in the chat.")
-            : op === "chat.choose" ? chooseRefusal(line, args.index as number) : answerRefusal(line, args.picks as Pick_[] | undefined);
+            : op === "approval.answer" ? approvalRefusal(line, args.index as number, args.action as string, args.hash as string)
+              : op === "chat.choose" ? chooseRefusal(line, args.index as number) : answerRefusal(line, args.picks as Pick_[] | undefined);
         }
       } catch (error) {
         this.options.log?.(`remote: ${op} checks failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -607,7 +625,8 @@ export class RemoteGateway {
       const held: { slot: string | null } = { slot: null };
       let outcome: DaemonOutcome;
       try {
-        outcome = await daemon.act(action, (stored) => { held.slot = stored; journal.update(k, { slot: stored }); });
+        outcome = await daemon.act(action, (stored) => { held.slot = stored; journal.update(k, { slot: stored }); },
+          op === "approval.answer" ? { lifeMs: APPROVAL_LIFE_MS, allowed: () => this.options.devices.current(device.id) !== null } : undefined);
       } catch (error) {
         this.options.log?.(`remote: ${op} failed: ${error instanceof Error ? error.message : String(error)}`);
         // Not in the outbox: nothing went out. In it: its outcome comes later (pending).
@@ -728,100 +747,3 @@ function userWroteAt(lines: MessageView[]): number | null {
 
 const askedKey = (botId: string, messageId: string): string => `${botId}\u0000${messageId}`;
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
-
-/** The asking line's last paragraph: the question itself, after any context. */
-function questionOf(text: string): string {
-  const paragraphs = text.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
-  return (paragraphs.at(-1) ?? "").slice(0, QUESTION_CHARS);
-}
-
-const shortChoice = (choice: ChoiceView): RemoteChoice => ({ label: choice.label.slice(0, LABEL_CHARS), detail: choice.detail ? choice.detail.slice(0, LABEL_CHARS) : null, recommended: choice.recommended });
-
-/**
- * What a waiting question's line adds to it on a phone: an ordinary choice's options, or a single-choice question group,
- * answerable as `chat.choose` / `chat.answer` take them; an approval, a tool action, a multi-choice question, or more
- * options than those take, is answered on the computer.
- */
-function askedOf(line: MessageView): Asked {
-  const question = questionOf(line.text);
-  if (line.choices?.length) {
-    if (line.approval || line.choices.some((choice) => choice.action !== null) || line.choices.length > 20) return { question, answerable: false };
-    return { question, choices: line.choices.map(shortChoice), answerable: choiceOpen(line) };
-  }
-  if (line.questions?.length) {
-    const fits = line.questions.length <= 5 && line.questions.every((item) => item.options.length <= 12);
-    if (line.approval || line.questions.some((item) => item.multiple) || !fits) return { question, answerable: false };
-    return { question, questions: line.questions.map((item) => ({ question: item.question.slice(0, QUESTION_CHARS), options: item.options.map(shortChoice) })), answerable: questionsOpen(line) };
-  }
-  return { question, answerable: !line.approval };
-}
-
-const plainChoice = (choice: ChoiceView): RemoteChoice => ({ label: choice.label, detail: choice.detail, recommended: choice.recommended });
-
-/** A choice the device may answer: no approval, no tool action on any button, not answered, not set aside, not waiting. */
-function choiceOpen(line: MessageView): boolean {
-  return !!line.choices?.length && !line.approval && line.choices.every((choice) => choice.action === null)
-    && (line.chosen ?? null) === null && !line.answer && !line.ignoredAt && !line.queued;
-}
-
-function questionsOpen(line: MessageView): boolean {
-  return !!line.questions?.length && !line.approval && line.questions.every((question) => !question.multiple) && !line.picks?.length
-    && !line.answer && !line.ignoredAt && !line.queued;
-}
-
-function chooseRefusal(line: MessageView, index: number): CallResult | null {
-  if (!line.choices?.length || line.approval || line.choices.some((choice) => choice.action !== null)) return fail("not_answerable", "This one is answered on the computer.");
-  if (!choiceOpen(line)) return fail("already_answered", "This question was already answered.");
-  if (index >= line.choices.length) return fail("bad_request", "No such option.");
-  return null;
-}
-
-/** A question group takes `picks`; an ordinary choice takes words instead of a button (no `picks`). */
-function answerRefusal(line: MessageView, picks: Pick_[] | undefined): CallResult | null {
-  if (picks === undefined) {
-    if (!line.choices?.length || line.approval || line.choices.some((choice) => choice.action !== null)) return fail("not_answerable", "This one is answered on the computer.");
-    return choiceOpen(line) ? null : fail("already_answered", "This question was already answered.");
-  }
-  if (!line.questions?.length || line.approval || line.questions.some((question) => question.multiple)) return fail("not_answerable", "This one is answered on the computer.");
-  if (!questionsOpen(line)) return fail("already_answered", "These questions were already answered.");
-  if (picks.length !== line.questions.length || picks.some((pick, i) => typeof pick === "number" && pick >= line.questions![i]!.options.length)) return fail("bad_request", "One option per question.");
-  return null;
-}
-
-/** One question's pick: an option's index, or the user's own words. */
-type Pick_ = number | { other: string };
-type ActionOp = "chat.send" | "chat.choose" | "chat.answer" | "turn.stop";
-
-/** The action of a checked call. */
-function actionFor(op: ActionOp, botId: string, args: Record<string, unknown>, uploads: UploadRef[] = []): RemoteAction {
-  if (op === "chat.send") return { op, botId, text: args.text as string, ...(uploads.length ? { uploads } : {}) };
-  if (op === "turn.stop") return { op, botId, turnId: args.turnId as string };
-  const messageId = args.messageId as string;
-  if (op === "chat.choose") return { op, botId, messageId, index: args.index as number };
-  const picks = args.picks as Pick_[] | undefined;
-  if (!picks) return { op, botId, messageId, text: args.text as string };
-  const others = picks.map((pick) => typeof pick === "number" ? null : pick.other);
-  return { op, botId, messageId, picks: picks.map((pick) => typeof pick === "number" ? [pick] : []), ...(others.some((other) => other !== null) ? { others } : {}) };
-}
-
-function remoteLine(message: MessageView): RemoteLine {
-  // A relay line (a worker's note, work handed over) is drawn apart from the bot's replies, as on the computer.
-  const role = message.role === "user" || message.role === "error" || message.role === "bot" || message.role === "relay" ? message.role : "notice";
-  const cut = message.text.length > MAX_LINE_CHARS;
-  const line: RemoteLine = { id: message.id, role, text: cut ? message.text.slice(0, MAX_LINE_CHARS) : message.text, time: message.time, state: message.state ?? null, cut };
-  if (message.choices?.length) {
-    if (message.approval || message.choices.some((choice) => choice.action !== null)) line.elsewhere = true;
-    else { line.choices = message.choices.map(plainChoice); line.chosen = message.chosen ?? null; line.answerable = choiceOpen(message); }
-  } else if (message.questions?.length) {
-    if (message.approval || message.questions.some((question) => question.multiple)) line.elsewhere = true;
-    else {
-      line.questions = message.questions.map((question) => ({ question: question.question, options: question.options.map(plainChoice) }));
-      line.picked = message.picks?.length ? message.picks.map((pick) => pick.options[0] ?? -1) : null;
-      line.answerable = questionsOpen(message);
-    }
-  } else if (message.approval) line.elsewhere = true;
-  if (message.attachments?.length) line.attachments = message.attachments.slice(0, 8).map((file) => ({ name: file.name.slice(0, 200), kind: file.kind }));
-  const renders = remoteRenders(message);
-  if (renders) line.renders = renders;
-  return line;
-}

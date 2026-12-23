@@ -184,6 +184,22 @@ export class BotQuestions {
     if (this.toolCalls.size > RECENT_TOOL_CALLS) this.toolCalls.delete(this.toolCalls.keys().next().value!);
   }
 
+  /**
+   * Takes back one "Always allow" entry from this head: its saved list and this run's rules of the same text.
+   * False: this head did not have it.
+   */
+  forgetAlwaysAllowed(entry: string): boolean {
+    const kept = this.alwaysAllowed.filter((candidate) => candidate !== entry);
+    const had = kept.length !== this.alwaysAllowed.length;
+    // Saved first: a save that fails leaves the entry in effect, and still listed.
+    if (had) {
+      this.store.saveSetting("alwaysAllowed", kept);
+      this.alwaysAllowed = kept;
+    }
+    this.sessionRules = this.sessionRules.filter((rule) => rule !== entry);
+    return had;
+  }
+
   /** Rules for calls you allowed after auto mode blocked them: always, then this run's. */
   get allowRules(): string[] {
     const always = this.alwaysAllowed.filter(isRule);

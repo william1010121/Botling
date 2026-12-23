@@ -188,6 +188,8 @@ const rows: Row[] = [
     ok: { keys: SETTINGS_KEYS, botLook: "cute", language: null, effectiveLanguage: "en", appTheme: "light", claudeWorkerLimit: 4 } },
   { type: "engineDefaults.applyAll", cmd: () => ({ type: "engineDefaults.applyAll", confirmed: true }), ok: { applied: 4, failed: [] }, events: ["heads.updated", "heads.updated", "heads.updated", "heads.updated"] },
   { type: "bot.settings", cmd: () => ({ type: "bot.settings", botId: MAIN }), ok: botState, events: [] },
+  { type: "bot.alwaysAllowed", cmd: () => ({ type: "bot.alwaysAllowed", botId: MAIN }), ok: { entries: [] }, events: [] },
+  { type: "bot.alwaysAllowed.remove", cmd: () => ({ type: "bot.alwaysAllowed.remove", botId: MAIN, entry: "Edit" }), ok: { entries: [] }, events: [] },
   // Settings → Skills: what is read from the host's own skill folders is left out; the shape, the cap and the refusals are the point.
   { type: "skills.view", cmd: () => ({ type: "skills.view" }), pick: (r) => ({ keys: keys(r), max: r.max, pending: r.pending, lastApplied: r.lastApplied }), events: [],
     ok: { keys: ["bots", "common", "lastApplied", "max", "pending", "running", "skills"], max: 12, pending: { add: [], remove: [], whenIdle: false }, lastApplied: null } },

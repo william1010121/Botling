@@ -70,7 +70,8 @@ describe("Claude editor transport ownership", () => {
     await tick();
     const resumed = processes[2];
     expect(resumed.args).toContain("--resume");
-    expect(JSON.parse(resumed.args[resumed.args.indexOf("--settings") + 1])).toEqual({ permissions: { allow: ["Bash(echo checked)"] } });
+    expect(resumed.args).not.toContain("--settings"); // Given so that a later list can replace them.
+    expect(resumed.writes.filter(w => w.request?.subtype === "apply_flag_settings").map(w => w.request.settings)).toEqual([{ permissions: { allow: ["Bash(echo checked)"] } }]);
     expect(resumed.writes.filter(w => w.type === "user").map(w => w.message.content)).toEqual(["resume after cancel", "startup correction"]);
     // Old process callbacks cannot complete or alter the replacement run.
     (first.child.stdout as PassThrough).write(JSON.stringify({ type: "result", subtype: "success", result: "late" }) + "\n");

@@ -48,6 +48,8 @@ export interface ClaudeWorkerHead {
   start(): void;
   send(text: string, uuid: string): void;
   answer(requestId: string, allow: boolean, input: Record<string, unknown>, message?: string): void;
+  /** Replaces the permission rules the app gave it (ClaudeHead `allow`). */
+  allow?(rules: string[]): void;
   finish(): void;
   terminate(graceMs?: number): Promise<TerminateResult>;
   /** Whether its process tree is gone, checked now (absent or undefined: only terminate's answer tells). */
@@ -233,6 +235,16 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       run.emit({ type: "process", pid: head.pid });
     }
     head.send(words, randomUUID());
+  }
+
+  /**
+   * The bot's allow rules changed (the user took one back): every live process gets the list as it is now. A process of
+   * a plugin's worker has none and gets none.
+   */
+  allow(rules: string[]) {
+    for (const proc of this.procs.values()) {
+      if (proc.head?.running && proc.record?.engineData.pluginStarted !== true) proc.head.allow?.(rules);
+    }
   }
 
   steer(r: Readonly<WorkerLedgerRecord>, words: string): boolean {
@@ -614,6 +626,8 @@ export class ClaudeWorkers implements WorkerHost {
   cancelManaged(id: string): Promise<boolean> { return this.core.cancelManaged(id); }
   /** settings.json's `claudeWorkerLimit` changed: a raised limit lets waiting workers start now. */
   slotsChanged(): void { this.core.slotsChanged(); }
+  /** The bot's allow rules changed: its live worker processes get them. */
+  allow(rules: string[]): void { this.adapter.allow(rules); }
   /** workers.ts `setWorkerOwner`: a report still waiting for the coordinator goes to the owner instead. */
   setWorkerOwner(id: string, owner: WorkerOwner | null): WorkerOwnerResult { return this.core.setWorkerOwner(id, owner); }
   /** An approval card's answer (`worker:<task>:<run>:<claude's request id>`). */

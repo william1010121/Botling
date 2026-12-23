@@ -7,7 +7,7 @@
 //   - a plugin never sends `plugin.grant` (D54);
 //   - a plugin's own commands (and the frame helpers) name that plugin, and the nested-name guard keeps `my` out of
 //     `my.plugin`'s commands, so one plugin's data is not another's.
-import type { Command } from "../../contract";
+import { USER_ONLY_COMMAND_TYPES, type Command } from "../../contract";
 import type { Scope, Via } from "../../protocol";
 import type { PluginRow, Tier } from "../../protocol/table-rows";
 
@@ -96,6 +96,8 @@ export function grantAllows(row: PluginRow | null, via: Via, cmd: Command, serve
   if (cmd.type.startsWith("satellites.")) return { ok: false, detail: "Satellites are set up only by the user in this machine's window." };
   // It runs a program that replaces the user's Claude Code: only the user's own click in this machine's window.
   if (cmd.type === "doctor.updateClaude") return { ok: false, detail: "Claude Code is updated only by the user in this machine's window." };
+  // What a bot may do without asking is the user's own list: no plugin reads it or takes from it.
+  if ((USER_ONLY_COMMAND_TYPES as readonly string[]).includes(cmd.type)) return { ok: false, detail: "Always allowed entries are managed only by the user in this machine's window." };
   // D54: a plugin is never given the power to grant, whatever a stored grant says.
   if (cmd.type === "plugin.grant") return { ok: false, detail: "plugin.grant cannot be sent by a plugin" };
   if (!row || !pluginApproved(row)) return { ok: false, detail: `plugin ${via.plugin} is not installed on ${serverName}` };

@@ -139,6 +139,9 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "skills.common": admin,
   "skills.apply": admin,
   "externalMcp.view": admin,
+  // What a bot may do without asking: only the user in this window reads or takes back an entry.
+  "bot.alwaysAllowed": admin,
+  "bot.alwaysAllowed.remove": admin,
   "externalMcp.setBot": admin,
   // SSH satellites (R04): the local window only; botlingd answers them (src/server/satellites).
   "satellites.list": admin,
