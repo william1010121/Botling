@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { Session } from "node:inspector";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { ResultOf } from "../../src/contract";
 import { coreProcessOptions } from "../../src/core/core-process";
 import { Core } from "../../src/core/server";
@@ -88,6 +88,16 @@ describe.skipIf(process.env.LIST_BENCH !== "1")("bot list bench", () => {
     const ask = (extra: Record<string, unknown>) => core!.handle({ type: "chat.snapshot", botsOnly: true, ...extra } as never, new AbortController().signal) as Promise<ResultOf<"chat.snapshot">>;
     const first = await ask({});
     const have = { haveComponents: first.componentsStamp };
+    // CPU time and the owner-facts reads of one list: they hold on a loaded host, wall time does not.
+    const agents = (core as unknown as { coreAgents: { botFacts(id: string): unknown } }).coreAgents;
+    const facts = vi.spyOn(agents, "botFacts");
+    core.snapshot(undefined, first.componentsStamp, true);
+    const factReads = facts.mock.calls.length;
+    facts.mockRestore();
+    const before = process.cpuUsage();
+    for (let i = 0; i < 100; i++) core.snapshot(undefined, first.componentsStamp, true);
+    const used = process.cpuUsage(before);
+    console.log("BENCH cpu", JSON.stringify({ cpuMsPerList: +((used.user + used.system) / 100_000).toFixed(1), ownerFactReadsPerList: factReads }));
     const timed = async (extra: Record<string, unknown>) => {
       const runs: number[] = [], encode: number[] = [], parse: number[] = [];
       let text = "";

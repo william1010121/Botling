@@ -53,7 +53,10 @@ describe.skipIf(process.env.LIST_BENCH !== "1")("phone list replay", () => {
             const result = answer(frame.cmd!);
             const seen = reads.get(frame.cmd!.type) ?? { n: 0, bytes: 0 };
             reads.set(frame.cmd!.type, { n: seen.n + 1, bytes: seen.bytes + Buffer.byteLength(JSON.stringify(result)) });
-            deliver(handlers, { t: "res", req: frame.req, ok: true, result });
+            const res = { t: "res", req: frame.req, ok: true, result };
+            const whole = JSON.stringify(res), part = 200_000;
+            if (whole.length <= part) deliver(handlers, res);
+            else for (let i = 0, n = Math.ceil(whole.length / part); i < n; i++) deliver(handlers, { t: "res.part", req: frame.req, i, n, text: whole.slice(i * part, (i + 1) * part) });
           }
         },
         close() { current = null; queueMicrotask(() => handlers.close("closed")); },
