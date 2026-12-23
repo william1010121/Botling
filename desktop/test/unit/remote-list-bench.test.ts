@@ -35,7 +35,7 @@ function seed(): string {
       status: i === WORKERS - 1 && n % 2 ? "running" : "completed", background: true, startedAt: now - 5000 + i, endedAt: now - 4000 + i, type: "general-purpose",
       runtime: { engine: "codex" }, model: "some-model-name", group: "one job", stepCount: 30, toolCount: 20, outputTokenCounters: { [`thread:${n}:${i}`]: 12_000 },
     }));
-    writeFileSync(join(store, "subagents.json"), JSON.stringify({ format: 2, subagents: workers }));
+    writeFileSync(join(store, "subagents.json"), JSON.stringify({ format: "botling-subagents-v2", subagents: workers }));
   }
   writeFileSync(join(dir, "projects.json"), JSON.stringify(rows));
   return dir;
