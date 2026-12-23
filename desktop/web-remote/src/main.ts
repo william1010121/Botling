@@ -31,8 +31,14 @@ function start(): void {
     // The pairing secret is in the fragment (never sent to a server): read it once, then take it out of the address bar.
     takeFragment: () => {
       const fragment = location.hash;
-      if (fragment) history.replaceState(null, "", location.pathname + location.search);
+      // The chat the address names stays in it.
+      if (fragment.startsWith("#chat=")) return "";
+      if (fragment) history.replaceState(history.state, "", location.pathname + location.search);
       return fragment;
+    },
+    address: {
+      read: () => location.hash,
+      write: (hash) => history.replaceState(history.state, "", location.pathname + location.search + hash),
     },
     version: "__BOTLING_PAGE_VERSION__",
     checkUpdate: () => updates.check(),

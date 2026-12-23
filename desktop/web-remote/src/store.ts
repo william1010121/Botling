@@ -16,6 +16,7 @@ const PAIRING = `${PREFIX}pairing.`;
 const DRAFT = `${PREFIX}draft.`;
 const UNCONFIRMED = `${PREFIX}unconfirmed.`;
 const PREFS = `${PREFIX}prefs`;
+const LAST = `${PREFIX}last`;
 
 /** How this browser shows the page (the settings page): no host is told. */
 export const THEMES = ["system", "light", "dark"] as const;
@@ -23,6 +24,9 @@ export const TEXT_SIZES = ["small", "standard", "large"] as const;
 export type ThemeChoice = (typeof THEMES)[number];
 export type TextSize = (typeof TEXT_SIZES)[number];
 export interface Prefs { theme: ThemeChoice; textSize: TextSize }
+
+/** The chat last on screen and when it was (ms). */
+export interface LastChat { hostId: string; botId: string; at: number }
 
 export interface Unconfirmed {
   key: string; hostId: string; botId: string; op: string; text: string; at: number; messageId?: string;
@@ -86,6 +90,15 @@ export class PageStore {
   }
 
   pairings(): Pairing[] { return this.all<Pairing>(PAIRING).sort((a, b) => a.hostName.localeCompare(b.hostName)); }
+
+  lastChat(): LastChat | null {
+    const kept = this.read<{ hostId?: unknown; botId?: unknown; at?: unknown }>(LAST);
+    return typeof kept?.hostId === "string" && typeof kept.botId === "string" && typeof kept.at === "number" ? { hostId: kept.hostId, botId: kept.botId, at: kept.at } : null;
+  }
+
+  setLastChat(last: LastChat | null): void {
+    try { if (last) this.storage.setItem(LAST, JSON.stringify(last)); else this.storage.removeItem(LAST); } catch { /* not kept: the list opens */ }
+  }
 
   /** Adds or replaces the pairing of that host. */
   savePairing(pairing: Pairing): void { this.storage.setItem(PAIRING + pairing.hostId, JSON.stringify(pairing)); }
