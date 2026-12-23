@@ -57,8 +57,8 @@ async function run(args: Args): Promise<void> {
   if (!config) throw new Error(`not set up: run \`init\` first (${dir}/host.json is missing)`);
   const server = serverData(args) ?? resolve(dir, "..");
   const log = (text: string) => process.stdout.write(`${new Date().toISOString()} ${text}\n`);
-  const [{ SqliteFeStorage }, { unixDial }, { DaemonLink }, { RemoteGateway }, { HostLink }, { Journal }, { Uploads }] = await Promise.all([
-    import("../fe-link/sqlite-storage"), import("../fe-link/unix-dial"), import("./daemon-port"), import("./gateway"), import("./host-link"), import("./journal"), import("./uploads"),
+  const [{ SqliteFeStorage }, { unixDial }, { DaemonLink }, { RemoteGateway }, { HostLink }, { Journal }, { Uploads }, { KeepAwake, anyWorking }] = await Promise.all([
+    import("../fe-link/sqlite-storage"), import("../fe-link/unix-dial"), import("./daemon-port"), import("./gateway"), import("./host-link"), import("./journal"), import("./uploads"), import("./keep-awake"),
   ]);
   const tokenFile = join(server, "botlingd.token");
   const daemon = await DaemonLink.open({
@@ -72,10 +72,19 @@ async function run(args: Args): Promise<void> {
   const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(dir), daemon,
     serverData: server, uploads: new Uploads({ serverData: server, stateDir: dir }), log });
   daemon.start();
-  const link = new HostLink({ config, devices, gateway, log });
+  let keepAwake: InstanceType<typeof KeepAwake> | null = null;
+  const link = new HostLink({ config, devices, gateway, log, onDevice: () => keepAwake?.poke() });
   link.start();
+  // Displaced (another agent has the room): nothing here is reachable, so nothing is kept awake.
+  keepAwake = new KeepAwake({
+    connected: () => !link.displaced && link.devices > 0,
+    working: async () => !link.displaced && anyWorking(await daemon.bots()),
+    log,
+  });
+  keepAwake.start();
+  process.on("exit", () => keepAwake?.stop());
   log(`remote: host ${config.hostName} (${config.hostId}) connecting to ${new URL(config.relay).host}`);
-  const stop = () => { link.stop(); void daemon.close().then(() => process.exit(0)); };
+  const stop = () => { keepAwake?.stop(); link.stop(); void daemon.close().then(() => process.exit(0)); };
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
 }

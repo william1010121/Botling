@@ -63,6 +63,8 @@ export interface HostLinkOptions {
   devices: DeviceStore;
   gateway: RemoteGateway;
   log?: (text: string) => void;
+  /** A paired device's connection opened (`devices` counts them). */
+  onDevice?: () => void;
   /** Reconnect backoff bounds (ms). */
   backoffMinMs?: number;
   backoffMaxMs?: number;
@@ -150,6 +152,13 @@ export class HostLink {
   }
 
   get connected(): boolean { return this.ready; }
+
+  /** Paired devices connected now (a connection that is only pairing is not one). */
+  get devices(): number {
+    let count = 0;
+    for (const peer of this.peers.values()) if (peer.kind === "device") count++;
+    return count;
+  }
 
   /** What waits to go out now; `peers` is the bytes waiting per device (none listed: nothing waits for it). */
   queueStats(): QueueStats {
@@ -251,6 +260,7 @@ export class HostLink {
     const device = this.options.devices.deviceByHash(h);
     if (device) {
       this.peers.set(peer, { kind: "device", deviceId: device.id });
+      this.options.onDevice?.();
       this.toPeer(peer, {
         t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName,
         deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()), reads: true, history: true, work: true, widgets: true, ...this.search(), ...this.files(), ...this.prefs(),
