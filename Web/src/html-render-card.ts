@@ -18,7 +18,7 @@ export function setHtmlRenderCard(name: string, info: ComponentInfo, read: ReadH
 }
 
 /** The waits before a read that failed for a passing reason is made again; after the last, the card says it cannot load. */
-const RETRY_WAITS = [1_000, 3_000, 9_000];
+const RETRY_WAITS = [1_000, 3_000, 9_000, 20_000, 30_000, 60_000];
 
 /**
  * `read`, asked again while it fails for a passing reason and the card is still `wanted`. A failed answer is never kept.

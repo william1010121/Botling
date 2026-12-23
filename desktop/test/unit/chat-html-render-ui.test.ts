@@ -408,12 +408,16 @@ it("says at once that a card is not there, gives up on one that keeps failing, a
   const busy = vi.fn().mockRejectedValue(new TransientRead());
   setHtmlRenderCard(HTML_RENDER_COMPONENT, info, busy);
   const stuck = mount("always-busy");
-  await vi.advanceTimersByTimeAsync(20_000);
-  expect(busy).toHaveBeenCalledTimes(4);
+  // A core restart of some tens of seconds is waited out; after the last wait (123 s in all) it gives up.
+  await vi.advanceTimersByTimeAsync(122_000);
+  expect(busy).toHaveBeenCalledTimes(6);
+  expect(stuck.querySelector("iframe")).toBeNull();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(busy).toHaveBeenCalledTimes(7);
   expect(stuck.querySelector("iframe")).not.toBeNull();
   busy.mockClear();
   mount("left").remove();
-  await vi.advanceTimersByTimeAsync(20_000);
+  await vi.advanceTimersByTimeAsync(130_000);
   expect(busy).toHaveBeenCalledTimes(1);
 });
 
