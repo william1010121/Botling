@@ -29,7 +29,7 @@ type Listed = { builtIn?: boolean; name?: string };
 /** A plugin list with the Note on, its tab in `mainTabs`, as the core sends it. */
 function view({ builtIn = true, name = NOTE }: Listed = {}): PluginsView {
   return {
-    plugins: [{ name, title: "Note", version: "1.19.1", description: null, enabled: true, failure: null, installedFrom: null, ...(builtIn ? { builtIn: true } : {}) }],
+    plugins: [{ name, title: "Note", version: "1.19.2", description: null, enabled: true, failure: null, installedFrom: null, ...(builtIn ? { builtIn: true } : {}) }],
     mainTabs: [{ plugin: name, id: `${name}.tab`, title: "Note", icon: "note.text", forRole: "any" }],
   } as unknown as PluginsView;
 }

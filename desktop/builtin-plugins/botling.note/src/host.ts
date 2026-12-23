@@ -3,6 +3,7 @@
 // it hears (`ccb.on`). Built into Botling since 2.7.0 (it was the library's main.js until 1.19.0, written for older apps
 // too: the guards for a missing notes method or event stay, so the same code also runs as a newer library copy).
 import type { BotlingApi } from "../../../../Web/host/src/api";
+import { draftKeeper } from "./drafts";
 import { activateMargin } from "./margin";
 
 type Params = Record<string, unknown>;
@@ -15,6 +16,7 @@ const botOf = (params: Params): string => {
   return id;
 };
 const base = (params: Params) => (typeof params.base === "number" ? { base: params.base } : {});
+const edOf = (params: Params) => String(params.ed ?? "").slice(0, 100);
 
 export function activate(api: BotlingApi) {
   const need = <K extends keyof Notes>(name: K): Notes[K] => {
@@ -22,12 +24,23 @@ export function activate(api: BotlingApi) {
     return (api.notes[name] as (...args: never[]) => unknown).bind(api.notes) as Notes[K];
   };
   const expose = (method: string, fn: (params: Params) => unknown) => api.ui.expose(method, (params) => fn(paramsOf(params)));
+  const drafts = draftKeeper(api);
   api.subscriptions.push(
+    () => drafts.dispose(),
     expose("read", async (params) => {
-      const note = await api.notes.read(botOf(params));
-      return { text: note.text, mtime: note.mtime };
+      const botId = botOf(params);
+      const draft = params.initial ? await drafts.open(botId, edOf(params)) : null;
+      const note = await api.notes.read(botId);
+      if (draft && draft.text === note.text) drafts.discard(botId);
+      return { text: note.text, mtime: note.mtime, ...(draft && draft.text !== note.text ? { draft } : {}) };
     }),
-    expose("write", (params) => api.notes.write(botOf(params), String(params.text ?? ""), base(params))),
+    expose("write", (params) => drafts.write(botOf(params), String(params.text ?? ""), base(params).base, edOf(params))),
+    expose("draft", (params) => {
+      if (typeof params.text !== "string" || typeof params.base !== "number") throw new Error("Not a draft.");
+      drafts.draft(botOf(params), params.text, params.base, edOf(params));
+      return { held: true };
+    }),
+    expose("discard", (params) => drafts.discard(botOf(params))),
     expose("importAsset", (params) => need("importAsset")(botOf(params), { data: String(params.data ?? ""), name: String(params.name ?? "image.png") })),
     expose("assetUrls", (params) => need("assetUrls")(botOf(params), Array.isArray(params.refs) ? params.refs.map(String) : [])),
     expose("localizeImages", (params) => need("localizeImages")(botOf(params), base(params))),
