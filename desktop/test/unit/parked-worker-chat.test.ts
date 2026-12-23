@@ -31,7 +31,8 @@ function draw(row: ReturnType<typeof worker>, routines: RoutineView[], chip: "co
 }
 
 it("shows a parked worker as waiting on its card and counts it once", async () => {
-  document.body.innerHTML = '<div id="messages"></div>';
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+  document.body.innerHTML = '<main id="scroller"><div id="messages"></div></main><div id="composer-slot"></div>';
   await import("../../../Web/src/main");
   const row = worker();
   row.wait = { routine: "R", label: "訓練", until: toSwiftDate(now + 3_600_000), lastCheck: null };

@@ -141,7 +141,9 @@ export function stepView(step: StepRecord, subagents?: Pick<SubagentBook, "get" 
     if (step.queued) view.queued = true;
   }
   if (kind === "subagent") {
-    view.status = subagent?.status ?? (step.done ? (step.failed ? "failed" : "completed") : "running");
+    // A wait (app_wait) ended its run, but its job is still under way: waiting, as its row in the sidebar and panel says.
+    view.status = subagent?.wait && subagent.status !== "running" ? "waiting"
+      : subagent?.status ?? (step.done ? (step.failed ? "failed" : "completed") : "running");
     view.count = subagent ? toolCount(subagent) : null;
     if (subagent && subagent.status !== "running") view.done = true;
     // R16: the receipt of a worker on a satellite carries its host badge.

@@ -89,8 +89,8 @@ export const StepView = z.strictObject({
   failed: z.boolean(),
   done: z.boolean(),
   images: z.array(z.strictObject({ url: z.string().max(20_000), name: z.string().max(400) })).max(20).optional(),
-  /** A subagent's: running, completed, failed or stopped; and its tool calls so far. */
-  status: z.enum(["running", "completed", "failed", "stopped"]).nullable().optional(),
+  /** A subagent's: running, waiting (app_wait), completed, failed or stopped; and its tool calls so far. */
+  status: z.enum(["running", "waiting", "completed", "failed", "stopped"]).nullable().optional(),
   count: z.number().int().nonnegative().nullable().optional(),
   /** A `message` step put into a worker's run: who said it ("user", "app", "coordinator"), and when (ISO-8601). */
   from: z.string().max(40).optional(),

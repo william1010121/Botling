@@ -7,6 +7,8 @@
 // chat page draws the header and the corner grip itself (chat-frame/float-chrome.ts), since the chat is a native view
 // and nothing of this page can sit over it.
 
+import { htmlRenderMarkers } from "../../../Web/src/html-render-placement";
+
 export type FloatPlace = "note" | "browser" | "preview" | "tab";
 export const FLOAT_PLACES: readonly FloatPlace[] = ["note", "browser", "preview", "tab"];
 export type Corner = "tl" | "tr" | "bl" | "br";
@@ -141,12 +143,14 @@ export function escCollapses(event: { key: string; defaultPrevented?: boolean; i
 }
 
 const LINE_MAX = 120;
-/** The strip's line: the bot's newest message, flattened to one line, Markdown's marks left out. */
+/** The strip's line: the bot's newest message, flattened to one line, Markdown's marks and chart lines left out. */
 export function lastLine(messages: readonly { role: string; text: string }[]): string {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]!;
     if (message.role !== "bot") continue;
-    const text = message.text
+    // A chart's `<render id="…"/>` line (the one tag a stored reply keeps) is found as the chat places it, not inside code.
+    const words = htmlRenderMarkers(message.text).reduceRight((rest, marker) => rest.slice(0, marker.at) + rest.slice(marker.end), message.text);
+    const text = words
       .replace(/```[\s\S]*?```/g, " ")
       .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
       .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
