@@ -135,6 +135,7 @@ export class HostConnection {
   private spareAt = 0;
   private swaps = 0;
   private hostFeatures = 0;
+  private hostReads = false;
   private hostFiles = false;
   private watched: string | null = null;
 
@@ -146,6 +147,9 @@ export class HostConnection {
 
   /** What the host said it can do, this connection (0: an older agent, or not live). */
   get features(): number { return this.state === "live" ? this.hostFeatures : 0; }
+
+  /** Whether the host takes `chat.markRead` (false: an older agent, or not live). */
+  get reads(): boolean { return this.state === "live" && this.hostReads; }
 
   /** Whether the host reads linked files (false: an older agent, or not live). */
   get files(): boolean { return this.state === "live" && this.hostFiles; }
@@ -324,6 +328,7 @@ export class HostConnection {
     this.probeAt = 0;
     this.waitingSince = 0;
     this.hostFeatures = 0;
+    this.hostReads = false;
     this.hostFiles = false;
     this.stopBeat();
     this.beat = setInterval(() => this.tick(), this.timing.tickMs);
@@ -340,7 +345,7 @@ export class HostConnection {
     this.waitingSince = [...this.outstanding.values()].some((call) => call.sent) ? this.heardAt : 0;
     this.dropSpare();
     let msg: { t: string; d?: string; code?: string };
-    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
+    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
     try {
       msg = JSON.parse(text) as typeof msg;
       if (msg.t === "joined") { this.joined = true; this.denied = 0; this.deniedSince = 0; return; }
@@ -354,6 +359,7 @@ export class HostConnection {
       this.denied = 0;
       this.deniedSince = 0;
       this.hostFeatures = typeof inner.features === "number" ? inner.features : 0;
+      this.hostReads = inner.reads === true;
       this.hostFiles = inner.files === true;
       const wasLive = this.state === "live";
       this.setState("live");

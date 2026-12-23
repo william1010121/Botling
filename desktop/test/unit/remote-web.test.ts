@@ -540,7 +540,7 @@ describe("remote v1 page: phone UI", () => {
       await flush();
       expect(seen).toEqual(["q1"]);
       expect(root.querySelector("[data-line='q1']")!.classList.contains("flash")).toBe(true);
-      expect(host().ops("chat.read").at(-1)!.args.limit).toBe(80);
+      expect(host().ops("chat.read").at(-1)!.args.limit).toBe(60);
       main.scrollTop = 400; // where the jump put it
       host().options.onChanged?.(["B1"]);
       await later(200);
@@ -551,7 +551,9 @@ describe("remote v1 page: phone UI", () => {
       app.render();
       root.querySelector<HTMLButtonElement>(".pick .bot")!.click();
       await flush();
-      expect(root.querySelector(".notice")?.textContent).toMatch(/further back/);
+      // A row's tap opens at the newest line and says nothing; the question is reached from the pill.
+      expect(root.querySelector(".notice")?.textContent ?? "").not.toMatch(/further back/);
+      expect(main.scrollTop).toBe(1000);
     } finally {
       Element.prototype.scrollIntoView = original;
     }
@@ -623,7 +625,7 @@ describe("remote v1 page: phone UI", () => {
     root.querySelector<HTMLButtonElement>(".pick .bot")!.click();
     await flush();
     expect([app.hostId, app.botId]).toEqual(["H2", "B1"]);
-    expect(hosts.get("H2")!.ops("chat.read").map((item) => item.args)).toEqual([{ botId: "B1", limit: 80 }]);
+    expect(hosts.get("H2")!.ops("chat.read").map((item) => item.args)).toEqual([{ botId: "B1", limit: 60 }]);
     expect(root.querySelector("[data-line='q1']")!.classList.contains("flash")).toBe(true);
   });
 
@@ -2564,5 +2566,208 @@ describe("remote v1 page: tool approvals", () => {
     // All three are cards in the chat: nothing more is said under it.
     expect(root.querySelector(".chat-foot")).toBeNull();
     expect(root.querySelectorAll("[data-line='old'] .approval-btn")).toHaveLength(3);
+  });
+});
+
+describe("remote v1 page: where a chat opens, and marking it read", () => {
+  const say = (id: string) => ({ id, role: "bot", text: id, time: "", state: "done", cut: false });
+  const long = { botId: "B1", more: false, running: null, lines: ["a", "b", "c", "d", "e"].map(say) };
+  const settle = async () => { for (let i = 0; i < 8; i++) await flush(); };
+
+  /** A page over one host with one unread bot; `list` and `lines` can be changed between reads. */
+  function reading(options: MountOptions = {}, reads = true) {
+    const state = { unread: 3, lines: long.lines, waiting: [] as unknown[] };
+    const page = mount(undefined, {
+      ...options,
+      auto: () => (op) => op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha", { unread: state.unread })], waiting: state.waiting } }
+        : op === "chat.read" ? { ok: true, result: { ...long, lines: state.lines } } : null,
+    });
+    Object.assign(page.host(), { reads });
+    const badge = () => page.root.querySelector(".pick .bot .badge:not(.waiting)")?.textContent ?? null;
+    const marks = () => page.host().ops("chat.markRead");
+    const list = async () => { await page.app.loadHost(page.app.hosts.get("H1")!); await settle(); };
+    const tapRow = async () => { page.root.querySelector<HTMLButtonElement>(".pick .bot")!.click(); await settle(); };
+    return { ...page, state, badge, marks, list, tapRow };
+  }
+
+  it("opens a row's chat at its newest line, going to its question only when that is among the newest lines", async () => {
+    const seen: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) { seen.push((this as HTMLElement).dataset.line ?? ""); };
+    try {
+      for (const [messageId, reached] of [["b", []], ["c", ["c"]]] as const) {
+        const page = reading();
+        const main = scrollBox(page.root);
+        page.state.waiting = [{ ...waitingQ1, messageId }];
+        await page.list();
+        seen.length = 0;
+        await page.tapRow();
+        expect(seen).toEqual(reached);
+        if (!reached.length) expect(main.scrollTop).toBe(1000);
+        expect(page.root.querySelector(".notice")?.textContent ?? "").toBe("");
+        document.body.replaceChildren();
+      }
+    } finally { Element.prototype.scrollIntoView = original; }
+  });
+
+  it("puts the bot list back where it was on the way back from a chat", async () => {
+    const page = reading();
+    const main = scrollBox(page.root);
+    await page.list();
+    main.scrollTop = 300;
+    await page.tapRow();
+    expect(main.scrollTop).toBe(1000);
+    page.app.closeChat();
+    expect(main.scrollTop).toBe(300);
+  });
+
+  it("holds the lines in view when a chart above them grows, where the browser does not", async () => {
+    const page = reading();
+    const main = scrollBox(page.root);
+    await page.list();
+    await page.tapRow();
+    main.scrollTop = 100;
+    let above = 0;
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const index = long.lines.findIndex((line) => line.id === this.dataset.line);
+      const top = index < 0 ? 0 : index * 100 + above - main.scrollTop;
+      return { top, bottom: top + (index < 0 ? 300 : 100), height: index < 0 ? 300 : 100 } as DOMRect;
+    };
+    try {
+      const cards = (page.app as unknown as { cards: { onResize(resize: () => void): void } }).cards;
+      cards.onResize(() => { above = 180; });
+      expect(main.scrollTop).toBe(280);
+    } finally { HTMLElement.prototype.getBoundingClientRect = rect; }
+  });
+
+  it("marks a chat read once its newest line is on screen, and takes the count away at once", async () => {
+    const page = reading();
+    scrollBox(page.root);
+    await page.list();
+    expect([page.badge(), page.marks().length]).toEqual(["3", 0]);
+    await page.tapRow();
+    expect(page.marks().map((sent) => sent.args)).toEqual([{ botId: "B1", through: "e" }]);
+    page.app.closeChat();
+    expect(page.badge()).toBeNull();
+    page.marks()[0]!.answer({ ok: true, result: {} });
+    await settle();
+    expect(page.badge()).toBeNull();
+    // A list asked after the host took it is believed again: newly unread.
+    await later(5);
+    page.state.unread = 1;
+    await page.list();
+    expect([page.badge(), page.marks().length]).toEqual(["1", 1]);
+  });
+
+  it("brings the count back when the host refuses, and does not ask again and again", async () => {
+    const page = reading();
+    scrollBox(page.root);
+    await page.list();
+    await page.tapRow();
+    page.marks()[0]!.answer({ ok: false, error: { code: "unavailable", message: "no" } });
+    await settle();
+    await page.list();
+    page.app.closeChat();
+    expect([page.badge(), page.marks().length]).toEqual(["3", 1]);
+  });
+
+  it("marks what arrives while the chat is read at its end, after reading it", async () => {
+    const page = reading();
+    scrollBox(page.root);
+    page.state.unread = 0;
+    await page.list();
+    await page.tapRow();
+    expect(page.marks()).toHaveLength(0);
+    const before = page.host().ops("chat.read").length;
+    await later(5);
+    page.state.unread = 1;
+    page.state.lines = [...long.lines, say("f")];
+    await page.list();
+    expect(page.host().ops("chat.read").length).toBe(before + 1);
+    expect(page.root.querySelector(".lines [data-line='f']")).not.toBeNull();
+    expect(page.marks()).toHaveLength(1);
+  });
+
+  it("reads again soon after a sent message is taken, until its reply shows, then at the usual gap", async () => {
+    const mine = { ...say("m1"), role: "user", text: "hi" };
+    const state = { lines: [say("a")] as unknown[] };
+    const { app, root, host } = mount(undefined, { readGapMs: 60_000, auto: () => (op, args) => op === "chat.read" ? { ok: true, result: { ...long, lines: state.lines } }
+      : op === "chat.send" ? { ok: true, result: { key: args.key, state: "done", messageId: "r1" } } : defaultAuto(op) });
+    app.openChat("B1");
+    await settle();
+    const reads = () => host().ops("chat.read").length;
+    state.lines = [say("a"), mine];
+    root.querySelector<HTMLTextAreaElement>(".composer-input")!.value = "hi";
+    await app.sendMessage();
+    await settle();
+    const after = reads();
+    // The reply lands right after that read: a notice gets it within the short gap, not the usual one.
+    state.lines = [say("a"), mine, say("r1")];
+    host().options.onChanged?.(["B1"]);
+    await later(400);
+    expect(reads()).toBe(after + 1);
+    expect(root.querySelector(".lines [data-line='r1']")).not.toBeNull();
+    host().options.onChanged?.(["B1"]);
+    await later(400);
+    expect(reads()).toBe(after + 1);
+  });
+
+  it("marks nothing while scrolled up, hidden, offline, or with an agent that does not take it", async () => {
+    for (const how of ["up", "hidden", "offline", "old", "preview"] as const) {
+      const page = reading(how === "hidden" ? { visible: () => false } : {}, how !== "old");
+      const main = scrollBox(page.root);
+      if (how === "preview") Object.defineProperty((page.app as unknown as { files: object }).files, "open", { get: () => true });
+      page.state.unread = how === "up" ? 0 : 3;
+      await page.list();
+      if (how === "offline") page.host().options.onState!("offline");
+      await page.tapRow();
+      if (how === "up") {
+        main.scrollTop = 100;
+        await later(5);
+        page.state.unread = 2;
+        page.state.lines = [...long.lines, say("f")];
+        await page.list();
+        await page.app.readChat();
+        await settle();
+      }
+      expect([how, page.marks().length]).toEqual([how, 0]);
+      if (how === "up") {
+        main.scrollTop = 700;
+        main.dispatchEvent(new Event("scroll"));
+        await settle();
+        expect(page.marks()).toHaveLength(1);
+      }
+      document.body.replaceChildren();
+    }
+  });
+
+  it("does not take a redraw that drops lines above for the end of the chat, before its place is restored", async () => {
+    const page = reading();
+    const main = scrollBox(page.root);
+    page.state.unread = 0;
+    await page.list();
+    await page.tapRow();
+    // Read further up; the next read drops the oldest line above and adds two below.
+    main.scrollTop = 500;
+    const next = [...long.lines.slice(1), say("f"), say("g")];
+    // Until the place is restored, the shorter content looks like its end.
+    Object.defineProperty(main, "scrollHeight", { configurable: true, get: () => (main.scrollTop === 500 && page.root.querySelector(".lines [data-line='g']") ? 800 : 1000) });
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const index = [...page.root.querySelectorAll(".lines [data-line]")].indexOf(this);
+      const top = index < 0 ? 0 : index * 200 - main.scrollTop;
+      return { top, bottom: top + (index < 0 ? 300 : 200), height: index < 0 ? 300 : 200 } as DOMRect;
+    };
+    try {
+      await later(5);
+      page.state.unread = 2;
+      page.state.lines = next;
+      await page.list();
+      await page.app.readChat();
+      await settle();
+      expect(main.scrollTop).toBe(300);
+      expect(page.marks()).toHaveLength(0);
+    } finally { HTMLElement.prototype.getBoundingClientRect = rect; }
   });
 });

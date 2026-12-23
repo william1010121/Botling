@@ -3,7 +3,7 @@
 // `remote-v1`, never `desktop`, so botlingd never takes it for the window (no `shell.*` asks reach it) and its commands
 // carry their own slot origin. It sends only what the gateway asks: six reads (`chat.snapshot` for the bot list,
 // `waiting.list`, `chat.open`, `chat.htmlRender` for one chart a line names, and for the phone's bot list `settings.get`
-// (pins, the Idle group, face colours) and `subagent.view` (a running worker's last step)) as `req`, and four actions (`chat.send`,
+// (pins, the Idle group, face colours) and `subagent.view` (a running worker's last step)) as `req`, one mark (`chat.read`, a chat's unread count to 0), and four actions (`chat.send`,
 // `chat.choose`, `chat.answer`, `turn.stop`) as slots in
 // its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. It reads the outbox
 // as stored before it connects (`restored`), names each slot the moment the outbox holds it (`act`'s `stored`), and
@@ -198,6 +198,11 @@ export class DaemonLink implements DaemonPort {
   async htmlRender(botId: string, messageId: string, renderId: string): Promise<string | null> {
     const answer = await this.read({ type: "chat.htmlRender", botId, messageId, renderId }) as { html: string | null };
     return typeof answer.html === "string" ? Buffer.from(answer.html, "base64").toString("utf8") : null;
+  }
+
+  /** botlingd's own `chat.read`: the bot's unread count goes to 0 (the same value again changes nothing). */
+  async markRead(botId: string): Promise<void> {
+    await this.read({ type: "chat.read", botId });
   }
 
   private async read(cmd: Command): Promise<unknown> {
