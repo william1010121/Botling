@@ -781,6 +781,27 @@ describe("Codex head: command monitors after a restart (CommandMonitor.reconcile
     expect(records[2]!.detail).toMatch(/No duplicate wake was sent\.$/);
   });
 
+  it("app_monitor_cancel clears a callback left uncertain, without running the command or its callback again", () => {
+    const owner = "6A0B0000-0000-4000-8000-0000000000AA";
+    const session = new CodexSession(config({ ownerSession: owner, restoredMonitors: [monitor({ state: "succeeded", exitCode: 0, wake: "dispatching" })] }));
+    ready(session);
+    expect(session.restartBlocker).toBeDefined();
+    const out = replay(session, [JSON.stringify({ id: 99, method: "item/tool/call", params: { threadId: "th-1", tool: "app_monitor_cancel", arguments: { monitor_id: "m1" } } })]);
+    expect(out.methods).toEqual(["(answer)"]);
+    expect(session.monitorRecords[0]).toMatchObject({ state: "succeeded", wake: "suppressed" });
+    expect(session.restartBlocker).toBeUndefined();
+    const later = new CodexSession(config({ ownerSession: owner, restoredMonitors: session.monitorRecords }));
+    expect(later.restartBlocker).toBeUndefined();
+    expect(ready(later).methods).not.toContain("turn/start");
+  });
+
+  it("stopping the session leaves an uncertain callback uncertain", () => {
+    const session = new CodexSession(config({ ownerSession: "6A0B0000-0000-4000-8000-0000000000AA", restoredMonitors: [monitor({ state: "succeeded", exitCode: 0, wake: "dispatching" })] }));
+    ready(session);
+    session.stop();
+    expect(session.monitorRecords[0]).toMatchObject({ wake: "uncertain" });
+  });
+
   it("app_monitor_start outside the owning turn is refused; status and cancel answer for its monitors", () => {
     const session = new CodexSession(config({ ownerSession: "6A0B0000-0000-4000-8000-0000000000AA" }));
     ready(session);

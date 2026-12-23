@@ -528,7 +528,11 @@ export class HeadEvents {
           if (!fresh) this.remove(record);
           this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
           this.turns.settle(turn, status);
+          // No words of its own, but whoever asked for this turn still hears that it ended (as an empty reply does).
+          this.relayFollowUp(turn, status, null);
           this.afterTurn();
+          // A hand-off in it goes on, and handed work goes back, as after any reply.
+          if (this.sharesChat || tags.handoff) this.owner.group.headReplied(record, this.engine, tags.handoff, this.takeHandback(turn), turn.handoffId);
           if (this.sharesChat) this.headStopped(this.engine);
           this.next();
           return;

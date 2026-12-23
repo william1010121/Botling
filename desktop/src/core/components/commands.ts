@@ -141,7 +141,8 @@ export function execute(command: string, folder: string, timeoutMs = COMMAND_TIM
       if (size > limit) { overflow = true; stdout = []; stop(); return; }
       stdout.push(chunk);
     });
-    child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString("utf8")).slice(-8_000); });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-8_000); });
     const tail = (text: string) => { const t = text.slice(-2_000).trim(); return t ? `\n${t}` : ""; };
     child.once("error", (error) => {
       if (finished) return;

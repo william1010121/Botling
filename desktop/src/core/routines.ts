@@ -584,6 +584,16 @@ export class ScheduledRoutineStore {
     });
   }
 
+  /** Ends a claim that will not be sent again (`lastClaim` keeps its occurrence used): recurring goes on, once is closed. */
+  release(id: string): ScheduledState | null {
+    return this.transaction((jobs) => {
+      const job = jobs.find((candidate) => candidate.id === id);
+      if (!job || job.state !== "claimed") return null;
+      job.state = job.kind === "once" ? "cancelled" : "pending";
+      return job.state;
+    });
+  }
+
   /** A wait whose check is due: the occurrence is taken (it stays pending; only an ending is claimed). */
   claimCheck(id: string, now: number): ScheduledRoutine | null {
     return this.transaction((jobs) => {

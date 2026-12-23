@@ -104,7 +104,8 @@ export function sshTail(host: string, path: string, options: SshTailOptions = {}
       if (size > cap) end(new Error(`ssh ${host} sent more than ${cap} bytes.`));
       else out.push(chunk);
     });
-    child.child.stderr.on("data", (chunk: Buffer) => { if (err.length < STDERR_KEEP) err += chunk.toString("utf8").slice(0, STDERR_KEEP - err.length); });
+    child.child.stderr.setEncoding("utf8");
+    child.child.stderr.on("data", (chunk: string) => { if (err.length < STDERR_KEEP) err += chunk.slice(0, STDERR_KEEP - err.length); });
     child.child.on("error", (error) => end(new Error(`Could not start ssh: ${cleanLine(error.message)}`)));
     child.child.stdin.on("error", () => {});
     child.child.stdin.end();

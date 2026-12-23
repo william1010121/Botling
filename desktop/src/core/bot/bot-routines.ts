@@ -259,6 +259,23 @@ export class BotRoutines {
     return by && this.ctx.members.some((bot) => bot.engine === by) ? by : undefined;
   }
 
+  /** The head a job of `engine`'s wakes: that one while this chat still reaches it, else the main head (as `cronHead`). */
+  private reachableHead(engine: Engine | undefined): Engine {
+    return engine && this.ctx.allowsEngineRoute(engine) ? engine : this.mainHead();
+  }
+
+  /**
+   * A one-time or recurring job left `claimed` with an engine this chat no longer reaches (refused before it was routed).
+   * Whether that occurrence was sent cannot be told, so it is never sent again: a recurring job waits for its next time,
+   * a one-time job is closed with a notice. A wait is checked and claimed differently and is left alone.
+   */
+  private releaseStuck(job: ScheduledRoutine) {
+    if (job.state !== "claimed" || job.wait || !job.creatorEngine || this.ctx.allowsEngineRoute(job.creatorEngine)) return;
+    if (this.scheduledStore!.release(job.id) === "cancelled") {
+      this.notice(`Routines: "${routineTitle(job.task)}" was never confirmed as sent, so it was closed and not sent again. Create it again if you still need it.`);
+    }
+  }
+
   saveRoutineRuns() {
     if (!this.readOnly) this.store.saveSetting("routineRuns", this.routineRuns);
   }
@@ -290,8 +307,9 @@ export class BotRoutines {
       ran = true;
     }
     for (const job of scheduled) {
-      if (dueTime(job, now) === null) continue;
       try {
+        this.releaseStuck(job);
+        if (dueTime(job, now) === null) continue;
         if (job.wait) {
           // A check still running is not started twice, and its occurrence is not used up.
           if (this.watchesRunning.has(job.id)) continue;
@@ -327,7 +345,7 @@ export class BotRoutines {
     const command = watchCommand(job.task);
     if (command) this.startWatch(key, job, command, engine);
     else {
-      this.dispatchRoutine(job, now, engine ?? this.mainHead());
+      this.dispatchRoutine(job, now, this.reachableHead(engine));
       // A record that cannot be kept (a full disk) never disturbs the run itself: the routine was sent, the row only loses its time.
       try {
         this.routineLast[key] = { at: now, result: "sent" };
@@ -353,7 +371,7 @@ export class BotRoutines {
       let dispatch: (() => void) | undefined;
       if (wake) {
         try {
-          dispatch = this.host.group.prepareDelivery(engine ?? this.mainHead(), watchPrompt(title, command, result, state.failingSince), null, { origin: "app", routine: true });
+          dispatch = this.host.group.prepareDelivery(this.reachableHead(engine), watchPrompt(title, command, result, state.failingSince), null, { origin: "app", routine: true });
         } catch (error) {
           // Nothing was handed to the router. Keep the streak, including its last actual attempt.
           state.wokeAt = previous?.wokeAt ?? null;
@@ -392,7 +410,7 @@ export class BotRoutines {
       let dispatch: (() => void) | undefined;
       if (wake) {
         try {
-          dispatch = this.host.group.prepareDelivery(fresh.creatorEngine ?? this.mainHead(), waitPrompt(title, command, wait, wake, result), null, { origin: "app", routine: true });
+          dispatch = this.host.group.prepareDelivery(this.reachableHead(fresh.creatorEngine), waitPrompt(title, command, wait, wake, result), null, { origin: "app", routine: true });
         } catch (error) {
           // Nothing was handed to the router: keep the check, not the wake, so a later one tries again.
           wait = { ...wait, told: fresh.wait.told, outcome: undefined };
