@@ -383,3 +383,46 @@ describe("the Note tab's plain read and write", () => {
     expect(cells[0]!.rev).toBeNull();
   });
 });
+
+describe("a save note.db cannot keep", () => {
+  const BRANCHED = "intro\n\n<!-- branch: B -->\n<!-- route: one -->\nbody\n<!-- route: two -->\nother\n<!-- end branch -->\n";
+  const openFence = BRANCHED.replace("body", "body\n```\ntyped");
+  const closedFence = BRANCHED.replace("body", "body\n```\ntyped\n```");
+
+  it("keeps the words in the file and goes back to note.db once they read back, with the same ids", () => {
+    const { file, note } = noteAt(BRANCHED);
+    const ids = () => outline(note).items.map((item: any) => item.id);
+    const before = ids();
+    expect(note.writePlain(openFence, note.readPlain().mtime).saved).toBe(true);
+    expect(note.mode).toBe("file");
+    expect(readFileSync(file, "utf8")).toBe(openFence);
+    const saved = note.writePlain(closedFence, note.readPlain().mtime);
+    expect(note.mode).toBe("db");
+    expect(ids()).toEqual(before);
+    expect(note.readPlain().text).toContain("typed");
+    // The tab's next save is based on what this one answered: no false conflict.
+    expect(note.writePlain(closedFence + "more\n", saved.mtime).saved).toBe(true);
+  });
+
+  it("goes back when the file itself is mended, but not a note the user switched", () => {
+    const { file, note } = noteAt(BRANCHED);
+    note.writePlain(openFence, note.readPlain().mtime);
+    expect(note.mode).toBe("file");
+    writeFileSync(file, closedFence);
+    later(file);
+    expect(note.mode).toBe("db");
+    note.setMode("file");
+    later(file, 10);
+    expect(note.mode).toBe("file");
+    note.writePlain(closedFence, note.readPlain().mtime);
+    expect(note.mode).toBe("file");
+  });
+
+  it("a note that had fallen back stays a file once the user chooses that", () => {
+    const { note } = noteAt(BRANCHED);
+    note.writePlain(openFence, note.readPlain().mtime);
+    note.setMode("file");
+    note.writePlain(closedFence, note.readPlain().mtime);
+    expect(note.mode).toBe("file");
+  });
+});

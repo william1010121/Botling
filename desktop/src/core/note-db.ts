@@ -36,6 +36,9 @@ export function noteDbPath(noteFile: string): string {
   return join(dirname(noteFile), `${basename(noteFile).replace(/\.md$/i, "")}.db`);
 }
 
+/** `mode_reason` of a note the user switched to file mode. */
+const SWITCHED = "switched to file mode";
+
 // ---- one note ----
 
 export interface NoteTx<T> { (model: Model): T }
@@ -84,8 +87,8 @@ export class NoteDb {
     return new Model(blocks.map((row) => ({ ...row })), routes.map((row) => ({ ...row })), rev, this.now());
   }
 
-  get mode(): NoteMode { this.open(); return this.row()!.mode; }
-  get modeReason(): string | null { this.open(); return this.row()!.mode_reason; }
+  get mode(): NoteMode { this.open(); this.recover(); return this.row()!.mode; }
+  get modeReason(): string | null { this.open(); this.recover(); return this.row()!.mode_reason; }
   get rev(): number { this.open(); return this.row()!.rev; }
 
   /** The model at this rev, for reading. */
@@ -163,7 +166,7 @@ export class NoteDb {
       model.save(db);
       const op = db.prepare("INSERT INTO ops (note_rev, actor, op, target, before, after, at) VALUES (?, ?, ?, ?, ?, ?, ?)");
       for (const entry of model.ops) op.run(rev, actor, entry.op, entry.target, entry.before === null ? null : JSON.stringify(entry.before), entry.after === null ? null : JSON.stringify(entry.after), model.now);
-      this.setRow({ rev, mode: "db", mode_reason: null, exported_text: text });
+      this.setRow({ rev, mode: "db", mode_reason: null, exported_text: text, migrated_at: current.migrated_at ?? model.now });
       // note.md before the commit: should the commit fail, the file holds the change and comes back in as an edit made there.
       writeNote(this.file, text);
       db.exec("COMMIT");
@@ -197,6 +200,7 @@ export class NoteDb {
    */
   sync(): string | null {
     this.open();
+    this.recover();
     const row = this.row()!;
     if (row.mode !== "db") return null;
     let mtime: number | null = null;
@@ -210,6 +214,21 @@ export class NoteDb {
     const reason = this.takeIn(text, "file");
     if (reason) return this.conflict(text, reason);
     return null;
+  }
+
+  /**
+   * A note that left database mode because its text could not be kept there (not one the user switched, nor one that
+   * never moved in) goes back once note.md reads back again. A text already found unfit is not tried again.
+   */
+  private recover() {
+    const row = this.row()!;
+    if (row.mode !== "file" || row.migrated_at === null || row.mode_reason === SWITCHED) return;
+    let mtime: number;
+    try { mtime = statSync(this.file).mtimeMs; } catch { return; }
+    if (mtime === row.exported_mtime) return;
+    const reason = this.takeIn(readNote(this.file).text, "recover");
+    if (reason) this.setRow({ exported_mtime: mtime, mode_reason: reason });
+    else this.log("back in database mode");
   }
 
   /** Why `text` (note.md as someone left it) is an older copy, or null. */
@@ -255,7 +274,13 @@ export class NoteDb {
     this.open();
     this.sync();
     const row = this.row()!;
-    if (row.mode !== "db") return writeNote(this.file, text, base);
+    if (row.mode !== "db") {
+      const result = writeNote(this.file, text, base);
+      if (!result.saved) return result;
+      this.recover();
+      const after = this.row()!;
+      return after.mode === "db" ? { saved: true, mtime: after.exported_mtime ?? 0 } : result;
+    }
     const now = this.readPlain();
     if (base !== undefined && base !== now.mtime) return { saved: false, text: now.text, mtime: now.mtime };
     if (text === now.text) return { saved: true, mtime: now.mtime };
@@ -266,7 +291,9 @@ export class NoteDb {
       const reason = (error as Error).message;
       this.log(`a save could not be kept in note.db (${reason}); the note is in file mode now`);
       this.setRow({ mode: "file", mode_reason: reason });
-      return writeNote(this.file, text);
+      const result = writeNote(this.file, text);
+      if (result.saved) this.setRow({ exported_mtime: result.mtime });
+      return result;
     }
     return { saved: true, mtime: this.row()!.exported_mtime ?? 0 };
   }
@@ -275,14 +302,18 @@ export class NoteDb {
   setMode(mode: NoteMode): { mode: NoteMode; reason: string | null } {
     this.open();
     const row = this.row()!;
-    if (mode === row.mode) return { mode, reason: row.mode_reason };
+    if (mode === row.mode) {
+      // Chosen by the user now: a note that had fallen back stays a file.
+      if (mode === "file") this.setRow({ mode_reason: SWITCHED });
+      return { mode, reason: mode === "file" ? SWITCHED : row.mode_reason };
+    }
     if (mode === "file") {
       this.sync();
       const plain = this.readPlain().text;
-      this.setRow({ mode: "file", mode_reason: "switched to file mode" });
+      this.setRow({ mode: "file", mode_reason: SWITCHED });
       writeNote(this.file, plain);
       this.log("switched to file mode");
-      return { mode: "file", reason: "switched to file mode" };
+      return { mode: "file", reason: SWITCHED };
     }
     const reason = this.takeIn(readNote(this.file).text, "mode");
     if (reason) { this.setRow({ mode_reason: reason }); return { mode: "file", reason }; }
