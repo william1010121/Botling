@@ -57,17 +57,38 @@ const LIGHT_VARS = "--bg:#FCFCFC;--fg:#27272A;--fg-2:#6F6F79;--fg-3:#6F6F79;"
   + "--c1:#1B4ED8;--c2:#D26900;--c3:#008A5E;--c4:#7F22FE;--c5:#EC003F;--c6:#007BC2;--c7:#4D8A00;--c8:#71717B;"
   + "--neg:#C10007;--warn:#BB4D00;";
 
+const SCHEME = /\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)/g;
+
+/** A theme the user chose (not "system") written into `prefers-color-scheme` queries, which the phone's setting would answer. */
+export function themedQueries(text: string, theme: ThemeChoice): string {
+  return theme === "system" ? text : text.replace(SCHEME, (_, asked: string) => (asked === theme ? "(min-width: 0px)" : "(max-width: 0px)"));
+}
+
 /**
- * The chart's document with the page's theme set right after its base style (ahead of the bot's own styles): both
- * themes by the phone's setting ("system"), or the one the user chose.
+ * The document's color-scheme as the page's, whatever it declares itself: the frame element takes the page's
+ * (remote.css), and a browser paints an opaque canvas behind a document whose scheme differs from its frame's.
+ */
+export function schemeRule(theme: ThemeChoice): string {
+  const rule = (scheme: string) => `:root:root,:root:root body{color-scheme:${scheme}!important}`;
+  return theme === "system" ? `@media (prefers-color-scheme: dark){${rule("dark")}}@media (prefers-color-scheme: light){${rule("light")}}` : rule(theme);
+}
+
+/** Where a chart can ask for the phone's setting: its styles, scripts and tag attributes (`media`), not its words. */
+const ASKS = /<style\b[^>]*>[\s\S]*?<\/style>|<script\b[^>]*>[\s\S]*?<\/script>|<[a-z][^<>]*>/gi;
+
+/**
+ * The chart's document with the page's theme set right after its base style (ahead of the bot's own styles, which still
+ * win): both themes by the phone's setting ("system"), or the one the user chose. Only the color-scheme cannot be
+ * overridden by the chart, and with a chosen theme its own `prefers-color-scheme` queries answer as that theme.
  */
 export function themedChart(html: string, theme: ThemeChoice = "system"): string {
-  const end = html.indexOf("</style>");
-  if (end < 0) return html;
+  const own = theme === "system" ? html : html.replace(ASKS, (part) => themedQueries(part, theme));
+  const end = own.indexOf("</style>");
+  if (end < 0) return own;
   const at = end + "</style>".length;
   const vars = theme === "system" ? `@media (prefers-color-scheme: dark){:root{color-scheme:dark;${DARK_VARS}}}@media (prefers-color-scheme: light){:root{${LIGHT_VARS}}}`
     : `:root{color-scheme:${theme};${theme === "dark" ? DARK_VARS : LIGHT_VARS}}`;
-  return `${html.slice(0, at)}<style>${vars}</style>${html.slice(at)}`;
+  return `${own.slice(0, at)}<style>${vars}${schemeRule(theme)}</style>${own.slice(at)}`;
 }
 
 /** The marker line the desktop places a chart at (Web/src/html-render-placement.ts). */

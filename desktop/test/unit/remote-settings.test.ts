@@ -185,8 +185,28 @@ describe("remote v1 settings: the theme in chart cards", () => {
     for (const [choice, ground] of [["light", "#FCFCFC"], ["dark", "#0A0A0A"]] as const) {
       const out = themedChart(DOC, choice);
       expect(out).toContain(`</style><style>:root{color-scheme:${choice};--bg:${ground};`);
+      expect(out).toContain(`:root:root,:root:root body{color-scheme:${choice}!important}`);
       expect(out).not.toContain("@media");
     }
+  });
+
+  // The frame element takes the page's color-scheme; a document of another one is painted on an opaque canvas.
+  it("gives a chart that declares its own color-scheme the page's, leaving its other styles last", () => {
+    const own = "<style>:root{color-scheme:light dark;--fg:light-dark(#111,#eee)}@media (prefers-color-scheme: dark){.a{color:#fff}}</style>";
+    const doc = `<!doctype html><html><head><style>:root{--bg:#FFFFFF}</style><script>matchMedia("( prefers-color-scheme : light )")</script>${own}`
+      + "</head><body><picture><source media=\"(prefers-color-scheme: dark)\"></picture><p>(prefers-color-scheme: dark)</p></body></html>";
+    const rule = (scheme: string) => `:root:root,:root:root body{color-scheme:${scheme}!important}`;
+    for (const [choice, dark, light] of [["light", "(max-width: 0px)", "(min-width: 0px)"], ["dark", "(min-width: 0px)", "(max-width: 0px)"]] as const) {
+      const out = themedChart(doc, choice);
+      expect(out, choice).toContain(`${rule(choice)}</style><script>`);
+      expect(out, choice).toContain(`<style>:root{color-scheme:light dark;--fg:light-dark(#111,#eee)}@media ${dark}{.a{color:#fff}}</style>`);
+      expect(out, choice).toContain(`matchMedia("${light}")`);
+      expect(out, choice).toContain(`<source media="${dark}">`);
+      expect(out, choice).toContain("<p>(prefers-color-scheme: dark)</p>");
+    }
+    const system = themedChart(doc, "system");
+    expect(system).toContain(`@media (prefers-color-scheme: dark){${rule("dark")}}@media (prefers-color-scheme: light){${rule("light")}}</style>`);
+    expect(system).toContain(own);
   });
 
   it("sends a shown chart again in the new theme", async () => {

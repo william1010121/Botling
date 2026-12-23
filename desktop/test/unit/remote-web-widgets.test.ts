@@ -267,4 +267,12 @@ describe("remote v1 page: pinned widgets", () => {
     const literal = /data: (\{"note".*?\}),\n/.exec(light)![1]!;
     expect(JSON.parse(literal)).toEqual(JSON.parse(data));
   });
+
+  it("gives a component with light and dark looks the page's color-scheme; one with a single look keeps its own", () => {
+    const rule = (scheme: string) => `<style>:root:root,:root:root body{color-scheme:${scheme}!important}</style>`;
+    const both = "<style>:root{color-scheme:light dark}</style>";
+    for (const theme of ["light", "dark"] as const) expect(widgetPage(both, "{}", theme), theme).toContain(rule(theme));
+    expect(widgetPage(both, "{}", "system")).toContain("@media (prefers-color-scheme: light){:root:root,:root:root body{color-scheme:light!important}}");
+    for (const single of ["<style>:root{color-scheme:dark}</style>", "<div>plain</div>"]) expect(widgetPage(single, "{}", "light"), single).not.toContain("!important}</style>");
+  });
 });
