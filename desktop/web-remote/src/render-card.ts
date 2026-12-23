@@ -13,6 +13,7 @@
 // rebuilt line or an open chat again uses the copy kept, a few dozen at most). One too large for a relay frame, or no
 // longer on the host, says to look at it on the computer; any other failure offers to try again.
 import type { CallResult } from "./client";
+import type { ThemeChoice } from "./store";
 import { markdown } from "./markdown";
 import { typed } from "./typed";
 
@@ -49,12 +50,17 @@ const LIGHT_VARS = "--bg:#FCFCFC;--fg:#27272A;--fg-2:#6F6F79;--fg-3:#6F6F79;"
   + "--c1:#1B4ED8;--c2:#D26900;--c3:#008A5E;--c4:#7F22FE;--c5:#EC003F;--c6:#007BC2;--c7:#4D8A00;--c8:#71717B;"
   + "--neg:#C10007;--warn:#BB4D00;";
 
-/** The chart's document with the page's theme set right after its base style (ahead of the bot's own styles). */
-export function darkChart(html: string): string {
+/**
+ * The chart's document with the page's theme set right after its base style (ahead of the bot's own styles): both
+ * themes by the phone's setting ("system"), or the one the user chose.
+ */
+export function themedChart(html: string, theme: ThemeChoice = "system"): string {
   const end = html.indexOf("</style>");
   if (end < 0) return html;
   const at = end + "</style>".length;
-  return `${html.slice(0, at)}<style>@media (prefers-color-scheme: dark){:root{color-scheme:dark;${DARK_VARS}}}@media (prefers-color-scheme: light){:root{${LIGHT_VARS}}}</style>${html.slice(at)}`;
+  const vars = theme === "system" ? `@media (prefers-color-scheme: dark){:root{color-scheme:dark;${DARK_VARS}}}@media (prefers-color-scheme: light){:root{${LIGHT_VARS}}}`
+    : `:root{color-scheme:${theme};${theme === "dark" ? DARK_VARS : LIGHT_VARS}}`;
+  return `${html.slice(0, at)}<style>${vars}</style>${html.slice(at)}`;
 }
 
 /** The marker line the desktop places a chart at (Web/src/html-render-placement.ts). */
@@ -105,10 +111,10 @@ type Loaded = { html: string } | { gone: true };
 
 /** One page's charts: what was read, what is being read, the frames shown and the cards waiting to come near. */
 export class RenderCards {
-  /** Read charts by chat and id (their documents with the page's theme set), newest last; definite refusals too. */
+  /** Read charts by chat and id (their documents as read), newest last; definite refusals too. */
   private readonly kept = new Map<string, Loaded>();
   private readonly reading = new Map<string, Promise<Loaded | null>>();
-  /** Chart frames shown, newest last, with the document each is sent when its card.html says it is ready. */
+  /** Chart frames shown, newest last, with the document each is sent (themed) when its card.html says it is ready. */
   private readonly frames = new Map<HTMLIFrameElement, string>();
   private readonly near = new WeakMap<Element, () => void>();
   private observer: IntersectionObserver | null | undefined;
@@ -117,8 +123,23 @@ export class RenderCards {
    * `scroller`: the chat's scroll box (a card counts as near by it). `onResize` runs a frame's height change (the chart
    * reported its own height after it loaded): the page measures the chat around it, to keep a chat at its end there.
    */
-  constructor(private readonly scroller: () => Element | null, private readonly onResize: (resize: () => void) => void = (resize) => resize()) {
+  constructor(private readonly scroller: () => Element | null, private readonly onResize: (resize: () => void) => void = (resize) => resize(),
+    private readonly theme: () => ThemeChoice = () => "system") {
     window.addEventListener("message", (event) => this.onMessage(event));
+  }
+
+  /**
+   * The user chose another theme: each frame shown is replaced by a new one, which loads card.html and is sent its chart
+   * in it. Never `src` again on the same frame: that adds a history entry, which the system's back would come to first.
+   */
+  retheme(): void {
+    for (const [frame, html] of [...this.frames]) {
+      if (!frame.isConnected) continue;
+      const next = frame.cloneNode(false) as HTMLIFrameElement; // its sandbox, source and height with it
+      this.frames.delete(frame);
+      this.frames.set(next, html);
+      frame.replaceWith(next);
+    }
   }
 
   /** The line's text and charts, in place; just the text (one `.text`) for a line without charts. */
@@ -182,7 +203,7 @@ export class RenderCards {
     else {
       let out = this.reading.get(key);
       if (!out) {
-        out = read(ref.id).then((answer): Loaded | null => answer.ok ? { html: darkChart(answer.result.html) }
+        out = read(ref.id).then((answer): Loaded | null => answer.ok ? { html: answer.result.html }
           : answer.error.code === "too_large" || answer.error.code === "not_found" ? { gone: true } : null, () => null);
         this.reading.set(key, out);
         void out.finally(() => this.reading.delete(key));
@@ -245,7 +266,7 @@ export class RenderCards {
     for (const candidate of this.frames.keys()) if (candidate.contentWindow === event.source) { frame = candidate; break; }
     if (!frame) return;
     const data = event.data as { type?: unknown; height?: unknown } | null;
-    if (data?.type === "botling-card-ready") frame.contentWindow!.postMessage({ type: "botling-card", html: this.frames.get(frame) }, "*");
+    if (data?.type === "botling-card-ready") frame.contentWindow!.postMessage({ type: "botling-card", html: themedChart(this.frames.get(frame)!, this.theme()) }, "*");
     else if (data?.type === "botling-html-height" && Number.isSafeInteger(data.height) && (data.height as number) >= 0) {
       const height = `${Math.max(1, Math.min(data.height as number, MAX_HEIGHT))}px`;
       const style = frame.style;

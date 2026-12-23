@@ -5,25 +5,31 @@
 
 /** One history entry for the open chat. */
 export interface Nav {
-  push(): void; back(): void; onPop(run: () => void): void;
-  /** The page is on a chat's entry (left there by a reload). */
-  onChat?(): boolean;
+  /** `depth`: how many of the page's entries there are with this one. */
+  push(depth?: number): void;
+  /** `steps` entries at once (default 1), as one pop. */
+  back(steps?: number): void;
+  onPop(run: () => void): void;
+  /** The page is on one of these entries (left there by a reload): true, or how deep. */
+  onChat?(): boolean | number;
 }
 
 export class ChatHistory {
   private pushed = false;
   /** Pops of our own `back` still to come: not the user's. */
   private ignore = 0;
-  /** A preview over the page has an entry of its own, above the chat's: back closes it first. */
-  private over: (() => void) | null = null;
+  /** What lies over the page (a preview, the settings page and its sub page), each with an entry of its own above the chat's: back closes the top one first. */
+  private readonly over: Array<() => void> = [];
+  /** The chat was closed under something lying over it: its entry goes once that is gone. */
+  private stale = false;
 
   constructor(private readonly nav: Nav | null, close: () => void) {
     nav?.onPop(() => {
       if (this.ignore > 0) { this.ignore--; return; }
-      if (this.over) {
-        const run = this.over;
-        this.over = null;
+      const run = this.over.pop();
+      if (run) {
         run();
+        if (this.stale && !this.over.length) { this.stale = false; this.pushed = false; this.pop(1); }
         return;
       }
       if (!this.pushed) return;
@@ -31,36 +37,50 @@ export class ChatHistory {
       close();
     });
     // A reload inside a chat starts at the list on that chat's entry: it goes, or the first back would do nothing.
-    if (nav?.onChat?.()) { this.ignore++; nav.back(); }
+    const left = nav?.onChat?.();
+    if (left) this.pop(typeof left === "number" ? left : 1);
+  }
+
+  /** Takes our own entries off; its one pop is not the user's. */
+  private pop(steps: number): void {
+    this.ignore++;
+    if (steps > 1) this.nav!.back(steps);
+    else this.nav!.back();
+  }
+
+  private push(): void {
+    this.nav!.push((this.pushed ? 1 : 0) + this.over.length);
   }
 
   /** A chat was opened on a phone. */
   opened(): void {
+    this.stale = false;
     if (!this.nav || this.pushed) return;
     this.pushed = true;
-    this.nav.push();
+    this.push();
   }
 
   overlayOpened(close: () => void): void {
-    if (!this.nav || this.over) return;
-    this.over = close;
-    this.nav.push();
+    if (!this.nav) return;
+    this.over.push(close);
+    this.push();
   }
 
-  /** The preview was closed by the page itself. */
-  overlayClosed(): void {
-    if (!this.nav || !this.over) return;
-    this.over = null;
-    this.ignore++;
-    this.nav.back();
+  /** The top `levels` overlays were closed by the page itself. */
+  overlayClosed(levels = 1): void {
+    const gone = this.over.splice(Math.max(0, this.over.length - levels)).length;
+    if (!this.nav || !gone) return;
+    const chat = this.stale && !this.over.length;
+    if (chat) { this.stale = false; this.pushed = false; }
+    this.pop(gone + (chat ? 1 : 0));
   }
 
   /** The chat was closed by the page itself: its entry goes too. */
   closed(): void {
     if (!this.nav || !this.pushed) return;
+    if (this.over.length) { this.stale = true; return; }
     this.pushed = false;
-    this.ignore++;
-    this.nav.back();
+    this.pop(1);
   }
 }
 
