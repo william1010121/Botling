@@ -23,7 +23,8 @@ export class ChatHistory {
   /** The chat was closed under something lying over it: its entry goes once that is gone. */
   private stale = false;
 
-  constructor(private readonly nav: Nav | null, close: () => void) {
+  /** `adopt`: the chat on whose entry a reload left the page is about to be opened again, so the entry is kept. */
+  constructor(private readonly nav: Nav | null, close: () => void, adopt = false) {
     nav?.onPop(() => {
       if (this.ignore > 0) { this.ignore--; return; }
       const run = this.over.pop();
@@ -38,7 +39,11 @@ export class ChatHistory {
     });
     // A reload inside a chat starts at the list on that chat's entry: it goes, or the first back would do nothing.
     const left = nav?.onChat?.();
-    if (left) this.pop(typeof left === "number" ? left : 1);
+    if (!left) return;
+    const depth = typeof left === "number" ? left : 1;
+    if (!adopt) { this.pop(depth); return; }
+    this.pushed = true;
+    if (depth > 1) this.pop(depth - 1);
   }
 
   /** Takes our own entries off; its one pop is not the user's. */

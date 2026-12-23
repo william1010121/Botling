@@ -731,3 +731,9 @@ summary::-webkit-details-marker { display: none; }
 .crew[open] > summary .icon { transform: rotate(90deg); }
 button.work-text { font: inherit; white-space: nowrap; }
 button.work-text:disabled { color: inherit; }
+
+/* ---------- Into a chat on a phone: a short slide (not with reduced motion) ---------- */
+@media (max-width: 899px) and (prefers-reduced-motion: no-preference) {
+  .stack.sliding { animation: slide-in .2s ease-out; }
+  @keyframes slide-in { from { transform: translateX(28%); opacity: .4; } }
+}

@@ -70,6 +70,9 @@ export class FakeDaemon implements DaemonPort {
   /** The turn under way per bot (`chat`'s `running`). */
   running_ = new Map<string, DaemonChat["running"]>();
   async chat(botId: string): Promise<DaemonChat> { await this.atGate(); return { messages: this.chats.get(botId) ?? [], running: this.running_.get(botId) ?? null, live: [], board: this.boards.get(botId) }; }
+  /** Chats read ahead (`peek`), in order; it follows nothing, unlike a port's `chat`. */
+  peeked: string[] = [];
+  async peek(botId: string): Promise<DaemonChat> { this.peeked.push(botId); return this.chat(botId); }
   /** botling.board's plugin data by bot, and the component library (name → template). */
   boards = new Map<string, unknown>();
   templates = new Map<string, string>();

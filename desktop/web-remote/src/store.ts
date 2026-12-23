@@ -16,6 +16,9 @@ const PAIRING = `${PREFIX}pairing.`;
 const DRAFT = `${PREFIX}draft.`;
 const UNCONFIRMED = `${PREFIX}unconfirmed.`;
 const PREFS = `${PREFIX}prefs`;
+const LAST = `${PREFIX}last`;
+/** This window's own (sessionStorage): the chat it shows, or `null` for the list. */
+const TAB = `${PREFIX}tab`;
 
 /** How this browser shows the page (the settings page): no host is told. */
 export const THEMES = ["system", "light", "dark"] as const;
@@ -23,6 +26,9 @@ export const TEXT_SIZES = ["small", "standard", "large"] as const;
 export type ThemeChoice = (typeof THEMES)[number];
 export type TextSize = (typeof TEXT_SIZES)[number];
 export interface Prefs { theme: ThemeChoice; textSize: TextSize }
+
+/** The chat last on screen and when it was (ms). */
+export interface LastChat { hostId: string; botId: string; at: number }
 
 export interface Unconfirmed {
   key: string; hostId: string; botId: string; op: string; text: string; at: number; messageId?: string;
@@ -54,6 +60,11 @@ export class MemoryKeyValue implements KeyValue {
 /** Runs `fn` holding the named lock (every tab of the origin shares the names). */
 export type LockFn = <T>(name: string, fn: () => Promise<T> | T) => Promise<T>;
 
+function asLast(value: unknown): LastChat | null {
+  const kept = value as { hostId?: unknown; botId?: unknown; at?: unknown } | null;
+  return typeof kept?.hostId === "string" && typeof kept.botId === "string" && typeof kept.at === "number" ? { hostId: kept.hostId, botId: kept.botId, at: kept.at } : null;
+}
+
 /** A lock within this page only (tests, or a browser without Web Locks). */
 export function localLock(): LockFn {
   const tails = new Map<string, Promise<unknown>>();
@@ -67,7 +78,8 @@ export function localLock(): LockFn {
 }
 
 export class PageStore {
-  constructor(private readonly storage: KeyValue, private readonly lock: LockFn = localLock()) {}
+  /** `tab`: what one window keeps for itself across reloads (sessionStorage). */
+  constructor(private readonly storage: KeyValue, private readonly lock: LockFn = localLock(), private readonly tab: KeyValue = new MemoryKeyValue()) {}
 
   private read<T>(key: string): T | null {
     try { const raw = this.storage.getItem(key); return raw ? JSON.parse(raw) as T : null; } catch { return null; }
@@ -87,6 +99,36 @@ export class PageStore {
 
   pairings(): Pairing[] { return this.all<Pairing>(PAIRING).sort((a, b) => a.hostName.localeCompare(b.hostName)); }
 
+  lastChat(): LastChat | null { return asLast(this.read<unknown>(LAST)); }
+
+  /** What this window last showed: a chat, `null` for the list; undefined: nothing yet (a new window). */
+  tabChat(): LastChat | null | undefined {
+    try { const raw = this.tab.getItem(TAB); return raw ? asLast(JSON.parse(raw)) : undefined; } catch { return undefined; }
+  }
+
+  private setTab(last: LastChat | null): void {
+    try { this.tab.setItem(TAB, JSON.stringify(last)); } catch { /* not kept: the shared one is read */ }
+  }
+
+  /**
+   * What this window shows now. A chat is also the one a new window opens; the list takes that away only when it was
+   * this window's chat (another window's stays).
+   */
+  setLastChat(last: LastChat | null): void {
+    const mine = this.tabChat(), shared = this.lastChat();
+    this.setTab(last);
+    try {
+      if (last) this.storage.setItem(LAST, JSON.stringify(last));
+      else if (mine && mine.hostId === shared?.hostId && mine.botId === shared.botId) this.storage.removeItem(LAST);
+    } catch { /* not kept: the list opens */ }
+  }
+
+  /** A host revoked or removed: none of its chats is gone back to. */
+  forgetLast(hostId: string): void {
+    if (this.lastChat()?.hostId === hostId) this.storage.removeItem(LAST);
+    if (this.tabChat()?.hostId === hostId) this.setTab(null);
+  }
+
   /** Adds or replaces the pairing of that host. */
   savePairing(pairing: Pairing): void { this.storage.setItem(PAIRING + pairing.hostId, JSON.stringify(pairing)); }
 
@@ -104,6 +146,7 @@ export class PageStore {
   /** Forgets a host: its pairing, its unconfirmed actions and its drafts (`drafts(hostId)` says how many will go). */
   removePairing(hostId: string): void {
     this.storage.removeItem(PAIRING + hostId);
+    this.forgetLast(hostId);
     for (const item of this.unconfirmed().filter((x) => x.hostId === hostId)) this.storage.removeItem(UNCONFIRMED + item.key);
     for (const key of this.keysWith(`${DRAFT}${hostId}/`)) this.storage.removeItem(key);
   }
