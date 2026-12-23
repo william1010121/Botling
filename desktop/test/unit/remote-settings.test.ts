@@ -212,8 +212,10 @@ describe("remote v1 settings: the theme in chart cards", () => {
     choose(".set-theme", "light");
     expect(root.querySelector(".render-card iframe")).toBe(frame);
     expect(loads).toBe(1);
+    // Loading card.html again gives the frame a new window: that one is sent the chart.
+    const again = vi.spyOn(frame.contentWindow!, "postMessage");
     ready();
-    expect(sent()).toContain(":root{color-scheme:light;--bg:#FCFCFC;");
+    expect((again.mock.calls.at(-1)![0] as { html: string }).html).toContain(":root{color-scheme:light;--bg:#FCFCFC;");
   });
 });
 
