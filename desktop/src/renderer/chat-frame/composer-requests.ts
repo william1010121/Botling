@@ -19,7 +19,8 @@ export class ComposerRequests {
       const records: unknown = JSON.parse(storage?.getItem(JOURNAL_KEY) ?? '[]');
       if (Array.isArray(records)) for (const record of records.slice(0, 128)) {
         if (record && typeof record.requestID === 'string' && record.requestID.length <= 80 &&
-          typeof record.botID === 'string' && record.botID.length <= 160 && ['send', 'addFileData', 'pickFiles'].includes(record.type)) {
+          typeof record.botID === 'string' && record.botID.length <= 160 && record.type === 'send') {
+          // Sends only: nothing waits on an earlier document's attachment requests, and they would pile up to the limit.
           this.journal.set(record.requestID, { requestID: record.requestID, botID: record.botID, type: record.type, uncertain: true });
         }
       }
@@ -70,6 +71,6 @@ export class ComposerRequests {
     try {
       if (this.journal.size) this.storage?.setItem(JOURNAL_KEY, JSON.stringify([...this.journal.values()]));
       else this.storage?.removeItem(JOURNAL_KEY);
-    } catch { /* Session storage may be unavailable or full. */ }
+    } catch { /* Storage may be unavailable or full. */ }
   }
 }

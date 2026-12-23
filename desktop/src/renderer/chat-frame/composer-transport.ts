@@ -2,7 +2,7 @@ import { setComposerHost, DeliveryUncertain } from '../../../../Web/src/composer
 import { fromShell, toShell, onTransportDisconnect, nativeChat } from './transport';
 import { UploadQueue } from './upload-queue';
 import { ComposerRequests, ACCEPTANCE_TIMEOUT_MS } from './composer-requests';
-import { pageDraftStore } from './draft-keep';
+import { keptDraftStore, pageDraftStore } from './draft-keep';
 
 let modelRequestID = 0;
 const modelRequests = new Map<number, {resolve: (value: any) => void; reject: (error: Error) => void}>();
@@ -53,7 +53,9 @@ let selected: string | undefined;
 let picker = false;
 let warning = '';
 let status: HTMLElement | null = null;
-const requests = new ComposerRequests(action => toShell({ botling: 'action', action }), () => queueMicrotask(render), pageDraftStore());
+const requests = new ComposerRequests(action => toShell({ botling: 'action', action }), () => queueMicrotask(render),
+  // Kept where the drafts are: a draft that outlives the app comes back with its unconfirmed send.
+  nativeChat ? keptDraftStore() : pageDraftStore());
 onTransportDisconnect(() => requests.disconnect());
 export function readOriginal(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
