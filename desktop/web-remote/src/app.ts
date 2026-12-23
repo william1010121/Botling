@@ -216,11 +216,11 @@ const T = zh ? {
   bots: "Bot 清單", live: "已連線", connecting: "連線中", offline: "離線", revoked: "已撤銷",
   pickBot: "選一個 bot", send: "送出", placeholder: "輸入訊息…", answerElsewhere: "請在電腦上回答",
   offlineDraft: "目前離線，沒有送出；已存成草稿", unconfirmed: "已送出、尚未確認", checking: "查回執中…", notDelivered: "沒有送達，文字留在草稿",
-  answered: "已回答", pairTitle: "與這台主機配對", deviceName: "裝置名稱", pairBtn: "配對", pairing: "配對中…", noHosts: "還沒有配對的主機。在主機上執行 pair，把它給的連結貼到上面。加到主畫面的 Botling 和 Safari 不共用配對，要各自配對一次。",
-  pairNew: "配對一台主機", pastePlaceholder: "貼上配對連結", badLink: "這不是配對連結；請貼上主機 pair 給的整個連結", addHost: "加入主機", listFailed: "讀不到 bot 清單", listCut: "清單太長，部分 worker 或待回答項目只在電腦上看得到",
-  workers: "workers", hosts: "主機", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看", showFull: "顯示完整回報", hideFull: "隱藏完整回報",
+  answered: "已回答", pairTitle: "與這台電腦配對", deviceName: "裝置名稱", pairBtn: "配對", pairing: "配對中…", noHosts: "還沒有配對的電腦。在電腦上執行 pair，把它給的連結貼到上面。加到主畫面的 Botling 和 Safari 不共用配對，要各自配對一次。",
+  pairNew: "配對一台電腦", pastePlaceholder: "貼上配對連結", badLink: "這不是配對連結；請貼上電腦 pair 給的整個連結", addHost: "加入電腦", listFailed: "讀不到 bot 清單", listCut: "清單太長，部分 worker 或待回答項目只在電腦上看得到",
+  workers: "workers", hosts: "電腦", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看", showFull: "顯示完整回報", hideFull: "隱藏完整回報",
   removeHost: "移除", failed: "沒有完成", running: "執行中", check: "查回執",
-  unknownReceipt: "主機還沒有這個動作的紀錄；仍未確認，不會自動重送", resendSame: "以同一請求再送", forget: "不再追蹤",
+  unknownReceipt: "電腦還沒有這個動作的紀錄；仍未確認，不會自動重送", resendSame: "以同一請求再送", forget: "不再追蹤",
   answeredElsewhere: "這題已在電腦或其他裝置回答，畫面已更新", notAnswerable: "這題請在電腦上處理", notFound: "找不到這個 bot 或這一題",
   revokedShort: "此裝置已被撤銷", forgotten: "已不再追蹤；若對話裡沒有出現，可重新輸入",
   back: "返回 bot 清單", olderTarget: "這題在較早的訊息裡，這裡只看得到最近幾十行；請在電腦上回答", approvals: "個工具批准，請在電腦上處理",
@@ -231,23 +231,23 @@ const T = zh ? {
   searchBots: (n: number) => `搜尋 ${n} 個 bot`, search: "搜尋", pinned: "Pinned", idleFold: "Idle", botCount: (n: number) => `${n} 個`,
   writing: "Writing…", waitingPill: "等你回答", runningPill: (n: number) => `${n} worker 執行中`, subBots: (n: number) => `${n} 個子 bot`,
   finished: (n: number, last: string) => `已完成 ${n} 個 · 最近：${last}`, waitingOn: "等待：",
-  hostSub: (state: string, n: number) => `${state} · ${n} 個 bot`, otherHosts: (n: number) => `其他主機有 ${n} 題`, yourPick: "等你選", single: "單選",
+  hostSub: (state: string, n: number) => `${state} · ${n} 個 bot`, otherHosts: (n: number) => `其他電腦有 ${n} 題`, yourPick: "等你選", single: "單選",
   minutes: (m: number) => `${m} 分`, hours: (h: number, m: number) => m ? `${h} 小時 ${m} 分` : `${h} 小時`,
   stop: "停止", stopping: "停止中…", stopQueued: "連上後停止", alreadyDone: "這則回覆已經完成了", alreadyAnswered: "這題已經回答過了", stopExpired: "停止指令等太久沒送出，已取消", sendWhenLive: "連上後送出",
   reconnecting: (at: string) => at ? `重新連線中 · ${at} 的內容` : "重新連線中", other: "其他…",
   addPicture: "加照片", removePicture: "移除照片", retryPicture: "再傳一次", tooMany: `一則訊息最多 ${MAX_PICTURES} 張照片`,
   unreadable: "這張照片無法使用（這個瀏覽器讀不了）", tooLarge: "這張照片太大，無法使用", pictureGone: "這台裝置上的照片不見了，沒有送出",
   uploading: (percent: number) => `照片上傳中 ${percent}%`, pictureFailed: "照片沒有傳上去", noPictures: "電腦端還不能收照片（請更新）",
-  removeAsk: (name: string, drafts: number, pending: number) => `從這台裝置移除「${name}」？會一併刪除這台裝置上該主機的 ${drafts} 份草稿與 ${pending} 筆未確認動作。主機那邊的配對要在主機上撤銷。`,
+  removeAsk: (name: string, drafts: number, pending: number) => `從這台裝置移除「${name}」？會一併刪除這台裝置上該電腦的 ${drafts} 份草稿與 ${pending} 筆未確認動作。電腦那邊的配對要在電腦上撤銷。`,
 } : {
   bots: "Bots", live: "Connected", connecting: "Connecting", offline: "Offline", revoked: "Revoked",
   pickBot: "Pick a bot", send: "Send", placeholder: "Message…", answerElsewhere: "Answer this on the computer",
   offlineDraft: "Offline: nothing was sent; kept as a draft", unconfirmed: "Sent, not confirmed yet", checking: "Checking its receipt…", notDelivered: "Not delivered; the words are back in the draft",
-  answered: "Answered", pairTitle: "Pair with this host", deviceName: "Device name", pairBtn: "Pair", pairing: "Pairing…", noHosts: "No paired hosts yet. Run pair on a host and paste the link it gives above. A Home Screen Botling keeps its own pairings, apart from Safari: pair each once.",
-  pairNew: "Pair a host", pastePlaceholder: "Paste the pairing link", badLink: "Not a pairing link; paste the whole link pair printed on the host", addHost: "Add a host", listFailed: "Could not read the bot list", listCut: "The list is long: some workers or waiting items show only on the computer",
-  workers: "workers", hosts: "Hosts", cut: "(too long; cut here)", more: "Older lines are on the computer", showFull: "Show the full report", hideFull: "Hide the full report",
+  answered: "Answered", pairTitle: "Pair with this computer", deviceName: "Device name", pairBtn: "Pair", pairing: "Pairing…", noHosts: "No paired computers yet. Run pair on a computer and paste the link it gives above. A Home Screen Botling keeps its own pairings, apart from Safari: pair each once.",
+  pairNew: "Pair a computer", pastePlaceholder: "Paste the pairing link", badLink: "Not a pairing link; paste the whole link pair printed on the computer", addHost: "Add a computer", listFailed: "Could not read the bot list", listCut: "The list is long: some workers or waiting items show only on the computer",
+  workers: "workers", hosts: "Computers", cut: "(too long; cut here)", more: "Older lines are on the computer", showFull: "Show the full report", hideFull: "Hide the full report",
   removeHost: "Remove", failed: "Not done", running: "Running", check: "Check",
-  unknownReceipt: "The host has no record of it yet; still unconfirmed, never resent on its own", resendSame: "Send again (same request)", forget: "Stop tracking",
+  unknownReceipt: "The computer has no record of it yet; still unconfirmed, never resent on its own", resendSame: "Send again (same request)", forget: "Stop tracking",
   answeredElsewhere: "Already answered on the computer or another device; updated", notAnswerable: "Handle this one on the computer", notFound: "That bot or question is not there",
   revokedShort: "This device was revoked", forgotten: "No longer tracked; if it is not in the chat, type it again",
   back: "Back to bots", olderTarget: "This question is further back than the lines shown here; answer it on the computer", approvals: "tool approvals: handle them on the computer",
@@ -258,14 +258,14 @@ const T = zh ? {
   searchBots: (n: number) => `Search ${n} bots`, search: "Search", pinned: "Pinned", idleFold: "Idle", botCount: (n: number) => `${n} bots`,
   writing: "Writing…", waitingPill: "Waiting on you", runningPill: (n: number) => `${n} running`, subBots: (n: number) => `${n} sub bots`,
   finished: (n: number, last: string) => `${n} finished · latest: ${last}`, waitingOn: "Waiting: ",
-  hostSub: (state: string, n: number) => `${state} · ${n} bots`, otherHosts: (n: number) => `${n} questions on other hosts`, yourPick: "Your pick", single: "Single choice",
+  hostSub: (state: string, n: number) => `${state} · ${n} bots`, otherHosts: (n: number) => `${n} questions on other computers`, yourPick: "Your pick", single: "Single choice",
   minutes: (m: number) => `${m}m`, hours: (h: number, m: number) => m ? `${h}h ${m}m` : `${h}h`,
   stop: "Stop", stopping: "Stopping…", stopQueued: "Stops when connected", alreadyDone: "That reply had already finished", alreadyAnswered: "That question had already been answered", stopExpired: "A stop waited too long to be sent and was dropped", sendWhenLive: "Sends when connected",
   reconnecting: (at: string) => at ? `Reconnecting · as of ${at}` : "Reconnecting", other: "Other…",
   addPicture: "Add a picture", removePicture: "Remove the picture", retryPicture: "Upload again", tooMany: `At most ${MAX_PICTURES} pictures go with one message`,
   unreadable: "This picture cannot be used (this browser cannot read it)", tooLarge: "This picture is too large to be used", pictureGone: "A picture is no longer on this device; nothing was sent",
   uploading: (percent: number) => `Uploading pictures ${percent}%`, pictureFailed: "A picture did not upload", noPictures: "The computer cannot take pictures yet (update it)",
-  removeAsk: (name: string, drafts: number, pending: number) => `Remove "${name}" from this device? Its ${drafts} draft(s) and ${pending} unconfirmed action(s) on this device go too. Revoke the pairing on the host itself.`,
+  removeAsk: (name: string, drafts: number, pending: number) => `Remove "${name}" from this device? Its ${drafts} draft(s) and ${pending} unconfirmed action(s) on this device go too. Revoke the pairing on the computer itself.`,
 };
 
 /** A host's refusal in the page's words. */
@@ -592,8 +592,8 @@ export class RemoteApp {
   }
 
   /** The kept bot lists and chats go, from the browser and from what is on screen from it; what a host has said stays. */
-  private async clearKept(): Promise<void> {
-    await this.deps.offline?.clear();
+  private async clearKept(): Promise<boolean> {
+    if (this.deps.offline && !(await this.deps.offline.clear())) return false;
     for (const key of this.stored) {
       this.chats.delete(key);
       this.readAt.delete(key);
@@ -607,6 +607,7 @@ export class RemoteApp {
       this.entries.delete(hostId);
     }
     this.render();
+    return true;
   }
 
   private addHost(pairing: Pairing): void {

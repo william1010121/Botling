@@ -128,9 +128,18 @@ export class RenderCards {
     window.addEventListener("message", (event) => this.onMessage(event));
   }
 
-  /** The user chose another theme: each frame loads card.html again and is sent its chart in it. */
+  /**
+   * The user chose another theme: each frame shown is replaced by a new one, which loads card.html and is sent its chart
+   * in it. Never `src` again on the same frame: that adds a history entry, which the system's back would come to first.
+   */
   retheme(): void {
-    for (const frame of this.frames.keys()) if (frame.isConnected) frame.src = "/card.html";
+    for (const [frame, html] of [...this.frames]) {
+      if (!frame.isConnected) continue;
+      const next = frame.cloneNode(false) as HTMLIFrameElement; // its sandbox, source and height with it
+      this.frames.delete(frame);
+      this.frames.set(next, html);
+      frame.replaceWith(next);
+    }
   }
 
   /** The line's text and charts, in place; just the text (one `.text`) for a line without charts. */

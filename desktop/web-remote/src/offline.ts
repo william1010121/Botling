@@ -179,15 +179,21 @@ export class OfflineCache {
 
   /**
    * Deletes every kept bot list and chat, those waiting to be written too. Pairings, drafts and messages not sent are
-   * store.ts's and picture-store.ts's, untouched; the tombstones stay. A later read is kept again.
+   * store.ts's and picture-store.ts's, untouched; the tombstones stay. A later read is kept again. False: the storage
+   * would not (a `size` afterwards cannot tell, a later read may already be in it).
    */
-  clear(): Promise<void> {
+  async clear(): Promise<boolean> {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.pending.clear();
-    return this.run(() => this.backend!.transact((metas) => ({
-      remove: [...metas].filter(([, meta]) => !(isMeta(meta) && meta.kind === "dead")).map(([key]) => key),
-    })));
+    let done = !this.backend;
+    await this.run(async () => {
+      await this.backend!.transact((metas) => ({
+        remove: [...metas].filter(([, meta]) => !(isMeta(meta) && meta.kind === "dead")).map(([key]) => key),
+      }));
+      done = true;
+    });
+    return done;
   }
 
   /** What is kept for these pairings. Everything else (unpaired, or not readable) is deleted on the way. */

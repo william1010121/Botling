@@ -73,7 +73,7 @@ export interface SettingsDeps {
   adding(): boolean;
   toggleAdd(): void;
   /** The chats kept on this phone. */
-  chats: { size(): Promise<number | null>; clear(): Promise<void> };
+  chats: { size(): Promise<number | null>; clear(): Promise<boolean> };
   confirm(text: string): boolean;
   version: string;
   checkUpdate?: () => Promise<UpdateResult>;
@@ -169,6 +169,8 @@ export class SettingsPage {
     this.shown = false;
     this.hostId = null;
     this.el.hidden = true;
+    // A pairing card opened here goes with the page: it must not turn up over the bot list.
+    if (this.deps.adding()) this.deps.toggleAdd();
     this.deps.changed();
   }
 
@@ -222,9 +224,8 @@ export class SettingsPage {
 
   private async clearChats(): Promise<void> {
     if (!this.deps.confirm(W.clearAsk)) return;
-    await this.deps.chats.clear();
+    this.clearFailed = !(await this.deps.chats.clear());
     this.size = await this.deps.chats.size();
-    this.clearFailed = this.size !== 0;
     this.update = null;
     this.render();
   }

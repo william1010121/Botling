@@ -13,7 +13,7 @@ import { OfflineCache, type Backend, type Plan } from "../../web-remote/src/offl
 import { themedChart } from "../../web-remote/src/render-card";
 import { applyLook } from "../../web-remote/src/settings";
 import { MemoryKeyValue, PageStore } from "../../web-remote/src/store";
-import { keepPageCurrent } from "../../web-remote/src/update";
+import { CHECK_MS, keepPageCurrent } from "../../web-remote/src/update";
 
 class Memory implements Backend {
   meta = new Map<string, unknown>();
@@ -204,17 +204,19 @@ describe("remote v1 settings: the theme in chart cards", () => {
     const sent = () => (post.mock.calls.at(-1)![0] as { html: string }).html;
     ready();
     expect(sent()).toContain("prefers-color-scheme: dark");
+    // The same frame given its src again would add a history entry: a new frame takes its place.
     let loads = 0;
     const src = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!;
     Object.defineProperty(frame, "src", { configurable: true, get: () => src.get!.call(frame), set: (value: string) => { loads++; src.set!.call(frame, value); } });
     widen(app);
     settings();
     choose(".set-theme", "light");
-    expect(root.querySelector(".render-card iframe")).toBe(frame);
-    expect(loads).toBe(1);
-    // Loading card.html again gives the frame a new window: that one is sent the chart.
-    const again = vi.spyOn(frame.contentWindow!, "postMessage");
-    ready();
+    const next = el<HTMLIFrameElement>(".render-card iframe");
+    expect([next === frame, frame.isConnected, loads]).toEqual([false, false, 0]);
+    expect([next.getAttribute("sandbox"), next.getAttribute("src"), next.style.height]).toEqual(["allow-scripts", "/card.html", "200px"]);
+    expect(root.querySelectorAll(".render-card iframe")).toHaveLength(1);
+    const again = vi.spyOn(next.contentWindow!, "postMessage");
+    window.dispatchEvent(new MessageEvent("message", { data: { type: "botling-card-ready" }, origin: "null", source: next.contentWindow }));
     expect((again.mock.calls.at(-1)![0] as { html: string }).html).toContain(":root{color-scheme:light;--bg:#FCFCFC;");
   });
 });
@@ -317,6 +319,90 @@ describe("remote v1 settings: the page", () => {
   });
 });
 
+describe("remote v1 settings: clearing against other work", () => {
+  const line = { botId: "B1", more: false, running: null, lines: [{ id: "m1", role: "bot", text: "words", state: "done" }] };
+
+  it("is not called failed because a later read is already kept again", async () => {
+    const offline = new OfflineCache(new Memory(), { delayMs: 60_000 });
+    const clear = offline.clear.bind(offline);
+    offline.clear = async () => { const done = await clear(); offline.chat(owner, line, 2); return done; };
+    const { settings, el } = mount({ offline, live: false, confirm: () => true });
+    settings();
+    el(".set-clear").click();
+    await flush();
+    await flush();
+    expect(el(".set-status").textContent).toBe("");
+    expect(el(".set-chats-size").textContent).toMatch(/[1-9]\d* B/);
+  });
+
+  it("leaves what is on screen when the storage would not clear it", async () => {
+    const backend = new Memory();
+    const offline = new OfflineCache(backend, { delayMs: 60_000 });
+    offline.list(owner, [bot], [], false, 1);
+    offline.chat(owner, line, 1);
+    await offline.flush();
+    const { app, settings, el, root } = mount({ offline, live: false, confirm: () => true });
+    await offline.flush();
+    await flush();
+    app.openChat("B1");
+    await flush();
+    widen(app);
+    settings();
+    backend.broken = true;
+    el(".set-clear").click();
+    await flush();
+    await flush();
+    expect(el(".set-status").textContent).toBe("Could not clear them");
+    expect(root.querySelector(".lines")!.textContent).toContain("words");
+  });
+
+  it("follows a flush and a load under way, and keeps another tab's tombstone holding", async () => {
+    const backend = new Memory();
+    const first = new OfflineCache(backend, { delayMs: 60_000 });
+    const second = new OfflineCache(backend, { delayMs: 60_000 });
+    first.list(owner, [bot], [], false, 1);
+    first.chat(owner, line, 1);
+    const flushed = first.flush();
+    const loaded = first.load([owner]);
+    expect(await first.clear()).toBe(true);
+    await flushed;
+    expect((await loaded).get("H1")?.chats).toHaveLength(1);
+    expect(backend.kept).toEqual([]);
+    // Another tab removes the pairing; this one, cleared since, still cannot write it back.
+    second.chat(owner, line, 2);
+    await first.purge(owner, "removed");
+    await first.clear();
+    await second.flush();
+    expect(backend.kept).toEqual([]);
+    expect([...backend.meta.keys()]).toEqual(["X:d1"]);
+  });
+});
+
+describe("remote v1 settings: adding a computer", () => {
+  it("takes the pairing card away with the settings page", async () => {
+    const { settings, el, root } = mount();
+    await flush();
+    settings();
+    el(".set-add").click();
+    expect(el(".settings .pair-card")).not.toBeNull();
+    el(".set-back").click();
+    expect(root.querySelector(".pair-card")).toBeNull();
+    settings();
+    expect(root.querySelector(".pair-card")).toBeNull();
+  });
+
+  it("calls them computers, in the menu as on the settings page", () => {
+    const { el, root } = mount();
+    el(".host-chip").click();
+    expect(el(".host-add").textContent).toBe("Add a computer");
+    expect(root.querySelector(".host-menu")!.getAttribute("aria-label")).toBe("Computers");
+    for (const file of ["app.ts", "client.ts", "settings.ts"]) {
+      const source = readFileSync(join(__dirname, "../../web-remote/src", file), "utf8");
+      expect(source, file).not.toContain("主機");
+    }
+  });
+});
+
 describe("remote v1 settings: back", () => {
   it("comes out one level at a time: the sub page, the page, then the chat", async () => {
     const nav = new FakeNav();
@@ -389,11 +475,23 @@ describe("remote v1 settings: the update check", () => {
     expect(el(".set-status").textContent).toBe("Up to date");
   });
 
-  it("takes a new worker and reloads, not while words would be lost; says current and failed", async () => {
+  type Registration = { update: () => Promise<void>; installing: (EventTarget & { state: string }) | null; waiting: null; active?: object };
+  const page = (options: { controller?: object | null; registration?: Registration | null } = {}) => {
     const next = Object.assign(new EventTarget(), { state: "installing" });
-    const registration: { update: () => Promise<void>; installing: typeof next | null; waiting: null } = { update: async () => undefined, installing: null, waiting: null };
-    const workers = Object.assign(new EventTarget(), { controller: {}, register: () => new Promise(() => undefined), getRegistration: async () => registration });
+    const registration: Registration = { update: async () => undefined, installing: null, waiting: null };
+    const workers = Object.assign(new EventTarget(), {
+      controller: "controller" in options ? options.controller : {}, register: () => new Promise(() => undefined),
+      getRegistration: async () => options.registration === null ? undefined : registration,
+    });
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: workers });
+    return { next, registration };
+  };
+  const relay = (answer: () => Promise<{ ok: boolean; status: number }>) => { const asked = vi.fn(answer); vi.stubGlobal("fetch", asked); return asked; };
+  const up = () => relay(async () => ({ ok: true, status: 200 }));
+
+  it("takes a new worker and reloads, not while words would be lost; says current and failed", async () => {
+    up();
+    const { next, registration } = page();
     let busy = false;
     const reload = vi.fn();
     const updates = keepPageCurrent(() => busy, reload);
@@ -414,7 +512,60 @@ describe("remote v1 settings: the update check", () => {
     busy = true;
     expect(await turn("activated")).toBe("later");
     busy = false;
-    expect(await turn("activated")).toBe("reloading");
+    // The new version is here already: taken with or without a network.
+    relay(async () => { throw new TypeError("offline"); });
+    expect(await updates.check()).toBe("reloading");
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("never says current, nor reloads, when the relay was not reached", async () => {
+    const reload = vi.fn();
+    // A browser whose update() resolves all the same (seen in Chrome with no network).
+    const down: Array<() => Promise<{ ok: boolean; status: number }>> = [async () => { throw new TypeError("offline"); }, async () => ({ ok: false, status: 502 })];
+    for (const answer of down) {
+      for (const registration of [undefined, null]) {
+        const asked = relay(answer);
+        page({ registration });
+        expect(await keepPageCurrent(() => false, reload).check()).toBe("failed");
+        expect(asked).toHaveBeenCalledWith("/sw.js", { cache: "no-store" });
+      }
+    }
+    const asked = up();
+    page();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    expect(await keepPageCurrent(() => false, reload).check()).toBe("failed");
+    Reflect.deleteProperty(navigator, "serviceWorker");
+    expect(await keepPageCurrent(() => false, reload).check()).toBe("failed");
+    expect(asked).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+    expect(await keepPageCurrent(() => false, reload).check()).toBe("reloading");
+  });
+
+  it("waits for the new worker of a page loaded past its worker", async () => {
+    up();
+    const { next, registration } = page({ controller: null });
+    registration.active = {};
+    registration.update = async () => { registration.installing = next; next.state = "activated"; };
+    const reload = vi.fn();
+    expect(await keepPageCurrent(() => false, reload).check()).toBe("reloading");
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up on a worker that never settles, and loads nothing afterwards", async () => {
+    vi.useFakeTimers();
+    try {
+      up();
+      const { next, registration } = page();
+      registration.update = async () => { registration.installing = next; };
+      const reload = vi.fn();
+      const checked = keepPageCurrent(() => false, reload).check();
+      await vi.advanceTimersByTimeAsync(CHECK_MS);
+      expect(await checked).toBe("failed");
+      next.state = "activated";
+      next.dispatchEvent(new Event("statechange"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reload).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
   });
 });
