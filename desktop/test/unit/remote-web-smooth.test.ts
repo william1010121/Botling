@@ -51,6 +51,8 @@ function mount(options: { bots?: unknown[]; answer?: Host["auto"]; hash?: string
     viewport: null, visible: () => true, preloadDelayMs: 0, address, ...(options.now ? { now: options.now } : {}),
     connect: (_pairing, connOptions) => { host.options = connOptions; return host as unknown as HostConnection; },
   });
+  // What the connection says once it is live: the list is to be read.
+  host.options.onChanged?.(null);
   return { app, root, store, host, hash: () => hash };
 }
 
@@ -77,6 +79,7 @@ describe("remote v1 page: reading ahead", () => {
     // Tapped: its words are there before its own read answers.
     app.openChat("B1");
     expect(root.querySelector(".lines")!.textContent).toContain("words of B1");
+    await settle();
     expect(reads().at(-1)!.args.peek).toBeUndefined();
   });
 
@@ -108,7 +111,6 @@ describe("remote v1 page: the chat gone back to", () => {
     expect(unlisted.hash()).toBe("");
     document.body.replaceChildren();
     const gone = mount({ hash: "#chat=H1/B2", answer: (op) => op === "chat.read" ? { ok: false, error: { code: "not_found", message: "No such bot." } } : null });
-    gone.host.options.onChanged?.(null);
     await settle();
     expect(open(gone.root)).toBe(false);
   });
@@ -127,7 +129,7 @@ describe("remote v1 page: the chat gone back to", () => {
     document.body.replaceChildren();
     now += 31 * 60_000;
     expect(open(mount({ kv, now: () => now }).root)).toBe(false);
-    const link = `#pair=${btoa(JSON.stringify({ v: 1, relayRoom: "x", hostId: "H2", hostName: "other", secret: "s" }))}`;
+    const link = `#pair=${btoa(JSON.stringify({ v: 1, relayRoom: "x", hostId: "H2", hostName: "other", secret: "s" })).replace(/=+$/, "")}`;
     expect(open(mount({ hash: "#chat=H1/B1", fragment: link }).root)).toBe(false);
     expect(open(mount({ hash: "#chat=H9/B1" }).root)).toBe(false);
   });

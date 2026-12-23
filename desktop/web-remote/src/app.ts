@@ -1664,6 +1664,8 @@ export class RemoteApp {
     for (const key of [...this.stored]) if (key.startsWith(`${hostId}/`)) this.stored.delete(key);
     for (const key of [...this.preloaded.keys()]) if (key.startsWith(`${hostId}/`)) this.preloaded.delete(key);
     this.entries.delete(hostId);
+    // The one on screen too (opened by itself, or left open): read again, never the old pairing's copy.
+    if (this.hostId === hostId) this.chat = null;
     this.echoes = this.echoes.filter((echo) => echo.hostId !== hostId);
   }
 
