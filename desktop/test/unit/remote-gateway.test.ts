@@ -267,12 +267,12 @@ describe("remote v1 gateway", () => {
     daemon.waiting_.items.push({ botId: "B2", messageId: "n1", text: "New?" });
     await gateway.call(device.id, "bots.list", {});
     expect(daemon.peeks).toEqual(["B1", "B2"]);
-    // botlingd failing these reads still gives the list (without the extras; a step kept from before is read again once old).
+    // botlingd failing these reads still gives the list (pins and colours as last read; no step, a step kept from before being read again once old).
     time += 10_000;
     daemon.look = async () => { throw new Error("no settings"); };
     daemon.lastStep = async () => { throw new Error("no worker"); };
     const plain = resultOf(await gateway.call(device.id, "bots.list", {})) as List;
-    expect(plain.bots.map((b) => [b.pinned, b.color])).toEqual([[false, null], [false, null], [false, null]]);
+    expect(plain.bots.map((b) => [b.pinned, b.color])).toEqual([[false, null], [false, "#00A37A"], [true, null]]);
     expect(plain.bots[1]!.workers[0]!.step).toBeNull();
   });
 
