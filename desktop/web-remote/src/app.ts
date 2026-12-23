@@ -150,7 +150,9 @@ interface ReadState { running: boolean; again: boolean; urgent: boolean; at: num
 const WIDE = "(min-width: 900px)";
 /**
  * A finger moving up or down on the composer moves nothing: it is in no scroll box, so iOS would pan the page (with the
- * keyboard up) or bounce it. Words taller than the composer still scroll, and a sideways drag stays the field's.
+ * keyboard up) or bounce it. Left to the browser: a sideways drag, two fingers (a pinch), a button (a tap that slips is
+ * still its tap), and words being edited (iOS moves the caret, the loupe and a selection with the same movement) or
+ * taller than the field (they scroll). Editing matters more than a page that pans under such a drag.
  */
 function holdStill(box: HTMLElement): void {
   let from: { x: number; y: number } | null = null;
@@ -159,8 +161,9 @@ function holdStill(box: HTMLElement): void {
     from = touch ? { x: touch.clientX, y: touch.clientY } : null;
   }, { passive: true });
   box.addEventListener("touchmove", (event) => {
-    const touch = event.touches?.[0], field = event.target;
-    if (field instanceof HTMLTextAreaElement && field.scrollHeight > field.clientHeight) return;
+    const touch = event.touches?.[0], on = event.target;
+    if ((event.touches?.length ?? 0) > 1 || (on instanceof Element && on.closest("button"))) return;
+    if (on instanceof HTMLTextAreaElement && (on.scrollHeight > on.clientHeight || (on.value !== "" && on.ownerDocument.activeElement === on))) return;
     if (from && touch && Math.abs(touch.clientX - from.x) > Math.abs(touch.clientY - from.y)) return;
     event.preventDefault();
   }, { passive: false });

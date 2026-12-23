@@ -945,10 +945,11 @@ describe("remote v1 page: phone UI", () => {
     composer.dispatchEvent(new Event("touchend", { bubbles: true }));
     listeners.resize!();
     expect(main.scrollTop).toBe(1000);
-    // Up or down moves nothing; sideways and a field with more words than it shows are left to the browser.
-    const finger = (type: string, x: number, y: number): Event => {
-      const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: [{ clientX: x, clientY: y }] });
-      composer.dispatchEvent(event);
+    // Up or down moves nothing; sideways, two fingers, a button, words being edited and a field with more words than it
+    // shows are left to the browser.
+    const finger = (type: string, x: number, y: number, on: Element = composer, fingers = 1): Event => {
+      const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: Array.from({ length: fingers }, () => ({ clientX: x, clientY: y })) });
+      on.dispatchEvent(event);
       return event;
     };
     let shows = 1000;
@@ -956,7 +957,15 @@ describe("remote v1 page: phone UI", () => {
     finger("touchstart", 100, 700);
     expect(finger("touchmove", 102, 660).defaultPrevented).toBe(true);
     expect(finger("touchmove", 160, 705).defaultPrevented).toBe(false);
+    expect(finger("touchmove", 102, 660, composer, 2).defaultPrevented).toBe(false);
+    expect(finger("touchmove", 102, 660, box.querySelector(".send .icon")!).defaultPrevented).toBe(false);
+    composer.focus();
+    expect(finger("touchmove", 102, 660).defaultPrevented).toBe(false); // its words are being edited
+    composer.value = "";
+    expect(finger("touchmove", 102, 660).defaultPrevented).toBe(true);
+    composer.blur();
     shows = 1;
+    composer.value = "a\nb\nc";
     expect(finger("touchmove", 102, 660).defaultPrevented).toBe(false);
   });
 

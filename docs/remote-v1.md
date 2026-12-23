@@ -505,7 +505,7 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   list row's 40 px, its text piled over the next lines). The chat pane and its lines never shrink. The composer (with the work
   pill, the jump button and the picture tray) is not in the scroll box: it sits below it, above the keyboard (through the
   visual viewport), so a chat pulled past its end bounces behind it and it stays put (inside, even as a sticky child, iOS
-  moved it with the content). A finger moving up or down on it moves nothing (words taller than it still scroll). The page keeps room for the home indicator, except with the keyboard up (the visual viewport more than 150 px
+  moved it with the content). A finger moving up or down on it moves nothing, except on a button (a tap that slips stays a tap), with two fingers (a pinch), and in the field while its words are being edited or are taller than it (caret, loupe, selection and scrolling are the browser's). The page keeps room for the home indicator, except with the keyboard up (the visual viewport more than 150 px
   shorter than the page). The page takes the visual viewport's offset only with the
   keyboard up (without one it is the browser's rubber band, and following it moves the page against the finger); a
   viewport change pulls only an open chat, read at its end with no finger on it, to its end, never the bot list.
