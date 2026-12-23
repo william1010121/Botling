@@ -14,7 +14,7 @@ import { DaemonLink } from "../../src/remote/daemon-port";
 import { DeviceStore, sha256hex, type DeviceScope } from "../../src/remote/devices";
 import { RemoteGateway, type CallResult } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
-import { MODEL_FRESH_MS, type PrefsCommand } from "../../src/remote/prefs";
+import { MODEL_FAILED_MS, MODEL_FRESH_MS, type PrefsCommand } from "../../src/remote/prefs";
 import { MAX_D_BYTES, type RemoteBotSettings } from "../../src/remote/wire";
 import { HostConnection } from "../../web-remote/src/client";
 import { FakeDaemon, fakeBot, gate } from "../remote-fakes";
@@ -214,6 +214,22 @@ describe("remote v1 bot settings: gateway", () => {
       vi.setSystemTime(Date.now() + MODEL_FRESH_MS);
       await shown();
       expect(await shown()).toMatchObject({ noModels: true, models: [] });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("asks again for a list it could not read only after a while, so the page's re-reads end", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { call, daemon } = setup();
+      let reads = 0;
+      daemon.engineModels = async () => { reads++; return { status: "error", models: [], source: "", message: "" } as ModelDiscovery; };
+      const shown = async () => settings(await call("bot.settings", { botId: "B1" })).engines[0]!;
+      for (let i = 0; i < 3; i++) expect(await shown()).toMatchObject({ noModels: true });
+      expect((await shown()).loading).toBeUndefined();
+      expect(reads).toBe(1);
+      vi.setSystemTime(Date.now() + MODEL_FAILED_MS);
+      await shown();
+      expect(reads).toBe(2);
     } finally { vi.useRealTimers(); }
   });
 

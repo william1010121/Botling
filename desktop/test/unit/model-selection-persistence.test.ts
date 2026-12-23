@@ -41,12 +41,12 @@ it('validates and routes discovery IPC without changing bot settings',async()=>{
  const {Core}=await import('../../src/core/server');
  const {RENDERER_COMMANDS}=await import('../../src/contract');
  const {until}=await import('../helpers');
- const dir=tempDir('model-ipc'),messages:any[]=[],queries:any[]=[];
+ const dir=tempDir('model-ipc'),messages:any[]=[],queries:any[]=[],refreshes:unknown[]=[];
  let status:'ready'|'signed-out'='ready';
  let empty=false;
  const core=new Core({dataDir:dir,deferStartup:true,quitTidyMs:0,routineTickMs:0,watchMs:0,componentScanMs:0,waitingScanMs:0,
   headConfig(){throw Error('No inference authorized');},emit:m=>messages.push(m),
-  engineModels:async(engine,profile)=>{queries.push({engine,id:profile.id});return {status,source:'fixture runtime',models:empty ? [] : [{id:'runtime-model',name:'Runtime model',isDefault:true,efforts:null}],message:'Catalog'};},
+  engineModels:async(engine,profile,refresh)=>{queries.push({engine,id:profile.id});refreshes.push(refresh);return {status,source:'fixture runtime',models:empty ? [] : [{id:'runtime-model',name:'Runtime model',isDefault:true,efforts:null}],message:'Catalog'};},
  });
  const call=async(cmd:any,id:string)=>{core.receive({v:10,id,cmd});return await until(()=>messages.find(m=>m.id===id));};
  try {
@@ -68,6 +68,8 @@ it('validates and routes discovery IPC without changing bot settings',async()=>{
   bot.turn={plugin:'example'} as NonNullable<Bot['turn']>;
   try { await expect(query({engine:'agy'})).rejects.toThrow('plugin'); } finally {bot.turn=null;}
   expect(queries).toEqual([{engine:'agy',id:botId},{engine:'agy',id:botId}]);
+  await call({type:'engine.models',botId,engine:'agy',refresh:true},'refresh');
+  expect(refreshes).toEqual([undefined,undefined,true]);
   empty=true;
   await expect(query({engine:'claude'})).resolves.toMatchObject({status:'ready',models:[]});
   const engineModels=bot.options.engineModels!;

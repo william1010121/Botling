@@ -82,6 +82,12 @@ it('never keeps a failure or lets it replace a list; refresh asks the runtime; a
  s.next.value=bad('signed-out');expect((await s.service('claude','/x',true)).status).toBe('signed-out');
  expect((await s.service('claude','/x')).status).toBe('signed-out');expect(s.calls).toHaveLength(6);
 });
+it('keeps at most 100 lists: the one read longest ago is asked for again',async()=>{
+ const s=scripted();
+ for(let i=0;i<=100;i++)await s.service('codex',`/${i}`);
+ await s.service('codex','/100');await s.service('codex','/1');expect(s.calls).toHaveLength(101);
+ await s.service('codex','/0');expect(s.calls).toHaveLength(102);
+});
 it('drops a list kept under another program',async()=>{
  let program='one';const s=scripted({stamp:()=>program});
  await s.service('codex','/x');program='two';s.next.value=list('b');
@@ -95,7 +101,7 @@ it('stays over a restart: shown at once and read again behind; another program o
  expect(ids(await next.service('codex','/x'))).toEqual(['b']);
  const other=scripted({file,stamp:()=>'two'});other.next.value=list('c');expect(ids(await other.service('codex','/x'))).toEqual(['c']);
  // A field another build wrote is skipped; an entry that is not a whole ready list is not used.
- writeFileSync(file,JSON.stringify({extra:1,lists:[{key:'codex:/x',stamp:'',newer:true,result:{...list('d'),more:2}},{key:'codex:/y',stamp:'',result:bad('error')}]}));
+ writeFileSync(file,JSON.stringify({extra:1,lists:[{key:'codex:/x',stamp:'',newer:true,result:{...list('d'),models:[...list('d').models,...list('-bad').models],more:2}},{key:'codex:/y',stamp:'',result:bad('error')}]}));
  const read=scripted({file});expect(ids(await read.service('codex','/x'))).toEqual(['d']);
  expect(ids(await read.service('codex','/y'))).toEqual(['a']);
  writeFileSync(file,'{broken');expect(ids(await scripted({file}).service('codex','/x'))).toEqual(['a']);
