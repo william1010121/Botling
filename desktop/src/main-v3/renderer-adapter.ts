@@ -226,16 +226,18 @@ export class RendererAdapter {
     const key = `${cmd.name}\u0000${cmd.method}`;
     const mode = this.pluginCallMode.get(key);
     if (mode === "cmd" || (!this.attached() && mode !== "req")) return await this.command(cmd, via);
-    const answer = await this.read(cmd);
-    if (answer.ok) {
-      this.rememberPluginCallMode(key, "req");
+    try {
+      const answer = await this.read(cmd);
+      if (answer.ok) this.rememberPluginCallMode(key, "req");
       return answer;
+    } catch (error) {
+      const wire = (error as { wire?: WireError }).wire;
+      if (wire?.code === "bad_request" && wire.message.includes("send it as a cmd")) {
+        this.rememberPluginCallMode(key, "cmd");
+        return await this.command(cmd, via);
+      }
+      throw error;
     }
-    if (answer.error.code === "bad_request" && answer.error.message.includes("send it as a cmd")) {
-      this.rememberPluginCallMode(key, "cmd");
-      return await this.command(cmd, via);
-    }
-    return answer;
   }
 
   private pluginsWebAnswer(): Promise<unknown> {
