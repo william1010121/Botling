@@ -3489,7 +3489,8 @@ describe("remote v1 page: a question read further back that the list no longer n
   async function opened() {
     let read: RemoteChat = { botId: "B1", more: true, from: "q1", running: null, lines: [question("q1"), said(1)] };
     let waiting = [item("q1")];
-    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha")], waiting } }
+    let listed = true;
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list" ? listed ? { ok: true, result: { bots: [bot("B1", "alpha")], waiting } } : null
       : op === "chat.read" ? { ok: true, result: read } : op === "chat.choose" ? { ok: true, result: { key: args.key, state: "done" } } : defaultAuto(op);
     const page = mount(new MemoryKeyValue(), { auto: () => auto });
     await flush();
@@ -3500,12 +3501,18 @@ describe("remote v1 page: a question read further back that the list no longer n
       scrollBox(page.root, 5000, 600).scrollTop = 0;
       read = { botId: "B1", more: true, from: "n1", running: null, lines: [said(1), question("q2")] };
       waiting = [item("q2")];
-      await page.app.loadHost(page.app.hosts.get("H1")!);
+      if (listed) await page.app.loadHost(page.app.hosts.get("H1")!);
       await page.app.readChat();
       await flush();
     };
     const card = () => page.root.querySelector<HTMLElement>('[data-line="q1"]')!;
-    return { ...page, newer, card };
+    const drop = async () => {
+      waiting = [item("q2")];
+      await page.app.loadHost(page.app.hosts.get("H1")!);
+      await flush();
+      listed = false;
+    };
+    return { ...page, newer, card, drop };
   }
 
   it("an older question still unanswered but covered by a newer one is not said to be over", async () => {
@@ -3517,11 +3524,14 @@ describe("remote v1 page: a question read further back that the list no longer n
   });
 
   it("one answered from the phone shows the sent state alone", async () => {
-    const { newer, card } = await opened();
+    // The list has let the question go before the answer's receipt comes, and is not read again meanwhile.
+    const { newer, card, drop, host } = await opened();
+    await drop();
     card().querySelector<HTMLButtonElement>(".choice")!.click();
     await flush();
     card().querySelector<HTMLButtonElement>(".answer")!.click();
     await flush(); await flush();
+    expect(host().ops("chat.choose")).toHaveLength(1);
     await newer();
     expect(card().querySelector(".sent")).not.toBeNull();
     expect(card().querySelector(".elsewhere")).toBeNull();
@@ -3533,7 +3543,7 @@ describe("remote v1 page: the next-bot button and memory-file items", () => {
   it("counts and visits only bots whose question or approval is in their chat", async () => {
     const waits = (botId: string, messageId: string | null) => ({ botId, messageId, text: "Which?", at: null, answerable: messageId !== null });
     const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list"
-      ? { ok: true, result: { bots: [bot("B1", "alpha"), bot("B2", "beta"), bot("B3", "gamma"), bot("B4", "delta", { approvals: 1 })], waiting: [waits("B2", null), waits("B3", "m")] } }
+      ? { ok: true, result: { bots: [bot("B1", "alpha", { idle: false }), bot("B2", "beta", { idle: false }), bot("B3", "gamma", { idle: false }), bot("B4", "delta", { idle: false, approvals: 1 })], waiting: [waits("B2", null), waits("B3", "m")] } }
       : op === "chat.read" ? { ok: true, result: { botId: args.botId, more: false, running: null, lines: [] } } : defaultAuto(op);
     const page = mount(new MemoryKeyValue(), { auto: () => auto });
     await flush();
@@ -3548,5 +3558,28 @@ describe("remote v1 page: the next-bot button and memory-file items", () => {
     button().click();
     await flush();
     expect(page.app.botId).toBe("B4");
+  });
+});
+
+describe("remote v1 page: the next-bot button and the home list's order", () => {
+  it("goes to the next waiting bot below the open one as the list shows them, and around to the top", async () => {
+    const one = (id: string, over: Record<string, unknown> = {}) => bot(id, id.toLowerCase(), { idle: false, approvals: 1, ...over });
+    const day = (n: number) => `2026-12-0${n}T00:00:00.000Z`;
+    const bots = [one("OLD", { lastAt: day(1) }), one("SUB", { parent: "PIN", lastAt: day(9) }), one("IDLE", { idle: true, lastAt: day(8) }),
+      one("PIN", { pinned: true, lastAt: day(2) }), one("MAIN", { role: "main" }), one("NEW", { lastAt: day(3) })];
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list" ? { ok: true, result: { bots, waiting: [] } }
+      : op === "chat.read" ? { ok: true, result: { botId: args.botId, more: false, running: null, lines: [] } } : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    await flush();
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    page.app.openChat("PIN");
+    await flush();
+    const seen: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      page.root.querySelector<HTMLButtonElement>(".next-bot")!.click();
+      await flush();
+      seen.push(page.app.botId!);
+    }
+    expect(seen).toEqual(["SUB", "NEW", "OLD", "IDLE", "MAIN", "PIN"]);
   });
 });

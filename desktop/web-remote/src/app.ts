@@ -2340,13 +2340,15 @@ export class RemoteApp {
 
   /**
    * To the next bot that waits for an answer (a current question or a tool approval in its chat, so not an item from its
-   * memory file alone), in the list's order from the open one on; none while no other bot waits, or while the list is only the one kept from before.
+   * memory file alone): the next one below the open one as the list shows them, around to the top; none while no other bot
+   * waits, or while the list is only the one kept from before.
    */
   private nextBotButton(host: HostState): HTMLElement | null {
     if (host.stored) return null;
     const asked = new Set(this.fresh(host).filter((item) => item.messageId !== null).map((item) => item.botId));
-    const at = host.bots.findIndex((bot) => bot.id === this.botId);
-    const waiting = [...host.bots.slice(at + 1), ...host.bots.slice(0, Math.max(0, at))]
+    const order = this.listOrder(host);
+    const at = order.findIndex((bot) => bot.id === this.botId);
+    const waiting = [...order.slice(at + 1), ...order.slice(0, Math.max(0, at))]
       .filter((bot) => bot.id !== this.botId && (asked.has(bot.id) || (bot.approvals ?? 0) > 0));
     const next = waiting[0];
     if (!next) return null;
@@ -2435,16 +2437,9 @@ export class RemoteApp {
     this.openChat(botId, host.bots.find((bot) => bot.id === botId)?.ask?.messageId ?? this.askedOf(host, botId)?.messageId ?? null, true);
   }
 
-  /**
-   * The desktop's left column (renderer/rail-idle.ts): Main bot and Maintainer, Pinned in the order pinned, the rest
-   * newest first, then the folded Idle row with the bots the user sent there; a sub bot is under its parent's row. An
-   * older host says no Idle group: bots with questions or work follow Pinned and the rest are Idle. A search is one
-   * list over every bot (sub bots and idle ones too), by name or waiting question.
-   */
-  private botGroups(host: HostState): Node[] {
-    const hostId = host.pairing.hostId;
+  /** The list's groups, each in the order shown. */
+  private listGroups(host: HostState): { top: RemoteBot[]; pinned: RemoteBot[]; others: RemoteBot[]; idle: RemoteBot[]; isSub(bot: RemoteBot): boolean } {
     const modern = grouped(host);
-    const row = (bot: RemoteBot) => this.botRow(host, bot);
     const ids = new Set(host.bots.map((bot) => bot.id));
     // A sub bot whose parent this device does not see has no row to be under.
     const isSub = (bot: RemoteBot) => modern && bot.parent !== null && ids.has(bot.parent);
@@ -2466,6 +2461,26 @@ export class RemoteApp {
       others = take((bot) => asks(bot) > 0 || bot.working || runningOf(bot).length > 0).sort((a, b) => asks(b) - asks(a) || time(b) - time(a));
       idle = rest;
     }
+    return { top, pinned, others, idle, isSub };
+  }
+
+  /** Every bot as the list has them from the top down, a sub bot after its parent. */
+  private listOrder(host: HostState): RemoteBot[] {
+    const { top, pinned, others, idle } = this.listGroups(host);
+    return [...top, ...pinned, ...others, ...idle].flatMap((bot) => [bot, ...this.subBots(host, bot.id)]);
+  }
+
+  /**
+   * The desktop's left column (renderer/rail-idle.ts): Main bot and Maintainer, Pinned in the order pinned, the rest
+   * newest first, then the folded Idle row with the bots the user sent there; a sub bot is under its parent's row. An
+   * older host says no Idle group: bots with questions or work follow Pinned and the rest are Idle. A search is one
+   * list over every bot (sub bots and idle ones too), by name or waiting question.
+   */
+  private botGroups(host: HostState): Node[] {
+    const hostId = host.pairing.hostId;
+    const modern = grouped(host);
+    const row = (bot: RemoteBot) => this.botRow(host, bot);
+    const { top, pinned, others, idle, isSub } = this.listGroups(host);
     const query = this.query.trim().toLowerCase();
     if (query) {
       const matches = (bot: RemoteBot) => bot.name.toLowerCase().includes(query)
