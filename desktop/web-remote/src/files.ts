@@ -333,8 +333,11 @@ export class ChatFiles {
       const bytes = fromBase64(piece.data);
       file.parts.push(bytes);
       file.got += bytes.byteLength;
-      const ms = Math.max(1, Date.now() - started);
-      this.piece = Math.round(Math.min(MOST_PIECE, this.piece * 2, Math.max(LEAST_PIECE, bytes.byteLength * PIECE_MS / ms)));
+      // A file's short last piece says nothing about the connection's speed.
+      if (file.got < file.meta.size) {
+        const ms = Math.max(1, Date.now() - started);
+        this.piece = Math.round(Math.min(MOST_PIECE, this.piece * 2, Math.max(LEAST_PIECE, bytes.byteLength * PIECE_MS / ms)));
+      }
       // A large picture waits for a tap.
       if (file.wants.show && !file.wants.open && file.meta.size > AUTO_PICTURE_BYTES) {
         file.wants.show = false;
