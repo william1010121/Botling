@@ -477,7 +477,8 @@ export function createBrowserHost(owner: BrowserWindow, options: BrowserHostOpti
 
   function receive(message: BrowserUp) {
     switch (message.type) {
-      case "hello": for (const botId of tabs.botIds()) send({ type: "state", ...tabs.state(botId) }); sendCatalog(); break;
+      // A new app page (⌘R): the old one never said to hide its page, and the new one has no pane open yet.
+      case "hello": fullscreen = false; tabs.layout(null, null); for (const botId of tabs.botIds()) send({ type: "state", ...tabs.state(botId) }); sendCatalog(); break;
       case "tool.run": void runTool(message.botId, message.tabId, message.toolId, message.options, null); break;
       case "tool.set": setTool(message.botId, message.tabId, message.toolId, message.on); break;
       case "mode": fullscreen = message.fullscreen; break;
