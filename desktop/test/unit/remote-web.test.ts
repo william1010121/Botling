@@ -25,7 +25,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RemoteApp, type AppDeps, type RemoteChat } from "../../web-remote/src/app";
-import { Past } from "../../web-remote/src/history";
+import { lastBefore, Past } from "../../web-remote/src/history";
 import { inline } from "../../web-remote/src/markdown";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
 import { HostConnection as LiveConnection, type ConnState } from "../../web-remote/src/client";
@@ -3029,6 +3029,16 @@ describe("remote v1 page: older lines, copy and quote", () => {
     await settle();
     expect(drawn(root).slice(-10)).toEqual(run(90, 100).map((line) => line.id));
     expect(drawn(root).length).toBeGreaterThan(10);
+  });
+
+  it("keeps naming the line after a chart's line once the chat is left, for a busy chart asked again", () => {
+    let now: { before?: string } = {};
+    const before = lastBefore(() => now);
+    expect(before()).toEqual({});
+    now = { before: "n5" };
+    expect(before()).toEqual({ before: "n5" });
+    now = {};
+    expect(before()).toEqual({ before: "n5" });
   });
 
   it("keeps a page that came in front while it read back to close a gap", async () => {

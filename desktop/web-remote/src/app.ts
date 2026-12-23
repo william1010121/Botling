@@ -46,7 +46,7 @@
 // back in the draft too. A decision (choose, answer) is never sent again by the page: offline nothing is sent, and one
 // left unconfirmed is checked by receipt only. Only a definite outcome (done, failed, refused) settles an action.
 import { actionButton, copy, COPY, decorateCode, QUOTE, quoteAppend, quoteOf, ACTION_WORDS, selectedReply, spoken } from "./actions";
-import { Past, PAGE } from "./history";
+import { Past, PAGE, lastBefore } from "./history";
 import { MAX_PICTURES, Pictures, stemOf, type PicturesDeps } from "./pictures";
 import { pastedPictures, shots, Tray, type Shot } from "./tray";
 import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pairing, PairLink } from "./client";
@@ -2824,7 +2824,9 @@ export class RemoteApp {
     const folded = line.role === "relay" ? this.foldedNote(line) : null;
     if (folded) return h("div", { class: `line role-relay folded${streaming}`, "data-line": line.id }, h("div", { class: "bubble" }, folded, line.cut ? h("div", { class: "cut" }, T.cut) : null));
     const hostId = this.hostId ?? "", botId = this.botId ?? "";
-    const read = (id: string) => this.hosts.get(hostId)?.conn.call<RenderDoc>("render.get", { botId, id, ...this.beforeOf(hostId, botId, line.id) }) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } });
+    const before = lastBefore(() => this.beforeOf(hostId, botId, line.id));
+    if (line.renders?.length) before();
+    const read = (id: string) => this.hosts.get(hostId)?.conn.call<RenderDoc>("render.get", { botId, id, ...before() }) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } });
     const attached = line.attachments?.length
       ? shots(line.attachments.map((attachment, index) => ({ key: `${line.id}/${index}`, name: attachment.name.replace(/^\d{8}-\d{6}-/, ""), thumb: this.pictures.thumbOf(attachment.name) }))) : null;
     // A tool approval shown whole is its card alone (the line's text is what the card shows).

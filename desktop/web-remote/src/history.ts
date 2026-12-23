@@ -24,6 +24,19 @@ function run(chat: RemoteChat | undefined): RemoteLine[] {
   return at < 0 ? [] : chat!.lines.slice(at);
 }
 
+/**
+ * The `before` of one card's reads: the last one that named a line. A busy chart is asked again, and by then the chat may
+ * have been left, when the lines read further back are no longer there to name it.
+ */
+export function lastBefore(now: () => { before?: string }): () => { before?: string } {
+  let kept: { before?: string } = {};
+  return () => {
+    const next = now();
+    if (next.before) kept = next;
+    return kept;
+  };
+}
+
 export class Past {
   lines: RemoteLine[] = [];
   /** Nothing is older than what is held (or, holding nothing, than the newest read). */
