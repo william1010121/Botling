@@ -1,7 +1,7 @@
 // Ticket mode (chat): filing replies under tickets, reorganising tickets in one call, undoing that as a whole, the
 // research tickets' old files, and the whole way from a sent message to the ticket files through the built core.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { fileReply, reorganise, ticketBoard, undoReorganise } from "../../plugin-sdk/tickets/chat";
@@ -203,6 +203,21 @@ describe("reorganising: what must not be lost", () => {
     expect(await file(folder, "r4", "Later", { tag: { id: "T-03" } })).toBe("T-03");
     expect(board(folder)).toEqual(before);
     expect(repliesOf(folder, "T-03")).toEqual(["r3", "r4"]);
+  });
+
+  it("leaves alone a folder made at a number since the crash that cut a reorganisation off", async () => {
+    const folder = await three();
+    await reorganise(folder, [{ op: "renumber", map: { "T-03": "T-09" } }]);
+    // Cut off with T-03 moved out and not yet at its new number; something else has made a T-03 since.
+    const tickets = join(folder, ".bot", "tickets"), held = join(tickets, ".history", "1", "T-03");
+    renameSync(join(tickets, "T-09"), held);
+    put(folder, ".history/1.json", JSON.stringify({ ...JSON.parse(read(folder, ".history/1.json")), stage: "out" }));
+    mkdirSync(join(tickets, "T-03"));
+    put(folder, "T-03/notes", "made since");
+    expect(await file(folder, "r4", "Later", { tag: { id: "T-01" } })).toBe("T-01");
+    expect(read(folder, "T-03/notes")).toBe("made since");
+    // The one the reorganisation moved out is still kept.
+    expect(existsSync(join(held, "ticket.json"))).toBe(true);
   });
 
   it("never writes over a chat.json it cannot read, and still lists the rest", async () => {

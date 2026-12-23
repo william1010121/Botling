@@ -340,7 +340,11 @@ export class RemoteGateway {
       }, args.botId as string, args.before as string, (args.limit as number | undefined) ?? 40);
       case "chat.search": return chatSearch({
         daemon: this.options.daemon,
-        bots: async () => this.options.devices.current(device.id) ? this.visibleBots(this.options.devices.current(device.id)!) : null,
+        bots: async () => {
+          const bots = await this.visibleBots(device);
+          const now = this.options.devices.current(device.id);
+          return now ? bots.filter((bot) => inScope(now, bot)) : null;
+        },
       }, args.query as string, device.id);
       case "work.read": return workRead({
         daemon: this.options.daemon,

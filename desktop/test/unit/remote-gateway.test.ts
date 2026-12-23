@@ -487,6 +487,26 @@ describe("remote v1 gateway: chat.search", () => {
     expect(await slow(() => { devices.revoke(device.id); })).toMatchObject({ ok: false, error: { code: "revoked" } });
   });
 
+  it("reads the device again after the last bot list: revoked or narrowed during it, it gets no hit it may not have", async () => {
+    // The second read of the bot list is the one after the search; nothing is awaited after it.
+    const during = async (meanwhile: (world: ReturnType<typeof setup>) => void) => {
+      const world = setup();
+      const { gateway, device, daemon } = world;
+      daemon.found = { hits: [hit("B1", "q1"), hit("B2", "x")], more: false };
+      const bots = daemon.bots.bind(daemon);
+      let reads = 0;
+      daemon.bots = async () => { const list = await bots(); if (++reads === 2) meanwhile(world); return list; };
+      const answer = await gateway.call(device.id, "chat.search", { query: "word" });
+      expect(reads).toBe(2);
+      return answer;
+    };
+    expect(await during(({ devices, device }) => { devices.revoke(device.id); })).toMatchObject({ ok: false, error: { code: "revoked" } });
+    expect(hits(await during(({ devices, device }) => {
+      const narrowed = { ...devices.current(device.id)!, bots: ["B2"] };
+      devices.current = () => narrowed;
+    }))).toEqual(["B2"]);
+  });
+
   it("sends chat.search only to a botlingd whose welcome says it takes it", async () => {
     const sent: unknown[] = [];
     const attached = (views: Record<string, number> | null) => Object.assign(Object.create(DaemonLink.prototype), {

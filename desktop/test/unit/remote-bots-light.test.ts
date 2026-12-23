@@ -338,6 +338,32 @@ describe("DaemonLink.bots() coalescing, freshness and compatibility", () => {
     expect((await before)[0]!.unread).toBe(3);
   });
 
+  it("keeps sharing the newer read when an invalidated older one settles", async () => {
+    const server = makeFakeServer({ [WELCOME_UPLOADS]: 1, [WELCOME_BOTS_ONLY]: 1 });
+    const older = gate();
+    const newer = gate();
+    let snaps = 0;
+    server.setHandler((cmd, req, send) => {
+      if (cmd.type === "chat.read") { send({ t: "res", req, ok: true, result: { read: true } }); return; }
+      const held = ++snaps === 1 ? older : newer;
+      void held.wait.then(() => send({ t: "res", req, ok: true, result: { bots: [fakeBot("B1", "alpha")] } }));
+    });
+
+    const link = await openLink(server);
+    const first = link.bots();
+    await until(() => snaps === 1, { what: "older read in flight" });
+    await link.markRead("B1");
+    const second = link.bots();
+    await until(() => snaps === 2, { what: "newer read in flight" });
+    older.open();
+    await first;
+    const third = link.bots();
+    expect(third).toBe(second);
+    newer.open();
+    await third;
+    expect(snaps).toBe(2);
+  });
+
   it("does not poison subsequent bots() calls when an in-flight read fails (CS-22)", async () => {
     const server = makeFakeServer({ [WELCOME_UPLOADS]: 1, [WELCOME_BOTS_ONLY]: 1 });
     const first = gate();
