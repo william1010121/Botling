@@ -32,6 +32,7 @@ class Memory implements Backend {
 /** The browser's history: entries with their depth; a `back` pops at once. */
 class FakeNav implements Nav {
   entries: number[] = [0];
+  onChat?: () => boolean | number;
   private pop: () => void = () => undefined;
   push(depth = 1): void { this.entries.push(depth); }
   back(steps = 1): void { this.entries.splice(this.entries.length - steps, steps); this.pop(); }
