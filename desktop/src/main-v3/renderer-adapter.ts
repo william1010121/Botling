@@ -84,11 +84,13 @@ export class RendererAdapter {
   private pluginsWeb: Promise<unknown> | null = null;
   /** M7-09b: the row key (code hash and bundle reference) each plugin's web part was last answered from, to tell a row that moved. */
   private readonly webKeys = new Map<string, string>();
+  /** Cached routing for `plugins.call` methods on a server that advertises `welcome.views.pluginReadReq === 1`. */
+  private readonly pluginCallMode = new Map<string, "req" | "cmd">();
 
   constructor(private readonly options: RendererAdapterOptions) {
     this.entries = new AdapterEntries(options, {
       models: this.models, chatBase: this.chatBase, shown: () => this.shown,
-      clearPluginsWeb: () => { this.pluginsWeb = null; },
+      clearPluginsWeb: () => { this.pluginsWeb = null; this.pluginCallMode.clear(); },
       forgetBot: (botId) => {
         this.chatBase.delete(botId);
         const model = this.models.get(botId);
@@ -153,6 +155,9 @@ export class RendererAdapter {
         if (cmd.type === "chat.snapshot" || cmd.type === "chat.history" || READ_COMMANDS.has(cmd.type)) {
           return { ok: false, error: { code: "forbidden", message: "not sent: this command cannot carry plugin attribution" } };
         }
+        if (cmd.type === "plugins.call" && validVia.plugin === cmd.name && this.canUsePluginReadReq() && this.resolveVia(validVia) !== null) {
+          return await this.pluginCall(cmd, validVia);
+        }
         return await this.command(cmd, validVia);
       }
       if (cmd.type === "chat.snapshot") return { ok: true, result: await this.snapshot(cmd.botId, cmd.haveComponents, cmd.switchTrace) };
@@ -160,6 +165,7 @@ export class RendererAdapter {
       if (cmd.type === "chat.shown" && cmd.botId) this.show(cmd.botId);
       // F1 (M6-06): plugin secrets never enter the durable outbox (fe-link.sqlite); send as a non-persisted req.
       if (cmd.type === "plugins.secret") return await this.read(cmd);
+      if (cmd.type === "plugins.call" && this.canUsePluginReadReq()) return await this.pluginCall(cmd);
       if (READ_COMMANDS.has(cmd.type)) return await this.read(cmd);
       return await this.command(cmd);
     } catch (error) {
@@ -203,6 +209,35 @@ export class RendererAdapter {
     return { ok: true, result };
   }
 
+  private canUsePluginReadReq(): boolean {
+    return this.options.link.views?.pluginReadReq === 1;
+  }
+
+  private rememberPluginCallMode(key: string, mode: "req" | "cmd"): void {
+    if (this.pluginCallMode.size >= 500 && !this.pluginCallMode.has(key)) {
+      const oldest = this.pluginCallMode.keys().next().value;
+      if (oldest !== undefined) this.pluginCallMode.delete(oldest);
+    }
+    this.pluginCallMode.set(key, mode);
+  }
+
+  /** Sends declared read-only `plugins.call` methods as non-persisted `req`s, falling back to a slot `cmd` for writes. */
+  private async pluginCall(cmd: Extract<Command, { type: "plugins.call" }>, via?: RequestVia): Promise<AdapterAnswer> {
+    const key = `${cmd.name}\u0000${cmd.method}`;
+    const mode = this.pluginCallMode.get(key);
+    if (mode === "cmd" || (!this.attached() && mode !== "req")) return await this.command(cmd, via);
+    const answer = await this.read(cmd);
+    if (answer.ok) {
+      this.rememberPluginCallMode(key, "req");
+      return answer;
+    }
+    if (answer.error.code === "bad_request" && answer.error.message.includes("send it as a cmd")) {
+      this.rememberPluginCallMode(key, "cmd");
+      return await this.command(cmd, via);
+    }
+    return answer;
+  }
+
   private pluginsWebAnswer(): Promise<unknown> {
     if (this.pluginsWeb) return this.pluginsWeb;
     const asked = this.options.link.request({ type: "plugins.web" }).then((answer) => specsByRef(answer, this.bySource(), this.webKeys));
@@ -231,7 +266,7 @@ export class RendererAdapter {
     const server = this.options.link.server;
     const rows = server ? this.options.link.table?.(server)?.rows : undefined;
     const names = new Set([...keys.map((key) => key.slice("plugin:".length)), ...this.webKeys.keys()]);
-    if (keys.length) this.pluginsWeb = null;
+    if (keys.length) { this.pluginsWeb = null; this.pluginCallMode.clear(); }
     let moved = false;
     for (const name of names) {
       const served = this.webKeys.get(name);
@@ -586,7 +621,7 @@ export class RendererAdapter {
       // The renderer's view may be behind on what changed while detached: a new epoch makes it take a fresh snapshot.
       if (!this.wasAttached && this.everAttached && this.served) this.bumpEpoch();
       this.everAttached = true;
-    } else this.pluginsWeb = null;
+    } else { this.pluginsWeb = null; this.pluginCallMode.clear(); }
     this.wasAttached = attached;
     if (attached) this.entries.refreshConfirmed();
     this.renderNotice();

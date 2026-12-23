@@ -5,6 +5,6 @@ import type { BotlingApi } from "../../../../Web/host/src/api";
 export function activate(api: BotlingApi) {
   let turns = 0;
   api.subscriptions.push(api.events.on("turnFinished", () => { turns += 1; }));
-  api.ui.expose("usage", () => api.usage.view());
-  api.ui.expose("turn", () => turns);
+  api.ui.expose("usage", () => api.usage.view(), { readOnly: true });
+  api.ui.expose("turn", () => turns, { readOnly: true });
 }

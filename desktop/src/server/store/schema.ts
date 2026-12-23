@@ -8,6 +8,7 @@ import { satellitesMigration } from "./migrations/v19-satellites";
 import { peerWorkersMigration } from "./migrations/v20-peer-workers";
 import { satellitePeerCursorsMigration } from "./migrations/v21-satellite-peer-cursors";
 import { peerStreamMigration } from "./migrations/v22-peer-stream";
+import { slotsAckedFloorMigration } from "./migrations/v23-slots-acked-floor";
 import type { Db } from "./sqlite";
 
 export interface Migration {
@@ -396,6 +397,7 @@ export const MIGRATIONS: readonly Migration[] = [
   peerWorkersMigration,
   satellitePeerCursorsMigration,
   peerStreamMigration,
+  slotsAckedFloorMigration,
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

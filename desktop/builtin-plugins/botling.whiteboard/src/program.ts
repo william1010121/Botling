@@ -88,7 +88,7 @@ export class Program {
     const { api } = this;
     api.subscriptions.push(api.replyTags.on("whiteboard", (tag) => { void this.tag(tag).catch(() => {}); }));
     api.subscriptions.push(
-      api.ui.expose("board", (params) => this.board((params as { since?: string } | null)?.since)),
+      api.ui.expose("board", (params) => this.board((params as { since?: string } | null)?.since), { readOnly: true }),
       api.ui.expose("ignore", async (params) => {
         const { botId, text } = params as { botId: string; text: string };
         await api.workspace.ignoreWaiting(String(botId), String(text));

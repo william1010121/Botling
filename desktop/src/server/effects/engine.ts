@@ -109,6 +109,8 @@ export interface TurnEngine {
   discardTurn(botId: string, turnId: string): void;
   /** Removes a bot (idempotent: a bot that is already gone resolves). */
   removeBot(botId: string): Promise<void>;
+  /** Whether `plugins.call` for `(name, method)` was declared read-only by the plugin host (`{ readOnly: true }`). */
+  isReadOnlyPluginCall?(name: string, method: string): boolean;
   /** Legacy apply: runs any other mutating command with the engine's own handler. */
   run(cmd: Command): Promise<unknown>;
 }

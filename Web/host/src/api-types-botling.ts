@@ -175,8 +175,8 @@ export interface BotlingApi {
     showTab(botId: string, viewId: string, on: boolean, opts?: { open?: boolean }): Promise<void>;
     /** An item of this plugin's in the status area (null: gone). */
     setStatus(id: string, item: StatusItem | null): void;
-    /** Opens `method` to this plugin's own frames (panels) and web part: the only methods they can call. */
-    expose(method: string, fn: (params: unknown) => unknown): Dispose;
+    /** Opens `method` to this plugin's own frames (panels) and web part: the only methods they can call. Pass `{ readOnly: true }` for reads that leave no stored receipt. */
+    expose(method: string, fn: (params: unknown) => unknown, opts?: { readOnly?: boolean }): Dispose;
     /**
      * Pushes `data` (JSON, at most 1 MB) to this plugin's frames as event `event` (`ccb.on(event, fn)` there): those of bot `opts.botId`
      * only when given, else every frame of this plugin. Fire and forget: a frame not open misses it, and nothing is kept.
@@ -219,7 +219,7 @@ export interface BotlingApi {
   /** `ui.expose`'s 1.x name. */
   tools: { handle(name: string, fn: TabToolHandler): Dispose };
   tabs: { bot(tabId: string): Promise<string | null> };
-  web: { handle(method: string, fn: (params: unknown) => unknown): Dispose };
+  web: { handle(method: string, fn: (params: unknown) => unknown, opts?: { readOnly?: boolean }): Dispose };
   /** `ui.notify` (2.x). */
   notify(text: string): void;
 }
@@ -269,6 +269,8 @@ export interface Loaded {
   web: Map<string, (params: unknown) => unknown>;
   /** The methods in `web` its frames and web part may call (ui.expose); website tools are not. */
   exposed: Set<string>;
+  /** Subset of `exposed` explicitly declared read-only (`{ readOnly: true }`). */
+  readOnlyExposed: Set<string>;
   settingHandlers: Map<string, ((value: unknown) => void)[]>;
   /** `events.on`'s listeners, and `workspace.onChange`'s under WORKSPACE_EVENT. */
   events: Map<PluginEventName | typeof WORKSPACE_EVENT, ((data: unknown) => void)[]>;
@@ -279,7 +281,7 @@ export interface Loaded {
 export function newLoaded(spec: HostPluginSpec): Loaded {
   return {
     spec, disposers: [], beforeSend: [], afterReply: [], replyListeners: [], commands: new Map(), web: new Map(),
-    exposed: new Set(), settingHandlers: new Map(), events: new Map(), replyTags: new Map(), children: new Children(),
+    exposed: new Set(), readOnlyExposed: new Set(), settingHandlers: new Map(), events: new Map(), replyTags: new Map(), children: new Children(),
   };
 }
 

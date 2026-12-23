@@ -29,6 +29,63 @@ export function writeNext(tx: Db, q: QueueRef, next: number): void {
     .run(q.origin, q.originEpoch, q.target, next);
 }
 
+export function readAckedFloor(tx: Db, q: QueueRef): number {
+  const row = tx.prepare("SELECT ackedFloor FROM slots WHERE origin = ? AND originEpoch = ? AND target = ?").get(q.origin, q.originEpoch, q.target);
+  return row ? Number(row.ackedFloor) : 1;
+}
+
+export function writeAckedFloor(tx: Db, q: QueueRef, ackedFloor: number): void {
+  const safe = Math.max(1, Math.floor(ackedFloor));
+  tx.prepare(
+    "INSERT INTO slots (origin, originEpoch, target, next, ackedFloor) VALUES (?, ?, ?, 1, ?) " +
+    "ON CONFLICT (origin, originEpoch, target) DO UPDATE SET ackedFloor = max(slots.ackedFloor, excluded.ackedFloor)",
+  ).run(q.origin, q.originEpoch, q.target, safe);
+}
+
+export interface PruneReceiptsBatchResult {
+  deleted: number;
+  bytes: number;
+  more: boolean;
+}
+
+/**
+ * Deletes up to `maxRows` and `maxBytes` of receipt rows strictly below `cut` for one queue (at least one deletable row
+ * is always taken so large rows still make progress). Never deletes a skip range whose upper bound reaches `cut`.
+ */
+export function deletePrunableReceiptsBatch(
+  tx: Db,
+  q: QueueRef,
+  cut: number,
+  limits: { maxRows: number; maxBytes: number },
+): PruneReceiptsBatchResult {
+  if (cut <= 1) return { deleted: 0, bytes: 0, more: false };
+  const rows = tx.prepare(
+    "SELECT n, cmdHash, length(CAST(outcome AS BLOB)) AS bytes FROM receipts WHERE origin = ? AND originEpoch = ? AND target = ? AND n < ? ORDER BY n ASC LIMIT ?",
+  ).all(q.origin, q.originEpoch, q.target, cut, limits.maxRows + 1);
+  const picks: Array<{ n: number; bytes: number }> = [];
+  let bytes = 0;
+  let hitLimit = false;
+  for (const row of rows) {
+    const n = Number(row.n);
+    const hash = String(row.cmdHash);
+    if (hash.startsWith(SKIP_PREFIX)) {
+      const to = Number(hash.slice(SKIP_PREFIX.length));
+      if (!Number.isSafeInteger(to) || to >= cut) continue;
+    }
+    const size = Number(row.bytes);
+    if (picks.length >= limits.maxRows || (picks.length > 0 && bytes + size > limits.maxBytes)) {
+      hitLimit = true;
+      break;
+    }
+    picks.push({ n, bytes: size });
+    bytes += size;
+  }
+  if (!picks.length) return { deleted: 0, bytes: 0, more: false };
+  const drop = tx.prepare("DELETE FROM receipts WHERE origin = ? AND originEpoch = ? AND target = ? AND n = ?");
+  for (const pick of picks) drop.run(q.origin, q.originEpoch, q.target, pick.n);
+  return { deleted: picks.length, bytes, more: hitLimit || rows.length > limits.maxRows };
+}
+
 export function writeReceipt(tx: Db, slot: Slot, cmdHash: string, outcome: Outcome, seq: number): void {
   tx.prepare("INSERT INTO receipts (origin, originEpoch, target, n, cmdHash, outcome, seq) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .run(slot.origin, slot.originEpoch, slot.target, slot.n, cmdHash, JSON.stringify(outcome), seq);

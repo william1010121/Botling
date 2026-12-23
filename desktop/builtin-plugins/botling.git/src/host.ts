@@ -57,10 +57,12 @@ export async function activate(api: BotlingApi, options: Options = {}) {
   /** Where the Review tab of a bot looks (set by the Worktrees block's "Review"), with a stamp so a tab open already notices. */
   const targets = new Map<string, { target: unknown; stamp: number }>();
   let stamp = 0;
-  const expose = (method: string, fn: (params: Record<string, unknown>) => unknown) => api.subscriptions.push(api.ui.expose(method, (params) => fn(record(params))));
-  const on = (method: string, fn: (bot: SessionBot, params: Record<string, unknown>) => unknown) => expose(method, async (params) => fn(await profile(must(params.botId, 64)), params));
+  const expose = (method: string, fn: (params: Record<string, unknown>) => unknown, opts?: { readOnly?: boolean }) =>
+    api.subscriptions.push(api.ui.expose(method, (params) => fn(record(params)), opts));
+  const on = (method: string, fn: (bot: SessionBot, params: Record<string, unknown>) => unknown, opts?: { readOnly?: boolean }) =>
+    expose(method, async (params) => fn(await profile(must(params.botId, 64)), params), opts);
 
-  on("worktrees.list", (bot) => desk.view(bot));
+  on("worktrees.list", (bot) => desk.view(bot), { readOnly: true });
   on("worktrees.create", (bot, p) => desk.create(bot, must(p.name, 80).trim(), optional(p.base, 200)?.trim() || undefined));
   on("worktrees.use", (bot, p) => desk.use(bot, optional(p.worktreeId)));
   on("worktrees.merge", (bot, p) => desk.merge(bot, must(p.worktreeId)));
@@ -72,20 +74,20 @@ export async function activate(api: BotlingApi, options: Options = {}) {
   on("review.files", (bot, p) => {
     const scope = p.scope === "turn" || p.scope === "uncommitted" ? p.scope : "branch";
     return desk.reviewFiles(bot, optional(p.worktreeId), scope, optional(p.turn) ?? undefined);
-  });
+  }, { readOnly: true });
   on("review.diff", (bot, p) => {
     const rev = (value: unknown) => { const found = text(value, 64); if (!/^([0-9a-f]{40,64})?$/.test(found)) throw new Error("Not a revision."); return found; };
     return desk.reviewDiff(bot, optional(p.worktreeId), rev(p.from), rev(p.to), must(p.path), optional(p.oldPath, 4_096) ?? undefined, p.force === true);
-  });
+  }, { readOnly: true });
   // "Send to agent": the review comments are one chat message from the user to the bot that owns the worktree.
   on("chat.send", async (bot, p) => { await api.bots.send(bot.id, must(p.text, 100_000), { as: "user" }); return null; });
   on("review.open", (bot, p) => { targets.set(bot.id, { target: record(p.target), stamp: ++stamp }); return null; });
   on("review.target", (bot) => {
     const found = targets.get(bot.id) ?? { target: { worktreeId: null, branch: null, base: null, path: null }, stamp: 0 };
     return { bot: { id: bot.id, name: bot.name }, ...found };
-  });
-  expose("lang", () => api.settings.app<string>("language"));
-  expose("settings", () => ({ enabled, root: root ?? "" }));
+  }, { readOnly: true });
+  expose("lang", () => api.settings.app<string>("language"), { readOnly: true });
+  expose("settings", () => ({ enabled, root: root ?? "" }), { readOnly: true });
   expose("settings.set", async (p) => {
     if (typeof p.enabled === "boolean") { enabled = p.enabled; await api.settings.update(ENABLED, p.enabled); await sync().catch(() => {}); }
     if (typeof p.root === "string") { root = text(p.root).trim() || null; await api.settings.update(ROOT, root); }

@@ -22,7 +22,7 @@ const PRESENCE_SAVE_MS = 5 * 60_000;
 const WAITING_FRESH_MS = 30_000;
 
 type Params = Record<string, unknown>;
-type Expose = (method: string, fn: (params: Params) => unknown) => () => void;
+type Expose = (method: string, fn: (params: Params) => unknown, opts?: { readOnly?: boolean }) => () => void;
 
 const botOf = (params: Params): string => {
   const id = params.botId;
@@ -534,7 +534,7 @@ export function activatePins(api: BotlingApi, expose: Expose, now: () => number 
       const book = load(botId);
       publish(botId, book);
       return viewFor(botId, book);
-    }),
+    }, { readOnly: true }),
     // the page was used (it says so at most once a minute): after a gap of 30 minutes or more the digest opens, for every chat
     expose("touch", async (params) => {
       const botId = botOf(params);

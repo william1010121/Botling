@@ -360,6 +360,7 @@ export class Host {
       afterReply: plugins.reduce((sum, plugin) => sum + plugin.afterReply.length, 0),
       commands: plugins.flatMap((plugin) => [...plugin.commands.keys()]),
       exposed: Object.fromEntries(plugins.map((plugin) => [plugin.spec.name, [...plugin.exposed]])),
+      readOnlyExposed: Object.fromEntries(plugins.map((plugin) => [plugin.spec.name, [...plugin.readOnlyExposed]])),
       events: [...new Set(plugins.flatMap((plugin) => [...plugin.events].filter(([, listeners]) => listeners.length).map(([name]) => name)))],
     });
   }

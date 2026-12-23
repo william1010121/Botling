@@ -63,6 +63,13 @@ export interface HostEventsHost {
  * host. A frame's plugin is the one the page bound it to; the chat page's is only what its web part
  * claims (one realm), so the plugin must at least have a web part there.
  */
+/** Whether `name` is active, allowed to run, and declared `method` read-only via `ui.expose(..., { readOnly: true })`. */
+export function isReadOnlyPluginCall(plugins: Pick<HostEventsHost, "registry" | "heldBack" | "hostFor">, name: string, method: string): boolean {
+  const plugin = plugins.registry.plugin(name);
+  if (!plugin || !plugin.enabled || plugin.failure || !plugin.manifest.ccb?.web || plugins.heldBack.has(name)) return false;
+  return plugins.hostFor(name).isReadOnlyExposed(name, method);
+}
+
 export async function call(this: HostEventsHost, name: string, method: string, params: unknown, from: "frame" | "chat"): Promise<unknown> {
   const plugin = this.known(name);
   if (!plugin.enabled || plugin.failure || !plugin.manifest.ccb?.web) throw new ContractError("conflict", `Plugin "${name}" is not on.`);

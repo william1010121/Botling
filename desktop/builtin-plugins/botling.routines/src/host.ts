@@ -10,7 +10,7 @@ const text = (value: unknown, what: string) => {
 };
 
 export function activate(api: BotlingApi) {
-  api.ui.expose("list", (params) => api.routines.list(text((params as { botId?: unknown } | null)?.botId, "The bot")));
+  api.ui.expose("list", (params) => api.routines.list(text((params as { botId?: unknown } | null)?.botId, "The bot")), { readOnly: true });
   api.ui.expose("change", (params) => {
     const { botId, operation, id } = (params ?? {}) as { botId?: unknown; operation?: unknown; id?: unknown };
     if (!OPERATIONS.includes(operation as Operation)) throw new Error("A routine can be paused, resumed or cancelled.");

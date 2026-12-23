@@ -57,6 +57,7 @@ export class BotlingdEngine implements TurnEngine {
   stopTurn(botId: string, turnId: string): void { this.inner.stopTurn(botId, turnId); }
   discardTurn(botId: string, turnId: string): void { this.inner.discardTurn(botId, turnId); }
   removeBot(botId: string): Promise<void> { return this.inner.removeBot(botId); }
+  isReadOnlyPluginCall(name: string, method: string): boolean { return this.inner.isReadOnlyPluginCall?.(name, method) === true; }
   run(cmd: Command): Promise<unknown> { return this.options.serverRun?.(cmd) ?? this.inner.run(cmd); }
 
   /** What goes into the log before `event` (a step boundary's line update), if anything. */

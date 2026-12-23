@@ -67,13 +67,16 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
     return (stored = {});
   };
   mkdirSync(plugin.spec.storageDir, { recursive: true });
-  const expose = (method: string, fn: (params: unknown) => unknown): Dispose => {
+  const expose = (method: string, fn: (params: unknown) => unknown, opts?: { readOnly?: boolean }): Dispose => {
     plugin.web.set(method, fn);
     plugin.exposed.add(method);
+    if (opts?.readOnly === true) plugin.readOnlyExposed.add(method);
+    else plugin.readOnlyExposed.delete(method);
     announceLater();
     return own(() => {
       plugin.web.delete(method);
       plugin.exposed.delete(method);
+      plugin.readOnlyExposed.delete(method);
       announceLater();
     });
   };

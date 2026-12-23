@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { ContractError, PROTOCOL_VERSION, type BotView, type Command, type Event as ContractEvent, type Outbound, type UploadRef } from "../../contract";
 import type { Core } from "../../core/server";
+import { isReadOnlyPluginCall } from "../../core/plugins/host-events";
 import type { DeferredTurn } from "../../core/bot";
 import type { ApplyNowCommand, EngineHost, TurnEngine, TurnRunning, TurnStart, TurnStatus, UserLine } from "../effects";
 import { phoneUploadsFolder, resolveUploads, sweepUploads } from "./phone-uploads";
@@ -11,7 +12,7 @@ import { phoneUploadsFolder, resolveUploads, sweepUploads } from "./phone-upload
 const SWEEP_EVERY_MS = 60 * 60 * 1000;
 
 /** What the binding uses of the core. */
-export type CoreLike = Pick<Core, "serverSend" | "serverTurn" | "serverUserLine" | "applyNow" | "receive" | "hasBot" | "botIds" | "serverBotView" | "pendingFiles" | "checkBot" | "checkRemoveBot" | "removeBot">;
+export type CoreLike = Pick<Core, "serverSend" | "serverTurn" | "serverUserLine" | "applyNow" | "receive" | "hasBot" | "botIds" | "serverBotView" | "pendingFiles" | "checkBot" | "checkRemoveBot" | "removeBot"> & { plugins?: Core["plugins"] };
 
 interface Waiting { resolve(value: unknown): void; reject(error: unknown): void }
 
@@ -106,6 +107,10 @@ export class CoreEngine implements TurnEngine {
       if (error instanceof ContractError && error.code === "not_found") return;
       throw error;
     }
+  }
+
+  isReadOnlyPluginCall(name: string, method: string): boolean {
+    return this.core?.plugins ? isReadOnlyPluginCall(this.core.plugins, name, method) : false;
   }
 
   run(cmd: Command): Promise<unknown> {

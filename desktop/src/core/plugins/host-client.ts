@@ -84,6 +84,8 @@ export class PluginHostClient {
   commands: string[] = [];
   /** The methods each plugin exposed to its frames and web part (`ui.expose`), as the host last said. */
   exposed = new Map<string, Set<string>>();
+  /** Subset of `exposed` explicitly declared read-only (`{ readOnly: true }`), as the host last said. */
+  readOnlyExposed = new Map<string, Set<string>>();
   /** The events some plugin listens for (`events.on`), as the host last said. */
   events = new Set<string>();
   problem: string | null = null;
@@ -171,6 +173,7 @@ export class PluginHostClient {
     this.afterReplyHooks = 0;
     this.commands = [];
     this.exposed.clear();
+    this.readOnlyExposed.clear();
     this.events.clear();
     this.loaded.clear();
   }
@@ -229,6 +232,11 @@ export class PluginHostClient {
   /** Whether the host runs `plugin` now (it has loaded it, and a tag or call for it is heard). */
   runs(plugin: string): boolean {
     return this.running && this.loaded.has(plugin);
+  }
+
+  /** Whether `plugin` is running here and explicitly declared `method` as `{ readOnly: true }`. */
+  isReadOnlyExposed(plugin: string, method: string): boolean {
+    return this.runs(plugin) && this.readOnlyExposed.get(plugin)?.has(method) === true;
   }
 
   /** Hands a reply's tag to the plugin that declared it (`replyTags.on`); dropped while the host is not running. */
@@ -486,9 +494,16 @@ export class PluginHostClient {
         this.beforeSendHooks = count(value.beforeSend);
         this.afterReplyHooks = count(value.afterReply);
         this.commands = Array.isArray(value.commands) ? value.commands.filter((id): id is string => typeof id === "string").slice(0, 500).map((id) => id.slice(0, 200)) : [];
-        const exposed = value.exposed && typeof value.exposed === "object" ? Object.entries(value.exposed as Record<string, unknown>).slice(0, 500) : [];
+        const parseMap = (raw: unknown) => {
+          const entries = raw && typeof raw === "object" ? Object.entries(raw as Record<string, unknown>).slice(0, 500) : [];
+          return new Map(entries.map(([plugin, methods]) => [
+            plugin,
+            new Set(Array.isArray(methods) ? methods.filter((m): m is string => typeof m === "string").slice(0, 500) : []),
+          ]));
+        };
         this.events = new Set(Array.isArray(value.events) ? value.events.filter((name): name is string => typeof name === "string").slice(0, 50).map((name) => name.slice(0, 100)) : []);
-        this.exposed = new Map(exposed.map(([plugin, methods]) => [plugin, new Set(Array.isArray(methods) ? methods.filter((method): method is string => typeof method === "string").slice(0, 500) : [])]));
+        this.exposed = parseMap(value.exposed);
+        this.readOnlyExposed = parseMap(value.readOnlyExposed);
         this.onRegistered();
         return;
       }
