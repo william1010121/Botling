@@ -1,6 +1,6 @@
 import type { TicketWorkerCapacity } from "../../../plugin-sdk/research-tickets";
-import type { Origin, Ticket } from "./store";
-import { TEXT_LIMIT, TITLE_LIMIT, TYPES, VIEW, sectionLabel, shownTitle, ticketState } from "./model";
+import type { Origin, Ticket } from "../../../plugin-sdk/tickets/store";
+import { TEXT_LIMIT, TITLE_LIMIT, TYPES, VIEW, sectionLabel, shownTitle, ticketState } from "../../../plugin-sdk/tickets/model";
 import { menus } from "./menu";
 import { isComposingEnter } from "../../../plugin-sdk/ime";
 import { type Place, draftMemory, foldMemory, placeMemory, progressMemory } from "./memory";

@@ -2,12 +2,12 @@ import type { ResearchTicketsApi } from "../../../plugin-sdk/research-tickets";
 import { join } from "node:path";
 import { z } from "zod";
 import { LIVE_VIEW_SOURCES, type LiveReading } from "../../../plugin-sdk/live-source";
-import { sectionLabel } from "./model";
-import { CARD_NAME } from "./report-md";
+import { sectionLabel } from "../../../plugin-sdk/tickets/model";
+import { CARD_NAME } from "../../../plugin-sdk/tickets/report-md";
 import {
   askQuestion, askSchema, claimDelivery, createTicket, finishDelivery, listTickets, readCard, readReport, readReportCard, reopenTicket, setTopic,
   setTitle, solveTicket, submissionSchema, titleText, topicName, type Ticket,
-} from "./store";
+} from "../../../plugin-sdk/tickets/store";
 import { Titler, codexTitle } from "./title";
 
 const Bot = z.object({ botId: z.string().min(1).max(64) });

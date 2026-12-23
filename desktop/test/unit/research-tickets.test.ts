@@ -15,12 +15,12 @@ import { RESEARCH_TICKETS_VIEW } from "../../src/contract/research-tickets";
 import {
   answerQuestion, askQuestion, attachReport, claimDelivery, createTicket, fromLegacy, listTickets, readReport, reopenTicket,
   setTopic, solveTicket, withState,
-} from "../../builtin-plugins/botling.tickets/src/store";
-import { ticketState } from "../../builtin-plugins/botling.tickets/src/model";
+} from "../../plugin-sdk/tickets/store";
+import { ticketState } from "../../plugin-sdk/tickets/model";
 import { parseCommand } from "../../builtin-plugins/botling.tickets/src/args";
 import { findChrome, previewPage } from "../../builtin-plugins/botling.tickets/src/preview";
 import { bodyChars, repeatLines, repeatedNumbers, tickValues } from "../../builtin-plugins/botling.tickets/src/report-facts";
-import { reportSections } from "../../builtin-plugins/botling.tickets/src/sections";
+import { reportSections } from "../../plugin-sdk/tickets/sections";
 import { reportMarks } from "../../builtin-plugins/botling.tickets/src/qa";
 
 const PLUGIN = "botling.tickets";

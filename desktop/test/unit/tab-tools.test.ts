@@ -71,7 +71,7 @@ describe("Botling MCP tab tools", () => {
     const threads = new CodexThreads(dir);
     const signature = managedSignature({ extraTools: tools.forBot("owner") });
     expect(signature).toBe(MANAGED_TOOL_SIGNATURE);
-    expect(createHash("sha256").update(signature).digest("hex")).toBe("6cc3429e644e8bc2b95c1de0f2785e86eee6833097e74bf160204f8c123de545");
+    expect(createHash("sha256").update(signature).digest("hex")).toBe("02ae0887ee5a45952fe7ab99f993c3046d599ea7248467454bac0087b6989d47");
     threads.markManaged("thread", "session");
     expect(threads.isManaged("session", "thread", { extraTools: [] })).toBe(true);
     const inventory = { extraTools: tools.forBot("child"), tabToolStamp: "first" };

@@ -295,6 +295,110 @@
   }
  },
  {
+  "name": "app_tickets",
+  "description": "The project's tickets (ticket mode and the research tickets tab). list: every ticket with the replies on it, and recent replies on none. change: apply ops in one call, all or nothing, as many as you like: create {ref?, title, parent?, state?, conclusion?}; set {id, title?, state?, conclusion?, parent? (\"\" for none), open? (questions still unanswered, one line each)}; renumber {map: {\"T-05\": \"T-01\", …}}; merge {from: [ids], into: an id, a ref or \"new\", title?, conclusion?, state?} (the merged tickets leave the list and are kept inside, their old numbers still lead there); move {messages: [reply ids], to: id or ref} (split: create, then move); remove {id}. state is open, waiting (on the user) or done. undo: takes back the last change as a whole. export: write the tickets' chat to their data/chat.md, for a full report the user asked for.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "action": {
+     "type": "string",
+     "enum": [
+      "list",
+      "change",
+      "undo",
+      "export"
+     ]
+    },
+    "ops": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "required": [
+       "op"
+      ],
+      "properties": {
+       "op": {
+        "type": "string",
+        "enum": [
+         "create",
+         "set",
+         "renumber",
+         "merge",
+         "move",
+         "remove"
+        ]
+       },
+       "id": {
+        "type": "string"
+       },
+       "ref": {
+        "type": "string"
+       },
+       "title": {
+        "type": "string"
+       },
+       "parent": {
+        "type": "string"
+       },
+       "state": {
+        "type": "string",
+        "enum": [
+         "open",
+         "waiting",
+         "done"
+        ]
+       },
+       "conclusion": {
+        "type": "string"
+       },
+       "open": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "map": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "string"
+        }
+       },
+       "from": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "into": {
+        "type": "string"
+       },
+       "messages": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "to": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "export: the ticket ids."
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
   "name": "app_archive_search",
   "description": "Grep your chat archive: every message of this chat, one Markdown file a month, each message starting \"[date time] Who:\". pattern is literal text by default, case-insensitive; regex: true reads it as a JavaScript regular expression. Returns the matching lines as \"YYYY-MM.md:LINE: text\", newest month first and top-down within a month, at most 80 lines of up to 300 characters; a last line says when more matched. The message you are answering now is left out.",
   "inputSchema": {

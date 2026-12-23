@@ -1,4 +1,5 @@
 import { HTML_DATA_NAME, HTML_PARTS_LIMIT, HTML_RENDER_ID } from "./html-render";
+import { TicketTarget } from "./tickets";
 import { TabViewSource } from "./tabs";
 // Commands: the request schemas (`Command`, `CommandType`) and the views the plugin and machine commands carry (moved out of index.ts, M7-S02c).
 import { z } from "zod";
@@ -495,7 +496,8 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("bot.restart"), botId }),
   /** Changes a bot's model, effort, subagents' model or Codex model (null: the default); a running head keeps its own until it next wakes. */
   z.strictObject({
-    type: z.literal("bot.configure"), botId, graphicMode: z.boolean().optional(), model: ModelId.nullable().optional(), effort: Effort.nullable().optional(),
+    type: z.literal("bot.configure"), botId, ticketMode: z.boolean().optional(), ticketTarget: TicketTarget.nullable().optional(),
+    graphicMode: z.boolean().optional(), model: ModelId.nullable().optional(), effort: Effort.nullable().optional(),
     codexWorkerFast: z.boolean().nullable().optional(),
     subagentModel: ModelId.nullable().optional(), subagentEffort: Effort.nullable().optional(), codexModel: ModelId.nullable().optional(), agyModel: ModelId.nullable().optional(),
     /** Its Antigravity workers' model and effort (null: the same as its Antigravity head). */

@@ -9,6 +9,7 @@
 import { NOTE_CONTINUE } from "./prompt-arch/notes";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import { writeFileAtomic } from "./durable/atomic";
 import { isEngine, type Engine } from "./heads";
 import { isChartKind, type ChartKind } from "./chart-skill";
@@ -23,7 +24,17 @@ export const CONTINUE_NOTE = NOTE_CONTINUE;
 /** `plugin`: the plugin (not shipped) the turn stems from (M7-O05, `Turn.plugin`): it goes with the turn, so a swap does not make it the user's. */
 import { TicketRequestId } from "../contract/research-tickets";
 
-export interface SwapQueued { tabRequestId?: string; words: string; userId: string | null; origin: string; plugin?: string; routineEngine?: Engine; automaticRecovery?: true; chart?: ChartKind }
+type SavedTicket = z.infer<typeof savedTicket>;
+/** Where the composer said a message goes (`Turn.ticket`), as a swap or restart file keeps it. */
+const savedTicket = z.strictObject({ target: z.string().max(20).nullable() });
+export function ticketOf(value: unknown): { ticket?: SavedTicket } {
+  const read = savedTicket.safeParse(value);
+  return read.success ? { ticket: read.data } : {};
+}
+export interface SwapQueued {
+  tabRequestId?: string; words: string; userId: string | null; origin: string;
+  plugin?: string; routineEngine?: Engine; automaticRecovery?: true; chart?: ChartKind; ticket?: SavedTicket;
+}
 
 export interface SwapEntry {
   /** The bot whose chat it is (the primary's id for a partner head). */
@@ -39,6 +50,8 @@ export interface SwapEntry {
   plugin?: string;
   /** Chart request kind of the cut-off turn. The resource reader is rebuilt after adoption. */
   chart?: ChartKind;
+  /** The ticket choice of the cut-off turn. */
+  ticket?: SavedTicket;
 }
 
 export interface SwapHandover { v: 1; at: number; entries: SwapEntry[] }
@@ -130,9 +143,9 @@ export function takeHandover(dataDir: string, now = Date.now(), maxAgeMs = SWAP_
           ...(TicketRequestId.safeParse(turn.tabRequestId).success ? { tabRequestId: turn.tabRequestId } : {}),
           ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}),
           ...(turn.automaticRecovery === true ? { automaticRecovery: true as const } : {}),
-          ...(isChartKind(turn.chart) ? { chart: turn.chart } : {}), ...pluginOf(turn.plugin) }] : []) : [];
+          ...(isChartKind(turn.chart) ? { chart: turn.chart } : {}), ...pluginOf(turn.plugin), ...ticketOf(turn.ticket) }] : []) : [];
     entries.push({ botId: item.botId, engine: item.engine as Engine, sessionId, continue: item.continue === true, queued,
-      ...(isChartKind(item.chart) ? { chart: item.chart } : {}), ...pluginOf(item.plugin) });
+      ...(isChartKind(item.chart) ? { chart: item.chart } : {}), ...pluginOf(item.plugin), ...ticketOf(item.ticket) });
   }
   return { v: 1, at: value.at, entries };
 }

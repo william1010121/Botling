@@ -66,7 +66,7 @@ export const PROMPT_SECTION_MAX = 4_000;
 export const CORE_REPLY_TAGS = [
   "choices", "no-reply", "task", "reaction", "show", "whiteboard", "component", "new-bot", "sub-bot", "remove-sub-bot", "remove-bot", "plugin", "agent-message", "agent-stop",
   "need-folder", "install", "install-build", "give-component", "take-component", "suggest-component", "component-spec", "component-declined",
-  "app-screenshot", "open-question", "new-project", "decision-ref", "end", "block", "handoff",
+  "app-screenshot", "open-question", "new-project", "decision-ref", "end", "block", "handoff", "ticket",
 ] as const;
 /** Core tags on their way to the first-party plugin that will own them (plugin-extraction.md §4.2): only that plugin may declare one. */
 export const HANDED_TAGS: Readonly<Record<string, string>> = {

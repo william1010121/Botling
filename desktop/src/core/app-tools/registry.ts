@@ -24,7 +24,7 @@ export type AppToolName = "app_handoff" | "app_send_message" | "app_cancel_task"
   | "app_browser_tabs" | "app_browser_open" | "app_browser_requests" | "app_browser_extract"
   | "app_note_outline" | "app_note_read" | "app_note_search"
   | "app_note_edit" | "app_note_insert" | "app_note_delete" | "app_note_move" | "app_note_split" | "app_note_merge" | "app_note_branch"
-  | "app_settings" | "app_restart_bot";
+  | "app_settings" | "app_restart_bot" | "app_tickets";
 type JsonSchema = Record<string, unknown>;
 /** A tool as an MCP server lists it (Claude's `appMcp`, the agy bridge). */
 export interface McpTool { name: string; description: string; inputSchema: JsonSchema }
@@ -143,6 +143,8 @@ const PARAMS = {
   clear: () => ({ type: "boolean" }),
   // app_settings' own (appSettingsForm).
   change: () => ({ type: "object" }),
+  // app_tickets' own (ticketsForm).
+  ops: () => ({ type: "array" }),
   // app_restart_bot's own (restartBotForm).
   bots: () => ({ type: "array", items: text, minItems: 1, maxItems: RESTART_BOTS_LIMIT, description: "Bot names or ids." }),
   // app_archive_search's own (its form's `schemas` give each one's words).
@@ -322,6 +324,34 @@ const restartBotForm: ToolForm = {
   params: ["bots"], required: ["bots"],
 };
 
+/**
+ * app_tickets (core/bot/tickets.ts, user decision 2026-12-24): the bot reorganises the project's tickets freely. The safety
+ * is the tool's (one record per call, undone as a whole; nothing lost), not limits on what it may do.
+ */
+function ticketsForm(): ToolForm {
+  const string = { type: "string" }, strings = { type: "array", items: string };
+  return {
+    description: "The project's tickets (ticket mode and the research tickets tab). list: every ticket with the replies on it, " +
+      "and recent replies on none. change: apply ops in one call, all or nothing, as many as you like: " +
+      "create {ref?, title, parent?, state?, conclusion?}; set {id, title?, state?, conclusion?, parent? (\"\" for none), open? (questions still unanswered, one line each)}; " +
+      "renumber {map: {\"T-05\": \"T-01\", …}}; " +
+      "merge {from: [ids], into: an id, a ref or \"new\", title?, conclusion?, state?} " +
+      "(the merged tickets leave the list and are kept inside, their old numbers still lead there); " +
+      "move {messages: [reply ids], to: id or ref} (split: create, then move); remove {id}. state is open, waiting (on the user) or done. " +
+      "undo: takes back the last change as a whole. export: write the tickets' chat to their data/chat.md, for a full report the user asked for.",
+    params: ["action", "ops", "ids"], required: ["action"],
+    schemas: {
+      action: { type: "string", enum: ["list", "change", "undo", "export"] },
+      ops: { type: "array", items: { type: "object", required: ["op"], properties: {
+        op: { type: "string", enum: ["create", "set", "renumber", "merge", "move", "remove"] },
+        id: string, ref: string, title: string, parent: string, state: { type: "string", enum: ["open", "waiting", "done"] }, conclusion: string,
+        open: strings, map: { type: "object", additionalProperties: string }, from: strings, into: string, messages: strings, to: string,
+      } } },
+      ids: { type: "array", items: string, description: "export: the ticket ids." },
+    },
+  };
+}
+
 const APP_TOOLS: readonly AppToolDef[] = [
   { name: ARCHIVE_SEARCH_TOOL, forms: { codex: archiveSearchForm, agy: archiveSearchForm } },
   { name: "app_read", forms: { codex: {
@@ -381,6 +411,7 @@ const APP_TOOLS: readonly AppToolDef[] = [
   { name: "app_notify_owner", forms: notifyForms() },
   { name: "app_wait", forms: waitForms() },
   { name: "app_component_usage", forms: componentUsageForms() },
+  { name: "app_tickets", forms: { claude: ticketsForm(), agy: ticketsForm(), codex: ticketsForm() } },
   ...browserTools(),
   ...noteTools(),
   { name: "app_settings", forms: { claude: appSettingsForm, agy: appSettingsForm, codex: appSettingsForm } },
@@ -527,10 +558,10 @@ function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
 const PROVIDER_TOOLS: Record<AppToolProvider, readonly AppToolName[]> = {
   claude: [
     "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default",
-    "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS,
+    "app_component_usage", "app_tickets", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS,
   ],
-  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default", "app_component_usage", ARCHIVE_SEARCH_TOOL, ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
-  codex: ["app_read", ARCHIVE_SEARCH_TOOL, "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_worker_default", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
+  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default", "app_component_usage", "app_tickets", ARCHIVE_SEARCH_TOOL, ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
+  codex: ["app_read", ARCHIVE_SEARCH_TOOL, "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_worker_default", "app_component_usage", "app_tickets", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
 };
 
 /** Whether a provider's head Greps its chat archive itself: app_archive_search is only for the heads with no Grep of their own. */

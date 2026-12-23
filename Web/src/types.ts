@@ -351,7 +351,16 @@ export interface SubagentHeaderView {
 /** "apiRetry": its turn waits to be tried again after an API error that passes; `title` is the whole line. */
 export interface SubagentWaitingOn { kind: "command" | "monitor" | "agent" | "process" | "apiRetry" | "monitorRunning"; title: string; since: number; queued: number }
 
+/** A ticket in ticket mode (tickets.ts); `replies`: this chat's replies filed on it, oldest first. */
+export interface TicketItemView {
+  id: string; title: string; state: "open" | "waiting" | "done"; conclusion: string | null; parent: string | null; replies: string[];
+  parts: { id: string; title: string; conclusion: string | null; replies: string[] }[];
+  open: string[];
+}
+
 export interface ChatState {
+  ticketMode?: boolean;
+  tickets?: { items: TicketItemView[]; target: string | null; picked: boolean };
   graphicMode?: boolean;
   /** Why graphic mode cannot be turned on now (it can still be turned off unless read-only). */
   graphicModeBlocked?: "readOnly" | "unsupported";

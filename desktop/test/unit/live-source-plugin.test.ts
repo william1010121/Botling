@@ -16,7 +16,7 @@ import { whileVisible, type VisibilityWorld } from "../../plugin-sdk/live";
 import { parseCommand } from "../../builtin-plugins/botling.tickets/src/args";
 import { activate, watchedSources } from "../../builtin-plugins/botling.tickets/src/host";
 import { allowHost, liveTickets, sourceLabels } from "../../builtin-plugins/botling.tickets/src/live";
-import { addStep, answerQuestion, askQuestion, createTicket, listTickets } from "../../builtin-plugins/botling.tickets/src/store";
+import { addStep, answerQuestion, askQuestion, createTicket, listTickets } from "../../plugin-sdk/tickets/store";
 import { tempDir } from "../helpers";
 
 const LOG = "ssh:howard-32:~/runs/3537/train.log";

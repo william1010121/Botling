@@ -16,6 +16,7 @@ import type { SubagentBook, SubagentRecord } from "../subagents";
 import { addSample, speedView, type RequestEvent, type SpeedTotals } from "../token-speed";
 import type { BotOptions, Turn } from "./types";
 import { clip, firstLine, iso, stepView, subagentView } from "./view-functions";
+import { ticketsOf } from "./tickets";
 
 /** What `BotViews` borrows from the `Bot` it belongs to: exactly these members. */
 export type ViewsHost = Readonly<Pick<Bot,
@@ -119,6 +120,7 @@ export class BotViews {
     const phase = phases.includes("switching") ? "switching" : phases.includes("tidying") ? "tidying" : phases.includes("awake") ? "awake" : "asleep";
     return {
       ...this.graphicModeView(),
+      ...ticketsOf(this.owner).view(),
       id: this.id,
       ...(tab ? { tab } : {}),
       name: this.profile.name.slice(0, 200),

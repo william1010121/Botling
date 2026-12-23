@@ -1,4 +1,5 @@
 import { switchPerf, type SwitchTrace } from "./switch-perf";
+import { TicketPanel } from "./tickets";
 import { setLanguage, t } from "./i18n";
 import { post } from "./bridge";
 import { buildNear, detailReply, keepFrames, releaseFrames } from "./components";
@@ -40,6 +41,7 @@ class Chat {
   private readonly scroller: HTMLElement;
   private readonly list: HTMLElement;
   private readonly composer: Composer;
+  private readonly ticketPanel: TicketPanel;
   /**
    * Each message drawn: its element, and the key it was drawn from. `message` and `mark` are what
    * the key was made of, so an update that hands back the same message object (`patchState`)
@@ -121,6 +123,7 @@ class Chat {
       if (typeof id === "string") this.revealMessage(id);
     });
     this.composer = new Composer(document.getElementById("composer-slot")!);
+    this.ticketPanel = new TicketPanel(this.composer);
     // Where botling.board draws pins (its web part fills it; empty, it takes no room).
     const slots = { pinArea: slot("pin-area", "div"), topArea: slot("top-area", "div", "scroller"), overlay: document.body };
     const composer = this.composer;
@@ -413,6 +416,7 @@ class Chat {
     showMainSpeed(state, this.list);
     this.plugins.chatState(state);
     this.composer.update(state);
+    this.ticketPanel.update(state, this.list);
     // Live activity belongs at the latest end, not after an older window.
     for (const row of this.typing.values()) row.style.display = this.historyLatest.hidden ? "" : "none";
     if (this.workerWaiting) this.workerWaiting.style.display = this.historyLatest.hidden ? "" : "none";
