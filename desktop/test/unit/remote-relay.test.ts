@@ -6,7 +6,7 @@
 // (backpressure); limits are per client behind a listed proxy and the forwarded header is ignored from anyone else;
 // "host offline" costs no failed-join credit; binary frames close with 1003.
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { request } from "node:http";
 import type { Socket as TcpSocket } from "node:net";
 import { Duplex } from "node:stream";
@@ -252,6 +252,20 @@ describe("remote v1 relay", () => {
     expect([changed.status, changed.body.toString()]).toEqual([200, "const words = 2;\n"]);
     expect((await get("/sw.js")).headers["content-type"]).toContain("text/javascript");
     expect((await get("/healthz")).headers["cache-control"]).toBe("no-store");
+  });
+
+  it("serves the PDF preview's character maps and fonts by name, and nothing else in or above those folders", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "remote-page-"));
+    for (const folder of ["cmaps", "standard_fonts"]) mkdirSync(join(dir, folder));
+    for (const name of ["cmaps/UniCNS-UCS2-H.bcmap", "standard_fonts/FoxitSerif.pfb", "cmaps/LICENSE", "secret.bcmap"]) writeFileSync(join(dir, name), name);
+    const relay = await relayWith([], { staticDir: dir });
+    // Sent as written: `fetch` would fold `..` away before the relay saw it.
+    const status = (path: string) => new Promise<number>((resolve, reject) => {
+      httpGet({ host: "127.0.0.1", port: relay.port, path }, (res) => { res.resume(); resolve(res.statusCode!); }).on("error", reject);
+    });
+    expect(await status("/cmaps/UniCNS-UCS2-H.bcmap")).toBe(200);
+    expect(await status("/standard_fonts/FoxitSerif.pfb")).toBe(200);
+    for (const path of ["/cmaps/LICENSE", "/secret.bcmap", "/cmaps/../secret.bcmap", "/cmaps/%2e%2e/secret.bcmap"]) expect(await status(path), path).toBe(404);
   });
 
   it("starts closed: loopback, no rooms; flags are checked", () => {

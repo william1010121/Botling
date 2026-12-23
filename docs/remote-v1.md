@@ -17,7 +17,7 @@ phone / 2nd computer ──wss──▶ user's relay ◀──wss── host age
   its local socket as an ordinary local front end with device id `remote-v1`, and connects **out** to the relay. It
   opens no port.
 - **Relay** (`relay/src`, built to `out/relay/main.cjs`): forwards opaque frames between a host and its paired
-  devices, and serves the page's eight static files. It knows no bots and no commands.
+  devices, and serves the page's static files. It knows no bots and no commands.
 - **Page** (`desktop/web-remote`, built to `out/web-remote/`): the bot list (home) or one bot's chat, no tab bar;
   one host button (name, state, ▾) whose menu lists the hosts (state, bots, waiting count, removal) and adds one
   by a pasted pairing link; on wide screens the bot list sits left of the chat. Look: the 2026-12-16 redesign,
@@ -256,7 +256,7 @@ All of these hold, or nothing is given:
 
 - the bot is in the device's scope, the device is not revoked (read again on every piece), the line is one of the last
   80 `chat.read` would show and is the **bot's own** (not the user's, not a relay note or notice: a device can write a
-  user line itself, and a relayed line is another bot's or a worker's text), and the link is outside code;
+  user line itself, and a relayed line is another bot's or a worker's text), and the link is outside fenced and backtick code;
 - the real path (every symlink followed, `/System/Volumes/Data` folded) is a regular file, and neither it nor the path
   as written is on the desktop's protected list (`server/content/files.ts`: keys, keychains, `.ssh`, browser profiles,
   botlingd's data folder except `imported/`);
@@ -268,7 +268,8 @@ The answer is `{name, kind, type, size, version, offset, data}`; `length: 0` ask
 nothing is mixed. One read per device at a time (`busy`). The relay's protocol is unchanged.
 
 **On the phone** (`web-remote/src/files.ts`): a chip (type, the link's words, size once known); a picture is read by
-itself when it comes near (up to 6 MB); a PDF or video only on a tap. One piece is asked at a time, of one file, at
+itself when it comes near (up to 6 MB), into a place 240 px high that it keeps, so no words move when it arrives; one
+that cannot be shown says why under its caption (also with an older agent); a PDF or video only on a tap. One piece is asked at a time, of one file, at
 least 90 ms apart and sized to take about a second (8–128 KiB), so chat traffic waits for at most one piece; a lost
 connection goes on from the last piece. The full screen preview closes by its button, Escape, the system's back (its own
 history entry) or a Home Screen app's edge swipe, which leaves the chat open. Download is the system's share sheet on a
@@ -279,9 +280,10 @@ needs a connection.
 - **PDF**: pdf.js (`pdfjs-dist` 5.4.624, Apache-2.0, its build for older browsers) as `pdfview.js` + `pdf.worker.js`,
   loaded only when a PDF is opened; pages are drawn as they come near and dropped as they leave. No scripting, forms or
   WebAssembly (the CSP has no `unsafe-eval`), links only http(s) in a new tab. 5.4.624 is outside the range of
-  GHSA-hq66-cqwq-w95j (5.6.83 to 6.2.108); 6.x builds need Safari 18. Not served: CMap and standard font files (a PDF
-  that relies on a CJK font it does not embed shows blank text) and the WASM decoders (JBIG2 and JPEG 2000 pictures in a
-  PDF do not show).
+  GHSA-hq66-cqwq-w95j (5.6.83 to 6.2.108); 6.x builds need Safari 18. The relay also serves pdf.js's character maps
+  (`cmaps/`, 169 files, 1.2 MB) and standard fonts (`standard_fonts/`, 0.8 MB); a PDF fetches only what it does not
+  embed (a Chinese one two maps, about 0.1 MB). `useSystemFonts: false`: the page's policy takes no font address. Not
+  served: the WASM decoders (JBIG2 and JPEG 2000 pictures in a PDF, common in scans, do not show).
 - **Video** plays once the whole file has arrived (from a `blob:` address). Playing while it arrives would need
   fragmented MP4 through Media Source (ManagedMediaSource on iOS) or a service worker answering range requests; neither
   is built.
@@ -393,7 +395,7 @@ Differences (an old relay cannot serve v1 unchanged; a v1 relay is needed):
 | WebSocket | `ws` package | `relay/src/ws-server.ts` (text only, masked client frames; 1003 binary, 1009 oversize, 1007 bad UTF-8; pings, idle drop, backpressure drop) |
 | client address | socket address | socket address, or `X-Forwarded-For` only from `--trust-proxy` addresses |
 | allow after reconnect | sent once | re-sent on every host `ready` |
-| static page | separate | the relay serves exactly `index.html`, `app.js`, `remote.css`, `manifest.webmanifest`, `card.html` (the chart frame, its own policy), `sw.js`, `pdfview.js`, `pdf.worker.js`; the page's policy adds `media-src blob:` for the video preview |
+| static page | separate | the relay serves exactly `index.html`, `app.js`, `remote.css`, `manifest.webmanifest`, `card.html` (the chart frame, its own policy), `sw.js`, `pdfview.js`, `pdf.worker.js`, `cmaps/*.bcmap`, `standard_fonts/*.{pfb,ttf}`; the page's policy adds `media-src blob:` for the video preview |
 
 ## Use (local only until reviewed)
 

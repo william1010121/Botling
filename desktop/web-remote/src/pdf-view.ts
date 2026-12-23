@@ -1,7 +1,8 @@
 // The PDF preview's drawing (docs/remote-v1.md), built apart (pdfview.js, with pdf.worker.js) and loaded only when a PDF
 // is opened: pdf.js (Apache-2.0), the build for older Safari. Every page has its place from the start; only the pages near
-// the view hold a canvas. No scripting, no forms, no WebAssembly, nothing fetched; a link in the document opens only
-// when it is http(s), in a new tab.
+// the view hold a canvas. No scripting, no forms, no WebAssembly; a link in the document opens only when it is http(s),
+// in a new tab. Fetched, from the page's own origin and only for a PDF that does not embed them: character maps (CJK
+// text) and the standard fonts (never the system's by name: the page's policy takes no font address).
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { webUrl } from "./markdown";
 
@@ -19,11 +20,17 @@ export interface PdfView {
 interface Page { holder: HTMLElement; near: boolean; drawn: number; canvas: HTMLCanvasElement | null }
 
 export async function openPdf(content: HTMLElement, data: ArrayBuffer, scroller: HTMLElement, pageLabel: (page: number, pages: number) => string): Promise<PdfView> {
-  const task = getDocument({ data, isEvalSupported: false, useWasm: false, enableXfa: false });
+  const task = getDocument({ data, isEvalSupported: false, useWasm: false, enableXfa: false, cMapUrl: "/cmaps/", cMapPacked: true, standardFontDataUrl: "/standard_fonts/", useSystemFonts: false });
   // A locked document is not asked about here: it is saved and opened by the phone.
   task.onPassword = () => { void task.destroy(); };
-  const doc: PDFDocumentProxy = await task.promise;
-  const first = (await doc.getPage(1)).getViewport({ scale: 1 });
+  let doc: PDFDocumentProxy, first: { width: number; height: number };
+  try {
+    doc = await task.promise;
+    first = (await doc.getPage(1)).getViewport({ scale: 1 });
+  } catch (error) {
+    void task.destroy().catch(() => undefined);
+    throw error;
+  }
   const pages: Page[] = [];
   let generation = 1, closed = false, drawing = false;
 

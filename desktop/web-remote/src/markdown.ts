@@ -438,7 +438,8 @@ export function inline(text: string, links = true): Node[] {
       if (open.image) shown = [document.createTextNode(said || nameOf(to.url))];
       else if (!said || (!url && said === to.url)) shown = [document.createTextNode(url ? to.url : nameOf(to.url))];
       if (url && links) out.append(anchor(url, shown));
-      else if (links && isFileLink(to.url) && fileKind(nameOf(to.url))) out.append(fileMark(to.url, open.image, shown));
+      // A picture of a kind no device reads is marked too: files.ts says so under its caption.
+      else if (links && isFileLink(to.url) && (open.image || fileKind(nameOf(to.url)))) out.append(fileMark(to.url, open.image, shown));
       else out.append(...shown);
       open.node.remove();
       // Links do not nest: an earlier "[" is now just a bracket.

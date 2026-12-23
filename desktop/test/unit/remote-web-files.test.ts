@@ -19,7 +19,7 @@ const chat: RemoteChat = {
 
 interface Asked { link: string; offset: number; length: number; version?: string; answer: (result: CallResult) => void }
 
-function mount(options: { files?: boolean; nav?: AppDeps["nav"] } = {}) {
+function mount(options: { files?: boolean; nav?: AppDeps["nav"]; text?: string } = {}) {
   const root = document.createElement("div");
   document.body.append(root);
   const asked: Asked[] = [];
@@ -28,7 +28,7 @@ function mount(options: { files?: boolean; nav?: AppDeps["nav"] } = {}) {
   host.start = () => connection.onState?.("live");
   host.call = (op: string, args: Record<string, unknown>) => new Promise<CallResult>((resolve) => {
     if (op === "bots.list") resolve({ ok: true, result: { bots: [{ id: "B1", name: "alpha", role: "bot", avatar: "", parent: null, phase: "awake", working: false, unread: 0, approvals: 0, problem: null, job: null, doing: null, workers: [] }], waiting: [] } });
-    else if (op === "chat.read") resolve({ ok: true, result: chat });
+    else if (op === "chat.read") resolve({ ok: true, result: options.text === undefined ? chat : { ...chat, lines: [{ ...chat.lines[0]!, text: options.text }] } });
     else if (op === "file.read") asked.push({ ...(args as unknown as Omit<Asked, "answer">), answer: resolve });
   });
   const opened: unknown[] = [];
@@ -141,6 +141,63 @@ describe("remote v1 page: linked files", () => {
     const anew = await next(asked, 4);
     expect(anew).toMatchObject({ offset: 0 });
     expect(anew.version).toBeUndefined();
+  });
+
+  it("shows the four pictures of a reply without a tap, in order, and chips for the links in a sentence", async () => {
+    const at = (name: string) => `file:///w/.bot/artifacts/${name}.png`;
+    const captions = ["首頁，深色", "聊天，深色", "題目卡，淺色", "T3 Code 官方的手機畫面"];
+    const text = [
+      "下面的圖左邊是現在，右邊是新版。", "", `![${captions[0]}](${at("a")})`, "", `![${captions[1]}](${at("b")})`, "", `![${captions[2]}](${at("c")})`, "",
+      `![${captions[3]}](${at("d")})`, "", `其他圖：[首頁淺色](${at("e")})、[聊天淺色](${at("f")})、[題目卡深色](${at("g")})`,
+    ].join("\n");
+    const { app, asked, root } = mount({ text });
+    app.openChat("B1");
+    const png = { kind: "image", type: "image/png" };
+    // The three chips say what they are first, then the pictures' bytes, one at a time, in the reply's order.
+    for (let n = 0; n < 3; n++) give(await next(asked, n), 40_000, png);
+    for (let n = 3; n < 7; n++) {
+      const ask = await next(asked, n);
+      expect(ask).toMatchObject({ link: linkHash(at("abcd"[n - 3]!)), offset: 0 });
+      // The picture's place is there before its bytes.
+      expect(root.querySelectorAll(".file-pic")).toHaveLength(4);
+      if (n < 6) give(ask, 100, png);
+      else ask.answer({ ok: false, error: { code: "not_found", message: "" } });
+    }
+    await until(() => root.querySelector(".file-pic.failed") && root.querySelectorAll(".file-shot img").length === 3);
+    expect([...root.querySelectorAll<HTMLImageElement>(".file-shot img")].map((image) => image.alt)).toEqual(captions.slice(0, 3));
+    expect(root.querySelector(".file-pic.failed")!.textContent).toContain(captions[3]);
+    expect(root.querySelector(".file-pic.failed")!.textContent).toContain("no longer on the computer");
+    expect([...root.querySelectorAll(".file-place .file-name")].map((name) => name.textContent)).toEqual(["首頁淺色", "聊天淺色", "題目卡深色"]);
+  });
+
+  it("says why a picture is not shown: an older agent, or a kind no phone is given", async () => {
+    const old = mount({ files: false });
+    old.app.openChat("B1");
+    await until(() => old.$(".file-note"));
+    expect(old.$(".line.role-bot")!.textContent).toContain("chartUpdate Botling on the computer");
+    expect(old.asked).toHaveLength(0);
+    document.body.replaceChildren();
+    localStorage.clear();
+    const odd = mount({ text: "![scan](file:///w/scan.tiff)" });
+    odd.app.openChat("B1");
+    await until(() => odd.$(".file-note"));
+    expect(odd.$(".line.role-bot")!.textContent).toContain("scanA phone cannot show this kind of picture");
+    expect(odd.asked).toHaveLength(0);
+  });
+
+  it("drops a piece asked before the preview was closed and opened again", async () => {
+    const { app, asked, $ } = mount();
+    app.openChat("B1");
+    give(await next(asked, 0), 40_000);
+    give(await next(asked, 1), 100);
+    $(".file-chip")!.click();
+    give(await next(asked, 2), 40_000);
+    const out = await next(asked, 3);
+    expect(out.offset).toBe(16_384);
+    $(".viewer-close")!.click();
+    $(".file-chip")!.click();
+    give(out, 40_000);
+    expect(await next(asked, 4)).toMatchObject({ offset: 0 });
   });
 
   it("says a chip needs a connection while offline", async () => {

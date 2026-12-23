@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, truncateSync, utimes
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DeviceStore, sha256hex, type DeviceScope } from "../../src/remote/devices";
 import { fileLinks, linkHash } from "../../src/remote/file-links";
 import { sniff } from "../../src/remote/files";
@@ -17,6 +17,7 @@ import { fitsOneFrame, MAX_FILE_BYTES, MAX_FILE_CHUNK, type FilePiece } from "..
 import { FakeDaemon, fakeBot, gate, line } from "../remote-fakes";
 
 const PDF = Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(300_000, 7)]);
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 const url = (path: string) => pathToFileURL(path).href;
 const link = (path: string) => `[file](${url(path)})`;
 
@@ -126,11 +127,10 @@ describe("file.read", () => {
   });
 
   it("takes a type only when the name and the first bytes agree", async () => {
-    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
     const mp4 = Buffer.from("\0\0\0\x18ftypisom\0\0\0\0", "latin1");
     const heic = Buffer.from("\0\0\0\x18ftypheic\0\0\0\0", "latin1");
-    expect(sniff("a.png", png)).toBe("image/png");
-    expect(sniff("a.pdf", png)).toBeNull();
+    expect(sniff("a.png", PNG)).toBe("image/png");
+    expect(sniff("a.pdf", PNG)).toBeNull();
     expect(sniff("a.jpg", PDF)).toBeNull();
     expect(sniff("a.mp4", mp4)).toBe("video/mp4");
     expect(sniff("a.mp4", heic)).toBeNull();
@@ -192,6 +192,50 @@ describe("file.read", () => {
     held.open();
     expect(code(await first)).toBe("ok");
     expect(code(await read(path))).toBe("ok");
+  });
+
+  it("stops at a bot that leaves the device's scope while a piece is read", async () => {
+    let narrow: (() => void) | null = null;
+    const { file, say, read, devices, device } = setup(undefined, () => narrow?.());
+    const path = file("a.pdf");
+    say(link(path));
+    narrow = () => { vi.spyOn(devices, "current").mockReturnValue({ ...device, bots: ["B2"] }); };
+    expect(code(await read(path))).toBe("not_found");
+  });
+
+  it("refuses a link written inside botlingd's data folder, wherever it leads", async () => {
+    const { data, file, linked } = setup();
+    symlinkSync(file("a.pdf"), join(data, "out.pdf"));
+    expect(code(await linked(join(data, "out.pdf")))).toBe("forbidden");
+  });
+
+  it("reads each file of a reply with Chinese captions, four pictures and several links in a sentence, from a dot folder", async () => {
+    const { work, say, gateway, device } = setup();
+    const dir = join(work, ".bot", "artifacts", "layout");
+    mkdirSync(dir, { recursive: true });
+    const names = ["list-dark", "chat-dark", "question-light", "t3-real", "list-light", "chat-light", "question-dark"].map((name) => `${name}.png`);
+    for (const name of names) writeFileSync(join(dir, name), PNG);
+    const at = (n: number) => url(join(dir, names[n]!));
+    const text = [
+      "下面的圖左邊是現在，右邊是新版。", "", "**首頁**", "", `![首頁，深色](${at(0)})`, `![聊天，深色](${at(1)})`, `![題目卡，淺色](${at(2)})`,
+      `![T3 Code 官方的手機畫面](${at(3)})`, `其他圖：[首頁淺色](${at(4)})、[聊天淺色](${at(5)})、[題目卡深色](${at(6)})`,
+    ].join("\n");
+    expect(fileLinks(text)).toEqual(names.map((_, n) => at(n)));
+    say(text);
+    for (let n = 0; n < names.length; n++) {
+      const answer = await gateway.call(device.id, "file.read", { botId: "B1", messageId: "m1", link: linkHash(at(n)), offset: 0, length: MAX_FILE_CHUNK });
+      expect(piece(answer)).toMatchObject({ name: names[n], kind: "image", size: PNG.length });
+    }
+  });
+
+  it("finds the file of a link in a table cell and of one written with a tab, as the page names them", async () => {
+    const { file, say, gateway, device } = setup();
+    const barred = file("a|b.pdf"), tabbed = file("c\td.pdf"), titled = file("e.pdf");
+    say(`| file |\n|---|\n| [x](${barred.replace("|", "\\|")}) |\n\n[y](<${tabbed}>) [z](${titled}\t"title")`);
+    // As the page draws them: the cell's bar alone, a tab as four spaces.
+    for (const [drawn, name] of [[barred, "a|b.pdf"], [tabbed.replace("\t", "    "), "c\td.pdf"], [titled, "e.pdf"]] as const) {
+      expect(piece(await gateway.call(device.id, "file.read", { botId: "B1", messageId: "m1", link: linkHash(drawn), offset: 0, length: 0 })).name).toBe(name);
+    }
   });
 
   it("is not offered without botlingd's data folder", async () => {

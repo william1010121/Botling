@@ -1,10 +1,12 @@
-// The files a bot's line links, on the Remote v1 page (docs/remote-v1.md): the chip or picture at the link's place, the
+// The files a bot's line links, on the Remote v1 page (docs/remote-v1.md): the chip or picture at the link's place (a
+// picture's place keeps one height, so its arrival moves no words), the
 // full screen preview, and the reading of the bytes. markdown.ts marks the links; `file.read` gives the pieces.
 //
 // One piece is out at a time, of one file, so the chat's own reads and words are never more than one piece behind: the
 // preview's file first, then what a chip says about itself, then the pictures in view. A piece is sized to take about a
 // second. A lost connection goes on from the last piece; a file that changed meanwhile starts over at the next tap.
 // Bytes are held in memory only while their chat is shown (a preview's only while it is open), never stored.
+import { fileKind } from "../../src/remote/file-links";
 import type { FilePiece } from "../../src/remote/wire";
 import type { CallResult } from "./client";
 import { h, svg } from "./dom";
@@ -25,12 +27,12 @@ const TRIES = 4;
 const zh = typeof navigator !== "undefined" && /^zh/i.test(navigator.language);
 const W = zh ? {
   pdf: "PDF", image: "圖片", video: "影片", file: "檔案", offline: "需要連線", waiting: "等待連線…", loading: "讀取中", close: "關閉", download: "下載", share: "分享或儲存",
-  retry: "再試一次", noPreview: "這個檔案只能下載", cannotPlay: "這支手機播不了這個格式，可以下載", cannotDraw: "無法預覽這個 PDF，可以下載",
+  retry: "再試一次", oldHost: "電腦上的 Botling 要更新才能顯示圖片", noKind: "手機無法顯示這種圖片", noPreview: "這個檔案只能下載", cannotPlay: "這支手機播不了這個格式，可以下載", cannotDraw: "無法預覽這個 PDF，可以下載",
   page: (n: number, all: number) => `第 ${n} 頁，共 ${all} 頁`,
   errors: { not_found: "電腦上找不到這個檔案了", forbidden: "這個檔案不能從手機讀取", too_large: "超過 100 MB，請在電腦上開", changed: "檔案在傳送途中變了", revoked: "這台裝置已取消配對", other: "讀不到這個檔案" },
 } : {
   pdf: "PDF", image: "Picture", video: "Video", file: "File", offline: "Needs a connection", waiting: "Waiting for the connection…", loading: "Loading", close: "Close", download: "Download", share: "Share or save",
-  retry: "Try again", noPreview: "This file can only be downloaded", cannotPlay: "This phone cannot play this format. You can download it.", cannotDraw: "This PDF cannot be shown. You can download it.",
+  retry: "Try again", oldHost: "Update Botling on the computer to see pictures", noKind: "A phone cannot show this kind of picture", noPreview: "This file can only be downloaded", cannotPlay: "This phone cannot play this format. You can download it.", cannotDraw: "This PDF cannot be shown. You can download it.",
   page: (n: number, all: number) => `Page ${n} of ${all}`,
   errors: { not_found: "That file is no longer on the computer", forbidden: "That file cannot be read from a phone", too_large: "Over 100 MB: open it on the computer", changed: "The file changed while it was being sent", revoked: "This device is no longer paired", other: "Could not read that file" },
 };
@@ -138,7 +140,13 @@ export class ChatFiles {
   // ---------- The chat's lines ----------
 
   /** What of a host and this chat changes how a line's links are drawn (in the line's redraw key). */
-  sig(hostId: string): string { return `${this.supported(hostId)}/${this.epoch}`; }
+  sig(hostId: string): string { return `${this.supported(hostId)}/${this.old(hostId)}/${this.epoch}`; }
+
+  /** A connected host whose agent reads no files. */
+  private old(hostId: string): boolean {
+    const host = this.deps.host(hostId);
+    return host.live && !host.files;
+  }
 
   private supported(hostId: string): boolean {
     const host = this.deps.host(hostId);
@@ -153,10 +161,23 @@ export class ChatFiles {
     try { localStorage.setItem(STORE, JSON.stringify([...this.able])); } catch { /* memory only */ }
   }
 
-  /** Puts a chip or a picture where a line marked a file link (an older agent: the link stays its name). */
+  /**
+   * Puts a chip or a picture where a line marked a file link. An older agent: the link stays its name, and a picture
+   * says why it is not shown.
+   */
   decorate(nodes: HTMLElement[], hostId: string, botId: string, messageId: string): void {
-    const marks = nodes.flatMap((node) => [...node.querySelectorAll<HTMLElement>(".md-file")]);
-    if (!marks.length || !this.supported(hostId)) return;
+    let marks = nodes.flatMap((node) => [...node.querySelectorAll<HTMLElement>(".md-file")]);
+    if (!marks.length) return;
+    const note = (mark: HTMLElement, words: string) => mark.append(h("span", { class: "file-note" }, words));
+    if (!this.supported(hostId)) {
+      if (this.old(hostId)) for (const mark of marks) if (mark.dataset.picture !== undefined) note(mark, W.oldHost);
+      return;
+    }
+    marks = marks.filter((mark) => {
+      if (fileKind(mark.dataset.name!)) return true;
+      note(mark, W.noKind);
+      return false;
+    });
     const count = new Map<string, number>();
     for (const mark of marks) {
       const link = mark.dataset.file!, key = `${hostId}/${botId}/${messageId}/${link}`;
@@ -210,10 +231,13 @@ export class ChatFiles {
       if (file.src) {
         if (place.dataset.said === "shot") continue;
         place.dataset.said = "shot";
-        const image = h("img", { src: file.src, alt: file.name });
+        const image = h("img", { src: file.src, alt: file.label });
+        image.addEventListener("error", () => this.broken(file));
         const button = h("button", { class: "file-shot", "aria-label": `${W.image} ${file.name}`, onclick: () => this.view(file) }, image);
         // Put in once its size is known, so a chat at its end stays there.
-        void Promise.resolve(image.decode?.()).catch(() => undefined).then(() => this.deps.onResize(() => place.replaceChildren(button)));
+        void Promise.resolve(image.decode?.()).catch(() => undefined).then(() => this.deps.onResize(() => {
+          if (file.src) place.replaceChildren(button);
+        }));
         continue;
       }
       const kind = file.meta?.kind ?? kindOfName(file.name);
@@ -222,9 +246,20 @@ export class ChatFiles {
       const drawn = `${kind}/${!!file.error}/${said}`;
       if (place.dataset.said === drawn) continue;
       place.dataset.said = drawn;
+      // A picture that cannot be read needs no picture's room.
+      if (file.picture) place.className = file.error ? "file-pic failed" : "file-pic";
       place.replaceChildren(h("button", { class: `file-chip${file.error ? " failed" : ""}`, "aria-label": `${W[kind]} ${file.label}${said ? `, ${said}` : ""}`, onclick: () => this.view(file) },
         svg(ICONS[kind], W[kind]), h("span", { class: "file-name" }, file.label), h("span", { class: "file-meta" }, said)));
     }
+  }
+
+  /** The picture's bytes are not a picture the phone can draw. */
+  private broken(file: Linked): void {
+    file.src = null;
+    file.blob = null;
+    file.got = 0;
+    file.error = "other";
+    this.deps.onResize(() => this.paint(file));
   }
 
   /** A chip's few words: offline, what went wrong, how far it is, or its size. */

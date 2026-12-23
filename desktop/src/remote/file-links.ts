@@ -10,7 +10,8 @@ const SPACE = /\s/;
 export function destination(text: string, at: number): { url: string; end: number } | null {
   if (text[at] !== "(") return null;
   let i = at + 1;
-  const space = () => { while (i < at + URL_MAX && (text[i] === " " || text[i] === "\n")) i++; };
+  // A tab or a carriage return too: the page reads them as spaces and line ends before it parses (markdown.ts).
+  const space = () => { while (i < at + URL_MAX && (text[i] === " " || text[i] === "\n" || text[i] === "\t" || text[i] === "\r")) i++; };
   space();
   let url = "";
   if (text[i] === "<") {
@@ -53,8 +54,15 @@ export function fileKind(name: string): FileKind | null {
   return name.includes(".") && Object.hasOwn(KINDS, ext) ? KINDS[ext]! : null;
 }
 
-/** A link's name in a line (16 hex digits; two FNV-1a passes): tells a line's links apart, nothing more. */
-export function linkHash(url: string): string {
+/** A table writes a bar in a cell as `\|`: the file's name has the bar alone. */
+const bars = (url: string) => url.replace(/\\\|/g, "|");
+
+/**
+ * A link's name in a line (16 hex digits; two FNV-1a passes): tells a line's links apart, nothing more. The same for the
+ * link as the host reads it and as the page draws it (a table's `\|` as `|`, a tab as four spaces).
+ */
+export function linkHash(link: string): string {
+  const url = bars(link).replace(/\t/g, "    ");
   let a = 0x811c9dc5, b = 0x050c5d1f;
   for (let i = 0; i < url.length; i++) {
     const code = url.charCodeAt(i);
@@ -100,7 +108,7 @@ export function fileLinks(text: string): string[] {
   const out: string[] = [];
   for (let at = words.indexOf("]("); at >= 0; at = words.indexOf("](", at + 1)) {
     const to = destination(words, at + 1);
-    if (to && isFileLink(to.url)) out.push(to.url);
+    if (to && isFileLink(to.url)) out.push(bars(to.url));
   }
   return out;
 }
