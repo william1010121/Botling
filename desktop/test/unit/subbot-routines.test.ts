@@ -686,3 +686,21 @@ it("releases jobs already stuck claimed by an unreachable engine, without sendin
   const notices = bot.snapshot().messages.filter(message => message.text.includes("Stuck once"));
   expect(notices).toHaveLength(1);
 });
+
+it("a hand-off answered only by updating a card still goes back to the head that asked", async () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  bot.headsSettings.engines = ["claude", "codex"];
+  fixture.sends.length = 0;
+  bot.send("Start the card fixture");
+  await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+  const first = bot.turn!;
+  first.reply.text = '<show name="status" id="t">{"a":1}</show>\n<handoff to="codex" kind="task">Refresh the card</handoff>';
+  bot.finishTurn(first, "done");
+  await vi.waitFor(() => expect(bot.partners.get("codex")?.turn?.sent).toBe(true));
+  const partner = bot.partners.get("codex")!;
+  const asked = fixture.sends.filter(send => send.engine === "Claude").length;
+  partner.turn!.reply.text = '<show name="status" id="t">{"a":2}</show>';
+  partner.finishTurn(partner.turn!, "done");
+  await vi.waitFor(() => expect(fixture.sends.filter(send => send.engine === "Claude").length).toBe(asked + 1));
+});
