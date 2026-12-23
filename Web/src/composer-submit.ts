@@ -1,3 +1,4 @@
+import type { ChangeSet } from "@codemirror/state";
 import { post } from "./bridge";
 import { composerHost, DeliveryUncertain, type DeliveryResult } from "./composer-host";
 import { el, iconButton } from "./inline-card";
@@ -17,6 +18,8 @@ export class ComposerSubmit {
   private readonly host: Composer;
 
   readonly graphicButton = iconButton("chart", "");
+  /** By chat: the text on its way, while it still stands unedited at the start of the box (only typed after). */
+  private readonly unedited = new Map<string, string>();
   private graphicMode?: boolean;
   /** Why it cannot be turned on here now; an on mode can still be turned off. */
   private graphicBlocked?: GraphicBlocked;
@@ -64,6 +67,7 @@ export class ComposerSubmit {
   private get sending(): Set<string> { return this.host["sending"]; }
   private get submissionStates() { return this.host["submissionStates"]; }
   private saveDraft(): void { this.host["saveDraft"](); }
+  private afterComposition(name: string, change: () => void): void { this.host["afterComposition"](name, change); }
   private switchDraft(key: string): void { this.host["switchDraft"](key); }
   private setWords(): void { this.host["setWords"](); }
   private refreshMentions(): void { this.host["refreshMentions"](); }
@@ -147,6 +151,13 @@ export class ComposerSubmit {
     }
   }
 
+  /** The user edited the open chat's box: a change inside the text on its way makes it new words. */
+  edited(changes: ChangeSet): void {
+    const sent = this.draftKey ? this.unedited.get(this.draftKey) : undefined;
+    if (sent === undefined) return;
+    changes.iterChangedRanges((from) => { if (from < sent.length) this.unedited.delete(this.draftKey!); });
+  }
+
   /** Sends what is typed (and any files). Returns true so Return does not also add a line. */
   submit(buttonToggle = false): boolean {
     // A model change still being saved (the Answer-with pickers or the ⚙ popover) settles before the next turn goes out.
@@ -180,6 +191,7 @@ export class ComposerSubmit {
       this.saveDraft();
       this.sending.add(key);
       this.submissionStates.delete(key);
+      if (original) this.unedited.set(key, original);
       this.drawSubmissionStatus();
       this.refreshSend();
       // Keep the text editable and recoverable until the core has actually accepted it.
@@ -188,14 +200,8 @@ export class ComposerSubmit {
         this.submissionStates.delete(key);
         for (const { entry, text } of chips) if (entry.chip.serialize() === text) this.removeChip(key, entry);
         if (buttonToggle) return;
-        if (this.draftKey === key) {
-          if (this.text === original) { this.recall.end(key); this.setText(after); this.saveDraft(); }
-        } else if (this.drafts.get(key)?.text === original) {
-          this.recall.end(key);
-          if (after) this.drafts.set(key, { text: after, cursor: after.length });
-          else this.drafts.delete(key);
-          post({ type: "draft", botID: key, text: after, cursor: after.length });
-        }
+        // Not while an input method composes what was typed after it.
+        this.afterComposition(`sent:${key}`, () => this.removeSent(key, original, after));
         this.drawSubmissionStatus();
       };
       let uncertainID: string | undefined;
@@ -230,6 +236,27 @@ export class ComposerSubmit {
     this.setText(after);
     this.saveDraft();
     return true;
+  }
+
+  /** Takes the accepted text out of chat `key`'s box: what was typed after it stays. */
+  private removeSent(key: string, original: string, after: string): void {
+    const unedited = this.unedited.delete(key);
+    const here = this.draftKey === key;
+    const now = here ? this.text : this.drafts.get(key)?.text;
+    if (now === undefined || (now !== original && !(unedited && now.startsWith(original)))) return;
+    const all = now === original;
+    const rest = all ? after : now.slice(original.length);
+    // With a draft set aside by Up still to reach, the browse goes on.
+    if (all || !after) this.recall.end(key);
+    if (here) {
+      if (all) this.setText(after);
+      else this.view.dispatch({ changes: { from: 0, to: original.length } });
+      this.saveDraft();
+      return;
+    }
+    if (rest) this.drafts.set(key, { text: rest, cursor: rest.length });
+    else this.drafts.delete(key);
+    post({ type: "draft", botID: key, text: rest, cursor: rest.length });
   }
 
   drawSubmissionStatus(): void {

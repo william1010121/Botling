@@ -218,15 +218,14 @@ export function frameBuilt(frame: HTMLIFrameElement): boolean {
 
 /**
  * A frame above the visible part of the chat changed height (it was built, or its content
- * grew): the chat scrolls by as much, so what you are reading stays where it is. WebKit has no
- * scroll anchoring of its own.
+ * grew): the chat scrolls so that what you are reading stays where it is. Chromium's scroll
+ * anchoring may have done that already (WebKit has none), so only what is still left is scrolled.
  */
 export function keepReading(frame: HTMLElement, before: DOMRect, height: number, edge: "top" | "bottom" = "bottom"): void {
   const scroller = frame.closest<HTMLElement>("#scroller");
   if (!scroller) return;
-  const delta = height - before.height;
-  if (!delta || before[edge] > scroller.getBoundingClientRect().top + 1) return;
-  scroller.scrollTop += delta;
+  if (height === before.height || before[edge] > scroller.getBoundingClientRect().top + 1) return;
+  scroller.scrollTop += frame.getBoundingClientRect().bottom - before.bottom;
 }
 
 const attachmentSettleTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
@@ -477,11 +476,11 @@ export function keepFrames(old: HTMLElement, fresh: HTMLElement): HTMLElement {
   const oldVisuals = new Map<string, Element>();
   // A chart attachment's key is its own, so it is kept when a card before it comes or goes; a fence's key is its source.
   const visualKey = (card: Element, position: number, key: string) => `${card.classList.contains("chat-html-render") ? "" : position}\n${key}`;
-  old.querySelectorAll(".md-plot-card, .chat-html-render").forEach((card, position) => {
+  old.querySelectorAll(".md-plot-card, .md-mermaid-card, .chat-html-render").forEach((card, position) => {
     const key = inlineVisualKeys.get(card);
     if (key !== undefined) oldVisuals.set(visualKey(card, position, key), card);
   });
-  fresh.querySelectorAll(".md-plot-card, .chat-html-render").forEach((card, position) => {
+  fresh.querySelectorAll(".md-plot-card, .md-mermaid-card, .chat-html-render").forEach((card, position) => {
     const key = inlineVisualKeys.get(card);
     const before = key === undefined ? undefined : oldVisuals.get(visualKey(card, position, key));
     if (before) keepElement(card, before);

@@ -4,7 +4,7 @@ import { pickAttachments } from "./composer-transport";
 // (the React shell) instead, which owns the contract client.
 import { isReportAction } from "./report-action";
 import { nativeChat, toShell } from "./transport";
-import { keepDraft, pageDraftStore } from "./draft-keep";
+import { keepDraft, keptDraftStore } from "./draft-keep";
 import { clickOpensOutside } from "../../browser-wire";
 
 // Chromium exposes the event currently dispatching this synchronous bridge call. A component's
@@ -32,8 +32,8 @@ function userDrag(url:unknown):boolean {
         if ((action as { type?: string })?.type === "pickFiles") { pickAttachments(); return; }
         const value = action as {type?:unknown;url?:unknown} | null;
         if (value?.type === "dragFile" && !userDrag(value.url)) return;
-        // Mirrored for Reload Chat Page (draft-keep.ts); the app still receives the action as before.
-        if (nativeChat && value?.type === "draft") keepDraft(pageDraftStore(), (value as { botID?: unknown }).botID as string, value as { text?: unknown; cursor?: unknown } as { text: unknown; cursor: unknown });
+        // Mirrored for a reload or restart (draft-keep.ts); the app still receives the action as before.
+        if (nativeChat && value?.type === "draft") keepDraft(keptDraftStore(), (value as { botID?: unknown }).botID as string, value as { text?: unknown; cursor?: unknown } as { text: unknown; cursor: unknown });
         const linkSource = (value?.type === "openURL" || value?.type === "openReport") && userLink(value.url) || value?.type === "revealFile" && reportReveal(value.url) ? "user" : "component";
         const event=window.event;
         // A web link clicked with ⌘ opens in the default browser; a plain click in the app's browser pane.

@@ -52,3 +52,16 @@ it('a late rejection belongs only to the original request, including a reply imm
   await pending; await vi.advanceTimersByTimeAsync(0);
   expect(late).toHaveBeenCalledExactlyOnceWith({ ok: false, error: 'rejected' }); expect(post).toHaveBeenCalledTimes(1);
 });
+it('keeps an earlier page\'s send unconfirmed when its success arrives, and clears it when it failed', async () => {
+  const data = new Map<string, string>();
+  const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); }, removeItem: (key: string) => { data.delete(key); } };
+  const post = vi.fn((_action: Record<string, any>) => true), first = new ComposerRequests(post, () => {}, storage);
+  const sends = ['A', 'B'].map(botID => first.request({ type: 'send', botID }).catch(e => e));
+  const [delivered, refused] = post.mock.calls.map(call => call[0].requestID);
+  const reloaded = new ComposerRequests(post, () => {}, storage);
+  reloaded.response(delivered, { ok: true });
+  reloaded.response(refused, { ok: false, error: 'refused' });
+  expect(reloaded.unknown()).toMatchObject([{ requestID: delivered, botID: 'A' }]);
+  expect(new ComposerRequests(post, () => {}, storage).unknown()).toHaveLength(1);
+  first.disconnect(); await Promise.all(sends);
+});

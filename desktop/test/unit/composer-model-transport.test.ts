@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {expect,it,vi} from 'vitest';
 const wire=vi.hoisted(()=>({receive:[] as ((message:any)=>void)[],sent:[] as any[]}));
-vi.mock('../../src/renderer/chat-frame/transport',()=>({toShell:(m:any)=>{wire.sent.push(m);return true;},fromShell:(f:any)=>wire.receive.push(f),onTransportDisconnect:()=>{}}));
+vi.mock('../../src/renderer/chat-frame/transport',()=>({toShell:(m:any)=>{wire.sent.push(m);return true;},fromShell:(f:any)=>wire.receive.push(f),onTransportDisconnect:()=>{},nativeChat:undefined}));
 import '../../src/renderer/chat-frame/composer-transport';
 import {composerHost} from '../../../Web/src/composer-host';
 import {editorMessageAllowed} from '../../src/editor-host-wire';
