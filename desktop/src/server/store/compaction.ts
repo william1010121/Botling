@@ -192,11 +192,11 @@ function currentBotBody(body: Record<string, unknown>): Record<string, unknown> 
 
 interface Pick { seq: number; kind: string; botId: string | null }
 
-/** The latest state entries at or below `cut`, oldest first: what eviction up to `cut` would lose. */
-function carryPicks(cut: number, latest: LatestState): Pick[] {
+/** The latest state entries found up to the cut, oldest first: what eviction up to the cut would lose. */
+function carryPicks(latest: LatestState): Pick[] {
   const picks: Pick[] = [];
-  for (const [botId, seq] of latest.bots) if (seq <= cut) picks.push({ seq, kind: "bot.updated", botId });
-  if (latest.settings !== null && latest.settings <= cut) picks.push({ seq: latest.settings, kind: "settings.updated", botId: null });
+  for (const [botId, seq] of latest.bots) picks.push({ seq, kind: "bot.updated", botId });
+  if (latest.settings !== null) picks.push({ seq: latest.settings, kind: "settings.updated", botId: null });
   return picks.sort((x, y) => x.seq - y.seq);
 }
 
@@ -551,7 +551,7 @@ async function pruneStream(deps: PruneDeps, run: PruneDeps["submit"], sizes: Ret
         await pause(ms);
       }
     }
-    const picks = carryPicks(plan.cut, latest);
+    const picks = carryPicks(latest);
     let scanned = plan.head;
     do {
       if (stopped()) return end(true);

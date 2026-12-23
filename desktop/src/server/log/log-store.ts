@@ -596,7 +596,7 @@ function rebaseKept(db: Db, stream: string, to: number): void {
     const okey = String(item.okey);
     const first = Number(item.first);
     const base = db.prepare("SELECT base FROM entries WHERE stream = ? AND seq = ?").get(stream, first)?.base;
-    if (base == null || Number(base) > to) continue; // a whole body, or its baseline stays
+    if (base == null) continue; // a whole body. A diff here hangs at or below `to`: a later baseline would be an earlier kept row
     const state = loadChain(db, stream, okey, Number(base), first + 1);
     if (!state || state.seq !== first) continue; // not provable: leave it (see above)
     const body = canonicalJson(valueOf(state));
