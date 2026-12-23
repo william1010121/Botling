@@ -94,6 +94,9 @@ describe("remote page markdown: inline", () => {
     ["結果：**EEG 較好**，但", "結果：<strong>EEG 較好</strong>，但"],
     ["**甲**，結果：**EEG**", "<strong>甲</strong>，結果：<strong>EEG</strong>"],
     ["**重點：*EEG* 很好**", "<strong>重點：<em>EEG</em> 很好</strong>"],
+    // The rule of 3 passes over an opener, not the closer: an earlier one still pairs.
+    ["甲**乙*丙**", "甲<strong>乙*丙</strong>"],
+    ["中：**「（*a**」，中", "中：<strong>「（*a</strong>」，中"],
   ])("closes and opens beside full-width punctuation: %s", (source, html) => {
     expect(words(inline(source)).innerHTML).toBe(html);
   });
