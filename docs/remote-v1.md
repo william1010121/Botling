@@ -173,6 +173,29 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   timer, and coming back to the front reads each live host and the open chat at once (once, however many events
   fire). Timers stop on hiding, on leaving the chat or switching host, and for a host removed or not live; a reconnect
   catches up by its own notice.
+- **Pushed changes.** An agent that says `push: true` in `ready` sends a following page what changes, so the page does
+  not ask again. Only to such an agent does the page send any of this; an older page never does and gets the notices and
+  reads above.
+  - A following is one bot list and one chat per connection. It starts with a read that carries `follow: f` (a number the
+    page makes; `peek` never follows) or, with nothing to read, with `{t:"follow", part, f, …}` naming the hashes the page
+    holds (`bots` and `waiting`, or a chat's `lines`): after a reconnect, on coming back to the front, on opening a chat
+    it already holds. The second is how a page that was away is sent only what it missed; the agent keeps nothing for a
+    connection that ended, so an agent restart is the same case. `{t:"unfollow", part}` ends one (chat left, page hidden).
+  - `{t:"push", part, f, n, head, bots?, waiting? | lines?}`: `head` is the read's result without its lists, which come
+    as runs `[start, length]` of the sequence the page holds and whole items for the rest (`delta.ts`). `n` counts the
+    following's pushes; the page answers each with `got`. A missing `n`, a run that does not fit or `resync: true` makes
+    the page read in full (after two in a row it only reads until the next connection).
+  - Every push is the gateway's own `bots.list` or `chat.read` for that device: the device record read fresh, its scope,
+    the same fitting and approval rules, and the device checked again right before it goes. A read that fails (the bot
+    left the scope, botlingd away) is `resync`, and the page's read says why. Revocation drops the following and every
+    frame waiting.
+  - When: as botlingd's news arrives (not after the 0.5 s gathering), a burst taken together for 20 ms, at least 150 ms
+    apart for a chat and 500 ms for the list; also a look every 10 s (list) or 30 s (chat) for what changes with no news.
+    Nothing is sent when nothing differs. Running text stays in `live` frames. At most two pushes wait for `got`, and none
+    is made while a frame still waits for the device: a slow phone gets the newest state when it drains, not a queue.
+  - The page's own safety check is `{t:"check", part, f, n}` once a minute, answered `{…, same: true}`, with what
+    differs, or with `resync`. It replaces the 10 s and 30 s reads for what is followed; `changed` notices are still sent
+    and lead to no read of it.
 - **Kept reads (agent ↔ botlingd).** What the agent has read it does not read again until botlingd says it changed:
   the bot list (a `bot.updated` puts that bot's new view in its place; a removal, an unknown bot, a view this build
   cannot read or new component templates drop it), the waiting list and the settings (dropped on their own events), and
