@@ -638,3 +638,32 @@ it('a chat process that goes with its closing window is not replaced',async()=>{
  crash(f.view,'killed');await turn();
  expect(f.owner.contentView.addChildView).toHaveBeenCalledTimes(1);
 });
+it.each(['a replaced view','a shell load'])('a chat view that cannot bind to the shell (%s) comes back with the next load',async way=>{
+ const note=vi.fn(),f=fixture(Promise.resolve(),{note});await f.ready;const views=()=>f.owner.contentView.addChildView.mock.calls.length;
+ // The shell's process is gone too: its frame is not the app's page.
+ f.owner.webContents.mainFrame={url:'',parent:null};
+ if(way==='a replaced view')crash(f.view);else f.owner.webContents.emit('did-finish-load');
+ await turn();await turn();await turn();
+ expect(latestView(f).webContents.isDestroyed()).toBe(true);expect(note).toHaveBeenCalledWith(expect.stringContaining('could not bind'));
+ const before=views(),bound=boundStamps(f).length;
+ f.owner.webContents.mainFrame={url:'app://botling/index.html',parent:null};f.owner.webContents.emit('did-finish-load');await turn();await turn();
+ expect(views()).toBe(before+1);expect(latestView(f).webContents.isDestroyed()).toBe(false);expect(boundStamps(f).length).toBe(bound+1);
+ f.owner.emit('closed');
+});
+it.each([
+ {when:'the chat had the keyboard',had:true,window:true,shell:false,focused:1},
+ {when:'the chat did not have it',had:false,window:true,shell:false,focused:0},
+ {when:'another app is in front',had:true,window:false,shell:false,focused:0},
+ {when:'a shell field has it',had:true,window:true,shell:true,focused:0},
+])('a replaced chat view takes the keyboard only when $when',async({had,window,shell,focused})=>{
+ const f=fixture(),shellContents=Object.assign(f.owner.webContents,{isFocused:()=>shell});await f.ready;
+ f.owner.isVisible=()=>true;f.owner.isFocused=()=>window;
+ if(had)f.view.webContents.emit('focus');
+ crash(f.view);await turn();await turn();
+ const next=latestView(f),event={sender:shellContents,senderFrame:shellContents.mainFrame},bounds={x:200,y:60,width:600,height:600};
+ expect(next.webContents.focus).not.toHaveBeenCalled();
+ ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp:boundStamps(f).at(-1),bounds});
+ ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp:boundStamps(f).at(-1),bounds});
+ expect(next.webContents.focus).toHaveBeenCalledTimes(focused);
+ f.owner.emit('closed');
+});
