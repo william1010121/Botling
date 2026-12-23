@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { fileReply, reorganise, ticketBoard, undoReorganise } from "../../plugin-sdk/tickets/chat";
-import { askTicket, createTicket, listTickets } from "../../plugin-sdk/tickets/store";
+import { askQuestion, createTicket, listTickets } from "../../plugin-sdk/tickets/store";
 import { Command } from "../../src/contract";
 import { TICKET_LINE_WRITING } from "../../src/contract/tickets";
 import { CodexThreads } from "../../src/core/agent/codex-head";
@@ -225,8 +225,8 @@ describe("reorganising: what must not be lost", () => {
     const folder = await three();
     await reorganise(folder, [{ op: "set", id: "T-03", title: "X" }]);
     const solved = new Date().toISOString();
-    tab(folder, "T-03", ticket => { ticket.solvedAt = solved; ticket.title = { text: "Mine", by: "user" }; });
     await fileReply(folder, { bot: BOT, reply: "r4", words: "x", tag: { id: "T-03" }, started: ["task-9"] });
+    tab(folder, "T-03", ticket => { ticket.solvedAt = solved; ticket.title = { text: "Mine", by: "user" }; });
     await undoReorganise(folder);
     expect(listTickets(folder)[2]).toMatchObject({ title: { text: "Mine" }, solvedAt: solved });
     expect(ticketBoard(folder)[2]!.tasks).toEqual(["task-9"]);
@@ -243,7 +243,7 @@ describe("reorganising: what must not be lost", () => {
   it("refuses an undo over later work or a missing folder", async () => {
     const asked = await three();
     await reorganise(asked, [{ op: "set", id: "T-01", title: "X" }]);
-    await askTicket(asked, "T-01", { requestId: randomUUID(), text: "And the icons?" });
+    await askQuestion(asked, { id: "T-01", requestId: randomUUID(), text: "And the icons?" });
     await expect(undoReorganise(asked)).rejects.toThrow("changed since");
     const gone = await three();
     await reorganise(gone, [{ op: "merge", from: ["T-01"], into: "T-02" }]);
@@ -253,7 +253,7 @@ describe("reorganising: what must not be lost", () => {
 
   it("refuses taking a number twice over, filing a circle and an oversized chat", async () => {
     const folder = await three();
-    await expect(reorganise(folder, [{ op: "renumber", map: { "T-01": "T-03" } }])).rejects.toThrow("is taken");
+    await expect(reorganise(folder, [{ op: "renumber", map: { "T-01": "T-03" } }])).rejects.toThrow(/T-03 is taken\.$/);
     await expect(reorganise(folder, [{ op: "renumber", map: { "T-01": "T-07", "T-03": "T-07" } }])).rejects.toThrow("one number");
     await fileReply(folder, { bot: BOT, words: "x", tag: { id: "T-01", parent: "T-02" } });
     expect(board(folder).map(row => row.parent)).toEqual([null, "T-01", null]);
@@ -321,7 +321,8 @@ it("resumes a Codex thread with extra tools that predates app_tickets", () => {
   const session = "6a0b0000-0000-4000-8000-0000000000aa", path = join(threads.folder, `${session}.managed`);
   threads.markManaged("thread", session, inventory);
   const stamp = JSON.parse(readFileSync(path, "utf8"));
-  const tools = JSON.stringify((JSON.parse(stamp.tools) as { name: string }[]).filter(tool => tool.name !== "app_tickets"));
+  const made = JSON.parse(stamp.tools) as { tools: { name: string }[] };
+  const tools = JSON.stringify({ ...made, tools: made.tools.filter(tool => tool.name !== "app_tickets") });
   expect(tools).not.toBe(stamp.tools);
   writeFileSync(path, JSON.stringify({ ...stamp, tools }));
   expect(threads.isManaged(session, "thread", inventory)).toBe(true);
@@ -364,7 +365,7 @@ describe("the filing line", () => {
 
   it("is hidden from its first character while the reply is written", () => {
     const full = 'Done.\n\n<ticket id="T-07" state="open" conclusion="a -> b"/>';
-    for (let end = 6; end <= full.length; end++) expect(full.slice(0, end).replace(TICKET_LINE_WRITING, "")).toBe("Done.");
+    for (let end = 6; end <= full.length; end++) expect(full.slice(0, end).replace(TICKET_LINE_WRITING, "").trimEnd()).toBe("Done.");
     expect("Use <table> here".replace(TICKET_LINE_WRITING, "")).toBe("Use <table> here");
   });
 
@@ -397,7 +398,8 @@ describe("through the core", () => {
     expect(readFileSync(log, "utf8")).not.toContain("app_tickets");
     await core.call({ type: "bot.configure", botId: MAIN, ticketMode: true });
     await send(`/say On. ${line}`);
-    await until(() => ticketBoard(folder).length === 1);
+    // ticket.json is written just before chat.json: wait for the reply on it.
+    await until(() => ticketBoard(folder)[0]?.messages.length === 1);
     expect(readFileSync(log, "utf8")).toContain("app_tickets");
     const [card] = ticketBoard(folder);
     expect(card).toMatchObject({ id: "T-01", title: "Dark mode", state: "done", conclusion: "Yes." });

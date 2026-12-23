@@ -139,7 +139,7 @@ export function ticketLine(reply: string): { body: string; ticket?: Record<strin
   let ticket: Record<string, string> | undefined;
   for (;;) {
     const text = body.trimEnd(), mask = masked(text);
-    const hit = hits(new RegExp(`${ticketTag().source}$`), mask)[0];
+    const hit = hits(new RegExp(`${ticketTag().source}$`, "g"), mask)[0];
     if (!hit) break;
     const before = mask.slice(0, hit.index), line = text.slice(before.lastIndexOf("\n") + 1);
     if (/^(?: {4}|\t| {0,3}>)/.test(line) || before.split("<html-reply").length > before.split("</html-reply>").length

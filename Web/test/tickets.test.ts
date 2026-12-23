@@ -44,7 +44,7 @@ describe("the list", () => {
   it("puts an open question on a line of its own, once", () => {
     const input = { text: "Mine", setText(text: string) { this.text = text; }, focus() {} };
     const panel = new TicketPanel(input);
-    panel.update(state({ tickets: { items: [{ ...item("T-05", "Dark mode"), open: ["Why?"] }], target: null, picked: false } }), list());
+    panel.update(state({ tickets: { items: [{ ...item("T-05", "Dark mode"), replies: [], open: ["Why?"] }], target: null, picked: false } }), list());
     document.querySelector<HTMLButtonElement>(".ticket-main")!.click();
     for (let press = 0; press < 2; press++) document.querySelector<HTMLButtonElement>(".ticket-detail .ticket-step")!.click();
     expect(input.text).toBe("Mine\nWhy?");

@@ -34,7 +34,12 @@ export function reply(said: { text: string; phase: string | null }[]): string {
 // bot names its session (a UUID) before it starts. Under <core>/codex-threads/, as 1.x.
 
 // app_tickets is additive too (2026-12-24): a thread started without it resumes on its fixed list.
-const withoutTickets = (signature: string) => JSON.stringify((JSON.parse(signature) as { name: string }[]).filter(tool => tool.name !== "app_tickets"));
+// A signature is the tool list, or `{ tools, revision }` when there are extra tools.
+const withoutTickets = (signature: string) => {
+  const made = JSON.parse(signature) as { name: string }[] | { tools: { name: string }[] };
+  const kept = (tools: { name: string }[]) => tools.filter(tool => tool.name !== "app_tickets");
+  return JSON.stringify(Array.isArray(made) ? kept(made) : { ...made, tools: kept(made.tools) });
+};
 
 // app_read is additive. A coordinator that predates it can still resume its fixed tool list.
 const PRE_READ_TOOL_SIGNATURE = JSON.stringify(MANAGED_TOOLS.filter(tool => tool.name !== "app_read"));

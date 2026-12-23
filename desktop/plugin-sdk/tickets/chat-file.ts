@@ -38,7 +38,8 @@ export type TicketChat = z.infer<typeof chatSchema>;
 export type TicketMessage = z.infer<typeof message>;
 export type TicketPart = z.infer<typeof part>;
 
-export const chatText = (chat: TicketChat) => JSON.stringify(chat, null, 2) + "\n";
+/** The keys in the schema's order, so a chat put back by an undo is the same text. */
+export const chatText = (chat: TicketChat) => JSON.stringify(chatSchema.parse(chat), null, 2) + "\n";
 
 export function parseChat(raw: string | null): TicketChat | null {
   if (raw === null) return null;
