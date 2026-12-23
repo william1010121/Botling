@@ -3421,7 +3421,7 @@ describe("remote v1 page: lists of steps while the page is read again", () => {
     expect(host().ops("work.read").length).toBe(reads + 1);
   }, 15_000);
 
-  it("a question or approval held further back and answered on the computer no longer says it waits", async () => {
+  it("a question or approval held further back that the host no longer lists does not say it waits", async () => {
     const said = (i: number) => ({ id: `n${i}`, role: "bot", text: `words ${i}`, time: "", state: "done", cut: false });
     const question = { id: "q", role: "bot", text: "Which way?", time: "", state: "done", cut: false, choices: [{ label: "Fast", detail: null, recommended: false }], chosen: null, answerable: true };
     const approval = { id: "ap", role: "bot", text: "Run?", time: "", state: "done", cut: false, answerable: true, chosen: null,
@@ -3448,8 +3448,8 @@ describe("remote v1 page: lists of steps while the page is read again", () => {
     waiting = [];
     await app.loadHost(app.hosts.get("H1")!);
     await flush();
-    expect(head("q")).toMatch(/No longer waiting|已不在等待回答/);
-    expect(elsewhere("q")).toBeNull();
+    expect(head("q")).toMatch(/Earlier question|較早的提問/);
+    expect(elsewhere("q")!.textContent).toMatch(/If not answered yet|若還沒回答/);
   });
 });
 
@@ -3477,5 +3477,76 @@ describe("remote v1 page: on to the next bot that waits", () => {
     await list();
     await flush();
     expect(button()).toBeNull();
+  });
+});
+
+describe("remote v1 page: a question read further back that the list no longer names", () => {
+  const said = (i: number) => ({ id: `n${i}`, role: "bot", text: `words ${i}`, time: "", state: "done", cut: false });
+  const question = (id: string) => ({ id, role: "bot", text: `Which ${id}?`, time: "", state: "done", cut: false, choices: [{ label: "Fast", detail: null, recommended: false }], chosen: null, answerable: true });
+  const item = (id: string) => ({ botId: "B1", messageId: id, text: `Which ${id}?`, question: `Which ${id}?`, choices: [{ label: "Fast", detail: null, recommended: false }], at: null, answerable: true });
+
+  /** `q1` is shown; `newer` then pushes it further back and the list names only `q2`. */
+  async function opened() {
+    let read: RemoteChat = { botId: "B1", more: true, from: "q1", running: null, lines: [question("q1"), said(1)] };
+    let waiting = [item("q1")];
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha")], waiting } }
+      : op === "chat.read" ? { ok: true, result: read } : op === "chat.choose" ? { ok: true, result: { key: args.key, state: "done" } } : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    await flush();
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    page.app.openChat("B1");
+    await flush();
+    const newer = async () => {
+      scrollBox(page.root, 5000, 600).scrollTop = 0;
+      read = { botId: "B1", more: true, from: "n1", running: null, lines: [said(1), question("q2")] };
+      waiting = [item("q2")];
+      await page.app.loadHost(page.app.hosts.get("H1")!);
+      await page.app.readChat();
+      await flush();
+    };
+    const card = () => page.root.querySelector<HTMLElement>('[data-line="q1"]')!;
+    return { ...page, newer, card };
+  }
+
+  it("an older question still unanswered but covered by a newer one is not said to be over", async () => {
+    const { newer, card } = await opened();
+    await newer();
+    expect(card().querySelector(".ic-head")!.textContent).toMatch(/Earlier question|較早的提問/);
+    expect(card().textContent).not.toMatch(/No longer waiting|已不在等待回答/);
+    expect(card().querySelector(".elsewhere")!.textContent).toMatch(/If not answered yet|若還沒回答/);
+  });
+
+  it("one answered from the phone shows the sent state alone", async () => {
+    const { newer, card } = await opened();
+    card().querySelector<HTMLButtonElement>(".choice")!.click();
+    await flush();
+    card().querySelector<HTMLButtonElement>(".answer")!.click();
+    await flush(); await flush();
+    await newer();
+    expect(card().querySelector(".sent")).not.toBeNull();
+    expect(card().querySelector(".elsewhere")).toBeNull();
+    expect(card().querySelector(".ic-head")!.textContent).not.toMatch(/Earlier question|較早的提問/);
+  });
+});
+
+describe("remote v1 page: the next-bot button and memory-file items", () => {
+  it("counts and visits only bots whose question or approval is in their chat", async () => {
+    const waits = (botId: string, messageId: string | null) => ({ botId, messageId, text: "Which?", at: null, answerable: messageId !== null });
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list"
+      ? { ok: true, result: { bots: [bot("B1", "alpha"), bot("B2", "beta"), bot("B3", "gamma"), bot("B4", "delta", { approvals: 1 })], waiting: [waits("B2", null), waits("B3", "m")] } }
+      : op === "chat.read" ? { ok: true, result: { botId: args.botId, more: false, running: null, lines: [] } } : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    await flush();
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    page.app.openChat("B1");
+    await flush();
+    const button = () => page.root.querySelector<HTMLButtonElement>(".next-bot")!;
+    expect(button().getAttribute("aria-label")).toContain("gamma (2)");
+    button().click();
+    await flush();
+    expect(page.app.botId).toBe("B3");
+    button().click();
+    await flush();
+    expect(page.app.botId).toBe("B4");
   });
 });
