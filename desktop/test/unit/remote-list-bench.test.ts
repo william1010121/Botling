@@ -58,6 +58,18 @@ async function profile(run: () => void): Promise<Array<[string, number]>> {
     const key = `${node.callFrame.functionName || "(anonymous)"} ${node.callFrame.url.split("/desktop/").pop()}:${node.callFrame.lineNumber + 1}`;
     by.set(key, (by.get(key) ?? 0) + (self.get(node.id) ?? 0) / 1000);
   }
+  const parent = new Map<number, number>();
+  for (const node of profile.nodes as Array<{ id: number; children?: number[] }>) for (const child of node.children ?? []) parent.set(child, node.id);
+  const nodes = new Map(profile.nodes.map((node) => [node.id, node]));
+  const chains = new Map<string, number>();
+  for (const [id, us] of self) {
+    const name = nodes.get(id)!.callFrame.functionName;
+    if (!/^(readFileSync|stat|readFileUtf8|settingsView|defaults|byNative)$/.test(name)) continue;
+    const stack: string[] = [];
+    for (let at: number | undefined = id; at !== undefined && stack.length < 9; at = parent.get(at)) stack.push(nodes.get(at)!.callFrame.functionName || "?");
+    chains.set(stack.join("<"), (chains.get(stack.join("<")) ?? 0) + us / 1000);
+  }
+  for (const [chain, ms] of [...chains].sort((a, b) => b[1] - a[1]).slice(0, 8)) console.log("BENCH chain ms per read", (ms / 25).toFixed(2), chain);
   return [...by].sort((a, b) => b[1] - a[1]).slice(0, 25);
 }
 
