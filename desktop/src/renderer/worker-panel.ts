@@ -19,7 +19,7 @@ export function startOfDay(now: number): number {
   return day.getTime();
 }
 
-type Timed = Pick<SubagentRowView, "status" | "startedAt" | "endedAt">;
+type Timed = Pick<SubagentRowView, "status" | "startedAt" | "endedAt" | "wait">;
 const ended = (row: Timed) => row.endedAt ?? row.startedAt;
 
 export function sectionedWorkers<T extends Timed>(rows: T[], now: number): { running: T[]; today: T[]; earlier: T[] } {

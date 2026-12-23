@@ -44,7 +44,7 @@ class Adapter implements WorkerAdapter {
 }
 
 /** One bot: its workers' core, its wait routines, and the two sides of a wait as bot.ts joins them. */
-function app(folder = tempDir(), store = new MemoryStore()) {
+function app(folder = tempDir("worker-wait"), store = new MemoryStore()) {
   const adapter = new Adapter();
   const reports: string[] = [];
   const toBot: string[] = [];

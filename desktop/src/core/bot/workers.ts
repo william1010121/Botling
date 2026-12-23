@@ -771,7 +771,7 @@ export class BotWorkers {
   reachWorkerHost(id: string): WorkerHost | null {
     const host = this.workerHostFor(id, true);
     if (host || capabilitiesOf(this.engine).workersRunIn !== "head" || !isWorkerType(this.subagents.get(id)?.type)) return host;
-    this.ensureHead();
+    this.host.ensureHead();
     return this.workerHostFor(id);
   }
 
