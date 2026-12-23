@@ -29,6 +29,7 @@ import type { AppToolSpec, HeadConfig, HeadHandlers } from "./head";
 import { commandEnded, type StreamItem } from "./stream";
 import type { WaitingOn } from "../worker-core/events";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
+import { CLAUDE_WORKER_LIMIT_MAX } from "../../contract/views-settings";
 import type { OrchestrationRules } from "../orchestration/default-rules";
 import { pluginWorkerState, startPluginWorker, PLUGIN_STARTED } from "../orchestration/plugin-workers";
 import { API_RETRY_NOTE, apiGaveUpText, apiRetryDelays, apiRetryText } from "../api-retry";
@@ -109,7 +110,6 @@ export interface ClaudeWorkersOptions {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Workers at work at once in their own `claude` processes, unless settings.json says otherwise (each process is a few hundred MB). */
 export const DEFAULT_CLAUDE_WORKER_LIMIT = 4;
-export const CLAUDE_WORKER_LIMIT_MAX = 16;
 // Claude's prompt cache lasts 1 h, so a follow-up within the hour skips the process restart and finds the process still warm.
 export const CLAUDE_WORKER_KEEP_ALIVE_MS = 50 * 60_000;
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Settings → Engines → Claude subagents: "Claude workers at once" (settings.json `claudeWorkerLimit`, 1–16, default 4).
+// Settings → Engines → Claude subagents: "Claude workers at once" (settings.json `claudeWorkerLimit`, 1–32, default 4).
 // It is saved like every other setting, and a bot reads it again for each worker, so a change reaches the next worker
 // that starts without a restart. Lowering it stops nothing that is at work; raising it lets waiting workers start.
 import { act, createElement } from "react";
@@ -34,13 +34,13 @@ describe("the Claude worker limit setting", () => {
     // null: back to the default (the key goes).
     expect("claudeWorkerLimit" in applySetting(raw, { key: "claudeWorkerLimit", value: null })).toBe(false);
     // A hand-edited bad value shows as settings.ts reads it.
-    expect(settingsView({ claudeWorkerLimit: 99 }).claudeWorkerLimit).toBe(16);
+    expect(settingsView({ claudeWorkerLimit: 99 }).claudeWorkerLimit).toBe(32);
     expect(settingsView({ claudeWorkerLimit: 0 }).claudeWorkerLimit).toBe(4);
   });
 
-  it("only whole numbers from 1 to 16 cross the command boundary", () => {
-    for (const value of [1, 16, null]) expect(SettingsChange.safeParse({ key: "claudeWorkerLimit", value }).success).toBe(true);
-    for (const value of [0, 17, 2.5, "4", NaN]) expect(SettingsChange.safeParse({ key: "claudeWorkerLimit", value }).success).toBe(false);
+  it("only whole numbers from 1 to 32 cross the command boundary", () => {
+    for (const value of [1, 16, 32, null]) expect(SettingsChange.safeParse({ key: "claudeWorkerLimit", value }).success).toBe(true);
+    for (const value of [0, 33, 2.5, "4", NaN]) expect(SettingsChange.safeParse({ key: "claudeWorkerLimit", value }).success).toBe(false);
   });
 
   it("a changed limit reaches the next worker without a restart and stops nothing at work", async () => {
@@ -76,6 +76,19 @@ describe("the Claude worker limit setting", () => {
     expect(h.heads).toHaveLength(4);
     expect(h.heads[3]!.sent[0]!.text).toBe("D");
   });
+
+  it("raised to 32, starts the waiting workers at once; the 33rd still waits", async () => {
+    let limit = 4;
+    // Through launchSettings and the worker pool's own cap, as the server wires it.
+    const h = claudeHarness(undefined, { maxRunning: () => launchSettings({ claudeWorkerLimit: limit }).claudeWorkerLimit });
+    harnesses.push(h);
+    for (let i = 1; i <= 33; i++) await h.workers.tool("app_handoff", { instructions: `W${i}` });
+    expect(h.heads).toHaveLength(4);
+    limit = 32;
+    h.workers.slotsChanged();
+    expect(h.heads).toHaveLength(32);
+    expect(h.workers.listWorkers().filter((worker) => worker.queued)).toHaveLength(1);
+  });
 });
 
 describe("the Settings row", () => {
@@ -98,13 +111,13 @@ describe("the Settings row", () => {
       const select = host.querySelector<HTMLSelectElement>('select[aria-label="Claude workers at once"]')!;
       expect(select).not.toBeNull();
       expect(select.value).toBe("4");
-      expect([...select.options].map((option) => Number(option.value))).toEqual(Array.from({ length: 16 }, (_, i) => i + 1));
+      expect([...select.options].map((option) => Number(option.value))).toEqual(Array.from({ length: 32 }, (_, i) => i + 1));
       expect(host.textContent).toContain("Codex and Antigravity workers are not limited");
       await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, "6");
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, "32");
         select.dispatchEvent(new Event("change", { bubbles: true }));
       });
-      expect(changes).toEqual([{ key: "claudeWorkerLimit", value: 6 }]);
+      expect(changes).toEqual([{ key: "claudeWorkerLimit", value: 32 }]);
     } finally { await act(async () => root.unmount()); host.remove(); setReactActEnvironment(false); }
   });
 

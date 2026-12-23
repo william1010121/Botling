@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { BotSettingsView, BotView, PluginsView, SettingsChange, SettingsView } from "../contract";
 import type { Client } from "./client";
 import { useModelDiscovery } from "./ModelPicker";
+import { CLAUDE_WORKER_LIMIT_MAX } from "../contract/views-settings";
 import { workerLimitWords } from "./worker-limit-text";
 import { CLAUDE_MODELS, claudeCustom, EFFORTS, effortChoices, effortInModel, modelEfforts, Segmented, EffortControl, Group, ModelSelect, Row, SelectSetting, Toggle, why } from "./settings-controls";
 import { botSettingsWords } from "./bot-settings-text";
@@ -17,7 +18,7 @@ import { WorkerCacheWindowRows } from "./worker-cache-window-rows";
 import type { SettingsSection } from "./settings-pages";
 
 type Change = (next: SettingsChange) => Promise<boolean>;
-const WORKER_LIMITS = Array.from({ length: 16 }, (_, i) => i + 1);
+const WORKER_LIMITS = Array.from({ length: CLAUDE_WORKER_LIMIT_MAX }, (_, i) => i + 1);
 
 /**
  * The model guide: relative cost, speed and what each Claude family is good for. It names the family (the alias

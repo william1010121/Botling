@@ -199,6 +199,9 @@ export type WorkerRoute = z.infer<typeof WorkerRoute>;
 export const WorkerRoutes = z.strictObject({ claude: WorkerRoute.optional(), codex: WorkerRoute.optional(), agy: WorkerRoute.optional() });
 export type WorkerRoutes = z.infer<typeof WorkerRoutes>;
 
+/** The most Claude workers of one bot Settings can let be at work at once (the one bound: schemas, settings.json, the pool, the Settings list). */
+export const CLAUDE_WORKER_LIMIT_MAX = 32;
+
 export const SettingsView = z.strictObject({
   agyAcpPath: z.string().nullable().optional(),
   language: z.enum(["en", "zh-Hant"]).nullable(),
@@ -225,7 +228,7 @@ export const SettingsView = z.strictObject({
   agyBypassPermissions: z.boolean().default(false),
   agyPermissionSessions: z.array(z.object({sessionId:z.string(), mode:z.enum(["default","yolo"]), state:z.enum(["negotiating","ready","active","stopped","error"]), message:z.string()})).default([]),
   /** How many Claude workers of one bot may be at work at once (settings.json `claudeWorkerLimit`); more wait for a slot. */
-  claudeWorkerLimit: z.number().int().min(1).max(16).default(4),
+  claudeWorkerLimit: z.number().int().min(1).max(CLAUDE_WORKER_LIMIT_MAX).default(4),
   /** Per model ("<engine>/<model id>"), how long an idle worker may wait for a follow-up (seconds, or "none"); left out: its measured default (contract/worker-cache-window.ts). */
   workerCacheWindow: WorkerCacheWindow.optional(),
   codexWorkersFollow: z.boolean(),
@@ -302,7 +305,7 @@ export const SettingsChange = z.discriminatedUnion("key", [
   z.strictObject({ key: z.literal("subagentModel"), value: BotModel.nullable() }),
   z.strictObject({ key: z.literal("subagentEffort"), value: Effort.nullable() }),
   z.strictObject({ key: z.literal("subagentHourCache"), value: z.boolean() }),
-  z.strictObject({ key: z.literal("claudeWorkerLimit"), value: z.number().int().min(1).max(16).nullable() }),
+  z.strictObject({ key: z.literal("claudeWorkerLimit"), value: z.number().int().min(1).max(CLAUDE_WORKER_LIMIT_MAX).nullable() }),
   /** One model's worker cache window: whole seconds or "none" (no limit); null: back to its default. */
   z.strictObject({ key: z.literal("workerCacheWindow"), value: z.strictObject({ model: WorkerCacheKey, window: WorkerCacheValue.nullable() }) }),
   z.strictObject({ key: z.literal("claudeBypassPermissions"), value: z.boolean() }),

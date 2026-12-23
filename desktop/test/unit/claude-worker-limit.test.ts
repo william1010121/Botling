@@ -11,11 +11,12 @@ afterEach(async () => { for (const h of harnesses.splice(0)) await h.workers.clo
 const open = (maxRunning?: number) => { const h = claudeHarness(undefined, { maxRunning }); harnesses.push(h); return h; };
 
 describe("the Claude worker limit", () => {
-  it("defaults to 4 and reads settings.json's claudeWorkerLimit (1–16)", () => {
+  it("defaults to 4 and reads settings.json's claudeWorkerLimit (1–32)", () => {
     expect(DEFAULT_CLAUDE_WORKER_LIMIT).toBe(4);
     expect(claudeWorkerLimit({})).toBe(4);
     expect(claudeWorkerLimit({ claudeWorkerLimit: 2 } as any)).toBe(2);
-    expect(claudeWorkerLimit({ claudeWorkerLimit: 99 } as any)).toBe(16);
+    expect(claudeWorkerLimit({ claudeWorkerLimit: 32 } as any)).toBe(32);
+    expect(claudeWorkerLimit({ claudeWorkerLimit: 33 } as any)).toBe(32);
     expect(claudeWorkerLimit({ claudeWorkerLimit: 0 } as any)).toBe(4);
   });
 

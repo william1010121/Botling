@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { writeFileAtomic } from "./durable/atomic";
 import type { SettingsChange, SettingsView } from "../contract";
 import { editTabLayouts, readTabLayouts } from "./tab-layout-settings";
-import { WorkerRoute, WorkerRoutes } from "../contract/views-settings";
+import { CLAUDE_WORKER_LIMIT_MAX, WorkerRoute, WorkerRoutes } from "../contract/views-settings";
 import { DEFAULT_REPORT_WRITER } from "../contract/research-tickets";
 import { normalizeOverrides } from "../contract/shortcuts";
 import { savedLanguage } from "./prompts";
@@ -303,10 +303,10 @@ export function workerExtraDirs(raw: RawSettings): string[] {
   return [...new Set(dirs)].slice(0, 20);
 }
 
-/** settings.json's `claudeWorkerLimit`: how many Claude workers of one bot may be at work at once (1–16; default 4); more wait for a slot. */
+/** settings.json's `claudeWorkerLimit`: how many Claude workers of one bot may be at work at once (1–`CLAUDE_WORKER_LIMIT_MAX`; default 4); more wait for a slot. */
 export function claudeWorkerLimit(raw: RawSettings): number {
   const value = (raw as Record<string, unknown>).claudeWorkerLimit;
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 ? Math.min(value, 16) : 4;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 ? Math.min(value, CLAUDE_WORKER_LIMIT_MAX) : 4;
 }
 
 /**
