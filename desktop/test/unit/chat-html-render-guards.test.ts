@@ -169,14 +169,19 @@ it("clamps reserved height and keeps the initial height on retries", () => {
   expect(() => attachHtmlRender(dir, "reply", [ref], { ...args, height: 281 })).toThrow(/Reuse requestId/);
 });
 
-it("refuses schema-maximal input when serialization grows past the document cap", () => {
+it("refuses a document when serialization grows it past the cap, and takes schema-maximal inline input", () => {
   const dir = folder();
   const html = "<p>" + "&".repeat(HTML_INPUT_LIMIT - 7) + "</p>";
   const input = { ...args, html };
   expect(html).toHaveLength(HTML_INPUT_LIMIT);
   expect(HtmlRenderArgs.safeParse(input).success).toBe(true);
-  expect(() => attachHtmlRender(dir, "reply", [], input)).toThrow(/generated HTML document exceeds 128 KiB/);
-  expect(readdirSync(dir)).toEqual([]);
+  const file = join(dir, "grows.html");
+  writeFileSync(file, "<p>" + "&".repeat(CHAT_HTML_DOCUMENT_LIMIT / 4) + "</p>");
+  const out = folder();
+  expect(() => attachHtmlRender(out, "reply", [], { ...args, html: undefined, file }, { project: dir, artifacts: join(dir, "artifacts") }))
+    .toThrow(/at most 2 MiB.*html file 512 KiB.*total 2\d{3} KiB/);
+  expect(readdirSync(out)).toEqual([]);
+  expect(attachHtmlRender(out, "reply", [], input).title).toBe(args.title);
 });
 
 it("rejects the ninth attachment and leaves the eight accepted ones readable", () => {

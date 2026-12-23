@@ -291,3 +291,38 @@ it("releases the tallest tab reservation and follows short, tall and short tab r
     expect(create().style.minHeight).toBe(`${height}px`);
   }
 });
+
+it("hands a long document to the loaded card page as a message instead of putting it in the page", async () => {
+  const long = "A".repeat(200_000);
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, async () => long);
+  const card = mount("long-reply");
+  await Promise.resolve();
+  await Promise.resolve();
+  const frame = card.querySelector("iframe")! as HTMLIFrameElement & { ccbDocument?: string; ccbData?: string };
+  expect(frame.ccbData).toBe(JSON.stringify({ title: ref.title, later: true }));
+  expect(frame.ccbDocument).toBe(long);
+  const posted = vi.spyOn(frame.contentWindow!, "postMessage");
+  window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: { ccb: "want-document" } }));
+  expect(posted).toHaveBeenCalledWith({ ccbDocument: long }, "*");
+});
+
+it("the card page draws a document that arrives after it, once, and only from its parent", () => {
+  const script = HTML_RENDER_INFO.template.slice(HTML_RENDER_INFO.template.indexOf("<script>") + 8, HTML_RENDER_INFO.template.lastIndexOf("</script>"));
+  const box = document.createElement("div");
+  box.className = "hr-box";
+  document.body.append(box);
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => undefined }));
+  (window as unknown as { ccb?: unknown }).ccb = { data: { title: "T", later: true } };
+  const asked = vi.spyOn(window, "postMessage").mockImplementation(() => undefined);
+  try {
+    new Function(script)();
+    expect(asked).toHaveBeenCalledWith({ ccb: "want-document" }, "*");
+    const send = (source: Window | null, text: string) =>
+      window.dispatchEvent(new MessageEvent("message", { source, data: { ccbDocument: btoa(text) } }));
+    send(null, "<p>stranger</p>");
+    expect(box.querySelector("iframe")).toBeNull();
+    send(window, "<p>late</p>");
+    send(window, "<p>again</p>");
+    expect([...box.querySelectorAll("iframe")].map(frame => frame.srcdoc)).toEqual(["<p>late</p>"]);
+  } finally { delete (window as unknown as { ccb?: unknown }).ccb; }
+});

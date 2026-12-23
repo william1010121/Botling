@@ -291,8 +291,10 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   }
 
   /** A chart's stored HTML by the line that names it (botlingd checks its line, offline policy and size), or null. */
-  async htmlRender(botId: string, messageId: string, renderId: string): Promise<string | null> {
-    const answer = await this.read({ type: "chat.htmlRender", botId, messageId, renderId }) as { html: string | null };
+  async htmlRender(botId: string, messageId: string, renderId: string): Promise<string | null | { tooLarge: true }> {
+    const answer = await this.read({ type: "chat.htmlRender", botId, messageId, renderId }) as { html: string | null; split?: unknown };
+    // A document given in parts is far past a device's one frame: not fetched.
+    if (answer.split !== undefined) return { tooLarge: true };
     return typeof answer.html === "string" ? Buffer.from(answer.html, "base64").toString("utf8") : null;
   }
 

@@ -81,7 +81,7 @@ export interface DaemonPort extends Partial<PrefsPort> {
   waiting(): Promise<WaitingView>;
   chat(botId: string): Promise<DaemonChat>;
   /** A chart's stored HTML (botlingd's `chat.htmlRender`, by the line that names it), or null when botlingd has none. */
-  htmlRender(botId: string, messageId: string, renderId: string): Promise<string | null>;
+  htmlRender(botId: string, messageId: string, renderId: string): Promise<string | null | { tooLarge: true }>;
   /**
    * Puts one action in botlingd's durable outbox and waits a while for its outcome. `stored` is called with its slot as
    * soon as the outbox holds it, before botlingd can answer; a `failed` outcome without `stored` means nothing went out.

@@ -28,7 +28,7 @@ export async function previewChatHtml(input: unknown, theme: PreviewTheme, live:
   const { HtmlPreviewArgs, htmlArgsError, renderDocument } = await import("./html-render");
   const parsed = HtmlPreviewArgs.safeParse(input);
   if (!parsed.success) throw new Error(htmlArgsError(parsed.error,
-    "html_preview takes only html (inline HTML) or file (absolute local path), exactly one.",
+    "html_preview takes only html (inline HTML) or file (absolute local path), exactly one, and data ([{file, name}]).",
     "html_preview requires exactly one of html (inline HTML) or file (absolute local path)."));
   const diagnostics: PreviewDiagnostics = { console: [], pageErrors: [], blockedRequests: 0 };
   const html = renderDocument(parsed.data, workspace, { warnings: diagnostics.console });

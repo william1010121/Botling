@@ -13,7 +13,7 @@
 // thread: unify the wording in one planned Codex tool update, not piecemeal.
 
 import {
-  HTML_FILE_PATH_LIMIT, HTML_INPUT_LIMIT, HTML_PREVIEW_TOOL, HTML_RENDER_TOOL, HTML_PREVIEW_WIDTH, HTML_COLUMN_WIDEST, HTML_REQUEST_ID,
+  HTML_DATA_FILES_LIMIT, HTML_FILE_PATH_LIMIT, HTML_INPUT_LIMIT, HTML_PREVIEW_TOOL, HTML_RENDER_TOOL, HTML_PREVIEW_WIDTH, HTML_COLUMN_WIDEST, HTML_REQUEST_ID,
   HTML_TITLE_LIMIT, HTML_VISUAL_TOOLS, type HtmlVisualTool,
 } from "../../contract/html-render";
 
@@ -57,6 +57,8 @@ const PARAMS = {
   file: () => ({ ...text, minLength: 1, maxLength: HTML_FILE_PATH_LIMIT, description: "Absolute local .html, .htm or .svg path in your working folder or artifacts." }),
   html: () => ({ ...text, minLength: 1, maxLength: HTML_INPUT_LIMIT }),
   title: () => ({ ...text, minLength: 1, maxLength: HTML_TITLE_LIMIT }),
+  data: () => ({ type: "array", minItems: 1, maxItems: HTML_DATA_FILES_LIMIT, description: "Text files the page reads by name.",
+    items: { type: "object", properties: { file: { ...text, description: "Absolute local path." }, name: { ...text, description: "Name in the page; default the file name." } }, required: ["file"], additionalProperties: false } }),
   preview: () => ({ ...text, description: "The preview code html_preview returned in this turn." }),
   height: () => ({ type: "integer", description: "Reserve this many CSS pixels. Clamped to 80–2000. With preview the default is its contentHeight; otherwise use contentHeight from html_preview." }),
   name: () => text,
@@ -167,7 +169,10 @@ const htmlLayout = `The chat frame is as wide as the reply's text column (about 
   `html_preview previews at ${HTML_PREVIEW_WIDTH}px. ${htmlCardLayout}`;
 /** The same layout for a worker, which draws no chat card: its cards sit in a text column such as a ticket report's. */
 const htmlWorkerLayout = `A card is as wide as the text column it is placed in; html_preview previews at ${HTML_PREVIEW_WIDTH}px. ${htmlCardLayout}`;
-const htmlSource = "Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. ";
+const htmlSource = "Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. " +
+  "Do not print file contents into the page: data takes local text files (log, JSON, CSV, diff…) and its script reads botling.text(name) or botling.json(name). " +
+  "A page saved in artifacts is a template: pass the same file with other data, keeping each name. " +
+  "The finished document, data included, may be 2 MiB; inline html 48 KiB. ";
 /**
  * html_preview per engine: one shared text plus how that engine gets the PNG (CS-18: each sentence only where it holds).
  * agy: ACP offloads the MCP image to a file (capabilities.ts `toolResultImages: false`). Codex: in exec code mode the
@@ -185,7 +190,7 @@ const htmlPreviewForm = (engine: AppToolProvider): ToolForm => ({
     "Returns the tallest 728px contentHeight, each state's height, console diagnostics and, when the page has no errors, " +
     "a short `preview` code: give it to html_render to attach exactly this document without sending it again. " +
     htmlPreviewImage[engine] + htmlSource + htmlLayout,
-  params: ["html", "file"],
+  params: ["html", "file", "data"],
 });
 /**
  * html_preview as an app-managed worker has it (user decision 2026-12-15: ticket workers draw and check report cards as the
@@ -197,16 +202,17 @@ const htmlPreviewWorkerForm = (engine: AppToolProvider): ToolForm => ({
     `The preview width is fixed at ${HTML_PREVIEW_WIDTH}px; there is no width argument. ` +
     "Returns the tallest 728px contentHeight, each state's height and console diagnostics. " +
     htmlPreviewImage[engine] + htmlSource + htmlWorkerLayout,
-  params: ["html", "file"],
+  params: ["html", "file", "data"],
 });
 const htmlRenderForm: ToolForm = {
   description: 'Attach an offline snapshot of HTML or SVG to the current reply. Call html_preview first and inspect the result, then pass ' +
     'the `preview` code it returned: that attaches exactly the previewed document, so you do not write it again. ' +
     'Supply exactly one of preview, html (inline) or file (absolute local path). Use html or file when you have no code from this turn; ' +
-    'relative CSS, JS and images under the file’s folder are embedded offline. ' +
+    'relative CSS, JS and images under the file’s folder are embedded offline, and data (as in html_preview; a code already holds its data) ' +
+    'adds text files by path. The same saved page takes other data without being rewritten. ' +
     'Place it with a standalone <render id="ID"/> line. Unreferenced charts appear above the reply. ' +
     'Reuse requestId only to retry the same attachment.',
-  params: ["requestId", "preview", "html", "file", "title", "height"], required: ["requestId", "title"],
+  params: ["requestId", "preview", "html", "file", "data", "title", "height"], required: ["requestId", "title"],
 };
 
 /** R13: app_handoff's `host` (shown only with `AppToolOptions.satellites`), the part every form shares. */

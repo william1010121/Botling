@@ -295,6 +295,9 @@ window.addEventListener("message", (event) => {
   } else if (message.ccb === "hover") {
     // A sandboxed frame can take the pointer out of the host document’s :hover chain.
     frame.closest(".board-card, .pin-sheet, .float-card, .chat-html-render")?.classList.toggle("hovered", !!(message as { on?: unknown }).on);
+  } else if (message.ccb === "want-document") {
+    // A long html_render document, which the card page is too small to carry (html-render-card.ts).
+    if (frame.ccbDocument) (event.source as Window).postMessage({ ccbDocument: frame.ccbDocument }, "*");
   } else if (message.ccb === "html-render-escape") {
     frame.closest<HTMLDialogElement>("dialog.html-render-dialog")?.close();
   } else if (message.ccb === "answer" && frame.ccbAnswer) {

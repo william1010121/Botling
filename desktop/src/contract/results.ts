@@ -1,3 +1,4 @@
+import type { HtmlSplit } from "./html-render";
 import type { TabRow } from "./tabs";
 // Results, storage rows, result links and the error types (moved out of index.ts, M7-S02a), and the events, envelopes and
 // `parseInbound` (moved out of index.ts, M7-S02c).
@@ -156,7 +157,7 @@ export interface Results {
   "chat.answer": { accepted: boolean };
   "chat.ignoreQuestion": { accepted: boolean };
   "chat.react": { changed: boolean };
-  "chat.htmlRender": { html: string | null };
+  "chat.htmlRender": { html: string | null; split?: HtmlSplit };
   "task.output": { text: string };
   "subagent.view": { subagent: SubagentView };
   "chat.read": { read: true };

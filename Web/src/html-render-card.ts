@@ -87,6 +87,19 @@ function plotSkeleton(): HTMLElement {
   return skeleton;
 }
 
+/** The longest base64 document that goes inside the card page; a longer one is handed to the loaded page as a message. */
+const INLINE_DOCUMENT = 180_000;
+
+/** The card's component: its data holds the document, or (a long one) says to ask for it. */
+function htmlComponent(render: Renderer, title: string, html: string | null, expanded: boolean, key?: string): HTMLElement | null {
+  const later = html !== null && html.length > INLINE_DOCUMENT;
+  const data = { title, ...(later ? { later } : { html }), ...(expanded ? { expanded } : {}) };
+  const component = componentElement(render.name, render.info, JSON.stringify(data), null, key);
+  const frame = component?.querySelector<ComponentFrame>("iframe");
+  if (frame && later) frame.ccbDocument = html;
+  return component;
+}
+
 function expandHtml(label: string, mount: () => HTMLElement | null): void {
   const component = mount();
   if (!component) return;
@@ -154,7 +167,7 @@ function dress(drawn: Drawn, render: Renderer): void {
   if (html) {
     actions.append(iconButton("expand", t("chart.expand"), () => {
       // Separate frames let the larger chart reflow without reloading the inline chart.
-      expandHtml(ref.title, () => componentElement(render.name, render.info, JSON.stringify({ title: ref.title, html, expanded: true }), null));
+      expandHtml(ref.title, () => htmlComponent(render, ref.title, html, true));
     }));
   }
   if (report) actions.append(report);
@@ -163,7 +176,7 @@ function dress(drawn: Drawn, render: Renderer): void {
 }
 
 function cardFrame(render: Renderer, key: string, title: string, html: string | null): { component: HTMLElement; frame: HTMLIFrameElement } | null {
-  const component = componentElement(render.name, render.info, JSON.stringify({ title, html }), null, key);
+  const component = htmlComponent(render, title, html, false, key);
   const frame = component?.querySelector("iframe");
   if (!component || !frame) return null;
   frame.setAttribute("aria-label", title);

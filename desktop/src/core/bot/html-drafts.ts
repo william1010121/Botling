@@ -6,13 +6,18 @@ import { basename, extname, resolve } from "node:path";
 import { HTML_DRAFTS_LIMIT, HTML_RENDERS_PER_LINE, HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN, HTML_TITLE_LIMIT, type HtmlDraftView } from "../../contract/html-render";
 import type { KeptPreview } from "../app-tools/html-render";
 
-type Source = { file?: unknown; html?: unknown };
+type Source = { file?: unknown; html?: unknown; data?: unknown };
 /** What a preview drew (html-preview.ts `HtmlPreviewOutput`). */
 type Shot = { document: string; contentHeight: number; pageErrors: readonly string[] };
-type Draft = HtmlDraftView & { file?: string; document: string; started: number; done: number };
+type Draft = HtmlDraftView & { key?: string; document: string; started: number; done: number };
 
 /** The tool's schema has checked it (a path, or none) by the time a preview or an attachment succeeded. */
 const fileOf = (source: Source) => source.file === undefined ? undefined : resolve(String(source.file));
+/** What makes a file's chart the same chart: the page and the data it was given (one template draws many). */
+const keyOf = (source: Source) => {
+  const file = fileOf(source);
+  return file === undefined || source.data === undefined ? file : `${file}\0${JSON.stringify(source.data)}`;
+};
 const reserved = (height: number) => Math.max(HTML_RESERVED_HEIGHT_MIN, Math.min(HTML_RESERVED_HEIGHT_MAX, Math.round(height)));
 
 export class HtmlDrafts {
@@ -33,7 +38,8 @@ export class HtmlDrafts {
     if (shot.pageErrors.length) return undefined;
     const code = `pv-${randomBytes(6).toString("hex")}`;
     const file = fileOf(source);
-    this.previews.set(code, { document: shot.document, height: reserved(shot.contentHeight), ...(file === undefined ? {} : { file }) });
+    this.previews.set(code, { document: shot.document, height: reserved(shot.contentHeight), ...(file === undefined ? {} : { file }),
+      ...(source.data === undefined ? {} : { data: source.data }) });
     if (this.previews.size > HTML_DRAFTS_LIMIT) this.previews.delete(this.previews.keys().next().value!);
     return code;
   }
@@ -52,15 +58,15 @@ export class HtmlDrafts {
    */
   preview(messageId: string, source: Source, started: number, shot: Shot): boolean {
     const { document } = shot;
-    const file = fileOf(source);
-    if (shot.pageErrors.length || (file !== undefined && this.files.has(file)) || this.documents.has(document)) return false;
+    const file = fileOf(source), key = keyOf(source);
+    if (shot.pageErrors.length || (key !== undefined && this.files.has(key)) || this.documents.has(document)) return false;
     const open = this.list.filter(draft => !draft.adoptedBy);
-    let draft = file !== undefined ? open.find(each => each.file === file)
-      : open.find(each => each.document === document) ?? open.filter(each => each.file === undefined && each.done < started).at(-1);
+    let draft = key !== undefined ? open.find(each => each.key === key)
+      : open.find(each => each.document === document) ?? open.filter(each => each.key === undefined && each.done < started).at(-1);
     if (draft && (draft.started > started || draft.document === document)) return false;
     if (!draft) {
       if (open.length >= HTML_RENDERS_PER_LINE) this.list.splice(this.list.indexOf(open[0]!), 1);
-      draft = { id: "", slot: `p${++this.slots}`, title: "HTML", document, started, done: 0, ...(file === undefined ? {} : { file }) };
+      draft = { id: "", slot: `p${++this.slots}`, title: "HTML", document, started, done: 0, ...(key === undefined ? {} : { key }) };
       if (file !== undefined) draft.title = basename(file, extname(file)).slice(0, HTML_TITLE_LIMIT) || "HTML";
       this.list.push(draft);
     }
@@ -75,12 +81,12 @@ export class HtmlDrafts {
    * else (inline html edited after its preview) the latest inline draft. True when a draft was taken.
    */
   adopt(source: Source, document: string, renderId: string): boolean {
-    const file = fileOf(source);
-    if (file !== undefined) this.files.add(file);
+    const key = keyOf(source);
+    if (key !== undefined) this.files.add(key);
     this.documents.add(document);
     const open = this.list.filter(draft => !draft.adoptedBy);
-    const draft = open.find(each => file !== undefined && each.file === file) ?? open.find(each => each.document === document)
-      ?? (source.html === undefined ? undefined : open.filter(each => each.file === undefined).at(-1));
+    const draft = open.find(each => key !== undefined && each.key === key) ?? open.find(each => each.document === document)
+      ?? (source.html === undefined ? undefined : open.filter(each => each.key === undefined).at(-1));
     if (!draft) return false;
     draft.adoptedBy = renderId;
     return true;
