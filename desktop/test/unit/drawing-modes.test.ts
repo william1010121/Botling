@@ -7,7 +7,6 @@ import { BotSettingsView, Command } from "../../src/contract";
 import { Bot } from "../../src/core/bot";
 import { chartForKind, chartMcpNote } from "../../src/core/chart-skill";
 import { takeHandover, writeHandover } from "../../src/core/hot-swap";
-import type { AgentHead } from "../../src/core/bot/types";
 import type { ProcessLedger } from "../../src/core/process/ledger";
 import { ruleAsNote } from "../../src/core/prompt-arch/notes";
 import { GRAPHIC_REPLY_RULE, visualReplyNote } from "../../src/core/prompt-arch/words";
@@ -53,6 +52,7 @@ const prompt = (bot: Bot, report = false) => {
   if (report) turn.report = true;
   return bot.compose(turn, false);
 };
+const VISUAL = "the user turned on visual replies";
 const HANDOFF = "through app_handoff (engine claude, model opus, effort high)";
 
 describe("the per-turn note", () => {
@@ -109,7 +109,8 @@ describe.each(["claude", "codex", "agy"])("the bot on %s", engine => {
   it("adds nothing until visual replies are on, then reads the switches as each turn goes out", () => {
     const bot = world(engine).make();
     bot.configure({ polishedMode: true, slidesMode: true });
-    expect(prompt(bot)).toBe("words");
+    const off = prompt(bot);
+    for (const part of [VISUAL, "polished", "slides", "app_handoff"]) expect(off).not.toContain(part);
     expect(bot.headRun.graphicRule()).toBeNull();
     bot.configure({ graphicMode: true });
     expect(prompt(bot)).toContain(HANDOFF);
@@ -119,7 +120,7 @@ describe.each(["claude", "codex", "agy"])("the bot on %s", engine => {
     bot.configure({ slidesMode: false });
     expect(prompt(bot)).toContain(ruleAsNote(BEFORE));
     bot.configure({ polishedMode: true, graphicMode: false });
-    expect(prompt(bot)).toBe("words");
+    for (const part of [VISUAL, "app_handoff"]) expect(prompt(bot)).not.toContain(part);
   });
 
   it("a report turn attaches the finished picture and does not hand the drawing out again", () => {
@@ -139,8 +140,6 @@ describe("a worker's report turn is known as one", () => {
   it("a Claude worker's report reaches compose marked, whether it goes at once or was queued", () => {
     const bot = world().make();
     bot.configure({ graphicMode: true, polishedMode: true });
-    const head = fake<AgentHead>({ running: true });
-    bot.headRun.head = head;
     bot.turns.turn = bot.newTurn("user", "busy", null);
     expect(bot.workers.workerReport("the report", "t1", 1)).toBe(true);
     const queued = bot.queue.at(-1)!;

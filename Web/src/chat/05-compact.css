@@ -123,7 +123,8 @@
 .graphic-extra { padding-inline: 6px; margin-left: -1px; border-radius: 0; }
 .graphic-extra:last-child { border-radius: 0 var(--control-radius) var(--control-radius) 0; }
 .graphic-extra[hidden] { display: none; }
-.graphic-extra[aria-pressed="true"] { position: relative; }
+/* The pressed one keeps its whole border over its neighbour's shared edge. */
+.graphic-group > [aria-pressed="true"] { position: relative; }
 .graphic-pill { margin-left: 5px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 9px; font-size: 10px; white-space: nowrap; }
 .graphic-mark, .graphic-divider { display: inline-flex; align-items: center; gap: 4px; }
 .graphic-mark, .row.divider .graphic-divider.on { color: var(--link); }
