@@ -3,7 +3,7 @@
 // only from what the engine offers for the bot; strict shapes; another value on the computer is `changed`; a pin or
 // Idle change keeps every other id; the Mac's rules for the Main bot, Maintainer, sub bots and idle bots. And the
 // daemon link: a change botlingd does not answer is given up, and one left by a stopped agent is never sent.
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -65,7 +65,7 @@ function setup(scope: DeviceScope = { bots: "*", project: null }, hooks: { befor
   daemon.look_ = { pinned: ["B2", "GONE"], idle: ["OTHER"], colors: {} };
   const gateway = new RemoteGateway({ hostId: "H1", hostName: "Mac", devices, journal: new Journal(dir), daemon, now: () => now, ...hooks });
   const call = (op: string, args: unknown) => gateway.call(device.id, op, args);
-  return { devices, device, daemon, gateway, call, later: (ms: number) => { now += ms; } };
+  return { dir, devices, device, daemon, gateway, call, later: (ms: number) => { now += ms; } };
 }
 
 const code = (answer: CallResult) => answer.ok ? "ok" : answer.error.code;
@@ -203,6 +203,39 @@ describe("remote v1 bot settings: gateway", () => {
     expect(s.daemon.writes).toEqual([]);
   });
 
+  it("says revoked, not done or changed, to a device revoked while it was being asked", async () => {
+    // Also when nothing would be written (the value is already there), and for a plain read.
+    for (const [op, args] of [["bot.configure", set("model", "opus", "opus")], ["bot.pin", { botId: "B2", value: true, was: false }]] as const) {
+      let revoke = () => {};
+      const s = setup(undefined, { beforeDispatch: () => revoke() });
+      revoke = () => s.devices.revoke(s.device.id);
+      expect(code(await s.call(op, args)), op).toBe("revoked");
+    }
+    const s = setup();
+    const read = s.daemon.engineModels.bind(s.daemon);
+    s.daemon.engineModels = async (botId, engine) => { s.devices.revoke(s.device.id); return read(botId, engine); };
+    expect(code(await s.call("bot.settings", { botId: "B1" }))).toBe("revoked");
+  });
+
+  it("writes nothing for a bot taken out of the device's scope while it was being asked", async () => {
+    let narrow = () => {};
+    const s = setup({ bots: ["B1"], project: null }, { beforeDispatch: () => narrow() });
+    narrow = () => {
+      const file = join(s.dir, "devices.json");
+      writeFileSync(file, readFileSync(file, "utf8").replace(/"B1"/g, '"B2"'));
+    };
+    expect(code(await s.call("bot.configure", set("model", "sonnet", "opus")))).toBe("revoked");
+    expect(s.daemon.writes).toEqual([]);
+  });
+
+  it("takes a field only from the list, and a list change only over the value the page showed", async () => {
+    const { call, daemon } = setup();
+    daemon.view_ = view({ subagentEffort: "low" });
+    expect(code(await call("bot.configure", set("graphicMode", null, "low")))).toBe("bad_request");
+    expect(code(await call("bot.pin", { botId: "B1", value: true, was: true }))).toBe("changed");
+    expect(daemon.writes).toEqual([]);
+  });
+
   it("takes repeated and crossing taps one at a time", async () => {
     const { call, daemon } = setup();
     const [a, b, c] = await Promise.all([
@@ -279,6 +312,14 @@ describe("remote v1 bot settings: the daemon link", () => {
     await until(() => link.state() === "live", { what: "the link live" });
     await expect(link.write(pin, () => false)).resolves.toMatchObject({ state: "failed", error: { code: "revoked" } });
     expect((await storage.load()).items).toEqual([]);
+    expect(server.commands()).toEqual([]);
+  });
+
+  it("submits nothing once the connection has dropped", async () => {
+    const { link, server } = await open(new MemoryFeStorage(), 60_000);
+    server.drop();
+    await expect(link.write(pin, () => true)).resolves.toMatchObject({ state: "failed", error: { code: "unavailable" } });
+    await until(() => link.state() === "live", { what: "the link live again" });
     expect(server.commands()).toEqual([]);
   });
 

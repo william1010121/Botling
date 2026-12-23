@@ -2,6 +2,8 @@
 // The Remote v1 page's settings of one bot (web-remote/src/bot-settings.ts): opened from the bot's name; an older agent
 // keeps the old header; a change sends what the page showed; `changed` and unclear results show the computer's value;
 // nothing is sent while offline or while a change is out. Scripted host and a fake history; no network, no window.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { RemoteApp } from "../../web-remote/src/app";
 import type { Nav } from "../../web-remote/src/back";
@@ -182,9 +184,10 @@ describe("remote v1 bot settings page", () => {
 
   it("never covers the page's own settings: they open over it, and its name opens nothing under them", async () => {
     const { app, el, page, root } = await opened();
-    const layers = [...root.querySelector(".app")!.children];
-    const own = layers.findIndex((node) => node.matches(".settings:not(.bot-settings)"));
-    expect(layers.indexOf(page())).toBeLessThan(own);
+    const css = readFileSync(join(__dirname, "../../web-remote/remote.css"), "utf8");
+    const layer = (selector: string) => Number(new RegExp(`^${selector.replace(/\./g, "\\.")} \\{[^}]*z-index: (\\d+)`, "m").exec(css)![1]);
+    expect(layer(".settings.bot-settings")).toBeLessThan(layer(".settings"));
+    expect(root.querySelector(".settings.bot-settings")).toBe(page());
     // Wide screens keep the header (and its computer menu) while the settings page is over the chat.
     page().querySelector<HTMLButtonElement>(".set-back")!.click();
     await flush();
@@ -193,5 +196,16 @@ describe("remote v1 bot settings page", () => {
     el(".chat-who").click();
     await flush();
     expect(page().hidden).toBe(true);
+  });
+
+  it("sends nothing for a choice made while one is out, also one the disabled menu still reports", async () => {
+    const { choose, select, host } = await opened();
+    host.answer = () => new Promise<CallResult>(() => undefined);
+    choose("codex", "model", "gpt-b");
+    await flush();
+    expect(select("codex", "model").disabled).toBe(true);
+    choose("codex", "model", "gpt-a");
+    await flush();
+    expect(host.calls).toHaveLength(1);
   });
 });

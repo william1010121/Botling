@@ -577,6 +577,8 @@ summary::-webkit-details-marker { display: none; }
 
 /* ---------- One bot's settings (bot-settings.ts): the settings page's parts ---------- */
 .chat-who.to-settings > .icon { width: 15px; height: 15px; }
+/* Under the page's own settings (15): a wide screen keeps the header, and those open over this one. */
+.settings.bot-settings { z-index: 14; }
 .bot-settings .set-sec { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .bot-later { font-weight: 400; color: var(--faint); }
 .bot-note { display: flex; align-items: center; gap: 8px; margin-top: 8px; margin-bottom: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--group); font-size: 13px; line-height: 18px; }

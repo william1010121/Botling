@@ -519,7 +519,7 @@ export class RemoteApp {
       listChanged: (hostId) => { const host = this.hosts.get(hostId); if (host) void this.loadHost(host); },
       changed: () => this.render(),
     });
-    const app = h("div", { class: "app" }, header, side, stack, dim, menu, this.botPage.el, this.settings.el, this.files.el);
+    const app = h("div", { class: "app" }, header, side, stack, dim, menu, this.settings.el, this.botPage.el, this.files.el);
     main.addEventListener("scroll", () => this.syncJump(), { passive: true });
     if (deps.standalone) {
       edgeSwipe(app, stack, () => this.botId !== null && !this.wide() && !this.files.open && !this.settings.open && !this.botPage.open, () => this.closeChat());
