@@ -53,7 +53,7 @@ function run(document: string, files: Record<string, string | Buffer> = {}) {
         asked.push(message.name!);
         const content = files[message.name!];
         queueMicrotask(() => window.dispatchEvent(new window.MessageEvent("message", {
-          source: window, data: { type: "botling-data", id: message.id, ...(content === undefined ? { error: "gone" } : { blob: new Blob([content]) }) },
+          source: window, data: { type: "botling-data", id: message.id, ...(content === undefined ? { error: "gone" } : { blob: new Blob([content as BlobPart]) }) },
         })));
       };
     },
