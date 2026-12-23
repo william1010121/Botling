@@ -245,12 +245,14 @@ export class ComposerSubmit {
     const now = here ? this.text : this.drafts.get(key)?.text;
     if (now === undefined || (now !== original && !(unedited && now.startsWith(original)))) return;
     const all = now === original;
-    const rest = all ? after : now.slice(original.length);
+    // The newline that set words added meanwhile apart from the sent ones goes too: no blank first line.
+    const cut = original.length + (now[original.length] === "\n" ? 1 : 0);
+    const rest = all ? after : now.slice(cut);
     // With a draft set aside by Up still to reach, the browse goes on.
     if (all || !after) this.recall.end(key);
     if (here) {
       if (all) this.setText(after);
-      else this.view.dispatch({ changes: { from: 0, to: original.length } });
+      else this.view.dispatch({ changes: { from: 0, to: cut } });
       this.saveDraft();
       return;
     }
