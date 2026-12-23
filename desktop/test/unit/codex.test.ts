@@ -795,6 +795,13 @@ describe("Codex head: command monitors after a restart (CommandMonitor.reconcile
     expect(ready(later).methods).not.toContain("turn/start");
   });
 
+  it("stopping the session leaves an uncertain callback uncertain", () => {
+    const session = new CodexSession(config({ ownerSession: "6A0B0000-0000-4000-8000-0000000000AA", restoredMonitors: [monitor({ state: "succeeded", exitCode: 0, wake: "dispatching" })] }));
+    ready(session);
+    session.stop();
+    expect(session.monitorRecords[0]).toMatchObject({ wake: "uncertain" });
+  });
+
   it("app_monitor_start outside the owning turn is refused; status and cancel answer for its monitors", () => {
     const session = new CodexSession(config({ ownerSession: "6A0B0000-0000-4000-8000-0000000000AA" }));
     ready(session);

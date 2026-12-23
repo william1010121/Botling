@@ -704,3 +704,71 @@ it("a hand-off answered only by updating a card still goes back to the head that
   partner.finishTurn(partner.turn!, "done");
   await vi.waitFor(() => expect(fixture.sends.filter(send => send.engine === "Claude").length).toBe(asked + 1));
 });
+
+it("release ends only a claim", () => {
+  const { root, profiles } = workspace();
+  const store = storeOf(make(root, profiles.eeg, []));
+  store.perform({ operation: "create", kind: "recurring", cron: "* * * * *", task: "Pending: x", request_id: "a" });
+  store.perform({ operation: "create", kind: "once", at: new Date(Date.now() + 60_000).toISOString(), task: "Fired: x", request_id: "b" });
+  const [pending, once] = store.load();
+  store.claim(once!.id, inTwoMinutes());
+  store.didDispatch(once!.id, inTwoMinutes());
+  const before = store.load();
+  expect(before.map(job => job.state)).toEqual(["pending", "fired"]);
+  expect([store.release(pending!.id), store.release(once!.id)]).toEqual([null, null]);
+  expect(store.load()).toEqual(before);
+});
+
+it("a claimed wait of an unreachable engine stays claimed", () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  const store = storeOf(bot);
+  store.perform({ operation: "create", kind: "wait", task: "Claimed wait: !false", command: "false", cron: "* * * * *", until: new Date(Date.now() + 3_600_000).toISOString(), request_id: "w" });
+  const [job] = store.load();
+  expect(store.recordCheck(job!.id, job!.wait!, true)).toBe(true);
+  bot.checkRoutines(inTwoMinutes());
+  expect(store.load()).toMatchObject([{ state: "claimed" }]);
+});
+
+it("an agy-only bot leaves a claimed job with no creator engine alone", () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  const store = new ScheduledRoutineStore((bot.routines as any).scheduledStore.file);
+  store.perform({ operation: "create", kind: "recurring", cron: "* * * * *", task: "No creator: x", request_id: "a" });
+  store.claim(store.load()[0]!.id, inTwoMinutes());
+  bot.headsSettings.engines = ["agy"];
+  bot.checkRoutines(inTwoMinutes());
+  expect(store.load()).toMatchObject([{ state: "claimed" }]);
+});
+
+/** `bot`'s turn for `words`, once it reached the head, ended with `text`. */
+async function reply(bot: Bot, words: string, text: string) {
+  bot.send(words);
+  await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+  bot.turn!.reply.text = text;
+  bot.finishTurn(bot.turn!, "done");
+}
+
+it("a reply that only updates a card sends the other head its held-back message at once", async () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  bot.headsSettings.engines = ["claude", "codex"];
+  await reply(bot, "Show the card", '<show name="status" id="t">{"a":1}</show>');
+  bot.send("Update the card");
+  await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+  bot.makePartner("codex");
+  fixture.sends.length = 0;
+  bot.group.holdForClaim("Held for the other head", "held-1", "codex", "claude");
+  bot.turn!.reply.text = '<show name="status" id="t">{"a":2}</show>';
+  bot.finishTurn(bot.turn!, "done");
+  await vi.waitFor(() => expect(woke("Held for the other head")).toEqual(["Codex"]));
+});
+
+it("a hand-off beside a card update is still handed over", async () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  await reply(bot, "Show the card", '<show name="status" id="t">{"a":1}</show>');
+  fixture.sends.length = 0;
+  await reply(bot, "Update and hand over", '<show name="status" id="t">{"a":2}</show>\n<handoff to="codex" kind="task">Check the refreshed card</handoff>');
+  await vi.waitFor(() => expect(woke("Check the refreshed card")).toEqual(["Codex"]));
+});

@@ -531,11 +531,9 @@ export class HeadEvents {
           // No words of its own, but whoever asked for this turn still hears that it ended (as an empty reply does).
           this.relayFollowUp(turn, status, null);
           this.afterTurn();
-          if (this.sharesChat) {
-            const owner = this.owner;
-            owner.conduct(owner.conductor.replied(this.engine, "", null, this.takeHandback(turn), turn.handoffId));
-            this.headStopped(this.engine);
-          }
+          // A hand-off in it goes on, and handed work goes back, as after any reply.
+          if (this.sharesChat || tags.handoff) this.owner.group.headReplied(record, this.engine, tags.handoff, this.takeHandback(turn), turn.handoffId);
+          if (this.sharesChat) this.headStopped(this.engine);
           this.next();
           return;
         }
