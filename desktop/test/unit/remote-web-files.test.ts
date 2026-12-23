@@ -153,16 +153,18 @@ describe("remote v1 page: linked files", () => {
     const { app, asked, root } = mount({ text });
     app.openChat("B1");
     const png = { kind: "image", type: "image/png" };
-    // The three chips say what they are first, then the pictures' bytes, one at a time, in the reply's order.
-    for (let n = 0; n < 3; n++) give(await next(asked, n), 40_000, png);
-    for (let n = 3; n < 7; n++) {
+    // One thing at a time: a chip is asked what it is (length 0), a picture for its bytes. The last picture is not there.
+    const pictures: string[] = [];
+    for (let n = 0; n < 7; n++) {
       const ask = await next(asked, n);
-      expect(ask).toMatchObject({ link: linkHash(at("abcd"[n - 3]!)), offset: 0 });
-      // The picture's place is there before its bytes.
+      expect(asked).toHaveLength(n + 1);
+      // The pictures' places are there before their bytes.
       expect(root.querySelectorAll(".file-pic")).toHaveLength(4);
-      if (n < 6) give(ask, 100, png);
+      if (ask.length === 0) give(ask, 40_000, png);
+      else if (pictures.push(ask.link) < 4) give(ask, 100, png);
       else ask.answer({ ok: false, error: { code: "not_found", message: "" } });
     }
+    expect(pictures).toEqual(["a", "b", "c", "d"].map((name) => linkHash(at(name))));
     await until(() => root.querySelector(".file-pic.failed") && root.querySelectorAll(".file-shot img").length === 3);
     expect([...root.querySelectorAll<HTMLImageElement>(".file-shot img")].map((image) => image.alt)).toEqual(captions.slice(0, 3));
     expect(root.querySelector(".file-pic.failed")!.textContent).toContain(captions[3]);
