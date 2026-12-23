@@ -47,6 +47,8 @@ export class WebSpecsCache {
   private prevSeq = 0;
   private readonly prevIds = new WeakMap<WebSpec, number>();
 
+  constructor(private readonly readText: (file: string) => string = (file) => readFileSync(file, "utf8")) {}
+
   private prevId(spec: WebSpec): number {
     let id = this.prevIds.get(spec);
     if (id === undefined) {
@@ -106,7 +108,7 @@ export class WebSpecsCache {
       const web = plugin.manifest.ccb?.web;
       if (!web) continue;
       let source: string;
-      try { source = readFileSync(join(plugin.folder, web), "utf8"); } catch { allRead = false; continue; }
+      try { source = this.readText(join(plugin.folder, web)); } catch { allRead = false; continue; }
       const spec: WebSpec = {
         name,
         version: plugin.manifest.version,

@@ -1,13 +1,14 @@
 // Tests for plugins.web caching, conditional `have`/`stamp`/`unchanged` wire optimization,
 // builtin-overrides hot updates, old/new build compatibility (CS-25), and WorkspaceStore plugins stability.
 import { createHash } from "node:crypto";
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseInbound, PROTOCOL_VERSION, type Command, type EventEnvelope, type PluginsView, type ResultOf } from "../../src/contract";
 import { Core, type CoreOptions } from "../../src/core/server";
 import { coreProcessOptions } from "../../src/core/core-process";
-import { PluginRegistry } from "../../src/core/plugins/registry";
+import { PluginRegistry, type WebSpec } from "../../src/core/plugins/registry";
+import { WebSpecsCache } from "../../src/core/plugins/web-specs-cache";
 import { MemorySecretStore } from "../../src/core/plugins/secrets";
 import { FeLink, MemoryFeStorage } from "../../src/fe-link";
 import { RendererAdapter } from "../../src/main-v3/renderer-adapter";
@@ -204,6 +205,64 @@ describe("plugins.web contract and Core conditional stamp", () => {
     expect(reverted.unchanged).toBeUndefined();
     expect(reverted.stamp).not.toBe(hot.stamp);
     expect(reverted.specs[0]!.source).toContain("shipped");
+  });
+
+  it("rejects an old core's stamp even after the restarted core's cache is warm (epoch prefix)", async () => {
+    const dir = tempDir("plugins-web-epoch");
+    writePlugin(join(dir, "plugins"), "demo-web", { web: "export const v = 1;" });
+
+    const firstCore = openCore(dir);
+    const oldFirst = await callCore(firstCore, { type: "plugins.web" });
+    expect(oldFirst.specs).toHaveLength(1);
+    expect(oldFirst.stamp).toEqual(expect.any(String));
+    await firstCore.shutdown();
+
+    const restarted = openCore(dir);
+    // Warm the restarted core's cache first so version (1) and signature hash match oldFirst; only epoch differs.
+    const warm = await callCore(restarted, { type: "plugins.web" });
+    expect(warm.specs).toHaveLength(1);
+    expect(warm.stamp).not.toBe(oldFirst.stamp);
+
+    const askedWithOld = await callCore(restarted, { type: "plugins.web", have: oldFirst.stamp });
+    expect(askedWithOld.unchanged).toBeUndefined();
+    expect(askedWithOld.specs).toHaveLength(1);
+    expect(askedWithOld.stamp).toBe(warm.stamp);
+  });
+
+  it("does not cache a partial result when readFileSync of one web.js throws once (EMFILE)", () => {
+    const dir = tempDir("plugins-web-emfile");
+    const pluginsDir = join(dir, "plugins");
+    writePlugin(pluginsDir, "alpha", { web: "export const a = 1;" });
+    writePlugin(pluginsDir, "beta", { web: "export const b = 2;" });
+
+    const reg = new PluginRegistry(pluginsDir, join(dir, "plugins.json"), new MemorySecretStore());
+    const lastSent = new Map<string, WebSpec>();
+    const host = {
+      plugins: reg.plugins,
+      disabled: [] as string[],
+      lastGood: new Map<string, WebSpec>(),
+      lastSent,
+      resolvedSettings: () => ({}),
+    };
+    let failOnce = true;
+    const cache = new WebSpecsCache((file) => {
+      if (failOnce && file.endsWith(join("beta", "dist", "web.js"))) {
+        failOnce = false;
+        throw Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" });
+      }
+      return readFileSync(file, "utf8");
+    });
+
+    const partial = cache.answer(host, "e1");
+    expect(partial.unchanged).toBeUndefined();
+    expect(partial.specs.map((s) => s.name)).toEqual(["alpha"]);
+    expect(partial.stamp).toEqual(expect.any(String));
+
+    // Files on disk are untouched (same stat signature), yet the next ask with `have` must return the complete list.
+    const complete = cache.answer(host, "e1", partial.stamp);
+    expect(complete.unchanged).toBeUndefined();
+    expect(complete.specs.map((s) => s.name)).toEqual(["alpha", "beta"]);
+    expect(complete.specs[1]!.source).toContain("b = 2");
   });
 });
 
