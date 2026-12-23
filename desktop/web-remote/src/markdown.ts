@@ -466,12 +466,15 @@ export function inline(text: string, links = true): Node[] {
       const stack = openers.get(char)!;
       const usable = char !== "~" || length === 2;
       while (usable && run.close && run.length > 0 && stack.length) {
-        const opener = stack.at(-1)!;
+        // CommonMark's rule of 3, where CJK is beside a run: in `**重點：*EEG* 很好**` the first `*` does not close `**`.
+        // An opener it refuses is passed over for an earlier one (`甲**乙*丙**`); those between stay as written.
+        let at = stack.length - 1;
+        while (char !== "~" && at >= 0 && (stack[at]!.cjk || run.cjk) && (run.open || stack[at]!.close)
+          && (stack[at]!.size + run.size) % 3 === 0 && (stack[at]!.size % 3 || run.size % 3)) at--;
+        const opener = stack[at];
+        if (!opener) break;
         // A link binds tighter: marks do not reach across a "[" that may still become one.
         if (lastLink > i && bracketAt.length && bracketAt.at(-1)! > opener.at) break;
-        // CommonMark's rule of 3, where CJK is beside a run: in `**重點：*EEG* 很好**` the first `*` does not close `**`.
-        if (char !== "~" && (opener.cjk || run.cjk) && (run.open || opener.close)
-          && (opener.size + run.size) % 3 === 0 && (opener.size % 3 || run.size % 3)) break;
         const use = char === "~" ? 2 : Math.min(opener.length, run.length) >= 2 ? 2 : 1;
         flush();
         const element = el(char === "~" ? "del" : use === 2 ? "strong" : "em");
