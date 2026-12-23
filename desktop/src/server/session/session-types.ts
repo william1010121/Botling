@@ -32,6 +32,8 @@ export interface SessionHost {
    */
   satelliteServers?(): readonly WelcomeServer[];
   minFeVersion: string;
+  /** A `chat.snapshot` answer to a local front end has left this process (start-up work waits for the first one). */
+  viewSent?(): void;
   /** The local token as it is now (§6.1). */
   token(): string;
   hub: LogHub;

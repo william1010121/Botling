@@ -40,7 +40,7 @@ import { createUtilityHostLauncher } from "./utility-process";
 // Stop producers and ingress before the core emits its final events. Keep the writer and lock until all drains finish.
 // Startup interleaves these resources, so a single LIFO finalizer stack would close them in the wrong order.
 const STOP_ORDER = [
-  "lockWatch", "sentinel", "prune", "pluginPoll", "networkBudget", "backups", "sessions", "feeds", "shell",
+  "afterListen", "lockWatch", "sentinel", "prune", "pluginPoll", "networkBudget", "backups", "sessions", "feeds", "shell",
   "core", "utilityHost", "events", "runtime", "content", "botDurability", "botStores", "exports", "readers",
   "store", "loopTiming", "lock",
 ] as const;
@@ -326,9 +326,22 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Run
   return stage;
 });
 
-/** One `plugin:<name>` row per installed plugin, kept current (`later.syncPlugins`) with a 60 s poll; then content recovery and 2.x exports. */
+/** The one-time move off kept copies (content/no-pins.ts). Before the sessions listen: no front end reads a row first. */
+export const recoverContent = Effect.fn("Botlingd.recoverContent")(function* (s: ContentInput) {
+  const marks = new PhaseMarks(s.log, "recoverContent", undefined, 100);
+  const recovered = yield* fromPromise(() => s.content.recover());
+  marks.lap("content recover (rows moved off kept copies)");
+  // The kept copies are removed in the background; the audit line `content: no-pins: removed …` says what was freed.
+  s.log(`content recovery: ${JSON.stringify({ converted: recovered.converted, gone: recovered.gone })}`);
+});
+
+/**
+ * One `plugin:<name>` row per installed plugin, kept current (`later.syncPlugins`) with a 60 s poll; then the 2.x exports.
+ * Runs after the sessions listen (botlingd-after-listen.ts): until it has, the rows are the last run's, so a plugin whose
+ * files changed since is still asked about by its old hash, and `syncPlugins` calls do nothing (the first sync is full).
+ */
 export const startContent = Effect.fn("Botlingd.startContent")(function* (s: ContentInput, lifetime: DaemonLifetime) {
-  const { log, later, core, runtime, feeds, pendingBotWrites, pluginHashCache, readInstalledPlugins, content, exports, opened } = s;
+  const { log, later, core, runtime, feeds, pendingBotWrites, pluginHashCache, readInstalledPlugins, exports, opened } = s;
   let lastPluginsSignature = "";
   let lastPluginsStatSignature: string | null = null;
   let pluginSyncQueue: Promise<void> = Promise.resolve();
@@ -371,17 +384,13 @@ export const startContent = Effect.fn("Botlingd.startContent")(function* (s: Con
   yield* lifetime.acquire("pluginPoll", Effect.sync(() =>
     setInterval(() => { void later.syncPlugins.get()(); }, PLUGIN_POLL_MS).unref()
   ), "plugin poll", (timer) => clearInterval(timer));
-  const recovered = yield* fromPromise(() => content.recover());
-  marks.lap("content recover (rows moved off kept copies)");
-  // The kept copies are removed in the background; the audit line `content: no-pins: removed …` says what was freed.
-  log(`content recovery: ${JSON.stringify({ converted: recovered.converted, gone: recovered.gone })}`);
   exports.start([...opened.entries()].map(([botId, directory]) => ({ botId, directory })));
   marks.lap("2.x exports compared and rewritten");
 });
 
 /** Local Unix socket session host and plugin admin / local content reader. */
 export function startSessions(s: ContentInput): SessionStage {
-  const { options, paths, log, later, store, serverId, hub, live, runtime, engine, content, shell, feeds, satellite } = s;
+  const { options, paths, log, later, store, serverId, hub, live, runtime, engine, content, shell, feeds, satellite, afterListen } = s;
   const startedAt = Date.now();
   const pluginAdmin = new PluginAdmin({ runtime, reader: () => hub.reader(), serverId });
   later.pluginRead.set(new PluginContentRead({ serverId, service: content }));
@@ -402,7 +411,8 @@ export function startSessions(s: ContentInput): SessionStage {
     },
     log,
     admin: {
-      handle: (op) => pluginAdmin.handle(op),
+      // Held start-up work first (the plugin rows' first sync): the admin reads and writes those rows.
+      handle: (op) => afterListen.now().then(() => pluginAdmin.handle(op)),
     },
     tables: {
       isOwnTable: (stream) => stream === feeds.ownStream,
@@ -410,6 +420,7 @@ export function startSessions(s: ContentInput): SessionStage {
     },
     // Satellite mode: peer hellos with `peer.token` and the peer request dispatcher. A primary has none and refuses both.
     satellite,
+    viewSent: () => afterListen.viewSent(),
   };
   const server = new SessionServer(paths.socket, sessionHost, options.session);
   feeds.start();

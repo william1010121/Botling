@@ -76,6 +76,7 @@ async function start(options: ServerCliOptions = {}): Promise<void> {
         (stopFor ?? ((code: number) => process.exit(code)))(MEMORY_LIMIT_EXIT_CODE);
       },
       outDir: options.outDir ?? join(__dirname, ".."),
+      deferAfterListen: { noFrontEndMs: 2_000, settleMs: 1_000, maxMs: 15_000 },
       ...(options.packaged ? { packaged: true } : {}),
       ...(options.electronUtility ? { electronUtility: options.electronUtility } : {}),
     });

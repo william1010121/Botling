@@ -13,7 +13,7 @@ const desktop = fileURLToPath(new URL("../", import.meta.url));
 const entry = join(desktop, "out/server/main.cjs");
 const fixture = join(desktop, "test/fixtures");
 const limitMs = 30_000;
-const stages = ["open the store", "identity", "core", "runtime and recovery", "plugin rows and content", "sessions", "listen"];
+const stages = ["open the store", "identity", "core", "runtime and recovery", "content recovery", "sessions", "listen", "plugin rows and exports"];
 const moduleMarker = "b10:module ";
 
 function fixtureEnv(root, dataDir, socket) {

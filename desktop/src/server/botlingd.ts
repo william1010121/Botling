@@ -10,7 +10,8 @@ import type { Core } from "../core/server";
 import { CORE_EXIT_DATA_DIR_IN_USE, DataDirLock, LOCK_CHECK_MS } from "../core/store/data-dir-lock";
 import { backupCheckMs, DailyBackups, removeFutureDailyBackups } from "./backup-schedule";
 import { BOTLINGD_VERSION, DataDirInUseError, type BotlingdOptions } from "./botlingd-config";
-import { makeDaemonLifetime, openIdentity, startContent, startCore, startRuntime, startSessions, type DaemonLifetime } from "./botlingd-start";
+import { AfterListen } from "./botlingd-after-listen";
+import { makeDaemonLifetime, openIdentity, recoverContent, startContent, startCore, startRuntime, startSessions, type DaemonLifetime } from "./botlingd-start";
 import { makeLater, type StartContext, type StoreStage } from "./botlingd-start-context";
 import { DbBotStores } from "./botstore";
 import { ContentService } from "./content";
@@ -148,13 +149,14 @@ export class Botlingd {
       attached.attachWorkers(workers);
     }
     // Each phase takes the stages before it and returns one named stage; the next object is built from them (no cast).
-    const base: StoreStage<Botlingd> = { options, env, paths, log, later, lock, store, satellite };
+    const afterListen = new AfterListen(options.deferAfterListen);
+    const base: StoreStage<Botlingd> = { options, env, paths, log, later, lock, store, satellite, afterListen };
     const identity = yield* clock.measure("start", "identity", fromPromise(() => openIdentity(base)));
     const withIdentity = { ...base, ...identity };
     const withCore = { ...withIdentity, ...(yield* clock.measure("start", "core", startCore(withIdentity, lifetime))) };
     const runtimeStage = yield* clock.measure("start", "runtime and recovery", startRuntime(withCore, lifetime));
     const withRuntime = { ...withCore, ...runtimeStage };
-    yield* clock.measure("start", "plugin rows and content", startContent(withRuntime, lifetime));
+    yield* clock.measure("start", "content recovery", recoverContent(withRuntime));
     const sessions = yield* clock.measure("start", "sessions", Effect.sync(() => startSessions(withRuntime)));
     const s: Ctx = { ...withRuntime, ...sessions };
 
@@ -164,6 +166,14 @@ export class Botlingd {
     daemon.tokenValue = writeToken(paths.token);
     daemon.wakeSatellitesNow = s.wakeSatellites;
     yield* clock.measure("start", "listen", Botlingd.listenAll(s, daemon, lifetime, began));
+    // The plugin rows and the 2.x exports: the window's first view needs neither (botlingd-after-listen.ts).
+    const rest = clock.measure("start", "plugin rows and exports", startContent(s, lifetime));
+    if (!afterListen.holds) yield* rest;
+    else {
+      // A stop runs what is still held before anything closes (a bot's plugin write keeps its author).
+      yield* lifetime.finalize("afterListen", "held start-up work", () => afterListen.now());
+      afterListen.hold(() => runPromise(rest), () => s.server.open.length, log);
+    }
     return daemon;
   });
 

@@ -60,6 +60,14 @@ export class Session extends SessionCore implements ShellWindow {
 
   protected get writable(): boolean { return !this.socket.destroyed; }
 
+  protected override sendRes(...args: Parameters<SessionCore["sendRes"]>): boolean {
+    const sent = super.sendRes(...args);
+    const [message, command] = args;
+    // An empty write calls back once everything queued before it has left the process.
+    if (sent && message.ok && command === "chat.snapshot" && this.kind.local && this.host.viewSent) this.socket.write("", () => this.host.viewSent?.());
+    return sent;
+  }
+
   override send(message: Message, what?: string): boolean {
     if (message.t === "welcome" && !this.kind.peer && !this.host.satellite && this.host.engine.isReadOnlyPluginCall !== undefined) {
       return super.send({ ...message, views: { ...message.views, pluginReadReq: 1 } }, what);
