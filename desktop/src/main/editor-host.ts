@@ -146,7 +146,7 @@ function buildNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady
    return;
   }
   if(value.bounds===null){
-   stopSnapshots();occluded=false;wasFocused=false;laidOut=false;view.setVisible(false);view.setBounds({x:0,y:0,width:0,height:0});snapshot(null);
+   stopSnapshots();restoreKeys=false;occluded=false;wasFocused=false;laidOut=false;view.setVisible(false);view.setBounds({x:0,y:0,width:0,height:0});snapshot(null);
    if(owner.isVisible()&&contents.isFocused())owner.webContents.focus();return;
   }
   const bounds=editorBounds(value.bounds,owner.getContentBounds(),ownerContents.getZoomFactor());if(!bounds)return;
@@ -156,6 +156,7 @@ function buildNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady
   // column, square.
   const radius=value.rounded===true?FLOAT_RADIUS:0;if(radius!==cornerRadius){cornerRadius=radius;if(!htmlFullscreen)view.setBorderRadius(radius);}
   if(value.occluded===true){
+   restoreKeys=false;
    if(!occluded)wasFocused=contents.isFocused();
    // Quick settings must be usable before capture/PNG decode (or the 1s capture budget).
    // The snapshot fills the background asynchronously; other overlays keep their handoff.
@@ -170,8 +171,8 @@ function buildNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady
    wasFocused=false;
    stopSnapshots();occluded=false;view.setVisible(true);snapshot(null);laidOut=true;checkInitial();
    if(restoreFocus&&owner.isFocused())contents.focus();
-   // Only within the app's own focused window, and never out of a field of the shell.
-   if(restoreKeys){restoreKeys=false;if(owner.isFocused()&&!ownerContents.isFocused())contents.focus();}
+   // Only within the app's own focused window, and never out of a field of the shell or of a web page beside it.
+   if(restoreKeys){restoreKeys=false;if(owner.isFocused()&&!ownerContents.isFocused()&&!owner.contentView.children.some(child=>child!==view&&(child as Partial<WebContentsView>).webContents?.isFocused()))contents.focus();}
   }
  };
 
@@ -265,7 +266,7 @@ function buildNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady
    try{bindOwner();}catch{/* ownerLoaded rebinds */}
    if(hadFocus&&laidOut&&owner.isVisible())contents.focus();
    return true;
-  },()=>{dispose();return false;}).finally(()=>{reloading=undefined;});
+  },error=>{unbound(error);return false;}).finally(()=>{reloading=undefined;});
   return reloading;
  };
  reloaders.set(ownerContents,reload);

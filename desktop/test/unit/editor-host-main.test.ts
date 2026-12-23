@@ -652,18 +652,42 @@ it.each(['a replaced view','a shell load'])('a chat view that cannot bind to the
 });
 it.each([
  {when:'the chat had the keyboard',had:true,window:true,shell:false,focused:1},
+ {when:'a web page beside it has it',had:true,window:true,shell:false,page:true,focused:0},
+ {when:'the chat was hidden first',had:true,window:true,shell:false,first:{bounds:null},focused:0},
+ {when:'the chat was covered first',had:true,window:true,shell:false,first:{bounds:{x:200,y:60,width:600,height:600},occluded:true},focused:0},
  {when:'the chat did not have it',had:false,window:true,shell:false,focused:0},
  {when:'another app is in front',had:true,window:false,shell:false,focused:0},
  {when:'a shell field has it',had:true,window:true,shell:true,focused:0},
-])('a replaced chat view takes the keyboard only when $when',async({had,window,shell,focused})=>{
+])('a replaced chat view takes the keyboard only when $when',async({had,window,shell,page,first,focused})=>{
  const f=fixture(),shellContents=Object.assign(f.owner.webContents,{isFocused:()=>shell});await f.ready;
  f.owner.isVisible=()=>true;f.owner.isFocused=()=>window;
+ Object.assign(f.owner.contentView,{children:[{webContents:{isFocused:()=>page===true}}]});
  if(had)f.view.webContents.emit('focus');
  crash(f.view);await turn();await turn();
  const next=latestView(f),event={sender:shellContents,senderFrame:shellContents.mainFrame},bounds={x:200,y:60,width:600,height:600};
  expect(next.webContents.focus).not.toHaveBeenCalled();
+ if(first)ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp:boundStamps(f).at(-1),...first});
  ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp:boundStamps(f).at(-1),bounds});
  ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp:boundStamps(f).at(-1),bounds});
  expect(next.webContents.focus).toHaveBeenCalledTimes(focused);
+ f.owner.emit('closed');
+});
+it('a Reload Chat Page that fails to load (no crash) is followed by a new view at the next shell load',async()=>{
+ const note=vi.fn(),f=fixture(Promise.resolve(),{note});await f.ready;const contents=f.view.webContents,views=()=>f.owner.contentView.addChildView.mock.calls.length;
+ vi.mocked(contents.reloadIgnoringCache).mockImplementationOnce(()=>{queueMicrotask(()=>contents.emit('did-fail-load',{},-2,'ERR_FAILED',EDITOR_URL,true));});
+ expect(await reloadNativeEditor(asContents(f.owner.webContents))).toBe(false);
+ expect(note).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('ERR_FAILED'));expect(views()).toBe(1);
+ f.owner.webContents.emit('did-finish-load');await turn();await turn();
+ expect(views()).toBe(2);expect(latestView(f).webContents.isDestroyed()).toBe(false);
+ f.owner.emit('closed');
+});
+it('a crash during Reload Chat Page makes one new view and leaves nothing waiting',async()=>{
+ const f=fixture();await f.ready;const contents=f.view.webContents,views=()=>f.owner.contentView.addChildView.mock.calls.length;
+ vi.mocked(contents.reloadIgnoringCache).mockImplementationOnce(()=>{queueMicrotask(()=>crash(f.view));});
+ expect(await reloadNativeEditor(asContents(f.owner.webContents))).toBe(false);await turn();await turn();
+ expect(views()).toBe(2);
+ // Only the new view's own listener follows the shell's loads.
+ expect(f.owner.webContents.listenerCount('did-finish-load')).toBe(1);
+ f.owner.webContents.emit('did-finish-load');await turn();expect(views()).toBe(2);
  f.owner.emit('closed');
 });
