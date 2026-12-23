@@ -63,7 +63,6 @@ async function phone(scheme = "light") {
   await page.goto(`http://127.0.0.1:${proxy.port}/${host.pairFragment()}`);
   await page.click(".pair-btn");
   await page.waitForSelector(".host-chip .dot.live", { timeout: 30_000 });
-  await page.click(".tab[aria-label^='Chat']");
   await page.click(".bot");
   await page.waitForSelector(".composer .plus:not([hidden])", { timeout: 30_000 });
   return { context, page, sockets };

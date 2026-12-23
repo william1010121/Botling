@@ -276,6 +276,21 @@ describe("remote v1 gateway", () => {
     expect(plain.bots[1]!.workers[0]!.step).toBeNull();
   });
 
+  it("says each bot's place in the desktop's left column: pin order, the Idle group and its order (ids compared case-insensitively); Main bot, Maintainer and sub bots are never idle", async () => {
+    const { gateway, device, daemon } = setup();
+    daemon.bots_ = [
+      fakeBot("MB", "Main bot", { role: "main" } as never), fakeBot("M1", "Maintainer", { maintainer: true } as never),
+      fakeBot("ab-1", "one"), fakeBot("ab-2", "two"), fakeBot("S1", "sub", { parent: "ab-2" } as never),
+    ];
+    daemon.look_ = { pinned: ["AB-2", "AB-1"], idle: ["M1", "AB-1", "MB", "S1"], colors: {} };
+    const places = async () => (resultOf(await gateway.call(device.id, "bots.list", {})) as { bots: Array<{ id: string; pinned?: boolean; idle?: boolean; rank?: number }> })
+      .bots.map((b) => [b.id, b.pinned, b.idle, b.rank]);
+    expect(await places()).toEqual([["MB", false, false, undefined], ["M1", false, false, undefined], ["ab-1", true, true, 1], ["ab-2", true, false, 0], ["S1", false, false, undefined]]);
+    // An app without the setting: nothing is said about Idle, so the page groups as before.
+    daemon.look_ = { pinned: ["AB-2"], colors: {} };
+    expect((await places()).map((row) => row[2])).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+
   it("fits the largest list with options and steps into one frame: option details go first, then options from the last question up, running workers (12 with their last step) and every bot stay", async () => {
     const { gateway, device, daemon } = setup();
     const running = (b: number) => ({ id: `r${b}`, title: "工".repeat(400), status: "running", head: "claude", startedAt: 1, endedAt: null, waitingOn: null });

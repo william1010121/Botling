@@ -47,7 +47,7 @@ export class FakeDaemon implements DaemonPort {
   /** Bots the gateway asked to follow (for change notices), in order. */
   followed: string[] = [];
   /** The desktop's pinned bots and settled face colours (settings.json), as `look` reads them. */
-  look_: { pinned: string[]; colors: Record<string, { avatar: string; color: string }> } = { pinned: [], colors: {} };
+  look_: { pinned: string[]; idle?: string[]; colors: Record<string, { avatar: string; color: string }> } = { pinned: [], colors: {} };
   /** Workers' last steps by `<botId>/<workerId>` (`lastStep`); a missing one has none. */
   steps_ = new Map<string, string>();
   /** Reads of waiting questions' lines (`lines`), and of workers' last steps (`lastStep`), in order. */

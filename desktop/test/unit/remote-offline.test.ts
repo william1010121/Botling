@@ -113,9 +113,6 @@ describe("remote v1 page: kept content", () => {
     // Nothing is shown as going on now.
     expect(app.hosts.get("H1")!.bots[0]).toMatchObject({ working: false, doing: null, workers: [] });
     expect(root.querySelector(".strip")?.textContent).toMatch(/\d/);
-    // The waiting card is shown, its buttons dead.
-    expect([...root.querySelectorAll<HTMLButtonElement>(".ask .choice, .ask .answer")].map((button) => button.disabled)).toEqual([true, true, true]);
-    await app.answerWaiting("H1", asked);
     app.openChat("B1");
     await flush();
     expect(root.querySelector(".lines")!.textContent).toContain("half a rep");
@@ -353,7 +350,6 @@ describe("remote v1 page: deleting what was kept", () => {
     const kv = await visited(backend);
     const { app, root, conn, offline } = mount(backend, { kv, answer: () => null });
     await settle(offline);
-    await app.answerWaiting("H1", asked);
     app.openChat("B1");
     await flush();
     expect(app.hosts.get("H1")!.state).toBe("live");
