@@ -158,6 +158,7 @@ export interface Results {
   "chat.ignoreQuestion": { accepted: boolean };
   "chat.react": { changed: boolean };
   "chat.htmlRender": { html: string | null; split?: HtmlSplit };
+  "chat.htmlData": { path: string | null };
   "task.output": { text: string };
   "subagent.view": { subagent: SubagentView };
   "chat.read": { read: true };

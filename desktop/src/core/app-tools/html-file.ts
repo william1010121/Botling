@@ -4,10 +4,17 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { defaultTreeAdapter, type DefaultTreeAdapterTypes } from "parse5";
 import { CHAT_HTML_DOCUMENT_LIMIT } from "../../contract/html-render";
 import { PREVIEW_TYPES } from "../../contract/preview-policy";
-import { tooLargeMessage, type HtmlPart } from "./html-data";
 import { protectedPath } from "./read";
 
 type Element = DefaultTreeAdapterTypes.Element;
+
+/** One thing a finished document is made of, for the "too large" message. */
+export interface HtmlPart { label: string; bytes: number }
+const kib = (bytes: number) => `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KiB`;
+export const tooLargeMessage = (parts: readonly HtmlPart[]) =>
+  `The finished HTML document may be at most ${CHAT_HTML_DOCUMENT_LIMIT / 1024 / 1024} MiB. Too large. Parts: `
+  + `${parts.map(part => `${part.label} ${kib(part.bytes)}`).join(", ")}. Read large data with data instead of putting it in the page, `
+  + "or drop assets, and try again; nothing was cut.";
 /**
  * Where a local HTML file may come from: the working folder (the worktree, else the project), and inside the project its
  * `artifacts` folder and any of `shared` (folders under the project's hidden .bot that this caller may read too: a worker's
@@ -104,12 +111,11 @@ function inlineStyle(node: Element, css: string) {
   defaultTreeAdapter.insertText(node, css.replace(/<\/style/gi, "<\\/style"));
 }
 
-/** `before`: what the document already holds (data files), so a refusal names every part. */
-export function htmlFile(file: string, workspace?: HtmlWorkspace, before: readonly HtmlPart[] = []) {
+export function htmlFile(file: string, workspace?: HtmlWorkspace) {
   if (!workspace) throw unavailable();
   const path = checked(() => locate(file, workspace));
   const base = dirname(path);
-  const parts: HtmlPart[] = [...before];
+  const parts: HtmlPart[] = [];
   const sized = (label: string, target: string, limit: number) => {
     try {
       const bytes = read(target, limit);

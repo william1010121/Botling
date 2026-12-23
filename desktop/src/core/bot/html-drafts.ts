@@ -4,12 +4,14 @@
 import { createHash, randomBytes } from "node:crypto";
 import { basename, extname, resolve } from "node:path";
 import { HTML_DRAFTS_LIMIT, HTML_RENDERS_PER_LINE, HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN, HTML_TITLE_LIMIT, type HtmlDraftView } from "../../contract/html-render";
+import type { HtmlData } from "../app-tools/html-data";
 import type { KeptPreview } from "../app-tools/html-render";
 
+/** The tool's schema has checked `data` by the time a preview or an attachment succeeded. */
 type Source = { file?: unknown; html?: unknown; data?: unknown };
 /** What a preview drew (html-preview.ts `HtmlPreviewOutput`). */
 type Shot = { document: string; contentHeight: number; pageErrors: readonly string[] };
-type Draft = HtmlDraftView & { key?: string; document: string; started: number; done: number };
+type Draft = HtmlDraftView & { key?: string; data?: HtmlData; document: string; started: number; done: number };
 
 /** The tool's schema has checked it (a path, or none) by the time a preview or an attachment succeeded. */
 const fileOf = (source: Source) => source.file === undefined ? undefined : resolve(String(source.file));
@@ -39,7 +41,7 @@ export class HtmlDrafts {
     const code = `pv-${randomBytes(6).toString("hex")}`;
     const file = fileOf(source);
     this.previews.set(code, { document: shot.document, height: reserved(shot.contentHeight), ...(file === undefined ? {} : { file }),
-      ...(source.data === undefined ? {} : { data: source.data }) });
+      ...(source.data === undefined ? {} : { data: source.data as HtmlData }) });
     if (this.previews.size > HTML_DRAFTS_LIMIT) this.previews.delete(this.previews.keys().next().value!);
     return code;
   }
@@ -72,7 +74,7 @@ export class HtmlDrafts {
     }
     draft.id = createHash("sha256").update(JSON.stringify([messageId, "draft", draft.slot, document])).digest("hex");
     draft.height = reserved(shot.contentHeight);
-    Object.assign(draft, { document, started, done: ++this.clock });
+    Object.assign(draft, { document, data: source.data as HtmlData | undefined, started, done: ++this.clock });
     return true;
   }
 
@@ -94,6 +96,11 @@ export class HtmlDrafts {
 
   view(): HtmlDraftView[] {
     return this.list.map(({ id, slot, title, height, adoptedBy }) => ({ id, slot, title, height, ...(adoptedBy ? { adoptedBy } : {}) }));
+  }
+
+  /** The data files the draft's preview was given. */
+  data(id: string): HtmlData | undefined {
+    return this.list.find(each => each.id === id && !each.adoptedBy)?.data;
   }
 
   /** The draft's document as `chat.htmlRender` answers it; null for any other id. */

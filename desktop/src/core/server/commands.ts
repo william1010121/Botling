@@ -1,4 +1,4 @@
-import { htmlRenderAnswer, readHtmlRender } from "../app-tools/html-render-store";
+import { htmlDataPath, htmlDraftDataPath, htmlRenderAnswer, readHtmlRender } from "../app-tools/html-render-store";
 // M7-S67: `CoreCommands` cut out of `Core` (core/server.ts). The command switch: `handle` (one case per contract command), `snapshot`, the
 // settings view and `changeSetting`, and the two fields they own (`shownChat`, `snapshotHeld`). What it borrows from `Core` is the narrow
 // `CommandsHost` below, used as `host.<member>` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
@@ -313,6 +313,11 @@ export class CoreCommands {
       case "chat.htmlRender": {
         const bot = this.host.bot(cmd.botId);
         return htmlRenderAnswer(bot.views.htmlDraft(cmd.messageId, cmd.renderId) ?? readHtmlRender(bot.store.directory, cmd.messageId, cmd.renderId), cmd.part);
+      }
+      case "chat.htmlData": {
+        const bot = this.host.bot(cmd.botId);
+        const draft = bot.views.htmlDraftData(cmd.messageId, cmd.renderId);
+        return { path: draft ? htmlDraftDataPath(draft, cmd.name) : htmlDataPath(bot.store.directory, cmd.messageId, cmd.renderId, cmd.name) };
       }
       case "task.output": return this.host.bot(cmd.botId).taskOutput(cmd.messageId, cmd.taskId);
       case "subagent.view": return this.host.agentView(cmd.botId, cmd.subagentId);

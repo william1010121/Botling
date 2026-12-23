@@ -1,23 +1,30 @@
-// Data files of html_preview / html_render, the 2 MiB document and its transfer in parts.
+// Data files of html_preview / html_render (read by name while a card is shown), the 2 MiB page and its transfer in parts.
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 // @ts-expect-error jsdom ships without .d.ts
 import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setHtmlRenderCard } from "../../../Web/src/html-render-card";
 import { Command } from "../../src/contract";
-import { CHAT_HTML_DOCUMENT_LIMIT, HTML_INPUT_LIMIT, HTML_PART_BYTES, HTML_PARTS_LIMIT } from "../../src/contract/html-render";
+import { CHAT_HTML_DOCUMENT_LIMIT, htmlDataTarget, htmlDataUrl, HTML_INPUT_LIMIT, HTML_PART_BYTES, HTML_PARTS_LIMIT } from "../../src/contract/html-render";
 import { editorMessageAllowed } from "../../src/editor-host-wire";
 import { attachHtmlRender, HtmlRenderArgs, renderDocument } from "../../src/core/app-tools/html-render";
-import { htmlRenderAnswer, readHtmlRender } from "../../src/core/app-tools/html-render-store";
+import { captureHtmlPreview } from "../../src/core/app-tools/html-preview-browser";
+import { previewChatHtml } from "../../src/core/app-tools/html-preview";
+import { htmlDataPath, htmlDraftDataPath, htmlRenderAnswer, readHtmlRender } from "../../src/core/app-tools/html-render-store";
 import { HtmlDrafts } from "../../src/core/bot/html-drafts";
+import { CHAT_CSP } from "../../src/main/renderer-loading";
+import { DaemonLink } from "../../src/remote/daemon-port";
 import { renderGet } from "../../src/remote/render";
 import { installHtmlRenderTransport } from "../../src/renderer/chat-frame/html-render-transport";
 import { fromShell, toShell } from "../../src/renderer/chat-frame/transport";
 import { tempDir } from "../helpers";
 
+vi.mock("../../src/core/app-tools/html-preview-browser", () => ({
+  captureHtmlPreview: vi.fn(async () => ({ contentHeight: 90, screenshotHeight: 90, png: Buffer.alloc(0) })),
+}));
 vi.mock("../../../Web/src/html-render-card", () => ({ setHtmlRenderCard: vi.fn() }));
 vi.mock("../../src/renderer/chat-frame/transport", () => ({
   fromShell: vi.fn(), onTransportDisconnect: vi.fn(), toShell: vi.fn(() => true),
@@ -34,65 +41,84 @@ const put = (dir: string, name: string, content: string | Buffer) => {
   writeFileSync(file, content);
   return file;
 };
-/** The document as the card's sandbox runs it. */
-const run = (document: string) => new JSDOM(document, { runScripts: "dangerously" }).window as unknown as {
-  botling?: { files: string[]; text(name: string): string; json(name: string): unknown }; document: Document; pwned?: number;
-};
+/** The document as the card's sandbox runs it, with `files` as what the card answers each request. */
+function run(document: string, files: Record<string, string | Buffer> = {}) {
+  const asked: string[] = [];
+  const dom = new JSDOM(document, {
+    runScripts: "dangerously",
+    beforeParse(window: any) {
+      Object.assign(window, { Blob, TextDecoder });
+      window.postMessage = (message: { type?: string; id?: number; name?: string }) => {
+        if (message.type !== "botling-data-request") return;
+        asked.push(message.name!);
+        const content = files[message.name!];
+        queueMicrotask(() => window.dispatchEvent(new window.MessageEvent("message", {
+          source: window, data: { type: "botling-data", id: message.id, ...(content === undefined ? { error: "gone" } : { blob: new Blob([content]) }) },
+        })));
+      };
+    },
+  });
+  return { window: dom.window as unknown as { botling?: Botling; document: Document; pwned?: number }, asked };
+}
+interface Botling { files: string[]; text(name: string): Promise<string>; json(name: string): Promise<unknown>; blob(name: string): Promise<Blob> }
 
-it("reads data from any local path: outside the workspace, through links, with any extension", () => {
-  const outside = folder(), workspace = folder();
-  const real = put(outside, "trace.weird-ext", "outside text");
-  symlinkSync(real, join(workspace, "soft.bin"));
-  linkSync(real, join(workspace, "hard"));
-  const window = run(renderDocument({ html: page, data: [
-    { file: real }, { file: join(workspace, "soft.bin") }, { file: join(workspace, "hard"), name: "n" },
-  ] }));
-  expect(window.botling!.files).toEqual(["trace.weird-ext", "soft.bin", "n"]);
-  for (const name of window.botling!.files) expect(window.botling!.text(name)).toBe("outside text");
-  expect(() => window.botling!.text("other")).toThrow(/No data file named other.*trace\.weird-ext/);
-  // Read once, then gone from the page.
-  expect(window.document.querySelectorAll("script[data-botling-data]")).toHaveLength(0);
+it("puts only the names of the files in the document: no content, no path, and other files make another document", () => {
+  const outside = folder();
+  const one = put(outside, "one.weird-ext", "SECRET-CONTENT-ONE"), two = put(outside, "two.bin", Buffer.from([0, 0xff]));
+  const document = renderDocument({ html: page, data: [{ file: one, name: "d" }, { file: two }] });
+  expect(run(document).window.botling!.files).toEqual(["d", "two.bin"]);
+  expect(document).not.toContain("SECRET-CONTENT-ONE");
+  expect(document).not.toContain(outside);
+  expect(renderDocument({ html: page, data: [{ file: two, name: "d" }, { file: two }] })).not.toBe(document);
+  const plain = renderDocument(page);
+  expect(plain).not.toContain("data-botling-files");
+  expect(run(plain).window.botling).toBeUndefined();
 });
 
-it("keeps hostile bytes inside the data: the page's markup is unchanged and the text comes back exactly", () => {
-  const hostile = '</script><script>window.pwned=1</script></SCRIPT ><!--<script>\u2028\u2029"\\ \r\n\t\u001b[31m {"a":"</body>"}';
-  const file = put(folder(), "a.log", hostile);
-  const document = renderDocument({ html: page, data: [{ file }, { file: put(folder(), "j.json", '{"x":["</script>",1]}') }] });
-  const window = run(document);
-  expect(window.pwned).toBeUndefined();
-  expect(window.botling!.text("a.log")).toBe(hostile);
-  expect(window.botling!.json("j.json")).toEqual({ x: ["</script>", 1] });
-  expect(window.document.querySelector("p")!.textContent).toBe("Page");
-  expect(document.match(/<\/script/gi)!.length).toBe(renderDocument({ html: page, data: [{ file: put(folder(), "b", "") }, { file: put(folder(), "c", "") }] }).match(/<\/script/gi)!.length);
-});
-
-it("leaves a page without data with no botling object and no data script", () => {
-  const document = renderDocument(page);
-  expect(document).not.toContain("data-botling-data");
-  expect(run(document).botling).toBeUndefined();
-});
-
-it("refuses what is not readable text and the app's credential and key names, without echoing paths", () => {
+it("reads a file by name once, as text, JSON or a Blob, and says which reads cannot work", async () => {
   const dir = folder();
-  const bad = [
-    [put(dir, "latin1.txt", Buffer.from([0x61, 0xff, 0x62])), /not UTF-8 text/],
-    [put(dir, "bin.dat", Buffer.from([0x61, 0, 0x62])), /not a text file/],
-    [put(dir, ".env", "SECRET=1"), /credential and key files/],
-    [join(dir, "missing.log"), /cannot read the file \(ENOENT\)/],
-    [dir, /not a regular file/],
-    ["relative.log", /absolute path/],
-  ] as const;
+  const data = ["a.log", "j.json", "bin", "latin1", "gone"].map(name => ({ file: put(dir, name, "x"), name }));
+  const hostile = '</script><script>window.pwned=1</script>\u2028 中文';
+  const { window, asked } = run(renderDocument({ html: page, data }), {
+    "a.log": hostile, "j.json": '{"x":["</script>",1]}', bin: Buffer.from([65, 0, 66]), latin1: Buffer.from([0x61, 0xff]),
+  });
+  const botling = window.botling!;
+  await expect(botling.text("a.log")).resolves.toBe(hostile);
+  await expect(botling.text("a.log")).resolves.toBe(hostile);
+  await expect(botling.json("j.json")).resolves.toEqual({ x: ["</script>", 1] });
+  await expect(botling.text("bin")).rejects.toThrow(/bin is not UTF-8 text; read it with botling\.blob/);
+  await expect(botling.text("latin1")).rejects.toThrow(/latin1 is not UTF-8 text/);
+  await expect(botling.blob("bin").then(blob => blob.size)).resolves.toBe(3);
+  await expect(botling.text("gone")).rejects.toThrow("gone");
+  await expect(botling.text("other")).rejects.toThrow(/No data file named other.*a\.log/);
+  expect(asked).toEqual(["a.log", "j.json", "bin", "latin1", "gone"]);
+  expect(window.pwned).toBeUndefined();
+});
+
+it("takes any local path, type and size, through links, and refuses only what cannot be read and the key names, without echoing paths", () => {
+  const dir = folder(), outside = folder();
+  const real = put(outside, "trace.weird-ext", Buffer.from([0, 1, 2]));
+  symlinkSync(real, join(dir, "soft"));
+  linkSync(real, join(dir, "hard"));
+  put(dir, "huge.log", "a".repeat(CHAT_HTML_DOCUMENT_LIMIT + 1));
+  expect(() => renderDocument({ html: page, data: ["soft", "hard", "huge.log"].map(name => ({ file: join(dir, name) })) })).not.toThrow();
   mkdirSync(join(dir, ".ssh"));
   put(join(dir, ".ssh"), "config", "host");
   symlinkSync(join(dir, ".ssh", "config"), join(dir, "innocent.txt"));
-  for (const [file, message] of [...bad, [join(dir, "innocent.txt"), /credential and key files/] as const]) {
+  execFileSync("mkfifo", [join(dir, "pipe")]);
+  for (const [file, message] of [
+    [put(dir, ".env", "SECRET=1"), /credential and key files/],
+    [join(dir, "innocent.txt"), /credential and key files/],
+    [join(dir, "missing.log"), /cannot read the file \(ENOENT\)/],
+    [dir, /not a regular file/],
+    [join(dir, "pipe"), /not a regular file/],
+    ["relative.log", /absolute path/],
+  ] as const) {
     let thrown = "";
     try { renderDocument({ html: page, data: [{ file }] }); } catch (error) { thrown = (error as Error).message; }
     expect(thrown).toMatch(message);
     expect(thrown).not.toContain(dir);
   }
-  execFileSync("mkfifo", [join(dir, "pipe")]);
-  expect(() => renderDocument({ html: page, data: [{ file: join(dir, "pipe") }] })).toThrow(/not a regular file/);
 });
 
 it("needs distinct, plain names and refuses data beside a preview code", () => {
@@ -106,38 +132,98 @@ it("needs distinct, plain names and refuses data beside a preview code", () => {
   expect(HtmlRenderArgs.safeParse({ ...args, html: page, data: Array.from({ length: 17 }, () => ({ file: "/x" })) }).success).toBe(false);
 });
 
-it("accepts a finished document of exactly 2 MiB, refuses one byte more and names every part", () => {
-  const dir = folder(), data = [{ file: join(dir, "d.log") }];
-  const size = (bytes: number) => { put(dir, "d.log", "a".repeat(bytes)); return renderDocument({ html: page, data }); };
-  const room = CHAT_HTML_DOCUMENT_LIMIT - Buffer.byteLength(size(1)) + 1;
-  expect(Buffer.byteLength(size(room))).toBe(CHAT_HTML_DOCUMENT_LIMIT);
-  expect(() => size(room + 1)).toThrow(/at most 2 MiB.*data d\.log [\d.]+ KiB, inline html [\d.]+ KiB.*total \d+ KiB/);
-  // A file that alone is larger than the document is refused from its size, never cut.
-  put(dir, "d.log", "a".repeat(CHAT_HTML_DOCUMENT_LIMIT + 1));
-  put(dir, "e.log", "bb");
-  expect(() => renderDocument({ html: page, data: [...data, { file: join(dir, "e.log") }] })).toThrow(/data d\.log 2048 KiB, data e\.log/);
+it("reads the original as it is at each open, keeps a copy only when asked, and checks the path again", () => {
+  const sidecars = folder(), dir = folder();
+  const live = put(dir, "live.log", "before"), kept = put(dir, "kept.log", "before");
+  const input = { requestId: "r", title: "T", html: page, data: [{ file: live }, { file: kept, copy: true }] };
+  const ref = attachHtmlRender(sidecars, "m", [], input);
+  const copies = join(sidecars, `html-render-${ref.id}.data`);
+  const read = (name: string) => { const path = htmlDataPath(sidecars, "m", ref.id, name); return path && readFileSync(path, "utf8"); };
+  expect(readdirSync(copies)).toEqual(["1"]);
+  writeFileSync(live, "after");
+  writeFileSync(kept, "after");
+  expect([read("live.log"), read("kept.log")]).toEqual(["after", "before"]);
+  // A retry of the same attachment takes no new copy; other files under the same requestId are refused.
+  attachHtmlRender(sidecars, "m", [ref], input);
+  expect(read("kept.log")).toBe("before");
+  expect(() => attachHtmlRender(sidecars, "m", [ref], { ...input, data: [{ file: live }, { file: kept }] })).toThrow(/Reuse requestId/);
+  rmSync(live);
+  rmSync(kept);
+  expect([read("live.log"), read("kept.log")]).toEqual([null, "before"]);
+  // The original became a link to a protected file after it was attached.
+  symlinkSync(put(dir, ".env", "SECRET=1"), live);
+  expect(read("live.log")).toBeNull();
+  expect(read("nope")).toBeNull();
+  expect(htmlDataPath(sidecars, "other", ref.id, "kept.log")).toBeNull();
+  expect(htmlDataPath(sidecars, "m", "../x", "kept.log")).toBeNull();
 });
 
-it("takes a local page and a single script far over 48 KiB, and keeps inline html at 48 KiB", () => {
+it("attaches nothing when a file a preview read is gone by the time of html_render", () => {
+  const sidecars = folder(), dir = folder(), drafts = new HtmlDrafts();
+  const data = [{ file: put(dir, "d.log", "x"), copy: true }];
+  const document = renderDocument({ html: page, data });
+  const code = drafts.keep({ html: page, data }, { document, contentHeight: 90, pageErrors: [] })!;
+  drafts.preview("m", { html: page, data }, drafts.start(), { document, contentHeight: 90, pageErrors: [] });
+  const draft = drafts.view()[0]!;
+  expect(htmlDraftDataPath(drafts.data(draft.id)!, "d.log")).toBe(realpathSync(data[0]!.file));
+  rmSync(data[0]!.file);
+  expect(htmlDraftDataPath(drafts.data(draft.id)!, "d.log")).toBeNull();
+  expect(() => attachHtmlRender(sidecars, "m", [], { requestId: "r", title: "T", preview: code }, undefined, { preview: c => drafts.kept(c) }))
+    .toThrow(/d\.log.*ENOENT/);
+  expect(readdirSync(sidecars)).toEqual([]);
+});
+
+it("asks for a data file by the card's ids in a query on the chat's one allowed path", () => {
+  const url = new URL(htmlDataUrl("b", "m/1", "a".repeat(64), ".."), "botling-chat://chat/chat.html");
+  expect(url.pathname).toBe("/html-data");
+  expect(htmlDataTarget(url)).toEqual({ botId: "b", messageId: "m/1", renderId: "a".repeat(64), name: ".." });
+  expect(htmlDataTarget(new URL("botling-chat://chat/html-data?bot=b"))).toBeNull();
+  expect(CHAT_CSP).toContain("connect-src botling-chat://chat/html-data;");
+  const command = { type: "chat.htmlData", botId: "b", messageId: "m", renderId: "a".repeat(64), name: "d.log" };
+  expect(Command.safeParse(command).success).toBe(true);
+  for (const bad of [{ name: "a/b" }, { renderId: "x" }, { path: "/etc/passwd" }]) expect(Command.safeParse({ ...command, ...bad }).success).toBe(false);
+});
+
+it("fetches a card's data file as a Blob and nothing when the chat origin refuses it", async () => {
+  installHtmlRenderTransport();
+  const data = vi.mocked(setHtmlRenderCard).mock.calls.at(-1)![3]!;
+  const blob = new Blob(["x"]);
+  const fetch = vi.fn().mockResolvedValueOnce({ ok: true, blob: async () => blob }).mockResolvedValueOnce({ ok: false });
+  vi.stubGlobal("fetch", fetch);
+  try {
+    await expect(data("b", "m", "r", "d.log")).resolves.toBe(blob);
+    await expect(data("b", "m", "r", "d.log")).resolves.toBeNull();
+    expect(fetch).toHaveBeenCalledWith("html-data?bot=b&message=m&render=r&name=d.log");
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("gives the preview the real files by name", async () => {
+  const dir = folder();
+  symlinkSync(put(dir, "real.log", "x"), join(dir, "link.log"));
+  await previewChatHtml({ html: page, data: [{ file: join(dir, "link.log"), name: "n" }] }, "dark", () => true);
+  expect(vi.mocked(captureHtmlPreview).mock.calls.at(-1)![5]).toEqual([{ name: "n", path: realpathSync(join(dir, "real.log")) }]);
+});
+
+it("accepts a page of exactly 2 MiB whatever its data, and refuses one byte more naming every part", () => {
+  const dir = folder(), data = [{ file: put(dir, "d.log", "a".repeat(3 * 1024 * 1024)) }];
   const project = folder(), workspace = { project, artifacts: join(project, "artifacts") };
-  put(project, "lib.js", "window.n=1;//" + "x".repeat(700 * 1024));
-  const file = put(project, "p.html", '<script src="lib.js"></script><p>' + "y".repeat(100 * 1024) + "</p>");
-  const document = renderDocument({ file }, workspace);
-  expect(Buffer.byteLength(document)).toBeGreaterThan(800 * 1024);
+  const size = (bytes: number) => {
+    const file = put(project, "p.html", "<p>" + "y".repeat(bytes) + "</p>");
+    return renderDocument({ file, data }, workspace);
+  };
+  const room = CHAT_HTML_DOCUMENT_LIMIT - Buffer.byteLength(size(1)) + 1;
+  expect(Buffer.byteLength(size(room))).toBe(CHAT_HTML_DOCUMENT_LIMIT);
+  expect(() => size(room + 1)).toThrow(/at most 2 MiB.*html file [\d.]+ KiB.*total \d+ KiB/);
   expect(() => renderDocument("x".repeat(HTML_INPUT_LIMIT + 1))).toThrow(/48 KiB/);
-  put(project, "lib.js", "x".repeat(CHAT_HTML_DOCUMENT_LIMIT));
-  const d = put(project, "d.csv", "1,2\n");
-  expect(() => renderDocument({ file, data: [{ file: d }] }, workspace)).toThrow(/data d\.csv.*html file 100 KiB, asset lib\.js 2048 KiB/);
 });
 
 it("draws one saved page with different data as different cards", () => {
   const project = folder(), workspace = { project, artifacts: join(project, "artifacts") };
-  const file = put(project, "template.html", "<div id=o></div><script>o.textContent=botling.json('data.json').name</script>");
+  const file = put(project, "template.html", "<div id=o></div>");
   const sidecars = folder(), drafts = new HtmlDrafts();
   const documents = ["one", "two"].map((name, i) => {
     const data = [{ file: put(project, `${name}.json`, JSON.stringify({ name })), name: "data.json" }];
     const document = renderDocument({ file, data }, workspace);
-    expect(run(document).document.getElementById("o")!.textContent).toBe(name);
     expect(drafts.preview("m", { file, data }, drafts.start(), { document, contentHeight: 90, pageErrors: [] })).toBe(true);
     attachHtmlRender(sidecars, "m", [], { requestId: `r${i}`, title: name, file, data }, workspace);
     return document;
@@ -233,4 +319,12 @@ it("tells the phone a chart given in parts is too large", async () => {
     sees: async () => true, paired: () => true,
   };
   await expect(renderGet(host, "b", id)).resolves.toMatchObject({ ok: false, error: { code: "too_large" } });
+});
+
+it("tells the phone that a card with data files can only be seen on the computer", async () => {
+  const read = (html: string) => DaemonLink.prototype.htmlRender.call(
+    { read: async () => ({ html: Buffer.from(html).toString("base64") }) } as never, "b", "m", "r");
+  const data = [{ file: put(folder(), "d.log", "x") }];
+  await expect(read(renderDocument({ html: page, data }))).resolves.toEqual({ tooLarge: true });
+  await expect(read(renderDocument(page))).resolves.toBe(renderDocument(page));
 });

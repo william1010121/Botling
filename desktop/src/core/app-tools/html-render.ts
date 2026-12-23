@@ -9,11 +9,11 @@ import {
   CHAT_HTML_DOCUMENT_LIMIT, HTML_FILE_PATH_LIMIT, HTML_INPUT_LIMIT, HTML_RENDERS_PER_LINE, HTML_REQUEST_ID, HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN,
   HTML_TITLE_LIMIT, HtmlRenderRef, offlinePolicy,
 } from "../../contract/html-render";
-import { dataBlocks, DATA_BOOTSTRAP, HtmlDataArgs, tooLargeMessage, type HtmlData, type HtmlPart } from "./html-data";
-import { htmlFile, type HtmlWorkspace } from "./html-file";
+import { DATA_BOOTSTRAP, dataFiles, dataManifest, HtmlDataArgs, type HtmlData } from "./html-data";
+import { htmlFile, tooLargeMessage, type HtmlWorkspace } from "./html-file";
 import { HTML_RENDER_BASE_STYLE as baseStyle } from "../../contract/html-render-style";
 import { typesetMath } from "./html-math";
-import { renderFile } from "./html-render-store";
+import { renderFile, writeHtmlRender } from "./html-render-store";
 
 const inlineHtml = z.string().min(1).max(HTML_INPUT_LIMIT);
 const sources = { html: inlineHtml.optional(), file: z.string().min(1).max(HTML_FILE_PATH_LIMIT).optional(), data: HtmlDataArgs.optional() };
@@ -59,7 +59,7 @@ export const HtmlRenderArgs = z.strictObject({
   .refine(({ preview, data }) => preview === undefined || data === undefined);
 
 /** A preview of the current turn, as html_render attaches it by code (html-drafts.ts holds them). */
-export type KeptPreview = { document: string; height: number; file?: string; data?: unknown };
+export type KeptPreview = { document: string; height: number; file?: string; data?: HtmlData };
 
 // The generated policy and bootstrap run ahead of author markup.
 export const HTML_RENDER_CSP = [
@@ -153,8 +153,8 @@ addEventListener('DOMContentLoaded', () => {
 
 export function renderDocument(source: string | Source, workspace?: HtmlWorkspace, options: RenderOptions = {}): string {
   const input: Source = typeof source === "string" ? { html: source } : source;
-  const data = input.data ? dataBlocks(input.data) : { markup: "", parts: [] as HtmlPart[] };
-  const local = input.file === undefined ? undefined : htmlFile(input.file, workspace, data.parts);
+  const data = input.data ? dataManifest(dataFiles(input.data)) : "";
+  const local = input.file === undefined ? undefined : htmlFile(input.file, workspace);
   const html = local?.html ?? input.html ?? "";
   // Only HTML the model typed is held to 48 KiB; a file on disk is bounded by the finished document.
   if (!html.trim() || !local && Buffer.byteLength(JSON.stringify(html)) - 2 > HTML_INPUT_LIMIT) {
@@ -181,12 +181,12 @@ export function renderDocument(source: string | Source, workspace?: HtmlWorkspac
     + '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
     + `<meta http-equiv="Content-Security-Policy" content="${HTML_RENDER_CSP}">\n`
     + `<style>${baseStyle}</style>\n`
-    + data.markup
-    + `<script>${bootstrap}${data.markup ? DATA_BOOTSTRAP : ""}</script>${head ? serialize(head) : ""}</head>`
+    + data
+    + `<script>${bootstrap}${data ? DATA_BOOTSTRAP : ""}</script>${head ? serialize(head) : ""}</head>`
     + `${body ? serializeOuter(body) : "<body></body>"}</html>`;
   const bytes = Buffer.byteLength(markup);
   if (bytes > CHAT_HTML_DOCUMENT_LIMIT) {
-    const parts = local?.parts ?? [...data.parts, { label: "inline html", bytes: Buffer.byteLength(html) }];
+    const parts = local?.parts ?? [{ label: "inline html", bytes: Buffer.byteLength(html) }];
     // What the files do not account for: Botling's own head, markup the parser added, an asset used more than once.
     const rest = bytes - parts.reduce((sum, part) => sum + part.bytes, 0);
     throw new Error(tooLargeMessage([...parts, { label: "page markup, Botling's own head and repeated assets", bytes: Math.max(0, rest) }, { label: "total", bytes }]));
@@ -211,12 +211,17 @@ export function attachHtmlRender(directory: string, messageId: string, refs: rea
   const previous = refs.find(ref => ref.id === id);
   if (!previous && refs.length >= HTML_RENDERS_PER_LINE) throw new Error("This reply already has eight HTML attachments.");
   const document = kept?.document ?? renderDocument(args.data, workspace, options);
-  const file = renderFile(directory, id);
+  // Checked again here: a preview's code may attach files that have changed since.
+  const source = kept ? kept.data : args.data.data;
+  const data = source && dataFiles(source);
   if (previous) {
-    if (previous.title !== title || previous.height !== height || file.read()?.html !== document) throw new Error("Reuse requestId only for the same HTML attachment.");
+    const saved = renderFile(directory, id).read();
+    if (previous.title !== title || previous.height !== height || saved?.html !== document || JSON.stringify(saved.data) !== JSON.stringify(data)) {
+      throw new Error("Reuse requestId only for the same HTML attachment.");
+    }
     return previous;
   }
-  file.write({ messageId, html: document });
+  writeHtmlRender(directory, id, { messageId, html: document, ...(data ? { data } : {}) });
   return { id, title, ...(height === undefined ? {} : { height }) };
 }
 

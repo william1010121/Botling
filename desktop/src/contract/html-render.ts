@@ -14,7 +14,7 @@ export const HTML_COLUMN_WIDEST = 1000;
 export const HTML_RESERVED_HEIGHT_MIN = 80;
 export const HTML_RESERVED_HEIGHT_MAX = 2000;
 export const HTML_RENDER_COMPONENT = "botling-html-render";
-/** A finished chat document: author markup, embedded assets and data files, and Botling's own head. */
+/** A finished chat document: author markup, embedded assets and Botling's own head. Data files are not in it. */
 export const CHAT_HTML_DOCUMENT_LIMIT = 2 * 1024 * 1024;
 // One part in base64 plus its RPC headers must fit a 256 KiB frame; a longer document crosses in parts (`chat.htmlRender`).
 export const HTML_PART_BYTES = 128 * 1024;
@@ -24,6 +24,20 @@ const HTML_PART_BASE64_LIMIT = 4 * Math.ceil(HTML_PART_BYTES / 3);
 export const HTML_DATA_FILES_LIMIT = 16;
 /** A data file's name inside the page (`botling.text(name)`): no control characters and nothing an attribute would escape. */
 export const HTML_DATA_NAME = /^[\p{L}\p{N} ._()+@,=-]{1,128}$/u;
+/**
+ * Where the chat page fetches a card's data file from its own origin (`chat.htmlData`; CHAT_CSP allows this one path). The
+ * values go in the query: a name like `..` would be folded away in a path.
+ */
+export const HTML_DATA_PATH = "/html-data";
+
+/** The start of a document's list of data files; a document that holds it cannot be shown where the files are not. */
+export const DATA_MANIFEST = '<script type="application/json" data-botling-files>';
+export const htmlDataUrl = (botId: string, messageId: string, renderId: string, name: string) =>
+  `${HTML_DATA_PATH.slice(1)}?${new URLSearchParams({ bot: botId, message: messageId, render: renderId, name })}`;
+export function htmlDataTarget(url: URL): { botId: string; messageId: string; renderId: string; name: string } | null {
+  const [botId, messageId, renderId, name] = ["bot", "message", "render", "name"].map(key => url.searchParams.get(key));
+  return url.pathname === HTML_DATA_PATH && botId && messageId && renderId && name ? { botId, messageId, renderId, name } : null;
+}
 export const HTML_MAX_HEIGHT = 4096;
 export const HTML_RENDERS_PER_LINE = 8;
 export const HTML_INPUT_LIMIT = 48 * 1024;
@@ -135,7 +149,7 @@ const TEMPLATE = [
   "  const box = document.querySelector('.hr-box');",
   "  const data = (window.ccb && window.ccb.data) || {};",
   "  const title = typeof data.title === 'string' ? data.title.slice(0, 120) : '';",
-  "  const note = () => {",
+  "  const warning = (words) => {",
   "    const NS = 'http://www.w3.org/2000/svg';",
   "    const svg = document.createElementNS(NS, 'svg');",
   "    for (const [k, v] of [['viewBox', '0 0 16 16'], ['width', '14'], ['height', '14'], ['aria-hidden', 'true']]) svg.setAttribute(k, v);",
@@ -146,12 +160,16 @@ const TEMPLATE = [
   "    const p = document.createElement('p');",
   "    p.className = 'hr-note';",
   "    p.setAttribute('role', 'note');",
-  "    p.title = '無法載入這個視覺內容';",
+  "    p.title = words;",
   "    const name = document.createElement('span');",
   "    name.className = 'hr-title';",
-  "    name.textContent = title ? title + '：無法載入這個視覺內容' : '無法載入這個視覺內容';",
+  "    name.textContent = words;",
   "    p.append(svg, name);",
-  "    box.replaceChildren(p);",
+  "    return p;",
+  "  };",
+  "  const note = () => {",
+  "    const words = '無法載入這個視覺內容';",
+  "    box.replaceChildren(warning(title ? title + '：' + words : words));",
   "  };",
   "  const show = (encoded) => {",
   "  let html = null;",
@@ -176,8 +194,20 @@ const TEMPLATE = [
   "  paint();",
   "  look.addEventListener('change', paint);",
   "  window.addEventListener('message', (event) => {",
+  // The chat page's answer about a data file, passed down; a file it cannot read is also said above the page.
+  "    const answer = event.source === parent ? event.data?.ccbFile : null;",
+  "    if (answer) {",
+  "      const error = typeof answer.error === 'string' ? answer.error : undefined;",
+  "      if (error && ![...box.querySelectorAll('.hr-note')].some((note) => note.title === error)) box.prepend(warning(error));",
+  "      frame.contentWindow?.postMessage({ type: 'botling-data', id: answer.id, blob: answer.blob, error }, '*');",
+  "      return;",
+  "    }",
   "    if (!frame.contentWindow || event.source !== frame.contentWindow || event.origin !== 'null') return;",
   "    const message = event.data;",
+  "    if (message?.type === 'botling-data-request' && typeof message.id === 'number' && typeof message.name === 'string') {",
+  "      parent.postMessage({ ccb: 'want-data', id: message.id, name: message.name }, '*');",
+  "      return;",
+  "    }",
   "    if (data.expanded && message?.type === 'botling-html-escape') {",
   "      parent.postMessage({ ccb: 'html-render-escape' }, '*');",
   "      return;",

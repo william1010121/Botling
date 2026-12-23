@@ -326,3 +326,50 @@ it("the card page draws a document that arrives after it, once, and only from it
     expect([...box.querySelectorAll("iframe")].map(frame => frame.srcdoc)).toEqual(["<p>late</p>"]);
   } finally { delete (window as unknown as { ccb?: unknown }).ccb; }
 });
+
+it("answers a card page's request for a data file with the Blob of that card's attachment, or one sentence", async () => {
+  const blob = new Blob(["x"]), asked: string[][] = [];
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, async () => "PCFkb2N0eXBlIGh0bWw+", async (...ids) => {
+    asked.push(ids);
+    return ids[3] === "d.log" ? blob : null;
+  });
+  const card = mount("data-reply");
+  await Promise.resolve();
+  await Promise.resolve();
+  const frame = card.querySelector("iframe")!;
+  const posted = vi.spyOn(frame.contentWindow!, "postMessage");
+  for (const [id, name] of [[1, "d.log"], [2, "gone.log"]]) {
+    window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: { ccb: "want-data", id, name } }));
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  expect(asked).toEqual([["bot", "data-reply", ref.id, "d.log"], ["bot", "data-reply", ref.id, "gone.log"]]);
+  expect(posted).toHaveBeenCalledWith({ ccbFile: { id: 1, blob } }, "*");
+  expect(posted).toHaveBeenCalledWith({ ccbFile: { id: 2, error: expect.stringContaining("gone.log") } }, "*");
+});
+
+it("the card page passes a data request up and the answer down, and says above the page that a file is missing", () => {
+  const script = HTML_RENDER_INFO.template.slice(HTML_RENDER_INFO.template.indexOf("<script>") + 8, HTML_RENDER_INFO.template.lastIndexOf("</script>"));
+  const box = document.createElement("div");
+  box.className = "hr-box";
+  document.body.append(box);
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => undefined }));
+  (window as unknown as { ccb?: unknown }).ccb = { data: { title: "T", html: btoa("<p>x</p>") } };
+  const up = vi.spyOn(window, "postMessage").mockImplementation(() => undefined);
+  try {
+    new Function(script)();
+    const inner = box.querySelector("iframe")!;
+    const down = vi.spyOn(inner.contentWindow!, "postMessage").mockImplementation(() => undefined);
+    const send = (source: Window | null, data: unknown, origin = "null") =>
+      window.dispatchEvent(new MessageEvent("message", { source, data, origin }));
+    send(inner.contentWindow, { type: "botling-data-request", id: 7, name: "d.log" });
+    expect(up).toHaveBeenCalledWith({ ccb: "want-data", id: 7, name: "d.log" }, "*");
+    // Only the chat page's word is passed down, not another frame's.
+    send(null, { ccbFile: { id: 7, error: "stranger" } });
+    send(window, { ccbFile: { id: 7, error: "Missing d.log." } });
+    send(window, { ccbFile: { id: 8, error: "Missing d.log." } });
+    expect(down).toHaveBeenCalledWith({ type: "botling-data", id: 7, blob: undefined, error: "Missing d.log." }, "*");
+    expect(down).toHaveBeenCalledTimes(2);
+    expect([...box.querySelectorAll(".hr-note")].map(note => note.textContent)).toEqual(["Missing d.log."]);
+    expect(box.querySelector("iframe")).toBe(inner);
+  } finally { delete (window as unknown as { ccb?: unknown }).ccb; }
+});

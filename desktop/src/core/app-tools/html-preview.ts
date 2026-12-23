@@ -33,7 +33,9 @@ export async function previewChatHtml(input: unknown, theme: PreviewTheme, live:
   const diagnostics: PreviewDiagnostics = { console: [], pageErrors: [], blockedRequests: 0 };
   const html = renderDocument(parsed.data, workspace, { warnings: diagnostics.console });
   const { captureHtmlPreview } = await import("./html-preview-browser");
-  const result = await captureHtmlPreview(html, theme, diagnostics, live);
+  const { dataFiles, dataPath } = await import("./html-data");
+  const files = parsed.data.data && dataFiles(parsed.data.data).map(({ name, file }) => ({ name, path: dataPath(file) }));
+  const result = await captureHtmlPreview(html, theme, diagnostics, live, undefined, files);
   if (!live()) throw new Error("Preview scope expired.");
   return new HtmlPreviewOutput(result, diagnostics, html);
 }

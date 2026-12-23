@@ -233,6 +233,8 @@ const rows: Row[] = [
     ok: { messages: [["notice", 'New bot "Scout": Look around'], ["notice", 'Removed the bot "Scout". Its folder stays at <data>/bots/<uuid>.'], ["notice", "Ignore me?"]], hasMore: false, older: 0, found: false } },
   // An inline HTML attachment is read only by its stored id and the message it belongs to: an id never saved reads as null.
   { type: "chat.htmlRender", cmd: (v) => ({ type: "chat.htmlRender", botId: MAIN, messageId: v.q1, renderId: "0".repeat(64) }), ok: { html: null }, events: [] },
+  // A data file is found only through an attachment that named it.
+  { type: "chat.htmlData", cmd: (v) => ({ type: "chat.htmlData", botId: MAIN, messageId: v.q1, renderId: "0".repeat(64), name: "d.log" }), ok: { path: null }, events: [] },
   // 「這張不好」 names a chart of a bot reply: a notice holds none, so nothing is sent and nothing is filed.
   { type: "chat.badChart", cmd: (v) => ({ type: "chat.badChart", botId: MAIN, messageId: v.q1, renderId: "0".repeat(64), text: "too busy" }), err: ["not_found", "That chart is not in that reply."], events: [] },
   { type: "task.output", cmd: (v) => ({ type: "task.output", botId: MAIN, messageId: v.q1, taskId: "t1" }), ok: { text: "" }, events: [] },

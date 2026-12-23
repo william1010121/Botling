@@ -1,5 +1,5 @@
 import { setHtmlRenderCard } from "../../../../Web/src/html-render-card";
-import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO, isChatHtmlBase64, isHtmlSplit, offlineDocument, type HtmlSplit } from "../../contract/html-render";
+import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO, htmlDataUrl, isChatHtmlBase64, isHtmlSplit, offlineDocument, type HtmlSplit } from "../../contract/html-render";
 import { fromShell, onTransportDisconnect, toShell } from "./transport";
 
 interface Answer { html: string; split?: HtmlSplit }
@@ -67,5 +67,10 @@ export function installHtmlRenderTransport(): void {
         const answer = await request(botID, messageID, renderID, part);
         return answer && typeof answer.html === "string" && isHtmlSplit(answer.split) ? { html: answer.html, split: answer.split } : null;
       });
+    },
+    // A data file comes straight from disk on the chat's own origin, past the frames; a Blob goes to the card without a copy.
+    async (botID, messageID, renderID, name) => {
+      const response = await fetch(htmlDataUrl(botID, messageID, renderID, name));
+      return response.ok ? response.blob() : null;
     });
 }

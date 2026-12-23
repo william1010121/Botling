@@ -9,10 +9,11 @@ import { openReportBox } from "./report-box";
 import type { ComponentInfo, MessageView } from "./types";
 
 type ReadHtmlRender = (botId: string, messageId: string, renderId: string) => Promise<string | null>;
-let renderer: { name: string; info: ComponentInfo; read: ReadHtmlRender } | undefined;
+type ReadHtmlData = (botId: string, messageId: string, renderId: string, name: string) => Promise<Blob | null>;
+let renderer: { name: string; info: ComponentInfo; read: ReadHtmlRender; data: ReadHtmlData } | undefined;
 
-export function setHtmlRenderCard(name: string, info: ComponentInfo, read: ReadHtmlRender): void {
-  renderer = { name, info, read };
+export function setHtmlRenderCard(name: string, info: ComponentInfo, read: ReadHtmlRender, data: ReadHtmlData = async () => null): void {
+  renderer = { name, info, read, data };
 }
 
 /** Whether a chart card offers 「這張不好」 (its ⋯ menu): only in a chat the app says can take it (`ChatState.badChart`), never a read-only view. */
@@ -91,12 +92,15 @@ function plotSkeleton(): HTMLElement {
 const INLINE_DOCUMENT = 180_000;
 
 /** The card's component: its data holds the document, or (a long one) says to ask for it. */
-function htmlComponent(render: Renderer, title: string, html: string | null, expanded: boolean, key?: string): HTMLElement | null {
+function htmlComponent(drawn: Drawn, render: Renderer, html: string | null, expanded: boolean, key?: string): HTMLElement | null {
+  const { title } = drawn.ref;
   const later = html !== null && html.length > INLINE_DOCUMENT;
   const data = { title, ...(later ? { later } : { html }), ...(expanded ? { expanded } : {}) };
   const component = componentElement(render.name, render.info, JSON.stringify(data), null, key);
   const frame = component?.querySelector<ComponentFrame>("iframe");
   if (frame && later) frame.ccbDocument = html;
+  // Read when the page asks, by the card's attachment as it is then (a draft's frame stays when html_render attaches it).
+  if (frame) frame.ccbFile = name => render.data(drawn.botId, drawn.messageId, drawn.ref.id, name);
   return component;
 }
 
@@ -167,7 +171,7 @@ function dress(drawn: Drawn, render: Renderer): void {
   if (html) {
     actions.append(iconButton("expand", t("chart.expand"), () => {
       // Separate frames let the larger chart reflow without reloading the inline chart.
-      expandHtml(ref.title, () => htmlComponent(render, ref.title, html, true));
+      expandHtml(ref.title, () => htmlComponent(drawn, render, html, true));
     }));
   }
   if (report) actions.append(report);
@@ -175,20 +179,20 @@ function dress(drawn: Drawn, render: Renderer): void {
   card.append(actions);
 }
 
-function cardFrame(render: Renderer, key: string, title: string, html: string | null): { component: HTMLElement; frame: HTMLIFrameElement } | null {
-  const component = htmlComponent(render, title, html, false, key);
+function cardFrame(drawn: Drawn, render: Renderer, html: string | null): { component: HTMLElement; frame: HTMLIFrameElement } | null {
+  const component = htmlComponent(drawn, render, html, false, drawn.key);
   const frame = component?.querySelector("iframe");
   if (!component || !frame) return null;
-  frame.setAttribute("aria-label", title);
+  frame.setAttribute("aria-label", drawn.ref.title);
   return { component, frame };
 }
 
 function showHtml(drawn: Drawn, render: Renderer, html: string | null): void {
-  const { card, key, ref } = drawn;
+  const { card } = drawn;
   if (!card.isConnected) return;
   // A failed read must not pin the error frame across streamed redraws. Keep pending and loaded cards stable.
   if (!html) inlineVisualKeys.delete(card);
-  const made = cardFrame(render, key, ref.title, html);
+  const made = cardFrame(drawn, render, html);
   if (!made) return;
   // The outer frame starts empty. Reserve space on the card until a real ccb size arrives.
   made.frame.style.height = "0px";
@@ -205,8 +209,8 @@ const SWAP_OVERLAP = 100;
 
 /** A new document for a card on screen: drawn unseen behind the shown one, which stays until the new one has a size. */
 function swapDocument(drawn: Drawn, render: Renderer, html: string | null): void {
-  const { card, key, ref } = drawn;
-  const made = cardFrame(render, key, ref.title, html);
+  const { card } = drawn;
+  const made = cardFrame(drawn, render, html);
   if (!made) return;
   drawn.html = html;
   const { component } = made;

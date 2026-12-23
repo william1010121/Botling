@@ -57,8 +57,8 @@ const PARAMS = {
   file: () => ({ ...text, minLength: 1, maxLength: HTML_FILE_PATH_LIMIT, description: "Absolute local .html, .htm or .svg path in your working folder or artifacts." }),
   html: () => ({ ...text, minLength: 1, maxLength: HTML_INPUT_LIMIT }),
   title: () => ({ ...text, minLength: 1, maxLength: HTML_TITLE_LIMIT }),
-  data: () => ({ type: "array", minItems: 1, maxItems: HTML_DATA_FILES_LIMIT, description: "Text files the page reads by name.",
-    items: { type: "object", properties: { file: { ...text, description: "Absolute local path." }, name: { ...text, description: "Name in the page; default the file name." } }, required: ["file"], additionalProperties: false } }),
+  data: () => ({ type: "array", minItems: 1, maxItems: HTML_DATA_FILES_LIMIT, description: "Local files the page reads by name while it is shown.",
+    items: { type: "object", properties: { file: { ...text, description: "Absolute local path." }, name: { ...text, description: "Name in the page; default the file name." }, copy: { type: "boolean", description: "Keep the file as it is when html_render attaches it, instead of reading the original each time the card opens." } }, required: ["file"], additionalProperties: false } }),
   preview: () => ({ ...text, description: "The preview code html_preview returned in this turn." }),
   height: () => ({ type: "integer", description: "Reserve this many CSS pixels. Clamped to 80–2000. With preview the default is its contentHeight; otherwise use contentHeight from html_preview." }),
   name: () => text,
@@ -170,9 +170,10 @@ const htmlLayout = `The chat frame is as wide as the reply's text column (about 
 /** The same layout for a worker, which draws no chat card: its cards sit in a text column such as a ticket report's. */
 const htmlWorkerLayout = `A card is as wide as the text column it is placed in; html_preview previews at ${HTML_PREVIEW_WIDTH}px. ${htmlCardLayout}`;
 const htmlSource = "Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. " +
-  "Do not print file contents into the page: data takes local text files (log, JSON, CSV, diff…) and its script reads botling.text(name) or botling.json(name). " +
+  "Do not print file contents into the page: data names local files of any size, and its script reads them with await botling.text(name), botling.json(name) or botling.blob(name). " +
+  "The card reads the original file each time it opens and so shows it as it is then; a data entry with copy: true keeps it as it is instead, the copy taken at html_render. " +
   "A page saved in artifacts is a template: pass the same file with other data, keeping each name. " +
-  "The finished document, data included, may be 2 MiB; inline html 48 KiB. ";
+  "The page itself may be 2 MiB, data files aside; inline html 48 KiB. ";
 /**
  * html_preview per engine: one shared text plus how that engine gets the PNG (CS-18: each sentence only where it holds).
  * agy: ACP offloads the MCP image to a file (capabilities.ts `toolResultImages: false`). Codex: in exec code mode the
@@ -209,7 +210,7 @@ const htmlRenderForm: ToolForm = {
     'the `preview` code it returned: that attaches exactly the previewed document, so you do not write it again. ' +
     'Supply exactly one of preview, html (inline) or file (absolute local path). Use html or file when you have no code from this turn; ' +
     'relative CSS, JS and images under the file’s folder are embedded offline, and data (as in html_preview; a code already holds its data) ' +
-    'adds text files by path. The same saved page takes other data without being rewritten. ' +
+    'gives it files to read by name; copy: true takes the copy now. The same saved page takes other data without being rewritten. ' +
     'Place it with a standalone <render id="ID"/> line. Unreferenced charts appear above the reply. ' +
     'Reuse requestId only to retry the same attachment.',
   params: ["requestId", "preview", "html", "file", "data", "title", "height"], required: ["requestId", "title"],

@@ -18,6 +18,7 @@
 // botlingd may be another build than this agent (the installed app against the repo's build): a batch whose only fault
 // is a contract event body this build does not know is taken anyway (`tolerateBatch`), as the agent never reads those
 // bodies; refusing it ended the session and replayed the same batch from the same cursor forever.
+import { DATA_MANIFEST } from "../contract/html-render";
 import { z } from "zod";
 import type { BotSettingsView, BotView, ChatSnapshot, Command, MessageView, WaitingView } from "../contract";
 import type { ModelDiscovery } from "../contract/model-discovery";
@@ -295,7 +296,9 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     const answer = await this.read({ type: "chat.htmlRender", botId, messageId, renderId }) as { html: string | null; split?: unknown };
     // A document given in parts is far past a device's one frame: not fetched.
     if (answer.split !== undefined) return { tooLarge: true };
-    return typeof answer.html === "string" ? Buffer.from(answer.html, "base64").toString("utf8") : null;
+    const html = typeof answer.html === "string" ? Buffer.from(answer.html, "base64").toString("utf8") : null;
+    // Data files are read on this computer only: a device gets the same answer as for a document too big for it.
+    return html?.includes(DATA_MANIFEST) ? { tooLarge: true } : html;
   }
 
   /** botlingd's own `chat.read`: the bot's unread count goes to 0 (the same value again changes nothing). */
