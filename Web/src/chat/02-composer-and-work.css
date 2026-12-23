@@ -254,7 +254,7 @@ body.panel-mode #scroller, body.panel-mode #composer-slot { display: none; }
 .engine-badge.codex { border-color: var(--blue); color: var(--link); }
 .engine-badge.agy { border-color: var(--blue); color: var(--link); }
 #subagent-bar .resume-worker { flex-shrink: 0; }
-#subagent-bar .meta { flex: 1 1 auto; min-width: 0; text-align: right; font-size: 12px; color: var(--faint); line-height: 1.5; white-space: normal; }
+#subagent-bar .meta { flex: 1 1 auto; min-width: 0; text-align: right; font-size: 12px; color: var(--faint); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.watching #composer-slot, #composer-slot[hidden] { display: none; }
 
 /* Its conversation: what the bot sent it as compact boxes, its work one dense line per step. */
@@ -284,6 +284,17 @@ body.watching #messages { gap: 2px; justify-content: flex-start; max-width: 720p
 .sub-dots { padding: 6px 0 0; }
 /* Its words not delivered yet: what they wait for, in the header (instead of "Running") and under its work. */
 #subagent-bar .waiting-on { flex: 0 1 auto; min-width: 0; font-size: 12px; line-height: 1.5; color: var(--orange-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A grid whose middle column can go to nothing: the row never gets narrower than its clock and deadline. */
+#subagent-bar .waiting-on.parked { display: grid; grid-template-columns: auto minmax(0, max-content) auto; align-items: center; column-gap: 5px; min-width: min-content; overflow: visible; }
+#subagent-bar .parked-icon { display: inline-flex; }
+#subagent-bar .parked-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#subagent-bar .waiting-on.parked.broken { color: var(--error); }
+/* Narrow and waiting: the header takes a second line, so the worker's name stays readable and the deadline whole. */
+@media (max-width: 640px) {
+  #subagent-bar:has(.waiting-on.parked) { flex-wrap: wrap; row-gap: 6px; }
+  #subagent-bar:has(.waiting-on.parked) .title { flex: 10 1 0; min-width: 5em; max-width: max-content; }
+  #subagent-bar:has(.waiting-on.parked) .meta { flex: 1 1 0; }
+}
 .sub-waiting { padding: 6px 0 0; font-size: 13px; color: var(--orange-text); overflow-wrap: anywhere; }
 
 /* Pictures going with a component report. */

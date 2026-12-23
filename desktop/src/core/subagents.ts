@@ -71,6 +71,15 @@ export function exclusiveOutputTokens(records: SubagentRecord[]): ReadonlyMap<Su
   }));
 }
 
+export interface SubagentWait { routine: string; label: string; until: number; lastCheck?: number; broken?: boolean }
+
+/** A row's wait as the views show it. */
+export function waitView(subagent: SubagentRecord): { wait?: import("../contract").WorkerWaitView } {
+  const wait = subagent.wait;
+  if (subagent.status === "running" || !wait || typeof wait.label !== "string" || !Number.isFinite(wait.until)) return {};
+  return { wait: { label: wait.label.slice(0, 200), until: fromSwiftDate(wait.until), lastCheck: typeof wait.lastCheck === "number" ? fromSwiftDate(wait.lastCheck) : null, ...(wait.broken ? { broken: true } : {}) } };
+}
+
 export interface SubagentRecord {
   id: string;
   description: string;
@@ -95,6 +104,8 @@ export interface SubagentRecord {
   model?: string;
   execution?: SubagentExecution;
   runStartedAt?: number;
+  /** The app waits for its job (app_wait): the ledger's wait, with the routine's last check (Swift dates). */
+  wait?: SubagentWait;
   /** Running token-speed sums of its finished requests (token-speed.ts); absent: none timed. */
   speed?: SpeedTotals;
   /** The job its coordinator named it for (app_handoff's `group`). */
@@ -510,6 +521,7 @@ export class SubagentBook {
       prompt: rowPromptPreview(subagent.prompt),
       ...jobOf(subagent),
       ...(this.waitOf(subagent) ? { waitingOn: this.waitOf(subagent)! } : {}),
+      ...waitView(subagent),
     }));
   }
 

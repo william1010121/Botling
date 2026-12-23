@@ -45,10 +45,10 @@ describe("a Claude worker's run", () => {
     expect(r).toMatchObject({ accepted: true, run: 1 });
     const head = h.heads[0]!;
     expect(head.config).toMatchObject({ cwd: h.cwd, resume: false, model: "sonnet", persistSession: true });
-    expect(head.config.appMcp?.tools.map((tool: { name: string }) => tool.name)).toEqual(["app_notify_owner", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
+    expect(head.config.appMcp?.tools.map((tool: { name: string }) => tool.name)).toEqual(["app_notify_owner", "app_wait", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
     expect(head.config.sessionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(head.config.sessionId).not.toBe("coordinator");
-    expect(head.config.systemPrompt).toBe(composeClaudeWorker({ workingFolder: h.cwd }).text);
+    expect(head.config.systemPrompt).toBe(composeClaudeWorker({ waits: true, workingFolder: h.cwd }).text);
     expect(head.config.agentGuard).toContain("worker");
     expect(head.config.disallowedTools).toEqual(expect.arrayContaining(["WebSearch", "SendMessage", "TaskStop", "Monitor"]));
     expect(head.sent.map((m) => m.text)).toEqual(["Look up the API"]);
@@ -451,7 +451,10 @@ describe("agent definitions", () => {
     writeFileSync(join(h.cwd, ".claude", "agents", "reviewer.md"), "---\nname: reviewer\ndescription: Reviews code\nmodel: haiku\ntools: Read, Grep\n---\nYou review code carefully.\n");
     await h.workers.tool("app_handoff", { instructions: "Review", subagent_type: "reviewer" });
     expect(h.heads[0]!.config).toMatchObject({ model: "haiku", tools: ["Read", "Grep"] });
-    expect(h.heads[0]!.config.systemPrompt).toBe(composeClaudeWorker({ workingFolder: h.cwd, agentDefinition: "You review code carefully." }).text);
+    // No Bash, so no app_wait (it runs a shell command), in the tools or the prompt.
+    expect(h.heads[0]!.config.appMcp?.tools.map((tool: { name: string }) => tool.name)).not.toContain("app_wait");
+    expect(h.heads[0]!.config.systemPrompt).not.toContain("app_wait");
+    expect(h.heads[0]!.config.systemPrompt).toBe(composeClaudeWorker({ waits: false, workingFolder: h.cwd, agentDefinition: "You review code carefully." }).text);
     await h.workers.tool("app_handoff", { instructions: "Quick", subagent_type: "reviewer", model: "opus" });
     expect(h.heads[1]!.config.model).toBe("opus");
   });
@@ -509,7 +512,7 @@ describe("agent definitions", () => {
   it("runs a built-in type as a plain worker and refuses what it cannot reproduce", async () => {
     const h = harness();
     await h.workers.tool("app_handoff", { instructions: "Explore", subagent_type: "Explore" });
-    expect(h.heads[0]!.config.systemPrompt).toBe(composeClaudeWorker({ workingFolder: h.cwd }).text);
+    expect(h.heads[0]!.config.systemPrompt).toBe(composeClaudeWorker({ waits: true, workingFolder: h.cwd }).text);
     await expect(h.workers.tool("app_handoff", { instructions: "x", subagent_type: "missing-agent" })).rejects.toThrow("No agent definition");
     mkdirSync(join(h.cwd, ".claude", "agents"), { recursive: true });
     writeFileSync(join(h.cwd, ".claude", "agents", "hooked.md"), "---\nname: hooked\nhooks: something\n---\nBody\n");

@@ -3,6 +3,7 @@
 // this Mac and the account quotas (DispatchSummary). Lower half: how many workers ran at once today (chart 2) above the
 // workers' time lanes on the same time axis (chart 1), and today's results (chart 3). A lane opens its worker. The timeline
 // zooms (ZoomTimeline) on both the project's tab and the main bot's.
+import { railWaitDetail } from "./rail-workers";
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import type { BotView, SubagentRowView } from "../contract";
@@ -131,7 +132,8 @@ function FailedList({ client, lanes, zh, open, close }: { client: Client; lanes:
 function Tip({ lane, now, zh }: { lane: Lane; now: number; zh: boolean }) {
   const { row } = lane;
   const running = row.status === "running";
-  const wait = running ? row.waitingOn?.title || (row.waitingForNetwork ? (zh ? "等待網路" : "Waiting for network") : "") : "";
+  const wait = running ? row.waitingOn?.title || (row.waitingForNetwork ? (zh ? "等待網路" : "Waiting for network") : "")
+    : row.wait ? `${row.wait.label} · ${railWaitDetail(row.wait, now, zh ? "zh-Hant" : "en")}` : "";
   const facts = [lane.engine && engineNames[lane.engine], row.workerModel, row.pick?.effort,
     `${clock(lane.from)}–${running ? (zh ? "現在" : "now") : clock(lane.to)}（${minutes((running ? now : lane.to) - lane.from, zh)}）`].filter(Boolean).join(" · ");
   return <span className="dispatch-tip" role="tooltip">

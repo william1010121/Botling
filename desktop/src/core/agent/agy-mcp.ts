@@ -129,6 +129,7 @@ export class AgyMcpBridge {
     private onToolEvent?: (item: StreamItem) => void, extraRoots: string[] = [], private notify?: (args: Args) => unknown,
     private browser?: (name: BotToolName, args: Args) => Promise<unknown>, private routines?: (args: Args) => unknown,
     appToolOptions: AppToolOptions = {}, extraTools: readonly TabMcpTool[] = [], isWorker = false, commandWaitMs?: number,
+    private wait?: (args: Args) => Promise<unknown>,
   ) {
     // Already resolved by the caller (agyCommandWaitMs); a bad value keeps the plain wait, and it never exceeds it.
     this.commandWaitMs = typeof commandWaitMs === 'number' && Number.isFinite(commandWaitMs) && commandWaitMs > 0
@@ -138,7 +139,7 @@ export class AgyMcpBridge {
     // Worker transport is deliberately unavailable until live isolation/recovery validation.
     const baseTools = delegate && agyWorkerRuntimeEnabled()
       ? appTools('agy', appToolOptions)
-      : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy')] : AGY_LOCAL_TOOLS;
+      : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy').filter(tool => wait || tool.name !== 'app_wait')] : AGY_LOCAL_TOOLS;
     // Direct mode (no app workers): the chart tools and app_archive_search, answered by the bot like the others.
     const directVisualTool = !isWorker && browser && baseTools === AGY_LOCAL_TOOLS
       ? AGY_APP_TOOLS.filter(tool => isHtmlVisualTool(tool.name) || tool.name === ARCHIVE_SEARCH_TOOL) : [];
@@ -318,6 +319,13 @@ export class AgyMcpBridge {
     if (name === 'app_notify_owner') {
       if (!this.notify) throw new Error('Only an app-managed worker can use app_notify_owner.');
       return this.notify(args);
+    }
+    if (name === 'app_wait') {
+      if (!this.wait) throw new Error('Only an app-managed worker can use app_wait.');
+      // Its check is a command the app will run: the same approval as run_command (a grant, or a turn with full permission).
+      if (grants.length) { grants.shift(); this.grants.set(key,grants); }
+      else if (!(this.fullTurn && this.fullPermissionActive()) && (!(await this.requestApproval(name,args)) || this.stopped)) throw new Error('The user did not approve the check command. Nothing is waiting.');
+      return this.wait(args);
     }
     if (AGY_AUTO_ALLOWED_TOOLS.has(name)) {
       if(!agyWorkerRuntimeEnabled() || !this.delegate)throw new Error('Workers unavailable.');

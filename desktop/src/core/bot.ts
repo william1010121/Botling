@@ -468,6 +468,16 @@ export class Bot {
 
   onWorkerOutput(item: HeadItem) { this.workers.onWorkerOutput(item); }
 
+  // Worker waits (app_wait): the workers side and the routines side reach each other through here.
+  createWorkerWait(...args: Parameters<BotRoutines["createWorkerWait"]>) { return this.routines.createWorkerWait(...args); }
+  cancelWorkerWait(routine: string) { this.routines.cancelWorkerWait(routine); }
+  waitingWorker(...args: Parameters<BotWorkers["waitingWorker"]>) { return this.workers.waitingWorker(...args); }
+  waitingWorkers() { return this.workers.waitingWorkers(); }
+  waitingTask(...args: Parameters<BotWorkers["waitingTask"]>) { return this.workers.waitingTask(...args); }
+  wakeWorker(...args: Parameters<BotWorkers["wakeWorker"]>) { return this.workers.wakeWorker(...args); }
+  endWorkerWait(...args: Parameters<BotWorkers["endWorkerWait"]>) { return this.workers.endWorkerWait(...args); }
+  workerWaitChecked(...args: Parameters<BotWorkers["workerWaitChecked"]>) { this.workers.workerWaitChecked(...args); }
+
   private projectWorker(record: WorkerLedgerRecord, atStart?: boolean) { this.workers.projectWorker(record, atStart); }
 
   get workerHost(): WorkerHost | null { return this.workers.workerHost; }

@@ -607,7 +607,7 @@ describe("Codex head: app-managed workers", () => {
     const workerStart = handed.params("thread/start");
     expect(workerStart).toMatchObject({ cwd: "/tmp/bot", approvalPolicy: "on-request", sandbox: "workspace-write", developerInstructions: expect.stringContaining("You are a worker."), model: "gpt-worker", config: { "features.multi_agent": false, "agents.enabled": false } });
     // A worker thread's dynamic tools: a note to its owner, the browser, the Note's read tools and html_preview.
-    expect(workerStart.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_notify_owner", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
+    expect(workerStart.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_notify_owner", "app_wait", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
     expect(session.workerRecords).toMatchObject([{ id: task, name: "Parser", run: 1, wasActive: true, reportPending: false }]);
     // The same request again (a retry) gets the same receipt and starts nothing.
     expect(new Out(session.receive(JSON.stringify({ method: "item/tool/call", id: serverId, params: { threadId: COORD, turnId: "t1", callId: `call-${serverId}`, tool: "app_handoff", arguments: { instructions: "Build the parser\nwith tests", name: "Parser" } } }))).writes[0]).toEqual(handed.writes[0]);
@@ -1114,4 +1114,36 @@ it.each([
   const turn = started.writes.find(w => w.method === "turn/start");
   const active = new Out(session.receive(JSON.stringify({ id: turn.id, result: { turn: { id: "worker-turn" } } })));
   expect(active.of("subagentRuntime")).toMatchObject([{ id: accepted.task_id, runtime: { reasoningEffort: expectedEffort } }]);
+});
+
+// Codex calls its dynamic tools without asking: the app asks, unless the thread runs unsandboxed and unasked anyway.
+describe("Codex head: app_wait asks", () => {
+  const wait = { label: "job", command: "cat state.txt" };
+  const call = (threadId: string, turnId: string) => JSON.stringify({ method: "item/tool/call", id: ++serverId, params: { threadId, turnId, callId: `call-${serverId}`, tool: "app_wait", arguments: wait } });
+
+  it.each([{ bypass: false }, { bypass: true }])("a worker thread of the coordinator (%j)", async ({ bypass }) => {
+    const session = new CodexSession(config({ bypassPermissions: bypass, asyncOutput: () => {} }));
+    ready(session);
+    session.send("Build it");
+    session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+    session.receive(toolCall("app_handoff", { instructions: "Train", name: "Trainer" }));
+    replay(session, [note("turn/completed", { threadId: COORD, turn: { id: "t1", status: "completed" } })]);
+    session.receive(JSON.stringify({ id: 4, result: { thread: { id: "w1" } } }));
+    session.receive(JSON.stringify({ id: 5, result: { turn: { id: "wt1" } } }));
+    const registered = vi.spyOn(session.core, "registerWait").mockResolvedValue({ waiting: true, label: "job", until: "", message: "" });
+    session.receive(call("w1", "wt1"));
+    expect(registered).toHaveBeenCalledWith(expect.any(String), wait, { ask: !bypass });
+    await session.core.close();
+  });
+
+  it.each([{ bypass: false }, { bypass: true }])("a standalone worker (%j)", async ({ bypass }) => {
+    const workerWait = vi.fn(async () => ({}));
+    const session = new CodexSession(config({ bypassPermissions: bypass, asyncOutput: () => {}, workerNotify: () => ({}), workerWait }));
+    ready(session);
+    session.send("Train");
+    session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+    session.receive(call(COORD, "t1"));
+    expect(workerWait).toHaveBeenCalledWith(wait, !bypass);
+    await session.core.close();
+  });
 });

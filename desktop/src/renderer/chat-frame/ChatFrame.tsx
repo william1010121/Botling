@@ -574,6 +574,12 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
             .catch(onError).finally(() => resuming.delete(shown.id));
           return;
         }
+        case "stopWorkerWait": {
+          const shown = store.getView().subagent;
+          if (!chat || !shown || shown.id !== action.id || !shown.wait || !paced(`stopWait:${shown.id}`)) return;
+          void client.request({ type: "agent.stop", botId: chat.botId, subagentId: shown.id }).catch(onError);
+          return;
+        }
         // Files for the next message: main's picker, a pasted or dropped file the page read, taking one out.
         case "pickFiles":
           if (chat) void client.request({ type: "files.pick", botId: typeof action.botID === "string" ? action.botID : chat.botId }).then(() => composerReply(true)).catch(composerFailure);

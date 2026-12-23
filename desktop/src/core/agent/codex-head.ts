@@ -139,6 +139,8 @@ export interface CodexHeadConfig extends ManagedInventory {
   instructions: string;
   workerInstructions: string | null;
   workerNotify?: (args: Record<string, unknown>) => unknown;
+  /** A standalone Codex worker's app_wait. */
+  workerWait?: (args: Record<string, unknown>, ask?: boolean) => Promise<unknown>;
   workerInstructionsFor?: () => string;
   model?: string | null;
   workerModel?: string | null;
@@ -213,6 +215,7 @@ export class CodexHead implements HeadAdapter {
       extraTools: config.extraTools,
       model: config.model ?? null, workerModel: config.workerModel ?? null, effort: config.effort ?? null,
       workerNotify: config.workerNotify,
+      workerWait: config.workerWait,
       asyncOutput: outputs => this.perform(outputs),
       workerEffort: config.workerEffort ?? null, workerFast: config.workerFast ?? null,
       restartWorkers: config.restartWorkers, restartRecovery: config.restartRecovery, strictResume:config.strictResume, restartTurn:config.restartTurn,
@@ -469,7 +472,7 @@ export class CodexHead implements HeadAdapter {
   readonly steersRunning = true;
   listWorkers(): WorkerInfo[] { return this.workerHost.listWorkers(); }
   sendToWorker(id: string, text: string): WorkerSendResult { return this.workerHost.sendToWorker(id, text) as WorkerSendResult; }
-  stopWorker(id: string): Promise<boolean> { return this.workerHost.stopWorker(id); }
+  stopWorker(id: string, waitNote?: string): Promise<boolean> { return this.workerHost.stopWorker(id, waitNote); }
   setWorkerOwner(id: string, owner: WorkerOwner | null): WorkerOwnerResult { return this.workerHost.setWorkerOwner(id, owner); }
 
   /** The sub-bot hand-off's wrap-up request to one worker at work (false: it is not at work, nothing was sent). */
@@ -508,8 +511,12 @@ export function codexWorkerHost(session: CodexSession, perform: (out: CodexOutpu
       perform(out);
       return result;
     },
-    async stopWorker(id) {
-      if (!session.runningWorkers.includes(id)) return false;
+    async stopWorker(id, waitNote) {
+      if (waitNote !== undefined || !session.runningWorkers.includes(id)) {
+        const { ended, out } = await session.endWorkerWait(id, waitNote);
+        perform(out);
+        return ended;
+      }
       perform(session.cancelWorkers(new Set([id])));
       return true;
     },

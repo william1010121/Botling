@@ -454,6 +454,7 @@ export function subagentState(bot: BotView, subagent: SubagentView): { state: Ch
       startedAt: new Date(subagent.startedAt).getTime(), endedAt: subagent.endedAt ? new Date(subagent.endedAt).getTime() : null,
       ...(waiting ? { waitingOn: waiting } : {}),
       resumeRun: subagent.resumeRun ?? null,
+      ...(subagent.wait ? { wait: subagent.wait } : {}),
       // R16: a worker on a satellite: the header's host badge, offline / gone (its transcript is drawn like a local one's).
       ...(subagent.satellite ? { satellite: subagent.satellite } : {}),
     },

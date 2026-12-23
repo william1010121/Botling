@@ -5,6 +5,7 @@
 import type { HeadItem } from "../agent/codex";
 import type { Engine } from "../heads";
 import type { RunStatus } from "./classify";
+import { WORKER_COLD_LEAD, WORKER_COLD_SENTENCE } from "../prompt-arch/notes";
 
 /** How a coordinator settles a report: "none" (taken = done with it: Claude), "checkpoint" (it must decide: Codex, Antigravity). */
 export type AckPolicy = "none" | "checkpoint";
@@ -45,8 +46,16 @@ export function ownedWorkerReport(w: { id: string; run: number; engine: Engine; 
 }
 
 /** The <app_task_result> message (Claude and Antigravity coordinators). */
+/** The tail after a report. A cold wait's note asks for a fresh worker, so the offer to continue this one is left out. */
+function reportTail(text: string, ack: AckPolicy): string {
+  const tail = REPORT_TAIL[ack];
+  if (!text.startsWith(WORKER_COLD_LEAD) || !text.includes(WORKER_COLD_SENTENCE)) return tail;
+  return tail.replace("To continue this worker, use app_send_message with its task_id; to stop it, app_cancel_task.", "")
+    .replace(" or same-task app_send_message", "").trimEnd();
+}
+
 export function reportTag(r: WorkerReport, ack: AckPolicy): string {
-  return workerReportText({ id: r.id, run: r.run, engine: r.engine, status: wireStatus(r.status), report: r.text, ...(r.host ? { host: r.host } : {}) }, REPORT_TAIL[ack]);
+  return workerReportText({ id: r.id, run: r.run, engine: r.engine, status: wireStatus(r.status), report: r.text, ...(r.host ? { host: r.host } : {}) }, reportTail(r.text, ack));
 }
 
 /** The JSON tool output (Codex coordinator's `app_task_result`), from the same WorkerReport. */

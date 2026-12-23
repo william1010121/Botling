@@ -580,7 +580,8 @@ export class ScheduledRoutineStore {
       const job = jobs.find((candidate) => candidate.id === id);
       if (!job || job.state !== "claimed") return;
       job.dispatchedAt = toSwiftDate(now);
-      job.state = job.kind === "once" || job.wait?.outcome ? "fired" : "pending";
+      // A worker's own wait also ends when its check kept breaking: that worker is resumed and waits anew.
+      job.state = job.kind === "once" || job.wait?.outcome || (job.wait?.resume && job.wait.told) ? "fired" : "pending";
     });
   }
 
@@ -602,6 +603,22 @@ export class ScheduledRoutineStore {
       if (!job || occurrence === null) return null;
       job.lastClaim = toSwiftDate(occurrence);
       return { ...job };
+    });
+  }
+
+  /** Marks a wait just created as a worker's own (app_wait): never from a tool's arguments. */
+  resumeWorker(id: string, folder: string) {
+    this.transaction((jobs) => {
+      const job = jobs.find((candidate) => candidate.id === id);
+      if (job?.wait) job.wait = { ...job.wait, resume: true, folder };
+    });
+  }
+
+  /** A claimed wake that could not be handed over just now (its worker was busy): due again. */
+  unclaim(id: string) {
+    this.transaction((jobs) => {
+      const job = jobs.find((candidate) => candidate.id === id);
+      if (job?.wait && job.state === "claimed") { job.state = "pending"; job.wait = { ...job.wait, outcome: undefined, told: false }; }
     });
   }
 

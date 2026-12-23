@@ -342,6 +342,8 @@ export interface SubagentHeaderView {
   waitingOn?: SubagentWaitingOn | null;
   /** An app-managed worker's interrupted run with a saved conversation (the core's word): a Resume icon asks for exactly it. */
   resumeRun?: number | null;
+  /** app_wait: its run ended and the app waits on its job; times in ms. */
+  wait?: { label: string; until: number; lastCheck: number | null; broken?: boolean } | null;
   /** R16: a worker on a satellite: the header's host badge; offline adds a status line, never clearing what is shown. */
   satellite?: SatelliteHost | null;
 }
@@ -491,6 +493,7 @@ export type Action =
   | { type: "closeSubagent" }
   /** The watched worker's Resume: continue that interrupted run in its saved conversation. */
   | { type: "resumeWorker"; id: string; run: number }
+  | { type: "stopWorkerWait"; id: string }
   | { type: "feedback"; messageID: string; text: string; images: { name: string; base64: string }[] }
   /** 「這張不好」 on a chat chart (html_render card): the bot redraws it, a copy goes to the chart case library (`chat.badChart`). */
   | { type: "badChart"; messageID: string; renderID: string; text: string }

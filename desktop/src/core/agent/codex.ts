@@ -191,6 +191,7 @@ export class CodexSession implements CoordinatorPort {
   wrapUpWorker(task: string, text: string): CodexOutput[] { return this.turns.wrapUpWorker(task, text); }
   requests(method: string, params: any): CodexOutput[] { return this.turns.requests(method, params); }
   cancelWorkers(ids?: Set<string>): CodexOutput[] { return this.turns.cancelWorkers(ids); }
+  endWorkerWait(task: string, waitNote?: string) { return this.turns.endWorkerWait(task, waitNote); }
   exited(reason: string): CodexOutput[] { return this.turns.exited(reason); }
   completed(item: any): HeadItem[] { return this.turns.completed(item); }
 
