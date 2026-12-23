@@ -1,7 +1,7 @@
 // The last answer of a read, kept in memory per client: a view that opens again draws it at once and asks again behind it.
 // Kept content is for looking only until `fresh` (this view has its own answer); a change drops it, and a read sent before
 // a change never takes that change's place. Not a cache framework: no expiry, no sharing of requests.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createElement, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Client } from "./client";
 
 interface Kept { value: unknown; changes: number }
@@ -19,6 +19,8 @@ export interface LastAnswer<T> {
   view: T | null;
   /** This view was answered since it opened: what it shows may be acted on. */
   fresh: boolean;
+  /** The last read of this view failed. */
+  failed: boolean;
   /** A read has answered or failed (or there is something to show). */
   settled: boolean;
   /** Asks again; the content stays meanwhile, and on a failure. */
@@ -33,9 +35,11 @@ export function useLastAnswer<T>(client: Client, key: string, ask: () => unknown
   options: { enabled?: boolean; again?: unknown; onError?: (failure: unknown, shown: boolean) => void } = {}): LastAnswer<T> {
   const { enabled = true, again } = options;
   const [state, setState] = useState<{ key: string; view: T | null; fresh: boolean; failed: boolean } | null>(null);
-  const latest = useRef({ key, ask, accept, onError: options.onError });
-  latest.current = { key, ask, accept, onError: options.onError };
   const own = state?.key === key ? state : null;
+  const latest = useRef({ key, ask, accept, onError: options.onError, fresh: false });
+  latest.current = { key, ask, accept, onError: options.onError, fresh: !!own?.fresh };
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const stored = slot(client, key).value;
   const view = own?.view ?? (stored === undefined ? null : stored as T);
 
@@ -55,12 +59,15 @@ export function useLastAnswer<T>(client: Client, key: string, ask: () => unknown
     // What is on screen stays there while the change is on its way.
     setState((now) => now?.key === key && now.view !== null ? now : { key, view: shown, fresh: false, failed: false });
   }, [client, key]);
-  const refresh = useCallback((): Promise<void> => {
+  const refresh = useCallback(function read(): Promise<void> {
     const kept = slot(client, key);
     const sent = kept.changes;
     const old = () => kept.changes !== sent || latest.current.key !== key;
+    // Another view's change made this read too old, and this view has no answer of its own yet: asked again, or it
+    // would stay locked until it is opened again.
+    const again = () => mounted.current && latest.current.key === key && !latest.current.fresh ? read() : undefined;
     const fail = (failure: unknown) => {
-      if (old()) return;
+      if (old()) return again();
       const shown = kept.value !== undefined;
       setState((now) => ({ key, view: now?.key === key ? now.view : shown ? kept.value as T : null, fresh: now?.key === key && now.fresh, failed: true }));
       latest.current.onError?.(failure, shown);
@@ -68,12 +75,31 @@ export function useLastAnswer<T>(client: Client, key: string, ask: () => unknown
     let answer: unknown;
     try { answer = latest.current.ask(); } catch (failure) { answer = Promise.reject(failure); }
     return Promise.resolve(answer).then((value) => {
-      if (old()) return;
+      if (old()) return again();
       if (!latest.current.accept(value)) return fail(null);
       kept.value = value;
       setState({ key, view: value, fresh: true, failed: false });
     }, fail);
   }, [client, key]);
   useEffect(() => { if (enabled) void refresh(); }, [refresh, enabled, again]);
-  return { view, fresh: !!own?.fresh, settled: view !== null || !!own?.failed, refresh, take, drop };
+  return { view, fresh: !!own?.fresh, failed: !!own?.failed, settled: view !== null || !!own?.failed, refresh, take, drop };
+}
+
+/** How long kept controls look as usual before a missing answer shows. */
+export const KEPT_LATE_MS = 400;
+
+/**
+ * Around controls drawn from kept content. Until `fresh` they take no press: unseen at first (`inert`, so an answer that
+ * comes at once changes nothing on screen), looking off once it is late or has failed (`disabled`). Their handlers
+ * check `fresh` too.
+ */
+export function Kept({ fresh, failed = false, children }: { fresh: boolean; failed?: boolean; children?: ReactNode }) {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (fresh) return;
+    const timer = setTimeout(() => setLate(true), KEPT_LATE_MS);
+    return () => { clearTimeout(timer); setLate(false); };
+  }, [fresh]);
+  const off = !fresh && (late || failed);
+  return createElement("fieldset", { className: "kept-view", inert: !fresh && !off, disabled: off }, children);
 }

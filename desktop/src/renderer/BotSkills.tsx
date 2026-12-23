@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import type { SkillsView } from "../contract";
 import type { Client } from "./client";
 import { Group, Row, why } from "./settings-controls";
-import { useLastAnswer, type LastAnswer } from "./last-answer";
+import { Kept, useLastAnswer, type LastAnswer } from "./last-answer";
 import { botChoices, groupSkills, isSkillsView } from "./skills-model";
 import { skillsWords } from "./skills-text";
 
@@ -32,7 +32,7 @@ export function BotSkills({ client, botId, lang, onProblem, onOpenSkills, answer
   const choices = botChoices(view, me.special);
   const shared = view.skills.filter((skill) => skill.source === "common" && skill.pending !== "remove").map((skill) => skill.name);
   const give = async (skill: string, on: boolean) => {
-    if (inFlight.current) return;
+    if (!answer.fresh || inFlight.current) return;
     inFlight.current = true; setBusy(true); onProblem(null);
     answer.drop();
     try { if (!answer.take(await client.request({ type: "skills.setBot", botId, skill, on }))) await answer.refresh(); }
@@ -54,8 +54,10 @@ export function BotSkills({ client, botId, lang, onProblem, onOpenSkills, answer
             <Row key={skill.name} className={special.has(skill.name) ? "own" : undefined}
               label={<>{skill.name}{skill.missing && <span className="settings-tag">{words.missing}</span>}</>}
               hint={skill.missing ? undefined : <>{skill.description && <div>{skill.description}</div>}<div>{skill.where}</div></>}>
-              <input type="checkbox" role="switch" aria-label={words.botToggle(skill.name)} checked={special.has(skill.name)}
-                disabled={!answer.fresh || busy || (!special.has(skill.name) && full)} onChange={(event) => void give(skill.name, event.target.checked)} />
+              <Kept fresh={answer.fresh} failed={answer.failed}>
+                <input type="checkbox" role="switch" aria-label={words.botToggle(skill.name)} checked={special.has(skill.name)}
+                  disabled={busy || (!special.has(skill.name) && full)} onChange={(event) => void give(skill.name, event.target.checked)} />
+              </Kept>
             </Row>
           ))}
         </Group>

@@ -10,7 +10,7 @@ import { ModelPicker, useModelDiscovery } from "./ModelPicker";
 import { BotSkills, useSkillsView } from "./BotSkills";
 import { ENGINE_ICONS } from "../../../Web/src/engine-icons";
 import { BotExternalMcp, useExternalMcp } from "./BotExternalMcp";
-import { useLastAnswer } from "./last-answer";
+import { Kept, useLastAnswer } from "./last-answer";
 import { AlwaysAllowed } from "./AlwaysAllowed";
 import { Group, Row, SelectSetting, Toggle, claudeCustom, effortChoices, effortInModel, modelEfforts, why } from "./settings-controls";
 import { botSettingsWords } from "./bot-settings-text";
@@ -50,14 +50,17 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
   const externalMcp = useExternalMcp(client, bot.id, engines.includes("claude"), onProblem);
   useEffect(() => { if (!appSettings) void client.request({ type: "settings.get" }).then(setFetched, () => {}); }, [client, appSettings]);
   const changed = (request: Promise<unknown>) => {
-    void request.then(answer.take, (failure) => { onProblem(why(failure)); void answer.refresh(); });
+    void request.then((next) => { if (!answer.take(next)) void answer.refresh(); }, (failure) => { onProblem(why(failure)); void answer.refresh(); });
   };
   const configure = (change: ConfigureChange) => {
+    // Nothing is changed from a view this opening has not read (`Kept` holds the presses; this holds the rest).
+    if (!answer.fresh) return;
     onProblem(null);
     answer.drop();
     changed(client.request({ type: "bot.configure", botId: bot.id, ...change }));
   };
   const setHeads = (next: EngineId[]) => {
+    if (!answer.fresh) return;
     onProblem(null);
     answer.drop();
     changed(client.request({ type: "heads.set", botId: bot.id, engines: next }).then(() => client.request({ type: "bot.settings", botId: bot.id })));
@@ -116,7 +119,7 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
 
   return (
     <>
-      <fieldset className="kept-view" disabled={!answer.fresh}>
+      <Kept fresh={answer.fresh} failed={answer.failed}>
       <Group title={words.engines} note={words.enginesHelp}>
         {(["claude", "codex", "agy"] as const).map((engine) => {
           const on = view.engines.includes(engine);
@@ -195,7 +198,7 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
           </Group>
         );
       })}
-      </fieldset>
+      </Kept>
       <AlwaysAllowed client={client} botId={bot.id} phase={bot.phase} lang={lang ?? null} />
       {view.engines.includes("claude") && <BotSkills client={client} botId={bot.id} lang={lang ?? null} onProblem={onProblem} onOpenSkills={onOpenSkills} answer={skills} />}
       {view.engines.includes("claude") && skills.settled && <BotExternalMcp client={client} botId={bot.id} lang={lang ?? null} onProblem={onProblem} answer={externalMcp} />}

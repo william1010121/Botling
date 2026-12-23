@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SkillsView } from "../contract";
 import type { Client } from "./client";
 import { Group, Row, Segmented, why } from "./settings-controls";
-import { useLastAnswer } from "./last-answer";
+import { Kept, useLastAnswer } from "./last-answer";
 import { SkillsLibrary } from "./SkillsLibrary";
 import { canShare, groupSkills, isSkillsView, pendingCounts, runningNames, sharedOn } from "./skills-model";
 import { skillsWords } from "./skills-text";
@@ -28,7 +28,6 @@ export function SkillsSettings({ client, lang }: { client: Client; lang: string 
   // The last view is drawn at once; its switches and buttons wait for this opening's own answer.
   const answer = useLastAnswer(client, "skills.view", () => client.request({ type: "skills.view" }), isSkillsView, { onError: () => setFailed(words.unavailable) });
   const { view, refresh } = answer;
-  const locked = busy || !answer.fresh;
   const waiting = view ? pendingCounts(view).any : false;
   // Edits wait for the bots and apply by themselves: look again while some are pending.
   useEffect(() => {
@@ -39,7 +38,7 @@ export function SkillsSettings({ client, lang }: { client: Client; lang: string 
   useEffect(() => { if (!waiting) setConfirming(false); }, [waiting]);
 
   const run = async (action: () => Promise<SkillsView>) => {
-    if (inFlight.current) return;
+    if (!answer.fresh || inFlight.current) return;
     inFlight.current = true; setBusy(true); setFailed(null);
     answer.drop();
     try { if (!answer.take(await action())) { setFailed(words.unavailable); void refresh(); } }
@@ -67,13 +66,15 @@ export function SkillsSettings({ client, lang }: { client: Client; lang: string 
               {view.pending.whenIdle && <div className="settings-hint" role="status">{words.waitingIdle}</div>}
             </div>
             <div className="settings-control">
+              <Kept fresh={answer.fresh} failed={answer.failed}>
               {confirming
-                ? <><button type="button" disabled={locked} onClick={() => void apply("now").then(() => setConfirming(false))}>{busy ? words.applying : words.applyConfirm}</button> <button type="button" disabled={busy} onClick={() => setConfirming(false)}>{words.back}</button></>
+                ? <><button type="button" disabled={busy} onClick={() => void apply("now").then(() => setConfirming(false))}>{busy ? words.applying : words.applyConfirm}</button> <button type="button" disabled={busy} onClick={() => setConfirming(false)}>{words.back}</button></>
                 : <>
-                    <button type="button" disabled={locked} onClick={() => (view.running.length > 0 ? setConfirming(true) : void apply("now"))}>{words.applyNow}</button>{" "}
-                    {!view.pending.whenIdle && view.running.length > 0 && <><button type="button" disabled={locked} onClick={() => void apply("whenIdle")}>{words.applyWhenIdle}</button>{" "}</>}
-                    <button type="button" disabled={locked} onClick={() => void apply("cancel")}>{words.applyCancel}</button>
+                    <button type="button" disabled={busy} onClick={() => (view.running.length > 0 ? setConfirming(true) : void apply("now"))}>{words.applyNow}</button>{" "}
+                    {!view.pending.whenIdle && view.running.length > 0 && <><button type="button" disabled={busy} onClick={() => void apply("whenIdle")}>{words.applyWhenIdle}</button>{" "}</>}
+                    <button type="button" disabled={busy} onClick={() => void apply("cancel")}>{words.applyCancel}</button>
                   </>}
+              </Kept>
             </div>
           </div>
         </Group>
@@ -88,11 +89,11 @@ export function SkillsSettings({ client, lang }: { client: Client; lang: string 
             <Row key={skill.name} className={skill.pending ? "own" : undefined}
               label={<>{skill.name}{skill.source === "plugin" && <span className="settings-tag">{words.pluginTag}</span>}{skill.pending && <span className="settings-tag">{words.pendingTag}</span>}</>}
               hint={<>{skill.description && <div>{skill.description}</div>}<div>{skill.pending ? (skill.pending === "add" ? words.pendingAdd : words.pendingRemove) : skill.where}</div></>}>
-              {canShare(skill) && <>
-                {skill.pending && <><button type="button" className="settings-link" disabled={locked} onClick={() => void run(() => client.request({ type: "skills.common", skill: skill.name, op: "undo" }))}>{words.undo}</button>{" "}</>}
-                <input type="checkbox" role="switch" aria-label={words.sharedToggle(skill.name)} checked={sharedOn(skill)} disabled={locked}
+              {canShare(skill) && <Kept fresh={answer.fresh} failed={answer.failed}>
+                {skill.pending && <><button type="button" className="settings-link" disabled={busy} onClick={() => void run(() => client.request({ type: "skills.common", skill: skill.name, op: "undo" }))}>{words.undo}</button>{" "}</>}
+                <input type="checkbox" role="switch" aria-label={words.sharedToggle(skill.name)} checked={sharedOn(skill)} disabled={busy}
                   onChange={(event) => void run(() => client.request({ type: "skills.common", skill: skill.name, op: event.target.checked ? "add" : "remove" }))} />
-              </>}
+              </Kept>}
             </Row>
           ))}
         </Group>

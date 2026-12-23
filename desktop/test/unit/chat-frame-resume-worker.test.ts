@@ -33,9 +33,9 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-async function mount() {
+async function mount(rows: BotView["subagentRows"] = []) {
   const store = new WorkspaceStore(async (): Promise<ResultOf<"chat.snapshot">> => ({
-    epoch: "test", seq: 0, bots: [bot], imported: null, components: {},
+    epoch: "test", seq: 0, bots: [{ ...bot, subagentRows: rows }], imported: null, components: {},
     plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
     chat: { botId: bot.id, messages: [], running: null, live: [], runs: [], heads: null },
   }));
@@ -43,6 +43,7 @@ async function mount() {
   let respond: (message: unknown) => void = () => {};
   const sent: unknown[] = [];
   let answer: (() => void) | null = null;
+  const views: { cmd: unknown; reply: (subagent: SubagentView) => void }[] = [];
   const client = new Client({ protocol: PROTOCOL_VERSION, subscribe(fn) { respond = fn; return () => {}; },
     post(envelope) {
       const { id, cmd } = RequestEnvelope.parse(envelope);
@@ -50,6 +51,10 @@ async function mount() {
         sent.push(cmd);
         // Answered only when the test says so: a second press meanwhile is the double press.
         answer = () => respond({ v: PROTOCOL_VERSION, id, ok: true, result: { agentId: "a1", how: "newRun", run: 2 } });
+        return;
+      }
+      if (cmd.type === "subagent.view") {
+        views.push({ cmd, reply: (subagent) => respond({ v: PROTOCOL_VERSION, id, ok: true, result: { subagent } }) });
         return;
       }
       queueMicrotask(() => respond({ v: PROTOCOL_VERSION, id, ok: true, result: { specs: [] } }));
@@ -63,12 +68,13 @@ async function mount() {
   await act(async () => root.render(createElement(ChatFrame, { client, store, onError, onSent() {}, onAsk() {} })));
   const frame = host.querySelector("iframe")!.contentWindow!;
   vi.spyOn(frame, "postMessage").mockImplementation(() => {});
-  const press = (action: { id: string; run: number }) => act(async () => {
-    window.dispatchEvent(new MessageEvent("message", { source: frame, origin: CHAT_ORIGIN, data: { botling: "action", action: { type: "resumeWorker", ...action } } as FrameMessage }));
+  const page = (action: Record<string, unknown>) => act(async () => {
+    window.dispatchEvent(new MessageEvent("message", { source: frame, origin: CHAT_ORIGIN, data: { botling: "action", action } as unknown as FrameMessage }));
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
   });
+  const press = (action: { id: string; run: number }) => page({ type: "resumeWorker", ...action });
   const settle = () => act(async () => { answer?.(); for (let i = 0; i < 5; i += 1) await Promise.resolve(); });
-  return { store, sent, press, settle, onError, unmount: () => act(async () => root.unmount()) };
+  return { store, sent, views, page, press, settle, onError, unmount: () => act(async () => root.unmount()) };
 }
 
 it("sends the shown run's Resume once, and nothing for another worker, another run or a run at work", async () => {
@@ -90,6 +96,26 @@ it("sends the shown run's Resume once, and nothing for another worker, another r
     await act(async () => view.store.watch({ ...worker, resumeRun: null }));
     await view.press({ id: "task-1", run: 1 });
     expect(view.sent).toHaveLength(1);
+    expect(view.onError).not.toHaveBeenCalled();
+  } finally { await view.unmount(); }
+});
+
+it("opens a worker from the chat page at once, with no run to resume until the core answers", async () => {
+  const row = { id: "task-1", title: "Resume fixture", status: "stopped" as const, head: "agy" as const, startedAt: 0, endedAt: 1, unsettledAt: null, settled: false, prompt: "Original task" };
+  const view = await mount([row]);
+  try {
+    await view.page({ type: "openSubagent", id: "task-1" });
+    expect(view.views.map((one) => one.cmd)).toEqual([{ type: "subagent.view", botId: bot.id, subagentId: "task-1" }]);
+    expect(view.store.getView().subagent).toMatchObject({ id: "task-1", resumeRun: null });
+    await view.press({ id: "task-1", run: 1 });
+    expect(view.sent).toEqual([]);
+    await act(async () => { view.views[0]!.reply(worker); for (let i = 0; i < 5; i += 1) await Promise.resolve(); });
+    expect(view.store.getView().subagent).toEqual(worker);
+    // Left before the answer came: it stays left.
+    await view.page({ type: "openSubagent", id: "task-1" });
+    await view.page({ type: "closeSubagent" });
+    await act(async () => { view.views[1]!.reply(worker); for (let i = 0; i < 5; i += 1) await Promise.resolve(); });
+    expect(view.store.getView().subagent).toBeNull();
     expect(view.onError).not.toHaveBeenCalled();
   } finally { await view.unmount(); }
 });

@@ -170,6 +170,8 @@ export class WorkspaceStore {
    */
   async openWorker(botId: string, subagentId: string, ask: () => Promise<{ subagent: SubagentView }>): Promise<void> {
     const selected = this.selected === botId && this.view.chat?.botId === botId ? null : this.select(botId);
+    // The worker on screen is left too: kept as it is now, with what arrived since its answer.
+    this.keepShownWorker();
     const turn = ++this.turn;
     const current = () => turn === this.turn && this.view.chat?.botId === botId;
     let answered = false;
@@ -178,7 +180,8 @@ export class WorkspaceStore {
       const known = this.knownWorker(botId, subagentId);
       if (known) this.set({ ...this.view, subagent: known });
     };
-    if (selected) void selected.then(standIn);
+    // A refused chat switch is reported by the `await` below.
+    if (selected) void selected.then(standIn, () => {});
     else standIn();
     try {
       const { subagent } = await ask();
@@ -216,7 +219,7 @@ export class WorkspaceStore {
     const base: SubagentView = held ?? { id: subagentId, title: row!.title, owner: bot.name, status: row!.status, type: null, model: row!.workerModel ?? null,
       engine: row!.workerEngine ?? null, prompt: row!.prompt, steps: [], result: null, startedAt: "", endedAt: null };
     // The row is live; the kept words are only for reading.
-    const known: SubagentView = { ...base, resumeRun: null, execution: null, ...(row ? {
+    const known: SubagentView = { ...base, resumeRun: null, execution: null, waitingOn: null, wait: undefined, ...(row ? {
       title: row.title, status: row.status, startedAt: new Date(row.startedAt).toISOString(), endedAt: row.endedAt === null ? null : new Date(row.endedAt).toISOString(),
       waitingOn: row.waitingOn ?? null, wait: row.wait, host: row.host?.name ?? null, result: row.status === "running" ? null : base.result,
     } : {}) };

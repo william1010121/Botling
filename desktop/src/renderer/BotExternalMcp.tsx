@@ -1,7 +1,7 @@
 // Compact External MCP opt-in block in BotPanelSettings (Claude heads only).
 // Reuses existing settings-group/row/tag/link/switch classes (UI-02, L-030) and guards double-taps via ref (L-007).
 import { useEffect, useRef, useState } from "react";
-import { useLastAnswer, type LastAnswer } from "./last-answer";
+import { Kept, useLastAnswer, type LastAnswer } from "./last-answer";
 import type { ExternalMcpServerView, ExternalMcpView } from "../contract";
 import type { Client } from "./client";
 import { externalMcpWords } from "./external-mcp-text";
@@ -74,7 +74,7 @@ export function BotExternalMcp({
   };
 
   const setServer = async (server: ExternalMcpServerView, on: boolean) => {
-    if (inFlight.current) return;
+    if (!answer.fresh || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     onProblem(null);
@@ -155,24 +155,26 @@ export function BotExternalMcp({
               ) : undefined
             }
           >
-            {server.trustState === "changed" && server.configHash && !server.conflict && (
-              <button
-                type="button"
-                className="settings-link"
-                disabled={busy || !answer.fresh}
-                onClick={() => void setServer(server, true)}
-              >
-                {words.retrust}
-              </button>
-            )}
-            <input
-              type="checkbox"
-              role="switch"
-              aria-label={words.toggle(server.name, server.source)}
-              checked={server.enabled}
-              disabled={busy || !answer.fresh || Boolean(server.conflict) || (!server.enabled && (full || !server.configHash))}
-              onChange={(event) => void setServer(server, event.target.checked)}
-            />
+            <Kept fresh={answer.fresh} failed={answer.failed}>
+              {server.trustState === "changed" && server.configHash && !server.conflict && (
+                <button
+                  type="button"
+                  className="settings-link"
+                  disabled={busy}
+                  onClick={() => void setServer(server, true)}
+                >
+                  {words.retrust}
+                </button>
+              )}
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label={words.toggle(server.name, server.source)}
+                checked={server.enabled}
+                disabled={busy || Boolean(server.conflict) || (!server.enabled && (full || !server.configHash))}
+                onChange={(event) => void setServer(server, event.target.checked)}
+              />
+            </Kept>
           </Row>
         );
       })}

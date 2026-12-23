@@ -6,6 +6,7 @@ import { ShellOverlay } from "./ShellOverlay";
 // everywhere: a count on the Plugins entry, an orange group and row, and an Allow button at the top of its detail.
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import { isMaintainer, type BotView, type Command, type ComponentInfoView, type PluginStoreEntryView, type PluginStoreView, type PluginView, type PluginsView } from "../contract";
+import { Kept } from "./last-answer";
 import { permissionWords, StoreList, usePluginStore } from "./PluginStore";
 import { say } from "./shortcut-labels";
 import { Icon } from "./icons";
@@ -58,7 +59,7 @@ export function PluginsPanel({ client, plugins, bots, onPanel, onClose, onAsked,
   const [problem, setProblem] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [tab, setTab] = useState<PluginsTab>(initialTab);
-  const { store, setStore, fresh: storeFresh, failure: storeFailure, drop: dropStore } = usePluginStore(client, initialStore);
+  const { store, setStore, fresh: storeFresh, failed: storeFailed, failure: storeFailure, drop: dropStore } = usePluginStore(client, initialStore);
   const [picked, setPicked] = useState<string | null>(null);
   const [card, setCard] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -111,7 +112,7 @@ export function PluginsPanel({ client, plugins, bots, onPanel, onClose, onAsked,
 
   const update = (plugin: PluginView) => {
     // A ref, not state: two taps in one batch both see the old state (L-007).
-    if (updateRuns.current.has(plugin.name)) return;
+    if (!storeFresh || updateRuns.current.has(plugin.name)) return;
     updateRuns.current.add(plugin.name);
     setUpdating((names) => withName(names, plugin.name, true));
     setProblem(null);
@@ -158,7 +159,7 @@ export function PluginsPanel({ client, plugins, bots, onPanel, onClose, onAsked,
         <span className="plugins-summary">{w("plugins.summary", { n: list.length, on: list.filter((plugin) => plugin.enabled && !canInstall(plugin)).length })}</span>
       </div>
       {problem && <p className="plugins-problem plugins-page-problem" role="alert">{problem}</p>}
-      {tab === "explore" && <StoreList key="explore" client={client} store={store} setStore={setStore} fresh={storeFresh} drop={dropStore} lang={lang} onProblem={setProblem} {...(onShowMain ? { onShowCard: onShowMain } : {})} />}
+      {tab === "explore" && <StoreList key="explore" client={client} store={store} setStore={setStore} fresh={storeFresh} failed={storeFailed} drop={dropStore} lang={lang} onProblem={setProblem} {...(onShowMain ? { onShowCard: onShowMain } : {})} />}
       {tab === "deps" && <DepsTab client={client} plugins={plugins} lang={lang} />}
       {tab === "installed" && (
         <div className="plugins-split">
@@ -179,7 +180,7 @@ export function PluginsPanel({ client, plugins, bots, onPanel, onClose, onAsked,
                     {group.items.map((plugin) => (
                       <PluginRow key={plugin.name} plugin={plugin} lang={lang} catalog={catalog.get(plugin.name) ?? null} selected={selected?.name === plugin.name}
                         updating={updating.has(plugin.name) || catalog.get(plugin.name)?.status?.kind === "checking"} updated={updated.has(plugin.name)}
-                        onPick={() => setPicked(plugin.name)} onAllow={() => { setPicked(plugin.name); setCard(plugin.name); }} onUpdate={() => update(plugin)} stale={!storeFresh}
+                        onPick={() => setPicked(plugin.name)} onAllow={() => { setPicked(plugin.name); setCard(plugin.name); }} onUpdate={() => update(plugin)} fresh={storeFresh} failed={storeFailed}
                         onEnable={(enabled) => run(client.request({ type: "plugins.enable", name: plugin.name, enabled }))} />
                     ))}
                   </ul>
@@ -199,7 +200,7 @@ export function PluginsPanel({ client, plugins, bots, onPanel, onClose, onAsked,
               <PluginDetail key={selected.name} plugin={selected} lang={lang} catalog={catalog.get(selected.name) ?? null}
                 updating={updating.has(selected.name) || catalog.get(selected.name)?.status?.kind === "checking"} updated={updated.has(selected.name)}
                 busy={catalog.get(selected.name)?.status?.kind === "checking" || catalog.get(selected.name)?.status?.kind === "asking"}
-                onAllow={() => setCard(selected.name)} onUpdate={() => update(selected)} stale={!storeFresh}
+                onAllow={() => setCard(selected.name)} onUpdate={() => update(selected)} fresh={storeFresh} failed={storeFailed}
                 onRemove={() => run(client.request({ type: "plugins.remove", name: selected.name }))}
                 onEnable={(enabled) => run(client.request({ type: "plugins.enable", name: selected.name, enabled }))}
                 onSetting={(key, value) => run(client.request({ type: "plugins.setting", name: selected.name, key, value }))}
@@ -242,8 +243,9 @@ function AskMaintainer({ onSend, lang }: { onSend: (text: string) => void; lang:
 const letterOf = (title: string) => Array.from(title.trim())[0]?.toUpperCase() ?? "?";
 
 /** One line of the plugin list: pick it, Allow / Update it, switch it on or off. */
-function PluginRow({ plugin, lang, catalog, selected, updating, updated, stale, onPick, onAllow, onUpdate, onEnable }: {
-  stale: boolean;
+function PluginRow({ plugin, lang, catalog, selected, updating, updated, fresh, failed, onPick, onAllow, onUpdate, onEnable }: {
+  fresh: boolean;
+  failed: boolean;
   plugin: PluginView; lang: Lang | null; catalog: PluginStoreEntryView | null; selected: boolean; updating: boolean; updated: boolean;
   onPick: () => void; onAllow: () => void; onUpdate: () => void; onEnable: (enabled: boolean) => void;
 }) {
@@ -263,7 +265,7 @@ function PluginRow({ plugin, lang, catalog, selected, updating, updated, stale, 
         </span>
       </button>
       {needsAllow && <button type="button" className="plugin-allow-open" onClick={onAllow}>{w("plugins.allow")}</button>}
-      {!needsAllow && update && !updating && !updated && <button type="button" className="plugin-update" disabled={stale} onClick={onUpdate}>{w("plugins.updateShort")}</button>}
+      {!needsAllow && update && !updating && !updated && <Kept fresh={fresh} failed={failed}><button type="button" className="plugin-update" onClick={onUpdate}>{w("plugins.updateShort")}</button></Kept>}
       {updating && <span className="plugin-spinner" role="status" aria-label={w("plugins.updating")} />}
       {updated && !updating && <span className="plugin-updated">{w("plugins.updated")}</span>}
       {/* Not allowed yet, it does not run, whatever its on/off setting says: the switch shows off and waits for Allow. */}
@@ -347,8 +349,9 @@ const Section = ({ title, children }: { title: string; children: ReactNode }) =>
 );
 
 /** The chosen plugin: what to do first (Allow, Update), what it is, what it may do, its settings, commands and panels. */
-function PluginDetail({ plugin, lang, catalog, updating, updated, busy, stale, onAllow, onUpdate, onRemove, onEnable, onSetting, onSecret, onCommand, onPanel }: {
-  stale: boolean;
+function PluginDetail({ plugin, lang, catalog, updating, updated, busy, fresh, failed, onAllow, onUpdate, onRemove, onEnable, onSetting, onSecret, onCommand, onPanel }: {
+  fresh: boolean;
+  failed: boolean;
   plugin: PluginView;
   lang: Lang | null;
   /** The same plugin in the public catalog, if it is there. */
@@ -402,7 +405,7 @@ function PluginDetail({ plugin, lang, catalog, updating, updated, busy, stale, o
         <div className="plugin-update-box">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11" /><path d="M7 10l5 5 5-5" /><path d="M5 20h14" /></svg>
           <div className="plugin-update-text"><div className="plugin-update-title">{w("plugins.updateBox", { version: catalog.version })}</div><div>{w("plugins.updateBody")}</div></div>
-          <button type="button" className="plugin-update" disabled={busy || stale} onClick={onUpdate}>{w("plugins.update", { version: catalog.version })}</button>
+          <Kept fresh={fresh} failed={failed}><button type="button" className="plugin-update" disabled={busy} onClick={onUpdate}>{w("plugins.update", { version: catalog.version })}</button></Kept>
         </div>
       )}
       {updating && (
