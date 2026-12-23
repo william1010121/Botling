@@ -140,3 +140,52 @@ export function progressMemory(storage: Storage | undefined, botId: string, load
   }
   return { open, toggle };
 }
+
+/** The key prefix of the unsent drafts; the project's bot id follows. One value: ticket id ("" = a new ticket) → draft. */
+export const DRAFTS_KEY = "drafts:";
+/** The least time between two writes: under the page's pace for a frame's calls (10 a second). */
+export const DRAFT_GAP_MS = 150;
+
+/**
+ * The text boxes' unsent words, kept until sent or emptied: the app removes the panel with no warning, so each change is
+ * written as it is made (at most one write per DRAFT_GAP_MS; a waiting one goes when the frame loses focus or a
+ * shortcut is pressed). `stored()` are the ones from before, `edited` this mount's (an empty one removes the stored).
+ * Nothing is written before the read has answered, so it never drops another ticket's draft.
+ */
+export function draftMemory<D extends { text: string }>(storage: Storage | undefined, botId: string, edited: Map<string | null, D>, valid: (value: unknown) => D | null, loaded: () => void) {
+  const key = DRAFTS_KEY + botId, kept = new Map<string | null, D>();
+  let known = false, last = 0, timer = 0;
+  const read = Promise.resolve().then(() => storage?.get(key)).then(value => {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      for (const [id, raw] of Object.entries(value)) { const draft = valid(raw); if (draft) kept.set(id || null, draft); }
+    }
+  }, () => { /* not kept */ }).then(() => { known = true; loaded(); if (edited.size) save(); });
+  function write(retry: boolean) {
+    clearTimeout(timer);
+    timer = 0;
+    last = Date.now();
+    const all = new Map([...kept, ...edited]);
+    const value = Object.fromEntries([...all].filter(([, draft]) => draft.text).map(([id, draft]) => [id ?? "", draft]));
+    Promise.resolve().then(() => storage?.set(key, value)).catch(() => { if (retry && !timer) timer = window.setTimeout(write, 1000, false); });
+  }
+  /** A draft changed: written now, or as soon as the pace allows. */
+  function save() {
+    if (!known || timer) return;
+    const wait = last + DRAFT_GAP_MS - Date.now();
+    if (wait <= 0) write(true);
+    else timer = window.setTimeout(write, wait, true);
+  }
+  const flush = () => { if (timer) write(true); };
+  const onKey = (event: KeyboardEvent) => { if (event.metaKey || event.ctrlKey || event.altKey) flush(); };
+  addEventListener("blur", flush);
+  addEventListener("keydown", onKey, true);
+  return {
+    read, save,
+    /** Written at once, whatever the pace: a send's request id is kept before the send. */
+    saveNow() { if (known) write(true); },
+    stored: (id: string | null) => kept.get(id),
+    /** Sent: the ticket's box starts empty again. */
+    forget(id: string | null) { kept.delete(id); edited.delete(id); if (known) write(true); },
+    close() { flush(); removeEventListener("blur", flush); removeEventListener("keydown", onKey, true); },
+  };
+}

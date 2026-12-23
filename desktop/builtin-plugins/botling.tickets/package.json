@@ -1,7 +1,7 @@
 {
   "name": "botling.tickets",
   "displayName": "研究工單",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Project research tickets, worker progress, and offline HTML reports.",
   "license": "GPL-3.0-or-later",
   "publisher": "Botling",
