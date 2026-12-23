@@ -170,6 +170,17 @@ describe("remote v1 page: visual replies", () => {
     expect(world.host.calls[0]!.args).toMatchObject({ value: false, was: true });
   });
 
+  it("closes the menu on an outside tap, and on Escape with the focus outside it", async () => {
+    const world = await open();
+    await until(() => !world.el(".vis").hidden);
+    world.button().click();
+    world.el(".composer-input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(world.el(".vis-menu").hidden).toBe(true);
+    world.button().click();
+    world.el(".lines").dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(world.el(".vis-menu").hidden).toBe(true);
+  });
+
   it("shows but cannot be tapped while offline", async () => {
     const world = await open({ shown: { on: true } });
     await until(() => !world.el(".vis").hidden);

@@ -93,7 +93,8 @@ export class VisualMode {
     this.el.hidden = true;
     // A tap takes no focus: the keyboard stays up and a composition is not cut.
     this.el.addEventListener("pointerdown", (event) => event.preventDefault());
-    this.el.addEventListener("keydown", (event) => { if (event.key === "Escape") this.close(); });
+    // The focus is not in the menu (a tap takes none): Escape is heard wherever it is.
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape") this.close(); });
     document.addEventListener("pointerdown", (event) => { if (this.open && !this.el.contains(event.target as Node)) this.close(); }, true);
   }
 
