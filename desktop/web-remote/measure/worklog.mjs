@@ -53,6 +53,31 @@ for (const scheme of ["light", "dark"]) {
   for (let i = 0; i < 4; i++) { host.more(); await sleep(3_300); }
   const after = await measure();
   console.log(`${scheme}: while steps came in: rows ${before.rows} -> ${after.rows}, newest "${after.last}", box ${before.height} -> ${after.height} px, from its foot ${after.atFoot} px; composer moved ${Math.abs(after.composer - before.composer).toFixed(2)} px, the message above moved ${Math.abs(after.question - before.question).toFixed(2)} px`);
+  // A worker's list inside the reply's: scrolled up, one step opened to read and words selected, over several reads.
+  const inner = '[data-line="r2"] .log-box > .log';
+  await page.click(`${inner} > .log-head`);
+  await page.waitForSelector(`${inner} .log-row.tool`, { timeout: 15_000 });
+  await sleep(600);
+  await page.evaluate((selector) => {
+    const log = document.querySelector(selector), box = log.querySelector(".log-box");
+    const row = box.querySelector('[data-step="x3"]');
+    row.click();
+    getSelection().selectAllChildren(row.querySelector(".log-title"));
+    box.scrollTop = 200;
+    const outer = document.querySelector('[data-line="r2"] .log-box');
+    outer.scrollTop = outer.scrollHeight;
+  }, inner);
+  await sleep(300);
+  const nested = () => page.evaluate((selector) => {
+    const box = document.querySelector(`${selector} .log-box`);
+    return { top: box.scrollTop, rows: box.querySelectorAll(".log-row").length, all: box.querySelector('[data-step="x3"]').classList.contains("all"), selected: String(getSelection()) };
+  }, inner);
+  const was = await nested(), placed = await measure();
+  const tops = [];
+  for (let i = 0; i < 4; i++) { host.more(); await sleep(3_300); tops.push((await nested()).top); }
+  const now = await nested(), then = await measure();
+  console.log(`${scheme}: nested list over 4 reads: rows ${was.rows} -> ${now.rows}, scroll ${was.top} -> ${tops.join(", ")}; opened step stays open ${now.all}; selection "${now.selected}"; composer moved ${Math.abs(then.composer - placed.composer).toFixed(2)} px, the message above moved ${Math.abs(then.question - placed.question).toFixed(2)} px`);
+  await page.click(`${inner} > .log-head`);
   await page.click('[data-line="r2"] .log-more');
   await sleep(800);
   console.log(`${scheme}: after "earlier": ${(await measure()).rows} rows`);
