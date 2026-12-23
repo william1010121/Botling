@@ -416,7 +416,10 @@ The list's search field finds bots by name as before, and under them the lines t
 
 - A reply with steps has a line above it ("Worked · 5 steps"; the running one shows its newest step) that opens in place
   into the list, and closes again; the work pill's words do the same for the running reply, or open the bot's workers
-  when no reply is running. Under the chat, the bot's workers (running and recent) each open into their steps and report.
+  when no reply is running. Under the chat, the bot's running workers (one that waits on something is running) each open
+  into their steps and report. An ended one, failed and cancelled too, is not listed, and with none running there is no
+  workers part; one whose list is open when it ends stays until that list or the part is closed, or the chat left. An
+  ended worker's steps and report stay reachable through the list of the reply that started it.
   Read only: no stop or message to a worker.
 - One drawing for both (`web-remote/src/worklog.ts`): a box of at most 40% of the screen that scrolls by itself and
   follows new steps while at its foot, so steps coming in move neither the composer nor the chat once it is full. Nothing
@@ -676,8 +679,7 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   message is shown at its end, with the card). An older one is reached with the pill at the top of the chat. A question
   further back than the lines read is put at the top of the chat from the list's own copy, so it can still be answered.
 - A row's count (running workers; else sub bots that need a look) unfolds sub bots, running workers (title, step or
-  what it waits on in indigo, engine mark, time) and the finished ones, folded. A bot with only finished workers has
-  them under its chat.
+  what it waits on in indigo, engine mark, time). Ended workers are not listed.
 - A tool approval counts in the row's waiting number and in the chat head's pill, which steps through its card; the row's second line says what it wants to run, and a tap opens
   its card. Marks on a row: a lock for approvals and questions not answerable here (the chat says which, under its lines,
   with what stopped the bot); a clock for earlier questions.

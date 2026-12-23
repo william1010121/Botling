@@ -467,19 +467,10 @@ summary::-webkit-details-marker { display: none; }
 /* Above the chat head's fade, which would dim the strip's words. */
 .chat-open .strip-slot { top: -12px; margin-top: -12px; z-index: 5; }
 
-/* ---------- Finished workers (a bot's unfolded row, or under its chat) and what is for the computer ---------- */
-.fold > summary { display: flex; align-items: center; gap: 8px; padding: 4px 20px 4px 46px; font-size: 13px; color: var(--faint); }
-.fold > summary .icon { width: 13px; height: 13px; color: var(--green); }
+/* ---------- Under a chat: the workers at work and what is for the computer ---------- */
 .fold-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wk-done { display: flex; align-items: center; gap: 8px; padding: 4px 20px 0 46px; font-size: 13px; color: var(--muted); }
-.wk-done > .icon { width: 13px; height: 13px; color: var(--green); }
-.wk-done.failed > .icon { color: var(--error); }
-.wk-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wk-done .wk-title { flex: 1; }
 .elapsed { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chat-foot { display: flex; flex-direction: column; gap: 6px; }
-.chat-foot .fold > summary { padding: 4px 0; }
-.chat-foot .wk-done { padding-left: 0; padding-right: 0; }
 .problem { font-size: 12.5px; color: var(--orange-text); display: flex; gap: 6px; align-items: flex-start; line-height: 1.45; overflow-wrap: anywhere; }
 .problem .icon { width: 13px; height: 13px; margin-top: 2px; }
 .problem > span { min-width: 0; display: flex; flex-direction: column; }
