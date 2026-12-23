@@ -25,6 +25,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RemoteApp, type AppDeps, type RemoteChat } from "../../web-remote/src/app";
+import { lastBefore, Past } from "../../web-remote/src/history";
 import { inline } from "../../web-remote/src/markdown";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
 import { HostConnection as LiveConnection, type ConnState } from "../../web-remote/src/client";
@@ -3028,6 +3029,97 @@ describe("remote v1 page: older lines, copy and quote", () => {
     await settle();
     expect(drawn(root).slice(-10)).toEqual(run(90, 100).map((line) => line.id));
     expect(drawn(root).length).toBeGreaterThan(10);
+  });
+
+  it("keeps naming the line after a chart's line once the chat is left, for a busy chart asked again", () => {
+    let now: { before?: string } = {};
+    const before = lastBefore(() => now);
+    expect(before()).toEqual({});
+    now = { before: "n5" };
+    expect(before()).toEqual({ before: "n5" });
+    now = {};
+    expect(before()).toEqual({ before: "n5" });
+  });
+
+  it("keeps a page that came in front while it read back to close a gap", async () => {
+    const past = new Past("k");
+    const prev = { botId: "B1", more: true, from: "n90", running: null, lines: run(90, 100) };
+    const next = { botId: "B1", more: true, from: "n200", running: null, lines: run(200, 210) };
+    past.add(prev, "n90", { lines: run(50, 90), more: true });
+    expect(past.slide(prev, next, false)).toBe(false);
+    let added = false;
+    await past.bridge(prev, next, async (before) => {
+      if (!added) { added = true; expect(past.add(prev, "n50", { lines: run(0, 50), more: false })).toBe(true); }
+      const end = Number(before.slice(1));
+      return { lines: run(Math.max(0, end - 40), end), more: true };
+    });
+    expect([past.lines[0]!.id, past.lines.length]).toEqual(["n0", 200]);
+    expect(past.more(next)).toBe(false);
+  });
+
+  it("puts the buttons on a tapped message's own element and takes them off it, and says a copied long one was shortened", async () => {
+    const written: string[] = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { written.push(text); } } });
+    const lines = [said(0), { ...said(1), cut: true }];
+    const { app, root } = mount(new MemoryKeyValue(), { auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, from: "n0", running: null, lines } } : defaultAuto(op) });
+    await flush();
+    app.openChat("B1");
+    await flush();
+    const line = root.querySelector<HTMLElement>('[data-line="n1"]')!;
+    const bubble = line.querySelector<HTMLElement>(".bubble")!;
+    bubble.click();
+    expect(root.querySelector('[data-line="n1"]')).toBe(line);
+    line.querySelector<HTMLButtonElement>('.line-actions button[data-act="copy"]')!.click();
+    await flush();
+    expect(written[0]!.startsWith("words 1\n")).toBe(true);
+    expect(written[0]!.length).toBeGreaterThan("words 1\n".length);
+    bubble.click();
+    expect(root.querySelector(".line-actions")).toBeNull();
+    expect(line.querySelector(".bubble")).toBe(bubble);
+  });
+
+  it("keeps a waiting question answerable after paging back to it", async () => {
+    const choices = [{ label: "Fast", detail: null, recommended: false }];
+    const waiting = [{ botId: "B1", messageId: "n51", text: "Which?", question: "Which?", at: null, answerable: true, choices }];
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => {
+      if (op === "bots.list") return { ok: true, result: { bots: [bot("B1", "alpha")], waiting } };
+      if (op === "chat.read") return { ok: true, result: { botId: "B1", more: true, from: "n90", running: null, lines: run(90, 100) } };
+      if (op === "chat.older") {
+        const end = Number(String(args.before).slice(1)), start = Math.max(0, end - 40);
+        return { ok: true, result: { lines: run(start, end).map((line) => line.id === "n51" ? { ...line, choices, chosen: null, answerable: false, elsewhere: true } : line), more: start > 0 } };
+      }
+      return defaultAuto(op);
+    };
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    page.host().history = true;
+    await flush();
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    page.app.openChat("B1");
+    await flush();
+    const main = scrollBox(page.root, 5000, 600);
+    const usable = () => page.root.querySelectorAll('[data-line="n51"] .choices button:not([disabled])').length;
+    expect(usable()).toBe(1);
+    main.scrollTop = 0; main.dispatchEvent(new Event("scroll")); await settle();
+    expect(page.host().ops("chat.older").length).toBeGreaterThan(0);
+    expect(page.root.querySelectorAll('[data-line="n51"]')).toHaveLength(1);
+    expect(drawn(page.root).indexOf("n51")).toBe(drawn(page.root).indexOf("n50") + 1);
+    expect(usable()).toBe(1);
+  });
+
+  it("does not say a question read only further back was answered", async () => {
+    const question = { id: "q", role: "bot", text: "Which?", time: "", state: "done", cut: false, choices: [{ label: "A", detail: null, recommended: false }], chosen: null, answerable: false, elsewhere: true };
+    const approval = { id: "ap", role: "bot", text: "Run?", time: "", state: "done", cut: false, answerable: false, elsewhere: true, chosen: null,
+      approval: { tool: "Bash", command: "ls", note: null, asker: null, blocked: false, hash: "h", buttons: [{ label: "Allow", action: "allowOnce", detail: null }] } };
+    const { app, root } = mount(new MemoryKeyValue(), { auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, from: "q", running: null, lines: [question, approval] } } : defaultAuto(op) });
+    await flush();
+    app.openChat("B1");
+    await flush();
+    for (const id of ["q", "ap"]) {
+      const card = root.querySelector(`[data-line="${id}"]`)!;
+      expect(card.querySelector(".ic-head")!.textContent, id).not.toMatch(/Answered|已回答/);
+      expect(card.querySelector(".elsewhere"), id).not.toBeNull();
+      expect(card.querySelector(".sent, .answered, .faded"), id).toBeNull();
+    }
   });
 
   it("copies a message and a code block, and quotes a reply into the composer", async () => {

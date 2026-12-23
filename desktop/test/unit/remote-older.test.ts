@@ -93,6 +93,23 @@ describe("remote v1 older lines: chat.older", () => {
     }
   });
 
+  it("finds no chart for a bot out of the device's scope, told the line after it or not", async () => {
+    const { call, daemon } = setup({ bots: ["B2"], project: null });
+    const chart = "a".repeat(64);
+    daemon.chats.set("B1", [line("old", `<render id="${chart}"/>`, { htmlRenders: [{ id: chart, title: "Chart" }] }), ...many(0, 100)]);
+    daemon.renders.set(renderKey("B1", "old", chart), "<!doctype html><p>x</p>");
+    expect(await call("render.get", { botId: "B1", id: chart, before: "n0" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(daemon.olderReads).toEqual([]);
+  });
+
+  it("says where a read's run starts after lines were left out to fit one frame", async () => {
+    const { call, daemon } = setup();
+    daemon.chats.set("B1", many(0, 80, "長".repeat(MAX_LINE_CHARS)));
+    const read = resultOf<RemoteChat>(await call("chat.read", { botId: "B1", limit: 80 }));
+    expect(read.lines.length).toBeLessThan(80);
+    expect(read.from).toBe(read.lines[0]!.id);
+  });
+
   it("gives nothing to a device revoked, or a bot gone from its scope, while the page was read", async () => {
     for (const change of ["revoked", "scope"] as const) {
       const { call, daemon, devices, device } = setup();

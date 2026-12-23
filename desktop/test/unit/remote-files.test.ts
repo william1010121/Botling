@@ -96,6 +96,9 @@ describe("file.read", () => {
     other.daemon.chats.set("B1", daemon.chats.get("B1")!);
     expect(code(await other.read(path, { messageId: "old", length: 0, before: "n0" }))).toBe("not_found");
     expect(other.daemon.olderReads).toEqual([]);
+    // Only the bot's own words give a file, further back too.
+    daemon.chats.set("B1", [line("mine", link(path), { role: "user" }), ...Array.from({ length: 80 }, (_, i) => line(`n${i}`, "words"))]);
+    expect(code(await read(path, { messageId: "mine", length: 0, before: "n0" }))).toBe("not_found");
   });
 
   it("refuses a bot out of the device's scope", async () => {

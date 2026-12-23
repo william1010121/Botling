@@ -24,6 +24,19 @@ function run(chat: RemoteChat | undefined): RemoteLine[] {
   return at < 0 ? [] : chat!.lines.slice(at);
 }
 
+/**
+ * The `before` of one card's reads: the last one that named a line. A busy chart is asked again, and by then the chat may
+ * have been left, when the lines read further back are no longer there to name it.
+ */
+export function lastBefore(now: () => { before?: string }): () => { before?: string } {
+  let kept: { before?: string } = {};
+  return () => {
+    const next = now();
+    if (next.before) kept = next;
+    return kept;
+  };
+}
+
 export class Past {
   lines: RemoteLine[] = [];
   /** Nothing is older than what is held (or, holding nothing, than the newest read). */
@@ -102,6 +115,7 @@ export class Past {
 
   /** Reads back from the new read until it meets what is held; false: not met (what is held goes). */
   async bridge(prev: RemoteChat | undefined, next: RemoteChat, read: ReadOlder): Promise<boolean> {
+    const held = this.lines.length;
     const all = [...this.lines, ...run(prev)];
     const place = new Map(all.map((line, at) => [line.id, at]));
     let between: RemoteLine[] = [];
@@ -112,7 +126,9 @@ export class Past {
       let at = older.lines.length - 1;
       while (at >= 0 && !place.has(older.lines[at]!.id)) at--;
       if (at >= 0) {
-        this.hold([...all.slice(0, place.get(older.lines[at]!.id)! + 1), ...older.lines.slice(at + 1), ...between], prev);
+        // A page that came in front while this read back stays in front.
+        const added = this.lines.slice(0, Math.max(0, this.lines.length - held));
+        this.hold([...added, ...all.slice(0, place.get(older.lines[at]!.id)! + 1), ...older.lines.slice(at + 1), ...between], prev);
         return true;
       }
       between = [...older.lines, ...between];
@@ -127,7 +143,8 @@ export class Past {
       // The newest read covers it all again.
       if (this.lines.length) this.atStart = false;
     } else if (!this.lines.length) this.atStart = prev?.more === false;
-    this.lines = lines;
+    // What the reads moved past is for reading: a question still waiting is made answerable again from the host's list.
+    this.lines = lines.map((line) => line.answerable ? { ...line, answerable: false, elsewhere: true as const } : line);
   }
 
   /** Back at the chat's end with much held: the oldest go. */
