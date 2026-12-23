@@ -58,7 +58,12 @@ describe("app tools, byte for byte", () => {
       const workerTools = workerAppTools(engine);
       expect(workerTools.some(tool => tool.name === name)).toBe(false);
       const workerPreview = workerTools.find(tool => tool.name === preview)!;
-      expect(workerPreview.inputSchema).toEqual(appTools(engine).find(entry => entry.name === preview)!.inputSchema);
+      // The same parameters, without `copy`: a worker attaches no card to keep a copy for.
+      const shared = structuredClone(appTools(engine).find(entry => entry.name === preview)!.inputSchema) as
+        { properties: { data: { items: { properties: { copy?: unknown } } } } };
+      expect(shared.properties.data.items.properties.copy).toBeDefined();
+      delete shared.properties.data.items.properties.copy;
+      expect(workerPreview.inputSchema).toEqual(shared);
       expect(workerPreview.description).not.toContain("html_render");
       expect(workerPreview.description).not.toContain("chat frame");
       expect(workerPreview.description).toContain("The preview width is fixed at 728px; there is no width argument.");

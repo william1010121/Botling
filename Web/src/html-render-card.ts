@@ -20,16 +20,15 @@ export function setHtmlRenderCard(name: string, info: ComponentInfo, read: ReadH
 /** The waits before a read that failed for a passing reason is made again; after the last, the card says it cannot load. */
 const RETRY_WAITS = [1_000, 3_000, 9_000];
 
-/** `read`, asked again while it fails for a passing reason and the card is still `wanted`. A failed answer is never kept. */
-async function patiently<T>(read: () => Promise<T>, wanted: () => boolean): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try { return await read(); }
-    catch (error) {
-      if (!(error instanceof TransientRead) || attempt >= RETRY_WAITS.length || !wanted()) throw error;
-      await new Promise(resolve => setTimeout(resolve, RETRY_WAITS[attempt]));
-      if (!wanted()) throw error;
-    }
-  }
+/**
+ * `read`, asked again while it fails for a passing reason and the card is still `wanted`. A failed answer is never kept.
+ * By callback, so an answer that comes at once reaches the card in the same tick as a bare read.
+ */
+function patiently<T>(read: () => Promise<T>, wanted: () => boolean, done: (value: T) => void, failed: (error: unknown) => void, attempt = 0): void {
+  void read().then(done, (error: unknown) => {
+    if (!(error instanceof TransientRead) || attempt >= RETRY_WAITS.length || !wanted()) return failed(error);
+    setTimeout(() => wanted() ? patiently(read, wanted, done, failed, attempt + 1) : failed(error), RETRY_WAITS[attempt]);
+  });
 }
 
 /** Whether a chart card offers 「這張不好」 (its ⋯ menu): only in a chat the app says can take it (`ChatState.badChart`), never a read-only view. */
@@ -116,7 +115,8 @@ function htmlComponent(drawn: Drawn, render: Renderer, html: string | null, expa
   const frame = component?.querySelector<ComponentFrame>("iframe");
   if (frame && later) frame.ccbDocument = html;
   // Read when the page asks, by the card's attachment as it is then (a draft's frame stays when html_render attaches it).
-  if (frame) frame.ccbFile = name => patiently(() => render.data(drawn.botId, drawn.messageId, drawn.ref.id, name), () => frame.isConnected);
+  if (frame) frame.ccbFile = name => new Promise((resolve, reject) =>
+    patiently(() => render.data(drawn.botId, drawn.messageId, drawn.ref.id, name), () => frame.isConnected, resolve, reject));
   return component;
 }
 
@@ -278,9 +278,7 @@ function revise(drawn: Drawn, render: Renderer): void {
   if (drawn.html === undefined) return;
   const ref = drawn.ref;
   const wanted = () => drawn.ref === ref && drawn.card.isConnected;
-  // A read that only failed for now leaves what is on screen (`undefined`).
-  void patiently(() => render.read(drawn.botId, drawn.messageId, ref.id), wanted)
-    .catch((error) => error instanceof TransientRead ? undefined : null).then((html) => {
+  const show = (html: string | null | undefined) => {
     if (!wanted()) return;
     // A draft whose turn has just ended: the card is about to go.
     if (html === null && ref.draft) return;
@@ -288,7 +286,10 @@ function revise(drawn: Drawn, render: Renderer): void {
     if (html !== undefined && (html !== drawn.html || ref.draft && ref.id !== drawn.shownId)) swapDocument(drawn, render, html);
     for (const frame of drawn.card.querySelectorAll(":scope > .component > iframe")) frame.setAttribute("aria-label", ref.title);
     dress(drawn, render);
-  });
+  };
+  // A read that only failed for now leaves what is on screen (`undefined`).
+  patiently<string | null | undefined>(() => render.read(drawn.botId, drawn.messageId, ref.id), wanted, show,
+    error => show(error instanceof TransientRead ? undefined : null));
 }
 
 /** Chat attachments use the component sandbox without entering the library or a pin toolbar. */
@@ -324,8 +325,7 @@ export function htmlRenderCard(botId: string, messageId: string, ref: Ref): HTML
       if (slot && card.isConnected) slotted.set(key, drawn);
       showHtml(drawn, render, html);
     };
-    void patiently(() => render.read(botId, messageId, wanted.id), () => card.isConnected && drawn.ref === wanted)
-      .then(show, () => show(null));
+    patiently(() => render.read(botId, messageId, wanted.id), () => card.isConnected && drawn.ref === wanted, show, () => show(null));
   };
   if (!whenNear(card, load)) load();
   return card;
