@@ -1,6 +1,6 @@
 // `chat.search` (the phone's search of chats): the lines of the named bots that say the words, newest first, read off the
 // chats held in memory (no index). botlingd's one event loop runs it, so it gives the loop back every `SLICE_MS`, stops
-// once `limit` newer lines are found, and stops when a later search under the same `key` supersedes it.
+// reading once `limit` newer lines are found and one more is known of, and stops when a later search under the same `key` supersedes it.
 import type { MessageView, ResultOf } from "../contract";
 import { withoutRenderMarkers } from "./bot/view-functions";
 import type { ChatRecord } from "./store/records";
@@ -42,13 +42,16 @@ export class ChatSearch {
         }
         const record = records[at];
         if (!record || record.role === "divider") continue;
-        if (hits.length >= limit && record.date <= hits[limit - 1]!.date) { more = true; break; }
+        // Past the limit one line that says them is all that is looked for: it tells there are more.
+        const older = hits.length >= limit && record.date <= hits[limit - 1]!.date;
+        if (older && more) break;
         if (!needle.test(record.text)) continue;
         // As the reader of the chat is given it.
         const view = chat.view(record);
         const text = withoutRenderMarkers(view.text.slice(0, SEARCHED_CHARS));
         const found = needle.exec(text);
         if (!found) continue;
+        if (older) { more = true; break; }
         const from = Math.max(0, found.index - BEFORE), end = found.index + found[0].length;
         const hit = { botId: chat.botId, id: view.id, role: view.role, time: view.time, date: record.date,
           before: `${from ? "…" : ""}${squeeze(text.slice(from, found.index))}`, match: found[0].replace(/\s+/g, " "),

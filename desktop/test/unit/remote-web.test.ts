@@ -3257,7 +3257,7 @@ describe("remote v1 page: searching the chats", () => {
     await page.app.loadHost(page.app.hosts.get("H1")!);
     const field = page.root.querySelector<HTMLInputElement>(".search input, input[type=search]")!;
     const type = (text: string) => { field.value = text; field.dispatchEvent(new Event("input")); };
-    return { ...page, type };
+    return { ...page, type, field };
   }
   const rows = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(".hit")];
 
@@ -3277,6 +3277,45 @@ describe("remote v1 page: searching the chats", () => {
     expect(rows(root)).toHaveLength(1);
     expect(rows(root)[0]!.querySelector("mark")!.textContent).toBe("word");
     expect(rows(root)[0]!.textContent).toContain("alpha");
+  });
+
+  it("still searches when a space is typed during the pause, and takes at most 100 characters", async () => {
+    const { host, type, field } = await listed(true);
+    type("hello");
+    await later(50);
+    type("hello ");
+    await pause();
+    expect(host().ops("chat.search").map((sent) => sent.args)).toEqual([{ query: "hello" }]);
+    expect(field.getAttribute("maxlength")).toBe("100");
+  });
+
+  it("searches nothing while words are being composed, and searches them once picked", async () => {
+    const { app, host, type, field } = await listed(true);
+    field.dispatchEvent(new CompositionEvent("compositionstart"));
+    type("ㄌㄨㄛ");
+    await app.loadHost(app.hosts.get("H1")!);
+    await pause();
+    expect(host().ops("chat.search")).toHaveLength(0);
+    field.value = "羅勒";
+    field.dispatchEvent(new CompositionEvent("compositionend"));
+    await pause();
+    expect(host().ops("chat.search").map((sent) => sent.args)).toEqual([{ query: "羅勒" }]);
+  });
+
+  it("assumes no search of a host that does not say it has one", () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const conn = new LiveConnection(pairing, { url: "ws://relay/ws" });
+    const ready = (search?: true) => FakeSocket.made.at(-1)!.emit("message", JSON.stringify({ t: "d", d: JSON.stringify({ t: "ready", search }) }));
+    try {
+      conn.start();
+      ready();
+      expect(conn.search).toBe(false);
+      ready(true);
+      expect(conn.search).toBe(true);
+    } finally {
+      conn.stop();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("opens the chat at a line further back than a read gives, and the jump button goes back to the newest", async () => {

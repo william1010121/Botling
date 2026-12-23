@@ -19,7 +19,7 @@ import { RemoteGateway, type CallResult } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
 import { MAX_D_BYTES, MAX_LINE_CHARS, type ActionReceipt, type RemoteChat, type RemoteRenderDoc } from "../../src/remote/wire";
 import { actionPrint } from "../../src/remote/action";
-import { lastOwnStep } from "../../src/remote/daemon-port";
+import { DaemonLink, lastOwnStep } from "../../src/remote/daemon-port";
 import { FakeDaemon, fakeBot, gate, line, record, renderKey } from "../remote-fakes";
 import { until } from "../helpers";
 
@@ -485,6 +485,21 @@ describe("remote v1 gateway: chat.search", () => {
     };
     expect(hits(await slow(() => { daemon.bots_ = [fakeBot("B1", "alpha")]; }))).toEqual(["B1"]);
     expect(await slow(() => { devices.revoke(device.id); })).toMatchObject({ ok: false, error: { code: "revoked" } });
+  });
+
+  it("sends chat.search only to a botlingd whose welcome says it takes it", async () => {
+    const sent: unknown[] = [];
+    const attached = (views: Record<string, number> | null) => Object.assign(Object.create(DaemonLink.prototype), {
+      link: { views }, read: async (cmd: unknown) => { sent.push(cmd); return { hits: [], more: false }; },
+    }) as DaemonLink;
+    for (const [views, takes] of [[null, null], [{}, false], [{ chatSearch: 0 }, false]] as const) {
+      expect(attached(views).searches(), JSON.stringify(views)).toBe(takes);
+      expect(await attached(views).search(["B1"], "word", 40, "phone")).toBeNull();
+    }
+    expect(sent).toEqual([]);
+    expect(attached({ chatSearch: 1 }).searches()).toBe(true);
+    expect(await attached({ chatSearch: 1 }).search(["B1"], "word", 40, "phone")).toEqual({ hits: [], more: false });
+    expect(sent).toEqual([{ type: "chat.search", botIds: ["B1"], query: "word", limit: 40, key: "phone" }]);
   });
 
   it("says it cannot, with an older botlingd", async () => {

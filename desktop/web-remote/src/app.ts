@@ -428,6 +428,8 @@ export class RemoteApp {
   /** What the search field's words found in the chats of one computer; null: nothing is searched. */
   private found: { hostId: string; query: string; state: "wait" | "done" | "failed"; hits: RemoteHit[]; more: boolean } | null = null;
   private searchTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The search field holds words still being composed (Zhuyin, say): not searched until they are picked. */
+  private searchComposing = false;
   /** A found line being read back to in the open chat. */
   private seek: { botId: string; id: string; busy: boolean } | null = null;
   private selected = "";
@@ -477,8 +479,11 @@ export class RemoteApp {
     const send = h("button", { class: "send", title: T.send, "aria-label": T.send, onclick: () => { void this.sendMessage(); } }, svg(ICON.send, T.send));
     // A tap on Send does not take the focus from the composer (the keyboard stays up, the composition is not cut).
     send.addEventListener("pointerdown", (event) => event.preventDefault());
-    this.searchInput = h("input", { class: "search-input", type: "search", autocomplete: "off", autocapitalize: "off", spellcheck: "false", "aria-label": T.search });
-    this.searchInput.addEventListener("input", () => { this.query = this.searchInput.value; this.searchSoon(); this.render(); });
+    this.searchInput = h("input", { class: "search-input", type: "search", autocomplete: "off", autocapitalize: "off", spellcheck: "false", maxlength: "100", "aria-label": T.search });
+    const typed = (): void => { this.query = this.searchInput.value; this.searchSoon(); this.render(); };
+    this.searchInput.addEventListener("input", typed);
+    this.searchInput.addEventListener("compositionstart", () => { this.searchComposing = true; });
+    this.searchInput.addEventListener("compositionend", () => { this.searchComposing = false; typed(); });
     this.searchBox = h("label", { class: "search" }, svg(ICON.search, T.search), this.searchInput);
     this.botRows = h("div", { class: "bots" });
     const slot = (name: string) => h("div", { class: `slot ${name}` });
@@ -907,10 +912,12 @@ export class RemoteApp {
   // no longer asked for is dropped. A found line further back is read back to as older lines are.
 
   private searchSoon(): void {
-    clearTimeout(this.searchTimer);
+    if (this.searchComposing) return;
     const host = this.current, query = this.query.trim();
-    if (!host || query.length < SEARCH_CHARS || !host.conn.search) { this.found = null; return; }
+    if (!host || query.length < SEARCH_CHARS || !host.conn.search) { clearTimeout(this.searchTimer); this.found = null; return; }
+    // The same words (a space typed after them): what is waiting or found stands.
     if (this.found?.query === query && this.found.hostId === host.pairing.hostId && this.found.state !== "failed") return;
+    clearTimeout(this.searchTimer);
     const want = { hostId: host.pairing.hostId, query, state: "wait" as const, hits: [], more: false };
     this.found = want;
     this.searchTimer = setTimeout(() => { void this.searchChats(); }, SEARCH_PAUSE_MS);
