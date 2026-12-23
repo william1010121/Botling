@@ -951,11 +951,26 @@ describe("remote v1 page: phone UI", () => {
       composer.dispatchEvent(event);
       return event;
     };
+    let shows = 1000;
+    Object.defineProperty(composer, "clientHeight", { configurable: true, get: () => shows });
     finger("touchstart", 100, 700);
     expect(finger("touchmove", 102, 660).defaultPrevented).toBe(true);
     expect(finger("touchmove", 160, 705).defaultPrevented).toBe(false);
-    Object.defineProperty(composer, "clientHeight", { configurable: true, get: () => 1 });
+    shows = 1;
     expect(finger("touchmove", 102, 660).defaultPrevented).toBe(false);
+  });
+
+  it("keeps a chat at its end when the work pill appears with no new line: the last line is not left under it", async () => {
+    let shown: RemoteChat = chat;
+    const { app, root, host } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: shown } : defaultAuto(op) });
+    const main = scrollBox(root);
+    app.openChat("B1");
+    await flush();
+    main.scrollTop = 690; // at its end but for the room the pill takes
+    shown = { ...chat, running: { turnId: "t1", replyId: "none", steps: ["Run make"], since: "" } };
+    host().options.onChanged?.(["B1"]);
+    await later(20);
+    expect([root.querySelector(".pane-chat")!.classList.contains("with-work"), main.scrollTop]).toEqual([true, 1000]);
   });
 
   it("sends with Ctrl+Enter or Cmd+Enter; a plain Enter is a new line", async () => {
@@ -1444,9 +1459,10 @@ describe("remote v1 page: the first real iPhone's screenshots (2026-12-16)", () 
       expect(composer.closest(".main")).toBeNull();
       expect(composer.previousElementSibling).toBe(root.querySelector(".main"));
       expect(getComputedStyle(composer).position).toBe("relative");
-      expect(getComputedStyle(composer).display).toBe("flex");
+      // Hidden with no chat open (jsdom's cascade does not weigh specificity: the rule and what it matches).
+      expect(css).toContain(".app:not(.chat-open) .composer { display: none; }");
       app.closeChat();
-      expect(getComputedStyle(composer).display).toBe("none");
+      expect(composer.matches(".app:not(.chat-open) .composer")).toBe(true);
     } finally { style.remove(); }
   });
 
@@ -2309,8 +2325,8 @@ describe("remote v1 page: the phone's screens", () => {
     const css = readFileSync(join(__dirname, "../../web-remote/remote.css"), "utf8");
     expect(css).toMatch(/^\.work \{[^}]*left: 50%; transform: translateX\(-50%\); width: max-content; max-width: calc\(100% - 96px\);/m);
     expect(css).toMatch(/^\.jump \{[^}]*right: -1px;[^}]*width: 36px;/m);
-    expect(css).toContain(".app.kb.chat-open .main { padding-bottom: 4px; }");
-    expect(css).toContain(".chat-open .main { padding: 12px 16px 8px; }");
+    expect(css).toContain(".app.kb .composer { margin-bottom: 4px; }");
+    expect(css).toContain(".chat-open .main { padding: 12px 16px 14px; }");
     expect(css).toMatch(/prefers-reduced-motion: reduce\) \{[^}]*\.work \.dots i \{ animation: none; \}/);
   });
 

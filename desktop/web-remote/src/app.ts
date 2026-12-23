@@ -2151,6 +2151,7 @@ export class RemoteApp {
     if (this.shownChat !== chatKey) this.drawn.clear();
     const first = chat !== null && this.shownChat !== chatKey;
     // Before anything is measured: it keeps room under the last line.
+    const worked = pane.classList.contains("with-work");
     this.syncWork(chat, bot, host);
     // At its end (and no finger on it): new lines pull the chat along. Otherwise the first line in view is remembered, to
     // keep it there after the redraw.
@@ -2185,7 +2186,8 @@ export class RemoteApp {
     const news = `${chat.lines.length}/${newest?.id ?? ""}/${newest?.text.length ?? 0}`;
     const grew = this.news !== news;
     this.news = news;
-    if (pin) { if (first || changed || grew) scroller.scrollTop = scroller.scrollHeight; this.hadAll(); this.syncJump(); return; }
+    // The work pill's room under the last line counts too: a chat at its end goes on to the new end.
+    if (pin) { if (first || changed || grew || worked !== pane.classList.contains("with-work")) scroller.scrollTop = scroller.scrollHeight; this.hadAll(); this.syncJump(); return; }
     // The place first: before it, content gone from above can look like the end of the chat.
     keepPlace?.();
     this.syncJump(grew);
