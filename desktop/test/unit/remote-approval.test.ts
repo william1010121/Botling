@@ -216,6 +216,19 @@ describe("remote v1: approval.answer", () => {
     expect(await s.gateway.call(s.device.id, "chat.choose", { botId: "B1", messageId: "a1", index: 0, key: "key-choose-1" })).toMatchObject(refused("not_answerable"));
     expect(await s.gateway.call(s.device.id, "chat.answer", { botId: "B1", messageId: "a1", text: "yes", key: "key-answer-9" })).toMatchObject(refused("not_answerable"));
     expect(s.daemon.actions).toEqual([]);
+    // Also one whose buttons name no action (an older record): it is the approval mark that refuses it.
+    const old = setup(undefined, [card("a1", undefined, { choices: [choice("Allow", null), choice("Deny", null)] })]);
+    expect(await old.gateway.call(old.device.id, "chat.choose", { botId: "B1", messageId: "a1", index: 0, key: "key-choose-2" })).toMatchObject(refused("not_answerable"));
+    expect(await old.gateway.call(old.device.id, "chat.answer", { botId: "B1", messageId: "a1", text: "yes", key: "key-answer-8" })).toMatchObject(refused("not_answerable"));
+    expect(old.daemon.actions).toEqual([]);
+  });
+
+  it("takes one answer per card: another tap is refused while the card still reads open", async () => {
+    const s = setup();
+    const view = await shown(s);
+    expect(ok<ActionReceipt>(await s.gateway.call(s.device.id, "approval.answer", answerArgs(view, 0, "key-first-001"))).state).toBe("done");
+    expect(await s.gateway.call(s.device.id, "approval.answer", answerArgs(view, 2, "key-second-01"))).toMatchObject(refused("already_answered"));
+    expect(s.daemon.actions).toHaveLength(1);
   });
 
   it("refuses cards that are no tool approval: plugin, component, install, an ordinary question", async () => {

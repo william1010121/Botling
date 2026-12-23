@@ -2558,12 +2558,10 @@ describe("remote v1 page: tool approvals", () => {
     await flush();
     const pill = () => root.querySelector<HTMLButtonElement>(".top .pill.wait")!;
     expect(pill().textContent).toBe("3");
+    // The whole list: jsdom 27 answers a repeated `querySelector(".line.flash")` with its first result, after the class moved.
     const flashed = () => [...root.querySelectorAll<HTMLElement>(".line.flash")].map((el) => el.dataset.line);
     const seen: unknown[] = [];
-    const why: unknown[] = [];
-    const inside = app as unknown as { stepped: string | null; openQuestions(host: unknown): string[]; current: unknown };
-    for (let i = 0; i < 3; i++) { pill().click(); seen.push(flashed()); why.push({ stepped: inside.stepped, open: inside.openQuestions(inside.current) }); }
-    console.log("WHY", JSON.stringify(why), JSON.stringify([...root.querySelectorAll<HTMLElement>("[data-line]")].map((el) => `${el.dataset.line}:${el.className}`)));
+    for (let i = 0; i < 3; i++) { pill().click(); seen.push(flashed()); }
     expect(seen).toEqual([["live"], ["new"], ["long"]]);
     // All three are cards in the chat: nothing more is said under it.
     expect(root.querySelector(".chat-foot")).toBeNull();

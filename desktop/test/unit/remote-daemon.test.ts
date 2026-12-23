@@ -331,8 +331,9 @@ describe("remote v1 on a real botlingd", () => {
     const device = devices.completePairing(sha256hex(offer.secret), "phone", "p".repeat(43))!;
     const storage = new MemoryFeStorage();
     // `drop`: the agent's commands never reach botlingd (it is down, as far as they know). `keep`: they are held here.
-    const net: { drop: boolean; keep: boolean; held: string | null; send: ((frame: string | Uint8Array) => void) | null; sent: string[] } = { drop: false, keep: false, held: null, send: null, sent: [] };
+    const net: { dials: number; drop: boolean; keep: boolean; held: string | null; send: ((frame: string | Uint8Array) => void) | null; sent: string[] } = { dials: 0, drop: false, keep: false, held: null, send: null, sent: [] };
     const dial: Dial = (handlers) => {
+      net.dials += 1;
       const socket = unixDial({ path: daemon.socket })(handlers);
       return {
         close: () => socket.close(),
@@ -378,6 +379,12 @@ describe("remote v1 on a real botlingd", () => {
 
     // botlingd never gets it: given up after its short life, and not sent once commands go through again.
     const lost = await ask(first.gateway, "echo phone-lost", "approval-send-2");
+    // Not allowed any more at the moment it would go into the outbox: it never does.
+    const before = net.sent.length;
+    let kept = false;
+    expect(await first.port.act({ op: "chat.choose", botId: MAIN, messageId: lost.id, index: 0 }, () => { kept = true; }, { lifeMs: 5_000, allowed: () => false }))
+      .toMatchObject({ state: "failed", error: { code: "revoked" } });
+    expect([kept, net.sent.length]).toEqual([false, before]);
     net.drop = true;
     expect(await allow(first.gateway, lost, "approval-yes-02")).toMatchObject({ ok: true, result: { state: "failed", error: { code: "unavailable" } } });
     await first.port.close();
@@ -389,7 +396,18 @@ describe("remote v1 on a real botlingd", () => {
     expect(await allow(second.gateway, lost, "approval-yes-03")).toMatchObject({ ok: true, result: { state: "pending" } });
     await second.port.close();
     net.drop = false;
-    const third = await agent(30_000);
+    // Nothing is dialled before the giving up is stored: held back here, the restarted agent must not have connected.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let writing = false;
+    storage.gate = () => { writing = true; return held; };
+    const dials = net.dials;
+    const restarting = agent(30_000);
+    await until(() => writing, { timeout: 10_000, what: "the giving up being stored" });
+    expect(net.dials).toBe(dials);
+    storage.gate = null;
+    release();
+    const third = await restarting;
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     expect(net.sent).toEqual([]);
     expect((await chatOf(third.gateway))!.lines.find((l) => l.id === lost.id)).toMatchObject({ answerable: true });
