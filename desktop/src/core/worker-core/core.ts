@@ -445,6 +445,8 @@ export class WorkerCore implements WorkerHost {
   releaseWait(id: string, routine: string, note: string): boolean {
     const r = this.records.get(id);
     if (!r || this.closed || r.wait?.routine !== routine || r.status === "running") return false;
+    // The routine goes with it (already claimed or cancelled: nothing to do).
+    this.options.waits?.cancel(routine);
     delete r.wait;
     r.report = { state: "pending", text: `(${note})\n${r.report.text ?? ""}`.slice(0, REPORT_LIMIT), status: r.report.status ?? "done", attempts: 0 };
     this.save();

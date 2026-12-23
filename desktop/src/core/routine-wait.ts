@@ -8,10 +8,9 @@
 // otherwise (non-zero, timeout) the check itself broke, which says nothing of the job: after WAIT_BROKEN_LIMIT in a row the bot
 // is told once, and a good check re-arms that. A check begun at or after the deadline that reports neither is "overdue".
 // The watch's storm rule (`nextWatchState`) is not used here.
-import { waitAlert } from "./prompt-arch/notes";
+import { waitAlert, workerWaitNote } from "./prompt-arch/notes";
 import type { WatchResult } from "./routine-watch";
 import { fromSwiftDate, toSwiftDate } from "./store/records";
-import { WAIT_WAKE_LEAD } from "./worker-core/wait";
 
 /** How many broken checks in a row wake the bot. */
 export const WAIT_BROKEN_LIMIT = 3;
@@ -65,15 +64,13 @@ export function nextWaitState(wait: RoutineWait, result: WatchResult, startedAt:
   return { wait: next, wake: null };
 }
 
-/** How a resumed worker's words begin (the ledger keeps them until that run ends: worker-core). */
-
 /** What a resumed worker is told: what happened, the check, its output's tail, and what to do next. */
 export function workerWaitPrompt(name: string, command: string, wait: RoutineWait, why: WaitOutcome | "broken", result: WatchResult): string {
   const { headline, tail } = waitFacts(wait, why, result);
   const next = why === "broken" ? "Find out why the check cannot run, then wait again with a working one (app_wait)."
     : why === "overdue" ? "See how the job stands; wait again (app_wait) if it needs more time."
     : "Collect the result and finish your task.";
-  return `${WAIT_WAKE_LEAD}"${name}" is over, ${headline}. Check: ${command}\nOutput (tail):\n${tail}\n${next})`;
+  return workerWaitNote(name, headline, command, tail, next);
 }
 
 /** The headline and output tail both wake messages carry. */

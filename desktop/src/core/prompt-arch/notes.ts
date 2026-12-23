@@ -306,6 +306,14 @@ export function waitAlert(name: string, headline: string, command: string): stri
   return `(App: Your wait "${name}" is ${headline}. The app ran its check in your folder: ${command}\n`;
 }
 
+/** How the note that resumes a waiting worker (app_wait) begins: the ledger keeps the note until that run ends. */
+export const WAIT_WAKE_LEAD = `${APP_LEAD}The wait `;
+
+/** kind: watch-alert */
+export function workerWaitNote(name: string, headline: string, command: string, tail: string, next: string): string {
+  return `(App: The wait "${name}" is over, ${headline}. The app ran its check: ${command}\nOutput (tail):\n${tail}\n${next})`;
+}
+
 // ---- interrupted -----------------------------------------------------------
 /** kind: interrupted */
 export const NOTE_BACKGROUND_LOST = "(App: This background work of yours never finished: it went away with its process before it reported. Nothing of it is running now. Start again whatever still needs doing; leave out what no longer matters.)\n";
@@ -785,6 +793,7 @@ export const NOTE_KINDS = {
   ...WAKE_NOTE_KINDS,
   watchAlert: "watch-alert",
   waitAlert: "watch-alert",
+  workerWaitNote: "watch-alert",
   NOTE_AGY_CARRIED: "worker-note.tail",
   NOTE_AGY_INSERT: "worker-note.tail",
   NOTE_AGY_RESTART: "worker-note.tail",

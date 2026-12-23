@@ -14,7 +14,7 @@ import { projectBriefingText } from "../../src/core/projects";
 import { routinePrompt, parseRoutine, DAILY_SUMMARY } from "../../src/core/routines";
 
 /** Exports that are not builders of a note: the leads a note starts with, and words a system text quotes. */
-const NOT_BUILDERS = new Set(["NOTE_KINDS", "APP_LEAD", "WAKE_LEAD", "TIDY_LEAD", "QUOTE_USER_ALLOWED", "QUOTE_USER_AGREED"]);
+const NOT_BUILDERS = new Set(["NOTE_KINDS", "APP_LEAD", "WAKE_LEAD", "TIDY_LEAD", "WAIT_WAKE_LEAD", "QUOTE_USER_ALLOWED", "QUOTE_USER_AGREED"]);
 const builders = Object.entries(notes).filter(([name]) => !NOT_BUILDERS.has(name)) as [string, unknown][];
 
 describe("the note registry is whole", () => {

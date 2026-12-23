@@ -2,7 +2,7 @@
 // slots. It owns `lives` (the run under way on each worker), `queued` (reports the port holds) and `activeReports`; the
 // core keeps the records, the options, `closed`, the task gates and the app tools,
 // and lends them through `LivesHost`.
-import { WAIT_WAKE_LEAD } from "./wait";
+import { WAIT_WAKE_LEAD } from "../prompt-arch/notes";
 import * as Effect from "effect/Effect";
 import { fromPromise } from "../effect/from-promise";
 import type { HeadItem, WorkerDependency } from "../agent/codex";

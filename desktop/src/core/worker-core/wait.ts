@@ -36,9 +36,6 @@ const WAIT_MAX_MINUTES = 14 * 24 * 60;
 /** What a worker reads once its wait is registered. */
 export const WAIT_REGISTERED = "The app is waiting now and costs nothing meanwhile. End your turn: say in a sentence what you started and what you will do when it finishes. The app resumes you here with the check's last output. This message is not sent to your owner. Another message to you before then ends the wait: call app_wait again if the job still runs.";
 
-/** How the message that resumes a waiting worker begins (core/routine-wait.ts writes it). */
-export const WAIT_WAKE_LEAD = "(App: the wait ";
-
 function line(value: unknown, name: string, max: number): string {
   const text = typeof value === "string" ? value.trim() : "";
   if (!text || text.length > max || /[\p{Cc}\u2028\u2029]/u.test(text)) throw new Error(`${name} must be one nonempty line of at most ${max} characters. Nothing is waiting.`);
