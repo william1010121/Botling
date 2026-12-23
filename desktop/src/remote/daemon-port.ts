@@ -98,6 +98,8 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   private pendingList = false;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private srv: string | null = null;
+  /** `state()` as devices were last told of it. */
+  private toldState: "live" | "connecting" | "offline" | null = null;
   private started = false;
   private closed = false;
   private readonly abandoning: Array<Promise<unknown>> = [];
@@ -604,7 +606,9 @@ export class DaemonLink implements DaemonPort, PrefsPort {
         this.srv = server;
         this.link.subscribe(`srv:${server}` as never);
       }
-      this.notice(null);
+      // The link goes to "catching up" and back around what it is sent: only botlingd coming or going is news.
+      const now = this.state();
+      if (now !== this.toldState) { this.toldState = now; this.notice(null); }
       return;
     }
     if (event.type === "live" && event.view && !event.stale && event.stream.startsWith("bot:")) {
