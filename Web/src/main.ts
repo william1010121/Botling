@@ -2,6 +2,7 @@ import { switchPerf, type SwitchTrace } from "./switch-perf";
 import { setLanguage, t } from "./i18n";
 import { post } from "./bridge";
 import { buildNear, detailReply, keepFrames, releaseFrames } from "./components";
+import { parkCards, restoreCards } from "./card-park";
 import { startTaskTicks, taskOutput } from "./tasks";
 import { Composer, sendFile } from "./composer";
 import { extensions, jumpTo, messageElement, refreshRetryNote, replyTools, refreshThinkNote, typingElement, updateTypingElement } from "./messages";
@@ -152,6 +153,7 @@ class Chat {
 
   /** Every message gone from the page (another bot's chat, or all drawn again). */
   private clearList(): void {
+    parkCards(this.list);
     releaseFrames(this.list);
     this.list.innerHTML = "";
     this.drawn.clear();
@@ -417,6 +419,7 @@ class Chat {
     for (const row of this.callInRows) row.style.display = this.historyLatest.hidden ? "" : "none";
     // The notes board: each turn's rows go in one `.board` under your line (the Bubble style has none, nor has a subagent's view, which has no
     // question rows). After the live rows are shown or hidden above: a board with nothing shown is marked empty.
+    restoreCards(this.list);
     groupBoards(this.list, this.board && !state.subagent);
     this.boardFollow.update();
     // Something you just sent always shows, even if you had scrolled up.
