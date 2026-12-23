@@ -418,6 +418,14 @@ describe("a save note.db cannot keep", () => {
     expect(note.mode).toBe("file");
   });
 
+  it("leaves a note that never moved in as a file", () => {
+    const { file, note } = noteAt(openFence);
+    expect(note.mode).toBe("file");
+    writeFileSync(file, closedFence);
+    later(file);
+    expect(note.mode).toBe("file");
+  });
+
   it("a note that had fallen back stays a file once the user chooses that", () => {
     const { note } = noteAt(BRANCHED);
     note.writePlain(openFence, note.readPlain().mtime);

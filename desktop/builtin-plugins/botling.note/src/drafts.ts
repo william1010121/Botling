@@ -3,8 +3,9 @@
 // were typed on, and words that are refused are kept and offered when the tab opens the note again.
 import type { BotlingApi } from "../../../../Web/host/src/api";
 
-/** Quiet time before the program part saves: longer than the tab's own save (SAVE_MS), which goes first. */
-export const DRAFT_SAVE_MS = 1500;
+/** Quiet time before the program part saves: longer than the tab's own save (SAVE_MS), which goes first, and than
+ *  the time between two drafts (DRAFT_MAX_MS). */
+export const DRAFT_SAVE_MS = 3000;
 
 type Held = { text: string; base: number; ed: string };
 
@@ -73,7 +74,9 @@ export function draftKeeper(api: BotlingApi, saveAfter = DRAFT_SAVE_MS) {
     },
     /** The tab's own save of the whole note: it carries everything sent before it. */
     write(botId: string, text: string, base: number | undefined, ed: string) {
-      drop(botId);
+      // Another tab's waiting words are saved first, not dropped.
+      if (pending.has(botId) && pending.get(botId)!.ed !== ed) void settle(botId);
+      else drop(botId);
       return queue(botId, async () => {
         try {
           return await save(botId, text, base, ed);

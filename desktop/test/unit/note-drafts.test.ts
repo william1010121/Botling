@@ -39,7 +39,7 @@ describe("the program part", () => {
     await note.call("draft", { text: "start typed", base: mtime, ed: "a" });
     await vi.advanceTimersByTimeAsync(700);
     expect(note.disk()).toBe("start");
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(2500);
     expect(note.disk()).toBe("start typed");
     expect(await note.call("read", { initial: true, ed: "b" })).not.toHaveProperty("draft");
   });
@@ -58,6 +58,24 @@ describe("the program part", () => {
     await note.call("draft", { text: "start one two", base: mtime, ed: "a" });
     await saving;
     expect((await note.call("read", { initial: true, ed: "b" })).text).toBe("start one two");
+  });
+
+  it("does not rebase another tab's words on a save of this one", async () => {
+    const note = program("start");
+    const { mtime } = await note.call("read", { initial: true, ed: "a" });
+    await note.call("write", { text: "from a", base: mtime, ed: "a" });
+    await note.call("draft", { text: "from b", base: mtime, ed: "b" });
+    const next = await note.call("read", { initial: true, ed: "c" });
+    expect(note.disk()).toBe("from a");
+    expect(next.draft.text).toBe("from b");
+  });
+
+  it("saves another tab's waiting words before this one's save", async () => {
+    const note = program("start");
+    const { mtime } = await note.call("read", { initial: true, ed: "a" });
+    await note.call("draft", { text: "from a", base: mtime, ed: "a" });
+    expect((await note.call("write", { text: "from b", base: mtime, ed: "b" })).saved).toBe(false);
+    expect(note.disk()).toBe("from a");
   });
 
   it("never writes over a newer note, and offers the words until they are settled", async () => {
@@ -95,11 +113,11 @@ describe("the tab", () => {
     const { activate } = await import(/* @vite-ignore */ join(desktop, "out", "builtin-plugins", "botling.note", "dist", "web.js"));
     const root = document.createElement("div");
     document.body.append(root);
-    const calls: string[] = [];
-    const host = (method: string, params: object) => { calls.push(method); return Promise.resolve(note.methods.get(method)?.(params) ?? null); };
+    const calls: string[] = [], done: string[] = [];
+    const host = (method: string, params: object) => { calls.push(method); return Promise.resolve(note.methods.get(method)?.(params) ?? null).finally(() => done.push(method)); };
     let dispose = () => {};
     activate({ context: { botId: "B" }, host: { call: host }, on: () => () => {}, panels: { register: (_id: string, mount: (el: HTMLElement) => () => void) => { dispose = mount(root); } } });
-    return { root, calls, dispose: () => dispose() };
+    return { root, calls, answers: (method: string) => done.filter((name) => name === method).length, dispose: () => dispose() };
   }
   const type = async (root: HTMLElement, add: string) => {
     await until(() => !!root.querySelector(".nl"));
@@ -111,10 +129,11 @@ describe("the tab", () => {
   };
   const button = (root: HTMLElement, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent === label);
 
-  it("tells the program part of a change at once, and shows kept words with the choice", async () => {
+  it("tells the program part when the tab is left, and shows kept words with the choice", async () => {
     const note = program("start");
     const first = await tab(note);
     await type(first.root, " mine");
+    window.dispatchEvent(new Event("blur"));
     expect(first.calls).toContain("draft"); // before any save: nothing has been awaited since the keystroke
     expect(first.calls).not.toContain("write");
     note.other("the bot's");
@@ -127,5 +146,77 @@ describe("the tab", () => {
     button(second.root, "Keep mine")!.click();
     await until(() => note.disk() === "start mine");
     second.dispose();
+  });
+
+  /** A tab left with words the newer note on disk refused. */
+  async function refused(note: ReturnType<typeof program>) {
+    const first = await tab(note);
+    await type(first.root, " mine");
+    window.dispatchEvent(new Event("blur"));
+    note.other("the bot's");
+    first.dispose();
+    first.root.remove();
+    const second = await tab(note);
+    await until(() => !!button(second.root, "Keep mine"));
+    return second;
+  }
+
+  it("keeps restored words based on their own version: typing on does not write over the newer note", async () => {
+    const note = program("start");
+    const second = await refused(note);
+    await type(second.root, " more");
+    await until(() => second.answers("write") === 1);
+    expect(note.disk()).toBe("the bot's");
+    expect(button(second.root, "Keep mine")).toBeTruthy();
+    second.dispose();
+  });
+
+  it("forgets the kept words once the other version is taken", async () => {
+    const note = program("start");
+    const second = await refused(note);
+    button(second.root, "Load their version")!.click();
+    await until(() => second.answers("discard") === 1);
+    second.dispose();
+    second.root.remove();
+    const third = await tab(note);
+    await until(() => third.answers("read") === 1 && !!third.root.querySelector(".nl"));
+    expect(button(third.root, "Keep mine")).toBeFalsy();
+    third.dispose();
+  });
+});
+
+describe("how often the words are sent", () => {
+  async function sender() {
+    vi.useFakeTimers();
+    // @ts-expect-error plain JavaScript, as the editor is
+    const { draftSender } = await import("../../builtin-plugins/botling.note/src/draft.js");
+    const call = vi.fn(() => Promise.resolve());
+    const drafts = draftSender({ host: { call } }, () => ({ text: "x" }));
+    return { call, drafts, wait: (ms: number) => vi.advanceTimersByTimeAsync(ms) };
+  }
+
+  it("sends at a pause, and every 1.5 s of typing with no pause", async () => {
+    const { call, drafts, wait } = await sender();
+    drafts.touch();
+    await wait(299);
+    expect(call).toHaveBeenCalledTimes(0);
+    await wait(1);
+    expect(call).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 300; i++) { drafts.touch(); await wait(200); } // a minute of steady typing
+    expect(call.mock.calls.length - 1).toBeGreaterThanOrEqual(35);
+    expect(call.mock.calls.length - 1).toBeLessThanOrEqual(40);
+    drafts.stop();
+  });
+
+  it("holds an input method's text until the composition ends", async () => {
+    const { call, drafts, wait } = await sender();
+    document.dispatchEvent(new Event("compositionstart"));
+    drafts.touch();
+    await wait(5000);
+    expect(call).toHaveBeenCalledTimes(0);
+    document.dispatchEvent(new Event("compositionend"));
+    await wait(0);
+    expect(call).toHaveBeenCalledTimes(1);
+    drafts.stop();
   });
 });

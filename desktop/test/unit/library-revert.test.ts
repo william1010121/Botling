@@ -47,4 +47,38 @@ describe("LibraryGit.revert when git fails", () => {
     expect(lib.read()).toBe("v2");
     expect(lib.status()).toBe("");
   });
+
+  it("reverts nothing when the uncommitted changes cannot be committed", () => {
+    let failures = 0;
+    class Flaky extends LibraryGit {
+      override run(args: string[]) { return failures && args[0] === "commit" ? (failures--, { ok: false, output: "no" }) : super.run(args); }
+    }
+    const lib = library((folder) => new Flaky(folder));
+    writeFileSync(lib.file, "v3");
+    failures = 1;
+    expect(lib.repo.revert("card", "component card")).toContain("nothing was reverted");
+    expect(lib.read()).toBe("v3");
+  });
+
+  it.each(["rm", "commit"])("keeps a component with no earlier version, ignored files and all, when %s fails", (step) => {
+    let failing = false;
+    class Flaky extends LibraryGit {
+      override run(args: string[]) { return failing && args[0] === step ? { ok: false, output: "no" } : super.run(args); }
+    }
+    const lib = library((folder) => new Flaky(folder));
+    const added = join(lib.folder, "new", "template.html"), ignored = join(lib.folder, "new", "ignored.txt");
+    mkdirSync(join(lib.folder, "new"));
+    writeFileSync(join(lib.folder, ".gitignore"), "ignored.txt\n");
+    writeFileSync(added, "only");
+    writeFileSync(ignored, "local");
+    lib.repo.run(["add", "-A"]);
+    lib.repo.run(["commit", "-q", "-m", "new"]);
+    failing = true;
+    expect(lib.repo.revert("new", "component new")).not.toBeNull();
+    expect([readFileSync(added, "utf8"), readFileSync(ignored, "utf8")]).toEqual(["only", "local"]);
+    expect(lib.status()).toBe("");
+    failing = false;
+    expect(lib.repo.revert("new", "component new")).toBeNull();
+    expect([existsSync(added), readFileSync(ignored, "utf8")]).toEqual([false, "local"]);
+  });
 });

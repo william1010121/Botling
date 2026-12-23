@@ -159,7 +159,9 @@ export function draftMemory<D extends { text: string }>(storage: Storage | undef
     if (value && typeof value === "object" && !Array.isArray(value)) {
       for (const [id, raw] of Object.entries(value)) { const draft = valid(raw); if (draft) kept.set(id || null, draft); }
     }
-  }, () => { /* not kept */ }).then(() => { known = true; loaded(); if (edited.size) save(); });
+    // Only a table that was read is written over: after a failed read a write would wipe the other tickets' drafts.
+    known = true;
+  }, () => { /* not kept */ }).then(() => { loaded(); if (edited.size) save(); });
   function write(retry: boolean) {
     clearTimeout(timer);
     timer = 0;

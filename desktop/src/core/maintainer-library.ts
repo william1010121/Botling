@@ -172,21 +172,23 @@ export class LibraryGit {
     if (history.length < 2 && !this.run(["rev-parse", "--verify", "-q", `${last}^`]).ok) return `"${label}" has no previous version.`;
     const failed = "Couldn't restore the previous version.";
     const message = `Revert ${label} to the previous version`;
-    if (!this.run(["cat-file", "-e", `${last}^:${path}`]).ok) {
-      // It did not exist before that change.
-      if (!this.run(["rm", "-r", "-q", "--", path]).ok) return failed;
-      const commit = this.run(["commit", "-q", "-m", message, "--", path]);
-      return commit.ok ? null : commit.output;
-    }
-    if (!this.run(["rm", "-r", "-q", "--cached", "--", path]).ok) return failed;
-    // The folder waits aside (inside .git) until the earlier version is there and committed.
+    // No earlier version: it did not exist before that change.
+    const earlier = this.run(["cat-file", "-e", `${last}^:${path}`]).ok;
+    if (earlier && !this.run(["rm", "-r", "-q", "--cached", "--", path]).ok) return failed;
+    // The folder is kept aside (inside .git) until the change is committed: moved when the earlier version takes its
+    // place, copied when git removes it (git leaves ignored files where they are).
     const target = join(this.folder, path), aside = join(this.folder, ".git", `botling-revert-${randomUUID()}`);
     const back = () => { this.run(["reset", "-q", "--", path]); };
-    try { if (existsSync(target)) renameSync(target, aside); } catch { back(); return failed; }
+    try {
+      if (existsSync(target)) {
+        if (earlier) renameSync(target, aside);
+        else cpSync(target, aside, { recursive: true, verbatimSymlinks: true });
+      }
+    } catch { back(); return failed; }
     let problem: string | null = null;
-    if (!this.run(["checkout", `${last}^`, "--", path]).ok) problem = failed;
+    if (!this.run(earlier ? ["checkout", `${last}^`, "--", path] : ["rm", "-r", "-q", "--", path]).ok) problem = failed;
     else {
-      this.run(["add", "-A", "--", path]);
+      if (earlier) this.run(["add", "-A", "--", path]);
       const commit = this.run(["commit", "-q", "-m", message, "--", path]);
       if (!commit.ok) problem = commit.output || failed;
     }

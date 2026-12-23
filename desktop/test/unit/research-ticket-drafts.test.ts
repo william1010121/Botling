@@ -31,11 +31,11 @@ it("keeps each ticket's draft across a removed panel, and drops it once sent or 
     return null;
   };
   // Each mount is a new frame: the last one is removed with no dispose.
-  const mount = async () => {
+  const mount = async (kept: typeof storage = storage) => {
     document.body.replaceChildren();
     const root = document.createElement("div");
     document.body.append(root);
-    activate({ context: { botId: "p" }, host: { call: host }, storage, panels: { register: (_id: string, run: (el: HTMLElement) => () => void) => { run(root); } } });
+    activate({ context: { botId: "p" }, host: { call: host }, storage: kept, panels: { register: (_id: string, run: (el: HTMLElement) => () => void) => { run(root); } } });
     await until(() => root.querySelectorAll(".ticket-row").length === 2);
     const box = () => root.querySelector("textarea")!;
     const open = (id: string) => [...root.querySelectorAll<HTMLButtonElement>(".ticket-row")].find(row => row.textContent!.includes("Question " + id))!.click();
@@ -69,4 +69,12 @@ it("keeps each ticket's draft across a removed panel, and drops it once sent or 
   third.open("T-01");
   expect(third.box().value).toBe("");
   expect(rows[0]!.questions).toHaveLength(1);
+
+  // A table that could not be read is never written over.
+  stored.set("drafts:p", { "T-02": { text: "kept", type: "不懂的問題", fork: null } });
+  const blind = await mount({ get: async (key: string) => { if (key.startsWith("drafts:")) throw new Error("read"); return storage.get(key); }, set: storage.set });
+  blind.open("T-01");
+  blind.type("new words");
+  await new Promise(done => setTimeout(done, 400));
+  expect(drafts()).toEqual({ "T-02": "kept" });
 });
