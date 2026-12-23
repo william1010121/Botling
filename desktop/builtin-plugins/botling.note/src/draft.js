@@ -40,6 +40,8 @@ export function draftSender(ccb, snapshot) {
     [document, "visibilitychange", () => { if (document.visibilityState === "hidden") now(); }],
     [document, "compositionstart", () => { composing = true; clearTimeout(timer); }],
     [document, "compositionend", () => { composing = false; if (since) wait(); }],
+    // A way to leave that may not blur the frame. Only the crossing counts: a pointer resting outside says nothing.
+    [document.documentElement, "mouseleave", () => { if (!composing) now(); }],
   ];
   // Not the window's blur in capture: that would be every element's.
   for (const [target, name, run] of on) target.addEventListener(name, run, name !== "blur");
