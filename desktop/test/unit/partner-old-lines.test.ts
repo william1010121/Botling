@@ -170,11 +170,13 @@ it("an old worker re-projected unchanged when its head starts does not redraw th
 // wait changes on the row. The line that sent the worker is drawn again all the same, or its card stays at waiting.
 it("draws the sending line again when a worker's wait ends and nothing else changed", () => {
   const f = fixture();
+  // A line the shared chat shows: an old one outside it is never sent on (above).
+  f.partner.add(line(NEW, "bot", "已派出 worker。", 816_249_100, { engine: "codex", state: "done", steps: [{ id: "w1", kind: "subagent", tool: "Agent", title: "arch-investigation", failed: false, done: true }] }));
   f.partner.onSubagentItem({ kind: "subagentStarted", id: "w1", description: "arch-investigation", type: "agy-worker", prompt: "Work", background: true });
   const row = f.partner.subagents.get("w1")!;
   row.status = "completed";
   row.wait = { routine: "R", label: "training", until: 816_252_600 };
-  const drawn = () => f.events.flatMap((event) => (event.type === "message.updated" && event.message.id === OLD ? [event.message.steps?.[0]?.status] : []));
+  const drawn = () => f.events.flatMap((event) => (event.type === "message.updated" && event.message.id === NEW ? [event.message.steps?.[0]?.status] : []));
   f.partner.subagentChanged(row);
   delete row.wait;
   f.partner.subagentChanged(row);
