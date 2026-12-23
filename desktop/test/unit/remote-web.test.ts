@@ -2766,6 +2766,8 @@ describe("remote v1 page: where a chat opens, and marking it read", () => {
       page.state.unread = 2;
       page.state.lines = next;
       await page.list();
+      await page.app.readChat();
+      await settle();
       expect(main.scrollTop).toBe(300);
       expect(page.marks()).toHaveLength(0);
     } finally { HTMLElement.prototype.getBoundingClientRect = rect; }
