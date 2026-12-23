@@ -5,7 +5,9 @@
 // `waiting.list`, `chat.open`, `chat.htmlRender` for one chart a line names, and for the phone's bot list `settings.get`
 // (pins, the Idle group, face colours) and `subagent.view` (a running worker's last step)) as `req`, one mark (`chat.read`, a chat's unread count to 0), and four actions (`chat.send`,
 // `chat.choose`, `chat.answer`, `turn.stop`) as slots in
-// its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. It reads the outbox
+// its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. A widget's refresh
+// (`plugins.call` to botling.board, `pinAction`) goes the same way but is never sent late: given up after a few seconds,
+// and at a restart. It reads the outbox
 // as stored before it connects (`restored`), names each slot the moment the outbox holds it (`act`'s `stored`), and
 // drops a slot's item only when the gateway says the journal has its outcome (`release`).
 // Change notices come from the bot streams it follows (`follow`): a bot whose chat a device read or that an action went
@@ -24,6 +26,7 @@ import {
 } from "../protocol";
 import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
 import type { ActLimits, DaemonChat, DaemonFinal, DaemonLook, DaemonOutcome, DaemonPort, OutboxRecord } from "./gateway";
+import { BOARD_PLUGIN, type PinAction, type PinOutcome } from "./widgets";
 
 declare const __BOTLING_BUILD_VERSION__: string;
 const FE_VERSION = typeof __BOTLING_BUILD_VERSION__ === "string" ? __BOTLING_BUILD_VERSION__ : (require("../../package.json") as { version: string }).version;
@@ -54,6 +57,14 @@ export class DaemonLink implements DaemonPort {
   private readonly waiters = new Map<string, (outcome: Final) => void>();
   private readonly followed: string[] = [];
   private componentsStamp: string | undefined;
+  /** The component library's templates as the last `chat.snapshot` that carried them gave them. */
+  private templates = new Map<string, string>();
+  /** The library's size hints by component (about.md's `Sizes:`), kept as the templates are. */
+  private sizes = new Map<string, string[]>();
+  /** What each refresh under way may still be sent on (`unsendable`), by its params; `sent` once it was. */
+  private readonly pinGates = new Map<string, { allowed: () => boolean; until: number; sent: boolean }>();
+  /** Widget refreshes waiting for botlingd, by slot. */
+  private readonly pinWaiters = new Map<string, (outcome: PinOutcome) => void>();
   private pendingBots = new Set<string>();
   /** Bots whose only news is running text (a device watching them gets it as `live` frames, not as a notice). */
   private pendingText = new Set<string>();
@@ -71,11 +82,14 @@ export class DaemonLink implements DaemonPort {
   /** Opens the link without connecting: build the gateway (it reconciles with `restored()`), then `start()`. */
   static async open(options: DaemonLinkOptions): Promise<DaemonLink> {
     const saved = await options.storage.load();
+    let made: DaemonLink | undefined;
     const link = await FeLink.open({
       storage: options.storage, dial: options.dial, deviceId: REMOTE_DEVICE_ID, feVersion: FE_VERSION, clock: systemClock,
       reconnectFastMs: 1_000, reconnectFastWindowMs: 60_000,
       // A botlingd that takes no uploads refuses such a command as a malformed frame, for ever: never sent to one.
-      unsendable: (cmd, views) => cmd.type === "chat.send" && cmd.uploads?.length && views[WELCOME_UPLOADS] !== 1 ? NO_UPLOADS : null,
+      // A widget's refresh is asked about again as it is written to the socket (first or again after a reconnect).
+      unsendable: (cmd, views) => cmd.type === "plugins.call" ? made?.pinRefusal(cmd) ?? null
+        : cmd.type === "chat.send" && cmd.uploads?.length && views[WELCOME_UPLOADS] !== 1 ? NO_UPLOADS : null,
       tolerate: (frame, detail) => {
         const taken = tolerateBatch(frame);
         if (taken) noteOnce(options.log, `remote: took a batch from botlingd with entry bodies this build does not know (${taken.stream}): ${detail.slice(0, 300)}`);
@@ -84,7 +98,14 @@ export class DaemonLink implements DaemonPort {
       },
       get token() { return options.token(); },
     });
-    return new DaemonLink(link, options, saved.items.filter((item) => item.slot.origin === REMOTE_DEVICE_ID).map(recordOf));
+    const ours = saved.items.filter((item) => item.slot.origin === REMOTE_DEVICE_ID);
+    made = new DaemonLink(link, options, ours.filter((item) => item.cmd.type !== "plugins.call").map(recordOf));
+    // A refresh left over from before the restart is never sent late.
+    for (const item of ours) {
+      if (item.cmd.type !== "plugins.call") continue;
+      made.abandoning.push((item.outcome ? link.dismiss(item.slot) : link.giveUp(item.slot)).catch(() => undefined));
+    }
+    return made;
   }
 
   /** Connects to botlingd (once). */
@@ -150,9 +171,65 @@ export class DaemonLink implements DaemonPort {
   }
 
   async bots(): Promise<BotView[]> {
-    const answer = await this.read({ type: "chat.snapshot", ...(this.componentsStamp ? { haveComponents: this.componentsStamp } : {}) }) as { bots: BotView[]; componentsStamp?: string };
+    const answer = await this.read({ type: "chat.snapshot", ...(this.componentsStamp ? { haveComponents: this.componentsStamp } : {}) }) as
+      { bots: BotView[]; componentsStamp?: string; components?: Record<string, { template?: unknown; sizes?: unknown }>; componentsUnchanged?: boolean };
+    // Kept with the stamp: an answer that says "unchanged" carries none. Own names only, in a Map (CS-01).
+    if (!answer.componentsUnchanged && answer.components) {
+      this.templates = new Map(Object.entries(answer.components).flatMap(([name, info]) => typeof info?.template === "string" ? [[name, info.template] as const] : []));
+      this.sizes = new Map(Object.entries(answer.components).flatMap(([name, info]) => Array.isArray(info?.sizes)
+        ? [[name, info.sizes.filter((size): size is string => typeof size === "string" && /^[1-9]x[1-9]$/.test(size)).slice(0, 16)] as const] : []));
+    }
     if (answer.componentsStamp) this.componentsStamp = answer.componentsStamp;
     return answer.bots;
+  }
+
+  component(name: string): string | null { return this.templates.get(name) ?? null; }
+
+  componentSizes(name: string): string[] { return this.sizes.get(name) ?? []; }
+
+  async pinAction(botId: string, action: PinAction, limits: ActLimits): Promise<PinOutcome> {
+    const server = this.link.server;
+    if (!this.link.status.attached || !server) return { ok: false, code: "unavailable" };
+    if (!limits.allowed()) return { ok: false, code: "revoked" };
+    const params = { botId, action };
+    const gateKey = JSON.stringify(params);
+    const gate = { allowed: limits.allowed, until: Date.now() + limits.lifeMs, sent: false };
+    this.pinGates.set(gateKey, gate);
+    try {
+      // The server's own stream, not the bot's: a slow plugin never holds up a message to the bot.
+      const item = await this.link.submit(`srv:${server}` as Target, { type: "plugins.call", name: BOARD_PLUGIN, method: "action", params, from: "chat" });
+      const outcome = item.outcome ? this.pinDone(item) : await new Promise<PinOutcome>((resolve) => {
+        const key = slotKey(item.slot);
+        const life = setTimeout(() => {
+          this.pinWaiters.delete(key);
+          void this.link.giveUp(item.slot).catch(() => undefined);
+          // Once written to the socket botlingd may have it, and giving up does not take it back.
+          resolve({ ok: false, code: gate.sent ? "unconfirmed" : "unavailable" });
+        }, limits.lifeMs);
+        life.unref?.();
+        this.pinWaiters.set(key, (done) => { clearTimeout(life); resolve(done); });
+      });
+      if (outcome.ok || gate.sent) return outcome;
+      return { ok: false, code: limits.allowed() ? "unavailable" : "revoked" };
+    } finally {
+      this.pinGates.delete(gateKey);
+    }
+  }
+
+  /** Why a refresh may not be written now (null: it may): no longer asked for, too late, or the device may not any more. */
+  private pinRefusal(cmd: Extract<Command, { type: "plugins.call" }>): string | null {
+    const gate = this.pinGates.get(JSON.stringify(cmd.params));
+    if (!gate || Date.now() >= gate.until || !gate.allowed()) return "a widget refresh that may not be sent any more";
+    gate.sent = true;
+    return null;
+  }
+
+  /** A refresh's outcome, taken off the outbox: nothing keeps it (no journal, never asked again). */
+  private pinDone(item: OutboxItem): PinOutcome {
+    void this.link.dismiss(item.slot).catch(() => undefined);
+    const outcome = item.outcome!;
+    // Only that it ran or not: a refusal's words may name files of the computer's.
+    return outcome.kind === "applied" ? { ok: true, result: (outcome.result as { result?: unknown } | undefined)?.result } : { ok: false, code: "refused" };
   }
 
   async waiting(): Promise<WaitingView> {
@@ -162,7 +239,9 @@ export class DaemonLink implements DaemonPort {
   async chat(botId: string): Promise<DaemonChat> {
     this.follow(botId);
     const chat = await this.read({ type: "chat.open", botId }) as ChatSnapshot;
-    return { messages: chat.messages, running: chat.running, live: chat.live, ...(chat.history ? { history: chat.history } : {}) };
+    const data = chat.pluginData;
+    const board = data && Object.hasOwn(data, BOARD_PLUGIN) ? data[BOARD_PLUGIN] : undefined;
+    return { messages: chat.messages, running: chat.running, live: chat.live, ...(chat.history ? { history: chat.history } : {}), ...(board ? { board } : {}) };
   }
 
   async look(): Promise<DaemonLook> {
@@ -262,6 +341,14 @@ export class DaemonLink implements DaemonPort {
   private onEvent(event: FeLinkEvent): void {
     if (event.type === "outcome") {
       if (!event.item.outcome) return;
+      if (event.item.cmd.type === "plugins.call") {
+        const slot = slotKey(event.item.slot);
+        const waiter = this.pinWaiters.get(slot);
+        this.pinWaiters.delete(slot);
+        const done = this.pinDone(event.item);
+        waiter?.(done);
+        return;
+      }
       const key = slotKey(event.item.slot);
       const outcome = finalOf(event.item);
       const movedFrom = event.item.movedFrom ? slotKey(event.item.movedFrom) : null;
