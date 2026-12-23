@@ -95,6 +95,17 @@ it("reads a file by name once, as text, JSON or a Blob, and says which reads can
   expect(window.pwned).toBeUndefined();
 });
 
+it("counts a read as out until the page has had what it read", async () => {
+  const dir = folder();
+  const { window } = run(renderDocument({ html: page, data: [{ file: put(dir, "d", "x"), name: "d" }] }), { d: "x" });
+  const reading = () => (window as unknown as { botlingReading(): number }).botlingReading();
+  expect(reading()).toBe(0);
+  const read = window.botling!.text("d").then(() => reading());
+  expect(reading()).toBe(1);
+  await expect(read).resolves.toBe(1);
+  await vi.waitFor(() => expect(reading()).toBe(0));
+});
+
 it("takes any local path, type and size, through links, and refuses only what cannot be read and the key names, without echoing paths", () => {
   const dir = folder(), outside = folder();
   const real = put(outside, "trace.weird-ext", Buffer.from([0, 1, 2]));

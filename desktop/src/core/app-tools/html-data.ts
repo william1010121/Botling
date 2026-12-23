@@ -102,6 +102,15 @@ export const DATA_BOOTSTRAP = `
     catch { throw binary(); }
   };
   const json = async name => JSON.parse(await text(name));
-  Object.defineProperty(window, 'botling', { configurable: true, value: Object.freeze({ files, text, json, blob }) });
+  // Reads still out, for html_preview to wait for; one counts until what the page does with it next has run.
+  const reading = new Set();
+  const tracked = read => name => {
+    const one = read(name);
+    reading.add(one);
+    return one.finally(() => setTimeout(() => reading.delete(one)));
+  };
+  Object.defineProperty(window, 'botlingReading', { value: () => reading.size });
+  Object.defineProperty(window, 'botling', { configurable: true,
+    value: Object.freeze({ files, text: tracked(text), json: tracked(json), blob: tracked(blob) }) });
 }
 `;

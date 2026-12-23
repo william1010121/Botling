@@ -144,7 +144,15 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
   page.on("pageerror", error => { if (diagnostics.pageErrors.length < 24) diagnostics.pageErrors.push(error.message.slice(0, 512)); });
   if (!live()) throw new Error("Preview scope expired.");
   await page.goto(url, { waitUntil: "load", timeout: renderLimit });
-  if (files.length) await giveData(page, files);
+  if (files.length) {
+    await giveData(page, files);
+    const read = await page.evaluate(async limit => {
+      const reading = () => (window as unknown as { botlingReading?(): number }).botlingReading?.();
+      for (const end = Date.now() + limit; reading() && Date.now() < end;) await new Promise(next => setTimeout(next, 20));
+      return !reading();
+    }, Math.max(0, captureBudget - (Date.now() - started)));
+    if (!read) warn("Stopped waiting for a data file read; the image may show the page before its data.");
+  }
   if (!live()) throw new Error("Preview scope expired.");
   const { tabs, total } = await previewTabs(page);
   if (total > tabs.length) warn(`Tab preview capped at ${tabs.length} of ${total} tab states. Heights cover captured states only.`);

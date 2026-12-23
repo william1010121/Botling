@@ -385,3 +385,23 @@ it("only warns for phone overflow on a document without tabs", async () => {
   expect(page.screenshot).toHaveBeenCalledOnce();
   expect(warnings.console).toContainEqual(expect.stringContaining("360px"));
 });
+
+it("waits for data reads that are still out, and says so when it stops waiting", async () => {
+  vi.useFakeTimers();
+  for (const [left, warned] of [[3, false], [Infinity, true]] as const) {
+    const { page, context, load } = runtime();
+    Object.assign(context, { addInitScript: vi.fn(async () => {}) });
+    Object.assign(page, { context: () => ({ newCDPSession: async () => ({ send: async () => ({ result: { objectId: "1" } }) }) }) });
+    page.evaluateHandle.mockImplementation(async () => ({ evaluate: async () => 1 }));
+    const measured = page.evaluate.getMockImplementation()!;
+    page.evaluate.mockImplementation(async (fn, arg) => String(fn).includes("botlingReading")
+      ? (fn as (limit: unknown) => unknown)(arg) : measured(fn, arg));
+    let asked = 0;
+    vi.stubGlobal("botlingReading", () => asked++ < left ? 1 : 0);
+    const warnings = diagnostics();
+    const result = captureHtmlPreview("<p>x</p>", "light", warnings, () => true, load, [{ name: "d", path: "/tmp/d" }]);
+    await vi.advanceTimersByTimeAsync(7_000);
+    await expect(result).resolves.toMatchObject({ contentHeight: 581 });
+    expect(warnings.console.some((line: string) => line.includes("Stopped waiting"))).toBe(warned);
+  }
+});
