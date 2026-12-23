@@ -7,11 +7,13 @@ import { BotSettingsView, Command } from "../../src/contract";
 import { Bot } from "../../src/core/bot";
 import { chartForKind, chartMcpNote } from "../../src/core/chart-skill";
 import { takeHandover, writeHandover } from "../../src/core/hot-swap";
+import { CodexSession, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
 import type { ProcessLedger } from "../../src/core/process/ledger";
 import { ruleAsNote } from "../../src/core/prompt-arch/notes";
 import { GRAPHIC_REPLY_RULE, visualReplyNote } from "../../src/core/prompt-arch/words";
 import { botPrompts } from "../../src/core/prompts";
 import { mainProfile } from "../../src/core/store/workspace";
+import type { AgentHead, Turn } from "../../src/core/bot/types";
 import { tempDir } from "../helpers";
 import { fake } from "../helpers/typed-fakes";
 
@@ -80,7 +82,7 @@ describe("the per-turn note", () => {
 
   it("polished alone: the switch asks for Opus, names the worker's file and the output, and falls back to drawing it itself", () => {
     const note = visualReplyNote({ polished: true, skillFolder: "/app res/chart" });
-    for (const part of ["their request for Opus", HANDOFF, '"/app res/chart/references/polished.md"', "botling-bundled:chart", "one output HTML file in your artifacts folder",
+    for (const part of ["their request for an Opus worker", HANDOFF, '"/app res/chart/references/polished.md"', "botling-bundled:chart", "one output HTML file in your artifacts folder",
       "Small everyday cards you still draw yourself", "is not available, draw the picture yourself", "never hand the same drawing out again", "Design layout and style freely"]) expect(note).toContain(part);
     expect(note).not.toContain("slides.md");
   });
@@ -201,5 +203,125 @@ describe("the drawing methods are files the chart reader serves", () => {
     expect(chart.has(`method:${name}`)).toBe(true);
     expect(chart.read(`method:${name}`)).toBe(readFileSync(join(bundled, "chart", "references", `${name}.md`), "utf8"));
     expect(chartMcpNote("app_component_usage", "chart", "chart:")).toContain(`"chart:method:${name}" (references/${name}.md)`);
+  });
+});
+
+describe("a head that reads files only through app_read (Codex)", () => {
+  it.each([
+    [{ polished: true }, ["polished"], ["slides"]],
+    [{ slides: true }, ["slides"], ["polished"]],
+    [{ polished: true, slides: true }, ["polished", "slides"], []],
+  ] as const)("the note names the selector of each switch that is on (%j)", (modes, on, off) => {
+    const note = visualReplyNote({ ...modes, appRead: true, skillFolder: "/s/chart" });
+    for (const name of on) expect(note).toContain(`path "method:${name}" is its references/${name}.md`);
+    for (const name of off) expect(note).not.toContain(`method:${name}`);
+    expect(note).not.toContain("The chart skill is in your skills");
+    // The drawing worker reads files: its brief keeps the path.
+    if ("polished" in modes) expect(note).toContain('"/s/chart/references/polished.md"');
+    expect(visualReplyNote({ appRead: true })).toBe(BEFORE);
+  });
+
+  it.each([["claude", false], ["codex", true], ["agy", false]] as const)("the bot on %s names app_read: %s", (engine, named) => {
+    const bot = world(engine).make();
+    bot.configure({ graphicMode: true, slidesMode: true });
+    expect(prompt(bot).includes('app_read: path "method:slides"')).toBe(named);
+  });
+
+  it("serves a method only while the note has a switch on, and no other path", () => {
+    const bot = world("codex").make();
+    const read = (path: string) => bot.headRun.drawingMethod(path);
+    const file = (name: string) => readFileSync(join(bundled, "chart", "references", `${name}.md`), "utf8");
+    bot.configure({ polishedMode: true });
+    expect(read("method:polished")).toBeNull();
+    bot.configure({ graphicMode: true });
+    expect(read("method:polished")).toBe(file("polished"));
+    expect(read("method:slides")).toBe(file("slides"));
+    for (const path of ["method:other", "lessons:chart", "recipe:bar", "references/polished.md"]) expect(read(path)).toBeNull();
+    bot.configure({ polishedMode: false });
+    expect(read("method:slides")).toBeNull();
+  });
+
+  it("app_read answers the selector with the text, in pages, and every other path from the working folder", () => {
+    const folder = tempDir("drawing-modes-read");
+    writeFileSync(join(folder, "a.txt"), "workspace file");
+    const config: CodexConfig = { cwd: folder, instructions: "Coordinator", workerInstructions: "Worker", resumeThread: null, model: null, workerModel: null, effort: null,
+      restoredWorkers: [], ownerSession: "owner-session", drawingMethod: path => path === "method:slides" ? "slide method" : null };
+    const session = new CodexSession(config);
+    const sent: CodexOutput[] = [];
+    const take = (out: CodexOutput[]) => { sent.push(...out); return out; };
+    take(session.start());
+    take(session.receive(JSON.stringify({ id: 1, result: {} })));
+    take(session.receive(JSON.stringify({ id: 2, result: { thread: { id: "coord" } } })));
+    const turn = take(session.send("draw", "u1")).find(o => o.kind === "write") as { value: { id: number } };
+    take(session.receive(JSON.stringify({ id: turn.value.id, result: { turn: { id: "t1" } } })));
+    let call = 900;
+    const read = (args: Record<string, unknown>) => {
+      const out = session.receive(JSON.stringify({ method: "item/tool/call", id: ++call, params: { threadId: "coord", turnId: "t1", callId: `c${call}`, tool: "app_read", arguments: args } }));
+      const reply = out.find(o => o.kind === "write") as { value: { result: { success: boolean; contentItems: { text: string }[] } } };
+      return { success: reply.value.result.success, ...JSON.parse(reply.value.result.contentItems[0]!.text) };
+    };
+    expect(read({ path: "method:slides" })).toEqual({ success: true, text: "slide method", next_offset: null });
+    expect(read({ path: "method:slides", offset: 6, limit: 3 })).toEqual({ success: true, text: "met", next_offset: 9 });
+    expect(read({ path: "a.txt" })).toMatchObject({ success: true, text: "workspace file" });
+    expect(read({ path: "method:polished" })).toMatchObject({ success: false });
+  });
+});
+
+describe("a report turn stays one when it is sent again", () => {
+  const report = (bot: Bot) => { const turn = bot.newTurn("app", "report", null); turn.report = true; return turn; };
+
+  it("an app message that brings a report is marked; any other is not", () => {
+    const bot = world().make();
+    bot.turns.turn = bot.newTurn("user", "busy", null);
+    bot.appMessage("moved worker's report", null, true);
+    expect(bot.queue.at(-1)).toMatchObject({ origin: "app", report: true });
+    bot.appMessage("something else");
+    expect(bot.queue.at(-1)).not.toHaveProperty("report");
+    bot.turns.turn = null;
+    bot.queue.length = 0;
+  });
+
+  it("cut off by the network", () => {
+    const bot = world().make();
+    const head = fake<AgentHead>({ running: true });
+    bot.headRun.head = head;
+    const turn = report(bot);
+    Object.assign(turn, { head, sent: true, lostConnection: true });
+    bot.turns.turn = turn;
+    bot.onItem(head, { kind: "result", ok: false, error: "connection lost", text: "" } as Parameters<Bot["onItem"]>[1]);
+    expect(bot.progress.outage).toMatchObject({ turnFailed: true, report: true });
+    const deliver = vi.spyOn(bot, "deliverTo").mockReturnValue(fake<Turn>({}));
+    bot.networkRestored(Date.now());
+    expect(deliver.mock.calls.at(-1)![3]).toMatchObject({ report: true, automaticRecovery: true });
+    bot.headRun.head = null;
+  });
+
+  it("cut off by a restart", () => {
+    const first = world().make();
+    first.session.started = true;
+    first.turns.turn = Object.assign(report(first), { open: true });
+    const [entry] = first.restartEntries();
+    expect(entry).toMatchObject({ continue: true, report: true });
+    expect(first.swapEntries(true)[0]).toMatchObject({ report: true });
+    first.turns.turn = null;
+
+    const next = world().make();
+    next.turns.turn = next.newTurn("user", "busy", null);
+    next.adoptRestart(entry!);
+    expect(next.queue.at(-1)).toMatchObject({ report: true });
+    next.turns.turn = null;
+    next.queue.length = 0;
+  });
+
+  it("cut off by a core swap", () => {
+    const dir = tempDir("drawing-modes-swap-cut");
+    const { make, profile } = world();
+    const bot = make();
+    writeHandover(dir, [{ botId: profile.id, engine: "claude", sessionId: bot.session.sessionId, continue: true, queued: [], report: true }]);
+    const entries = takeHandover(dir)!.entries;
+    expect(entries[0]!.report).toBe(true);
+    const deliver = vi.spyOn(bot, "deliverTo").mockReturnValue(fake<Turn>({}));
+    bot.adoptSwap(entries);
+    expect(deliver.mock.calls.at(-1)![3]).toMatchObject({ report: true });
   });
 });

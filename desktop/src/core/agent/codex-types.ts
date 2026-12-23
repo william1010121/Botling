@@ -106,6 +106,8 @@ export interface CodexConfig {
    * Read as that turn goes out; absent: off. The bot hands the text in (core/agent does not import prompt-arch).
    */
   graphicRule?: () => string | null;
+  /** The chart skill's drawing method app_read serves besides the workspace (`method:…`), null for any other path. */
+  drawingMethod?: (path: string) => string | null;
   cwd: string;
   /**
    * Plugins' skill folders (engine-skills.ts): given to the app-server with `skills/extraRoots/set` before the first thread,

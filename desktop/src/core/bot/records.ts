@@ -276,11 +276,12 @@ export class BotRecords {
 
   /** Something only the app says (no line in the chat): wakes it like a message (`Bot.appMessage`); `engine`: the head it is for (`headOr`). */
   /** Its turn's id (null: not delivered: it cannot run now). */
-  appMessage(text: string, engine?: string | null): string | null {
-    if (this.options.primary) return this.options.primary.appMessage(text, engine);
+  /** `report`: the message brings a worker's report (`Turn.report`). */
+  appMessage(text: string, engine?: string | null, report?: true): string | null {
+    if (this.options.primary) return this.options.primary.appMessage(text, engine, report);
     const words = text.trim();
     if (!words || this.problem || this.profile.problem || this.host.shuttingDown) return null;
-    return this.host.deliverTo(this.headOr(engine), words, null, { origin: "app" }).id;
+    return this.host.deliverTo(this.headOr(engine), words, null, { origin: "app", ...(report ? { report } : {}) }).id;
   }
 
   /** Marks the chat read when you are looking at it (`markRead`). */

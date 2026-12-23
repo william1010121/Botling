@@ -55,6 +55,15 @@ describe.each(["codex", "agy", "claude"] as const)("a worker hosted by a %s bot,
     expect(messages.filter((m) => m.id === OTHER)).toEqual([]);
   });
 
+  it("the owner's turn for that report is marked as a report turn", async () => {
+    const f = open();
+    await f.core.moveAgent(PROJECT, W1, { kind: "bot", botId: OTHER });
+    const marks: unknown[] = [];
+    vi.spyOn(Bot.prototype, "appMessage").mockImplementation((_text: string, _engine?: string | null, report?: true) => { marks.push(report); return "turn-report"; });
+    f.bots.get(PROJECT)!.workers.workerReported({ kind: "workerReport", id: W1, run: 1, engine, status: "completed", report: "Found it." });
+    expect(marks).toEqual([true]);
+  });
+
   it("an undelivered report is handed to the owner again after a restart, once", async () => {
     const f = open();
     const moved = await f.core.moveAgent(PROJECT, W1, { kind: "bot", botId: OTHER });

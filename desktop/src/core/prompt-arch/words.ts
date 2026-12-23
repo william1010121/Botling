@@ -41,25 +41,33 @@ const CHECK_CARD = "Check each card with html_preview, then attach it by giving 
 const skillFiles = (folder: string | undefined) => folder
   ? `The chart skill is in your skills, and its folder is ${JSON.stringify(folder)}.`
   : "The chart skill is in your skills.";
-/** The polished switch is the user's request for Opus: what the worker is told. */
+/**
+ * The same, for a head that reads no file but its working folder's: app_read serves the methods of the switches that are on
+ * under these paths (`HeadControl.drawingMethod`).
+ */
+const methodsByAppRead = (slides: boolean, polished: boolean) => {
+  const names = [...(polished ? ["polished"] : []), ...(slides ? ["slides"] : [])];
+  return `Read the chart skill's drawing methods with app_read: ${names.map(name => `path "method:${name}" is its references/${name}.md`).join(" and ")}.`;
+};
+/** The polished switch is the user's request for an Opus worker: what that worker is told. */
 const polishedBrief = (slides: boolean, folder: string | undefined) => {
   const files = ["references/polished.md", ...(slides ? ["references/slides.md"] : [])].map(file => folder ? JSON.stringify(`${folder}/${file}`) : `the chart skill's ${file}`);
   return `through app_handoff (engine claude, model opus, effort high), with a brief that says exactly what the picture must contain, tells the worker to read ${files.join(" and ")} (its chart skill, botling-bundled:chart), and names one output HTML file in your artifacts folder`;
 };
 const polishedAsk = (slides: boolean, folder: string | undefined) =>
-  `The user also turned on polished pictures, which is their request for Opus. A picture worth keeping you do not draw yourself: hand it to a Claude worker ${polishedBrief(slides, folder)}, and tell the user it is on its way. Small everyday cards you still draw yourself. When app_handoff or a Claude worker is not available, draw the picture yourself following those same files. When the worker reports, open its file with html_preview and attach it with html_render; never hand the same drawing out again.`;
+  `The user also turned on polished pictures, which is their request for an Opus worker. A picture worth keeping you do not draw yourself: hand it to a Claude worker ${polishedBrief(slides, folder)}, and tell the user it is on its way. Small everyday cards you still draw yourself. When app_handoff or a Claude worker is not available, draw the picture yourself following those same files. When the worker reports, open its file with html_preview and attach it with html_render; never hand the same drawing out again.`;
 const polishedReport = (slides: boolean, folder: string | undefined) =>
   `The user also turned on polished pictures, and this turn brings a worker's report. If it is a picture you handed out, open its HTML file with html_preview and attach it with html_render, and do not hand that drawing out again: when the file is missing or wrong, fix it or draw it yourself. Only a different picture worth keeping, which no worker has been given yet, may go to a Claude worker ${polishedBrief(slides, folder)}.`;
 
 /** Which refinements of visual replies are on; `report`: the turn brings a worker's report back. */
-export interface VisualModes { slides?: boolean; polished?: boolean; report?: boolean; skillFolder?: string }
+export interface VisualModes { slides?: boolean; polished?: boolean; report?: boolean; skillFolder?: string; appRead?: boolean }
 
 /**
  * The per-turn visual note. With both refinements off it is GRAPHIC_REPLY_RULE, byte for byte; with one or both on it is the same
  * sentences rewritten where they would disagree (slides: few words and the skill's style instead of free form), not a paragraph
  * added at the end.
  */
-export function visualReplyNote({ slides = false, polished = false, report = false, skillFolder }: VisualModes = {}): string {
+export function visualReplyNote({ slides = false, polished = false, report = false, skillFolder, appRead = false }: VisualModes = {}): string {
   return [
     REPLY_LEAD,
     slides ? SLIDES_CARRY : CARDS_CARRY,
@@ -67,7 +75,7 @@ export function visualReplyNote({ slides = false, polished = false, report = fal
     slides ? SLIDES_FORM : VISUAL_FREE_FORM,
     visualTables("html_render cards"),
     VISUAL_THEME,
-    ...(slides || polished ? [skillFiles(skillFolder)] : []),
+    ...(slides || polished ? [appRead ? methodsByAppRead(slides, polished) : skillFiles(skillFolder)] : []),
     ...(polished ? [(report ? polishedReport : polishedAsk)(slides, skillFolder)] : []),
     CHECK_CARD,
     `A decision still ends with a <choices> block in text; ${VISUAL_CODE_IN_TEXT}`,

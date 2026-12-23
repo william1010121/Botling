@@ -314,7 +314,18 @@ export class BotHead {
     const { slidesMode: slides, polishedMode: polished } = this.owner.settings;
     if (!slides && !polished) return ruleAsNote(this.options.graphicReplyRule?.() ?? GRAPHIC_REPLY_RULE);
     const root = this.options.bundledSkillsRoot;
-    return ruleAsNote(visualReplyNote({ slides, polished, report, skillFolder: root ? join(root, "chart") : undefined }));
+    // A head offered app_read has no other file reader: the note names the selectors that tool serves (`drawingMethod`).
+    const appRead = appTools(this.engine).some((tool) => tool.name === "app_read");
+    return ruleAsNote(visualReplyNote({ slides, polished, report, appRead, skillFolder: root ? join(root, "chart") : undefined }));
+  }
+  /** `CodexConfig.drawingMethod`: a drawing method's text for app_read, while the visual note has a switch on; else null. */
+  drawingMethod(path: string): string | null {
+    const { slidesMode, polishedMode } = this.owner.settings;
+    if ((path !== "method:polished" && path !== "method:slides") || !this.graphicReplies || !(slidesMode || polishedMode)) return null;
+    try {
+      const { chart } = chartForKind(this.options.bundledSkillsRoot, "recipe");
+      return chart === "index" ? null : chart.read(path);
+    } catch { return null; }
   }
   /**
    * Graphic mode for a turn the head starts itself (a worker's report; config `graphicRule`), as `Delivery.compose` decides it for the others.
@@ -435,7 +446,7 @@ export class BotHead {
       const restartTurn=this.restartProviderTurn;
       const restartRecovery=this.restartWorkersSince;
       this.host.restarts.restartResumed();
-      head = new CodexHead({...config, extraTools, tabToolStamp, graphicRule: () => this.graphicRule(),
+      head = new CodexHead({...config, extraTools, tabToolStamp, graphicRule: () => this.graphicRule(), drawingMethod: (path: string) => this.drawingMethod(path),
         browser: (name, args, caller) => this.botTool(head, name, args, caller), restartWorkers, restartRecovery, restartTurn, strictResume:this.restartRecovery && config.resume,
         workerCore: this.workerCore, workerSink: (item) => this.onWorkerOutput(item)}, { onItem: item => {
         this.onItem(head, item);

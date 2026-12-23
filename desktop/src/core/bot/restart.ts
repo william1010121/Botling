@@ -497,7 +497,7 @@ export class BotRestart {
         (bot.engine === this.engine || !!bot.head?.running);
       entries.push({ botId: this.owner.id, engine: bot.engine, sessionId, continue: carryOn, queued,
         ...(carryOn && bot.restarts.interruptedChart ? { chart: bot.restarts.interruptedChart } : {}),
-        ...(bot.turn?.plugin ? { plugin: bot.turn.plugin } : {}), ...ticketOf(bot.turn?.ticket) });
+        ...(bot.turn?.plugin ? { plugin: bot.turn.plugin } : {}), ...(bot.turn?.report ? { report: true as const } : {}), ...ticketOf(bot.turn?.ticket) });
     }
     return entries;
   }
@@ -546,7 +546,7 @@ export class BotRestart {
         : active && !bot.session.started ? "Provider session creation was not confirmed." : undefined;
       // Its workers are not written here: the member's ledger keeps what each needs to go on (`restartedAt` finds them).
       return [{botId:this.owner.id,engine:bot.engine,sessionId:bot.session.sessionId,sessionStarted:bot.session.started,
-        continue:active||!!nativeChildren?.length||!!claudeWorkers?.length,queued,nativeChildren,nativeCwd:nativeConfig?.cwd,nativeConfigDir:nativeConfig?claudeConfigFolder({...process.env,...nativeConfig.env}):undefined,turnId:turn?.id,messageId:turn?.messageId,userId:turn?.userId,handoffId:turn?.handoffId,...(turn?.plugin?{plugin:turn.plugin}:{}),...ticketOf(turn?.ticket),
+        continue:active||!!nativeChildren?.length||!!claudeWorkers?.length,queued,nativeChildren,nativeCwd:nativeConfig?.cwd,nativeConfigDir:nativeConfig?claudeConfigFolder({...process.env,...nativeConfig.env}):undefined,turnId:turn?.id,messageId:turn?.messageId,userId:turn?.userId,handoffId:turn?.handoffId,...(turn?.plugin?{plugin:turn.plugin}:{}),...(turn?.report?{report:true as const}:{}),...ticketOf(turn?.ticket),
         ...(active ? chartSnapshot(turn) : {}),
         blocked,restartedAt:Date.now(),providerTurnId:bot.head?.restartTurn}];
     });
@@ -636,6 +636,7 @@ export class BotRestart {
       turn.handoffId=entry.handoffId??null;
       // The turn that was cut off stems from the same plugin, if one (M7-O05).
       if(entry.plugin)turn.plugin=entry.plugin;
+      if(entry.report===true)turn.report=true;
       Object.assign(turn, ticketOf(entry.ticket));
       turn.chart = chart?.chart;
       // Keep task correlation, but use a new transport turn: the prior turn is visibly interrupted.
@@ -686,7 +687,7 @@ export class BotRestart {
         const chart = this.restoreSwapChart(entry.chart, "interrupted");
         if (chart !== null) {
           this.deliverTo(entry.engine, chart ? `${chart.note}\n\n${CONTINUE_NOTE}` : CONTINUE_NOTE, null,
-            { origin: "app", chart: chart?.chart, ...(entry.plugin ? { plugin: entry.plugin } : {}), ...ticketOf(entry.ticket) });
+            { origin: "app", chart: chart?.chart, ...(entry.plugin ? { plugin: entry.plugin } : {}), ...(entry.report ? { report: true } : {}), ...ticketOf(entry.ticket) });
         }
       }
       for (const turn of entry.queued) {
