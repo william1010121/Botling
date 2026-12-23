@@ -110,9 +110,7 @@ export class ComposerSubmit {
     else if (!composerHost?.configureModels) this.showGraphicMode(undefined, "host");
     else this.showGraphicMode(state.graphicMode, state.graphicModeBlocked ?? (state.graphicMode === undefined ? "unsupported" : undefined));
 
-    const refinable = !this.graphicButton.disabled || !!this.draftKey;
     for (const { key, label, button } of this.refinements) {
-      button.hidden = !(refinable && this.graphicMode === true && !this.graphicBlocked);
       button.setAttribute("aria-pressed", String(state[key] === true));
       button.title = t(label);
       button.setAttribute("aria-label", t(label));
@@ -166,6 +164,8 @@ export class ComposerSubmit {
     this.graphicButton.title = title;
     this.graphicButton.setAttribute("aria-label", title.split("\n")[0]!);
     this.graphicButton.setAttribute("aria-pressed", String(mode === true));
+    // The refinements act only on visual replies, so they show only while those are on and usable.
+    for (const { button } of this.refinements) button.hidden = !(mode === true && !blocked);
     const item = this.slashItems.find(row => row.graphicMode !== undefined);
     if (item && item.graphicMode !== mode) {
       item.graphicMode = mode;

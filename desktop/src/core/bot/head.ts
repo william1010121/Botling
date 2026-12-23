@@ -15,6 +15,7 @@ import { isTabTool, tabMcpTools } from "../app-tools/tab-tools";
 // `host`. A forwarder that sets another owner's field is allowed only until the refinement cards replace it by a named
 // transition on the owner. `Bot` keeps a one-line delegate (and accessors for the fields) for every name moved here.
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { ContractError } from "../../contract";
 import { workerCacheWindowMs } from "../../contract/worker-cache-window";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
@@ -311,7 +312,9 @@ export class BotHead {
   /** The per-turn visual note as the polished and slides switches stand now; `report`: the turn brings a worker's report. */
   visualNote(report: boolean): string {
     const { slidesMode: slides, polishedMode: polished } = this.owner.settings;
-    return ruleAsNote(slides || polished ? visualReplyNote({ slides, polished, report }) : this.options.graphicReplyRule?.() ?? GRAPHIC_REPLY_RULE);
+    if (!slides && !polished) return ruleAsNote(this.options.graphicReplyRule?.() ?? GRAPHIC_REPLY_RULE);
+    const root = this.options.bundledSkillsRoot;
+    return ruleAsNote(visualReplyNote({ slides, polished, report, skillFolder: root ? join(root, "chart") : undefined }));
   }
   /**
    * Graphic mode for a turn the head starts itself (a worker's report; config `graphicRule`), as `Delivery.compose` decides it for the others.

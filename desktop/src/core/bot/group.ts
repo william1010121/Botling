@@ -22,7 +22,7 @@ import { ticketsOf } from "./tickets";
 import type { TicketDeliveryStatus } from "../../contract/research-tickets";
 
 type DeliveryOptions = Partial<Pick<Turn,
-  "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery" | "chart" | "ticket" | "tabRequestId" | "prepareReport" | "relayTo"
+  "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery" | "report" | "chart" | "ticket" | "tabRequestId" | "prepareReport" | "relayTo"
 >> & { ids?: PresetTurnIds };
 
 interface SendOptions {

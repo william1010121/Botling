@@ -34,6 +34,8 @@ export function ticketOf(value: unknown): { ticket?: SavedTicket } {
 export interface SwapQueued {
   tabRequestId?: string; words: string; userId: string | null; origin: string;
   plugin?: string; routineEngine?: Engine; automaticRecovery?: true; chart?: ChartKind; ticket?: SavedTicket;
+  /** A worker's report that waited (`Turn.report`). */
+  report?: true;
 }
 
 export interface SwapEntry {
@@ -143,6 +145,7 @@ export function takeHandover(dataDir: string, now = Date.now(), maxAgeMs = SWAP_
           ...(TicketRequestId.safeParse(turn.tabRequestId).success ? { tabRequestId: turn.tabRequestId } : {}),
           ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}),
           ...(turn.automaticRecovery === true ? { automaticRecovery: true as const } : {}),
+          ...(turn.report === true ? { report: true as const } : {}),
           ...(isChartKind(turn.chart) ? { chart: turn.chart } : {}), ...pluginOf(turn.plugin), ...ticketOf(turn.ticket) }] : []) : [];
     entries.push({ botId: item.botId, engine: item.engine as Engine, sessionId, continue: item.continue === true, queued,
       ...(isChartKind(item.chart) ? { chart: item.chart } : {}), ...pluginOf(item.plugin), ...ticketOf(item.ticket) });

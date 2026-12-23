@@ -56,6 +56,7 @@ function queuedSnapshot(turn: Turn): SwapQueued {
   return { words: turn.words, userId: turn.userId, origin: turn.origin,
     ...(turn.tabRequestId ? { tabRequestId: turn.tabRequestId } : {}),
     ...(turn.automaticRecovery ? { automaticRecovery: true } : {}),
+    ...(turn.report ? { report: true as const } : {}),
     ...(turn.plugin ? { plugin: turn.plugin } : {}), ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}),
     ...chartSnapshot(turn), ...ticketOf(turn.ticket) };
 }
@@ -605,6 +606,7 @@ export class BotRestart {
         turn.id = saved.turnId; turn.messageId = saved.messageId; turn.handoffId = saved.handoffId; turn.conducted = saved.conducted;
         Object.assign(turn, restoredRoutine(saved));
         if (saved.automaticRecovery === true) turn.automaticRecovery = true;
+        if (saved.report === true) turn.report = true;
         if (saved.plugin) turn.plugin = saved.plugin;
         Object.assign(turn, ticketOf(saved.ticket));
         turn.chart = this.restoreChart(saved.chart)?.chart;
@@ -648,6 +650,7 @@ export class BotRestart {
       turn.id=saved.turnId;turn.messageId=saved.messageId;turn.handoffId=saved.handoffId;turn.conducted=saved.conducted;turn.retried=true;
       Object.assign(turn, restoredRoutine(saved));
       if (saved.automaticRecovery === true) turn.automaticRecovery = true;
+      if (saved.report === true) turn.report = true;
       if(saved.plugin)turn.plugin=saved.plugin;
       Object.assign(turn, ticketOf(saved.ticket));
       turn.chart = this.restoreChart(saved.chart)?.chart;
@@ -698,7 +701,7 @@ export class BotRestart {
             ...restoredRoutine(turn), origin: userId || turn.tabRequestId ? origin : origin === "user" ? "app" : origin,
             tabRequestId: turn.tabRequestId,
             chart: chart?.chart,
-            ...(turn.automaticRecovery === true ? { automaticRecovery: true } : {}), ...(turn.plugin ? { plugin: turn.plugin } : {}),
+            ...(turn.automaticRecovery === true ? { automaticRecovery: true } : {}), ...(turn.report === true ? { report: true } : {}), ...(turn.plugin ? { plugin: turn.plugin } : {}),
             ...ticketOf(turn.ticket),
           });
         } catch (error) {
