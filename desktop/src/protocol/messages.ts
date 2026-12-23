@@ -101,6 +101,8 @@ export const WELCOME_UPLOADS = "uploads";
  */
 export const WELCOME_BOTS_ONLY = "botsOnly";
 /** The same for `chat.search` (value: the version, 1): a front end offers no search of chats without it. */
+/** `chat.open` takes `have` (the keys of lines the client holds) and answers with `lineKeys`. */
+export const WELCOME_HELD_LINES = "heldLines";
 export const WELCOME_CHAT_SEARCH = "chatSearch";
 
 export const Welcome = msg("welcome", {

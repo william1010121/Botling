@@ -155,14 +155,14 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   The first to say something is kept: any frame on the old one drops the new one; the new one's `ready` first replaces
   the old one (actions that were out become unconfirmed, reads are asked again). 45 s of silence still closes. A
   connection state other than live is shown only after 400 ms.
-- **Change notices and how fresh the page is.** botlingd has no summary stream of every bot's changes (`srv:` holds
-  the server's own rows, not chats), and following every bot's stream would grow without bound, so the agent follows
-  at most 8 bot streams for all devices together (newest first): a bot whose chat a device read, or that an action went
+- **Change notices and how fresh the page is.** The agent follows `srv:`, which carries every bot's new view
+  (`bot.updated`, `bot.removed`) and the server's own news, and at most 8 bot streams for all devices together (newest
+  first; following every bot's chat would grow without bound): a bot whose chat a device read, or that an action went
   to once the gateway's checks passed (a resend of a key still pending follows it again; a refused or settled key
   follows nothing). Their changes reach devices as `changed` notices, gathered for 0.5 s; the page reads the bot list
   (waiting questions, progress) and, if open, that chat (at most once a second; after a message is taken, at most every
-  250 ms until its reply shows or comes as running text, for 3 s at most, so a short reply does not wait a second). A bot outside those 8 (never opened,
-  or pushed out by other reads) gets no notice, so while the page is visible two deadlines run apart: each live host's
+  250 ms until its reply shows or comes as running text, for 3 s at most, so a short reply does not wait a second). A bot's new view names that bot (to a device that may see it); other news, or a new session, names none. A bot
+  outside those 8 gets no notice for what only its chat says, so while the page is visible two deadlines run apart: each live host's
   bot list is read again 30 s after its last successful list read (a notice's read counts; 10 s while the list is on
   screen: no chat open, or a wide window), and the open chat 30 s
   after its own last successful read, whatever the list does (another bot's notices, however frequent, and a list that
@@ -173,6 +173,18 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   timer, and coming back to the front reads each live host and the open chat at once (once, however many events
   fire). Timers stop on hiding, on leaving the chat or switching host, and for a host removed or not live; a reconnect
   catches up by its own notice.
+- **Kept reads (agent ↔ botlingd).** What the agent has read it does not read again until botlingd says it changed:
+  the bot list (a `bot.updated` puts that bot's new view in its place; a removal, an unknown bot, a view this build
+  cannot read or new component templates drop it), the waiting list and the settings (dropped on their own events), and
+  a followed bot's chat (dropped by anything on its stream, running text included). Everything is dropped on a new
+  session, and no kept answer is used past 60 s (what botlingd changes without saying). Kept answers serve what only
+  shows or notifies: `bots.list`, `chat.read`, `chat.older`, notices and running text, keep-awake. Always read at that
+  moment: everything an action, a settings change, an upload, a file read, a widget refresh or a mark acts on (the bot
+  list and the chat). The device record (paired, scope) is read from disk for every call as before and is never kept;
+  a bot's folder, which scope goes by, never changes. A kept list can be behind by as long as botlingd takes to write
+  the change (about 0.2 s). To a botlingd whose welcome says `views.heldLines`, a followed chat read again sends `have`
+  (the keys of the lines held) and gets `lineKeys` for the page with only the other lines; an older botlingd is asked
+  the old way, and an older agent gets the old answer.
 - **Reading ahead.** With the list read and no other read out, the page reads the chats waiting for the user and then
   the unread ones, at most 5, one at a time, with `chat.read` `peek`: it takes none of the 8 followed places and marks
   nothing read, and a chat is read ahead again only when the list says something new of it, and at most once a minute
