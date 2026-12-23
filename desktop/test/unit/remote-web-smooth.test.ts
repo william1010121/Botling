@@ -216,8 +216,11 @@ describe("remote v1 page: the chat gone back to", () => {
       view.app.openChat("B1");
       await settle();
       expect(kv.getItem("botling-remote.v1.last")).not.toBeNull();
-      if (end === "revoked") { view.host.options.onState?.("revoked"); view.app.pause(); }
+      if (end === "revoked") view.host.options.onState?.("revoked");
       else view.app.removeHost("H1");
+      // At once, not only when the page is next left; and leaving it does not write it back.
+      expect(kv.getItem("botling-remote.v1.last"), end).toBeNull();
+      view.app.pause();
       expect(kv.getItem("botling-remote.v1.last"), end).toBeNull();
       document.body.replaceChildren();
     }
