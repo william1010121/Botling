@@ -330,6 +330,86 @@ describe("when exports are written", () => {
     clock.advance(500);
     expect(JSON.parse(readFileSync(join(blocked, "chat.json"), "utf8"))).toEqual([line(10)]);
   });
+  it("a store opened after start() repairs a damaged specs.json on its first commit", async () => {
+    await close();
+    await open({ wire: false });
+    const dir = temp("botling-exports-after-start-");
+    const seeded = stores.open("bot-late", dir);
+    seeded.saveMessages([line(1)]);
+    seeded.saveList("specs.json", [{ id: "spec-1", title: "Plan", body: "keep me" }]);
+    await stores.durable();
+    writeFileSync(join(dir, "specs.json"), ""); // emptied / damaged before the store opens
+
+    await close();
+    await open();
+    // start() ran without bot-late (opened afterwards).
+    expect(exports.start([])).toEqual([]);
+    const late = stores.open("bot-late", dir);
+    late.saveMessages([line(1), line(2)]); // only marks chat.json dirty, not specs.json
+    await stores.durable();
+    clock.advance(500);
+    expect(JSON.parse(readFileSync(join(dir, "chat.json"), "utf8"))).toEqual([line(1), line(2)]);
+    expect(JSON.parse(readFileSync(join(dir, "specs.json"), "utf8"))).toEqual([{ id: "spec-1", title: "Plan", body: "keep me" }]);
+  });
+
+  it("when start() throws while reading server.db, all files stay dirty and repair on the next commit", async () => {
+    await close();
+    await open({ wire: false });
+    const dir = temp("botling-exports-throw-start-");
+    const seeded = stores.open("bot-1", dir);
+    seeded.saveMessages([line(1)]);
+    seeded.saveList("specs.json", [{ id: "spec-1", title: "Plan" }]);
+    await stores.durable();
+    writeFileSync(join(dir, "specs.json"), ""); // damaged on disk
+
+    let readerCalls = 0;
+    const flakyErrors: unknown[] = [];
+    const flaky = new BotExports({
+      openReader: () => {
+        readerCalls += 1;
+        if (readerCalls === 1) throw new Error("transient read failure");
+        return server.openReader();
+      },
+      clock,
+      onError: (_botId, error) => flakyErrors.push(error),
+    });
+    try {
+      expect(flaky.start([{ botId: "bot-1", directory: dir }])).toEqual([]);
+      expect(flakyErrors).toHaveLength(1);
+      expect(readFileSync(join(dir, "specs.json"), "utf8")).toBe("");
+      // Next commit touches only a non-exported setting (part = null), yet every file is still dirty and gets repaired.
+      flaky.committed("bot-1", dir, null);
+      clock.advance(500);
+      expect(JSON.parse(readFileSync(join(dir, "chat.json"), "utf8"))).toEqual([line(1)]);
+      expect(JSON.parse(readFileSync(join(dir, "specs.json"), "utf8"))).toEqual([{ id: "spec-1", title: "Plan" }]);
+    } finally { flaky.close(); }
+  });
+
+  it("changing a bot's folder marks every export file dirty, and committed() without a part marks every file dirty", async () => {
+    const dir1 = temp("botling-exports-dir1-"), dir2 = temp("botling-exports-dir2-");
+    const store = stores.open("bot-1", dir1);
+    store.saveMessages([line(1)]);
+    store.saveList("pins.json", [{ id: "p1" }]);
+    await stores.durable();
+    clock.advance(500);
+    expect(results.at(-1)?.written).toEqual(["chat.json", "pins.json"]);
+
+    // Folder change with part = null must still mark all files dirty and export them to the new folder.
+    exports.committed("bot-1", dir2, null);
+    clock.advance(500);
+    expect(JSON.parse(readFileSync(join(dir2, "chat.json"), "utf8"))).toEqual([line(1)]);
+    expect(JSON.parse(readFileSync(join(dir2, "pins.json"), "utf8"))).toEqual([{ id: "p1" }]);
+
+    // Write directly via an unwired store so exports does not see a part, then notify committed() with part omitted.
+    const unwired = new DbBotStores(server);
+    try {
+      unwired.open("bot-1", dir2).saveMessages([line(1), line(2)]);
+      await unwired.durable();
+    } finally { await unwired.close(); }
+    exports.committed("bot-1", dir2);
+    clock.advance(500);
+    expect(JSON.parse(readFileSync(join(dir2, "chat.json"), "utf8"))).toEqual([line(1), line(2)]);
+  });
 });
 
 describe("at start: stale exports are rewritten", () => {

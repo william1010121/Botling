@@ -247,6 +247,17 @@ describe("the event tap writes a burst of snapshots of one object once", () => {
     expect((alpha[0].body.subagent as { status: string; result: string })).toMatchObject({ status: "completed", result: "r2" });
     expect(stored(store, "bot:beta", "message.added")).toHaveLength(1);
   });
+  it("a server-wide non-snapshot event acts as an ordering barrier for a bot snapshot", async () => {
+    const { store, scope, tap } = setup();
+    tap.event(botUpdated("alpha", { unread: 1 }));
+    tap.event(fakeEvent({ type: "settings.updated", settings: {} }));
+    tap.event(botUpdated("alpha", { unread: 2 }));
+    expect(tap.waiting).toBe(3);
+    await scope.submit(() => undefined);
+    const kinds = readEntries(store.db, srvStream(store), 1, { maxEntries: 100, maxBytes: 1e12 }).entries.map((entry) => entry.kind);
+    expect(kinds).toEqual(["bot.updated", "settings.updated", "bot.updated"]);
+  });
+
 
 
   it("an oversized sub-agent update is stored cut instead of lost", async () => {

@@ -245,6 +245,11 @@ describe("scheduled-routines.json (ScheduledRoutineStoreTests)", () => {
     expect(store.load()).toHaveLength(1);
     expect(existsSync(`${store.file}.botling2.lock`)).toBe(false);
   });
+  it("load() throws RoutineError on non-ENOENT read errors such as EISDIR instead of returning empty", () => {
+    const asDir = join(tempDir("schedule-eisdir"), "scheduled-routines.json");
+    mkdirSync(asDir);
+    expect(() => new ScheduledRoutineStore(asDir).load()).toThrow(/Cannot read routine state/);
+  });
 });
 
 describe("@once lines in routines.cron (a script waking its bot)", () => {

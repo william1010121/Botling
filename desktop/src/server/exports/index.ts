@@ -1,8 +1,8 @@
 // Exports for bots (protocol v1 §7.5): Botling 3 keeps a bot's chat in server.db, but bots and plugin authors read the
 // 2.x files in the bot's data folder (the bot guides point at chat.json and pins.json; plugins at specs.json). So the
-// server writes chat.json, pins.json, subagents.json, specs.json and tasks.json there, in the 2.x format, from what
-// server.db committed. The files are written by 2.x's own writer (`FileBotStore`: the same JSON, the same atomic
-// write, subagents.json through `SubagentStore`), so they are what 2.x would have written for the same chat.
+// server writes chat.json, pins.json, subagents.json, specs.json and tasks.json there, in the 2.x format (`HISTORY_LIMIT`
+// for chat.json, `INDEX_FORMAT` + `indexEntry` for subagents.json), from what server.db committed. Only dirty files are
+// queried and rewritten via non-fsync atomic temp-and-rename (`writeDerivedAtomic`); server.db is the durable source of truth.
 //
 // When:
 //   - after a commit that touched the bot (`committed`, wired to `DbBotStores`' `onCommitted`): debounced. The first
@@ -19,7 +19,9 @@
 // or subagent index rewrites a file that is there, as 2.x would.
 //
 // subagents/<id>.jsonl (each subagent's steps) is not exported: the bot guides do not point at it, and rewriting a
-// growing step log from rows on every debounce costs far more than the index.
+// growing step log from rows on every debounce costs far more than the index. Because subagents.json is written directly
+// instead of through `SubagentStore`, removing a subagent no longer deletes any leftover subagents/<id>.jsonl on disk,
+// and an old-format subagents.json is overwritten in place without creating a .bak file.
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -108,7 +110,7 @@ export class BotExports {
   private entry(botId: string, directory?: string): BotEntry | undefined {
     if (this.retired.has(botId)) return undefined;
     let entry = this.bots.get(botId);
-    if (!entry && directory !== undefined) this.bots.set(botId, entry = { directory, written: new Map(), dirty: new Set(), tracked: false });
+    if (!entry && directory !== undefined) this.bots.set(botId, entry = { directory, written: new Map(), dirty: new Set(EXPORT_FILES), tracked: false });
     if (entry && directory !== undefined && entry.directory !== directory) {
       entry.directory = directory;
       entry.written.clear(); // another folder: nothing known about its files
