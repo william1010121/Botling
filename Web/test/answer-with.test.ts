@@ -204,7 +204,7 @@ describe("Answer with inside the input box", () => {
     const composer = new Composer(document.body);
     composer.update(state(answer));
     const tools = document.querySelector(".composer > .composer-tools")!;
-    expect([...tools.children].map((child) => child.className)).toEqual(["plus", "graphic-group", "answer-with", "answer-hint", "composer-gap", "session-open", "send"]);
+    expect([...tools.children].map((child) => child.className)).toEqual(["plus", "graphic-group", "graphic-mode ticket-mode", "ticket-target", "answer-with", "answer-hint", "composer-gap", "session-open", "send"]);
     expect(tools.querySelector(".answer-with")?.getAttribute("aria-label")).toBe("Answer with");
     expect(tools.querySelector(".answer-hint")?.textContent).toBe("⌥1 ⌥2 ⌥3 · or type @codex");
     expect(document.querySelector(".composer > .composer-row .editor")).not.toBeNull();
