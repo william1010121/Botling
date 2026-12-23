@@ -483,7 +483,10 @@ summary::-webkit-details-marker { display: none; }
 /* Room under the last line, as for the work pill, which keeps clear of the button. */
 .pane-chat.with-graphic .lines { padding-bottom: 44px; }
 .composer:has(> .vis:not([hidden])) > .work { max-width: calc(100% - 112px); }
-.composer:has(> .vis:not([hidden]) .vis-extra) > .work { max-width: calc(100% - 168px); }
+/* With a refinement's icon in the button, a pill in the middle had a few letters left at 360 px: it takes the room
+   between the button and the jump button instead. */
+.composer:has(> .vis:not([hidden]) .vis-extra) > .work { left: 73px; right: 42px; transform: none; margin: 0 auto; max-width: calc(100% - 115px); }
+.composer:has(> .vis:not([hidden]) .vis-extra ~ .vis-extra) > .work { left: 89px; max-width: calc(100% - 131px); }
 
 /* ---------- Not connected: a thin row over what is still there ---------- */
 .strip-slot > .strip { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 26px; margin: 0; padding: 2px 10px; background: var(--waiting-bg); color: var(--orange-text); font-size: 12px; }
