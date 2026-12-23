@@ -27,6 +27,10 @@ export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 export const MAX_FILE_CHUNK = 128 * 1024;
 /** Longest own words for one question of a group (the contract's `other`). */
 export const MAX_OTHER_CHARS = 1_000;
+/** Pinned widgets (widgets.ts): the most one bot lists, the largest template or data (UTF-8 bytes), and one gzipped piece. */
+export const MAX_WIDGETS = 20;
+export const MAX_WIDGET_BYTES = 1024 * 1024;
+export const MAX_WIDGET_CHUNK = 96 * 1024;
 
 const Id = z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/);
 /** A device's idempotency key for one action (one per tap, kept while it waits for a receipt). */
@@ -52,7 +56,7 @@ const RenderId = z.string().regex(HTML_RENDER_ID);
 
 export const REMOTE_OPS = [
   "host.info", "bots.list", "chat.read", "chat.markRead", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
-  "upload.begin", "upload.chunk", "file.read",
+  "upload.begin", "upload.chunk", "file.read", "widgets.read", "widgets.part", "widgets.refresh",
 ] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
@@ -111,6 +115,12 @@ export const OpArgs = {
   /** Stops that one reply of this bot (botlingd refuses a turn that ended, so an old tap never stops a newer one). */
   "turn.stop": z.strictObject({ botId: Id, turnId: Id, key: Key }),
   "receipt": z.strictObject({ key: Key }),
+  /** The bot's pinned widgets (widgets.ts). `ready` says `widgets: true`; an older agent does not know these three. */
+  "widgets.read": z.strictObject({ botId: Id }),
+  /** One gzipped piece of a listed pin's template or data; `hash` is the one the list gave. */
+  "widgets.part": z.strictObject({ botId: Id, id: Id, part: z.enum(["template", "data"]), hash: z.string().regex(/^[A-Za-z0-9_-]{16}$/), offset: z.number().int().min(0).max(2 * MAX_WIDGET_BYTES) }),
+  /** `id`: that pin's ↻; none: what being shown does. Never a command: only what the computer already allowed runs. */
+  "widgets.refresh": z.strictObject({ botId: Id, id: Id.optional() }),
 } satisfies Record<RemoteOp, z.ZodType>;
 
 /** Device → host. */
@@ -131,7 +141,9 @@ export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revok
   /** Too many pictures waiting, or the disk is nearly full. */
   | "quota"
   /** A file being read is not the one its first piece came from. */
-  | "changed";
+  | "changed"
+  /** That widget was refreshed a moment ago. */
+  | "too_soon";
 export interface RemoteError { code: RemoteErrorCode; message: string }
 
 /** Host → device. */
@@ -139,7 +151,7 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; widgets?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }
@@ -256,7 +268,31 @@ export interface UploadState { received: number; done: boolean }
 /** `render.get`'s answer: the chart's offline HTML document as botlingd stored it. */
 export interface RemoteRenderDoc { botId: string; id: string; html: string }
 export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; /** The turn under way (started, not just queued): its id, its reply line, its last few steps. */
-  running: { turnId: string; replyId: string; steps: string[]; /** When its reply line began (ISO-8601), if it has one yet. */ since?: string } | null }
+  running: { turnId: string; replyId: string; steps: string[]; /** When its reply line began (ISO-8601), if it has one yet. */ since?: string } | null;
+  /** It has pinned widgets that can be drawn (the header button). Absent: none. */
+  widgets?: RemoteWidgetSummary }
+/** How many widgets a bot has pinned, and the worst of their chips' tones. */
+export interface RemoteWidgetSummary { count: number; tone: "bad" | "warning" | null }
+/** One pinned widget: no command, folder, detail or error text of the computer's. */
+export interface RemoteWidget {
+  id: string; name: string;
+  chip: { text: string; tone: "neutral" | "good" | "warning" | "bad" } | null;
+  state: "ok" | "running" | "failed" | "approve";
+  /** When its data was made, as the computer writes it. */
+  ranAt?: string;
+  /** Its component is not in the library any more; or its template or data is too large to send. */
+  gone?: true; large?: true;
+  /** ↻ applies (it has a command on the computer). */
+  refreshable?: true;
+  /** Its component's size hints; the page draws it at the size the computer's opened pin would. */
+  sizes?: string[];
+  /** Hashes of its template and data (`widgets.part`); absent with `gone` or `large`. */
+  template?: string; data?: string;
+}
+export interface RemoteWidgets { botId: string; items: RemoteWidget[]; cut?: true }
+/** A gzipped piece from `offset` (base64); `total`: the gzipped size. */
+export interface RemoteWidgetPart { hash: string; offset: number; total: number; data: string }
+export interface RemoteWidgetRefresh { state: "started" | "needs_approval" | "not_run" | "nothing" | /** Sent to botlingd with no answer: it may have run. */ "unconfirmed"; ids: string[] }
 
 export interface HostInfo { hostId: string; hostName: string; daemon: "live" | "connecting" | "offline"; rev: number }
 export interface ActionReceipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: RemoteError }

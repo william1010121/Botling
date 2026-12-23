@@ -14,6 +14,7 @@ import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
 import { FileReads, type FileReadArgs } from "./files";
 import { markRead } from "./mark-read";
 import { renderGet } from "./render";
+import { Widgets, type PinAction, type PinOutcome, type WidgetCaller } from "./widgets";
 import type { Journal } from "./journal";
 import type { Upload, Uploads } from "./uploads";
 import { actionFor, answerRefusal, approvalRefusal, askedOf, chooseRefusal, fail, remoteLine, type ActionOp, type Asked, type Pick_ } from "./lines";
@@ -36,6 +37,8 @@ export interface DaemonChat {
   running: { turnId: string; messageId: string } | null;
   live: Array<{ title: string }>;
   history?: { hasMore: boolean };
+  /** botling.board's `chat.pluginData`: the bot's pinned widgets (widgets.ts copies what may go). */
+  board?: unknown;
 }
 
 /** A final outcome (applied or not done). */
@@ -107,6 +110,12 @@ export interface DaemonPort {
   follow(botId: string): void;
   /** The desktop's left column look (settings.json, read only): pinned bot ids, and each bot's settled face colour. */
   look(): Promise<DaemonLook>;
+  /** A component's template from the library as `bots()` last read it; null: there is none. */
+  component(name: string): string | null;
+  /** Its size hints (about.md's `Sizes:`), as read with the template. */
+  componentSizes(name: string): string[];
+  /** botling.board's ↻ or "shown" (widgets.ts), given up after `limits.lifeMs`; nothing while botlingd is away. */
+  pinAction(botId: string, action: PinAction, limits: ActLimits): Promise<PinOutcome>;
   /** The same read for a bot's approval cards (`readApprovals`), followed by none. */
   cardLines(botId: string): Promise<MessageView[]>;
   /** Takes a bot's unread count to 0 (botlingd's `chat.read`). Only for a bot a device was checked for. */
@@ -197,6 +206,7 @@ export class RemoteGateway {
   /** Whether botlingd took uploads when last attached (what `ready` says while it is away). */
   private tookUploads = false;
   private readonly fileReads: FileReads | null;
+  private readonly widgets: Widgets;
 
   constructor(private readonly options: GatewayOptions) {
     this.fileReads = options.serverData === undefined ? null : new FileReads({
@@ -204,6 +214,7 @@ export class RemoteGateway {
       bots: (device) => this.visibleBots(device), messages: async (botId) => (await options.daemon.chat(botId)).messages,
     });
     this.liveLines = new LiveLines(options.daemon);
+    this.widgets = new Widgets(options.daemon, options.now);
     options.daemon.onChange((bots, liveOnly) => {
       this.rev++;
       for (const listener of this.changeListeners) listener(this.rev, bots, liveOnly === true);
@@ -305,6 +316,9 @@ export class RemoteGateway {
       case "chat.send": case "chat.choose": case "chat.answer": case "approval.answer": case "turn.stop": return this.action(device, op, args);
       case "upload.begin": case "upload.chunk": return this.upload(device, op, args);
       case "file.read": return this.fileReads?.read(device, args as FileReadArgs) ?? fail("forbidden", "file.read is not available remotely.");
+      case "widgets.read": return this.widgets.read(this.widgetCaller(device), args.botId as string);
+      case "widgets.part": return this.widgets.part(this.widgetCaller(device), args as Parameters<Widgets["part"]>[1]);
+      case "widgets.refresh": return this.widgets.refresh(this.widgetCaller(device), args.botId as string, args.id as string | undefined);
     }
   }
 
@@ -315,6 +329,19 @@ export class RemoteGateway {
     } catch (error) {
       this.options.log?.(`remote: following ${botId.slice(0, 80)} failed: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  /** `allowed` asks the device record again, against the bot as `sees` found it. */
+  private widgetCaller(device: DeviceRecord): WidgetCaller {
+    let seen: BotView | undefined;
+    return {
+      deviceId: device.id,
+      sees: async (botId) => !!(seen = (await this.visibleBots(device)).find((bot) => bot.id === botId)),
+      allowed: (botId) => {
+        const now = this.options.devices.current(device.id);
+        return !!now && seen?.id === botId && inScope(now, seen);
+      },
+    };
   }
 
   private async visibleBots(device: DeviceRecord): Promise<BotView[]> {
@@ -514,8 +541,9 @@ export class RemoteGateway {
     const messages = [...older, ...all.slice(-limit)];
     const held = messages.map(approvalOpen);
     const lines = messages.map(remoteLine);
+    const widgets = this.widgets.summary(chat.board);
     const view: RemoteChat = {
-      botId, lines: have ? known(lines, have) as RemoteLine[] : lines, more: chat.history?.hasMore === true || chat.messages.length > lines.length,
+      botId, ...(widgets ? { widgets } : {}), lines: have ? known(lines, have) as RemoteLine[] : lines, more: chat.history?.hasMore === true || chat.messages.length > lines.length,
       running: chat.running ? { turnId: chat.running.turnId, replyId: chat.running.messageId, steps: chat.live.slice(-3).map((step) => step.title.slice(0, 200)) } : null,
     };
     const since = view.running ? chat.messages.find((message) => message.id === view.running!.replyId)?.time : undefined;
