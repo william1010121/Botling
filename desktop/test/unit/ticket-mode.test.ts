@@ -339,6 +339,11 @@ describe("the user's 已解", () => {
     await answerQuestion(folder, tab4, { text: "The short one." });
     await solveTicket(folder, tab4);
     await again(folder, "r5", tab4);
+    // A stated state takes the 已解 back also here, where the ticket's own file does not follow chat's.
+    await again(folder, "r5b", tab4, { state: "waiting" });
+    expect(seen(folder, tab4)).toEqual(waiting);
+    await solveTicket(folder, tab4);
+    await again(folder, "r5c", tab4);
     await reopenTicket(folder, tab4);
     await again(folder, "r6", tab4);
     expect(seen(folder, tab4)).toEqual(waiting);
