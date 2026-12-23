@@ -106,6 +106,8 @@ export class HostLink {
   private heardAt = 0;
   private pingedAt = 0;
   private replaced = false;
+  /** What `ready` adds when linked files can be read. */
+  private files(): { files?: true } { return this.options.gateway.readsFiles() ? { files: true } : {}; }
   /** The `features` the devices were last told. */
   private features = 0;
   private readonly limits: LinkLimits;
@@ -242,7 +244,7 @@ export class HostLink {
       this.peers.set(peer, { kind: "device", deviceId: device.id });
       this.toPeer(peer, {
         t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName,
-        deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()),
+        deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()), ...this.files(),
       });
       return;
     }
@@ -325,7 +327,7 @@ export class HostLink {
       this.options.log?.(`remote: paired device ${device.id} (${device.name})`);
       this.toPeer(peer, {
         t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName,
-        deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()),
+        deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()), ...this.files(),
       });
       // The new allow list has the device's token and no longer the spent code: the relay closes this pairing
       // connection, and the device joins again with its token.
@@ -424,7 +426,8 @@ export class HostLink {
     this.features = features;
     for (const [peer, known] of this.peers) {
       const device = known.kind === "device" ? this.options.devices.current(known.deviceId) : null;
-      if (device) this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt, features });
+      if (device) this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt,
+        features, ...this.files() });
     }
   }
 

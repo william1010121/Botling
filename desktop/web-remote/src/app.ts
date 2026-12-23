@@ -50,6 +50,8 @@ import { pastedPictures, shots, Tray, type Shot } from "./tray";
 import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pairing, PairLink } from "./client";
 import { actionKey, parsePairLink } from "./client";
 import { ChatHistory, edgeSwipe, type Nav } from "./back";
+import { ChatFiles, type ChatFilesDeps } from "./files";
+import type { FilePiece } from "../../src/remote/wire";
 import { h, morph, svg, sync, type Child } from "./dom";
 import { face } from "./face";
 import { inline, markdown, plain } from "./markdown";
@@ -57,7 +59,8 @@ import { typed } from "./typed";
 import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
 import { rowTime } from "./list";
 import type { OfflineCache, Stored } from "./offline";
-import { QuestionSheet, type SheetAnswer } from "./sheet";
+import type { RemoteApproval } from "../../src/remote/wire";
+import { approvalNotShown, approvalView, visible } from "./approval";
 import type { PageStore, Unconfirmed } from "./store";
 import { WorkPill, type Work } from "./work";
 
@@ -69,6 +72,8 @@ export interface RemoteBot {
   pinned?: boolean; color?: string | null; maintainer?: boolean; lastAt?: string | null; last?: string;
   /** In the desktop's Idle group, and its place in the group holding it; absent: an older host. */
   idle?: boolean; rank?: number;
+  /** Tool approvals answerable here (how many, and the oldest: its card, tool and what would run); absent: none. */
+  ask?: { here: number; messageId: string; tool: string; text: string };
 }
 export interface RemoteWaiting { botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean; replied?: true; question?: string; choices?: RemoteChoice[]; questions?: Array<{ question: string; options: RemoteChoice[] }> }
 /** A question asked longer ago than this is an earlier one (also remote/gateway.ts). */
@@ -81,7 +86,7 @@ export function isEarlier(item: RemoteWaiting, now: number): boolean {
   return item.replied === true || (item.at !== null && now - Date.parse(item.at) > EARLIER_MS);
 }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
-export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; renders?: RenderRef[]; attachments?: Array<{ name: string; kind: string }> }
+export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; approval?: RemoteApproval; closed?: string; approvalCut?: true; lasts?: true; renders?: RenderRef[]; attachments?: Array<{ name: string; kind: string }> }
 export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
 /** A bot list or chat as the host answered it: an entry may be only the hash of one the page holds. */
 type Same = { h: string; same?: true };
@@ -120,6 +125,8 @@ export interface AppDeps {
   pictures?: Pick<PicturesDeps, "disk" | "prepare">;
   /** Opened from the Home Screen: no back gesture of the system, so the page's edge swipe. */
   standalone?: boolean;
+  /** Tests: the PDF drawer. */
+  loadPdf?: ChatFilesDeps["loadPdf"];
 }
 
 /** What the page reads of `window.visualViewport`. */
@@ -158,6 +165,8 @@ const NOTE_MS = 400;
 /** Chats kept in memory, and the lines a chat never seen asks for first (a newer agent; the rest follow at once). */
 const CHATS = 30;
 const FIRST_LINES = 15;
+/** What the host takes of the user's own words for one question. */
+const OTHER_CHARS = 1_000;
 /** The visual viewport this much shorter than the page: an on-screen keyboard (a toolbar alone is less). */
 const KEYBOARD_MIN = 150;
 
@@ -180,6 +189,7 @@ const T = zh ? {
   answeredElsewhere: "這題已在電腦或其他裝置回答，畫面已更新", notAnswerable: "這題請在電腦上處理", notFound: "找不到這個 bot 或這一題",
   revokedShort: "此裝置已被撤銷", forgotten: "已不再追蹤；若對話裡沒有出現，可重新輸入",
   back: "返回 bot 清單", olderTarget: "這題在較早的訊息裡，這裡只看得到最近幾十行；請在電腦上回答", approvals: "個工具批准，請在電腦上處理",
+  approvalOffline: "目前離線，沒有送出", approvalChanged: "這張批准卡已經變了，請看更新後的內容再按",
   onComputer: "請在電腦上處理", finishIme: "正在選字：請先完成選字再送出",
   queued: "等待連線後送出", sendingNote: "傳送中", retry: "再送一次", cancel: "取消（放回草稿）", dismiss: "關閉", latest: "跳到最新", loading: "讀取中", offlineEmpty: "離線中，還沒有這個對話的內容", stale: "先前的內容",
   recommended: "建議", sending: "送出中…", sent: (bot: string) => `已送出 · ${bot} 收到了`, earlier: "有較早的題目",
@@ -189,7 +199,7 @@ const T = zh ? {
   hostSub: (state: string, n: number) => `${state} · ${n} 個 bot`, otherHosts: (n: number) => `其他主機有 ${n} 題`, yourPick: "等你選", single: "單選",
   minutes: (m: number) => `${m} 分`, hours: (h: number, m: number) => m ? `${h} 小時 ${m} 分` : `${h} 小時`,
   stop: "停止", stopping: "停止中…", stopQueued: "連上後停止", alreadyDone: "這則回覆已經完成了", alreadyAnswered: "這題已經回答過了", stopExpired: "停止指令等太久沒送出，已取消", sendWhenLive: "連上後送出",
-  reconnecting: (at: string) => at ? `重新連線中 · ${at} 的內容` : "重新連線中", other: "其他…", collapse: "收合", nextQuestion: "下一題", sheetOffline: "目前離線，連上後才能送出",
+  reconnecting: (at: string) => at ? `重新連線中 · ${at} 的內容` : "重新連線中", other: "其他…",
   addPicture: "加照片", removePicture: "移除照片", retryPicture: "再傳一次", tooMany: `一則訊息最多 ${MAX_PICTURES} 張照片`,
   unreadable: "這張照片無法使用（這個瀏覽器讀不了）", tooLarge: "這張照片太大，無法使用", pictureGone: "這台裝置上的照片不見了，沒有送出",
   uploading: (percent: number) => `照片上傳中 ${percent}%`, pictureFailed: "照片沒有傳上去", noPictures: "電腦端還不能收照片（請更新）",
@@ -206,6 +216,7 @@ const T = zh ? {
   answeredElsewhere: "Already answered on the computer or another device; updated", notAnswerable: "Handle this one on the computer", notFound: "That bot or question is not there",
   revokedShort: "This device was revoked", forgotten: "No longer tracked; if it is not in the chat, type it again",
   back: "Back to bots", olderTarget: "This question is further back than the lines shown here; answer it on the computer", approvals: "tool approvals: handle them on the computer",
+  approvalOffline: "Offline: nothing was sent", approvalChanged: "That approval card changed: read it again before answering",
   onComputer: "Handle this on the computer", finishIme: "Still composing: pick the characters first, then send",
   queued: "Waiting for the connection", sendingNote: "Sending", retry: "Send again", cancel: "Cancel (back to the draft)", dismiss: "Dismiss", latest: "Jump to latest", loading: "Loading", offlineEmpty: "Offline: nothing of this chat is here yet", stale: "Earlier content",
   recommended: "Recommended", sending: "Sending…", sent: (bot: string) => `Sent · ${bot} got it`, earlier: "Has earlier questions",
@@ -215,7 +226,7 @@ const T = zh ? {
   hostSub: (state: string, n: number) => `${state} · ${n} bots`, otherHosts: (n: number) => `${n} questions on other hosts`, yourPick: "Your pick", single: "Single choice",
   minutes: (m: number) => `${m}m`, hours: (h: number, m: number) => m ? `${h}h ${m}m` : `${h}h`,
   stop: "Stop", stopping: "Stopping…", stopQueued: "Stops when connected", alreadyDone: "That reply had already finished", alreadyAnswered: "That question had already been answered", stopExpired: "A stop waited too long to be sent and was dropped", sendWhenLive: "Sends when connected",
-  reconnecting: (at: string) => at ? `Reconnecting · as of ${at}` : "Reconnecting", other: "Other…", collapse: "Collapse", nextQuestion: "Next", sheetOffline: "Offline: send once connected",
+  reconnecting: (at: string) => at ? `Reconnecting · as of ${at}` : "Reconnecting", other: "Other…",
   addPicture: "Add a picture", removePicture: "Remove the picture", retryPicture: "Upload again", tooMany: `At most ${MAX_PICTURES} pictures go with one message`,
   unreadable: "This picture cannot be used (this browser cannot read it)", tooLarge: "This picture is too large to be used", pictureGone: "A picture is no longer on this device; nothing was sent",
   uploading: (percent: number) => `Uploading pictures ${percent}%`, pictureFailed: "A picture did not upload", noPictures: "The computer cannot take pictures yet (update it)",
@@ -230,6 +241,7 @@ function errorText(error: { code: string; message: string } | undefined): string
     case "not_found": return T.notFound;
     case "revoked": return T.revokedShort;
     case "offline": return T.offlineDraft;
+    case "changed": return T.approvalChanged;
     default: return error?.message ?? "";
   }
 }
@@ -252,6 +264,7 @@ const ICON = {
   clock: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8v4.5l3 2",
   alert: "M12 4 2.8 19.5h18.4zM12 10v4M12 17v.1",
   noNet: "M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5-2.7M19 13a10 10 0 0 0-2-1.500M2 9.500a15 15 0 0 1 4-2.600M22 9.500A15 15 0 0 0 11 5.100M12 20h.01",
+  edit: "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4",
   again: "M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5",
 };
 
@@ -347,8 +360,13 @@ export class RemoteApp {
   /** A wide window with no chat open. */
   private readonly pickHint = h("p", { class: "empty" }, T.pickBot);
   private readonly work: WorkPill;
-  private readonly sheet: QuestionSheet;
+  /** The user's own words typed as answers and not sent, per line (one per question): in memory only. */
+  private readonly ownWords = new Map<string, string[]>();
+  private composingAnswer = false;
+  /** The question the head's pill last stepped to. */
+  private stepped: string | null = null;
   private readonly history: ChatHistory;
+  private readonly files: ChatFiles;
   private readonly pictures: Pictures;
   private readonly tray: Tray;
   /** Times a message's pictures were uploaded again because the host no longer had them. */
@@ -383,8 +401,6 @@ export class RemoteApp {
     jump.addEventListener("pointerdown", (event) => event.preventDefault());
     jump.hidden = true;
     this.work = new WorkPill(T, () => this.now(), () => { void this.stop(); });
-    this.sheet = new QuestionSheet({ other: T.other, send: T.send, next: T.nextQuestion, collapse: T.collapse, recommended: T.recommended, offline: T.sheetOffline, sending: T.sending },
-      (lineId, answer) => this.answerSheet(lineId, answer), () => this.render(), (words) => this.wordsBack(words));
     this.tray = new Tray(T.addPicture, (files) => { if (this.composer) void this.addPictures(this.composer, files); });
     this.tray.plus.addEventListener("pointerdown", (event) => event.preventDefault());
     this.pictures = new Pictures({
@@ -413,18 +429,25 @@ export class RemoteApp {
     // The host menu and its dimmer stay outside the header (redrawn on every update), so the paste field in it keeps its focus.
     const menu = h("div", { class: "host-menu", role: "menu", "aria-label": T.hosts }, menuHosts, menuPair);
     const dim = h("div", { class: "menu-dim", onclick: () => { this.menuOpen = false; this.adding = false; this.render(); } });
-    const app = h("div", { class: "app" }, header, side, main, this.sheet.dim, this.sheet.el, dim, menu);
-    main.addEventListener("scroll", () => this.syncJump(), { passive: true });
     this.history = new ChatHistory(deps.nav ?? null, () => this.closeChat());
-    if (deps.standalone) edgeSwipe(app, main, () => this.botId !== null && !this.wide() && !this.sheet.isOpen, () => this.closeChat());
+    this.files = new ChatFiles({
+      call: (hostId, args) => this.hosts.get(hostId)?.conn.call<FilePiece>("file.read", args) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } }),
+      host: (hostId) => { const host = this.hosts.get(hostId); return { live: host?.state === "live", files: host?.conn.files === true }; },
+      scroller: () => main,
+      onResize: (resize) => this.keepEnd(resize),
+      history: this.history,
+      loadPdf: deps.loadPdf,
+    });
+    const app = h("div", { class: "app" }, header, side, main, dim, menu, this.files.el);
+    main.addEventListener("scroll", () => this.syncJump(), { passive: true });
+    if (deps.standalone) {
+      edgeSwipe(app, main, () => this.botId !== null && !this.wide() && !this.files.open, () => this.closeChat());
+      edgeSwipe(this.files.el, this.files.el, () => this.files.open, () => this.files.close());
+    }
     this.el = { strip, app, header, side, main, pair, notice, unconfirmed, empty, pane, pick, lines, composerBox, jump, menu, menuHosts, menuPair, dim };
     // A chart that grows once loaded (its own height) pushes the chat's end down: a chat that was at its end stays there,
     // as for a new line (not under a finger; iOS has no scroll anchoring to do it).
-    this.cards = new RenderCards(() => main, (resize) => {
-      const pin = this.botId !== null && this.nearBottom() && !this.touching;
-      resize();
-      if (pin) main.scrollTop = main.scrollHeight;
-    });
+    this.cards = new RenderCards(() => main, (resize) => this.keepEnd(resize));
     root.replaceChildren(app);
     // A second computer: the bot list sits left of the chat (and moves when the window crosses 900 px).
     if (typeof window !== "undefined" && typeof window.matchMedia === "function") window.matchMedia(WIDE).addEventListener?.("change", () => this.render());
@@ -472,6 +495,7 @@ export class RemoteApp {
     // The keyboard is up (it covers the layout viewport's end, the home indicator with it): no room is kept for that.
     this.el.app.classList.toggle("kb", this.el.app.ownerDocument.documentElement.clientHeight - viewport.height > KEYBOARD_MIN);
     if (follow) this.el.main.scrollTop = this.el.main.scrollHeight;
+    this.revealField();
   }
 
   private nearBottom(): boolean {
@@ -701,7 +725,7 @@ export class RemoteApp {
   }
 
   /** A reload now would lose something: a pairing under way or words held in memory only (update.ts). */
-  get unsaved(): boolean { return this.pairBusy || this.pairLink !== null || this.pairPaste.value.trim() !== "" || this.sheet.holdsWords || !!this.composer?.restores.length
+  get unsaved(): boolean { return this.files.open || this.pairBusy || this.pairLink !== null || this.pairPaste.value.trim() !== "" || [...this.ownWords.values()].some((words) => words.some((word) => word?.trim())) || !!this.composer?.restores.length
     || this.pictures.unsaved; }
 
   get current(): HostState | null { return this.hostId ? this.hosts.get(this.hostId) ?? null : null; }
@@ -931,7 +955,6 @@ export class RemoteApp {
     this.leaveReads();
     this.render();
     this.syncWatch();
-    if (focus) this.sheet.open(focus);
     void this.read(true);
   }
 
@@ -1266,29 +1289,99 @@ export class RemoteApp {
     if (host && this.botId && !this.kept()) await this.decide(host, this.botId, line.id, line.text, "chat.choose", { index });
   }
 
+  /** A card's Send: each question's pick, or the user's own words for it (when the host takes words). */
   async answer(line: RemoteLine): Promise<void> {
-    const picks = this.picks.get(this.lineKey(line.id)) ?? [];
-    if (!line.questions || picks.length !== line.questions.length || picks.some((pick) => pick < 0)) return;
-    const host = this.current;
-    if (host && this.botId && !this.kept()) await this.decide(host, this.botId, line.id, line.text, "chat.answer", { picks });
-  }
-
-  /** The sheet's answer: a button, the user's own words, or one of either per question of a group. */
-  private async answerSheet(lineId: string, answer: SheetAnswer): Promise<boolean> {
     const host = this.current;
     const botId = this.botId;
-    const line = host && this.chat ? this.chatLines(this.chat, host).find((item) => item.id === lineId) : undefined;
-    if (!host || !botId || !line || this.kept()) return false;
-    const words = answer.others[0] ?? "";
+    if (!host || !botId || this.kept()) return;
+    const key = this.lineKey(line.id);
+    const count = line.choices ? 1 : line.questions?.length ?? 0;
+    const words = Array.from({ length: count }, (_, i) => host.features >= 2 ? this.ownWords.get(key)?.[i]?.trim() ?? "" : "");
+    const picks = Array.from({ length: count }, (_, i) => words[i] ? -1 : this.picks.get(key)?.[i] ?? -1);
+    if (!count || picks.some((pick, i) => pick < 0 && !words[i])) return;
     if (line.choices) {
-      return words ? this.decide(host, botId, lineId, line.text, "chat.answer", { text: words })
-        : this.decide(host, botId, lineId, line.text, "chat.choose", { index: answer.picks[0]! });
-    }
-    return this.decide(host, botId, lineId, line.text, "chat.answer", { picks: answer.picks.map((pick, i) => answer.others[i] ? { other: answer.others[i]! } : pick) });
+      if (words[0]) await this.decide(host, botId, line.id, line.text, "chat.answer", { text: words[0] });
+      else await this.decide(host, botId, line.id, line.text, "chat.choose", { index: picks[0]! });
+    } else await this.decide(host, botId, line.id, line.text, "chat.answer", { picks: picks.map((pick, i) => words[i] ? { other: words[i]! } : pick) });
   }
 
-  private async decide(host: HostState, botId: string, messageId: string, text: string, op: "chat.choose" | "chat.answer", args: { index: number } | { text: string } | { picks: Array<number | { other: string }> }): Promise<boolean> {
-    if (host.state !== "live") { this.say(T.offlineDraft, host.pairing.hostId); this.render(); return false; }
+  /** Words in a card's own-words field: they take the place of that question's pick. */
+  private typedAnswer(lineKey: string, question: number, count: number, value: string): void {
+    const words = this.ownWords.get(lineKey) ?? Array<string>(count).fill("");
+    words[question] = value;
+    this.ownWords.set(lineKey, words);
+    const picks = this.picks.get(lineKey);
+    if (picks && value.trim()) picks[question] = -1;
+    this.render();
+  }
+
+  /** Words typed for a question that was answered elsewhere first go into the open chat's draft, once. */
+  private handBackWords(host: HostState | null): void {
+    const chat = host && this.chat?.botId === this.botId && !this.kept() ? this.chat : null;
+    if (!host || !chat) return;
+    const prefix = `${host.pairing.hostId}/${chat.botId}/`;
+    for (const [key, words] of this.ownWords) {
+      if (!key.startsWith(prefix)) continue;
+      const lineId = key.slice(prefix.length);
+      const line = chat.lines.find((item) => item.id === lineId);
+      const over = line ? line.answerable !== true : !host.waiting.some((item) => item.botId === chat.botId && item.messageId === lineId);
+      // A call of this device's still out, or unconfirmed: not known yet.
+      if (!over || this.deciding.has(key) || this.unanswered(host, lineId)) continue;
+      this.ownWords.delete(key);
+      const text = words.map((word) => word?.trim()).filter(Boolean).join("\n");
+      if (text && !this.sent.has(key)) this.wordsBack(text);
+    }
+  }
+
+  /** Keeps the field being typed in, and its card's Send, above the composer and the keyboard. */
+  private revealField(): void {
+    const field = this.el.lines.ownerDocument.activeElement;
+    if (!(field instanceof HTMLInputElement) || !field.classList.contains("other-input")) return;
+    const foot = field.closest(".ic")?.querySelector<HTMLElement>(".ask-foot");
+    if (!foot) return;
+    const main = this.el.main;
+    const bottom = (this.composer?.el.closest<HTMLElement>(".composer")?.getBoundingClientRect().top ?? main.getBoundingClientRect().bottom) - 8;
+    const over = foot.getBoundingClientRect().bottom - bottom;
+    if (over > 0) main.scrollTop += over;
+  }
+
+  /** The open chat's current questions, in order: what the head's pill counts and steps through. */
+  private openQuestions(host: HostState): string[] {
+    const chat = this.chat?.botId === this.botId ? this.chat : null;
+    if (!chat) return [];
+    const earlier = this.earlierLines(host);
+    const listed = new Set(this.fresh(host).filter((item) => item.botId === chat.botId).map((item) => item.messageId));
+    return this.chatLines(chat, host).filter((line) => !earlier.has(line.id) && !this.sent.has(this.lineKey(line.id))
+      && ((line.answerable === true && !!(line.choices || line.questions || line.approval)) || line.approvalCut === true
+        || (line.elsewhere === true && !line.approval && listed.has(line.id)))).map((line) => line.id);
+  }
+
+  private nextQuestion(host: HostState): void {
+    const open = this.openQuestions(host);
+    if (!open.length) return;
+    const next = open[(open.indexOf(this.stepped ?? "") + 1) % open.length]!;
+    this.stepped = next;
+    const target = [...this.el.lines.querySelectorAll<HTMLElement>("[data-line]")].find((el) => el.dataset.line === next);
+    if (target) this.reveal(target);
+  }
+
+  /** A question's line brought into view and marked: its question and options seen, not only the top of a long message. */
+  private reveal(target: HTMLElement): void {
+    for (const el of this.el.lines.querySelectorAll(".flash")) el.classList.remove("flash");
+    target.scrollIntoView?.({ block: "center" });
+    target.classList.add("flash");
+    const main = this.el.main;
+    const top = main.getBoundingClientRect().top;
+    const bottom = (this.composer?.el.closest<HTMLElement>(".composer")?.getBoundingClientRect().top ?? main.getBoundingClientRect().bottom) - 8;
+    const line = target.getBoundingClientRect();
+    if (line.height <= bottom - top) return;
+    // Taller than the view: its end (the question's last words and the card), or the card's top when the card is taller.
+    const card = target.querySelector(".ic")?.getBoundingClientRect();
+    main.scrollTop += card && card.height > bottom - top ? card.top - top : line.bottom - bottom;
+  }
+
+  private async decide(host: HostState, botId: string, messageId: string, text: string, op: "chat.choose" | "chat.answer" | "approval.answer", args: { index: number; action?: string; hash?: string } | { text: string } | { picks: Array<number | { other: string }> }): Promise<boolean> {
+    if (host.state !== "live") { this.say(op === "approval.answer" ? T.approvalOffline : T.offlineDraft, host.pairing.hostId); this.render(); return false; }
     const lineKey = `${host.pairing.hostId}/${botId}/${messageId}`;
     // One decision per line from this tab (a double tap does nothing), and none while one is unconfirmed.
     if (this.deciding.has(lineKey) || this.deps.store.unconfirmed().some((x) => x.hostId === host.pairing.hostId && x.botId === botId && x.messageId === messageId)) return false;
@@ -1299,6 +1392,8 @@ export class RemoteApp {
     try {
       const done = await this.run(host, key, () => host.conn.call<Receipt>(op, { botId, messageId, key, ...args }));
       // Words are no button: the card shows none picked.
+      // Taken: the words went; refused or not known, they stay (or go back to the draft once the question is over).
+      if (done) this.ownWords.delete(lineKey);
       if (done && this.hosts.get(host.pairing.hostId) === host) this.sent.set(lineKey, "picks" in args ? args.picks.map((pick) => typeof pick === "number" ? pick : -1) : "index" in args ? [args.index] : [-1]);
       return done;
     } finally {
@@ -1306,6 +1401,14 @@ export class RemoteApp {
       this.picks.delete(lineKey);
       this.render();
     }
+  }
+
+  /** A tap on a tool approval card's button: sent now or not at all, with the hash of the card as shown. */
+  private async approve(botId: string, line: RemoteLine, index: number): Promise<void> {
+    const host = this.current;
+    const card = line.approval;
+    if (!host || !card || this.botId !== botId || this.kept()) return;
+    await this.decide(host, botId, line.id, card.command, "approval.answer", { index, action: card.buttons[index]!.action, hash: card.hash });
   }
 
   /** The open chat is the kept copy, not read since the page opened. */
@@ -1449,7 +1552,7 @@ export class RemoteApp {
       await store.markQueued(key); // not sent at all: it waits for the connection
     } else {
       // A definite refusal, or not sent at all (offline before sending): nothing happened; a message's words go back.
-      await failed(result.error, result.error.code === "offline" ? T.offlineDraft : errorText(result.error));
+      await failed(result.error, result.error.code === "offline" ? (item?.op === "approval.answer" ? T.approvalOffline : T.offlineDraft) : errorText(result.error));
     }
     this.render();
     // The answer may have changed the chat, its waiting questions and progress.
@@ -1566,7 +1669,9 @@ export class RemoteApp {
     this.lists.delete(hostId);
     this.forgetChats(hostId);
     this.deps.store.removePairing(hostId);
+    for (const map of [this.ownWords, this.picks]) for (const key of [...map.keys()]) if (key.startsWith(`${hostId}/`)) map.delete(key);
     this.pictures.removeHost(hostId);
+    this.files.forget(hostId);
     if (this.notice?.hostId === hostId) this.notice = null;
     if (this.hostId === hostId) {
       this.hostId = this.hosts.keys().next().value ?? null;
@@ -1580,6 +1685,14 @@ export class RemoteApp {
   // Rendering: in place. The open chat's composer, the pairing and search fields and the panes stay; only the visible
   // pane is redrawn.
 
+  /** Something in the chat grew (a chart, a picture): a chat at its end stays there, unless a finger is on it. */
+  private keepEnd(resize: () => void): void {
+    const main = this.el.main;
+    const pin = this.botId !== null && this.nearBottom() && !this.touching;
+    resize();
+    if (pin) main.scrollTop = main.scrollHeight;
+  }
+
   /** A second computer's width: the bot list stays left of the chat. */
   private wide(): boolean { return typeof window !== "undefined" && window.matchMedia?.(WIDE).matches === true; }
 
@@ -1589,7 +1702,8 @@ export class RemoteApp {
     const chatOpen = host !== null && this.botId !== null;
     // Not `classList`: `kb` is the viewport's.
     this.el.app.className = `app${chatOpen ? " chat-open" : ""}${this.el.app.classList.contains("kb") ? " kb" : ""}`;
-    this.syncSheet(chatOpen ? host : null);
+    this.handBackWords(chatOpen ? host : null);
+    this.files.show(chatOpen && host.state !== "revoked" ? { hostId: host.pairing.hostId, botId: this.botId! } : null);
     this.renderStrip(host, chatOpen);
     this.renderTray(chatOpen ? host : null);
     sync(this.el.header, chatOpen && host ? this.chatHeader(host) : this.hostHeader(host));
@@ -1614,37 +1728,16 @@ export class RemoteApp {
     sync(this.el.strip, down || kept ? [h("div", { class: `strip${kept ? " kept" : ""}`, role: "status" }, svg(host!.state === "live" ? ICON.clock : ICON.noNet, host!.state === "live" ? T.stale : T.offline), h("span", {}, words))] : []);
   }
 
-  /** The open chat's unanswered questions, on a phone, in the sheet. */
-  private syncSheet(host: HostState | null): void {
-    const chat = host && this.chat?.botId === this.botId && !this.kept() ? this.chat : null;
-    if (!host || !chat || this.wide()) { this.sheet.update(null); return; }
-    const hostId = host.pairing.hostId;
-    const bot = host.bots.find((item) => item.id === this.botId);
-    const mine = this.composer?.el;
-    this.sheet.update({
-      chat: `${hostId}/${chat.botId}`,
-      lines: this.chatLines(chat, host).filter((line) => line.answerable === true && !line.elsewhere && (line.choices || line.questions) && !this.sent.has(this.lineKey(line.id))),
-      name: bot?.name ?? chat.botId,
-      face: () => face(bot?.avatar ?? "", { color: bot?.color ?? null }),
-      words: host.features >= 2,
-      live: host.state === "live",
-      busy: (lineId) => this.deciding.has(this.lineKey(lineId)) || this.deps.store.unconfirmed().some((x) => x.hostId === hostId && x.botId === chat.botId && x.messageId === lineId),
-      over: (lineId) => (chat.lines.some((line) => line.id === lineId) ? chat.lines.some((line) => line.id === lineId && line.answerable !== true)
-        : !host.waiting.some((item) => item.botId === chat.botId && item.messageId === lineId)) && !this.deps.store.unconfirmed().some((x) => x.hostId === hostId && x.botId === chat.botId && x.messageId === lineId),
-      typing: !!mine && (mine.value.trim() !== "" || mine.ownerDocument.activeElement === mine),
-    });
-  }
-
-  /** Words typed in the sheet for a question answered elsewhere first: into the open chat's draft. */
+  /** Words typed for a question answered elsewhere first: into the open chat's draft. */
   private wordsBack(words: string): void {
     if (!this.hostId || !this.botId) return;
     this.restore({ key: "", hostId: this.hostId, botId: this.botId, op: "chat.send", text: words, at: this.now() });
     this.say(T.alreadyAnswered, this.hostId);
   }
 
-  /** A decision the host took: the sheet's words for it are not handed back. */
+  /** A decision the host took: the words typed for it are not handed back. */
   private decided(item: Unconfirmed | undefined): void {
-    if (item?.messageId) this.sheet.sent(`${item.hostId}/${item.botId}`, item.messageId);
+    if (item?.messageId) this.ownWords.delete(`${item.hostId}/${item.botId}/${item.messageId}`);
   }
 
   /** The work pill: the reply under way (with stop), else the bot's running workers. */
@@ -1709,8 +1802,7 @@ export class RemoteApp {
   private chatHeader(host: HostState): Node[] {
     const bot = host.bots.find((item) => item.id === this.botId);
     const running = bot ? runningOf(bot).length : 0;
-    const waiting = this.fresh(host).filter((item) => item.botId === this.botId).length;
-    const asks = Math.max(waiting, this.sheet.countWithout(this.earlierLines(host)));
+    const asks = this.openQuestions(host).length;
     const nodes: Array<Node | null> = [
       this.wide() ? this.hostChip(host) : null,
       h("button", { class: "back", title: T.back, "aria-label": T.back, onclick: () => this.closeChat() }, svg(ICON.back, T.back)),
@@ -1723,7 +1815,7 @@ export class RemoteApp {
           h("span", { class: "sr" }, host.shown !== "live" ? T[host.shown] : bot?.working ? T.writing : running ? T.runningPill(running) : T.live)),
         svg(ICON.down, T.back)),
       h("span", { class: "spacer" }),
-      asks ? h("button", { class: "pill wait", title: T.waitingPill, "aria-label": `${T.waitingPill} ${asks}`, onclick: () => this.sheet.open() },
+      asks ? h("button", { class: `pill wait${bot?.ask ? " approval" : ""}`, title: T.waitingPill, "aria-label": `${T.waitingPill} ${asks}`, onclick: () => this.nextQuestion(host) },
         svg(ICON.choices, T.waitingPill), String(asks)) : null,
     ];
     return nodes.filter((node): node is Node => node !== null);
@@ -1790,7 +1882,8 @@ export class RemoteApp {
   }
 
   private openBot(host: HostState, botId: string): void {
-    this.openChat(botId, this.askedOf(host, botId)?.messageId ?? null);
+    // A tool approval first: the bot is held at it.
+    this.openChat(botId, host.bots.find((bot) => bot.id === botId)?.ask?.messageId ?? this.askedOf(host, botId)?.messageId ?? null);
   }
 
   /**
@@ -1862,7 +1955,7 @@ export class RemoteApp {
     const family = new Set([bot.id, ...subs.map((sub) => sub.id)]);
     const theirs = host.waiting.filter((item) => family.has(item.botId));
     const here = (item: RemoteWaiting) => item.answerable && item.messageId !== null;
-    const computer = [bot, ...subs].some((one) => (one.approvals ?? 0) > 0) || theirs.some((item) => !here(item));
+    const computer = [bot, ...subs].some((one) => (one.approvals ?? 0) > (one.ask?.here ?? 0)) || theirs.some((item) => !here(item));
     const earlier = theirs.some((item) => here(item) && isEarlier(item, now));
     const label = running.length ? T.runningPill(running.length) : T.subBots(busy.length);
     const mark = (icon: string, words: string, cls: string) => h("span", { class: `mark ${cls}`, role: "img", title: words, "aria-label": words }, svg(icon, words));
@@ -1913,6 +2006,7 @@ export class RemoteApp {
 
   /** A row's second line: the waiting question, else what it is doing, else what stopped it or its last sentence. */
   private preview(host: HostState, bot: RemoteBot, waiting: number): HTMLElement {
+    if (bot.ask) return h("span", { class: "preview ask-line approval" }, svg(ICON.choices, T.waitingPill), h("span", { class: "preview-text" }, h("code", {}, ...visible(bot.ask.tool)), " ", ...visible(bot.ask.text.replace(/\s+/g, " "))));
     const asked = waiting ? this.fresh(host).find((item) => item.botId === bot.id) : undefined;
     if (asked) return h("span", { class: "preview ask-line" }, svg(ICON.choices, T.waitingPill), h("span", { class: "preview-text" }, ...inline(plain(asked.question ?? asked.text), false)));
     const running = runningOf(bot);
@@ -1961,7 +2055,7 @@ export class RemoteApp {
     if (this.focus) {
       const target = lineEl(this.focus);
       this.focus = null;
-      if (target) { target.scrollIntoView?.({ block: "center" }); target.classList.add("flash"); return; }
+      if (target) { this.stepped = target.dataset.line!; this.reveal(target); return; }
       // Not among the lines shown: said plainly, and the chat is at its newest line (not left wherever it was).
       this.say(T.olderTarget, host.pairing.hostId);
       this.renderNotice();
@@ -2011,8 +2105,14 @@ export class RemoteApp {
       const key = this.lineKey(line.id);
       const { h: _hash, text, state, cut, ...others } = line;
       const away = !!line.renders?.length && this.kept() && host.state !== "live";
-      const rest = JSON.stringify([others, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null, this.kept() && !!(others.choices || others.questions), away]);
-      nodes.push(kept(line.id, `${rest}\u0000${state}${cut}\u0000${text}`, rest, (shown) => this.lineView(line, bot, shown, away)));
+      const approval = others.approval ? [host.state === "live", this.kept(), this.unanswered(host, line.id)] : null;
+      const rest = JSON.stringify([others, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null, this.kept() && !!(others.choices || others.questions), away, approval,
+        others.choices || others.questions ? [this.ownWords.get(key) ?? null, host.features >= 2] : null, this.files.sig(host.pairing.hostId)]);
+      const card = line.choices || line.questions;
+      // A question card is always changed in place (its field keeps the focus and an IME composition): only its shape, not
+      // its state, asks for a new one.
+      const shape = card ? JSON.stringify(["card", line.choices?.length, line.questions?.map((item) => item.options.length), line.renders?.length, away]) : rest;
+      nodes.push(kept(line.id, `${rest}\u0000${state}${cut}\u0000${text}`, shape, (shown) => this.lineView(line, bot, shown, away)));
     }
     for (const mine of this.outgoing(host.pairing.hostId, this.botId!, chat)) {
       // Its buttons depend on the connection too. Built anew on a change, never morphed: a button kept in place would keep
@@ -2033,6 +2133,16 @@ export class RemoteApp {
       if (at === node) at = node.nextElementSibling;
       else list.insertBefore(node, at);
     }
+    // A field kept in place shows the words held for it (a pick empties them), except while composing.
+    for (const input of this.composingAnswer ? [] : list.querySelectorAll<HTMLInputElement>("input.other-input")) {
+      const value = this.ownWords.get(input.getAttribute("data-key")!)?.[Number(input.getAttribute("data-question"))] ?? "";
+      if (input.value !== value) input.value = value;
+    }
+  }
+
+  /** A tap of this device's on a line of the open chat whose answer is not known. */
+  private unanswered(host: HostState, messageId: string): boolean {
+    return this.deps.store.unconfirmed().some((item) => item.hostId === host.pairing.hostId && item.botId === this.botId && item.messageId === messageId);
   }
 
   /**
@@ -2054,7 +2164,10 @@ export class RemoteApp {
   private chatFoot(chat: RemoteChat | null, bot: RemoteBot | undefined, host: HostState): { sig: string; nodes: () => Node[] } | null {
     const said = new Set((chat?.lines ?? []).filter((line) => line.elsewhere).map((line) => line.id));
     const away = host.waiting.filter((item) => item.botId === this.botId && !(item.answerable && item.messageId !== null) && !(item.messageId !== null && said.has(item.messageId)));
-    const approvals = bot?.approvals ?? 0;
+    // Those whose cards are in the chat are not said again below it.
+    const earlier = this.earlierLines(host);
+    const carded = (chat?.lines ?? []).filter((line) => ((line.approval && line.answerable) || line.approvalCut) && !earlier.has(line.id)).length;
+    const approvals = Math.max(0, (bot?.approvals ?? 0) - carded);
     const problem = bot?.problem ?? null;
     const done = bot && !runningOf(bot).length ? bot.workers : [];
     if (!away.length && !approvals && !problem && !done.length) return null;
@@ -2144,6 +2257,8 @@ export class RemoteApp {
     const lastUser = lines.map((line) => line.role).lastIndexOf("user");
     return new Set(lines.filter((line, at) => {
       const item = listed.get(line.id);
+      // An approval that expires is waited on until it does; only one that never does grows old.
+      if ((line.approval || line.approvalCut) && !line.lasts) return false;
       return item ? isEarlier(item, now) : at < lastUser || now - Date.parse(line.time) > EARLIER_MS;
     }).map((line) => line.id));
   }
@@ -2177,11 +2292,24 @@ export class RemoteApp {
     const read = (id: string) => this.hosts.get(hostId)?.conn.call<RenderDoc>("render.get", { botId, id }) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } });
     const attached = line.attachments?.length
       ? shots(line.attachments.map((attachment, index) => ({ key: `${line.id}/${index}`, name: attachment.name.replace(/^\d{8}-\d{6}-/, ""), thumb: this.pictures.thumbOf(attachment.name) }))) : null;
-    const body: Child[] = [attached, ...this.cards.lineBody(line, `${hostId}/${botId}`, read, shown, away), line.cut ? h("div", { class: "cut" }, T.cut) : null];
-    if (line.elsewhere) body.push(h("div", { class: "elsewhere" }, T.answerElsewhere));
+    // A tool approval shown whole is its card alone (the line's text is what the card shows).
+    const card = line.approval;
+    const words = card ? [] : this.cards.lineBody(line, `${hostId}/${botId}`, read, shown, away);
+    if (line.role === "bot") this.files.decorate(words, hostId, botId, line.id);
+    const body: Child[] = card ? [attached] : [attached, ...words, line.cut ? h("div", { class: "cut" }, T.cut) : null];
+    const host = this.current;
+    if (card && host) {
+      body.push(approvalView(card, {
+        zh, bot: bot?.name ?? "", open: line.answerable === true, live: host.state === "live" && !this.kept(),
+        busy: this.deciding.has(this.lineKey(line.id)), unconfirmed: this.unanswered(host, line.id),
+        sent: this.sent.get(this.lineKey(line.id))?.[0] ?? null, chosen: line.chosen ?? null, closed: line.closed ?? null,
+        pick: (index) => { void this.approve(botId, line, index); },
+      }));
+    } else if (line.approvalCut) body.push(h("div", { class: "elsewhere" }, approvalNotShown(zh)));
+    else if (line.elsewhere) body.push(h("div", { class: "elsewhere" }, T.answerElsewhere));
     if (line.choices || line.questions) body.push(this.choiceCard(line, bot));
     // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
-    const cls = `line role-${line.role}${streaming}${line.renders?.length ? " has-renders" : ""}`;
+    const cls = `line role-${line.role}${card ? " has-approval" : ""}${streaming}${line.renders?.length ? " has-renders" : ""}`;
     const bubble = h("div", { class: "bubble" }, ...body);
     return h("div", { class: cls, "data-line": line.id }, bubble);
   }
@@ -2224,24 +2352,43 @@ export class RemoteApp {
     const picks = sent ?? this.picks.get(lineKey) ?? [];
     const locked = !answerable || busy;
     const on = (qi: number, oi: number) => open || sent ? picks[qi] === oi : line.choices ? line.chosen === oi : line.picked?.[qi] === oi;
+    const count = line.choices ? 1 : line.questions?.length ?? 0;
+    // The user's own words, the last row under each question's options, where the host takes words.
+    const takesWords = open && (this.current?.features ?? 0) >= 2;
+    const held = (qi: number) => this.ownWords.get(lineKey)?.[qi] ?? "";
+    const field = (qi: number): HTMLElement | null => {
+      if (!takesWords) return null;
+      const input = h("input", { class: "other-input", type: "text", placeholder: T.other, "aria-label": T.other, maxlength: String(OTHER_CHARS), autocomplete: "off", enterkeyhint: "send",
+        "data-key": lineKey, "data-question": String(qi), disabled: !answerable });
+      input.value = held(qi);
+      input.addEventListener("input", () => this.typedAnswer(lineKey, qi, count, input.value));
+      input.addEventListener("compositionstart", () => { this.composingAnswer = true; });
+      input.addEventListener("compositionend", () => { this.composingAnswer = false; this.typedAnswer(lineKey, qi, count, input.value); });
+      input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing && !this.composingAnswer) { event.preventDefault(); void this.answer(line); } });
+      input.addEventListener("focus", () => this.revealField());
+      return h("label", { class: "other-field" }, svg(ICON.edit, T.other), input);
+    };
+    const pick = (qi: number, oi: number) => {
+      const words = this.ownWords.get(lineKey);
+      if (words) words[qi] = "";
+      this.pick(lineKey, qi, oi, count);
+    };
     const body: Child[] = [];
-    let count = 0;
     if (line.choices) {
-      count = 1;
       body.push(h("div", { class: "choices" }, ...line.choices.map((choice, index) =>
-        this.choiceButton(choice, index, on(0, index), !open, locked, () => this.pick(lineKey, 0, index, 1)))));
+        this.choiceButton(choice, index, on(0, index), !open, locked, () => pick(0, index)))), field(0));
     } else if (line.questions) {
-      const questions = line.questions;
-      count = questions.length;
-      body.push(...questions.map((question, qi) => h("div", { class: "question" }, h("div", { class: "q md" }, ...markdown(question.question)),
+      body.push(...line.questions.map((question, qi) => h("div", { class: "question" }, h("div", { class: "q md" }, ...markdown(question.question)),
         h("div", { class: "choices" }, ...question.options.map((option, oi) =>
-          this.choiceButton(option, oi, on(qi, oi), !open, locked, () => this.pick(lineKey, qi, oi, questions.length)))))));
+          this.choiceButton(option, oi, on(qi, oi), !open, locked, () => pick(qi, oi)))), field(qi))));
     }
-    const complete = picks.length === count && picks.every((pick) => pick >= 0);
+    const complete = count > 0 && Array.from({ length: count }, (_, i) => (picks[i] ?? -1) >= 0 || (takesWords && held(i).trim() !== "")).every(Boolean);
     if (sent) body.push(h("div", { class: "sent" }, svg(ICON.check, T.answered), T.sent(bot?.name ?? "")));
     else if (answerable) {
-      body.push(h("div", { class: "ask-foot" }, h("span", { class: "spacer" }), h("button", { class: "answer", disabled: busy || !complete,
-        onclick: () => { void (line.choices ? this.choose(line, picks[0]!) : this.answer(line)); } }, busy ? T.sending : T.send)));
+      const send = h("button", { class: "answer", disabled: busy || !complete, onclick: () => { void this.answer(line); } }, busy ? T.sending : T.send);
+      // The keyboard stays up for the tap.
+      send.addEventListener("pointerdown", (event) => event.preventDefault());
+      body.push(h("div", { class: "ask-foot" }, h("span", { class: "spacer" }), send));
     } else if (!open && !line.elsewhere) body.push(h("div", { class: "answered" }, T.answered));
     return h("div", { class: `ic${open ? " open" : ""}` },
       h("div", { class: "ic-head" }, h("span", { class: "ico" }, svg(ICON.choices, T.yourPick)), h("span", {}, open ? T.yourPick : T.answered),

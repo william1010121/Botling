@@ -28,7 +28,7 @@ export function loadContext(root = repoRoot()) {
   const tracked = execFileSync("git", ["ls-files", "-z", "--", "desktop", "Web", ".github"], { cwd: root, maxBuffer: 64 * 1024 * 1024 }).toString("utf8").split("\0").filter(Boolean);
   const extraTexts = [];
   for (const rel of tracked) {
-    const inTop = /^(desktop|Web)\/[^/]+$/.test(rel) || /^(desktop|Web)\/scripts\//.test(rel) || /^\.github\//.test(rel);
+    const inTop = /^(desktop|Web)\/[^/]+$/.test(rel) || /^(desktop|Web)\/scripts\//.test(rel) || rel.startsWith("desktop/web-remote/") || /^\.github\//.test(rel);
     if (!inTop || /(^|\/)package(-lock)?\.json$/.test(rel) || rel.startsWith("desktop/scripts/lint/")) continue;
     if (!/\.(?:[cm]?js|ts|mts|cts|json|ya?ml|sh)$/.test(rel)) continue;
     try {

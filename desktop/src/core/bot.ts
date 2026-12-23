@@ -51,6 +51,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { ApprovalAnswerer } from "./agent-registry";
 import type { BotView, ChatMeta, ChatSnapshot, Event, MessageView, ResultOf, BotSettingsView, ResultView } from "../contract";
+import { ContractError } from "../contract";
 import type { HeadExit } from "./agent/head";
 import type { HeadItem } from "./agent/codex";
 import { Conductor, readHeads, resolvePrimary, type AnswerTarget, type ConductorAction, type Engine, type Heads } from "./heads";
@@ -706,6 +707,23 @@ export class Bot {
   ask(head: AgentHead, item: Extract<StreamItem, { kind: "permission" }>, turn: Turn | null) { return this.questions.ask(head, item, turn); }
   private tellReviewOutcome(approval: Approval, allowed: boolean, words?: string) { return this.questions.tellReviewOutcome(approval, allowed, words); }
   get allowRules(): string[] { return this.questions.allowRules; }
+  /** Every "Always allow" entry in effect for this bot: each head holds its own list (the primary's is read at start). */
+  get alwaysAllowedEntries(): string[] { return [...new Set(this.members.flatMap((bot) => bot.questions.alwaysAllowed))]; }
+  /**
+   * The user takes one entry back, from every head of this bot, and from the claude processes already running (a shorter
+   * list replaces the one they were given: head.ts `start`). One that is not there changes nothing.
+   */
+  removeAlwaysAllowed(entry: string): string[] {
+    if (this.shuttingDown) throw new ContractError("core_unavailable", "The core is shutting down.");
+    if (!this.alwaysAllowedEntries.includes(entry)) return this.alwaysAllowedEntries;
+    for (const bot of this.members) bot.questions.forgetAlwaysAllowed(entry);
+    for (const bot of this.members) {
+      // Antigravity takes no rules (its `allow` refuses): each of its calls is asked about here.
+      if (!bot.ctx.singleActionApprovals && bot.head?.running) bot.head.allow(bot.allowRules);
+      bot.claudeWorkerHost?.allow(bot.allowRules);
+    }
+    return this.alwaysAllowedEntries;
+  }
   /** Something only the app says, to this head: wakes it like a message (`Bot.appMessage`). */
   tellHead(text: string) {
     this.owner.deliverTo(this.engine, text, null, { origin: "app" });

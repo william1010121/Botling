@@ -1,6 +1,6 @@
 // M5-13a: `plugin:<name>` row schema in `srv:` tables (D52, §8.2, Q-C9).
 import { describe, expect, it } from "vitest";
-import { CommandTypeEnum } from "../../src/contract";
+import { CommandTypeEnum, USER_ONLY_COMMAND_TYPES } from "../../src/contract";
 import { canonicalJson } from "../../src/protocol/entries";
 import { decodeWireFrame, encodeWireFrame } from "../../src/protocol/frame";
 import { COMMAND_SCOPES } from "../../src/protocol/scopes";
@@ -128,9 +128,9 @@ describe("M5-13a: plugin:<name> row schema", () => {
     }
 
     // The set a plugin may request (CommandTypeEnum, which the row schema uses) is exactly every command not in scope
-    // server or peer, and not a satellites command (review R04).
+    // server or peer, not a satellites command (review R04), and not the user's own Always allow list.
     expect([...CommandTypeEnum.options].sort()).toEqual(Object.entries(COMMAND_SCOPES)
-      .filter(([type, scope]) => scope !== "server" && scope !== "peer" && !type.startsWith("satellites.")).map(([type]) => type).sort());
+      .filter(([type, scope]) => scope !== "server" && scope !== "peer" && !type.startsWith("satellites.") && !(USER_ONLY_COMMAND_TYPES as readonly string[]).includes(type)).map(([type]) => type).sort());
 
     // Invalid codeHash (root or grant key) and negative/float `at` are refused.
     expect(PluginRow.safeParse(sampleRow({ codeHash: "bad hash!" })).success).toBe(false);

@@ -22,6 +22,9 @@ export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 export const MAX_UPLOADS = UPLOADS_LIMIT;
 export const MAX_CHUNK_BYTES = 96 * 1024;
 export const UPLOAD_MIMES = ["image/jpeg", "image/png"] as const;
+/** Largest file a device may read (`file.read`), and the most one piece carries (base64 of it fits one `d`). */
+export const MAX_FILE_BYTES = 100 * 1024 * 1024;
+export const MAX_FILE_CHUNK = 128 * 1024;
 /** Longest own words for one question of a group (the contract's `other`). */
 export const MAX_OTHER_CHARS = 1_000;
 
@@ -47,7 +50,10 @@ const Hash = z.string().regex(/^[A-Za-z0-9_-]{12}$/);
 /** A chart's id (html_render): 64 lowercase hex digits. */
 const RenderId = z.string().regex(HTML_RENDER_ID);
 
-export const REMOTE_OPS = ["host.info", "bots.list", "chat.read", "render.get", "chat.send", "chat.choose", "chat.answer", "turn.stop", "receipt", "upload.begin", "upload.chunk"] as const;
+export const REMOTE_OPS = [
+  "host.info", "bots.list", "chat.read", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
+  "upload.begin", "upload.chunk", "file.read",
+] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
 export const OpArgs = {
@@ -72,6 +78,15 @@ export const OpArgs = {
     uploadId: UploadId, offset: z.number().int().min(0).max(MAX_UPLOAD_BYTES),
     data: z.string().min(1).max(Math.ceil(MAX_CHUNK_BYTES / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/),
   }),
+  /**
+   * A piece of a file a bot's own line links (files.ts): `link` is the hash of the link as written (file-links.ts),
+   * never a path; `length` 0 asks only what the file is. After the first piece, `version` says which file it was.
+   */
+  "file.read": z.strictObject({
+    botId: Id, messageId: Id, link: z.string().regex(/^[0-9a-f]{16}$/),
+    offset: z.number().int().min(0).max(MAX_FILE_BYTES), length: z.number().int().min(0).max(MAX_FILE_CHUNK),
+    version: z.string().regex(/^[A-Za-z0-9_-]{16}$/).optional(),
+  }).refine((args) => args.offset === 0 || args.version !== undefined),
   /** One button of an ordinary (non-approval) choice, once. */
   "chat.choose": z.strictObject({ botId: Id, messageId: Id, index: z.number().int().min(0).max(19), key: Key }),
   /**
@@ -83,6 +98,14 @@ export const OpArgs = {
     picks: z.array(z.union([z.number().int().min(0).max(11), z.strictObject({ other: z.string().trim().min(1).max(MAX_OTHER_CHARS) })])).min(1).max(5).optional(),
     text: z.string().trim().min(1).max(MAX_SEND_CHARS).optional(),
   }).refine((args) => (args.picks === undefined) !== (args.text === undefined)),
+  /**
+   * One button of a tool approval card (approval.ts), once. `action` and `hash` are what the page showed: a card that
+   * reads otherwise now is not answered. An older agent does not know the op, and gives no card to answer.
+   */
+  "approval.answer": z.strictObject({
+    botId: Id, messageId: Id, index: z.number().int().min(0).max(19), action: z.enum(["allowOnce", "alwaysAllow", "deny"]),
+    hash: z.string().regex(/^[A-Za-z0-9_-]{43}$/), key: Key,
+  }),
   /** Stops that one reply of this bot (botlingd refuses a turn that ended, so an old tap never stops a newer one). */
   "turn.stop": z.strictObject({ botId: Id, turnId: Id, key: Key }),
   "receipt": z.strictObject({ key: Key }),
@@ -98,13 +121,15 @@ export const DeviceMessage = z.discriminatedUnion("t", [
 ]);
 export type DeviceMessage = z.infer<typeof DeviceMessage>;
 
-export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revoked" | "unavailable" | "already_answered" | "not_answerable" | "finished" | "too_large" | "busy" | "internal"
+export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revoked" | "unavailable" | "already_answered" | "not_answerable" | "changed" | "finished" | "too_large" | "busy" | "internal"
   /** A picture of a send is not (or no longer) on the host: upload it again and send under the same key. */
   | "upload_missing"
   /** botlingd takes no pictures (an older app). */
   | "uploads_unsupported"
   /** Too many pictures waiting, or the disk is nearly full. */
-  | "quota";
+  | "quota"
+  /** A file being read is not the one its first piece came from. */
+  | "changed";
 export interface RemoteError { code: RemoteErrorCode; message: string }
 
 /** Host → device. */
@@ -112,7 +137,7 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }
@@ -122,7 +147,23 @@ export type HostMessage =
   | { t: "revoked" };
 
 // ------------------------------------------------------------------------------------------------
-// Views a device gets (narrow copies of the contract views: no paths, no commands, no approvals' tools).
+// Views a device gets (narrow copies of the contract views: no paths of the machine's own; an approval card carries what
+// it asks to run, as the computer shows it).
+
+/** A tool approval card, whole (approval.ts). */
+export interface RemoteApproval {
+  /** A hash of the card's text and buttons, sent back with an answer. */
+  hash: string;
+  tool: string;
+  /** Who asks, when not the bot itself. */
+  asker: { kind: "worker" | "subagent"; name: string } | null;
+  /** Auto mode blocked the call (else it asks before running it). */
+  blocked: boolean;
+  command: string;
+  /** The card's reason and notes, if any. */
+  note: string;
+  buttons: Array<{ label: string; detail: string | null; action: "allowOnce" | "alwaysAllow" | "deny" }>;
+}
 
 export interface RemoteWorker {
   id: string; title: string; status: "running" | "completed" | "failed" | "stopped"; startedAt: number; endedAt: number | null; waiting: string | null;
@@ -134,8 +175,13 @@ export interface RemoteWorker {
 export interface RemoteBot {
   id: string; name: string; role: "main" | "manager" | "bot"; avatar: string; parent: string | null;
   phase: string; working: boolean; unread: number; problem: string | null; job: string | null;
-  /** Tool approvals waiting on it (answered only on the computer). */
+  /** Tool approvals waiting on it, those of its chat that never expire included (not earlier ones). */
   approvals: number;
+  /**
+   * Those a device may answer (`here` of them): the oldest one's line, tool and one line of what it would run. Absent:
+   * none (or an older agent): they are answered on the computer.
+   */
+  ask?: { here: number; messageId: string; tool: string; text: string };
   /** Its first "In progress" line, when it has one. */
   doing: string | null;
   workers: RemoteWorker[];
@@ -187,6 +233,15 @@ export interface RemoteLine {
   answerable?: boolean;
   /** It asks for an approval or something the device may not answer: shown, answered on the computer. */
   elsewhere?: true;
+  /**
+   * A tool approval card shown whole: a newer page draws it, and answers it with `approval.answer` while `answerable`
+   * (`chosen`: what was picked; `closed`: the words it was closed with instead). `elsewhere` stays for older pages.
+   */
+  approval?: RemoteApproval; closed?: string;
+  /** An open tool approval whose card does not hold all it would run (too long, cut, or its tool): answered on the computer. */
+  approvalCut?: true;
+  /** An open approval that never expires (auto mode's blocked call): an earlier one is counted as earlier questions are. */
+  lasts?: true;
   /** What went with the line: names only, no paths and no way to read them. */
   attachments?: Array<{ name: string; kind: "image" | "video" | "file" }>;
   /** Charts the bot drew for this line (html_render): placed at their `<render id="…"/>` line in `text`, else above it. */
@@ -203,3 +258,5 @@ export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean;
 
 export interface HostInfo { hostId: string; hostName: string; daemon: "live" | "connecting" | "offline"; rev: number }
 export interface ActionReceipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: RemoteError }
+/** `file.read`'s answer: what the file is, and its bytes from `offset` (base64). `kind` `file`: only to be saved. */
+export interface FilePiece { name: string; kind: "pdf" | "image" | "video" | "file"; type: string; size: number; version: string; offset: number; data: string }

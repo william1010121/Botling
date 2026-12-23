@@ -11,7 +11,7 @@
   --code: #111111; --border: #1E1E1E; --raised: #1A1B1B; --claude: #D97757; --codex: #6E9BFF; --agy: #8B7CF6;
   --popover: #111111; --strong-line: #2E2E2E; --active: #1A1B1B; --accent-bg: #121B34; --accent-line: #346BF1;
   --card: #111111; --card-line: #191919; --waiting-bg: #312108; --done-bg: #0B2A20; --soft-text: #D4D4D4;
-  --composer: #181919; --composer-line: #191919; --group: #1A1B1B;
+  --composer: #181919; --composer-line: #191919; --group: #1A1B1B; --warn-line: #574012; --danger-bg: #301214; --danger-line: #5C1D20;
   --control-h: 32px; --control-radius: 10px;
   --shade: 1;
   --on-blue: #FFFFFF;
@@ -27,15 +27,12 @@
     --code: #FFFFFF; --border: #D4D4D8; --raised: #F4F4F5; --claude: #C2603F; --codex: #3D6FE0; --agy: #8B7CF6;
     --popover: #FFFFFF; --strong-line: #D4D4D8; --active: #F4F4F5; --accent-bg: #E0E6F7; --accent-line: #1B4ED8;
     --card: #FCFCFC; --card-line: #E4E4E7; --waiting-bg: #FCF4E8; --done-bg: #E3F4EA; --soft-text: #3F3F46;
-    --composer: #F4F4F5; --composer-line: #E7E7EA; --group: #F4F4F5;
+    --composer: #F4F4F5; --composer-line: #E7E7EA; --group: #F4F4F5; --warn-line: #FDDCA8; --danger-bg: #FCEBEC; --danger-line: #FBC0C3;
     --shade: .35;
     --on-blue: #FFFFFF;
     color-scheme: light;
   }
 }
-/* Words on the accent. A button's selector is one step stronger than its own rule further down, whose white it replaces
-   (bot/phone-allow's approval button). */
-button.approval-btn.main:not(:disabled) { color: var(--on-blue); }
 /* A field's hint, not the browser's own grey. */
 ::placeholder { color: var(--faint); opacity: 1; }
 * { box-sizing: border-box; }
@@ -94,6 +91,7 @@ button:disabled { cursor: default; }
 .badge.waiting { background: var(--ask); color: var(--on-ask); }
 .pill { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; font-weight: 600; white-space: nowrap; flex: none; }
 .pill.wait { background: var(--ask-bg); color: var(--ask); }
+.pill.wait.approval { background: var(--waiting-bg); color: var(--orange-text); }
 .pill.run { background: var(--accent-bg); color: var(--link); }
 .avatar { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .avatar .face { width: 100%; height: 100%; display: block; }
@@ -155,8 +153,8 @@ summary::-webkit-details-marker { display: none; }
 .sent { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--green); }
 .sent .icon { width: 14px; height: 14px; }
 
-.text code, .waiting-text code, .sheet-q code { font: 14.4px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); white-space: pre-wrap; }
-.text strong, .waiting-text strong, .sheet-q strong { font-weight: 700; color: var(--text); }
+.text code, .waiting-text code { font: 14.4px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); white-space: pre-wrap; }
+.text strong, .waiting-text strong { font-weight: 700; color: var(--text); }
 /* A bot's Markdown (markdown.ts), as the desktop's (Web/src/chat/01-page-and-messages.css `.markdown`), but code and
    wide tables scroll inside their own box instead of wrapping: the page never scrolls sideways. */
 .md { white-space: normal; min-width: 0; }
@@ -175,13 +173,13 @@ summary::-webkit-details-marker { display: none; }
 .md-check { position: absolute; left: -19px; top: .36em; width: 13px; height: 13px; border: 1.5px solid var(--faint); border-radius: 4px; }
 .md-check[data-checked="true"] { background: var(--blue); border-color: var(--blue); }
 .md-check[data-checked="true"]::after { content: ""; position: absolute; left: 3px; top: 0; width: 3px; height: 7px; border: solid var(--on-blue); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-/* A question on a card or the sheet: its blocks close together, a heading in the card's own size. */
-:is(.q, .sheet-q).md > * { margin-bottom: 4px; }
-:is(.q, .sheet-q).md > :last-child { margin-bottom: 0; }
-:is(.q, .sheet-q).md :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; margin-top: 0; }
+/* A question on a card: its blocks close together, a heading in the card's own size. */
+.q.md > * { margin-bottom: 4px; }
+.q.md > :last-child { margin-bottom: 0; }
+.q.md :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; margin-top: 0; }
 .md blockquote { padding-left: 12px; border-left: 2px solid var(--line); color: var(--muted); }
 .md hr { border: 0; height: 1px; background: var(--line); margin: 8px 0; }
-.md a, .waiting-text a, .sheet-q a { color: var(--link); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.md a, .waiting-text a { color: var(--link); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .md > pre, .md pre { max-width: 100%; margin-top: 4px; margin-bottom: 12px; padding: 12px; background: var(--code); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; white-space: pre; overflow-wrap: normal; -webkit-overflow-scrolling: touch; }
 .md pre code { display: block; width: max-content; font: 14.4px/22px ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); padding: 0; white-space: pre; -webkit-text-size-adjust: 100%; }
 .md > .md-table, .md-table { max-width: 100%; margin-top: 4px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
@@ -235,6 +233,9 @@ summary::-webkit-details-marker { display: none; }
 .bot > .badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .bot > .badge.waiting, .sub > .badge.waiting, .idle > summary .badge.waiting { color: var(--ask); }
 .bot > .badge.waiting::before, .sub > .badge.waiting::before, .idle > summary .badge.waiting::before { content: "?"; width: 13px; height: 13px; border-radius: 50%; background: var(--ask); color: var(--ground); font-size: 10px; line-height: 13px; text-align: center; }
+.preview.ask-line.approval { color: var(--orange-text); }
+.bot:has(.preview.approval) > .badge.waiting { color: var(--orange-text); }
+.bot:has(.preview.approval) > .badge.waiting::before { content: "!"; background: var(--orange-text); }
 /* The workers' unfold button sits on the second line, inside the row, so every row keeps one right edge. */
 .mini { position: absolute; right: 16px; bottom: 9px; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 4px; color: var(--muted); font-size: 13px; font-weight: 500; }
 .mini::after { content: ""; position: absolute; inset: -12px -10px; }
@@ -297,6 +298,37 @@ summary::-webkit-details-marker { display: none; }
 .ic .ask-foot { margin: 0; }
 .ic .ask-foot .answer { flex: 1; height: 44px; border-radius: 999px; text-align: center; }
 .ic .ask-foot .spacer { display: none; }
+/* The user's own words, the last row under a question's options: a pill as the composer's. 16 px: iOS zooms into a
+   smaller field. */
+.other-field { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--group); color: var(--faint); }
+.other-field:focus-within { border-color: var(--accent-line); }
+.other-field .icon { width: 18px; height: 18px; flex: none; }
+.other-input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font-size: 16px; }
+/* A tool approval (src/approval.ts) as T3's PendingApprovalCard: the question's card with an amber heading, the whole
+   command, full round buttons (once or no side by side, "always" apart below). */
+.line.has-approval { align-self: stretch; max-width: 100%; }
+.line.has-approval .bubble { width: 100%; }
+.approval.open .ic-head, .approval.open .ic-head .ico { color: var(--orange-text); }
+.approval .ic-head .state { color: var(--muted); }
+.approval-who { font-size: 16px; line-height: 23px; color: var(--muted); overflow-wrap: anywhere; }
+.approval-who b { color: var(--text); }
+.approval-who code { font: 14.4px/1.3 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); }
+/* What would run: every line of it, in the order it is written (no scroll box to miss the end of, no bidi reordering). */
+.approval-command { margin: 0; padding: 12px; background: var(--group); border: 1px solid var(--line); border-radius: 12px; font: 13px/19px ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; direction: ltr; unicode-bidi: bidi-override; -webkit-text-size-adjust: 100%; user-select: text; -webkit-user-select: text; }
+.ctl { padding: 0 3px; border-radius: 4px; background: var(--waiting-bg); color: var(--orange-text); font-size: 11px; }
+.approval-note { font-size: 13px; line-height: 19px; color: var(--orange-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-row { display: flex; gap: 8px; }
+.approval-btn { flex: 1; min-width: 0; min-height: 44px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border); background: var(--group); color: var(--text); font-size: 16px; font-weight: 700; line-height: 21px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; overflow-wrap: anywhere; }
+.approval-btn[data-action="deny"]:not(:disabled) { background: var(--danger-bg); border-color: var(--danger-line); color: var(--error); }
+.approval-btn.main:not(:disabled) { background: var(--blue); border-color: var(--blue); color: var(--on-blue); }
+.approval-btn:disabled { background: var(--raised); border-color: var(--line); color: var(--faint); }
+.approval-always { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+/* A long name of what is always allowed gives the button a second line, not a pill's cut corners. */
+.approval-btn.always { flex: none; border-radius: 22px; font-weight: 500; }
+.approval-btn .detail { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--muted); }
+.approval-state { font-size: 13px; line-height: 17px; color: var(--muted); }
+/* What can only be answered on the computer (cut, too long, not this phone's to answer): T3's warning notice. */
+.line .elsewhere { margin-top: 8px; padding: 10px 14px; border: 1px solid var(--warn-line); border-radius: 16px; background: var(--waiting-bg); color: var(--orange-text); font-size: 14px; line-height: 19px; }
 /* A relay line (a worker's note, work handed over): the desktop's faint frame (Web/src/chat .relay, .feedback-*), not a
    bubble; a long worker note folded to its title and first line. */
 .line.role-relay { align-self: center; max-width: 92%; font-size: 13px; }
@@ -405,29 +437,6 @@ summary::-webkit-details-marker { display: none; }
 .strip-slot:empty { display: none; }
 .chat-open .strip-slot { top: -12px; margin-top: -12px; }
 
-/* ---------- The waiting-question sheet ---------- */
-.sheet-dim { position: absolute; inset: 0; z-index: 8; background: rgb(0 0 0 / calc(.45 * var(--shade))); }
-.sheet { position: absolute; z-index: 9; left: 0; right: 0; bottom: 0; max-height: 82%; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding: 6px 14px calc(10px + env(safe-area-inset-bottom)); background: var(--popover); border: 1px solid var(--border); border-bottom: 0; border-radius: 18px 18px 0 0; box-shadow: 0 -8px 30px rgb(0 0 0 / calc(.4 * var(--shade))); }
-.app.kb > .sheet { max-height: 100%; padding-bottom: 8px; }
-.sheet > * { flex: none; }
-.sheet-grab { width: 36px; height: 4px; border-radius: 2px; background: var(--strong-line); margin: 2px auto 0; }
-.sheet-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.sheet-head .avatar { width: 22px; height: 22px; }
-.sheet-name { flex: 0 1 auto; font-size: 13px; font-weight: 600; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sheet-dots { display: inline-flex; flex: none; max-width: 45%; overflow-x: auto; }
-.sheet-dot { width: 18px; height: 28px; position: relative; }
-.sheet-dot::after { content: ""; position: absolute; left: 6px; top: 11px; width: 6px; height: 6px; border-radius: 50%; background: var(--strong-line); }
-.sheet-dot.on::after { background: var(--blue); }
-.sheet-q { font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.sheet .choice { min-height: 52px; }
-.sheet-note { font-size: 12px; color: var(--orange-text); }
-.sheet-foot { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; background: var(--popover); padding-top: 2px; }
-.sheet-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border); color: var(--faint); }
-.sheet-field .icon { width: 15px; height: 15px; }
-.sheet-other { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font-size: 16px; }
-.sheet-send { width: 40px; height: 40px; }
-.sheet-send:disabled { background: var(--raised); color: var(--faint); border: 1px solid var(--border); }
-
 /* ---------- Finished workers (a bot's unfolded row, or under its chat) and what is for the computer ---------- */
 .fold > summary { display: flex; align-items: center; gap: 8px; padding: 4px 20px 4px 46px; font-size: 13px; color: var(--faint); }
 .fold > summary .icon { width: 13px; height: 13px; color: var(--green); }
@@ -475,3 +484,34 @@ summary::-webkit-details-marker { display: none; }
 .render-note { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--line); color: var(--muted); font-size: 13px; }
 .render-note .icon { width: 16px; height: 16px; }
 .render-retry { display: inline-flex; align-items: center; justify-content: center; width: var(--control-h); height: var(--control-h); margin-left: auto; border-radius: 8px; color: var(--text); }
+
+/* ---------- Files a bot linked: the chip, the picture in the reply, the full screen preview ---------- */
+.file-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 36px; padding: 6px 14px; margin: 2px 0; border: 1px solid var(--line); border-radius: 999px; background: var(--group); vertical-align: middle; font-size: 14px; line-height: 19px; }
+.file-chip .icon { width: 16px; height: 16px; color: var(--muted); }
+.file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-meta { flex: none; color: var(--muted); font-size: 12px; }
+.file-meta:empty { display: none; }
+.file-chip.failed .file-meta { flex: 0 1 auto; color: var(--error); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A picture's place keeps one height before and after it is read: the words around it do not move. */
+.file-pic { display: block; height: 240px; min-width: 120px; margin: 4px 0; }
+.file-pic.failed { height: auto; }
+.file-shot { display: block; width: 100%; height: 100%; }
+.file-shot img { border-radius: 8px; display: block; width: 100%; height: 100%; object-fit: contain; object-position: left top; }
+.file-note { display: block; color: var(--muted); font-size: 12px; }
+.viewer { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-height, 100dvh); z-index: 20; display: flex; flex-direction: column; background: var(--ground); outline: none; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); padding-bottom: env(safe-area-inset-bottom); }
+/* As a chat's head: round buttons, a bold name, no rule. */
+.viewer-bar { flex: none; display: flex; align-items: center; gap: 10px; min-height: calc(56px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 16px 0; }
+.viewer-bar .icon-btn { width: 44px; height: 44px; border-radius: 50%; background: var(--chip); border: 1px solid var(--composer-line); color: var(--text); }
+.viewer-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; line-height: 22px; font-weight: 700; letter-spacing: -.2px; text-align: center; }
+.viewer-save:disabled { opacity: .35; }
+.viewer-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; }
+.viewer-content { width: 100%; flex: none; margin: auto 0; }
+.viewer-content > img, .viewer-content > video { display: block; width: 100%; height: auto; }
+.viewer-content > video { max-height: calc(var(--vv-height, 100dvh) - 80px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+.pdf-page { position: relative; width: 100%; background: var(--card); margin-bottom: 8px; overflow: hidden; }
+.pdf-page canvas { display: block; width: 100%; height: 100%; }
+.pdf-page a { position: absolute; }
+.viewer-status { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: auto; padding: 16px 24px; color: var(--muted); text-align: center; }
+.viewer-status:empty { display: none; }
+.viewer-progress { width: min(240px, 60vw); height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; }
+.viewer-progress span { display: block; height: 100%; width: 0; background: var(--blue); }
