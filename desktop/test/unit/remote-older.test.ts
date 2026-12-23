@@ -114,7 +114,7 @@ describe("remote v1 older lines: a read's run, charts", () => {
   it("starts `from` after a gap: an open approval pulled from further back is not part of the run", async () => {
     const { call, daemon } = setup();
     const choice = { label: "Allow", detail: null, recommended: false, action: "allowOnce" as const };
-    daemon.chats.set("B1", [line("ap", "Run?", { choices: [choice, { ...choice, label: "Deny", action: "deny" as const }], chosen: null }), ...many(0, 100)]);
+    daemon.chats.set("B1", [line("ap", "Run?", { choices: [choice, { ...choice, label: "Deny", action: "deny" as const }], chosen: null, approval: { tool: "Bash", expires: null } }), ...many(0, 100)]);
     const read = resultOf<RemoteChat>(await call("chat.read", { botId: "B1", limit: 10 }));
     expect(ids(read)).toContain("ap");
     expect(read.from).toBe("n90");
