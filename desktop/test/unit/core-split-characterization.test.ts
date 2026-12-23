@@ -161,7 +161,7 @@ const rows: Row[] = [
   { type: "plugins.tileImages", cmd: () => ({ type: "plugins.tileImages", name: UNKNOWN, botId: "main", data: "{}" }), err: NO_PLUGIN, events: [] },
   { type: "plugins.noteSnapshot", cmd: () => ({ type: "plugins.noteSnapshot", name: UNKNOWN, botId: "main", rect: { x: 0, y: 0, width: 10, height: 10 } }), err: NO_PLUGIN, events: [] },
   { type: "plugins.linkTarget", cmd: () => ({ type: "plugins.linkTarget", name: UNKNOWN, botId: "main", href: "a.md" }), err: NO_PLUGIN, events: [] },
-  { type: "plugins.web", cmd: () => ({ type: "plugins.web" }), ok: { specs: [] }, events: [] },
+  { type: "plugins.web", cmd: () => ({ type: "plugins.web" }), pick: (r) => ({ keys: keys(r), specs: r.specs }), ok: { keys: ["specs", "stamp"], specs: [] }, events: [] },
   { type: "settings.get", cmd: () => ({ type: "settings.get" }), pick: settingsPick, events: [],
     ok: { keys: SETTINGS_KEYS, botLook: "cute", language: null, effectiveLanguage: "en", appTheme: "dark", claudeWorkerLimit: 4 } },
   { type: "agy.runtime.install", before: () => { process.env.BOTLING_AGY_ACP_PATH = "/nowhere/agy"; }, cmd: () => ({ type: "agy.runtime.install" }),

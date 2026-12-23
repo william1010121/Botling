@@ -24,6 +24,7 @@ import { libraryCopyWins } from "./versions";
 import { folderHash, isMigratedName, isRetiredName, OFFICIAL } from "./catalog";
 import { catchupUpgrade } from "./catchup-upgrade";
 import { PushedCopies } from "./overrides";
+import { WebSpecsCache } from "./web-specs-cache";
 
 /** A plugin's web part as the chat page loads it (`WebPluginSpec`). `styles` are paths in the plugin's folder. */
 export interface WebSpec {
@@ -203,6 +204,7 @@ export class PluginRegistry {
   /** Web parts the chat page loaded without trouble (1.x's `lastGood`), and what was last handed to it. */
   private lastGood = new Map<string, WebSpec>();
   private lastSent = new Map<string, WebSpec>();
+  private readonly webSpecsCache = new WebSpecsCache();
   /** What `revisionVerified` last found for each plugin, by the stat signature of its folder (so a rescan does not hash it again). */
   private revisionChecks = new Map<string, { folder: string; signature: string; sha: string; ok: boolean }>();
   private scanned = false;
@@ -315,27 +317,14 @@ export class PluginRegistry {
    * Every web part the chat page runs (`webSpecs`): those of plugins that are on, and for a broken one
    * you did not turn off, the last version that loaded.
    */
-  webSpecs(): WebSpec[] {
-    return this.plugins.flatMap((plugin): WebSpec[] => {
-      const name = plugin.manifest.name;
-      if (this.state.disabled.includes(name)) return [];
-      if (plugin.failure) {
-        const previous = this.lastGood.get(name);
-        return previous ? [{ ...previous, settings: this.resolvedSettings(plugin) }] : [];
-      }
-      const web = plugin.manifest.ccb?.web;
-      if (!web) return [];
-      let source: string;
-      try { source = readFileSync(join(plugin.folder, web), "utf8"); } catch { return []; }
-      const spec: WebSpec = {
-        name, version: plugin.manifest.version, source, styles: [...(plugin.manifest.ccb?.styles ?? [])],
-        settings: this.resolvedSettings(plugin), commands: (plugin.manifest.ccb?.contributes?.commands ?? []).map((command) => ({ ...command })),
-        ...(plugin.builtIn ? { builtIn: true } : {}),
-      };
-      this.lastSent.set(name, spec);
-      return [spec];
-    });
+  private webSpecsHost() {
+    return {
+      plugins: this.plugins, disabled: this.state.disabled, lastGood: this.lastGood, lastSent: this.lastSent,
+      resolvedSettings: (plugin: InstalledPlugin) => this.resolvedSettings(plugin),
+    };
   }
+  webSpecs(): WebSpec[] { return this.webSpecsCache.specs(this.webSpecsHost()); }
+  webSpecsAnswer(epoch: string, have?: string) { return this.webSpecsCache.answer(this.webSpecsHost(), epoch, have); }
 
   /**
    * One of a web part's files for the chat page: a stylesheet its manifest names, or a font or picture

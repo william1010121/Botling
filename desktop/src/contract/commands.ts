@@ -517,7 +517,11 @@ const BASE_COMMANDS = [
   /** Takes one off that list without answering it. */
   z.strictObject({ type: z.literal("waiting.ignore"), botId, text: z.string().min(1).max(400) }),
   /** Every enabled plugin's web part, for the chat page. */
-  z.strictObject({ type: z.literal("plugins.web") }),
+  z.strictObject({
+    type: z.literal("plugins.web"),
+    /** The version the caller holds (an earlier answer's `stamp`): when it still matches, `specs` comes back empty with `unchanged`. */
+    have: z.string().min(1).max(100).optional(),
+  }),
   /** The chat page loaded a plugin's web part (kept as the one to fall back to). */
   z.strictObject({ type: z.literal("plugins.loaded"), name: PluginName }),
   /** A plugin's web part threw in the chat page: off until its files change (1.x's `markFailed`). */
