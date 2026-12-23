@@ -31,7 +31,7 @@ import { installDeletedMedia, setGoneProbe } from "../../../../Web/src/media-gon
 import { applyPatch } from "../../../../Web/src/patch";
 import { setComponentTokens } from "../../../../Web/src/component-tokens";
 import type { ChatState } from "../../../../Web/src/types";
-import { keepDraft, keptDrafts, pageDraftStore } from "./draft-keep";
+import { keepDraft, keptDrafts, keptDraftStore } from "./draft-keep";
 import board from "../../../builtin-plugins/botling.board/package.json";
 
 declare const __BOARD_SOURCE__: string;
@@ -61,11 +61,11 @@ setMediaSource((url, line) => localMediaSource(shownChat, url, line));
 setGoneProbe(goneProbeURL);
 installDeletedMedia(document);
 installNativeShellCommands((id) => window.ccb?.runLocalCommand?.(id) ?? false);
-// Reload Chat Page: the drafts this tab kept come back (the chat itself comes back from the core
+// Reload Chat Page or a restart: the drafts the page kept come back (the chat itself comes back from the core
 // through the shell's next state). The one being typed is kept as the old document goes away, so the
 // composer's half-second save delay cannot lose the last words.
 if (nativeChat) {
-  const store = pageDraftStore();
+  const store = keptDraftStore();
   const kept = keptDrafts(store);
   if (Object.keys(kept).length) window.ccb.setDrafts(kept);
   window.addEventListener("pagehide", () => {

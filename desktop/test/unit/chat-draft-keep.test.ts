@@ -1,8 +1,8 @@
 // The native chat page can be reloaded on its own (View → Reload Chat Page). What was typed and not
 // sent must come back: the page keeps each chat's draft in its tab's sessionStorage, which survives a
 // reload of that same web contents and nothing else.
-import { expect, it } from "vitest";
-import { DRAFTS_KEY, keepDraft, keptDrafts, type DraftStore } from "../../src/renderer/chat-frame/draft-keep";
+import { expect, it, vi } from "vitest";
+import { DRAFTS_KEY, keepDraft, keptDraftStore, keptDrafts, type DraftStore } from "../../src/renderer/chat-frame/draft-keep";
 
 function store(initial: Record<string, string> = {}): DraftStore & { data: Map<string, string> } {
   const data = new Map(Object.entries(initial));
@@ -37,4 +37,14 @@ it("never breaks the page on missing, corrupt, oversized or hostile storage", ()
   // The cursor is clamped into the text.
   keepDraft(s, "main", { text: "abc", cursor: 99 });
   expect(keptDrafts(s)).toEqual({ main: { text: "abc", cursor: 3 } });
+});
+
+it("keeps drafts where a restarted app, or a chat view built anew after a crash, still finds them", () => {
+  const local = store();
+  vi.stubGlobal("window", { localStorage: local, sessionStorage: store() });
+  keepDraft(keptDraftStore(), "main", { text: "not sent yet", cursor: 12 });
+  // A new web contents: the same origin's localStorage, a fresh sessionStorage.
+  vi.stubGlobal("window", { localStorage: local, sessionStorage: store() });
+  expect(keptDrafts(keptDraftStore())).toEqual({ main: { text: "not sent yet", cursor: 12 } });
+  vi.unstubAllGlobals();
 });
