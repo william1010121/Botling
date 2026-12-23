@@ -61,6 +61,8 @@ export const cards: Record<keyof typeof en, Word> = {
   "graphic.unavailable.unsupported": "無法使用圖文模式：這個 bot 的引擎工作階段沒有 html_render",
   "graphic.failed": "圖文模式未切換：{error}",
   "graphic.unconfirmed": "App 沒有確認這次切換",
+  "graphic.polished": "精美：重要的圖交給 Opus 仔細畫，較慢、較花額度",
+  "graphic.slides": "簡報圖：少字、灰色主體加一個重點色，適合投影片",
   "graphic.about": "切換圖文模式：回覆多用圖表",
   "graphic.currentOn": "目前：開",
   "graphic.currentOff": "目前：關",

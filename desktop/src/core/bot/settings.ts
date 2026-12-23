@@ -174,6 +174,9 @@ export class BotSettings {
 
   graphicMode = false;
   ticketMode = false;
+  /** Refinements of visual replies (they act only on a turn that is given the visual note). */
+  polishedMode = false;
+  slidesMode = false;
   /** Where the composer says the next message goes; null: wherever the bot files it. */
   ticketTarget: string | null = null;
   /** The bot has filed or reorganised tickets, so its replies may carry a ticket's label. */
@@ -182,8 +185,17 @@ export class BotSettings {
   loadModes(saved: Readonly<Record<string, unknown>>) {
     this.graphicMode = saved.graphicMode === true;
     this.ticketMode = saved.ticketMode === true;
+    this.polishedMode = saved.polishedMode === true;
+    this.slidesMode = saved.slidesMode === true;
     this.ticketTarget = TicketTarget.safeParse(saved.ticketTarget).data ?? null;
     this.ticketUsed = saved.ticketUsed === true;
+  }
+
+  private setDrawingMode(key: "polishedMode" | "slidesMode", on: boolean) {
+    if (on === this[key]) return;
+    this.owner.store.saveSetting(key, on);
+    this[key] = on;
+    this.owner.updated();
   }
 
   private setTicketMode(on: boolean) {
@@ -237,6 +249,8 @@ export class BotSettings {
       ...(workerRoutes ? { workerRoutes } : {}),
       ...(choices.workerRoute ? { workerRoute: choices.workerRoute } : {}),
       graphicMode: owner.settings.graphicMode,
+      ...(owner.settings.polishedMode ? { polishedMode: true } : {}),
+      ...(owner.settings.slidesMode ? { slidesMode: true } : {}),
       botId: owner.id, engines: [...owner.headsSettings.engines] as Engine[],
       primary: owner.headsSettings.answerWith && owner.headsSettings.answerWith !== "both" ? owner.headsSettings.answerWith : null,
       primaryEffective: resolvePrimary(owner.headsSettings, owner.group.appPrimary()),
@@ -249,7 +263,7 @@ export class BotSettings {
   }
 
   /** Changes its own choices; a head already running keeps its own until it next wakes. */
-  configure(change: { ticketMode?: boolean; ticketTarget?: string | null; graphicMode?: boolean; codexWorkerFast?: boolean | null; agyModel?: string | null; agyWorkerModel?: string | null; agyWorkerEffort?: string | null; codexWorkers?: { model: string | null; effort: string | null; fast: boolean | null } | null; model?: string | null; effort?: string | null; subagentModel?: string | null; subagentEffort?: string | null; codexModel?: string | null; primary?: Engine | null; efforts?: Partial<Record<Engine, string | null>>; workerRoute?: WorkerRoute | null }): BotSettingsView {
+  configure(change: { polishedMode?: boolean; slidesMode?: boolean; ticketMode?: boolean; ticketTarget?: string | null; graphicMode?: boolean; codexWorkerFast?: boolean | null; agyModel?: string | null; agyWorkerModel?: string | null; agyWorkerEffort?: string | null; codexWorkers?: { model: string | null; effort: string | null; fast: boolean | null } | null; model?: string | null; effort?: string | null; subagentModel?: string | null; subagentEffort?: string | null; codexModel?: string | null; primary?: Engine | null; efforts?: Partial<Record<Engine, string | null>>; workerRoute?: WorkerRoute | null }): BotSettingsView {
     const owner = this.owner;
     if (owner.readOnly) throw new ContractError("conflict", owner.problem ?? "Read-only.");
     const before = owner.settingsView();
@@ -281,6 +295,8 @@ export class BotSettings {
     }
     if (change.graphicMode !== undefined) owner.settings.setGraphicMode(change.graphicMode);
     if (change.ticketMode !== undefined) owner.settings.setTicketMode(change.ticketMode);
+    if (change.polishedMode !== undefined) owner.settings.setDrawingMode("polishedMode", change.polishedMode);
+    if (change.slidesMode !== undefined) owner.settings.setDrawingMode("slidesMode", change.slidesMode);
     if (change.ticketTarget !== undefined) owner.settings.setTicketTarget(change.ticketTarget);
     // The Antigravity workers' model and effort are read when each worker starts, and the Codex workers' choice at a
     // Codex head's next wake (as the app's own Codex workers setting): nothing to restart.

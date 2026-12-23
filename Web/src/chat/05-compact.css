@@ -117,6 +117,13 @@
 .graphic-switch::after { content: ""; position: absolute; top: 50%; transform: translateY(-50%); left: 1.5px; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .graphic-mode[aria-pressed="true"] .graphic-switch { background: var(--blue); border-color: var(--blue); opacity: 1; }
 .graphic-mode[aria-pressed="true"] .graphic-switch::after { left: auto; right: 1.5px; background: white; }
+/* The refinements attached to the switch: one bordered group, each its own on / off. */
+.graphic-group { display: inline-flex; flex-shrink: 0; }
+.graphic-group:has(.graphic-extra:not([hidden])) > .graphic-mode:not(.graphic-extra) { border-radius: var(--control-radius) 0 0 var(--control-radius); }
+.graphic-extra { padding-inline: 6px; margin-left: -1px; border-radius: 0; }
+.graphic-extra:last-child { border-radius: 0 var(--control-radius) var(--control-radius) 0; }
+.graphic-extra[hidden] { display: none; }
+.graphic-extra[aria-pressed="true"] { position: relative; }
 .graphic-pill { margin-left: 5px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 9px; font-size: 10px; white-space: nowrap; }
 .graphic-mark, .graphic-divider { display: inline-flex; align-items: center; gap: 4px; }
 .graphic-mark, .row.divider .graphic-divider.on { color: var(--link); }

@@ -437,7 +437,7 @@ export class BotWorkers {
   /** A Claude worker's run ended: its report goes to this head as the app's message (waking it, or queued behind its turn). */
   workerReport(text: string, workerId?: string, run?: number): boolean {
     if (this.shuttingDown || this.problem || this.profile.problem) return false;
-    try { this.relayIfCallInWork((this.options.primary ?? this.host).deliverTo(this.engine, text, null, { origin: "app", ...this.pluginBehind(workerId) }), workerId, "report", run); return true; }
+    try { this.relayIfCallInWork((this.options.primary ?? this.host).deliverTo(this.engine, text, null, { origin: "app", report: true, ...this.pluginBehind(workerId) }), workerId, "report", run); return true; }
     catch (error) { this.log(`claude worker report not delivered: ${(error as Error).message}`); return false; }
   }
 

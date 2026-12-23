@@ -18,6 +18,10 @@ export class ComposerSubmit {
   private readonly host: Composer;
 
   readonly graphicButton = iconButton("chart", "");
+  /** The visual-replies switch with its two refinements attached; they show only while visual replies are on and usable. */
+  readonly graphicGroup = el("span", "graphic-group");
+  private readonly refinements = ([["polishedMode", "sparkle", "graphic.polished"], ["slidesMode", "slides", "graphic.slides"]] as const)
+    .map(([key, name, label]) => ({ key, label, button: iconButton(name, "") }));
   /** By chat: the text on its way, while it still stands unedited at the start of the box (only typed after). */
   private readonly unedited = new Map<string, string>();
   private graphicMode?: boolean;
@@ -30,6 +34,16 @@ export class ComposerSubmit {
     this.graphicButton.append(el("span", "graphic-switch"));
     this.graphicButton.disabled = true;
     this.graphicButton.onclick = () => this.submit(true);
+    this.graphicGroup.append(this.graphicButton);
+    for (const { key, label, button } of this.refinements) {
+      button.className = `graphic-mode graphic-extra ${key === "polishedMode" ? "polished-mode" : "slides-mode"}`;
+      button.title = t(label);
+      button.setAttribute("aria-label", t(label));
+      button.setAttribute("aria-pressed", "false");
+      button.hidden = true;
+      button.onclick = () => this.toggleRefinement(key, button);
+      this.graphicGroup.append(button);
+    }
   }
 
   // Bridge: the whole interface to `Composer`, one forwarder per name. The setters go away when the refinement
@@ -96,6 +110,14 @@ export class ComposerSubmit {
     else if (!composerHost?.configureModels) this.showGraphicMode(undefined, "host");
     else this.showGraphicMode(state.graphicMode, state.graphicModeBlocked ?? (state.graphicMode === undefined ? "unsupported" : undefined));
 
+    const refinable = !this.graphicButton.disabled || !!this.draftKey;
+    for (const { key, label, button } of this.refinements) {
+      button.hidden = !(refinable && this.graphicMode === true && !this.graphicBlocked);
+      button.setAttribute("aria-pressed", String(state[key] === true));
+      button.title = t(label);
+      button.setAttribute("aria-label", t(label));
+    }
+
     if (state.replyingTo) {
       this.replyBar.hidden = false;
       this.replyBar.innerHTML = `<span class="reply-line"></span><span class="reply-text"><span class="reply-who">${escapeHTML(state.replyingTo.who)}</span><span class="reply-preview">${escapeHTML(state.replyingTo.preview)}</span></span><button class="close">×</button>`;
@@ -149,6 +171,19 @@ export class ComposerSubmit {
       item.graphicMode = mode;
       this.refreshMentions();
     }
+  }
+
+  private toggleRefinement(mode: "polishedMode" | "slidesMode", button: HTMLButtonElement): void {
+    const key = this.draftKey;
+    if (!key || !composerHost?.configureModels) return;
+    const failed = (error: unknown) => {
+      this.submissionStates.set(key, { text: t("graphic.failed", { error: error instanceof Error ? error.message : String(error) }) });
+      this.drawSubmissionStatus();
+    };
+    void composerHost.configureModels(key, { [mode]: button.getAttribute("aria-pressed") !== "true" }).then(saved => {
+      // A view leaves an off refinement out.
+      if (saved.botId === key && this.draftKey === key) button.setAttribute("aria-pressed", String(saved[mode] === true));
+    }, failed);
   }
 
   /** The user edited the open chat's box: a change inside the text on its way makes it new words. */

@@ -34,7 +34,7 @@ import type { Engine, Heads } from "../heads";
 import { CACHE_TTL_MS, WARM_WINDOW_MS, type Outage } from "../network-resume";
 import { isPlainOK, type BotPrompts } from "../prompts";
 import { ruleAsNote } from "../prompt-arch/notes";
-import { GRAPHIC_REPLY_RULE } from "../prompt-arch/words";
+import { GRAPHIC_REPLY_RULE, visualReplyNote } from "../prompt-arch/words";
 import type { BotSettingsView } from "../../contract";
 import type { GraphicModeBlocked } from "../../contract/views-settings";
 import { markGraphicReply, newId, toSwiftDate, type ChatRecord } from "../store/records";
@@ -307,7 +307,12 @@ export class BotHead {
   }
   get canRenderHtml(): boolean { return this.htmlBlocked === null; }
   /** Graphic mode's rule as a note for a turn a head starts itself (a worker's report), null while graphic replies are off. */
-  graphicRule(): string | null { return this.graphicReplies ? ruleAsNote(this.options.graphicReplyRule?.() ?? GRAPHIC_REPLY_RULE) : null; }
+  graphicRule(): string | null { return this.graphicReplies ? this.visualNote(true) : null; }
+  /** The per-turn visual note as the polished and slides switches stand now; `report`: the turn brings a worker's report. */
+  visualNote(report: boolean): string {
+    const { slidesMode: slides, polishedMode: polished } = this.owner.settings;
+    return ruleAsNote(slides || polished ? visualReplyNote({ slides, polished, report }) : this.options.graphicReplyRule?.() ?? GRAPHIC_REPLY_RULE);
+  }
   /**
    * Graphic mode for a turn the head starts itself (a worker's report; config `graphicRule`), as `Delivery.compose` decides it for the others.
    * Off while tidying: that report turn is the tidy's (`HeadEvents.backgroundTurn`), and compose gives a tidy turn no rule.

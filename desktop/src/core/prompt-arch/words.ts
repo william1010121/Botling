@@ -26,16 +26,45 @@ const VISUAL_CODE_IN_TEXT = "keep code and commands in text so they can be copie
  * lesson's RAM layout and MMU flow as styled text boxes until asked for a real picture). Said in words only, no layout recipe
  * or example: the shape is the model's (an example makes every card look the same).
  */
-export const GRAPHIC_REPLY_RULE = [
-  "For this reply only, when html_render is available: the user turned on visual replies, and this note overrides the reply rules about tables and charts.",
-  "The html_render cards carry the answer and the text around them only supports them, so design each card with care, and where the content has a shape (a layout, steps, what maps to what) draw that shape rather than setting text in boxes.",
-  'Use one card or several, as the content needs, each on its own <render id="ID"/> line wherever it helps, up to the whole reply as one card.',
-  VISUAL_FREE_FORM,
-  visualTables("html_render cards"),
-  VISUAL_THEME,
-  "Check each card with html_preview, then attach it by giving html_render the preview code rather than writing the card again.",
-  `A decision still ends with a <choices> block in text; ${VISUAL_CODE_IN_TEXT}`,
-].join(" ");
+const REPLY_LEAD = "For this reply only, when html_render is available: the user turned on visual replies, and this note overrides the reply rules about tables and charts.";
+const SHAPE = "where the content has a shape (a layout, steps, what maps to what) draw that shape rather than setting text in boxes.";
+const CARDS_CARRY = `The html_render cards carry the answer and the text around them only supports them, so design each card with care, and ${SHAPE}`;
+const SLIDES_CARRY = `The html_render cards carry the answer as presentation slides, so design each card with care: few words on a card, what still needs saying in short text around it, and ${SHAPE}`;
+const SLIDES_FORM = "Draw in the slide style the chart skill's references/slides.md describes; read it before drawing if you have not in this chat.";
+const ONE_OR_SEVERAL = 'Use one card or several, as the content needs, each on its own <render id="ID"/> line wherever it helps, up to the whole reply as one card.';
+const CHECK_CARD = "Check each card with html_preview, then attach it by giving html_render the preview code rather than writing the card again.";
+
+/** The polished switch is the user's request for Opus: what the worker is told. The skill is named, not a path: each engine mounts it elsewhere. */
+const polishedBrief = (slides: boolean) =>
+  `through app_handoff (engine claude, model opus, effort high), with a brief that says exactly what the picture must contain, tells the worker to follow the chart skill (botling-bundled:chart) and its references/polished.md${slides ? " and references/slides.md" : ""}, and names one output HTML file in your artifacts folder`;
+const polishedAsk = (slides: boolean) =>
+  `The user also turned on polished pictures, which is their request for Opus. A picture worth keeping you do not draw yourself: hand it to a Claude worker ${polishedBrief(slides)}, and tell the user it is on its way. Small everyday cards you still draw yourself. When app_handoff or a Claude worker is not available, draw the picture yourself following those same files. When the worker reports, open its file with html_preview and attach it with html_render; never hand the same drawing out again.`;
+const polishedReport = (slides: boolean) =>
+  `The user also turned on polished pictures, and this turn brings a worker's report. If it is a picture you handed out, open its HTML file with html_preview and attach it with html_render, and do not hand that drawing out again: when the file is missing or wrong, fix it or draw it yourself. Only a different picture worth keeping, which no worker has been given yet, may go to a Claude worker ${polishedBrief(slides)}.`;
+
+/** Which refinements of visual replies are on; `report`: the turn brings a worker's report back. */
+export interface VisualModes { slides?: boolean; polished?: boolean; report?: boolean }
+
+/**
+ * The per-turn visual note. With both refinements off it is GRAPHIC_REPLY_RULE, byte for byte; with one or both on it is the same
+ * sentences rewritten where they would disagree (slides: few words and the skill's style instead of free form), not a paragraph
+ * added at the end.
+ */
+export function visualReplyNote({ slides = false, polished = false, report = false }: VisualModes = {}): string {
+  return [
+    REPLY_LEAD,
+    slides ? SLIDES_CARRY : CARDS_CARRY,
+    ONE_OR_SEVERAL,
+    slides ? SLIDES_FORM : VISUAL_FREE_FORM,
+    visualTables("html_render cards"),
+    VISUAL_THEME,
+    ...(polished ? [report ? polishedReport(slides) : polishedAsk(slides)] : []),
+    CHECK_CARD,
+    `A decision still ends with a <choices> block in text; ${VISUAL_CODE_IN_TEXT}`,
+  ].join(" ");
+}
+
+export const GRAPHIC_REPLY_RULE = visualReplyNote();
 
 /**
  * The same visual mode for a research-ticket report, always on for report work rather than following Chat's visual-replies

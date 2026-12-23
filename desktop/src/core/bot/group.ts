@@ -274,6 +274,7 @@ export class BotGroup {
     if (extra.chart) turn.chart = extra.chart;
     if (extra.ticket) turn.ticket = extra.ticket;
     if (extra.prepareReport) turn.prepareReport = extra.prepareReport;
+    if (extra.report) turn.report = true;
     if (extra.relayTo) turn.relayTo = extra.relayTo;
     if (extra.routine) { turn.routine = true; turn.routineEngine = head; }
     if (extra.released) turn.released = true;

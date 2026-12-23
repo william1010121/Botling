@@ -15,6 +15,7 @@ export type ModelEngine = 'claude' | 'codex' | 'agy';
 export interface CodexWorkerSettings { model: string | null; effort: string | null; fast: boolean | null }
 export interface ModelPreferences {
   graphicMode?: boolean;
+  polishedMode?: boolean; slidesMode?: boolean;
   /** Ticket mode, and the ticket the next message is expected to go to ("new", or null to let the bot decide). */
   ticketMode?: boolean; ticketTarget?: string | null;
   botId: string; engines: ModelEngine[]; model: string | null; codexModel: string | null; agyModel: string | null; effort: string | null;
@@ -25,7 +26,7 @@ export interface ModelPreferences {
   workerRoutes?: WorkerRoutes;
   workerRoute?: WorkerRoute | null;
 }
-export type ModelChange = Partial<Pick<ModelPreferences, 'ticketMode' | 'ticketTarget' | 'graphicMode' | 'model' | 'codexModel' | 'agyModel' | 'effort' | 'subagentModel' | 'subagentEffort' | 'codexWorkers' | 'agyWorkerModel' | 'agyWorkerEffort' | 'efforts'>>;
+export type ModelChange = Partial<Pick<ModelPreferences, 'ticketMode' | 'ticketTarget' | 'graphicMode' | 'polishedMode' | 'slidesMode' | 'model' | 'codexModel' | 'agyModel' | 'effort' | 'subagentModel' | 'subagentEffort' | 'codexWorkers' | 'agyWorkerModel' | 'agyWorkerEffort' | 'efforts'>>;
 export interface ModelCatalog { status: string; message: string; models: {id: string; name: string; isDefault: boolean; efforts: string[] | null}[] }
 
 export interface ComposerHost {

@@ -332,6 +332,8 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
     botID: bot.id,
     graphicMode: bot.graphicMode,
     ...(bot.ticketMode ? { ticketMode: true } : {}),
+    ...(bot.polishedMode ? { polishedMode: true } : {}),
+    ...(bot.slidesMode ? { slidesMode: true } : {}),
     ...(bot.tickets ? { tickets: bot.tickets } : {}),
     ...(bot.graphicModeBlocked ? { graphicModeBlocked: bot.graphicModeBlocked } : {}),
     botName: bot.name,

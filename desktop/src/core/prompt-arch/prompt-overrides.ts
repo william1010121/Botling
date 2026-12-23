@@ -5,7 +5,8 @@
 // (trimmed); a missing or empty file, developer mode off, or a read that fails (logged once per problem) means the built-in constant.
 // It is read as each turn goes out (a stat, and a read only when the file's mtime or size changed), so an edit takes effect on the next
 // message, with no restart and no new session. `desktop/scripts/push-prompt-override.sh <name> <file>` puts a file in place.
-// Only GRAPHIC_REPLY_RULE (`graphic-reply`) reads it today. Like builtin-overrides it is the developer's switch, not a boundary
+// Only GRAPHIC_REPLY_RULE (`graphic-reply`) reads it today; with the polished or slides switch on, the note is composed from
+// words.ts instead (a whole-text replacement cannot carry their sentences). Like builtin-overrides it is the developer's switch, not a boundary
 // against code that can already write the user's files, so it adds no guards beyond falling back.
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";

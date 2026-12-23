@@ -120,6 +120,8 @@ export class BotViews {
     const phase = phases.includes("switching") ? "switching" : phases.includes("tidying") ? "tidying" : phases.includes("awake") ? "awake" : "asleep";
     return {
       ...this.graphicModeView(),
+      ...(this.owner.settings.polishedMode ? { polishedMode: true } : {}),
+      ...(this.owner.settings.slidesMode ? { slidesMode: true } : {}),
       ...ticketsOf(this.owner).view(),
       id: this.id,
       ...(tab ? { tab } : {}),
