@@ -152,6 +152,9 @@ const WIDE = "(min-width: 900px)";
 const COMPOSER_MAX = 160;
 /** Within this of the bottom (px), the chat follows new lines and the keyboard. */
 const NEAR_BOTTOM = 48;
+/** Kept between a line brought into view and the composer (px): bare, and with the work pill or jump button over it. */
+const CLEAR = 8;
+const BANDED = 56;
 /** How many of a chat's newest lines a question may be among for a tap on the bot's row to go to it. */
 const NEWEST = 3;
 /** Right after a message is taken, its chat is read at this gap until the reply shows, for this long at most (ms). */
@@ -1051,7 +1054,7 @@ export class RemoteApp {
     const composer: Composer = { el, hostId, botId, live: true, composing: false, restores: [] };
     // Events of a retired composer (a late input, compositionend or shortcut after another chat was opened) do nothing.
     const mine = (event: Event): boolean => composer.live && this.composer === composer && event.currentTarget === el && this.hosts.has(hostId);
-    el.addEventListener("input", (event) => { if (!mine(event)) return; this.fit(el); this.saveDraft(composer); });
+    el.addEventListener("input", (event) => { if (!mine(event)) return; this.keepEnd(() => this.fit(el)); this.saveDraft(composer); });
     el.addEventListener("paste", (event) => {
       if (!mine(event) || (this.hosts.get(hostId)?.features ?? 0) < FEATURE_PICTURES) return;
       const files = pastedPictures(event);
@@ -1391,9 +1394,18 @@ export class RemoteApp {
     const foot = field.closest(".ic")?.querySelector<HTMLElement>(".ask-foot");
     if (!foot) return;
     const main = this.el.main;
-    const bottom = (this.composer?.el.closest<HTMLElement>(".composer")?.getBoundingClientRect().top ?? main.getBoundingClientRect().bottom) - 8;
-    const over = foot.getBoundingClientRect().bottom - bottom;
+    const over = foot.getBoundingClientRect().bottom - this.clearBottom();
     if (over > 0) main.scrollTop += over;
+  }
+
+  /**
+   * The lowest a line brought into view may end: above the composer, and above the work pill and the jump button with
+   * the solid ground behind them (remote.css) when either shows.
+   */
+  private clearBottom(): number {
+    const main = this.el.main;
+    const top = this.composer?.el.closest<HTMLElement>(".composer")?.getBoundingClientRect().top ?? main.getBoundingClientRect().bottom;
+    return top - (!this.work.el.hidden || !this.nearBottom() ? BANDED : CLEAR);
   }
 
   /** The open chat's current questions, in order: what the head's pill counts and steps through. */
@@ -1423,9 +1435,10 @@ export class RemoteApp {
     target.classList.add("flash");
     const main = this.el.main;
     const top = main.getBoundingClientRect().top;
-    const bottom = (this.composer?.el.closest<HTMLElement>(".composer")?.getBoundingClientRect().top ?? main.getBoundingClientRect().bottom) - 8;
+    const bottom = this.clearBottom();
     const line = target.getBoundingClientRect();
-    if (line.height <= bottom - top) return;
+    // It fits: centring alone can still leave its end under the composer.
+    if (line.height <= bottom - top) { if (line.bottom > bottom) main.scrollTop += line.bottom - bottom; return; }
     // Taller than the view: its end (the question's last words and the card), or the card's top when the card is taller.
     const card = target.querySelector(".ic")?.getBoundingClientRect();
     main.scrollTop += card && card.height > bottom - top ? card.top - top : line.bottom - bottom;
@@ -1765,7 +1778,8 @@ export class RemoteApp {
     this.handBackWords(chatOpen ? host : null);
     this.files.show(chatOpen && host.state !== "revoked" ? { hostId: host.pairing.hostId, botId: this.botId! } : null);
     this.renderStrip(host, chatOpen);
-    this.renderTray(chatOpen ? host : null);
+    // Pictures make the composer taller: a chat at its end stays there.
+    this.keepEnd(() => this.renderTray(chatOpen ? host : null));
     sync(this.el.header, chatOpen && host ? this.chatHeader(host) : this.hostHeader(host));
     this.renderMenu();
     this.placeBots(host);
@@ -2077,7 +2091,7 @@ export class RemoteApp {
       return h("span", { class: "preview doing-line" }, h("span", { class: "dot working" }), h("span", { class: "preview-text" }, ...inline(plain(doing), false)),
         running.length ? h("span", { class: "preview-count" }, `· ${running.length} worker`) : null);
     }
-    if (bot.problem) return h("span", { class: "preview ask-line" }, svg(ICON.alert, T.failed), h("span", { class: "preview-text" }, bot.problem));
+    if (bot.problem) return h("span", { class: "preview problem-line" }, svg(ICON.alert, T.failed), h("span", { class: "preview-text" }, bot.problem));
     return h("span", { class: "preview" }, h("span", { class: "preview-text" }, ...inline(plain(bot.last ?? ""), false)));
   }
 

@@ -1593,6 +1593,24 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
     expect(foot.textContent).toMatch(/2 tool approvals/);
   });
 
+  it("says what stopped a bot in amber, not as a question waiting on the user", async () => {
+    const { root } = await serving([bot("B1", "alpha", { problem: "Out of quota" })], []);
+    expect(root.querySelector(".pick .preview.problem-line")!.textContent).toBe("Out of quota");
+    expect(root.querySelector(".pick .preview.ask-line")).toBeNull();
+  });
+
+  it("brings a line into view above the work pill and jump button, not only above the composer", async () => {
+    const { app, root } = await serving([bot("B1", "alpha")], []);
+    const main = scrollBox(root);
+    app.openChat("B1");
+    await flush();
+    const clear = () => (app as unknown as { clearBottom(): number }).clearBottom();
+    main.scrollTop = 700; // at the end, nothing over the composer
+    const bare = clear();
+    main.scrollTop = 100; // read further back: the jump button and its ground show
+    expect(bare - clear()).toBe(48);
+  });
+
   it("one host button (name, state, ▾) replaces the two host rows; its menu lists every host with its state and count, switches, removes, and adds by a pasted link", async () => {
     const h2: Pairing = { ...pairing, hostId: "H2", hostName: "Laptop", room: "q".repeat(43) };
     const { app, root } = mount(undefined, { pairings: [pairing, h2], auto: (hostId) => listOf([bot("B1", "alpha")], hostId === "H1" ? [waitingQ1] : []) });
