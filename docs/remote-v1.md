@@ -169,6 +169,8 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   timer, and coming back to the front reads each live host and the open chat at once (once, however many events
   fire). Timers stop on hiding, on leaving the chat or switching host, and for a host removed or not live; a reconnect
   catches up by its own notice.
+  While botlingd is away the agent stays up: a change notice it cannot scope to a device is dropped (logged), and the
+  link attaching again sends every device `changed` with no bots, so the page reads again what it missed.
 
 ### Threat model and limits of v1
 
