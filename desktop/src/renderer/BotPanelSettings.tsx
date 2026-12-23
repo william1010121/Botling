@@ -10,6 +10,7 @@ import { ModelPicker, useModelDiscovery } from "./ModelPicker";
 import { BotSkills } from "./BotSkills";
 import { ENGINE_ICONS } from "../../../Web/src/engine-icons";
 import { BotExternalMcp } from "./BotExternalMcp";
+import { AlwaysAllowed } from "./AlwaysAllowed";
 import { Group, Row, SelectSetting, Toggle, claudeCustom, effortChoices, effortInModel, modelEfforts, why } from "./settings-controls";
 import { botSettingsWords } from "./bot-settings-text";
 import { choiceLabel, defaultsChange, sameAsHead, engineChoices, ENGINE_NAMES, type ChoiceRow, type ConfigureChange, type EngineId } from "./bot-defaults";
@@ -180,6 +181,7 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
           </Group>
         );
       })}
+      <AlwaysAllowed client={client} botId={bot.id} phase={bot.phase} lang={lang ?? null} />
       {view.engines.includes("claude") && <BotSkills client={client} botId={bot.id} lang={lang ?? null} onProblem={onProblem} onOpenSkills={onOpenSkills} />}
       {view.engines.includes("claude") && <BotExternalMcp client={client} botId={bot.id} lang={lang ?? null} onProblem={onProblem} />}
       {onOpenAppSettings && <p className="settings-note"><button type="button" className="settings-link" onClick={onOpenAppSettings}>{words.openDefaults}</button></p>}

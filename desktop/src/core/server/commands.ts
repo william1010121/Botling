@@ -248,6 +248,8 @@ export class CoreCommands {
       case "settings.set": return this.changeSetting(cmd.change);
       case "engineDefaults.applyAll": return this.applyEngineDefaultsToAll();
       case "bot.settings": return this.host.bot(cmd.botId).settingsView();
+      case "bot.alwaysAllowed": return { entries: this.host.bot(cmd.botId).alwaysAllowedEntries };
+      case "bot.alwaysAllowed.remove": return { entries: this.host.bot(cmd.botId).removeAlwaysAllowed(cmd.entry) };
       case "skills.view": return this.host.skills.readView();
       case "skills.setBot": this.host.checkBot(cmd.botId); return this.host.skills.readView(this.host.skills.setBot(cmd.botId, cmd.skill, cmd.on));
       case "skills.common": return this.host.skills.readView(this.host.skills.common(cmd.skill, cmd.op));

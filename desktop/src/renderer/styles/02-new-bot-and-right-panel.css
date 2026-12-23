@@ -293,6 +293,15 @@
 .bot-worker-engine-options .settings-note { margin-left: 0; }
 .bot-worker-engine-options .model-picker { margin-top: 4px; }
 .panel-settings .settings-problem { margin: 0 0 8px; }
+/* A bot's "Always allow" entries: rows like the card's own, the command or path in mono and wrapping, one remove button each. */
+.always-allowed-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); max-height: 50vh; overflow: auto; }
+.always-allowed-list li { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.always-allowed-list li:last-child { border-bottom: 0; }
+.always-allowed-entry { flex: 1; min-width: 0; }
+.always-allowed-entry .settings-hint { display: block; margin: 0 0 2px; }
+.always-allowed-entry code { display: block; font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.always-allowed-empty, .always-allowed-problem { margin: 0; padding: 8px 0; border-top: 1px solid var(--line); font-size: 12px; color: var(--faint); }
+.always-allowed-problem { color: var(--error); overflow-wrap: anywhere; }
 
 /* A plugin's main-area tab (plan W2): its frame in the chat's place, the chat page kept loaded under it. */
 .chat-column.main-tab-on #chat-frame { display: none; }
