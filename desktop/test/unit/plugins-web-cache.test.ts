@@ -8,7 +8,7 @@ import { parseInbound, PROTOCOL_VERSION, type Command, type EventEnvelope, type 
 import { Core, type CoreOptions } from "../../src/core/server";
 import { coreProcessOptions } from "../../src/core/core-process";
 import { PluginRegistry } from "../../src/core/plugins/registry";
-import { testSealer } from "../../src/core/plugins/secrets";
+import { MemorySecretStore } from "../../src/core/plugins/secrets";
 import { FeLink, MemoryFeStorage } from "../../src/fe-link";
 import { RendererAdapter } from "../../src/main-v3/renderer-adapter";
 import type { BundleFetcher, BundleRequest } from "../../src/contract/bundle-ref";
@@ -177,7 +177,7 @@ describe("plugins.web contract and Core conditional stamp", () => {
     const overrides = join(dir, "builtin-overrides");
     writePlugin(builtIns, "botling.catchup", { version: "1.2.0", web: "export const src = 'shipped';" });
     let devMode = true;
-    const reg = new PluginRegistry(join(dir, "plugins"), join(dir, "plugins.json"), testSealer("k"), builtIns, overrides, () => devMode);
+    const reg = new PluginRegistry(join(dir, "plugins"), join(dir, "plugins.json"), new MemorySecretStore(), builtIns, overrides, () => devMode);
     const first = reg.webSpecsAnswer("e1");
     expect(first.specs[0]!.source).toContain("shipped");
     expect(reg.webSpecsAnswer("e1", first.stamp)).toEqual({ specs: [], stamp: first.stamp, unchanged: true });
