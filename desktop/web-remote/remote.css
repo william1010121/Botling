@@ -242,6 +242,15 @@ summary::-webkit-details-marker { display: none; }
 .line.streaming .text:not(.md)::after, .line.streaming .text.md > p:last-child::after { content: " …"; color: var(--muted); }
 .line.streaming .text.md:not(:has(> p:last-child))::after { content: "…"; display: block; color: var(--muted); }
 .line.flash .bubble { background: color-mix(in srgb, var(--blue) 22%, var(--bubble)); }
+/* A bot's reply has no bubble: its words start at the pane's edge, in line with the composer. A second reply right after
+   one is set further off; what stood out on the bubble (code) takes the bubble's colour and a line; the jump highlight
+   reaches past the words into the gutter. */
+.line.role-bot .bubble { padding: 0; border-radius: 6px; background: none; transition: background .4s, box-shadow .4s; }
+.line.role-bot + .line.role-bot { margin-top: 8px; }
+.line.role-bot .md pre { background: var(--bubble); border: 1px solid var(--line); }
+.line.role-bot .text code { background: var(--user-bubble); }
+.line.role-bot .md pre code { background: none; }
+.line.role-bot.flash .bubble { background: color-mix(in srgb, var(--blue) 22%, var(--ground)); box-shadow: 0 0 0 8px color-mix(in srgb, var(--blue) 22%, var(--ground)); }
 .cut, .elsewhere, .answered { font-size: 12px; color: var(--faint); margin-top: 4px; white-space: normal; }
 .ic { margin-top: 8px; border: 1px solid var(--card-line); border-radius: 12px; background: var(--card); overflow: hidden; white-space: normal; }
 .ic.open { border-color: color-mix(in srgb, var(--orange) 42%, var(--card-line)); }

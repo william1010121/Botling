@@ -422,7 +422,7 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   `desktop/src/renderer/avatars.ts` does) as an SVG built with `createElementNS`, in the colour the desktop settled for
   the bot (sent by the host; a held colour counts only while the bot keeps the shape it was held for), else the shape's
   own; open eyes at work, closed when idle (bot list, chat head); an unknown or empty shape is the circle.
-- A bot line is a bubble at the full width, with no face beside it; a user line a `--user-bubble` bubble on the right. A relay line (a worker's note,
+- A bot line has no bubble and no face: its text runs the pane's full width from the 16 px gutter (wide layout too); a user line is a `--user-bubble` bubble on the right. Error lines keep their frame. A relay line (a worker's note,
   work handed over) comes from the host as role `relay` and is drawn as on the desktop (`Web/src/messages.ts`): a
   centred, faint frame, not a bubble; only a `Note from worker "…"` longer than 240 characters or 3 lines is folded to
   its title and first line (160 characters), the whole note behind a show/hide toggle kept across redraws; a `Question
