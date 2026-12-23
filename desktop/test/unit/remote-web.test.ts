@@ -3452,3 +3452,30 @@ describe("remote v1 page: lists of steps while the page is read again", () => {
     expect(elsewhere("q")).toBeNull();
   });
 });
+
+describe("remote v1 page: on to the next bot that waits", () => {
+  it("shows one button only while another bot waits, and goes through them in the list's order", async () => {
+    let waiting = ["B2", "B3"];
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list"
+      ? { ok: true, result: { bots: [bot("B1", "alpha"), bot("B2", "beta"), bot("B3", "gamma")], waiting: waiting.map((botId) => ({ botId, messageId: "m", text: "Which?", question: "Which?", at: new Date().toISOString(), answerable: false })) } }
+      : op === "chat.read" ? { ok: true, result: { botId: args.botId, more: false, running: null, lines: [] } } : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    const list = () => page.app.loadHost(page.app.hosts.get("H1")!);
+    await flush();
+    await list();
+    page.app.openChat("B1");
+    await flush();
+    const button = () => page.root.querySelector<HTMLButtonElement>(".next-bot");
+    expect(button()!.getAttribute("aria-label")).toContain("beta");
+    button()!.click();
+    await flush();
+    expect(page.app.botId).toBe("B2");
+    button()!.click();
+    await flush();
+    expect(page.app.botId).toBe("B3");
+    waiting = [];
+    await list();
+    await flush();
+    expect(button()).toBeNull();
+  });
+});
