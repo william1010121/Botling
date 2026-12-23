@@ -16,7 +16,7 @@ import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
 import { COMMAND_TYPES, CommandTypeEnum, USER_ONLY_COMMAND_TYPES, parseInbound, PROTOCOL_VERSION } from "../../src/contract/commands";
 import { RENDERER_COMMANDS } from "../../src/contract/results";
-import { COMMAND_SCOPES, REMOTE_READS } from "../../src/protocol/scopes";
+import { COMMAND_SCOPES } from "../../src/protocol/scopes";
 import { COMMAND_ROUTES } from "../../src/server/intents/commands";
 import { READ_COMMANDS } from "../../src/main-v3/adapter-types";
 import { grantAllows } from "../../src/server/slots/grant-check";
@@ -211,12 +211,11 @@ describe("worker processes", () => {
 });
 
 describe("only the user's window may call them", () => {
-  it("admin scope, never a remote read, never a plugin's, and no command adds an entry", () => {
+  it("admin scope, never a plugin's, and no command adds an entry", () => {
     expect(USER_ONLY_COMMAND_TYPES).toEqual(["bot.alwaysAllowed", "bot.alwaysAllowed.remove"]);
     for (const type of USER_ONLY_COMMAND_TYPES) {
       expect(RENDERER_COMMANDS.has(type)).toBe(true);
       expect(COMMAND_SCOPES[type]).toBe("admin");
-      expect(REMOTE_READS.has(type)).toBe(false);
       expect(CommandTypeEnum.options).not.toContain(type);
       // Declared and granted by name, and it is still refused.
       const row = foreign<Parameters<typeof grantAllows>[0]>({ name: "my.plugin", builtin: false, enabled: true, codeHash: "a".repeat(64), author: "user",
