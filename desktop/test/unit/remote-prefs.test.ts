@@ -222,7 +222,8 @@ describe("remote v1 bot settings: gateway", () => {
     const s = setup({ bots: ["B1"], project: null }, { beforeDispatch: () => narrow() });
     narrow = () => {
       const file = join(s.dir, "devices.json");
-      writeFileSync(file, readFileSync(file, "utf8").replace(/"B1"/g, '"B2"'));
+      // Another size, so the store reads it again also where two writes share a timestamp.
+      writeFileSync(file, readFileSync(file, "utf8").replace(/"B1"/g, '"B-other"'));
     };
     expect(code(await s.call("bot.configure", set("model", "sonnet", "opus")))).toBe("revoked");
     expect(s.daemon.writes).toEqual([]);
