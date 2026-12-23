@@ -163,7 +163,8 @@ export function fillSubagentBar(bar: HTMLElement, header: SubagentHeaderView): v
   bar.append(meta);
   if (resumeRun !== null) bar.append(iconButton("play", t("subagent.resume"), () => post({ type: "resumeWorker", id: header.id, run: resumeRun }), "resume-worker"));
   if (parked) {
-    const clock = (at: number) => new Date(at).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const clock = (at: number) => new Date(at).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { month: "numeric", day: "numeric" }) });
     const line = document.createElement("span");
     line.className = "waiting-on";
     line.setAttribute("role", "status");
