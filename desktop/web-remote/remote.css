@@ -143,8 +143,8 @@ summary::-webkit-details-marker { display: none; }
 .sent { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--green); }
 .sent .icon { width: 14px; height: 14px; }
 
-.text code, .waiting-text code, .sheet-q code { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--chip); padding: 1px 5px; border-radius: 5px; white-space: pre-wrap; }
-.text strong, .waiting-text strong, .sheet-q strong { font-weight: 600; color: var(--text); }
+.text code, .waiting-text code { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--chip); padding: 1px 5px; border-radius: 5px; white-space: pre-wrap; }
+.text strong, .waiting-text strong { font-weight: 600; color: var(--text); }
 /* A bot's Markdown (markdown.ts), as the desktop's (Web/src/chat/01-page-and-messages.css `.markdown`), but code and
    wide tables scroll inside their own box instead of wrapping: the page never scrolls sideways. */
 .md { white-space: normal; min-width: 0; }
@@ -162,13 +162,13 @@ summary::-webkit-details-marker { display: none; }
 .md-check { position: absolute; left: -19px; top: .36em; width: 13px; height: 13px; border: 1.5px solid var(--faint); border-radius: 4px; }
 .md-check[data-checked="true"] { background: var(--blue); border-color: var(--blue); }
 .md-check[data-checked="true"]::after { content: ""; position: absolute; left: 3px; top: 0; width: 3px; height: 7px; border: solid #fff; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-/* A question on a card or the sheet: its blocks close together, a heading in the card's own size. */
-:is(.q, .sheet-q).md > * { margin-bottom: 4px; }
-:is(.q, .sheet-q).md > :last-child { margin-bottom: 0; }
-:is(.q, .sheet-q).md :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; margin-top: 0; }
+/* A question on a card: its blocks close together, a heading in the card's own size. */
+.q.md > * { margin-bottom: 4px; }
+.q.md > :last-child { margin-bottom: 0; }
+.q.md :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; margin-top: 0; }
 .md blockquote { padding-left: 12px; border-left: 3px solid var(--strong-line); color: var(--muted); }
 .md hr { border: 0; height: 1px; background: var(--strong-line); margin: 12px 0; }
-.md a, .waiting-text a, .sheet-q a { color: var(--link); text-decoration: none; overflow-wrap: anywhere; }
+.md a, .waiting-text a { color: var(--link); text-decoration: none; overflow-wrap: anywhere; }
 .md pre { max-width: 100%; padding: 10px 12px; background: var(--code); border-radius: 10px; overflow-x: auto; white-space: pre; overflow-wrap: normal; -webkit-overflow-scrolling: touch; }
 .md pre code { display: block; width: max-content; font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; background: none; padding: 0; white-space: pre; -webkit-text-size-adjust: 100%; }
 .md-table { max-width: 100%; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
@@ -262,6 +262,29 @@ summary::-webkit-details-marker { display: none; }
 .ic-body .choice { border-color: var(--strong-line); }
 .ic-body .choice.recommended { border-color: var(--orange-line); }
 .ic-body .choice.picked { border-color: var(--accent-line); }
+/* The user's own words, the last row under a question's options. 16 px: iOS zooms into a smaller field. */
+.other-field { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--strong-line); color: var(--faint); }
+.other-field:focus-within { border-color: var(--accent-line); }
+.other-field .icon { width: 15px; height: 15px; flex: none; }
+.other-input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font-size: 16px; }
+/* A tool approval card (src/approval.ts): the whole command, then once or no side by side, and "always" apart below. */
+.line.has-approval { align-self: stretch; max-width: 100%; }
+.line.has-approval .bubble { width: 100%; }
+.approval-who { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.approval-who b { color: var(--text); }
+.approval-who code { font: 12px/1.3 ui-monospace, "SF Mono", Menlo, monospace; }
+/* What would run: every line of it, in the order it is written (no scroll box to miss the end of, no bidi reordering). */
+.approval-command { margin: 0; padding: 10px 12px; background: var(--code); border-radius: 10px; font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; direction: ltr; unicode-bidi: bidi-override; -webkit-text-size-adjust: 100%; user-select: text; -webkit-user-select: text; }
+.ctl { padding: 0 3px; border-radius: 4px; background: var(--waiting-bg); color: var(--orange-text); font-size: 11px; }
+.approval-note { font-size: 12.5px; color: var(--orange-text); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-row { display: flex; gap: 8px; margin-top: 4px; }
+.approval-btn { flex: 1; min-width: 0; min-height: 44px; padding: 6px 10px; border-radius: var(--control-radius); border: 1px solid var(--strong-line); background: transparent; color: var(--text); font-size: 13.5px; font-weight: 600; line-height: 1.35; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow-wrap: anywhere; }
+.approval-btn.main { background: var(--blue); border-color: var(--blue); color: #fff; }
+.approval-btn:disabled { background: var(--raised); border-color: var(--line); color: var(--faint); }
+.approval-always { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.approval-btn.always { flex: none; border-style: dashed; font-weight: 500; }
+.approval-btn .detail { font-size: 11.5px; font-weight: 400; color: var(--faint); }
+.approval-state { font-size: 12px; color: var(--faint); }
 /* A relay line (a worker's note, work handed over): the desktop's faint frame (Web/src/chat .relay, .feedback-*), not a
    bubble; a long worker note folded to its title and first line. */
 .line.role-relay { align-self: center; max-width: 92%; font-size: 13px; }
@@ -364,29 +387,6 @@ summary::-webkit-details-marker { display: none; }
 .strip-slot { display: block; position: sticky; top: -10px; margin-top: -10px; z-index: 3; }
 .strip-slot:empty { display: none; }
 .chat-open .strip-slot { top: -12px; margin-top: -12px; }
-
-/* ---------- The waiting-question sheet ---------- */
-.sheet-dim { position: absolute; inset: 0; z-index: 8; background: rgb(0 0 0 / calc(.45 * var(--shade))); }
-.sheet { position: absolute; z-index: 9; left: 0; right: 0; bottom: 0; max-height: 82%; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding: 6px 14px calc(10px + env(safe-area-inset-bottom)); background: var(--popover); border: 1px solid var(--border); border-bottom: 0; border-radius: 18px 18px 0 0; box-shadow: 0 -8px 30px rgb(0 0 0 / calc(.4 * var(--shade))); }
-.app.kb > .sheet { max-height: 100%; padding-bottom: 8px; }
-.sheet > * { flex: none; }
-.sheet-grab { width: 36px; height: 4px; border-radius: 2px; background: var(--strong-line); margin: 2px auto 0; }
-.sheet-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.sheet-head .avatar { width: 22px; height: 22px; }
-.sheet-name { flex: 0 1 auto; font-size: 13px; font-weight: 600; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sheet-dots { display: inline-flex; flex: none; max-width: 45%; overflow-x: auto; }
-.sheet-dot { width: 18px; height: 28px; position: relative; }
-.sheet-dot::after { content: ""; position: absolute; left: 6px; top: 11px; width: 6px; height: 6px; border-radius: 50%; background: var(--strong-line); }
-.sheet-dot.on::after { background: var(--blue); }
-.sheet-q { font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.sheet .choice { min-height: 52px; }
-.sheet-note { font-size: 12px; color: var(--orange-text); }
-.sheet-foot { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; background: var(--popover); padding-top: 2px; }
-.sheet-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border); color: var(--faint); }
-.sheet-field .icon { width: 15px; height: 15px; }
-.sheet-other { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font-size: 16px; }
-.sheet-send { width: 40px; height: 40px; }
-.sheet-send:disabled { background: var(--raised); color: var(--faint); border: 1px solid var(--border); }
 
 /* ---------- Finished workers (a bot's unfolded row, or under its chat) and what is for the computer ---------- */
 .fold > summary { display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 46px; font-size: 12.5px; color: var(--faint); }

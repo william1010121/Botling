@@ -3,10 +3,12 @@
 // dispatch and never forwards a device's frame as a `cmd` or `req`. Every call re-reads the device record (revoked or
 // expired: refused), checks the bot against the device's scope, and an action checks both again right before it goes
 // to botlingd. `turn.stop` stops one named reply of a bot in scope, only while it is the one running. `upload.*` takes
-// pictures for one `chat.send` (uploads.ts). Not here at all: approvals (tool approvals and approval cards), reading
-// files, settings, plugins, bots, shell, install, anything of the machine.
+// pictures for one `chat.send` (uploads.ts). `approval.answer` picks one button of a tool approval card the device was
+// shown whole (approval.ts); `chat.choose` and `chat.answer` still refuse approvals. Not here at all: component, plugin
+// and install approvals, reading files, settings, plugins, bots, shell, anything of the machine.
 import type { BotView, ChoiceView, MessageView, UploadRef, WaitingView } from "../contract";
 import { actionPrint, type RemoteAction } from "./action";
+import { approvalCard, approvalOpen } from "./approval";
 import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
 import { remoteRenders, renderGet } from "./render";
 import type { Journal, JournalEntry } from "./journal";
@@ -48,6 +50,20 @@ export interface OutboxRecord {
   n: number;
 }
 
+/** What an action that must not go out late asks of the port. */
+export interface ActLimits {
+  /** Given up this long after the outbox holds it, when botlingd has not answered. */
+  lifeMs: number;
+  /** Asked again right before it goes into the outbox. */
+  allowed(): boolean;
+}
+
+/** An approval botlingd has not answered this soon is given up. */
+export const APPROVAL_LIFE_MS = 5_000;
+/** Bots whose approval cards one bot list reads at most. */
+const APPROVAL_READS = 12;
+const ASK_CHARS = 200;
+
 /** The gateway's only way to botlingd (daemon-port.ts over the local socket; a fake in unit tests). */
 export interface DaemonPort {
   state(): "live" | "connecting" | "offline";
@@ -60,7 +76,9 @@ export interface DaemonPort {
    * Puts one action in botlingd's durable outbox and waits a while for its outcome. `stored` is called with its slot as
    * soon as the outbox holds it, before botlingd can answer; a `failed` outcome without `stored` means nothing went out.
    */
-  act(action: RemoteAction, stored: (slot: string) => void): Promise<DaemonOutcome>;
+  act(action: RemoteAction, stored: (slot: string) => void, limits?: ActLimits): Promise<DaemonOutcome>;
+  /** Gives up an item of the outbox: it is never sent again (an approval must not run long after it was given). */
+  abandon(slot: string): void;
   /** The outbox as it was when the agent started (for `RemoteGateway.reconcile`). */
   restored(): OutboxRecord[];
   /** The journal has a slot's outcome: the outbox may drop it. */
@@ -84,6 +102,8 @@ export interface DaemonPort {
   follow(botId: string): void;
   /** The desktop's left column look (settings.json, read only): pinned bot ids, and each bot's settled face colour. */
   look(): Promise<DaemonLook>;
+  /** The same read for a bot's approval cards (`readApprovals`), followed by none. */
+  cardLines(botId: string): Promise<MessageView[]>;
   /** The lines of a bot's chat that botlingd holds now, its recent ones (read only; follows nothing). */
   lines(botId: string): Promise<MessageView[]>;
   /** A worker's last step's title (read only); null: none yet. */
@@ -118,6 +138,11 @@ const LAST_KEPT = 500;
 const LAST_CHARS = 80;
 /** A bot a chunk was checked for is not read from botlingd again for this long (the device is checked every time). */
 const CHUNK_SCOPE_MS = 10_000;
+/**
+ * A bot's chat as last read for approval cards: the chat time it was read at, when, the read's turn, how many open cards
+ * that never expire still count (the app's own count of a bot's approvals leaves them out) and what the row says.
+ */
+type Cards = { seen: string; at: number; turn: number; lasting: number; ask?: NonNullable<RemoteBot["ask"]> };
 /** What a waiting question's line adds to it: the question and its options, or that it is answered on the computer. */
 type Asked = { question: string; choices?: RemoteChoice[]; questions?: RemoteQuestion[]; answerable: boolean };
 
@@ -159,6 +184,9 @@ export class RemoteGateway {
   private look: DaemonLook | null = null;
   /** Running workers' last steps read so far, by `<botId>/<workerId>`, with when; only running ones kept. */
   private readonly steps = new Map<string, { at: number; step: string | null }>();
+  /** Bots read for approval cards, by bot (`readApprovals`). */
+  private readonly cards = new Map<string, Cards>();
+  private cardReads = 0;
   /** Idle bots' last sentences, by bot, with the chat time they were read at. */
   private readonly said = new Map<string, { at: string; text: string | null }>();
   /** Bots read for a chunk's scope check, by device and bot. */
@@ -218,6 +246,8 @@ export class RemoteGateway {
       claimed.add(record.slot);
       if (entry.slot !== record.slot) journal.update(entry.k, { slot: record.slot });
       if (record.outcome && journal.settle(entry.k, record.outcome)) { released.add(record.slot); daemon.release(record.slot); }
+      // An approval still waiting from before the restart is not sent now.
+      else if (!record.outcome && entry.op === "approval.answer") daemon.abandon(record.slot);
     };
     const rest: JournalEntry[] = [];
     for (const entry of journal.pending()) {
@@ -321,7 +351,7 @@ export class RemoteGateway {
         if (this.inflight.has(k)) return { ok: true, result: { key, state: "pending" } satisfies ActionReceipt };
         return { ok: true, result: this.options.journal.receipt(k, key) };
       }
-      case "chat.send": case "chat.choose": case "chat.answer": case "turn.stop": return this.action(device, op, args);
+      case "chat.send": case "chat.choose": case "chat.answer": case "approval.answer": case "turn.stop": return this.action(device, op, args);
       case "upload.begin": case "upload.chunk": return this.upload(device, op, args);
     }
   }
@@ -346,7 +376,7 @@ export class RemoteGateway {
     ]);
     const ids = new Set(bots.map((bot) => bot.id));
     const items = waiting.items.filter((item) => ids.has(item.botId)).slice(0, 100);
-    const [asked, steps] = await Promise.all([this.readAsked(waiting, items, bots), this.readSteps(bots)]);
+    const [asked, steps, approvals] = await Promise.all([this.readAsked(waiting, items, bots), this.readSteps(bots), this.readApprovals(bots)]);
     // A bot with only earlier questions is shown as an ordinary one, so it has its last sentence too.
     const now = (this.options.now ?? Date.now)();
     const asking = new Set(waiting.items.filter((item) => !this.repliedTo(item) && !(item.at && now - Date.parse(item.at) > EARLIER_MS)).map((item) => item.botId));
@@ -356,7 +386,8 @@ export class RemoteGateway {
       bots: bots.map((bot) => {
         const view = remoteBot(bot, waiting.doing[bot.id] ?? null, look, steps);
         const last = said.get(bot.id);
-        return last ? { ...view, last } : view;
+        const cards = approvals.get(bot.id);
+        return { ...view, approvals: view.approvals + (cards?.lasting ?? 0), ...(last ? { last } : {}), ...(cards?.ask ? { ask: cards.ask } : {}) };
       }),
       waiting: items.map((item): RemoteWaiting => {
         const base = { botId: item.botId, messageId: item.messageId, text: item.text.slice(0, 400), at: item.at ?? null, ...(this.repliedTo(item) ? { replied: true as const } : {}) };
@@ -373,6 +404,55 @@ export class RemoteGateway {
     });
     // What the page already holds goes as its hash alone (the list is fitted whole first: the page's copy is whole).
     return have ? { ...list, bots: known(list.bots, have) as RemoteBot[], waiting: known(list.waiting, have) as RemoteWaiting[] } : list;
+  }
+
+  /**
+   * The open approval cards per bot: the oldest a device may answer (and how many), and how many never expire (auto
+   * mode's blocked call: the app's `approvals` count leaves those out). One of those is counted as a question is: not
+   * once the user wrote in that chat after it, or after 7 days. No chat is followed. Read, at most `APPROVAL_READS` of
+   * each kind a list: a bot with approvals waiting, every list; else one whose chat has something newer than the last
+   * read (at most once per `WROTE_TTL_MS` while it works) or had a card open, so an answered one is gone from the next
+   * list. A chat quiet for 7 days holds no card that counts and is not read. A failed read is none.
+   */
+  private async readApprovals(bots: BotView[]): Promise<Map<string, Cards>> {
+    const now = (this.options.now ?? Date.now)();
+    const recent = bots.filter((bot) => bot.approvals > 0 || (!!bot.lastActivity && now - Date.parse(bot.lastActivity) <= EARLIER_MS));
+    const ids = new Set(recent.map((bot) => bot.id));
+    for (const id of [...this.cards.keys()]) if (!ids.has(id)) this.cards.delete(id);
+    const open = (bot: BotView) => { const read = this.cards.get(bot.id); return !!read && (read.lasting > 0 || !!read.ask); };
+    const live = recent.filter((bot) => bot.approvals > 0);
+    for (const bot of live.slice(APPROVAL_READS)) this.cards.delete(bot.id);
+    const others = recent.filter((bot) => {
+      if (bot.approvals > 0) return false;
+      const read = this.cards.get(bot.id);
+      return !read || open(bot) || (read.seen !== bot.lastActivity && (!bot.working || now - read.at >= WROTE_TTL_MS));
+    }).sort((a, b) => Number(open(b)) - Number(open(a)) || (this.cards.get(a.id)?.turn ?? 0) - (this.cards.get(b.id)?.turn ?? 0)
+      || (b.lastActivity ?? "").localeCompare(a.lastActivity ?? ""));
+    await Promise.all([...live.slice(0, APPROVAL_READS), ...others.slice(0, APPROVAL_READS)].map(async (bot) => {
+      try {
+        const lines = await this.options.daemon.cardLines(bot.id);
+        const userAt = userWroteAt(lines);
+        const counted = lines.filter((line) => {
+          if (!approvalOpen(line)) return false;
+          if (line.approval!.expires !== null) return true;
+          const at = Date.parse(line.time);
+          return !((userAt !== null && userAt > at) || now - at > EARLIER_MS);
+        });
+        const answerable = counted.flatMap((line) => {
+          const card = approvalCard(line);
+          return card ? [{ line, card }] : [];
+        });
+        const first = answerable[0];
+        this.cards.set(bot.id, {
+          seen: bot.lastActivity ?? "", at: now, turn: ++this.cardReads, lasting: counted.filter((line) => line.approval!.expires === null).length,
+          ...(first ? { ask: { here: answerable.length, messageId: first.line.id, tool: first.card.tool.slice(0, ASK_CHARS), text: oneLine(first.card.command).slice(0, ASK_CHARS) } } : {}),
+        });
+      } catch (error) {
+        this.cards.delete(bot.id);
+        this.options.log?.(`remote: reading ${bot.id.slice(0, 80)}'s approvals failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }));
+    return this.cards;
   }
 
   /**
@@ -476,7 +556,12 @@ export class RemoteGateway {
   private async chatRead(device: DeviceRecord, botId: string, limit: number, have?: string[]): Promise<CallResult> {
     if (!(await this.visibleBots(device)).some((bot) => bot.id === botId)) return fail("not_found", "No such bot on this host.");
     const chat = await this.options.daemon.chat(botId);
-    const lines = chat.messages.filter((message) => message.role !== "divider").slice(-limit).map(remoteLine);
+    const all = chat.messages.filter((message) => message.role !== "divider");
+    // An open approval further back than the lines asked for comes too: it must be answerable where it is read.
+    const older = all.slice(0, -limit).filter(approvalOpen).slice(-5);
+    const messages = [...older, ...all.slice(-limit)];
+    const held = messages.map(approvalOpen);
+    const lines = messages.map(remoteLine);
     const view: RemoteChat = {
       botId, lines: have ? known(lines, have) as RemoteLine[] : lines, more: chat.history?.hasMore === true || chat.messages.length > lines.length,
       running: chat.running ? { turnId: chat.running.turnId, replyId: chat.running.messageId, steps: chat.live.slice(-3).map((step) => step.title.slice(0, 200)) } : null,
@@ -485,7 +570,9 @@ export class RemoteGateway {
     if (view.running && since) view.running.since = since;
     // Page by the real serialized size: drop the oldest lines until the answer fits one `d`.
     while (view.lines.length > 1 && !fitsOneFrame(view)) {
-      view.lines.shift();
+      const at = Math.max(0, held.indexOf(false));
+      view.lines.splice(at, 1);
+      held.splice(at, 1);
       view.more = true;
     }
     return { ok: true, result: view };
@@ -542,7 +629,7 @@ export class RemoteGateway {
   private async runAction(device: DeviceRecord, op: ActionOp, args: Record<string, unknown>, k: string, key: string): Promise<CallResult> {
     const { journal, daemon } = this.options;
     const botId = args.botId as string;
-    const messageId = op === "chat.choose" || op === "chat.answer" ? args.messageId as string : undefined;
+    const messageId = op === "chat.choose" || op === "chat.answer" || op === "approval.answer" ? args.messageId as string : undefined;
     const base = { k, op, botId, ...(messageId ? { messageId } : {}) };
     // A refusal is this key's outcome for good: the same key asked again (another tab, a late copy) gets it back.
     const refuse = (result: CallResult): CallResult => {
@@ -566,7 +653,8 @@ export class RemoteGateway {
           const chat = await daemon.chat(botId);
           const line = chat.messages.find((message) => message.id === messageId);
           checked = !line ? fail("not_found", "That question is not in the chat.")
-            : op === "chat.choose" ? chooseRefusal(line, args.index as number) : answerRefusal(line, args.picks as Pick_[] | undefined);
+            : op === "approval.answer" ? approvalRefusal(line, args.index as number, args.action as string, args.hash as string)
+              : op === "chat.choose" ? chooseRefusal(line, args.index as number) : answerRefusal(line, args.picks as Pick_[] | undefined);
         }
       } catch (error) {
         this.options.log?.(`remote: ${op} checks failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -593,7 +681,8 @@ export class RemoteGateway {
       const held: { slot: string | null } = { slot: null };
       let outcome: DaemonOutcome;
       try {
-        outcome = await daemon.act(action, (stored) => { held.slot = stored; journal.update(k, { slot: stored }); });
+        outcome = await daemon.act(action, (stored) => { held.slot = stored; journal.update(k, { slot: stored }); },
+          op === "approval.answer" ? { lifeMs: APPROVAL_LIFE_MS, allowed: () => this.options.devices.current(device.id) !== null } : undefined);
       } catch (error) {
         this.options.log?.(`remote: ${op} failed: ${error instanceof Error ? error.message : String(error)}`);
         // Not in the outbox: nothing went out. In it: its outcome comes later (pending).
@@ -762,6 +851,17 @@ function chooseRefusal(line: MessageView, index: number): CallResult | null {
   return null;
 }
 
+/** A tool approval's button: the card is whole and open, reads as the page showed it, and that button does what it said. */
+function approvalRefusal(line: MessageView, index: number, action: string, hash: string): CallResult | null {
+  if (!line.approval) return fail("not_answerable", "This one is answered on the computer.");
+  if (!approvalOpen(line)) return fail("already_answered", "This question was already answered.");
+  const card = approvalCard(line);
+  if (!card) return fail("not_answerable", "This one is answered on the computer.");
+  if (card.hash !== hash) return fail("changed", "That card changed; nothing was sent.");
+  if (card.buttons[index]?.action !== action) return fail("bad_request", "No such option.");
+  return null;
+}
+
 /** A question group takes `picks`; an ordinary choice takes words instead of a button (no `picks`). */
 function answerRefusal(line: MessageView, picks: Pick_[] | undefined): CallResult | null {
   if (picks === undefined) {
@@ -776,14 +876,15 @@ function answerRefusal(line: MessageView, picks: Pick_[] | undefined): CallResul
 
 /** One question's pick: an option's index, or the user's own words. */
 type Pick_ = number | { other: string };
-type ActionOp = "chat.send" | "chat.choose" | "chat.answer" | "turn.stop";
+type ActionOp = "chat.send" | "chat.choose" | "chat.answer" | "approval.answer" | "turn.stop";
 
 /** The action of a checked call. */
 function actionFor(op: ActionOp, botId: string, args: Record<string, unknown>, uploads: UploadRef[] = []): RemoteAction {
   if (op === "chat.send") return { op, botId, text: args.text as string, ...(uploads.length ? { uploads } : {}) };
   if (op === "turn.stop") return { op, botId, turnId: args.turnId as string };
   const messageId = args.messageId as string;
-  if (op === "chat.choose") return { op, botId, messageId, index: args.index as number };
+  // botlingd takes an approval's pick as any other: what differs is what the gateway checks and how long it may wait.
+  if (op === "chat.choose" || op === "approval.answer") return { op: "chat.choose", botId, messageId, index: args.index as number };
   const picks = args.picks as Pick_[] | undefined;
   if (!picks) return { op, botId, messageId, text: args.text as string };
   const others = picks.map((pick) => typeof pick === "number" ? null : pick.other);
@@ -806,6 +907,16 @@ function remoteLine(message: MessageView): RemoteLine {
       line.answerable = questionsOpen(message);
     }
   } else if (message.approval) line.elsewhere = true;
+  if (message.approval) {
+    const card = approvalCard(message);
+    if (card) {
+      line.approval = card;
+      line.answerable = approvalOpen(message);
+      line.chosen = message.chosen ?? null;
+      if (message.answer) line.closed = message.answer.slice(0, LABEL_CHARS);
+    } else if (approvalOpen(message)) line.approvalCut = true;
+    if (message.approval.expires === null && approvalOpen(message)) line.lasts = true;
+  }
   if (message.attachments?.length) line.attachments = message.attachments.slice(0, 8).map((file) => ({ name: file.name.slice(0, 200), kind: file.kind }));
   const renders = remoteRenders(message);
   if (renders) line.renders = renders;
