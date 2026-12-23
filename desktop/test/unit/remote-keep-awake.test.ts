@@ -113,6 +113,15 @@ describe("remote v1 keep awake", () => {
     expect(runs).toHaveLength(4);
   });
 
+  it("takes a runner that throws as a failed start: said once, tried again", async () => {
+    let tries = 0;
+    const { awake, state, logs, pass } = setup({ run: () => { if (++tries < 3) throw new Error("spawn EAGAIN"); return new FakeProcess(); } });
+    state.working = true;
+    awake.start();
+    await pass(500);
+    expect([tries, logs]).toEqual([3, ["remote: keep awake: spawn EAGAIN"]]);
+  });
+
   it("is ended with the agent and never starts after that, also with a read still out", async () => {
     let answer!: (working: boolean) => void;
     let held = false;
@@ -177,6 +186,21 @@ describe("remote v1 keep awake", () => {
       phone.addEventListener("open", () => phone.send(JSON.stringify({ t: "join", v: 1, room, token })));
       await until(() => link.devices === 1, { what: "the device counted" });
       expect(opened).toBe(1);
+      // A connection that is only pairing is not a paired device.
+      const { secret } = devices.createOffer({ bots: "*", project: null });
+      link.syncAllow();
+      await until(() => relay.relay.allows(room, secret), { what: "the pairing code in the relay's allow list" });
+      const pairing = new WebSocket(config.relay);
+      let paired = false;
+      pairing.addEventListener("open", () => pairing.send(JSON.stringify({ t: "join", v: 1, room, token: secret })));
+      pairing.addEventListener("message", (event) => {
+        const msg = JSON.parse(String(event.data)) as { t: string; d?: string };
+        if (msg.t === "joined") pairing.send(JSON.stringify({ t: "d", d: JSON.stringify({ t: "pair", v: 1, name: "tablet" }) }));
+        if (msg.t === "d" && (JSON.parse(msg.d!) as { t: string }).t === "paired") paired = true;
+      });
+      await until(() => paired, { what: "the pairing answer" });
+      expect([link.devices, opened]).toEqual([1, 1]);
+      pairing.close();
       phone.close();
       await until(() => link.devices === 0, { what: "the device gone" });
     } finally {

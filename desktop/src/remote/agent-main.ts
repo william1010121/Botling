@@ -75,7 +75,8 @@ async function run(args: Args): Promise<void> {
   let keepAwake: InstanceType<typeof KeepAwake> | null = null;
   const link = new HostLink({ config, devices, gateway, log, onDevice: () => keepAwake?.poke() });
   link.start();
-  // Displaced (another agent has the room): nothing here is reachable, so nothing is kept awake.
+  // Displaced (another agent has the room): nothing here is reachable, so no reason is left; a held caffeinate is let go
+  // at the first poll after the grace time.
   keepAwake = new KeepAwake({
     connected: () => !link.displaced && link.devices > 0,
     working: async () => !link.displaced && anyWorking(await daemon.bots()),

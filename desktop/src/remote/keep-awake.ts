@@ -100,7 +100,9 @@ export class KeepAwake {
     if (this.child) return;
     const args = ["-i", "-w", String(this.options.pid ?? process.pid)];
     const run = this.options.run ?? ((file, list): AwakeProcess => spawnProcess(file, list, { stdio: "ignore" }));
-    const child = run(CAFFEINATE, args);
+    let child: AwakeProcess;
+    // A runner that throws (spawn can, as well as emit `error`) must not end the agent; the next poll tries again.
+    try { child = run(CAFFEINATE, args); } catch (error) { this.report(error); return; }
     this.child = child;
     this.ending = false;
     const gone = () => {
@@ -112,12 +114,17 @@ export class KeepAwake {
     };
     child.on("exit", gone);
     child.on("error", (error) => {
-      if (!this.failed) this.options.log?.(`remote: keep awake: ${error instanceof Error ? error.message : String(error)}`);
-      this.failed = true;
+      this.report(error);
       // With a pid it is running (an error from a signal): only its exit frees the place.
       if (child.pid === undefined) gone();
     });
     child.unref?.();
+  }
+
+  /** A failed start or signal, said once. */
+  private report(error: unknown): void {
+    if (!this.failed) this.options.log?.(`remote: keep awake: ${error instanceof Error ? error.message : String(error)}`);
+    this.failed = true;
   }
 
   private release(): void {

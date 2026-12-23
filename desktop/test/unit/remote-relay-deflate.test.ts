@@ -1,7 +1,7 @@
 // permessage-deflate in the relay's own WebSocket server (relay/src/ws-server.ts, RFC 7692): what is agreed, what goes
 // out compressed, compressed messages taken in (whole and fragmented), a client without it unchanged, the cap on what a
 // compressed message may inflate to, and bad data. Frames are fed to the server by hand and its bytes read back.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { Duplex } from "node:stream";
 import { constants as zlib, deflateRawSync, inflateRawSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import { DEFAULT_CONFIG } from "../../../relay/src/config";
 import { roomOf } from "../../../relay/src/relay";
 import { startRelay, type RelayServer } from "../../../relay/src/server";
 import { acceptWebSocket, DEFLATE_MIN_BYTES, negotiateDeflate, type WsConnection } from "../../../relay/src/ws-server";
+import { until } from "../helpers";
 
 const TAIL = Buffer.from([0, 0, 0xff, 0xff]);
 const pack = (data: Buffer | string): Buffer => deflateRawSync(Buffer.from(data), { finishFlush: zlib.Z_SYNC_FLUSH }).subarray(0, -4);
@@ -210,11 +211,26 @@ describe("relay permessage-deflate over a real socket", () => {
     let answer = next();
     ws.send(JSON.stringify({ t: "desk", v: 1, key }));
     await answer;
-    // A frame to a device that is not there comes back naming it (cut to 32), so both ways carry a message.
+    const token = randomBytes(32).toString("base64url");
+    ws.send(JSON.stringify({ t: "allow", tokens: [{ h: createHash("sha256").update(token).digest("hex") }] }));
+    const phone = new WebSocket(`ws://127.0.0.1:${relay.port}/ws`);
+    const heard: Array<Record<string, unknown>> = [];
+    phone.addEventListener("message", (event) => heard.push(JSON.parse(String(event.data)) as Record<string, unknown>));
+    await new Promise((resolve, reject) => { phone.addEventListener("open", resolve); phone.addEventListener("error", reject); });
     answer = next();
-    ws.send(JSON.stringify({ t: "to", peer: "p".repeat(5_000), d: "d".repeat(100_000) }));
+    phone.send(JSON.stringify({ t: "join", v: 1, room: roomOf(key), token }));
     await answer;
-    expect(got).toEqual([{ t: "ready", room: roomOf(key) }, { t: "close", peer: "p".repeat(32) }]);
+    const peer = got[1]!.peer as string;
+    // Large both ways: compressed to the device, and from the device on to the host.
+    const big = "聊天內容 the same words again and again. ".repeat(3_000);
+    ws.send(JSON.stringify({ t: "to", peer, d: big }));
+    await until(() => heard.length === 2, { what: "the large message at the device" });
+    expect(heard[1]).toEqual({ t: "d", d: big });
+    answer = next();
+    phone.send(JSON.stringify({ t: "d", d: big }));
+    await answer;
+    expect(got[2]).toEqual({ t: "from", peer, d: big });
+    phone.close();
     ws.close();
   });
 });

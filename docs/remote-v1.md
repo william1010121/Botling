@@ -220,6 +220,12 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   oversize 1009, bad UTF-8 1007). A connection silent for 70 s (no frame, no pong to the pings sent after 25 s;
   `--idle-seconds`, `--ping-seconds`, idle at least twice ping) is dropped, so a half-open socket does not hold a room or a device slot; one that does not read while more than 8 MiB
   wait for it is dropped (backpressure).
+- **Compression.** The relay takes `permessage-deflate` (RFC 7692) from any client that offers it, always with no context
+  takeover in both directions, and compresses messages of 1 KiB or more. A compressed message inflates to at most the
+  frame limit (2 MiB; over it 1009, bad data 1007). Each message is compressed on its own, so one never changes the size
+  of another, and the relay's token-bearing `paired` frame is under 1 KiB. A secret and attacker-chosen words inside one
+  chat frame could in theory be told apart by its length, by someone who watches the network and can vary those words
+  many times; accepted for a personal relay. A client without the extension is served as before.
 - Rooms not listed in the relay's config are refused (`room_not_listed`, 4403), so a relay cannot be used by
   strangers' hosts. With no rooms configured the relay serves nobody.
 - The page runs under `default-src 'none'; script-src 'self'; …; frame-src 'self'; frame-ancestors 'none'`; it has no
@@ -490,7 +496,7 @@ Differences (an old relay cannot serve v1 unchanged; a v1 relay is needed):
 | payload `d` | E2E ciphertext | plaintext JSON inside TLS (user's own relay) |
 | per-peer rate | host pacer 45/s, burst 150 | relay 20/s, burst 60; host agent paces at 15/s, burst 40, FIFO, leaving room for control frames |
 | frame size | 4 MiB | relay 2 MiB; host answers ≤ 192 KiB measured as the whole serialized UTF-8 frame, chat pages trimmed to fit |
-| WebSocket | `ws` package | `relay/src/ws-server.ts` (text only, masked client frames; 1003 binary, 1009 oversize, 1007 bad UTF-8; pings, idle drop, backpressure drop) |
+| WebSocket | `ws` package | `relay/src/ws-server.ts` (text only, `permessage-deflate`, masked client frames; 1003 binary, 1009 oversize, 1007 bad UTF-8; pings, idle drop, backpressure drop) |
 | client address | socket address | socket address, or `X-Forwarded-For` only from `--trust-proxy` addresses |
 | allow after reconnect | sent once | re-sent on every host `ready` |
 | static page | separate | the relay serves exactly `index.html`, `app.js`, `remote.css`, `manifest.webmanifest`, `card.html` (the chart frame, its own policy), `sw.js`, `pdfview.js`, `pdf.worker.js`, `cmaps/*.bcmap`, `standard_fonts/*.{pfb,ttf}`; the page's policy adds `media-src blob:` for the video preview |
@@ -538,6 +544,13 @@ fault is a contract event body this build does not know (fields or values of ano
 the batch's order and every protocol entry (command outcomes, skips) are still checked in full, and any other refused
 frame ends the session as before (also logged once). Before this, such a batch ended the session and came back from
 the same cursor once a second, so every bot list read failed ("botlingd is not connected", 2026-12-16).
+
+### Keep awake
+
+While a bot or one of its workers is working, or a paired device is connected, and for 3 minutes after, the agent runs
+`/usr/bin/caffeinate -i -w <agent pid>` (macOS only, one at a time, gone with the agent). It only holds off idle sleep:
+the display still turns off, **closing the lid still sleeps the Mac**, and no power setting is changed. A page left open
+on a second computer counts as a connected device, also on battery.
 
 ### Deploy the relay
 
@@ -781,6 +794,8 @@ place of the chat and composer, and back. Version 1 is look and refresh: buttons
 | `desktop/test/unit/remote-web-bot-settings.test.ts` | the page (jsdom): an older agent's header unchanged; rows per engine; what a change sends; `changed` and unclear results; one change at a time; offline; back |
 | `desktop/test/unit/remote-approval.test.ts` | what a card view holds for each shape of card, none for a cut or unknown one; `ask` on the list; a blocked call's card that never expires (counted, cleared once answered, earlier or closed not counted, never twice, which chats are read and how many); `approval.answer`: each button reaches botlingd as its own pick once, changed text, wrong button, message or bot, answered or expired, other cards, scope, revocation (also between check and dispatch), a pending one given up on restart; `chat.choose`/`chat.answer` still refuse |
 | `desktop/test/unit/remote-relay.test.ts` | page files revalidated (ETag, 304) and gzipped with their policies, `sw.js` served; the chart frame's own policy (`sandbox allow-scripts`, no fetches, framed only by the page) and the page's `frame-src 'self'`; forward, revoke, unlisted room refused, revoked token not revived after host reconnect, near-limit vs oversize frame, static files + CSP, config (`--trust-proxy` literal IPs); token only in its own room, hello first and one join, late/duplicate frames to a gone device, half-open dropped and room freed (raw socket), binary → 1003, backpressure (stalled stream), per-client limits behind a listed proxy and header ignored otherwise, `desk_offline` free of failed-join credit |
+| `desktop/test/unit/remote-relay-deflate.test.ts` | `permessage-deflate`: offers taken and passed over, what goes out compressed, compressed and fragmented messages taken in, a client without it unchanged, reserved bits, the inflate cap, bad data, large messages over real sockets |
+| `desktop/test/unit/remote-keep-awake.test.ts` | caffeinate started, stopped after the grace time, never doubled or left behind, failed starts, off macOS; which connections count as a paired device |
 | `desktop/test/unit/remote-gateway.test.ts` | `render.get`: only a chart a shown line of a bot in scope names (out of scope, another bot's, further back, unknown, bad id or extra arguments refused with nothing read), the largest that fits a frame given and one byte more `too_large` (escaped bytes counted), a device revoked while it was read gets nothing; the bot list's newer fields (pins and their order, the Idle group, colour held for the same shape only, Maintainer, last activity, engines, running workers' last steps; waiting questions' question and options read once per question with no follow, approvals and others not answerable here; defaults when a read fails) and the largest such list fitted to one frame; a bot list too large for one frame (90 bots × 41 workers, 200 waiting items) fitted to it with every bot kept, running workers kept before finished ones; whitelist (incl. `shell.done`, `turn.start`, `component.approve`), approvals/multi-select refused, two tabs same key → one dispatch, two keys race → one wins, same text two keys → two messages, last-moment revoke, scope, receipts across restart, pending by slot, 0600 files, paging and line cut; a relay line sent as `relay`; the bot of an action followed only after every check (not out of scope, not an approval, not revoked at the last moment), again for a pending key sent again, never for a refused or settled key |
 | `desktop/test/unit/remote-phone.test.ts` | `turn.stop` once per key, `finished` for an ended or other turn (never stops a newer reply), scope, revocation, a missing turn; `running.since`; words as an answer under the line's lock, a group's own words, approvals and malformed answers refused; `last`: plain words ≤ 80, idle bots in scope only, read again only after newer activity, dropped first at the frame limit |
 | `desktop/test/unit/remote-hosts.test.ts` | two hosts with the same bot id over a real relay: isolated reads, sends, notices; spent pairing code; revoke on A while B works; A restart keeps the revoke; unconfirmed on drop then receipt, no resend; 4401 without a fight; `busy` over 4 calls and revoke ending calls out; per-device and whole-queue bounds (small bounds, slow pacing, waits on the queue and the relay's allow list, no fixed delays) close only the flooding device; a revocation goes ahead of queued answers and leaves nothing queued for that device; room frames piling up (a stand-in relay opening strangers) never kick a device, kicks are queued once each, and past their bound the agent reconnects; revoke kept across a relay restart on the same port; agent and page give up on a silent relay or no `ready`, page probe on resume; a second connection beside a silent one takes over (a read asked again there), a slow one that still answers is kept |
