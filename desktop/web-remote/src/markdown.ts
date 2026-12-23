@@ -310,7 +310,8 @@ export function markdown(text: string, streaming = false): Node[] {
 
 // ---------- Inline ----------
 
-interface Mark { node: Text; at: number; length: number; open: boolean; close: boolean }
+/** `size` is the run's length as written (`length` is what is left of it); `cjk`: a CJK character is beside it. */
+interface Mark { node: Text; at: number; length: number; size: number; cjk: boolean; open: boolean; close: boolean }
 interface Bracket { node: Text; image: boolean; dead: boolean }
 
 /** The address when a link may be opened from the phone: an absolute http(s) one. */
@@ -452,19 +453,26 @@ export function inline(text: string, links = true): Node[] {
       const after = i + length < text.length ? String.fromCodePoint(text.codePointAt(i + length)!) : " ";
       const beforeSpace = SPACE.test(before), afterSpace = SPACE.test(after);
       const beforePunct = PUNCT.test(before), afterPunct = PUNCT.test(after);
-      // As CommonMark, and as the desktop for Chinese: `**說明：**可以` closes though no space follows.
-      const left = !afterSpace && (!afterPunct || beforeSpace || beforePunct || CJK.test(before));
-      const right = !beforeSpace && (!beforePunct || afterSpace || afterPunct || CJK.test(after));
+      // As CommonMark, and as the desktop for Chinese: `**說明：**可以` and `**狀態：**EEG` close though no space follows.
+      const cjk = CJK.test(before) || CJK.test(after);
+      const left = !afterSpace && (!afterPunct || beforeSpace || beforePunct || cjk);
+      const right = !beforeSpace && (!beforePunct || afterSpace || afterPunct || cjk);
       const under = char === "_";
       const run: Mark = {
-        node: mark(char.repeat(length)), at: i, length,
+        node: mark(char.repeat(length)), at: i, length, size: length, cjk,
         open: under ? left && (!right || beforePunct) : left,
         close: under ? right && (!left || afterPunct) : right,
       };
       const stack = openers.get(char)!;
       const usable = char !== "~" || length === 2;
       while (usable && run.close && run.length > 0 && stack.length) {
-        const opener = stack.at(-1)!;
+        // CommonMark's rule of 3, where CJK is beside a run: in `**重點：*EEG* 很好**` the first `*` does not close `**`.
+        // An opener it refuses is passed over for an earlier one (`甲**乙*丙**`); those between stay as written.
+        let at = stack.length - 1;
+        while (char !== "~" && at >= 0 && (stack[at]!.cjk || run.cjk) && (run.open || stack[at]!.close)
+          && (stack[at]!.size + run.size) % 3 === 0 && (stack[at]!.size % 3 || run.size % 3)) at--;
+        const opener = stack[at];
+        if (!opener) break;
         // A link binds tighter: marks do not reach across a "[" that may still become one.
         if (lastLink > i && bracketAt.length && bracketAt.at(-1)! > opener.at) break;
         const use = char === "~" ? 2 : Math.min(opener.length, run.length) >= 2 ? 2 : 1;

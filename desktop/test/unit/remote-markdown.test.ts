@@ -79,6 +79,37 @@ describe("remote page markdown: inline", () => {
     expect(box.textContent).toBe("說明：可以，斜 也斜 刪 a*b *原樣* 兩者 snake_case_name 約 1~2 天 2 * 3 * 4");
   });
 
+  // Full-width punctuation touches the run and a Latin letter or digit is on its other side. The same lines as
+  // markdown-cjk-emphasis.test.ts, so the two parsers agree.
+  it.each([
+    ["**心理狀態：**EEGNet 和", "<strong>心理狀態：</strong>EEGNet 和"],
+    ["**誘發電位＋睡眠：**5 個模型", "<strong>誘發電位＋睡眠：</strong>5 個模型"],
+    ["**Oracle 是什麼：**B 的流程", "<strong>Oracle 是什麼：</strong>B 的流程"],
+    ["*強調：*EEG", "<em>強調：</em>EEG"],
+    ["~~刪除：~~B", "<del>刪除：</del>B"],
+    ["EEG**「重點」**", "EEG<strong>「重點」</strong>"],
+    ["EEG*（斜）*", "EEG<em>（斜）</em>"],
+    ["B~~（舊）~~", "B<del>（舊）</del>"],
+    ["**甲：**EEG 和 **乙：**B", "<strong>甲：</strong>EEG 和 <strong>乙：</strong>B"],
+    ["結果：**EEG 較好**，但", "結果：<strong>EEG 較好</strong>，但"],
+    ["**甲**，結果：**EEG**", "<strong>甲</strong>，結果：<strong>EEG</strong>"],
+    ["**重點：*EEG* 很好**", "<strong>重點：<em>EEG</em> 很好</strong>"],
+    // The rule of 3 passes over an opener, not the closer: an earlier one still pairs.
+    ["甲**乙*丙**", "甲<strong>乙*丙</strong>"],
+    ["中：**「（*a**」，中", "中：<strong>「（*a</strong>」，中"],
+  ])("closes and opens beside full-width punctuation: %s", (source, html) => {
+    expect(words(inline(source)).innerHTML).toBe(html);
+  });
+
+  it.each(["**Note:**B", "foo**(bar)**", "2 ** 3 ** 4", "snake_case_name", "**心理狀態：", "結果：**EEG", "__甲：__B"])(
+    "keeps %s as written", (source) => {
+      expect(words(inline(source)).innerHTML).toBe(source);
+    });
+
+  it("reads no emphasis inside code", () => {
+    expect(words(inline("`**甲：**B`")).innerHTML).toBe("<code>**甲：**B</code>");
+  });
+
   it("leaves math and raw HTML as written", () => {
     const source = "$a*b*c$ 和 $$x_1 + y_2$$ 與 <img src=x onerror=alert(1)> <script>alert(1)</script>";
     const box = render(source);
