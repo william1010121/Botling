@@ -96,6 +96,8 @@ export interface ChatSnapshot {
   routines?: RoutineView[];
   /** `messages` is the newest page of the chat; this says whether older lines wait (`chat.history`). Absent: all of it is here. */
   history?: { hasMore: boolean; /** How many lines are older than the first of `messages`. */ older: number };
+  /** `chat.open` with `have` only: a key for every line of the page, in order; `messages` leaves out the held ones. */
+  lineKeys?: string[];
 }
 
 /** The narrow chat read shares these fields with the full snapshot. */

@@ -79,7 +79,7 @@ async function run(args: Args): Promise<void> {
   // at the first poll after the grace time.
   keepAwake = new KeepAwake({
     connected: () => !link.displaced && link.devices > 0,
-    working: async () => !link.displaced && anyWorking(await daemon.bots()),
+    working: async () => !link.displaced && anyWorking(await daemon.listed()),
     log,
   });
   keepAwake.start();

@@ -108,11 +108,6 @@ describe.skipIf(process.env.LIST_BENCH !== "1")("bot list bench", () => {
     const top = (map: Map<string, number>) => [...map].sort((a, b) => b[1] - a[1]).slice(0, 10);
     console.log("BENCH whole", JSON.stringify({ bots: whole.answer.bots.length, rows: rowCount, runMs: whole.runMs, encodeMs: whole.encodeMs, parseMs: whole.parseMs, bytes: whole.bytes, fields: top(fields), rowFields: top(rowFields) }));
     for (const [name, ms] of await profile(() => { for (let i = 0; i < 25; i++) core!.snapshot(undefined, first.componentsStamp, true); })) console.log("BENCH self ms per read", (ms / 25).toFixed(2), name);
-    // The phone's list (botsHave): the first read holds nothing, the second holds everything.
-    const cold = await timed({ botsHave: [] });
-    const held = cold.answer.bots.flatMap((bot) => typeof bot.h === "string" ? [bot.h] : []);
-    const warm = await timed({ botsHave: held });
-    console.log("BENCH list", JSON.stringify({ cold: { runMs: cold.runMs, bytes: cold.bytes, parseMs: cold.parseMs }, warm: { runMs: warm.runMs, bytes: warm.bytes, parseMs: warm.parseMs, hashes: held.length } }));
-    expect(whole.answer.bots.length).toBeGreaterThan(BOTS);
+    expect(whole.answer.bots.length).toBeGreaterThan(70);
   }, 120_000);
 });
