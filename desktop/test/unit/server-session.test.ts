@@ -181,6 +181,15 @@ describe("data folder, socket and token", () => {
   });
 });
 
+describe("BotlingdEngine: which plugin calls only read", () => {
+  it("is only what the engine under it declares: one that declares nothing has none", () => {
+    expect(new BotlingdEngine({} as TurnEngine).isReadOnlyPluginCall("p", "m")).toBe(false);
+    const inner = { isReadOnlyPluginCall: (name: string, method: string) => name === "p" && method === "read" } as unknown as TurnEngine;
+    expect(new BotlingdEngine(inner).isReadOnlyPluginCall("p", "read")).toBe(true);
+    expect(new BotlingdEngine(inner).isReadOnlyPluginCall("p", "write")).toBe(false);
+  });
+});
+
 describe("BotlingdEngine: a step boundary keeps the text so far in the reply line", () => {
   it("adds message.updated with the live text before a turn.steps that adds a step, and feeds every event to the exports", () => {
     let host!: EngineHost;

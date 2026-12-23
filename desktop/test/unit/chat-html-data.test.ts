@@ -398,6 +398,11 @@ it("refuses a split or a document past 2 MiB", () => {
   const split = (bytes: number) => ({ bytes, parts: Math.ceil(bytes / HTML_PART_BYTES), sha256 });
   expect(isHtmlSplit(split(CHAT_HTML_DOCUMENT_LIMIT))).toBe(true);
   expect(isHtmlSplit(split(CHAT_HTML_DOCUMENT_LIMIT + 1))).toBe(false);
+  // The editor's wire takes the same splits and no other.
+  const carried = (value: unknown) => editorMessageAllowed("down", { botling: "htmlRender", id: randomUUID(), html: null, split: value });
+  expect(carried(split(CHAT_HTML_DOCUMENT_LIMIT))).toBe(true);
+  expect(carried(split(CHAT_HTML_DOCUMENT_LIMIT + 1))).toBe(false);
+  expect(carried({ parts: 1 })).toBe(false);
   const at = (bytes: number) => offlineDocument(Buffer.from(stored(bytes), "base64"));
   expect(at(CHAT_HTML_DOCUMENT_LIMIT)).not.toBeNull();
   expect(at(CHAT_HTML_DOCUMENT_LIMIT + 1)).toBeNull();

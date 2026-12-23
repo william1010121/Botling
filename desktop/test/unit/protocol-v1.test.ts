@@ -169,6 +169,7 @@ describe("protocol v1: round trips", () => {
     expect(entryHashInput(GENESIS_HASH, shuffled)).toBe(entryHashInput(GENESIS_HASH, one));
     expect(entryHashInput(GENESIS_HASH, one)).not.toContain(one.hash);
     expect(() => canonicalJson({ x: Number.NaN })).toThrow();
+    expect(canonicalJson([1, undefined, 2])).toBe("[1,null,2]");
   });
 
   it("gives slots stable keys", () => {

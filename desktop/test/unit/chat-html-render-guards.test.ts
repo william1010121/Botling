@@ -149,6 +149,19 @@ it.each([true, false])("attaches after a slow data copy only if the reply is sti
   } finally { Object.assign(copying, { cannotClone: false, during: undefined }); }
 });
 
+it("leaves no attachment behind when the slow data copy itself fails", async () => {
+  const directory = folder(), file = join(folder(), "d.log"), later: Array<() => Promise<void>> = [];
+  writeFileSync(file, "x");
+  copying.cannotClone = true;
+  try {
+    attachHtmlRender(directory, "reply", [], { ...args, data: [{ file, copy: true }] }, undefined, { copying: later });
+    expect(later).toHaveLength(1);
+    rmSync(file);
+    await expect(later[0]!()).rejects.toThrow();
+    expect(readdirSync(directory)).toEqual([]);
+  } finally { copying.cannotClone = false; }
+});
+
 it("gives the coordinator a preview of its active turn, and hands a worker's to the bot's workers", async () => {
   const head = fake<AgentHead>({ running: true });
   const botTool = vi.fn(async () => "drawn for the worker");
