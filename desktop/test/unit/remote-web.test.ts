@@ -2027,7 +2027,7 @@ describe("remote v1 page: charts (html_render)", () => {
     expect(card(root, A).querySelector(".render-note")!.textContent).toMatch(/computer|電腦/);
     expect(card(root, A).querySelector("button")).toBeNull();
     FakeObserver.near(card(root, B));
-    await answerLast(host(), { ok: false, error: { code: "busy", message: "" } });
+    await answerLast(host(), { ok: false, error: { code: "unavailable", message: "" } });
     const retry = card(root, B).querySelector<HTMLButtonElement>(".render-retry")!;
     expect(retry.getAttribute("aria-label")).toBeTruthy();
     expect(retry.querySelector("svg")).not.toBeNull();
@@ -2036,6 +2036,64 @@ describe("remote v1 page: charts (html_render)", () => {
     expect(host().ops("render.get").map((call) => call.args.id)).toEqual([A, B, B]);
     await answerLast(host(), { ok: true, result: { botId: "B1", id: B, html: DOC } });
     expect(card(root, B).querySelector("iframe")!.style.height).toBe("240px");
+  });
+
+  it("reads at most two charts at once, the nearest to the screen next, and tries a busy answer again", async () => {
+    const ids = ["1", "2", "3", "4", "5"].map((c) => c.repeat(64));
+    const line = { id: "r1", role: "bot", text: "", time: "", state: "done", cut: false, renders: ids.map((id) => ({ id, title: "Chart", height: 100 })) };
+    const { root, host } = await open([line]);
+    // The chat's visible part is 0..600; where each chart's card is.
+    const tops = [-500, -350, -200, 1100, 100];
+    root.querySelector<HTMLElement>(".main")!.getBoundingClientRect = () => ({ top: 0, bottom: 600 }) as DOMRect;
+    ids.forEach((id, i) => { card(root, id).getBoundingClientRect = () => ({ top: tops[i]!, bottom: tops[i]! + 100 }) as DOMRect; });
+    for (const id of ids) FakeObserver.near(card(root, id));
+    const asked = () => host().ops("render.get").map((call) => call.args.id);
+    const answer = async (n: number, result: CallResult) => { host().ops("render.get")[n]!.answer(result); await flush(); await flush(); };
+    const drawn = (id: string): CallResult => ({ ok: true, result: { botId: "B1", id, html: DOC } });
+    expect(asked()).toEqual([ids[0], ids[1]]);
+    await answer(0, drawn(ids[0]!));
+    expect(asked()).toEqual([ids[0], ids[1], ids[4]]);
+    await answer(1, drawn(ids[1]!));
+    expect(asked()).toEqual([ids[0], ids[1], ids[4], ids[2]]);
+    await answer(2, { ok: false, error: { code: "busy", message: "" } });
+    await vi.waitFor(() => expect(asked()).toEqual([ids[0], ids[1], ids[4], ids[2], ids[4]]), { timeout: 5_000 });
+    expect(card(root, ids[4]!).querySelector(".render-note")).toBeNull();
+    await answer(4, drawn(ids[4]!));
+    expect(card(root, ids[4]!).querySelector("iframe")).not.toBeNull();
+    expect(asked().at(-1)).toBe(ids[3]);
+  });
+
+  const charts = (count: number) => ({ id: "r1", role: "bot", text: "", time: "", state: "done", cut: false,
+    renders: Array.from({ length: count }, (_, i) => ({ id: String(i + 1).repeat(64), title: "Chart", height: 100 })) });
+
+  it("does not read a chart still waiting when its chat was closed", async () => {
+    const line = charts(4);
+    const { app, root, host } = await open([line]);
+    for (const { id } of line.renders) FakeObserver.near(card(root, id));
+    expect(host().ops("render.get")).toHaveLength(2);
+    app.closeChat();
+    for (const call of host().ops("render.get")) call.answer({ ok: true, result: { botId: "B1", id: call.args.id, html: DOC } });
+    await flush();
+    await flush();
+    expect(host().ops("render.get")).toHaveLength(2);
+  });
+
+  it("counts the reads out per computer: one computer's unanswered charts do not hold another's", async () => {
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    const line = charts(3);
+    const h2: Pairing = { ...pairing, hostId: "H2", hostName: "Laptop", room: "q".repeat(43) };
+    const { app, root, hosts } = mount(undefined, { pairings: [pairing, h2], auto: () => (op) => op === "chat.read"
+      ? { ok: true, result: { botId: "B1", more: false, running: null, lines: [line] } } : op === "render.get" ? null : defaultAuto(op) });
+    const near = async (hostId: string) => {
+      app.selectHost(hostId);
+      app.openChat("B1");
+      await flush();
+      for (const { id } of line.renders) FakeObserver.near(card(root, id));
+    };
+    await near("H1");
+    expect(hosts.get("H1")!.ops("render.get")).toHaveLength(2);
+    await near("H2");
+    expect(hosts.get("H2")!.ops("render.get")).toHaveLength(2);
   });
 
   it("puts a chart frame in the page only once it is sandboxed (its sandbox set before its src and before it is inserted)", async () => {

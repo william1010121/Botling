@@ -171,6 +171,8 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   timer, and coming back to the front reads each live host and the open chat at once (once, however many events
   fire). Timers stop on hiding, on leaving the chat or switching host, and for a host removed or not live; a reconnect
   catches up by its own notice.
+  While botlingd is away the agent stays up: a change notice it cannot scope to a device is dropped (logged), and the
+  link attaching again sends every device `changed` with no bots, so the page reads again what it missed.
 
 ### Threat model and limits of v1
 
@@ -716,7 +718,8 @@ so: a state never rests on a border alone. Bot faces and engine marks keep their
 - A bot line names the charts the bot drew for it (`renders`: id, title, the height it asked for). The page puts each
   at its `<render id="…"/>` line (outside a ``` fence), the rest above the text, as the desktop does.
 - A chart is read (`render.get`) only when its card comes within 600 px of the chat's visible part (an
-  IntersectionObserver on the chat's scroll box), once: the page keeps the newest 24, so a redraw or the chat opened
+  IntersectionObserver on the chat's scroll box), at most 2 at once per computer (the rest wait, the nearest to the
+  screen first; a chart answered `busy` is asked again 500 ms later, 20 times in all), once: the page keeps the newest 24, so a redraw or the chat opened
   again reads nothing; a new line leaves the lines in place (and their frames) where they are.
 - It is shown in an `<iframe sandbox="allow-scripts" src="/card.html">` (never `allow-same-origin`, never written into the
   page). A `srcdoc` frame would take the page's own policy (`style-src 'self'`, `script-src 'self'`) and drop the chart's
