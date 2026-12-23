@@ -146,11 +146,11 @@ export class CoreCommands {
       case "boot.commit": { const first = !this.host.activated; this.host.activate(); if (first) this.host.event({type:"plugins.updated",plugins:this.host.plugins.view()}); return {}; }
       case "chat.snapshot": {
         const delay = this.host.options.firstSnapshotDelayMs ?? 0;
-        if (delay > 0 && !this.snapshotHeld) {
+        if (!cmd.botsOnly && delay > 0 && !this.snapshotHeld) {
           this.snapshotHeld = true;
           await new Promise((resolve) => setTimeout(resolve, delay));
         }
-        return this.snapshot(cmd.botId, cmd.haveComponents);
+        return this.snapshot(cmd.botId, cmd.haveComponents, cmd.botsOnly);
       }
       case "chat.open": {
         const bot = this.host.bot(cmd.botId);
@@ -393,11 +393,24 @@ export class CoreCommands {
    * of the list: `haveComponents` is the `componentsStamp` of an earlier answer, and it is trusted only for the same core run
    * (the stamp starts with the epoch) and the same library stamp, the one that makes `components.updated` fire.
    */
-  snapshot(botId?: string, haveComponents?: string): ResultOf<"chat.snapshot"> {
-    const bot = botId === undefined ? this.host.mainBot() : this.host.bot(botId);
+  snapshot(botId?: string, haveComponents?: string, botsOnly?: boolean): ResultOf<"chat.snapshot"> {
     const componentsStamp = `${this.host.epoch}:${this.host.components.library.stamp}`;
     const unchanged = haveComponents === componentsStamp;
     const views = this.host.order.map((id) => this.host.botView(this.host.bots.get(id)!));
+    if (botsOnly) {
+      return {
+        epoch: this.host.epoch,
+        seq: this.host.seq,
+        bots: views,
+        imported: null,
+        chat: null,
+        botsOnly: true as const,
+        components: unchanged ? {} : this.host.componentInfos(),
+        componentsStamp,
+        ...(unchanged ? { componentsUnchanged: true as const } : {}),
+      };
+    }
+    const bot = botId === undefined ? this.host.mainBot() : this.host.bot(botId);
     return {
       epoch: this.host.epoch,
       seq: this.host.seq,

@@ -291,7 +291,9 @@ export class RemoteGateway {
   async sees(deviceId: string, botId: string): Promise<boolean> {
     const device = this.options.devices.current(deviceId);
     if (!device) return false;
-    return (await this.visibleBots(device)).some((bot) => bot.id === botId);
+    const bots = await this.visibleBots(device);
+    const current = this.options.devices.current(deviceId);
+    return !!current && bots.some((bot) => bot.id === botId && inScope(current, bot));
   }
 
   async call(deviceId: string, op: string, args: unknown): Promise<CallResult> {
@@ -314,7 +316,7 @@ export class RemoteGateway {
         const info: HostInfo = { hostId: this.options.hostId, hostName: this.options.hostName, daemon: this.options.daemon.state(), rev: this.rev };
         return { ok: true, result: info };
       }
-      case "bots.list": return { ok: true, result: await this.botsList(device, args.have as string[] | undefined) };
+      case "bots.list": return this.botsList(device, args.have as string[] | undefined);
       case "chat.read": return this.chatRead(device, args.botId as string, (args.limit as number | undefined) ?? 40, args.have as string[] | undefined);
       case "chat.older": return chatOlder({
         daemon: this.options.daemon,
@@ -384,7 +386,9 @@ export class RemoteGateway {
   /** Follows a bot for change notices if this device may see it now (a failed check follows nothing). */
   private async followVisible(device: DeviceRecord, botId: string): Promise<void> {
     try {
-      if ((await this.visibleBots(device)).some((bot) => bot.id === botId) && this.options.devices.current(device.id)) this.options.daemon.follow(botId);
+      const bot = (await this.visibleBots(device)).find((item) => item.id === botId);
+      const now = this.options.devices.current(device.id);
+      if (bot && now && inScope(now, bot)) this.options.daemon.follow(botId);
     } catch (error) {
       this.options.log?.(`remote: following ${botId.slice(0, 80)} failed: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -404,21 +408,30 @@ export class RemoteGateway {
   }
 
   private async visibleBots(device: DeviceRecord): Promise<BotView[]> {
-    return (await this.options.daemon.bots()).filter((bot) => !bot.ephemeral && inScope(device, bot));
+    const bots = await this.options.daemon.bots();
+    const current = this.options.devices.current(device.id);
+    return bots.filter((bot) => !bot.ephemeral && inScope(current ?? device, bot));
   }
 
-  private async botsList(device: DeviceRecord, have?: string[]): Promise<RemoteBotList> {
+  private async botsList(device: DeviceRecord, have?: string[]): Promise<CallResult> {
     const { daemon } = this.options;
-    const [bots, waiting, look] = await Promise.all([
+    const [readBots, waiting, look] = await Promise.all([
       this.visibleBots(device), daemon.waiting().catch(() => ({ items: [], doing: {} }) as WaitingView), daemon.look().then((read) => this.look = read, () => this.look),
     ]);
-    const ids = new Set(bots.map((bot) => bot.id));
-    const items = waiting.items.filter((item) => ids.has(item.botId)).slice(0, 100);
-    const [asked, steps, approvals] = await Promise.all([this.readAsked(waiting, items, bots), this.readSteps(bots), this.readApprovals(bots)]);
-    // A bot with only earlier questions is shown as an ordinary one, so it has its last sentence too.
+    const after = this.options.devices.current(device.id);
+    if (!after) return fail("revoked", "This device is no longer paired with this host.");
+    const midBots = readBots.filter((bot) => inScope(after, bot));
+    const midIds = new Set(midBots.map((bot) => bot.id));
+    const midItems = waiting.items.filter((item) => midIds.has(item.botId)).slice(0, 100);
+    const [asked, steps, approvals] = await Promise.all([this.readAsked(waiting, midItems, midBots), this.readSteps(midBots), this.readApprovals(midBots)]);
     const now = (this.options.now ?? Date.now)();
     const asking = new Set(waiting.items.filter((item) => !this.repliedTo(item) && !(item.at && now - Date.parse(item.at) > EARLIER_MS)).map((item) => item.botId));
-    const said = await this.readSaid(bots, asking);
+    const said = await this.readSaid(midBots, asking);
+    const current = this.options.devices.current(device.id);
+    if (!current) return fail("revoked", "This device is no longer paired with this host.");
+    const bots = midBots.filter((bot) => inScope(current, bot));
+    const ids = new Set(bots.map((bot) => bot.id));
+    const items = midItems.filter((item) => ids.has(item.botId));
     const list = fitBotList({
       hostId: this.options.hostId, rev: this.rev,
       bots: bots.map((bot) => {
@@ -440,8 +453,7 @@ export class RemoteGateway {
         };
       }),
     });
-    // What the page already holds goes as its hash alone (the list is fitted whole first: the page's copy is whole).
-    return have ? { ...list, bots: known(list.bots, have) as RemoteBot[], waiting: known(list.waiting, have) as RemoteWaiting[] } : list;
+    return { ok: true, result: have ? { ...list, bots: known(list.bots, have) as RemoteBot[], waiting: known(list.waiting, have) as RemoteWaiting[] } : list };
   }
 
   /**
@@ -592,8 +604,14 @@ export class RemoteGateway {
   }
 
   private async chatRead(device: DeviceRecord, botId: string, limit: number, have?: string[]): Promise<CallResult> {
-    if (!(await this.visibleBots(device)).some((bot) => bot.id === botId)) return fail("not_found", "No such bot on this host.");
+    const bot = (await this.visibleBots(device)).find((item) => item.id === botId);
+    const after = this.options.devices.current(device.id);
+    if (!after) return fail("revoked", "This device is no longer paired with this host.");
+    if (!bot || !inScope(after, bot)) return fail("not_found", "No such bot on this host.");
     const chat = await this.options.daemon.chat(botId);
+    const current = this.options.devices.current(device.id);
+    if (!current) return fail("revoked", "This device is no longer paired with this host.");
+    if (!inScope(current, bot)) return fail("not_found", "No such bot on this host.");
     const all = chat.messages.filter((message) => message.role !== "divider");
     // An open approval further back than the lines asked for comes too: it must be answerable where it is read.
     const older = all.slice(0, -limit).filter(approvalOpen).slice(-5);

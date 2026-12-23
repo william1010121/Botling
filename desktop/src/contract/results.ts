@@ -113,9 +113,11 @@ export interface Results {
     componentsStamp?: string;
     /** `components` is left out (empty) because the caller's `haveComponents` is still the version: keep the list it holds. */
     componentsUnchanged?: true;
+    /** `botsOnly` was requested: `chat`, `imported`, `plugins`, `settings`, `doctor` and `waiting` were skipped. */
+    botsOnly?: true;
     /** Advertises the narrow reads without changing the v1 wire schema or sending unknown commands to older servers. */
     chatReads?: true;
-    plugins: PluginsView; settings?: SettingsView; doctor?: DoctorView; waiting?: WaitingView };
+    plugins?: PluginsView; settings?: SettingsView; doctor?: DoctorView; waiting?: WaitingView };
   "chat.open": ChatSnapshot;
   "chat.meta": ChatMeta;
   "chat.history": { messages: MessageView[]; hasMore: boolean; older: number; /** With `until`: the line is in `messages`. */ found: boolean };

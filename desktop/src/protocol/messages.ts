@@ -94,6 +94,12 @@ export type WelcomeServer = z.infer<typeof WelcomeServer>;
  * to it (remote/daemon-port.ts). `views` is an open record: every build reads a welcome with or without the key.
  */
 export const WELCOME_UPLOADS = "uploads";
+/**
+ * The key in `welcome.views` with which a server says its `chat.snapshot` takes `botsOnly: true` (value: 1). Older
+ * servers (which check `chat.snapshot` as a strict object) leave it out, so a front end falls back to an ordinary
+ * `chat.snapshot` without triggering a malformed-frame disconnect.
+ */
+export const WELCOME_BOTS_ONLY = "botsOnly";
 
 export const Welcome = msg("welcome", {
   serverId: ServerId,

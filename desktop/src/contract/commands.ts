@@ -195,6 +195,8 @@ const BASE_COMMANDS = [
     type: z.literal("chat.snapshot"), botId: botId.optional(),
     /** The component list version the caller holds (an earlier answer's `componentsStamp`): when it is still the library's, `components` comes back empty with `componentsUnchanged`. */
     haveComponents: z.string().min(1).max(100).optional(),
+    /** Only the bot views and component library (honoring `haveComponents`), skipping chat, plugins, settings, doctor and waiting. */
+    botsOnly: z.literal(true).optional(),
     // Window-to-main only. The adapter strips this before requesting a workspace snapshot.
     switchTrace,
   }),
