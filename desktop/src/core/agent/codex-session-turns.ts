@@ -396,7 +396,8 @@ export class CodexSessionTurns {
     for (const record of this.monitorRecords) {
       if (ids && !ids.has(record.id)) continue;
       const monitor = this.monitors.get(record.id)!;
-      if (!monitorActive(monitor) && monitor.wake !== "pending") continue;
+      // Naming a monitor also clears a callback whose outcome is uncertain; nothing is run or sent again.
+      if (!monitorActive(monitor) && monitor.wake !== "pending" && !(ids && monitor.wake === "uncertain")) continue;
       monitor.wake = "suppressed";
       if (!monitorActive(monitor) || monitor.state === "cancelling") continue;
       const running = monitor.state === "running";
