@@ -51,6 +51,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { ApprovalAnswerer } from "./agent-registry";
 import type { BotView, ChatMeta, ChatSnapshot, Event, MessageView, ResultOf, BotSettingsView, ResultView } from "../contract";
+import { ContractError } from "../contract";
 import type { HeadExit } from "./agent/head";
 import type { HeadItem } from "./agent/codex";
 import { Conductor, readHeads, resolvePrimary, type AnswerTarget, type ConductorAction, type Engine, type Heads } from "./heads";

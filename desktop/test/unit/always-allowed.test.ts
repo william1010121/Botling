@@ -14,8 +14,7 @@ import type { ProcessTreeAdapter } from "../../src/core/process/tree";
 import { ProcessLedger } from "../../src/core/process/ledger";
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
-import { COMMAND_TYPES, CommandTypeEnum, USER_ONLY_COMMAND_TYPES, parseInbound, PROTOCOL_VERSION } from "../../src/contract/commands";
-import { RENDERER_COMMANDS } from "../../src/contract/results";
+import { CommandTypeEnum, PROTOCOL_VERSION, RENDERER_COMMANDS, USER_ONLY_COMMAND_TYPES, parseInbound } from "../../src/contract";
 import { COMMAND_SCOPES } from "../../src/protocol/scopes";
 import { COMMAND_ROUTES } from "../../src/server/intents/commands";
 import { READ_COMMANDS } from "../../src/main-v3/adapter-types";
@@ -222,13 +221,14 @@ describe("only the user's window may call them", () => {
         manifest: { tier: "write", reads: [], requests: [type], owns: [], provides: [], requires: [], uses: [], clients: [], needsShell: [] },
         grants: { ["a".repeat(64)]: { tier: "write", reads: [], requests: [type], grantedBy: "user", at: 1 } } });
       const command = fakeCommand({ type, botId: "main", entry: "Edit" });
-      expect(grantAllows(row, command, { plugin: "my.plugin", codeHash: "a".repeat(64) }, "my.plugin")).toBe(false);
+      expect(grantAllows(row, { plugin: "my.plugin", codeHash: "a".repeat(64) }, command, "this Mac"))
+        .toEqual({ ok: false, detail: "Always allowed entries are managed only by the user in this machine's window." });
     }
     expect(COMMAND_ROUTES["bot.alwaysAllowed"].kind).toBe("read");
     expect(COMMAND_ROUTES["bot.alwaysAllowed.remove"].kind).toBe("legacy");
     expect(READ_COMMANDS.has("bot.alwaysAllowed")).toBe(true);
     expect(READ_COMMANDS.has("bot.alwaysAllowed.remove")).toBe(false);
-    expect(COMMAND_TYPES.filter((type) => /alwaysAllowed/.test(type))).toEqual([...USER_ONLY_COMMAND_TYPES]);
+    expect(Object.keys(COMMAND_SCOPES).filter((type) => /alwaysAllowed/.test(type))).toEqual([...USER_ONLY_COMMAND_TYPES]);
     const parse = (cmd: unknown) => parseInbound({ v: PROTOCOL_VERSION, id: "x", cmd }).ok;
     expect(parse({ type: "bot.alwaysAllowed.remove", botId: "main", entry: "Edit" })).toBe(true);
     expect(parse({ type: "bot.alwaysAllowed.remove", botId: "main", entry: "" })).toBe(false);
