@@ -221,7 +221,7 @@ export interface RemoteLine {
    * (`chosen`: what was picked; `closed`: the words it was closed with instead). `elsewhere` stays for older pages.
    */
   approval?: RemoteApproval; closed?: string;
-  /** An open tool approval too long to show whole: answered on the computer. */
+  /** An open tool approval whose card does not hold all it would run (too long, cut, or its tool): answered on the computer. */
   approvalCut?: true;
   /** An open approval that never expires (auto mode's blocked call): an earlier one is counted as earlier questions are. */
   lasts?: true;

@@ -2520,7 +2520,7 @@ describe("remote v1 page: tool approvals", () => {
     await flush();
     app.openChat("B1");
     await flush();
-    expect(root.querySelector("[data-line='a1']")!.textContent).toMatch(/Too long to show in full here/);
+    expect(root.querySelector("[data-line='a1']")!.textContent).toMatch(/Not all it would do is shown here/);
     expect(root.querySelector("[data-line='a2']")!.textContent).toMatch(/Answer this on the computer/);
     expect(root.querySelectorAll(".approval-btn")).toHaveLength(0);
   });
@@ -2560,7 +2560,10 @@ describe("remote v1 page: tool approvals", () => {
     expect(pill().textContent).toBe("3");
     const flashed = () => [...root.querySelectorAll<HTMLElement>(".line.flash")].map((el) => el.dataset.line);
     const seen: unknown[] = [];
-    for (let i = 0; i < 3; i++) { pill().click(); seen.push(flashed()); }
+    const why: unknown[] = [];
+    const inside = app as unknown as { stepped: string | null; openQuestions(host: unknown): string[]; current: unknown };
+    for (let i = 0; i < 3; i++) { pill().click(); seen.push(flashed()); why.push({ stepped: inside.stepped, open: inside.openQuestions(inside.current) }); }
+    console.log("WHY", JSON.stringify(why), JSON.stringify([...root.querySelectorAll<HTMLElement>("[data-line]")].map((el) => `${el.dataset.line}:${el.className}`)));
     expect(seen).toEqual([["live"], ["new"], ["long"]]);
     // All three are cards in the chat: nothing more is said under it.
     expect(root.querySelector(".chat-foot")).toBeNull();

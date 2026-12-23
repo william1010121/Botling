@@ -67,8 +67,10 @@ A paired device may answer a tool approval in its scope (user decision 2026-12-2
 included (taken back only on the computer).
 
 - The card (`approval.ts`) shows who asks (the bot, or its worker or subagent), the tool, the whole command or path and
-  the reason it was stopped, with control and format characters written as `U+XXXX`. A card anything was cut from
-  (the tool's own summary, the page's frame limits, over 8000 characters) has no buttons and says to use the computer.
+  the reason it was stopped, with control and format characters written as `U+XXXX`. Buttons only for a card that holds
+  all that would run: Bash, Read, WebFetch, Codex's monitored command and Antigravity's `execute`, nothing cut from it
+  (the tool's own summary, the page's frame limits, over 8000 characters). Any other card (Edit and Write, whose card
+  names the file only; MCP tools; Codex's permission requests) says to use the computer.
 - Buttons are the card's own: once or not side by side, "always allow" apart below with what it covers. No
   confirmation step. `chat.choose` and `chat.answer` still refuse approvals.
 - An answer is never late: offline it is not sent and not kept; the host gives it 5 s in botlingd's outbox and gives up

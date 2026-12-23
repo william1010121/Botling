@@ -49,7 +49,7 @@ describe("remote v1: what a tool approval card shows", () => {
     expect(approvalCard(card("a", permissionText("Bash", command)))).toMatchObject({ tool: "Bash", command, asker: null, blocked: false, note: "" });
     const worker = permissionText("Bash", "ls").replace(/^Wants to use/, "Worker “build it”: auto mode blocked") + "\n\nReason: outside the folder";
     expect(approvalCard(card("b", worker))).toMatchObject({ asker: { kind: "worker", name: "build it" }, blocked: true, command: "ls", note: "Reason: outside the folder" });
-    expect(approvalCard(card("c", permissionText("Write", "/a b").replace(/^Wants to use/, "Subagent “x”: auto mode blocked")))).toMatchObject({ asker: { kind: "subagent", name: "x" } });
+    expect(approvalCard(card("c", permissionText("Read", "/a b").replace(/^Wants to use/, "Subagent “x”: auto mode blocked")))).toMatchObject({ asker: { kind: "subagent", name: "x" } });
     expect(approvalCard(card("d"))!.buttons.map((b) => b.action)).toEqual(["allowOnce", "alwaysAllow", "deny"]);
     // The hash covers the words and the buttons.
     const hash = approvalCard(card("d"))!.hash;
@@ -68,6 +68,30 @@ describe("remote v1: what a tool approval card shows", () => {
     expect(approvalCard(card("a", "Install this plugin?"))).toBeNull();
     expect(approvalCard(card("a", undefined, { choices: [choice("Allow", null), choice("Deny", "deny")] }))).toBeNull();
     expect(approvalCard(line("a", permissionText("Bash", "ls"), { choices: BUTTONS }))).toBeNull(); // not an approval
+  });
+
+  it("has no view for a card that does not hold all that would run", () => {
+    const view = (tool: string, summary: string, blocked = false) => approvalCard(card("a", blocked
+      ? permissionText(tool, summary).replace(/^Wants to use/, "Auto mode blocked") : permissionText(tool, summary)));
+    // The file's name without what would be written; one field of a tool's input; JSON with its nested values left out.
+    for (const tool of ["Edit", "Write", "MultiEdit", "NotebookEdit", "Permissions"]) expect(view(tool, "/a/b.ts")).toBeNull();
+    expect(view("mcp__x__remove", permissionSummary("mcp__x__remove", { path: "/a", recursive: true }))).toBeNull();
+    expect(view("mcp__x__send", permissionSummary("mcp__x__send", { items: [{ id: 1 }] }))).toBeNull();
+    expect(view("Monitor", permissionSummary("Monitor", { ws: { url: "wss://x" } }, "watch the build"))).toBeNull();
+    // A blocked call nothing is known of, and one codex's reviewer names only by its kind.
+    expect(view("Read", "Read", true)).toBeNull();
+    expect(view("Bash", "")).toBeNull();
+    for (const kind of ["a call", "networkAccess", "mcpToolCall", "writeStdin", "requestPermissions"]) expect(view("Bash", kind, true)).toBeNull();
+    expect(view("Bash", "command")).not.toBeNull(); // asked, not reviewed: the command itself
+    // A moved worker's words follow the summary (core/server/agents.ts): a cut one is still cut.
+    const moved = ' (worker "w" on alpha)';
+    expect(view("Bash", permissionSummary("Bash", { command: "x".repeat(2_500) }) + moved)).toBeNull();
+    expect(view("Bash", "rm -rf a…" + moved)).toBeNull();
+    expect(view("Bash", "rm -rf a" + moved)).not.toBeNull();
+    // Antigravity's card is its title and the whole input.
+    expect(view("execute", 'run_command\n{"CommandLine":"ls","nested":{"a":1}}')).not.toBeNull();
+    for (const summary of ["run_command\n", "run_command\n{}", "run_command\nls", "run_command"]) expect(view("execute", summary)).toBeNull();
+    for (const tool of ["Read", "WebFetch", "Monitored command"]) expect(view(tool, "https://example.com/x")).not.toBeNull();
   });
 
   it("gives a newer page the card and an older one the computer; a cut card says so and has no buttons", async () => {

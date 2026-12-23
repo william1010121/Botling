@@ -28,14 +28,14 @@ const WORDS = {
     always: { "Always allow this command": "永遠允許這個指令", "Always allow editing this file": "永遠允許編輯這個檔案", "Always allow this site": "永遠允許這個網站" } as Record<string, string>,
     alwaysTool: (tool: string) => `永遠允許 ${tool}`, fromNow: (name: string) => `之後 ${name} 都自動允許`,
     sending: "送出中…", sent: (label: string) => `已送出 · ${label}`, unconfirmed: "已送出、尚未確認", offline: "目前離線，連上後才能按",
-    tooLong: "內容太長，這裡無法完整顯示：請在電腦上回答",
+    notShown: "這裡看不到它要做的全部內容：請在電腦上回答",
   },
   en: {
     asking: "Waiting for approval", answered: "Answered", worker: (name: string) => ["Worker “", name, "”"], subagent: (name: string) => ["Subagent “", name, "”"],
     wants: "wants to run", blocked: "blocked by auto mode", deny: "Don't allow", myself: "I'll run it myself", once: "Allow once",
     always: {} as Record<string, string>, alwaysTool: (tool: string) => `Always allow ${tool}`, fromNow: (name: string) => `For ${name}, from now on`,
     sending: "Sending…", sent: (label: string) => `Sent · ${label}`, unconfirmed: "Sent, not confirmed yet", offline: "Offline: answer once connected",
-    tooLong: "Too long to show in full here: answer it on the computer",
+    notShown: "Not all it would do is shown here: answer it on the computer",
   },
 };
 
@@ -44,7 +44,8 @@ const ICONS = {
   check: "m5 12.5 4.5 4.5L19 7.5",
 };
 
-export const approvalTooLong = (zh: boolean): string => WORDS[zh ? "zh" : "en"].tooLong;
+/** For a card the host gives no view of: something was cut from it, or it does not hold all that would run. */
+export const approvalNotShown = (zh: boolean): string => WORDS[zh ? "zh" : "en"].notShown;
 
 export interface ApprovalCardState {
   zh: boolean;

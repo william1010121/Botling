@@ -58,7 +58,7 @@ import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
 import { rowTime } from "./list";
 import type { OfflineCache, Stored } from "./offline";
 import type { RemoteApproval } from "../../src/remote/wire";
-import { approvalTooLong, approvalView, visible } from "./approval";
+import { approvalNotShown, approvalView, visible } from "./approval";
 import type { PageStore, Unconfirmed } from "./store";
 import { WorkPill, type Work } from "./work";
 
@@ -2281,7 +2281,7 @@ export class RemoteApp {
         sent: this.sent.get(this.lineKey(line.id))?.[0] ?? null, chosen: line.chosen ?? null, closed: line.closed ?? null,
         pick: (index) => { void this.approve(botId, line, index); },
       }));
-    } else if (line.approvalCut) body.push(h("div", { class: "elsewhere" }, approvalTooLong(zh)));
+    } else if (line.approvalCut) body.push(h("div", { class: "elsewhere" }, approvalNotShown(zh)));
     else if (line.elsewhere) body.push(h("div", { class: "elsewhere" }, T.answerElsewhere));
     if (line.choices || line.questions) body.push(this.choiceCard(line, bot));
     // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
