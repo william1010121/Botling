@@ -231,6 +231,8 @@ const rows: Row[] = [
   { type: "chat.react", cmd: (v) => ({ type: "chat.react", botId: MAIN, messageId: v.q1, emoji: "👍", present: true }), ok: { changed: true }, events: ["message.updated"] },
   { type: "chat.history", cmd: (v) => ({ type: "chat.history", botId: MAIN, before: v.q1 }), pick: (r) => ({ ...r, messages: r.messages.map((m: any) => [m.role, m.text]) }), events: [],
     ok: { messages: [["notice", 'New bot "Scout": Look around'], ["notice", 'Removed the bot "Scout". Its folder stays at <data>/bots/<uuid>.'], ["notice", "Ignore me?"]], hasMore: false, older: 0, found: false } },
+  // The phone's search of chats: words no line says.
+  { type: "chat.search", cmd: () => ({ type: "chat.search", botIds: [MAIN], query: "no line says this", limit: 5, key: "phone" }), ok: { hits: [], more: false }, events: [] },
   // An inline HTML attachment is read only by its stored id and the message it belongs to: an id never saved reads as null.
   { type: "chat.htmlRender", cmd: (v) => ({ type: "chat.htmlRender", botId: MAIN, messageId: v.q1, renderId: "0".repeat(64) }), ok: { html: null }, events: [] },
   // A data file is found only through an attachment that named it.
