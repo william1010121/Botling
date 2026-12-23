@@ -374,6 +374,9 @@ function upgradeJson(pre: HTMLElement, rawText: string, linesCount: number): voi
   pre.replaceWith(card);
 }
 
+/** How often each mermaid source failed to draw: one more try, then it stays as source (streaming draws a row often). */
+const mermaidFailures = new Map<string, number>();
+
 function upgradeMermaid(pre: HTMLElement, rawText: string, linesCount: number): void {
   const trimmed = rawText.endsWith("\n") ? rawText.slice(0, -1) : rawText;
 
@@ -410,6 +413,7 @@ function upgradeMermaid(pre: HTMLElement, rawText: string, linesCount: number): 
   if (pre.getAttribute("data-closed") === "0") return;
   // A streaming redraw keeps this card, picture and all, instead of drawing the same fence again (keepFrames).
   inlineVisualKeys.set(card, `mermaid\n${trimmed}`);
+  if ((mermaidFailures.get(trimmed) ?? 0) >= 2) return;
   const renderer = mermaidRenderer ?? renderMermaidFlowchart;
   const applyRendered = () => {
     // Re-check target state after async render (CS-02) and fail closed on empty output (L-009).
@@ -423,8 +427,10 @@ function upgradeMermaid(pre: HTMLElement, rawText: string, linesCount: number): 
     preview.textContent = "";
     sourcePre.hidden = false;
     card.dataset.mermaidState = "source";
-    // Not kept as it is: the next drawing of this row tries again.
-    inlineVisualKeys.delete(card);
+    // The first time, not kept as it is: the next drawing of this row tries again.
+    const failures = (mermaidFailures.get(trimmed) ?? 0) + 1;
+    mermaidFailures.set(trimmed, failures);
+    if (failures === 1) inlineVisualKeys.delete(card);
   };
   try {
     const result = renderer(trimmed, preview);

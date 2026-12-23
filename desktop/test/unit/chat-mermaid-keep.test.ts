@@ -47,3 +47,21 @@ it("tries a diagram that failed again the next time the row is drawn", async () 
   expect(tries).toBe(2);
   expect(kept.querySelector<HTMLElement>(".md-mermaid-card")!.dataset.mermaidState).toBe("rendered");
 });
+
+it("tries a diagram that always fails only once more, however often the reply is drawn", async () => {
+  let tries = 0;
+  setMermaidRenderer(async () => { tries += 1; throw new Error("cannot draw"); });
+  const fence = "```mermaid\nflowchart LR\n  E --> F\n```\n";
+  let shown = row(`${fence}\n0`);
+  document.body.append(shown);
+  await new Promise((done) => setTimeout(done));
+  for (let i = 1; i <= 6; i++) {
+    const kept = keepFrames(shown, row(`${fence}\n${i}`));
+    if (kept !== shown) shown.replaceWith(kept);
+    shown = kept;
+    await new Promise((done) => setTimeout(done));
+  }
+  expect(tries).toBe(2);
+  expect(shown.textContent).toContain("E --> F");
+  expect(shown.textContent).toContain("6");
+});
