@@ -17,7 +17,7 @@ export const RAIL_WORKERS_AT_MOST = 3;
 export const RAIL_JOB_MANY = 4;
 
 export type Lang = "en" | "zh-Hant";
-export type RailWorkerState = "running" | "done" | "failed" | "stopped";
+export type RailWorkerState = "running" | "parked" | "done" | "failed" | "stopped";
 
 export interface RailMarks {
   viewed: ViewedWorkers;
@@ -88,7 +88,11 @@ export interface RailWorkerList {
 }
 
 const ended = (row: Pick<SubagentRowView, "startedAt" | "endedAt">) => row.endedAt ?? row.startedAt;
-const stateOf = (status: SubagentRowView["status"]): RailWorkerState => (status === "completed" ? "done" : status);
+/** "parked": its run ended and the app waits on its job (app_wait), then resumes it. */
+const stateOf = (row: Pick<SubagentRowView, "status" | "wait">): RailWorkerState =>
+  row.status === "running" ? "running" : row.wait ? "parked" : row.status === "completed" ? "done" : row.status;
+/** Not finished: at work, or waiting to be resumed. */
+const live = (state: RailWorkerState) => state === "running" || state === "parked";
 /** A finished worker nobody has viewed for this long counts as viewed and leaves the list. */
 export const UNREAD_FOR_MS = 24 * 3_600_000;
 const RANK: Record<string, number> = { unreadFailed: 0, unread: 1, running: 2, rest: 3 };
@@ -100,10 +104,10 @@ function collect(bot: Pick<BotView, "id" | "name" | "subagentRows">, now: number
   const items: RailWorkerItem[] = [];
   for (const row of workerRowsOf(bot)) {
     if (row.settled) continue;
-    const state = stateOf(row.status);
+    const state = stateOf(row);
     const selected = marks.watching?.botId === bot.id && marks.watching.id === row.id;
     const base = { kind: "worker" as const, row, ownerId: bot.id, subBot, groupKey: row.group ? `${bot.id}|${row.group.id}` : row.id, state, selected };
-    if (state === "running") { items.push({ ...base, unread: false, viewed: false, listed: true }); continue; }
+    if (live(state)) { items.push({ ...base, unread: false, viewed: false, listed: true }); continue; }
     const seen = marks.viewed.completions.get(workerKey(bot.id, row));
     const legacySeen = ended(row) <= marks.viewed.legacyBefore && marks.viewed.legacy.has(row.id);
     const unread = seen === undefined && !legacySeen && ended(row) >= marks.since && now - ended(row) <= UNREAD_FOR_MS;
@@ -143,8 +147,8 @@ function merged(everyone: RailWorkerItem[], marks: RailMarks): RailEntry[] {
 
 /** Items in order: unread failures, other unread, running (newest first), then the open or brought-back ones. */
 function sorted(items: RailWorkerItem[]): RailWorkerItem[] {
-  const rank = (item: RailWorkerItem) => (item.unread ? (item.state === "failed" ? RANK.unreadFailed! : RANK.unread!) : item.state === "running" ? RANK.running! : RANK.rest!);
-  const time = (item: RailWorkerItem) => (item.state === "running" ? item.row.startedAt : ended(item.row));
+  const rank = (item: RailWorkerItem) => (item.unread ? (item.state === "failed" ? RANK.unreadFailed! : RANK.unread!) : live(item.state) ? RANK.running! : RANK.rest!);
+  const time = (item: RailWorkerItem) => (live(item.state) ? item.row.startedAt : ended(item.row));
   return items.sort((a, b) => rank(a) - rank(b) || time(b) - time(a));
 }
 
@@ -178,7 +182,7 @@ export function railWorkers(bot: BotView, bots: BotView[], now: number, marks: R
 // Words (the shell's language; English for anything else).
 const WORDS = {
   en: {
-    running: "Running", done: "Done", failed: "Failed", stopped: "Stopped", viewed: "Viewed",
+    running: "Running", parked: "Waiting", done: "Done", failed: "Failed", stopped: "Stopped", viewed: "Viewed",
     waiting: {
       command: "Waiting for background command: ", monitor: "Waiting for Monitor: ", monitorRunning: "Monitor running: ",
       agent: "Waiting for background agent: ", process: "Waiting for its earlier process to end", apiRetry: "",
@@ -189,10 +193,12 @@ const WORDS = {
     unread: (n: number) => `${n} finished, not viewed yet`, failedCount: (n: number) => `${n} failed`, workers: (n: number) => `${n} worker${n === 1 ? "" : "s"}`, sep: " · ",
     doneOf: (done: number, n: number) => `${done}/${n} done`,
     openJob: (title: string, n: number) => `Show the ${n} workers of ${title}`, closeJob: (title: string) => `Fold ${title}`,
+    checked: (t: string) => `checked ${t} ago`, unchecked: "not checked yet", checkBroken: "check failing", until: (when: string) => `until ${when}`,
+    stopWait: "Stop waiting", stopWaitHint: "Stop waiting: it is not resumed; its report goes to the bot",
     ofSubBot: (name: string) => `of the chat ${name}`, moreLabel: (name: string, n: number) => `Show ${n} more of ${name}’s workers`,
   },
   "zh-Hant": {
-    running: "進行中", done: "做完", failed: "失敗", stopped: "已停止", viewed: "已看過",
+    running: "進行中", parked: "等待中", done: "做完", failed: "失敗", stopped: "已停止", viewed: "已看過",
     waiting: { command: "等背景指令：", monitor: "等 Monitor：", monitorRunning: "Monitor 執行中：", agent: "等背景 agent：", process: "等它先前的行程結束", apiRetry: "" },
     more: (n: number) => `還有 ${n} 個`, fewer: "收合", settle: "收起", settleHint: "收起：移到右側欄的「已收起」",
     ran: (t: string) => `跑了 ${t}`,
@@ -200,6 +206,8 @@ const WORDS = {
     unread: (n: number) => `${n} 個做完還沒看`, failedCount: (n: number) => `${n} 失敗`, workers: (n: number) => `${n} 個`, sep: "・",
     doneOf: (done: number, n: number) => `${done}/${n} 做完`,
     openJob: (title: string, n: number) => `展開 ${title} 的 ${n} 個 worker`, closeJob: (title: string) => `收合 ${title}`,
+    checked: (t: string) => `${t}前檢查`, unchecked: "尚未檢查", checkBroken: "檢查指令有問題", until: (when: string) => `期限 ${when}`,
+    stopWait: "停止等待", stopWaitHint: "停止等待：不再喚醒它，它的回報直接交給 bot",
     ofSubBot: (name: string) => `子聊天室 ${name} 的`, moreLabel: (name: string, n: number) => `顯示 ${name} 其餘 ${n} 個 worker`,
   },
 } as const;
@@ -207,11 +215,24 @@ const WORDS = {
 export type RailWords = (typeof WORDS)["en"];
 export const railWords = (lang: string | null | undefined): RailWords => (lang === "zh-Hant" ? WORDS["zh-Hant"] : WORDS.en) as RailWords;
 
+/** A waiting worker's last check and deadline: "checked 2 min ago · until 14:30". */
+export function railWaitDetail(wait: NonNullable<SubagentRowView["wait"]>, now: number, lang: string | null | undefined): string {
+  const w = railWords(lang);
+  const end = new Date(wait.until), today = new Date(now);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const clock = `${two(end.getHours())}:${two(end.getMinutes())}`;
+  const when = end.toDateString() === today.toDateString() ? clock : `${end.getMonth() + 1}/${end.getDate()} ${clock}`;
+  const check = wait.broken ? w.checkBroken : wait.lastCheck === null ? w.unchecked : w.checked(formatDuration(Math.max(0, now - wait.lastCheck), { style: "rounded", lang }));
+  return [check, w.until(when)].join(w.sep);
+}
+
 /** An item's second line after its state: how long so far (running), how long it ran (unread), nothing once viewed. */
 export function railWorkerTime(item: RailWorkerItem, now: number, lang: string | null | undefined): string {
   // Its words waiting (its process finishing background work): how long they have waited.
   if (item.state === "running" && item.row.waitingOn) return formatDuration(now - item.row.waitingOn.since, { style: "rounded", lang });
   if (item.state === "running") return formatDuration(now - item.row.startedAt, { style: "rounded", lang });
+  // A waiting one says its job on this line, and its checks on the next (`railWaitDetail`).
+  if (item.state === "parked") return "";
   if (item.viewed) return "";
   return railWords(lang).ran(formatDuration(ended(item.row) - item.row.startedAt, { style: "rounded", lang }));
 }
@@ -227,7 +248,7 @@ export const railJobMany = (job: Pick<RailJob, "members">): boolean => job.membe
 
 /** How many of a job's workers are in each state (the column's progress bar). */
 export function railJobCounts(members: readonly Pick<RailWorkerItem, "state">[]): Record<RailWorkerState, number> {
-  const counts: Record<RailWorkerState, number> = { running: 0, done: 0, failed: 0, stopped: 0 };
+  const counts: Record<RailWorkerState, number> = { running: 0, parked: 0, done: 0, failed: 0, stopped: 0 };
   for (const item of members) counts[item.state] += 1;
   return counts;
 }
@@ -235,6 +256,7 @@ export function railJobCounts(members: readonly Pick<RailWorkerItem, "state">[])
 /** A job's mark: running while one runs (its failures show on the second line), then failed if one failed, else done. */
 export function railJobState(job: RailJob): RailWorkerState {
   if (job.members.some((item) => item.state === "running")) return "running";
+  if (job.members.some((item) => item.state === "parked")) return "parked";
   return job.members.some((item) => item.state === "failed") ? "failed" : "done";
 }
 
@@ -243,7 +265,7 @@ export function railJobParts(job: RailJob, now: number, lang: string | null | un
   const w = railWords(lang);
   const failed = job.members.filter((item) => item.state === "failed").length;
   const start = Math.min(...job.members.map((item) => item.row.startedAt));
-  const end = job.members.some((item) => item.state === "running") ? now : Math.max(...job.members.map((item) => ended(item.row)));
+  const end = job.members.some((item) => live(item.state)) ? now : Math.max(...job.members.map((item) => ended(item.row)));
   const count = railJobMany(job) ? w.doneOf(job.members.filter((item) => item.state === "done").length, job.members.length) : w.workers(job.members.length);
   return { failed: failed ? w.failedCount(failed) : null, rest: [count, formatDuration(end - start, { style: "rounded", lang })].join(w.sep) };
 }
@@ -253,6 +275,7 @@ export function railStateWord(item: RailWorkerItem, lang: string | null | undefi
   const w = railWords(lang);
   const on = item.state === "running" ? item.row.waitingOn : undefined;
   // "apiRetry": the core's whole line ("API 暫時擋住，30 秒後重試（1/3）").
+  if (item.state === "parked") return `${w.parked}${w.sep}${item.row.wait!.label}`;
   if (on) return on.kind === "process" ? w.waiting.process : `${w.waiting[on.kind]}${on.title}`;
   if (item.viewed && item.state !== "running") return `${w[item.state]} · ${w.viewed}`;
   return w[item.state];

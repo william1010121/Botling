@@ -334,7 +334,7 @@ export function AgentMenu({ row, at, load, onMove, onClose, onMessage, onStop }:
             onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (words.trim()) onMessage?.(words.trim()); } }} />
           <button type="submit" disabled={!words.trim()}>Send</button>
         </form>}
-      {!listing && !writing && row.agentId && onStop && row.status === "running" && <button type="button" role="menuitem" className="bot-menu-item destructive" title="Stops it (its work so far stays; no report is made)" onClick={onStop}>Stop</button>}
+      {!listing && !writing && row.agentId && onStop && (row.status === "running" || row.wait) && <button type="button" role="menuitem" className="bot-menu-item destructive" title={row.status === "running" ? "Stops it (its work so far stays; no report is made)" : "It is not resumed; its report goes to the bot (the job itself is not stopped)"} onClick={onStop}>{row.status === "running" ? "Stop" : "Stop waiting"}</button>}
       {!listing && !writing && (row.agentId && (onMessage || onStop)) && <div className="bot-menu-rule" />}
       {!listing && !writing && <button type="button" role="menuitem" className="bot-menu-item" disabled={!!cannot} title={cannot ?? "Give it to another bot: it keeps running where it is, and its reports go there"} onClick={open}>Move to…</button>}
       {!listing && !writing && cannot && <div className="agent-menu-reason">{cannot}</div>}

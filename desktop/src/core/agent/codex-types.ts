@@ -98,6 +98,7 @@ export interface WorkerRecord {
 export interface CodexConfig {
   extraTools?: readonly TabMcpTool[];
   workerNotify?: (args: Record<string, unknown>) => unknown;
+  workerWait?: (args: Record<string, unknown>) => Promise<unknown>;
   asyncOutput?: (outputs: CodexOutput[]) => void;
   /**
    * Graphic mode for a turn this head starts itself (a worker's report, which never passes the bot's `Delivery.compose`):

@@ -20,7 +20,7 @@ import {
 export type AppToolProvider = "claude" | "agy" | "codex";
 export type AppToolName = "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
   | "app_routines" | "app_monitor_start" | "app_monitor_status" | "app_monitor_cancel"
-  | HtmlVisualTool | "app_read" | typeof ARCHIVE_SEARCH_TOOL | "app_list_models" | "app_worker_default" | "app_notify_owner" | "app_component_usage"
+  | HtmlVisualTool | "app_read" | typeof ARCHIVE_SEARCH_TOOL | "app_list_models" | "app_worker_default" | "app_notify_owner" | "app_wait" | "app_component_usage"
   | "app_browser_tabs" | "app_browser_open" | "app_browser_requests" | "app_browser_extract"
   | "app_note_outline" | "app_note_read" | "app_note_search"
   | "app_note_edit" | "app_note_insert" | "app_note_delete" | "app_note_move" | "app_note_split" | "app_note_merge" | "app_note_branch"
@@ -100,6 +100,9 @@ const PARAMS = {
   worker: () => text,
   handover: () => text,
   monitor_id: () => text,
+  label: () => ({ type: "string", description: "A short name the user sees, e.g. \"job 1234 training\"." }),
+  every_minutes: () => ({ type: "integer", minimum: 1, maximum: 60, description: "How often to check (default 5)." }),
+  max_minutes: () => ({ type: "integer", minimum: 1, maximum: 20160, description: "The deadline, from now (default 1440)." }),
   files: () => ({ type: "array", items: text, maxItems: 20, description: "Full paths of files the note is about (a plan, a progress file, a result)." }),
   // The in-app browser tools (browser-bot.ts, core/browser-tools.ts).
   tab_id: () => ({ type: "string", description: "A tab of your browser pane, from app_browser_tabs (e.g. t3). Default: the tab the user has selected." }),
@@ -364,6 +367,7 @@ const APP_TOOLS: readonly AppToolDef[] = [
       params: ["monitor_id"], required: ["monitor_id"] },
   } },
   { name: "app_notify_owner", forms: notifyForms() },
+  { name: "app_wait", forms: waitForms() },
   { name: "app_component_usage", forms: componentUsageForms() },
   ...browserTools(),
   ...noteTools(),
@@ -476,6 +480,15 @@ function notifyForms(): Partial<Record<AppToolProvider, ToolForm>> {
   return { claude: form, agy: form, codex: form };
 }
 
+/** app_wait, a worker's own: the app watches a long job so no model call is spent meanwhile (worker-core/wait.ts). */
+function waitForms(): Partial<Record<AppToolProvider, ToolForm>> {
+  const form: ToolForm = {
+    description: "Hand the wait for a long job to the app, then end your turn: nothing runs on your side meanwhile. Use it instead of sleeping or polling when a job will take more than a few minutes and runs elsewhere (a cluster queue, a remote host) or detached in the background. Start the job first. command is a one-line check the app runs in your working folder, with a 2-minute limit: print a line starting DONE or FAILED when the job is over (indent echoed log lines); otherwise exit 0 while it runs and non-zero if the check itself could not run. On DONE, FAILED, the deadline, or 3 broken checks in a row, the app resumes you in this conversation with the output. handover: path of a file that lets someone else collect the result if you cannot be resumed.",
+    params: ["label", "command", "every_minutes", "max_minutes", "handover"], required: ["label", "command"],
+  };
+  return { claude: form, agy: form, codex: form };
+}
+
 /**
  * app_component_usage (2026-11-11, components on demand; 2026-11-21, list mode): omit `name` or pass "*" / "" to get a
  * 1-line-per-component summary of the bot's own and shared library components; pass a specific component name to read
@@ -522,7 +535,7 @@ export function supportsHtmlReplies(provider: AppToolProvider): boolean {
  * The tools an app-managed worker gets (never a coordinator): app_notify_owner, the browser tools, the Note read tools and
  * html_preview in its worker form (2026-12-15: a ticket worker checks its report cards as it draws them; html_render stays the coordinator's).
  */
-export const WORKER_APP_TOOLS: readonly AppToolName[] = ["app_notify_owner", ...BROWSER_TOOL_NAMES, ...NOTE_READ_TOOL_NAMES, HTML_PREVIEW_TOOL];
+export const WORKER_APP_TOOLS: readonly AppToolName[] = ["app_notify_owner", "app_wait", ...BROWSER_TOOL_NAMES, ...NOTE_READ_TOOL_NAMES, HTML_PREVIEW_TOOL];
 /** A worker's own form of a tool, where it differs from the coordinator's. */
 const WORKER_FORMS: Partial<Record<AppToolName, Record<AppToolProvider, ToolForm>>> = {
   [HTML_PREVIEW_TOOL]: { claude: htmlPreviewWorkerForm("claude"), codex: htmlPreviewWorkerForm("codex"), agy: htmlPreviewWorkerForm("agy") },

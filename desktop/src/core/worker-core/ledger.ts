@@ -11,6 +11,7 @@ import type { WorkerAdapterKind } from "./events";
 import type { ReportState, WorkerStatus } from "./status";
 import { importLegacy, legacyFiles, type LegacySources } from "./migrate";
 import { readStartedBy, type StartedBy } from "./started-by";
+import { readWorkerWait, type WorkerWait } from "./wait";
 
 /** A checkpoint the coordinator made on a report (app_task_checkpoint). */
 export interface ReportCheckpoint { outcome: string; evidence: string; dependencyTaskId?: string }
@@ -62,6 +63,8 @@ export interface WorkerLedgerRecord {
   recovery?: "required";
   /** Process cleanup after the run: "pending" holds its report back; "failed" blocks follow-ups until recovery (agy cleanup-failed). */
   cleanup?: "pending" | "failed";
+  /** The app waits for a job of its (app_wait): its last run ended, its report is held, and the check resumes it. */
+  wait?: WorkerWait;
   /** Engine-only data the core never reads (spec 4.2: Claude sessionId/model, Codex thread/turn/restart data, …). */
   engineData: Record<string, unknown>;
 }
@@ -104,6 +107,7 @@ export function readLedgerRecord(value: unknown): WorkerLedgerRecord | null {
     : undefined;
   const owner = readWorkerOwner(r.owner);
   const startedBy = readStartedBy(r.startedBy);
+  const wait = readWorkerWait(r.wait);
   return {
     v: 3, id: r.id, engine: r.engine, adapter: r.adapter, name: r.name, ...(str(r.group) && r.group ? { group: r.group } : {}), instructions: r.instructions, type: str(r.type) ? r.type : null,
     ownerSessionId: r.ownerSessionId, run: r.run, ...(Number.isSafeInteger(r.segment) && r.segment > 0 ? { segment: r.segment } : {}), status: r.status,
@@ -113,6 +117,7 @@ export function readLedgerRecord(value: unknown): WorkerLedgerRecord | null {
     processes: readProcesses(r.processes),
     ...(owner ? { owner } : {}),
     ...(startedBy ? { startedBy } : {}),
+    ...(wait ? { wait } : {}),
     createdAt: time(r.createdAt) ?? 0, runStartedAt: time(r.runStartedAt), endedAt: time(r.endedAt),
     ...(r.interruptedBy === "quit" || r.interruptedBy === "restart" || r.interruptedBy === "crash" ? { interruptedBy: r.interruptedBy } : {}),
     ...(r.recovery === "required" ? { recovery: "required" as const } : {}),
@@ -131,7 +136,7 @@ export function trimRecords<T extends WorkerLedgerRecord>(records: readonly T[],
   return records.filter((r) => {
     if (excess <= 0) return true;
     const forgettable = r.status !== "running" && r.report.state !== "pending" && r.report.state !== "dispatching" && r.report.state !== "delivered"
-      && !r.cleanup && !r.recovery && !live(r.id);
+      && !r.cleanup && !r.recovery && !r.wait && !live(r.id);
     if (forgettable) excess -= 1;
     return !forgettable;
   });

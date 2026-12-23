@@ -149,6 +149,7 @@ function routines(heads: Head[], settings: Record<string, unknown> = {}, { creat
     readOnly: false, problem: null, shuttingDown: false, notice() {}, add() {},
     deliverTo(engine: string) { delivered.push(engine); return { id: "t", messageId: "m" }; },
     group: { prepareDelivery: (engine: string) => () => { woken.push(engine); } },
+    waitingWorkers: () => [],
   } as unknown as RoutinesHost;
   const ctx = ctxWith({
     options: { emit() {}, ledger: { record() {}, forget() {} } }, engine: created, members: heads, id: "B", log() {},

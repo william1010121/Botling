@@ -20,7 +20,7 @@ export const CLAUDE_APP_SERVER = "botling";
 export const CLAUDE_APP_TOOLS: AppToolSpec[] = appTools("claude");
 /** The same server for the hidden native-subagent fallback (no app workers): only app_routines and app_component_usage (the head Greps its chat archive itself). */
 export const CLAUDE_ROUTINE_TOOLS: AppToolSpec[] = CLAUDE_APP_TOOLS.filter((tool) => tool.name === "app_routines" || tool.name === "app_component_usage");
-/** The same server inside a worker: only app_notify_owner (a note to the bot that started it). */
+/** The same server inside a worker: app_notify_owner (a note to the bot that started it) and app_wait. */
 export const CLAUDE_WORKER_TOOLS: AppToolSpec[] = workerAppTools("claude");
 
 /** The deny reason the coordinator reads if a native Agent/Task call still gets through (head.ts `agentGuard`). */
@@ -92,10 +92,11 @@ export function claudeWorkerEffort(options: ClaudeAdapterOptions, r: Readonly<Wo
   return claudeEffort(r.engineData.effort) ?? claudeEffort(options.subagentEffort?.()) ?? base?.effort ?? null;
 }
 
-function workerSystemPrompt(options: ClaudeAdapterOptions, agentDefinition: string | null, shotCommand: string | null): string {
+function workerSystemPrompt(options: ClaudeAdapterOptions, agentDefinition: string | null, shotCommand: string | null, waits: boolean): string {
   return composeClaudeWorker({
     rules: options.rules?.(),
     shotCommand,
+    waits,
     coordinatorName: options.coordinatorName?.() ?? null,
     workingFolder: options.cwd(),
     agentDefinition,
@@ -112,13 +113,14 @@ export function claudeWorkerLaunch(options: ClaudeAdapterOptions, r: Readonly<Wo
   // designated it (`artifact: true`, a haiku worker: `prepare`). The tool leaves `--allowedTools` and, in headArguments, is disallowed.
   // Checked again here (the model may have changed since the handoff): only a haiku worker keeps it.
   const artifact = base.engineLayer === true && r.engineData.artifact === true && isHaikuModel(claudeWorkerModel(options, r, base));
+  const workerTools = options.workerTools?.() ?? CLAUDE_WORKER_TOOLS;
   const config: HeadConfig = {
     ...base, ...(base.engineLayer ? { keepArtifact: artifact, allowedTools: artifact ? [...base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL), ARTIFACT_TOOL] : base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL) } : {}), cwd: options.cwd(), sessionId, resume: r.engineData.sessionStarted === true, forkSession: false, persistSession: true,
     model: claudeWorkerModel(options, r, base), effort: claudeWorkerEffort(options, r, base),
-    appMcp: { server: CLAUDE_APP_SERVER, tools: [...(options.workerTools?.() ?? CLAUDE_WORKER_TOOLS), ...tabMcpTools(r.startedBy ? [] : options.tabTools?.(), true)] },
+    appMcp: { server: CLAUDE_APP_SERVER, tools: [...workerTools, ...tabMcpTools(r.startedBy ? [] : options.tabTools?.(), true)] },
     agentGuard: CLAUDE_WORKER_GUARD,
     ...(siteToolsFolder ? { siteToolsGuard: { folder: siteToolsFolder } } : {}),
-    systemPrompt: workerSystemPrompt(options, def?.prompt ?? null, r.engineData.pluginStarted === true && (!def?.tools || def.tools.includes("Bash")) ? options.shotCommand?.() ?? null : null),
+    systemPrompt: workerSystemPrompt(options, def?.prompt ?? null, r.engineData.pluginStarted === true && (!def?.tools || def.tools.includes("Bash")) ? options.shotCommand?.() ?? null : null, !r.startedBy && workerTools.some((tool) => tool.name === "app_wait")),
     // Monitor is off for workers (2026-11-18, the user): a `tail -f` Monitor never exits, so the run sat at "Monitor running". Also under a definition's own tools list.
     disallowedTools: [...new Set([...(base.disallowedTools ?? []), "SendMessage", "TaskStop", "Monitor"])],
     ...(def?.tools ? { tools: def.tools } : {}),

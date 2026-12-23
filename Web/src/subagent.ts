@@ -150,10 +150,11 @@ export function fillSubagentBar(bar: HTMLElement, header: SubagentHeaderView): v
     : tier === "default" || tier === "flex" ? t("subagent.fastOff")
     : tier === "ultrafast" ? "Ultrafast" : t("subagent.fastUnknown");
   const waiting = status === "running" ? header.waitingOn ?? null : null;
+  const parked = status !== "running" ? header.wait ?? null : null;
   // An interrupted worker run with a saved conversation can be resumed, so it is not "watch only".
   const resumeRun = status !== "running" && typeof header.resumeRun === "number" ? header.resumeRun : null;
   meta.textContent = [header.host ? `Host: ${header.host}` : null, header.model, worker ? null : type, t("subagent.effort", { effort }), engine === "codex" ? fast : null,
-    waiting ? null : statusWord(status), resumeRun === null ? t("subagent.watchOnly") : null].filter(Boolean).join(" · ");
+    waiting || parked ? null : statusWord(status), resumeRun === null ? t("subagent.watchOnly") : null].filter(Boolean).join(" · ");
   meta.title = t("subagent.runtimeHelp") + (engine === "codex" && tier ? ` (${tier})` : "");
   bar.append(back, separator, name, badge);
   // R16: a worker on a satellite: where it runs, after the engine badge.
@@ -161,6 +162,17 @@ export function fillSubagentBar(bar: HTMLElement, header: SubagentHeaderView): v
   if (satellite) bar.append(satelliteHostBadge(satellite));
   bar.append(meta);
   if (resumeRun !== null) bar.append(iconButton("play", t("subagent.resume"), () => post({ type: "resumeWorker", id: header.id, run: resumeRun }), "resume-worker"));
+  if (parked) {
+    const clock = (at: number) => new Date(at).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const line = document.createElement("span");
+    line.className = "waiting-on";
+    line.setAttribute("role", "status");
+    line.textContent = [t("subagent.parked", { label: parked.label }),
+      parked.broken ? t("subagent.parkedBroken") : parked.lastCheck === null ? t("subagent.parkedUnchecked") : t("subagent.parkedChecked", { at: clock(parked.lastCheck) }),
+      t("subagent.parkedUntil", { at: clock(parked.until) })].join(" · ");
+    line.title = line.textContent;
+    bar.append(line, iconButton("stop", t("subagent.stopWait"), () => post({ type: "stopWorkerWait", id: header.id }), "resume-worker"));
+  }
   if (satellite?.state === "offline" && status === "running") {
     // R16: its satellite is not linked now. A line is added; nothing shown is cleared (CS-14): the steps so far stay,
     // and the ones it takes meanwhile show once the link is back (they wait in its satellite's stream).

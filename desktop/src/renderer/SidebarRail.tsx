@@ -62,6 +62,7 @@ export interface SidebarRailProps {
   onMenu: (bot: BotView, x: number, y: number) => void;
   onOpenSubagent: (botId: string, row: Pick<SubagentRowView, "id" | "subBot">) => void;
   onSettleSubagent: (botId: string, row: SubagentRowView, settled: boolean) => void;
+  onStopSubagent: (botId: string, row: SubagentRowView) => void;
   /** After a plugin install is asked of the maintainer, and "show the main bot" of the plugins popover. */
   onAsked: () => void;
   onShowMain: () => void;
@@ -93,7 +94,7 @@ export function RailSlot({ value }: { value: SidebarRailProps }) {
 
 function Column(props: SidebarRailProps) {
   const { client, view, web, now, collapsed, pinned, idle, chatBotId, bot, watching, query, setQuery, search, makingBot, setMakingBot, creating, viewedWorkers, settingsOpen } = props;
-  const { onOpenSettings, onCreateBot, onSelectBot, onAddProject, onToggleRail, onTogglePin, onSetIdle, onMenu, onOpenSubagent, onSettleSubagent } = props;
+  const { onOpenSettings, onCreateBot, onSelectBot, onAddProject, onToggleRail, onTogglePin, onSetIdle, onMenu, onOpenSubagent, onSettleSubagent, onStopSubagent } = props;
   const trace = props.switchTrace;
   useEffect(() => {
     if (!trace || !chatBotId || watching) return;
@@ -158,6 +159,7 @@ function Column(props: SidebarRailProps) {
               const workerActions: RailWorkerActions = {
                 onOpen: onOpenSubagent,
                 onSettle: (ownerId, workerRow) => onSettleSubagent(ownerId, workerRow, true),
+                onStopWait: onStopSubagent,
                 onAll: (key) => setRailAll((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next; }),
                 onToggleJob: (key) => setOpenJobs(toggleOpenJob(key)),
               };

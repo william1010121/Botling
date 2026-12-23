@@ -25,7 +25,8 @@ const ended = (row: Timed) => row.endedAt ?? row.startedAt;
 export function sectionedWorkers<T extends Timed>(rows: T[], now: number): { running: T[]; today: T[]; earlier: T[] } {
   const midnight = startOfDay(now), cutoff = now - EARLIER_DAYS * DAY_MS;
   const running = rows.filter((row) => row.status === "running").sort((a, b) => b.startedAt - a.startedAt);
-  const done = rows.filter((row) => row.status !== "running").sort((a, b) => ended(b) - ended(a));
+  // A waiting one (app_wait) is neither: its run ended, its work is not done.
+  const done = rows.filter((row) => row.status !== "running" && !row.wait).sort((a, b) => ended(b) - ended(a));
   return {
     running,
     today: done.filter((row) => ended(row) >= midnight),

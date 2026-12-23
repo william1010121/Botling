@@ -450,6 +450,12 @@ export class CodexSessionTurns {
     return { result, out: [...this.take(), ...this.pendingChanged()] };
   }
 
+  /** Ends a waiting worker's wait (workers.ts `stopWorker`): its held report goes out. */
+  async endWorkerWait(task: string, waitNote?: string): Promise<{ ended: boolean; out: CodexOutput[] }> {
+    const ended = !this.stopped && await this.core.stopWorker(task, waitNote);
+    return { ended, out: [...this.take(), ...this.pendingChanged()] };
+  }
+
   pendingChanged(): CodexOutput[] {
     const pending = this.hasManagedWork;
     if (pending === this.pending) return [];
@@ -498,6 +504,8 @@ export class CodexSessionTurns {
         this.toolReplies.set(cacheKey, { intent, response });
         return [{ kind: "write", value: response }];
       }
+      const wait = this.config.workerWait;
+      if (tool === "app_wait" && wait) return replay() ?? awaitWorkerTool(() => wait(args));
       if (tool && isBotTool(tool) && codexWorkerTools(this.config.extraTools).some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
       return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
     }
@@ -519,6 +527,12 @@ export class CodexSessionTurns {
     if (tool && tool !== LIST_MODELS_TOOL && tool !== WORKER_DEFAULT_TOOL && isBotTool(tool)) {
       // The bot tools (the user's browser pane, the Note): the coordinator's or a worker's call, answered by the bot.
       return [{ kind: "browser", rpcId, tool, args, ...(params.threadId !== this.threadId ? { worker: true } : {}) }];
+    }
+    if (tool === "app_wait") {
+      const requester = params.threadId !== this.threadId ? this.threads.requester(params.threadId) : null;
+      if (!requester) return [{ kind: "write", value: reply({ error: "Only an app-managed worker can use app_wait." }, false) }];
+      // Codex asks nobody about a dynamic tool: the app asks, unless this thread runs unsandboxed and unasked anyway.
+      return replay() ?? awaitWorkerTool(async () => ({ ...await this.core.registerWait(requester.id, args, { ask: this.config.bypassPermissions !== true }) }));
     }
     if (tool === "app_notify_owner") {
       // A worker's note to its owner (never the coordinator's tool): its run goes on.

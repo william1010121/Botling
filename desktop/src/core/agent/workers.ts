@@ -85,8 +85,11 @@ export interface WorkerHost {
   listWorkers(): WorkerInfo[];
   /** A follow-up: steers a running worker where the engine can, else starts its next run on an idle one. */
   sendToWorker(id: string, text: string): WorkerSendResult | Promise<WorkerSendResult>;
-  /** Stops one worker; false when there is no such worker or it is not at work. No report is made. */
-  stopWorker(id: string): Promise<boolean>;
+  /**
+   * Stops one worker; false when there is no such worker or it is not at work. No report is made. A worker waiting on a
+   * job (app_wait) has its wait ended instead, and its report goes to its owner; `waitNote` does only that.
+   */
+  stopWorker(id: string, waitNote?: string): Promise<boolean>;
   /** Stop a managed task and confirm its cleanup, including on retry. */
   cancelManaged?(id: string): Promise<boolean>;
   /**
