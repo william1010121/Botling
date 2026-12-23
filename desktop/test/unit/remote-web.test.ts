@@ -2275,11 +2275,11 @@ describe("remote v1 page: the phone's screens", () => {
     conn.stop();
   });
 
-  /** The sheet open on `q1` with words typed in it; `answered` then makes the chat show the question taken. */
+  /** `q1`'s card with words typed in its own-words field; `answered` then makes the chat show the question taken. */
   async function typed(words: string) {
     let lines = chat.lines;
     const page = await opened(2, [], () => null, { auto: () => (op) => op === "chat.read" ? { ok: true, result: { ...chat, lines } } : op === "bots.list" ? defaultAuto(op) : null });
-    const field = page.root.querySelector<HTMLInputElement>(".sheet-other")!;
+    const field = page.root.querySelector<HTMLInputElement>(".other-input")!;
     field.value = words;
     field.dispatchEvent(new Event("input"));
     const answered = async () => {
@@ -2290,8 +2290,9 @@ describe("remote v1 page: the phone's screens", () => {
     const composer = () => page.root.querySelector<HTMLTextAreaElement>(".composer-input")!.value;
     return { ...page, answered, composer };
   }
+  const send = (root: HTMLElement) => root.querySelector<HTMLButtonElement>(".lines .ic .answer")!;
 
-  it("puts words typed in the sheet into the draft, once, when the question is answered elsewhere", async () => {
+  it("puts words typed on a card into the draft, once, when the question is answered elsewhere", async () => {
     const { root, store, host, answered, composer } = await typed("Neither of them");
     await answered();
     expect([composer(), store.draft("H1", "B1")]).toEqual(["Neither of them", "Neither of them"]);
@@ -2304,7 +2305,7 @@ describe("remote v1 page: the phone's screens", () => {
   it("hands back nothing for words the host took, and hands back refused ones", async () => {
     for (const [result, draft] of [[{ state: "done" }, ""], [{ state: "failed", error: { code: "already_answered", message: "This question was already answered." } }, "My own way"]] as const) {
       const { root, host, answered, composer } = await typed("My own way");
-      root.querySelector<HTMLButtonElement>(".sheet-send")!.click();
+      send(root).click();
       await flush();
       const [sent] = host().ops("chat.answer");
       // The chat shows it over before the call is answered: nothing is handed back yet.
@@ -2342,52 +2343,77 @@ describe("remote v1 page: the phone's screens", () => {
   it("offers neither stop nor own words to a host that does not announce them", async () => {
     const { root } = await opened(1);
     expect(stopButton(root).hidden).toBe(true);
-    expect(root.querySelector<HTMLElement>(".sheet")!.hidden).toBe(false);
-    expect(root.querySelector<HTMLElement>(".sheet-field")!.hidden).toBe(true);
+    expect(root.querySelectorAll(".lines .choice").length).toBe(2);
+    expect(root.querySelector(".other-input")).toBeNull();
   });
 
-  it("answers from the sheet: a pick sends nothing until Send; words go as the question's answer", async () => {
+  it("answers on the card: a pick sends nothing until Send; words take the pick's place and go as the question's answer", async () => {
     const { root, host } = await opened(2, chat.lines, () => null);
-    const send = () => root.querySelector<HTMLButtonElement>(".sheet-send")!;
-    const field = root.querySelector<HTMLInputElement>(".sheet-other")!;
-    root.querySelectorAll<HTMLButtonElement>(".sheet .choice")[1]!.click();
+    expect(root.querySelector(".sheet")).toBeNull();
+    expect(send(root).disabled).toBe(true);
+    root.querySelectorAll<HTMLButtonElement>(".lines .choice")[1]!.click();
     expect(host().ops("chat.choose")).toHaveLength(0);
+    const field = root.querySelector<HTMLInputElement>(".other-input")!;
     field.value = "Neither";
     field.dispatchEvent(new Event("input"));
-    expect(root.querySelector(".sheet .choice.picked")).toBeNull();
-    expect(root.querySelector(".sheet-other")).toBe(field);
-    send().click();
+    expect(root.querySelector(".lines .choice.picked")).toBeNull();
+    // Changed in place: the field being typed in is the same element.
+    expect(root.querySelector(".other-input")).toBe(field);
+    // A pick empties it again.
+    root.querySelector<HTMLButtonElement>(".lines .choice")!.click();
+    expect([field.value, root.querySelector(".other-input") === field]).toEqual(["", true]);
+    field.value = "Neither";
+    field.dispatchEvent(new Event("input"));
+    send(root).click();
     await flush();
     expect(host().ops("chat.answer").map((item) => [item.args.messageId, item.args.text])).toEqual([["q1", "Neither"]]);
     expect(host().ops("chat.choose")).toHaveLength(0);
   });
 
-  it("goes through a group one question at a time and sends a pick and own words together", async () => {
+  it("does not send on the Enter that ends an IME composition", async () => {
+    const { root, host } = await opened(2, chat.lines, () => null);
+    const field = root.querySelector<HTMLInputElement>(".other-input")!;
+    field.dispatchEvent(new Event("compositionstart"));
+    field.value = "zhu";
+    field.dispatchEvent(new Event("input"));
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true }));
+    await flush();
+    expect(host().ops("chat.answer")).toHaveLength(0);
+    field.value = "注";
+    field.dispatchEvent(new Event("compositionend"));
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await flush();
+    expect(host().ops("chat.answer").map((item) => item.args.text)).toEqual(["注"]);
+  });
+
+  it("sends a group's picks and own words together, once every question has one", async () => {
     const options = [{ label: "Red", detail: null, recommended: false }];
     const group = { id: "g1", role: "bot", text: "Two", time: "", state: "done", cut: false, answerable: true, questions: [{ question: "Colour?", options }, { question: "Size?", options }] };
     const { root, host } = await opened(2, [group], () => null);
-    root.querySelector<HTMLButtonElement>(".sheet .choice")!.click();
-    expect(root.querySelector(".sheet-q")!.textContent).toBe("Size?");
-    const field = root.querySelector<HTMLInputElement>(".sheet-other")!;
+    expect(root.querySelectorAll(".other-input")).toHaveLength(2);
+    root.querySelector<HTMLButtonElement>(".lines .choice")!.click();
+    expect(send(root).disabled).toBe(true);
+    const field = root.querySelectorAll<HTMLInputElement>(".other-input")[1]!;
     field.value = "XXL";
     field.dispatchEvent(new Event("input"));
-    root.querySelector<HTMLButtonElement>(".sheet-send")!.click();
+    send(root).click();
     await flush();
     expect(host().ops("chat.answer").map((item) => item.args.picks)).toEqual([[0, { other: "XXL" }]]);
   });
 
-  it("collapses to a pill that opens it again, and has no sheet for an approval", async () => {
-    const { root } = await opened(2, chat.lines, () => null);
-    const sheet = () => root.querySelector<HTMLElement>(".sheet")!;
-    root.querySelector<HTMLButtonElement>(".sheet-collapse")!.click();
-    expect(sheet().hidden).toBe(true);
-    root.querySelector<HTMLButtonElement>(".top .pill.wait")!.click();
-    expect(sheet().hidden).toBe(false);
-    document.body.replaceChildren();
-    const approval = { id: "a1", role: "bot", text: "Run?", time: "", state: "done", cut: false, elsewhere: true };
-    const other = await opened(2, [approval], () => null);
-    expect(other.root.querySelector<HTMLElement>(".sheet")!.hidden).toBe(true);
-    expect(other.root.querySelector("[data-line='a1'] .elsewhere")).not.toBeNull();
+  it("counts the current open questions on the head's pill and steps through exactly those", async () => {
+    const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const question = (id: string, minutes: number) => ({ ...chat.lines[0]!, id, time: at(minutes) });
+    // `old` was asked before the user wrote again: earlier, on its card but not counted.
+    const lines = [question("old", 50), { id: "u1", role: "user", text: "hm", time: at(40), state: "done", cut: false }, question("q1", 30), question("q2", 20)];
+    const { root } = await opened(2, lines, () => null);
+    const pill = () => root.querySelector<HTMLButtonElement>(".top .pill.wait")!;
+    expect(pill().textContent).toBe("2");
+    const flashed = () => [...root.querySelectorAll<HTMLElement>(".line.flash")].map((el) => el.dataset.line);
+    const seen: Array<Array<string | undefined>> = [];
+    for (let i = 0; i < 3; i++) { pill().click(); seen.push(flashed()); }
+    expect(seen).toEqual([["q1"], ["q2"], ["q1"]]);
+    expect(root.querySelectorAll("[data-line='old'] .choice")).toHaveLength(2);
   });
 
   it("closes the chat on the system's back, and takes its history entry off on its own back", async () => {

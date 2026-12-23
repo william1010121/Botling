@@ -118,7 +118,7 @@ describe("remote v1 page: kept content", () => {
     expect(root.querySelector(".lines")!.textContent).toContain("half a rep");
     expect(root.querySelector(".strip.kept")).not.toBeNull();
     expect(app.chat!.running).toBeNull();
-    expect(root.querySelector<HTMLElement>(".sheet")!.hidden).toBe(true);
+    expect(root.querySelector(".other-input:not([disabled])")).toBeNull();
     expect([...root.querySelectorAll<HTMLButtonElement>(".lines .choice")].map((button) => button.disabled)).toEqual([true, true]);
     await app.choose(app.chat!.lines[0]!, 0);
     await app.stop();
@@ -353,7 +353,7 @@ describe("remote v1 page: deleting what was kept", () => {
     app.openChat("B1");
     await flush();
     expect(app.hosts.get("H1")!.state).toBe("live");
-    expect(root.querySelector<HTMLElement>(".sheet")!.hidden).toBe(true);
+    expect(root.querySelector(".other-input:not([disabled])")).toBeNull();
     await app.choose(app.chat!.lines[0]!, 0);
     expect(conn().sent.map((item) => item.op).filter((op) => op !== "bots.list" && op !== "chat.read")).toEqual([]);
   });
@@ -556,12 +556,11 @@ describe("remote v1 page: its own files kept (sw.js)", () => {
     app.openChat("B1");
     await flush();
     expect(app.unsaved).toBe(false);
-    const other = root.querySelector<HTMLInputElement>(".sheet-other")!;
+    const other = root.querySelector<HTMLInputElement>(".other-input")!;
     other.value = "neither";
     other.dispatchEvent(new Event("input"));
     expect(app.unsaved).toBe(true);
-    // Still held with the sheet closed and the chat left.
-    root.querySelector<HTMLElement>(".sheet-collapse")!.click();
+    // Still held with the chat left.
     app.openChat("B2");
     await flush();
     expect(app.unsaved).toBe(true);
