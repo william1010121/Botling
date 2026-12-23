@@ -62,7 +62,9 @@ import { rowTime } from "./list";
 import type { OfflineCache, Stored } from "./offline";
 import type { RemoteApproval } from "../../src/remote/wire";
 import { approvalNotShown, approvalView, visible } from "./approval";
-import type { PageStore, Unconfirmed } from "./store";
+import type { PageStore, Prefs, Unconfirmed } from "./store";
+import { applyLook, GEAR, SETTINGS_WORDS, SettingsPage } from "./settings";
+import type { UpdateResult } from "./update";
 import { WorkPill, type Work } from "./work";
 
 // The host's views (copies of desktop/src/remote/wire.ts's, kept here so the page bundles nothing of the desktop app).
@@ -128,6 +130,9 @@ export interface AppDeps {
   standalone?: boolean;
   /** Tests: the PDF drawer. */
   loadPdf?: ChatFilesDeps["loadPdf"];
+  /** This page's version, and the check for a newer one (update.ts). */
+  version?: string;
+  checkUpdate?: () => Promise<UpdateResult>;
 }
 
 /** What the page reads of `window.visualViewport`. */
@@ -384,6 +389,9 @@ export class RemoteApp {
   private stepped: string | null = null;
   private readonly history: ChatHistory;
   private readonly files: ChatFiles;
+  private readonly settings: SettingsPage;
+  /** The look chosen on the settings page (kept here too, so it holds when the browser keeps nothing). */
+  private look: Prefs;
   private readonly pictures: Pictures;
   private readonly tray: Tray;
   /** Times a message's pictures were uploaded again because the host no longer had them. */
@@ -393,7 +401,7 @@ export class RemoteApp {
     app: HTMLElement; header: HTMLElement; side: HTMLElement; main: HTMLElement;
     pair: HTMLElement; notice: HTMLElement; unconfirmed: HTMLElement; empty: HTMLElement;
     pane: HTMLElement; pick: HTMLElement; lines: HTMLElement; composerBox: HTMLElement; jump: HTMLButtonElement;
-    menu: HTMLElement; menuHosts: HTMLElement; menuPair: HTMLElement; dim: HTMLElement;
+    menu: HTMLElement; menuHosts: HTMLElement; menuPair: HTMLElement; menuFoot: HTMLElement; dim: HTMLElement;
   };
 
   constructor(private readonly root: HTMLElement, private readonly deps: AppDeps) {
@@ -443,8 +451,9 @@ export class RemoteApp {
     const side = h("nav", { class: "side", "aria-label": T.bots });
     const menuHosts = h("div", { class: "menu-hosts" });
     const menuPair = h("div", { class: "menu-pair" });
+    const menuFoot = h("div", { class: "menu-foot" });
     // The host menu and its dimmer stay outside the header (redrawn on every update), so the paste field in it keeps its focus.
-    const menu = h("div", { class: "host-menu", role: "menu", "aria-label": T.hosts }, menuHosts, menuPair);
+    const menu = h("div", { class: "host-menu", role: "menu", "aria-label": T.hosts }, menuHosts, menuPair, menuFoot);
     const dim = h("div", { class: "menu-dim", onclick: () => { this.menuOpen = false; this.adding = false; this.render(); } });
     this.history = new ChatHistory(deps.nav ?? null, () => this.closeChat());
     this.files = new ChatFiles({
@@ -455,16 +464,35 @@ export class RemoteApp {
       history: this.history,
       loadPdf: deps.loadPdf,
     });
-    const app = h("div", { class: "app" }, header, side, main, dim, menu, this.files.el);
+    this.settings = new SettingsPage({
+      history: this.history,
+      hosts: () => [...this.hosts.values()].map((host) => ({ id: host.pairing.hostId, name: host.pairing.hostName, state: host.shown, words: T[host.shown], expiresAt: host.pairing.expiresAt })),
+      prefs: () => this.look,
+      setPrefs: (prefs) => this.setLook(prefs),
+      remove: (hostId) => this.askRemoveHost(hostId),
+      adding: () => this.adding,
+      toggleAdd: () => { this.adding = !this.adding; this.render(); },
+      chats: { size: () => this.deps.offline?.size() ?? Promise.resolve(0), clear: () => this.clearKept() },
+      confirm: (text) => (this.deps.confirm ?? ((words: string) => window.confirm(words)))(text),
+      version: deps.version ?? "",
+      ...(deps.checkUpdate ? { checkUpdate: deps.checkUpdate } : {}),
+      changed: () => this.render(),
+    });
+    const app = h("div", { class: "app" }, header, side, main, dim, menu, this.settings.el, this.files.el);
     main.addEventListener("scroll", () => this.syncJump(), { passive: true });
     if (deps.standalone) {
-      edgeSwipe(app, main, () => this.botId !== null && !this.wide() && !this.files.open, () => this.closeChat());
+      edgeSwipe(app, main, () => this.botId !== null && !this.wide() && !this.files.open && !this.settings.open, () => this.closeChat());
+      edgeSwipe(this.settings.el, this.settings.el, () => this.settings.open, () => this.settings.back());
       edgeSwipe(this.files.el, this.files.el, () => this.files.open, () => this.files.close());
     }
-    this.el = { strip, app, header, side, main, pair, notice, unconfirmed, empty, pane, pick, lines, composerBox, jump, menu, menuHosts, menuPair, dim };
+    this.el = { strip, app, header, side, main, pair, notice, unconfirmed, empty, pane, pick, lines, composerBox, jump, menu, menuHosts, menuPair, menuFoot, dim };
     // A chart that grows once loaded (its own height) pushes the chat's end down: a chat that was at its end stays there,
     // as for a new line (not under a finger; iOS has no scroll anchoring to do it).
-    this.cards = new RenderCards(() => main, (resize) => this.keepEnd(resize));
+    this.cards = new RenderCards(() => main, (resize) => this.keepEnd(resize), () => this.look.theme);
+    this.look = deps.store.prefs();
+    applyLook(this.look, root.ownerDocument);
+    // "System": the page follows the phone when it turns dark or light.
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") window.matchMedia("(prefers-color-scheme: light)").addEventListener?.("change", () => applyLook(this.look, root.ownerDocument));
     root.replaceChildren(app);
     // A second computer: the bot list sits left of the chat (and moves when the window crosses 900 px).
     if (typeof window !== "undefined" && typeof window.matchMedia === "function") window.matchMedia(WIDE).addEventListener?.("change", () => this.render());
@@ -521,6 +549,38 @@ export class RemoteApp {
   private nearBottom(): boolean {
     const main = this.el.main;
     return main.scrollHeight - main.scrollTop - main.clientHeight < NEAR_BOTTOM;
+  }
+
+  /** A choice made on the settings page: kept, and on screen at once. */
+  private setLook(prefs: Prefs): void {
+    const old = this.look;
+    this.look = prefs;
+    this.deps.store.setPrefs(prefs);
+    // Words of another size move the chat: one at its end stays there.
+    this.keepEnd(() => {
+      applyLook(prefs, this.el.app.ownerDocument);
+      if (this.composer) this.fit(this.composer.el);
+    });
+    if (old.theme !== prefs.theme) this.cards.retheme();
+    this.render();
+  }
+
+  /** The kept bot lists and chats go, from the browser and from what is on screen from it; what a host has said stays. */
+  private async clearKept(): Promise<void> {
+    await this.deps.offline?.clear();
+    for (const key of this.stored) {
+      this.chats.delete(key);
+      this.readAt.delete(key);
+      if (key === `${this.hostId}/${this.botId}`) this.chat = null;
+    }
+    this.stored.clear();
+    for (const [hostId, host] of this.hosts) {
+      if (!host.stored) continue;
+      host.bots = []; host.waiting = []; host.loaded = host.stored = false;
+      delete host.listAt;
+      this.entries.delete(hostId);
+    }
+    this.render();
   }
 
   private addHost(pairing: Pairing): void {
@@ -692,7 +752,7 @@ export class RemoteApp {
    */
   private syncRead(): void {
     const host = this.current, botId = this.botId;
-    if (!host || !botId || host.state !== "live" || !host.conn.reads || host.stored || !this.visible() || this.files.open) return;
+    if (!host || !botId || host.state !== "live" || !host.conn.reads || host.stored || !this.visible() || this.files.open || this.settings.open) return;
     const key = `${host.pairing.hostId}/${botId}`;
     const newest = this.chat?.botId === botId ? this.chat.lines.at(-1)?.id : undefined;
     if (newest === undefined || this.shownChat !== key || this.stored.has(key) || !this.nearBottom()) return;
@@ -978,6 +1038,7 @@ export class RemoteApp {
 
   selectHost(hostId: string): void {
     this.menuOpen = false;
+    this.settings.dismiss();
     if (this.hostId === hostId) { this.render(); return; }
     this.hostId = hostId;
     this.history.closed();
@@ -992,6 +1053,7 @@ export class RemoteApp {
   }
 
   openChat(botId: string, focus: string | null = null, row = false): void {
+    this.settings.dismiss();
     if (this.botId === null && !this.wide()) this.listAt = this.el.main.scrollTop;
     if (this.botId !== botId) { this.shownChat = null; this.had.clear(); }
     if (!this.wide()) this.history.opened();
@@ -1709,6 +1771,8 @@ export class RemoteApp {
       this.adding = false;
       this.menuOpen = false;
       this.addHost(pairing);
+      // A chat of another computer is not this one's.
+      if (this.hostId !== pairing.hostId && this.botId !== null) { this.history.closed(); this.botId = null; this.chat = null; this.focus = null; this.shownChat = null; }
       this.hostId = pairing.hostId;
       this.notice = null;
     } catch (error) {
@@ -1746,6 +1810,7 @@ export class RemoteApp {
     if (this.notice?.hostId === hostId) this.notice = null;
     if (this.hostId === hostId) {
       this.hostId = this.hosts.keys().next().value ?? null;
+      if (this.botId !== null) this.history.closed();
       this.botId = null; this.chat = null; this.focus = null; this.shownChat = null;
     }
     this.leaveReads();
@@ -1797,6 +1862,8 @@ export class RemoteApp {
     sync(this.el.header, chatOpen && host ? this.chatHeader(host) : this.hostHeader(host));
     this.renderMenu();
     this.placeBots(host);
+    // Before the pairing card and the notice, which move into the settings page while it is open.
+    this.settings.render();
     this.renderPair();
     this.renderNotice();
     const bar = this.unconfirmedBar(host);
@@ -1854,7 +1921,9 @@ export class RemoteApp {
   /** The notice, when it is the page's or the current host's. */
   private renderNotice(): void {
     const notice = this.notice && (this.notice.hostId === null || this.notice.hostId === this.hostId) ? this.notice : null;
-    sync(this.el.notice, notice ? [h("div", { class: "notice", role: "status", onclick: () => { this.notice = null; this.render(); } }, notice.text)] : []);
+    const nodes = () => notice ? [h("div", { class: "notice", role: "status", onclick: () => { this.notice = null; this.render(); } }, notice.text)] : [];
+    sync(this.el.notice, this.settings.open ? [] : nodes());
+    sync(this.settings.notice, this.settings.open ? nodes() : []);
   }
 
   /**
@@ -1863,12 +1932,13 @@ export class RemoteApp {
    */
   private renderPair(): void {
     const { card, title, button } = this.pairCard;
-    if (!this.pairLink && this.hosts.size && !this.adding) { card.remove(); return; }
+    // On the settings page only when asked for there.
+    if (this.settings.open ? !this.adding : !this.pairLink && this.hosts.size && !this.adding) { card.remove(); return; }
     title.textContent = this.pairLink ? `${T.pairTitle}: ${this.pairLink.hostName}` : T.pairNew;
     this.pairPaste.hidden = this.pairLink !== null;
     button.disabled = this.pairBusy;
     button.textContent = this.pairBusy ? T.pairing : T.pairBtn;
-    const where = !this.pairLink && this.hosts.size && this.menuOpen ? this.el.menuPair : this.el.pair;
+    const where = this.settings.open ? this.settings.pair : !this.pairLink && this.hosts.size && this.menuOpen ? this.el.menuPair : this.el.pair;
     if (card.parentElement !== where) where.replaceChildren(card);
   }
 
@@ -1928,6 +1998,8 @@ export class RemoteApp {
       onclick: () => { this.adding = !this.adding; if (this.adding) this.menuOpen = true; this.render(); } },
     svg(ICON.add, T.addHost), h("span", {}, T.addHost)));
     sync(this.el.menuHosts, rows);
+    sync(this.el.menuFoot, [h("div", { class: "msep" }), h("button", { class: "menu-settings", role: "menuitem", onclick: () => { this.menuOpen = false; this.adding = false; this.render(); this.settings.show(); } },
+      svg(GEAR, SETTINGS_WORDS.title), h("span", {}, SETTINGS_WORDS.title))]);
   }
 
   /**

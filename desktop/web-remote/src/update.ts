@@ -2,10 +2,14 @@
 // deployed version: asked at each start and each return to the front; once a new worker has taken over, the page loads
 // again the next time it is hidden (what was typed is kept, store.ts), or at its next start at the latest.
 
+export type UpdateResult = "current" | "reloading" | "later" | "failed";
+
 /** `busy`: a reload now would lose something (a pairing under way, words not kept). */
-export function keepPageCurrent(busy: () => boolean, reload: () => void = () => location.reload()): void {
+export function keepPageCurrent(busy: () => boolean, reload: () => void = () => location.reload()): { check(): Promise<UpdateResult> } {
   const workers = navigator.serviceWorker;
-  if (!workers) return;
+  // Without a worker the relay is asked about each file at each load: loading again is the check.
+  const again = (): UpdateResult => { if (busy()) return "later"; reload(); return "reloading"; };
+  if (!workers) return { check: async () => again() };
   let controlled = workers.controller !== null;
   let stale = false;
   workers.addEventListener("controllerchange", () => {
@@ -30,4 +34,27 @@ export function keepPageCurrent(busy: () => boolean, reload: () => void = () => 
       else if (stale && !busy()) reload();
     });
   }, () => undefined);
+  return {
+    /** The settings page's "check for updates": a new version is taken and the page loaded again. */
+    async check() {
+      try {
+        const registration = await workers.getRegistration();
+        if (!registration) return again();
+        const had = workers.controller !== null;
+        await registration.update();
+        const next = registration.installing ?? registration.waiting;
+        if (next && had) {
+          await new Promise<void>((resolve) => {
+            const done = () => { if (next.state === "activated" || next.state === "redundant") resolve(); };
+            next.addEventListener("statechange", done);
+            done();
+          });
+          // A deployment half done: the worker took none of it.
+          if (next.state === "redundant") return "failed";
+          stale = true;
+        }
+      } catch { return "failed"; }
+      return stale ? again() : "current";
+    },
+  };
 }

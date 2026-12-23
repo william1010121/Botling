@@ -585,6 +585,24 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
 - Chat text, the notes for the computer and a bot's "doing" show `` `code` `` and `**bold**` (code first, one line each), built as
   text nodes and elements, never parsed as HTML; other Markdown (lists, tables, images) stays as written.
 
+## The settings page (this phone only)
+
+The host menu ends with a gear row (設定) that opens a full page over the phone's screen (on a wide window, over the chat
+area), with the round back button; the system's back and the edge swipe close one level (`web-remote/src/settings.ts`,
+`back.ts`). Nothing on it asks or tells a host anything: no new op, no new right for the device, and it works with no
+network and with no computer paired.
+
+- **Computers:** each paired one with its connection state, opening a sub page (state, pairing expiry date, removal in
+  red with the same confirmation as the menu's); adding one (the same pairing card).
+- **Appearance:** theme (System, Light, Dark) and chat text size (Small, Standard, Large: chat words and the chat's own
+  fields, never under 16 px in a field so iOS does not zoom). Both apply at once and are kept in `localStorage`
+  (`botling-remote.v1.prefs`; an unknown value is the default). `app.js` is loaded in the head, so the theme is set
+  (`data-theme` on `<html>`, both `theme-color` tags) before anything is painted; charts get the chosen theme in their
+  documents and are loaded again when it changes.
+- **This phone:** the size of the saved chats (below) and clearing them (asked first; pairings, drafts, messages not
+  sent and their pictures stay); the page's version (a hash of its files, put into `app.js` by `build.mjs`) and a check
+  for a newer one, which reloads into it (later, if that would lose words held in memory).
+
 ## Colours
 
 The page uses T3 Code's phone colours (the user's pick, 2026-12-23; github.com/pingdotgg/t3code, MIT,
@@ -594,8 +612,8 @@ user (T3 "Input"), sky for a bot at work, emerald for unread (T3 "Done"), amber 
 card's head, the row's second line and count, the pill) and for trouble (offline, unconfirmed). It
 knowingly departs from UI-02 ("copy `Web/src/tokens.css`") for this page only; the Mac app keeps its colours.
 
-The variables are the two blocks at the top of `web-remote/remote.css`; `src/render-card.ts` repeats them as the charts'
-theme variables, and `index.html`'s `theme-color` and the manifest repeat the ground (the manifest holds one colour, the
+The variables are the two blocks at the top of `web-remote/remote.css` (dark, and `data-theme="light"`);
+`src/render-card.ts` repeats them as the charts' theme variables, and `index.html`'s `theme-color` and the manifest repeat the ground (the manifest holds one colour, the
 dark one). A change goes to all of them. Body text is at least 7:1 on its surfaces; muted, faint and status text and the
 words on filled buttons and badges at least 4.5:1. Where T3's own value is below that on a surface of this page, the
 nearest passing value is used (dark `--faint` #838383 for #818181; light `--faint` #6F6F79 for #71717B), and a picked
@@ -614,7 +632,7 @@ so: a state never rests on a border alone. Bot faces and engine marks keep their
   inline styles and scripts, so the relay serves `card.html` under its own policy (`sandbox allow-scripts;
   default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; …;
   frame-ancestors 'self'`). The frame says it is ready, the page sends that frame's window the chart's document
-  (with the page's theme variables, dark and light, right after the chart's base style), and card.html writes it in, once, only
+  (with the page's theme variables right after the chart's base style: dark and light by the phone's setting, or the theme chosen on the settings page), and card.html writes it in, once, only
   from its parent. As on the desktop the chart's own script reports its height (from an opaque origin, from that
   frame only; at most 4096 px); until then the frame is the height the bot asked for (240 px when it asked none).
   A chat at its end stays at its end when a chart grows (iOS has no scroll anchoring), unless a finger is on it.
@@ -629,6 +647,7 @@ so: a state never rests on a border alone. Bot faces and engine marks keep their
 | file | covers |
 |---|---|
 | `desktop/test/unit/remote-offline.test.ts` | kept list and chat shown with no network (marked, nothing actionable), caught up by hash, never over newer content; batched writes; chart placeholder; deletion on removal and revocation, none when merely offline (the real connection too); two tabs; scope loss; bounds; corrupt, broken and missing storage; `sw.js` answers only its files with their headers, replaces a version as a whole; the build's version; reload once hidden. A real browser (IndexedDB, the worker): `web-remote/measure/measure.mjs cold` |
+| `desktop/test/unit/remote-settings.test.ts` | the settings page (jsdom): stored choices, defaults and bad values; theme and text size on the document and in chart cards; no chat field under 16 px; no computer paired; computer sub page and removal; clearing keeps pairings, drafts and unsent messages; back one level at a time; the version and update check |
 | `desktop/test/unit/remote-approval.test.ts` | what a card view holds for each shape of card, none for a cut or unknown one; `ask` on the list; a blocked call's card that never expires (counted, cleared once answered, earlier or closed not counted, never twice, which chats are read and how many); `approval.answer`: each button reaches botlingd as its own pick once, changed text, wrong button, message or bot, answered or expired, other cards, scope, revocation (also between check and dispatch), a pending one given up on restart; `chat.choose`/`chat.answer` still refuse |
 | `desktop/test/unit/remote-relay.test.ts` | page files revalidated (ETag, 304) and gzipped with their policies, `sw.js` served; the chart frame's own policy (`sandbox allow-scripts`, no fetches, framed only by the page) and the page's `frame-src 'self'`; forward, revoke, unlisted room refused, revoked token not revived after host reconnect, near-limit vs oversize frame, static files + CSP, config (`--trust-proxy` literal IPs); token only in its own room, hello first and one join, late/duplicate frames to a gone device, half-open dropped and room freed (raw socket), binary → 1003, backpressure (stalled stream), per-client limits behind a listed proxy and header ignored otherwise, `desk_offline` free of failed-join credit |
 | `desktop/test/unit/remote-gateway.test.ts` | `render.get`: only a chart a shown line of a bot in scope names (out of scope, another bot's, further back, unknown, bad id or extra arguments refused with nothing read), the largest that fits a frame given and one byte more `too_large` (escaped bytes counted), a device revoked while it was read gets nothing; the bot list's newer fields (pins and their order, the Idle group, colour held for the same shape only, Maintainer, last activity, engines, running workers' last steps; waiting questions' question and options read once per question with no follow, approvals and others not answerable here; defaults when a read fails) and the largest such list fitted to one frame; a bot list too large for one frame (90 bots × 41 workers, 200 waiting items) fitted to it with every bot kept, running workers kept before finished ones; whitelist (incl. `shell.done`, `turn.start`, `component.approve`), approvals/multi-select refused, two tabs same key → one dispatch, two keys race → one wins, same text two keys → two messages, last-moment revoke, scope, receipts across restart, pending by slot, 0600 files, paging and line cut; a relay line sent as `relay`; the bot of an action followed only after every check (not out of scope, not an approval, not revoked at the last moment), again for a pending key sent again, never for a refused or settled key |

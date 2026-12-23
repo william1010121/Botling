@@ -3,7 +3,8 @@
 // pdfview.js with pdf.worker.js and, in cmaps/ and standard_fonts/, what a PDF may not embed (the PDF preview: not kept by
 // sw.js). The relay serves these files and no others (relay/src/server.ts PAGE_FILES, PDF_DATA).
 import { build } from "esbuild";
-import { cpSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +22,16 @@ export async function buildWebRemote({ outdir }) {
   const pdfjs = dirname(require.resolve("pdfjs-dist/package.json"));
   for (const dir of ["cmaps", "standard_fonts"]) cpSync(join(pdfjs, dir), join(outdir, dir), { recursive: true });
   for (const file of ["index.html", "remote.css", "manifest.webmanifest", "card.html"]) cpSync(join(here, file), join(outdir, file));
+  stampVersion(outdir);
   writeServiceWorker(outdir);
+}
+
+/** The version the settings page shows, put into app.js: a hash of the page's own files (no date: same files, same version). */
+function stampVersion(outdir) {
+  const app = join(outdir, "app.js");
+  const hash = createHash("sha256");
+  for (const file of ["app.js", "index.html", "remote.css", "card.html", "manifest.webmanifest"]) hash.update(readFileSync(join(outdir, file)));
+  writeFileSync(app, readFileSync(app, "utf8").replaceAll("__BOTLING_PAGE_VERSION__", hash.digest("hex").slice(0, 8)));
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await buildWebRemote({ outdir: process.argv[2] ?? join(here, "..", "out", "web-remote") });
