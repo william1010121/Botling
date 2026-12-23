@@ -3068,6 +3068,19 @@ describe("remote v1 page: older lines, copy and quote", () => {
     expect(new Set(befores).size).toBe(befores.length);
   });
 
+  it("reads the charts of older lines two at a time, each naming the line after it", async () => {
+    const charted = (args: Record<string, unknown>): CallResult => ({ ok: true, result: { more: false,
+      lines: run(0, Number(String(args.before).slice(1))).map((line, i) => ({ ...line, role: "bot", renders: [{ id: `c${i}`, title: "c", height: null }] })) } });
+    const { host, top } = await opened(15, charted);
+    await top();
+    const asked = () => host().ops("render.get");
+    expect(asked()).toHaveLength(2);
+    for (let i = 0; i < asked().length; i++) { asked()[i]!.answer({ ok: true, result: { botId: "B1", id: String(asked()[i]!.args.id), html: "<style></style>" } }); await flush(); }
+    expect(asked()).toHaveLength(5);
+    expect(asked().map((sent) => sent.args.before).sort()).toEqual(["n1", "n2", "n3", "n4", "n5"]);
+    expect(asked().map((sent) => sent.args.before)).toEqual(asked().map((sent) => `n${Number(String(sent.args.id).slice(1)) + 1}`));
+  });
+
   it("asks an old agent nothing and says the older lines are on the computer", async () => {
     const { root, host, top } = await opened(500, null);
     await top();
