@@ -686,7 +686,7 @@ export class RemoteApp {
    */
   private syncRead(): void {
     const host = this.current, botId = this.botId;
-    if (!host || !botId || host.state !== "live" || !host.conn.reads || host.stored || !this.visible()) return;
+    if (!host || !botId || host.state !== "live" || !host.conn.reads || host.stored || !this.visible() || this.files.open) return;
     const key = `${host.pairing.hostId}/${botId}`;
     const newest = this.chat?.botId === botId ? this.chat.lines.at(-1)?.id : undefined;
     if (newest === undefined || this.shownChat !== key || this.stored.has(key) || !this.nearBottom()) return;
@@ -695,7 +695,7 @@ export class RemoteApp {
     if (next !== "send") return;
     this.marks.sending(key);
     queueMicrotask(() => this.render());
-    void host.conn.call("chat.markRead", { botId }).then((answer) => {
+    void host.conn.call("chat.markRead", { botId, through: newest }).then((answer) => {
       this.marks.answered(key, answer.ok, newest, this.now());
       this.render();
     });
@@ -2135,8 +2135,9 @@ export class RemoteApp {
     const grew = this.news !== news;
     this.news = news;
     if (pin) { if (first || changed || grew) scroller.scrollTop = scroller.scrollHeight; this.hadAll(); this.syncJump(); return; }
-    this.syncJump(grew);
+    // The place first: before it, content gone from above can look like the end of the chat.
     keepPlace?.();
+    this.syncJump(grew);
   }
 
   /** Holds the first line in view where it is: the answer puts the chat back after what is above it changed height. */

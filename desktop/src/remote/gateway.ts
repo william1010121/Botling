@@ -294,7 +294,7 @@ export class RemoteGateway {
         daemon: this.options.daemon,
         sees: async (botId) => (await this.visibleBots(device)).some((bot) => bot.id === botId),
         paired: () => this.options.devices.current(device.id) !== null,
-      }, args.botId as string);
+      }, args.botId as string, args.through as string);
       case "receipt": {
         const key = args.key as string;
         const k = `${device.id}:${key}`;

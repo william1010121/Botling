@@ -248,7 +248,8 @@ describe("remote v1 on a real botlingd", () => {
     expect(wire.commands.filter((command) => command === "req:chat.htmlRender").length).toBe(htmlReadsBefore + 1);
 
     // Marking the chat read is botlingd's own `chat.read`: the bot's unread count is 0 afterwards.
-    expect(await conn.call("chat.markRead", { botId: MAIN })).toEqual({ ok: true, result: { botId: MAIN } });
+    const seen = await conn.call<RemoteChat>("chat.read", { botId: MAIN });
+    expect(await conn.call("chat.markRead", { botId: MAIN, through: seen.ok && seen.result.lines.at(-1)!.id })).toEqual({ ok: true, result: { botId: MAIN } });
     expect(wire.commands.filter((command) => command === "req:chat.read")).toHaveLength(1);
     await until(async () => {
       const listed = await conn.call<{ bots: Array<{ id: string; unread: number }> }>("bots.list");

@@ -61,8 +61,8 @@ export const OpArgs = {
   /** `have`: the `h` of bots and waiting items the page holds; those still the same come back as `{ same: h }`. */
   "bots.list": z.strictObject({ have: z.array(Hash).max(600).optional() }),
   "chat.read": z.strictObject({ botId: Id, limit: z.number().int().min(1).max(MAX_READ_LINES).optional(), have: z.array(Hash).max(MAX_READ_LINES * 2).optional() }),
-  /** The chat's newest line has been seen: its unread count goes to 0 (remote/mark-read.ts). */
-  "chat.markRead": z.strictObject({ botId: Id }),
+  /** The chat's newest line (`through`) has been seen: its unread count goes to 0 (remote/mark-read.ts). */
+  "chat.markRead": z.strictObject({ botId: Id, through: Id }),
   /** One chart a line of this bot's chat names (`RemoteLine.renders`), nothing else (remote/render.ts). */
   "render.get": z.strictObject({ botId: Id, id: RenderId }),
   /** `uploads`: pictures already uploaded by this device for this bot; with them the text may be empty. */

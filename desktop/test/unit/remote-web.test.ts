@@ -2649,7 +2649,7 @@ describe("remote v1 page: where a chat opens, and marking it read", () => {
     await page.list();
     expect([page.badge(), page.marks().length]).toEqual(["3", 0]);
     await page.tapRow();
-    expect(page.marks().map((sent) => sent.args)).toEqual([{ botId: "B1" }]);
+    expect(page.marks().map((sent) => sent.args)).toEqual([{ botId: "B1", through: "e" }]);
     page.app.closeChat();
     expect(page.badge()).toBeNull();
     page.marks()[0]!.answer({ ok: true, result: {} });
@@ -2716,9 +2716,10 @@ describe("remote v1 page: where a chat opens, and marking it read", () => {
   });
 
   it("marks nothing while scrolled up, hidden, offline, or with an agent that does not take it", async () => {
-    for (const how of ["up", "hidden", "offline", "old"] as const) {
+    for (const how of ["up", "hidden", "offline", "old", "preview"] as const) {
       const page = reading(how === "hidden" ? { visible: () => false } : {}, how !== "old");
       const main = scrollBox(page.root);
+      if (how === "preview") Object.defineProperty((page.app as unknown as { files: object }).files, "open", { get: () => true });
       page.state.unread = how === "up" ? 0 : 3;
       await page.list();
       if (how === "offline") page.host().options.onState!("offline");
@@ -2741,5 +2742,32 @@ describe("remote v1 page: where a chat opens, and marking it read", () => {
       }
       document.body.replaceChildren();
     }
+  });
+
+  it("does not take a redraw that drops lines above for the end of the chat, before its place is restored", async () => {
+    const page = reading();
+    const main = scrollBox(page.root);
+    page.state.unread = 0;
+    await page.list();
+    await page.tapRow();
+    // Read further up; the next read drops the oldest line above and adds two below.
+    main.scrollTop = 500;
+    const next = [...long.lines.slice(1), say("f"), say("g")];
+    // Until the place is restored, the shorter content looks like its end.
+    Object.defineProperty(main, "scrollHeight", { configurable: true, get: () => (main.scrollTop === 500 && page.root.querySelector(".lines [data-line='g']") ? 800 : 1000) });
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const index = [...page.root.querySelectorAll(".lines [data-line]")].indexOf(this);
+      const top = index < 0 ? 0 : index * 200 - main.scrollTop;
+      return { top, bottom: top + (index < 0 ? 300 : 200), height: index < 0 ? 300 : 200 } as DOMRect;
+    };
+    try {
+      await later(5);
+      page.state.unread = 2;
+      page.state.lines = next;
+      await page.list();
+      expect(main.scrollTop).toBe(300);
+      expect(page.marks()).toHaveLength(0);
+    } finally { HTMLElement.prototype.getBoundingClientRect = rect; }
   });
 });

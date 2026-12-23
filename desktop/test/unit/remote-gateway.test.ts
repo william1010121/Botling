@@ -61,25 +61,37 @@ describe("remote v1 gateway", () => {
     expect(daemon.actions).toEqual([]);
   });
 
-  it("marks a chat read only for a bot the device sees, and never for a device revoked meanwhile", async () => {
+  it("marks a chat read only for a bot the device sees, through its newest line, and never for a device revoked meanwhile", async () => {
     const { gateway, device, daemon, devices } = setup();
-    expect(await gateway.call(device.id, "chat.markRead", { botId: "nobody" })).toMatchObject({ ok: false, error: { code: "not_found" } });
-    expect(await gateway.call(device.id, "chat.markRead", { botId: "B1", upTo: "x" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    const mark = (args: Record<string, unknown>) => gateway.call(device.id, "chat.markRead", args);
+    expect(await mark({ botId: "nobody", through: "m1" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await mark({ botId: "B1", through: "m1", upTo: "x" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    expect(await mark({ botId: "B1" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    // A line newer than what the page showed: the mark would clear it unseen.
+    expect(await mark({ botId: "B1", through: "g1" })).toMatchObject({ ok: false, error: { code: "stale" } });
     expect(daemon.marked).toEqual([]);
-    expect(await gateway.call(device.id, "chat.markRead", { botId: "B1" })).toEqual({ ok: true, result: { botId: "B1" } });
+    expect(await mark({ botId: "B1", through: "m1" })).toEqual({ ok: true, result: { botId: "B1" } });
     expect(daemon.marked).toEqual(["B1"]);
     let open = () => {};
     daemon.readGate = new Promise<void>((resolve) => { open = resolve; });
-    const late = gateway.call(device.id, "chat.markRead", { botId: "B1" });
+    const late = mark({ botId: "B1", through: "m1" });
     devices.revoke(device.id);
     open();
     expect(await late).toMatchObject({ ok: false, error: { code: "revoked" } });
     expect(daemon.marked).toEqual(["B1"]);
   });
 
+  it("marks nothing for a device revoked while the chat's lines are read", async () => {
+    const { gateway, device, daemon, devices } = setup();
+    const lines = daemon.lines.bind(daemon);
+    daemon.lines = async (botId) => { const read = await lines(botId); devices.revoke(device.id); return read; };
+    expect(await gateway.call(device.id, "chat.markRead", { botId: "B1", through: "m1" })).toMatchObject({ ok: false, error: { code: "revoked" } });
+    expect(daemon.marked).toEqual([]);
+  });
+
   it("marks nothing for a bot outside the device's scope", async () => {
     const { gateway, device, daemon } = setup({ bots: ["B1"], project: null });
-    expect(await gateway.call(device.id, "chat.markRead", { botId: "B2" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await gateway.call(device.id, "chat.markRead", { botId: "B2", through: "m1" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(daemon.marked).toEqual([]);
   });
 
