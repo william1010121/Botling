@@ -103,6 +103,18 @@ for (const scheme of ["light", "dark"]) {
     return { prevented: event.defaultPrevented, notice: document.querySelector(".notice")?.textContent };
   });
   check("desktop: a dropped text file", { ...dropped, stayed: page.url() === url });
+  const pictured = await page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 40 });
+    canvas.getContext("2d").fillRect(0, 0, 20, 40);
+    const data = new DataTransfer();
+    data.items.add(new File([await new Promise((done) => canvas.toBlob(done, "image/png"))], "dot.png", { type: "image/png" }));
+    const before = document.querySelectorAll(".composer img").length;
+    const event = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data });
+    document.querySelector(".lines").dispatchEvent(event);
+    await new Promise((done) => setTimeout(done, 1500));
+    return { prevented: event.defaultPrevented, added: document.querySelectorAll(".composer img").length - before };
+  });
+  check("desktop: a dropped picture", pictured);
   // A second window of the same browser, on the other bot; then an address naming no bot.
   const other = await context.newPage();
   await other.goto(`${origin}/`);
