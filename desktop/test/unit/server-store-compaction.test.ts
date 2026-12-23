@@ -12,10 +12,10 @@ import type { BotView } from "../../src/contract";
 import { settingsView } from "../../src/core/settings";
 import { GENESIS_HASH, type StreamId } from "../../src/protocol";
 import { appendEntries, ensureStream, LogHub, readEntries, readSnap, readStream, verifyStream, type AppendItem } from "../../src/server/log";
-import { REBASE_HANGING_SQL } from "../../src/server/log/log-store";
+import { evictEntries, REBASE_HANGING_SQL } from "../../src/server/log/log-store";
 import { Botlingd } from "../../src/server/botlingd";
 import type { BotlingdOptions } from "../../src/server/botlingd-config";
-import { pruneInBackground, PRUNED_KEY, runStartupVacuum, startBackgroundPrune, VACUUMED_KEY, type CompactionOptions, type PruneDeps, type PruneReport } from "../../src/server/store/compaction";
+import { pauseFor, pruneInBackground, PRUNED_KEY, runStartupVacuum, startBackgroundPrune, VACUUMED_KEY, type CompactionOptions, type PruneDeps, type PruneReport } from "../../src/server/store/compaction";
 import { LATEST_SCHEMA_VERSION, listBackups, migrate, MIGRATIONS, openServerStore, schemaVersion, Writer, type Db, type WriterOptions } from "../../src/server/store";
 import { openDb } from "../../src/server/store/sqlite";
 import { botlingdEnv, testRoot } from "../botlingd-harness";
@@ -198,7 +198,7 @@ describe("prune: many short commands, never one long transaction", () => {
     } finally { await writer.close(); }
     const steps = tails.map((tail, index) => tail - (index ? tails[index - 1] : 0));
     expect(Math.max(...steps)).toBeLessThanOrEqual(25);
-    expect(steps.filter((step) => step > 0).length).toBe(9); // 220 = 8 x 25 + 20
+    expect(steps.filter((step) => step > 0).length).toBeGreaterThanOrEqual(9); // 220 in steps of at most 25
     expect(readStream(db, A)!.tail).toBe(220);
     expect(verifyStream(db, A).ok).toBe(true);
   });
@@ -229,6 +229,167 @@ describe("prune: many short commands, never one long transaction", () => {
     const changed: string[] = [];
     await prune(db, { changed: (stream) => changed.push(stream) });
     expect(changed).toEqual([A]);
+  });
+});
+
+describe("prune: each command sized by time and bytes, so it never holds the event loop for long", () => {
+  /** The entries each eviction command took, and the last command times the pauses were given. */
+  async function steps(over: Partial<PruneDeps>): Promise<{ taken: number[]; rests: number[] }> {
+    const { db } = open();
+    fillBot(db, A, 520); // cut 500
+    const taken: number[] = [];
+    const rests: number[] = [];
+    const writer = new Writer(db);
+    let tail = 0;
+    try {
+      const report = await pruneInBackground({
+        ...SMALL, pause: async (ms) => { rests.push(ms!); },
+        submit: async (command) => {
+          const out = await writer.submit(command);
+          const now = readStream(db, A)!.tail;
+          if (now > tail) { taken.push(now - tail); tail = now; }
+          return out;
+        },
+        ...over,
+      });
+      expect(report.failed).toEqual([]);
+    } finally { await writer.close(); }
+    expect(tail).toBe(500);
+    expect(verifyStream(db, A).ok).toBe(true);
+    return { taken, rests };
+  }
+  /** Every command looks as if it took `ms`: the clock is read once when it starts and once after its commit. */
+  const takes = (ms: number) => { let reads = 0; let now = 0; return () => { if (reads++ % 2) now += ms; return now; }; };
+
+  it("grows while commands are quick, up to batchEntries, and shrinks to one entry while they are slow", async () => {
+    const quick = await steps({ clock: takes(1), batchEntries: 80 });
+    expect(quick.taken.slice(0, 5)).toEqual([10, 20, 40, 80, 80]);
+    const slow = await steps({ clock: takes(400) });
+    expect(slow.taken.slice(0, 4)).toEqual([10, 3, 1, 1]);
+    expect(slow.rests[0]).toBe(400); // the pause follows the command's time
+    const onTarget = await steps({ clock: takes(20) });
+    expect(new Set(onTarget.taken)).toEqual(new Set([10]));
+  });
+
+  it("stops at evictBytes of body, and a larger entry goes alone", async () => {
+    const two = await steps({ clock: takes(1), evictBytes: 9_000 }); // each entry is a little over 4 000 bytes
+    expect(Math.max(...two.taken)).toBe(2);
+    const one = await steps({ clock: takes(1), evictBytes: 1 });
+    expect(new Set(one.taken)).toEqual(new Set([1]));
+  });
+
+  it("rests three times as long as the last command, never under 50 ms nor over 500", () => {
+    expect([pauseFor(0), pauseFor(30), pauseFor(60), pauseFor(5_000)]).toEqual([50, 90, 180, 500]);
+  });
+});
+
+describe("prune: the srv: state is carried in several commands", () => {
+  const BOTS = Array.from({ length: 12 }, (_, i) => `B${i}`);
+  function fill(db: Db): void {
+    tx(db, () => {
+      for (const id of BOTS) db.prepare("INSERT INTO bots (botId) VALUES (?)").run(id);
+      ensureStream(db, SRV, "s1");
+      for (const id of BOTS) appendEntries(db, SRV, [botUpdated(id, 1)]);
+      appendEntries(db, SRV, [{ kind: "settings.updated", body: { settings: settingsView({}) } }]);
+      for (let i = 0; i < 30; i++) appendEntries(db, SRV, [botUpdated("B0", 2)]);
+    });
+  }
+  const states = (db: Db, id: string) => db.prepare("SELECT body FROM entries WHERE stream = ? AND kind = 'bot.updated' ORDER BY seq").all(SRV)
+    .map((row) => (JSON.parse(String(row.body)) as { bot: BotView }).bot).filter((bot) => bot.id === id).map((bot) => bot.unread);
+  const slowClock = () => { let now = 0; return () => (now += 400); };
+
+  it("an update that arrives between two of them wins over the old copy still to be written", async () => {
+    const { db } = open();
+    fill(db);
+    const writer = new Writer(db);
+    let arrived = false;
+    try {
+      const report = await pruneInBackground({
+        ...SMALL, clock: slowClock(), submit: (command) => writer.submit(command),
+        pause: async () => {
+          const carried = readStream(db, SRV)!.head > 43;
+          if (arrived || !carried) return;
+          arrived = true;
+          await writer.submit((tx2) => appendEntries(tx2, SRV, [botUpdated("B11", 99), { kind: "settings.updated", body: { settings: settingsView({}) } }]));
+        },
+      });
+      expect(report.failed).toEqual([]);
+    } finally { await writer.close(); }
+    expect(arrived).toBe(true);
+    expect(states(db, "B11")).toEqual([99]);
+    for (const id of BOTS.slice(1, 11)) expect(states(db, id)).toEqual([1]);
+    expect(db.prepare("SELECT count(*) AS n FROM entries WHERE stream = ? AND kind = 'settings.updated'").get(SRV)!.n).toBe(1);
+    expect(verifyStream(db, SRV).ok).toBe(true);
+  });
+
+  it("stopped between two of them: nothing is evicted, and the next run keeps every bot's latest state", async () => {
+    const { db } = open();
+    fill(db);
+    const stopped = await prune(db, { clock: slowClock(), stopped: () => readStream(db, SRV)!.head > 43 });
+    expect(stopped.report.stopped).toBe(true);
+    expect(readStream(db, SRV)!.tail).toBe(0);
+    expect(readStream(db, SRV)!.head).toBeLessThan(43 + 11);
+    const next = await prune(db);
+    expect(next.report.failed).toEqual([]);
+    expect(readStream(db, SRV)!.tail).toBeGreaterThan(0);
+    for (const id of BOTS.slice(1)) expect(states(db, id)).toEqual([1]);
+    expect(verifyStream(db, SRV).ok).toBe(true);
+  });
+
+  it("a diff below the cut leaves the stream as it is, with nothing written", async () => {
+    const { db } = open();
+    fill(db);
+    db.prepare("UPDATE entries SET okey = 'b:B0', base = 1 WHERE stream = ? AND seq = 18").run(SRV);
+    const { report } = await prune(db, { scanSpan: 5 });
+    expect(report.failed).toEqual([SRV]);
+    expect(readStream(db, SRV)).toMatchObject({ tail: 0, head: 43 });
+  });
+});
+
+describe("eviction of diff rows: the same rows are kept and rewritten as when every kept row was looked at", () => {
+  /** The query `evictEntries` used before: every hanging diff above `to`, grouped by its baseline. */
+  const EVERY_ROW = "SELECT okey, base, min(seq) AS first FROM entries WHERE stream = ? AND okey IS NOT NULL AND seq > ? AND base IS NOT NULL AND base <= ? GROUP BY okey, base";
+  const rows = (db: Db) => db.prepare("SELECT seq, base, okey, body, hash FROM entries WHERE stream = ? ORDER BY seq").all(A);
+
+  function fill(db: Db): void {
+    tx(db, () => {
+      ensureStream(db, A, "s1");
+      // Objects written often and rarely, one only early, one only late; big bodies that change a little, so diffs.
+      for (let i = 0; i < 90; i++) {
+        const id = i === 2 || i === 80 ? "rare" : i === 1 ? "early" : i > 70 && i % 5 === 0 ? "late" : `l${i % 3}`;
+        appendEntries(db, A, [line("alpha", id, i % 23 === 22 ? `new ${"y".repeat(4000 + i)}` : `${BIG}${i}`)]);
+      }
+    });
+  }
+
+  it("rewrites exactly the first hanging diff of each object, at every cut", () => {
+    const { db } = open();
+    fill(db);
+    let rewrites = 0;
+    for (let to = 1; to < 90; to++) {
+      const expected = db.prepare(EVERY_ROW).all(A, to, to).map((row) => Number(row.first)).sort((x, y) => x - y);
+      const before = new Map(rows(db).map((row) => [Number(row.seq), row.base]));
+      db.exec("BEGIN IMMEDIATE");
+      evictEntries(db, A, to);
+      const made = rows(db).filter((row) => row.base === null && before.get(Number(row.seq)) !== null).map((row) => Number(row.seq));
+      expect(made).toEqual(expected);
+      expect(verifyStream(db, A).ok).toBe(true);
+      db.exec("ROLLBACK");
+      rewrites += expected.length;
+    }
+    expect(rewrites).toBeGreaterThan(100);
+  });
+
+  it("in many small steps or in one, the kept entries read back the same", () => {
+    const { db } = open();
+    fill(db);
+    const read = () => readEntries(db, A, 61, { maxEntries: 100, maxBytes: 1e9 });
+    const before = read().entries;
+    for (let to = 1; to <= 60; to += 4) tx(db, () => evictEntries(db, A, to));
+    tx(db, () => evictEntries(db, A, 60));
+    expect(read()).toMatchObject({ entries: before });
+    expect(read().unreadable).toBeUndefined();
+    expect(verifyStream(db, A).ok).toBe(true);
   });
 });
 
@@ -727,8 +888,8 @@ describe("a v14 file upgraded to v15 (diff storage): the prune still runs and wh
   it("the rebase query uses the partial index, so a batch does not walk the stream's old rows", () => {
     const { db } = open();
     fillBot(db, A, 20);
-    const plan = db.prepare(`EXPLAIN QUERY PLAN ${REBASE_HANGING_SQL}`).all("bot:alpha", 5, 5).map((row) => String(row.detail)).join("\n");
-    expect(plan).toMatch(/entries_by_okey/);
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${REBASE_HANGING_SQL}`).all(5, "bot:alpha", 5).map((row) => String(row.detail)).join("\n");
+    expect(plan).toMatch(/COVERING INDEX entries_by_okey/); // no table row is read, so no body
   });
 });
 

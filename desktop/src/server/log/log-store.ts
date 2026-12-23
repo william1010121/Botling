@@ -568,29 +568,34 @@ export function evictEntries(db: Db, stream: string, upTo: number): number {
 }
 
 /**
- * The diffs that stay but hang on a baseline that goes (parameters: stream, to, to). `okey IS NOT NULL` is redundant
- * (every diff has an okey) and `INDEXED BY` pins the partial index `entries_by_okey`, which holds only the rows
- * written since schema 15 (the planner picks the primary key otherwise): without it the query reads every row above `to`, and the background prune (store/compaction.ts)
- * evicts a stream in many steps, each of which would walk the whole old part of the stream.
+ * For each object with a row that goes (seq <= to), its first row that stays (parameters: to, stream, to). Read from the
+ * partial index `entries_by_okey` alone (`INDEXED BY`; `okey IS NOT NULL` lets SQLite accept the pin): no table row, so
+ * no `body`, is touched. The index holds only the rows written since schema 15, and the background prune
+ * (store/compaction.ts) evicts a stream in many steps, so a query that read each kept row's `base` (stored after `body`,
+ * behind its overflow pages) took seconds per step on a big stream.
  */
 export const REBASE_HANGING_SQL =
-  "SELECT okey, base, min(seq) AS first FROM entries INDEXED BY entries_by_okey WHERE stream = ? AND okey IS NOT NULL AND seq > ? AND base IS NOT NULL AND base <= ? GROUP BY okey, base";
+  "SELECT okey, min(CASE WHEN seq > ? THEN seq END) AS first FROM entries INDEXED BY entries_by_okey WHERE stream = ? AND okey IS NOT NULL GROUP BY okey HAVING min(seq) <= ? AND first IS NOT NULL";
 
 /**
  * Before the entries up to `to` go: a diff that stays but hangs on a baseline that goes becomes a baseline itself (the
- * first kept row of each such object is rewritten whole, the rows after it hang on it). A chain that does not rebuild
- * or hash right is left as it is: readers meet it as `unreadable` and get a snap, never a wrong body.
+ * first kept row of each such object is rewritten whole, the rows after it hang on it). A diff hangs on its object's
+ * newest baseline (`appendEntries`), so only an object with a row that goes can lose one, and its first kept row tells.
+ * A chain that does not rebuild or hash right is left as it is: readers meet it as `unreadable` and get a snap, never a
+ * wrong body.
  */
 function rebaseKept(db: Db, stream: string, to: number): void {
-  const hanging = db.prepare(REBASE_HANGING_SQL).all(stream, to, to);
+  const hanging = db.prepare(REBASE_HANGING_SQL).all(to, stream, to);
   for (const item of hanging) {
     const okey = String(item.okey);
     const first = Number(item.first);
-    const state = loadChain(db, stream, okey, Number(item.base), first + 1);
+    const base = db.prepare("SELECT base FROM entries WHERE stream = ? AND seq = ?").get(stream, first)?.base;
+    if (base == null || Number(base) > to) continue; // a whole body, or its baseline stays
+    const state = loadChain(db, stream, okey, Number(base), first + 1);
     if (!state || state.seq !== first) continue; // not provable: leave it (see above)
     const body = canonicalJson(valueOf(state));
     db.prepare("UPDATE entries SET body = ?, base = NULL WHERE stream = ? AND seq = ?").run(body, stream, first);
-    db.prepare(REBASE_UPDATE_SQL).run(first, stream, okey, Number(item.base), first);
+    db.prepare(REBASE_UPDATE_SQL).run(first, stream, okey, Number(base), first);
     cacheOf(db).delete(`${stream}\u0000${okey}`);
   }
 }
