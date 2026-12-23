@@ -126,7 +126,9 @@ const cjkChar = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=
  * `**說明：**可以空著`: CommonMark does not close the `**` after the full-width `：`, because a run preceded by
  * punctuation must be followed by whitespace or punctuation to close, and Chinese has no spaces. As CJK-friendly
  * renderers do (markdown-cjk-friendly's rule 2c), a run next to punctuation also flanks when the character on its
- * other side is CJK. A run with no CJK character beside it scans exactly as markdown-it's own `scanDelims`.
+ * other side is CJK. Past that rule, so does a run whose punctuation is itself CJK or full-width, whatever is on the
+ * other side (`**狀態：**EEG`, `EEG**「重點」**`). A run with no CJK character beside it scans exactly as markdown-it's
+ * own `scanDelims`. The web-remote page's parser follows the same rule.
  */
 function cjkFriendlyEmphasis(md: MarkdownIt): void {
   const { isWhiteSpace, isMdAsciiPunct, isPunctChar } = md.utils;
@@ -143,8 +145,9 @@ function cjkFriendlyEmphasis(md: MarkdownIt): void {
       const nextWhite = isWhiteSpace(next.codePointAt(0)!);
       const lastPunct = punct(last);
       const nextPunct = punct(next);
-      const left = !nextWhite && (!nextPunct || lastWhite || lastPunct || cjkChar.test(last));
-      const right = !lastWhite && (!lastPunct || nextWhite || nextPunct || cjkChar.test(next));
+      const cjk = cjkChar.test(last) || cjkChar.test(next);
+      const left = !nextWhite && (!nextPunct || lastWhite || lastPunct || cjk);
+      const right = !lastWhite && (!lastPunct || nextWhite || nextPunct || cjk);
       result.can_open = left && (canSplitWord || !right || lastPunct);
       result.can_close = right && (canSplitWord || !left || nextPunct);
       return result;

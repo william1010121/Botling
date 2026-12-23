@@ -98,7 +98,7 @@ describe("remote page markdown: inline", () => {
     expect(words(inline(source)).innerHTML).toBe(html);
   });
 
-  it.each(["**Note:**B and foo**(bar)**", "2 ** 3 ** 4", "snake_case_name", "**心理狀態：", "**心理狀態：*", "結果：**EEG", "__甲：__B"])(
+  it.each(["**Note:**B", "foo**(bar)**", "2 ** 3 ** 4", "snake_case_name", "**心理狀態：", "結果：**EEG", "__甲：__B"])(
     "keeps %s as written", (source) => {
       expect(words(inline(source)).innerHTML).toBe(source);
     });
