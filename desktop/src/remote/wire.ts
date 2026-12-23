@@ -22,6 +22,9 @@ export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 export const MAX_UPLOADS = UPLOADS_LIMIT;
 export const MAX_CHUNK_BYTES = 96 * 1024;
 export const UPLOAD_MIMES = ["image/jpeg", "image/png"] as const;
+/** Largest file a device may read (`file.read`), and the most one piece carries (base64 of it fits one `d`). */
+export const MAX_FILE_BYTES = 100 * 1024 * 1024;
+export const MAX_FILE_CHUNK = 128 * 1024;
 /** Longest own words for one question of a group (the contract's `other`). */
 export const MAX_OTHER_CHARS = 1_000;
 
@@ -47,7 +50,10 @@ const Hash = z.string().regex(/^[A-Za-z0-9_-]{12}$/);
 /** A chart's id (html_render): 64 lowercase hex digits. */
 const RenderId = z.string().regex(HTML_RENDER_ID);
 
-export const REMOTE_OPS = ["host.info", "bots.list", "chat.read", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt", "upload.begin", "upload.chunk"] as const;
+export const REMOTE_OPS = [
+  "host.info", "bots.list", "chat.read", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
+  "upload.begin", "upload.chunk", "file.read",
+] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
 export const OpArgs = {
@@ -72,6 +78,15 @@ export const OpArgs = {
     uploadId: UploadId, offset: z.number().int().min(0).max(MAX_UPLOAD_BYTES),
     data: z.string().min(1).max(Math.ceil(MAX_CHUNK_BYTES / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/),
   }),
+  /**
+   * A piece of a file a bot's own line links (files.ts): `link` is the hash of the link as written (file-links.ts),
+   * never a path; `length` 0 asks only what the file is. After the first piece, `version` says which file it was.
+   */
+  "file.read": z.strictObject({
+    botId: Id, messageId: Id, link: z.string().regex(/^[0-9a-f]{16}$/),
+    offset: z.number().int().min(0).max(MAX_FILE_BYTES), length: z.number().int().min(0).max(MAX_FILE_CHUNK),
+    version: z.string().regex(/^[A-Za-z0-9_-]{16}$/).optional(),
+  }).refine((args) => args.offset === 0 || args.version !== undefined),
   /** One button of an ordinary (non-approval) choice, once. */
   "chat.choose": z.strictObject({ botId: Id, messageId: Id, index: z.number().int().min(0).max(19), key: Key }),
   /**
@@ -112,7 +127,9 @@ export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revok
   /** botlingd takes no pictures (an older app). */
   | "uploads_unsupported"
   /** Too many pictures waiting, or the disk is nearly full. */
-  | "quota";
+  | "quota"
+  /** A file being read is not the one its first piece came from. */
+  | "changed";
 export interface RemoteError { code: RemoteErrorCode; message: string }
 
 /** Host → device. */
@@ -120,7 +137,7 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }
@@ -241,3 +258,5 @@ export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean;
 
 export interface HostInfo { hostId: string; hostName: string; daemon: "live" | "connecting" | "offline"; rev: number }
 export interface ActionReceipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: RemoteError }
+/** `file.read`'s answer: what the file is, and its bytes from `offset` (base64). `kind` `file`: only to be saved. */
+export interface FilePiece { name: string; kind: "pdf" | "image" | "video" | "file"; type: string; size: number; version: string; offset: number; data: string }
