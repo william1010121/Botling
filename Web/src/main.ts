@@ -584,6 +584,10 @@ class Chat {
     this.composer.setDrafts(drafts);
   }
 
+  draftToKeep(): Draft {
+    return this.composer.draftToKeep();
+  }
+
   quote(botID: string, text: string, focus: boolean): boolean {
     return this.composer.quote(botID, text, focus);
   }
@@ -712,6 +716,7 @@ declare global {
       setState(state: ChatState, trace?: SwitchTrace): void;
       /** The drafts the app kept, by chat: sent once when the page loads. */
       setDrafts(drafts: Record<string, Draft>): void;
+      draftToKeep(): Draft;
       /** A block quoted into chat `botID`'s input box (after its draft, the caret at the end); false: nothing written. */
       quote(botID: string, text: string, focus: boolean): boolean;
       /** Goes to line `id` of chat `botID` once that chat shows (a plugin's botling.openChat(botId, messageId)). */
@@ -774,6 +779,7 @@ chat.plugins.onPanels = () => drawPanel();
 window.ccb = {
   setState: (state, trace) => chat.setState(state, false, trace),
   setDrafts: (drafts) => chat.setDrafts(drafts),
+  draftToKeep: () => chat.draftToKeep(),
   quote: (botID, text, focus) => chat.quote(botID, text, focus),
   jumpTo: (botID, id) => chat.jumpTo(botID, id),
   answerWithSaved: (ack) => chat.answerWithSaved(ack),

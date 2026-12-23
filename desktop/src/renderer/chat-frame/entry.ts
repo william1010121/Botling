@@ -70,7 +70,7 @@ if (nativeChat) {
   if (Object.keys(kept).length) window.ccb.setDrafts(kept);
   window.addEventListener("pagehide", () => {
     const chat = document.documentElement.dataset.chat, view = composerView();
-    if (chat && view && !view.composing) keepDraft(store, chat, { text: view.state.doc.toString(), cursor: view.state.selection.main.head });
+    if (chat && view && !view.composing) keepDraft(store, chat, window.ccb.draftToKeep());
   });
 }
 
