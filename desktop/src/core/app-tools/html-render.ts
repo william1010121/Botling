@@ -13,7 +13,7 @@ import { DATA_BOOTSTRAP, dataFiles, dataManifest, HtmlDataArgs, type HtmlData } 
 import { htmlFile, tooLargeMessage, type HtmlWorkspace } from "./html-file";
 import { HTML_RENDER_BASE_STYLE as baseStyle } from "../../contract/html-render-style";
 import { typesetMath } from "./html-math";
-import { renderFile, writeHtmlRender } from "./html-render-store";
+import { renderFile, writeHtmlRender, type PendingCopy } from "./html-render-store";
 
 const inlineHtml = z.string().min(1).max(HTML_INPUT_LIMIT);
 const sources = { html: inlineHtml.optional(), file: z.string().min(1).max(HTML_FILE_PATH_LIMIT).optional(), data: HtmlDataArgs.optional() };
@@ -195,7 +195,7 @@ export function renderDocument(source: string | Source, workspace?: HtmlWorkspac
 }
 
 export function attachHtmlRender(directory: string, messageId: string, refs: readonly HtmlRenderRef[], input: unknown,
-  workspace?: HtmlWorkspace, options?: RenderOptions & { preview?: (code: string) => KeptPreview | undefined }): HtmlRenderRef {
+  workspace?: HtmlWorkspace, options?: RenderOptions & { preview?: (code: string) => KeptPreview | undefined; copying?: PendingCopy[] }): HtmlRenderRef {
   const args = HtmlRenderArgs.safeParse(input);
   if (!args.success) throw new Error(htmlArgsError(args.error,
     "html_render takes only requestId, title, height, preview (a code from html_preview), html (inline HTML) or file (absolute local path), exactly one, and data ([{file, name}]).",
@@ -216,12 +216,12 @@ export function attachHtmlRender(directory: string, messageId: string, refs: rea
   const data = source && dataFiles(source);
   if (previous) {
     const saved = renderFile(directory, id).read();
-    if (previous.title !== title || previous.height !== height || saved?.html !== document || JSON.stringify(saved.data) !== JSON.stringify(data)) {
+    if (previous.title !== title || previous.height !== height || saved?.html !== document) {
       throw new Error("Reuse requestId only for the same HTML attachment.");
     }
     return previous;
   }
-  writeHtmlRender(directory, id, { messageId, html: document, ...(data ? { data } : {}) });
+  writeHtmlRender(directory, id, { messageId, html: document, ...(data ? { data } : {}) }, options?.copying);
   return { id, title, ...(height === undefined ? {} : { height }) };
 }
 

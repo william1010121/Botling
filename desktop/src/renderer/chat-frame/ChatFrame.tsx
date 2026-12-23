@@ -1,5 +1,5 @@
 import { isChatDiagramId } from "../../contract/chat-diagram";
-import { HTML_PARTS_LIMIT, HTML_RENDER_ID, type HtmlSplit } from "../../contract/html-render";
+import { HTML_PARTS_LIMIT, HTML_RENDER_ID, isPassingError, type HtmlSplit } from "../../contract/html-render";
 import { forwardChatDiagram } from "./diagram-transport";
 // The reused chat page in a frame: the app page's side of it (moved out of App.tsx; the lines below are unchanged).
 import { chatAnswerCommand, sendChatAnswer } from "./card-answer";
@@ -315,14 +315,15 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
               typeof messageID !== "string" || typeof renderID !== "string" || !HTML_RENDER_ID.test(renderID) ||
               !(part === undefined || typeof part === "number" && Number.isInteger(part) && part >= 0 && part < HTML_PARTS_LIMIT)) return;
           const start = editor()?.current();
-          const reply = (html: string | null, split?: HtmlSplit) => {
+          const reply = (html: string | null, split?: HtmlSplit, retry?: boolean) => {
             const current = editor()?.current();
             if (store.getView().chat?.botId !== botID || current?.surfaceId !== start?.surfaceId ||
                 current?.documentGeneration !== start?.documentGeneration) return;
-            postToChat({ botling: "htmlRender", id, html, ...(split ? { split } : {}) });
+            postToChat({ botling: "htmlRender", id, html, ...(split ? { split } : {}), ...(retry ? { retry } : {}) });
           };
           void client.request({ type: "chat.htmlRender", botId: chat.botId, messageId: messageID, renderId: renderID, ...(part === undefined ? {} : { part }) })
-            .then(result => reply(result.html, result.split), () => reply(null));
+            .then(result => reply(result.html, result.split),
+              error => reply(null, undefined, isPassingError(error instanceof RequestFailed ? error.error.code : undefined)));
           return;
         }
         case "renderChatDiagram": {

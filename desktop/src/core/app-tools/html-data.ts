@@ -17,7 +17,7 @@ export const HtmlDataArgs = z.array(z.strictObject({
 export type HtmlData = z.infer<typeof HtmlDataArgs>;
 
 /** One data file of a page. `copy`: html_render keeps the file as it is then, instead of reading the original at each open. */
-export const HtmlDataFile = z.strictObject({ name: z.string(), file: z.string(), copy: z.literal(true).optional() });
+export const HtmlDataFile = z.object({ name: z.string(), file: z.string(), copy: z.literal(true).optional() });
 export type HtmlDataFile = z.infer<typeof HtmlDataFile>;
 
 /** The real file behind `path`, when it may be read as data now. Throws otherwise. */

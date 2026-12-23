@@ -2,6 +2,7 @@
 // They live in the running turn's memory only (no file, no chat line, no history), so they are gone with the turn or the app.
 // The same memory holds what each preview drew under a short code, which html_render takes instead of the HTML.
 import { createHash, randomBytes } from "node:crypto";
+import { statSync } from "node:fs";
 import { basename, extname, resolve } from "node:path";
 import { HTML_DRAFTS_LIMIT, HTML_RENDERS_PER_LINE, HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN, HTML_TITLE_LIMIT, type HtmlDraftView } from "../../contract/html-render";
 import type { HtmlData } from "../app-tools/html-data";
@@ -11,7 +12,7 @@ import type { KeptPreview } from "../app-tools/html-render";
 type Source = { file?: unknown; html?: unknown; data?: unknown };
 /** What a preview drew (html-preview.ts `HtmlPreviewOutput`). */
 type Shot = { document: string; contentHeight: number; pageErrors: readonly string[] };
-type Draft = HtmlDraftView & { key?: string; data?: HtmlData; document: string; started: number; done: number };
+type Draft = HtmlDraftView & { key?: string; data?: HtmlData; stamp: string; document: string; started: number; done: number };
 
 /** The tool's schema has checked it (a path, or none) by the time a preview or an attachment succeeded. */
 const fileOf = (source: Source) => source.file === undefined ? undefined : resolve(String(source.file));
@@ -20,6 +21,11 @@ const keyOf = (source: Source) => {
   const file = fileOf(source);
   return file === undefined || source.data === undefined ? file : `${file}\0${JSON.stringify(source.data)}`;
 };
+/** How the data files are now: the document only names them, so a changed file is otherwise the same draft. */
+const stampOf = (data: unknown) => (data as HtmlData | undefined ?? []).map(({ file }) => {
+  try { const { mtimeMs, size } = statSync(file); return `${mtimeMs}:${size}`; }
+  catch { return ""; }
+}).join();
 const reserved = (height: number) => Math.max(HTML_RESERVED_HEIGHT_MIN, Math.min(HTML_RESERVED_HEIGHT_MAX, Math.round(height)));
 
 export class HtmlDrafts {
@@ -65,16 +71,17 @@ export class HtmlDrafts {
     const open = this.list.filter(draft => !draft.adoptedBy);
     let draft = key !== undefined ? open.find(each => each.key === key)
       : open.find(each => each.document === document) ?? open.filter(each => each.key === undefined && each.done < started).at(-1);
-    if (draft && (draft.started > started || draft.document === document)) return false;
+    const stamp = stampOf(source.data);
+    if (draft && (draft.started > started || draft.document === document && draft.stamp === stamp)) return false;
     if (!draft) {
       if (open.length >= HTML_RENDERS_PER_LINE) this.list.splice(this.list.indexOf(open[0]!), 1);
-      draft = { id: "", slot: `p${++this.slots}`, title: "HTML", document, started, done: 0, ...(key === undefined ? {} : { key }) };
+      draft = { id: "", slot: `p${++this.slots}`, title: "HTML", document, stamp, started, done: 0, ...(key === undefined ? {} : { key }) };
       if (file !== undefined) draft.title = basename(file, extname(file)).slice(0, HTML_TITLE_LIMIT) || "HTML";
       this.list.push(draft);
     }
-    draft.id = createHash("sha256").update(JSON.stringify([messageId, "draft", draft.slot, document])).digest("hex");
+    draft.id = createHash("sha256").update(JSON.stringify([messageId, "draft", draft.slot, document, stamp])).digest("hex");
     draft.height = reserved(shot.contentHeight);
-    Object.assign(draft, { document, data: source.data as HtmlData | undefined, started, done: ++this.clock });
+    Object.assign(draft, { document, stamp, data: source.data as HtmlData | undefined, started, done: ++this.clock });
     return true;
   }
 

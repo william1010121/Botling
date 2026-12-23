@@ -1,4 +1,4 @@
-import { htmlDataTarget } from "../contract/html-render";
+import { htmlDataTarget, isPassingError } from "../contract/html-render";
 import { chatVisualDir, createChatDiagramRenderer, registerChatDiagramIpc } from "./chat-diagram";
 import { isInlineVisualUrl } from "../editor-host-wire";
 // Electron main: thin. It owns windows, sessions and protocols, checks every IPC message (who sent
@@ -622,10 +622,12 @@ async function chatFile(url: URL, request: Request): Promise<Response | null> {
   const data = htmlDataTarget(url);
   if (data) {
     const answer = await core.request({ type: "chat.htmlData", ...data });
+    // The core was busy or away: the card asks again.
+    if (!answer.ok && isPassingError(answer.error.code)) return new Response("Unavailable", { status: 503 });
     const file = answer.ok ? (answer.result as ResultOf<"chat.htmlData">).path : null;
     if (!file) return null;
     try {
-      return await previewResponse(file, request, { type: "application/octet-stream", follow: true, csp: "default-src 'none'" });
+      return await previewResponse(file, request, { type: "application/octet-stream", follow: false, csp: "default-src 'none'" });
     } catch { return null; }
   }
   // A file a message (or the input box) in this bot's chat has attached, or a picture or video a line

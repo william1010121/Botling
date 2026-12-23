@@ -51,14 +51,18 @@ import { ARCHIVE_LINE_CHARS, ARCHIVE_MAX_LINES, ARCHIVE_PATTERN_LENGTH, ARCHIVE_
 
 const text = { type: "string" };
 const run = { type: "integer", minimum: 1 };
+/** `data` of html_preview / html_render; `copy` only where a card is attached. */
+const dataSchema = (copy: boolean) => ({ type: "array", minItems: 1, maxItems: HTML_DATA_FILES_LIMIT, description: "Local files the page reads by name while it is shown.",
+  items: { type: "object", properties: { file: { ...text, description: "Absolute local path." }, name: { ...text, description: "Name in the page; default the file name." },
+    ...(copy ? { copy: { type: "boolean", description: "Keep the file as it is when the card is attached, instead of reading the original each time it opens." } } : {}) }, required: ["file"], additionalProperties: false } });
+
 const PARAMS = {
   instructions: () => text,
   requestId: () => ({ ...text, pattern: HTML_REQUEST_ID.source }),
   file: () => ({ ...text, minLength: 1, maxLength: HTML_FILE_PATH_LIMIT, description: "Absolute local .html, .htm or .svg path in your working folder or artifacts." }),
   html: () => ({ ...text, minLength: 1, maxLength: HTML_INPUT_LIMIT }),
   title: () => ({ ...text, minLength: 1, maxLength: HTML_TITLE_LIMIT }),
-  data: () => ({ type: "array", minItems: 1, maxItems: HTML_DATA_FILES_LIMIT, description: "Local files the page reads by name while it is shown.",
-    items: { type: "object", properties: { file: { ...text, description: "Absolute local path." }, name: { ...text, description: "Name in the page; default the file name." }, copy: { type: "boolean", description: "Keep the file as it is when the card is attached, instead of reading the original each time it opens." } }, required: ["file"], additionalProperties: false } }),
+  data: () => dataSchema(true),
   preview: () => ({ ...text, description: "The preview code html_preview returned in this turn." }),
   height: () => ({ type: "integer", description: "Reserve this many CSS pixels. Clamped to 80–2000. With preview the default is its contentHeight; otherwise use contentHeight from html_preview." }),
   name: () => text,
@@ -169,11 +173,12 @@ const htmlLayout = `The chat frame is as wide as the reply's text column (about 
   `html_preview previews at ${HTML_PREVIEW_WIDTH}px. ${htmlCardLayout}`;
 /** The same layout for a worker, which draws no chat card: its cards sit in a text column such as a ticket report's. */
 const htmlWorkerLayout = `A card is as wide as the text column it is placed in; html_preview previews at ${HTML_PREVIEW_WIDTH}px. ${htmlCardLayout}`;
-const htmlSource = "Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. " +
-  "Do not print file contents into the page: data names local files of any size, and its script reads them with await botling.text(name), botling.json(name) or botling.blob(name). " +
+const htmlFiles = "Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. " +
+  "Do not print file contents into the page: data names local files of any size, and its script reads them with await botling.text(name), botling.json(name) or botling.blob(name). ";
+const htmlPageLimit = "The page itself may be 2 MiB, data files aside; inline html 48 KiB. ";
+const htmlSource = htmlFiles +
   "The card reads the original file each time it opens and so shows it as it is then; a data entry with copy: true keeps it as it is instead, the copy taken when the card is attached. " +
-  "A page saved in artifacts is a template: pass the same file with other data, keeping each name. " +
-  "The page itself may be 2 MiB, data files aside; inline html 48 KiB. ";
+  "A page saved in artifacts is a template: pass the same file with other data, keeping each name. " + htmlPageLimit;
 /**
  * html_preview per engine: one shared text plus how that engine gets the PNG (CS-18: each sentence only where it holds).
  * agy: ACP offloads the MCP image to a file (capabilities.ts `toolResultImages: false`). Codex: in exec code mode the
@@ -202,8 +207,8 @@ const htmlPreviewWorkerForm = (engine: AppToolProvider): ToolForm => ({
     "Captures every tab once at 728px (up to 12 states) and checks each at 360px. " +
     `The preview width is fixed at ${HTML_PREVIEW_WIDTH}px; there is no width argument. ` +
     "Returns the tallest 728px contentHeight, each state's height and console diagnostics. " +
-    htmlPreviewImage[engine] + htmlSource + htmlWorkerLayout,
-  params: ["html", "file", "data"],
+    htmlPreviewImage[engine] + htmlFiles + "Data files work only in this preview. " + htmlPageLimit + htmlWorkerLayout,
+  params: ["html", "file", "data"], schemas: { data: dataSchema(false) },
 });
 const htmlRenderForm: ToolForm = {
   description: 'Attach an offline snapshot of HTML or SVG to the current reply. Call html_preview first and inspect the result, then pass ' +

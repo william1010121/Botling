@@ -7,7 +7,7 @@ import { htmlRenderCard, setHtmlRenderCard } from "../../../Web/src/html-render-
 import { inlineVisualKeys } from "../../../Web/src/inline-visual-frame";
 import { botBody } from "../../../Web/src/message-body";
 import type { ComponentInfo, MessageView } from "../../../Web/src/types";
-import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO } from "../../src/contract/html-render";
+import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO, TransientRead } from "../../src/contract/html-render";
 
 const ref = { id: "1".repeat(64), title: "Sales" };
 const info: ComponentInfo = { ...HTML_RENDER_INFO, sizes: ["4x2"], working: false, hasPrevious: false };
@@ -361,6 +361,10 @@ it("the card page passes a data request up and the answer down, and says above t
     const down = vi.spyOn(inner.contentWindow!, "postMessage").mockImplementation(() => undefined);
     const send = (source: Window | null, data: unknown, origin = "null") =>
       window.dispatchEvent(new MessageEvent("message", { source, data, origin }));
+    // Only the card's own page is heard: not another window, and not a frame that has an origin.
+    send(window, { type: "botling-data-request", id: 6, name: "d.log" });
+    send(inner.contentWindow, { type: "botling-data-request", id: 6, name: "d.log" }, "https://example.com");
+    expect(up).not.toHaveBeenCalled();
     send(inner.contentWindow, { type: "botling-data-request", id: 7, name: "d.log" });
     expect(up).toHaveBeenCalledWith({ ccb: "want-data", id: 7, name: "d.log" }, "*");
     // Only the chat page's word is passed down, not another frame's.
@@ -372,4 +376,54 @@ it("the card page passes a data request up and the answer down, and says above t
     expect([...box.querySelectorAll(".hr-note")].map(note => note.textContent)).toEqual(["Missing d.log."]);
     expect(box.querySelector("iframe")).toBe(inner);
   } finally { delete (window as unknown as { ccb?: unknown }).ccb; }
+});
+
+it("keeps loading and reads again while a read fails for now, for the page and for a data file", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const read = vi.fn().mockRejectedValueOnce(new TransientRead()).mockRejectedValueOnce(new TransientRead()).mockResolvedValue("PCFkb2N0eXBlIGh0bWw+");
+  const blob = new Blob(["x"]);
+  const data = vi.fn().mockRejectedValueOnce(new TransientRead()).mockResolvedValue(blob);
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, read, data);
+  const card = mount("retried");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(card.getAttribute("aria-busy")).toBe("true");
+  expect(card.querySelector("iframe")).toBeNull();
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(read).toHaveBeenCalledTimes(3);
+  const frame = card.querySelector("iframe")!;
+  const posted = vi.spyOn(frame.contentWindow!, "postMessage");
+  window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: { ccb: "want-data", id: 1, name: "d.log" } }));
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(posted.mock.calls.filter(([message]) => message && "ccbFile" in message)).toEqual([[{ ccbFile: { id: 1, blob } }, "*"]]);
+});
+
+it("says at once that a card is not there, gives up on one that keeps failing, and stops for a card that left the page", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const missing = vi.fn().mockResolvedValue(null);
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, missing);
+  const gone = mount("not-there");
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(missing).toHaveBeenCalledTimes(1);
+  expect(gone.querySelector("iframe")).not.toBeNull();
+  const busy = vi.fn().mockRejectedValue(new TransientRead());
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, busy);
+  const stuck = mount("always-busy");
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(busy).toHaveBeenCalledTimes(4);
+  expect(stuck.querySelector("iframe")).not.toBeNull();
+  busy.mockClear();
+  mount("left").remove();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(busy).toHaveBeenCalledTimes(1);
+});
+
+it("draws a draft again when the same page comes under another id", async () => {
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, async () => "PCFkb2N0eXBlIGh0bWw+");
+  const draft = (id: string) => ({ id: id.repeat(64), title: "Sales", draft: true, slot: "p1" });
+  const card = htmlRenderCard("bot", "redrawn", draft("2"));
+  document.body.append(card);
+  await vi.waitFor(() => expect(card.querySelector("iframe")).not.toBeNull());
+  const first = card.querySelector("iframe");
+  htmlRenderCard("bot", "redrawn", draft("3"));
+  await vi.waitFor(() => expect([...card.querySelectorAll("iframe")].some(frame => frame !== first)).toBe(true));
 });

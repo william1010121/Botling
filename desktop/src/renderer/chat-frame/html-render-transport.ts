@@ -1,5 +1,5 @@
 import { setHtmlRenderCard } from "../../../../Web/src/html-render-card";
-import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO, htmlDataUrl, isChatHtmlBase64, isHtmlSplit, offlineDocument, type HtmlSplit } from "../../contract/html-render";
+import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO, htmlDataUrl, isChatHtmlBase64, isHtmlSplit, offlineDocument, TransientRead, type HtmlSplit } from "../../contract/html-render";
 import { fromShell, onTransportDisconnect, toShell } from "./transport";
 
 interface Answer { html: string; split?: HtmlSplit }
@@ -39,19 +39,23 @@ async function joined(split: HtmlSplit, ask: (part: number) => Promise<Answer | 
 }
 
 export function installHtmlRenderTransport(): void {
-  const pending = new Map<string, (answer: { html: unknown; split?: unknown } | null) => void>();
+  type Reply = { html: unknown; split?: unknown; retry?: unknown };
+  const pending = new Map<string, (answer: Reply | null) => void>();
   fromShell(message => {
     if (message?.botling === "htmlRender") pending.get(message.id)?.(message);
   });
   onTransportDisconnect(() => { for (const finish of pending.values()) finish(null); });
-  /** One `chat.htmlRender`. A first answer that only describes a long document has no `html`. */
+  /**
+   * One `chat.htmlRender`. A first answer that only describes a long document has no `html`. No answer (a busy or lost core)
+   * throws TransientRead, so the card asks again instead of showing a failure.
+   */
   const request = (botID: string, messageID: string, renderID: string, part?: number) =>
-    new Promise<{ html: unknown; split?: unknown } | null>(resolve => {
+    new Promise<Reply>((resolve, reject) => {
       const id = crypto.randomUUID();
-      const finish = (answer: { html: unknown; split?: unknown } | null) => {
+      const finish = (answer: Reply | null) => {
         clearTimeout(timer);
         pending.delete(id);
-        resolve(answer);
+        if (!answer || answer.retry === true) reject(new TransientRead()); else resolve(answer);
       };
       const timer = setTimeout(() => finish(null), 15_000);
       pending.set(id, finish);
@@ -60,17 +64,19 @@ export function installHtmlRenderTransport(): void {
   setHtmlRenderCard(HTML_RENDER_COMPONENT, { ...HTML_RENDER_INFO, sizes: ["4x2"], working: false, hasPrevious: false },
     async (botID, messageID, renderID) => {
       const first = await request(botID, messageID, renderID);
-      if (!first) return null;
       if (first.split === undefined) return acceptedHtml(first.html);
       if (!isHtmlSplit(first.split)) return null;
       return joined(first.split, async part => {
         const answer = await request(botID, messageID, renderID, part);
-        return answer && typeof answer.html === "string" && isHtmlSplit(answer.split) ? { html: answer.html, split: answer.split } : null;
+        return typeof answer.html === "string" && isHtmlSplit(answer.split) ? { html: answer.html, split: answer.split } : null;
       });
     },
     // A data file comes straight from disk on the chat's own origin, past the frames; a Blob goes to the card without a copy.
     async (botID, messageID, renderID, name) => {
-      const response = await fetch(htmlDataUrl(botID, messageID, renderID, name));
-      return response.ok ? response.blob() : null;
+      const passing = () => { throw new TransientRead(); };
+      const response = await fetch(htmlDataUrl(botID, messageID, renderID, name)).catch(passing);
+      // 503: main could not ask the core. Anything else that is not the file means there is no file to show.
+      if (response.status === 503) passing();
+      return response.ok ? response.blob().catch(passing) : null;
     });
 }

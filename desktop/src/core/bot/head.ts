@@ -108,8 +108,16 @@ export class BotHead {
       const refs = turn.record?.htmlRenders ?? [];
       const warnings: string[] = [];
       const preview = (code: string) => turn.drafts?.kept(code);
-      const ref = attachHtmlRender(this.owner.store.directory, turn.messageId, refs, args, workspace, { warnings, preview });
+      const copying: Array<() => Promise<void>> = [];
+      const ref = attachHtmlRender(this.owner.store.directory, turn.messageId, refs, args, workspace, { warnings, preview, copying });
+      if (copying.length) {
+        // A data copy across volumes is slow and runs beside the daemon; the reply may have ended meanwhile (CS-02).
+        for (const copy of copying) await copy();
+        if (!live()) throw new Error("HTML attachments require the current coordinator reply.");
+      }
       if (!refs.includes(ref)) {
+        // Read again: another attachment may have joined the line during a copy.
+        const held = turn.record?.htmlRenders ?? [];
         // The page learns which draft this card takes over before the line carries it.
         const document = turn.drafts && readHtmlRender(this.owner.store.directory, turn.messageId, ref.id);
         // By code, the draft to take over is the one that shows that preview (or its file's), never just the latest.
@@ -117,7 +125,7 @@ export class BotHead {
         const source = args.preview === undefined ? args : { file: kept?.file, data: kept?.data };
         if (document && turn.drafts!.adopt(source, Buffer.from(document, "base64").toString("utf8"), ref.id)) this.host.emitSteps(turn);
         if (turn.record) {
-          turn.record.htmlRenders = [...refs, ref];
+          turn.record.htmlRenders = [...held, ref];
           this.host.changed(turn.record);
         } else this.place(turn, ref);
       }

@@ -8,12 +8,12 @@ import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setHtmlRenderCard } from "../../../Web/src/html-render-card";
 import { Command } from "../../src/contract";
-import { CHAT_HTML_DOCUMENT_LIMIT, htmlDataTarget, htmlDataUrl, HTML_INPUT_LIMIT, HTML_PART_BYTES, HTML_PARTS_LIMIT } from "../../src/contract/html-render";
+import { CHAT_HTML_DOCUMENT_LIMIT, htmlDataTarget, htmlDataUrl, HTML_INPUT_LIMIT, HTML_PART_BYTES, HTML_PARTS_LIMIT, isHtmlSplit, isPassingError, offlineDocument, TransientRead } from "../../src/contract/html-render";
 import { editorMessageAllowed } from "../../src/editor-host-wire";
 import { attachHtmlRender, HtmlRenderArgs, renderDocument } from "../../src/core/app-tools/html-render";
 import { captureHtmlPreview } from "../../src/core/app-tools/html-preview-browser";
 import { previewChatHtml } from "../../src/core/app-tools/html-preview";
-import { htmlDataPath, htmlDraftDataPath, htmlRenderAnswer, readHtmlRender } from "../../src/core/app-tools/html-render-store";
+import { htmlDataPath, htmlDraftDataPath, htmlRenderAnswer, readHtmlRender, writeHtmlRender } from "../../src/core/app-tools/html-render-store";
 import { HtmlDrafts } from "../../src/core/bot/html-drafts";
 import { CHAT_CSP } from "../../src/main/renderer-loading";
 import { DaemonLink } from "../../src/remote/daemon-port";
@@ -106,7 +106,10 @@ it("takes any local path, type and size, through links, and refuses only what ca
   put(join(dir, ".ssh"), "config", "host");
   symlinkSync(join(dir, ".ssh", "config"), join(dir, "innocent.txt"));
   execFileSync("mkfifo", [join(dir, "pipe")]);
+  // A key name that is only a link to an ordinary file is refused by the name it was given.
+  symlinkSync(real, join(dir, ".env.local"));
   for (const [file, message] of [
+    [join(dir, ".env.local"), /credential and key files/],
     [put(dir, ".env", "SECRET=1"), /credential and key files/],
     [join(dir, "innocent.txt"), /credential and key files/],
     [join(dir, "missing.log"), /cannot read the file \(ENOENT\)/],
@@ -178,6 +181,7 @@ it("asks for a data file by the card's ids in a query on the chat's one allowed 
   expect(url.pathname).toBe("/html-data");
   expect(htmlDataTarget(url)).toEqual({ botId: "b", messageId: "m/1", renderId: "a".repeat(64), name: ".." });
   expect(htmlDataTarget(new URL("botling-chat://chat/html-data?bot=b"))).toBeNull();
+  expect(htmlDataTarget(new URL("botling-chat://chat/x?bot=b&message=m&render=r&name=n"))).toBeNull();
   expect(CHAT_CSP).toContain("connect-src botling-chat://chat/html-data;");
   const command = { type: "chat.htmlData", botId: "b", messageId: "m", renderId: "a".repeat(64), name: "d.log" };
   expect(Command.safeParse(command).success).toBe(true);
@@ -263,7 +267,7 @@ it("gives a document that fits a frame whole, a longer one only by parts, each w
 });
 
 /** The chat page's read against a shell that answers each request as `answer` says. */
-function transport(answer: (part: number | undefined) => { html: string | null; split?: unknown }) {
+function transport(answer: (part: number | undefined) => { html: string | null; split?: unknown; retry?: true }) {
   installHtmlRenderTransport();
   const read = vi.mocked(setHtmlRenderCard).mock.calls.at(-1)![2];
   const receive = vi.mocked(fromShell).mock.calls.at(-1)![0];
@@ -327,4 +331,84 @@ it("tells the phone that a card with data files can only be seen on the computer
   const data = [{ file: put(folder(), "d.log", "x") }];
   await expect(read(renderDocument({ html: page, data }))).resolves.toEqual({ tooLarge: true });
   await expect(read(renderDocument(page))).resolves.toBe(renderDocument(page));
+});
+
+it("leaves no copy behind when a later file cannot be copied", () => {
+  const sidecars = folder(), dir = folder(), id = "b".repeat(64);
+  const data = [{ name: "a", file: put(dir, "a", "x"), copy: true as const }, { name: "gone", file: join(dir, "gone"), copy: true as const }];
+  expect(() => writeHtmlRender(sidecars, id, { messageId: "m", html: page, data })).toThrow(/gone.*ENOENT/);
+  expect(readdirSync(sidecars)).toEqual([]);
+});
+
+it("has a whole copy once the copies an attachment left are made, and reads a sidecar with later fields", async () => {
+  const sidecars = folder(), dir = folder(), copying: Array<() => Promise<void>> = [];
+  const file = put(dir, "d.log", "whole");
+  const ref = attachHtmlRender(sidecars, "m", [], { requestId: "r", title: "T", html: page, data: [{ file, copy: true }] }, undefined, { copying });
+  for (const copy of copying) await copy();
+  writeFileSync(file, "changed");
+  expect(readFileSync(htmlDataPath(sidecars, "m", ref.id, "d.log")!, "utf8")).toBe("whole");
+  const sidecar = join(sidecars, `html-render-${ref.id}.json`);
+  const saved = JSON.parse(readFileSync(sidecar, "utf8")) as { data: object[] };
+  writeFileSync(sidecar, JSON.stringify({ ...saved, later: 1, data: saved.data.map(each => ({ ...each, later: 2 })) }));
+  expect(htmlDataPath(sidecars, "m", ref.id, "d.log")).not.toBeNull();
+});
+
+it("shows a draft again when its data file changed and its page did not", () => {
+  const dir = folder(), drafts = new HtmlDrafts(), file = put(dir, "d.log", "one");
+  const source = { html: page, data: [{ file }] };
+  const shot = { document: renderDocument(source), contentHeight: 90, pageErrors: [] };
+  expect(drafts.preview("m", source, drafts.start(), shot)).toBe(true);
+  const first = drafts.view()[0]!.id;
+  expect(drafts.preview("m", source, drafts.start(), shot)).toBe(false);
+  writeFileSync(file, "two, longer");
+  expect(drafts.preview("m", source, drafts.start(), shot)).toBe(true);
+  expect(drafts.view()).toEqual([expect.objectContaining({ id: expect.not.stringContaining(first) })]);
+});
+
+it("takes a data answer only from the card, not from another window", async () => {
+  const dir = folder();
+  const dom = new JSDOM(renderDocument({ html: page, data: [{ file: put(dir, "d", "x"), name: "d" }] }), {
+    runScripts: "dangerously",
+    beforeParse(window: any) { Object.assign(window, { Blob, TextDecoder }); window.postMessage = () => {}; },
+  });
+  const window = dom.window as any;
+  const read = (window.botling as Botling).text("d");
+  const answer = (source: unknown, content: string) => window.dispatchEvent(new window.MessageEvent("message", {
+    source, data: { type: "botling-data", id: 1, blob: new Blob([content]) },
+  }));
+  answer(null, "stranger");
+  answer(window, "card");
+  await expect(read).resolves.toBe("card");
+});
+
+it("refuses a split or a document past 2 MiB", () => {
+  const sha256 = "a".repeat(64);
+  const split = (bytes: number) => ({ bytes, parts: Math.ceil(bytes / HTML_PART_BYTES), sha256 });
+  expect(isHtmlSplit(split(CHAT_HTML_DOCUMENT_LIMIT))).toBe(true);
+  expect(isHtmlSplit(split(CHAT_HTML_DOCUMENT_LIMIT + 1))).toBe(false);
+  const at = (bytes: number) => offlineDocument(Buffer.from(stored(bytes), "base64"));
+  expect(at(CHAT_HTML_DOCUMENT_LIMIT)).not.toBeNull();
+  expect(at(CHAT_HTML_DOCUMENT_LIMIT + 1)).toBeNull();
+});
+
+it("tells the phone a document the server gives in parts is too large, without fetching it", async () => {
+  const split = { parts: 2, bytes: HTML_PART_BYTES + 1, sha256: "a".repeat(64) };
+  await expect(DaemonLink.prototype.htmlRender.call({ read: async () => ({ html: null, split }) } as never, "b", "m", "r"))
+    .resolves.toEqual({ tooLarge: true });
+});
+
+it("asks again for what failed for now, and not for what is not there", async () => {
+  expect(["core_unavailable", "internal", "cancelled", undefined].map(isPassingError)).toEqual([true, true, true, true]);
+  expect(["not_found", "forbidden", "bad_request", "conflict"].map(isPassingError)).toEqual([false, false, false, false]);
+  installHtmlRenderTransport();
+  const data = vi.mocked(setHtmlRenderCard).mock.calls.at(-1)![3]!;
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({ ok: false, status: 503 }));
+  try {
+    for (let i = 0; i < 2; i++) await expect(data("b", "m", "r", "d.log")).rejects.toBeInstanceOf(TransientRead);
+  } finally { vi.unstubAllGlobals(); }
+  // The shell's own word that its request failed for now, against a plain "there is none".
+  await expect(transport(() => ({ html: null, retry: true })).read()).rejects.toBeInstanceOf(TransientRead);
+  await expect(transport(() => ({ html: null })).read()).resolves.toBeNull();
+  expect(editorMessageAllowed("down", { botling: "htmlRender", id: randomUUID(), html: null, retry: true })).toBe(true);
+  expect(editorMessageAllowed("down", { botling: "htmlRender", id: randomUUID(), html: null, retry: "yes" })).toBe(false);
 });

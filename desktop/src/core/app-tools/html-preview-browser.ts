@@ -42,7 +42,7 @@ export type PreviewFile = { name: string; path: string };
 
 /**
  * The preview's side of `botling.text(name)` (the chat page's, in a shown card): the page is the top frame here, so it asks
- * itself. The files come in through a file input, which reads them from disk without putting them through this protocol.
+ * itself. The files come in through a file input that Chromium fills by path (same host), so their bytes are never sent to it.
  */
 const DATA_HOST = `{
   const asked = [];
@@ -56,15 +56,18 @@ const DATA_HOST = `{
 }`;
 
 async function giveData(page: Page, files: readonly PreviewFile[]) {
-  const input = await page.evaluateHandle(() => {
+  // Not Playwright's setInputFiles: over `connect` it sends every byte through the WebSocket (200 MiB takes 20 s).
+  const session = await page.context().newCDPSession(page);
+  const { result } = await session.send("Runtime.evaluate", { expression: `(() => {
     const element = document.createElement("input");
     element.type = "file";
     element.multiple = true;
     element.hidden = true;
     document.documentElement.append(element);
-    return element;
-  });
-  await input.setInputFiles(files.map(file => file.path), { timeout: renderLimit });
+    return window.__botlingInput = element;
+  })()` });
+  await session.send("DOM.setFileInputFiles", { files: files.map(file => file.path), objectId: result.objectId! });
+  const input = await page.evaluateHandle(() => (window as unknown as { __botlingInput: HTMLInputElement }).__botlingInput);
   await input.evaluate((element, names) => {
     (window as unknown as { __botlingFiles(list: Array<[string, File]>): void })
       .__botlingFiles(names.map((name, index) => [name, element.files![index]!]));
