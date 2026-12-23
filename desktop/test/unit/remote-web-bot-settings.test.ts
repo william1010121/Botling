@@ -31,7 +31,8 @@ function mount(options: { prefs?: boolean } = {}) {
   store.savePairing(pairing);
   let pop: () => void = () => undefined;
   const nav: Nav = { push: () => undefined, back: () => { queueMicrotask(() => pop()); }, onPop: (run) => { pop = run; } };
-  const host = { state: computer(), calls: [] as Array<{ op: string; args: Record<string, unknown> }>, answer: null as null | (() => Promise<CallResult>), online: true };
+  const host = { state: computer(), calls: [] as Array<{ op: string; args: Record<string, unknown> }>, answer: null as null | (() => Promise<CallResult>), online: true,
+    unread: 0, lines: [] as Array<Record<string, unknown>>, marked: [] as Array<Record<string, unknown>> };
   let wire!: HostConnectionOptions;
   const app = new RemoteApp(root, {
     store, nav, url: "ws://relay.test/ws", pair: async () => pairing, takeFragment: () => "", listGapMs: 0, readGapMs: 0, viewport: null, visible: () => true, frame: (run) => run(), version: "v-test",
@@ -39,12 +40,14 @@ function mount(options: { prefs?: boolean } = {}) {
       wire = connOptions;
       return {
         features: 1,
+        reads: true,
         get prefs() { return host.online && options.prefs !== false; },
         start() { connOptions.onState?.("live"); connOptions.onChanged?.(null); },
         stop() {}, resume() {},
         call(op: string, args: Record<string, unknown>): Promise<CallResult> {
-          if (op === "bots.list") return Promise.resolve({ ok: true, result: { bots: [bot], waiting: [] } });
-          if (op === "chat.read") return Promise.resolve({ ok: true, result: { botId: "B1", more: false, running: null, lines: [] } });
+          if (op === "bots.list") return Promise.resolve({ ok: true, result: { bots: [{ ...bot, unread: host.unread }], waiting: [] } });
+          if (op === "chat.read") return Promise.resolve({ ok: true, result: { botId: "B1", more: false, running: null, lines: structuredClone(host.lines) } });
+          if (op === "chat.markRead") { host.marked.push(args); return Promise.resolve({ ok: true, result: {} }); }
           if (op === "bot.settings") return Promise.resolve({ ok: true, result: structuredClone(host.state) });
           if (op.startsWith("bot.")) { host.calls.push({ op, args }); return host.answer ? host.answer() : Promise.resolve({ ok: true, result: { botId: "B1" } }); }
           return Promise.resolve({ ok: false, error: { code: "not_found", message: "" } });
@@ -220,5 +223,20 @@ describe("remote v1 bot settings page", () => {
     panel.closeWidgets();
     await flush();
     expect(page().hidden).toBe(true);
+  });
+
+  it("does not mark the chat it covers read, and marks it on the way back", async () => {
+    const { app, el, host, changed } = await opened();
+    host.unread = 1;
+    host.lines.push({ id: "a1", role: "bot", text: "new", time: "", state: "done", cut: false });
+    changed();
+    await flush();
+    await app.loadHost(app.hosts.get("H1")!);
+    await flush();
+    expect(el("[data-line='a1']")).not.toBeNull();
+    expect(host.marked).toEqual([]);
+    el(".bot-settings .set-back").click();
+    await flush();
+    expect(host.marked).toEqual([{ botId: "B1", through: "a1" }]);
   });
 });
