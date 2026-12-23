@@ -40,7 +40,7 @@ import { pluginWorkerState, startPluginWorker, type WorkerPort } from "../orches
 import type { BotStore } from "../store/bot-store";
 import { newId, toSwiftDate, type ChatRecord, type StepRecord } from "../store/records";
 import type { SubagentHistory } from "../store/subagent-store";
-import type { SubagentBook, SubagentRecord } from "../subagents";
+import { toolCount, type SubagentBook, type SubagentRecord } from "../subagents";
 import type { RequestEvent } from "../token-speed";
 import { totalTokens } from "../usage";
 import { resumableRun, resumeRefusal, Satellites, WorkerCore, WorkerLedger, workerNoteLine, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
@@ -782,25 +782,56 @@ export class BotWorkers {
     }
   }
 
+  /** Earlier runs of a resumed subagent are immutable once a run ends; cache them per (record, runs count). */
+  private readonly earlierRunsCache = new WeakMap<SubagentRecord, { count: number; runs: SubagentHistory["runs"] }>();
+  /** Last step-visible state emitted for a top-level subagent (`turn.steps` / `message.updated`), keyed by subagent id. */
+  private readonly stepViewStamp = new Map<string, string>();
+
+  private earlierRuns(subagent: SubagentRecord): SubagentHistory["runs"] {
+    const count = subagent.runs ?? 0;
+    if (!count) return [];
+    const cached = this.earlierRunsCache.get(subagent);
+    if (cached && cached.count === count) return cached.runs;
+    try {
+      const runs = this.store.readSubagentSteps(subagent.id).runs;
+      this.earlierRunsCache.set(subagent, { count, runs });
+      return runs;
+    } catch (error) {
+      this.log(`subagent ${subagent.id} steps cannot be read: ${String(error)}`);
+      return [];
+    }
+  }
+
   /** It changed: saved, its view sent, and the step that sent it (status, count) drawn again. */
   subagentChanged(subagent: SubagentRecord | undefined, progress = false, redrawLine = true) {
     if (!subagent) return;
     this.saveSubagents(progress && subagent.status === "running", subagent);
     if (!subagent.parentID) this.options.agents?.observed(this.hostFacts(), subagent, this.workerViews.get(subagent.id));
     this.rowsChanged();
-    // The current run's tail is in memory; earlier runs (rare) come from its file so an open view keeps them.
-    const live = subagent.runs ? { runs: this.subagentHistory(subagent).runs, steps: subagent.steps } : undefined;
+    // The current run's tail is in memory; earlier runs (immutable once ended) are cached per run count.
+    const live = subagent.runs ? { runs: this.earlierRuns(subagent), steps: subagent.steps } : undefined;
     this.emit({ type: "subagent.updated", botId: this.id, subagent: subagentView(subagent, this.speaker, this.subagents, this.engine, live, this.resumeRunOf(subagent.id)) });
     const top = subagent.parentID ? this.subagents.get(subagent.parentID) ?? subagent : subagent;
-    if (this.turn?.steps.some((step) => step.id === top.id)) this.emitSteps(this.turn);
-    if (!redrawLine) return;
-    for (let i = this.records.length - 1, seen = 0; i >= 0 && seen < 80; i--, seen++) {
-      const record = this.records[i]!;
-      if (record !== this.turn?.record && record.steps?.some((step) => step.id === top.id)) {
-        this.emit({ type: "message.updated", botId: this.id, message: this.messageView(record) });
-        break;
+    const turnStep = this.turn?.steps.findLast((step) => step.id === top.id);
+    let record: ChatRecord | undefined;
+    let recStep: StepRecord | undefined;
+    if (redrawLine) {
+      for (let i = this.records.length - 1, seen = 0; i >= 0 && seen < 80; i--, seen++) {
+        const candidate = this.records[i]!;
+        if (candidate === this.turn?.record) continue;
+        const found = candidate.steps?.findLast((step) => step.id === top.id);
+        if (found) { record = candidate; recStep = found; break; }
       }
     }
+    if (!turnStep && !recStep) return;
+    // Skip emitting `turn.steps` / `message.updated` when nothing the step chip shows changed (so EventTap coalescing holds, CS-19).
+    const sat = this.subagents.satelliteOf?.(top.id);
+    const stamp = `${turnStep ? `t:${this.turn!.id}:${turnStep.done ? 1 : 0}:${turnStep.failed ? 1 : 0}` : ""}|${recStep ? `m:${record!.id}:${recStep.done ? 1 : 0}:${recStep.failed ? 1 : 0}` : ""}|${top.description}|${top.status}|${toolCount(top)}|${sat ? `${sat.place}:${sat.state}` : ""}`;
+    if (this.stepViewStamp.get(top.id) === stamp) return;
+    if (this.stepViewStamp.size > 500) this.stepViewStamp.clear();
+    this.stepViewStamp.set(top.id, stamp);
+    if (turnStep && this.turn) this.emitSteps(this.turn);
+    if (record) this.emit({ type: "message.updated", botId: this.id, message: this.messageView(record) });
   }
 
   /** A subagent ended: the step that sent it is done, and a silent turn will have to say what came of it. */

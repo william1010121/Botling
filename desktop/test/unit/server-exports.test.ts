@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Event as ContractEvent } from "../../src/contract";
 import { FileBotStore, type BotStore } from "../../src/core/store/bot-store";
 import { HISTORY_LIMIT, type ChatRecord } from "../../src/core/store/records";
-import { DbBotStores } from "../../src/server/botstore";
+import { DbBotStores, readCommittedBot } from "../../src/server/botstore";
 import { BotExports, botExportCallbacks, EXPORT_FILES, type ExportResult } from "../../src/server/exports";
 import type { Clock, TimerHandle } from "../../src/server/live/clock";
 import { openServerStore, type ServerStore } from "../../src/server/store";
@@ -293,6 +293,42 @@ describe("when exports are written", () => {
     await stores.durable();
     clock.advance(500);
     expect(JSON.parse(readFileSync(join(dir, "chat.json"), "utf8"))).toHaveLength(2);
+  });
+  it("dirty-part tracking skips untouched chat reads and retries a failed chat export on later commits", async () => {
+    const dir = temp("botling-exports-3x-"), store = stores.open("bot-1", dir);
+    store.saveMessages([line(1)]);
+    store.commitSubagents([{ id: "sa-1", description: "first", prompt: "", status: "running", background: false, startedAt: 1 }]);
+    await stores.durable();
+    clock.advance(500);
+    expect(results.at(-1)?.written).toEqual(["chat.json", "subagents.json"]);
+
+    // Filtered reader only loads the requested parts.
+    const reader = server.openReader();
+    try {
+      const partial = readCommittedBot(reader, "bot-1", new Set(["subagents.json"]));
+      expect(partial.chat).toBeNull();
+      expect(partial.subagents).toHaveLength(1);
+    } finally { reader.close(); }
+
+    // A subagent-only commit exports only subagents.json and leaves chat.json untouched.
+    store.commitSubagents([{ id: "sa-1", description: "first", prompt: "", status: "completed", background: false, startedAt: 1, endedAt: 5 }]);
+    await stores.durable();
+    clock.advance(500);
+    expect(results.at(-1)?.written).toEqual(["subagents.json"]);
+
+    // A failed chat export remains dirty and is retried even when the next commit only writes a non-exported setting.
+    const parent = temp("botling-exports-retry-"), blocked = join(parent, "bot");
+    writeFileSync(blocked, "blocking file");
+    const retryStore = stores.open("bot-retry", blocked);
+    retryStore.saveMessages([line(10)]);
+    await stores.durable();
+    clock.advance(500);
+    expect(errors).toHaveLength(1);
+    rmSync(blocked);
+    retryStore.saveSetting("unread", 1);
+    await stores.durable();
+    clock.advance(500);
+    expect(JSON.parse(readFileSync(join(blocked, "chat.json"), "utf8"))).toEqual([line(10)]);
   });
 });
 

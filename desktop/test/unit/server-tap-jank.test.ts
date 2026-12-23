@@ -235,6 +235,19 @@ describe("the event tap writes a burst of snapshots of one object once", () => {
     const rows = readEntries(store.db, "bot:alpha", 1, { maxEntries: 100, maxBytes: 1e12 }).entries.map((entry) => entry.kind);
     expect(rows).toEqual(["bot.updated", "turn.started", "bot.updated"]);
   });
+  it("a non-snapshot event on another bot does not block coalescing of a waiting snapshot on this bot", async () => {
+    const { store, scope, tap } = setup();
+    tap.event(subagentUpdated("alpha", "sa1", { status: "running", result: "r1" }));
+    tap.event(fakeEvent({ type: "message.added", botId: "beta", message: { id: "m1", role: "user", text: "hi", time: TIME } }));
+    tap.event(subagentUpdated("alpha", "sa1", { status: "completed", result: "r2" }));
+    expect(tap.waiting).toBe(2);
+    await scope.submit(() => undefined);
+    const alpha = stored(store, "bot:alpha", "subagent.updated");
+    expect(alpha).toHaveLength(1);
+    expect((alpha[0].body.subagent as { status: string; result: string })).toMatchObject({ status: "completed", result: "r2" });
+    expect(stored(store, "bot:beta", "message.added")).toHaveLength(1);
+  });
+
 
   it("an oversized sub-agent update is stored cut instead of lost", async () => {
     const { store, scope, tap } = setup();
