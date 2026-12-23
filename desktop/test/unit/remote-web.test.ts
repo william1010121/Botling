@@ -2904,6 +2904,27 @@ describe("remote v1 page: where a chat opens, and marking it read", () => {
     expect(page.marks()).toHaveLength(1);
   });
 
+  it("keeps a reply that was still being written when the chat was opened unread, if it finishes while read further up", async () => {
+    const page = reading();
+    const main = scrollBox(page.root);
+    page.state.unread = 0;
+    page.state.lines = [...long.lines, { ...say("f"), state: "streaming" }];
+    await page.list();
+    await page.tapRow();
+    main.scrollTop = 100;
+    await later(5);
+    page.state.unread = 1;
+    page.state.lines = [...long.lines, say("f")];
+    await page.list();
+    await page.app.readChat();
+    await settle();
+    expect(page.marks()).toHaveLength(0);
+    main.scrollTop = 700;
+    main.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(page.marks().map((sent) => sent.args)).toEqual([{ botId: "B1", through: "f" }]);
+  });
+
   it("marks a chat a row's tap opens at a question far from its end", async () => {
     const original = Element.prototype.scrollIntoView;
     let main: HTMLElement | null = null;
