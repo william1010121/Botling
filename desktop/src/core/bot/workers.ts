@@ -220,7 +220,7 @@ export class BotWorkers {
       note: (note, text) => this.host.workerNote(note, text),
       closeReason: () => (this.swapHold ? "restart" : "quit"),
       log: (line) => this.log(line),
-      // M7-O05: the plugin of the turn under way (fixed when it was made), not the bot's last heard one.
+      // M7-O05: the turn's plugin (set when it was made), not the bot's last heard one.
       pluginTurn: () => !!this.turn?.plugin,
       messaged: id => this.turn && (this.turn.followed ??= []).push(id),
       canBatchReport: ({ id, run }) => !this.managedTaskHandoffs.has(id) && !this.callInWork.relay(id, "report", run),
