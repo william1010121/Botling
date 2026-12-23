@@ -436,7 +436,7 @@ export class CoreAgents {
       turnId = owner.appMessage(agentReportNote({
         engine: record.engine, title: record.summary.description || "Agent", from: this.agentBotName(from), host: this.agentBotName(record.host.botId),
         run: report.run, status: record.state === "failed" ? "failed" : record.state === "stopped" ? "stopped" : "completed", report: record.summary.lastReport ?? "", agentId, statusFile,
-      }), record.engine); // the owner's head of the worker's engine when it has one, else its main head (`headOr`)
+      }), record.engine, true); // the owner's head of the worker's engine when it has one, else its main head (`headOr`)
     } finally { this.reportStarts = null; }
     if (!turnId) return;
     this.reportsHanded.add(key);

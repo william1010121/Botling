@@ -17,6 +17,8 @@ export interface Outage {
   since: number;
   /** The bot's own turn ended with the connection error. */
   turnFailed: boolean;
+  /** A turn it cut off brought a worker's report: the one that carries on does too (`Turn.report`). */
+  report?: true;
   /** Subagents it cut off, by the id of the tool call that started them. */
   subagents: string[];
   /** The disconnected head's session and cache metadata, for a warm resume. */

@@ -364,6 +364,9 @@ export interface ChatState {
   graphicMode?: boolean;
   /** Why graphic mode cannot be turned on now (it can still be turned off unless read-only). */
   graphicModeBlocked?: "readOnly" | "unsupported";
+  /** Visual replies' refinements, sent only while saved on. */
+  polishedMode?: boolean;
+  slidesMode?: boolean;
   /** The head's own token speed; absent or null: nothing timed yet. */
   tokenSpeed?: { tokPerSec: number; estimated: boolean; engine?: string } | null;
   /** Message avatar size; absent keeps the responsive CSS defaults. */

@@ -22,7 +22,7 @@ import { codexWorkerTools } from "./codex-types";
 import { HTML_PREVIEW_TOOL, isHtmlVisualTool } from "../../contract/html-render";
 import { isBotTool, LIST_MODELS_TOOL, WORKER_DEFAULT_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
-import { workspaceRead } from "../app-tools/read";
+import { workspaceRead, textPage } from "../app-tools/read";
 import { appRoutinesCall } from "../routines";
 import { bounded, isActive as monitorActive, MONITOR_OUTPUT_LIMIT, monitorPayload, monitorSummary, type CommandMonitor } from "./monitors";
 import { toSwiftDate } from "../store/records";
@@ -558,7 +558,8 @@ export class CodexSessionTurns {
       if (!turn?.id || turn.interruptAsked || params.turnId !== turn.id || !this.readWorkspace) {
         return [{ kind: "write", value: reply({ error: "Workspace reads require the current Codex coordinator turn." }, false) }];
       }
-      const { success, payload } = this.readWorkspace(args);
+      const method = typeof args.path === "string" ? this.config.drawingMethod?.(args.path) ?? null : null;
+      const { success, payload } = method === null ? this.readWorkspace(args) : textPage(method, args);
       return [{ kind: "write", value: reply(payload, success) }];
     }
     if (tool === LIST_MODELS_TOOL) {

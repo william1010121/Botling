@@ -171,6 +171,8 @@ export interface CodexHeadConfig extends ManagedInventory {
   retryLog?: string | null;
   /** `CodexConfig.graphicRule`: graphic mode's rule for its worker-report turns, read as each goes out. */
   graphicRule?: () => string | null;
+  /** `CodexConfig.drawingMethod`. */
+  drawingMethod?: (path: string) => string | null;
 }
 
 /** One long-lived `codex app-server` for one bot session: `CodexSession` over its stdio. */
@@ -236,6 +238,7 @@ export class CodexHead implements HeadAdapter {
       writableRoots: config.writableRoots ?? [],
       componentEditor: config.componentEditor,
       ...(config.graphicRule ? { graphicRule: config.graphicRule } : {}),
+      ...(config.drawingMethod ? { drawingMethod: config.drawingMethod } : {}),
     });
     this.savedWorkers = JSON.stringify(this.session.workerRecords);
     this.savedMonitors = JSON.stringify(restoredMonitors);

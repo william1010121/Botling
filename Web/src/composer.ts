@@ -175,7 +175,7 @@ export class Composer {
     const gap = document.createElement("span");
     gap.className = "composer-gap";
     row.append(editorHost);
-    tools.append(plus, this.submitPart.graphicButton, this.tickets.button, this.tickets.target, this.answerRow, this.answerHint, gap, this.session.button, this.sendButton);
+    tools.append(plus, this.submitPart.graphicGroup, this.tickets.button, this.tickets.target, this.answerRow, this.answerHint, gap, this.session.button, this.sendButton);
     this.mentionList = document.createElement("div");
     this.mentionList.className = "mention-list";
     this.mentionList.setAttribute("role", "listbox");

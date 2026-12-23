@@ -63,6 +63,9 @@ export const BotView = z.strictObject({
   graphicMode: z.boolean().optional(),
   /** Why no head of this bot can render HTML replies now; turning graphic mode off stays allowed (not read-only). */
   graphicModeBlocked: GraphicModeBlocked.optional(),
+  /** Visual replies' refinements, present only while saved on: pictures worth keeping go to Opus; slide style. */
+  polishedMode: z.boolean().optional(),
+  slidesMode: z.boolean().optional(),
   /** Ticket mode (contract/tickets.ts): on, and the project's tickets once the bot has used it. */
   ticketMode: z.boolean().optional(),
   tickets: TicketsView.optional(),
@@ -407,6 +410,8 @@ export type UsageView = z.infer<typeof UsageView>;
 
 export const BotSettingsView = z.strictObject({
   graphicMode: z.boolean().optional(),
+  polishedMode: z.boolean().optional(),
+  slidesMode: z.boolean().optional(),
   botId: id,
   engines: z.array(z.enum(["claude", "codex", "agy"])).min(1).max(3),
   /** The bot's own primary engine; null: it follows the app's default. */

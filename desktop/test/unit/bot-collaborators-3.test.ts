@@ -206,6 +206,25 @@ describe("BotProgress over a ProgressHost", () => {
     expect(calls.some((call) => call.startsWith("sessionResumed"))).toBe(false);
   });
 
+  it("a worker's report that was cut off stays marked in the turn that carries on: network back, or API retry", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("BOTLING_API_RETRY_MS", "10");
+    const marks: unknown[] = [];
+    const { book } = progress({ deliverTo(_head, _words, _user, extra) { marks.push(extra?.report); return {}; } });
+    for (const [report, after] of [[true, 1000], [true, WARM_WINDOW_MS + 60_000], [undefined, 1000]] as const) {
+      book.recordOutage({ turnFailed: true, report, lostSession: { sessionId: "old", started: true } });
+      book.recordOutage({ subagents: [] });
+      book.networkRestored(Date.now() + after);
+    }
+    expect(marks).toEqual([true, true, undefined]);
+    for (const report of [true, undefined] as const) {
+      book.apiRetriesReset();
+      expect(book.retryApiLater(turnOf({ report }))).toBe(true);
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    expect(marks.slice(3)).toEqual([true, undefined]);
+  });
+
   it("retryApiLater ends the turn stopped, delivers the carry-on note after the wait with the call-in relay, and gives up when no try is left", async () => {
     vi.useFakeTimers();
     vi.stubEnv("BOTLING_API_RETRY_MS", "10");

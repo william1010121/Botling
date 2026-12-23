@@ -1,7 +1,6 @@
 // BotDelivery (M7-S50): turn delivery to the head, message composition, wake briefings/notes,
 // prompts selection, and attachment / line media resolution.
 // Follows the M7-S41 bridge convention.
-import { GRAPHIC_REPLY_RULE } from "../prompt-arch/words";
 import { ruleAsNote, historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote, tabToolsPendingNote } from "../prompt-arch/notes";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -339,7 +338,7 @@ export class BotDelivery {
     turn.graphicMode = this.owner.settings.graphicMode && this.host.headRun.canRenderHtml;
     // A retry reuses the reply's line: its mark follows the mode sent this time.
     if (turn.record && markGraphicReply(turn.record, turn.graphicMode)) this.host.changed(turn.record);
-    if (turn.graphicMode) words = `${ruleAsNote(this.options.graphicReplyRule?.() ?? GRAPHIC_REPLY_RULE)}\n\n${words}`;
+    if (turn.graphicMode) words = `${this.host.headRun.visualNote(turn.report === true)}\n\n${words}`;
     const ticket = ticketsOf(this.owner).compose(turn);
     if (ticket) words = `${ruleAsNote(ticket)}\n\n${words}`;
     // Its @s still being answered or waiting their turn: status only, so a slow answer is not taken for a lost one.

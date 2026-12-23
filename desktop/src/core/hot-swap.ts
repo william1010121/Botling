@@ -34,6 +34,8 @@ export function ticketOf(value: unknown): { ticket?: SavedTicket } {
 export interface SwapQueued {
   tabRequestId?: string; words: string; userId: string | null; origin: string;
   plugin?: string; routineEngine?: Engine; automaticRecovery?: true; chart?: ChartKind; ticket?: SavedTicket;
+  /** A worker's report that waited (`Turn.report`). */
+  report?: true;
 }
 
 export interface SwapEntry {
@@ -48,6 +50,8 @@ export interface SwapEntry {
   queued: SwapQueued[];
   /** The plugin (not shipped) the turn that was cut off stems from (M7-O05): the turn that carries on is checked as that plugin's too. */
   plugin?: string;
+  /** The cut-off turn brought a worker's report (`Turn.report`). */
+  report?: true;
   /** Chart request kind of the cut-off turn. The resource reader is rebuilt after adoption. */
   chart?: ChartKind;
   /** The ticket choice of the cut-off turn. */
@@ -143,9 +147,10 @@ export function takeHandover(dataDir: string, now = Date.now(), maxAgeMs = SWAP_
           ...(TicketRequestId.safeParse(turn.tabRequestId).success ? { tabRequestId: turn.tabRequestId } : {}),
           ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}),
           ...(turn.automaticRecovery === true ? { automaticRecovery: true as const } : {}),
+          ...(turn.report === true ? { report: true as const } : {}),
           ...(isChartKind(turn.chart) ? { chart: turn.chart } : {}), ...pluginOf(turn.plugin), ...ticketOf(turn.ticket) }] : []) : [];
     entries.push({ botId: item.botId, engine: item.engine as Engine, sessionId, continue: item.continue === true, queued,
-      ...(isChartKind(item.chart) ? { chart: item.chart } : {}), ...pluginOf(item.plugin), ...ticketOf(item.ticket) });
+      ...(isChartKind(item.chart) ? { chart: item.chart } : {}), ...pluginOf(item.plugin), ...(item.report === true ? { report: true as const } : {}), ...ticketOf(item.ticket) });
   }
   return { v: 1, at: value.at, entries };
 }

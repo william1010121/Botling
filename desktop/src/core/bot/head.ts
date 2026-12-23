@@ -15,6 +15,7 @@ import { isTabTool, tabMcpTools } from "../app-tools/tab-tools";
 // `host`. A forwarder that sets another owner's field is allowed only until the refinement cards replace it by a named
 // transition on the owner. `Bot` keeps a one-line delegate (and accessors for the fields) for every name moved here.
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { ContractError } from "../../contract";
 import { workerCacheWindowMs } from "../../contract/worker-cache-window";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
@@ -23,6 +24,7 @@ import { CLAUDE_AGENT_GUARD, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS, CLAUDE_ROUTINE
 import { CodexHead, type HeadItem } from "../agent/codex";
 import { ClaudeHead, type HeadExit } from "../agent/head";
 import { appTools, supportsHtmlReplies } from "../app-tools/registry";
+import { chartForKind } from "../chart-skill";
 import { capabilitiesOf } from "../agent/capabilities";
 import type { HotSettings } from "../agent/hot-settings";
 import type { Bot } from "../bot";
@@ -34,7 +36,7 @@ import type { Engine, Heads } from "../heads";
 import { CACHE_TTL_MS, WARM_WINDOW_MS, type Outage } from "../network-resume";
 import { isPlainOK, type BotPrompts } from "../prompts";
 import { ruleAsNote } from "../prompt-arch/notes";
-import { GRAPHIC_REPLY_RULE } from "../prompt-arch/words";
+import { GRAPHIC_REPLY_RULE, visualReplyNote } from "../prompt-arch/words";
 import type { BotSettingsView } from "../../contract";
 import type { GraphicModeBlocked } from "../../contract/views-settings";
 import { markGraphicReply, newId, toSwiftDate, type ChatRecord } from "../store/records";
@@ -307,7 +309,25 @@ export class BotHead {
   }
   get canRenderHtml(): boolean { return this.htmlBlocked === null; }
   /** Graphic mode's rule as a note for a turn a head starts itself (a worker's report), null while graphic replies are off. */
-  graphicRule(): string | null { return this.graphicReplies ? ruleAsNote(this.options.graphicReplyRule?.() ?? GRAPHIC_REPLY_RULE) : null; }
+  graphicRule(): string | null { return this.graphicReplies ? this.visualNote(true) : null; }
+  /** The per-turn visual note as the polished and slides switches stand now; `report`: the turn brings a worker's report. */
+  visualNote(report: boolean): string {
+    const { slidesMode: slides, polishedMode: polished } = this.owner.settings;
+    if (!slides && !polished) return ruleAsNote(this.options.graphicReplyRule?.() ?? GRAPHIC_REPLY_RULE);
+    const root = this.options.bundledSkillsRoot;
+    // A head offered app_read has no other file reader: the note names the selectors that tool serves (`drawingMethod`).
+    const appRead = appTools(this.engine).some((tool) => tool.name === "app_read");
+    return ruleAsNote(visualReplyNote({ slides, polished, report, appRead, skillFolder: root ? join(root, "chart") : undefined }));
+  }
+  /** `CodexConfig.drawingMethod`: a drawing method's text for app_read, while the visual note has a switch on; else null. */
+  drawingMethod(path: string): string | null {
+    const { slidesMode, polishedMode } = this.owner.settings;
+    if ((path !== "method:polished" && path !== "method:slides") || !this.graphicReplies || !(slidesMode || polishedMode)) return null;
+    try {
+      const { chart } = chartForKind(this.options.bundledSkillsRoot, "recipe");
+      return chart === "index" ? null : chart.read(path);
+    } catch { return null; }
+  }
   /**
    * Graphic mode for a turn the head starts itself (a worker's report; config `graphicRule`), as `Delivery.compose` decides it for the others.
    * Off while tidying: that report turn is the tidy's (`HeadEvents.backgroundTurn`), and compose gives a tidy turn no rule.
@@ -427,7 +447,7 @@ export class BotHead {
       const restartTurn=this.restartProviderTurn;
       const restartRecovery=this.restartWorkersSince;
       this.host.restarts.restartResumed();
-      head = new CodexHead({...config, extraTools, tabToolStamp, graphicRule: () => this.graphicRule(),
+      head = new CodexHead({...config, extraTools, tabToolStamp, graphicRule: () => this.graphicRule(), drawingMethod: (path: string) => this.drawingMethod(path),
         browser: (name, args, caller) => this.botTool(head, name, args, caller), restartWorkers, restartRecovery, restartTurn, strictResume:this.restartRecovery && config.resume,
         workerCore: this.workerCore, workerSink: (item) => this.onWorkerOutput(item)}, { onItem: item => {
         this.onItem(head, item);

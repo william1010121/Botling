@@ -61,6 +61,8 @@ export const cards = {
   "graphic.unavailable.unsupported": "Graphic mode unavailable: this bot's engine session has no html_render",
   "graphic.failed": "Graphic mode not changed: {error}",
   "graphic.unconfirmed": "the app did not confirm the change",
+  "graphic.polished": "Polished: Opus draws the pictures worth keeping; slower and uses more quota",
+  "graphic.slides": "Slides: few words, gray with one accent color, made for a deck",
   "graphic.about": "Toggle graphic mode: replies favor visuals",
   "graphic.currentOn": "Currently: on",
   "graphic.currentOff": "Currently: off",

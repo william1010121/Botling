@@ -76,7 +76,7 @@ export class TicketPanel {
   private opened: string | null = null;
   private picking: Set<string> | null = null;
   private readonly narrow = window.matchMedia?.(NARROW);
-  private foldedWide = localStorage.getItem(FOLDED) === "1";
+  private foldedWide = globalThis.localStorage?.getItem(FOLDED) === "1";
   private foldedNarrow = true;
   private reported = { key: "", at: 0 };
   private drawn = "";
@@ -131,7 +131,7 @@ export class TicketPanel {
     if (this.narrow?.matches) this.foldedNarrow = folded;
     else {
       this.foldedWide = folded;
-      localStorage.setItem(FOLDED, folded ? "1" : "0");
+      globalThis.localStorage?.setItem(FOLDED, folded ? "1" : "0");
     }
     this.draw();
   }
