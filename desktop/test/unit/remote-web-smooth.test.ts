@@ -87,14 +87,12 @@ describe("remote v1 page: reading ahead", () => {
 
   it("reads nothing ahead while the page is hidden", async () => {
     let shown = false;
-    const { host } = mount({ visible: () => shown });
+    const { host } = mount({ bots: [bot("B1", { unread: 1 })], visible: () => shown });
     await settle();
     expect(host.ops("bots.list")).toHaveLength(1);
     expect(host.ops("chat.read")).toEqual([]);
     // In front, the same list leads to reading ahead.
     shown = true;
-    const unread = auto([bot("B1", { unread: 1 })]);
-    host.auto = unread;
     host.options.onChanged?.(null);
     await settle();
     expect(host.ops("chat.read").map((item) => item.args.botId)).toEqual(["B1"]);
