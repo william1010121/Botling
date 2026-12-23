@@ -19,7 +19,7 @@ const FOUND_MS = 10_000;
 /** The first bytes a file's type is told by. */
 const HEAD_BYTES = 512;
 
-export type FileReadArgs = { botId: string; messageId: string; link: string; offset: number; length: number; version?: string };
+export type FileReadArgs = { botId: string; messageId: string; link: string; offset: number; length: number; version?: string; before?: string };
 export type FileReadResult = { ok: true; result: FilePiece } | { ok: false; error: RemoteError };
 
 export interface FileHost {
