@@ -186,7 +186,7 @@ export class WorkspaceStore {
         this.appliedNavigation = navigation;
         switchPerf("switch.applied", navigation, chat.botId, { gen: generation });
       }
-      this.set({ ready: true, bots: snapshot.bots, imported: snapshot.imported, chat, subagent, resyncs: this.view.resyncs + 1, components: unchanged ? this.view.components : snapshot.components ?? {}, plugins: snapshot.plugins ?? null, settings: snapshot.settings ?? this.view.settings, doctor: snapshot.doctor ?? this.view.doctor, waiting: snapshot.waiting ?? this.view.waiting, coreSwap: null });
+      this.set({ ready: true, bots: snapshot.bots, imported: snapshot.imported, chat, subagent, resyncs: this.view.resyncs + 1, components: unchanged ? this.view.components : snapshot.components ?? {}, plugins: snapshot.plugins ?? null, settings: snapshot.settings ?? this.view.settings, doctor: snapshot.doctor ?? this.view.doctor, waiting: snapshot.waiting ?? this.view.waiting, coreSwap: null, pluginPanel: this.view.pluginPanel });
     } catch (error) {
       // A failed obsolete request must not discard a later user's selection.
       if (generation !== this.selectionGeneration) return;

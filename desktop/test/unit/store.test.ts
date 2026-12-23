@@ -237,3 +237,19 @@ it("restores the visible rail selection and replays chat events when a switch is
   expect(store.selected).toBe("A");
   expect(store.getView().chat?.messages[0].text).toBe("old + live");
 });
+
+describe("a plugin's panel (ui.openView)", () => {
+  it("stays through a bot switch and a resync, and stays closed once closed", async () => {
+    const store = new WorkspaceStore(async (botId?: string) => snap("e1", 1, "", botId ?? "A"));
+    await store.resync();
+    store.receive({ v: 10, epoch: "e1", seq: 2, event: { type: "plugins.open", plugin: "x", panel: "p", title: "Panel" } });
+    const panel = { plugin: "x", panel: "p", title: "Panel" };
+    await store.select("B");
+    expect(store.getView().pluginPanel).toEqual(panel);
+    await store.resync();
+    expect(store.getView().pluginPanel).toEqual(panel);
+    store.closePluginPanel();
+    await store.resync();
+    expect(store.getView().pluginPanel ?? null).toBeNull();
+  });
+});
