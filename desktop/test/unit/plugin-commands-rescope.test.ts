@@ -71,6 +71,8 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
       "chat.open": "read", "chat.meta": "read", "chat.htmlRender": "read",
       // 2026-12-24: a chat card's data file, a read like chat.htmlRender.
       "chat.htmlData": "read",
+      // 2026-12-24: the phone page's message search, a read.
+      "chat.search": "read",
       // 2026-12-15: 「這張不好」 sends the user's redraw request into that chat, a `reply` like chat.send (decision pinned below).
       "chat.badChart": "reply",
       // 2026-12-15: design P's peer commands (R01), asked only on a peer link.
