@@ -19,7 +19,7 @@ class GraphicDaemon extends FakeDaemon {
   saved: Pick<BotView, "graphicMode" | "polishedMode" | "slidesMode" | "graphicModeBlocked"> = { graphicMode: false };
   writes: PrefsCommand[] = [];
   writeGate: Promise<void> | null = null;
-  failure: { code: "conflict" | "unconfirmed"; message: string } | null = null;
+  failure: { code: "internal" | "unconfirmed"; message: string } | null = null;
   override async bots() { return (await super.bots()).map((bot) => (bot.id === "B1" ? { ...bot, ...this.saved } : bot)); }
   async botSettings(botId: string): Promise<BotSettingsView> {
     const { graphicModeBlocked: _blocked, ...modes } = this.saved;
@@ -145,9 +145,9 @@ describe("remote v1 visual replies: gateway", () => {
 
   it("sends the device only botlingd's code, not its words", async () => {
     const { call, daemon } = setup();
-    daemon.failure = { code: "conflict", message: "/Users/someone/private" };
+    daemon.failure = { code: "internal", message: "/Users/someone/private" };
     const answer = await call("bot.graphic", set("graphicMode", true, false));
-    expect(code(answer)).toBe("conflict");
+    expect(code(answer)).toBe("internal");
     expect(JSON.stringify(answer)).not.toContain("private");
   });
 

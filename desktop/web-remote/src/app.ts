@@ -62,7 +62,7 @@ import { ReadMarks } from "./read-state";
 import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
 import { rowTime } from "./list";
 import type { OfflineCache, Stored } from "./offline";
-import type { RemoteApproval, RemoteHit, RemoteWidgetSummary } from "../../src/remote/wire";
+import type { RemoteApproval, RemoteGraphic, RemoteHit, RemoteWidgetSummary } from "../../src/remote/wire";
 import { approvalNotShown, approvalView, visible } from "./approval";
 import type { PageStore, Prefs, Unconfirmed } from "./store";
 import { applyLook, GEAR, SETTINGS_WORDS, SettingsPage } from "./settings";
@@ -84,6 +84,8 @@ export interface RemoteBot {
   idle?: boolean; rank?: number;
   /** Tool approvals answerable here (how many, and the oldest: its card, tool and what would run); absent: none. */
   ask?: { here: number; messageId: string; tool: string; text: string };
+  /** Its visual replies; absent: an older agent. */
+  graphic?: RemoteGraphic;
 }
 export interface RemoteWaiting { botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean; replied?: true; question?: string; choices?: RemoteChoice[]; questions?: Array<{ question: string; options: RemoteChoice[] }> }
 /** A question asked longer ago than this is an earlier one (also remote/gateway.ts). */
