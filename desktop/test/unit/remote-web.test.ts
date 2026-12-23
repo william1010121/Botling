@@ -879,6 +879,48 @@ describe("remote v1 page: phone UI", () => {
     expect([composer.style.height, composer.style.overflowY]).toEqual(["160px", "auto"]);
   });
 
+  it("leaves the bot list where the finger put it, and the page where it is, when the viewport moves with no keyboard", async () => {
+    const listeners: Record<string, () => void> = {};
+    const viewport = { height: 800, offsetTop: 0, scale: 1, addEventListener: (type: string, listener: () => void) => { listeners[type] = listener; } };
+    Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, get: () => 800 });
+    try {
+      const { root } = mount(undefined, { viewport, frame: (run) => { run(); } });
+      await flush();
+      const style = root.querySelector<HTMLElement>(".app")!.style;
+      // A list a little longer than the screen, pulled down from its end towards its top.
+      const main = scrollBox(root, 320, 300);
+      main.dispatchEvent(new Event("touchstart"));
+      main.scrollTop = 5;
+      listeners.scroll!();
+      expect(main.scrollTop).toBe(5);
+      main.dispatchEvent(new Event("touchend"));
+      listeners.resize!();
+      expect(main.scrollTop).toBe(5);
+      // The browser's rubber band moves the visual viewport under the finger: the page does not move with it.
+      for (const offset of [-60, 45]) {
+        viewport.offsetTop = offset;
+        listeners.scroll!();
+        expect(style.getPropertyValue("--vv-top")).toBe("0px");
+      }
+    } finally { Reflect.deleteProperty(document.documentElement, "clientHeight"); }
+  });
+
+  it("does not pull a chat to its end under a finger when the viewport moves", async () => {
+    const listeners: Record<string, () => void> = {};
+    const viewport = { height: 800, offsetTop: 0, scale: 1, addEventListener: (type: string, listener: () => void) => { listeners[type] = listener; } };
+    const { app, root } = mount(undefined, { viewport, frame: (run) => { run(); } });
+    const main = scrollBox(root);
+    app.openChat("B1");
+    await flush();
+    main.dispatchEvent(new Event("touchstart"));
+    main.scrollTop = 680; // dragged 20 px up from the end
+    listeners.scroll!();
+    expect(main.scrollTop).toBe(680);
+    main.dispatchEvent(new Event("touchend"));
+    listeners.resize!();
+    expect(main.scrollTop).toBe(1000);
+  });
+
   it("sends with Ctrl+Enter or Cmd+Enter; a plain Enter is a new line", async () => {
     const { app, root, host } = mount();
     host().auto = (op, args) => op === "chat.send" ? { ok: true, result: { key: args.key, state: "done" } } : defaultAuto(op);

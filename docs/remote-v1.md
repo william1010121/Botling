@@ -505,7 +505,9 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   list row's 40 px, its text piled over the next lines). The chat pane and its lines never shrink; the composer is the
   pane's last child, sticky at the bottom of the scroll box, above the keyboard (through the visual
   viewport). The page keeps room for the home indicator, except with the keyboard up (the visual viewport more than 150 px
-  shorter than the page).
+  shorter than the page). The page takes the visual viewport's offset only with the
+  keyboard up (without one it is the browser's rubber band, and following it moves the page against the finger); a
+  viewport change pulls only an open chat, read at its end with no finger on it, to its end, never the bot list.
 - Updates are made in place (`web-remote/src/dom.ts`): a line whose text or state changed is changed, not rebuilt (its
   chart frames are left alone), and other rows that look the same are kept. Further back in a chat a button jumps to the
   newest line, with the count of new lines (a dot when only the reply grew).
