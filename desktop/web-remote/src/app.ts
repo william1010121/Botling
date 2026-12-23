@@ -181,9 +181,9 @@ function holdStill(box: HTMLElement): void {
 const COMPOSER_MAX = 160;
 /** Within this of the bottom (px), the chat follows new lines and the keyboard. */
 const NEAR_BOTTOM = 48;
-/** Kept between a line brought into view and the composer (px): bare, and with the work pill or jump button over it. */
+/** Kept between a line brought into view and the composer (px): bare, and with the work pill or jump button over the chat. */
 const CLEAR = 8;
-const BANDED = 56;
+const UNDER_PILL = 56;
 /** How many of a chat's newest lines a question may be among for a tap on the bot's row to go to it. */
 const NEWEST = 3;
 /** Right after a message is taken, its chat is read at this gap until the reply shows, for this long at most (ms). */
@@ -1529,13 +1529,13 @@ export class RemoteApp {
   }
 
   /**
-   * The lowest a line brought into view may end: above the composer, and above the work pill and the jump button with
-   * the solid ground behind them (remote.css) when either shows.
+   * The lowest a line brought into view may end: above the composer, and above the work pill and the jump button when
+   * either shows (they lie over the chat, remote.css).
    */
   private clearBottom(): number {
     const main = this.el.main;
     const top = this.composer?.el.closest<HTMLElement>(".composer")?.getBoundingClientRect().top ?? main.getBoundingClientRect().bottom;
-    return top - (!this.work.el.hidden || !this.nearBottom() ? BANDED : CLEAR);
+    return top - (!this.work.el.hidden || !this.nearBottom() ? UNDER_PILL : CLEAR);
   }
 
   /** The open chat's current questions, in order: what the head's pill counts and steps through. */

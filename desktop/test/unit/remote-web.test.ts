@@ -1715,7 +1715,7 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
     const clear = () => (app as unknown as { clearBottom(): number }).clearBottom();
     main.scrollTop = 700; // at the end, nothing over the composer
     const bare = clear();
-    main.scrollTop = 100; // read further back: the jump button and its ground show
+    main.scrollTop = 100; // read further back: the jump button shows
     expect(bare - clear()).toBe(48);
   });
 
@@ -2336,6 +2336,8 @@ describe("remote v1 page: the phone's screens", () => {
     expect(css).toMatch(/^\.jump \{[^}]*right: -1px;[^}]*width: 36px;/m);
     expect(css).toContain(".app.kb .composer { margin-bottom: 4px; }");
     expect(css).toContain(".chat-open .main { padding: 12px 16px 14px; }");
+    // Nothing solid behind the pill or the jump button: the chat shows beside them.
+    expect(css).not.toMatch(/\.composer:has\(> \.(work|jump)/);
     expect(css).toMatch(/prefers-reduced-motion: reduce\) \{[^}]*\.work \.dots i \{ animation: none; \}/);
   });
 
