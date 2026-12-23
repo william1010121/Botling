@@ -921,6 +921,67 @@ describe("remote v1 page: phone UI", () => {
     expect(main.scrollTop).toBe(1000);
   });
 
+  it("keeps a chat at its end when the composer below it grows; a finger on the composer holds the chat and moves no page", async () => {
+    const listeners: Record<string, () => void> = {};
+    const viewport = { height: 800, offsetTop: 0, scale: 1, addEventListener: (type: string, listener: () => void) => { listeners[type] = listener; } };
+    const { app, root } = mount(undefined, { viewport, frame: (run) => { run(); } });
+    const main = scrollBox(root);
+    app.openChat("B1");
+    await flush();
+    const box = root.querySelector<HTMLElement>(".composer")!;
+    const composer = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
+    let tall = 48;
+    Object.defineProperty(box, "offsetHeight", { configurable: true, get: () => tall });
+    Object.defineProperty(composer, "scrollHeight", { configurable: true, get: () => { tall = 48 + composer.value.length; return tall - 8; } });
+    main.scrollTop = 690; // 10 px above the end
+    composer.value = "a\nb\nc";
+    composer.dispatchEvent(new Event("input"));
+    expect(main.scrollTop).toBe(1000);
+    // A finger on the composer: the viewport pulls nothing until it lifts.
+    main.scrollTop = 690;
+    composer.dispatchEvent(new Event("touchstart", { bubbles: true }));
+    listeners.resize!();
+    expect(main.scrollTop).toBe(690);
+    composer.dispatchEvent(new Event("touchend", { bubbles: true }));
+    listeners.resize!();
+    expect(main.scrollTop).toBe(1000);
+    // Up or down moves nothing; sideways, two fingers, a button, words being edited and a field with more words than it
+    // shows are left to the browser.
+    const finger = (type: string, x: number, y: number, on: Element = composer, fingers = 1): Event => {
+      const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: Array.from({ length: fingers }, () => ({ clientX: x, clientY: y })) });
+      on.dispatchEvent(event);
+      return event;
+    };
+    let shows = 1000;
+    Object.defineProperty(composer, "clientHeight", { configurable: true, get: () => shows });
+    finger("touchstart", 100, 700);
+    expect(finger("touchmove", 102, 660).defaultPrevented).toBe(true);
+    expect(finger("touchmove", 160, 705).defaultPrevented).toBe(false);
+    expect(finger("touchmove", 102, 660, composer, 2).defaultPrevented).toBe(false);
+    expect(finger("touchmove", 102, 660, box.querySelector(".send .icon")!).defaultPrevented).toBe(false);
+    composer.focus();
+    expect(finger("touchmove", 102, 660).defaultPrevented).toBe(false); // its words are being edited
+    composer.value = "";
+    expect(finger("touchmove", 102, 660).defaultPrevented).toBe(true);
+    composer.blur();
+    shows = 1;
+    composer.value = "a\nb\nc";
+    expect(finger("touchmove", 102, 660).defaultPrevented).toBe(false);
+  });
+
+  it("keeps a chat at its end when the work pill appears with no new line: the last line is not left under it", async () => {
+    let shown: RemoteChat = chat;
+    const { app, root, host } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: shown } : defaultAuto(op) });
+    const main = scrollBox(root);
+    app.openChat("B1");
+    await flush();
+    main.scrollTop = 690; // at its end but for the room the pill takes
+    shown = { ...chat, running: { turnId: "t1", replyId: "none", steps: ["Run make"], since: "" } };
+    host().options.onChanged?.(["B1"]);
+    await later(20);
+    expect([root.querySelector(".pane-chat")!.classList.contains("with-work"), main.scrollTop]).toEqual([true, 1000]);
+  });
+
   it("sends with Ctrl+Enter or Cmd+Enter; a plain Enter is a new line", async () => {
     const { app, root, host } = mount();
     host().auto = (op, args) => op === "chat.send" ? { ok: true, result: { key: args.key, state: "done" } } : defaultAuto(op);
@@ -1402,10 +1463,15 @@ describe("remote v1 page: the first real iPhone's screenshots (2026-12-16)", () 
       expect(getComputedStyle(line("b1")).display).not.toBe("flex");
       expect(getComputedStyle(line("u1")).alignSelf).toBe("flex-end");
       expect(getComputedStyle(line("n1")).alignSelf).toBe("center");
-      // The composer is the chat pane's last child, held at the bottom of the scroll box.
-      const pane = root.querySelector(".pane-chat")!;
-      expect(pane.lastElementChild!.classList.contains("composer")).toBe(true);
-      expect(getComputedStyle(pane.lastElementChild!).position).toBe("sticky");
+      // The composer is below the scroll box, not in it: what bounces does not take it along.
+      const composer = root.querySelector(".composer")!;
+      expect(composer.closest(".main")).toBeNull();
+      expect(composer.previousElementSibling).toBe(root.querySelector(".main"));
+      expect(getComputedStyle(composer).position).toBe("relative");
+      // Hidden with no chat open (jsdom's cascade does not weigh specificity: the rule and what it matches).
+      expect(css).toContain(".app:not(.chat-open) .composer { display: none; }");
+      app.closeChat();
+      expect(composer.matches(".app:not(.chat-open) .composer")).toBe(true);
     } finally { style.remove(); }
   });
 
@@ -2268,8 +2334,8 @@ describe("remote v1 page: the phone's screens", () => {
     const css = readFileSync(join(__dirname, "../../web-remote/remote.css"), "utf8");
     expect(css).toMatch(/^\.work \{[^}]*left: 50%; transform: translateX\(-50%\); width: max-content; max-width: calc\(100% - 96px\);/m);
     expect(css).toMatch(/^\.jump \{[^}]*right: -1px;[^}]*width: 36px;/m);
-    expect(css).toContain(".app.kb.chat-open .main { padding-bottom: 4px; }");
-    expect(css).toContain(".chat-open .main { padding: 12px 16px 8px; }");
+    expect(css).toContain(".app.kb .composer { margin-bottom: 4px; }");
+    expect(css).toContain(".chat-open .main { padding: 12px 16px 14px; }");
     expect(css).toMatch(/prefers-reduced-motion: reduce\) \{[^}]*\.work \.dots i \{ animation: none; \}/);
   });
 
