@@ -55,6 +55,8 @@ export class ComposerRequests {
     if (!result.ok && result.uncertain) { this.uncertain(requestID); return; }
     const pending = this.pending.get(requestID), late = this.late.get(requestID);
     if (!pending && !this.journal.has(requestID)) return;
+    // An earlier document's request: its draft came back with the warning, which stays until the user dismisses it.
+    if (!pending && !late && result.ok) return;
     if (pending) { clearTimeout(pending.timer); this.pending.delete(requestID); }
     if (late) this.late.delete(requestID);
     this.journal.delete(requestID); this.persist();
