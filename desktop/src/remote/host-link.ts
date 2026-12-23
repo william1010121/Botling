@@ -18,6 +18,7 @@
 import { randomBytes } from "node:crypto";
 import type { DeviceStore, HostConfig } from "./devices";
 import type { RemoteGateway } from "./gateway";
+import { PushFeed, type PushTimings } from "./push";
 import { DeviceMessage, MAX_D_BYTES, MAX_LINE_CHARS, type HostMessage } from "./wire";
 
 const PAIR_ACK_MS = 15_000;
@@ -74,6 +75,8 @@ export interface HostLinkOptions {
   checkMs?: number;
   /** Queue bounds and pacing (tests use small ones). */
   limits?: Partial<LinkLimits>;
+  /** How pushed changes are timed (tests use short ones). */
+  push?: Partial<PushTimings>;
 }
 
 /** Device frames are bounded per device (`peerQueueBytes`) and together (`queueBytes`, `queueFrames`); room frames by `control*`. */
@@ -125,6 +128,8 @@ export class HostLink {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly stopChanges: () => void;
   private readonly stopLive: () => void;
+  private readonly stopDirty: () => void;
+  private readonly feed: PushFeed;
   private readyWaiters: Array<() => void> = [];
 
   constructor(private readonly options: HostLinkOptions) {
@@ -141,6 +146,18 @@ export class HostLink {
     this.stopLive = options.gateway.onLive((botId) => {
       for (const [peer, known] of this.peers) if (known.kind === "device" && known.watch?.botId === botId) this.scheduleLive(peer, known.watch);
     });
+    this.feed = new PushFeed(options.gateway, {
+      device: (peer) => {
+        const known = this.peers.get(peer);
+        if (known?.kind !== "device") return null;
+        if (!this.options.devices.current(known.deviceId)) { this.revoke(peer); return null; }
+        return known.deviceId;
+      },
+      send: (peer, message) => this.toPeer(peer, message),
+      waiting: (peer) => this.peerBytes.has(peer),
+      log: options.log,
+    }, options.push);
+    this.stopDirty = options.gateway.onDirty((bots) => this.feed.dirty(bots));
   }
 
   start(): void { if (!this.socket && !this.stopped) { this.replaced = false; this.connect(); } }
@@ -181,6 +198,8 @@ export class HostLink {
     if (this.paceTimer) clearTimeout(this.paceTimer);
     this.stopChanges();
     this.stopLive();
+    this.stopDirty();
+    this.feed.stop();
     for (const peer of this.peers.values()) this.clearTimers(peer);
     this.peers.clear();
     this.socket?.close(1000, "host stopping");
@@ -203,6 +222,7 @@ export class HostLink {
     this.ready = false;
     this.allowSent = "";
     this.clearQueue();
+    this.feed.stop();
     for (const peer of this.peers.values()) this.clearTimers(peer);
     this.peers.clear();
     if (this.stopped) return;
@@ -263,7 +283,7 @@ export class HostLink {
       this.options.onDevice?.();
       this.toPeer(peer, {
         t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName,
-        deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()), reads: true, history: true, work: true, widgets: true, ...this.search(), ...this.files(), ...this.prefs(),
+        deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()), reads: true, history: true, work: true, widgets: true, push: true, ...this.search(), ...this.files(), ...this.prefs(),
       });
       return;
     }
@@ -273,6 +293,7 @@ export class HostLink {
 
   /** The device is gone (or being kicked): its state and every frame still waiting for it go. */
   private forget(peer: string): void {
+    this.feed.drop(peer);
     const known = this.peers.get(peer);
     if (known) this.clearTimers(known);
     this.peers.delete(peer);
@@ -304,10 +325,14 @@ export class HostLink {
       parsed = result.data;
     } catch { return this.kick(peer); }
     if (known.kind === "pairing") return this.pairing(peer, known, parsed);
-    if (parsed.t !== "call" && parsed.t !== "watch") return;
+    if (parsed.t === "pair" || parsed.t === "ack") return;
     const device = this.options.devices.current(known.deviceId);
     if (!device) { this.revoke(peer); return; }
     if (parsed.t === "watch") return this.watch(peer, known, parsed.botId);
+    if (parsed.t === "follow") return this.feed.follow(peer, parsed);
+    if (parsed.t === "unfollow") return this.feed.unfollow(peer, parsed.part);
+    if (parsed.t === "got") return this.feed.got(peer, parsed.part, parsed.f, parsed.n);
+    if (parsed.t === "check") return this.feed.check(peer, parsed.part, parsed.f, parsed.n);
     // A device's calls at the gateway are bounded; one over is answered at once and never reaches the gateway (for an
     // action: nothing was done; the page keeps it unconfirmed and asks its receipt).
     const running = this.calls.get(peer) ?? 0;
@@ -325,6 +350,11 @@ export class HostLink {
     if (this.peers.get(peer) !== known) return;
     const answer: HostMessage = result.ok ? { t: "res", id: parsed.id, ok: true, result: result.result } : { t: "res", id: parsed.id, ok: false, error: result.error };
     if (!this.toPeer(peer, answer)) this.toPeer(peer, { t: "res", id: parsed.id, ok: false, error: { code: "too_large", message: "The answer is too large to send." } });
+    else if (result.ok && (parsed.op === "bots.list" || parsed.op === "chat.read")) {
+      // The gateway has checked these arguments. A read ahead follows nothing.
+      const args = parsed.args as { follow?: number; botId?: string; limit?: number; peek?: true } | undefined;
+      if (args?.follow && !args.peek) this.feed.adopt(peer, parsed.op === "bots.list" ? "list" : "chat", args.follow, args, result.result as object);
+    }
   }
 
   private pairing(peer: string, known: Extract<Peer, { kind: "pairing" }>, msg: DeviceMessage): void {
@@ -346,7 +376,7 @@ export class HostLink {
       this.options.log?.(`remote: paired device ${device.id} (${device.name})`);
       this.toPeer(peer, {
         t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName,
-        deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()), reads: true, history: true, work: true, widgets: true, ...this.search(), ...this.files(), ...this.prefs(),
+        deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()), reads: true, history: true, work: true, widgets: true, push: true, ...this.search(), ...this.files(), ...this.prefs(),
       });
       // The new allow list has the device's token and no longer the spent code: the relay closes this pairing
       // connection, and the device joins again with its token.
@@ -446,7 +476,7 @@ export class HostLink {
     for (const [peer, known] of this.peers) {
       const device = known.kind === "device" ? this.options.devices.current(known.deviceId) : null;
       if (device) this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt,
-        features, reads: true, history: true, work: true, widgets: true, ...this.search(), ...this.files(), ...this.prefs() });
+        features, reads: true, history: true, work: true, widgets: true, push: true, ...this.search(), ...this.files(), ...this.prefs() });
     }
   }
 

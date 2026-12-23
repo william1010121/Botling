@@ -130,7 +130,7 @@ async function run(trigger, settle = 2_500, byPhone = true) {
   inPage.push([Math.max(from, lastDown?.at ?? from), to]);
   const parts = split(from, to, [["botlingd", of("botlingd")], ["agent", of("agent")], ["relay", of("relay")], ["network", wire], ["phone", inPage]]);
   return {
-    ms: to - from, parts, bytes, frames: phone.length, requests: phone.filter((f) => f.dir === "up" && !["watch", "follow"].includes(f.kind)).length,
+    ms: to - from, parts, bytes, frames: phone.length, requests: phone.filter((f) => f.dir === "up" && !["watch", "follow", "unfollow", "got", "check"].includes(f.kind)).length,
     ops: phone.filter((f) => f.dir === "up").map((f) => f.kind), reads: spans.filter((s) => s.kind === "botlingd").length, read: spans.filter((s) => s.kind === "botlingd").reduce((n, s) => n + (s.bytes ?? 0), 0),
   };
 }

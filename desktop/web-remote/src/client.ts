@@ -96,11 +96,16 @@ interface Outstanding { op: string; args: unknown; resolve: (result: CallResult)
 
 export interface LiveText { botId: string; messageId: string; at: number; text: string }
 
+/** A pushed change of a followed list or chat, as it came (follow.ts reads it). */
+export interface PushFrame { part?: unknown; f?: unknown; n?: unknown; head?: unknown; bots?: unknown; waiting?: unknown; lines?: unknown; same?: unknown; resync?: unknown }
+
 export interface HostConnectionOptions {
   url: string;
   onState?: (state: ConnState) => void;
   /** A watched chat's running reply: its line's text from `at` on. */
   onLive?: (live: LiveText) => void;
+  /** A followed list or chat changed. */
+  onPush?: (frame: PushFrame) => void;
   /** Something changed on the host (null: the bot list); after a reconnect it is called with null too (catch up by reading). */
   onChanged?: (bots: string[] | null) => void;
   backoffMs?: number[];
@@ -144,6 +149,8 @@ export class HostConnection {
   private hostFiles = false;
   private hostPrefs = false;
   private hostWidgets = false;
+  private hostPush = false;
+  private sessions = 0;
   private watched: string | null = null;
 
   constructor(readonly pairing: Pairing, private readonly options: HostConnectionOptions) {
@@ -172,6 +179,18 @@ export class HostConnection {
 
   /** Whether the host serves pinned widgets (false: an older agent, or not live). */
   get widgets(): boolean { return this.state === "live" && this.hostWidgets; }
+
+  /** Whether the host sends changes of what is followed (false: an older agent, or not live). */
+  get push(): boolean { return this.state === "live" && this.hostPush; }
+
+  /** Goes up with each `ready`: the host knows nothing of what an earlier one followed. */
+  get session(): number { return this.sessions; }
+
+  /** A message about a following (`follow`, `unfollow`, `got`, `check`); only to a live host that says `push`. */
+  tell(message: { t: "follow" | "unfollow" | "got" | "check" } & Record<string, unknown>): void {
+    // `check` is answered; the others are not waited for.
+    if (this.push) this.send({ t: "d", d: JSON.stringify(message) }, message.t === "check");
+  }
 
   /** The chat shown (null: none); told to a host that sends running text, and again after each reconnect. */
   watch(botId: string | null): void {
@@ -356,6 +375,7 @@ export class HostConnection {
     this.hostFiles = false;
     this.hostPrefs = false;
     this.hostWidgets = false;
+    this.hostPush = false;
     this.stopBeat();
     this.beat = setInterval(() => this.tick(), this.timing.tickMs);
     ws.addEventListener("open", () => ws.send(JSON.stringify({ t: "join", v: 1, room: this.pairing.room, token: this.pairing.token })));
@@ -371,7 +391,7 @@ export class HostConnection {
     this.waitingSince = [...this.outstanding.values()].some((call) => call.sent) ? this.heardAt : 0;
     this.dropSpare();
     let msg: { t: string; d?: string; code?: string };
-    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; history?: boolean; search?: boolean; work?: boolean; prefs?: boolean; widgets?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
+    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; history?: boolean; search?: boolean; work?: boolean; prefs?: boolean; widgets?: boolean; push?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
     try {
       msg = JSON.parse(text) as typeof msg;
       if (msg.t === "joined") { this.joined = true; this.denied = 0; this.deniedSince = 0; return; }
@@ -392,6 +412,8 @@ export class HostConnection {
       this.hostFiles = inner.files === true;
       this.hostPrefs = inner.prefs === true;
       this.hostWidgets = inner.widgets === true;
+      this.hostPush = inner.push === true;
+      this.sessions++;
       const wasLive = this.state === "live";
       this.setState("live");
       this.sendWatch();
@@ -406,6 +428,7 @@ export class HostConnection {
       this.options.onLive?.({ botId: inner.botId, messageId: inner.messageId, at: inner.at!, text: inner.text });
       return;
     }
+    if (inner.t === "push") { this.options.onPush?.(inner as PushFrame); return; }
     if (inner.t === "revoked") { this.revoke(); return; }
     if (inner.t === "changed") { this.options.onChanged?.(inner.bots ?? null); return; }
     if (inner.t === "res" && inner.id) {

@@ -51,6 +51,17 @@ const UploadId = z.string().regex(UPLOAD_ID);
 /** A content hash of one line, bot or waiting item (`h`), as `have` lists them. */
 const Hash = z.string().regex(/^[A-Za-z0-9_-]{12}$/);
 
+/**
+ * A number the page makes for one following of a list or a chat (`follow` on its read, or the `follow` message): what
+ * the host pushes carries it, so a push for an earlier one is dropped. Only to an agent that says `push` in `ready`.
+ */
+const Follow = z.number().int().min(1).max(2 ** 31);
+export const PUSH_PARTS = ["list", "chat"] as const;
+export type PushPart = (typeof PUSH_PARTS)[number];
+const Part = z.enum(PUSH_PARTS);
+/** Which push of a following (0: none yet). */
+const Push = z.number().int().min(0).max(2 ** 40);
+
 /** The engines, and the only fields of one a device may change (`bot.configure`). */
 export const REMOTE_ENGINES = ["claude", "codex", "agy"] as const;
 export type RemoteEngine = (typeof REMOTE_ENGINES)[number];
@@ -73,11 +84,12 @@ export type RemoteOp = (typeof REMOTE_OPS)[number];
 export const OpArgs = {
   "host.info": z.strictObject({}),
   /** `have`: the `h` of bots and waiting items the page holds; those still the same come back as `{ same: h }`. */
-  "bots.list": z.strictObject({ have: z.array(Hash).max(600).optional() }),
+  "bots.list": z.strictObject({ have: z.array(Hash).max(600).optional(), follow: Follow.optional() }),
   "chat.read": z.strictObject({
     botId: Id, limit: z.number().int().min(1).max(MAX_READ_LINES).optional(), have: z.array(Hash).max(MAX_READ_LINES * 2).optional(),
     /** Read ahead of a tap: the chat is not followed. Only to an agent whose bot list says `peek`. */
     peek: z.literal(true).optional(),
+    follow: Follow.optional(),
   }),
   /**
    * The lines before line `before` of this bot's chat, a page of them (older.ts), back to the start of the chat. An agent
@@ -169,6 +181,16 @@ export const DeviceMessage = z.discriminatedUnion("t", [
   /** The chat this connection shows (null: none): its running reply is sent as `live` frames. Reads nothing new. */
   z.strictObject({ t: z.literal("watch"), botId: Id.nullable() }),
   z.strictObject({ t: z.literal("call"), id: z.string().min(1).max(40), op: z.string().max(40), args: z.unknown() }),
+  /** The hashes it holds, in order (the list's `bots` and `waiting`, or a chat's `lines`): send what differs, then changes. */
+  z.strictObject({
+    t: z.literal("follow"), part: Part, f: Follow, botId: Id.optional(), limit: z.number().int().min(1).max(MAX_READ_LINES).optional(),
+    bots: z.array(Hash).max(600).optional(), waiting: z.array(Hash).max(100).optional(), lines: z.array(Hash).max(MAX_READ_LINES * 2).optional(),
+  }),
+  z.strictObject({ t: z.literal("unfollow"), part: Part }),
+  /** Push `n` of following `f` has arrived: the host sends no more than two ahead of this. */
+  z.strictObject({ t: z.literal("got"), part: Part, f: Follow, n: Push }),
+  /** The page's slow safety check: answered with `same`, with what differs, or with `resync`. */
+  z.strictObject({ t: z.literal("check"), part: Part, f: Follow, n: Push }),
 ]);
 export type DeviceMessage = z.infer<typeof DeviceMessage>;
 
@@ -192,13 +214,20 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; search?: true; work?: true; prefs?: true; widgets?: true }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; search?: true; work?: true; prefs?: true; widgets?: true; push?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }
   | { t: "res"; id: string; ok: false; error: RemoteError }
   /** Something a device may read changed (no content): `bots` null means the bot list itself. */
   | { t: "changed"; rev: number; bots: string[] | null }
+  /**
+   * A followed list or chat changed (delta.ts): `head` is the read's result without its lists, which come as runs of what
+   * the page holds and whole items (`bots`, `waiting` / `lines`). `same`: nothing differs (to `check`). `resync`: read again.
+   */
+  | { t: "push"; part: PushPart; f: number; n: number; head: object; bots?: unknown[]; waiting?: unknown[]; lines?: unknown[] }
+  | { t: "push"; part: PushPart; f: number; n: number; same: true }
+  | { t: "push"; part: PushPart; f: number; resync: true }
   | { t: "revoked" };
 
 // ------------------------------------------------------------------------------------------------
