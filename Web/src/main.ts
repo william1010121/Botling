@@ -48,6 +48,8 @@ class Chat {
    * skips making the key again.
    */
   private readonly drawn = new Map<string, { key: string; element: HTMLElement; message: MessageView; mark: number; board: boolean }>();
+  /** Cards whose answer did not land (`botID/messageID` to the typed words): drawn with the "did not reach" line. */
+  private readonly unsent = new Map<string, string[]>();
   /**
    * The components as text, and a number that changes whenever that text does: a message that
    * draws components is redrawn when they change, by the number in its key. (Putting the text
@@ -146,6 +148,48 @@ class Chat {
     this.followBottom();
     this.handleClicks();
     this.handleDrops();
+  }
+
+  /**
+   * A pick or typed answer did not land. The card on screen still shows it as given (it locked itself on the click), so it
+   * is drawn anew, with the "did not reach" line and the typed words.
+   */
+  answerFailed(ack: { botID: string; messageID: string; words: string[] }): void {
+    this.unsent.set(`${ack.botID}/${ack.messageID}`, [...ack.words]);
+    const entry = ack.botID === this.botID ? this.drawn.get(ack.messageID) : undefined;
+    if (!entry || !this.last) return;
+    releaseFrames(entry.element);
+    entry.element.remove();
+    this.drawn.delete(ack.messageID);
+    this.setState(this.last, true);
+  }
+
+  /** A card whose answer was lost, until it is answered or closed: the line above it, and the words that were typed. */
+  private unsentElement(message: MessageView, state: ChatState): HTMLElement | null {
+    const key = `${state.botID}/${message.id}`;
+    const words = this.unsent.get(key);
+    if (!words) return null;
+    if (message.choices && !message.open) {
+      this.unsent.delete(key);
+      return null;
+    }
+    const element = messageElement({ ...message, notDelivered: state.botName }, state.components, state.botID, this.board);
+    const inputs = element.querySelectorAll<HTMLInputElement>(".question-other input");
+    inputs.forEach((input, at) => {
+      input.value = words[at] ?? "";
+      input.dispatchEvent(new Event("input"));
+      input.addEventListener("input", () => { words[at] = input.value; });
+    });
+    // A card drawn in a frame has no box to fill from here: the words show under the line, to copy back.
+    const note = [...element.querySelectorAll(".interrupted-note")].pop();
+    const typed = words.filter((word) => word.trim()).join("\n");
+    if (!inputs.length && note && typed) {
+      const kept = document.createElement("div");
+      kept.style.whiteSpace = "pre-wrap";
+      kept.textContent = typed;
+      note.append(kept);
+    }
+    return element;
   }
 
   /** Draws every message again, after a plugin changed how messages are drawn. */
@@ -622,7 +666,7 @@ class Chat {
   }
 
   private render(message: MessageView, state: ChatState): HTMLElement {
-    const element = state.subagent ? subagentMessageElement(message) : messageElement(message, state.components, state.botID, this.board);
+    const element = state.subagent ? subagentMessageElement(message) : this.unsentElement(message, state) ?? messageElement(message, state.components, state.botID, this.board);
     if (!message.stamp) return element;
     const group = document.createElement("div");
     group.className = "stamped";
@@ -726,6 +770,7 @@ declare global {
       /** Goes to line `id` of chat `botID` once that chat shows (a plugin's botling.openChat(botId, messageId)). */
       jumpTo(botID: string, id: string): void;
       answerWithSaved(ack: { botID: string; requestID: number; chosen: string }): void;
+      answerFailed(ack: { botID: string; messageID: string; words: string[] }): void;
       patchState(patch: StatePatch): void;
       setPlugins(specs: PluginSpec[]): Promise<void>;
       runCommand(id: string): void;
@@ -787,6 +832,7 @@ window.ccb = {
   quote: (botID, text, focus) => chat.quote(botID, text, focus),
   jumpTo: (botID, id) => chat.jumpTo(botID, id),
   answerWithSaved: (ack) => chat.answerWithSaved(ack),
+  answerFailed: (ack) => chat.answerFailed(ack),
   patchState: (patch) => {
     chat.patchState(patch);
   },

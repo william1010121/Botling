@@ -72,7 +72,7 @@ describe("receipts ackedFloor tracking and safe pruning (Part 2b)", () => {
     });
     await before22.close();
 
-    const store = await openServerStore(dir, { compaction: false });
+    const store = await openServerStore(dir, { migrations: appAt22, compaction: false });
     expect(store.migrated).toEqual([]);
     const prune = () => pruneReceipts({ submit: (cmd, label) => store.submit(cmd, label), keepRecent: 10, pause: async () => {} });
     expect((await prune()).deleted).toBe(0);

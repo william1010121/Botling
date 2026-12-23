@@ -10,7 +10,8 @@
 // A page the shell never started a loader for (Botling Web 2.x, a test): the host has said nothing about the plugin, and the answer goes as
 // it always did (the same three states as regions.tsx `regionShown("main")`).
 import type { Command } from "../../contract";
-import type { Client } from "../client";
+import { RequestFailed, type Client } from "../client";
+import { DELIVERY_UNCONFIRMED } from "../delivery";
 import { actionPicks } from "../answer-picks";
 import { CHAT_PLUGIN, CHAT_UNAVAILABLE } from "../chat-names";
 import { approveRoute } from "../shell/approve-route";
@@ -45,12 +46,36 @@ export function chatAnswerRoute(host: Pick<InPageHost, "loaded" | "unavailable" 
   }
 }
 
+/** The words the user typed into this answer, one per question of a group: what a card that was not sent gives back. */
+export function typedWords(command: ChatAnswer | Extract<Command, { type: "chat.choose" }>): string[] {
+  const words = command.type === "chat.answer" && command.picks ? command.picks.map((pick) => pick.other ?? "") : [command.text ?? ""];
+  return words.some((word) => word.trim()) ? words : [];
+}
+
+/**
+ * Sends a pick or an answer. `onLost` runs when it did not land (refused, failed, or not accepted), so the page can open the
+ * card again. An unconfirmed delivery (the phone) may still arrive: it is not called lost.
+ */
+export function deliverCardAnswer(command: ChatAnswer | Extract<Command, { type: "chat.choose" }>,
+  deps: { client: Pick<Client, "request">; onError: (failure: unknown) => void; onLost: () => void }): void {
+  void deps.client.request(command).then(
+    (result) => { if ((result as { accepted?: boolean } | undefined)?.accepted === false) deps.onLost(); },
+    (failure: unknown) => {
+      const wire = failure instanceof RequestFailed ? failure.error : null;
+      if (wire?.message !== DELIVERY_UNCONFIRMED) deps.onLost();
+      // A card gone by the time the pick arrives (answered elsewhere, or closed when its wait ended): nothing to tell you.
+      if (!(command.type === "chat.choose" && wire?.code === "not_found")) deps.onError(failure);
+    },
+  );
+}
+
 /** Sends the answer when the route allows it; otherwise reports "Chat is unavailable." through `onError` and sends nothing. */
-export function sendChatAnswer(command: ChatAnswer, deps: { client: Pick<Client, "request">; onError: (failure: unknown) => void; host?: Parameters<typeof chatAnswerRoute>[0] }): "sent" | "refused" {
+export function sendChatAnswer(command: ChatAnswer, deps: { client: Pick<Client, "request">; onError: (failure: unknown) => void; onLost: () => void; host?: Parameters<typeof chatAnswerRoute>[0] }): "sent" | "refused" {
   if (chatAnswerRoute(deps.host) !== "direct") {
     deps.onError(new Error(CHAT_UNAVAILABLE));
+    deps.onLost();
     return "refused";
   }
-  void deps.client.request(command).catch(deps.onError);
+  deliverCardAnswer(command, deps);
   return "sent";
 }

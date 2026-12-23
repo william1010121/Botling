@@ -7,6 +7,7 @@ import {
   chatMode, clampRect, defaultMemory, dragPanel, escCollapses, lastLine, nearestCorner, panelIn, readMemory,
   resizePanel, snapRect, stripBox, toggleDocked, withCorner, withPanel,
 } from "../../src/renderer/floating-chat";
+import { parseReply } from "../../src/core/reply";
 
 const area = { width: 1200, height: 800 };
 
@@ -126,5 +127,17 @@ describe("the strip's line", () => {
     expect(lastLine(messages)).toBe("好的，我把 2.6.0 那段 改成條列了");
     expect(lastLine([{ role: "user", text: "hi" }])).toBe("");
     expect(lastLine([{ role: "bot", text: "x".repeat(300) }]).length).toBeLessThanOrEqual(120);
+  });
+  it("leaves out Botling's reply tags; ordinary `<` and code stay", () => {
+    const line = (text: string) => lastLine([{ role: "bot", text: "older" }, { role: "bot", text }]);
+    expect(line('這是畫出來的圖：\n\n<render id="4F0C"/>')).toBe("這是畫出來的圖：");
+    expect(line("<render id='a'/>\n結論在下面\n  <render id=\"b\" />  ")).toBe("結論在下面");
+    // Only a chart: the line before it is shown.
+    expect(line('<render id="4F0C"/>')).toBe("older");
+    expect(line("a < b，而且 <b> 不是我們的標籤")).toContain("a < b");
+    expect(line('寫法是 `<render id="x"/>` 這樣')).toContain("<render id=");
+    // The other tags leave the reply in the core, before the chat (and this line) has it.
+    const reply = '好了\n<choices>\n要\n不要\n</choices>\n<show name="x">{}</show>\n<component name="y">做一個</component>';
+    expect(line(parseReply(reply, []).body)).toBe("好了");
   });
 });

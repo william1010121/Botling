@@ -212,6 +212,8 @@ body.panel-mode #scroller, body.panel-mode #composer-slot { display: none; }
 .subagent-card:hover { border-color: var(--blue); }
 .subagent-dot { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
 .subagent-card.running .subagent-dot { background: var(--blue); animation: blink 1.2s infinite; }
+.subagent-card.waiting .subagent-dot { background: var(--orange); }
+.subagent-card.waiting .subagent-meta { color: var(--orange-text); }
 .subagent-card.failed .subagent-dot { background: var(--error); }
 .subagent-card.stopped .subagent-dot { background: var(--faint); }
 .subagent-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }

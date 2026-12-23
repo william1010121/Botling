@@ -165,3 +165,26 @@ it("an old worker re-projected unchanged when its head starts does not redraw th
   expect(redrawn()).toBe(1);
   expect(agents.observed.mock.calls.length).toBe(observed + 1); // the registry still hears of it
 });
+
+// app_wait: the wait can end with no other run (stopped by the user while the report is delivered), so nothing but the
+// wait changes on the row. The line that sent the worker is drawn again all the same, or its card stays at waiting.
+it("draws the sending line again when a worker's wait ends and nothing else changed", () => {
+  const f = fixture();
+  // The main head's own worker and line (the shared chat draws a partner head's line from its own book).
+  f.primary.add(line(NEW, "bot", "已派出 worker。", 816_249_100, { engine: "claude", state: "done", steps: [{ id: "w1", kind: "subagent", tool: "Agent", title: "arch-investigation", failed: false, done: true }] }));
+  f.primary.onSubagentItem({ kind: "subagentStarted", id: "w1", description: "arch-investigation", type: "claude-worker", prompt: "Work", background: true });
+  const row = f.primary.subagents.get("w1")!;
+  row.status = "completed";
+  row.wait = { routine: "R", label: "training", until: 816_252_600 };
+  const drawn = () => f.events.flatMap((event) => (event.type === "message.updated" && event.message.id === NEW ? [event.message.steps?.[0]?.status] : []));
+  f.primary.subagentChanged(row);
+  expect(drawn().at(-1)).toBe("waiting");
+  f.events.length = 0;
+  delete row.wait;
+  f.primary.subagentChanged(row);
+  expect(drawn()).toEqual(["completed"]);
+  // Nothing changed: not drawn again.
+  f.events.length = 0;
+  f.primary.subagentChanged(row);
+  expect(drawn()).toEqual([]);
+});

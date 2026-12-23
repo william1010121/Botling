@@ -71,7 +71,7 @@ describe("1. a card answer from the chat plugin, whose hash is trusted, is sent"
     expect(chatAnswerRoute(one)).toBe("direct");
     const { client, sent } = fakeClient();
     const errors: unknown[] = [];
-    expect(sendChatAnswer(answer(), { client, onError: (failure) => errors.push(failure), host: one })).toBe("sent");
+    expect(sendChatAnswer(answer(), { onLost: () => undefined, client, onError: (failure) => errors.push(failure), host: one })).toBe("sent");
     expect(sent).toEqual([{ type: "chat.answer", botId: BOT, messageId: MESSAGE, text: "Allow once" }]);
     expect(Command.safeParse(sent[0]).success).toBe(true);
     expect(errors).toEqual([]);
@@ -83,7 +83,7 @@ describe("1. a card answer from the chat plugin, whose hash is trusted, is sent"
     const failure = new Error("core said no");
     const request = vi.fn(async () => { throw failure; });
     const errors: unknown[] = [];
-    expect(sendChatAnswer(answer(), { client: { request } as never, onError: (each) => errors.push(each), host: one })).toBe("sent");
+    expect(sendChatAnswer(answer(), { onLost: () => undefined, client: { request } as never, onError: (each) => errors.push(each), host: one })).toBe("sent");
     await vi.waitFor(() => { expect(errors).toEqual([failure]); });
     expect(request).toHaveBeenCalledTimes(1);
   });
@@ -95,7 +95,7 @@ describe("1. a card answer from the chat plugin, whose hash is trusted, is sent"
     expect(chatAnswerRoute(renamed)).toBe("refused");
     const { client, request } = fakeClient();
     const errors: unknown[] = [];
-    expect(sendChatAnswer(answer(), { client, onError: (failure) => errors.push(failure), host: stale })).toBe("refused");
+    expect(sendChatAnswer(answer(), { onLost: () => undefined, client, onError: (failure) => errors.push(failure), host: stale })).toBe("refused");
     expect(request).not.toHaveBeenCalled();
     expect(errors.map(String)).toEqual([`Error: ${CHAT_UNAVAILABLE}`]);
   });
@@ -104,7 +104,7 @@ describe("1. a card answer from the chat plugin, whose hash is trusted, is sent"
     const broken = { loaded: () => { throw new Error("no host"); }, unavailable: () => false, feManifest: chatOnly };
     expect(chatAnswerRoute(broken)).toBe("refused");
     const { client, request } = fakeClient();
-    expect(sendChatAnswer(answer(), { client, onError: () => undefined, host: broken })).toBe("refused");
+    expect(sendChatAnswer(answer(), { onLost: () => undefined, client, onError: () => undefined, host: broken })).toBe("refused");
     expect(request).not.toHaveBeenCalled();
   });
 
@@ -207,7 +207,7 @@ describe("3. with the chat plugin's hash out of the manifest the loader refuses 
     expect(chatAnswerRoute(one)).toBe("refused");
     const { client, request } = fakeClient();
     const errors: unknown[] = [];
-    expect(sendChatAnswer(answer(), { client, onError: (failure) => errors.push(failure), host: one })).toBe("refused");
+    expect(sendChatAnswer(answer(), { onLost: () => undefined, client, onError: (failure) => errors.push(failure), host: one })).toBe("refused");
     expect(request).not.toHaveBeenCalled();
     expect(errors.map(String)).toEqual([`Error: ${CHAT_UNAVAILABLE}`]);
   });

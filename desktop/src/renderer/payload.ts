@@ -258,7 +258,12 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
   const lastYours = shown.findLastIndex((message) => message.role === "user");
   const rows = drafted.length ? [...shown, ...drafted] : shown;
   const backgroundRow = rows.findLast((message) => message.role === "bot" || message.role === "notice")?.id;
-  if (backgroundRow) background.push(...routineChips(chat.routines ?? [], backgroundRow));
+  if (backgroundRow) {
+    // A worker waiting on its own wait (app_wait) ended its run but is not done: the wait's chip stands for it.
+    const waiting = new Set((chat.routines ?? []).filter((routine) => WAITING_ROUTINE.has(routine.status)).map((routine) => routine.wait?.worker));
+    for (let i = background.length - 1; i >= 0; i--) if (background[i]!.status === "completed" && waiting.has(background[i]!.id)) background.splice(i, 1);
+    background.push(...routineChips(chat.routines ?? [], backgroundRow));
+  }
   const messages: WebMessage[] = rows.map((message, index) => {
     if (message.state) extras.states[message.id] = message.state;
     const run = runs.find((candidate) => candidate.messageId === message.id);
