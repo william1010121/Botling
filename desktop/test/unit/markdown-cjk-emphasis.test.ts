@@ -20,6 +20,25 @@ describe("CJK-friendly emphasis", () => {
     expect(md.renderInline(source)).toBe(html);
   });
 
+  // Full-width punctuation touches the run and a Latin letter or digit is on its other side. The same lines as
+  // remote-markdown.test.ts, so the two parsers agree.
+  it.each([
+    ["**心理狀態：**EEGNet 和", "<strong>心理狀態：</strong>EEGNet 和"],
+    ["**誘發電位＋睡眠：**5 個模型", "<strong>誘發電位＋睡眠：</strong>5 個模型"],
+    ["**Oracle 是什麼：**B 的流程", "<strong>Oracle 是什麼：</strong>B 的流程"],
+    ["*強調：*EEG", "<em>強調：</em>EEG"],
+    ["~~刪除：~~B", "<s>刪除：</s>B"],
+    ["EEG**「重點」**", "EEG<strong>「重點」</strong>"],
+    ["EEG*（斜）*", "EEG<em>（斜）</em>"],
+    ["B~~（舊）~~", "B<s>（舊）</s>"],
+    ["**甲：**EEG 和 **乙：**B", "<strong>甲：</strong>EEG 和 <strong>乙：</strong>B"],
+    ["結果：**EEG 較好**，但", "結果：<strong>EEG 較好</strong>，但"],
+    ["**甲**，結果：**EEG**", "<strong>甲</strong>，結果：<strong>EEG</strong>"],
+    ["**重點：*EEG* 很好**", "<strong>重點：<em>EEG</em> 很好</strong>"],
+  ])("%s", (source, html) => {
+    expect(md.renderInline(source)).toBe(html);
+  });
+
   it("closes the same way on a Markdown result page", () => {
     expect(renderMarkdownBody("**Description：**可以空著")).toContain("<strong>Description：</strong>可以空著");
   });
@@ -37,6 +56,13 @@ describe("CJK-friendly emphasis", () => {
     "中_文_字",
     "**粗體**",
     "說**粗體**說",
+    "**Note:**B and foo**(bar)**",
+    "2 ** 3 ** 4",
+    "`**甲：**B`",
+    "**心理狀態：",
+    "**心理狀態：*",
+    "結果：**EEG",
+    "__甲：__B",
   ])("parses %s as markdown-it does", (source) => {
     expect(md.renderInline(source)).toBe(plain.renderInline(source));
   });
