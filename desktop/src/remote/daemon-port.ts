@@ -279,6 +279,11 @@ export class DaemonLink implements DaemonPort, PrefsPort {
 
   async chat(botId: string): Promise<DaemonChat> {
     this.follow(botId);
+    return this.peek(botId);
+  }
+
+  /** `chat` without the follow (a device reading ahead). */
+  async peek(botId: string): Promise<DaemonChat> {
     const chat = await this.read({ type: "chat.open", botId }) as ChatSnapshot;
     const data = chat.pluginData;
     const board = data && Object.hasOwn(data, BOARD_PLUGIN) ? data[BOARD_PLUGIN] : undefined;

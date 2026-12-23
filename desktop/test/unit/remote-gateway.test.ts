@@ -823,3 +823,43 @@ describe("remote v1 charts: render.get", () => {
     expect(daemon.renderReads).toHaveLength(1);
   });
 });
+
+describe("remote v1 reading ahead (`chat.read` with `peek`)", () => {
+  const plain = { bots: "*" as const, project: null };
+
+  it("reads a chat in scope without following it, and says so on the bot list", async () => {
+    const { gateway, daemon, device } = setup(plain);
+    daemon.bots_ = [fakeBot("B1", "alpha")];
+    daemon.chats.set("B1", [line("m1", "hi")]);
+    expect(resultOf(await gateway.call(device.id, "bots.list", {}))).toMatchObject({ peek: true });
+    const read = resultOf(await gateway.call(device.id, "chat.read", { botId: "B1", limit: 15, peek: true })) as RemoteChat;
+    expect(read.lines.map((line) => line.id)).toEqual(["m1"]);
+    expect(daemon.peeked).toEqual(["B1"]);
+    expect(daemon.followed).toEqual([]);
+    expect(daemon.actions).toEqual([]);
+  });
+
+  it("refuses a bot out of scope, a device revoked during the read, and a port that cannot read ahead", async () => {
+    const scoped = setup({ bots: ["B1"], project: null });
+    scoped.daemon.bots_ = [fakeBot("B1", "alpha"), fakeBot("B2", "beta")];
+    expect(await scoped.gateway.call(scoped.device.id, "chat.read", { botId: "B2", peek: true })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(scoped.daemon.peeked).toEqual([]);
+
+    const gone = setup(plain);
+    gone.daemon.bots_ = [fakeBot("B1", "alpha")];
+    let open = (): void => undefined;
+    gone.daemon.readGate = new Promise<void>((resolve) => { open = resolve; });
+    const call = gone.gateway.call(gone.device.id, "chat.read", { botId: "B1", peek: true });
+    await until(() => gone.daemon.gatedReads > 0);
+    gone.devices.revoke(gone.device.id);
+    open();
+    expect(await call).toMatchObject({ ok: false, error: { code: "revoked" } });
+
+    const old = setup(plain);
+    old.daemon.bots_ = [fakeBot("B1", "alpha")];
+    (old.daemon as { peek?: unknown }).peek = undefined;
+    expect(resultOf(await old.gateway.call(old.device.id, "bots.list", {}))).not.toHaveProperty("peek");
+    expect(await old.gateway.call(old.device.id, "chat.read", { botId: "B1", peek: true })).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    expect(old.daemon.followed).toEqual([]);
+  });
+});
