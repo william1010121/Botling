@@ -601,3 +601,40 @@ it('restores focus to the chat view after occlusion only when it was focused bef
  f.layout({occluded:false});
  expect(focus).not.toHaveBeenCalled();
 });
+
+/** The chat view the window holds now (the last one added). */
+const latestView=(f:ReturnType<typeof fixture>)=>foreign<ReturnType<typeof fixture>['view']>(f.owner.contentView.addChildView.mock.calls.at(-1)![0]);
+const turn=()=>new Promise(resolve=>setImmediate(resolve));
+const boundStamps=(f:ReturnType<typeof fixture>)=>f.owner.webContents.send.mock.calls.filter(c=>c[0]===EDITOR_CHANNEL.bound).map(c=>c[1]);
+const crash=(view:ReturnType<typeof fixture>['view'],reason='crashed')=>{view.webContents.emit('render-process-gone',{},{reason,exitCode:5});};
+it('a crashed chat process is replaced by a new bound view in the same window, and logged with its reason',async()=>{
+ const note=vi.fn(),f=fixture(Promise.resolve(),{note}),first=await f.ready;f.owner.isVisible=()=>true;
+ crash(f.view,'oom');await turn();await turn();
+ const next=latestView(f);
+ expect(next).not.toBe(f.view);expect(f.view.webContents.isDestroyed()).toBe(true);expect(f.owner.contentView.removeChildView).toHaveBeenCalledExactlyOnceWith(f.view);
+ expect(boundStamps(f).at(-1)!.surfaceId).not.toBe(first.surfaceId);
+ expect(note).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('oom'));
+ expect(f.owner.show).not.toHaveBeenCalled();expect(f.owner.focus).not.toHaveBeenCalled();expect(next.webContents.focus).not.toHaveBeenCalled();
+ // The new view takes the shell's layout and answers Reload Chat Page.
+ const bounds={x:200,y:60,width:600,height:600},shell={sender:f.owner.webContents,senderFrame:f.owner.webContents.mainFrame};
+ ipcMain.emit(EDITOR_CHANNEL.layout,shell,{stamp:boundStamps(f).at(-1),bounds});
+ expect(next.setBounds).toHaveBeenLastCalledWith(bounds);
+ expect(await reloadNativeEditor(asContents(f.owner.webContents))).toBe(true);expect(next.webContents.reloadIgnoringCache).toHaveBeenCalledTimes(1);
+ f.owner.emit('closed');
+});
+it.each(['shell reload','Reload Chat Page'])('a chat that keeps crashing stops being replaced until %s',async way=>{
+ const note=vi.fn(),f=fixture(Promise.resolve(),{note});await f.ready;const views=()=>f.owner.contentView.addChildView.mock.calls.length;
+ for(let i=0;i<4;i++){crash(latestView(f));await turn();await turn();}
+ expect(views()).toBe(4);expect(note).toHaveBeenCalledTimes(4);
+ if(way==='shell reload'){f.owner.webContents.emit('did-finish-load');await turn();await turn();}
+ else expect(await reloadNativeEditor(asContents(f.owner.webContents))).toBe(true);
+ expect(views()).toBe(5);expect(latestView(f).webContents.isDestroyed()).toBe(false);
+ // One Reload makes one view; a later load of the shell adds no second.
+ f.owner.webContents.emit('did-finish-load');await turn();expect(views()).toBe(5);
+ f.owner.emit('closed');expect(await reloadNativeEditor(asContents(f.owner.webContents))).toBe(false);
+});
+it('a chat process that goes with its closing window is not replaced',async()=>{
+ const f=fixture();await f.ready;f.owner.isDestroyed=()=>true;
+ crash(f.view,'killed');await turn();
+ expect(f.owner.contentView.addChildView).toHaveBeenCalledTimes(1);
+});

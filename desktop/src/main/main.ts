@@ -567,7 +567,7 @@ function createWindow() {
   window.on("closed", () => { appContents.delete(id); browserHosts.delete(id); if (mainWindow === window) mainWindow = null; });
   window.webContents.once('did-finish-load',()=>startup.mark('window.loaded'));
   const ownerReady=window.loadURL(`${APP_ORIGIN}/index.html`);
-  const editor=prepareNativeEditorHost(window,root,ownerReady,preloadDir,{onDroppedFile:droppedFile,background:()=>windowBackground(appDark())});
+  const editor=prepareNativeEditorHost(window,root,ownerReady,preloadDir,{onDroppedFile:droppedFile,background:()=>windowBackground(appDark()),note});
   const opening=editor.revealWhenReady(hidden);
   // First paint: the window revealed (with the chat's input ready, or after the reveal gate's timeout).
   void opening.then(shown=>{if(shown)startup.mark('window.shown');},()=>{});

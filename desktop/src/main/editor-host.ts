@@ -25,7 +25,12 @@ export interface NativeEditorOptions {
  background?:()=>string;
  /** Platform for edit shortcuts and context-menu accelerators (defaults to process.platform). */
  platform?:NodeJS.Platform|string;
+ /** The app log: each loss of the chat view's process is written there with its reason. */
+ note?:(text:string)=>void;
 }
+/** A lost chat view is replaced at most this many times a minute per window; after that it waits for a Reload. */
+const CRASH_LIMIT=3,CRASH_WINDOW_MS=60_000;
+const crashes=new WeakMap<BrowserWindow,number[]>();
 /** Each live view's background painter; syncNativeEditorBackgrounds runs them when the look changes. */
 const painters=new Set<()=>void>();
 /** Paint every native chat view's background again (the app's look changed: nativeTheme `updated`). Without it the view shows
@@ -62,6 +67,9 @@ export function editorBounds(value:unknown,size:{width:number;height:number},zoo
  * The caller uses revealWhenReady to gate window reveal on editor state and authenticated layout. */
 export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady:Promise<void>,preloadDirectory=join(desktopRoot,'out/preload'),options:NativeEditorOptions={}){
  if(owner.isVisible())throw new Error('Prepare the native editor before window reveal');
+ return buildNativeEditorHost(owner,desktopRoot,ownerReady,preloadDirectory,options);
+}
+function buildNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady:Promise<void>,preloadDirectory:string,options:NativeEditorOptions){
  const view=new WebContentsView({webPreferences:{preload:join(preloadDirectory,'editor-host.cjs'),additionalArguments:['--botling-editor-host=1'],sandbox:true,contextIsolation:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,nodeIntegrationInWorker:false,webSecurity:true,allowRunningInsecureContent:false,navigateOnDragDrop:false,spellcheck:false}});
  let laidOut=false,initialized=false,closed=false,occluded=false,wasFocused=false,snapshotRevision=0;
  let snapshotTimer:ReturnType<typeof setTimeout>|undefined;
@@ -186,7 +194,23 @@ export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,o
  const ownerLoaded=()=>{if(host.loaded){try{bindOwner();}catch{dispose();}}};
  const dispose=()=>{if(closed)return;closed=true;painters.delete(paint);stopSnapshots();settleInitial(false);if(lastStamp&&!ownerContents.isDestroyed())ownerContents.send(EDITOR_CHANNEL.unbound,lastStamp);boundary.revoke(contents);owner.removeListener('closed',dispose);owner.removeListener('resize',fillWindow);hosts.delete(contents);droppers.delete(contents);owners.delete(ownerContents);reloaders.delete(ownerContents);layers.delete(ownerContents);ownerContents.removeListener('did-start-navigation',ownerNavigation);ownerContents.removeListener('did-finish-load',ownerLoaded);ipcMain.removeListener(EDITOR_CHANNEL.up,up);ipcMain.removeListener(EDITOR_CHANNEL.down,down);ipcMain.removeListener(EDITOR_CHANNEL.layout,layout);if(!owner.isDestroyed())owner.contentView.removeChildView(view);if(!contents.isDestroyed())contents.close();};
  owner.webContents.on('did-start-navigation',ownerNavigation);owner.webContents.on('did-finish-load',ownerLoaded);contents.on('did-start-navigation',editorNavigation);
- owner.once('closed',dispose);contents.once('render-process-gone',dispose);contents.once('destroyed',dispose);
+ // The chat's process ended under it (crash, out of memory, killed): a new view takes its place. A page that dies
+ // again and again waits for a Reload (View → Reload or Reload Chat Page) instead of looping.
+ const replace=()=>{if(!owner.isDestroyed()&&!owners.has(ownerContents))buildNativeEditorHost(owner,desktopRoot,Promise.resolve(),preloadDirectory,options);};
+ const gone=(_event:unknown,details:{reason:string;exitCode:number})=>{
+  if(closed)return;
+  options.note?.(`chat view process gone: ${details.reason} (exit ${details.exitCode})`);
+  dispose();
+  if(owner.isDestroyed())return;
+  const now=Date.now(),recent=(crashes.get(owner)??[]).filter(time=>now-time<CRASH_WINDOW_MS);
+  // Not inside Electron's own crash event.
+  if(recent.length<CRASH_LIMIT){crashes.set(owner,[...recent,now]);setImmediate(replace);return;}
+  const forget=()=>{ownerContents.removeListener('did-finish-load',revive);reloaders.delete(ownerContents);owner.removeListener('closed',forget);};
+  const revive=()=>{forget();replace();};
+  ownerContents.on('did-finish-load',revive);owner.once('closed',forget);
+  reloaders.set(ownerContents,()=>{revive();return Promise.resolve(true);});
+ };
+ owner.once('closed',dispose);contents.once('render-process-gone',gone);contents.once('destroyed',dispose);
  const ready=Promise.all([ownerReady,contents.loadURL(EDITOR_URL)]).then(()=>{if(closed||owner.isDestroyed())throw new Error('Editor owner closed before binding');host.loaded=true;return bindOwner()!;});
  const revealWhenReady=async(hidden:boolean)=>{
   let timer:ReturnType<typeof setTimeout>|undefined;
