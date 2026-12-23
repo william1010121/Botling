@@ -687,4 +687,69 @@ describe("remote v1 on a real botlingd", () => {
     await expect(port.lastStep(MAIN, worker.id)).resolves.not.toBeUndefined();
     expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
   }, 120_000);
+
+  it("stays up when botlingd goes away under a change notice, and tells the device to read again once it is back", async () => {
+    const { daemon, MAIN } = await botlingd();
+    const stateDir = join(root, "away");
+    const made = initHost(stateDir, { hostName: "away-mac", relay: "ws://127.0.0.1:1/ws" });
+    const relay = await startRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.roomKey)] });
+    closers.push(() => relay.close());
+    const url = `ws://127.0.0.1:${relay.port}/ws`;
+    const config = { ...made, relay: url };
+    // The agent's own socket to botlingd: `deaf` loses the answers to its reads, `down` refuses new connections.
+    const net = { deaf: false, down: false, asked: 0, cut: () => {} };
+    const dial: Dial = (handlers) => {
+      const socket = unixDial({ path: net.down ? join(stateDir, "no.sock") : daemon.socket })({ ...handlers, frame: (frame) => {
+        if (!(net.deaf && typeOf(frame) === "res")) handlers.frame(frame);
+      } });
+      net.cut = () => socket.close();
+      return { close: () => socket.close(), send: (frame) => { if (commandOfFrame(frame) === "req:chat.snapshot") net.asked++; socket.send(frame); } };
+    };
+    const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial, token: () => daemon.token, outcomeWaitMs: 30_000 });
+    closers.push(() => port.close());
+    const devices = new DeviceStore(stateDir);
+    const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(stateDir), daemon: port });
+    port.start();
+    await until(() => port.state() === "live", { timeout: 30_000, what: "daemon link live" });
+    const logs: string[] = [];
+    const host = new HostLink({ config, devices, gateway, log: (line) => logs.push(line) });
+    closers.push(() => host.stop());
+    host.start();
+    await host.whenReady();
+    const { secret } = devices.createOffer({ bots: "*", project: null });
+    host.syncAllow();
+    await until(() => relay.relay.allows(roomOfKey(config.roomKey), secret), { what: "the pairing code in the relay's allow list" });
+    const pairing = await pair(url, { v: 1, relayRoom: roomOfKey(config.roomKey), hostId: config.hostId, hostName: config.hostName, secret }, "phone");
+    const changed: Array<string[] | null> = [];
+    const conn = new HostConnection(pairing, { url, onChanged: (bots) => changed.push(bots) });
+    closers.push(() => conn.stop());
+    conn.start();
+    await until(() => conn.connState === "live", { timeout: 10_000, what: "device live" });
+    expect(await conn.call("chat.read", { botId: MAIN })).toMatchObject({ ok: true });
+
+    // A change in the followed chat: the agent asks botlingd which bots the device sees, and the session ends under it.
+    const observer = new ScriptClient("observer");
+    closers.push(() => observer.close());
+    await observer.connect(daemon.socket, daemon.token);
+    await observer.sub(observer.srv);
+    await observer.sub(`bot:${MAIN}`);
+    await until(() => observer.logIdOf(observer.srv) && observer.logIdOf(`bot:${MAIN}`), { what: "the streams" });
+    net.deaf = true;
+    const asked = net.asked;
+    observer.cmd({ origin: "observer", originEpoch: observer.originEpoch, target: `bot:${MAIN}`, n: 1 }, { type: "chat.send", botId: MAIN, text: "/say while the agent asks" }, observer.logIdOf(`bot:${MAIN}`)!);
+    await until(() => net.asked > asked, { timeout: 30_000, what: "the agent's read for the notice" });
+    net.down = true;
+    net.cut();
+    await until(() => logs.some((line) => line.includes("change notice failed")), { timeout: 30_000, what: "the failed notice logged" });
+    await until(() => changed.includes(null), { timeout: 10_000, what: "the notice of the lost session" });
+    // Made while the agent is away: only the reattach can tell the device.
+    observer.cmd({ origin: "observer", originEpoch: observer.originEpoch, target: observer.srv, n: 1 }, { type: "bots.create", name: "Missed", job: "Made while away" }, observer.logIdOf(observer.srv)!);
+    await observer.wait((m): m is MessageOf<"cmd.result"> => m.t === "cmd.result" && m.slot.target === observer.srv, "bots.create");
+    const before = changed.length;
+    net.deaf = false;
+    net.down = false;
+    await until(() => changed.slice(before).includes(null), { timeout: 30_000, what: "a whole-list notice after the reattach" });
+    const list = await conn.call<{ bots: Array<{ name: string }> }>("bots.list", {});
+    expect(list.ok && list.result.bots.map((bot) => bot.name)).toContain("Missed");
+  }, 120_000);
 });

@@ -17,7 +17,9 @@ export async function startHost(pageDir: string) {
   const root = testRoot("phone-search");
   const stateDir = join(root, "remote");
   const daemon = new FakeDaemon();
-  daemon.bots_ = [fakeBot("B1", "菜園", { avatar: "🌱" }), fakeBot("B2", "帳本", { avatar: "📒", approvals: 1 }), fakeBot("B3", "旅行", { avatar: "🧳" })];
+  daemon.bots_ = [fakeBot("B0", "總管", { role: "main", avatar: "🧭" }), fakeBot("B1", "菜園", { avatar: "🌱" }), fakeBot("B2", "帳本", { avatar: "📒", approvals: 1 }),
+    fakeBot("B3", "旅行", { avatar: "🧳" }), fakeBot("B4", "食譜", { avatar: "🍲" })];
+  daemon.look_ = { pinned: ["B1"], idle: ["B4"], colors: {} };
   const day = (i: number) => new Date(Date.now() - (400 - i) * 3_600_000).toISOString();
   const talk = (prefix: string, at: Record<number, string>) => Array.from({ length: 400 }, (_, i) => line(`${prefix}${i}`,
     at[i] ?? (i % 2 ? `第 ${i} 則：已照著清單處理完，數字對得上。` : `第 ${i} 個小問題，看一下。`), { role: i % 2 ? "bot" : "user", time: day(i) }));

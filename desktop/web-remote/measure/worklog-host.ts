@@ -30,11 +30,13 @@ export async function startHost(pageDir: string) {
     line("r2", "", { state: "streaming", time: new Date(Date.now() - 40_000).toISOString() }),
   ]);
   const live = calls("l", 130);
+  live.push(step("w1", "Tally the water logs", { kind: "subagent", status: "running", done: false }));
   live.push(step("now", "Run `python tally.py --week 11`", { done: false }));
   daemon.running_.set("B1", { turnId: "T1", messageId: "r2" });
   const chat = daemon.chat.bind(daemon);
   daemon.chat = async (botId) => ({ ...await chat(botId), live: [...live] });
-  daemon.workers_.set("B1/w1", { status: "running", prompt: "Add up the water logs for weeks 10 to 12 and say which bed is short.", result: null, steps: [...calls("x", 6), step("x-now", "Read week-12.csv", { done: false })] });
+  // Its own steps grow too, under the same list.
+  daemon.workers_.set("B1/w1", { status: "running", prompt: "Add up the water logs for weeks 10 to 12 and say which bed is short.", result: null, steps: [...calls("x", 30), step("x-now", "Read week-12.csv", { done: false })] });
   daemon.workers_.set("B1/w2", { status: "completed", prompt: "Redraw the bed layout with the basil moved.", result: "Moved the basil to **bed 3**.\n\n- two pots shifted\n- layout saved", steps: calls("y", 4) });
   const made = initHost(stateDir, { hostName: "fixture-mac", relay: "ws://127.0.0.1:1/ws" });
   const relay = await startRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.roomKey)], staticDir: pageDir });
@@ -51,6 +53,7 @@ export async function startHost(pageDir: string) {
     more() {
       live[live.length - 1] = { ...live.at(-1)!, done: true };
       live.push(step(`more${++added}`, `Edit summary.md (${added})`, { done: false }));
+      daemon.workers_.get("B1/w1")!.steps.push(step(`x-more${added}`, `Read week-${12 + added}.csv`, { done: false }));
     },
     pairFragment(): string {
       const { secret } = devices.createOffer({ bots: "*", project: null });

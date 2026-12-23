@@ -233,7 +233,7 @@ const T = zh ? {
   bots: "Bot 清單", live: "已連線", connecting: "連線中", offline: "離線", revoked: "已撤銷",
   pickBot: "選一個 bot", send: "送出", placeholder: "輸入訊息…", answerElsewhere: "請在電腦上回答",
   offlineDraft: "目前離線，沒有送出；已存成草稿", unconfirmed: "已送出、尚未確認", checking: "查回執中…", notDelivered: "沒有送達，文字留在草稿",
-  answered: "已回答", pairTitle: "與這台電腦配對", deviceName: "裝置名稱", pairBtn: "配對", pairing: "配對中…", noHosts: "還沒有配對的電腦。在電腦上執行 pair，把它給的連結貼到上面。加到主畫面的 Botling 和 Safari 不共用配對，要各自配對一次。",
+  answered: "已回答", over: "已不在等待回答", earlierAsk: "較早的提問", earlierAnswer: "若還沒回答，請在電腦上回答", pairTitle: "與這台電腦配對", deviceName: "裝置名稱", pairBtn: "配對", pairing: "配對中…", noHosts: "還沒有配對的電腦。在電腦上執行 pair，把它給的連結貼到上面。加到主畫面的 Botling 和 Safari 不共用配對，要各自配對一次。",
   pairNew: "配對一台電腦", pastePlaceholder: "貼上配對連結", badLink: "這不是配對連結；請貼上電腦 pair 給的整個連結", addHost: "加入電腦", listFailed: "讀不到 bot 清單", listCut: "清單太長，部分 worker 或待回答項目只在電腦上看得到",
   searchAll: "搜尋 bot 和訊息", seekFailed: "讀不到那則訊息，請在電腦上看", messages: "訊息", searching: "搜尋中", searchFailed: "搜尋失敗", moreHits: "只列出最新的結果", seeking: "讀取到那則訊息（點一下回到最新）", nextBot: "下一個等你的 bot：", workers: "workers", worked: (n: number) => `工作了 ${n} 步`, steps: "步驟", crew: (running: number, done: number) => [running ? `${running} 個 worker 執行中` : "", done ? `${done} 個已結束` : ""].filter(Boolean).join(" · "), logWords: { earlier: "更早的步驟", loading: "讀取步驟", failed: "讀不到步驟", retry: "重試", offline: "離線中，連上後可看步驟", empty: "沒有步驟", task: "交辦內容", report: "回報" }, hosts: "電腦", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看", olderOffline: "離線中，連上後可看更早的訊息", olderFailed: "讀不到更早的訊息", olderLoading: "讀取更早的訊息", showFull: "顯示完整回報", hideFull: "隱藏完整回報",
   removeHost: "移除", failed: "沒有完成", running: "執行中", check: "查回執",
@@ -260,7 +260,7 @@ const T = zh ? {
   bots: "Bots", live: "Connected", connecting: "Connecting", offline: "Offline", revoked: "Revoked",
   pickBot: "Pick a bot", send: "Send", placeholder: "Message…", answerElsewhere: "Answer this on the computer",
   offlineDraft: "Offline: nothing was sent; kept as a draft", unconfirmed: "Sent, not confirmed yet", checking: "Checking its receipt…", notDelivered: "Not delivered; the words are back in the draft",
-  answered: "Answered", pairTitle: "Pair with this computer", deviceName: "Device name", pairBtn: "Pair", pairing: "Pairing…", noHosts: "No paired computers yet. Run pair on a computer and paste the link it gives above. A Home Screen Botling keeps its own pairings, apart from Safari: pair each once.",
+  answered: "Answered", over: "No longer waiting", earlierAsk: "Earlier question", earlierAnswer: "If not answered yet, answer it on the computer", pairTitle: "Pair with this computer", deviceName: "Device name", pairBtn: "Pair", pairing: "Pairing…", noHosts: "No paired computers yet. Run pair on a computer and paste the link it gives above. A Home Screen Botling keeps its own pairings, apart from Safari: pair each once.",
   pairNew: "Pair a computer", pastePlaceholder: "Paste the pairing link", badLink: "Not a pairing link; paste the whole link pair printed on the computer", addHost: "Add a computer", listFailed: "Could not read the bot list", listCut: "The list is long: some workers or waiting items show only on the computer",
   searchAll: "Search bots and messages", seekFailed: "Could not reach that message; see it on the computer", messages: "Messages", searching: "Searching", searchFailed: "Search failed", moreHits: "Only the newest results are listed", seeking: "Reading back to that message (tap for the latest)", nextBot: "Next bot waiting for you:", workers: "workers", worked: (n: number) => `Worked · ${n} ${n === 1 ? "step" : "steps"}`, steps: "Steps", crew: (running: number, done: number) => [running ? `${running} ${running === 1 ? "worker" : "workers"} running` : "", done ? `${done} finished` : ""].filter(Boolean).join(" · "), logWords: { earlier: "Earlier steps", loading: "Loading steps", failed: "Could not load the steps", retry: "Retry", offline: "Offline: steps load once connected", empty: "No steps", task: "Task", report: "Report" }, hosts: "Computers", cut: "(too long; cut here)", more: "Older lines are on the computer", olderOffline: "Offline: older lines load once connected", olderFailed: "Could not load older lines", olderLoading: "Loading older lines", showFull: "Show the full report", hideFull: "Hide the full report",
   removeHost: "Remove", failed: "Not done", running: "Running", check: "Check",
@@ -2455,14 +2455,16 @@ export class RemoteApp {
   }
 
   /**
-   * To the next bot that waits for an answer (a current question or a tool approval), in the list's order from the open
-   * one on; none while no other bot waits, or while the list is only the one kept from before.
+   * To the next bot that waits for an answer (a current question or a tool approval in its chat, so not an item from its
+   * memory file alone): the next one below the open one as the list shows them, around to the top; none while no other bot
+   * waits, or while the list is only the one kept from before.
    */
   private nextBotButton(host: HostState): HTMLElement | null {
     if (host.stored) return null;
-    const asked = new Set(this.fresh(host).map((item) => item.botId));
-    const at = host.bots.findIndex((bot) => bot.id === this.botId);
-    const waiting = [...host.bots.slice(at + 1), ...host.bots.slice(0, Math.max(0, at))]
+    const asked = new Set(this.fresh(host).filter((item) => item.messageId !== null).map((item) => item.botId));
+    const order = this.listOrder(host);
+    const at = order.findIndex((bot) => bot.id === this.botId);
+    const waiting = [...order.slice(at + 1), ...order.slice(0, Math.max(0, at))]
       .filter((bot) => bot.id !== this.botId && (asked.has(bot.id) || (bot.approvals ?? 0) > 0));
     const next = waiting[0];
     if (!next) return null;
@@ -2551,16 +2553,9 @@ export class RemoteApp {
     this.openChat(botId, host.bots.find((bot) => bot.id === botId)?.ask?.messageId ?? this.askedOf(host, botId)?.messageId ?? null, true);
   }
 
-  /**
-   * The desktop's left column (renderer/rail-idle.ts): Main bot and Maintainer, Pinned in the order pinned, the rest
-   * newest first, then the folded Idle row with the bots the user sent there; a sub bot is under its parent's row. An
-   * older host says no Idle group: bots with questions or work follow Pinned and the rest are Idle. A search is one
-   * list over every bot (sub bots and idle ones too), by name or waiting question.
-   */
-  private botGroups(host: HostState): Node[] {
-    const hostId = host.pairing.hostId;
+  /** The list's groups, each in the order shown. */
+  private listGroups(host: HostState): { top: RemoteBot[]; pinned: RemoteBot[]; others: RemoteBot[]; idle: RemoteBot[]; isSub(bot: RemoteBot): boolean } {
     const modern = grouped(host);
-    const row = (bot: RemoteBot) => this.botRow(host, bot);
     const ids = new Set(host.bots.map((bot) => bot.id));
     // A sub bot whose parent this device does not see has no row to be under.
     const isSub = (bot: RemoteBot) => modern && bot.parent !== null && ids.has(bot.parent);
@@ -2582,6 +2577,26 @@ export class RemoteApp {
       others = take((bot) => asks(bot) > 0 || bot.working || runningOf(bot).length > 0).sort((a, b) => asks(b) - asks(a) || time(b) - time(a));
       idle = rest;
     }
+    return { top, pinned, others, idle, isSub };
+  }
+
+  /** Every bot as the list has them from the top down, a sub bot after its parent. */
+  private listOrder(host: HostState): RemoteBot[] {
+    const { top, pinned, others, idle } = this.listGroups(host);
+    return [...top, ...pinned, ...others, ...idle].flatMap((bot) => [bot, ...this.subBots(host, bot.id)]);
+  }
+
+  /**
+   * The desktop's left column (renderer/rail-idle.ts): Main bot and Maintainer, Pinned in the order pinned, the rest
+   * newest first, then the folded Idle row with the bots the user sent there; a sub bot is under its parent's row. An
+   * older host says no Idle group: bots with questions or work follow Pinned and the rest are Idle. A search is one
+   * list over every bot (sub bots and idle ones too), by name or waiting question.
+   */
+  private botGroups(host: HostState): Node[] {
+    const hostId = host.pairing.hostId;
+    const modern = grouped(host);
+    const row = (bot: RemoteBot) => this.botRow(host, bot);
+    const { top, pinned, others, idle, isSub } = this.listGroups(host);
     const query = this.query.trim().toLowerCase();
     if (query) {
       const matches = (bot: RemoteBot) => bot.name.toLowerCase().includes(query)
@@ -2724,6 +2739,12 @@ export class RemoteApp {
     // The running reply's head says its newest step without the line being drawn again.
     const log = chat.running && host.work ? this.logs.find(host.pairing.hostId, chat.botId, chat.running.replyId) : undefined;
     log?.update({ ...log.spec, label: chat.running!.steps.at(-1) ?? T.steps });
+    // A running worker's time moves on without its fold being drawn again.
+    for (const worker of bot ? runningOf(bot) : []) {
+      const time = this.logs.find(host.pairing.hostId, bot!.id, `w:${worker.id}`)?.el.querySelector(".log-head .elapsed");
+      const words = this.elapsed(this.now() - worker.startedAt);
+      if (time && time.textContent !== words) time.textContent = words;
+    }
     this.logs.settle();
     const after = this.el.lines.children;
     const changed = before.length !== after.length || before.some((el, index) => after[index] !== el);
@@ -2813,13 +2834,14 @@ export class RemoteApp {
       const { h: _hash, text, state, cut, ...others } = line;
       const away = !!line.renders?.length && this.kept() && host.state !== "live";
       const approval = others.approval ? [host.state === "live", this.kept(), this.unanswered(host, line.id)] : null;
-      const rest = JSON.stringify([others, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null, this.kept() && !!(others.choices || others.questions), away, approval,
+      const over = this.over(line, host, bot);
+      const rest = JSON.stringify([over, others, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null, this.kept() && !!(others.choices || others.questions), away, approval,
         others.choices || others.questions ? [this.ownWords.get(key) ?? null, host.features >= 2] : null, this.files.sig(host.pairing.hostId), host.work === true, chat!.running?.replyId === line.id]);
       const card = line.choices || line.questions;
       // A question card is always changed in place (its field keeps the focus and an IME composition): only its shape, not
       // its state, asks for a new one.
-      const shape = card ? JSON.stringify(["card", line.choices?.length, line.questions?.map((item) => item.options.length), line.renders?.length, away]) : rest;
-      nodes.push(kept(line.id, `${rest}\u0000${state}${cut}\u0000${text}`, shape, (shown) => this.lineView(line, bot, shown, away)));
+      const shape = card ? JSON.stringify(["card", line.choices?.length, line.questions?.map((item) => item.options.length), line.renders?.length, away, over]) : rest;
+      nodes.push(kept(line.id, `${rest}\u0000${state}${cut}\u0000${text}`, shape, (shown) => this.lineView(line, bot, shown, away, over)));
     }
     // What is on its way and what is under the chat follow its newest line: not drawn while that is not.
     for (const mine of end === all.length ? this.outgoing(host.pairing.hostId, this.botId!, chat) : []) {
@@ -2860,6 +2882,16 @@ export class RemoteApp {
       if (!line || (line.role !== "bot" && line.role !== "user") || !line.text) row?.remove();
       else if (!row) el.append(h("div", { class: "line-actions" }, actionButton("copy", COPY), line.role === "bot" ? actionButton("quote", QUOTE) : null));
     }
+  }
+
+  /**
+   * A line read further back still says it waits, and the host no longer has it waiting. An open approval comes with
+   * every read; the waiting list names no sub bot's question.
+   */
+  private over(line: RemoteLine, host: HostState, bot: RemoteBot | undefined): boolean {
+    if (line.elsewhere !== true || !host.loaded || host.stored || host.cut || this.kept() || this.chat?.lines.some((item) => item.id === line.id)) return false;
+    if (line.approval || line.approvalCut) return true;
+    return !!(line.choices || line.questions) && !!bot && !bot.parent && !host.waiting.some((item) => item.botId === bot.id && item.messageId === line.id);
   }
 
   /** A tap of this device's on a line of the open chat whose answer is not known. */
@@ -3017,7 +3049,7 @@ export class RemoteApp {
       picked ? svg(ICON.check, T.yourPick) : null);
   }
 
-  private lineView(line: RemoteLine, bot: RemoteBot | undefined, shown: ReadonlySet<string>, away = false): HTMLElement {
+  private lineView(line: RemoteLine, bot: RemoteBot | undefined, shown: ReadonlySet<string>, away = false, over = false): HTMLElement {
     const streaming = line.state === "streaming" ? " streaming" : "";
     // A relay line (a worker's note, work handed over) is a faint frame, as on the desktop; a long worker note folds.
     const folded = line.role === "relay" ? this.foldedNote(line) : null;
@@ -3037,14 +3069,16 @@ export class RemoteApp {
     if (card && host) {
       body.push(approvalView(card, {
         zh, bot: bot?.name ?? "", open: line.answerable === true, live: host.state === "live" && !this.kept(),
-        ...(line.elsewhere ? { elsewhere: T.answerElsewhere } : {}),
+        ...(line.elsewhere ? { elsewhere: T.answerElsewhere } : {}), over,
         busy: this.deciding.has(this.lineKey(line.id)), unconfirmed: this.unanswered(host, line.id),
         sent: this.sent.get(this.lineKey(line.id))?.[0] ?? null, chosen: line.chosen ?? null, closed: line.closed ?? null,
         pick: (index) => { void this.approve(botId, line, index); },
       }));
-    } else if (line.approvalCut) body.push(h("div", { class: "elsewhere" }, approvalNotShown(zh)));
-    else if (line.elsewhere) body.push(h("div", { class: "elsewhere" }, T.answerElsewhere));
-    if (line.choices || line.questions) body.push(this.choiceCard(line, bot));
+    } else if (line.approvalCut) body.push(h("div", { class: "elsewhere" }, over ? T.over : approvalNotShown(zh)));
+    // A question the list no longer names may only be covered by a newer one, so it is not said to be over. One answered
+    // from here shows that alone.
+    else if (line.elsewhere && !this.sent.has(this.lineKey(line.id))) body.push(h("div", { class: "elsewhere" }, over ? T.earlierAnswer : T.answerElsewhere));
+    if (line.choices || line.questions) body.push(this.choiceCard(line, bot, over));
     // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
     const cls = `line role-${line.role}${card ? " has-approval" : ""}${streaming}${line.renders?.length ? " has-renders" : ""}`;
     return h("div", { class: cls, "data-line": line.id }, host ? this.replyLog(host, botId, line) : null, h("div", { class: "bubble" }, ...body));
@@ -3079,7 +3113,7 @@ export class RemoteApp {
   }
 
   /** A chat line's options (or question group), as the desktop's choice card: a tap picks, Send sends. */
-  private choiceCard(line: RemoteLine, bot: RemoteBot | undefined): HTMLElement {
+  private choiceCard(line: RemoteLine, bot: RemoteBot | undefined, over = false): HTMLElement {
     const lineKey = this.lineKey(line.id);
     const busy = this.deciding.has(lineKey);
     const sent = this.sent.get(lineKey) ?? null;
@@ -3130,7 +3164,7 @@ export class RemoteApp {
       body.push(h("div", { class: "ask-foot" }, h("span", { class: "spacer" }), send));
     } else if (!open && !line.elsewhere) body.push(h("div", { class: "answered" }, T.answered));
     return h("div", { class: `ic${open ? " open" : ""}` },
-      h("div", { class: "ic-head" }, h("span", { class: "ico" }, svg(ICON.choices, T.yourPick)), h("span", {}, settled ? T.answered : T.yourPick),
+      h("div", { class: "ic-head" }, h("span", { class: "ico" }, svg(ICON.choices, T.yourPick)), h("span", {}, over && !sent ? T.earlierAsk : settled ? T.answered : T.yourPick),
         h("span", { class: "spacer" }), h("span", { class: "state" }, line.questions ? String(line.questions.length) : T.single)),
       h("div", { class: "ic-body" }, ...body));
   }

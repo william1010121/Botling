@@ -131,7 +131,11 @@ export class HostLink {
     this.backoff = options.backoffMinMs ?? 1_000;
     this.checkTimer = setInterval(() => this.check(), options.checkMs ?? CHECK_MS);
     this.checkTimer.unref?.();
-    this.stopChanges = options.gateway.onChange((rev, bots, liveOnly) => { void this.notify(rev, bots, liveOnly); });
+    this.stopChanges = options.gateway.onChange((rev, bots, liveOnly) => {
+      // With botlingd away nothing can say which bots a device sees: this notice is dropped. The link attaching again
+      // sends every device `changed` with no bots, so each reads again what it missed (daemon-port.ts).
+      this.notify(rev, bots, liveOnly).catch((error) => this.options.log?.(`remote: change notice failed: ${error instanceof Error ? error.message : String(error)}`));
+    });
     this.stopLive = options.gateway.onLive((botId) => {
       for (const [peer, known] of this.peers) if (known.kind === "device" && known.watch?.botId === botId) this.scheduleLive(peer, known.watch);
     });

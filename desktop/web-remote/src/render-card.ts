@@ -10,8 +10,10 @@
 // the height the bot asked for. The page's own theme variables, dark and light, are set ahead of the chart's own styles.
 //
 // A chart is read only when its card comes near the chat's scroll box (an IntersectionObserver), once per chart (a
-// rebuilt line or an open chat again uses the copy kept, a few dozen at most). One too large for a relay frame, or no
-// longer on the host, says to look at it on the computer; any other failure offers to try again.
+// rebuilt line or an open chat again uses the copy kept, a few dozen at most). Few reads are out at once (the host takes
+// four calls per device, and sending and answering need some of them); the rest wait, the nearest to the screen first,
+// and a `busy` answer is asked again. One too large for a relay frame, or no longer on the host, says to look at it on
+// the computer; any other failure offers to try again.
 import type { CallResult } from "./client";
 import type { ThemeChoice } from "./store";
 import { markdown } from "./markdown";
@@ -31,6 +33,11 @@ const DEFAULT_HEIGHT = 240;
 const KEEP = 24;
 /** How near the chat's visible part a card must come to be read (px above and below). */
 const NEAR = "600px 0px";
+/** Chart reads out at once, per computer: the host answers `busy` past 4 calls of one device (src/remote/host-link.ts). */
+const AT_ONCE = 2;
+/** A `busy` answer is asked again this often, this many times, before the card says it failed. */
+const BUSY_WAIT_MS = 500;
+const BUSY_TRIES = 20;
 
 const zh = typeof navigator !== "undefined" && /^zh/i.test(navigator.language);
 const WORDS = zh
@@ -108,12 +115,18 @@ const LAPTOP = "M4 6h16v10H4zM2 19h20";
 const RETRY = "M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5";
 
 type Loaded = { html: string } | { gone: true };
+/** A card to fill: `key` is `<host>/<bot>/<chart>`. */
+interface Wanted { card: HTMLElement; key: string; ref: RenderRef; read: ReadRender }
+const hostOf = (key: string): string => key.slice(0, key.indexOf("/"));
 
 /** One page's charts: what was read, what is being read, the frames shown and the cards waiting to come near. */
 export class RenderCards {
   /** Read charts by chat and id (their documents as read), newest last; definite refusals too. */
   private readonly kept = new Map<string, Loaded>();
   private readonly reading = new Map<string, Promise<Loaded | null>>();
+  /** Cards that came near and wait for their turn, and the reads out per computer. */
+  private waiting: Wanted[] = [];
+  private readonly out = new Map<string, number>();
   /** Chart frames shown, newest last, with the document each is sent (themed) when its card.html says it is ready. */
   private readonly frames = new Map<HTMLIFrameElement, string>();
   private readonly near = new WeakMap<Element, () => void>();
@@ -172,9 +185,9 @@ export class RenderCards {
     card.dataset.render = ref.id;
     card.setAttribute("aria-busy", "true");
     card.style.minHeight = `${ref.height ?? DEFAULT_HEIGHT}px`;
-    const load = () => { void this.load(card, key, ref, read); };
+    const load = () => { this.waiting.push({ card, key, ref, read }); };
     const observer = this.watcher();
-    if (!observer) load();
+    if (!observer) { load(); queueMicrotask(() => this.pump()); } // once the card is in the page
     else {
       this.near.set(card, load);
       observer.observe(card);
@@ -193,28 +206,70 @@ export class RenderCards {
         this.near.delete(entry.target);
         load?.();
       }
+      this.pump();
     }, { root: this.scroller(), rootMargin: NEAR });
     return this.observer;
   }
 
-  private async load(card: HTMLElement, key: string, ref: RenderRef, read: ReadRender): Promise<void> {
+  /**
+   * Fills waiting cards while there is room: the one nearest to the chat's visible part next (one already read, or being
+   * read, takes no room). A card no longer in the page is dropped unread.
+   */
+  private pump(): void {
+    this.waiting = this.waiting.filter((wanted) => wanted.card.isConnected);
+    for (;;) {
+      const view = this.scroller()?.getBoundingClientRect();
+      const away = ({ card }: Wanted) => {
+        if (!view) return 0;
+        const at = card.getBoundingClientRect();
+        return Math.max(0, at.top - view.bottom, view.top - at.bottom);
+      };
+      let next: Wanted | undefined;
+      for (const wanted of this.waiting) {
+        if (!this.kept.has(wanted.key) && !this.reading.has(wanted.key) && (this.out.get(hostOf(wanted.key)) ?? 0) >= AT_ONCE) continue;
+        if (!next || away(wanted) < away(next)) next = wanted;
+      }
+      if (!next) return;
+      this.waiting.splice(this.waiting.indexOf(next), 1);
+      void this.load(next);
+    }
+  }
+
+  private async load(wanted: Wanted): Promise<void> {
+    const { card, key, ref, read } = wanted;
     let loaded = this.kept.get(key) ?? null;
     if (loaded) await null; // a card is put in the page in the same turn it is made: show it once it is there
     else {
       let out = this.reading.get(key);
       if (!out) {
-        out = read(ref.id).then((answer): Loaded | null => answer.ok ? { html: answer.result.html }
-          : answer.error.code === "too_large" || answer.error.code === "not_found" ? { gone: true } : null, () => null);
+        const host = hostOf(key);
+        this.out.set(host, (this.out.get(host) ?? 0) + 1);
+        out = this.ask(ref.id, read).then((answer): Loaded | null => answer.ok ? { html: answer.result.html }
+          : answer.error.code === "too_large" || answer.error.code === "not_found" ? { gone: true } : null, () => null)
+          .then((answer) => {
+            // Kept before the next card is picked, so another one of this chart does not read it again.
+            if (answer) this.keep(key, answer);
+            this.reading.delete(key);
+            this.out.set(host, this.out.get(host)! - 1);
+            this.pump();
+            return answer;
+          });
         this.reading.set(key, out);
-        void out.finally(() => this.reading.delete(key));
       }
       loaded = await out;
-      if (loaded) this.keep(key, loaded);
     }
     card.classList.remove("loading");
     card.removeAttribute("aria-busy");
     if (loaded && "html" in loaded) this.show(card, ref, loaded.html);
-    else this.note(card, loaded ? WORDS.computer : WORDS.failed, loaded ? null : () => { card.replaceChildren(); card.classList.add("loading"); void this.load(card, key, ref, read); });
+    else this.note(card, loaded ? WORDS.computer : WORDS.failed, loaded ? null : () => { card.replaceChildren(); card.classList.add("loading"); this.waiting.push(wanted); this.pump(); });
+  }
+
+  private async ask(id: string, read: ReadRender): ReturnType<ReadRender> {
+    for (let tries = 1; ; tries++) {
+      const answer = await read(id);
+      if (answer.ok || answer.error.code !== "busy" || tries >= BUSY_TRIES) return answer;
+      await new Promise((resolve) => setTimeout(resolve, BUSY_WAIT_MS));
+    }
   }
 
   private keep(key: string, loaded: Loaded): void {

@@ -33,6 +33,8 @@ for (const scheme of ["light", "dark"]) {
   await page.waitForSelector(".host-chip .dot.live", { timeout: 30_000 });
   await page.waitForSelector(".bot");
   await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, scheme);
+  await sleep(400);
+  await shot("0-home");
   let at = Date.now();
   await page.fill(".search-input", "羅勒");
   await page.waitForSelector(".hit", { timeout: 15_000 });
@@ -49,6 +51,10 @@ for (const scheme of ["light", "dark"]) {
   await page.waitForSelector('[data-line="g399"]', { timeout: 15_000 });
   await sleep(600);
   await shot("3-back-at-newest-next-bot");
+  const next = await page.locator(".next-bot").getAttribute("aria-label");
+  await page.click(".next-bot");
+  await page.waitForSelector('[data-line="b399"]', { timeout: 15_000 });
+  console.log(`${scheme}: ${next} -> ${await page.locator(".chat-head, header").first().textContent()}`);
   await context.close();
   await host.close();
 }
