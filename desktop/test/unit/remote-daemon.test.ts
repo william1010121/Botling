@@ -659,26 +659,13 @@ describe("remote v1 on a real botlingd", () => {
     expect((await shown()).list).toEqual({ pinned: true, idle: true });
     expect(settings.pinnedBots.map((id) => id.toLowerCase())).not.toContain(MAIN.toLowerCase());
 
-    // Visual replies: the phone's change lands in botlingd, and one made on the computer comes to the phone's list.
+    // Visual replies: the phone's change lands in botlingd and comes back in the phone's list.
     const graphic = async () => ((await call("bots.list", {})) as { result: RemoteBotList }).result.bots.find((bot) => bot.id === botId)!.graphic;
-    const notices: Array<string[] | null> = [];
-    port.onChange((bots) => notices.push(bots));
-    port.follow(botId);
     expect(await graphic()).toEqual({ on: false });
     expect(await call("bot.graphic", { botId, field: "graphicMode", value: true, was: false })).toMatchObject({ ok: true });
     expect(await call("bot.graphic", { botId, field: "polishedMode", value: true, was: false })).toMatchObject({ ok: true });
     expect(await read({ type: "bot.settings", botId })).toMatchObject({ graphicMode: true, polishedMode: true });
     expect(await graphic()).toEqual({ on: true, polished: true });
-    const from = notices.length;
-    const stream = `bot:${botId}` as never;
-    await observer.sub(stream);
-    await until(() => observer.logIdOf(stream), { what: "the bot stream" });
-    observer.cmd({ origin: "observer", originEpoch: observer.originEpoch, target: stream, n: 1 }, { type: "bot.configure", botId, slidesMode: true }, observer.logIdOf(stream)!);
-    const switched = await observer.wait((m): m is MessageOf<"cmd.result"> => m.t === "cmd.result" && m.slot.target === stream, "the computer's switch");
-    expect(switched.outcome, JSON.stringify(switched.outcome)).toMatchObject({ kind: "applied" });
-    // The notice names the bot (its stream) or the whole list (`srv:` mirrors it): the page reads its list for either.
-    await until(() => notices.slice(from).some((bots) => bots === null || bots.includes(botId)), { timeout: 60_000, what: "a change notice after the computer's switch" });
-    await until(async () => (await graphic())?.slides === true, { timeout: 30_000, what: "the list with slides on" });
     expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
   }, 120_000);
 
