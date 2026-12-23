@@ -4,10 +4,11 @@
 // two build the same core; what differs is passed in: where events go, the app around it, how secrets are sealed,
 // the plugin host's Node, and the store (2.x: the files; botlingd: server.db).
 import { discoverCodexSkills } from "./agent/codex-skills";
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { discoverModels, discoveryFailure, modelDiscoveryService } from "./agent/model-discovery";
-import { agyRuntimeStatus, resolveAgyRuntime } from "./agy-runtime-settings";
+import { agyRuntimeChoice, agyRuntimeStatus, resolveAgyRuntime } from "./agy-runtime-settings";
 import { retrieveQuota } from "./quota";
 import { askModels, cachedModels } from "./agent/codex-models";
 import type { CoreOptions } from "./server";
@@ -174,10 +175,20 @@ function queryModelsFor(env: Env, dataDir: string) {
       }
     },
   };
+  // The program the list comes from: another path, or an update of it, drops the kept list.
+  const stamp = (engine: "claude" | "codex" | "agy") => {
+    let command = "";
+    try {
+      command = (engine === "agy" ? agyRuntimeChoice(readSettings(Layout.settings(dataDir))).effective : cliCommand(env, engine)) ?? "";
+      const file = resolveExecutable(command, childEnvironment());
+      const stat = statSync(file);
+      return `${file}:${stat.mtimeMs}:${stat.size}`;
+    } catch { return command; }
+  };
   return modelDiscoveryService(async (engine, folder) => {
     if (!isLiveAgent(env)) return discoveryFailure(engine, "unsupported", "Live discovery is disabled for the test runtime.");
     return query[engine](folder);
-  });
+  }, { stamp, file: join(dataDir, "model-lists.json") });
 }
 
 function groupTiming(text: string | undefined) {
@@ -278,7 +289,7 @@ export function coreProcessOptions(parts: CoreProcessParts): CoreOptions {
       ...(isLiveAgent(env) ? { codex: (roots: readonly string[]) => discoverCodexSkills(cliCommand(env, "codex"), roots) } : {}),
     },
     codexModels: codexModelsFor(env),
-    engineModels: (engine, profile) => queryModels(engine, profile.folder),
+    engineModels: (engine, profile, refresh) => queryModels(engine, profile.folder, refresh),
     // The library and memory files are watched; these are the slow looks that catch what a watcher missed.
     componentScanMs: envNumber(env.BOTLING_COMPONENT_SCAN_MS, 60_000),
     waitingScanMs: envNumber(env.BOTLING_WAITING_SCAN_MS, 60_000),

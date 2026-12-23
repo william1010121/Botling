@@ -21,6 +21,9 @@ export const BOT_WORDS = zh ? {
   unconfirmed: "Not sure it changed; the computer's value is what counts", unread: "Could not read the settings", retry: "Read again",
 };
 const W = BOT_WORDS;
+/** While an engine's list is still being read: how soon the page reads again, and how often at most (past 20 s of discovery). */
+export const LIST_AGAIN_MS = 700;
+const LIST_TRIES = 40;
 
 const ICON = {
   back: "m14 6-6 6 6 6",
@@ -36,6 +39,14 @@ const ICON = {
 };
 
 export interface BotTarget { hostId: string; botId: string }
+const keyOf = (target: BotTarget) => `${target.hostId}\n${target.botId}`;
+/** An engine whose list is still being read keeps the names the page already had. */
+function withShownLists(next: RemoteBotSettings, shown: RemoteBotSettings | null): RemoteBotSettings {
+  return { ...next, engines: next.engines.map((engine) => {
+    const before = engine.loading ? shown?.engines.find((one) => one.engine === engine.engine) : undefined;
+    return before?.models.length ? { ...engine, models: before.models, ...(before.routed && engine.routed ? { routed: before.routed } : {}) } : engine;
+  }) };
+}
 /** What the page asks of the host the bot is on, as it is now. */
 export interface BotSettingsHost {
   /** The connection is live and the agent offers these ops. */
@@ -72,6 +83,10 @@ export class BotSettingsPage {
   private message: Message = "";
   /** The choice being sent: it is what its row shows until the computer has answered. */
   private sent: { key: string; value: string | boolean | null } | null = null;
+  /** What each bot's page last showed, in memory only: a page opens with it, locked until read again. */
+  private readonly last = new Map<string, RemoteBotSettings>();
+  private later: ReturnType<typeof setTimeout> | null = null;
+  private tries = 0;
   private readonly title = h("h1", { class: "set-title" });
   private readonly status = h("div", { class: "bot-status" });
   private readonly content = h("div", { class: "bot-content" });
@@ -92,6 +107,7 @@ export class BotSettingsPage {
     if (this.target) return;
     this.reset();
     this.target = target;
+    this.data = this.last.get(keyOf(target)) ?? null;
     this.title.textContent = name;
     this.el.hidden = false;
     this.deps.history.overlayOpened(() => this.closed());
@@ -112,6 +128,12 @@ export class BotSettingsPage {
     if (!this.target) return;
     this.deps.history.overlayClosed();
     this.hide();
+  }
+
+  /** The computer was removed or this device revoked: nothing of it is kept. */
+  forget(hostId: string): void {
+    for (const key of [...this.last.keys()]) if (key.startsWith(`${hostId}\n`)) this.last.delete(key);
+    if (this.target?.hostId === hostId) { this.data = null; this.fresh = false; }
   }
 
   /** The computer said something of this host changed (`bots` null: anything). */
@@ -146,6 +168,9 @@ export class BotSettingsPage {
     this.reading = null;
     this.message = "";
     this.sent = null;
+    if (this.later) clearTimeout(this.later);
+    this.later = null;
+    this.tries = 0;
     this.content.replaceChildren();
     this.status.replaceChildren();
   }
@@ -164,13 +189,32 @@ export class BotSettingsPage {
         const live = this.deps.host(target)?.live === true;
         this.unread = !answer.ok;
         // An answer from before a drop is not what is so now.
-        if (answer.ok) { this.data = answer.result; this.fresh = live && !this.down; }
-        else this.fresh = false;
+        if (answer.ok) {
+          this.data = withShownLists(answer.result, this.data);
+          this.last.set(keyOf(target), this.data);
+          this.fresh = live && !this.down;
+          this.readLater(target);
+        } else {
+          this.fresh = false;
+          // Not this device's to see any more: it keeps nothing of it.
+          if (["revoked", "not_found", "forbidden"].includes(answer.error.code)) { this.last.delete(keyOf(target)); this.data = null; }
+        }
         this.deps.changed();
       } while (this.again);
     })().finally(() => { if (this.reading === reading) this.reading = null; });
     this.reading = reading;
     return reading;
+  }
+
+  /** A list the computer is still reading: read again shortly. */
+  private readLater(target: BotTarget): void {
+    if (!this.data?.engines.some((engine) => engine.loading)) { this.tries = 0; return; }
+    if (this.later || this.tries >= LIST_TRIES) return;
+    this.tries++;
+    this.later = setTimeout(() => {
+      this.later = null;
+      if (this.target === target) void this.read();
+    }, LIST_AGAIN_MS);
   }
 
   /** One change. Ignored while another is out or what shows is not fresh (repeated taps). */
@@ -262,15 +306,17 @@ export class BotSettingsPage {
     };
     const effort = (field: "effort" | "workerEffort", value: RemoteEffort, empty: string) => value.fixed
       ? h("span", { class: "set-value bot-fixed" }, value.value ?? empty)
-      : menu(field, value.value, empty, value.levels.map((level) => ({ id: level, name: level })), can);
-    const models = engine.noModels ? W.noModels : undefined;
+      : menu(field, value.value, empty, value.levels.map((level) => ({ id: level, name: level })), can && !engine.loading);
+    const models = engine.loading ? W.loading : engine.noModels ? W.noModels : undefined;
+    // With its list still out, this engine's menus wait: the levels depend on the model's entry.
+    const ready = can && !engine.loading;
     return h("div", { class: "set-group bot-engine", "data-wrap": `engine-${engine.engine}`, "data-engine": engine.engine },
       many ? h("div", { class: "set-row bot-engine-head" }, look.icon ?? "", h("span", { class: "set-label" }, look.name), primary ? h("span", { class: "bot-primary" }, W.primary) : null) : null,
-      row("model", ICON.model, menu("model", engine.model, W.auto, engine.models, can && !engine.noModels), models),
+      row("model", ICON.model, menu("model", engine.model, W.auto, engine.models, ready && !engine.noModels), models),
       row("effort", ICON.effort, effort("effort", engine.effort, W.auto)),
       engine.routed
         ? row("workerModel", ICON.worker, h("span", { class: "set-value bot-routed" }, this.deps.engineIcon(engine.routed.engine).icon ?? "", h("span", {}, engine.routed.name ?? W.auto)), W.routed)
-        : row("workerModel", ICON.worker, menu("workerModel", engine.workerModel ?? null, W.same, engine.models, can && !engine.noModels)),
+        : row("workerModel", ICON.worker, menu("workerModel", engine.workerModel ?? null, W.same, engine.models, ready && !engine.noModels)),
       engine.workerEffort ? row("workerEffort", ICON.effort, effort("workerEffort", engine.workerEffort, W.same)) : null);
   }
 }

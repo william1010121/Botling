@@ -75,7 +75,8 @@ export interface CoreOptions {
     codex?: (roots: readonly string[]) => Promise<import("../agent/codex-skills").CodexSkillInventory | null>;
   };
   /** The models the local Codex offers (`model/list`); null: none known. */
-  engineModels?: (engine: ModelEngine, profile: BotProfile) => Promise<ModelDiscovery>;
+  /** `refresh`: ask the engine again instead of answering with the kept list. */
+  engineModels?: (engine: ModelEngine, profile: BotProfile, refresh?: boolean) => Promise<ModelDiscovery>;
   codexModels?: (() => Promise<CodexModel[]>) | null;
   /**
    * The component and plugin library is watched for changes on disk (folder-watch.ts); this is how often it is

@@ -4,23 +4,44 @@ import type { Client } from './client';
 import { CUSTOM_CHOICE, CustomModelBox, type CustomModelEntry } from './settings-controls';
 import { botSettingsWords } from './bot-settings-text';
 
+/** `failed`: the list is the last good one, and `message` is why it could not be read again. */
+type ShownDiscovery = ModelDiscovery & { failed?: true };
+
+/** The last `ready` list this window got per bot and engine: what a picker shows while it asks again. */
+const shownLists = new WeakMap<Client, Map<string, ModelDiscovery>>();
+
 export function useModelDiscovery(client: Client, botId: string, engine: ModelEngine, enabled: boolean) {
-  const [result, setResult] = useState<ModelDiscovery | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [revision, setRevision] = useState(0);
+  const key = `${engine}:${botId}`;
+  const [answer, setAnswer] = useState<{ key: string; revision: number; result: ShownDiscovery } | null>(null);
+  // Refresh pressed: the engine itself is asked, and the list in view stays meanwhile.
+  const [pressed, setPressed] = useState<{ key: string; revision: number } | null>(null);
   const generation = useRef(0);
+  const asked = useRef(0);
+  const presses = useRef(0);
+  const wanted = pressed?.key === key ? pressed.revision : 0;
+  const result: ShownDiscovery | null = !enabled ? null : answer?.key === key ? answer.result : shownLists.get(client)?.get(key) ?? null;
   useEffect(() => {
     const epoch = ++generation.current;
-    setResult(null);
-    if (!enabled) { setLoading(false); return; }
-    setLoading(true);
-    void client.request({ type: 'engine.models', engine, botId }).then(
-      value => { if (generation.current === epoch) setResult(value); },
-      () => { if (generation.current === epoch) setResult({ status: 'error', models: [], source: '', message: 'Could not load models. Retry.' }); },
-    ).finally(() => { if (generation.current === epoch) setLoading(false); });
+    if (!enabled) return;
+    const refresh = wanted !== 0 && wanted !== asked.current;
+    if (refresh) asked.current = wanted;
+    const lists = shownLists.get(client) ?? new Map<string, ModelDiscovery>();
+    shownLists.set(client, lists);
+    const take = (value: ModelDiscovery) => {
+      if (generation.current !== epoch) return;
+      const before = lists.get(key);
+      if (value.status === 'ready') lists.set(key, value);
+      else if (value.status === 'signed-out') lists.delete(key);
+      // A failure never takes a good list off the screen; its words are said under it.
+      setAnswer({ key, revision: wanted, result: value.status !== 'ready' && value.status !== 'signed-out' && before ? { ...before, message: value.message, failed: true } : value });
+    };
+    void client.request({ type: 'engine.models', engine, botId, ...(refresh ? { refresh: true } : {}) }).then(
+      take, () => take({ status: 'error', models: [], source: '', message: 'Could not load models. Retry.' }),
+    );
     return () => { ++generation.current; };
-  }, [client, botId, engine, enabled, revision]);
-  return { result, loading, refresh: () => setRevision(value => value + 1) };
+  }, [client, botId, engine, enabled, key, wanted]);
+  const loading = enabled && (result === null || (wanted !== 0 && !(answer?.key === key && answer.revision === wanted)));
+  return { result, loading, refresh: () => setPressed({ key, revision: ++presses.current }) };
 }
 /** `custom`: a last option "Custom model…" for an id the engine's list does not have (Claude: any `claude-*`). */
 export function ModelPicker({ label, value, blank, discovery, onChange, subagents = false, custom, lang }: {
@@ -46,10 +67,10 @@ export function ModelPicker({ label, value, blank, discovery, onChange, subagent
         </optgroup>}
         {custom && <option value={CUSTOM_CHOICE}>{words.custom}</option>}
       </select>
-      <button type="button" disabled={loading} aria-label={words.refreshLabel(label)} onClick={refresh}>{loading ? words.loading : result?.status === 'ready' ? words.refresh : words.retry}</button>
+      <button type="button" disabled={loading} aria-label={words.refreshLabel(label)} onClick={refresh}>{loading ? words.loading : result?.status === 'ready' && !result.failed ? words.refresh : words.retry}</button>
     </div>
     <p className="settings-note" role="status">
-      {loading ? words.loadingModels : result?.status === 'ready'
+      {loading ? words.loadingModels : result?.status === 'ready' && !result.failed
         ? <>{models.length ? words.modelSource(result.source.startsWith('Claude') ? 'Claude Code' : result.source.startsWith('Codex') ? 'Codex' : 'Antigravity ACP') : words.noModels} · {words.checkedOnUse}</>
         : result?.message ?? words.noCatalog}
     </p>
@@ -83,7 +104,7 @@ export function SummaryModelPicker({ label, value, discovery, unavailable = [], 
   const missing = !selected;
   const key = choiceKey(value.engine, value.model);
   const customKey = choiceKey('claude', CUSTOM_CHOICE);
-  const messages = lists.map(item => ({ item, result: discovery[item.engine].result })).filter(({ result }) => result && result.status !== 'ready');
+  const messages = lists.map(item => ({ item, result: discovery[item.engine].result })).filter(({ result }) => result && (result.status !== 'ready' || result.failed));
   return <div className="model-picker">
     <div className="model-picker-controls">
       <select title={`${value.engine}: ${value.model}`} aria-label={label} value={typing ? customKey : key} onChange={event => {

@@ -368,6 +368,8 @@ export interface RemoteEngineSettings {
   /** The models this engine offers for this bot; `noModels`: they could not be read. */
   models: Array<{ id: string; name: string }>;
   noModels?: true;
+  /** Its list is still being read (with `noModels`): the page reads again. */
+  loading?: true;
   /** The model in use (null: the engine's default). */
   model: string | null;
   effort: RemoteEffort;

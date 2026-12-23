@@ -727,7 +727,9 @@ chat still goes to the list, where computers are switched):
   routing is shown, not changed. A change applies from the bot's next reply.
 - **List:** Pin and Move to Idle, by the Mac's rules.
 
-The page keeps no value of its own. One change is out at a time; after each answer, also a refused or unclear one, it reads
+The page opens with what it last showed for that bot, every control locked until the answer (held in the page's memory
+only; dropped when the computer is removed, the device revoked, or the host says the bot is not this device's). It never
+changes a value of its own. One change is out at a time; after each answer, also a refused or unclear one, it reads
 again. `changed` is said as "just changed on the computer". While the computer is not live every control is disabled and
 nothing is queued. On the host (`src/remote/prefs.ts`) the device and its scope are checked again right before the write,
 writes go one at a time, and botlingd's `settings.set`/`bot.configure` go through the agent's outbox with a life of 5 s:
@@ -735,6 +737,13 @@ submitted only while connected, then given up; one left by a stopped agent is gi
 it is sent (also again after a reconnect) the link asks once more that it is the change being written, inside its life and
 the device still allowed. One given up after it went out is answered `unconfirmed` (botlingd may still apply it), and
 botlingd's own words never go to the device.
+
+**Model lists.** An app whose core keeps no lists starts an engine's program for every `engine.models` (1–3 s each),
+so the agent holds the last `ready` list per bot and engine (model names only, in memory). A held list is answered at
+once; after 10 minutes it is also read again behind the answer. A failure never replaces a list, a sign-out drops it.
+`bot.settings` waits 300 ms at most for a list it does not hold: the engine is then marked `loading` (with `noModels`,
+so an older page greys its menu), and the page reads again every 0.7 s until it is there. The device and scope checks
+are the same for held lists as for read ones. A Refresh on the Mac reaches the phone when the agent next reads.
 
 There is no compare-and-set in Core, so `was` is checked by the agent, not where the value is written:
 

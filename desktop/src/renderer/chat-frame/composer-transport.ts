@@ -122,7 +122,7 @@ fromShell(message => {
 
 setComposerHost({
   modelSettings: botID => modelRequest(botID, 'settings'),
-  modelCatalog: (botID, engine) => modelRequest(botID, 'catalog', engine),
+  modelCatalog: (botID, engine, refresh) => modelRequest(botID, refresh ? 'refresh' : 'catalog', engine),
   configureModels: (botID, change) => modelRequest(botID, 'save', change),
   openBotSettings: () => toShell({botling: 'action', action: {type: 'shellCommand', command: 'botSettings'}}),
   searchFiles: (botID, query) => projectRequest(botID, "searchProjectFiles", query),

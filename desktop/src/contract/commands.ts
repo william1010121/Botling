@@ -365,7 +365,7 @@ const BASE_COMMANDS = [
     problem: z.boolean(), pinId: id.optional(), screenshot: z.string().max(FILE_DATA_LIMIT).optional() }),
   /** The models the local Codex offers (`model/list`, 1.x's `CodexModels`), for the Codex model menu. */
   z.strictObject({ type: z.literal("codex.models") }),
-  z.strictObject({ type: z.literal("engine.models"), botId, engine: z.enum(["claude", "codex", "agy"]) }),
+  z.strictObject({ type: z.literal("engine.models"), botId, engine: z.enum(["claude", "codex", "agy"]), refresh: z.boolean().optional() }),
   /**
    * "Not right" on a reply, in developer mode (1.x's `reportFeedback`): your words and pictures go to the
    * developer project with the chat around it. Main adds the chat frame as you saw it (`rect`, app page coordinates).

@@ -377,7 +377,7 @@ export class CoreCommands {
       }
       case "engine.models": {
         const bot = this.host.bot(cmd.botId);
-        return this.host.options.engineModels?.(cmd.engine, bot.profile) ?? discoveryFailure(cmd.engine, "unsupported", "Model discovery is unavailable in this runtime.");
+        return this.host.options.engineModels?.(cmd.engine, bot.profile, cmd.refresh) ?? discoveryFailure(cmd.engine, "unsupported", "Model discovery is unavailable in this runtime.");
       }
       case "codex.models": return { models: ((await this.host.options.codexModels?.()) ?? []).slice(0, 200).map((model) => ({ id: model.id.slice(0, 200), name: model.name.slice(0, 200), isDefault: model.isDefault, efforts: model.efforts?.slice(0, 10) ?? null })) };
       case "component.revert": {

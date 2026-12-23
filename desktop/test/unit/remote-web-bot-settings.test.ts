@@ -10,6 +10,8 @@ import type { Nav } from "../../web-remote/src/back";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
 import { MemoryKeyValue, PageStore } from "../../web-remote/src/store";
 import type { RemoteBotSettings } from "../../src/remote/wire";
+import { until } from "../helpers";
+import { gate } from "../remote-fakes";
 
 const pairing: Pairing = { hostId: "H1", hostName: "Studio", room: "r".repeat(43), token: "t".repeat(43), deviceId: "d1", expiresAt: Date.UTC(2027, 5, 20, 12) };
 const bot = { id: "B1", name: "alpha", role: "bot", avatar: "", parent: null, phase: "awake", working: false, unread: 0, approvals: 0, problem: null, job: null, doing: null, workers: [] };
@@ -31,7 +33,7 @@ function mount(options: { prefs?: boolean } = {}) {
   store.savePairing(pairing);
   let pop: () => void = () => undefined;
   const nav: Nav = { push: () => undefined, back: () => { queueMicrotask(() => pop()); }, onPop: (run) => { pop = run; } };
-  const host = { state: computer(), calls: [] as Array<{ op: string; args: Record<string, unknown> }>, answer: null as null | (() => Promise<CallResult>), online: true,
+  const host = { state: computer(), calls: [] as Array<{ op: string; args: Record<string, unknown> }>, answer: null as null | (() => Promise<CallResult>), online: true, hold: null as null | ReturnType<typeof gate>,
     unread: 0, lines: [] as Array<Record<string, unknown>>, marked: [] as Array<Record<string, unknown>> };
   let wire!: HostConnectionOptions;
   const app = new RemoteApp(root, {
@@ -48,7 +50,7 @@ function mount(options: { prefs?: boolean } = {}) {
           if (op === "bots.list") return Promise.resolve({ ok: true, result: { bots: [{ ...bot, unread: host.unread }], waiting: [] } });
           if (op === "chat.read") return Promise.resolve({ ok: true, result: { botId: "B1", more: false, running: null, lines: structuredClone(host.lines) } });
           if (op === "chat.markRead") { host.marked.push(args); return Promise.resolve({ ok: true, result: {} }); }
-          if (op === "bot.settings") return Promise.resolve({ ok: true, result: structuredClone(host.state) });
+          if (op === "bot.settings") return (host.hold?.wait ?? Promise.resolve()).then(() => ({ ok: true, result: structuredClone(host.state) }));
           if (op.startsWith("bot.")) { host.calls.push({ op, args }); return host.answer ? host.answer() : Promise.resolve({ ok: true, result: { botId: "B1" } }); }
           return Promise.resolve({ ok: false, error: { code: "not_found", message: "" } });
         },
@@ -133,6 +135,35 @@ describe("remote v1 bot settings page", () => {
       for (const app of apps.splice(0)) app.pause();
       document.body.replaceChildren();
     }
+  });
+
+  it("opens with what it last showed, locked until read, and keeps nothing of a removed computer", async () => {
+    const { host, el, select, page, app } = await opened();
+    page().querySelector<HTMLButtonElement>(".set-back")!.click();
+    await flush();
+    host.hold = gate();
+    el(".chat-who").click();
+    expect(select("codex", "model").value).toBe("gpt-a");
+    expect([select("codex", "model").disabled, el<HTMLButtonElement>(".bot-pin").disabled]).toEqual([true, true]);
+    host.hold.open();
+    await flush();
+    expect(select("codex", "model").disabled).toBe(false);
+    app.removeHost("H1");
+    expect((app as unknown as { botPage: { last: Map<string, unknown> } }).botPage.last.size).toBe(0);
+  });
+
+  it("reads again while a list is still out, its menus locked and the names it had kept", async () => {
+    const { host, page, select, changed } = await opened();
+    const whole = structuredClone(host.state);
+    Object.assign(host.state.engines[0]!, { models: [], noModels: true, loading: true });
+    changed();
+    await flush();
+    expect([...select("codex", "model").options].map((option) => option.textContent)).toContain("GPT A");
+    expect([select("codex", "model").disabled, select("codex", "effort").disabled, select("claude", "model").disabled]).toEqual([true, true, false]);
+    expect(page().textContent).toContain("Loading");
+    host.state = whole;
+    await until(() => !select("codex", "model").disabled);
+    expect(page().textContent).not.toContain("Loading");
   });
 
   it("takes one change at a time", async () => {

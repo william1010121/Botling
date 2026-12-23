@@ -86,16 +86,23 @@ export class ComposerModels {
   const loading=this.load(),epoch=this.generation; await loading;
   if(this.panel && epoch===this.generation) (this.panel.querySelector<HTMLButtonElement>('.model-choice[aria-pressed=true]') ?? this.panel.querySelector<HTMLButtonElement>('button'))?.focus();
  }
- private async load():Promise<void> {
+ private async load(refresh=false):Promise<void> {
   const epoch=++this.generation,bot=this.bot;
   this.loading=true;this.error='';this.draw();
   try {
    const settings=await composerHost!.modelSettings!(bot);
    if(epoch!==this.generation)return;
    this.settings=settings;this.draw();
-   const results=await Promise.all(settings.engines.map(async engine=>[engine,await composerHost!.modelCatalog!(bot,engine).catch(()=>({status:'error',message:'Could not load models. Retry.',models:[]}))] as const));
+   const results=await Promise.all(settings.engines.map(async engine=>[engine,await composerHost!.modelCatalog!(bot,engine,refresh).catch(()=>({status:'error',message:'Could not load models. Retry.',models:[]}))] as const));
    if(epoch!==this.generation)return;
-   this.catalogs=Object.fromEntries(results);
+   // A refresh that failed leaves the list in view and says why; a sign-out takes it.
+   const before=this.catalogs;
+   this.catalogs=Object.fromEntries(results.map(([engine,found])=>{
+    const kept=before[engine];
+    if(found.status==='ready' || found.status==='signed-out' || kept?.status!=='ready') return [engine,found];
+    if(engine===this.engine)this.error=found.message??'';
+    return [engine,kept];
+   }));
   } catch(error){if(epoch===this.generation)this.error=String(error instanceof Error?error.message:error);}
   finally{if(epoch===this.generation){this.loading=false;this.draw();}}
  }
@@ -188,7 +195,7 @@ export class ComposerModels {
   const catalog=this.catalogs[this.engine];
   const message=busy?'Saving…':this.error|| (this.loading?'Loading…':catalog?.status!=='ready'?catalog?.message??'':catalog.models.length?'':'No models returned');
   const retry=!!this.error || !!(catalog && catalog.status!=='ready');
-  const refresh=button(retry?'Retry':'Refresh models',()=>void this.load(),'refresh');refresh.disabled=busy||this.loading;
+  const refresh=button(retry?'Retry':'Refresh models',()=>void this.load(true),'refresh');refresh.disabled=busy||this.loading;
   if(!retry){
    refresh.className='model-refresh';refresh.title='Refresh models';
    refresh.innerHTML='<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 6a5 5 0 1 0 .2 3M13 2v4H9"/></svg>';

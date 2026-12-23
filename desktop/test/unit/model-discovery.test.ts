@@ -2,7 +2,8 @@ import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { discoverModels, normalizeModels, modelDiscoveryService } from '../../src/core/agent/model-discovery';
+import { discoverModels, normalizeModels, modelDiscoveryService, MODEL_LIST_FRESH_MS } from '../../src/core/agent/model-discovery';
+import type { ModelDiscovery } from '../../src/contract/model-discovery';
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 function fixture(mode: string) {
@@ -47,9 +48,57 @@ it('reports missing runtime, timeout, exit and unsupported RPC without leaking d
  expect((await discoverModels('codex',fixture('exit').command)).status).toBe('error');
  const r=await discoverModels('codex',fixture('error').command);expect(r.status).toBe('unsupported');expect(JSON.stringify(r)).not.toContain('SECRET');
 });
-it('shares only concurrent requests; refresh does not retain old catalogs',async()=>{
- let calls=0;const service=modelDiscoveryService(async()=>{calls++;return {status:'ready',models:[],message:'',source:''};});
- await Promise.all([service('codex','bot'),service('codex','bot')]);expect(calls).toBe(1);await service('codex','bot');expect(calls).toBe(2);
+const list=(id:string):ModelDiscovery=>({status:'ready',models:[{id,name:id,isDefault:true,efforts:null}],source:'s',message:'m'});
+const bad=(status:ModelDiscovery['status']):ModelDiscovery=>({status,models:[],source:'s',message:status});
+function scripted(options:Parameters<typeof modelDiscoveryService>[1]={}){
+ let time=0;const calls:string[]=[];const next:{value:ModelDiscovery}={value:list('a')};
+ const service=modelDiscoveryService(async(engine,folder)=>{calls.push(`${engine}:${folder}`);return next.value;},{now:()=>time,...options});
+ return {service,calls,next,later:(ms:number)=>{time+=ms;}};
+}
+const drain=()=>new Promise(resolve=>setImmediate(resolve));
+const ids=(found:ModelDiscovery)=>found.models.map(model=>model.id);
+it('keeps a ready list: five openings start one query, an old one answers at once and is read behind',async()=>{
+ const s=scripted();
+ await Promise.all([s.service('codex','/x'),s.service('codex','/x')]);expect(s.calls).toHaveLength(1);
+ for(let i=0;i<5;i++){s.later(12_000);expect(ids(await s.service('codex','/x'))).toEqual(['a']);}
+ expect(s.calls).toHaveLength(1);
+ s.next.value=list('b');s.later(MODEL_LIST_FRESH_MS);
+ expect(ids(await s.service('codex','/x'))).toEqual(['a']);await drain();expect(s.calls).toHaveLength(2);
+ expect(ids(await s.service('codex','/x'))).toEqual(['b']);expect(s.calls).toHaveLength(2);
+});
+it('holds one list per folder for Claude and Codex, and one for Antigravity',async()=>{
+ const s=scripted();
+ await s.service('claude','/x');await s.service('claude','/y');await s.service('agy','/x');await s.service('agy','/y');
+ expect(s.calls).toEqual(['claude:/x','claude:/y','agy:/x']);
+});
+it('never keeps a failure or lets it replace a list; refresh asks the runtime; a sign-out drops the list',async()=>{
+ const s=scripted();s.next.value=bad('error');
+ expect((await s.service('claude','/x')).status).toBe('error');
+ s.next.value=list('a');expect((await s.service('claude','/x')).status).toBe('ready');
+ s.next.value=bad('error');
+ expect((await s.service('claude','/x',true)).status).toBe('error');expect(ids(await s.service('claude','/x'))).toEqual(['a']);expect(s.calls).toHaveLength(3);
+ // A failed look behind is not repeated at every reading.
+ s.later(MODEL_LIST_FRESH_MS);await s.service('claude','/x');await drain();await s.service('claude','/x');await drain();expect(s.calls).toHaveLength(4);
+ s.next.value=bad('signed-out');expect((await s.service('claude','/x',true)).status).toBe('signed-out');
+ expect((await s.service('claude','/x')).status).toBe('signed-out');expect(s.calls).toHaveLength(6);
+});
+it('drops a list kept under another program',async()=>{
+ let program='one';const s=scripted({stamp:()=>program});
+ await s.service('codex','/x');program='two';s.next.value=list('b');
+ expect(ids(await s.service('codex','/x'))).toEqual(['b']);expect(s.calls).toHaveLength(2);
+});
+it('stays over a restart: shown at once and read again behind; another program or a damaged file asks',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'models-kept-'));dirs.push(dir);const file=join(dir,'model-lists.json');
+ await scripted({file,stamp:()=>'one'}).service('codex','/x');
+ const next=scripted({file,stamp:()=>'one'});next.next.value=list('b');
+ expect(ids(await next.service('codex','/x'))).toEqual(['a']);await drain();expect(next.calls).toHaveLength(1);
+ expect(ids(await next.service('codex','/x'))).toEqual(['b']);
+ const other=scripted({file,stamp:()=>'two'});other.next.value=list('c');expect(ids(await other.service('codex','/x'))).toEqual(['c']);
+ // A field another build wrote is skipped; an entry that is not a whole ready list is not used.
+ writeFileSync(file,JSON.stringify({extra:1,lists:[{key:'codex:/x',stamp:'',newer:true,result:{...list('d'),more:2}},{key:'codex:/y',stamp:'',result:bad('error')}]}));
+ const read=scripted({file});expect(ids(await read.service('codex','/x'))).toEqual(['d']);
+ expect(ids(await read.service('codex','/y'))).toEqual(['a']);
+ writeFileSync(file,'{broken');expect(ids(await scripted({file}).service('codex','/x'))).toEqual(['a']);
 });
 it('ACP advertises models without prompt, tools, authentication or persisted conversations',async()=>{
  const f=fixture('ready');const r=await discoverModels('agy',f.command);expect(r.models).toEqual([{id:'agy-model',name:'AGY Model',isDefault:true,efforts:null}]);

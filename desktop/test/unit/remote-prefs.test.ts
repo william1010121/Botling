@@ -14,7 +14,7 @@ import { DaemonLink } from "../../src/remote/daemon-port";
 import { DeviceStore, sha256hex, type DeviceScope } from "../../src/remote/devices";
 import { RemoteGateway, type CallResult } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
-import type { PrefsCommand } from "../../src/remote/prefs";
+import { MODEL_FRESH_MS, type PrefsCommand } from "../../src/remote/prefs";
 import { MAX_D_BYTES, type RemoteBotSettings } from "../../src/remote/wire";
 import { HostConnection } from "../../web-remote/src/client";
 import { FakeDaemon, fakeBot, gate } from "../remote-fakes";
@@ -136,11 +136,13 @@ describe("remote v1 bot settings: gateway", () => {
     // A model that takes one level narrows the levels.
     daemon.view_ = view({ model: "lite" });
     expect(code(await call("bot.configure", set("effort", "high", null)))).toBe("bad_request");
-    // Models that could not be read: only the default can be chosen.
-    daemon.models_.claude = { status: "error", models: [], source: "", message: "/Users/x" } as ModelDiscovery;
-    expect(code(await call("bot.configure", set("model", "sonnet", "lite")))).toBe("bad_request");
-    expect(JSON.stringify(settings(await call("bot.settings", { botId: "B1" })))).not.toContain("/Users/x");
     expect(daemon.writes).toEqual([]);
+    // Models that could not be read: only the default can be chosen.
+    const unread = setup();
+    unread.daemon.models_.claude = { status: "error", models: [], source: "", message: "/Users/x" } as ModelDiscovery;
+    expect(code(await unread.call("bot.configure", set("model", "sonnet", "opus")))).toBe("bad_request");
+    expect(JSON.stringify(settings(await unread.call("bot.settings", { botId: "B1" })))).not.toContain("/Users/x");
+    expect(unread.daemon.writes).toEqual([]);
   });
 
   it("builds the one command of each field", async () => {
@@ -181,6 +183,65 @@ describe("remote v1 bot settings: gateway", () => {
     old.later(400 * 24 * 3600_000);
     expect(code(await old.call("bot.pin", { botId: "B1", value: true, was: false }))).toBe("revoked");
     expect([...out.daemon.writes, ...revoked.daemon.writes, ...old.daemon.writes]).toEqual([]);
+  });
+
+  it("holds each list: later openings start nothing, an old one is answered at once and read again behind", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { call, daemon } = setup();
+      let reads = 0;
+      let answer: Promise<ModelDiscovery> | null = null;
+      daemon.engineModels = async () => { reads++; return answer ?? daemon.models_.claude!; };
+      const shown = async () => settings(await call("bot.settings", { botId: "B1" })).engines[0]!;
+      const first = (await shown()).models;
+      for (let i = 0; i < 5; i++) expect((await shown()).models).toEqual(first);
+      expect(reads).toBe(1);
+      // Old: the answer does not wait for the engine.
+      const slow = gate();
+      answer = slow.wait.then(() => models("new"));
+      vi.setSystemTime(Date.now() + MODEL_FRESH_MS);
+      expect((await shown()).models).toEqual(first);
+      expect(reads).toBe(2);
+      slow.open();
+      await until(async () => (await shown()).models[0]?.id === "new");
+      expect(reads).toBe(2);
+      // A failure does not replace the list; a sign-out takes it.
+      answer = Promise.resolve({ status: "error", models: [], source: "", message: "" } as ModelDiscovery);
+      vi.setSystemTime(Date.now() + MODEL_FRESH_MS);
+      await shown();
+      expect((await shown()).models[0]?.id).toBe("new");
+      answer = Promise.resolve({ status: "signed-out", models: [], source: "", message: "" } as ModelDiscovery);
+      vi.setSystemTime(Date.now() + MODEL_FRESH_MS);
+      await shown();
+      expect(await shown()).toMatchObject({ noModels: true, models: [] });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("does not wait for a slow engine: it says `loading`, and the next read joins the one out", async () => {
+    const { call, daemon } = setup();
+    daemon.view_ = view({ engines: ["claude", "codex"] });
+    const slow = gate();
+    let reads = 0;
+    daemon.engineModels = async (_botId, engine) => {
+      reads++;
+      if (engine === "codex") await slow.wait;
+      return daemon.models_[engine]!;
+    };
+    const first = settings(await call("bot.settings", { botId: "B1" }));
+    expect(first.engines.map((engine) => [engine.engine, engine.loading, engine.models.length > 0])).toEqual([["claude", undefined, true], ["codex", true, false]]);
+    expect(settings(await call("bot.settings", { botId: "B1" })).engines[1]!.loading).toBe(true);
+    expect(reads).toBe(2);
+    slow.open();
+    const after = settings(await call("bot.settings", { botId: "B1" })).engines[1]!;
+    expect([after.loading, after.noModels, after.models.map((model) => model.id)]).toEqual([undefined, undefined, ["gpt-a", "gpt-b"]]);
+    expect(reads).toBe(2);
+  });
+
+  it("shows a held list to no device that may not read the bot", async () => {
+    const s = setup();
+    await s.call("bot.settings", { botId: "B1" });
+    s.devices.revoke(s.device.id);
+    expect(code(await s.call("bot.settings", { botId: "B1" }))).toBe("revoked");
   });
 
   it("writes nothing for a device revoked between the check and the write", async () => {

@@ -1694,6 +1694,7 @@ export class RemoteApp {
   }
 
   private forgetChats(hostId: string): void {
+    this.botPage.forget(hostId);
     for (const key of [...this.chats.keys()]) if (key.startsWith(`${hostId}/`)) this.chats.delete(key);
     for (const key of [...this.stored]) if (key.startsWith(`${hostId}/`)) this.stored.delete(key);
     for (const key of [...this.preloaded.keys()]) if (key.startsWith(`${hostId}/`)) this.preloaded.delete(key);
