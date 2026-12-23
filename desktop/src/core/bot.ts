@@ -308,6 +308,7 @@ export class Bot {
     // A new session at every start: the app starting is a wake (1.x).
     this.session = { sessionId: randomUUID(), started: false };
     this.alwaysAllowed = (primary ?? this).store.loadAlwaysAllowed();
+    if (!primary) this.questions.loadHeadAllowed();
     this.recordsBook.unread = primary ? 0 : this.store.loadUnread();
     // Kept from trimming: the ones another bot owns now (their rows and steps are its to show).
     this.subagents = new SubagentBook(this.recordsBook.readList("subagents.json", readSubagent), () => new Set(this.options.agents?.retained(this.engine) ?? []));
@@ -707,8 +708,10 @@ export class Bot {
   ask(head: AgentHead, item: Extract<StreamItem, { kind: "permission" }>, turn: Turn | null) { return this.questions.ask(head, item, turn); }
   private tellReviewOutcome(approval: Approval, allowed: boolean, words?: string) { return this.questions.tellReviewOutcome(approval, allowed, words); }
   get allowRules(): string[] { return this.questions.allowRules; }
-  /** Every "Always allow" entry in effect for this bot: each head holds its own list (the primary's is read at start). */
-  get alwaysAllowedEntries(): string[] { return [...new Set(this.members.flatMap((bot) => bot.questions.alwaysAllowed))]; }
+  /** Every "Always allow" entry of this bot: each head's list, and those kept for an engine, its head made or not. */
+  get alwaysAllowedEntries(): string[] {
+    return [...new Set([...this.members.flatMap((bot) => bot.questions.alwaysAllowed), ...Object.values(this.owner.questions.headAllowed).flat()])];
+  }
   /**
    * The user takes one entry back, from every head of this bot, and from the claude processes already running (a shorter
    * list replaces the one they were given: head.ts `start`). One that is not there changes nothing.
