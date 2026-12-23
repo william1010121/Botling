@@ -84,3 +84,14 @@ it('shows the last list at once on the next opening; Refresh asks the engine and
   expect(asked).toHaveLength(3);
  }finally{await act(async()=>root.unmount());host.remove();setReactActEnvironment(false);}
 });
+
+it('says there is no catalog for an empty reply instead of loading for ever',async()=>{
+ setReactActEnvironment(true);
+ const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+ const client=fakeClient(async(cmd)=>cmd.type==='bot.settings'?{botId:'b',engines:['codex'],model:null,subagentModel:null,agyModel:null,codexModel:'m1',effort:null}:cmd.type==='engine.models'?null:undefined);
+ try {
+  await act(async()=>root.render(createElement(BotSettings,{client,bot:fake<BotView>({id:'b',heads:['codex'],phase:'asleep'})})));
+  expect(host.textContent).not.toContain('Loading');
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="Refresh Codex head model"]')!.disabled).toBe(false);
+ }finally{await act(async()=>root.unmount());host.remove();setReactActEnvironment(false);}
+});
