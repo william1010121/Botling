@@ -769,10 +769,10 @@ describe("remote v1 page: phone UI", () => {
       expect(root.querySelector(".composer-input")).toBe(composer);
       expect(document.activeElement).toBe(composer);
       expect(composer.value).toBe("typing");
-      // A decision on its way still shows on its line (rebuilt, buttons held).
+      // A decision on its way still shows on its line (changed in place, buttons held).
       void app.choose(chat.lines[0]!, 0);
       await vi.advanceTimersByTimeAsync(0);
-      expect(root.querySelector("[data-line='q1']")).not.toBe(line);
+      expect(root.querySelector("[data-line='q1']")).toBe(line);
       expect(root.querySelectorAll("[data-line='q1'] .choice:disabled")).toHaveLength(2);
       // A notice waits for its turn; the chat is left meanwhile: the read is dropped.
       host().options.onChanged?.(["B1"]);
