@@ -225,6 +225,8 @@ const JOURNAL_LIMIT = 16 * 1024 * 1024;
 
 function history(root: string) {
   const path = join(root, ".bot", "tickets", HISTORY);
+  // A project with no ticket yet has no tickets folder either.
+  directory(dirname(path), true);
   directory(path, true);
   return path;
 }
