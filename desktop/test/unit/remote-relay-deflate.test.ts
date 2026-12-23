@@ -173,6 +173,14 @@ describe("relay permessage-deflate frames", () => {
     expect([split.code(), split.messages]).toEqual([1009, []]);
   });
 
+  it("counts a fragmented message's bytes together against the limit", () => {
+    const s = session(undefined, 64 * 1024);
+    s.feed(0x01, Buffer.alloc(40 * 1024, "a"));
+    expect(s.code()).toBeUndefined();
+    s.feed(0x80, Buffer.alloc(40 * 1024, "a"));
+    expect([s.code(), s.messages]).toEqual([1009, []]);
+  });
+
   it("closes on data that does not inflate, and on inflated bytes that are not UTF-8", () => {
     const bad = session(OFFER);
     bad.feed(0xc1, Buffer.from([0xff, 0xff, 0xff, 0xff]));
