@@ -261,7 +261,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
   if (backgroundRow) {
     // A worker waiting on its own wait (app_wait) ended its run but is not done: the wait's chip stands for it.
     const waiting = new Set((chat.routines ?? []).filter((routine) => WAITING_ROUTINE.has(routine.status)).map((routine) => routine.wait?.worker));
-    for (let i = background.length - 1; i >= 0; i--) if (background[i]!.status !== "running" && waiting.has(background[i]!.id)) background.splice(i, 1);
+    for (let i = background.length - 1; i >= 0; i--) if (background[i]!.status === "completed" && waiting.has(background[i]!.id)) background.splice(i, 1);
     background.push(...routineChips(chat.routines ?? [], backgroundRow));
   }
   const messages: WebMessage[] = rows.map((message, index) => {

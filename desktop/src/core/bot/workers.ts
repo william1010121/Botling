@@ -911,7 +911,7 @@ export class BotWorkers {
     if (!turnStep && !recStep) return;
     // Skip emitting `turn.steps` / `message.updated` when nothing the step chip shows changed (so EventTap coalescing holds, CS-19).
     const sat = this.subagents.satelliteOf?.(top.id);
-    const stamp = `${turnStep ? `t:${this.turn!.id}:${turnStep.done ? 1 : 0}:${turnStep.failed ? 1 : 0}` : ""}|${recStep ? `m:${record!.id}:${recStep.done ? 1 : 0}:${recStep.failed ? 1 : 0}` : ""}|${top.description}|${top.status}|${toolCount(top)}|${sat ? `${sat.place}:${sat.state}` : ""}`;
+    const stamp = `${turnStep ? `t:${this.turn!.id}:${turnStep.done ? 1 : 0}:${turnStep.failed ? 1 : 0}` : ""}|${recStep ? `m:${record!.id}:${recStep.done ? 1 : 0}:${recStep.failed ? 1 : 0}` : ""}|${top.description}|${top.status}|${toolCount(top)}|${top.wait ? 1 : 0}|${sat ? `${sat.place}:${sat.state}` : ""}`;
     if (this.stepViewStamp.get(top.id) === stamp) return;
     if (this.stepViewStamp.size > 500) this.stepViewStamp.clear();
     this.stepViewStamp.set(top.id, stamp);

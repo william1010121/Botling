@@ -142,7 +142,7 @@ export function stepView(step: StepRecord, subagents?: Pick<SubagentBook, "get" 
   }
   if (kind === "subagent") {
     // A wait (app_wait) ended its run, but its job is still under way: waiting, as its row in the sidebar and panel says.
-    view.status = subagent?.wait && subagent.status !== "running" ? "waiting"
+    view.status = subagent?.wait && subagent.status === "completed" ? "waiting"
       : subagent?.status ?? (step.done ? (step.failed ? "failed" : "completed") : "running");
     view.count = subagent ? toolCount(subagent) : null;
     if (subagent && subagent.status !== "running") view.done = true;

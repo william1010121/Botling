@@ -165,3 +165,18 @@ it("an old worker re-projected unchanged when its head starts does not redraw th
   expect(redrawn()).toBe(1);
   expect(agents.observed.mock.calls.length).toBe(observed + 1); // the registry still hears of it
 });
+
+// app_wait: the wait can end with no other run (stopped by the user while the report is delivered), so nothing but the
+// wait changes on the row. The line that sent the worker is drawn again all the same, or its card stays at waiting.
+it("draws the sending line again when a worker's wait ends and nothing else changed", () => {
+  const f = fixture();
+  f.partner.onSubagentItem({ kind: "subagentStarted", id: "w1", description: "arch-investigation", type: "agy-worker", prompt: "Work", background: true });
+  const row = f.partner.subagents.get("w1")!;
+  row.status = "completed";
+  row.wait = { routine: "R", label: "training", until: 816_252_600 };
+  const drawn = () => f.events.flatMap((event) => (event.type === "message.updated" && event.message.id === OLD ? [event.message.steps?.[0]?.status] : []));
+  f.partner.subagentChanged(row);
+  delete row.wait;
+  f.partner.subagentChanged(row);
+  expect(drawn()).toEqual(["waiting", "completed"]);
+});
