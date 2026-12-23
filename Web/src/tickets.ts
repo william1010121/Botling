@@ -61,9 +61,11 @@ export class TicketControls {
   }
 }
 
+/** The input box. */
 export interface TicketHost {
-  /** Puts words on a line of their own in the input box, once, without sending. */
-  fill(text: string): void;
+  readonly text: string;
+  setText(text: string): void;
+  focus(): void;
 }
 
 /** The ticket numbers on replies and the list beside the chat. */
@@ -237,12 +239,19 @@ export class TicketPanel {
         // Only fills the box, on this ticket: the user sends it.
         ask.addEventListener("click", () => {
           configure(this.state!.botID, { ticketTarget: item.id }, reason => { this.failed = t("tickets.failed", { error: reason }); this.draw(); });
-          this.host.fill(question);
+          this.fill(question);
         });
         detail.append(ask);
       }
     }
     return detail;
+  }
+
+  /** Puts words on a line of their own in the input box, once, without sending. */
+  private fill(words: string): void {
+    const written = this.host.text;
+    if (!written.split("\n").includes(words)) this.host.setText(written.trim() ? `${written.replace(/\n+$/, "")}\n${words}` : words);
+    this.host.focus();
   }
 
   /** 整理成報告: the user's press is a message in the chat, and the bot runs the report writer as for any request. */
