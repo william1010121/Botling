@@ -313,6 +313,9 @@ const ENGINES: Record<string, { name: string; color: string; d: string; circle?:
   agy: { name: "Antigravity", color: "#8B7CF6", d: "M8 2.2 13.8 13H2.2Z" },
 };
 
+/** A line as `ReadMarks` knows it at a chat's opening: a reply still being written then is not the finished one. */
+const asOpened = (line: RemoteLine | undefined): string | undefined => line?.state === "streaming" ? `${line.id} streaming` : line?.id;
+
 export class RemoteApp {
   readonly hosts = new Map<string, HostState>();
   hostId: string | null = null;
@@ -793,8 +796,9 @@ export class RemoteApp {
     const host = this.current, botId = this.botId;
     if (!host || !botId || host.state !== "live" || !host.conn.reads || host.stored || !this.visible() || this.files.open || this.settings.open || this.widgets.open) return;
     const key = `${host.pairing.hostId}/${botId}`;
-    const newest = this.chat?.botId === botId ? this.chat.lines.at(-1)?.id : undefined;
-    if (newest === undefined || this.shownChat !== key || this.stored.has(key) || !(this.nearBottom() || this.marks.atOpening(key, newest))) return;
+    const last = this.chat?.botId === botId ? this.chat.lines.at(-1) : undefined;
+    const newest = last?.id;
+    if (newest === undefined || this.shownChat !== key || this.stored.has(key) || !(this.nearBottom() || this.marks.atOpening(key, asOpened(last)!))) return;
     const next = this.marks.seen(key, newest, host.listAsked);
     if (next === "read") void this.readChat();
     if (next !== "send") return;
@@ -993,7 +997,7 @@ export class RemoteApp {
           this.keepChat(key, this.merged(this.chats.get(key), { ...read.result, lines }));
           this.readAt.set(key, this.now());
           this.marks.chatRead(key, state.at);
-          this.marks.fresh(key, seq, this.chats.get(key)!.lines.at(-1)?.id);
+          this.marks.fresh(key, seq, asOpened(this.chats.get(key)!.lines.at(-1)));
           if (this.awaited?.key === key && replied(this.chats.get(key)!, this.awaited.reply)) this.awaited = null;
           this.stored.delete(key);
           this.deps.offline?.chat(host.pairing, this.chats.get(key)!, state.at);

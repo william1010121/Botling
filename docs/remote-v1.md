@@ -531,8 +531,8 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
 - Read on the phone: with the page in front, the host live and saying `reads`, the lines read from the host (not a kept
   copy, and no older than the list that brought the count) and no file preview or settings over them, a bot with an
   unread count is marked read (`chat.markRead`) when the chat's newest line either was there when the chat was opened
-  (the first read asked since; wherever the chat is scrolled, as the computer marks a chat it shows) or is on screen
-  (within 48 px of the end). A line that arrives later while the chat is read further up stays unread until its end is
+  (the first read asked since; wherever the chat is scrolled, as the computer marks a chat it shows; a reply still being
+  written then no longer counts as that line once it finishes) or is on screen (within 48 px of the end). A line that arrives later while the chat is read further up stays unread until its end is
   reached; the mark clears the whole count, so what waited at the opening stays counted with it if the first read did
   not get there before. The count goes at once and comes back if the
   host refuses (asked again once a newer line shows, the chat is reopened or the page resumes); offline nothing is
