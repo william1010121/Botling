@@ -12,6 +12,7 @@ import { settingsView } from "../../src/core/settings";
 import { BotSettings } from "../../src/renderer/BotPanelSettings";
 import { PluginsPanel } from "../../src/renderer/Plugins";
 import { SkillsSettings } from "../../src/renderer/SkillsSettings";
+import { skillsWords } from "../../src/renderer/skills-text";
 import { useLastAnswer, type LastAnswer } from "../../src/renderer/last-answer";
 import { WorkspaceStore } from "../../src/renderer/store";
 import { fake, fakeClient, foreign, setReactActEnvironment } from "../helpers/typed-fakes";
@@ -22,11 +23,12 @@ type Req = { type: string } & Record<string, unknown>;
 function held() {
   const waiting: { cmd: Req; resolve: (value: unknown) => void; reject: (failure: unknown) => void }[] = [];
   const client = fakeClient((cmd) => new Promise((resolve, reject) => { waiting.push({ cmd, resolve, reject }); }));
+  /** Every waiting request of that type (a view may ask twice, and one already closed may still be waiting). */
   const settle = async (type: string, value: unknown, failed = false) => {
-    const at = waiting.findIndex((one) => one.cmd.type === type);
-    expect(at, `a waiting ${type}`).toBeGreaterThanOrEqual(0);
-    const [one] = waiting.splice(at, 1);
-    await act(async () => { if (failed) one!.reject(value); else one!.resolve(value); });
+    const found = waiting.filter((one) => one.cmd.type === type);
+    expect(found.length, `a waiting ${type}`).toBeGreaterThan(0);
+    for (const one of found) waiting.splice(waiting.indexOf(one), 1);
+    await act(async () => { for (const one of found) { if (failed) one.reject(value); else one.resolve(value); } });
   };
   return { client, answer: (type: string, value: unknown) => settle(type, value), refuse: (type: string, words: string) => settle(type, new Error(words), true) };
 }
@@ -114,7 +116,7 @@ it("a read sent before a change does not take the change's place", async () => {
 it("Settings › Skills draws the last list with its switches off until it is read again", async () => {
   const core = held();
   const props = { client: core.client, lang: "en" };
-  const shared = (el: HTMLElement) => [...el.querySelectorAll("button")].find((one) => one.textContent?.includes("Shared"))!;
+  const shared = (el: HTMLElement) => [...el.querySelectorAll("button")].find((one) => one.textContent?.trim() === skillsWords("en").lib.sharedList)!;
   const first = await mount(SkillsSettings, props);
   await core.answer("skills.view", skillsView(true));
   await first.done();

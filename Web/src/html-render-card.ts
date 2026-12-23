@@ -52,12 +52,9 @@ function keptDocument(botId: string, messageId: string, ref: Ref): string | null
   return html;
 }
 
-/** `render.read`, an attached chart's answer kept. */
-function readDocument(render: Renderer, botId: string, messageId: string, ref: Ref): Promise<string | null> {
-  return render.read(botId, messageId, ref.id).then(html => {
-    if (html && !ref.draft) keepDocument(documentKey(botId, messageId, ref.id), html);
-    return html;
-  });
+/** An attached chart's answer, kept; called as it arrives, so the card still gets it in that tick. */
+function keep(botId: string, messageId: string, ref: Ref, html: string | null): void {
+  if (html && !ref.draft) keepDocument(documentKey(botId, messageId, ref.id), html);
 }
 
 /** The waits before a read that failed for a passing reason is made again; after the last, the card says it cannot load. */
@@ -331,7 +328,7 @@ function revise(drawn: Drawn, render: Renderer): void {
     dress(drawn, render);
   };
   // A read that only failed for now leaves what is on screen (`undefined`).
-  patiently<string | null | undefined>(() => readDocument(render, drawn.botId, drawn.messageId, ref), wanted, show,
+  patiently<string | null | undefined>(() => render.read(drawn.botId, drawn.messageId, ref.id), wanted, html => { keep(drawn.botId, drawn.messageId, ref, html ?? null); show(html); },
     error => show(error instanceof TransientRead ? undefined : null));
 }
 
@@ -372,7 +369,8 @@ export function htmlRenderCard(botId: string, messageId: string, ref: Ref): HTML
     const held = keptDocument(botId, messageId, wanted);
     // On the page already (`buildNear`, right after a redraw): drawn in that same pass.
     if (held !== null && card.isConnected) return show(held);
-    patiently(() => held !== null ? Promise.resolve(held) : readDocument(render, botId, messageId, wanted), () => card.isConnected && drawn.ref === wanted, show, () => show(null));
+    patiently(() => held !== null ? Promise.resolve(held) : render.read(botId, messageId, wanted.id), () => card.isConnected && drawn.ref === wanted,
+      html => { keep(botId, messageId, wanted, html); show(html); }, () => show(null));
   };
   if (!whenNear(card, load)) load();
   return card;
