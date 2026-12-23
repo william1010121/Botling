@@ -246,9 +246,10 @@ export class AgyMcpBridge {
     this.server=createServer(async(req,res)=>{
       if (req.url!==`/${this.token}` || req.method!=='POST' || req.headers.origin) { res.writeHead(403).end(); return; }
       const requestEpoch = this.epoch;
-      let body='';
-      for await(const chunk of req) { body+=chunk; if(body.length>4*1024*1024){res.writeHead(413).end();return;} }
-      let request:any;try{request=JSON.parse(body);}catch{res.writeHead(400).end();return;}
+      // Decoded whole: a character cut between two chunks must not become U+FFFD.
+      const chunks:Buffer[]=[];let bytes=0;
+      for await(const chunk of req) { bytes+=chunk.length; if(bytes>4*1024*1024){res.writeHead(413).end();return;} chunks.push(chunk); }
+      let request:any;try{request=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{res.writeHead(400).end();return;}
       res.setHeader('Content-Type','application/json');
       if(request.id===undefined){res.writeHead(202).end();return;}
       if (this.stopped || requestEpoch !== this.epoch) { res.writeHead(409).end(); return; }
@@ -407,10 +408,12 @@ export class AgyMcpBridge {
         try{writeFileAtomic(job.file,status(code),()=>{if(this.jobs!==jobs)throw new Error('Command status folder closed.');});}
         catch(error){ignore('agy-mcp: command status file',error);}
       };
-      const capture=(chunk:Buffer)=>{
-        let s=chunk.toString();if(head.length<half){const take=half-head.length;head+=s.slice(0,take);s=s.slice(take);}tail+=s;if(tail.length>half){dropped+=tail.length-half;tail=tail.slice(-half);}
+      const capture=(s:string)=>{
+        if(head.length<half){const take=half-head.length;head+=s.slice(0,take);s=s.slice(take);}tail+=s;if(tail.length>half){dropped+=tail.length-half;tail=tail.slice(-half);}
         if(job&&!job.timer)job.timer=setTimeout(()=>{if(job)job.timer=undefined;if(!ended)writeStatus('running');},500);
       };
+      // Each stream decodes on its own, across its chunks.
+      child.child.stdout.setEncoding('utf8');child.child.stderr.setEncoding('utf8');
       child.child.stdout.on('data',capture);child.child.stderr.on('data',capture);
       // Soft wait: past it the command keeps running (Stop and close still end it); the call answers now with where to look.
       const timer=setTimeout(()=>{

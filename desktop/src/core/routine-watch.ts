@@ -110,7 +110,7 @@ export function runWatch(command: string, folder: string, timeoutMs = WATCH_TIME
     const pid = child.pid;
     if (pid) onPid?.(pid, true);
     const forget = () => { if (pid) onPid?.(pid, false); };
-    const keep = (chunk: Buffer) => { output = (output + chunk.toString("utf8")).slice(-KEPT_OUTPUT); };
+    const keep = (chunk: string) => { output = (output + chunk).slice(-KEPT_OUTPUT); };
     const signal = (name: NodeJS.Signals) => {
       if (child.pid && killTree(child.pid, name)) return;
       try { child.kill(name); } catch { /* gone */ }
@@ -120,6 +120,9 @@ export function runWatch(command: string, folder: string, timeoutMs = WATCH_TIME
       signal("SIGTERM");
       setTimeout(() => signal("SIGKILL"), 2_000).unref();
     }, timeoutMs);
+    // Each stream decodes on its own, across its chunks.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
     child.once("error", (error) => {
