@@ -7,12 +7,11 @@
 // card.html. A srcdoc frame would take this page's own policy (`style-src 'self'`, `script-src 'self'`), which blocks
 // the chart's inline styles and scripts; card.html has its own (relay/src/server.ts). The frame says it is ready, the page
 // sends the chart's document, and its height comes back from the chart's own measuring script (as on the desktop), first
-// the height the bot asked for. On a phone set to dark, the desktop's dark theme variables are set ahead of the chart's own styles.
+// the height the bot asked for. The page's own theme variables, dark and light, are set ahead of the chart's own styles.
 //
 // A chart is read only when its card comes near the chat's scroll box (an IntersectionObserver), once per chart (a
 // rebuilt line or an open chat again uses the copy kept, a few dozen at most). One too large for a relay frame, or no
 // longer on the host, says to look at it on the computer; any other failure offers to try again.
-import { HTML_RENDER_BASE_STYLE } from "../../src/contract/html-render-style";
 import type { CallResult } from "./client";
 import { markdown } from "./markdown";
 import { typed } from "./typed";
@@ -37,15 +36,25 @@ const WORDS = zh
   ? { away: "連上後顯示圖表", computer: "這張圖只能在電腦上看", failed: "讀不到這張圖", retry: "再試一次" }
   : { away: "The chart shows once connected", computer: "This chart can only be seen on the computer", failed: "Could not load this chart", retry: "Try again" };
 
-/** The desktop's dark theme variables (`HTML_RENDER_BASE_STYLE`'s dark block), set on every chart. */
-const DARK_VARS = /@media \(prefers-color-scheme: dark\)\{\s*:root\{([^}]*)\}/.exec(HTML_RENDER_BASE_STYLE)?.[1]?.trim() ?? "";
+/**
+ * The page's colours (remote.css) as the chart theme variables of `HTML_RENDER_BASE_STYLE`, whose own are the Mac
+ * app's: `--bg` is the ground a reply stands on, `--surface` a card, `--c1` the accent.
+ */
+const DARK_VARS = "--bg:#0A0A0A;--fg:#F5F5F5;--fg-2:#838383;--fg-3:#838383;"
+  + "--grid:#191919;--axis:#2E2E2E;--surface:#111111;--border:#191919;--popover:#111111;"
+  + "--c1:#4B7CF3;--c2:#FFB900;--c3:#00D492;--c4:#A684FF;--c5:#FF637E;--c6:#00BCFF;--c7:#9AE600;--c8:#A1A1A1;"
+  + "--neg:#FF6467;--warn:var(--c2);";
+const LIGHT_VARS = "--bg:#FCFCFC;--fg:#27272A;--fg-2:#6F6F79;--fg-3:#6F6F79;"
+  + "--grid:#E4E4E7;--axis:#D4D4D8;--surface:#FCFCFC;--border:#E4E4E7;--popover:#FFFFFF;"
+  + "--c1:#1B4ED8;--c2:#D26900;--c3:#008A5E;--c4:#7F22FE;--c5:#EC003F;--c6:#007BC2;--c7:#4D8A00;--c8:#71717B;"
+  + "--neg:#C10007;--warn:#BB4D00;";
 
-/** The chart's document with the dark theme set right after its base style (ahead of the bot's own styles). */
+/** The chart's document with the page's theme set right after its base style (ahead of the bot's own styles). */
 export function darkChart(html: string): string {
   const end = html.indexOf("</style>");
   if (end < 0) return html;
   const at = end + "</style>".length;
-  return `${html.slice(0, at)}<style>@media (prefers-color-scheme: dark){:root{color-scheme:dark;${DARK_VARS}}}</style>${html.slice(at)}`;
+  return `${html.slice(0, at)}<style>@media (prefers-color-scheme: dark){:root{color-scheme:dark;${DARK_VARS}}}@media (prefers-color-scheme: light){:root{${LIGHT_VARS}}}</style>${html.slice(at)}`;
 }
 
 /** The marker line the desktop places a chart at (Web/src/html-render-placement.ts). */
@@ -96,7 +105,7 @@ type Loaded = { html: string } | { gone: true };
 
 /** One page's charts: what was read, what is being read, the frames shown and the cards waiting to come near. */
 export class RenderCards {
-  /** Read charts by chat and id (their documents with the dark theme set for a dark phone), newest last; definite refusals too. */
+  /** Read charts by chat and id (their documents with the page's theme set), newest last; definite refusals too. */
   private readonly kept = new Map<string, Loaded>();
   private readonly reading = new Map<string, Promise<Loaded | null>>();
   /** Chart frames shown, newest last, with the document each is sent when its card.html says it is ready. */
