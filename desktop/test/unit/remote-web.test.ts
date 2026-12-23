@@ -1422,12 +1422,12 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
   });
   const listOf = (bots: unknown[], waiting: unknown[]) => (op: string): CallResult | null => op === "bots.list" ? { ok: true, result: { bots, waiting } } : null;
 
-  it("counts waiting questions in orange badges, apart from unread", async () => {
+  it("counts waiting questions in indigo badges, apart from unread", async () => {
     const { app, root } = mount(undefined, { auto: () => listOf([bot("B1", "alpha", { unread: 3 }), bot("B2", "beta", { unread: 2 })], [ask()]) });
     await app.loadHost(app.hosts.get("H1")!);
     expect(root.querySelector(".pick [data-bot='B1'] .badge")!.className).toBe("badge waiting");
     expect(root.querySelector(".pick [data-bot='B2'] .badge")!.className).toBe("badge");
-    expect(css).toContain(".badge.waiting { background: var(--orange); color: var(--on-orange); }");
+    expect(css).toContain(".badge.waiting { background: var(--ask); color: var(--on-ask); }");
   });
 
   const NOW = Date.parse("2026-12-22T12:00:00.000Z");
@@ -2202,12 +2202,10 @@ describe("remote v1 page: the phone's screens", () => {
     expect([signs(), said()]).toEqual([[true], ""]);
   });
 
-  it("keeps the strip as wide as the composer, clear of the jump button, and the composer nearer the keyboard", () => {
+  it("floats the work pill over the composer, clear of the jump button, and the composer nearer the keyboard", () => {
     const css = readFileSync(join(__dirname, "../../web-remote/remote.css"), "utf8");
-    expect(css).toMatch(/^\.work \{[^}]*left: -1px; right: -1px;/m);
+    expect(css).toMatch(/^\.work \{[^}]*left: 50%; transform: translateX\(-50%\); width: max-content; max-width: calc\(100% - 96px\);/m);
     expect(css).toMatch(/^\.jump \{[^}]*right: -1px;[^}]*width: 36px;/m);
-    // The jump button's 36 px and an 8 px gap.
-    expect(css).toContain(".composer:has(> .jump:not([hidden])) > .work { right: 43px; }");
     expect(css).toContain(".app.kb.chat-open .main { padding-bottom: 4px; }");
     expect(css).toContain(".chat-open .main { padding: 12px 16px 8px; }");
     expect(css).toMatch(/prefers-reduced-motion: reduce\) \{[^}]*\.work \.dots i \{ animation: none; \}/);
