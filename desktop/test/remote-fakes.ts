@@ -4,6 +4,7 @@
 import type { BotView, MessageView, WaitingView } from "../src/contract";
 import { actionPrint, type RemoteAction } from "../src/remote/action";
 import type { ActLimits, DaemonChat, DaemonFinal, DaemonOutcome, DaemonPort, OutboxRecord } from "../src/remote/gateway";
+import type { PinAction, PinOutcome } from "../src/remote/widgets";
 
 export function fakeBot(id: string, name: string, over: Partial<BotView> = {}): BotView {
   return {
@@ -68,7 +69,21 @@ export class FakeDaemon implements DaemonPort {
   async waiting() { return this.waiting_; }
   /** The turn under way per bot (`chat`'s `running`). */
   running_ = new Map<string, DaemonChat["running"]>();
-  async chat(botId: string): Promise<DaemonChat> { await this.atGate(); return { messages: this.chats.get(botId) ?? [], running: this.running_.get(botId) ?? null, live: [] }; }
+  async chat(botId: string): Promise<DaemonChat> { await this.atGate(); return { messages: this.chats.get(botId) ?? [], running: this.running_.get(botId) ?? null, live: [], board: this.boards.get(botId) }; }
+  /** botling.board's plugin data by bot, and the component library (name → template). */
+  boards = new Map<string, unknown>();
+  templates = new Map<string, string>();
+  component(name: string): string | null { return this.templates.get(name) ?? null; }
+  /** Pin actions asked of the plugin, what it answers (by action type), and a wait before it does. */
+  pins: Array<{ botId: string; action: PinAction }> = [];
+  pinAnswer: (action: PinAction) => PinOutcome = (action) => ({ ok: true, result: action.type === "pinShown" ? { ran: action.ids.length } : { accepted: true } });
+  pinGate: Promise<void> | null = null;
+  async pinAction(botId: string, action: PinAction, limits: ActLimits): Promise<PinOutcome> {
+    if (!limits.allowed()) return { ok: false, code: "revoked" };
+    this.pins.push({ botId, action });
+    if (this.pinGate) await this.pinGate;
+    return this.pinAnswer(action);
+  }
   /** Stored chart snapshots (html_render), by `renderKey(bot, line, id)`; what was asked for, in order. */
   renders = new Map<string, string>();
   renderReads: string[] = [];

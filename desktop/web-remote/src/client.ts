@@ -24,7 +24,9 @@ export type ConnState = "connecting" | "live" | "offline" | "revoked";
 export interface CallError { code: string; message: string }
 export type CallResult<T = unknown> = { ok: true; result: T } | { ok: false; error: CallError };
 
-const ACTIONS = new Set(["chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop"]);
+const ACTIONS = new Set(["chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop",
+  // Asks the computer to run something: never held for later, never asked twice.
+  "widgets.refresh"]);
 const BACKOFF_MS = [500, 1_000, 2_000, 5_000, 10_000];
 const CALL_TIMEOUT_MS = 30_000;
 // deniedMs: refusals count as a revocation only once they have gone on this long (a relay restart refuses for a moment).
@@ -137,6 +139,7 @@ export class HostConnection {
   private hostFeatures = 0;
   private hostReads = false;
   private hostFiles = false;
+  private hostWidgets = false;
   private watched: string | null = null;
 
   constructor(readonly pairing: Pairing, private readonly options: HostConnectionOptions) {
@@ -153,6 +156,9 @@ export class HostConnection {
 
   /** Whether the host reads linked files (false: an older agent, or not live). */
   get files(): boolean { return this.state === "live" && this.hostFiles; }
+
+  /** Whether the host serves pinned widgets (false: an older agent, or not live). */
+  get widgets(): boolean { return this.state === "live" && this.hostWidgets; }
 
   /** The chat shown (null: none); told to a host that sends running text, and again after each reconnect. */
   watch(botId: string | null): void {
@@ -330,6 +336,7 @@ export class HostConnection {
     this.hostFeatures = 0;
     this.hostReads = false;
     this.hostFiles = false;
+    this.hostWidgets = false;
     this.stopBeat();
     this.beat = setInterval(() => this.tick(), this.timing.tickMs);
     ws.addEventListener("open", () => ws.send(JSON.stringify({ t: "join", v: 1, room: this.pairing.room, token: this.pairing.token })));
@@ -345,7 +352,7 @@ export class HostConnection {
     this.waitingSince = [...this.outstanding.values()].some((call) => call.sent) ? this.heardAt : 0;
     this.dropSpare();
     let msg: { t: string; d?: string; code?: string };
-    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
+    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; widgets?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
     try {
       msg = JSON.parse(text) as typeof msg;
       if (msg.t === "joined") { this.joined = true; this.denied = 0; this.deniedSince = 0; return; }
@@ -361,6 +368,7 @@ export class HostConnection {
       this.hostFeatures = typeof inner.features === "number" ? inner.features : 0;
       this.hostReads = inner.reads === true;
       this.hostFiles = inner.files === true;
+      this.hostWidgets = inner.widgets === true;
       const wasLive = this.state === "live";
       this.setState("live");
       this.sendWatch();

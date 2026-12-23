@@ -574,3 +574,38 @@ summary::-webkit-details-marker { display: none; }
 .set-pair > .pair-card { margin-top: 8px; }
 .set-pair .pair-name, .set-pair .pair-paste, .set-pair .pair-btn { height: 44px; }
 @media (min-width: 900px) { .settings { grid-area: main; } }
+
+/* ---------- Pinned widgets (widgets.ts): the head's last button, and a layer over the chat, which stays as it was ---------- */
+.widgets-btn { position: relative; width: 44px; height: 44px; border-radius: 50%; background: var(--chip); border: 1px solid var(--composer-line); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.widgets-btn.on { background: var(--selected); border-color: var(--strong-line); }
+.widgets-dot { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); border: 1.5px solid var(--chip); box-sizing: content-box; }
+.widgets-btn.bad .widgets-dot { background: var(--error); }
+.app.widgets-open > .stack { visibility: hidden; }
+.widgets { grid-area: main; z-index: 3; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; background: var(--ground); padding: 12px 12px 18px; }
+.widgets > * { width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; }
+.widgets-strip { margin-top: 0; margin-bottom: 10px; padding: 4px 10px; border-radius: 8px; background: var(--waiting-bg); color: var(--orange-text); font-size: 12px; text-align: center; }
+.widgets-status { margin-top: 24px; margin-bottom: 24px; color: var(--muted); text-align: center; font-size: 14px; }
+.widgets-list { display: flex; flex-direction: column; gap: 12px; }
+.widget { border: 1px solid var(--card-line); border-radius: 16px; background: var(--card); overflow: hidden; min-width: 0; flex: none; }
+.widget-head { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 2px 0 14px; min-width: 0; }
+.widget-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 15px; }
+.widget-chip { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); background: var(--group); border-radius: 6px; padding: 0 7px; line-height: 20px; }
+.widget-chip.good { color: var(--green); }
+.widget-chip.warning { color: var(--orange-text); }
+.widget-chip.bad { color: var(--error); }
+.widget-time { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.widget-refresh { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--muted); }
+.widget-refresh .icon { width: 18px; height: 18px; }
+.widget-refresh:disabled { opacity: .4; }
+.widget-refresh.spinning { opacity: 1; }
+.widget-refresh.spinning .icon { animation: spin 1s linear infinite; }
+.widget-note { margin: 0; padding: 0 14px 10px; font-size: 13px; color: var(--muted); }
+.widget-note.bad { color: var(--error); }
+.widget-body iframe { display: block; width: 100%; border: 0; background: transparent; color-scheme: dark; }
+:root[data-theme="light"] .widget-body iframe { color-scheme: light; }
+.widgets-foot { order: 999; margin: 0; color: var(--faint); font-size: 12px; text-align: center; }
+.widgets-cut { order: 998; }
+/* A narrow head: the time gives way to the name. */
+@media (max-width: 359px) { .widget-time { font-size: 11px; } .widget-chip { display: none; } }
+@media (min-width: 900px) { .widgets { padding: 14px 24px 18px; } }
+@media (prefers-reduced-motion: reduce) { .widget-refresh.spinning .icon { animation: none; } }
