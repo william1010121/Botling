@@ -358,9 +358,9 @@ export function htmlRenderCard(botId: string, messageId: string, ref: Ref): HTML
   card.setAttribute("aria-busy", "true");
   // A kept chart holds its height and draws without a skeleton, still only once it comes near.
   if (keptDocument(botId, messageId, ref) === null) card.append(plotSkeleton());
-  const load = () => {
+  const load = (): void => {
     const wanted = drawn.ref;
-    const show = (html: string | null) => {
+    const show = (html: string | null): void => {
       if (drawn.ref !== wanted) return load();
       // This copy is the one on screen (the old row was replaced whole): it holds the slot from now on.
       if (slot && card.isConnected) slotted.set(key, drawn);
