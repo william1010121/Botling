@@ -329,6 +329,7 @@ it("tells the phone a chart given in parts is too large", async () => {
   const host = {
     daemon: {
       chat: async () => ({ messages: [{ id: "m", role: "bot", htmlRenders: [{ id, title: "T" }] }] }) as never,
+      older: async () => { throw new Error("not asked without `before`"); },
       htmlRender: async () => ({ tooLarge: true as const }),
     },
     sees: async () => true, paired: () => true,
