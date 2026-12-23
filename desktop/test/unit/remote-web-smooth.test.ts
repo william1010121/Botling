@@ -2,8 +2,9 @@
 // Remote v1's page, the things that make it quick to use (web-remote/src/app.ts), over a scripted host, jsdom only:
 // reading ahead (the chats waiting for the user, then unread ones, at most 5, one at a time, with `peek`, only from a
 // host that offers it); the chat gone back to from the address or from last time; a second computer's keys (Enter sends,
-// never while words are being composed) and drops; the probe when the page comes back.
-import { afterEach, describe, expect, it, vi } from "vitest";
+// never while words are being composed) and drops; the probe when the page comes back. Every test runs on a virtual
+// clock: `settle` runs all that is due, however busy the machine is, so "nothing was read" means it.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RemoteApp, type AppDeps, type RemoteChat } from "../../web-remote/src/app";
 import { HostConnection as LiveConnection, type CallResult, type HostConnection, type HostConnectionOptions, type Pairing } from "../../web-remote/src/client";
 import { MemoryKeyValue, PageStore } from "../../web-remote/src/store";
@@ -37,10 +38,10 @@ const list = (bots: unknown[], peek = true): CallResult => ({ ok: true, result: 
 const auto = (bots: unknown[]) => (op: string, args: Record<string, unknown>): CallResult | null =>
   op === "bots.list" ? list(bots) : op === "chat.read" ? { ok: true, result: chatOf(args.botId as string) } : null;
 
-function mount(options: { bots?: unknown[]; answer?: Host["auto"]; hash?: string; kv?: MemoryKeyValue; fragment?: string; now?: () => number } = {}) {
+function mount(options: { bots?: unknown[]; answer?: Host["auto"]; hash?: string; kv?: MemoryKeyValue; tab?: MemoryKeyValue; fragment?: string; now?: () => number; visible?: () => boolean; delay?: number } = {}) {
   const root = document.createElement("div");
   document.body.append(root);
-  const store = new PageStore(options.kv ?? new MemoryKeyValue());
+  const store = new PageStore(options.kv ?? new MemoryKeyValue(), undefined, options.tab);
   store.savePairing(pairing);
   const host = new Host();
   host.auto = options.answer ?? auto(options.bots ?? [bot("B1"), bot("B2")]);
@@ -48,7 +49,7 @@ function mount(options: { bots?: unknown[]; answer?: Host["auto"]; hash?: string
   const address: NonNullable<AppDeps["address"]> = { read: () => hash, write: (next) => { hash = next; } };
   const app = new RemoteApp(root, {
     store, url: "ws://relay.test/ws", pair: async () => pairing, takeFragment: () => options.fragment ?? "", listGapMs: 0, readGapMs: 0,
-    viewport: null, visible: () => true, preloadDelayMs: 0, address, ...(options.now ? { now: options.now } : {}),
+    viewport: null, visible: options.visible ?? (() => true), preloadDelayMs: options.delay ?? 0, address, ...(options.now ? { now: options.now } : {}),
     connect: (_pairing, connOptions) => { host.options = connOptions; return host as unknown as HostConnection; },
   });
   // What the connection says once it is live: the list is to be read.
@@ -56,14 +57,15 @@ function mount(options: { bots?: unknown[]; answer?: Host["auto"]; hash?: string
   return { app, root, store, host, hash: () => hash };
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+const settle = () => vi.advanceTimersByTimeAsync(20);
 const desktop = (on: boolean): void => {
   window.matchMedia = ((query: string) => ({ matches: on && query.includes("min-width"), media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
 };
 const composerOf = (root: HTMLElement) => root.querySelector<HTMLTextAreaElement>(".composer-input")!;
 const press = (target: EventTarget, init: KeyboardEventInit): boolean => !target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
 
-afterEach(() => { document.body.replaceChildren(); Reflect.deleteProperty(window, "matchMedia"); });
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); document.body.replaceChildren(); Reflect.deleteProperty(window, "matchMedia"); });
 
 describe("remote v1 page: reading ahead", () => {
   const bots = [bot("B1", { unread: 2 }), bot("B2"), bot("B3", { approvals: 1 }), ...[4, 5, 6, 7, 8].map((n) => bot(`B${n}`, { unread: 1 }))];
@@ -81,6 +83,70 @@ describe("remote v1 page: reading ahead", () => {
     expect(root.querySelector(".lines")!.textContent).toContain("words of B1");
     await settle();
     expect(reads().at(-1)!.args.peek).toBeUndefined();
+  });
+
+  it("reads nothing ahead while the page is hidden", async () => {
+    let shown = false;
+    const { host } = mount({ visible: () => shown });
+    await settle();
+    expect(host.ops("bots.list")).toHaveLength(1);
+    expect(host.ops("chat.read")).toEqual([]);
+    // In front, the same list leads to reading ahead.
+    shown = true;
+    const unread = auto([bot("B1", { unread: 1 })]);
+    host.auto = unread;
+    host.options.onChanged?.(null);
+    await settle();
+    expect(host.ops("chat.read").map((item) => item.args.botId)).toEqual(["B1"]);
+  });
+
+  it("reads nothing ahead once the computer is not live", async () => {
+    const { host } = mount({ bots: [bot("B1", { unread: 1 })], delay: 300 });
+    await settle();
+    host.options.onState?.("offline");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(host.ops("chat.read")).toEqual([]);
+    host.options.onState?.("live");
+    host.options.onChanged?.(null);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(host.ops("chat.read").map((item) => item.args.botId)).toEqual(["B1"]);
+  });
+
+  it("reads one chat ahead at most once a minute, however often the list says it has something new", async () => {
+    let now = 1_000_000, words = 0;
+    const answer: Host["auto"] = (op, args) => auto([bot("B1", { unread: 1, working: true, lastAt: `t${words}` })])(op, args);
+    const { host } = mount({ answer, now: () => now });
+    await settle();
+    const list = async (after: number) => { words++; now += after; host.options.onChanged?.(null); await settle(); };
+    await list(10_000);
+    await list(10_000);
+    await list(39_000);
+    expect(host.ops("chat.read")).toHaveLength(1);
+    await list(1_000);
+    expect(host.ops("chat.read")).toHaveLength(2);
+  });
+
+  it("reads a tapped chat at once while it is still being read ahead, and the late answer does not replace what that brought", async () => {
+    let now = 1_000_000;
+    const { app, root, host } = mount({ now: () => now, answer: (op) => op === "bots.list" ? list([bot("B1", { unread: 1 })]) : null });
+    await settle();
+    const reads = () => host.ops("chat.read");
+    expect(reads().map((item) => item.args.peek)).toEqual([true]);
+    app.openChat("B1");
+    await settle();
+    expect(reads().map((item) => item.args.peek)).toEqual([true, undefined]); // not waiting for the one ahead
+    const said = (text: string): RemoteChat => ({ ...chatOf("B1"), lines: [{ ...chatOf("B1").lines[0]!, text }] });
+    now += 5;
+    reads()[1]!.answer({ ok: true, result: said("newer words") });
+    await settle();
+    reads()[0]!.answer({ ok: true, result: said("older words") });
+    await settle();
+    expect(root.querySelector(".lines")!.textContent).toContain("newer words");
+    expect(root.querySelector(".lines")!.textContent).not.toContain("older words");
+    // Nor is the older copy what the chat opens with next time.
+    app.closeChat();
+    app.openChat("B1");
+    expect(root.querySelector(".lines")!.textContent).toContain("newer words");
   });
 
   it("reads nothing ahead from a computer that does not offer it", async () => {
@@ -117,6 +183,48 @@ describe("remote v1 page: the chat gone back to", () => {
     expect(open(gone.root)).toBe(false);
   });
 
+  it("closes a chat the computer does not list without waiting for its read to answer", async () => {
+    const { root, host, hash } = mount({ hash: "#chat=H1/ZZ", answer: (op) => op === "bots.list" ? list([bot("B1")]) : null });
+    await settle();
+    expect(host.ops("chat.read").length).toBeGreaterThan(0);
+    expect(open(root)).toBe(false);
+    expect(hash()).toBe("");
+  });
+
+  it("keeps each window on its own chat or list across a reload, and one window's list does not take another's chat", async () => {
+    const kv = new MemoryKeyValue(), one = new MemoryKeyValue(), two = new MemoryKeyValue();
+    const first = mount({ kv, tab: one });
+    await settle();
+    const second = mount({ kv, tab: two });
+    await settle();
+    second.app.openChat("B2");
+    // The first, on the list, goes to the background and is reloaded.
+    first.app.pause();
+    document.body.replaceChildren();
+    expect(open(mount({ kv, tab: one }).root)).toBe(false);
+    // A new window (a phone's app swiped away and opened again) still gets the chat.
+    document.body.replaceChildren();
+    expect(open(mount({ kv }).root)).toBe(true);
+    // A window that leaves its own chat for the list takes it away.
+    second.app.closeChat();
+    expect(open(mount({ kv }).root)).toBe(false);
+  });
+
+  it("forgets the last chat of a computer revoked or removed", async () => {
+    for (const end of ["revoked", "removed"] as const) {
+      const kv = new MemoryKeyValue();
+      const view = mount({ kv });
+      await settle();
+      view.app.openChat("B1");
+      await settle();
+      expect(kv.getItem("botling-remote.v1.last")).not.toBeNull();
+      if (end === "revoked") { view.host.options.onState?.("revoked"); view.app.pause(); }
+      else view.app.removeHost("H1");
+      expect(kv.getItem("botling-remote.v1.last"), end).toBeNull();
+      document.body.replaceChildren();
+    }
+  });
+
   it("goes back to the last chat within half an hour, not later, and not over a pairing link or an unpaired computer", async () => {
     let now = 1_000_000;
     const kv = new MemoryKeyValue();
@@ -133,7 +241,11 @@ describe("remote v1 page: the chat gone back to", () => {
     expect(open(mount({ kv, now: () => now }).root)).toBe(false);
     const link = `#pair=${btoa(JSON.stringify({ v: 1, relayRoom: "x", hostId: "H2", hostName: "other", secret: "s" })).replace(/=+$/, "")}`;
     expect(open(mount({ hash: "#chat=H1/B1", fragment: link }).root)).toBe(false);
-    expect(open(mount({ hash: "#chat=H9/B1" }).root)).toBe(false);
+    // Another computer's address: the list of the paired one, not an empty page.
+    const other = mount({ hash: "#chat=H9/B1" });
+    await settle();
+    expect(open(other.root)).toBe(false);
+    expect(other.root.querySelectorAll(".bot-row")).toHaveLength(2);
   });
 });
 
@@ -184,6 +296,21 @@ describe("remote v1 page: a second computer", () => {
     expect(document.activeElement).toBeInstanceOf(HTMLInputElement);
   });
 
+  it("leaves Alt+Up/Down to a field with words in it, and changes no bot under a file preview", async () => {
+    const { app, root, hash } = await ready(true);
+    const box = composerOf(root);
+    expect(press(box, { key: "ArrowDown", altKey: true })).toBe(false);
+    expect(hash()).toBe("#chat=H1/B1");
+    const files = (app as unknown as { files: object }).files;
+    Object.defineProperty(files, "open", { configurable: true, get: () => true });
+    expect(press(document.body, { key: "ArrowDown", altKey: true })).toBe(false);
+    expect(hash()).toBe("#chat=H1/B1");
+    Reflect.deleteProperty(files, "open");
+    box.value = "";
+    expect(press(box, { key: "ArrowDown", altKey: true })).toBe(true);
+    expect(hash()).toBe("#chat=H1/B2");
+  });
+
   it("refuses a dropped file that is no picture, or a link, without leaving the page", async () => {
     const { root } = await ready(true);
     const drop = (types: string[], files: File[]) => {
@@ -205,12 +332,12 @@ describe("remote v1 page: back in front", () => {
     constructor() { Socket.made.push(this); }
     addEventListener(type: string, handler: (event: { data?: unknown }) => void): void { this.handlers.set(type, [...(this.handlers.get(type) ?? []), handler]); }
     send(): void {}
-    close(): void {}
+    closed = false;
+    close(): void { this.closed = true; }
     emit(type: string, data?: unknown): void { for (const handler of this.handlers.get(type) ?? []) handler({ data }); }
   }
 
-  it("opens a second connection only after 300 ms of silence", () => {
-    vi.useFakeTimers();
+  it("opens a second connection only after 300 ms of silence, and closes it when the first answers", () => {
     vi.stubGlobal("WebSocket", Socket);
     Socket.made = [];
     const conn = new LiveConnection(pairing, { url: "ws://relay/ws" });
@@ -225,7 +352,10 @@ describe("remote v1 page: back in front", () => {
       vi.advanceTimersByTime(100);
       expect(Socket.made).toHaveLength(2);
       // Answered: nothing more to open.
+      expect(Socket.made[1]!.closed).toBe(false);
       first.emit("message", JSON.stringify({ t: "pong" }));
+      expect(Socket.made[1]!.closed).toBe(true);
+      expect(first.closed).toBe(false);
       conn.resume();
       first.emit("message", JSON.stringify({ t: "pong" }));
       vi.advanceTimersByTime(2_000);
@@ -233,7 +363,6 @@ describe("remote v1 page: back in front", () => {
     } finally {
       conn.stop();
       vi.unstubAllGlobals();
-      vi.useRealTimers();
     }
   });
 });

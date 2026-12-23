@@ -837,6 +837,18 @@ describe("remote v1 reading ahead (`chat.read` with `peek`)", () => {
     expect(daemon.peeked).toEqual(["B1"]);
     expect(daemon.followed).toEqual([]);
     expect(daemon.actions).toEqual([]);
+    expect(daemon.marked).toEqual([]);
+  });
+
+  it("gives nothing to a device revoked while the chat was being read ahead", async () => {
+    const { gateway, daemon, device, devices } = setup(plain);
+    daemon.bots_ = [fakeBot("B1", "alpha")];
+    daemon.chats.set("B1", [line("m1", "hi")]);
+    const peek = daemon.peek.bind(daemon);
+    // Past every check before the read: only the one after it can refuse.
+    daemon.peek = async (botId) => { const chat = await peek(botId); devices.revoke(device.id); return chat; };
+    expect(await gateway.call(device.id, "chat.read", { botId: "B1", peek: true })).toMatchObject({ ok: false, error: { code: "revoked" } });
+    expect(daemon.peeked).toEqual(["B1"]);
   });
 
   it("refuses a bot out of scope, a device revoked during the read, and a port that cannot read ahead", async () => {

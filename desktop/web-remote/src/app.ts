@@ -214,6 +214,8 @@ const RETURN_MS = 30 * 60_000;
 /** Chats read ahead of a tap, at most: those waiting for the user, then unread ones. */
 const PRELOADS = 5;
 const PRELOAD_DELAY_MS = 300;
+/** The same chat is read ahead at most once in this long: one with new words all the time is not read at every list. */
+const PRELOAD_GAP_MS = 60_000;
 /** A second computer: a wide window with a mouse. Its keyboard sends with Enter and has the shortcuts. */
 const DESKTOP = "(min-width: 900px) and (pointer: fine)";
 /** A finger moving this far down the chat (px) puts the keyboard away. */
@@ -481,8 +483,11 @@ export class RemoteApp {
   private readonly tray: Tray;
   /** The chat and its composer, in one box. */
   private readonly stack: HTMLElement;
-  /** Chats read ahead (host/bot), with what the list said of each then: read again only when that changes. */
-  private readonly preloaded = new Map<string, string>();
+  /**
+   * Chats read ahead (host/bot): what the list said of each then, and when. Read again only when that changes, and not
+   * within `PRELOAD_GAP_MS` (a read that came to nothing: `sig` empty, so again after that).
+   */
+  private readonly preloaded = new Map<string, { sig: string; at: number }>();
   private preloadTimer: ReturnType<typeof setTimeout> | null = null;
   private preloading = false;
   /** The chat (host/bot) opened from the address or from last time, until a read or a list says it is there. */
@@ -688,7 +693,9 @@ export class RemoteApp {
   private wanted(): ChatAt | null {
     if (this.pairLink) return null;
     const address = this.deps.address?.read() ?? "";
-    const last = this.deps.store.lastChat();
+    // A window that has been here before goes by its own record; only a new one takes the one all windows share.
+    const own = this.deps.store.tabChat();
+    const last = own === undefined ? this.deps.store.lastChat() : own;
     const at = address.startsWith("#chat=") ? parseChatAddress(address) : last && this.now() - last.at < RETURN_MS ? last : null;
     return at && this.deps.store.pairings().some((pairing) => pairing.hostId === at.hostId) ? at : null;
   }
@@ -731,7 +738,10 @@ export class RemoteApp {
     this.renderNotice();
   }
 
-  /** Cmd/Ctrl+K: search; Alt+Up/Down: the bot above or below; Cmd/Ctrl+,: settings. None while words are composed. */
+  /**
+   * Cmd/Ctrl+K: search; Alt+Up/Down: the bot above or below; Cmd/Ctrl+,: settings. None while words are composed. In a
+   * field with words, Alt+Up/Down stays the system's (a paragraph up or down); under a file preview no bot changes.
+   */
   private shortcut(event: KeyboardEvent): void {
     if (event.defaultPrevented || !this.el.app.isConnected || !this.desktop()) return;
     if (event.isComposing || event.keyCode === 229 || this.composer?.composing || this.searchComposing || this.composingAnswer) return;
@@ -741,6 +751,8 @@ export class RemoteApp {
       this.searchInput.focus();
       this.searchInput.select();
     } else if (event.altKey && !command && !event.shiftKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      const at = event.target;
+      if (this.files.open || ((at instanceof HTMLTextAreaElement || at instanceof HTMLInputElement) && at.value !== "")) return;
       event.preventDefault();
       this.stepBot(event.key === "ArrowUp" ? -1 : 1);
     } else if (command && event.key === ",") {
@@ -869,6 +881,7 @@ export class RemoteApp {
         this.noteState(host);
         if (state === "revoked") {
           this.forgetChats(pairing.hostId);
+          this.deps.store.forgetLast(pairing.hostId);
           void this.deps.offline?.purge(pairing, "revoked");
           host.bots = []; host.waiting = []; host.loaded = host.stored = false;
           if (this.hostId === pairing.hostId) this.chat = null;
@@ -1596,17 +1609,20 @@ export class RemoteApp {
     const hostId = host.pairing.hostId;
     // What the user asked for goes first.
     if (this.lists.get(hostId)?.running || [...this.reads.values()].some((state) => state.running)) { this.preloadSoon(); return; }
-    const next = this.preloadWanted(host).find((item) => item.botId !== this.botId && this.preloaded.get(`${hostId}/${item.botId}`) !== item.sig);
+    const next = this.preloadWanted(host).find((item) => {
+      const last = this.preloaded.get(`${hostId}/${item.botId}`);
+      return item.botId !== this.botId && (!last || (last.sig !== item.sig && this.now() - last.at >= PRELOAD_GAP_MS));
+    });
     if (!next) return;
     const { botId, sig } = next;
     const key = `${hostId}/${botId}`;
-    this.preloaded.set(key, sig);
     this.preloading = true;
     const prev = this.chats.get(key);
     const held = new Map<string, unknown>();
     for (const line of prev?.lines ?? []) if (line.h) held.set(line.h, line);
     const seq = ++this.readSeq;
     const asked = this.now();
+    this.preloaded.set(key, { sig, at: asked });
     let read: CallResult<RemoteChat>;
     try {
       // A chat never read: the newest screenful, so little is on the line ahead of a tap.
@@ -1614,7 +1630,7 @@ export class RemoteApp {
     } finally {
       this.preloading = false;
     }
-    if (!read.ok) { this.preloaded.delete(key); return; }
+    if (!read.ok) { this.preloaded.set(key, { sig: "", at: asked }); return; }
     const lines = filled<RemoteLine>(read.result.lines as Array<RemoteLine & Same>, held);
     // Gone, revoked or out of scope meanwhile, or read for real since it was asked: the answer is dropped.
     if (lines && read.result.botId === botId && this.hosts.get(hostId) === host && (host.state as ConnState) !== "revoked"
@@ -1626,7 +1642,7 @@ export class RemoteApp {
       this.echoes = this.echoes.filter((echo) => !(echo.state === "sent" && echo.hostId === hostId && echo.botId === botId && echo.after < seq));
       // Tapped while it was on its way.
       if (this.showing(host, botId) && !this.chat) { this.chat = this.chats.get(key)!; this.render(); }
-    } else this.preloaded.delete(key);
+    } else this.preloaded.set(key, { sig: "", at: asked });
     this.preloadSoon();
   }
 
@@ -1785,9 +1801,9 @@ export class RemoteApp {
     setTimeout(() => this.stack.classList.remove("sliding"), SLIDE_MS);
   }
 
-  /** The chat on screen, remembered with the time (none: the list is shown, and opens next time). */
+  /** The chat on screen, remembered with the time (none: the list is shown, and opens next time); a revoked host's not. */
   private keepLast(): void {
-    this.deps.store.setLastChat(this.hostId && this.botId ? { hostId: this.hostId, botId: this.botId, at: this.now() } : null);
+    this.deps.store.setLastChat(this.hostId && this.botId && this.current?.state !== "revoked" ? { hostId: this.hostId, botId: this.botId, at: this.now() } : null);
   }
 
   /** The chat opened from the address or from last time is not there (any more): the list. */

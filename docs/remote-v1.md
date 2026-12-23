@@ -175,16 +175,20 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   catches up by its own notice.
 - **Reading ahead.** With the list read and no other read out, the page reads the chats waiting for the user and then
   the unread ones, at most 5, one at a time, with `chat.read` `peek`: it takes none of the 8 followed places and marks
-  nothing read, and a chat is read ahead again only when the list says something new of it. The capability is on the
+  nothing read, and a chat is read ahead again only when the list says something new of it, and at most once a minute
+  (a running bot's chat changes at every list read; a tap reads it afresh anyway). The capability is on the
   `bots.list` result (`peek: true`), not in `ready`: an older agent never says it and is never sent the argument.
 - **The chat gone back to.** The page's address names the chat shown (`#chat=<hostId>/<botId>`, so two windows each
   keep their own). Opened with no chat in the address, the chat on screen less than 30 minutes ago comes back, with
-  Back leading to the list. A computer not paired, a bot not listed for the device, or `not_found`: the list. A pairing
-  link always comes first.
+  Back leading to the list: a window reloaded goes by what it itself showed (`sessionStorage`), a new one (a phone's
+  app swiped away and opened again) by the chat last on screen in any window. Revoking or removing a computer forgets
+  that. A computer not paired, a bot not listed for the device, or `not_found`: the list. A pairing link always comes
+  first.
 - **A second computer** (a window ≥ 900 px with a mouse): Enter sends, Shift+Enter breaks the line, and Enter while
   words are being composed (Zhuyin and other IMEs, `isComposing` or key code 229) never sends; the composer is focused
   as a chat opens unless a field, a card or selected text has the user's attention; Cmd/Ctrl+K searches, Alt+Up/Down
-  steps to the bot above or below, Cmd/Ctrl+, opens settings; a dropped picture goes the upload path, any other drop
+  steps to the bot above or below (not from a field with words in it, where it moves by paragraph, nor under a file
+  preview), Cmd/Ctrl+, opens settings; a dropped picture goes the upload path, any other drop
   is refused with a short note and never leaves the page.
 - **A phone.** A chat slides in from the list (200 ms; not with reduced motion). Drawing the chat down a little puts
   the keyboard away; scrolling the other way leaves the keyboard and composer where they are.

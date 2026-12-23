@@ -661,6 +661,30 @@ describe("remote v1 on a real botlingd", () => {
     expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
   }, 120_000);
 
+  it("reads a chat ahead without subscribing to its stream; a read of the chat does", async () => {
+    const { daemon, MAIN } = await botlingd();
+    const subs: string[] = [];
+    const dial: Dial = (handlers) => {
+      const socket = unixDial({ path: daemon.socket })(handlers);
+      return {
+        close: () => socket.close(),
+        send: (frame) => {
+          if (typeOf(frame) === "sub" && text(frame).includes(`bot:${MAIN}`)) subs.push(text(frame));
+          socket.send(frame);
+        },
+      };
+    };
+    const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial, token: () => daemon.token, outcomeWaitMs: 30_000 });
+    closers.push(() => port.close());
+    port.start();
+    await until(() => port.state() === "live", { timeout: 30_000, what: "daemon link live" });
+    await port.peek(MAIN);
+    expect(subs).toEqual([]);
+    // A follow's subscription goes out as the call is made: the one for the read is there when it answers.
+    await port.chat(MAIN);
+    expect(subs).toHaveLength(1);
+  }, 120_000);
+
   // Last in the file: the worker it starts keeps working (it waits for words that never come) until botlingd stops.
   it("reads a running worker's last step with subagent.view only, one of the agent's allowed reads", async () => {
     const { daemon, MAIN } = await botlingd();

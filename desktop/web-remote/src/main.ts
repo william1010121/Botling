@@ -11,7 +11,7 @@ const url = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host
 // which does not cover other tabs (what that allows: store.ts).
 const locks = (navigator as unknown as { locks?: { request<T>(name: string, fn: () => Promise<T> | T): Promise<T> } }).locks;
 const lock: LockFn | undefined = locks ? (name, fn) => locks.request(name, fn) : undefined;
-const store = new PageStore(localStorage, lock);
+const store = new PageStore(localStorage, lock, sessionStorage);
 // This script runs in the head, before anything is painted: the chosen theme first, the page once its body is there.
 applyLook(store.prefs());
 function start(): void {
