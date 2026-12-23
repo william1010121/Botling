@@ -38,6 +38,8 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--ground); color: var(--text); }
+/* The document itself never bounces: a drag on a list too short to scroll must not move the whole page. */
+html, body { overscroll-behavior-y: none; }
 body { font: 16px/23px -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; -webkit-font-smoothing: antialiased; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }

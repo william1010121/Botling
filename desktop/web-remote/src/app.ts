@@ -500,17 +500,20 @@ export class RemoteApp {
   }
 
   /**
-   * The page takes the visual viewport's height and offset (above the keyboard, where the browser scrolled it), only at
-   * scale 1 (zoomed in, the layout is left alone). A chat read at its bottom stays at its bottom.
+   * The page takes the visual viewport's height, and with the keyboard up its offset (where the browser scrolled it),
+   * only at scale 1 (zoomed in, the layout is left alone). A chat read at its bottom stays at its bottom, unless a
+   * finger is on it; the bot list is never moved. With no keyboard an offset is the browser's rubber band: following
+   * it would move the page against the finger.
    */
   private followViewport(viewport: ViewportLike): void {
     const style = this.el.app.style;
     if (viewport.scale !== 1) { style.removeProperty("--vv-height"); style.removeProperty("--vv-top"); this.el.app.classList.remove("kb"); return; }
-    const follow = this.nearBottom();
-    style.setProperty("--vv-height", `${Math.round(viewport.height)}px`);
-    style.setProperty("--vv-top", `${Math.round(viewport.offsetTop)}px`);
+    const follow = this.botId !== null && !this.touching && this.nearBottom();
     // The keyboard is up (it covers the layout viewport's end, the home indicator with it): no room is kept for that.
-    this.el.app.classList.toggle("kb", this.el.app.ownerDocument.documentElement.clientHeight - viewport.height > KEYBOARD_MIN);
+    const keyboard = this.el.app.ownerDocument.documentElement.clientHeight - viewport.height > KEYBOARD_MIN;
+    style.setProperty("--vv-height", `${Math.round(viewport.height)}px`);
+    style.setProperty("--vv-top", `${keyboard ? Math.round(viewport.offsetTop) : 0}px`);
+    this.el.app.classList.toggle("kb", keyboard);
     if (follow) this.el.main.scrollTop = this.el.main.scrollHeight;
     this.revealField();
   }
