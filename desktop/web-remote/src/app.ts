@@ -64,6 +64,7 @@ import type { RemoteApproval, RemoteWidgetSummary } from "../../src/remote/wire"
 import { approvalNotShown, approvalView, visible } from "./approval";
 import type { PageStore, Prefs, Unconfirmed } from "./store";
 import { applyLook, GEAR, SETTINGS_WORDS, SettingsPage } from "./settings";
+import { BOT_WORDS, BotSettingsPage } from "./bot-settings";
 import type { UpdateResult } from "./update";
 import { WorkPill, type Work } from "./work";
 import { CHAT_ICON, WIDGET_WORDS, WIDGETS_ICON, WidgetsPanel, type WidgetsDeps } from "./widgets";
@@ -208,7 +209,7 @@ const OTHER_CHARS = 1_000;
 /** The visual viewport this much shorter than the page: an on-screen keyboard (a toolbar alone is less). */
 const KEYBOARD_MIN = 150;
 
-interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; features: number; listAt?: number; listAsked?: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean;
+interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; features: number; prefs?: boolean; listAt?: number; listAsked?: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean;
   /** The list on screen is the one kept from before (no read has come yet): nothing in it can be acted on. */
   stored?: boolean;
   /** The bot ids of the last whole list read (a bot not in it keeps no chat). */
@@ -418,6 +419,8 @@ export class RemoteApp {
   private readonly files: ChatFiles;
   private readonly widgets: WidgetsPanel;
   private readonly settings: SettingsPage;
+  /** One bot's settings, over its chat (bot-settings.ts). */
+  private readonly botPage: BotSettingsPage;
   /** The look chosen on the settings page (kept here too, so it holds when the browser keeps nothing). */
   private look: Prefs;
   private readonly pictures: Pictures;
@@ -511,17 +514,30 @@ export class RemoteApp {
       ...(deps.checkUpdate ? { checkUpdate: deps.checkUpdate } : {}),
       changed: () => this.render(),
     });
+    this.botPage = new BotSettingsPage({
+      history: this.history,
+      host: ({ hostId, botId }) => {
+        const host = this.hosts.get(hostId);
+        if (!host || host.state === "revoked" || (host.loaded && !host.stored && !host.cut && !host.bots.some((bot) => bot.id === botId))) return null;
+        const live = host.state === "live" && host.conn.prefs;
+        return { live, older: host.state === "live" && !host.conn.prefs, name: host.pairing.hostName, call: <T>(op: string, args: unknown) => host.conn.call<T>(op, args) };
+      },
+      engineIcon: (engine) => ({ name: ENGINES[engine]?.name ?? engine, icon: engineIcon(engine) }),
+      listChanged: (hostId) => { const host = this.hosts.get(hostId); if (host) void this.loadHost(host); },
+      changed: () => this.render(),
+    });
     this.widgets = new WidgetsPanel({
       call: <T>(hostId: string, op: string, args: unknown) => this.hosts.get(hostId)?.conn.call<T>(op, args) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } }),
       live: (hostId) => this.hosts.get(hostId)?.state === "live",
       theme: () => this.look.theme,
       ...(deps.inflate ? { inflate: deps.inflate } : {}),
     });
-    const app = h("div", { class: "app" }, header, side, stack, this.widgets.el, dim, menu, this.settings.el, this.files.el);
+    const app = h("div", { class: "app" }, header, side, stack, this.widgets.el, dim, menu, this.settings.el, this.botPage.el, this.files.el);
     main.addEventListener("scroll", () => this.syncJump(), { passive: true });
     if (deps.standalone) {
-      edgeSwipe(app, stack, () => this.botId !== null && !this.wide() && !this.files.open && !this.settings.open && !this.widgets.open, () => this.closeChat());
-      edgeSwipe(this.widgets.el, this.widgets.el, () => this.widgets.open && !this.settings.open, () => this.closeWidgets());
+      edgeSwipe(app, stack, () => this.botId !== null && !this.wide() && !this.files.open && !this.settings.open && !this.botPage.open && !this.widgets.open, () => this.closeChat());
+      edgeSwipe(this.botPage.el, this.botPage.el, () => this.botPage.open, () => this.botPage.back());
+      edgeSwipe(this.widgets.el, this.widgets.el, () => this.widgets.open && !this.settings.open && !this.botPage.open, () => this.closeWidgets());
       edgeSwipe(this.settings.el, this.settings.el, () => this.settings.open, () => this.settings.back());
       edgeSwipe(this.files.el, this.files.el, () => this.files.open, () => this.files.close());
     }
@@ -641,7 +657,7 @@ export class RemoteApp {
           if (this.hostId === pairing.hostId) this.chat = null;
           this.say(`${pairing.hostName}: ${T.revoked}`, null);
         }
-        if (state === "live") { void this.deps.offline?.revive(pairing); host.features = host.conn.features ?? 0; this.armSync(host); this.wake(pairing.hostId); }
+        if (state === "live") { void this.deps.offline?.revive(pairing); host.features = host.conn.features ?? 0; host.prefs = host.conn.prefs; this.armSync(host); this.wake(pairing.hostId); }
         else if (this.hosts.get(pairing.hostId) === host) { this.disarmSync(pairing.hostId); this.disarmChat(pairing.hostId); }
         this.render();
       },
@@ -794,7 +810,7 @@ export class RemoteApp {
    */
   private syncRead(): void {
     const host = this.current, botId = this.botId;
-    if (!host || !botId || host.state !== "live" || !host.conn.reads || host.stored || !this.visible() || this.files.open || this.settings.open || this.widgets.open) return;
+    if (!host || !botId || host.state !== "live" || !host.conn.reads || host.stored || !this.visible() || this.files.open || this.settings.open || this.botPage.open || this.widgets.open) return;
     const key = `${host.pairing.hostId}/${botId}`;
     const last = this.chat?.botId === botId ? this.chat.lines.at(-1) : undefined;
     const newest = last?.id;
@@ -885,6 +901,7 @@ export class RemoteApp {
     // Catch up by reading (after a reconnect `bots` is null): never by replaying anything. The bot list carries the
     // waiting questions and progress, so it is read on every change, the open chat when it is among the changed.
     void this.loadHost(host);
+    this.botPage.hostChanged(host.pairing.hostId);
     if (bots === null) void this.checkReceipts(host, false);
     if (host.pairing.hostId === this.hostId && this.botId && (bots === null || bots.includes(this.botId))) {
       void this.readChat();
@@ -1086,6 +1103,8 @@ export class RemoteApp {
   /** The open bot's pinned widgets, over its chat; system back closes them first. */
   private openWidgets(): void {
     if (!this.hostId || !this.botId || this.widgets.open) return;
+    // A wide screen keeps the header over the bot's settings: its button closes those first (one level of back at a time).
+    if (this.botPage.open) { this.botPage.back(); return; }
     this.composer?.el.blur();
     this.history.overlayOpened(() => { this.widgets.hide(); this.render(); });
     this.widgets.show(this.hostId, this.botId);
@@ -1093,6 +1112,8 @@ export class RemoteApp {
   }
 
   private closeWidgets(): void {
+    // The bot's settings are over the widgets (and the chat): they go first, being the top level of back.
+    this.botPage.dismiss();
     if (!this.widgets.open) return;
     this.dropWidgets();
     this.render();
@@ -1107,6 +1128,7 @@ export class RemoteApp {
   selectHost(hostId: string): void {
     this.menuOpen = false;
     this.settings.dismiss();
+    this.botPage.dismiss();
     if (this.hostId === hostId) { this.render(); return; }
     this.hostId = hostId;
     this.history.closed();
@@ -1123,6 +1145,7 @@ export class RemoteApp {
 
   openChat(botId: string, focus: string | null = null, row = false): void {
     this.settings.dismiss();
+    this.botPage.dismiss();
     this.dropWidgets();
     if (this.botId === null && !this.wide()) this.listAt = this.el.main.scrollTop;
     if (this.botId !== botId) { this.shownChat = null; this.had.clear(); }
@@ -1149,6 +1172,7 @@ export class RemoteApp {
 
   /** Back to the bot list (phone). */
   closeChat(): void {
+    this.botPage.dismiss();
     this.history.closed();
     this.dropWidgets();
     this.botId = null;
@@ -1938,6 +1962,7 @@ export class RemoteApp {
     this.placeBots(host);
     // Before the pairing card and the notice, which move into the settings page while it is open.
     this.settings.render();
+    this.botPage.render();
     this.renderPair();
     this.renderNotice();
     const bar = this.unconfirmedBar(host);
@@ -2039,14 +2064,21 @@ export class RemoteApp {
     const nodes: Array<Node | null> = [
       this.wide() ? this.hostChip(host) : null,
       h("button", { class: "back", title: T.back, "aria-label": T.back, onclick: () => this.closeChat() }, svg(ICON.back, T.back)),
-      h("button", { class: "chat-who", title: T.back, onclick: () => { if (!this.wide()) this.closeChat(); } },
+      // The name opens the bot's settings where the computer offers them (remembered while it is away); else it goes back.
+      h("button", { class: `chat-who${host.prefs ? " to-settings" : ""}`, title: host.prefs ? BOT_WORDS.title : T.back,
+        onclick: () => {
+          // The page's own settings are over the chat (wide screens keep the header): nothing is opened under them.
+          if (this.settings.open) return;
+          if (host.prefs && this.botId) this.botPage.show({ hostId: host.pairing.hostId, botId: this.botId }, bot?.name ?? this.botId);
+          else if (!this.wide()) this.closeChat();
+        } },
         h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null, asleep: !(bot?.working || running) })),
         h("span", { class: "chat-title" }, h("span", { class: "bot-name" }, bot?.name ?? this.botId ?? ""), h("span", { class: "chat-sub" }, host.pairing.hostName)),
         // One dot for the state: the connection's when it is down, else working or idle; its words for a screen reader.
         h("span", { class: "chat-state", title: host.shown !== "live" ? T[host.shown] : bot?.working ? T.writing : running ? T.runningPill(running) : T.live },
           h("span", { class: `dot ${host.shown !== "live" ? host.shown : bot?.working || running ? "working" : "live"}` }),
           h("span", { class: "sr" }, host.shown !== "live" ? T[host.shown] : bot?.working ? T.writing : running ? T.runningPill(running) : T.live)),
-        svg(ICON.down, T.back)),
+        host.prefs ? svg(GEAR, BOT_WORDS.title) : svg(ICON.down, T.back)),
       h("span", { class: "spacer" }),
       asks ? h("button", { class: `pill wait${bot?.ask ? " approval" : ""}`, title: T.waitingPill, "aria-label": `${T.waitingPill} ${asks}`, onclick: () => { this.closeWidgets(); this.nextQuestion(host); } },
         svg(ICON.choices, T.waitingPill), String(asks)) : null,

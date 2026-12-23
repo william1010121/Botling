@@ -5,9 +5,10 @@
 // `waiting.list`, `chat.open`, `chat.htmlRender` for one chart a line names, and for the phone's bot list `settings.get`
 // (pins, the Idle group, face colours) and `subagent.view` (a running worker's last step)) as `req`, one mark (`chat.read`, a chat's unread count to 0), and four actions (`chat.send`,
 // `chat.choose`, `chat.answer`, `turn.stop`) as slots in
-// its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. A widget's refresh
-// (`plugins.call` to botling.board, `pinAction`) goes the same way but is never sent late: given up after a few seconds,
-// and at a restart. It reads the outbox
+// its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. For one bot's
+// settings (prefs.ts) it also reads `bot.settings` and `engine.models`, and writes `bot.configure` or `settings.set` (the
+// pin or Idle list only). A widget's refresh (`plugins.call` to botling.board, `pinAction`) goes the same way. Neither of
+// these two is ever sent late: given up after a few seconds, and at a restart. It reads the outbox
 // as stored before it connects (`restored`), names each slot the moment the outbox holds it (`act`'s `stored`), and
 // drops a slot's item only when the gateway says the journal has its outcome (`release`).
 // Change notices come from the bot streams it follows (`follow`): a bot whose chat a device read or that an action went
@@ -18,13 +19,16 @@
 // is a contract event body this build does not know is taken anyway (`tolerateBatch`), as the agent never reads those
 // bodies; refusing it ended the session and replayed the same batch from the same cursor forever.
 import { z } from "zod";
-import type { BotView, ChatSnapshot, Command, MessageView, WaitingView } from "../contract";
+import type { BotSettingsView, BotView, ChatSnapshot, Command, MessageView, WaitingView } from "../contract";
+import type { ModelDiscovery } from "../contract/model-discovery";
 import { FeLink, systemClock, type Dial, type FeLinkEvent, type FeStorage, type OutboxItem } from "../fe-link";
 import {
   BATCH_ENTRIES_LIMIT, Entry, ENTRY_KINDS, EntryHash, Hlc, LogId, ProtocolEntryEvent, Seq, Slot, slotKey, StreamId,
   type Message, type Target, WELCOME_UPLOADS,
 } from "../protocol";
 import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
+import { PREFS_LIFE_MS, type PrefsCommand, type PrefsPort } from "./prefs";
+import type { RemoteEngine } from "./wire";
 import type { ActLimits, DaemonChat, DaemonFinal, DaemonLook, DaemonOutcome, DaemonPort, OutboxRecord } from "./gateway";
 import { BOARD_PLUGIN, type PinAction, type PinOutcome } from "./widgets";
 
@@ -46,11 +50,13 @@ export interface DaemonLinkOptions {
   token: () => string | undefined;
   log?: (text: string) => void;
   outcomeWaitMs?: number;
+  /** How long a settings change may wait for botlingd (default `PREFS_LIFE_MS`). */
+  prefsLifeMs?: number;
 }
 
 type Final = DaemonFinal;
 
-export class DaemonLink implements DaemonPort {
+export class DaemonLink implements DaemonPort, PrefsPort {
   private readonly outcomeListeners = new Set<(slot: string, outcome: Final, movedFrom: string | null, print: string | null, createdAt: number | null) => void>();
   private readonly changeListeners = new Set<(bots: string[] | null, liveOnly?: boolean) => void>();
   private readonly liveListeners = new Set<(botId: string) => void>();
@@ -74,6 +80,8 @@ export class DaemonLink implements DaemonPort {
   private started = false;
   private closed = false;
   private readonly abandoning: Array<Promise<unknown>> = [];
+  /** The one settings change being written: only it may go out, and only while it still may (`mayNotSend`). */
+  private writing: { cmd: Command; until: number; allowed: () => boolean; sent: boolean; revoked: boolean } | null = null;
 
   private constructor(private readonly link: FeLink, private readonly options: DaemonLinkOptions, private readonly stored: OutboxRecord[]) {
     link.on((event) => this.onEvent(event));
@@ -87,9 +95,13 @@ export class DaemonLink implements DaemonPort {
       storage: options.storage, dial: options.dial, deviceId: REMOTE_DEVICE_ID, feVersion: FE_VERSION, clock: systemClock,
       reconnectFastMs: 1_000, reconnectFastWindowMs: 60_000,
       // A botlingd that takes no uploads refuses such a command as a malformed frame, for ever: never sent to one.
-      // A widget's refresh is asked about again as it is written to the socket (first or again after a reconnect).
-      unsendable: (cmd, views) => cmd.type === "plugins.call" ? made?.pinRefusal(cmd) ?? null
-        : cmd.type === "chat.send" && cmd.uploads?.length && views[WELCOME_UPLOADS] !== 1 ? NO_UPLOADS : null,
+      // A settings change (`mayNotSend`) and a widget's refresh are asked about again as they are written to the socket
+      // (first or again after a reconnect).
+      unsendable: (cmd, views) => {
+        if (isPrefs(cmd)) return made ? made.mayNotSend(cmd) : NOT_NOW;
+        if (cmd.type === "plugins.call") return made?.pinRefusal(cmd) ?? null;
+        return cmd.type === "chat.send" && cmd.uploads?.length && views[WELCOME_UPLOADS] !== 1 ? NO_UPLOADS : null;
+      },
       tolerate: (frame, detail) => {
         const taken = tolerateBatch(frame);
         if (taken) noteOnce(options.log, `remote: took a batch from botlingd with entry bodies this build does not know (${taken.stream}): ${detail.slice(0, 300)}`);
@@ -99,11 +111,16 @@ export class DaemonLink implements DaemonPort {
       get token() { return options.token(); },
     });
     const ours = saved.items.filter((item) => item.slot.origin === REMOTE_DEVICE_ID);
-    made = new DaemonLink(link, options, ours.filter((item) => item.cmd.type !== "plugins.call").map(recordOf));
-    // A refresh left over from before the restart is never sent late.
+    made = new DaemonLink(link, options, ours.filter((item) => !isPrefs(item.cmd) && item.cmd.type !== "plugins.call").map(recordOf));
     for (const item of ours) {
-      if (item.cmd.type !== "plugins.call") continue;
-      made.abandoning.push((item.outcome ? link.dismiss(item.slot) : link.giveUp(item.slot)).catch(() => undefined));
+      // A refresh left over from before the restart is never sent late.
+      if (item.cmd.type === "plugins.call") {
+        made.abandoning.push((item.outcome ? link.dismiss(item.slot) : link.giveUp(item.slot)).catch(() => undefined));
+      }
+      // Nor is a settings change: given up before the first connection.
+      if (isPrefs(item.cmd)) {
+        made.abandoning.push(link.giveUp(item.slot).then(() => link.dismiss(item.slot)).catch((error) => options.log?.(`remote: giving up a settings change failed: ${error instanceof Error ? error.message : String(error)}`)));
+      }
     }
     return made;
   }
@@ -284,6 +301,66 @@ export class DaemonLink implements DaemonPort {
     await this.read({ type: "chat.read", botId });
   }
 
+  async botSettings(botId: string): Promise<BotSettingsView> {
+    return await this.read({ type: "bot.settings", botId }) as BotSettingsView;
+  }
+
+  async engineModels(botId: string, engine: RemoteEngine): Promise<ModelDiscovery> {
+    return await this.read({ type: "engine.models", botId, engine }) as ModelDiscovery;
+  }
+
+  /**
+   * A settings change (prefs.ts): botlingd takes it only as an outbox slot. Submitted only while connected, given up
+   * after `lifeMs` (never sent after that) and dropped from the outbox once it has an outcome. Given up after it went
+   * out, it is `unconfirmed`: botlingd may still apply it.
+   */
+  async write(command: PrefsCommand, allowed: () => boolean): Promise<Final> {
+    const nothing = (message: string): Final => ({ state: "failed", error: { code: "unavailable", message } });
+    const revoked: Final = { state: "failed", error: { code: "revoked", message: "This device is no longer paired with this host." } };
+    const server = this.link.server;
+    if (!this.link.status.attached || !server) return nothing("The Botling server is not connected; nothing was sent.");
+    const target = (command.type === "settings.set" ? `srv:${server}` : `bot:${command.botId}`) as Target;
+    if (!allowed()) return revoked;
+    const lifeMs = this.options.prefsLifeMs ?? PREFS_LIFE_MS;
+    const writing = this.writing = { cmd: command, until: Date.now() + lifeMs, allowed, sent: false, revoked: false };
+    try {
+      const item = await this.link.submit(target, command);
+      const key = slotKey(item.slot);
+      let gaveUp = false;
+      // Already set aside as it went out (`mayNotSend`): the outbox holds the outcome, or is about to tell it.
+      const held = this.link.pending().find((view) => view.key === key);
+      const outcome = held?.state === "not sent" ? nothing("Nothing was sent.") : await new Promise<Final>((resolve) => {
+        // Writes go one at a time (gateway.ts), so every settings item here is this one, also if botlingd moved its slot.
+        const giveUp = () => Promise.all(this.link.pending().filter((view) => isPrefs(view.cmd)).map((view) => this.link.giveUp(view.slot)));
+        const life = setTimeout(() => { gaveUp = true; void giveUp().catch(() => { this.waiters.delete(key); resolve(nothing("Botling did not answer in time.")); }); }, lifeMs);
+        life.unref?.();
+        this.waiters.set(key, (final) => { clearTimeout(life); resolve(final); });
+      });
+      for (const view of this.link.pending()) if (isPrefs(view.cmd)) await this.link.dismiss(view.slot).catch(() => undefined);
+      if (outcome.state === "done") return outcome;
+      if (writing.sent && (gaveUp || writing.revoked || Date.now() > writing.until)) {
+        return { state: "failed", error: { code: "unconfirmed", message: "It was sent; no answer came." } };
+      }
+      return writing.revoked ? revoked : outcome;
+    } finally {
+      this.writing = null;
+    }
+  }
+
+  /**
+   * Asked by the link right before it sends a settings change, also on a reconnect: only the change being written now, in
+   * its life and while still allowed. Anything else (one left by a stopped agent too) is set aside, never sent.
+   */
+  private mayNotSend(cmd: Command): string | null {
+    const writing = this.writing;
+    if (!writing || writing.cmd !== cmd || Date.now() > writing.until) return NOT_NOW;
+    let allowed = false;
+    try { allowed = writing.allowed(); } catch { /* fail closed */ }
+    if (!allowed) { writing.revoked = true; return NOT_NOW; }
+    writing.sent = true;
+    return null;
+  }
+
   private async read(cmd: Command): Promise<unknown> {
     if (!this.link.status.attached) throw new Error("botlingd is not connected");
     return this.link.request(cmd);
@@ -447,6 +524,10 @@ function noteOnce(log: ((text: string) => void) | undefined, text: string): void
   noted.add(line);
   log(line);
 }
+
+const NOT_NOW = "this settings change may not be sent now";
+
+const isPrefs = (cmd: Command): boolean => cmd.type === "settings.set" || cmd.type === "bot.configure";
 
 function recordOf(item: OutboxItem): OutboxRecord {
   const action = actionOf(item.cmd);

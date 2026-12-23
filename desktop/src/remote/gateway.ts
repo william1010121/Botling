@@ -5,8 +5,9 @@
 // to botlingd. `turn.stop` stops one named reply of a bot in scope, only while it is the one running. `upload.*` takes
 // pictures for one `chat.send` (uploads.ts). `approval.answer` picks one button of a tool approval card the device was
 // shown whole (approval.ts); `chat.choose` and `chat.answer` still refuse approvals. `file.read` gives a piece of a file
-// a bot's own line links (files.ts), never a path a device names. Not here at all: component, plugin and install
-// approvals, any other file, settings, plugins, bots, shell, anything of the machine.
+// a bot's own line links (files.ts), never a path a device names. `bot.settings` / `bot.configure` / `bot.pin` /
+// `bot.idle` read and change a fixed few choices of one bot (prefs.ts). Not here at all: component, plugin and install
+// approvals, any other file, any other setting, plugins, adding or removing bots, shell, anything of the machine.
 import type { BotView, MessageView, UploadRef, WaitingView } from "../contract";
 import { actionPrint, type RemoteAction } from "./action";
 import { approvalCard, approvalOpen } from "./approval";
@@ -16,13 +17,14 @@ import { markRead } from "./mark-read";
 import { renderGet } from "./render";
 import { Widgets, type PinAction, type PinOutcome, type WidgetCaller } from "./widgets";
 import type { Journal } from "./journal";
+import { configureBot, readBotSettings, setListed, type PrefsHost, type PrefsPort } from "./prefs";
 import type { Upload, Uploads } from "./uploads";
 import { actionFor, answerRefusal, approvalRefusal, askedOf, chooseRefusal, fail, remoteLine, type ActionOp, type Asked, type Pick_ } from "./lines";
 import { known, LiveLines } from "./live";
 import { reconcile } from "./reconcile";
 import {
   FEATURES, FEATURES_UPLOADS, fitsOneFrame, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
-  type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
+  type PrefField, type RemoteEngine, type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
 } from "./wire";
 
 /** What an action came to at botlingd: applied (with the reply line's id for a message), refused, or not known yet. */
@@ -73,7 +75,7 @@ const APPROVAL_READS = 12;
 const ASK_CHARS = 200;
 
 /** The gateway's only way to botlingd (daemon-port.ts over the local socket; a fake in unit tests). */
-export interface DaemonPort {
+export interface DaemonPort extends Partial<PrefsPort> {
   state(): "live" | "connecting" | "offline";
   bots(): Promise<BotView[]>;
   waiting(): Promise<WaitingView>;
@@ -206,6 +208,8 @@ export class RemoteGateway {
   /** Whether botlingd took uploads when last attached (what `ready` says while it is away). */
   private tookUploads = false;
   private readonly fileReads: FileReads | null;
+  /** Changes of bot settings, one at a time (pin and Idle write a whole list). */
+  private prefsTail: Promise<unknown> = Promise.resolve();
   private readonly widgets: Widgets;
 
   constructor(private readonly options: GatewayOptions) {
@@ -251,6 +255,12 @@ export class RemoteGateway {
 
   /** Whether `ready` says linked files can be read. */
   readsFiles(): boolean { return this.fileReads !== null; }
+
+  /** Whether `ready` says a bot's settings can be read and changed. */
+  offersPrefs(): boolean {
+    const { daemon } = this.options;
+    return !!daemon.botSettings && !!daemon.engineModels && !!daemon.write;
+  }
 
   onLive(listener: (botId: string) => void): () => void {
     return this.options.daemon.onLive?.(listener) ?? (() => undefined);
@@ -316,10 +326,29 @@ export class RemoteGateway {
       case "chat.send": case "chat.choose": case "chat.answer": case "approval.answer": case "turn.stop": return this.action(device, op, args);
       case "upload.begin": case "upload.chunk": return this.upload(device, op, args);
       case "file.read": return this.fileReads?.read(device, args as FileReadArgs) ?? fail("forbidden", "file.read is not available remotely.");
+      case "bot.settings": case "bot.configure": case "bot.pin": case "bot.idle": return this.prefs(device, op, args);
       case "widgets.read": return this.widgets.read(this.widgetCaller(device), args.botId as string);
       case "widgets.part": return this.widgets.part(this.widgetCaller(device), args as Parameters<Widgets["part"]>[1]);
       case "widgets.refresh": return this.widgets.refresh(this.widgetCaller(device), args.botId as string, args.id as string | undefined);
     }
+  }
+
+  private async prefs(device: DeviceRecord, op: "bot.settings" | "bot.configure" | "bot.pin" | "bot.idle", args: Record<string, unknown>): Promise<CallResult> {
+    if (!this.offersPrefs()) return fail("forbidden", `${op} is not available remotely.`);
+    const host: PrefsHost = {
+      daemon: this.options.daemon as PrefsHost["daemon"],
+      bot: async (botId) => (await this.visibleBots(device)).find((bot) => bot.id === botId) ?? null,
+      // The device as it is on disk now, and its scope against the bot read with the values.
+      allowed: (bot) => { const now = this.options.devices.current(device.id); return now !== null && inScope(now, bot); },
+      beforeDispatch: this.options.beforeDispatch,
+    };
+    const botId = args.botId as string;
+    if (op === "bot.settings") return readBotSettings(host, botId);
+    const change = this.prefsTail.then(() => op === "bot.configure"
+      ? configureBot(host, botId, args.engine as RemoteEngine, args.field as PrefField, args.value as string | null, args.was as string | null)
+      : setListed(host, op === "bot.pin" ? "pinnedBots" : "idleBots", botId, args.value as boolean, args.was as boolean));
+    this.prefsTail = change.catch(() => undefined);
+    return change;
   }
 
   /** Follows a bot for change notices if this device may see it now (a failed check follows nothing). */

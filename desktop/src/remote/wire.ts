@@ -51,12 +51,22 @@ const UploadId = z.string().regex(UPLOAD_ID);
 /** A content hash of one line, bot or waiting item (`h`), as `have` lists them. */
 const Hash = z.string().regex(/^[A-Za-z0-9_-]{12}$/);
 
+/** The engines, and the only fields of one a device may change (`bot.configure`). */
+export const REMOTE_ENGINES = ["claude", "codex", "agy"] as const;
+export type RemoteEngine = (typeof REMOTE_ENGINES)[number];
+export const PREF_FIELDS = ["model", "effort", "workerModel", "workerEffort"] as const;
+export type PrefField = (typeof PREF_FIELDS)[number];
+/** A model id or effort level (null: the default); which values are taken is the host's to say (prefs.ts). */
+const PrefValue = z.string().min(1).max(200).nullable();
+/** Pin or Idle: the wanted value and the one the page showed. */
+const Listed = z.strictObject({ botId: Id, value: z.boolean(), was: z.boolean() });
+
 /** A chart's id (html_render): 64 lowercase hex digits. */
 const RenderId = z.string().regex(HTML_RENDER_ID);
 
 export const REMOTE_OPS = [
   "host.info", "bots.list", "chat.read", "chat.markRead", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
-  "upload.begin", "upload.chunk", "file.read", "widgets.read", "widgets.part", "widgets.refresh",
+  "upload.begin", "upload.chunk", "file.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "widgets.read", "widgets.part", "widgets.refresh",
 ] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
@@ -115,6 +125,11 @@ export const OpArgs = {
   /** Stops that one reply of this bot (botlingd refuses a turn that ended, so an old tap never stops a newer one). */
   "turn.stop": z.strictObject({ botId: Id, turnId: Id, key: Key }),
   "receipt": z.strictObject({ key: Key }),
+  /** One bot's settings (prefs.ts), and one change of them. `was`: what the page showed; else `changed`, nothing written. */
+  "bot.settings": z.strictObject({ botId: Id }),
+  "bot.configure": z.strictObject({ botId: Id, engine: z.enum(REMOTE_ENGINES), field: z.enum(PREF_FIELDS), value: PrefValue, was: PrefValue }),
+  "bot.pin": Listed,
+  "bot.idle": Listed,
   /** The bot's pinned widgets (widgets.ts). `ready` says `widgets: true`; an older agent does not know these three. */
   "widgets.read": z.strictObject({ botId: Id }),
   /** One gzipped piece of a listed pin's template or data; `hash` is the one the list gave. */
@@ -142,6 +157,8 @@ export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revok
   | "quota"
   /** A file being read is not the one its first piece came from. */
   | "changed"
+  /** A settings change went out and no answer came: it may still apply. */
+  | "unconfirmed"
   /** That widget was refreshed a moment ago. */
   | "too_soon";
 export interface RemoteError { code: RemoteErrorCode; message: string }
@@ -151,7 +168,7 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; widgets?: true }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; prefs?: true; widgets?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }
@@ -294,6 +311,29 @@ export interface RemoteWidgets { botId: string; items: RemoteWidget[]; cut?: tru
 export interface RemoteWidgetPart { hash: string; offset: number; total: number; data: string }
 export interface RemoteWidgetRefresh { state: "started" | "needs_approval" | "not_run" | "nothing" | /** Sent to botlingd with no answer: it may have run. */ "unconfirmed"; ids: string[] }
 
+/** An effort of one engine: the value in use and the levels its model takes; `fixed`: the model id sets it. */
+export interface RemoteEffort { value: string | null; levels: string[]; fixed?: true }
+export interface RemoteEngineSettings {
+  engine: RemoteEngine;
+  /** The models this engine offers for this bot; `noModels`: they could not be read. */
+  models: Array<{ id: string; name: string }>;
+  noModels?: true;
+  /** The model in use (null: the engine's default). */
+  model: string | null;
+  effort: RemoteEffort;
+  /** The workers' own model (null: the same as the bot's); absent with `routed`. */
+  workerModel?: string | null;
+  /** The computer's worker routing picks the workers' engine or model: shown, changed only on the computer. */
+  routed?: { engine: RemoteEngine; name: string | null };
+  /** Absent: the Mac's panel shows none for this engine. */
+  workerEffort?: RemoteEffort;
+}
+/** `bot.settings`' answer. `engines`: those on for this bot, the primary first. `list` absent: no pin or Idle for it. */
+export interface RemoteBotSettings {
+  botId: string;
+  engines: RemoteEngineSettings[];
+  list?: { pinned: boolean; idle?: boolean };
+}
 export interface HostInfo { hostId: string; hostName: string; daemon: "live" | "connecting" | "offline"; rev: number }
 export interface ActionReceipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: RemoteError }
 /** `file.read`'s answer: what the file is, and its bytes from `offset` (base64). `kind` `file`: only to be saved. */
