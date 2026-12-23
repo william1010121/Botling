@@ -14,6 +14,7 @@ import { approvalCard, approvalOpen } from "./approval";
 import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
 import { FileReads, type FileReadArgs } from "./files";
 import { markRead } from "./mark-read";
+import { chatOlder, lineBefore } from "./older";
 import { renderGet } from "./render";
 import { Widgets, type PinAction, type PinOutcome, type WidgetCaller } from "./widgets";
 import type { Journal } from "./journal";
@@ -80,6 +81,8 @@ export interface DaemonPort extends Partial<PrefsPort> {
   bots(): Promise<BotView[]>;
   waiting(): Promise<WaitingView>;
   chat(botId: string): Promise<DaemonChat>;
+  /** A page of lines before line `before` (botlingd's `chat.history`), oldest first; null: that line is not in the chat. */
+  older(botId: string, before: string): Promise<{ messages: MessageView[]; more: boolean } | null>;
   /** A chart's stored HTML (botlingd's `chat.htmlRender`, by the line that names it), or null when botlingd has none. */
   htmlRender(botId: string, messageId: string, renderId: string): Promise<string | null>;
   /**
@@ -216,6 +219,7 @@ export class RemoteGateway {
     this.fileReads = options.serverData === undefined ? null : new FileReads({
       devices: options.devices, serverData: options.serverData, now: options.now, beforeRead: options.beforeFileRead,
       bots: (device) => this.visibleBots(device), messages: async (botId) => (await options.daemon.chat(botId)).messages,
+      older: (botId, messageId, before) => lineBefore(options.daemon, botId, messageId, before),
     });
     this.liveLines = new LiveLines(options.daemon);
     this.widgets = new Widgets(options.daemon, options.now);
@@ -306,11 +310,21 @@ export class RemoteGateway {
       }
       case "bots.list": return { ok: true, result: await this.botsList(device, args.have as string[] | undefined) };
       case "chat.read": return this.chatRead(device, args.botId as string, (args.limit as number | undefined) ?? 40, args.have as string[] | undefined);
+      case "chat.older": return chatOlder({
+        daemon: this.options.daemon,
+        sees: async (botId) => {
+          const bot = (await this.visibleBots(device)).find((item) => item.id === botId);
+          return bot ? () => {
+            const now = this.options.devices.current(device.id);
+            return !now ? "revoked" : inScope(now, bot) ? "ok" : "gone";
+          } : null;
+        },
+      }, args.botId as string, args.before as string, (args.limit as number | undefined) ?? 40);
       case "render.get": return renderGet({
         daemon: this.options.daemon,
         sees: async (botId) => (await this.visibleBots(device)).some((bot) => bot.id === botId),
         paired: () => this.options.devices.current(device.id) !== null,
-      }, args.botId as string, args.id as string);
+      }, args.botId as string, args.id as string, args.before as string | undefined);
       case "chat.markRead": return markRead({
         daemon: this.options.daemon,
         sees: async (botId) => (await this.visibleBots(device)).some((bot) => bot.id === botId),
@@ -577,12 +591,23 @@ export class RemoteGateway {
     };
     const since = view.running ? chat.messages.find((message) => message.id === view.running!.replyId)?.time : undefined;
     if (view.running && since) view.running.since = since;
+    // Where the run without a gap begins (the lines after it are all here), by its place among the chat's lines.
+    const at = new Map(all.map((message, index) => [message.id, index]));
+    const run = () => {
+      let start = messages.length - 1;
+      while (start > 0 && at.get(messages[start - 1]!.id)! === at.get(messages[start]!.id)! - 1) start--;
+      return messages[start]?.id;
+    };
+    const from = run();
+    if (from) view.from = from;
     // Page by the real serialized size: drop the oldest lines until the answer fits one `d`.
     while (view.lines.length > 1 && !fitsOneFrame(view)) {
-      const at = Math.max(0, held.indexOf(false));
-      view.lines.splice(at, 1);
-      held.splice(at, 1);
+      const drop = Math.max(0, held.indexOf(false));
+      view.lines.splice(drop, 1);
+      messages.splice(drop, 1);
+      held.splice(drop, 1);
       view.more = true;
+      view.from = run();
     }
     return { ok: true, result: view };
   }

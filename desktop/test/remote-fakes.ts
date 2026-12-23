@@ -86,6 +86,18 @@ export class FakeDaemon implements DaemonPort {
     if (this.pinGate) await this.pinGate;
     return this.pinAnswer(action);
   }
+  /** Pages of older lines asked for (`botId/before`), and how many lines botlingd puts in one. */
+  olderReads: string[] = [];
+  olderPage = 100;
+  async older(botId: string, before: string): Promise<{ messages: MessageView[]; more: boolean } | null> {
+    this.olderReads.push(`${botId}/${before}`);
+    await this.atGate();
+    const all = this.chats.get(botId) ?? [];
+    const at = all.findIndex((message) => message.id === before);
+    if (at < 0) return null;
+    const from = Math.max(0, at - this.olderPage);
+    return { messages: all.slice(from, at), more: from > 0 };
+  }
   /** Stored chart snapshots (html_render), by `renderKey(bot, line, id)`; what was asked for, in order. */
   renders = new Map<string, string>();
   renderReads: string[] = [];

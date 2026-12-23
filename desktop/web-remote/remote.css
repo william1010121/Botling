@@ -401,6 +401,25 @@ summary::-webkit-details-marker { display: none; }
 /* Nothing to send yet: T3's dim circle. */
 .composer:has(.composer-input:placeholder-shown):not(:has(.shot)) > .send { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--muted); }
 
+/* Above the oldest line drawn: a row of one height, so what it says coming and going moves little. */
+.older { display: flex; justify-content: center; align-items: center; min-height: 28px; margin: 0; color: var(--faint); font-size: 13px; }
+.older .spin { width: 16px; height: 16px; }
+.older-retry { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; color: var(--muted); }
+.older-retry .icon { width: 15px; height: 15px; }
+/* Copy and quote: under a tapped message, and on each code block. */
+.line-actions { display: flex; gap: 4px; margin-top: 2px; }
+.line.role-user { display: flex; flex-direction: column; align-items: flex-end; }
+.line.role-user .line-actions { justify-content: flex-end; }
+.line .act { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; color: var(--muted); -webkit-user-select: none; user-select: none; }
+.line .act .icon { width: 16px; height: 16px; }
+.line .act.done { color: var(--text); }
+.code-wrap { position: relative; }
+.code-wrap > pre { padding-right: 40px; }
+.code-wrap > .act { position: absolute; top: 5px; right: 3px; background: var(--code); }
+.composer > .quote-sel { width: 30px; height: 30px; margin: 5px 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--text); background: var(--selected); }
+.composer > .quote-sel[hidden] { display: none; }
+.composer > .quote-sel .icon { width: 16px; height: 16px; }
+
 /* A message of this device on its way: a line of its own with a small state under it. */
 .line.role-user.pending, .line.role-user.sent-line { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .line.pending .bubble { opacity: .7; }

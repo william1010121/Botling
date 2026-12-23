@@ -50,8 +50,9 @@ The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the g
 | `bots.list` | bots in the device's scope: name, state, progress, pinned, `idle` and `rank` (the desktop's Idle group and the order within it or within Pinned; settings `pinnedBots`/`idleBots`, ids compared case-insensitively; Main bot, Maintainer and sub bots are never idle), colour (the one the desktop settled, same shape only), Maintainer, last activity; workers (every running one, then the newest finished, ≤ 30) with engine and, for the 12 newest running, the last step (≤ 200 chars); waiting items with, when answerable here, the question (its last paragraph, ≤ 400 chars) and options (≤ 200-char labels) or a single-choice group | no folders, no paths; read with `chat.snapshot`, `waiting.list`, `settings.get` (pins, the Idle group and colours only are copied), `subagent.view` (running workers' last steps) and `chat.open` (the lines of new waiting questions, ≤ 12 bots a list, cached per question, never followed; `replied: true` on an item when the user's own words in that chat are newer than the question (not a plugin's, queued or failed words), read again only when the bot's last activity moved and at most once per 10 s, absent when not known; and for `last`, an idle bot's last sentence as plain words, ≤ 80 chars, ≤ 12 bots read a list, newest first, read again only when the bot's last activity moved, only bots in scope); an approval, an action choice, a multi-select or a too large group is `answerable: false`; a bot with tool approvals a device can answer also has `ask` (how many, and the oldest one's line, tool and command, ≤ 200 chars), and its `approvals` count includes the open cards that never expire (see below); fitted to one frame by its serialized size: finished workers go first (newest 3 kept per idle bot, then 10, 3, 0 per bot) and then the `last` sentences (neither marks the list cut), then options' details, then the question and options of waiting items after the first ones (halving), then running workers, then waiting items (halved), then the last bots; marked `cut` and said under the bot list |
 | `chat.markRead` | `botId`, `through` (the newest line the page showed): the bot's unread count goes to 0, on the computer too (botlingd's own `chat.read`) | a bot in the device's scope only; `changed` and nothing marked when the chat has a newer line than `through`; the device checked again after the reads (`mark-read.ts`); `ready` says `reads: true` (an older agent: never sent) |
 | `chat.read` | the last ≤ 80 lines of one bot | trimmed to fit one frame (≤ 192 KiB serialized); `running.since`: when the reply under way began |
-| `render.get` | one chart (html_render) a line of that bot's chat names | only an id a line among the last 80 names (`renders`), read through botlingd's `chat.htmlRender` by that line; over one frame `too_large`; device re-checked after the reads |
-| `file.read` | a piece (≤ 128 KiB) of a file a bot's own line links | the device names bot, line and link hash, never a path; see "Files a bot linked" |
+| `chat.older` | `botId`, `before` (a line id), `limit` ≤ 80: the lines just before that one, back to the chat's start | a bot in the device's scope only, the device and its scope checked again after the read (`older.ts`); botlingd's own `chat.history`; dividers left out, trimmed to one frame, `more` while older lines remain; for reading only (nothing in them is `answerable`); `ready` says `history: true` (an older agent: never sent); see "Older lines, copy and quote" |
+| `render.get` | one chart (html_render) a line of that bot's chat names | only an id a line among the last 80 names, or, with `before`, one among those just before that line (`renders`), read through botlingd's `chat.htmlRender` by that line; over one frame `too_large`; device re-checked after the reads |
+| `file.read` | a piece (≤ 128 KiB) of a file a bot's own line links | the device names bot, line and link hash (and `before` for an older line), never a path; see "Files a bot linked" |
 | `widgets.read` | the components one bot has pinned (≤ 20): id, name, chip, state, the computer's own time text, and a hash of the template and of the data | a bot in scope; never a command, folder, detail or error; see "Pinned widgets" |
 | `widgets.part` | one template or data of a listed pin, gzipped, in pieces ≤ 96 KiB (≤ 1 MiB before gzip) | by bot, pin id and hash, never a component name or path; changed content is `changed` |
 | `widgets.refresh` | run again what the computer already allowed: one pin (its ↻), or the bot's "when shown" pins | no command in the request; 30 s per pin, one at a time per device, nothing queued |
@@ -172,6 +173,9 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
 
 ### Threat model and limits of v1
 
+- **The whole of a chat in scope can be read.** Whoever holds an unlocked paired phone, or controls the relay, can
+  read every line, chart and linked file of the chats that device could already read the end of, back to their start
+  (`chat.older`). No other chat, and nothing more in an older line than in a new one.
 - **Linked files can be read.** Whoever holds an unlocked paired phone, or controls the relay (or its TLS proxy), can
   read the files bots linked in the chats in that device's scope (see "Files a bot linked"). The relay sees their bytes
   in clear, and with a copied token can ask for them itself.
@@ -342,6 +346,26 @@ needs a connection.
 
 On a fast network the pace (90 ms × 128 KiB, about 1.4 MB/s) is the limit; it leaves the host's 15 messages a second to
 the chat.
+
+## Older lines, copy and quote
+
+- **Protocol.** `chat.read` adds `from`: the first line of its run without a gap to the chat's end (open approvals
+  pulled from further back stand before it). The page pages back from there with `chat.older`. An old page ignores
+  `from` and `history`; an old agent says neither, and the page keeps "older lines are on the computer".
+- **Loading** (`web-remote/src/history.ts`). Within 800 px of the first drawn line the next 40 are asked; they are put
+  in only when the chat is at rest (no finger on it, 150 ms after the last scroll), with the first line in view held
+  where it is (the browser's scroll anchoring is not relied on: Safari has none). A spinner while loading, nothing at
+  the start, a retry row on failure, a line of words when offline; a failure never moves what is shown.
+- **Bounds.** At most 300 lines are in the page; up to 20,000 older lines of the one open chat are held in memory
+  (past that: on the computer), cut to 200 when the chat is read at its end again. Older lines are not stored for
+  offline use (the limits under "Opening without a network" are unchanged). Lines that arrived while the page was away
+  are read back (≤ 10 pages) to join what is held, or what is held is let go.
+- **Copy and quote** (`web-remote/src/actions.ts`). A tap on a message shows icon buttons under it (copy; quote on a
+  reply); a code block has its own copy button; selecting words of one reply shows a quote button in the composer. A
+  quote is written into the composer as the computer's chat does (`> ` lines), at most 2,000 characters.
+- **Measured** (`node web-remote/measure/history.mjs [folder]`, made-up chat of 1,200 lines, headless Chrome at
+  390×844 with scroll anchoring off, not WebKit or an iPhone): 29 loads to the start, the line in view moved 0.00 px
+  after every load and in every frame; at most 300 lines and 2,106 elements in the page.
 
 ## Delivery and resend rules
 
@@ -737,6 +761,7 @@ place of the chat and composer, and back. Version 1 is look and refresh: buttons
 | `desktop/test/unit/remote-widgets.test.ts` | `widgets.*`: scope and revocation (also during an await), a pin not in the list, no command, folder, detail or error leaves the agent, hashes and pieces, size caps, refresh limits, nothing sent while offline |
 | `desktop/test/unit/remote-web-widgets.test.ts` | the page (jsdom): the button, an older agent, the frame and its messages, refresh and its notes, offline |
 | `desktop/test/unit/remote-widgets-daemon.test.ts` | a real botlingd: a pin read, its command unapproved and then allowed on the computer, run again from a device |
+| `desktop/test/unit/remote-older.test.ts` | `chat.older`: scope, revoked or out of scope during the read, every line once back to the start, divider pages, one frame, read only, `from`, an older line's chart |
 | `desktop/test/unit/remote-files.test.ts` | `file.read` on real files: only a link of a shown bot line in scope, path tricks, type by name and bytes, size cap, changed file, revoked midway, one at a time |
 | `desktop/test/unit/remote-web-files.test.ts` | the page (jsdom): chips and pictures, older agent, pieces one at a time and resumed, preview closed by back, nothing asked after close, changed file, offline. A real browser: `web-remote/measure/files.mjs resume` |
 

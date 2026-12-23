@@ -27,6 +27,8 @@ export interface FileHost {
   /** The bots this device may see now. */
   bots(device: DeviceRecord): Promise<BotView[]>;
   messages(botId: string): Promise<MessageView[]>;
+  /** A line further back than those, among the ones just before line `before` (older.ts). */
+  older(botId: string, messageId: string, before: string): Promise<MessageView | undefined>;
   /** botlingd's data folder: nothing of it is read (but what the 2.x import copied). */
   serverData: string;
   now?: () => number;
@@ -90,7 +92,8 @@ export class FileReads {
       this.found.delete(key);
       const bot = (await this.host.bots(device)).find((item) => item.id === args.botId);
       if (!bot) return fail("not_found", "No such bot on this host.");
-      const line = (await this.host.messages(args.botId)).filter((message) => message.role !== "divider").slice(-MAX_READ_LINES).find((message) => message.id === args.messageId);
+      const line = (await this.host.messages(args.botId)).filter((message) => message.role !== "divider").slice(-MAX_READ_LINES).find((message) => message.id === args.messageId)
+        ?? (args.before === undefined ? undefined : await this.host.older(args.botId, args.messageId, args.before));
       const url = line?.role === "bot" ? fileLinks(line.text.slice(0, MAX_LINE_CHARS)).find((item) => linkHash(item) === args.link) : undefined;
       if (url === undefined) return fail("not_found", "That file is not linked in the chat.");
       seen = { at: now, bot, url };

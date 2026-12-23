@@ -34,7 +34,7 @@ import { DeviceStore, initHost, roomOfKey, sha256hex } from "../../src/remote/de
 import { RemoteGateway } from "../../src/remote/gateway";
 import { HostLink } from "../../src/remote/host-link";
 import { Journal } from "../../src/remote/journal";
-import type { ActionReceipt, RemoteBot, RemoteBotSettings, RemoteChat, RemoteLine, RemoteRenderDoc } from "../../src/remote/wire";
+import type { ActionReceipt, RemoteBot, RemoteBotSettings, RemoteChat, RemoteLine, RemoteOlder, RemoteRenderDoc } from "../../src/remote/wire";
 import { HostConnection, pair } from "../../web-remote/src/client";
 import { BotlingdProcess, mainBotOf, ScriptClient, testRoot } from "../botlingd-harness";
 import { until } from "../helpers";
@@ -93,8 +93,8 @@ function recordingDial(socketPath: string): { dial: Dial; inbound: string[]; out
   return { dial, inbound, outbound, commands, first };
 }
 
-/** The reads and actions the agent may ask botlingd for: eight reads, one mark (`chat.read`), four actions, two bot setting writes, nothing else. */
-const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:chat.htmlRender", "req:chat.read", "req:bot.settings", "req:engine.models", "cmd:settings.set", "cmd:bot.configure", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer", "cmd:turn.stop"]);
+/** The reads and actions the agent may ask botlingd for: nine reads, one mark (`chat.read`), four actions, two bot setting writes, nothing else. */
+const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:chat.htmlRender", "req:chat.history", "req:chat.read", "req:bot.settings", "req:engine.models", "cmd:settings.set", "cmd:bot.configure", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer", "cmd:turn.stop"]);
 
 /** What the agent may send botlingd: session frames only, never admin, content or shell answers. */
 const AGENT_SENDS = new Set(["hello", "sub", "unsub", "ack", "history", "live.resync", "cmd", "cancel", "req", "ping", "bye"]);
@@ -248,6 +248,17 @@ describe("remote v1 on a real botlingd", () => {
     expect(await conn.call("render.get", { botId: MAIN, id: "../chat.json" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
     expect(wire.commands.filter((command) => command === "req:chat.htmlRender").length).toBe(htmlReadsBefore + 1);
 
+    // Older lines: botlingd's own `chat.history` before a line a read gave; a line it does not have is `not_found`.
+    const newest = await conn.call<RemoteChat>("chat.read", { botId: MAIN });
+    const ids = newest.ok ? newest.result.lines.map((l) => l.id) : [];
+    expect(newest.ok && newest.result.from).toBe(ids[0]);
+    const older = await conn.call<RemoteOlder>("chat.older", { botId: MAIN, before: ids.at(-1)! });
+    expect(older.ok, JSON.stringify(older).slice(0, 300)).toBe(true);
+    expect(older.ok && older.result.lines.map((l) => l.id)).toEqual(ids.slice(0, -1));
+    expect(older.ok && older.result.more).toBe(false);
+    expect(await conn.call("chat.older", { botId: MAIN, before: "no-such-line" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(wire.commands).toContain("req:chat.history");
+
     // Marking the chat read is botlingd's own `chat.read`: the bot's unread count is 0 afterwards.
     const seen = await conn.call<RemoteChat>("chat.read", { botId: MAIN });
     expect(await conn.call("chat.markRead", { botId: MAIN, through: seen.ok && seen.result.lines.at(-1)!.id })).toEqual({ ok: true, result: { botId: MAIN } });
@@ -257,7 +268,7 @@ describe("remote v1 on a real botlingd", () => {
       return listed.ok && listed.result.bots.find((b) => b.id === MAIN)?.unread === 0;
     }, { timeout: 30_000, every: 300, what: "the chat marked read" });
 
-    // Every read and action the agent asked botlingd for, the whole run: the six reads and the actions the device sent.
+    // Every read and action the agent asked botlingd for, the whole run: only the allowed reads and the actions the device sent.
     expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
     expect([...new Set(wire.commands.filter((command) => command.startsWith("cmd:")))].sort()).toEqual(["cmd:chat.choose", "cmd:chat.send"]);
 

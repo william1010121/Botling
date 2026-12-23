@@ -138,6 +138,7 @@ export class HostConnection {
   private swaps = 0;
   private hostFeatures = 0;
   private hostReads = false;
+  private hostHistory = false;
   private hostFiles = false;
   private hostPrefs = false;
   private hostWidgets = false;
@@ -154,6 +155,9 @@ export class HostConnection {
 
   /** Whether the host takes `chat.markRead` (false: an older agent, or not live). */
   get reads(): boolean { return this.state === "live" && this.hostReads; }
+
+  /** Whether the host gives older lines (`chat.older`; false: an older agent, or not live). */
+  get history(): boolean { return this.state === "live" && this.hostHistory; }
 
   /** Whether the host reads linked files (false: an older agent, or not live). */
   get files(): boolean { return this.state === "live" && this.hostFiles; }
@@ -356,7 +360,7 @@ export class HostConnection {
     this.waitingSince = [...this.outstanding.values()].some((call) => call.sent) ? this.heardAt : 0;
     this.dropSpare();
     let msg: { t: string; d?: string; code?: string };
-    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; prefs?: boolean; widgets?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
+    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; history?: boolean; prefs?: boolean; widgets?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
     try {
       msg = JSON.parse(text) as typeof msg;
       if (msg.t === "joined") { this.joined = true; this.denied = 0; this.deniedSince = 0; return; }
@@ -371,6 +375,7 @@ export class HostConnection {
       this.deniedSince = 0;
       this.hostFeatures = typeof inner.features === "number" ? inner.features : 0;
       this.hostReads = inner.reads === true;
+      this.hostHistory = inner.history === true;
       this.hostFiles = inner.files === true;
       this.hostPrefs = inner.prefs === true;
       this.hostWidgets = inner.widgets === true;

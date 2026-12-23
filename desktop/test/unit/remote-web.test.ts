@@ -35,6 +35,8 @@ interface Sent { op: string; args: Record<string, unknown>; answer: (result: Cal
 /** A host connection the test answers by hand (or by `auto`). */
 class ScriptedHost {
   connState: "live" | "connecting" | "offline" | "revoked" = "live";
+  /** The host advertises `chat.older`. */
+  history = false;
   sent: Sent[] = [];
   options!: HostConnectionOptions;
   auto: (op: string, args: Record<string, unknown>) => CallResult | null = () => null;
@@ -2967,5 +2969,89 @@ describe("remote v1 page: where a chat opens, and marking it read", () => {
       expect(main.scrollTop).toBe(300);
       expect(page.marks()).toHaveLength(0);
     } finally { HTMLElement.prototype.getBoundingClientRect = rect; }
+  });
+});
+
+describe("remote v1 page: older lines, copy and quote", () => {
+  const said = (i: number) => ({ id: `n${i}`, role: i % 2 ? "bot" : "user", text: `words ${i}`, time: "", state: "done", cut: false });
+  const run = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => said(from + i));
+  const settle = async () => { await later(220); await flush(); await flush(); };
+  const drawn = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(".chat [data-line], [data-line]")].map((el) => el.dataset.line!);
+
+  /** Opens B1, whose read gives lines `n<total-10>` on; `older` answers `chat.older` (null: the host is an old one). */
+  async function opened(total: number, older: ((args: Record<string, unknown>) => CallResult) | null) {
+    const auto = (op: string, args: Record<string, unknown>): CallResult | null => op === "chat.read"
+      ? { ok: true, result: { botId: "B1", more: true, from: `n${total - 10}`, running: null, lines: run(total - 10, total) } }
+      : op === "chat.older" && older ? older(args) : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    if (older) page.host().history = true;
+    await flush();
+    page.app.openChat("B1");
+    await flush();
+    const main = scrollBox(page.root, 5000, 600);
+    const top = async () => { main.scrollTop = 0; main.dispatchEvent(new Event("scroll")); await settle(); };
+    return { ...page, main, top };
+  }
+  const pageOf = (args: Record<string, unknown>): CallResult => {
+    const end = Number(String(args.before).slice(1)), start = Math.max(0, end - (args.limit as number));
+    return { ok: true, result: { lines: run(start, end), more: start > 0 } };
+  };
+
+  it("reads page by page back to the chat's start, each line once, with at most 300 in the page and nothing above the first", async () => {
+    const { root, host, top } = await opened(500, pageOf);
+    for (let i = 0; i < 30 && drawn(root)[0] !== "n0"; i++) await top();
+    expect(drawn(root)[0]).toBe("n0");
+    expect(drawn(root)).toEqual(run(0, drawn(root).length).map((line) => line.id));
+    expect(drawn(root).length).toBeLessThanOrEqual(300);
+    await top();
+    expect(root.querySelector(".older, .more")).toBeNull();
+    const befores = host().ops("chat.older").map((sent) => sent.args.before);
+    expect(new Set(befores).size).toBe(befores.length);
+  });
+
+  it("asks an old agent nothing and says the older lines are on the computer", async () => {
+    const { root, host, top } = await opened(500, null);
+    await top();
+    expect(host().ops("chat.older")).toHaveLength(0);
+    expect(root.querySelector(".more")).not.toBeNull();
+  });
+
+  it("keeps what is shown when a page fails, and reads it on the retry button only", async () => {
+    let fail = true;
+    const { root, host, top } = await opened(100, (args) => fail ? { ok: false, error: { code: "timeout", message: "" } } : pageOf(args));
+    await top();
+    await top();
+    expect(host().ops("chat.older")).toHaveLength(1);
+    expect(drawn(root)).toEqual(run(90, 100).map((line) => line.id));
+    fail = false;
+    root.querySelector<HTMLButtonElement>(".older-retry")!.click();
+    await settle();
+    expect(drawn(root).slice(-10)).toEqual(run(90, 100).map((line) => line.id));
+    expect(drawn(root).length).toBeGreaterThan(10);
+  });
+
+  it("copies a message and a code block, and quotes a reply into the composer", async () => {
+    const written: string[] = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { written.push(text); } } });
+    const reply = { id: "r1", role: "bot", text: "First\n\n```\nnpm run build\n```", time: "", state: "done", cut: false };
+    const { app, root } = mount(new MemoryKeyValue(), { auto: () => (op) => op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, from: "r1", running: null, lines: [reply] } } : defaultAuto(op) });
+    await flush();
+    app.openChat("B1");
+    await flush();
+    expect(root.querySelector(".line-actions")).toBeNull();
+    root.querySelector<HTMLButtonElement>('.code-wrap button[data-act="code"]')!.click();
+    await flush();
+    expect(written).toEqual(["npm run build"]);
+    const tap = () => root.querySelector<HTMLElement>('[data-line="r1"] .bubble')!.click();
+    tap();
+    root.querySelector<HTMLButtonElement>('.line-actions button[data-act="copy"]')!.click();
+    await flush();
+    expect(written.at(-1)).toBe(reply.text);
+    const input = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
+    input.value = "my words";
+    root.querySelector<HTMLButtonElement>('.line-actions button[data-act="quote"]')!.click();
+    expect(input.value.startsWith("my words\n\n> First\n")).toBe(true);
+    expect(input.value).toContain("> npm run build");
+    expect(root.querySelector(".line-actions")).toBeNull();
   });
 });

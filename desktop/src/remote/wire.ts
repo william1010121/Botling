@@ -65,7 +65,7 @@ const Listed = z.strictObject({ botId: Id, value: z.boolean(), was: z.boolean() 
 const RenderId = z.string().regex(HTML_RENDER_ID);
 
 export const REMOTE_OPS = [
-  "host.info", "bots.list", "chat.read", "chat.markRead", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
+  "host.info", "bots.list", "chat.read", "chat.older", "chat.markRead", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
   "upload.begin", "upload.chunk", "file.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "widgets.read", "widgets.part", "widgets.refresh",
 ] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
@@ -75,10 +75,18 @@ export const OpArgs = {
   /** `have`: the `h` of bots and waiting items the page holds; those still the same come back as `{ same: h }`. */
   "bots.list": z.strictObject({ have: z.array(Hash).max(600).optional() }),
   "chat.read": z.strictObject({ botId: Id, limit: z.number().int().min(1).max(MAX_READ_LINES).optional(), have: z.array(Hash).max(MAX_READ_LINES * 2).optional() }),
+  /**
+   * The lines before line `before` of this bot's chat, a page of them (older.ts), back to the start of the chat. An agent
+   * that takes it says `history: true` in `ready`.
+   */
+  "chat.older": z.strictObject({ botId: Id, before: Id, limit: z.number().int().min(1).max(MAX_READ_LINES).optional() }),
   /** The chat's newest line (`through`) has been seen: its unread count goes to 0 (remote/mark-read.ts). */
   "chat.markRead": z.strictObject({ botId: Id, through: Id }),
-  /** One chart a line of this bot's chat names (`RemoteLine.renders`), nothing else (remote/render.ts). */
-  "render.get": z.strictObject({ botId: Id, id: RenderId }),
+  /**
+   * One chart a line of this bot's chat names (`RemoteLine.renders`), nothing else (remote/render.ts). `before` (only to
+   * an agent that says `history`): the line after it, for a line further back than a read shows (as `file.read`'s).
+   */
+  "render.get": z.strictObject({ botId: Id, id: RenderId, before: Id.optional() }),
   /** `uploads`: pictures already uploaded by this device for this bot; with them the text may be empty. */
   "chat.send": z.strictObject({
     botId: Id, text: z.string().max(MAX_SEND_CHARS), key: Key,
@@ -102,6 +110,7 @@ export const OpArgs = {
     botId: Id, messageId: Id, link: z.string().regex(/^[0-9a-f]{16}$/),
     offset: z.number().int().min(0).max(MAX_FILE_BYTES), length: z.number().int().min(0).max(MAX_FILE_CHUNK),
     version: z.string().regex(/^[A-Za-z0-9_-]{16}$/).optional(),
+    before: Id.optional(),
   }).refine((args) => args.offset === 0 || args.version !== undefined),
   /** One button of an ordinary (non-approval) choice, once. */
   "chat.choose": z.strictObject({ botId: Id, messageId: Id, index: z.number().int().min(0).max(19), key: Key }),
@@ -168,7 +177,7 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; prefs?: true; widgets?: true }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; prefs?: true; widgets?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }
@@ -284,10 +293,18 @@ export interface RemoteRenderRef { id: string; title: string; height: number | n
 export interface UploadState { received: number; done: boolean }
 /** `render.get`'s answer: the chart's offline HTML document as botlingd stored it. */
 export interface RemoteRenderDoc { botId: string; id: string; html: string }
-export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; /** The turn under way (started, not just queued): its id, its reply line, its last few steps. */
+export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean;
+  /**
+   * The first line of the run that reaches the chat's end without a gap: what `chat.older` goes back from (an open
+   * approval further back than the lines asked for may stand before it). An older agent says none.
+   */
+  from?: string;
+  /** The turn under way (started, not just queued): its id, its reply line, its last few steps. */
   running: { turnId: string; replyId: string; steps: string[]; /** When its reply line began (ISO-8601), if it has one yet. */ since?: string } | null;
   /** It has pinned widgets that can be drawn (the header button). Absent: none. */
   widgets?: RemoteWidgetSummary }
+/** `chat.older`'s answer: lines before `before`, oldest first. `more`: still older ones wait; else this reaches the start. */
+export interface RemoteOlder { botId: string; before: string; lines: RemoteLine[]; more: boolean }
 /** How many widgets a bot has pinned, and the worst of their chips' tones. */
 export interface RemoteWidgetSummary { count: number; tone: "bad" | "warning" | null }
 /** One pinned widget: no command, folder, detail or error text of the computer's. */
