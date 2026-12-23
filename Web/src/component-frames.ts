@@ -218,15 +218,14 @@ export function frameBuilt(frame: HTMLIFrameElement): boolean {
 
 /**
  * A frame above the visible part of the chat changed height (it was built, or its content
- * grew): the chat scrolls by as much, so what you are reading stays where it is. WebKit has no
- * scroll anchoring of its own.
+ * grew): the chat scrolls so that what you are reading stays where it is. Chromium's scroll
+ * anchoring may have done that already (WebKit has none), so only what is still left is scrolled.
  */
 export function keepReading(frame: HTMLElement, before: DOMRect, height: number, edge: "top" | "bottom" = "bottom"): void {
   const scroller = frame.closest<HTMLElement>("#scroller");
   if (!scroller) return;
-  const delta = height - before.height;
-  if (!delta || before[edge] > scroller.getBoundingClientRect().top + 1) return;
-  scroller.scrollTop += delta;
+  if (height === before.height || before[edge] > scroller.getBoundingClientRect().top + 1) return;
+  scroller.scrollTop += frame.getBoundingClientRect().bottom - before.bottom;
 }
 
 const attachmentSettleTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
