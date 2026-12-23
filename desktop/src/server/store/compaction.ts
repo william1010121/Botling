@@ -190,11 +190,11 @@ function currentBotBody(body: Record<string, unknown>): Record<string, unknown> 
   return { ...body, bot: kept };
 }
 
-interface Pick { seq: number; kind: string; botId: string | null }
+interface CarryPick { seq: number; kind: string; botId: string | null }
 
 /** The latest state entries found up to the cut, oldest first: what eviction up to the cut would lose. */
-function carryPicks(latest: LatestState): Pick[] {
-  const picks: Pick[] = [];
+function carryPicks(latest: LatestState): CarryPick[] {
+  const picks: CarryPick[] = [];
   for (const [botId, seq] of latest.bots) picks.push({ seq, kind: "bot.updated", botId });
   if (latest.settings !== null) picks.push({ seq: latest.settings, kind: "settings.updated", botId: null });
   return picks.sort((x, y) => x.seq - y.seq);
@@ -206,7 +206,7 @@ function carryPicks(latest: LatestState): Pick[] {
  * arrived since is read in this same command, so an update that came in before it wins. Returns how many were written
  * and the head it read up to.
  */
-function carryLatestState(db: Db, stream: string, picks: Pick[], count: number, newer: LatestState, scanned: number): { carried: number; scanned: number } {
+function carryLatestState(db: Db, stream: string, picks: CarryPick[], count: number, newer: LatestState, scanned: number): { carried: number; scanned: number } {
   const head = readStream(db, stream)!.head;
   scanLatestState(db, stream, scanned + 1, head, newer);
   const items: AppendItem[] = [];
