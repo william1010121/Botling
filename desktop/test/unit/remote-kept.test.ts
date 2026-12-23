@@ -101,6 +101,8 @@ async function link(host: ReturnType<typeof server>, extra: Partial<DaemonLinkOp
   await until(() => port.state() === "live", { what: "live" });
   // The server's own stream answers: from here the list is told of its changes (`told`).
   await until(async () => { await port.listed(); const n = host.count("chat.snapshot"); await port.listed(); return host.count("chat.snapshot") === n; }, { what: "a kept list" });
+  // The connection's own notices go out together: past them, so a test sees only what it causes.
+  await until(() => notices.length > 0, { what: "the notice of the connection" });
   return { port, notices };
 }
 

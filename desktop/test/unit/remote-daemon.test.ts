@@ -729,7 +729,8 @@ describe("remote v1 on a real botlingd", () => {
       net.cut = () => socket.close();
       return { close: () => socket.close(), send: (frame) => { if (commandOfFrame(frame) === "req:chat.snapshot") net.asked++; socket.send(frame); } };
     };
-    const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial, token: () => daemon.token, outcomeWaitMs: 30_000 });
+    // Nothing kept: a notice's visibility check reads, which is what has to fail under it here.
+    const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial, token: () => daemon.token, outcomeWaitMs: 30_000, keptMs: 0 });
     closers.push(() => port.close());
     const devices = new DeviceStore(stateDir);
     const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(stateDir), daemon: port });
