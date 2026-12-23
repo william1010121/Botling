@@ -2,7 +2,7 @@
 // a 1 MB and a 7 MB PDF and a 30 MB video take on a fast and a slow network, what a message's way to the chat costs
 // meanwhile, and screenshots at 390×844 in both themes. Headless. Needs `npm run build`, Chrome and ffmpeg.
 //
-//   node web-remote/measure/files.mjs [shots,times] [folder]
+//   node web-remote/measure/files.mjs [shots,times,resume] [folder]
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -228,7 +228,44 @@ async function times(net, path, kind) {
   await context.close();
 }
 
+/** A preview closed halfway asks nothing more; a connection cut halfway goes on from where it was. */
+async function resume() {
+  proxy.set(NETS.fast);
+  const { context, page } = await phone();
+  await page.waitForSelector(".file-shot img", { timeout: 60_000 });
+  const asked = [];
+  const watch = (socket) => socket.on("framesent", ({ payload }) => {
+    const frame = JSON.parse(String(payload));
+    const call = frame.t === "d" ? JSON.parse(frame.d) : null;
+    if (call?.op === "file.read") asked.push({ offset: call.args.offset, length: call.args.length });
+  });
+  // Sockets opened from here on are watched: cut once, so the page's next connection is one of them.
+  page.on("websocket", watch);
+  proxy.cut();
+  await page.waitForSelector(".host-chip .dot.live, .chat-state .dot.live", { timeout: 30_000 }).catch(() => undefined);
+  await sleep(2_000);
+  proxy.set(NETS.slow);
+  const at = (percent) => page.waitForFunction((want) => Number(document.querySelector(".viewer-progress")?.getAttribute("aria-valuenow")) >= want, percent, { timeout: 120_000 });
+  await chip(page, "report-7mb").first().click();
+  await at(30);
+  await page.click(".viewer-close");
+  await sleep(1_500);
+  const atClose = asked.length;
+  await sleep(3_000);
+  console.log(`closed halfway: ${asked.length - atClose} requests in the 3 s after`);
+  asked.length = 0;
+  await chip(page, "report-7mb").first().click();
+  await at(30);
+  const before = asked.length;
+  proxy.cut();
+  await opened(page, "pdf");
+  const offsets = asked.map((call) => call.offset);
+  console.log(`cut at 30%: ${before} requests before, ${offsets.length - before} after; starts from 0: ${offsets.filter((offset) => offset === 0).length}, never backwards: ${offsets.every((offset, i) => !i || offset >= offsets[i - 1])}, shown: true`);
+  await context.close();
+}
+
 try {
+  if (want.has("resume")) { await resume(); }
   if (want.has("shots")) for (const theme of ["dark", "light"]) await screenshots(theme);
   if (want.has("times")) for (const net of ["fast", "slow"]) for (const [path, kind] of [[small, "pdf"], [big, "pdf"], [video, "video"]]) { await reply(linked); await times(net, path, kind); }
 } finally {

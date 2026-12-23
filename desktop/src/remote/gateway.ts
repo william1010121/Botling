@@ -336,7 +336,7 @@ export class RemoteGateway {
       }
       case "chat.send": case "chat.choose": case "chat.answer": case "turn.stop": return this.action(device, op, args);
       case "upload.begin": case "upload.chunk": return this.upload(device, op, args);
-      case "file.read": return this.fileReads?.read(device, args as unknown as FileReadArgs) ?? fail("forbidden", "file.read is not available remotely.");
+      case "file.read": return this.fileReads?.read(device, args as FileReadArgs) ?? fail("forbidden", "file.read is not available remotely.");
     }
   }
 

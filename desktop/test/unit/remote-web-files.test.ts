@@ -52,6 +52,10 @@ const give = (ask: Asked, size: number, over: Record<string, unknown> = {}) => {
 };
 const next = async (asked: Asked[], n: number) => { await until(() => asked.length > n, { what: `request ${n + 1}` }); return asked[n]!; };
 
+// jsdom's Blob has no arrayBuffer(); every browser the page targets has it.
+Blob.prototype.arrayBuffer ??= function (this: Blob) {
+  return new Promise<ArrayBuffer>((resolve) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result as ArrayBuffer); reader.readAsArrayBuffer(this); });
+};
 afterEach(() => { document.body.replaceChildren(); localStorage.clear(); vi.unstubAllGlobals(); });
 
 describe("remote v1 page: linked files", () => {

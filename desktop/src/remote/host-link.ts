@@ -426,7 +426,8 @@ export class HostLink {
     this.features = features;
     for (const [peer, known] of this.peers) {
       const device = known.kind === "device" ? this.options.devices.current(known.deviceId) : null;
-      if (device) this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt, features, ...this.files() });
+      if (device) this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt,
+        features, ...this.files() });
     }
   }
 

@@ -50,7 +50,8 @@ const Hash = z.string().regex(/^[A-Za-z0-9_-]{12}$/);
 /** A chart's id (html_render): 64 lowercase hex digits. */
 const RenderId = z.string().regex(HTML_RENDER_ID);
 
-export const REMOTE_OPS = ["host.info", "bots.list", "chat.read", "render.get", "chat.send", "chat.choose", "chat.answer", "turn.stop", "receipt", "upload.begin", "upload.chunk", "file.read"] as const;
+export const REMOTE_OPS = ["host.info", "bots.list", "chat.read", "render.get", "chat.send", "chat.choose", "chat.answer", "turn.stop", "receipt", "upload.begin", "upload.chunk",
+  "file.read"] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
 export const OpArgs = {

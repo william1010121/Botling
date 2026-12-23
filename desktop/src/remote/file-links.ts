@@ -42,7 +42,10 @@ export function destination(text: string, at: number): { url: string; end: numbe
 export const isFileLink = (url: string): boolean => /^file:/i.test(url) || (url.startsWith("/") && !url.startsWith("//"));
 
 export type FileKind = "pdf" | "image" | "video" | "file";
-const KINDS: Record<string, FileKind> = { pdf: "pdf", png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", mp4: "video", m4v: "video", mov: "video", webm: "video", svg: "file", heic: "file" };
+const KINDS: Record<string, FileKind> = {
+  pdf: "pdf", png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image",
+  mp4: "video", m4v: "video", mov: "video", webm: "video", svg: "file", heic: "file",
+};
 
 /** The kind a file's name says (`file`: download only, never shown); null: not one a device may read. */
 export function fileKind(name: string): FileKind | null {
