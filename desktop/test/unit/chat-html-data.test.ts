@@ -1,6 +1,6 @@
 // Data files of html_preview / html_render, the 2 MiB document and its transfer in parts.
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { JSDOM } from "jsdom";
@@ -165,7 +165,7 @@ it("gives a document that fits a frame whole, a longer one only by parts, each w
     for (const [i, answer] of parts.entries()) {
       // The server's answer frame is 256 KiB.
       expect(Buffer.byteLength(JSON.stringify({ t: "res", id: "x".repeat(64), ok: true, result: answer }))).toBeLessThan(256 * 1024 - 4096);
-      expect(editorMessageAllowed("down", { botling: "htmlRender", id: "a-1", ...answer }), `part ${i}`).toBe(true);
+      expect(editorMessageAllowed("down", { botling: "htmlRender", id: randomUUID(), ...answer }), `part ${i}`).toBe(true);
     }
     expect(htmlRenderAnswer(html, first.split!.parts).html).toBeNull();
   }
