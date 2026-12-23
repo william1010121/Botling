@@ -69,6 +69,8 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
       "tabs.list": "read", "tabs.bind": "manage",
       // 2026-12-10: the narrow bot-switch reads and the inline chart read (reads, like chat.snapshot).
       "chat.open": "read", "chat.meta": "read", "chat.htmlRender": "read",
+      // 2026-12-24: a chat card's data file, a read like chat.htmlRender.
+      "chat.htmlData": "read",
       // 2026-12-15: 「這張不好」 sends the user's redraw request into that chat, a `reply` like chat.send (decision pinned below).
       "chat.badChart": "reply",
       // 2026-12-15: design P's peer commands (R01), asked only on a peer link.
