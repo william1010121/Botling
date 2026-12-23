@@ -158,7 +158,7 @@ export interface RemoteWorker {
 export interface RemoteBot {
   id: string; name: string; role: "main" | "manager" | "bot"; avatar: string; parent: string | null;
   phase: string; working: boolean; unread: number; problem: string | null; job: string | null;
-  /** Tool approvals waiting on it. */
+  /** Tool approvals waiting on it, those of its chat that never expire included (not earlier ones). */
   approvals: number;
   /**
    * Those a device may answer (`here` of them): the oldest one's line, tool and one line of what it would run. Absent:
@@ -223,6 +223,8 @@ export interface RemoteLine {
   approval?: RemoteApproval; closed?: string;
   /** An open tool approval too long to show whole: answered on the computer. */
   approvalCut?: true;
+  /** An open approval that never expires (auto mode's blocked call): an earlier one is counted as earlier questions are. */
+  lasts?: true;
   /** What went with the line: names only, no paths and no way to read them. */
   attachments?: Array<{ name: string; kind: "image" | "video" | "file" }>;
   /** Charts the bot drew for this line (html_render): placed at their `<render id="…"/>` line in `text`, else above it. */

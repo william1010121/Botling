@@ -2539,4 +2539,30 @@ describe("remote v1 page: tool approvals", () => {
     expect(root.querySelector("[data-line='a1']")!.classList.contains("flash")).toBe(true);
     expect(root.querySelector(".chat-foot")).toBeNull();
   });
+
+  it("counts open approval cards on the head's pill and steps through them; a blocked call's earlier one is not counted", async () => {
+    const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const user = { id: "u1", role: "user", text: "leave the first", time: at(20), state: "done", cut: false };
+    const lines = [
+      // Blocked long ago, written past since: earlier. The one that expires is waited on whatever came after it.
+      { ...card, id: "old", time: at(30), lasts: true },
+      { ...card, id: "live", time: at(25) },
+      user,
+      { ...card, id: "new", time: at(10), lasts: true },
+      { ...card, id: "long", time: at(5), approval: undefined, approvalCut: true },
+    ];
+    // The host's count: the one that expires, the new one, the too long one.
+    const { app, root } = mount(new MemoryKeyValue(), { auto: answers(lines, { approvals: 3 }) });
+    await flush();
+    app.openChat("B1");
+    await flush();
+    const pill = () => root.querySelector<HTMLButtonElement>(".top .pill.wait")!;
+    expect(pill().textContent).toBe("3");
+    const seen: unknown[] = [];
+    for (let i = 0; i < 3; i++) { pill().click(); seen.push(root.querySelector<HTMLElement>(".line.flash")?.dataset.line); }
+    expect(seen).toEqual(["live", "new", "long"]);
+    // All three are cards in the chat: nothing more is said under it.
+    expect(root.querySelector(".chat-foot")).toBeNull();
+    expect(root.querySelectorAll("[data-line='old'] .approval-btn")).toHaveLength(3);
+  });
 });

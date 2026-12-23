@@ -18,7 +18,7 @@ import { FakeDaemon, fakeBot, line } from "../remote-fakes";
 const choice = (label: string, action: ChoiceView["action"], detail: string | null = null): ChoiceView => ({ label, detail, recommended: action === "allowOnce", action });
 const BUTTONS = [choice("Allow once", "allowOnce"), choice("Always allow this command", "alwaysAllow", "For alpha, from now on"), choice("Don't allow", "deny")];
 const card = (id: string, text = permissionText("Bash", "rm -rf build"), over: Partial<MessageView> = {}): MessageView =>
-  line(id, text, { choices: BUTTONS, chosen: null, approval: { tool: "Bash", expires: null }, ...over });
+  line(id, text, { choices: BUTTONS, chosen: null, approval: { tool: "Bash", expires: "2099-01-01T00:00:00.000Z" }, ...over });
 
 function setup(scope: DeviceScope = { bots: "*", project: null }, lines: MessageView[] = [card("a1")]) {
   const dir = mkdtempSync(join(tmpdir(), "remote-ap-"));
@@ -95,6 +95,78 @@ describe("remote v1: what a tool approval card shows", () => {
     expect(Buffer.byteLength(JSON.stringify(chat))).toBeLessThanOrEqual(MAX_D_BYTES);
     expect(chat.lines.find((l) => l.id === "old")!.approval).toBeTruthy();
     expect(chat.lines.at(-1)).toMatchObject({ id: "new", answerable: true });
+  });
+});
+
+describe("remote v1: a blocked call's card on the bot list (it never expires; the app does not count it)", () => {
+  const NOW = Date.parse("2026-12-23T12:00:00.000Z");
+  const at = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+  const blocked = (id: string, over: Partial<MessageView> = {}) =>
+    card(id, permissionText("Bash", "rm -rf build"), { time: at(5), approval: { tool: "Bash", expires: null }, ...over });
+  const day = 24 * 60;
+  function list(lines: MessageView[], over: Parameters<typeof fakeBot>[2] = {}) {
+    const s = setup(undefined, lines);
+    s.daemon.bots_ = [fakeBot("B1", "alpha", { lastActivity: at(5), ...over })];
+    const clock = { now: NOW };
+    const gateway = new RemoteGateway({ hostId: "H1", hostName: "Mac", devices: s.devices, journal: s.journal, daemon: s.daemon, now: () => clock.now });
+    const read = async () => ok<{ bots: RemoteBot[] }>(await gateway.call(s.device.id, "bots.list", {})).bots[0]!;
+    return { ...s, gateway, clock, read };
+  }
+
+  it("counts it and says what it wants to run, and drops it on the next list once answered on the computer", async () => {
+    const s = list([blocked("d1")]);
+    expect(await s.read()).toMatchObject({ approvals: 1, ask: { here: 1, messageId: "d1", tool: "Bash", text: "rm -rf build" } });
+    expect(await shown(s, "d1")).toMatchObject({ lasts: true, answerable: true });
+    // Answered there: the chat has nothing newer, and it is read again all the same.
+    s.daemon.chats.set("B1", [blocked("d1", { chosen: 0 })]);
+    const after = await s.read();
+    expect(after.approvals).toBe(0);
+    expect(after.ask).toBeUndefined();
+  });
+
+  it("counts nothing for one the user wrote after, one older than 7 days, or one a restart closed", async () => {
+    for (const lines of [
+      [blocked("d1"), line("u1", "leave it", { role: "user", time: at(1) })],
+      [blocked("d1", { time: at(8 * day) }), line("r1", "done", { time: at(5) })],
+      [blocked("d1", { answer: "No longer needed" })],
+    ]) {
+      const bot = await list(lines).read();
+      expect(bot.approvals).toBe(0);
+      expect(bot.ask).toBeUndefined();
+    }
+  });
+
+  it("counts each card once when the bot also has one the app counts, and a too long one without a row line", async () => {
+    const live = card("a1", permissionText("Bash", "ls"), { time: at(5) });
+    expect(await list([live, blocked("d1")], { approvals: 1 }).read()).toMatchObject({ approvals: 2, ask: { here: 2, messageId: "a1" } });
+    const long = await list([blocked("d1", { text: permissionText("Bash", "x".repeat(APPROVAL_MAX_CHARS)) })]).read();
+    expect(long.approvals).toBe(1);
+    expect(long.ask).toBeUndefined();
+  });
+
+  it("reads a chat again only for newer activity, a working bot's not within 10 s, and none quiet for 7 days", async () => {
+    const s = list([line("r1", "working", { time: at(5) })], { working: true });
+    await s.read();
+    await s.read();
+    expect(s.daemon.peeks).toEqual(["B1"]);
+    s.daemon.chats.set("B1", [blocked("d1")]);
+    s.daemon.bots_ = [fakeBot("B1", "alpha", { working: true, lastActivity: at(4) })];
+    expect((await s.read()).approvals).toBe(0);
+    s.clock.now += 10_000;
+    expect((await s.read()).approvals).toBe(1);
+    expect(s.daemon.peeks).toEqual(["B1", "B1"]);
+    const quiet = list([blocked("d1", { time: at(9 * day) })], { lastActivity: at(9 * day) });
+    expect((await quiet.read()).approvals).toBe(0);
+    expect(quiet.daemon.peeks).toEqual([]);
+  });
+
+  it("reads at most twelve such chats a list, the rest on later ones", async () => {
+    const s = list([blocked("d1")]);
+    s.daemon.bots_ = Array.from({ length: 15 }, (_, i) => fakeBot(`B${i}`, `bot${i}`, { lastActivity: at(5) }));
+    await s.read();
+    expect(s.daemon.peeks).toHaveLength(12);
+    await s.read();
+    expect(new Set(s.daemon.peeks).size).toBe(15);
   });
 });
 

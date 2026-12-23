@@ -1340,7 +1340,8 @@ export class RemoteApp {
     const earlier = this.earlierLines(host);
     const listed = new Set(this.fresh(host).filter((item) => item.botId === chat.botId).map((item) => item.messageId));
     return this.chatLines(chat, host).filter((line) => !earlier.has(line.id) && !this.sent.has(this.lineKey(line.id))
-      && ((line.answerable === true && !!(line.choices || line.questions)) || (line.elsewhere === true && !line.approval && listed.has(line.id)))).map((line) => line.id);
+      && ((line.answerable === true && !!(line.choices || line.questions || line.approval)) || line.approvalCut === true
+        || (line.elsewhere === true && !line.approval && listed.has(line.id)))).map((line) => line.id);
   }
 
   private nextQuestion(host: HostState): void {
@@ -2142,7 +2143,8 @@ export class RemoteApp {
     const said = new Set((chat?.lines ?? []).filter((line) => line.elsewhere).map((line) => line.id));
     const away = host.waiting.filter((item) => item.botId === this.botId && !(item.answerable && item.messageId !== null) && !(item.messageId !== null && said.has(item.messageId)));
     // Those whose cards are in the chat are not said again below it.
-    const carded = (chat?.lines ?? []).filter((line) => (line.approval && line.answerable) || line.approvalCut).length;
+    const earlier = this.earlierLines(host);
+    const carded = (chat?.lines ?? []).filter((line) => ((line.approval && line.answerable) || line.approvalCut) && !earlier.has(line.id)).length;
     const approvals = Math.max(0, (bot?.approvals ?? 0) - carded);
     const problem = bot?.problem ?? null;
     const done = bot && !runningOf(bot).length ? bot.workers : [];
@@ -2233,6 +2235,8 @@ export class RemoteApp {
     const lastUser = lines.map((line) => line.role).lastIndexOf("user");
     return new Set(lines.filter((line, at) => {
       const item = listed.get(line.id);
+      // An approval that expires is waited on until it does; only one that never does grows old.
+      if ((line.approval || line.approvalCut) && !line.lasts) return false;
       return item ? isEarlier(item, now) : at < lastUser || now - Date.parse(line.time) > EARLIER_MS;
     }).map((line) => line.id));
   }

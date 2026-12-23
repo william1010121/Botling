@@ -136,6 +136,11 @@ const LAST_KEPT = 500;
 const LAST_CHARS = 80;
 /** A bot a chunk was checked for is not read from botlingd again for this long (the device is checked every time). */
 const CHUNK_SCOPE_MS = 10_000;
+/**
+ * A bot's chat as last read for approval cards: the chat time it was read at, when, the read's turn, how many open cards
+ * that never expire still count (the app's own count of a bot's approvals leaves them out) and what the row says.
+ */
+type Cards = { seen: string; at: number; turn: number; lasting: number; ask?: NonNullable<RemoteBot["ask"]> };
 /** What a waiting question's line adds to it: the question and its options, or that it is answered on the computer. */
 type Asked = { question: string; choices?: RemoteChoice[]; questions?: RemoteQuestion[]; answerable: boolean };
 
@@ -177,6 +182,9 @@ export class RemoteGateway {
   private look: DaemonLook | null = null;
   /** Running workers' last steps read so far, by `<botId>/<workerId>`, with when; only running ones kept. */
   private readonly steps = new Map<string, { at: number; step: string | null }>();
+  /** Bots read for approval cards, by bot (`readApprovals`). */
+  private readonly cards = new Map<string, Cards>();
+  private cardReads = 0;
   /** Idle bots' last sentences, by bot, with the chat time they were read at. */
   private readonly said = new Map<string, { at: string; text: string | null }>();
   /** Bots read for a chunk's scope check, by device and bot. */
@@ -376,8 +384,8 @@ export class RemoteGateway {
       bots: bots.map((bot) => {
         const view = remoteBot(bot, waiting.doing[bot.id] ?? null, look, steps);
         const last = said.get(bot.id);
-        const ask = approvals.get(bot.id);
-        return { ...view, ...(last ? { last } : {}), ...(ask ? { ask } : {}) };
+        const cards = approvals.get(bot.id);
+        return { ...view, approvals: view.approvals + (cards?.lasting ?? 0), ...(last ? { last } : {}), ...(cards?.ask ? { ask: cards.ask } : {}) };
       }),
       waiting: items.map((item): RemoteWaiting => {
         const base = { botId: item.botId, messageId: item.messageId, text: item.text.slice(0, 400), at: item.at ?? null, ...(this.repliedTo(item) ? { replied: true as const } : {}) };
@@ -397,24 +405,52 @@ export class RemoteGateway {
   }
 
   /**
-   * The approval cards a device may answer, per bot with approvals waiting (at most `APPROVAL_READS` bots a list): how
-   * many, and the oldest. Read each time, so an answered one is gone from the next list. A failed read is none.
+   * The open approval cards per bot: the oldest a device may answer (and how many), and how many never expire (auto
+   * mode's blocked call: the app's `approvals` count leaves those out). One of those is counted as a question is: not
+   * once the user wrote in that chat after it, or after 7 days. No chat is followed. Read, at most `APPROVAL_READS` of
+   * each kind a list: a bot with approvals waiting, every list; else one whose chat has something newer than the last
+   * read (at most once per `WROTE_TTL_MS` while it works) or had a card open, so an answered one is gone from the next
+   * list. A chat quiet for 7 days holds no card that counts and is not read. A failed read is none.
    */
-  private async readApprovals(bots: BotView[]): Promise<Map<string, NonNullable<RemoteBot["ask"]>>> {
-    const out = new Map<string, NonNullable<RemoteBot["ask"]>>();
-    await Promise.all(bots.filter((bot) => bot.approvals > 0).slice(0, APPROVAL_READS).map(async (bot) => {
+  private async readApprovals(bots: BotView[]): Promise<Map<string, Cards>> {
+    const now = (this.options.now ?? Date.now)();
+    const recent = bots.filter((bot) => bot.approvals > 0 || (!!bot.lastActivity && now - Date.parse(bot.lastActivity) <= EARLIER_MS));
+    const ids = new Set(recent.map((bot) => bot.id));
+    for (const id of [...this.cards.keys()]) if (!ids.has(id)) this.cards.delete(id);
+    const open = (bot: BotView) => { const read = this.cards.get(bot.id); return !!read && (read.lasting > 0 || !!read.ask); };
+    const live = recent.filter((bot) => bot.approvals > 0);
+    for (const bot of live.slice(APPROVAL_READS)) this.cards.delete(bot.id);
+    const others = recent.filter((bot) => {
+      if (bot.approvals > 0) return false;
+      const read = this.cards.get(bot.id);
+      return !read || open(bot) || (read.seen !== bot.lastActivity && (!bot.working || now - read.at >= WROTE_TTL_MS));
+    }).sort((a, b) => Number(open(b)) - Number(open(a)) || (this.cards.get(a.id)?.turn ?? 0) - (this.cards.get(b.id)?.turn ?? 0)
+      || (b.lastActivity ?? "").localeCompare(a.lastActivity ?? ""));
+    await Promise.all([...live.slice(0, APPROVAL_READS), ...others.slice(0, APPROVAL_READS)].map(async (bot) => {
       try {
-        const open = (await this.options.daemon.lines(bot.id)).flatMap((line) => {
-          const card = approvalOpen(line) ? approvalCard(line) : null;
+        const lines = await this.options.daemon.lines(bot.id);
+        const userAt = userWroteAt(lines);
+        const counted = lines.filter((line) => {
+          if (!approvalOpen(line)) return false;
+          if (line.approval!.expires !== null) return true;
+          const at = Date.parse(line.time);
+          return !((userAt !== null && userAt > at) || now - at > EARLIER_MS);
+        });
+        const answerable = counted.flatMap((line) => {
+          const card = approvalCard(line);
           return card ? [{ line, card }] : [];
         });
-        const first = open[0];
-        if (first) out.set(bot.id, { here: open.length, messageId: first.line.id, tool: first.card.tool.slice(0, ASK_CHARS), text: oneLine(first.card.command).slice(0, ASK_CHARS) });
+        const first = answerable[0];
+        this.cards.set(bot.id, {
+          seen: bot.lastActivity ?? "", at: now, turn: ++this.cardReads, lasting: counted.filter((line) => line.approval!.expires === null).length,
+          ...(first ? { ask: { here: answerable.length, messageId: first.line.id, tool: first.card.tool.slice(0, ASK_CHARS), text: oneLine(first.card.command).slice(0, ASK_CHARS) } } : {}),
+        });
       } catch (error) {
+        this.cards.delete(bot.id);
         this.options.log?.(`remote: reading ${bot.id.slice(0, 80)}'s approvals failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     }));
-    return out;
+    return this.cards;
   }
 
   /**
@@ -877,6 +913,7 @@ function remoteLine(message: MessageView): RemoteLine {
       line.chosen = message.chosen ?? null;
       if (message.answer) line.closed = message.answer.slice(0, LABEL_CHARS);
     } else if (approvalOpen(message)) line.approvalCut = true;
+    if (message.approval.expires === null && approvalOpen(message)) line.lasts = true;
   }
   if (message.attachments?.length) line.attachments = message.attachments.slice(0, 8).map((file) => ({ name: file.name.slice(0, 200), kind: file.kind }));
   const renders = remoteRenders(message);
