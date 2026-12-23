@@ -48,7 +48,7 @@ import { grantAllows, pluginCommandNeedsGrant } from "./grant-check";
 import { cmdHash } from "./hash";
 import { keepResult } from "./kept-results";
 import { evictLegacyReservations, insertLegacyReservation, legacyReservation, legacyReservationsFull, oldestLegacyReservations, LEGACY_OUTCOME_UNKNOWN } from "./legacy-reservations";
-import { addCancel, findReceipt, isCancelled, readNext, removeCancel, writeNext, writeReceipt, writeSkip, type QueueRef } from "./tables";
+import { addCancel, findReceipt, isCancelled, readAckedFloor, readNext, removeCancel, writeAckedFloor, writeNext, writeReceipt, writeSkip, type QueueRef } from "./tables";
 import { SlotRefusal, type ApplyFn, type Audit, type Authorize, type BasisReader, type SlotLog } from "./types";
 
 export type CmdResultMessage = MessageOf<"cmd.result">;
@@ -72,6 +72,8 @@ export function requiredSlotScope(options: { scope?: unknown } | undefined, who:
 
 /** Held-ahead slots kept per (origin, originEpoch, target) (§11.3, §20). */
 export const HELD_LIMIT = 64;
+/** Refusal detail for a slot below ackedFloor whose receipt was already pruned (not slot conflict, so never re-run). */
+export const PRUNED_SLOT_DETAIL = "The slot was already acknowledged and its receipt was pruned.";
 const DETAIL_LIMIT = 2_000;
 
 /** One command copy as the owner checks it. `scope` is the one the accepting server stated (§11.1). */
@@ -92,6 +94,7 @@ export interface SlotInput {
 export type Admission =
   | { kind: "retry"; inc: LogId }
   | { kind: "duplicate"; outcome: Outcome; seq: number | null; skip: Skip | null }
+  | { kind: "pruned"; skip: Skip | null }
   | { kind: "conflict"; skip: Skip | null }
   | { kind: "hold"; skip: Skip | null }
   | { kind: "ready"; cancelled: boolean; reserved: boolean; skip: Skip | null };
@@ -180,6 +183,7 @@ export function admit(tx: Db, log: SlotLog, input: SlotInput, begunHash?: string
   if (n < effective) {
     const receipt = findReceipt(tx, input.slot);
     if (receipt && (receipt.skipped || receipt.cmdHash === input.hash)) return { kind: "duplicate", outcome: receipt.outcome, seq: receipt.seq, skip };
+    if (!receipt && n < readAckedFloor(tx, queueOf(input.slot))) return { kind: "pruned", skip };
     return { kind: "conflict", skip };
   }
   if (n > effective) return { kind: "hold", skip };
@@ -394,6 +398,9 @@ export class SlotEngine {
         if (slot.n < readNext(tx, queueOf(slot))) {
           const receipt = findReceipt(tx, slot);
           if (receipt) return { status: "too late", message: this.result(tx, slot, receipt.outcome, receipt.seq) };
+          if (slot.n < readAckedFloor(tx, queueOf(slot))) {
+            return { status: "too late", message: this.result(tx, slot, { kind: "refused", reason: "invalid", detail: PRUNED_SLOT_DETAIL }, null) };
+          }
           // Below next with no receipt cannot happen (every slot below next has one, or a skip row covers it).
           throw new Error("slots: a slot below next has no receipt");
         }
@@ -429,7 +436,10 @@ export class SlotEngine {
     const next = admission.skip ? this.skipSlots(tx, queue, admission.skip) : readNext(tx, queue);
     switch (admission.kind) {
       case "duplicate":
+        if (input.floor > 1) writeAckedFloor(tx, queue, Math.min(input.floor, next));
         return { kind: "result", message: this.result(tx, input.slot, admission.outcome, admission.seq), fresh: false, next };
+      case "pruned":
+        return { kind: "result", message: this.result(tx, input.slot, { kind: "refused", reason: "invalid", detail: PRUNED_SLOT_DETAIL }, null), fresh: false, next };
       case "conflict":
         this.options.audit?.(tx, { kind: "slot conflict", slot: input.slot });
         return { kind: "result", message: this.result(tx, input.slot, { kind: "refused", reason: "slot conflict" }, null), fresh: false, next };
@@ -438,6 +448,8 @@ export class SlotEngine {
       case "ready": {
         const { outcome, seq } = admission.cancelled ? this.appendCancelled(tx, input) : this.decide(tx, input, targetRefusal);
         const next = this.recordOutcome(tx, input.slot, input.hash, outcome, seq);
+        const authDenied = outcome.kind === "refused" && (outcome.reason === "scope" || outcome.reason === "origin" || outcome.reason === "grant");
+        if (!authDenied && input.floor > 1 && (!admission.cancelled || this.denies(tx, input) === null)) writeAckedFloor(tx, queue, Math.min(input.floor, next));
         return { kind: "result", message: this.result(tx, input.slot, outcome, seq), fresh: true, next };
       }
     }

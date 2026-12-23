@@ -41,7 +41,7 @@ export interface CommandContext {
 /** A command must be synchronous: it runs inside the transaction and its effects are what commits. */
 export type Command<T> = (db: Db, context: CommandContext) => T;
 
-export type WriterLabel = "prune:scan" | "prune:evict" | "prune:vacuum" | "botstore:save" | "tap";
+export type WriterLabel = "prune:scan" | "prune:evict" | "prune:receipts" | "prune:vacuum" | "botstore:save" | "tap";
 
 export interface BatchInfo {
   batch: number;

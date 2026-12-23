@@ -17,6 +17,8 @@ export interface LinkPort {
   readonly status: ConnModel;
   /** The server's id from `welcome`. */
   readonly server: string | null;
+  /** `welcome.views` of the attached session (optional in test fakes). */
+  readonly views?: Readonly<Record<string, unknown>> | null;
   on(listener: (event: FeLinkEvent) => void): () => void;
   subscribe(stream: StreamId): void;
   unsubscribe(stream: StreamId): void;

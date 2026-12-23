@@ -3,5 +3,5 @@
 import type { BotlingApi } from "../../../../Web/host/src/api";
 
 export function activate(api: BotlingApi) {
-  api.ui.expose("deps", () => api.plugins.deps());
+  api.ui.expose("deps", () => api.plugins.deps(), { readOnly: true });
 }

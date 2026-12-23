@@ -58,6 +58,8 @@ export type { AdapterAnswer, LinkPort, RendererAdapterOptions } from "./adapter-
 export const RequestViaSchema = z.strictObject({ plugin: PluginName });
 
 const WINDOW_CLOSING = "The window is closing.";
+/** How long a refused `req` keeps a plugin method on `cmd` before the `req` is tried again. */
+const PLUGIN_CMD_MODE_MS = 10_000;
 const closingAnswer = (): AdapterAnswer => ({ ok: false, error: { code: "core_unavailable", message: WINDOW_CLOSING } });
 /** `plugins.*` commands that can change `plugins.web`; runtime plugin calls (`plugins.call`, etc.) do not. */
 const PLUGINS_WEB_MUTATING: ReadonlySet<Command["type"]> = new Set([
@@ -94,6 +96,8 @@ export class RendererAdapter {
   private pluginsWebBase: { server: string | null; stamp: string; raw: unknown } | null = null;
   /** M7-09b: the row key (code hash and bundle reference) each plugin's web part was last answered from, to tell a row that moved. */
   private readonly webKeys = new Map<string, string>();
+  /** `plugins.call` methods whose `req` the server refused lately: sent as `cmd` until this time (clock ms). */
+  private readonly pluginCmdUntil = new Map<string, number>();
 
   constructor(private readonly options: RendererAdapterOptions) {
     this.entries = new AdapterEntries(options, {
@@ -163,6 +167,9 @@ export class RendererAdapter {
         if (cmd.type === "chat.snapshot" || cmd.type === "chat.history" || READ_COMMANDS.has(cmd.type)) {
           return { ok: false, error: { code: "forbidden", message: "not sent: this command cannot carry plugin attribution" } };
         }
+        if (cmd.type === "plugins.call" && validVia.plugin === cmd.name && this.canUsePluginReadReq() && this.resolveVia(validVia) !== null) {
+          return await this.pluginCall(cmd, validVia);
+        }
         return await this.command(cmd, validVia);
       }
       if (cmd.type === "chat.snapshot") return { ok: true, result: await this.snapshot(cmd.botId, cmd.haveComponents, cmd.switchTrace) };
@@ -170,6 +177,7 @@ export class RendererAdapter {
       if (cmd.type === "chat.shown" && cmd.botId) this.show(cmd.botId);
       // F1 (M6-06): plugin secrets never enter the durable outbox (fe-link.sqlite); send as a non-persisted req.
       if (cmd.type === "plugins.secret") return await this.read(cmd);
+      if (cmd.type === "plugins.call" && this.canUsePluginReadReq()) return await this.pluginCall(cmd);
       if (READ_COMMANDS.has(cmd.type)) return await this.read(cmd);
       return await this.command(cmd);
     } catch (error) {
@@ -213,9 +221,39 @@ export class RendererAdapter {
     return { ok: true, result };
   }
 
+  private canUsePluginReadReq(): boolean {
+    return this.options.link.views?.pluginReadReq === 1;
+  }
+
+  /** Remembers that a `req` for `key` was refused, for PLUGIN_CMD_MODE_MS only: a host still loading refuses every method. */
+  private rememberPluginCmd(key: string): void {
+    if (this.pluginCmdUntil.size >= 500 && !this.pluginCmdUntil.has(key)) {
+      const oldest = this.pluginCmdUntil.keys().next().value;
+      if (oldest !== undefined) this.pluginCmdUntil.delete(oldest);
+    }
+    this.pluginCmdUntil.set(key, this.options.clock.now() + PLUGIN_CMD_MODE_MS);
+  }
+
+  /** Sends declared read-only `plugins.call` methods as non-persisted `req`s, falling back to a slot `cmd` for writes. */
+  private async pluginCall(cmd: Extract<Command, { type: "plugins.call" }>, via?: RequestVia): Promise<AdapterAnswer> {
+    const key = `${cmd.name}\u0000${cmd.method}`;
+    if (!this.attached() || (this.pluginCmdUntil.get(key) ?? 0) > this.options.clock.now()) return await this.command(cmd, via);
+    try {
+      return await this.read(cmd);
+    } catch (error) {
+      const wire = (error as { wire?: WireError }).wire;
+      if (wire?.code === "bad_request" && wire.message.includes("send it as a cmd")) {
+        this.rememberPluginCmd(key);
+        return await this.command(cmd, via);
+      }
+      throw error;
+    }
+  }
+
   private invalidatePluginsWeb(): void {
     this.pluginsWeb = null;
     this.pluginsWebGen += 1;
+    this.pluginCmdUntil.clear();
   }
 
   private pluginsWebAnswer(): Promise<unknown> {

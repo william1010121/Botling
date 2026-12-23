@@ -84,13 +84,13 @@ export function activate(api: BotlingApi): void {
     if (!text(botId)) return null;
     await book.publish(botId);
     return null;
-  });
+  }, { readOnly: true });
   /** The core asks whose a pin is (a link a pin's card opens, a problem report from its menu). */
   api.ui.expose("pin.owner", async (params) => {
     const { botId, id, name, strict } = (params ?? {}) as { botId?: unknown; id?: unknown; name?: unknown; strict?: unknown };
     if (!text(botId)) return null;
     return book.owner(botId, text(id) ? id : undefined, text(name) ? name : null, strict === true, book.published());
-  });
+  }, { readOnly: true });
 
   // The chat page is told again when something a pin shows changed.
   const pending = new Map<string, ReturnType<typeof setTimeout>>();

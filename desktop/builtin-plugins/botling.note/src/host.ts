@@ -23,7 +23,7 @@ export function activate(api: BotlingApi) {
     if (typeof api.notes?.[name] !== "function") throw new Error(`unavailable: notes.${name}`);
     return (api.notes[name] as (...args: never[]) => unknown).bind(api.notes) as Notes[K];
   };
-  const expose = (method: string, fn: (params: Params) => unknown) => api.ui.expose(method, (params) => fn(paramsOf(params)));
+  const expose = (method: string, fn: (params: Params) => unknown, opts?: { readOnly?: boolean }) => api.ui.expose(method, (params) => fn(paramsOf(params)), opts);
   const drafts = draftKeeper(api);
   api.subscriptions.push(
     () => drafts.dispose(),
@@ -32,8 +32,11 @@ export function activate(api: BotlingApi) {
       const draft = params.initial ? await drafts.open(botId, edOf(params)) : null;
       const note = await api.notes.read(botId);
       if (draft && draft.text === note.text) drafts.discard(botId);
+      if (!params.initial && typeof params.sinceMtime === "number" && note.mtime === params.sinceMtime) {
+        return { unchanged: true, mtime: note.mtime };
+      }
       return { text: note.text, mtime: note.mtime, ...(draft && draft.text !== note.text ? { draft } : {}) };
-    }),
+    }, { readOnly: true }),
     expose("write", (params) => drafts.write(botOf(params), String(params.text ?? ""), base(params).base, edOf(params))),
     expose("draft", (params) => {
       if (typeof params.text !== "string" || typeof params.base !== "number") throw new Error("Not a draft.");
@@ -42,7 +45,7 @@ export function activate(api: BotlingApi) {
     }),
     expose("discard", (params) => drafts.discard(botOf(params))),
     expose("importAsset", (params) => need("importAsset")(botOf(params), { data: String(params.data ?? ""), name: String(params.name ?? "image.png") })),
-    expose("assetUrls", (params) => need("assetUrls")(botOf(params), Array.isArray(params.refs) ? params.refs.map(String) : [])),
+    expose("assetUrls", (params) => need("assetUrls")(botOf(params), Array.isArray(params.refs) ? params.refs.map(String) : []), { readOnly: true }),
     expose("localizeImages", (params) => need("localizeImages")(botOf(params), base(params))),
     // Where the reader was in a note: the route shown at each branch ({ fork key: route name }; a nested branch's key holds
     // its parent route, so every route keeps its own sub-routes) and the line / scroll. Kept per bot in the plugin's
@@ -50,7 +53,7 @@ export function activate(api: BotlingApi) {
     expose("viewGet", (params) => {
       const view = typeof api.storage?.get === "function" ? api.storage.get(`view:${botOf(params)}`) : null;
       return view && typeof view === "object" ? view : null;
-    }),
+    }, { readOnly: true }),
     expose("viewSet", (params) => {
       const id = botOf(params);
       if (typeof api.storage?.set !== "function") throw new Error("unavailable: storage");
@@ -76,28 +79,28 @@ export function activate(api: BotlingApi) {
       const [parsed, states] = await Promise.all([need("parse")(text), need("cards")(botId, { text })]);
       const byKey = new Map((states ?? []).map((state) => [state.key, state]));
       return (parsed?.cards ?? []).map((card) => ({ ...(byKey.get(card.key) ?? {}), key: card.key, name: card.name, line: card.line, endLine: card.endLine, refresh: card.refresh }));
-    }),
+    }, { readOnly: true }),
     expose("runCard", (params) => {
       const opts = { ...(params.force ? { force: true } : {}), ...(typeof params.text === "string" ? { text: params.text } : {}) };
       return need("runCard")(botOf(params), String(params.key ?? ""), opts);
     }),
-    expose("components", (params) => need("components")(botOf(params))),
+    expose("components", (params) => need("components")(botOf(params)), { readOnly: true }),
     // The bots of the left column (`bots.list`: no child chats), for the @Name chips that open a bot's chat: { id, name }, the name one clean line.
     expose("bots", async () => (await api.bots.list())
       .map((bot) => ({ id: String(bot.id ?? "").slice(0, 200), name: String(bot.name ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 200) }))
-      .filter((bot) => bot.id && bot.name)),
+      .filter((bot) => bot.id && bot.name), { readOnly: true }),
     // How the app cuts a text into cells and branches (notes.parse `cells` / `branches`); null from an app whose parse has
     // none: the editor then follows its own bundled copy of the rules (desktop/src/core/note-cells.ts, the same file).
     expose("parse", async (params) => {
       const parsed = await need("parse")(String(params.text ?? "")) as { cells?: unknown; branches?: unknown } | null;
       return parsed && Array.isArray(parsed.cells) ? { cells: parsed.cells, branches: Array.isArray(parsed.branches) ? parsed.branches : null } : null;
-    }),
+    }, { readOnly: true }),
     // The ids note.db gives the cells and forks of the editor's text (notes.outline), for the 問 quote's first line; null
     // from an app without it (the quote then has no id line).
     expose("outline", (params) => {
       if (typeof api.notes?.outline !== "function") return null;
       return api.notes.outline(botOf(params), typeof params.text === "string" ? { text: params.text } : {});
-    }),
+    }, { readOnly: true }),
   );
   // Margin comments (旁註): a question on a passage, the bot's answer and the follow-ups, kept beside the Note (margin.ts, MARGIN.md).
   api.subscriptions.push(...activateMargin(api, expose));

@@ -54,7 +54,9 @@ export class LegacyApply {
     // The caller's stated scope, never the frame's own `body.scope` (M5-19 I1); a missing one throws before anything is stored.
     const scope = requiredSlotScope(options, "legacy");
     const route = routeOf(body.cmd.type);
-    const protectedRoute = route.kind === "legacy" && route.replay === "reserveSlot";
+    const readOnlyPluginCall = body.cmd.type === "plugins.call"
+      && this.engine.isReadOnlyPluginCall?.(body.cmd.name, body.cmd.method) === true;
+    const protectedRoute = route.kind === "legacy" && route.replay === "reserveSlot" && !readOnlyPluginCall;
     const hash = cmdHash({ cmd: body.cmd, scope, basis: body.basis, via: body.via });
     const input = { slot: body.slot, floor: body.floor, inc: body.inc, cmd: body.cmd, scope, basis: body.basis, via: body.via, hash };
     // Set inside the admission transaction when the slot is marked begun (SlotEngine.begin).

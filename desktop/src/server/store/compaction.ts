@@ -60,6 +60,7 @@ import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 import { BotView } from "../../contract/views-settings";
 import { appendEntries, evictEntries, readEntries, readStream, type AppendItem } from "../log/log-store";
+import { pruneReceipts, type ReceiptPruneReport } from "../slots/prune-receipts";
 import { LATEST_SCHEMA_VERSION, schemaVersion } from "./schema";
 import type { Db } from "./sqlite";
 import { WriterClosedError, type WriterLabel } from "./writer";
@@ -287,6 +288,8 @@ export interface PruneReport {
   stopped: boolean;
   /** Writer commands the prune used (each one a short transaction). */
   commands: number;
+  /** Acknowledged receipts pruned in this run (without triggering VACUUM or incremental_vacuum). */
+  receipts?: ReceiptPruneReport;
 }
 
 export interface PruneDeps extends CompactionOptions {
@@ -307,6 +310,12 @@ export interface PruneDeps extends CompactionOptions {
   maxReclaimPages?: number;
   /** Called after a stream's entries changed: readers behind the new tail get a snap (hub.committed). */
   changed?: (stream: string) => void;
+  /** Receipts kept below ackedFloor per queue (default RECEIPT_KEEP_RECENT). */
+  receiptKeepRecent?: number;
+  /** Max receipt rows deleted per short writer batch (default RECEIPT_BATCH_ROWS). */
+  receiptBatchRows?: number;
+  /** Max receipt outcome bytes deleted per short writer batch (default RECEIPT_BATCH_BYTES). */
+  receiptBatchBytes?: number;
   /** Between two commands, so the writer's other work goes first (default 25 ms). */
   pause?: () => Promise<void>;
   stopped?: () => boolean;
@@ -329,14 +338,34 @@ export async function pruneInBackground(deps: PruneDeps): Promise<PruneReport> {
   try {
     const gate = await run((db) => {
       const version = schemaVersion(db);
-      if (!knownSchema(version)) return { skip: "schema", streams: [] as string[] };
+      if (!knownSchema(version)) return { skip: "schema", streams: [] as string[], first: false };
       const first = marker(db, PRUNED_KEY) === null;
       if (!first && !deps.recurring) return { skip: "done", streams: [] as string[], first };
       if (!bigEnough(db, deps)) return { skip: "small", streams: [] as string[], first };
       const streams = db.prepare("SELECT stream FROM streams WHERE state IN ('active', 'archived') ORDER BY stream").all().map((row) => String(row.stream));
       return { skip: null, streams, first };
     });
-    if (gate.skip) return { ...report, skipped: gate.skip };
+    const runReceipts = async (): Promise<ReceiptPruneReport | undefined> => {
+      if (gate.skip === "schema" || stopped()) return undefined;
+      const receipts = await pruneReceipts({
+        submit: run,
+        keepRecent: deps.receiptKeepRecent,
+        batchRows: deps.receiptBatchRows,
+        batchBytes: deps.receiptBatchBytes,
+        pause: deps.pause,
+        stopped,
+      });
+      report.receipts = receipts;
+      if (receipts.stopped) report.stopped = true;
+      if (receipts.deleted > 0) {
+        log(`compaction: pruned ${receipts.deleted} acknowledged receipt(s) (${(receipts.bytes / MIB).toFixed(1)} MiB) across ${receipts.queues} queue(s) in ${receipts.batches} short batch(es)`);
+      }
+      return receipts;
+    };
+    if (gate.skip) {
+      if (gate.skip === "small" && deps.recurring) await runReceipts();
+      return { ...report, skipped: gate.skip };
+    }
     report.ran = true;
     const started = performance.now();
     // A periodic run after the first says something only when it did something.
@@ -361,6 +390,7 @@ export async function pruneInBackground(deps: PruneDeps): Promise<PruneReport> {
     }
     let reclaimed = 0;
     if (deps.recurring && evicted > 0 && !stopped()) reclaimed = await reclaimFreePages(deps, run, stopped);
+    await runReceipts();
     if (quiet) {
       if (evicted > 0 || report.failed.length) {
         log(`compaction: periodic prune: ${evicted} old entries evicted from ${report.streams.filter((item) => item.evicted).length} streams in ${report.commands} short commands, ${((performance.now() - started) / 1000).toFixed(1)} s${reclaimed ? `, ${reclaimed} free pages given back` : ""}${report.failed.length ? `; ${report.failed.length} streams failed` : ""}`);

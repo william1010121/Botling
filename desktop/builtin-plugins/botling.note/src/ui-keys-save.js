@@ -325,7 +325,7 @@ export function install(st, api) {
       const view = initial ? ccb.host.call("viewGet", { botId: st.botId }).catch(() => null) : null;
       // the bots of the left column, for the @Name chips (none from an app that cannot say: the names stay text)
       const bots = initial ? Promise.resolve().then(() => ccb.host.call("bots")).then(setBots, () => setBots([])) : null;
-      const note = await ccb.host.call("read", { botId: st.botId, initial, ed });
+      const note = await ccb.host.call("read", { botId: st.botId, initial, ed, ...(!initial && typeof st.mtime === "number" ? { sinceMtime: st.mtime } : {}) });
       if (initial) {
         const v = await view;
         await bots;
@@ -336,7 +336,7 @@ export function install(st, api) {
         }
       }
       if (st.gone) return;
-      if (!initial && (note.mtime === st.mtime || st.dirty || st.saving || st.drag)) return; // mid-drag: the next poll picks it up
+      if (!initial && (note.unchanged || note.mtime === st.mtime || st.dirty || st.saving || st.drag)) return; // mid-drag: the next poll picks it up
       // Words left unsaved last time are shown again, based on the version they were typed on.
       const left = initial ? note.draft : null;
       st.mtime = left ? left.base : note.mtime;

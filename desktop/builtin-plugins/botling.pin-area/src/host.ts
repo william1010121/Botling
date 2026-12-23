@@ -7,6 +7,6 @@ type Params = Record<string, unknown>;
 const paramsOf = (params: unknown): Params => (params && typeof params === "object" ? params as Params : {});
 
 export function activate(api: BotlingApi) {
-  const expose = (method: string, fn: (params: Params) => unknown) => api.ui.expose(method, (params) => fn(paramsOf(params)));
+  const expose = (method: string, fn: (params: Params) => unknown, opts?: { readOnly?: boolean }) => api.ui.expose(method, (params) => fn(paramsOf(params)), opts);
   api.subscriptions.push(...activatePins(api, expose));
 }

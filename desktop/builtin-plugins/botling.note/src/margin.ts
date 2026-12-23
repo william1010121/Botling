@@ -30,7 +30,7 @@ export interface Thread { id: string; anchor: Anchor; turns: Turn[]; folded: boo
 interface Book { seq: number; threads: Thread[] }
 
 type Params = Record<string, unknown>;
-type Expose = (method: string, fn: (params: Params) => unknown) => () => void;
+type Expose = (method: string, fn: (params: Params) => unknown, opts?: { readOnly?: boolean }) => () => void;
 
 /** Control characters escaped away (a quote or a question is the user's text, but it ends up in a prompt and a log): newlines and tabs stay. */
 export function clean(value: unknown, max: number): string {
@@ -224,7 +224,7 @@ export function activateMargin(api: BotlingApi, expose: Expose, now: () => numbe
       const book = load(botId);
       watch(botId, book);
       return { threads: book.threads.map(view) };
-    }),
+    }, { readOnly: true }),
     expose("marginAsk", async (params) => {
       const botId = botOf(params);
       const rid = typeof params.rid === "string" && RID.test(params.rid) ? params.rid : "";

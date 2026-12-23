@@ -111,7 +111,7 @@ export function activate(api: ResearchTicketsApi) {
     api.ui.expose("workerCapacity", async input => {
       const { botId } = Bot.parse(input);
       return api.tickets.workerCapacity(botId);
-    }),
+    }, { readOnly: true }),
     api.ui.expose("list", async input => {
       const { botId } = Bot.parse(input);
       const folder = await project(botId);
@@ -143,11 +143,11 @@ export function activate(api: ResearchTicketsApi) {
     api.ui.expose("report", async input => {
       const { botId, id } = Detail.parse(input);
       return readReport(await project(botId), id);
-    }),
+    }, { readOnly: true }),
     api.ui.expose("reportCard", async input => {
       const { botId, id, name } = Detail.extend({ name: z.string().regex(CARD_NAME) }).parse(input);
       return readReportCard(await project(botId), id, name);
-    }),
+    }, { readOnly: true }),
     api.ui.expose("submit", async input => {
       const { botId, submission } = Submit.parse(input);
       const folder = await project(botId);
@@ -208,7 +208,7 @@ export function activate(api: ResearchTicketsApi) {
       const folder = await project(botId);
       const ticket = listTickets(folder).find(row => row.id === id);
       return ticket && shownCard(ticket) ? readCard(folder, id) : null;
-    }),
+    }, { readOnly: true }),
     // Hidden (another tab, scrolled away, window minimized): nothing is read for this view any more.
     api.ui.expose("liveStop", async input => {
       const { view } = LiveStop.parse(input);

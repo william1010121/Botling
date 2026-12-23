@@ -57,6 +57,13 @@ export interface HostEventsHost {
   studioPlugin(name: string): StudioWorld | null;
 }
 
+/** Whether `name` is active, allowed to run, and declared `method` read-only via `ui.expose(..., { readOnly: true })`. */
+export function isReadOnlyPluginCall(plugins: Pick<HostEventsHost, "registry" | "heldBack" | "hostFor">, name: string, method: string): boolean {
+  const plugin = plugins.registry.plugin(name);
+  if (!plugin || !plugin.enabled || plugin.failure || !plugin.manifest.ccb?.web || plugins.heldBack.has(name)) return false;
+  return plugins.hostFor(name).isReadOnlyExposed(name, method);
+}
+
 /**
  * A frame's or the chat page's `ccb.call` to its own plugin's program part (G3): only a method the
  * program part exposed (`ui.expose`, or `web.handle`), never a website tool or anything else in the

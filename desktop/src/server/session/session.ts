@@ -20,7 +20,7 @@
 // This file stays the only place in botlingd that writes frames to a socket (test/unit/server-session-frames.test.ts).
 import type { Socket } from "node:net";
 import type { Command, PeerWelcome } from "../../contract";
-import { decodeFrame, FrameSplitter, packFrame, type CmdBody, type MessageOf, type Scope, type SessionKind } from "../../protocol";
+import { decodeFrame, FrameSplitter, packFrame, type CmdBody, type Message, type MessageOf, type Scope, type SessionKind } from "../../protocol";
 import { routeOf } from "../intents";
 import type { PeerGrant } from "../peer/dispatch";
 import { admitHello } from "../peer/satellite";
@@ -59,6 +59,13 @@ export class Session extends SessionCore implements ShellWindow {
   }
 
   protected get writable(): boolean { return !this.socket.destroyed; }
+
+  override send(message: Message, what?: string): boolean {
+    if (message.t === "welcome" && !this.kind.peer && !this.host.satellite && this.host.engine.isReadOnlyPluginCall !== undefined) {
+      return super.send({ ...message, views: { ...message.views, pluginReadReq: 1 } }, what);
+    }
+    return super.send(message, what);
+  }
 
   /**
    * Writes encoded frames in order; false when the front end does not read (it is dropped) or the session ended. The
@@ -164,6 +171,7 @@ export class Session extends SessionCore implements ShellWindow {
     // session on a satellite would reach the registry without this (the other `satellites.*` are cmds, refused by `cmdScope`).
     if (this.host.satellite && cmd.type.startsWith("satellites.")) return { code: "forbidden", message: "this botlingd is a satellite: it has no satellites of its own" };
     if (LOCAL_REQS.has(cmd.type) && !this.kind.local) return { code: "forbidden", message: `"${cmd.type}" is asked only by this machine's own window` };
+    if (cmd.type === "plugins.call" && this.kind.local && !this.host.satellite && this.host.engine.isReadOnlyPluginCall?.(cmd.name, cmd.method)) return null;
     return servedAsReq(cmd.type) ? null : { code: "bad_request", message: `${cmd.type} changes state: send it as a cmd, not a req.` };
   }
 
