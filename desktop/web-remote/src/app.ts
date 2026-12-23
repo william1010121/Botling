@@ -67,6 +67,7 @@ import { approvalNotShown, approvalView, visible } from "./approval";
 import type { PageStore, Prefs, Unconfirmed } from "./store";
 import { applyLook, GEAR, SETTINGS_WORDS, SettingsPage } from "./settings";
 import { BOT_WORDS, BotSettingsPage } from "./bot-settings";
+import { VisualMode } from "./graphic";
 import type { UpdateResult } from "./update";
 import { chatAddress, parseChatAddress, type ChatAt } from "./address";
 import { WorkPill, type Work } from "./work";
@@ -477,6 +478,8 @@ export class RemoteApp {
   private readonly settings: SettingsPage;
   /** One bot's settings, over its chat (bot-settings.ts). */
   private readonly botPage: BotSettingsPage;
+  /** The open bot's visual replies, at the composer (graphic.ts). */
+  private readonly visual: VisualMode;
   /** The look chosen on the settings page (kept here too, so it holds when the browser keeps nothing). */
   private look: Prefs;
   private readonly pictures: Pictures;
@@ -559,7 +562,14 @@ export class RemoteApp {
       // A press on the button may drop the selection first: the words stay for that moment.
       else dropping = setTimeout(() => { this.selected = ""; quoting.hidden = true; }, 300);
     });
-    const composerBox = h("div", { class: "composer" }, this.work.el, jump, this.tray.row, this.tray.plus, quoting, send, this.tray.input);
+    this.visual = new VisualMode({
+      call: (hostId, args) => this.hosts.get(hostId)?.conn.call("bot.graphic", args) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } }),
+      listAgain: (hostId) => { const host = this.hosts.get(hostId); if (host) void this.loadHost(host); },
+      say: (words, hostId) => { this.say(words, hostId); this.renderNotice(); },
+      now: () => this.now(),
+      changed: () => this.render(),
+    });
+    const composerBox = h("div", { class: "composer" }, this.visual.el, this.work.el, jump, this.tray.row, this.tray.plus, quoting, send, this.tray.input);
     pane.append(pick, lines);
     const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot");
     const strip = slot("strip-slot");
@@ -1938,6 +1948,8 @@ export class RemoteApp {
     const botId = composer.botId;
     if (!host) return;
     if (composer.composing) { this.stillComposing(composer); return; }
+    // A change of its visual replies on the way goes first (graphic.ts).
+    if (this.visual.busy(composer.hostId, botId)) return;
     const text = composer.el.value.trim();
     const hostKey = host.pairing.hostId;
     // Still being made small: it would be left behind.
@@ -2238,7 +2250,7 @@ export class RemoteApp {
   private clearBottom(): number {
     const main = this.el.main;
     const top = this.composer?.el.closest<HTMLElement>(".composer")?.getBoundingClientRect().top ?? main.getBoundingClientRect().bottom;
-    return top - (!this.work.el.hidden || !this.nearBottom() ? UNDER_PILL : CLEAR);
+    return top - (!this.work.el.hidden || !this.visual.el.hidden || !this.nearBottom() ? UNDER_PILL : CLEAR);
   }
 
   /** The open chat's current questions, in order: what the head's pill counts and steps through. */
@@ -2695,6 +2707,20 @@ export class RemoteApp {
     this.el.pane.classList.toggle("with-work", work !== null);
   }
 
+  /**
+   * The visual replies button: only with an agent that can change them (`ready`'s `graphic`); of a kept list or with the
+   * computer away it shows but cannot be tapped.
+   */
+  private syncVisual(bot: RemoteBot | undefined, host: HostState): void {
+    const offered = host.state !== "revoked" && (host.state !== "live" || host.conn.graphic === true);
+    this.visual.show(bot?.graphic && offered && this.botId ? {
+      hostId: host.pairing.hostId, botId: this.botId, graphic: bot.graphic,
+      live: host.state === "live" && !host.stored, listAsked: host.listAsked ?? 0,
+    } : null);
+    if (this.settings.open || this.botPage.open || this.widgets.open || this.files.open) this.visual.close();
+    this.el.pane.classList.toggle("with-graphic", !this.visual.el.hidden);
+  }
+
   /** The notice, when it is the page's or the current host's. */
   private renderNotice(): void {
     const notice = this.notice && (this.notice.hostId === null || this.notice.hostId === this.hostId) ? this.notice : null;
@@ -3010,6 +3036,8 @@ export class RemoteApp {
       this.el.jump.hidden = true;
       this.shownChat = null;
       this.work.show(null, false);
+      this.visual.show(null);
+      pane.classList.remove("with-graphic");
       return;
     }
     const bot = host.bots.find((item) => item.id === this.botId);
@@ -3024,7 +3052,9 @@ export class RemoteApp {
     const first = chat !== null && this.shownChat !== chatKey;
     // Before anything is measured: it keeps room under the last line.
     const worked = pane.classList.contains("with-work");
+    const roomed = pane.classList.contains("with-graphic");
     this.syncWork(chat, bot, host);
+    this.syncVisual(bot, host);
     // At its end (and no finger on it): new lines pull the chat along. Otherwise the first line in view is remembered, to
     // keep it there after the redraw.
     const pin = first || (this.nearBottom() && !this.touching);
@@ -3076,7 +3106,7 @@ export class RemoteApp {
     const grew = this.news !== news;
     this.news = news;
     // The work pill's room under the last line counts too: a chat at its end goes on to the new end.
-    if (pin) { if (first || changed || grew || worked !== pane.classList.contains("with-work")) scroller.scrollTop = scroller.scrollHeight; this.hadAll(); this.syncJump(); return; }
+    if (pin) { if (first || changed || grew || worked !== pane.classList.contains("with-work") || roomed !== pane.classList.contains("with-graphic")) scroller.scrollTop = scroller.scrollHeight; this.hadAll(); this.syncJump(); return; }
     // The place first: before it, content gone from above can look like the end of the chat.
     keepPlace?.();
     this.syncJump(grew);

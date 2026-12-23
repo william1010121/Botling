@@ -34,7 +34,7 @@ import { DeviceStore, initHost, roomOfKey, sha256hex } from "../../src/remote/de
 import { RemoteGateway } from "../../src/remote/gateway";
 import { HostLink } from "../../src/remote/host-link";
 import { Journal } from "../../src/remote/journal";
-import type { ActionReceipt, RemoteBot, RemoteBotSettings, RemoteChat, RemoteLine, RemoteOlder, RemoteFound, RemoteRenderDoc } from "../../src/remote/wire";
+import type { ActionReceipt, RemoteBot, RemoteBotList, RemoteBotSettings, RemoteChat, RemoteLine, RemoteOlder, RemoteFound, RemoteRenderDoc } from "../../src/remote/wire";
 import { HostConnection, pair } from "../../web-remote/src/client";
 import { BotlingdProcess, mainBotOf, ScriptClient, testRoot } from "../botlingd-harness";
 import { until } from "../helpers";
@@ -658,6 +658,23 @@ describe("remote v1 on a real botlingd", () => {
     expect(await call("bot.configure", { botId, engine: engine.engine, field: "effort", value: null, was: "xhigh" })).toMatchObject({ ok: false, error: { code: "changed" } });
     expect((await shown()).list).toEqual({ pinned: true, idle: true });
     expect(settings.pinnedBots.map((id) => id.toLowerCase())).not.toContain(MAIN.toLowerCase());
+
+    // Visual replies: the phone's change lands in botlingd, and one made on the computer comes to the phone's list.
+    const graphic = async () => ((await call("bots.list", {})) as { result: RemoteBotList }).result.bots.find((bot) => bot.id === botId)!.graphic;
+    const notices: Array<string[] | null> = [];
+    port.onChange((bots) => notices.push(bots));
+    port.follow(botId);
+    expect(await graphic()).toEqual({ on: false });
+    expect(await call("bot.graphic", { botId, field: "graphicMode", value: true, was: false })).toMatchObject({ ok: true });
+    expect(await call("bot.graphic", { botId, field: "polishedMode", value: true, was: false })).toMatchObject({ ok: true });
+    expect(await read({ type: "bot.settings", botId })).toMatchObject({ graphicMode: true, polishedMode: true });
+    expect(await graphic()).toEqual({ on: true, polished: true });
+    const from = notices.length;
+    const stream = `bot:${botId}` as never;
+    await observer.sub(stream);
+    await until(() => observer.logIdOf(stream), { what: "the bot stream" });
+    observer.cmd({ origin: "observer", originEpoch: observer.originEpoch, target: stream, n: 1 }, { type: "bot.configure", botId, slidesMode: true }, observer.logIdOf(stream)!);
+    await readOnNotices(notices, from, botId, async () => ((await graphic())?.slides ? true : null), "slides switched on the computer");
     expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
   }, 120_000);
 

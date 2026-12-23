@@ -56,6 +56,11 @@ export const REMOTE_ENGINES = ["claude", "codex", "agy"] as const;
 export type RemoteEngine = (typeof REMOTE_ENGINES)[number];
 export const PREF_FIELDS = ["model", "effort", "workerModel", "workerEffort"] as const;
 export type PrefField = (typeof PREF_FIELDS)[number];
+/** The only switches `bot.graphic` may change (graphic.ts): visual replies and their two refinements. */
+export const GRAPHIC_FIELDS = ["graphicMode", "polishedMode", "slidesMode"] as const;
+export type GraphicField = (typeof GRAPHIC_FIELDS)[number];
+/** A bot's visual replies as its computer holds them (graphic.ts). `on` absent: nothing to switch; `blocked`: why not. */
+export interface RemoteGraphic { on?: boolean; blocked?: "readOnly" | "unsupported"; polished?: true; slides?: true }
 /** A model id or effort level (null: the default); which values are taken is the host's to say (prefs.ts). */
 const PrefValue = z.string().min(1).max(200).nullable();
 /** Pin or Idle: the wanted value and the one the page showed. */
@@ -66,7 +71,7 @@ const RenderId = z.string().regex(HTML_RENDER_ID);
 
 export const REMOTE_OPS = [
   "host.info", "bots.list", "chat.read", "chat.older", "chat.search", "chat.markRead", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
-  "upload.begin", "upload.chunk", "file.read", "work.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "widgets.read", "widgets.part", "widgets.refresh",
+  "upload.begin", "upload.chunk", "file.read", "work.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "bot.graphic", "widgets.read", "widgets.part", "widgets.refresh",
 ] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
@@ -152,6 +157,7 @@ export const OpArgs = {
   /** One bot's settings (prefs.ts), and one change of them. `was`: what the page showed; else `changed`, nothing written. */
   "bot.settings": z.strictObject({ botId: Id }),
   "bot.configure": z.strictObject({ botId: Id, engine: z.enum(REMOTE_ENGINES), field: z.enum(PREF_FIELDS), value: PrefValue, was: PrefValue }),
+  "bot.graphic": z.strictObject({ botId: Id, field: z.enum(GRAPHIC_FIELDS), value: z.boolean(), was: z.boolean() }),
   "bot.pin": Listed,
   "bot.idle": Listed,
   /** The bot's pinned widgets (widgets.ts). `ready` says `widgets: true`; an older agent does not know these three. */
@@ -192,7 +198,7 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; search?: true; work?: true; prefs?: true; widgets?: true }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; search?: true; work?: true; prefs?: true; graphic?: true; widgets?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }
@@ -254,6 +260,8 @@ export interface RemoteBot {
   color: string | null;
   /** The Maintainer bot. */
   maintainer: boolean;
+  /** Its visual replies (absent: an older agent; `ready` says `graphic` when they can be changed). */
+  graphic?: RemoteGraphic;
   /** When its chat's newest line was said (ISO-8601); null: not known. */
   lastAt: string | null;
   /**

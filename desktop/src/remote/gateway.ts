@@ -20,6 +20,7 @@ import { renderGet } from "./render";
 import { workRead, type WorkArgs } from "./worklog";
 import { Widgets, type PinAction, type PinOutcome, type WidgetCaller } from "./widgets";
 import type { Journal } from "./journal";
+import { graphicOf, setGraphic } from "./graphic";
 import { configureBot, readBotSettings, setListed, type PrefsHost, type PrefsPort } from "./prefs";
 import type { Upload, Uploads } from "./uploads";
 import { actionFor, answerRefusal, approvalRefusal, askedOf, chooseRefusal, fail, remoteLine, type ActionOp, type Asked, type Pick_ } from "./lines";
@@ -27,7 +28,7 @@ import { known, LiveLines } from "./live";
 import { reconcile } from "./reconcile";
 import {
   FEATURES, FEATURES_UPLOADS, fitsOneFrame, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
-  type PrefField, type RemoteEngine, type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
+  type GraphicField, type PrefField, type RemoteEngine, type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
 } from "./wire";
 
 /** What an action came to at botlingd: applied (with the reply line's id for a message), refused, or not known yet. */
@@ -381,14 +382,14 @@ export class RemoteGateway {
       case "chat.send": case "chat.choose": case "chat.answer": case "approval.answer": case "turn.stop": return this.action(device, op, args);
       case "upload.begin": case "upload.chunk": return this.upload(device, op, args);
       case "file.read": return this.fileReads?.read(device, args as FileReadArgs) ?? fail("forbidden", "file.read is not available remotely.");
-      case "bot.settings": case "bot.configure": case "bot.pin": case "bot.idle": return this.prefs(device, op, args);
+      case "bot.settings": case "bot.configure": case "bot.pin": case "bot.idle": case "bot.graphic": return this.prefs(device, op, args);
       case "widgets.read": return this.widgets.read(this.widgetCaller(device), args.botId as string);
       case "widgets.part": return this.widgets.part(this.widgetCaller(device), args as Parameters<Widgets["part"]>[1]);
       case "widgets.refresh": return this.widgets.refresh(this.widgetCaller(device), args.botId as string, args.id as string | undefined);
     }
   }
 
-  private async prefs(device: DeviceRecord, op: "bot.settings" | "bot.configure" | "bot.pin" | "bot.idle", args: Record<string, unknown>): Promise<CallResult> {
+  private async prefs(device: DeviceRecord, op: "bot.settings" | "bot.configure" | "bot.pin" | "bot.idle" | "bot.graphic", args: Record<string, unknown>): Promise<CallResult> {
     if (!this.offersPrefs()) return fail("forbidden", `${op} is not available remotely.`);
     const host: PrefsHost = {
       daemon: this.options.daemon as PrefsHost["daemon"],
@@ -399,7 +400,9 @@ export class RemoteGateway {
     };
     const botId = args.botId as string;
     if (op === "bot.settings") return readBotSettings(host, botId);
-    const change = this.prefsTail.then(() => op === "bot.configure"
+    const change = this.prefsTail.then(() => op === "bot.graphic"
+      ? setGraphic(host, botId, args.field as GraphicField, args.value as boolean, args.was as boolean)
+      : op === "bot.configure"
       ? configureBot(host, botId, args.engine as RemoteEngine, args.field as PrefField, args.value as string | null, args.was as string | null)
       : setListed(host, op === "bot.pin" ? "pinnedBots" : "idleBots", botId, args.value as boolean, args.was as boolean));
     this.prefsTail = change.catch(() => undefined);
@@ -872,6 +875,7 @@ function remoteBot(bot: BotView, doing: string | null, look: DaemonLook | null, 
     })),
     ...placeOf(bot, look), color: held && held.avatar === bot.avatar && HEX.test(held.color) ? held.color : null,
     maintainer: bot.maintainer === true, lastAt: bot.lastActivity ?? null,
+    graphic: graphicOf(bot),
   };
 }
 
