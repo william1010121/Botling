@@ -129,6 +129,24 @@ describe("taking an entry back", () => {
     expect(cards().at(-1)!.choices!.map((choice) => choice.action)).toEqual(["allowOnce", "alwaysAllow", "deny"]);
   });
 
+  it("a rule of the same text allowed once in this run goes too", () => {
+    const dir = tempDir("always-once-too");
+    const { bot } = open(dir, { engine: "claude" });
+    const { head, allow } = running(bot, dir);
+    vi.spyOn(head, "send").mockImplementation(() => {});
+    // The same command blocked twice before either card was answered: one "once", one "always".
+    for (const id of ["t1", "t2"]) {
+      bot.onItem(head, { kind: "toolUse", id, tool: "Bash", title: "Run make", detail: "make", parent: null, input: { command: "make" } });
+      bot.onItem(head, { kind: "permissionDenied", toolUseId: id, tool: "Bash", reason: "runs things", confirmed: true });
+    }
+    const [once, always] = bot.records.filter((record) => record.permissionTool);
+    bot.choose(once!.id, 0);
+    bot.choose(always!.id, 1);
+    bot.removeAlwaysAllowed("Bash(make)");
+    expect(bot.allowRules).toEqual([]);
+    expect(allow.mock.calls.at(-1)).toEqual([[]]);
+  });
+
   it("reaches a running head and the running workers with what is left", () => {
     const dir = tempDir("always-running");
     const { bot } = open(dir, { engine: "claude", alwaysAllowed: ["Bash(npm test)", "Bash(make)"] });

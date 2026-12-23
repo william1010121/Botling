@@ -185,8 +185,8 @@ export class BotQuestions {
   }
 
   /**
-   * Takes back one "Always allow" entry from this head: its saved list, this run's rules of the same text and the note
-   * that claude was given it (so a later block asks again). False: this head did not have it.
+   * Takes back one "Always allow" entry from this head: its saved list and this run's rules of the same text.
+   * False: this head did not have it.
    */
   forgetAlwaysAllowed(entry: string): boolean {
     const kept = this.alwaysAllowed.filter((candidate) => candidate !== entry);
@@ -197,7 +197,6 @@ export class BotQuestions {
       this.alwaysAllowed = kept;
     }
     this.sessionRules = this.sessionRules.filter((rule) => rule !== entry);
-    this.rulesGivenAfter.delete(entry);
     return had;
   }
 
