@@ -3068,7 +3068,7 @@ describe("remote v1 page: a reply's and a worker's steps", () => {
     const page = mount(new MemoryKeyValue(), { auto: () => auto });
     (page.host() as unknown as { work: boolean }).work = work;
     page.host().options.onState?.("live");
-    await flush();
+    await page.app.loadHost(page.app.hosts.get("H1")!);
     page.app.openChat("B1");
     await flush();
     return page;
