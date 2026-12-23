@@ -12,6 +12,7 @@ import { DaemonLink, type DaemonLinkOptions } from "../../src/remote/daemon-port
 import { DeviceStore, sha256hex } from "../../src/remote/devices";
 import { RemoteGateway } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
+import { Kept } from "../../src/remote/kept";
 import { until } from "../helpers";
 import { FakeDaemon, fakeBot, line } from "../remote-fakes";
 
@@ -59,8 +60,11 @@ function server(views: Record<string, unknown> = { [WELCOME_BOTS_ONLY]: 1, [WELC
           });
         } else if (frame.t === "sub") {
           const stream = String(frame.stream);
-          if (!seqs.has(stream)) seqs.set(stream, 1);
-          deliver(handlers, { t: "snap", stream, logId: "logAAAAAAAA", seq: seqs.get(stream)!, hash: hashOf(seqs.get(stream)!), view: {} });
+          // As botlingd does for a stream the link holds a cursor of: nothing more, when nothing came in between.
+          if (!seqs.has(stream)) {
+            seqs.set(stream, 1);
+            deliver(handlers, { t: "snap", stream, logId: "logAAAAAAAA", seq: 1, hash: hashOf(1), view: {} });
+          }
         } else if (frame.t === "req") {
           const cmd = frame.cmd as Cmd;
           state.reqs.push(cmd);
@@ -232,6 +236,18 @@ describe("kept reads on the daemon link", () => {
     await port.chat("B1", true);
     await port.lines("B2");
     expect(host.state.reqs.filter((cmd) => cmd.type === "chat.open").some((cmd) => "have" in cmd)).toBe(false);
+  });
+});
+
+describe("a kept answer", () => {
+  it("does not keep a read that a change overtook", () => {
+    const kept = new Kept<string>(60_000);
+    const since = kept.mark();
+    kept.drop();
+    kept.put("from before the change", since);
+    expect(kept.get()).toBeUndefined();
+    kept.put("read after it", kept.mark());
+    expect(kept.get()).toBe("read after it");
   });
 });
 
