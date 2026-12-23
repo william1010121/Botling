@@ -165,10 +165,12 @@ describe("remote v1 page: linked files", () => {
       else ask.answer({ ok: false, error: { code: "not_found", message: "" } });
     }
     expect(pictures).toEqual(["a", "b", "c", "d"].map((name) => linkHash(at(name))));
-    await until(() => root.querySelector(".file-pic.failed") && root.querySelectorAll(".file-shot img").length === 3);
+    // The last of the four places; by its class list: jsdom's selector engine keeps a stale answer for `.file-pic.failed`.
+    const last = () => root.querySelectorAll(".file-pic")[3]!;
+    await until(() => last().classList.contains("failed") && root.querySelectorAll(".file-shot img").length === 3);
     expect([...root.querySelectorAll<HTMLImageElement>(".file-shot img")].map((image) => image.alt)).toEqual(captions.slice(0, 3));
-    expect(root.querySelector(".file-pic.failed")!.textContent).toContain(captions[3]);
-    expect(root.querySelector(".file-pic.failed")!.textContent).toContain("no longer on the computer");
+    expect(last().textContent).toContain(captions[3]);
+    expect(last().textContent).toContain("no longer on the computer");
     expect([...root.querySelectorAll(".file-place .file-name")].map((name) => name.textContent)).toEqual(["首頁淺色", "聊天淺色", "題目卡深色"]);
   });
 
