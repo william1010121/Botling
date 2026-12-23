@@ -215,13 +215,11 @@ export class BotQuestions {
 
   /**
    * Takes back one "Always allow" entry from this head: its saved list and this run's rules of the same text.
-   * False: its own list did not have it.
    */
-  forgetAlwaysAllowed(entry: string): boolean {
+  forgetAlwaysAllowed(entry: string): void {
     const kept = this.alwaysAllowed.filter((candidate) => candidate !== entry);
-    const had = kept.length !== this.alwaysAllowed.length;
     // Saved first: a save that fails leaves the entry in effect, and still listed.
-    if (had) {
+    if (kept.length !== this.alwaysAllowed.length) {
       this.store.saveSetting("alwaysAllowed", kept);
       this.alwaysAllowed = kept;
     }
@@ -232,7 +230,6 @@ export class BotQuestions {
       this.headAllowed = left;
     }
     this.sessionRules = this.sessionRules.filter((rule) => rule !== entry);
-    return had;
   }
 
   /** Rules for calls you allowed after auto mode blocked them: always, then this run's. */

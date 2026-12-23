@@ -251,6 +251,18 @@ describe("a rule allowed on a head that is not the primary", () => {
     expect(again.bot.allowRules).toEqual([]);
   });
 
+  it("a moved worker is answered by a rule of this head's engine", () => {
+    const { bot } = open(tempDir("always-partner-moved"), { engine: "claude", headAlwaysAllowed: { claude: ["WebSearch"] } });
+    const approval = vi.fn(() => true);
+    bot.options.agents = foreign<NonNullable<Bot["options"]["agents"]>>({ movedOut: () => new Set(["w1"]), approval, retained: () => [] });
+    const answer = vi.fn();
+    const item = { ...write("r1"), workerId: "w1" };
+    expect(bot.questions.routeWorkerApproval(foreign<Parameters<Bot["questions"]["routeWorkerApproval"]>[0]>({ answer }), item)).toBe(true);
+    expect(answer).toHaveBeenCalledWith("r1", true, item.input);
+    expect(approval).not.toHaveBeenCalled();
+    bot.options.agents = undefined;
+  });
+
   it("what an older build left in the partner's own bot.json is not picked up: it may hold rules since removed", () => {
     const dir = tempDir("always-partner-old");
     const partnerDir = join(mainProfile(dir).storeDir, "partner-codex");
