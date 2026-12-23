@@ -216,7 +216,7 @@ summary::-webkit-details-marker { display: none; }
 .bot:active, .bot.on { background: var(--selected); }
 .bot-text { display: contents; }
 .bot-top { grid-area: 1 / 2 / 2 / -1; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.bot-time { font: 14px/23px ui-monospace, "SF Mono", Menlo, monospace; font-variant-numeric: tabular-nums; color: var(--faint); white-space: nowrap; flex: none; }
+.bot-time { font-size: 13px; line-height: 23px; font-variant-numeric: tabular-nums; color: var(--faint); white-space: nowrap; flex: none; }
 .preview { grid-area: 2 / 2; display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 17px; font-size: 13px; line-height: 17px; color: var(--muted); }
 .preview .icon { width: 13px; height: 13px; }
 .preview-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -229,11 +229,12 @@ summary::-webkit-details-marker { display: none; }
 .bot > .mark { grid-row: 2; grid-column: 3; }
 .bot > .mark + .mark { grid-column: 4; }
 /* T3's status at the right of a row: a mark and a bold figure in the status colour, no filled badge. Unread is its
-   emerald "Done". */
-.bot > .badge { grid-row: 2; grid-column: 5; display: inline-flex; align-items: center; gap: 4px; height: 17px; min-width: 0; padding: 0; background: none; font-size: 13px; line-height: 17px; font-weight: 700; color: var(--green); }
+   emerald "Done". The Idle row's waiting total and a sub bot's row read the same. */
+.bot > .badge, .sub > .badge, .idle > summary .badge { display: inline-flex; align-items: center; gap: 4px; height: 17px; min-width: 0; padding: 0; background: none; font-size: 13px; line-height: 17px; font-weight: 700; color: var(--green); }
+.bot > .badge { grid-row: 2; grid-column: 5; }
 .bot > .badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-.bot > .badge.waiting { color: var(--ask); }
-.bot > .badge.waiting::before { content: "?"; width: 13px; height: 13px; background: var(--ask); color: var(--ground); font-size: 10px; line-height: 13px; text-align: center; }
+.bot > .badge.waiting, .sub > .badge.waiting, .idle > summary .badge.waiting { color: var(--ask); }
+.bot > .badge.waiting::before, .sub > .badge.waiting::before, .idle > summary .badge.waiting::before { content: "?"; width: 13px; height: 13px; border-radius: 50%; background: var(--ask); color: var(--ground); font-size: 10px; line-height: 13px; text-align: center; }
 /* The workers' unfold button sits on the second line, inside the row, so every row keeps one right edge. */
 .mini { position: absolute; right: 16px; bottom: 9px; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 4px; color: var(--muted); font-size: 13px; font-weight: 500; }
 .mini::after { content: ""; position: absolute; inset: -12px -10px; }
