@@ -134,6 +134,8 @@ const PARAMS = {
   clear: () => ({ type: "boolean" }),
   // app_settings' own (appSettingsForm).
   change: () => ({ type: "object" }),
+  // app_tickets' own (ticketsForm).
+  ops: () => ({ type: "array" }),
   // app_restart_bot's own (restartBotForm).
   bots: () => ({ type: "array", items: text, minItems: 1, maxItems: RESTART_BOTS_LIMIT, description: "Bot names or ids." }),
   // app_archive_search's own (its form's `schemas` give each one's words).

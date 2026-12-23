@@ -16,6 +16,7 @@ const firstLine = (text: string) => clip(text.replace(/\s+/g, " ").trim(), 80);
 const UNFILED = 60;
 const NOTE_TICKETS = 40;
 
+type TicketHost = Readonly<Pick<Bot, "id" | "profile" | "settings" | "records" | "subagents" | "log" | "updated">>;
 const BY_BOT = new WeakMap<Bot, BotTickets>();
 /** The bot's ticket mode, made on first use. */
 export function ticketsOf(bot: Bot): BotTickets {
@@ -29,7 +30,7 @@ export class BotTickets {
   /** The last filing, so a caller (a test, the tool) can wait for it. */
   filed: Promise<void> = Promise.resolve();
 
-  constructor(private readonly bot: Bot) {}
+  constructor(private readonly bot: TicketHost) {}
 
   private board(): TicketCard[] {
     if (!this.cache) {
