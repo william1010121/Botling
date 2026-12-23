@@ -519,7 +519,7 @@ export class RemoteApp {
       listChanged: (hostId) => { const host = this.hosts.get(hostId); if (host) void this.loadHost(host); },
       changed: () => this.render(),
     });
-    const app = h("div", { class: "app" }, header, side, stack, dim, menu, this.settings.el, this.botPage.el, this.files.el);
+    const app = h("div", { class: "app" }, header, side, stack, dim, menu, this.botPage.el, this.settings.el, this.files.el);
     main.addEventListener("scroll", () => this.syncJump(), { passive: true });
     if (deps.standalone) {
       edgeSwipe(app, stack, () => this.botId !== null && !this.wide() && !this.files.open && !this.settings.open && !this.botPage.open, () => this.closeChat());
@@ -2015,6 +2015,8 @@ export class RemoteApp {
       // The name opens the bot's settings where the computer offers them (remembered while it is away); else it goes back.
       h("button", { class: `chat-who${host.prefs ? " to-settings" : ""}`, title: host.prefs ? BOT_WORDS.title : T.back,
         onclick: () => {
+          // The page's own settings are over the chat (wide screens keep the header): nothing is opened under them.
+          if (this.settings.open) return;
           if (host.prefs && this.botId) this.botPage.show({ hostId: host.pairing.hostId, botId: this.botId }, bot?.name ?? this.botId);
           else if (!this.wide()) this.closeChat();
         } },

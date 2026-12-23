@@ -6,7 +6,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BotSettingsView } from "../../src/contract";
 import type { ModelDiscovery } from "../../src/contract/model-discovery";
 import { MemoryFeStorage, type Dial, type SocketHandlers } from "../../src/fe-link";
@@ -16,6 +16,7 @@ import { RemoteGateway, type CallResult } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
 import type { PrefsCommand } from "../../src/remote/prefs";
 import { MAX_D_BYTES, type RemoteBotSettings } from "../../src/remote/wire";
+import { HostConnection } from "../../web-remote/src/client";
 import { FakeDaemon, fakeBot, gate } from "../remote-fakes";
 import { until } from "../helpers";
 
@@ -214,6 +215,16 @@ describe("remote v1 bot settings: gateway", () => {
     expect(daemon.look_.pinned).toEqual(["GONE", "B1"]);
   });
 
+  it("never passes on botlingd's own words: they may name paths", async () => {
+    const { call, daemon } = setup();
+    for (const code of ["forbidden", "unavailable", "unconfirmed"] as const) {
+      daemon.write = async () => ({ state: "failed", error: { code, message: "EACCES /Users/x/settings.json" } }) as never;
+      const answer = await call("bot.configure", set("model", "sonnet", "opus"));
+      expect(answer, code).toMatchObject({ ok: false, error: { code } });
+      expect(JSON.stringify(answer), code).not.toContain("/Users/x");
+    }
+  });
+
   it("offers nothing over a daemon port without these reads", async () => {
     const dir = mkdtempSync(join(tmpdir(), "remote-prefs-old-"));
     const devices = new DeviceStore(dir);
@@ -242,7 +253,7 @@ function silentServer() {
       close() { if (current === handlers) { current = null; queueMicrotask(() => handlers.close("closed by the front end")); } },
     };
   };
-  return { dial, sent, commands: () => sent.filter((frame) => frame.t === "cmd") };
+  return { dial, sent, commands: () => sent.filter((frame) => frame.t === "cmd"), drop: () => { const handlers = current; current = null; handlers?.close("dropped"); } };
 }
 
 const links: DaemonLink[] = [];
@@ -271,12 +282,55 @@ describe("remote v1 bot settings: the daemon link", () => {
     expect(server.commands()).toEqual([]);
   });
 
-  it("gives up a change botlingd does not answer, and keeps nothing of it", async () => {
+  it("gives up a change botlingd does not answer, keeps nothing of it, and does not call a sent one refused", async () => {
     const storage = new MemoryFeStorage();
     const { link, server } = await open(storage, 50);
-    await expect(link.write(pin, () => true)).resolves.toMatchObject({ state: "failed", error: { code: "unavailable" } });
+    await expect(link.write(pin, () => true)).resolves.toMatchObject({ state: "failed", error: { code: "unconfirmed" } });
     expect(server.commands().map((frame) => frame.cmd?.type)).toEqual(["settings.set"]);
     await until(async () => (await storage.load()).items.length === 0, { what: "the outbox empty" });
+  });
+
+  it("asks again as the change goes out: a device revoked while it was stored sends nothing", async () => {
+    const storage = new MemoryFeStorage();
+    const { link, server } = await open(storage, 60_000);
+    let asked = 0;
+    await expect(link.write(pin, () => ++asked === 1)).resolves.toMatchObject({ state: "failed", error: { code: "revoked" } });
+    expect(server.commands()).toEqual([]);
+    expect((await storage.load()).items).toEqual([]);
+  });
+
+  it("does not send a change again on a reconnect once the device may not", async () => {
+    const storage = new MemoryFeStorage();
+    const { link, server } = await open(storage, 60_000);
+    let paired = true;
+    const written = link.write(pin, () => paired);
+    await until(() => server.commands().length === 1, { what: "the change sent once" });
+    paired = false;
+    server.drop();
+    // It went out once: what became of it is not known.
+    await expect(written).resolves.toMatchObject({ state: "failed", error: { code: "unconfirmed" } });
+    expect(server.commands()).toHaveLength(1);
+    expect((await storage.load()).items).toEqual([]);
+  });
+
+  it("does not send a change again on a reconnect after its life, also before its timer ran", async () => {
+    const storage = new MemoryFeStorage();
+    const { link, server } = await open(storage, 60_000);
+    const written = link.write(pin, () => true);
+    await until(() => server.commands().length === 1, { what: "the change sent once" });
+    // As after the computer slept: the clock is past the life, the timer has not fired.
+    const real = Date.now;
+    const later = vi.spyOn(Date, "now").mockImplementation(() => real() + 120_000);
+    try {
+      server.drop();
+      await expect(written).resolves.toMatchObject({ state: "failed", error: { code: "unconfirmed" } });
+    } finally { later.mockRestore(); }
+    expect(server.commands()).toHaveLength(1);
+  });
+
+  it("is never queued by the page while the computer is not live", async () => {
+    const connection = new HostConnection({ hostId: "H1", hostName: "Mac", room: "r".repeat(43), token: "t".repeat(43), deviceId: "d1", expiresAt: Date.now() + 1000 }, { url: "ws://relay.test/ws" });
+    for (const op of ["bot.configure", "bot.pin", "bot.idle"]) await expect(connection.call(op, {}), op).resolves.toMatchObject({ ok: false, error: { code: "offline" } });
   });
 
   it("never sends a change left by an agent that stopped", async () => {

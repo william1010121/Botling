@@ -125,7 +125,9 @@ export async function readBotSettings(host: PrefsHost, botId: string): Promise<C
 /** `bot.pin` / `bot.idle`: adds or takes out this bot's id only; every other id stays, in scope or not. */
 export async function setListed(host: PrefsHost, key: "pinnedBots" | "idleBots", botId: string, value: boolean, was: boolean): Promise<CallResult> {
   await host.beforeDispatch?.();
-  const [bot, look] = await Promise.all([host.bot(botId), host.daemon.look()]);
+  const bot = await host.bot(botId);
+  // The lists are read last: the whole list is written back, so what the computer changes after this read is lost.
+  const look = await host.daemon.look();
   // No await from here to the write.
   if (!bot) return NO_BOT();
   if (!host.allowed(bot)) return REVOKED();
@@ -187,6 +189,10 @@ function configureCommand(botId: string, view: BotSettingsView, engine: RemoteEn
   return { ...base, codexWorkers: field === "workerModel" ? { ...workers, model: value } : { ...workers, effort } };
 }
 
+/** botlingd's own words may name a path or a file: only its code goes to the device, with words of ours. */
 function finish(botId: string, outcome: Exclude<DaemonOutcome, { state: "pending" }>): CallResult {
-  return outcome.state === "done" ? { ok: true, result: { botId } } : { ok: false, error: outcome.error };
+  if (outcome.state === "done") return { ok: true, result: { botId } };
+  const { code } = outcome.error;
+  if (code === "revoked") return REVOKED();
+  return no(code, code === "unconfirmed" ? "Not sure it changed." : "The computer did not take the change.");
 }

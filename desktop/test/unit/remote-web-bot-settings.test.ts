@@ -179,4 +179,19 @@ describe("remote v1 bot settings page", () => {
     first.app.closeChat();
     expect(first.page().hidden).toBe(true);
   });
+
+  it("never covers the page's own settings: they open over it, and its name opens nothing under them", async () => {
+    const { app, el, page, root } = await opened();
+    const layers = [...root.querySelector(".app")!.children];
+    const own = layers.findIndex((node) => node.matches(".settings:not(.bot-settings)"));
+    expect(layers.indexOf(page())).toBeLessThan(own);
+    // Wide screens keep the header (and its computer menu) while the settings page is over the chat.
+    page().querySelector<HTMLButtonElement>(".set-back")!.click();
+    await flush();
+    (app as unknown as { settings: { show(): void } }).settings.show();
+    await flush();
+    el(".chat-who").click();
+    await flush();
+    expect(page().hidden).toBe(true);
+  });
 });

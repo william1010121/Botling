@@ -70,6 +70,8 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   private started = false;
   private closed = false;
   private readonly abandoning: Array<Promise<unknown>> = [];
+  /** The one settings change being written: only it may go out, and only while it still may (`mayNotSend`). */
+  private writing: { cmd: Command; until: number; allowed: () => boolean; sent: boolean; revoked: boolean } | null = null;
 
   private constructor(private readonly link: FeLink, private readonly options: DaemonLinkOptions, private readonly stored: OutboxRecord[]) {
     link.on((event) => this.onEvent(event));
@@ -78,11 +80,15 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   /** Opens the link without connecting: build the gateway (it reconciles with `restored()`), then `start()`. */
   static async open(options: DaemonLinkOptions): Promise<DaemonLink> {
     const saved = await options.storage.load();
+    let opened: DaemonLink | null = null;
     const link = await FeLink.open({
       storage: options.storage, dial: options.dial, deviceId: REMOTE_DEVICE_ID, feVersion: FE_VERSION, clock: systemClock,
       reconnectFastMs: 1_000, reconnectFastWindowMs: 60_000,
       // A botlingd that takes no uploads refuses such a command as a malformed frame, for ever: never sent to one.
-      unsendable: (cmd, views) => cmd.type === "chat.send" && cmd.uploads?.length && views[WELCOME_UPLOADS] !== 1 ? NO_UPLOADS : null,
+      unsendable: (cmd, views) => {
+        if (isPrefs(cmd)) return opened ? opened.mayNotSend(cmd) : NOT_NOW;
+        return cmd.type === "chat.send" && cmd.uploads?.length && views[WELCOME_UPLOADS] !== 1 ? NO_UPLOADS : null;
+      },
       tolerate: (frame, detail) => {
         const taken = tolerateBatch(frame);
         if (taken) noteOnce(options.log, `remote: took a batch from botlingd with entry bodies this build does not know (${taken.stream}): ${detail.slice(0, 300)}`);
@@ -92,7 +98,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
       get token() { return options.token(); },
     });
     const own = saved.items.filter((item) => item.slot.origin === REMOTE_DEVICE_ID);
-    const port = new DaemonLink(link, options, own.filter((item) => !isPrefs(item.cmd)).map(recordOf));
+    const port = opened = new DaemonLink(link, options, own.filter((item) => !isPrefs(item.cmd)).map(recordOf));
     // A settings change left by an agent that stopped is never sent now: given up before the first connection.
     for (const item of own.filter((one) => isPrefs(one.cmd))) {
       port.abandoning.push(link.giveUp(item.slot).then(() => link.dismiss(item.slot)).catch((error) => options.log?.(`remote: giving up a settings change failed: ${error instanceof Error ? error.message : String(error)}`)));
@@ -228,25 +234,54 @@ export class DaemonLink implements DaemonPort, PrefsPort {
 
   /**
    * A settings change (prefs.ts): botlingd takes it only as an outbox slot. Submitted only while connected, given up
-   * after `lifeMs` (never sent after that) and dropped from the outbox once it has an outcome.
+   * after `lifeMs` (never sent after that) and dropped from the outbox once it has an outcome. Given up after it went
+   * out, it is `unconfirmed`: botlingd may still apply it.
    */
   async write(command: PrefsCommand, allowed: () => boolean): Promise<Final> {
     const nothing = (message: string): Final => ({ state: "failed", error: { code: "unavailable", message } });
+    const revoked: Final = { state: "failed", error: { code: "revoked", message: "This device is no longer paired with this host." } };
     const server = this.link.server;
     if (!this.link.status.attached || !server) return nothing("The Botling server is not connected; nothing was sent.");
     const target = (command.type === "settings.set" ? `srv:${server}` : `bot:${command.botId}`) as Target;
-    if (!allowed()) return { state: "failed", error: { code: "revoked", message: "This device is no longer paired with this host." } };
-    const item = await this.link.submit(target, command);
-    const key = slotKey(item.slot);
-    const outcome = item.outcome ? finalOf(item) : await new Promise<Final>((resolve) => {
-      // Writes go one at a time (gateway.ts), so every settings item here is this one, also if botlingd moved its slot.
-      const giveUp = () => Promise.all(this.link.pending().filter((view) => isPrefs(view.cmd)).map((view) => this.link.giveUp(view.slot)));
-      const life = setTimeout(() => { void giveUp().catch(() => { this.waiters.delete(key); resolve(nothing("Botling did not answer in time.")); }); }, this.options.prefsLifeMs ?? PREFS_LIFE_MS);
-      life.unref?.();
-      this.waiters.set(key, (final) => { clearTimeout(life); resolve(final); });
-    });
-    for (const view of this.link.pending()) if (isPrefs(view.cmd)) await this.link.dismiss(view.slot).catch(() => undefined);
-    return outcome;
+    if (!allowed()) return revoked;
+    const lifeMs = this.options.prefsLifeMs ?? PREFS_LIFE_MS;
+    const writing = this.writing = { cmd: command, until: Date.now() + lifeMs, allowed, sent: false, revoked: false };
+    try {
+      const item = await this.link.submit(target, command);
+      const key = slotKey(item.slot);
+      let gaveUp = false;
+      // Already set aside as it went out (`mayNotSend`): the outbox holds the outcome, or is about to tell it.
+      const held = this.link.pending().find((view) => view.key === key);
+      const outcome = held?.state === "not sent" ? nothing("Nothing was sent.") : await new Promise<Final>((resolve) => {
+        // Writes go one at a time (gateway.ts), so every settings item here is this one, also if botlingd moved its slot.
+        const giveUp = () => Promise.all(this.link.pending().filter((view) => isPrefs(view.cmd)).map((view) => this.link.giveUp(view.slot)));
+        const life = setTimeout(() => { gaveUp = true; void giveUp().catch(() => { this.waiters.delete(key); resolve(nothing("Botling did not answer in time.")); }); }, lifeMs);
+        life.unref?.();
+        this.waiters.set(key, (final) => { clearTimeout(life); resolve(final); });
+      });
+      for (const view of this.link.pending()) if (isPrefs(view.cmd)) await this.link.dismiss(view.slot).catch(() => undefined);
+      if (outcome.state === "done") return outcome;
+      if (writing.sent && (gaveUp || writing.revoked || Date.now() > writing.until)) {
+        return { state: "failed", error: { code: "unconfirmed", message: "It was sent; no answer came." } };
+      }
+      return writing.revoked ? revoked : outcome;
+    } finally {
+      this.writing = null;
+    }
+  }
+
+  /**
+   * Asked by the link right before it sends a settings change, also on a reconnect: only the change being written now, in
+   * its life and while still allowed. Anything else (one left by a stopped agent too) is set aside, never sent.
+   */
+  private mayNotSend(cmd: Command): string | null {
+    const writing = this.writing;
+    if (!writing || writing.cmd !== cmd || Date.now() > writing.until) return NOT_NOW;
+    let allowed = false;
+    try { allowed = writing.allowed(); } catch { /* fail closed */ }
+    if (!allowed) { writing.revoked = true; return NOT_NOW; }
+    writing.sent = true;
+    return null;
   }
 
   private async read(cmd: Command): Promise<unknown> {
@@ -404,6 +439,8 @@ function noteOnce(log: ((text: string) => void) | undefined, text: string): void
   noted.add(line);
   log(line);
 }
+
+const NOT_NOW = "this settings change may not be sent now";
 
 const isPrefs = (cmd: Command): boolean => cmd.type === "settings.set" || cmd.type === "bot.configure";
 

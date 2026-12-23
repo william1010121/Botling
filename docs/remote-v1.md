@@ -630,8 +630,19 @@ The page keeps no value of its own. One change is out at a time; after each answ
 again. `changed` is said as "just changed on the computer". While the computer is not live every control is disabled and
 nothing is queued. On the host (`src/remote/prefs.ts`) the device and its scope are checked again right before the write,
 writes go one at a time, and botlingd's `settings.set`/`bot.configure` go through the agent's outbox with a life of 5 s:
-submitted only while connected, then given up; one left by a stopped agent is given up before it connects. There is no
-compare-and-set in Core, so a change made on the Mac in the moment between the check and the write is overwritten.
+submitted only while connected, then given up; one left by a stopped agent is given up before it connects. Right before
+it is sent (also again after a reconnect) the link asks once more that it is the change being written, inside its life and
+the device still allowed. One given up after it went out is answered `unconfirmed` (botlingd may still apply it), and
+botlingd's own words never go to the device.
+
+There is no compare-and-set in Core, so `was` is checked by the agent, not where the value is written:
+
+- A model or effort changed on the Mac between the agent's read and botlingd applying the write is overwritten (only that
+  field; a Codex worker change writes its model, effort and Fast mode together).
+- Pin and Idle are written as a whole list. A pin or Idle change the Mac makes in that window, **to any bot**, is lost
+  (also the Core taking a bot out of Idle because it got a message). Changes by paired devices do not lose each other:
+  the agent writes one at a time.
+- The window is normally milliseconds; with a botlingd that is slow to answer it is as long as botlingd takes.
 
 ## Colours
 

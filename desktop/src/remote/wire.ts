@@ -146,7 +146,9 @@ export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revok
   /** Too many pictures waiting, or the disk is nearly full. */
   | "quota"
   /** A file being read is not the one its first piece came from. */
-  | "changed";
+  | "changed"
+  /** A settings change went out and no answer came: it may still apply. */
+  | "unconfirmed";
 export interface RemoteError { code: RemoteErrorCode; message: string }
 
 /** Host → device. */
