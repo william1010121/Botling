@@ -252,12 +252,12 @@ describe("a head that reads files only through app_read (Codex)", () => {
     take(session.start());
     take(session.receive(JSON.stringify({ id: 1, result: {} })));
     take(session.receive(JSON.stringify({ id: 2, result: { thread: { id: "coord" } } })));
-    const turn = take(session.send("draw", "u1")).find(o => o.kind === "write") as { value: { id: number } };
+    const turn = take(session.send("draw")).find(o => o.kind === "write") as unknown as { value: { id: number } };
     take(session.receive(JSON.stringify({ id: turn.value.id, result: { turn: { id: "t1" } } })));
     let call = 900;
     const read = (args: Record<string, unknown>) => {
       const out = session.receive(JSON.stringify({ method: "item/tool/call", id: ++call, params: { threadId: "coord", turnId: "t1", callId: `c${call}`, tool: "app_read", arguments: args } }));
-      const reply = out.find(o => o.kind === "write") as { value: { result: { success: boolean; contentItems: { text: string }[] } } };
+      const reply = out.find(o => o.kind === "write") as unknown as { value: { result: { success: boolean; contentItems: { text: string }[] } } };
       return { success: reply.value.result.success, ...JSON.parse(reply.value.result.contentItems[0]!.text) };
     };
     expect(read({ path: "method:slides" })).toEqual({ success: true, text: "slide method", next_offset: null });
