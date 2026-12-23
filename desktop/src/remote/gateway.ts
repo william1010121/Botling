@@ -124,6 +124,11 @@ export interface DaemonPort extends Partial<PrefsPort> {
   uploads?(): boolean | null;
   /** Keeps change notices coming for a bot (bounded: the newest few followed). Only for a bot a device was checked for. */
   follow(botId: string): void;
+  /**
+   * The chat as `chat` reads it, followed by none: a device's read ahead of a tap must not take a followed place from the
+   * chats on screen (absent: this port offers no reading ahead).
+   */
+  peek?(botId: string): Promise<DaemonChat>;
   /** The desktop's left column look (settings.json, read only): pinned bot ids, and each bot's settled face colour. */
   look(): Promise<DaemonLook>;
   /** A component's template from the library as `bots()` last read it; null: there is none. */
@@ -327,7 +332,7 @@ export class RemoteGateway {
         return { ok: true, result: info };
       }
       case "bots.list": return this.botsList(device, args.have as string[] | undefined);
-      case "chat.read": return this.chatRead(device, args.botId as string, (args.limit as number | undefined) ?? 40, args.have as string[] | undefined);
+      case "chat.read": return this.chatRead(device, args.botId as string, (args.limit as number | undefined) ?? 40, args.have as string[] | undefined, args.peek === true);
       case "chat.older": return chatOlder({
         daemon: this.options.daemon,
         sees: async (botId) => {
@@ -448,6 +453,8 @@ export class RemoteGateway {
     const items = readItems.filter((item) => ids.has(item.botId));
     const list = fitBotList({
       hostId: this.options.hostId, rev: this.rev,
+      // The page reads ahead only when told it may (an older agent refuses `chat.read`'s `peek`).
+      ...(daemon.peek ? { peek: true as const } : {}),
       bots: bots.map((bot) => {
         const view = remoteBot(bot, waiting.doing[bot.id] ?? null, look, steps);
         const last = said.get(bot.id);
@@ -618,12 +625,14 @@ export class RemoteGateway {
     return out;
   }
 
-  private async chatRead(device: DeviceRecord, botId: string, limit: number, have?: string[]): Promise<CallResult> {
+  private async chatRead(device: DeviceRecord, botId: string, limit: number, have?: string[], peek = false): Promise<CallResult> {
+    // A read ahead is never answered by the read that follows the chat.
+    if (peek && !this.options.daemon.peek) return fail("forbidden", "Reading ahead is not available remotely.");
     const bot = (await this.visibleBots(device)).find((item) => item.id === botId);
     const after = this.options.devices.current(device.id);
     if (!after) return fail("revoked", "This device is no longer paired with this host.");
     if (!bot || !inScope(after, bot)) return fail("not_found", "No such bot on this host.");
-    const chat = await this.options.daemon.chat(botId);
+    const chat = peek ? await this.options.daemon.peek!(botId) : await this.options.daemon.chat(botId);
     const current = this.options.devices.current(device.id);
     if (!current) return fail("revoked", "This device is no longer paired with this host.");
     if (!inScope(current, bot)) return fail("not_found", "No such bot on this host.");

@@ -12,7 +12,7 @@ import { RemoteGateway } from "../../src/remote/gateway";
 import { HostLink } from "../../src/remote/host-link";
 import { Uploads } from "../../src/remote/uploads";
 import { Journal } from "../../src/remote/journal";
-import { BotlingdProcess, mainBotOf, testRoot } from "../../test/botlingd-harness";
+import { BotlingdProcess, mainBotOf, ScriptClient, testRoot } from "../../test/botlingd-harness";
 
 export async function startHost(pageDir: string) {
   const root = testRoot("phone-measure");
@@ -61,6 +61,18 @@ export async function startHost(pageDir: string) {
       return `#pair=${encodePairLink({ v: 1, relayRoom: roomOfKey(config.roomKey), hostId: config.hostId, hostName: config.hostName, secret })}`;
     },
     relayPort: relay.port,
+    /** A second bot (screens.mjs: stepping between bots). */
+    async addBot(name: string): Promise<string> {
+      const originEpoch = "0123456789abcdef0123456789abcdef";
+      const client = new ScriptClient("screens", originEpoch);
+      await client.connect(daemon.socket, daemon.token);
+      await client.sub(client.srv);
+      const srv = await client.wait((m): m is never => m.t === "snap" && (m as { stream: string }).stream === client.srv, "srv snap") as { logId: string };
+      client.cmd({ origin: "screens", originEpoch, target: client.srv, n: 1 } as never, { type: "bots.create", name, job: "fixture" }, srv.logId);
+      const done = await client.wait((m): m is never => m.t === "cmd.result", "bots.create") as unknown as { outcome: { kind: string; result: { botId: string } } };
+      client.close();
+      return done.outcome.result.botId;
+    },
     async close() { link.stop(); await port.close(); await relay.close(); await daemon.stop("SIGKILL"); rmSync(root, { recursive: true, force: true }); },
   };
 }

@@ -74,7 +74,11 @@ export const OpArgs = {
   "host.info": z.strictObject({}),
   /** `have`: the `h` of bots and waiting items the page holds; those still the same come back as `{ same: h }`. */
   "bots.list": z.strictObject({ have: z.array(Hash).max(600).optional() }),
-  "chat.read": z.strictObject({ botId: Id, limit: z.number().int().min(1).max(MAX_READ_LINES).optional(), have: z.array(Hash).max(MAX_READ_LINES * 2).optional() }),
+  "chat.read": z.strictObject({
+    botId: Id, limit: z.number().int().min(1).max(MAX_READ_LINES).optional(), have: z.array(Hash).max(MAX_READ_LINES * 2).optional(),
+    /** Read ahead of a tap: the chat is not followed. Only to an agent whose bot list says `peek`. */
+    peek: z.literal(true).optional(),
+  }),
   /**
    * The lines before line `before` of this bot's chat, a page of them (older.ts), back to the start of the chat. An agent
    * that takes it says `history: true` in `ready`.
@@ -264,7 +268,7 @@ export interface RemoteBot {
  * option details, their questions and options (kept on the first half, quarter, … of the items), running workers,
  * waiting items (halved), then the last bots; what a cut list leaves out shows only on the computer.
  */
-export interface RemoteBotList { hostId: string; rev: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; cut?: true }
+export interface RemoteBotList { hostId: string; rev: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; cut?: true; peek?: true }
 export interface RemoteWaiting {
   botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean;
   /** The user wrote in this chat after it was asked (the page files it under earlier questions); absent: no, or not known. */
