@@ -16,7 +16,7 @@ export async function markRead(host: MarkReadHost, botId: string, through: strin
   if (!(await host.sees(botId))) return { ok: false, error: { code: "not_found", message: "No such bot on this host." } };
   const newest = (await host.daemon.lines(botId)).findLast((line) => line.role !== "divider")?.id;
   if (!host.paired()) return { ok: false, error: { code: "revoked", message: "This device is no longer paired with this host." } };
-  if (newest !== through) return { ok: false, error: { code: "stale", message: "This chat has newer lines." } };
+  if (newest !== through) return { ok: false, error: { code: "changed", message: "This chat has newer lines." } };
   await host.daemon.markRead(botId);
   return { ok: true, result: { botId } };
 }

@@ -68,7 +68,7 @@ describe("remote v1 gateway", () => {
     expect(await mark({ botId: "B1", through: "m1", upTo: "x" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
     expect(await mark({ botId: "B1" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
     // A line newer than what the page showed: the mark would clear it unseen.
-    expect(await mark({ botId: "B1", through: "g1" })).toMatchObject({ ok: false, error: { code: "stale" } });
+    expect(await mark({ botId: "B1", through: "g1" })).toMatchObject({ ok: false, error: { code: "changed" } });
     expect(daemon.marked).toEqual([]);
     expect(await mark({ botId: "B1", through: "m1" })).toEqual({ ok: true, result: { botId: "B1" } });
     expect(daemon.marked).toEqual(["B1"]);
