@@ -2420,3 +2420,97 @@ describe("remote v1 page: the phone's screens", () => {
     expect(row("B3").querySelector(".badge:not(.waiting)")!.textContent).toBe("2");
   });
 });
+
+describe("remote v1 page: tool approvals", () => {
+  const approval = {
+    hash: "h".repeat(43), tool: "Bash", asker: null, blocked: false, command: "rm -rf build\u202e && echo done", note: "",
+    buttons: [{ label: "Allow once", detail: null, action: "allowOnce" }, { label: "Always allow this command", detail: "For alpha, from now on", action: "alwaysAllow" }, { label: "Don't allow", detail: null, action: "deny" }],
+  };
+  const card = { id: "a1", role: "bot", text: "Wants to use `Bash`", time: "", state: "done", cut: false, elsewhere: true as const, approval, answerable: true, chosen: null };
+  const answers = (lines: unknown[], over: Record<string, unknown> = {}) => (): ScriptedHost["auto"] => (op) =>
+    op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha", { approvals: 1, ...over })], waiting: [] } }
+      : op === "chat.read" ? { ok: true, result: { ...chat, lines } } : null;
+  const buttons = (root: HTMLElement) => [...root.querySelectorAll<HTMLButtonElement>(".approval-btn")];
+
+  it("shows the whole command with hidden characters written out, sends the tapped button once, then says what was picked", async () => {
+    const { app, root, store, host } = mount(new MemoryKeyValue(), { auto: answers([card]) });
+    await flush();
+    app.openChat("B1");
+    await flush();
+    expect(root.querySelector(".approval-command")!.textContent).toBe("rm -rf buildU+202E && echo done");
+    expect(buttons(root).map((b) => b.dataset.action)).toEqual(["deny", "allowOnce", "alwaysAllow"]);
+    expect(root.querySelector(".approval-always")!.textContent).toMatch(/Always allow this command.*For alpha, from now on/);
+    buttons(root)[1]!.click();
+    buttons(root)[1]!.click();
+    await flush();
+    expect(host().ops("approval.answer").map((item) => item.args)).toEqual([{ botId: "B1", messageId: "a1", index: 0, action: "allowOnce", hash: approval.hash, key: expect.any(String) }]);
+    expect(host().ops("chat.choose")).toEqual([]);
+    expect(buttons(root).every((b) => b.disabled)).toBe(true);
+    const sent = host().ops("approval.answer")[0]!;
+    sent.answer({ ok: true, result: { key: sent.args.key, state: "done" } });
+    await flush();
+    expect(buttons(root)).toEqual([]);
+    expect(root.querySelector(".ic.approval .sent")!.textContent).toBe("Sent · Allow once");
+    expect(store.unconfirmed()).toEqual([]);
+  });
+
+  it("says a refusal and leaves the buttons to try again", async () => {
+    const { app, root, host } = mount(new MemoryKeyValue(), { auto: answers([card]) });
+    await flush();
+    app.openChat("B1");
+    await flush();
+    buttons(root)[1]!.click();
+    await flush();
+    host().ops("approval.answer")[0]!.answer({ ok: false, error: { code: "changed", message: "That card changed; nothing was sent." } });
+    await flush();
+    expect(root.querySelector(".notice")?.textContent).toMatch(/approval card changed/);
+    expect(buttons(root).some((b) => b.disabled)).toBe(false);
+  });
+
+  it("offline, sends nothing and keeps nothing to send later", async () => {
+    const { app, root, store, host } = mount(new MemoryKeyValue(), { auto: answers([card]) });
+    await flush();
+    app.openChat("B1");
+    await flush();
+    const tap = buttons(root)[1]!;
+    host().connState = "offline";
+    host().options.onState?.("offline");
+    await flush();
+    expect(buttons(root).every((b) => b.disabled)).toBe(true);
+    // The button as it was before the connection went.
+    tap.disabled = false;
+    tap.click();
+    await flush();
+    expect(store.unconfirmed()).toEqual([]);
+    host().options.onState?.("live");
+    await flush();
+    expect(host().ops("approval.answer")).toEqual([]);
+  });
+
+  it("gives a cut card, and an older host's approval, no buttons", async () => {
+    const cut = { ...card, approval: undefined, approvalCut: true as const };
+    const old = { ...card, id: "a2", approval: undefined };
+    const { app, root } = mount(new MemoryKeyValue(), { auto: answers([cut, old]) });
+    await flush();
+    app.openChat("B1");
+    await flush();
+    expect(root.querySelector("[data-line='a1']")!.textContent).toMatch(/Too long to show in full here/);
+    expect(root.querySelector("[data-line='a2']")!.textContent).toMatch(/Answer this on the computer/);
+    expect(root.querySelectorAll(".approval-btn")).toHaveLength(0);
+  });
+
+  it("says on the bot's row what waits, opens at its card, and keeps the lock only for what is for the computer", async () => {
+    const ask = { here: 1, messageId: "a1", tool: "Bash", text: "rm -rf build" };
+    const { app, root } = mount(new MemoryKeyValue(), { auto: answers([card], { ask }) });
+    await flush();
+    const row = root.querySelector("[data-bot='B1']")!;
+    expect(row.querySelector(".preview")!.textContent).toBe("Bash rm -rf build");
+    expect(row.querySelector(".badge.waiting")!.textContent).toBe("1");
+    expect(row.querySelector(".mark.computer")).toBeNull();
+    row.querySelector<HTMLButtonElement>(".bot")!.click();
+    await flush();
+    expect(app.botId).toBe("B1");
+    expect(root.querySelector("[data-line='a1']")!.classList.contains("flash")).toBe(true);
+    expect(root.querySelector(".chat-foot")).toBeNull();
+  });
+});

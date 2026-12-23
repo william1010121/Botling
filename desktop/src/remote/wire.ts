@@ -47,7 +47,7 @@ const Hash = z.string().regex(/^[A-Za-z0-9_-]{12}$/);
 /** A chart's id (html_render): 64 lowercase hex digits. */
 const RenderId = z.string().regex(HTML_RENDER_ID);
 
-export const REMOTE_OPS = ["host.info", "bots.list", "chat.read", "render.get", "chat.send", "chat.choose", "chat.answer", "turn.stop", "receipt", "upload.begin", "upload.chunk"] as const;
+export const REMOTE_OPS = ["host.info", "bots.list", "chat.read", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt", "upload.begin", "upload.chunk"] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
 export const OpArgs = {
@@ -83,6 +83,14 @@ export const OpArgs = {
     picks: z.array(z.union([z.number().int().min(0).max(11), z.strictObject({ other: z.string().trim().min(1).max(MAX_OTHER_CHARS) })])).min(1).max(5).optional(),
     text: z.string().trim().min(1).max(MAX_SEND_CHARS).optional(),
   }).refine((args) => (args.picks === undefined) !== (args.text === undefined)),
+  /**
+   * One button of a tool approval card (approval.ts), once. `action` and `hash` are what the page showed: a card that
+   * reads otherwise now is not answered. An older agent does not know the op, and gives no card to answer.
+   */
+  "approval.answer": z.strictObject({
+    botId: Id, messageId: Id, index: z.number().int().min(0).max(19), action: z.enum(["allowOnce", "alwaysAllow", "deny"]),
+    hash: z.string().regex(/^[A-Za-z0-9_-]{43}$/), key: Key,
+  }),
   /** Stops that one reply of this bot (botlingd refuses a turn that ended, so an old tap never stops a newer one). */
   "turn.stop": z.strictObject({ botId: Id, turnId: Id, key: Key }),
   "receipt": z.strictObject({ key: Key }),
@@ -98,7 +106,7 @@ export const DeviceMessage = z.discriminatedUnion("t", [
 ]);
 export type DeviceMessage = z.infer<typeof DeviceMessage>;
 
-export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revoked" | "unavailable" | "already_answered" | "not_answerable" | "finished" | "too_large" | "busy" | "internal"
+export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revoked" | "unavailable" | "already_answered" | "not_answerable" | "changed" | "finished" | "too_large" | "busy" | "internal"
   /** A picture of a send is not (or no longer) on the host: upload it again and send under the same key. */
   | "upload_missing"
   /** botlingd takes no pictures (an older app). */
@@ -122,7 +130,23 @@ export type HostMessage =
   | { t: "revoked" };
 
 // ------------------------------------------------------------------------------------------------
-// Views a device gets (narrow copies of the contract views: no paths, no commands, no approvals' tools).
+// Views a device gets (narrow copies of the contract views: no paths of the machine's own; an approval card carries what
+// it asks to run, as the computer shows it).
+
+/** A tool approval card, whole (approval.ts). */
+export interface RemoteApproval {
+  /** A hash of the card's text and buttons, sent back with an answer. */
+  hash: string;
+  tool: string;
+  /** Who asks, when not the bot itself. */
+  asker: { kind: "worker" | "subagent"; name: string } | null;
+  /** Auto mode blocked the call (else it asks before running it). */
+  blocked: boolean;
+  command: string;
+  /** The card's reason and notes, if any. */
+  note: string;
+  buttons: Array<{ label: string; detail: string | null; action: "allowOnce" | "alwaysAllow" | "deny" }>;
+}
 
 export interface RemoteWorker {
   id: string; title: string; status: "running" | "completed" | "failed" | "stopped"; startedAt: number; endedAt: number | null; waiting: string | null;
@@ -134,8 +158,13 @@ export interface RemoteWorker {
 export interface RemoteBot {
   id: string; name: string; role: "main" | "manager" | "bot"; avatar: string; parent: string | null;
   phase: string; working: boolean; unread: number; problem: string | null; job: string | null;
-  /** Tool approvals waiting on it (answered only on the computer). */
+  /** Tool approvals waiting on it. */
   approvals: number;
+  /**
+   * Those a device may answer (`here` of them): the oldest one's line, tool and one line of what it would run. Absent:
+   * none (or an older agent): they are answered on the computer.
+   */
+  ask?: { here: number; messageId: string; tool: string; text: string };
   /** Its first "In progress" line, when it has one. */
   doing: string | null;
   workers: RemoteWorker[];
@@ -187,6 +216,13 @@ export interface RemoteLine {
   answerable?: boolean;
   /** It asks for an approval or something the device may not answer: shown, answered on the computer. */
   elsewhere?: true;
+  /**
+   * A tool approval card shown whole: a newer page draws it, and answers it with `approval.answer` while `answerable`
+   * (`chosen`: what was picked; `closed`: the words it was closed with instead). `elsewhere` stays for older pages.
+   */
+  approval?: RemoteApproval; closed?: string;
+  /** An open tool approval too long to show whole: answered on the computer. */
+  approvalCut?: true;
   /** What went with the line: names only, no paths and no way to read them. */
   attachments?: Array<{ name: string; kind: "image" | "video" | "file" }>;
   /** Charts the bot drew for this line (html_render): placed at their `<render id="…"/>` line in `text`, else above it. */

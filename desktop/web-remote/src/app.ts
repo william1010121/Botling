@@ -57,6 +57,8 @@ import { typed } from "./typed";
 import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
 import { rowTime } from "./list";
 import type { OfflineCache, Stored } from "./offline";
+import type { RemoteApproval } from "../../src/remote/wire";
+import { approvalTooLong, approvalView, visible } from "./approval";
 import { QuestionSheet, type SheetAnswer } from "./sheet";
 import type { PageStore, Unconfirmed } from "./store";
 import { WorkPill, type Work } from "./work";
@@ -69,6 +71,8 @@ export interface RemoteBot {
   pinned?: boolean; color?: string | null; maintainer?: boolean; lastAt?: string | null; last?: string;
   /** In the desktop's Idle group, and its place in the group holding it; absent: an older host. */
   idle?: boolean; rank?: number;
+  /** Tool approvals answerable here (how many, and the oldest: its card, tool and what would run); absent: none. */
+  ask?: { here: number; messageId: string; tool: string; text: string };
 }
 export interface RemoteWaiting { botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean; replied?: true; question?: string; choices?: RemoteChoice[]; questions?: Array<{ question: string; options: RemoteChoice[] }> }
 /** A question asked longer ago than this is an earlier one (also remote/gateway.ts). */
@@ -81,7 +85,7 @@ export function isEarlier(item: RemoteWaiting, now: number): boolean {
   return item.replied === true || (item.at !== null && now - Date.parse(item.at) > EARLIER_MS);
 }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
-export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; renders?: RenderRef[]; attachments?: Array<{ name: string; kind: string }> }
+export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; approval?: RemoteApproval; closed?: string; approvalCut?: true; renders?: RenderRef[]; attachments?: Array<{ name: string; kind: string }> }
 export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
 /** A bot list or chat as the host answered it: an entry may be only the hash of one the page holds. */
 type Same = { h: string; same?: true };
@@ -180,6 +184,7 @@ const T = zh ? {
   answeredElsewhere: "這題已在電腦或其他裝置回答，畫面已更新", notAnswerable: "這題請在電腦上處理", notFound: "找不到這個 bot 或這一題",
   revokedShort: "此裝置已被撤銷", forgotten: "已不再追蹤；若對話裡沒有出現，可重新輸入",
   back: "返回 bot 清單", olderTarget: "這題在較早的訊息裡，這裡只看得到最近幾十行；請在電腦上回答", approvals: "個工具批准，請在電腦上處理",
+  approvalOffline: "目前離線，沒有送出", approvalChanged: "這張批准卡已經變了，請看更新後的內容再按",
   onComputer: "請在電腦上處理", finishIme: "正在選字：請先完成選字再送出",
   queued: "等待連線後送出", sendingNote: "傳送中", retry: "再送一次", cancel: "取消（放回草稿）", dismiss: "關閉", latest: "跳到最新", loading: "讀取中", offlineEmpty: "離線中，還沒有這個對話的內容", stale: "先前的內容",
   recommended: "建議", sending: "送出中…", sent: (bot: string) => `已送出 · ${bot} 收到了`, earlier: "有較早的題目",
@@ -206,6 +211,7 @@ const T = zh ? {
   answeredElsewhere: "Already answered on the computer or another device; updated", notAnswerable: "Handle this one on the computer", notFound: "That bot or question is not there",
   revokedShort: "This device was revoked", forgotten: "No longer tracked; if it is not in the chat, type it again",
   back: "Back to bots", olderTarget: "This question is further back than the lines shown here; answer it on the computer", approvals: "tool approvals: handle them on the computer",
+  approvalOffline: "Offline: nothing was sent", approvalChanged: "That approval card changed: read it again before answering",
   onComputer: "Handle this on the computer", finishIme: "Still composing: pick the characters first, then send",
   queued: "Waiting for the connection", sendingNote: "Sending", retry: "Send again", cancel: "Cancel (back to the draft)", dismiss: "Dismiss", latest: "Jump to latest", loading: "Loading", offlineEmpty: "Offline: nothing of this chat is here yet", stale: "Earlier content",
   recommended: "Recommended", sending: "Sending…", sent: (bot: string) => `Sent · ${bot} got it`, earlier: "Has earlier questions",
@@ -230,6 +236,7 @@ function errorText(error: { code: string; message: string } | undefined): string
     case "not_found": return T.notFound;
     case "revoked": return T.revokedShort;
     case "offline": return T.offlineDraft;
+    case "changed": return T.approvalChanged;
     default: return error?.message ?? "";
   }
 }
@@ -931,7 +938,8 @@ export class RemoteApp {
     this.leaveReads();
     this.render();
     this.syncWatch();
-    if (focus) this.sheet.open(focus);
+    // An approval's card is in the chat: the question sheet is not opened over it.
+    if (focus && this.current?.bots.find((bot) => bot.id === botId)?.ask?.messageId !== focus) this.sheet.open(focus);
     void this.read(true);
   }
 
@@ -1287,8 +1295,8 @@ export class RemoteApp {
     return this.decide(host, botId, lineId, line.text, "chat.answer", { picks: answer.picks.map((pick, i) => answer.others[i] ? { other: answer.others[i]! } : pick) });
   }
 
-  private async decide(host: HostState, botId: string, messageId: string, text: string, op: "chat.choose" | "chat.answer", args: { index: number } | { text: string } | { picks: Array<number | { other: string }> }): Promise<boolean> {
-    if (host.state !== "live") { this.say(T.offlineDraft, host.pairing.hostId); this.render(); return false; }
+  private async decide(host: HostState, botId: string, messageId: string, text: string, op: "chat.choose" | "chat.answer" | "approval.answer", args: { index: number; action?: string; hash?: string } | { text: string } | { picks: Array<number | { other: string }> }): Promise<boolean> {
+    if (host.state !== "live") { this.say(op === "approval.answer" ? T.approvalOffline : T.offlineDraft, host.pairing.hostId); this.render(); return false; }
     const lineKey = `${host.pairing.hostId}/${botId}/${messageId}`;
     // One decision per line from this tab (a double tap does nothing), and none while one is unconfirmed.
     if (this.deciding.has(lineKey) || this.deps.store.unconfirmed().some((x) => x.hostId === host.pairing.hostId && x.botId === botId && x.messageId === messageId)) return false;
@@ -1306,6 +1314,14 @@ export class RemoteApp {
       this.picks.delete(lineKey);
       this.render();
     }
+  }
+
+  /** A tap on a tool approval card's button: sent now or not at all, with the hash of the card as shown. */
+  private async approve(botId: string, line: RemoteLine, index: number): Promise<void> {
+    const host = this.current;
+    const card = line.approval;
+    if (!host || !card || this.botId !== botId || this.kept()) return;
+    await this.decide(host, botId, line.id, card.command, "approval.answer", { index, action: card.buttons[index]!.action, hash: card.hash });
   }
 
   /** The open chat is the kept copy, not read since the page opened. */
@@ -1449,7 +1465,7 @@ export class RemoteApp {
       await store.markQueued(key); // not sent at all: it waits for the connection
     } else {
       // A definite refusal, or not sent at all (offline before sending): nothing happened; a message's words go back.
-      await failed(result.error, result.error.code === "offline" ? T.offlineDraft : errorText(result.error));
+      await failed(result.error, result.error.code === "offline" ? (item?.op === "approval.answer" ? T.approvalOffline : T.offlineDraft) : errorText(result.error));
     }
     this.render();
     // The answer may have changed the chat, its waiting questions and progress.
@@ -1790,7 +1806,8 @@ export class RemoteApp {
   }
 
   private openBot(host: HostState, botId: string): void {
-    this.openChat(botId, this.askedOf(host, botId)?.messageId ?? null);
+    // A tool approval first: the bot is held at it.
+    this.openChat(botId, host.bots.find((bot) => bot.id === botId)?.ask?.messageId ?? this.askedOf(host, botId)?.messageId ?? null);
   }
 
   /**
@@ -1862,7 +1879,7 @@ export class RemoteApp {
     const family = new Set([bot.id, ...subs.map((sub) => sub.id)]);
     const theirs = host.waiting.filter((item) => family.has(item.botId));
     const here = (item: RemoteWaiting) => item.answerable && item.messageId !== null;
-    const computer = [bot, ...subs].some((one) => (one.approvals ?? 0) > 0) || theirs.some((item) => !here(item));
+    const computer = [bot, ...subs].some((one) => (one.approvals ?? 0) > (one.ask?.here ?? 0)) || theirs.some((item) => !here(item));
     const earlier = theirs.some((item) => here(item) && isEarlier(item, now));
     const label = running.length ? T.runningPill(running.length) : T.subBots(busy.length);
     const mark = (icon: string, words: string, cls: string) => h("span", { class: `mark ${cls}`, role: "img", title: words, "aria-label": words }, svg(icon, words));
@@ -1913,6 +1930,7 @@ export class RemoteApp {
 
   /** A row's second line: the waiting question, else what it is doing, else what stopped it or its last sentence. */
   private preview(host: HostState, bot: RemoteBot, waiting: number): HTMLElement {
+    if (bot.ask) return h("span", { class: "preview ask-line" }, svg(ICON.choices, T.waitingPill), h("span", { class: "preview-text" }, h("code", {}, ...visible(bot.ask.tool)), " ", ...visible(bot.ask.text.replace(/\s+/g, " "))));
     const asked = waiting ? this.fresh(host).find((item) => item.botId === bot.id) : undefined;
     if (asked) return h("span", { class: "preview ask-line" }, svg(ICON.choices, T.waitingPill), h("span", { class: "preview-text" }, ...inline(plain(asked.question ?? asked.text), false)));
     const running = runningOf(bot);
@@ -2011,7 +2029,8 @@ export class RemoteApp {
       const key = this.lineKey(line.id);
       const { h: _hash, text, state, cut, ...others } = line;
       const away = !!line.renders?.length && this.kept() && host.state !== "live";
-      const rest = JSON.stringify([others, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null, this.kept() && !!(others.choices || others.questions), away]);
+      const approval = others.approval ? [host.state === "live", this.kept(), this.unanswered(host, line.id)] : null;
+      const rest = JSON.stringify([others, this.deciding.has(key), this.picks.get(key) ?? null, this.sent.get(key) ?? null, this.kept() && !!(others.choices || others.questions), away, approval]);
       nodes.push(kept(line.id, `${rest}\u0000${state}${cut}\u0000${text}`, rest, (shown) => this.lineView(line, bot, shown, away)));
     }
     for (const mine of this.outgoing(host.pairing.hostId, this.botId!, chat)) {
@@ -2035,6 +2054,11 @@ export class RemoteApp {
     }
   }
 
+  /** A tap of this device's on a line of the open chat whose answer is not known. */
+  private unanswered(host: HostState, messageId: string): boolean {
+    return this.deps.store.unconfirmed().some((item) => item.hostId === host.pairing.hostId && item.botId === this.botId && item.messageId === messageId);
+  }
+
   /**
    * The chat's lines, after the waiting questions of it that are further back than the lines read (asked long ago), as
    * lines of their own, so they can still be answered here.
@@ -2054,7 +2078,9 @@ export class RemoteApp {
   private chatFoot(chat: RemoteChat | null, bot: RemoteBot | undefined, host: HostState): { sig: string; nodes: () => Node[] } | null {
     const said = new Set((chat?.lines ?? []).filter((line) => line.elsewhere).map((line) => line.id));
     const away = host.waiting.filter((item) => item.botId === this.botId && !(item.answerable && item.messageId !== null) && !(item.messageId !== null && said.has(item.messageId)));
-    const approvals = bot?.approvals ?? 0;
+    // Those whose cards are in the chat are not said again below it.
+    const carded = (chat?.lines ?? []).filter((line) => (line.approval && line.answerable) || line.approvalCut).length;
+    const approvals = Math.max(0, (bot?.approvals ?? 0) - carded);
     const problem = bot?.problem ?? null;
     const done = bot && !runningOf(bot).length ? bot.workers : [];
     if (!away.length && !approvals && !problem && !done.length) return null;
@@ -2177,11 +2203,22 @@ export class RemoteApp {
     const read = (id: string) => this.hosts.get(hostId)?.conn.call<RenderDoc>("render.get", { botId, id }) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } });
     const attached = line.attachments?.length
       ? shots(line.attachments.map((attachment, index) => ({ key: `${line.id}/${index}`, name: attachment.name.replace(/^\d{8}-\d{6}-/, ""), thumb: this.pictures.thumbOf(attachment.name) }))) : null;
-    const body: Child[] = [attached, ...this.cards.lineBody(line, `${hostId}/${botId}`, read, shown, away), line.cut ? h("div", { class: "cut" }, T.cut) : null];
-    if (line.elsewhere) body.push(h("div", { class: "elsewhere" }, T.answerElsewhere));
+    // A tool approval shown whole is its card alone (the line's text is what the card shows).
+    const card = line.approval;
+    const body: Child[] = card ? [attached] : [attached, ...this.cards.lineBody(line, `${hostId}/${botId}`, read, shown, away), line.cut ? h("div", { class: "cut" }, T.cut) : null];
+    const host = this.current;
+    if (card && host) {
+      body.push(approvalView(card, {
+        zh, bot: bot?.name ?? "", open: line.answerable === true, live: host.state === "live" && !this.kept(),
+        busy: this.deciding.has(this.lineKey(line.id)), unconfirmed: this.unanswered(host, line.id),
+        sent: this.sent.get(this.lineKey(line.id))?.[0] ?? null, chosen: line.chosen ?? null, closed: line.closed ?? null,
+        pick: (index) => { void this.approve(botId, line, index); },
+      }));
+    } else if (line.approvalCut) body.push(h("div", { class: "elsewhere" }, approvalTooLong(zh)));
+    else if (line.elsewhere) body.push(h("div", { class: "elsewhere" }, T.answerElsewhere));
     if (line.choices || line.questions) body.push(this.choiceCard(line, bot));
     // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
-    const cls = `line role-${line.role}${streaming}${line.renders?.length ? " has-renders" : ""}`;
+    const cls = `line role-${line.role}${card ? " has-approval" : ""}${streaming}${line.renders?.length ? " has-renders" : ""}`;
     const bubble = h("div", { class: "bubble" }, ...body);
     return h("div", { class: cls, "data-line": line.id }, bubble);
   }

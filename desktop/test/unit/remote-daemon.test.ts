@@ -34,9 +34,9 @@ import { DeviceStore, initHost, roomOfKey, sha256hex } from "../../src/remote/de
 import { RemoteGateway } from "../../src/remote/gateway";
 import { HostLink } from "../../src/remote/host-link";
 import { Journal } from "../../src/remote/journal";
-import type { ActionReceipt, RemoteBot, RemoteChat, RemoteRenderDoc } from "../../src/remote/wire";
+import type { ActionReceipt, RemoteBot, RemoteChat, RemoteLine, RemoteRenderDoc } from "../../src/remote/wire";
 import { HostConnection, pair } from "../../web-remote/src/client";
-import { BotlingdProcess, mainBotOf, testRoot } from "../botlingd-harness";
+import { BotlingdProcess, mainBotOf, ScriptClient, testRoot } from "../botlingd-harness";
 import { until } from "../helpers";
 
 const root = testRoot("remote-daemon");
@@ -322,6 +322,94 @@ describe("remote v1 on a real botlingd", () => {
     const picked = await until(async () => (await readChat(fourth.gateway))?.lines.find((l) => l.id === question.id && l.chosen === 0) ?? null, { timeout: 30_000, every: 300, what: "the pick shown" });
     expect(picked.answerable).toBe(false);
   }, 180_000);
+  it("answers a real tool approval from a device; an answer botlingd never got is not sent later; the computer's answer first wins", async () => {
+    const { daemon, MAIN } = await botlingd();
+    const stateDir = join(root, "approval");
+    initHost(stateDir, { hostName: "approval-mac", relay: "ws://127.0.0.1:1/ws" });
+    const devices = new DeviceStore(stateDir);
+    const offer = devices.createOffer({ bots: "*", project: null });
+    const device = devices.completePairing(sha256hex(offer.secret), "phone", "p".repeat(43))!;
+    const storage = new MemoryFeStorage();
+    // `drop`: the agent's commands never reach botlingd (it is down, as far as they know). `keep`: they are held here.
+    const net: { drop: boolean; keep: boolean; held: string | null; send: ((frame: string | Uint8Array) => void) | null; sent: string[] } = { drop: false, keep: false, held: null, send: null, sent: [] };
+    const dial: Dial = (handlers) => {
+      const socket = unixDial({ path: daemon.socket })(handlers);
+      return {
+        close: () => socket.close(),
+        send: (frame) => {
+          const command = commandOfFrame(frame);
+          if (command?.startsWith("cmd:")) {
+            if (net.drop) return;
+            if (net.keep) { net.held = text(frame); net.send = (late) => socket.send(late as string); return; }
+            net.sent.push(command);
+          }
+          socket.send(frame);
+        },
+      };
+    };
+    const agent = async (outcomeWaitMs: number) => {
+      const port = await DaemonLink.open({ storage, dial, token: () => daemon.token, outcomeWaitMs });
+      const gateway = new RemoteGateway({ hostId: "HA", hostName: "approval-mac", devices, journal: new Journal(stateDir), daemon: port });
+      port.start();
+      closers.push(() => port.close());
+      await until(() => port.state() === "live", { timeout: 30_000, what: "daemon link live" });
+      return { port, gateway };
+    };
+    const chatOf = async (gateway: RemoteGateway) => {
+      const answer = await gateway.call(device.id, "chat.read", { botId: MAIN, limit: 80 });
+      return answer.ok ? answer.result as RemoteChat : null;
+    };
+    /** Asks the bot to run `command` and waits for the approval card it raises. */
+    const ask = async (gateway: RemoteGateway, command: string, key: string) => {
+      expect(await gateway.call(device.id, "chat.send", { botId: MAIN, text: `/tool ${command}`, key })).toMatchObject({ ok: true, result: { state: "done" } });
+      return until(async () => (await chatOf(gateway))?.lines.find((l) => l.answerable && l.approval?.command.includes(command)) ?? null, { timeout: 60_000, every: 300, what: `the approval of ${command}` });
+    };
+    const allow = (gateway: RemoteGateway, view: RemoteLine, key: string) => {
+      const index = view.approval!.buttons.findIndex((button) => button.action === "allowOnce");
+      return gateway.call(device.id, "approval.answer", { botId: MAIN, messageId: view.id, index, action: "allowOnce", hash: view.approval!.hash, key });
+    };
+    const said = (gateway: RemoteGateway, words: string) => until(async () => (await chatOf(gateway))?.lines.find((l) => l.role === "bot" && l.text.includes(words) && l.state === "done") ?? null,
+      { timeout: 60_000, every: 300, what: words });
+
+    const first = await agent(30_000);
+    const allowed = await ask(first.gateway, "echo phone-allowed", "approval-send-1");
+    expect(await allow(first.gateway, allowed, "approval-yes-01")).toMatchObject({ ok: true, result: { state: "done" } });
+    await said(first.gateway, "Allowed: ran echo phone-allowed");
+
+    // botlingd never gets it: given up after its short life, and not sent once commands go through again.
+    const lost = await ask(first.gateway, "echo phone-lost", "approval-send-2");
+    net.drop = true;
+    expect(await allow(first.gateway, lost, "approval-yes-02")).toMatchObject({ ok: true, result: { state: "failed", error: { code: "unavailable" } } });
+    await first.port.close();
+    net.drop = false;
+    net.sent.length = 0;
+    const second = await agent(500);
+    // Stopped while an answer still waits (inside its life): the restarted agent gives it up before connecting.
+    net.drop = true;
+    expect(await allow(second.gateway, lost, "approval-yes-03")).toMatchObject({ ok: true, result: { state: "pending" } });
+    await second.port.close();
+    net.drop = false;
+    const third = await agent(30_000);
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(net.sent).toEqual([]);
+    expect((await chatOf(third.gateway))!.lines.find((l) => l.id === lost.id)).toMatchObject({ answerable: true });
+
+    // The computer answers while the device's answer is on its way: the first one wins.
+    net.keep = true;
+    const late = allow(third.gateway, lost, "approval-yes-04");
+    await until(() => net.held, { timeout: 10_000, what: "the device's command" });
+    const frame = JSON.parse(net.held!) as { slot: object; floor: number; cmd: { index: number } };
+    const mac = new ScriptClient("desktop");
+    await mac.connect(daemon.socket, daemon.token);
+    closers.push(() => mac.close());
+    const deny = lost.approval!.buttons.findIndex((button) => button.action === "deny");
+    mac.send({ ...frame, slot: { ...frame.slot, deviceId: mac.deviceId, originEpoch: mac.originEpoch, n: 1 }, floor: 1, cmd: { ...frame.cmd, index: deny } } as never);
+    await said(third.gateway, "Denied: ");
+    net.keep = false;
+    net.send!(net.held!);
+    expect(await late).toMatchObject({ ok: true, result: { state: "failed", error: { code: "already_answered" } } });
+  }, 180_000);
+
   it("on restart releases an item the journal has done but whose first release never happened: before connecting, and nothing is sent again", async () => {
     const { daemon, MAIN } = await botlingd();
     const stateDir = join(root, "late-release");

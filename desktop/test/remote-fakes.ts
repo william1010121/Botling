@@ -3,7 +3,7 @@
 // as stored at start (`restored`) for the restart cases; reads that can be made to wait; chart snapshots by bot, line and id.
 import type { BotView, MessageView, WaitingView } from "../src/contract";
 import { actionPrint, type RemoteAction } from "../src/remote/action";
-import type { DaemonChat, DaemonFinal, DaemonOutcome, DaemonPort, OutboxRecord } from "../src/remote/gateway";
+import type { ActLimits, DaemonChat, DaemonFinal, DaemonOutcome, DaemonPort, OutboxRecord } from "../src/remote/gateway";
 
 export function fakeBot(id: string, name: string, over: Partial<BotView> = {}): BotView {
   return {
@@ -101,7 +101,13 @@ export class FakeDaemon implements DaemonPort {
     return this.steps_.get(`${botId}/${workerId}`) ?? null;
   }
 
-  act(action: RemoteAction, stored: (slot: string) => void): Promise<DaemonOutcome> {
+  /** Slots the gateway gave up, and what the last action was asked to keep to. */
+  abandoned: string[] = [];
+  limits: ActLimits | undefined;
+  abandon(slot: string): void { this.abandoned.push(slot); }
+
+  act(action: RemoteAction, stored: (slot: string) => void, limits?: ActLimits): Promise<DaemonOutcome> {
+    this.limits = limits;
     if (this.failWrite) return Promise.reject(new Error("outbox write failed"));
     const { op, botId, ...args } = action;
     this.actions.push({ op, botId, args });

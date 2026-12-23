@@ -23,7 +23,7 @@ import {
   type Message, type Target, WELCOME_UPLOADS,
 } from "../protocol";
 import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
-import type { DaemonChat, DaemonFinal, DaemonLook, DaemonOutcome, DaemonPort, OutboxRecord } from "./gateway";
+import type { ActLimits, DaemonChat, DaemonFinal, DaemonLook, DaemonOutcome, DaemonPort, OutboxRecord } from "./gateway";
 
 declare const __BOTLING_BUILD_VERSION__: string;
 const FE_VERSION = typeof __BOTLING_BUILD_VERSION__ === "string" ? __BOTLING_BUILD_VERSION__ : (require("../../package.json") as { version: string }).version;
@@ -61,6 +61,8 @@ export class DaemonLink implements DaemonPort {
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private srv: string | null = null;
   private started = false;
+  private closed = false;
+  private readonly abandoning: Array<Promise<unknown>> = [];
 
   private constructor(private readonly link: FeLink, private readonly options: DaemonLinkOptions, private readonly stored: OutboxRecord[]) {
     link.on((event) => this.onEvent(event));
@@ -89,7 +91,9 @@ export class DaemonLink implements DaemonPort {
   start(): void {
     if (this.started) return;
     this.started = true;
-    this.link.start();
+    // What is given up is stored first, so the first connection sends none of it.
+    if (this.abandoning.length) void Promise.allSettled(this.abandoning).then(() => { if (!this.closed) this.link.start(); });
+    else this.link.start();
   }
 
   restored(): OutboxRecord[] { return this.stored.map((record) => ({ ...record })); }
@@ -102,12 +106,18 @@ export class DaemonLink implements DaemonPort {
 
   holds(slot: string): boolean { return this.link.pending().some((view) => view.key === slot); }
 
+  abandon(slot: string): void {
+    const item = this.link.pending().find((view) => view.key === slot);
+    if (item) this.abandoning.push(this.link.giveUp(item.slot).catch((error) => this.options.log?.(`remote: giving up an approval failed: ${error instanceof Error ? error.message : String(error)}`)));
+  }
+
   release(slot: string): void {
     const item = this.link.pending().find((view) => view.key === slot);
     if (item && (item.state === "delivered" || item.state === "not sent")) void this.link.dismiss(item.slot).catch(() => undefined);
   }
 
   async close(): Promise<void> {
+    this.closed = true;
     if (this.noticeTimer) clearTimeout(this.noticeTimer);
     await this.link.close();
   }
@@ -204,7 +214,7 @@ export class DaemonLink implements DaemonPort {
     while (this.followed.length > FOLLOW_LIMIT) this.link.unsubscribe(`bot:${this.followed.shift()!}` as never);
   }
 
-  async act(action: RemoteAction, stored: (slot: string) => void): Promise<DaemonOutcome> {
+  async act(action: RemoteAction, stored: (slot: string) => void, limits?: ActLimits): Promise<DaemonOutcome> {
     if (!this.link.status.attached) return { state: "failed", error: { code: "unavailable", message: "The Botling server is not connected; nothing was sent." } };
     if (action.op === "chat.send" && action.uploads?.length && !this.uploads()) {
       return { state: "failed", error: { code: "uploads_unsupported", message: `${NO_UPLOADS}; nothing was sent.` } };
@@ -216,15 +226,19 @@ export class DaemonLink implements DaemonPort {
       basis = await this.cursorOf(target);
       if (!basis) return { state: "failed", error: { code: "unavailable", message: "The chat is not loaded yet; nothing was sent." } };
     }
+    if (limits && !limits.allowed()) return { state: "failed", error: { code: "revoked", message: "This device is no longer paired with this host." } };
     const item = await this.link.submit(target, commandOf(action), basis as never);
     // Durable now, and nothing from botlingd can have come in since (no I/O between the write and this line).
     const key = slotKey(item.slot);
     stored(key);
     if (item.outcome) return finalOf(item);
     return new Promise<DaemonOutcome>((resolve) => {
+      // Given up, it has an outcome (`skipped`): the journal and this waiter hear it as any other.
+      const life = limits ? setTimeout(() => { void this.link.giveUp(item.slot).catch(() => undefined); }, limits.lifeMs) : null;
+      life?.unref?.();
       const timer = setTimeout(() => { this.waiters.delete(key); resolve({ state: "pending", slot: key }); }, this.options.outcomeWaitMs ?? OUTCOME_WAIT_MS);
       timer.unref?.();
-      this.waiters.set(key, (outcome) => { clearTimeout(timer); resolve(outcome); });
+      this.waiters.set(key, (outcome) => { clearTimeout(timer); if (life) clearTimeout(life); resolve(outcome); });
     });
   }
 
@@ -349,9 +363,10 @@ function recordOf(item: OutboxItem): OutboxRecord {
 
 export function finalOf(item: OutboxItem): Final {
   const outcome = item.outcome!;
+  const answers = item.cmd.type === "chat.answer" || item.cmd.type === "chat.choose";
   if (outcome.kind === "applied") {
-    // Words the core did not take (the question closed meanwhile): not done, so they are not lost.
-    if (item.cmd.type === "chat.answer" && (outcome.result as { accepted?: unknown } | undefined)?.accepted === false) {
+    // Words or a pick the core did not take (the question closed meanwhile): not done, so they are not lost.
+    if (answers && (outcome.result as { accepted?: unknown } | undefined)?.accepted === false) {
       return { state: "failed", error: { code: "already_answered", message: "This question was already answered." } };
     }
     const result = outcome.result as { messageId?: unknown } | undefined;
@@ -360,6 +375,9 @@ export function finalOf(item: OutboxItem): Final {
   }
   // A stop for a turn that ended is refused `changed`: nothing is wrong, there was nothing left to stop.
   if (outcome.kind === "refused" && item.cmd.type === "turn.stop" && outcome.reason === "changed") return { state: "failed", error: { code: "finished", message: "That reply already finished." } };
+  // Answered on the computer or by another device first.
+  if (answers && outcome.kind === "refused" && outcome.reason === "changed" && outcome.detail?.endsWith("is closed")) return { state: "failed", error: { code: "already_answered", message: "This question was already answered." } };
+  if (item.cmd.type === "chat.choose" && outcome.kind === "skipped") return { state: "failed", error: { code: "unavailable", message: "Botling did not answer in time; it will not be sent again. See the card in the chat." } };
   if (item.unsendable === NO_UPLOADS) return { state: "failed", error: { code: "uploads_unsupported", message: `${NO_UPLOADS}; nothing was sent.` } };
   if (outcome.kind === "refused") return { state: "failed", error: { code: "forbidden", message: (outcome.detail ?? `Refused (${outcome.reason}).`).slice(0, 400) } };
   return { state: "failed", error: { code: "unavailable", message: `Not done (${outcome.kind}).` } };
