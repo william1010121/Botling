@@ -178,27 +178,29 @@ describe("a rule allowed on a head that is not the primary", () => {
   const codexSecond = { engine: "claude", heads: { engines: ["claude", "codex"], answerWith: "claude", codexModel: "m" } };
   const claudeSecond = { engine: "codex", heads: { engines: ["claude", "codex"], answerWith: "codex", codexModel: "m" } };
   const partnerOf = (bot: Bot) => bot.members.find((member) => member !== bot)!;
-  const write = (requestId: string) => ({ kind: "permission" as const, requestId, tool: "Write", summary: "a.txt", input: { file_path: "/x/a.txt" } });
+  const write = (requestId: string) => ({ kind: "permission" as const, requestId, tool: "WebSearch", summary: "a.txt", input: { file_path: "/x/a.txt" } });
   const asks = (bot: Bot, dir: string, requestId: string) => {
     const { head, answer } = running(bot, dir);
     bot.ask(head, write(requestId), null);
     return answer.mock.calls.length === 0;
   };
-  /** "Always allow Write" pressed on the codex partner's own card. */
+  /** "Always allow WebSearch" pressed on the codex partner's own card. */
   function allowedOnCodex(dir: string) {
     const first = open(dir, codexSecond);
     const partner = partnerOf(first.bot);
     expect(asks(partner, dir, "r1")).toBe(true);
-    first.bot.choose(partner.records.find((record) => record.permissionTool)!.id, 1);
+    const card = partner.records.find((record) => record.permissionTool)!;
+    expect(card.choices![1]!.action).toBe("alwaysAllow");
+    first.bot.choose(card.id, 1);
     return first;
   }
 
   it("a tool: still allowed after a restart, on that engine only, and listed", () => {
     const dir = tempDir("always-partner");
     const first = allowedOnCodex(dir);
-    expect(first.bot.alwaysAllowedEntries).toEqual(["Write"]);
+    expect(first.bot.alwaysAllowedEntries).toEqual(["WebSearch"]);
     const again = open(dir);
-    expect(again.bot.alwaysAllowedEntries).toEqual(["Write"]);
+    expect(again.bot.alwaysAllowedEntries).toEqual(["WebSearch"]);
     expect(asks(partnerOf(again.bot), dir, "r2")).toBe(false);
     expect(asks(again.bot, dir, "r3")).toBe(true);
   });
@@ -215,7 +217,7 @@ describe("a rule allowed on a head that is not the primary", () => {
     const dir = tempDir("always-partner-removed");
     allowedOnCodex(dir);
     const again = open(dir);
-    expect(again.bot.removeAlwaysAllowed("Write")).toEqual([]);
+    expect(again.bot.removeAlwaysAllowed("WebSearch")).toEqual([]);
     expect(asks(partnerOf(again.bot), dir, "r2")).toBe(true);
     const third = open(dir);
     expect(third.bot.alwaysAllowedEntries).toEqual([]);
@@ -228,9 +230,9 @@ describe("a rule allowed on a head that is not the primary", () => {
     const { headAlwaysAllowed } = open(dir).bot.store.loadSettings();
     const alone = open(dir, { engine: "claude", headAlwaysAllowed });
     expect(alone.bot.members.length).toBe(1);
-    expect(alone.bot.alwaysAllowedEntries).toEqual(["Write"]);
+    expect(alone.bot.alwaysAllowedEntries).toEqual(["WebSearch"]);
     expect(asks(alone.bot, dir, "r2")).toBe(true);
-    expect(alone.bot.removeAlwaysAllowed("Write")).toEqual([]);
+    expect(alone.bot.removeAlwaysAllowed("WebSearch")).toEqual([]);
     expect(partnerOf(open(dir, { ...codexSecond, headAlwaysAllowed: alone.bot.store.loadSettings().headAlwaysAllowed }).bot).alwaysAllowedEntries).toEqual([]);
   });
 
@@ -253,7 +255,7 @@ describe("a rule allowed on a head that is not the primary", () => {
     const dir = tempDir("always-partner-old");
     const partnerDir = join(mainProfile(dir).storeDir, "partner-codex");
     mkdirSync(partnerDir, { recursive: true });
-    writeFileSync(join(partnerDir, "bot.json"), JSON.stringify({ alwaysAllowed: ["Write"] }));
+    writeFileSync(join(partnerDir, "bot.json"), JSON.stringify({ alwaysAllowed: ["WebSearch"] }));
     const { bot } = open(dir, codexSecond);
     expect(bot.alwaysAllowedEntries).toEqual([]);
     expect(asks(partnerOf(bot), dir, "r1")).toBe(true);
