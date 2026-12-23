@@ -19,6 +19,7 @@ import type { BotContext } from "./context";
 import type { AgentHead, BotOptions, Turn } from "./types";
 import { sleep } from "./view-functions";
 import { ticketDelivery } from "./ticket-delivery";
+import { ticketsOf } from "./tickets";
 
 const SHARED_HISTORY_ROWS = 20;
 const SHARED_HISTORY_BYTES = 8 * 1024;
@@ -339,6 +340,8 @@ export class BotDelivery {
     // A retry reuses the reply's line: its mark follows the mode sent this time.
     if (turn.record && markGraphicReply(turn.record, turn.graphicMode)) this.host.changed(turn.record);
     if (turn.graphicMode) words = `${ruleAsNote(this.options.graphicReplyRule?.() ?? GRAPHIC_REPLY_RULE)}\n\n${words}`;
+    const ticket = ticketsOf(this.owner).compose(turn);
+    if (ticket) words = `${ruleAsNote(ticket)}\n\n${words}`;
     // Its @s still being answered or waiting their turn: status only, so a slow answer is not taken for a lost one.
     const callIns = this.options.callInNote?.();
     if (callIns) words = `${callIns}\n\n${words}`;

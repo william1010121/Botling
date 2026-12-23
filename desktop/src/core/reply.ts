@@ -59,6 +59,8 @@ export interface PluginTag { revision?: string; tag: string; attributes: Record<
 export interface Parsed {
   /** Plugins' tags outside code, in order; absent when there are none. */
   pluginTags?: PluginTag[];
+  /** Ticket mode's filing line (`<ticket id="T-07" …/>`): the last one's attributes; absent without one. */
+  ticket?: Record<string, string>;
   /** Several questions answered together (`<choices question="…">` blocks); absent for a plain <choices>. `choices` is then the first one's options. */
   questions?: Question[];
   body: string;
@@ -87,6 +89,7 @@ const listTag = () => /<(give|take)-component\s+bot\s*=\s*(?:"([^"]*)"|'([^']*)'
 const declinedTag = () => /<component-declined\s+id\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:\/>|>\s*([\s\S]*?)\s*<\/component-declined>)/g;
 const taskTag = () => /<task((?:\s+[A-Za-z-]+\s*=\s*(?:"[^"]*"|'[^']*'))+)\s*\/?>(?:[ \t]*<\/task>)?/g;
 const noReplyTag = () => /<no-reply\s*\/>|<no-reply>\s*<\/no-reply>/g;
+const ticketTag = () => /<ticket(\s+(?:[A-Za-z-]+\s*=\s*(?:"[^"]*"|'[^']*')\s*)+)(?:\/>|>\s*<\/ticket>)/g;
 const openQuestionTag = () => /<open-question\s+from\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:\/>|>\s*<\/open-question>)/g;
 const projectTag = () => /<new-project\s+folder\s*=\s*"([^"]+)"(?:\s+machine\s*=\s*"([^"]*)")?\s*(?:\/>|>\s*([\s\S]*?)\s*<\/new-project>)/g;
 export const showTag = () => /<show((?:\s+[A-Za-z-]+\s*=\s*(?:"[^"]*"|'[^']*'))+)\s*(?:\/>|>\s*([\s\S]*?)\s*<\/show>)/g;
@@ -295,6 +298,9 @@ export function parseReply(reply: string, tags: readonly string[] = declaredTags
     replace(hit.index, hit.length, "");
   }
 
+  let ticket: Record<string, string> | undefined;
+  take(ticketTag, ([attrs]) => { ticket ??= attributes(attrs!); });
+
   const reactions: ReactionAction[] = [];
   const quoted = hits(quotedHTMLRegion(), mask);
   const overlapsQuoted = (hit: Hit) => quoted.some((q) => q.index < hit.index + hit.length && hit.index < q.index + q.length);
@@ -398,7 +404,8 @@ export function parseReply(reply: string, tags: readonly string[] = declaredTags
 
   const { body, places } = placing(text, displays.length);
   displays.forEach((display, i) => { if (places[i] != null) display.at = places[i]!; });
-  return { body, choices, requests, reactions, displays, completionSignals, decisionReference, ...(pluginTags.length ? { pluginTags } : {}), ...(questions ? { questions } : {}) };
+  return { body, choices, requests, reactions, displays, completionSignals, decisionReference, ...(ticket ? { ticket } : {}),
+    ...(pluginTags.length ? { pluginTags } : {}), ...(questions ? { questions } : {}) };
 }
 
 /** The text without its markers, trimmed, and where each marker was (UTF-16 offsets); a kind whose markers do not match its count gets no places. */

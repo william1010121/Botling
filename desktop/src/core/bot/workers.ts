@@ -34,6 +34,7 @@ import { isNoteTool, runNoteTool } from "../note-tools";
 import { ARCHIVE_SEARCH_TOOL, searchArchive } from "../app-tools/archive-search";
 import { APP_SETTINGS_TOOL, runAppSettings } from "../app-tools/app-settings";
 import { APP_RESTART_BOT_TOOL, runRestartBot } from "../app-tools/restart-bot";
+import { TICKET_TOOL } from "../../contract/tickets";
 import { archiveEntry } from "../briefing";
 import type { BotPrompts } from "../prompts";
 import { pluginWorkerState, startPluginWorker, type WorkerPort } from "../orchestration/plugin-workers";
@@ -49,6 +50,7 @@ import { deliverWorkerReport } from "./worker-report";
 import { BotContext } from "./context";
 import { NO_LONGER_NEEDED, type AgentHead, type BotOptions, type SessionStart, type Turn } from "./types";
 import { subagentView } from "./view-functions";
+import { ticketsOf } from "./tickets";
 export class BotWorkers {
   private readonly routedTools: RoutedWorkerTools;
   constructor(private readonly host: Bot, private readonly ctx: BotContext = new BotContext(host)) {
@@ -349,15 +351,12 @@ export class BotWorkers {
     });
   }
 
-  /**
-   * A bot tool call from this bot's head or one of its workers (core/bot-tools.ts): the browser tools read the user's
-   * pane beside this bot's chat (saved data goes to the bot's own `.bot/browser/`); the Note tools read this project's
-   * Notes and change this bot's own (a worker only reads).
-   */
+  /** A head's or worker's bot tool call (core/bot-tools.ts); a worker only reads Notes. */
   async botTool(name: BotToolName, args: Record<string, unknown>, caller: ToolCaller = "coordinator"): Promise<unknown> {
     if (isTabTool(name)) return this.routedTools.tab(name, args, caller);
     if (name === LIST_MODELS_TOOL) return this.routedTools.models(args, caller, to => workerDefaultFor(this.engine, this.routedTools.activeRoute(this.engine), to, workerPreset(to, this.presets)));
     if (name === WORKER_DEFAULT_TOOL) return this.routedTools.setWorkerDefault(args, caller, to => workerPreset(to, this.presets));
+    if (name === TICKET_TOOL) return ticketsOf(this.owner).tool(args, caller);
     if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller });
     if (name === ARCHIVE_SEARCH_TOOL) return this.archiveSearch(args, caller);
     if (name === APP_SETTINGS_TOOL) return runAppSettings(args, caller, this.options.appSettings);

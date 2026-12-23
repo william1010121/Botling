@@ -6,8 +6,8 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TITLE_LIMIT, shownTitle } from "./model";
-import { listTickets, saveModelTitle, titleText, type Ticket } from "./store";
+import { TITLE_LIMIT, shownTitle } from "../../../plugin-sdk/tickets/model";
+import { listTickets, saveModelTitle, titleText, type Ticket } from "../../../plugin-sdk/tickets/store";
 
 /** The newest luna Codex offers (catchup's default summary model too). */
 export const TITLE_MODEL = "gpt-6-luna";

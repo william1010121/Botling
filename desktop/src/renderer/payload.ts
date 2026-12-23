@@ -274,7 +274,9 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
     return {
       id: message.id,
       role: message.role,
-      text: message.role === "bot" && message.state === "failed" && !message.text ? "(The reply did not finish.)" : message.text,
+      // Ticket mode's filing line is taken out of a finished reply by the core; a streaming one hides it here.
+      text: message.role === "bot" && message.state === "failed" && !message.text ? "(The reply did not finish.)"
+        : message.state === "streaming" ? message.text.replace(/\n*<ticket(\s[^>]*)?>?\s*$/, "") : message.text,
       stamp: stamp(rows, index, now),
       avatar: guest ? guestFace(guest, message.engine) : message.role === "bot" ? faceOf(message.engine) : message.role === "notice" ? faceOf(null) : null,
       choices,
@@ -328,6 +330,8 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
   const state: ChatState = {
     botID: bot.id,
     graphicMode: bot.graphicMode,
+    ...(bot.ticketMode ? { ticketMode: true } : {}),
+    ...(bot.tickets ? { tickets: bot.tickets } : {}),
     ...(bot.graphicModeBlocked ? { graphicModeBlocked: bot.graphicModeBlocked } : {}),
     botName: bot.name,
     messages,

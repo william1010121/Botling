@@ -53,6 +53,27 @@ export const GRAPHIC_REPORT_RULE = [
   `When html_preview is available, check each card with it as you draw it (file: the card's absolute path), then the whole report with report --preview. Outside the cards, ${VISUAL_CODE_IN_TEXT}`,
 ].join(" ");
 
+/**
+ * Ticket mode's note on each turn (user decision 2026-12-24): the bot files its reply in the reply itself, so filing costs
+ * no extra model turn. Few rules; reorganising is the app_tickets tool's.
+ */
+export function ticketNote(rows: readonly string[], picked: string | null, latest: string | null): string {
+  const belongs = picked === "new" ? "The user marked this message as a new ticket."
+    : picked ? `The user's composer says this message belongs to ${picked}.`
+      : latest ? `The composer expects this message to continue ${latest}; file it where it really belongs.` : "";
+  return [
+    "For this reply only: the user turned on ticket mode, so they can see what they are working on.",
+    "Answer as you usually would, then file the reply by ending it with one line:",
+    '<ticket id="T-07" state="open" conclusion="one sentence"/>',
+    'For a new matter write id="new" title="a short title", with parent="T-07" when it grew out of that one. ' +
+    'state is open (still being worked on), waiting (on the user) or done (there is a conclusion). Add title= only to name or rename. The user does not see this line.',
+    "Work you hand to workers stays on its ticket: file the reply that brings their result under it.",
+    "To rename, renumber, merge, split or move tickets, use app_tickets when you have it.",
+    ...(belongs ? [belongs] : []),
+    ...(rows.length ? ["Tickets now:", ...rows] : ["There are no tickets yet."]),
+  ].join("\n");
+}
+
 /** `AppLanguage.promptName`: its name as bots are told it. */
 export const LANGUAGE_PROMPT_NAMES: Record<AppLanguage, string> = {
   en: "English",

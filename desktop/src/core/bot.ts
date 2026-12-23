@@ -333,7 +333,7 @@ export class Bot {
       this.headsSettings = primary.headsSettings;
     } else {
       const settings = this.store.loadSettings();
-      this.settings.graphicMode = settings.graphicMode === true;
+      this.settings.loadModes(settings);
       this.headsSettings = readHeads(settings.heads, settings.engine);
       // 1.x's `engine`: the primary's head when it is one of the bot's heads.
       const saved = settings.engine === "agy" || settings.engine === "codex" || settings.engine === "claude" ? settings.engine : null;

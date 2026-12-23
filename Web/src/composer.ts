@@ -1,4 +1,5 @@
 import { ComposerModels } from './composer-models';
+import { TicketControls } from "./tickets";
 import { SessionSettings } from './session-settings';
 import { el } from "./inline-card";
 import { renderFilePreview, fileReference, emphasizePath } from "./file-preview";
@@ -40,6 +41,7 @@ export function quoteAppend(draft: string, quote: string): string {
 }
 
 export class Composer {
+  readonly tickets = new TicketControls();
   readonly root: HTMLElement;
   readonly view: EditorView;
   private readonly placeholder = new Compartment();
@@ -173,7 +175,7 @@ export class Composer {
     const gap = document.createElement("span");
     gap.className = "composer-gap";
     row.append(editorHost);
-    tools.append(plus, this.submitPart.graphicButton, this.answerRow, this.answerHint, gap, this.session.button, this.sendButton);
+    tools.append(plus, this.submitPart.graphicButton, this.tickets.button, this.tickets.target, this.answerRow, this.answerHint, gap, this.session.button, this.sendButton);
     this.mentionList = document.createElement("div");
     this.mentionList.className = "mention-list";
     this.mentionList.setAttribute("role", "listbox");
@@ -664,7 +666,7 @@ export class Composer {
     this.afterComposition("label", () => this.view.dispatch({ effects: this.label.reconfigure(EditorView.contentAttributes.of({ "aria-label": label })) }));
   }
 
-  update(state: ChatState): void { this.recall.sync(state.messages ?? [], !!state.subagent); this.submitPart.update(state); }
+  update(state: ChatState): void { this.recall.sync(state.messages ?? [], !!state.subagent); this.submitPart.update(state); this.tickets.update(state); }
   submit(): boolean { return this.submitPart.submit(); }
   answerWithSaved(ack: { botID: string; requestID: number; chosen: string }): void { this.submitPart.answerWithSaved(ack); }
   private drawSubmissionStatus(): void { this.submitPart.drawSubmissionStatus(); }

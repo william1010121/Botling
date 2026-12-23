@@ -37,6 +37,7 @@ import { costDelta, hasVisibleContent } from "../worker-core";
 import type { BotContext } from "./context";
 import { NEW_SESSION_DIVIDER, NO_LONGER_NEEDED, type AgentHead, type BotOptions, type Origin, type PresetTurnIds, type Turn } from "./types";
 import { stepView, streamingText, subagentOf, union } from "./view-functions";
+import { ticketsOf } from "./tickets";
 
 export class HeadEvents {
   constructor(private readonly host: Bot, private readonly ctx: BotContext) {}
@@ -480,6 +481,7 @@ export class HeadEvents {
     // A hand-off to the other head is the app's, not the chat's.
     const tags = status === "done" ? parseHeadTags(parsed.body) : { body: parsed.body, handoff: null };
     const ended = turn.origin === "background" ? [...this.turns.takeEnded(), ...turn.ended] : turn.ended;
+    const unshown = () => { if (status === "done" && parsed.ticket) ticketsOf(this.owner).replied(turn, null, parsed.ticket, ended); };
     if (status === "done") this.applyReactions(parsed.reactions);
     if (status === "done" && parsed.pluginTags) this.options.pluginTags?.(this.owner, parsed.pluginTags);
     // Nothing for the user, whoever started the turn: no bubble (`headTurnContent` says what the head keeps out).
@@ -487,6 +489,7 @@ export class HeadEvents {
     // A turn cut off with no words of its own (`steeredNow`) shows nothing either: an interrupted reply has no bubble.
     if (!turn.record?.htmlRenders?.length && (!hasVisibleContent(content) || (status === "stopped" && !tags.body.trim()))) {
       if (turn.record) this.remove(turn.record);
+      unshown();
       this.keepTasks(turn, null);
       this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
       this.turns.settle(turn, status);
@@ -561,6 +564,7 @@ export class HeadEvents {
         this.notice(`Botling 2.0 cannot do this yet, so nothing happened: ${what.join("; ")}.`);
       }
       this.afterReplyHooks(record);
+      ticketsOf(this.owner).replied(turn, record, parsed.ticket, ended);
       // What it said covers the subagents that ended so far.
       this.turns.clearEnded();
     }

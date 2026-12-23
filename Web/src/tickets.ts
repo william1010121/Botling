@@ -1,0 +1,252 @@
+// Ticket mode in chat: the switch and the next message's ticket beside the input box, the ticket's number on a filed
+// reply, and 我在做什麼, the list beside the chat. All of it is drawn from ChatState.tickets.
+import { post } from "./bridge";
+import { composerHost, type ModelChange } from "./composer-host";
+import { el, icon, iconButton } from "./inline-card";
+import { t } from "./i18n";
+import { jumpTo } from "./message-body";
+import type { ChatState, TicketItemView } from "./types";
+
+const FOLDED = "botling.tickets.folded";
+const GROUPS = ["open", "waiting", "done"] as const;
+
+function configure(botID: string, change: ModelChange, failed: (reason: string) => void) {
+  void composerHost?.configureModels?.(botID, change).catch((error: unknown) => failed(error instanceof Error ? error.message : String(error)));
+}
+
+/** The switch like the visual-replies one, and where the next message is expected to go (one press to change). */
+export class TicketControls {
+  readonly button = iconButton("ticket", "", undefined, "graphic-mode ticket-mode");
+  readonly target = el("select", "ticket-target");
+  private botID = "";
+  private on = false;
+  private drawn = "";
+
+  constructor() {
+    this.button.append(el("span", "graphic-switch"));
+    this.button.hidden = this.target.hidden = true;
+    this.button.addEventListener("click", () => configure(this.botID, { ticketMode: !this.on }, reason => { this.button.title = t("tickets.failed", { error: reason }); }));
+    this.target.addEventListener("change", () => configure(this.botID, { ticketTarget: this.target.value || null }, reason => { this.target.title = t("tickets.failed", { error: reason }); }));
+  }
+
+  update(state: ChatState): void {
+    this.botID = state.botID;
+    this.on = state.ticketMode === true;
+    this.button.hidden = !!state.subagent || !composerHost?.configureModels;
+    this.button.setAttribute("aria-pressed", String(this.on));
+    this.button.title = t(this.on ? "tickets.on" : "tickets.off");
+    this.button.setAttribute("aria-label", this.button.title.split("\n")[0]!);
+    this.target.hidden = this.button.hidden || !this.on;
+    const tickets = state.tickets;
+    const value = tickets?.target ?? "";
+    const rows = tickets?.items ?? [];
+    const drawn = JSON.stringify([value, tickets?.picked, rows.map(row => [row.id, row.title])]);
+    if (drawn === this.drawn) return;
+    this.drawn = drawn;
+    // "" lets the bot decide; the current expectation is named there until the user picks one.
+    const options = [new Option(value && !tickets?.picked ? `${value} ·` : t("tickets.auto"), ""), new Option(t("tickets.new"), "new"),
+      ...rows.map(row => new Option(`${row.id}  ${row.title}`, row.id))];
+    this.target.replaceChildren(...options);
+    this.target.value = tickets?.picked ? value : "";
+    this.target.title = t("tickets.target");
+  }
+}
+
+export interface TicketHost {
+  /** Puts words in the input box, without sending. */
+  fill(text: string): void;
+}
+
+/** The ticket numbers on replies and the list beside the chat. */
+export class TicketPanel {
+  private readonly root = el("aside", "ticket-panel");
+  private state: ChatState | null = null;
+  private opened: string | null = null;
+  private picking: Set<string> | null = null;
+  private folded = localStorage.getItem(FOLDED) === "1";
+  private drawn = "";
+  private failed = "";
+
+  constructor(private readonly host: TicketHost) {
+    this.root.hidden = true;
+    document.body.append(this.root);
+  }
+
+  update(state: ChatState, list: HTMLElement): void {
+    if (state.botID !== this.state?.botID) { this.opened = null; this.picking = null; this.failed = ""; }
+    this.state = state;
+    this.label(list);
+    this.draw();
+  }
+
+  /** The number of the ticket a reply is filed on, on the reply. */
+  private label(list: HTMLElement): void {
+    const state = this.state!;
+    const of = new Map<string, TicketItemView>();
+    if (!state.subagent) for (const item of state.tickets?.items ?? []) for (const reply of item.replies) of.set(reply, item);
+    for (const row of list.querySelectorAll<HTMLElement>(".row.bot[data-id]")) {
+      const item = of.get(row.dataset.id!);
+      const body = row.querySelector<HTMLElement>(".bot-bubble, .bot-body");
+      let label = row.querySelector<HTMLButtonElement>(".ticket-label");
+      if (!item || !body) { label?.remove(); continue; }
+      if (!label || label.parentElement !== body) {
+        label?.remove();
+        label = el("button", "ticket-label");
+        label.type = "button";
+        label.addEventListener("click", () => {
+          this.opened = label!.textContent;
+          this.fold(false);
+        });
+        body.prepend(label);
+      }
+      if (label.textContent !== item.id) label.textContent = item.id;
+      label.title = item.title;
+    }
+  }
+
+  private fold(folded: boolean): void {
+    this.folded = folded;
+    localStorage.setItem(FOLDED, folded ? "1" : "0");
+    this.draw();
+  }
+
+  private draw(): void {
+    const state = this.state!;
+    const shown = state.ticketMode === true && !state.subagent;
+    this.root.hidden = !shown;
+    document.body.classList.toggle("tickets-open", shown && !this.folded);
+    document.body.classList.toggle("tickets-folded", shown && this.folded);
+    if (!shown) return;
+    const items = state.tickets?.items ?? [];
+    const drawn = JSON.stringify([items, this.folded, this.opened, this.picking && [...this.picking], this.failed, state.botID]);
+    if (drawn === this.drawn) return;
+    this.drawn = drawn;
+    this.root.classList.toggle("folded", this.folded);
+    if (this.folded) {
+      const open = this.button("ticket", t("tickets.title"), () => this.fold(false));
+      this.root.replaceChildren(open, el("span", "ticket-count", String(items.filter(item => item.state !== "done").length)));
+      return;
+    }
+    const head = el("header", "ticket-head");
+    const pick = this.button("check", t("tickets.pick"), () => { this.picking = this.picking ? null : new Set(); this.draw(); });
+    pick.setAttribute("aria-pressed", String(!!this.picking));
+    head.append(el("strong", "", t("tickets.title")), pick, this.button("chevronRight", t("tickets.fold"), () => this.fold(true)));
+    const scroll = el("div", "ticket-list");
+    for (const group of GROUPS) {
+      const rows = items.filter(item => item.state === group);
+      if (!rows.length) continue;
+      scroll.append(el("div", "ticket-group", `${t(`tickets.state.${group}`)} ${rows.length}`));
+      for (const { item, depth } of tree(rows)) scroll.append(this.row(item, depth));
+    }
+    if (!items.length) scroll.append(el("div", "ticket-empty", t("tickets.empty")));
+    this.root.replaceChildren(head, scroll);
+    if (this.picking?.size) {
+      const report = el("button", "ticket-report", t("tickets.report", { count: this.picking.size }));
+      report.type = "button";
+      report.addEventListener("click", () => { this.report(items.filter(item => this.picking?.has(item.id))); });
+      this.root.append(report);
+    }
+    if (this.failed) this.root.append(el("div", "ticket-failed", this.failed));
+  }
+
+  private button(name: Parameters<typeof icon>[0], title: string, press: () => void) {
+    return iconButton(name, title, press, "ticket-icon");
+  }
+
+  private row(item: TicketItemView, depth: number): HTMLElement {
+    const unit = el("div", "ticket-unit");
+    unit.dataset.ticket = item.id;
+    unit.style.setProperty("--depth", String(depth));
+    const line = el("div", "ticket-row");
+    const main = el("button", "ticket-main");
+    main.type = "button";
+    main.setAttribute("aria-expanded", String(this.opened === item.id));
+    const name = el("span", "ticket-name");
+    name.append(el("span", "ticket-id", item.id), ` ${item.title}`);
+    main.append(name);
+    if (item.conclusion) main.append(el("span", "ticket-conclusion", item.conclusion));
+    main.addEventListener("click", () => {
+      if (this.picking) {
+        if (!this.picking.delete(item.id)) this.picking.add(item.id);
+      } else {
+        this.opened = this.opened === item.id ? null : item.id;
+        const reply = item.replies.at(-1);
+        if (this.opened && reply) jumpTo(reply);
+      }
+      this.draw();
+    });
+    if (this.picking) {
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = this.picking.has(item.id);
+      box.tabIndex = -1;
+      line.append(box);
+    }
+    line.append(main);
+    if (!this.picking) line.append(this.button("report", t("tickets.reportOne"), () => this.report([item])));
+    unit.append(line);
+    if (this.opened === item.id && !this.picking) {
+      const detail = this.detail(item);
+      if (detail.childElementCount) unit.append(detail);
+    }
+    return unit;
+  }
+
+  /** How it got here (the tickets merged into it) and what is still unanswered; the conclusion is on the row above. */
+  private detail(item: TicketItemView): HTMLElement {
+    const detail = el("div", "ticket-detail");
+    if (item.parts.length) {
+      detail.append(el("div", "ticket-sub", t("tickets.path")));
+      for (const part of item.parts) {
+        const step = el("button", "ticket-step");
+        step.type = "button";
+        step.append(el("span", "ticket-id", part.id), ` ${part.conclusion ?? part.title}`);
+        if (part.replies.length) step.append(el("span", "ticket-count", t("tickets.messages", { count: part.replies.length })));
+        step.addEventListener("click", () => { if (part.replies[0]) jumpTo(part.replies[0]); });
+        detail.append(step);
+      }
+    }
+    if (item.open.length) {
+      detail.append(el("div", "ticket-sub", t("tickets.openQuestions")));
+      for (const question of item.open) {
+        const ask = el("button", "ticket-step", question);
+        ask.type = "button";
+        // Only fills the box, on this ticket: the user sends it.
+        ask.addEventListener("click", () => {
+          configure(this.state!.botID, { ticketTarget: item.id }, reason => { this.failed = t("tickets.failed", { error: reason }); this.draw(); });
+          this.host.fill(question);
+        });
+        detail.append(ask);
+      }
+    }
+    return detail;
+  }
+
+  /** 整理成報告: the user's press is a message in the chat, and the bot runs the report writer as for any request. */
+  private report(items: readonly TicketItemView[]): void {
+    if (!items.length) return;
+    const text = t("tickets.reportMessage", { tickets: items.map(item => `${item.id}「${item.title}」`).join("、") });
+    const botID = this.state!.botID;
+    this.picking = null;
+    this.failed = "";
+    if (composerHost) {
+      void composerHost.send({ type: "send", botID, text }).catch((error: unknown) => {
+        this.failed = t("tickets.failed", { error: error instanceof Error ? error.message : String(error) });
+        this.draw();
+      });
+    } else post({ type: "send", text });
+    this.draw();
+  }
+}
+
+/** A group's tickets with each child under its parent, when the parent is in the same group. */
+function tree(rows: readonly TicketItemView[]): { item: TicketItemView; depth: number }[] {
+  const here = new Set(rows.map(row => row.id));
+  const out: { item: TicketItemView; depth: number }[] = [];
+  const add = (item: TicketItemView, depth: number) => {
+    out.push({ item, depth });
+    for (const child of rows.filter(row => row.parent === item.id)) add(child, Math.min(depth + 1, 4));
+  };
+  for (const item of rows.filter(row => !row.parent || !here.has(row.parent))) add(item, 0);
+  return out;
+}

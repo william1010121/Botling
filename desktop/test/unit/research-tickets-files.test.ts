@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { desktop, tempDir } from "../helpers";
 import {
   addStep, answerQuestion, askQuestion, attachReport, createTicket, fromLegacy, listTickets, readReport, setTopic,
-} from "../../builtin-plugins/botling.tickets/src/store";
+} from "../../plugin-sdk/tickets/store";
 
 // Each research ticket lives in its own `.bot/tickets/T-xx/ticket.json`; `.bot/tickets.json` keeps only the topic rules.
 vi.mock("node:fs", async original => ({ ...await original<typeof fs>() }));

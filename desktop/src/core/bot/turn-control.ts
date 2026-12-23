@@ -425,6 +425,7 @@ export class TurnControl {
     current.words = next.words;
     // The reply now answers the steered words, sent with the mode of that moment.
     current.graphicMode = next.graphicMode;
+    if (next.ticket) current.ticket = next.ticket;
     current.about.push(...next.about);
     for (const id of next.peer) current.peer.add(id);
     this.markSeen([...next.about, ...(next.userId ? [next.userId] : [])], this.engine);

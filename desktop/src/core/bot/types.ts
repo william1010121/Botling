@@ -236,6 +236,8 @@ export interface Turn {
   /** The bundled catalog opened by this user turn, scoped to its provider request. */
   chart?: ChartTurn;
   graphicMode?: boolean;
+  /** Ticket mode was on as it was sent, with the composer's choice then. */
+  ticket?: { target: string | null };
   reply: ReplyText;
   steps: StepRecord[];
   /** Cards shown from html_preview while the turn runs; never stored. */

@@ -33,6 +33,9 @@ export function reply(said: { text: string; phase: string | null }[]): string {
 // Which Codex thread each bot session is (`CodexThreads`): codex names its threads itself, while a
 // bot names its session (a UUID) before it starts. Under <core>/codex-threads/, as 1.x.
 
+// app_tickets is additive too (2026-12-24): a thread started without it resumes on its fixed list.
+const withoutTickets = (signature: string) => JSON.stringify((JSON.parse(signature) as { name: string }[]).filter(tool => tool.name !== "app_tickets"));
+
 // app_read is additive. A coordinator that predates it can still resume its fixed tool list.
 const PRE_READ_TOOL_SIGNATURE = JSON.stringify(MANAGED_TOOLS.filter(tool => tool.name !== "app_read"));
 // From 2026-12-17 to 2026-12-19 app_read's text said it read only the bot's own files (.bot). A thread started then still
@@ -82,7 +85,8 @@ export class CodexThreads {
       if (stamp?.thread !== thread) return false;
       if (options.extraTools?.length) return stamp.tools === managedSignature(options);
       // The standard inventories are also valid for project bots. Additive tools arrive at the next thread/start.
-      return stamp.tools === MANAGED_TOOL_SIGNATURE || stamp.tools === OWN_FILES_READ_TOOL_SIGNATURE || stamp.tools === PRE_READ_TOOL_SIGNATURE;
+      return [MANAGED_TOOL_SIGNATURE, OWN_FILES_READ_TOOL_SIGNATURE, PRE_READ_TOOL_SIGNATURE]
+        .some(signature => stamp.tools === signature || stamp.tools === withoutTickets(signature));
     } catch {
       return false;
     }
