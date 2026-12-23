@@ -63,7 +63,7 @@ describe("append and the hash chain (§8.1)", () => {
   it("hashes an entry's slot with it, as whoever checks the whole entry does", async () => {
     const { store, hub } = setup();
     await open(store, A);
-    const slot = { origin: "desktop", originEpoch: "epochAAAAAAA", target: A, n: 1 };
+    const slot = { origin: "desktop" as const, originEpoch: "ab".repeat(16), target: A, n: 1 };
     const [entry] = await hub.append(A, [{ ...added("alpha", "a1"), slot }]);
     expect(entry.slot).toEqual(slot);
     expect(entry.hash).toBe(hashEntry(GENESIS_HASH, entry));
