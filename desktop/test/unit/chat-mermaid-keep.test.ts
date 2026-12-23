@@ -29,3 +29,21 @@ it("keeps the drawn diagram, the same element, when the reply grows", async () =
   expect(card.dataset.mermaidState).toBe("rendered");
   expect(old.textContent).toContain("first and more");
 });
+
+it("tries a diagram that failed again the next time the row is drawn", async () => {
+  let tries = 0;
+  setMermaidRenderer(async (_source, preview) => {
+    if (++tries === 1) throw new Error("not ready");
+    preview.append(document.createElement("img"));
+  });
+  const fence = "```mermaid\nflowchart LR\n  C --> D\n```\n";
+  const old = row(`${fence}\nfirst`);
+  document.body.append(old);
+  await new Promise((done) => setTimeout(done));
+  expect(old.querySelector<HTMLElement>(".md-mermaid-card")!.dataset.mermaidState).toBe("source");
+  const kept = keepFrames(old, row(`${fence}\nfirst and more`));
+  old.replaceWith(kept);
+  await new Promise((done) => setTimeout(done));
+  expect(tries).toBe(2);
+  expect(kept.querySelector<HTMLElement>(".md-mermaid-card")!.dataset.mermaidState).toBe("rendered");
+});

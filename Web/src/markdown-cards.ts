@@ -423,6 +423,8 @@ function upgradeMermaid(pre: HTMLElement, rawText: string, linesCount: number): 
     preview.textContent = "";
     sourcePre.hidden = false;
     card.dataset.mermaidState = "source";
+    // Not kept as it is: the next drawing of this row tries again.
+    inlineVisualKeys.delete(card);
   };
   try {
     const result = renderer(trimmed, preview);
