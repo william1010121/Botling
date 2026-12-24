@@ -160,7 +160,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
     // Its mode is read now, not taken from the coordinator's start: a change in Settings reaches the next worker (agy-worker-policy.ts).
     // Its run_command answers "still running in background" 10 s inside its model's cache window (a bad source: no window).
     let windowMs:number|null=null;try{windowMs=this.config.cacheWindowMs?.(workerEngine,chosen.model)??null;}catch{windowMs=null;}
-    const config:AgyConfig={...this.config,env:{...this.config.env,[MARK_ENV]:workerMark(record.id)},worker:true,workerEngine,model:chosen.model,effort:chosen.effort,bypassPermissions:agyWorkerBypass(this.config),
+    const env={...this.config.env,[MARK_ENV]:workerMark(record.id)};
+    const config:AgyConfig={...this.config,env,worker:true,workerEngine,model:chosen.model,effort:chosen.effort,bypassPermissions:agyWorkerBypass(this.config),
       commandWaitMs:agyCommandWaitMs(windowMs),
       extraTools: record.startedBy ? [] : this.config.extraTools,
       // Its one app tool: a note to its owner, only from this run while it is under way.
