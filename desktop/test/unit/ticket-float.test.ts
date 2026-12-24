@@ -208,7 +208,7 @@ describe("the floating small report", () => {
   });
 
   it("keeps what it can read when a reply is gone or history fails", async () => {
-    const gone = await stepMessages(["r1", "x"], held, true, async () => ({ messages: older, hasMore: false, older: 0 }));
+    const gone = await stepMessages(["r1", "x"], held, true, async () => ({ messages: older, hasMore: false, older: 0, found: true }));
     expect([gone.messages.map(message => message.id), gone.missing]).toEqual([["u1", "r1"], 1]);
     const failed = await stepMessages(["r1", "r3"], held, true, async () => { throw new Error("not connected"); });
     expect([failed.messages.map(message => message.id), failed.missing, failed.failed]).toEqual([["u3", "r3"], 1, "not connected"]);
