@@ -553,6 +553,8 @@ export class BotWorkers {
   /** Whether a Codex or Antigravity head keeps work it must stay awake for (its workers, a report turn to come). */
   onItemPending(pending: boolean) {
     this.managedPending = pending;
+    // A line held for a report that will not come goes on.
+    if (!this.turn && this.queue.length) this.host.next();
     if (!pending && !this.turn && !this.queue.length) this.scheduleIdle();
     if (!pending) this.checkSettingsHold();
   }

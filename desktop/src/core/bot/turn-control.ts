@@ -20,6 +20,7 @@ import { archiveLine, reportNote } from "../briefing";
 import { fromPromise } from "../effect/from-promise";
 import { runPromise } from "../effect/runtime";
 import { isActive, type Engine } from "../heads";
+import { NOTE_OVERTAKEN } from "../prompt-arch/notes";
 import { PAUSE_NOTE, RESUME_NOTE } from "../prompts";
 import { parseReply } from "../reply";
 import type { SubagentRecord } from "../subagents";
@@ -111,6 +112,8 @@ export class TurnControl {
    * A "started" for a line then means claude read it into that turn (3353d2d9), never a turn of its own.
    */
   claudeMidTurn = new WeakSet<AgentHead>();
+  /** A turn that carries workers' reports began since a waiting message last left the line (`reportGoesFirst`). */
+  private reportWentLast = false;
   /** Your lines offered into an Antigravity turn (`offerInsert`), by id: in the queue ("Queued") until it reads them. */
   inserting = new Map<string, Turn>();
   /** Our turn that claude has not begun yet, set aside while it answers the other head's words first. */
@@ -188,6 +191,21 @@ export class TurnControl {
   /** No turn is under way. */
   close() { this.turn = null; }
 
+  /** A head whose workers report in a turn it starts itself (Codex, Antigravity) began one. */
+  reportBegan() { this.reportWentLast = true; }
+
+  /**
+   * A finished worker's report goes before the app's own waiting messages (workers' notes, routines, checks). Those come
+   * faster than a busy head answers them, so a report that waited for an empty line waited for hours (2026-12-24: 36
+   * reports, up to 116 minutes, their slots left empty). Your own message still goes first, and after a report turn one
+   * waiting message goes before the next, so neither side starves.
+   */
+  get reportGoesFirst(): boolean {
+    if (this.reportWentLast || this.paused || this.swapHold || this.switching || this.switchReady) return false;
+    const next = this.queue.find((turn) => turn.open);
+    return !!next && next.origin !== "user";
+  }
+
   // ---- Moved from `Bot` ----
   /** Makes `turn` the one under way and sends it (waking the bot if it sleeps): the body of `Bot.begin`, which stays there as its delegate. */
   launch(turn: Turn, head?: AgentHead) {
@@ -211,6 +229,7 @@ export class TurnControl {
       this.settle(turn, "stopped");
       return;
     }
+    if (turn.report) this.reportBegan();
     this.start(turn);
     if (!turn.tabRequestId) this.delivered(turn);
     this.redrawQueued(turn);
@@ -526,6 +545,14 @@ export class TurnControl {
     this.unbegun = null;
   }
 
+  /** A worker's note that its final report has overtaken says so: its question is no longer open. */
+  private markOvertakenNote(turn: Turn) {
+    const note = turn.origin === "app" ? /^<app_worker_note task_id="([^"]+)" run="(\d+)"/.exec(turn.words) : null;
+    if (!note) return;
+    const record = this.host.workers.claudeWorkerHost?.core.get(note[1]!);
+    if (record && record.run === Number(note[2]) && record.status !== "running" && record.report.state === "acknowledged") turn.words = `${NOTE_OVERTAKEN}\n\n${turn.words}`;
+  }
+
   /** The next waiting message, if any; else the idle clock starts. */
   next(): void {
     if (this.host.settings.retiringHead) void this.host.settings.retryHandoff();
@@ -555,7 +582,16 @@ export class TurnControl {
         void this.handOver();
         return;
       }
+      if (this.reportGoesFirst) {
+        // Antigravity's head starts the report turn itself, once the turn that just ended has let go of it.
+        if (head?.running && head.reportsWaiting?.()) return;
+        this.host.workers.claudeWorkerHost?.redeliver();
+        if (this.turn) return;
+        // The report's turn waits for a model or effort restart: it is first in line, held like a message.
+        if (this.settingsHold) continue;
+      }
       const waiting = this.dequeue();
+      if (waiting) this.reportWentLast = false;
       if (!waiting) {
         this.host.workers.claudeWorkerHost?.redeliver();
         this.scheduleIdle();
@@ -563,6 +599,7 @@ export class TurnControl {
       }
       this.withdrawInsert(waiting);
       if (!waiting.open) continue;
+      this.markOvertakenNote(waiting);
       this.begin(waiting);
       return;
     }

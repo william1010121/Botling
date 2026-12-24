@@ -671,7 +671,7 @@ export class ClaudeWorkers implements WorkerHost {
     }
     if (name === "app_send_message") {
       const sent = await this.core.message(args);
-      return { ...sent, message: sent.status === "steered" ? "Joined into its run under way." : "Its next run started; its report comes as an app message." };
+      return { ...sent, message: sent.status === "steered" ? "Joined into its run under way." : `Its next run started; its report comes as an app message.${sent.unread_report ? " unread_report is its last run's report, which you had not received; it is not sent again." : ""}` };
     }
     if (name === "app_cancel_task") {
       const id = typeof args.task_id === "string" ? args.task_id : "";
