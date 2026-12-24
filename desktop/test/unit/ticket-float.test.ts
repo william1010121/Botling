@@ -319,7 +319,7 @@ describe("the ticket pane", () => {
 
   it("asks for the floating report from the ticket's icon and a part's", () => {
     panel();
-    document.querySelector<HTMLButtonElement>(".ticket-main")!.click();
+    document.querySelector<HTMLButtonElement>('.ticket-unit[data-ticket="T-02"] .ticket-main')!.click();
     for (const button of document.querySelectorAll<HTMLButtonElement>('[aria-label="打開報告"]')) button.click();
     // Every step has the icon: one without a report opens on its conclusion.
     expect(post.mock.calls.map(call => call[0]).filter(action => action.type === "openTicketStep")).toEqual([
