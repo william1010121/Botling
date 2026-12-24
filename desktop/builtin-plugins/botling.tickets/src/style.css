@@ -410,8 +410,7 @@ button.go:not(.make) { height: 30px; padding: 0 14px; border-radius: 9px; font-s
 .add-ticket { align-self: flex-start; color: var(--link); font-size: 12.5px; padding: 4px 6px; }
 .make-line { justify-content: space-between; flex-wrap: wrap; font-size: 12px; padding: 4px 6px 0; }
 .writing { display: flex; flex-direction: column; gap: 3px; padding: 2px 4px; font-size: 13px; }
-#pop .merge-in { max-width: 320px; }
-#pop .merge-in button { width: 100%; justify-content: flex-start; gap: 8px; padding: 5px 4px; color: var(--text); font-size: 13px; }
+#pop .merge-in { display: flex; width: 100%; max-width: 320px; justify-content: flex-start; gap: 8px; padding: 7px 9px; }
 
 @media (max-width:960px) {
   :root { --chat-gutter: 16px; --board-pad: 9px; }

@@ -63,7 +63,7 @@ it("marks a report older than the conclusion from the two times, and guesses not
   await file(folder, "T-01", "DB6 對齊後納入");
   expect(ticketPages(folder).get("T-01")!.outdated).toBe(false);
   const ticket = listTickets(folder)[0]!;
-  expect(concludedAt(ticket, null)).toBeNull();
+  expect(concludedAt({ ...ticket, answer: null }, null)).toBeNull();
   // An answer that cites the report was written from it.
   const at = "2026-12-20T00:00:00.000Z";
   expect(concludedAt({ ...ticket, answer: { text: "見 §1", at, cites: [{ section: "s1", rev: 1 }] } }, null)).toBeNull();

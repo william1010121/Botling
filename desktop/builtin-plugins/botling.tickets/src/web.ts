@@ -57,7 +57,7 @@ export function activate(ccb: Ccb) {
     // The list by state (as the chat pane) or the question tree by topic; 有結論 shown in the board is its own choice.
     let byTopic = false, boardSolved = false;
     // What the report area shows instead of the attached report, the full report being chosen, and rows opened.
-    let wanted: string | null = null, viewing: Viewing | null = null, picking = false, adding: string[] = [], toJump = "";
+    let merging = false, wanted: string | null = null, viewing: Viewing | null = null, picking = false, adding: string[] = [], toJump = "";
     const unticked = new Set<string>(), pathToggled = new Set<string>(), partTickets = new Map<string, Ticket | null>();
     let loaded = false, busy = false, disposed = false, refreshing = false, refreshAgain = false;
     let reportTicket: string | null = null, reportFrom = "", reportSource: string | null | undefined, reportMarked = "";
@@ -201,7 +201,8 @@ export function activate(ccb: Ccb) {
     function reveal() {
       const ticket = current();
       if (!ticket) return;
-      if (ticket.state === "已解") showSolved = boardSolved = true;
+      if (ticket.state === "已解" && focus) boardSolved = true;
+      else if (ticket.state === "已解") showSolved = true;
       if (groupOf(ticket) === "done") showSolved = true;
       folds.delete("state:" + groupOf(ticket));
       if (topic !== ticket.topic) topic = null;
@@ -411,16 +412,31 @@ export function activate(ccb: Ccb) {
       return [heading("變更 " + ticket.id + " 的標題"), editor, el("p", "caption", "原本的問題：" + (ticket.text.length > 200 ? ticket.text.slice(0, 200) + "…" : ticket.text))];
     }
 
-    /** ⋯: the type, the topic, and taking another ticket into this one. */
-    function moreItems(ticket: TicketRow) {
-      const merge = el("details", "merge-in");
-      merge.append(el("summary", "", "把另一張工單併進來"), ...tickets.filter(row => row.id !== ticket.id && row.parentId !== ticket.id).map(row => {
-        const item = button("", () => { menu.close(); void mergeIn(ticket.id, row.id); }, "topic-choice");
+    /** ⋯: the type, the topic, and (a list of its own) taking another ticket into this one. */
+    function moreItems(ticket: TicketRow, pickMerge: () => void) {
+      if (!merging) {
+        const merge = button("把另一張工單併進來", pickMerge, "topic-choice merge-in");
+        return [heading("類型 · " + ticket.type), ...topicEditor(ticket), divider(), merge];
+      }
+      return [heading("併進 " + ticket.id), ...tickets.filter(row => row.id !== ticket.id && row.parentId !== ticket.id).map(row => {
+        const item = button("", () => { menu.close(); void mergeIn(ticket.id, row.id); }, "topic-choice merge-in");
         item.append(ident(row), el("span", "clip", titleOf(row)));
         item.title = row.id + " 併進 " + ticket.id + "：它的問題、回答和報告收在 " + ticket.id + " 底下，清單上不再單獨列出";
         return item;
+      })];
+    }
+
+    /** The ⋯ button: it always opens on the type and topic; the merge list reopens it. */
+    function moreButton(ticket: TicketRow) {
+      const node: HTMLButtonElement = menu.attach(icon("more", "類型、主題與合併"), "edit", "類型、主題與合併", () => moreItems(ticket, () => {
+        menu.close();
+        merging = true;
+        show.call(node, new MouseEvent("click") as PointerEvent);
       }));
-      return [heading("類型 · " + ticket.type), ...topicEditor(ticket), divider(), merge];
+      const show = node.onclick!, keys = node.onkeydown!;
+      node.onclick = event => { merging = false; show.call(node, event); };
+      node.onkeydown = event => { merging = false; keys.call(node, event); };
+      return node;
     }
 
     function drawHeader(ticket?: TicketRow) {
@@ -462,7 +478,7 @@ export function activate(ccb: Ccb) {
           header.append(quick);
         } else if (ticket.state === "已解") header.append(icon("uturn", "重新開啟", () => void reopen(ticket.id)));
         if (ticket.page?.reply) header.append(chatJump(ticket.page.reply, jumpChat));
-        header.append(menu.attach(icon("more", "類型、主題與合併"), "edit", "類型、主題與合併", () => moreItems(ticket)));
+        header.append(moreButton(ticket));
         header.append(separator());
         return;
       }
