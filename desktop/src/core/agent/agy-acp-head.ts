@@ -296,6 +296,7 @@ export class AgyAcpHead implements HeadAdapter {
       this.config.extraTools, this.config.worker === true,
       this.config.worker === true ? this.config.commandWaitMs : undefined,
       this.config.worker === true ? this.config.workerWait : undefined,
+      this.config.worker === true && this.config.env?.[MARK_ENV] ? { [MARK_ENV]: this.config.env[MARK_ENV] } : {},
     );
     this.bridge.attach = () => this.takeInserts();
     return this.bridge.start().then(server => [server]);

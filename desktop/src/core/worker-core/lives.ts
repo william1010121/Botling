@@ -588,7 +588,7 @@ export class WorkerLives {
     if (r.wait) { this.options.waits?.cancel(r.wait.routine); delete r.wait; }
     this.save();
     this.emit({ kind: "subagentEnded", id: r.id, status: wireStatus("stopped"), summary: verdict.report });
-    return then(this.cleanUp(r, this.adapterOf(r)), () => { void sweepWorker(r.id); this.startWaiting(); });
+    return then(this.cleanUp(r, this.adapterOf(r)), () => { void sweepWorker(r.id, true); this.startWaiting(); });
   }
 
   /**

@@ -345,8 +345,7 @@ export class BotWorkers {
       if (!base || !worker.workerNotify) throw new Error("Codex worker runtime unavailable.");
       const head = new CodexHead({ ...base, cwd: worker.cwd, threads: new CodexThreads(worker.acpHome!), strictResume: worker.resume,
         instructions: worker.systemPrompt ?? "", workerInstructions: null, model: worker.model, effort: worker.effort, componentEditor: null,
-        env: { ...base.env, ...worker.env },
-        workerNotify: worker.workerNotify, workerWait: worker.workerWait, browser: worker.browser, extraTools: worker.extraTools,
+        env: { ...base.env, ...worker.env }, workerNotify: worker.workerNotify, workerWait: worker.workerWait, browser: worker.browser, extraTools: worker.extraTools,
       }, { ...handlers,
         onItem: item => {
           if (item.kind === "inserted" || item.kind === "init" || item.kind === "delta" || item.kind === "result" || item.kind === "permission" || item.kind === "permissionCancelled" || item.kind === "usage" || item.kind === "textBlock" || item.kind === "toolUse" || item.kind === "toolResult") handlers.onItem(item);
