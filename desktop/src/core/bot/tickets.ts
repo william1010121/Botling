@@ -232,13 +232,26 @@ export class BotTickets {
   }
 
   /** One card a ticket: the one pinned on it, else the last pinned on a ticket merged into it. */
-  private pinned(): PaneCard[] {
+  private shownPins() {
     const pins = this.pins(), places = this.places(pins), shown = new Map<string, Pin & { own: boolean }>();
     for (const pin of pins) {
       const place = places.get(pin.key);
       if (place && (place.own || !shown.get(place.id)?.own)) shown.set(place.id, { ...pin, own: place.own });
     }
-    return [...shown].map(([id, pin]) => paneCard(id, pin));
+    return shown;
+  }
+
+  private pinned(): PaneCard[] {
+    return [...this.shownPins()].map(([id, pin]) => paneCard(id, pin));
+  }
+
+  /** The tickets among `cards` with two or more steps (the rows of the pane's step list) and no card, for the bot to draw. */
+  private needChart(cards: readonly TicketCard[]): { needChart?: string[] } {
+    if (!this.bot.settings.ticketMode) return {};
+    this.forget();
+    const shown = this.shownPins();
+    const ids = cards.filter(card => card.parts.length >= 2 && !shown.has(card.id)).map(card => card.id);
+    return ids.length ? { needChart: ids } : {};
   }
 
   /** app_tickets `pin`: keeps a card on a ticket; "" takes it off. */
@@ -324,7 +337,7 @@ export class BotTickets {
       const done = await reorganise(folder, args.ops as TicketOp[], this.lookup);
       this.bot.settings.markTicketUsed();
       this.changed();
-      return { done: true, undo: "action \"undo\" takes this whole change back", tickets: brief(done.tickets) };
+      return { done: true, undo: "action \"undo\" takes this whole change back", tickets: brief(done.tickets), ...this.needChart(done.tickets) };
     }
     if (args.action === "undo") {
       const done = await undoReorganise(folder);

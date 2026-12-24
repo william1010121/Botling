@@ -3,8 +3,8 @@ import { z } from "zod";
 
 export const HTML_RENDER_TOOL = "html_render";
 /** html_render's sentence on ticket charts. Added at the end, so a Codex thread started without it still resumes (codex-head.ts). */
-export const HTML_RENDER_CHART = " With app_tickets, a research ticket\u2019s evolution chart is such a card: draw or redraw it when the ticket " +
-  "gets a new conclusion or tickets are merged, pin it to the ticket, and make each node a <button> calling botling.openStep(\"T-04\").";
+export const HTML_RENDER_CHART = " With app_tickets, the evolution chart of a research ticket with two or more steps is such a card: draw or redraw " +
+  "it when the conclusion changes or tickets are merged, pin it to the ticket, and make each node a <button> calling botling.openStep(\"T-04\").";
 export const HTML_PREVIEW_TOOL = "html_preview";
 export const HTML_VISUAL_TOOLS = [HTML_RENDER_TOOL, HTML_PREVIEW_TOOL] as const;
 export type HtmlVisualTool = typeof HTML_VISUAL_TOOLS[number];

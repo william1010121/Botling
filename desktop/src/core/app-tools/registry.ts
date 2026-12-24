@@ -349,10 +349,12 @@ function ticketsForm(): ToolForm {
       "script rewrites, and call botling.onchange(draw) in the page. A script may print the data instead: each output is saved (JSON " +
       "as is, text as a JSON string) to the `output` file returned with the id, so register first, attach the card with that file as " +
       "data, then run {id, card}. " +
-      "pin {id: \"T-01\", card}: keeps a card on a ticket (\"\" takes it off). Pin the ticket's evolution chart: draw it with html_render, " +
-      "and redraw and pin it again when the ticket gets a new conclusion or tickets are merged. It shows under the conclusion, about " +
-      "260 px wide or wider. Each node is a <button> calling botling.openStep(\"T-04\") (a merged part's id, or the ticket's own), which " +
-      "opens that step's report. Chart only numbers you have. " +
+      "pin {id: \"T-01\", card}: keeps a card on a ticket (\"\" takes it off). A ticket with two or more steps (merged parts) gets " +
+      "an evolution chart: draw it with html_render and pin it, showing which step each one branched from, which paths were " +
+      "dropped and which is current; redraw and pin it again when the conclusion changes or tickets are merged. Layout and " +
+      "style are yours. It shows under the conclusion, about 260 px wide or wider. Each node is a <button> calling " +
+      "botling.openStep(\"T-04\") (a merged part's id, or the ticket's own), which opens that step's report. Chart only numbers " +
+      "you have. In a list or change result, needChart names the tickets still without theirs. " +
       "next {matter, text}: what the user wants done after that matter's workers and runs; the app wakes you once they have ended, or " +
       "one failed or stalled (\"\" takes it back). " +
       "list: every ticket with the replies on it, and recent replies on none. " +

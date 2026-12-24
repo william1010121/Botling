@@ -9,6 +9,7 @@ import { fileReply, reorganise, ticketBoard, undoReorganise } from "../../plugin
 import { answerQuestion, askQuestion, createTicket, listTickets, reopenTicket, solveTicket } from "../../plugin-sdk/tickets/store";
 import { Command } from "../../src/contract";
 import { TICKET_LINE_WRITING } from "../../src/contract/tickets";
+import { renderFile } from "../../src/core/app-tools/html-render-store";
 import { CodexThreads } from "../../src/core/agent/codex-head";
 import { takeHandover, writeHandover } from "../../src/core/hot-swap";
 import type { Bot } from "../../src/core/bot";
@@ -436,6 +437,29 @@ describe("the app_tickets tool", () => {
     await tool.tool({ action: "undo" }, "coordinator", "claude");
     expect(ticketBoard(folder)).toEqual([]);
     await expect(tool.tool({ action: "list" }, "worker", "claude")).rejects.toThrow();
+  });
+
+  it("names the tickets with two or more steps and no chart pinned, until one is", async () => {
+    const folder = await three(), settings = { ticketMode: true, markTicketUsed() {} };
+    const tool = ticketsOf(foreign<Bot>({
+      id: BOT, profile: { folder, storeDir: folder }, records: [], settings, store: { directory: folder }, readOnly: false,
+      subagentRowBook: { subagentRows: () => [] }, log() {}, updated() {},
+    }));
+    const call = async (args: Record<string, unknown>) => await tool.tool(args, "coordinator", "claude") as { needChart?: string[] };
+    const merge = (from: string) => call({ action: "change", ops: [{ op: "merge", from: [from], into: "T-01" }] });
+    // One step is no path yet.
+    expect(await merge("T-02")).not.toHaveProperty("needChart");
+    expect((await merge("T-03")).needChart).toEqual(["T-01"]);
+    expect((await call({ action: "list" })).needChart).toEqual(["T-01"]);
+    const card = "a".repeat(64);
+    renderFile(folder, card).write({ messageId: "r1", html: "<p></p>" });
+    await call({ action: "pin", id: "T-01", card });
+    expect(await call({ action: "list" })).not.toHaveProperty("needChart");
+    expect(await call({ action: "change", ops: [{ op: "set", id: "T-01", conclusion: "Both." }] })).not.toHaveProperty("needChart");
+    await call({ action: "pin", id: "T-01", card: "" });
+    expect((await call({ action: "list" })).needChart).toEqual(["T-01"]);
+    settings.ticketMode = false;
+    expect(await call({ action: "list" })).not.toHaveProperty("needChart");
   });
 });
 
