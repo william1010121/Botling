@@ -166,6 +166,7 @@ const note = (name, runs) => {
   const result = {
     ms: round(pick("ms")), bytes: pick("bytes"), frames: pick("frames"), requests: pick("requests"), botlingdReads: pick("reads"), botlingdBytes: pick("read"),
     split: Object.fromEntries(Object.keys(runs[0].parts).map((key) => [key, round(median(runs.map((r) => r.parts[key])))])),
+    spread: { ms: spread(runs.map((r) => r.ms)), bytes: spread(runs.map((r) => r.bytes)), reads: spread(runs.map((r) => r.reads)), read: spread(runs.map((r) => r.read)), requests: spread(runs.map((r) => r.requests)) },
     allMs: runs.map((r) => round(r.ms)), ops: runs[0].ops.join(" "), byCommand: runs[0].byCommand,
   };
   results[name] = result;
@@ -321,28 +322,39 @@ if (want.has("send")) {
   console.log("e send, bubble on screen", JSON.stringify(results["e send, bubble on screen"]));
   note("e send until it shows as received", got);
 }
+// Back after sleep, the connection dead: told by the network (`online`), or by the page coming to the front after being
+// hidden a while.
+const visibility = (state) => page.evaluate((next) => {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => next });
+  document.dispatchEvent(new Event("visibilitychange"));
+}, state);
 if (want.has("sleep")) {
-  const runs = [];
-  for (let i = 0; i < 3; i++) {
-    const marker = `slept${i}x${Date.now()}`;
-    await sleep(3_000);
-    proxy.blackhole();
-    await host.send(bot, `/say ${marker}`);
-    await sleep(2_000);
-    runs.push(await run(async () => {
-      const from = await clock();
-      const shown = page.evaluate((m) => window.__when(`[...document.querySelectorAll(".lines .line.role-bot")].some((l) => l.textContent.includes("${m}"))`), marker);
-      await page.evaluate(() => { dispatchEvent(new Event("online")); });
-      return [from, await shown];
-    }));
+  for (const way of ["online", "shown"]) {
+    const runs = [];
+    for (let i = 0; i < 5; i++) {
+      const marker = `slept${way}${i}x${Date.now()}`;
+      await sleep(3_000);
+      if (way === "shown") { await visibility("hidden"); await sleep(500); }
+      proxy.blackhole();
+      await host.send(bot, `/say ${marker}`);
+      await sleep(way === "shown" ? 6_000 : 2_000);
+      runs.push(await run(async () => {
+        const from = await clock();
+        const shown = page.evaluate((m) => window.__when(`[...document.querySelectorAll(".lines .line.role-bot")].some((l) => l.textContent.includes("${m}"))`), marker);
+        if (way === "shown") await visibility("visible"); else await page.evaluate(() => { dispatchEvent(new Event("online")); });
+        return [from, await shown];
+      }));
+    }
+    note(`f back with a dead connection to the missed reply (${way})`, runs);
   }
-  note("f back with a dead connection to the missed reply", runs);
 }
 if (want.has("idle")) {
   if (await page.evaluate(() => document.querySelector(".app.chat-open") !== null)) await back();
   await sleep(12_000);
-  const idle = await run(async () => { const from = await clock(); await sleep(60_000); return [from, await clock()]; }, 0);
-  results["g idle minute, list on screen"] = { bytes: idle.bytes, frames: idle.frames, requests: idle.requests, botlingdReads: idle.reads, botlingdBytes: idle.read, byCommand: idle.byCommand };
+  const minutes = [];
+  for (let i = 0; i < Number(process.env.MINUTES ?? 1); i++) minutes.push(await run(async () => { const from = await clock(); await sleep(60_000); return [from, await clock()]; }, 0));
+  const of = (key) => spread(minutes.map((r) => r[key]));
+  results["g idle minute, list on screen"] = { bytes: of("bytes"), frames: of("frames"), requests: of("requests"), botlingdReads: of("reads"), botlingdBytes: of("read"), byCommand: minutes.map((r) => JSON.stringify(r.byCommand)) };
   console.log("g idle", JSON.stringify(results["g idle minute, list on screen"]));
 }
 console.log("RESULTS", JSON.stringify({ synthetic: true, rtt, results }));
