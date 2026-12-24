@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClaudeWorkers } from "../../src/core/agent/claude-workers";
 import { ClaudeHead } from "../../src/core/agent/head";
 import { parseLine } from "../../src/core/agent/stream";
+import { HeadEvents } from "../../src/core/bot/head-events";
 import type { ProcessTreeAdapter } from "../../src/core/process/tree";
 import { claudeHarness, type FakeHead } from "../claude-workers-fake";
 
@@ -14,8 +15,8 @@ import { claudeHarness, type FakeHead } from "../claude-workers-fake";
 const started = (task: string, tool: string, more: Record<string, unknown> = {}) => ({ type: "system", subtype: "task_started",
   task_id: task, run_id: `r-${task}`, tool_use_id: tool, description: `run ${task}`, is_backgrounded: false, task_type: "local_bash", ...more });
 const updated = (task: string, patch: Record<string, unknown>) => ({ type: "system", subtype: "task_updated", task_id: task, run_id: `r-${task}`, patch });
-const notified = (task: string, tool: string) => ({ type: "system", subtype: "task_notification", task_id: task, run_id: `r-${task}`,
-  tool_use_id: tool, status: "completed", output_file: "/tmp/o", summary: `Background command "run ${task}" completed (exit code 0)` });
+const notified = (task: string, tool: string, status = "completed") => ({ type: "system", subtype: "task_notification", task_id: task, run_id: `r-${task}`,
+  tool_use_id: tool, status, output_file: "/tmp/o", summary: `Background command "run ${task}" completed (exit code 0)` });
 const toolResult = (tool: string) => ({ type: "user", parent_tool_use_id: null,
   message: { role: "user", content: [{ type: "tool_result", tool_use_id: tool, content: "ok", is_error: false }] } });
 const lifecycle = (uuid: string, state: string) => ({ type: "command_lifecycle", command_uuid: uuid, state });
@@ -110,6 +111,22 @@ describe("a command moved to the background", () => {
     expect(h.reports[0]!.text).toContain("The build is still running.");
   });
 
+  it("releases the report when it fails", async () => {
+    const { h, head, line } = await open();
+    line(started("b1", "tu1"));
+    line(updated("b1", { is_backgrounded: true }));
+    line(toolResult("tu1"));
+    h.result(head, "Waiting.");
+    await wait(30);
+    expect(h.reports).toEqual([]);
+    line(notified("b1", "tu1", "failed"));
+    line({ type: "system", subtype: "init", session_id: head.config.sessionId });
+    h.result(head, "The build failed.");
+    await wait(20);
+    expect(h.reports).toHaveLength(1);
+    expect(h.reports[0]!.text).toContain("The build failed.");
+  });
+
   it("does not hold the report when it only ran in the foreground", async () => {
     const { h, head, line } = await open();
     line(started("b1", "tu1"));
@@ -130,6 +147,21 @@ describe("a command moved to the background", () => {
     await wait(20);
     const proc = (h.workers as unknown as { adapter: { procs: Map<string, { background: Map<string, unknown>; foreground: Map<string, unknown> }> } }).adapter.procs.get(task_id)!;
     expect([proc.background.size, proc.foreground.size]).toEqual([0, 0]);
+  });
+});
+
+describe("a bot's own head", () => {
+  it("drops the foreground command items before they touch the bot", () => {
+    const head = {} as never;
+    // Anything but the two reads of the stale-head check would be the item acting on the bot.
+    const host = new Proxy({ head, ending: new WeakSet() }, { get(target, key) {
+      if (key in target) return Reflect.get(target, key);
+      throw new Error(`touched ${String(key)}`);
+    } });
+    const events = new HeadEvents(host as never, host as never);
+    for (const item of [started("b1", "tu1"), updated("b1", { is_backgrounded: true })].flatMap((m) => parseLine(JSON.stringify(m)))) {
+      expect(() => events.onItem(head, item as never)).not.toThrow();
+    }
   });
 });
 
