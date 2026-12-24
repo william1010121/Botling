@@ -78,7 +78,7 @@
   },
   {
     "name": "botling.note",
-    "version": "1.19.1",
+    "version": "1.19.2",
     "source": "<source of botling.note>",
     "styles": [],
     "settings": {},
@@ -127,7 +127,7 @@
   },
   {
     "name": "botling.tickets",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "source": "<source of botling.tickets>",
     "styles": [],
     "settings": {},
