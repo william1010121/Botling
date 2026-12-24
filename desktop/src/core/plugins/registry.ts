@@ -324,7 +324,7 @@ export class PluginRegistry {
     };
   }
   webSpecs(): WebSpec[] { return this.webSpecsCache.specs(this.webSpecsHost()); }
-  webSpecsAnswer(epoch: string, have?: string) { return this.webSpecsCache.answer(this.webSpecsHost(), epoch, have); }
+  webSpecsAnswer(epoch: string, have?: string, need?: ReadonlySet<string>) { return this.webSpecsCache.answer(this.webSpecsHost(), epoch, have, need); }
 
   /**
    * One of a web part's files for the chat page: a stylesheet its manifest names, or a font or picture

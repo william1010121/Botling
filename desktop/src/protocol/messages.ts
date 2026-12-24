@@ -95,6 +95,11 @@ export type WelcomeServer = z.infer<typeof WelcomeServer>;
  */
 export const WELCOME_UPLOADS = "uploads";
 /**
+ * The key in `welcome.views` with which a server says its `plugins.web` takes `byRef` and `need` (value: 1). A window asks
+ * with them only then: a server without them refuses the whole frame, which ends the session.
+ */
+export const WELCOME_PLUGIN_WEB_BY_REF = "pluginWebByRef";
+/**
  * The key in `welcome.views` with which a server says its `chat.snapshot` takes `botsOnly: true` (value: 1). Older
  * servers (which check `chat.snapshot` as a strict object) leave it out, so a front end falls back to an ordinary
  * `chat.snapshot` without triggering a malformed-frame disconnect.

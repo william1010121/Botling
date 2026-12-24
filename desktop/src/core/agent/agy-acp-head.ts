@@ -315,7 +315,8 @@ export class AgyAcpHead implements HeadAdapter {
     this.queue.shift();
     const reports = request.taskId && request.taskRun !== undefined
       ? this.workers?.beginReportBatch(request.taskId, request.taskRun, this.waitingReports()) ?? [] : [];
-    if (request.taskId && !reports.length) { void this.drain(); return; }
+    // A stale report is dropped; the bot may be holding its line for it (`reportsWaiting`), so it hears.
+    if (request.taskId && !reports.length) { this.handlers.onItem(this.pendingItem()); void this.drain(); return; }
     this.sending = true;
     // A report turn never passes the bot's Delivery.compose: graphic mode's per-turn rule comes from here, read now.
     const rule = request.taskId && !this.config.worker ? this.config.graphicRule?.() ?? null : null;
@@ -360,9 +361,13 @@ export class AgyAcpHead implements HeadAdapter {
     }
     finally {
       this.closeInserts(); this.bridge?.revoke(); this.sending = false;
-      this.handlers.onItem({kind:"managedPending",pending:!!this.workers?.hostedLive.length || this.queue.some(q=>!!q.taskId)});
+      this.handlers.onItem(this.pendingItem());
       void this.drain();
     }
+  }
+  private pendingItem() { return {kind:"managedPending" as const,pending:!!this.workers?.hostedLive.length || this.queue.some(q=>!!q.taskId)}; }
+  reportsWaiting(): boolean {
+    return !this.stopped && this.queue.some(q => !!q.taskId && q.taskRun !== undefined && !!this.workers?.canReport(q.taskId, q.taskRun));
   }
   private waitingReports() {
     const waiting = new Map<string, number>();

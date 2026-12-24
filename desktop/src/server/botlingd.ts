@@ -1,6 +1,6 @@
 // botlingd, assembled (single-machine): the core running inside the local server process on server.db,
 // serving the macOS Botling 3 window and CLI over the local Unix socket.
-import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -10,7 +10,8 @@ import type { Core } from "../core/server";
 import { CORE_EXIT_DATA_DIR_IN_USE, DataDirLock, LOCK_CHECK_MS } from "../core/store/data-dir-lock";
 import { backupCheckMs, DailyBackups, removeFutureDailyBackups } from "./backup-schedule";
 import { BOTLINGD_VERSION, DataDirInUseError, type BotlingdOptions } from "./botlingd-config";
-import { makeDaemonLifetime, openIdentity, startContent, startCore, startRuntime, startSessions, type DaemonLifetime } from "./botlingd-start";
+import { AfterListen } from "./botlingd-after-listen";
+import { makeDaemonLifetime, openIdentity, recoverContent, startContent, startCore, startRuntime, startSessions, type DaemonLifetime } from "./botlingd-start";
 import { makeLater, type StartContext, type StoreStage } from "./botlingd-start-context";
 import { DbBotStores } from "./botstore";
 import { ContentService } from "./content";
@@ -37,6 +38,11 @@ export { MIN_FE_VERSION } from "./botlingd-start";
 export { NO_SAFE_STORAGE };
 
 type Ctx = StartContext<Botlingd>;
+
+/** A file's size in bytes, null when it cannot be read (for a log line only). */
+const sizeOfFile = (file: string): number | null => {
+  try { return statSync(file).size; } catch { return null; }
+};
 
 export class Botlingd {
   /** How long the session closes of a stop may take together (a test shortens it). */
@@ -129,6 +135,8 @@ export class Botlingd {
           if (ms >= 100 || queueWaitMs >= 100) log(`timing: server.db: writer.batch ${JSON.stringify({
             ...batch, ms: Math.round(ms), queueWaitMs: Math.round(queueWaitMs), sqlMs: Math.round(sqlMs),
             commitMs: Math.round(commitMs), flushMs: Math.round(flushMs),
+            // A slow COMMIT is likely a WAL checkpoint: the log's size tells, afterwards.
+            ...(commitMs >= 200 ? { walBytes: sizeOfFile(join(paths.dataDir, "server.db-wal")) } : {}),
           })}`);
         },
         onLostTail: lostTailRewind(log),
@@ -148,13 +156,14 @@ export class Botlingd {
       attached.attachWorkers(workers);
     }
     // Each phase takes the stages before it and returns one named stage; the next object is built from them (no cast).
-    const base: StoreStage<Botlingd> = { options, env, paths, log, later, lock, store, satellite };
+    const afterListen = new AfterListen(options.deferAfterListen);
+    const base: StoreStage<Botlingd> = { options, env, paths, log, later, lock, store, satellite, afterListen };
     const identity = yield* clock.measure("start", "identity", fromPromise(() => openIdentity(base)));
     const withIdentity = { ...base, ...identity };
     const withCore = { ...withIdentity, ...(yield* clock.measure("start", "core", startCore(withIdentity, lifetime))) };
     const runtimeStage = yield* clock.measure("start", "runtime and recovery", startRuntime(withCore, lifetime));
     const withRuntime = { ...withCore, ...runtimeStage };
-    yield* clock.measure("start", "plugin rows and content", startContent(withRuntime, lifetime));
+    yield* clock.measure("start", "content recovery", recoverContent(withRuntime));
     const sessions = yield* clock.measure("start", "sessions", Effect.sync(() => startSessions(withRuntime)));
     const s: Ctx = { ...withRuntime, ...sessions };
 
@@ -164,6 +173,14 @@ export class Botlingd {
     daemon.tokenValue = writeToken(paths.token);
     daemon.wakeSatellitesNow = s.wakeSatellites;
     yield* clock.measure("start", "listen", Botlingd.listenAll(s, daemon, lifetime, began));
+    // The plugin rows and the 2.x exports: the window's first view needs neither (botlingd-after-listen.ts).
+    const rest = clock.measure("start", "plugin rows and exports", startContent(s, lifetime));
+    if (!afterListen.holds) yield* rest;
+    else {
+      // A stop runs what is still held before anything closes (a bot's plugin write keeps its author).
+      yield* lifetime.finalize("afterListen", "held start-up work", () => afterListen.now());
+      afterListen.hold(() => runPromise(rest), () => s.server.open.length, log);
+    }
     return daemon;
   });
 

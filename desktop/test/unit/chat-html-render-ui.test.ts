@@ -109,7 +109,7 @@ it("includes the inline attachment frame in the problem report screenshot", asyn
   expect(sent).toContainEqual(expect.objectContaining({ type: "componentReport", rect: { x: 12, y: 34, width: 420, height: 287 } }));
 });
 
-it("keeps the measured height on remount, with a skeleton until the document resolves", async () => {
+it("keeps the measured height on remount, with a skeleton only until a document was read", async () => {
   const read = async () => "PCFkb2N0eXBlIGh0bWw+";
   setHtmlRenderCard(HTML_RENDER_COMPONENT, info, read);
   const first = mount();
@@ -121,7 +121,8 @@ it("keeps the measured height on remount, with a skeleton until the document res
   first.remove();
   const redraw = mount();
   expect(redraw.style.minHeight).toBe("287px");
-  expect(redraw.querySelector(".md-plot-skeleton")).not.toBeNull();
+  // Its document is kept: the reservation holds the place, with no skeleton.
+  expect(redraw.querySelector(".md-plot-skeleton")).toBeNull();
   expect(mount("another-reply").style.minHeight).not.toBe("287px");
   expect(mount("reply", "another-bot").style.minHeight).not.toBe("287px");
 });

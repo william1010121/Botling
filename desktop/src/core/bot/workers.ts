@@ -44,7 +44,7 @@ import type { SubagentHistory } from "../store/subagent-store";
 import { toolCount, type SubagentBook, type SubagentRecord } from "../subagents";
 import type { RequestEvent } from "../token-speed";
 import { totalTokens } from "../usage";
-import { resumableRun, resumeRefusal, Satellites, WorkerCore, WorkerLedger, workerNoteLine, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
+import { resumableRun, resumeRefusal, Satellites, WorkerCore, WorkerLedger, workerNoteLine, workerNoteTail, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
 import { ledgerAtStart, projectWorker } from "../worker-projection";
 import { deliverWorkerReport } from "./worker-report";
 import { BotContext } from "./context";
@@ -480,10 +480,8 @@ export class BotWorkers {
     catch (error) { this.log(`call-in route not saved: ${(error as Error).message}`); }
   }
 
-  /**
-   * Show a worker note in the owner's chat and deliver it to the head: this one (its own worker), or for a worker moved here
-   * from another bot (`engine`: the worker's engine) the head of that engine when the chat has it, else the main head (`headOr`).
-   */
+  /** Show a worker note in the owner's chat and deliver it to the head: this one (its own worker), or for a worker moved here
+   * from another bot (`engine`: the worker's engine) the head of that engine when the chat has it, else the main head (`headOr`). */
   workerNote(note: Pick<WorkerNote, "kind" | "name" | "message" | "files"> & Partial<Pick<WorkerNote, "id" | "run" | "stillRunning">>, text: string, engine?: Engine): boolean {
     const bot = this.options.primary ?? this.host;
     if (this.shuttingDown || this.problem || this.profile.problem || bot.shuttingDown) return false;
@@ -491,7 +489,8 @@ export class BotWorkers {
       bot.add({ id: newId(), role: "relay", text: workerNoteLine(note), date: toSwiftDate() });
       // Plugins hear what a worker said, not the app's still-running note.
       if (!note.stillRunning) this.owner.options.workerNoted?.({ ...(note.id ? { id: note.id } : {}), kind: note.kind, message: note.message });
-      this.relayIfCallInWork(bot.deliverTo(engine ? bot.recordsBook.headOr(engine) : this.engine, text, null, { origin: "app", ...this.pluginBehind(note.id) }), note.id, "note", note.run);
+      this.relayIfCallInWork(bot.deliverTo(engine ? bot.recordsBook.headOr(engine) : this.engine, text, null, { origin: "app", ...this.pluginBehind(note.id),
+        ...(note.stillRunning ? {} : { workerNote: { kind: note.kind, tail: workerNoteTail(text) } }) }), note.id, "note", note.run);
       return true;
     } catch (error) { this.log(`worker note not delivered: ${(error as Error).message}`); return false; }
   }
@@ -553,6 +552,8 @@ export class BotWorkers {
   /** Whether a Codex or Antigravity head keeps work it must stay awake for (its workers, a report turn to come). */
   onItemPending(pending: boolean) {
     this.managedPending = pending;
+    // A line held for a report that will not come goes on.
+    if (!this.turn && this.queue.length) this.host.next();
     if (!pending && !this.turn && !this.queue.length) this.scheduleIdle();
     if (!pending) this.checkSettingsHold();
   }

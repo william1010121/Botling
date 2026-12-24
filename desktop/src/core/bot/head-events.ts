@@ -210,6 +210,7 @@ export class HeadEvents {
       // A Codex worker's report: the app's own turn on the coordinator, which claude-style turns start on their first line.
       if (!this.turn && !this.ignoreResults) {
         const turn = this.backgroundTurn(head, "background", item.taskId, item.graphicMode === true);
+        if (item.taskId) this.host.turns.reportBegan();
         // The app's worker id is authoritative even when the report is not a hand-off.
         if (item.taskId) turn.ended.push(item.taskId, ...(item.otherTaskIds ?? []));
         this.relayIfCallInWork(turn, item.taskId, "report", item.run);

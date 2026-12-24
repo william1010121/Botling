@@ -238,6 +238,8 @@ export interface Turn {
   graphicMode?: boolean;
   /** It brings a worker's report: the visual note then attaches a finished picture rather than handing it out again. */
   report?: true;
+  /** It is one note a worker wrote from its run under way (never the app's still-running note): its kind, and the tail of `words`. */
+  workerNote?: { kind: "report" | "question"; tail: string };
   /** Ticket mode was on as it was sent, with the composer's choice then. */
   ticket?: { target: string | null };
   /** Workers this turn sent a follow-up to: their reports are filed with its reply. */

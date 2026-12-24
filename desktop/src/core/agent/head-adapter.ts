@@ -62,6 +62,8 @@ export interface HeadAdapter {
   steer?(text: string, offerId?: string): boolean;
   /** Antigravity (`insertAtToolResult`): offers a line to the turn under way; false: no tool result to ride on. */
   offerInsert?(id: string, text: string): boolean;
+  /** Antigravity: a finished worker's report waits for this head to start its turn. */
+  reportsWaiting?(): boolean;
   /** Antigravity: takes an offered line back. */
   withdrawInsert?(id: string): boolean;
   /** Antigravity: its stop began and its process group is not confirmed gone yet. */

@@ -214,7 +214,8 @@ export interface Results {
   "plugins.openLink": { opened: boolean; previewURL?: string };
   "plugins.linkTarget": { kind: "web"; url: string } | { kind: "file"; path: string };
   "plugins.web": {
-    specs: WebPluginSpecView[];
+    /** `sourceRef`: only to a `byRef` ask; `source` is then empty unless the ref was in `need`. */
+    specs: Array<WebPluginSpecView & { sourceRef?: string }>;
     /** The version of the web specs (core epoch and web-specs stamp); a caller sending it back as `have` is spared the sources while unchanged. Absent from an older core. */
     stamp?: string;
     /** `specs` is left out (empty) because the caller's `have` still matches: keep the specs held. */

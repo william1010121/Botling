@@ -21,6 +21,21 @@ interface CachedWebSpecs {
   hash: string;
   specs: WebSpec[];
   views: WebPluginSpecView[];
+  /** Each view's content key, hashed at the first `byRef` ask. */
+  refs?: string[];
+}
+
+/** `sha256:` of the bytes a view's source is as UTF-8: the key its web bundle is kept under (server/content/plugin-bundle.ts). */
+const sourceRef = (source: string) => `sha256:${createHash("sha256").update(source).digest("hex")}`;
+
+/** The entry's views as one ask wants them: whole, or (`need` given: a `byRef` ask) with a source only for the refs in it. */
+function viewsFor(entry: CachedWebSpecs, need: ReadonlySet<string> | undefined): ResultOf<"plugins.web">["specs"] {
+  if (!need) return [...entry.views];
+  const refs = (entry.refs ??= entry.views.map((view) => sourceRef(view.source)));
+  return entry.views.map((view, index) => {
+    const ref = refs[index]!;
+    return { ...view, ...(need.has(ref) ? {} : { source: "" }), sourceRef: ref };
+  });
 }
 
 function toViews(specs: readonly WebSpec[]): WebPluginSpecView[] {
@@ -139,17 +154,17 @@ export class WebSpecsCache {
    * Wire answer for `plugins.web`: returns `{ specs: [], stamp, unchanged: true }` when `have` matches
    * the already-loaded current state; otherwise reads changed files and returns `{ specs, stamp }`.
    */
-  answer(host: WebSpecsHost, epoch: string, have?: string): ResultOf<"plugins.web"> {
+  answer(host: WebSpecsHost, epoch: string, have?: string, need?: ReadonlySet<string>): ResultOf<"plugins.web"> {
     const sig = this.signature(host);
     if (this.cached && this.cached.signature === sig) {
       const stamp = `${epoch}:${this.cached.version}:${this.cached.hash}`;
       if (have !== undefined && have === stamp) {
         return { specs: [], stamp, unchanged: true };
       }
-      return { specs: [...this.cached.views], stamp };
+      return { specs: viewsFor(this.cached, need), stamp };
     }
     const entry = this.load(host, sig);
     const stamp = `${epoch}:${entry.version}:${entry.hash}`;
-    return { specs: [...entry.views], stamp };
+    return { specs: viewsFor(entry, need), stamp };
   }
 }

@@ -194,7 +194,7 @@ export class CoreCommands {
       case "plugins.tileImages": return this.host.plugins.tileImages(cmd.name, cmd.botId, cmd.data);
       case "plugins.noteSnapshot": return this.host.plugins.noteSnapshot(cmd.name, cmd.botId, cmd.picture);
       case "plugins.linkTarget": return this.host.plugins.linkTarget(cmd.name, cmd.botId, cmd.href);
-      case "plugins.web": return this.host.activated ? this.host.plugins.webSpecsAnswer(this.host.epoch, cmd.have) : { specs: [] };
+      case "plugins.web": return this.host.activated ? this.host.plugins.webSpecsAnswer(this.host.epoch, cmd.have, cmd.byRef ? new Set(cmd.need) : undefined) : { specs: [] };
       case "settings.get": return this.settingsNow();
       case "agy.runtime.install": {
         if (process.env.BOTLING_AGY_ACP_PATH) throw new Error('BOTLING_AGY_ACP_PATH overrides saved settings. Remove it and restart Botling before installing from Doctor.');

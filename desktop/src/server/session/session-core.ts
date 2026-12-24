@@ -2,7 +2,7 @@
 // commands, cancels, req/res, content.find/open, admin, shell.done, keepalive).
 import type { Command, CommandType, PeerWelcome } from "../../contract";
 import {
-  encodeFrame, encodeResFrames, encodeWireFrame, PROTOCOL_VERSION, Slot, WELCOME_BOTS_ONLY, WELCOME_CHAT_SEARCH, WELCOME_HELD_LINES, WELCOME_UPLOADS,
+  encodeFrame, encodeResFrames, encodeWireFrame, PROTOCOL_VERSION, Slot, WELCOME_BOTS_ONLY, WELCOME_CHAT_SEARCH, WELCOME_HELD_LINES, WELCOME_PLUGIN_WEB_BY_REF, WELCOME_UPLOADS,
   type CmdBody, type Message, type MessageOf, type Scope, type SessionKind, type StreamId, type WelcomeServer, type WireMessage,
 } from "../../protocol";
 import { routeOf } from "../intents";
@@ -66,7 +66,7 @@ export abstract class SessionCore {
     this.closedSignal = new Promise<void>((resolve) => this.closedHandlers.push(resolve));
     this.commands = new SessionCommands({
       host, self: this,
-      kind: () => this.kind, state: () => this.state, deviceId: () => this.deviceId, closedSignal: () => this.closedSignal,
+      kind: () => this.kind, state: () => this.state, deviceId: () => this.deviceId, closedSignal: () => this.closedSignal, taken: () => this.taken(),
       send: (message, what) => this.send(message, what), sendRes: (message, command, timing) => this.sendRes(message, command, timing),
       bye: (reason, detail, slot) => this.bye(reason, detail, slot), unsettled: (detail, slot) => this.unsettled(detail, slot),
       cmdScope: (body) => this.cmdScope(body), reqRefusal: (cmd) => this.reqRefusal(cmd),
@@ -86,6 +86,7 @@ export abstract class SessionCore {
   protected abstract checkHello(hello: MessageOf<"hello">): ShellRefusal | null;
   protected abstract cmdScope(body: CmdBody): { scope: Scope } | ShellRefusal;
   protected abstract reqRefusal(cmd: Command): { code: "bad_request" | "forbidden"; message: string } | null;
+  protected taken(): Promise<void> { return Promise.resolve(); }
   protected frameRefusal(): ShellRefusal | null { return null; }
   protected subRefusal(_stream: StreamId): string | null { return null; }
   protected opened(_hello: MessageOf<"hello">): void {}
@@ -239,7 +240,7 @@ export abstract class SessionCore {
     const peer = this.welcomePeer();
     this.send({
       t: "welcome", serverId: this.host.serverId, protocol: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION }, minFeVersion: this.host.minFeVersion,
-      rosterDigest: null, servers: this.welcomeServers(), next, views: this.kind.peer ? {} : { [WELCOME_UPLOADS]: 1, [WELCOME_BOTS_ONLY]: 1, [WELCOME_CHAT_SEARCH]: 1, [WELCOME_HELD_LINES]: 1 }, ...(peer ? { peer } : {}),
+      rosterDigest: null, servers: this.welcomeServers(), next, views: this.kind.peer ? {} : { [WELCOME_UPLOADS]: 1, [WELCOME_BOTS_ONLY]: 1, [WELCOME_CHAT_SEARCH]: 1, [WELCOME_HELD_LINES]: 1, [WELCOME_PLUGIN_WEB_BY_REF]: 1 }, ...(peer ? { peer } : {}),
     } as MessageOf<"welcome">);
     this.opened(hello);
     for (const body of hello.outbox) this.queueCmd(body);

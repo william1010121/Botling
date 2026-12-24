@@ -1,4 +1,5 @@
 // botlingd single-machine configuration, constants, and plugin row helpers.
+import type { AfterListenOptions } from "./botlingd-after-listen";
 import { hostname } from "node:os";
 import { relative, sep } from "node:path";
 import { CORE_EXIT_DATA_DIR_IN_USE } from "../core/store/data-dir-lock";
@@ -181,7 +182,7 @@ export interface BotlingdOptions {
   /** How long to wait for another holder of the data folder to let go (ms). */
   lockWaitMs?: number;
   /** The prune of an oversized server.db (store/compaction.ts: the first one, then every `everyMs`) and its one-time VACUUM: `false` is off; tests lower the sizes and `delayMs`. */
-  compaction?: (CompactionOptions & { delayMs?: number; everyMs?: number; batchEntries?: number; scanSpan?: number; reclaimPages?: number; maxReclaimPages?: number }) | false;
+  compaction?: (CompactionOptions & { delayMs?: number; everyMs?: number; batchEntries?: number; evictBytes?: number; scanSpan?: number; batchMs?: number; reclaimPages?: number; maxReclaimPages?: number }) | false;
   /** Packaged Electron run: launch child Node work (plugin host) via utilityProcess.fork. */
   packaged?: boolean;
   electronUtility?: ElectronUtilityContext;
@@ -194,4 +195,6 @@ export interface BotlingdOptions {
   onMemoryLimit?: (info: MemoryLimitInfo) => void;
   /** Stops this process for an install of a developer build (default: SIGTERM to itself, as `botlingd stop` sends). Tests replace it. */
   stopSelf?: () => void;
+  /** `botlingd start`: hold what the window's first view does not need until it has one; absent: run it before `start` resolves. */
+  deferAfterListen?: AfterListenOptions;
 }

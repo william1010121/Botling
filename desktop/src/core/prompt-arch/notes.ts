@@ -399,6 +399,8 @@ export function restartInterruptedWorkers(taskIds: readonly string[]): string {
 
 // ---- worker-note -----------------------------------------------------------
 /** kind: worker-note.tail */
+export const NOTE_OVERTAKEN = "(App: this worker has since finished, and its final report was already given to you. The note below is older: anything it asks or says is under way may be settled.)";
+/** kind: worker-note.tail */
 export function agyWorkersBusy(count: number, names: string): string {
   return `(App: ${count === 1 ? "1 of your workers is" : `${count} of your workers are`} still at work; no app_task_result yet: ${names}. Until its app_task_result arrives, its deliverable is not done: do not say it is written, recorded or finished, or that all workers have stopped; say it is still in progress.)`;
 }
@@ -808,5 +810,6 @@ export const NOTE_KINDS = {
   NOTE_AGY_INSERT: "worker-note.tail",
   NOTE_AGY_RESTART: "worker-note.tail",
   NOTE_AGY_WORKER_INSERT: "worker-note.tail",
+  NOTE_OVERTAKEN: "worker-note.tail",
   agyWorkersBusy: "worker-note.tail",
 } as const;
