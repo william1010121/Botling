@@ -43,6 +43,8 @@ const bodies = {
   sparkle: `<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="currentColor" stroke="none"/>`,
   bot: `<rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13v1.5M15 13v1.5"/>`,
   chevronRight: `<path d="m9 6 6 6-6 6"/>`,
+  chevronLeft: `<path d="m15 6-6 6 6 6"/>`,
+  undo: `<path d="M8.5 5 4 9.5 8.5 14"/><path d="M4 9.5h10a6 6 0 0 1 0 12h-3"/>`,
   ticket: `<path d="M4 6h16a1 1 0 0 1 1 1v3a2 2 0 0 0 0 4v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a2 2 0 0 0 0-4V7a1 1 0 0 1 1-1z"/><path d="M14 6v12" stroke-dasharray="2 2.6"/>`,
 } as const;
 export type IconName = keyof typeof bodies;

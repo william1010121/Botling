@@ -1,5 +1,6 @@
 /* Ticket mode (tickets.ts): the next message's ticket, the number on a filed reply, and the list beside the chat. */
-.ticket-mode[hidden], .ticket-target[hidden] { display: none; }
+.ticket-mode[hidden], .ticket-target[hidden], .ticket-clear[hidden] { display: none; }
+.ticket-clear { align-self: center; margin-left: -4px; }
 /* The select takes what the first row has left, up to 220px: a zero basis lets it shrink before anything wraps. */
 .ticket-target {
   height: var(--control-h); flex: 1000 1 0; min-width: 96px; max-width: 220px; text-overflow: ellipsis; font: inherit; font-size: 12px; color: var(--link);
@@ -8,22 +9,25 @@
 /* In a narrow chat the other controls still wrap: send keeps its own place at the right end of the first row. */
 .composer-tools:has(> .ticket-target:not([hidden])) { position: relative; padding-right: calc(var(--chat-inset) / 2 + var(--control-h) + 8px); }
 .composer-tools:has(> .ticket-target:not([hidden])) > .send { position: absolute; top: 0; right: calc(var(--chat-inset) / 2); }
+.ticket-filed { display: flex; align-items: center; gap: 2px; margin-bottom: 4px; }
 .ticket-label {
-  display: inline-block; margin: 0 6px 4px 0; padding: 0 7px; font: 11px/18px ui-monospace, Menlo, monospace;
+  display: inline-block; margin-right: 4px; padding: 0 7px; font: 11px/18px ui-monospace, Menlo, monospace;
   color: var(--link); background: var(--accent-bg); border: 1px solid var(--accent-line); border-radius: 9px; cursor: pointer;
 }
 /* A jump to a filed reply lights the reply, not the whole row. */
 .row.bot.flash:has(.ticket-label) { background: transparent; }
-.row.bot.flash .bot-bubble:has(> .ticket-label), .row.bot.flash .bot-body:has(> .ticket-label) {
+.row.bot.flash .bot-bubble:has(> .ticket-filed), .row.bot.flash .bot-body:has(> .ticket-filed) {
   background-image: linear-gradient(rgba(76, 141, 255, 0.12), rgba(76, 141, 255, 0.12)); border-radius: 8px;
 }
-body.tickets-open { padding-right: 260px; }
+body.tickets-open { padding-right: min(var(--ticket-w, 280px), 60vw); }
 body.tickets-folded { padding-right: 36px; }
 .ticket-panel {
-  position: fixed; top: 0; right: 0; bottom: 0; width: 260px; z-index: 5; display: flex; flex-direction: column;
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(var(--ticket-w, 280px), 60vw); z-index: 5; display: flex; flex-direction: column;
   background: var(--side); border-left: 1px solid var(--line); font-size: 13px; line-height: 1.45;
 }
 .ticket-panel[hidden] { display: none; }
+.ticket-resize { position: absolute; top: 0; bottom: 0; left: -3px; width: 7px; cursor: col-resize; z-index: 1; touch-action: none; }
+.ticket-resize:hover, .ticket-resize:active { background: linear-gradient(90deg, transparent 2px, var(--link) 2px, var(--link) 4px, transparent 4px); }
 .ticket-panel.folded { width: 36px; align-items: center; padding-top: 8px; gap: 4px; }
 .ticket-head { display: flex; align-items: center; gap: 4px; padding: 8px 6px 8px 12px; border-bottom: 1px solid var(--line); }
 .ticket-head strong { flex: 1; }
@@ -45,16 +49,43 @@ body.tickets-folded { padding-right: 36px; }
 .ticket-conclusion { font-size: 12px; color: var(--muted); }
 .ticket-main[aria-expanded="true"] .ticket-name, .ticket-main[aria-expanded="true"] .ticket-conclusion { white-space: normal; }
 .ticket-id { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--muted); }
-.ticket-detail { margin: 0 4px 6px 10px; padding-left: 8px; border-left: 2px solid var(--line); }
+.ticket-title { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.ticket-detail { padding: 8px 8px 16px; }
+.ticket-heading { padding: 0 4px; font-weight: 600; }
+.ticket-detail > .ticket-sub { padding: 0 4px; margin-top: 10px; }
+.ticket-detail > .ticket-heading + .ticket-sub { margin-top: 2px; }
+.ticket-text { padding: 2px 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ticket-text.none { color: var(--muted); }
+.ticket-part { display: flex; align-items: flex-start; gap: 4px; }
+.ticket-part .ticket-step { flex: 1; min-width: 0; }
+.run-matter { margin: 4px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.run-title { display: block; margin-bottom: 2px; overflow-wrap: anywhere; }
+.run-row { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; padding: 2px 0; font-size: 12px; }
+.run-icon { display: inline-flex; flex-shrink: 0; color: var(--muted); }
+.run-icon svg { width: 13px; height: 13px; }
+.run-row.running .run-icon { color: var(--link); }
+.run-row.done .run-icon { color: var(--green); }
+.run-row.failed .run-icon, .run-row.failed .run-value, .run-row.unreadable .run-icon, .run-row.unreadable .run-value { color: var(--error); }
+.run-row.stalled .run-icon, .run-row.stalled .run-value, .run-row.approve .run-icon, .run-row.approve .run-value { color: var(--orange); }
+.run-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-row.next .run-name { white-space: normal; }
+.run-value { flex-shrink: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.run-row > .ticket-icon { width: 18px; height: 18px; }
+.run-row.run > .ticket-icon:not(:has(+ .ticket-icon)), .run-row.next > .ticket-icon { opacity: .5; }
+.run-row > .ticket-icon:hover, .run-row > .ticket-icon:focus-visible { opacity: 1; }
+.run-bar { flex-basis: 100%; height: 3px; margin: 3px 0 0 19px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.run-bar i { display: block; height: 100%; background: var(--link); }
 .ticket-sub { margin-top: 4px; font-size: 11px; color: var(--faint); }
 .ticket-step { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 3px 4px; border-radius: 6px; font-size: 12px; cursor: pointer; }
 .ticket-step:hover { background: var(--hover); }
 .ticket-step .ticket-count { margin-left: 6px; }
 .ticket-count { font-size: 11px; color: var(--faint); }
+.ticket-count.live { display: flex; flex-direction: column; align-items: center; color: var(--link); }
 .ticket-empty { margin: 12px 6px; color: var(--muted); }
 .ticket-report { margin: 8px; height: var(--control-h); border: 1px solid var(--accent-line); border-radius: var(--control-radius); background: var(--accent-bg); color: var(--link); cursor: pointer; }
 .ticket-failed { margin: 0 8px 8px; font-size: 12px; color: var(--error); }
 @media (max-width: 640px) {
   body.tickets-open { padding-right: 36px; }
+  .ticket-resize { display: none; }
   .ticket-panel:not(.folded) { bottom: var(--ticket-bottom, 0px); }
 }
