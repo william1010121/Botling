@@ -207,8 +207,14 @@ export const PREV_OKEY_SQL =
   "SELECT seq, hash FROM entries INDEXED BY entries_by_okey WHERE stream = ? AND okey IS NOT NULL AND okey = ? AND seq < ? ORDER BY seq DESC LIMIT 1";
 export const LOAD_CHAIN_SQL =
   `SELECT ${ROW_COLUMNS} FROM entries INDEXED BY entries_by_okey WHERE stream = ? AND okey IS NOT NULL AND okey = ? AND seq >= ? AND seq < ? ORDER BY seq`;
+/**
+ * Moves the diffs after a rebased row onto it (parameters: first, stream, okey, old base, first, stream, okey, first).
+ * They all come before the object's next baseline, so the search stops there: reading `base` of every later row would
+ * walk each big body behind it.
+ */
 export const REBASE_UPDATE_SQL =
-  "UPDATE entries INDEXED BY entries_by_okey SET base = ? WHERE stream = ? AND okey IS NOT NULL AND okey = ? AND base = ? AND seq > ?";
+  "UPDATE entries INDEXED BY entries_by_okey SET base = ? WHERE stream = ? AND okey IS NOT NULL AND okey = ? AND base = ? AND seq > ? AND seq < coalesce("
+  + "(SELECT seq FROM entries INDEXED BY entries_by_okey WHERE stream = ? AND okey IS NOT NULL AND okey = ? AND seq > ? AND base IS NULL ORDER BY seq LIMIT 1), 9223372036854775807)";
 
 /**
  * Walks the object's rows from its baseline `base` up to (not including) `before`, or to its newest row when `before` is
@@ -568,29 +574,36 @@ export function evictEntries(db: Db, stream: string, upTo: number): number {
 }
 
 /**
- * The diffs that stay but hang on a baseline that goes (parameters: stream, to, to). `okey IS NOT NULL` is redundant
- * (every diff has an okey) and `INDEXED BY` pins the partial index `entries_by_okey`, which holds only the rows
- * written since schema 15 (the planner picks the primary key otherwise): without it the query reads every row above `to`, and the background prune (store/compaction.ts)
- * evicts a stream in many steps, each of which would walk the whole old part of the stream.
+ * For each object with a row that goes (seq <= to), its first row that stays, NULL when none does (parameters: stream, to,
+ * stream, to). The objects come from the rows that go alone (primary key; `+okey` keeps the partial index out), whose
+ * pages the DELETE reads anyway, and each first kept row is one seek in `entries_by_okey`: the cost follows the batch,
+ * not the stream (a group-by over the whole index took 50 ms per command at 200 000 rows, whatever the batch size).
+ * No kept row's `body` or `base` is read here.
  */
 export const REBASE_HANGING_SQL =
-  "SELECT okey, base, min(seq) AS first FROM entries INDEXED BY entries_by_okey WHERE stream = ? AND okey IS NOT NULL AND seq > ? AND base IS NOT NULL AND base <= ? GROUP BY okey, base";
+  "SELECT g.okey AS okey, (SELECT e.seq FROM entries AS e INDEXED BY entries_by_okey WHERE e.stream = ? AND e.okey IS NOT NULL AND e.okey = g.okey AND e.seq > ? ORDER BY e.seq LIMIT 1) AS first "
+  + "FROM (SELECT DISTINCT okey FROM entries WHERE stream = ? AND seq <= ? AND +okey IS NOT NULL) AS g";
 
 /**
  * Before the entries up to `to` go: a diff that stays but hangs on a baseline that goes becomes a baseline itself (the
- * first kept row of each such object is rewritten whole, the rows after it hang on it). A chain that does not rebuild
- * or hash right is left as it is: readers meet it as `unreadable` and get a snap, never a wrong body.
+ * first kept row of each such object is rewritten whole, the rows after it hang on it). A diff hangs on its object's
+ * newest baseline (`appendEntries`), so only an object with a row that goes can lose one, and its first kept row tells.
+ * A chain that does not rebuild or hash right is left as it is: readers meet it as `unreadable` and get a snap, never a
+ * wrong body.
  */
 function rebaseKept(db: Db, stream: string, to: number): void {
-  const hanging = db.prepare(REBASE_HANGING_SQL).all(stream, to, to);
-  for (const item of hanging) {
+  const going = db.prepare(REBASE_HANGING_SQL).all(stream, to, stream, to);
+  for (const item of going) {
+    if (item.first == null) continue; // every row of this object goes
     const okey = String(item.okey);
     const first = Number(item.first);
-    const state = loadChain(db, stream, okey, Number(item.base), first + 1);
+    const base = db.prepare("SELECT base FROM entries WHERE stream = ? AND seq = ?").get(stream, first)?.base;
+    if (base == null) continue; // a whole body. A diff here hangs at or below `to`: a later baseline would be an earlier kept row
+    const state = loadChain(db, stream, okey, Number(base), first + 1);
     if (!state || state.seq !== first) continue; // not provable: leave it (see above)
     const body = canonicalJson(valueOf(state));
     db.prepare("UPDATE entries SET body = ?, base = NULL WHERE stream = ? AND seq = ?").run(body, stream, first);
-    db.prepare(REBASE_UPDATE_SQL).run(first, stream, okey, Number(item.base), first);
+    db.prepare(REBASE_UPDATE_SQL).run(first, stream, okey, Number(base), first, stream, okey, first);
     cacheOf(db).delete(`${stream}\u0000${okey}`);
   }
 }

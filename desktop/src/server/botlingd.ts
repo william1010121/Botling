@@ -1,6 +1,6 @@
 // botlingd, assembled (single-machine): the core running inside the local server process on server.db,
 // serving the macOS Botling 3 window and CLI over the local Unix socket.
-import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -37,6 +37,11 @@ export { MIN_FE_VERSION } from "./botlingd-start";
 export { NO_SAFE_STORAGE };
 
 type Ctx = StartContext<Botlingd>;
+
+/** A file's size in bytes, null when it cannot be read (for a log line only). */
+const sizeOfFile = (file: string): number | null => {
+  try { return statSync(file).size; } catch { return null; }
+};
 
 export class Botlingd {
   /** How long the session closes of a stop may take together (a test shortens it). */
@@ -129,6 +134,8 @@ export class Botlingd {
           if (ms >= 100 || queueWaitMs >= 100) log(`timing: server.db: writer.batch ${JSON.stringify({
             ...batch, ms: Math.round(ms), queueWaitMs: Math.round(queueWaitMs), sqlMs: Math.round(sqlMs),
             commitMs: Math.round(commitMs), flushMs: Math.round(flushMs),
+            // A slow COMMIT is likely a WAL checkpoint: the log's size tells, afterwards.
+            ...(commitMs >= 200 ? { walBytes: sizeOfFile(join(paths.dataDir, "server.db-wal")) } : {}),
           })}`);
         },
         onLostTail: lostTailRewind(log),
