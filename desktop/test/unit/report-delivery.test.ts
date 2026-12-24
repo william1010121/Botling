@@ -312,7 +312,7 @@ it("the app's still-running note, a question, another plugin's note and a call-i
   const elsewhere = note("goes back to a chat");
   const last = note("last");
   b.queue[2]!.plugin = "someone.else";
-  b.queue[3]!.relayTo = {} as any;
+  b.queue[3]!.relayTo = {} as NonNullable<(typeof b.queue)[number]["relayTo"]>;
   expect(await next(head)).toBe(still.text);
   expect(still.text).toContain(STILL_RUNNING_TAIL);
   expect(await next(head)).toBe(joinedText([plain, last]));

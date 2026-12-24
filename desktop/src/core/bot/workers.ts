@@ -480,10 +480,8 @@ export class BotWorkers {
     catch (error) { this.log(`call-in route not saved: ${(error as Error).message}`); }
   }
 
-  /**
-   * Show a worker note in the owner's chat and deliver it to the head: this one (its own worker), or for a worker moved here
-   * from another bot (`engine`: the worker's engine) the head of that engine when the chat has it, else the main head (`headOr`).
-   */
+  /** Show a worker note in the owner's chat and deliver it to the head: this one (its own worker), or for a worker moved here
+   * from another bot (`engine`: the worker's engine) the head of that engine when the chat has it, else the main head (`headOr`). */
   workerNote(note: Pick<WorkerNote, "kind" | "name" | "message" | "files"> & Partial<Pick<WorkerNote, "id" | "run" | "stillRunning">>, text: string, engine?: Engine): boolean {
     const bot = this.options.primary ?? this.host;
     if (this.shuttingDown || this.problem || this.profile.problem || bot.shuttingDown) return false;
