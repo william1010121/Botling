@@ -7,6 +7,7 @@ import { post } from "./bridge";
 import { composerHost, type ModelChange } from "./composer-host";
 import { el, icon, iconButton, stateIcons } from "./inline-card";
 import { t } from "./i18n";
+import { openTicketStep } from "./ticket-step";
 import { jumpTo } from "./message-body";
 import type { ChatState, RunningMatterView, RunningRowView, TicketItemView } from "./types";
 
@@ -328,18 +329,16 @@ export class TicketPanel {
     return this.button("arrowOut", t("tickets.openTab"), () => this.send({ do: "open", row: id }));
   }
 
-  /** Opens a report in the app's own view; the press must be the user's own (`data-url`, shim.ts). */
-  private reportButton(url: string, title: string): HTMLButtonElement {
-    const button = this.button("eye", t("tickets.openReport"), () => post({ type: "openReport", url, label: title }));
-    button.dataset.url = url;
-    return button;
+  /** Opens one step's small report, floating over the window. */
+  private reportButton(ticket: string, step: string): HTMLButtonElement {
+    return this.button("eye", t("tickets.openReport"), () => openTicketStep(ticket, step));
   }
 
   /** One ticket in place of the list: its conclusion, how it got here and what is still unanswered. */
   private drawTicket(item: TicketItemView): void {
     const head = el("header", "ticket-head");
     head.append(this.button("chevronLeft", t("tickets.back"), () => { this.opened = null; this.draw(); }),
-      el("strong", "ticket-title", item.id), ...(item.report ? [this.reportButton(item.report, item.title)] : []));
+      el("strong", "ticket-title", item.id), ...(item.report ? [this.reportButton(item.id, item.id)] : []));
     const reply = item.replies.at(-1);
     if (reply) head.append(this.button("message", t("tickets.jump"), () => jumpTo(reply)));
     head.append(this.button("pen", t("tickets.ask"), () => this.ask(item.id)),
@@ -358,7 +357,7 @@ export class TicketPanel {
         step.append(el("span", "ticket-id", part.id), ` ${part.conclusion ?? part.title}`);
         if (part.replies.length) step.append(el("span", "ticket-count", t("tickets.messages", { count: part.replies.length })));
         step.addEventListener("click", () => { if (part.replies[0]) jumpTo(part.replies[0]); });
-        line.append(step, ...(part.report ? [this.reportButton(part.report, part.title)] : []));
+        line.append(step, ...(part.report ? [this.reportButton(item.id, part.id)] : []));
         detail.append(line);
       }
     }
@@ -376,7 +375,7 @@ export class TicketPanel {
   }
 
   /** The next message goes to this ticket (the composer says so, and × there takes it back). */
-  private ask(ticket: string, words?: string): void {
+  ask(ticket: string, words?: string): void {
     configure(this.state!.botID, { ticketTarget: ticket }, reason => { this.failed = t("tickets.failed", { error: reason }); this.draw(); });
     if (words) this.fill(words);
     else this.host.focus();

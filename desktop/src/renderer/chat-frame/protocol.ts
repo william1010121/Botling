@@ -111,6 +111,8 @@ export type ShellMessage =
   | { botling: "focus" }
   /** Go to line `messageID` of chat `botID` once it shows (a plugin's botling.openChat(botId, messageId)). */
   | { botling: "jumpTo"; botID: string; messageID: string }
+  /** The floating report's "bring into chat" (TicketReport.tsx). */
+  | { botling: "ticketAsk"; botID: string; ticket: string; words: string }
   /** A plugin frame's quote for chat `botID`'s input box (`ccb.quote`); answered with action `composerQuoteResult`. */
   | { botling: "composerQuote"; requestID: number; botID: string; text: string; focus: boolean }
   /** Ask the frame to recover only its own still-intended, recently lost composer. */
