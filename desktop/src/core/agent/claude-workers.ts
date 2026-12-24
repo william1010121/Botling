@@ -48,6 +48,8 @@ export interface ClaudeWorkerHead {
   readonly running: boolean;
   start(): void;
   send(text: string, uuid: string): void;
+  /** Moves a running foreground command to the background (ClaudeHead `background`). */
+  background?(toolUseId: string): void;
   answer(requestId: string, allow: boolean, input: Record<string, unknown>, message?: string): void;
   /** Replaces the permission rules the app gave it (ClaudeHead `allow`). */
   allow?(rules: string[]): void;
@@ -140,7 +142,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
 
   private procOf(id: string): Proc {
     let proc = this.procs.get(id);
-    if (!proc) { proc = { queued: new Set(), stream: new ClaudeStreamEvents(), background: new Map() }; this.procs.set(id, proc); }
+    if (!proc) { proc = { queued: new Set(), stream: new ClaudeStreamEvents(), background: new Map(), foreground: new Map() }; this.procs.set(id, proc); }
     return proc;
   }
 
@@ -229,6 +231,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     head.start();
     Object.assign(proc, { head, tree: head, run, record: r, effort: config.effort ?? null, model: config.model ?? null, opening: { run: run.run, base }, pendingResult: undefined, carried: undefined, capped: undefined, finishing: undefined, finishingSince: undefined });
     proc.background.clear();
+    proc.foreground.clear();
     proc.monitorCalls?.clear();
     proc.stream.newProcess();
     proc.queued.clear();
@@ -262,6 +265,8 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     if (proc.apiRetry) { clearApiRetry(proc); proc.run.emit({ type: "waitingOn", on: null }); }
     const uuid = randomUUID();
     proc.queued.add(uuid);
+    // The words are read when the tool call under way returns: a foreground command goes to the background first.
+    for (const command of proc.foreground.values()) proc.head.background?.(command.toolUseId);
     proc.head.send(words, uuid);
     return true;
   }
@@ -352,6 +357,22 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const proc = this.procs.get(id);
     if (!proc || proc.head !== head || this.closed) return;
     if (item.kind === "toolUse" && item.tool === "Monitor" && !item.parent) (proc.monitorCalls ??= new Set()).add(item.id);
+    if (item.kind === "shellStarted") {
+      proc.foreground.set(item.taskId, { toolUseId: item.id, title: item.description });
+      // Words still unread: they came before claude could move this command, or it started after them.
+      if (proc.queued.size) head.background?.(item.id);
+      return;
+    }
+    if (item.kind === "toolResult" || item.kind === "subagentEnded") {
+      for (const [task, command] of proc.foreground) if (command.toolUseId === item.id) proc.foreground.delete(task);
+    } else if (item.kind === "result") proc.foreground.clear();
+    if (item.kind === "shellMoved") {
+      // From here on it is background work like a command started there: it holds the report until it ends.
+      const command = proc.foreground.get(item.taskId);
+      if (!command) return;
+      proc.foreground.delete(item.taskId);
+      item = { kind: "backgroundStarted", id: command.toolUseId, description: command.title, monitor: false };
+    }
     if (item.kind === "backgroundStarted") {
       const monitor = item.monitor || proc.monitorCalls?.has(item.id) === true;
       proc.background.set(item.id, { kind: monitor ? "monitor" : "command", title: item.description, since: Date.now() });
@@ -469,6 +490,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     proc.head = undefined;
     proc.finishing = undefined;
     proc.background.clear();
+    proc.foreground.clear();
     proc.monitorCalls?.clear();
     // Hold the next run until the entire previous tree is gone.
     void endTree(head, 1_500).then((gone) => {

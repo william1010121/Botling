@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { ClaudeWorkers, type ClaudeWorkerHead, type ClaudeWorkersOptions } from "../src/core/agent/claude-workers";
 import type { HeadConfig, HeadHandlers } from "../src/core/agent/head";
 
-export interface FakeHead extends ClaudeWorkerHead { config: HeadConfig; handlers: HeadHandlers; sent: { text: string; uuid: string }[]; answers: unknown[]; finished: boolean; terminated: boolean; running: boolean; exit(code?: number | null, expected?: boolean): void }
+export interface FakeHead extends ClaudeWorkerHead { config: HeadConfig; handlers: HeadHandlers; sent: { text: string; uuid: string }[]; log: string[]; answers: unknown[]; finished: boolean; terminated: boolean; running: boolean; exit(code?: number | null, expected?: boolean): void }
 
 export function claudeHarness(dir = mkdtempSync(join(tmpdir(), "botling-claude-workers-")), options: { settleMs?: number; keepAliveMs?: number; keepAliveFor?: ClaudeWorkersOptions["keepAliveFor"]; base?: HeadConfig | null; maxRunning?: number | (() => number); subagentEffort?: string | null; cardSystem?: () => string | null; layout?: () => "legacy" | "v2"; coordinatorName?: () => string; subagentModel?: () => string | null; siteToolsFolder?: () => string | null; extraDirs?: () => string[]; tabTools?: ClaudeWorkersOptions["tabTools"]; browser?: ClaudeWorkersOptions["browser"] } = {}) {
   const items: any[] = [], reports: { id: string; text: string; run: number }[] = [], heads: FakeHead[] = [];
@@ -26,9 +26,10 @@ export function claudeHarness(dir = mkdtempSync(join(tmpdir(), "botling-claude-w
     tabTools: options.tabTools, browser: options.browser,
   }, (item) => items.push(item), (id, text, run) => { if (!accept) return false; reports.push({ id, text, run }); return true; }, (config, handlers) => {
     const head: FakeHead = {
-      config, handlers, sent: [], answers: [], finished: false, terminated: false, running: false, pid: -1,
+      config, handlers, sent: [], log: [], answers: [], finished: false, terminated: false, running: false, pid: -1,
       start() { this.running = true; },
-      send(text, uuid) { this.sent.push({ text, uuid }); },
+      send(text, uuid) { this.sent.push({ text, uuid }); this.log.push(`send ${text}`); },
+      background(toolUseId) { this.log.push(`background ${toolUseId}`); },
       answer(...args) { this.answers.push(args); },
       finish() { this.finished = true; this.exit(0, true); },
       async terminate() { this.terminated = true; this.exit(null, true); return { killed: [], forced: false }; },
