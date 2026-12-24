@@ -478,7 +478,7 @@ async function hostRun(seed: number, maxActions = 25) {
   written.length = 0;
   await host.sync([]);
   const registered = written.filter((message) => message.method === "registered").at(-1)?.params;
-  if (JSON.stringify(registered) !== JSON.stringify({ beforeSend: 0, afterReply: 0, commands: [], exposed: {}, events: [] })) throw new Error(`seed ${seed}: the host still announces ${JSON.stringify(registered)}`);
+  if (JSON.stringify(registered) !== JSON.stringify({ beforeSend: 0, afterReply: 0, commands: [], exposed: {}, readOnlyExposed: {}, events: [] })) throw new Error(`seed ${seed}: the host still announces ${JSON.stringify(registered)}`);
   return { rounds, instances: loadeds.size };
 }
 
