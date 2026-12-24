@@ -361,7 +361,6 @@ export interface TicketItemView {
   /** This bot's replies whose filing can be taken back; `made`: it made this ticket. */
   filed?: { reply: string; made: boolean }[];
   fresh?: true;
-  fresh?: true;
 }
 /** One row of 在跑; numbers only when a source gave them. */
 export interface RunningRowView {
