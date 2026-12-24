@@ -25,8 +25,8 @@ function mount(options: { graphic?: boolean; shown?: RemoteGraphic } = {}) {
   store.savePairing(pairing);
   let pop: () => void = () => undefined;
   const nav: Nav = { push: () => undefined, back: () => { queueMicrotask(() => pop()); }, onPop: (run) => { pop = run; } };
-  const host = { shown: options.shown ?? { on: false } as RemoteGraphic, calls: [] as Array<{ op: string; args: Record<string, unknown> }>, sends: 0,
-    answer: null as null | (() => Promise<CallResult>), online: true };
+  const host = { shown: options.shown ?? { on: false } as RemoteGraphic, calls: [] as Array<{ op: string; args: Record<string, unknown> }>,
+    answer: null as null | (() => Promise<CallResult>), online: true, said: [] as Array<{ botId: unknown; text: unknown }> };
   let wire!: HostConnectionOptions;
   const app = new RemoteApp(root, {
     store, nav, url: "ws://relay.test/ws", pair: async () => pairing, takeFragment: () => "", listGapMs: 0, readGapMs: 0, viewport: null, visible: () => true, frame: (run) => run(), version: "v-test",
@@ -41,7 +41,7 @@ function mount(options: { graphic?: boolean; shown?: RemoteGraphic } = {}) {
         call(op: string, args: Record<string, unknown>): Promise<CallResult> {
           if (op === "bots.list") return Promise.resolve({ ok: true, result: { bots: [{ ...bot, graphic: { ...host.shown } }], waiting: [] } });
           if (op === "chat.read") return Promise.resolve({ ok: true, result: { botId: "B1", more: false, running: null, lines: [] } });
-          if (op === "chat.send") { host.sends++; return Promise.resolve({ ok: false, error: { code: "offline", message: "" } }); }
+          if (op === "chat.send") { host.said.push({ botId: args.botId, text: args.text }); return Promise.resolve({ ok: true, result: { messageId: "m1" } }); }
           if (op === "bot.graphic") {
             host.calls.push({ op, args });
             if (host.answer) return host.answer();
@@ -124,24 +124,59 @@ describe("remote v1 page: visual replies", () => {
     expect(world.button().querySelector('.vis-extra[data-icon="slides"]')).not.toBeNull();
   });
 
-  it("sends one change at a time and holds what is typed until it is answered", async () => {
+  /** A change of the mode held unanswered, with `words` typed and Send tapped. */
+  async function sendDuringChange(words = "hello") {
     const world = await open();
     await until(() => !world.el(".vis").hidden);
     let answer: (result: CallResult) => void = () => {};
     world.host.answer = () => new Promise((resolve) => { answer = resolve; });
     world.button().click();
     world.row("graphicMode").click();
+    const field = () => world.el<HTMLTextAreaElement>(".composer-input");
+    field().value = words;
+    const send = () => world.el<HTMLButtonElement>(".composer .send").click();
+    send();
+    const settle = async (result: CallResult = { ok: true, result: { botId: "B1" } }) => {
+      answer(result);
+      await until(() => world.button()?.getAttribute("aria-busy") !== "true", "answered");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+    return { world, field, send, settle };
+  }
+
+  it("sends one change at a time, and what Send was tapped on goes by itself, once, after the answer", async () => {
+    const { world, field, send, settle } = await sendDuringChange();
     world.row("graphicMode")?.click();
+    send();
     expect(world.host.calls).toHaveLength(1);
-    const field = world.el<HTMLTextAreaElement>(".composer-input");
-    field.value = "hello";
-    world.el<HTMLButtonElement>(".composer .send").click();
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect([world.host.sends, field.value]).toEqual([0, "hello"]);
-    answer({ ok: true, result: { botId: "B1" } });
-    await until(() => world.button().getAttribute("aria-busy") === "false", "answered");
-    world.el<HTMLButtonElement>(".composer .send").click();
-    await until(() => world.host.sends === 1, "sent");
+    expect([world.host.said, field().value]).toEqual([[], "hello"]);
+    await settle();
+    await until(() => world.host.said.length === 1, "sent");
+    expect([world.host.said, field().value]).toEqual([[{ botId: "B1", text: "hello" }], ""]);
+  });
+
+  it("sends it after a refused change too", async () => {
+    const { world, settle } = await sendDuringChange();
+    await settle({ ok: false, error: { code: "changed", message: "" } });
+    await until(() => world.host.said.length === 1, "sent");
+  });
+
+  it("does not send by itself words changed since the tap", async () => {
+    const { world, field, settle } = await sendDuringChange();
+    field().value = "hello there";
+    await settle();
+    expect([world.host.said, field().value]).toEqual([[], "hello there"]);
+  });
+
+  it("does not send by itself once the chat was left, also when it is opened again", async () => {
+    const { world, field, settle } = await sendDuringChange();
+    world.app.closeChat();
+    world.app.openChat("B1");
+    await until(() => field(), "the chat again");
+    expect(field().value).toBe("hello");
+    await settle();
+    expect(world.host.said).toEqual([]);
   });
 
   it("shows the computer's value again and the reason when a change is refused", async () => {

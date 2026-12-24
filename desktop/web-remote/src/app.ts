@@ -158,6 +158,8 @@ export interface ViewportLike { height: number; offsetTop: number; scale: number
 /** One chat's composer: its own textarea, retired (`live` false) when another chat is opened. */
 interface Composer { el: HTMLTextAreaElement; hostId: string; botId: string; live: boolean; composing: boolean; restores: string[] }
 type PictureRefs = NonNullable<Unconfirmed["pictures"]>;
+/** A Send tapped while its chat's visual replies were being changed: the composer and what it held then. */
+interface WaitingSend { composer: Composer; text: string; pictures: string }
 /** The host's feature number from which it takes pictures. */
 const FEATURE_PICTURES = 3;
 /** A message whose pictures the host says it lost is uploaded again this many times before it is given back. */
@@ -396,6 +398,7 @@ export class RemoteApp {
   private chatSync: { key: string; timer: ReturnType<typeof setTimeout>; fails: number } | null = null;
   /** The open chat's composer (null: no chat open). */
   private composer: Composer | null = null;
+  private waitingSend: WaitingSend | null = null;
   /** The chat (host/bot) whose lines are on screen, to tell a first draw (open at the newest line) from an update. */
   private shownChat: string | null = null;
   /** `focus` came from a tap on a bot's row: it is gone to only when it is among the newest lines (NEWEST). */
@@ -569,7 +572,7 @@ export class RemoteApp {
       listAgain: (hostId) => { const host = this.hosts.get(hostId); if (host) void this.loadHost(host); },
       say: (words, hostId) => { this.say(words, hostId); this.renderNotice(); },
       now: () => this.now(),
-      changed: () => this.render(),
+      changed: () => { this.render(); this.sendWaiting(); },
     });
     const composerBox = h("div", { class: "composer" }, this.visual.el, this.work.el, jump, this.tray.row, this.tray.plus, quoting, send, this.tray.input);
     pane.append(pick, lines);
@@ -1951,13 +1954,17 @@ export class RemoteApp {
     const botId = composer.botId;
     if (!host) return;
     if (composer.composing) { this.stillComposing(composer); return; }
-    // A change of its visual replies on the way goes first (graphic.ts).
-    if (this.visual.busy(composer.hostId, botId)) return;
     const text = composer.el.value.trim();
     const hostKey = host.pairing.hostId;
     // Still being made small: it would be left behind.
     if (this.pictures.busy(hostKey, botId)) return;
     const tray = this.trayOf(hostKey, botId);
+    // A change of its visual replies on the way goes first (graphic.ts); what is here now goes once it is answered.
+    if (this.visual.busy(composer.hostId, botId)) {
+      this.waitingSend = { composer, text: composer.el.value, pictures: tray.map((record) => record.id).join() };
+      return;
+    }
+    this.waitingSend = null;
     // A computer that says it takes no pictures: the words go, the pictures stay in the tray.
     const refused = host.state === "live" && host.features < FEATURE_PICTURES;
     // No more than one message carries: a cancelled message's pictures may have come back onto a full tray.
@@ -1973,6 +1980,19 @@ export class RemoteApp {
       && (echo.pictures ? echo.pictures.some((picture) => going.has(picture.id)) : `\n${text}\n`.includes(`\n${echo.text}\n`))));
     this.enqueue(host, botId, text, pictures);
     this.toLatest();
+  }
+
+  /** The Send that waited for a visual replies change: once, and only if its chat is still open with the same content. */
+  private sendWaiting(): void {
+    const waiting = this.waitingSend;
+    if (!waiting) return;
+    const { composer } = waiting;
+    const { hostId, botId } = composer;
+    if (this.visual.busy(hostId, botId)) return;
+    this.waitingSend = null;
+    if (!composer.live || this.composer !== composer || composer.el.value !== waiting.text) return;
+    if (this.trayOf(hostId, botId).map((record) => record.id).join() !== waiting.pictures) return;
+    void this.sendMessage();
   }
 
   /** A new message: shown and kept at once, then sent after the ones before it. */

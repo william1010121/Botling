@@ -29,6 +29,8 @@ function server(views: Record<string, unknown> = { [WELCOME_BOTS_ONLY]: 1, [WELC
     reqs: [] as Cmd[],
     /** Answer the next `chat.open` with a key nobody holds. */
     badKey: false,
+    /** What `bot.settings` adds (the visual switches). */
+    settings: {} as Record<string, unknown>,
     /** Lines sent by each `chat.open`, by id. */
     sent: [] as string[][],
   };
@@ -38,6 +40,7 @@ function server(views: Record<string, unknown> = { [WELCOME_BOTS_ONLY]: 1, [WELC
   const answer = (cmd: Cmd): unknown => {
     if (cmd.type === "chat.snapshot") return { bots: state.bots };
     if (cmd.type === "waiting.list") return { items: [], doing: {} };
+    if (cmd.type === "bot.settings") return { botId: cmd.botId, engines: ["claude"], ...state.settings };
     if (cmd.type === "settings.get") return { pinnedBots: [], botColors: {} };
     if (cmd.type === "chat.open") {
       const chat = { botId: cmd.botId!, messages: state.lines, running: null, live: [], runs: [], heads: null } as ResultOf<"chat.open">;
@@ -355,5 +358,38 @@ describe("the gateway and a kept list", () => {
     expect(await gateway.sees(device.id, "B2")).toBe(false);
     expect(await gateway.call(device.id, "chat.read", { botId: "B2" })).toMatchObject({ ok: false, error: { code: "revoked" } });
     expect(daemon.lists).toBeGreaterThan(0);
+  });
+});
+
+describe("visual replies over kept reads", () => {
+  it("decides a switch from the bot and its settings as botlingd holds them now, not from the kept list", async () => {
+    const host = server();
+    host.state.bots = [fakeBot("B1", "alpha", { graphicMode: false })];
+    const { port } = await link(host);
+    const written: unknown[] = [];
+    port.write = async (command) => { written.push(command); return { state: "done" }; };
+    const dir = mkdtempSync(join(tmpdir(), "remote-kept-"));
+    const devices = new DeviceStore(dir);
+    const offer = devices.createOffer({ bots: "*", project: null });
+    const device = devices.completePairing(sha256hex(offer.secret), "phone", `tok-${"x".repeat(40)}`)!;
+    const gateway = new RemoteGateway({ hostId: "H1", hostName: "Mac", devices, journal: new Journal(dir), daemon: port });
+    const set = (field: string, value: boolean, was: boolean) => gateway.call(device.id, "bot.graphic", { botId: "B1", field, value, was });
+
+    // The computer makes the chat read-only and no news of it arrives: the kept list still says it can be switched.
+    host.state.bots = [fakeBot("B1", "alpha", { graphicMode: false, graphicModeBlocked: "readOnly" })];
+    expect((await port.listed())[0]!.graphicModeBlocked).toBeUndefined();
+    expect(await set("graphicMode", true, false)).toMatchObject({ ok: false, error: { code: "forbidden" } });
+
+    // Turned on there, again with no news: the settings are read now too, so a refinement is taken.
+    host.state.bots = [fakeBot("B1", "alpha", { graphicMode: true })];
+    host.state.settings = { graphicMode: true };
+    expect(await set("polishedMode", true, false)).toMatchObject({ ok: true });
+    expect(written).toEqual([{ type: "bot.configure", botId: "B1", polishedMode: true }]);
+
+    // Removed there: the kept list still has it.
+    await port.listed();
+    host.state.bots = [];
+    expect(await set("graphicMode", false, true)).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(written).toHaveLength(1);
   });
 });

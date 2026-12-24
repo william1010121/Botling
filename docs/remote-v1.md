@@ -780,7 +780,9 @@ A tap opens a small menu: the switch, and, only while it is on and usable (as on
 
 - **Stored per bot** on the computer (`graphicMode`, `polishedMode`, `slidesMode` in the bot's settings). Nothing goes with
   a message: botlingd adds the visual note to a turn from the bot's own setting (`core/bot/delivery.ts`), so a message
-  sent from the phone follows it. While a change is out, Send waits, as on the Mac.
+  sent from the phone follows it. While a change is out, Send waits: a tap on it is held and the
+  message goes by itself, once, when the change is answered (also refused), unless the words or pictures changed or the
+  chat was left.
 - **State** comes in `bots.list` (`bot.graphic`: `on`, `blocked`, `polished`, `slides`), so it follows changes made on
   the computer by the same change notices and catch-up reads as the rest.
 - **Changing** is `bot.graphic` only (`remote/graphic.ts`): the agent builds `bot.configure` with that one boolean.
