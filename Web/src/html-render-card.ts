@@ -155,8 +155,12 @@ function htmlComponent(drawn: Drawn, render: Renderer, html: string | null, expa
   const frame = component?.querySelector<ComponentFrame>("iframe");
   if (frame && later) frame.ccbDocument = html;
   // Read when the page asks, by the card's attachment as it is then (a draft's frame stays when html_render attaches it).
+  // The pane hides a pinned card whose page throws or cannot read a file: the run's own row says what there is to say.
+  const failed = drawn.pinned ? () => { drawn.card.dataset.failed = ""; } : undefined;
+  if (frame) frame.ccbFailed = failed;
   if (frame) frame.ccbFile = name => new Promise((resolve, reject) =>
-    patiently(() => render.data(drawn.botId, drawn.messageId, drawn.ref.id, name), () => frame.isConnected, resolve, reject));
+    patiently(() => render.data(drawn.botId, drawn.messageId, drawn.ref.id, name), () => frame.isConnected,
+      blob => { if (!blob) failed?.(); resolve(blob); }, error => { failed?.(); reject(error); }));
   return component;
 }
 
@@ -196,7 +200,7 @@ function copyIdButton(renderId: string): HTMLButtonElement {
 type Ref = NonNullable<MessageView["htmlRenders"]>[number];
 type Renderer = NonNullable<typeof renderer>;
 /** One card on the page: what it should show (`ref`) and, once its frame is in, the document it drew. */
-interface Drawn { card: HTMLElement; key: string; botId: string; messageId: string; ref: Ref; html?: string | null; shownId?: string }
+interface Drawn { card: HTMLElement; key: string; botId: string; messageId: string; ref: Ref; html?: string | null; shownId?: string; pinned?: boolean }
 
 /**
  * Cards with a slot (a draft from html_preview, and what takes its place): the one on screen stays (`keepFrames` keeps it by
@@ -351,7 +355,7 @@ export function htmlRenderCard(botId: string, messageId: string, ref: Ref, pinne
   inlineVisualKeys.set(card, key);
   const render = renderer;
   if (!render) { card.textContent = ref.title; return card; }
-  const drawn: Drawn = { card, key, botId, messageId, ref };
+  const drawn: Drawn = { card, key, botId, messageId, ref, pinned };
   if (slot) {
     // Cards drawn and gone since (another chat, an ended turn) are let go, with their frames and documents.
     for (const [other, gone] of slotted) if (gone.html !== undefined && !gone.card.isConnected) slotted.delete(other);
@@ -373,7 +377,6 @@ export function htmlRenderCard(botId: string, messageId: string, ref: Ref, pinne
       // This copy is the one on screen (the old row was replaced whole): it holds the slot from now on.
       if (slot && card.isConnected) slotted.set(key, drawn);
       showHtml(drawn, render, html);
-      // The pane hides a pinned card it cannot draw: the run's own row says what there is to say.
       if (pinned && !html) card.dataset.failed = "";
     };
     const held = keptDocument(botId, messageId, wanted);

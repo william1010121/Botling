@@ -305,6 +305,8 @@ window.addEventListener("message", (event) => {
     if (!frame.ccbFile || typeof id !== "number" || typeof name !== "string") return;
     const answer = (blob: Blob | null) => source.postMessage({ ccbFile: blob ? { id, blob } : { id, error: t("chart.dataMissing", { name }) } }, "*");
     void frame.ccbFile(name).then(answer, () => answer(null));
+  } else if (message.ccb === "html-failed") {
+    frame.ccbFailed?.();
   } else if (message.ccb === "html-render-escape") {
     frame.closest<HTMLDialogElement>("dialog.html-render-dialog")?.close();
   } else if (message.ccb === "answer" && frame.ccbAnswer) {

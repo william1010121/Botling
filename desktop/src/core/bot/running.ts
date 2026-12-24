@@ -243,8 +243,12 @@ export class BotRunning {
       // The mode went off, or the run was ended, dismissed or given another script meanwhile.
       if (this.off || !this.open(run) || !this.load().runs.includes(run) || run.script !== command) return;
       const none = { source: command, progress: null, error: null, readAt: this.now(), approval: null };
+      // A script that says the job is over and then exits non-zero is believed: it need not stall first.
+      const last = outcome?.output ? tailLines(outcome.output) : [];
       if (!outcome) {
         this.take([[run, { ...none, status: "approve", approval: { host: command, command, folder: this.bot.profile.folder } }]]);
+      } else if (outcome.data === undefined && last.slice(-20).some(line => /^(DONE|FAILED)\b/.test(line.trim()))) {
+        this.take([[run, { ...none, status: "ok", progress: readProgress(outcome.output!), tail: last }]]);
       } else if (outcome.data === undefined) {
         this.take([[run, { ...none, status: "error", error: outcome.error ?? "The script failed." }]]);
       } else {

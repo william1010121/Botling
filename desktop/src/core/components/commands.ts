@@ -32,6 +32,8 @@ export interface CommandOutcome {
   error?: string;
   ranAt: number;
   timedOut?: boolean;
+  /** What a command that exited non-zero had printed, when its runner asked for it. */
+  output?: string;
 }
 
 export const COMMAND_TIMEOUT_MS = 60_000;
@@ -112,7 +114,7 @@ export function commandEnvironment(): NodeJS.ProcessEnv {
 }
 
 /** Runs `command` in `folder` with no input, stopping its whole group after `timeoutMs` or once it prints more than `limit` bytes (`execute`). */
-export function execute(command: string, folder: string, timeoutMs = COMMAND_TIMEOUT_MS, limit = OUTPUT_LIMIT, onPid?: (pid: number, alive: boolean) => void): Promise<CommandOutcome> {
+export function execute(command: string, folder: string, timeoutMs = COMMAND_TIMEOUT_MS, limit = OUTPUT_LIMIT, onPid?: (pid: number, alive: boolean) => void, keepFailed = false): Promise<CommandOutcome> {
   return new Promise((done) => {
     let isFolder = false;
     try { isFolder = statSync(folder).isDirectory(); } catch { /* not there */ }
@@ -162,7 +164,7 @@ export function execute(command: string, folder: string, timeoutMs = COMMAND_TIM
       if (overflow) return done({ error: `The command printed more than ${Math.floor(limit / 1000)} KB, so it was stopped.`, ranAt });
       if (timedOut) return done({ error: `The command took longer than ${Math.round(timeoutMs / 1000)} seconds, so it was stopped.${tail(stderr)}`, ranAt, timedOut: true });
       const text = Buffer.concat(stdout).toString("utf8");
-      if (sig || code !== 0) return done({ error: `The command failed (exit code ${code ?? (sig ? 1 : 0)}).${tail(stderr || text)}`, ranAt });
+      if (sig || code !== 0) return done({ error: `The command failed (exit code ${code ?? (sig ? 1 : 0)}).${tail(stderr || text)}`, ranAt, ...(keepFailed ? { output: text } : {}) });
       done({ data: dataFromOutput(text), ranAt });
     });
   });

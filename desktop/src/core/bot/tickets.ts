@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { pathToFileURL } from "node:url";
 import {
-  fileReply, partReports, reorganise, ticketBoard, undoReorganise, unfileReply, writeChatData, type ReplyLookup, type TicketCard, type TicketOp, type TicketTag,
+  fileReply, mergedKeys, partReports, reorganise, ticketBoard, undoReorganise, unfileReply, writeChatData, type ReplyLookup, type TicketCard, type TicketOp, type TicketTag,
 } from "../../../plugin-sdk/tickets/chat";
 import { askFocus, beginFullReport, partFolders } from "../../../plugin-sdk/tickets/full-report";
 import { findReport } from "../../../plugin-sdk/tickets/store";
@@ -29,7 +29,9 @@ const UNFILED = 60;
 const NOTE_TICKETS = 40;
 const PIN_LIMIT = 20;
 /** Cards pinned on tickets (<storeDir>/pins.json): this bot's, since the attachment is in its chat. */
-const Pins = z.object({ pins: z.array(PinnedCard.extend({ ticket: z.string() })) });
+const PIN_KEEP = 40;
+const Pins = z.object({ pins: z.array(PinnedCard.extend({ key: z.string() })) });
+type Pin = z.infer<typeof Pins>["pins"][number];
 
 type TicketHost = RunningHost & Readonly<Pick<Bot, "settings" | "records" | "subagents">>;
 const BY_BOT = new WeakMap<Bot, BotTickets>();
@@ -42,6 +44,8 @@ export function ticketsOf(bot: Bot): BotTickets {
 
 export class BotTickets {
   private cache: TicketCard[] | null = null;
+  /** The `key`s merged into a ticket, read when a pin needs them. */
+  private readonly merged = new Map<string, string[]>();
   /** Each ticket's report and its merged parts', as file URLs; read with the board. */
   private reports = new Map<string, { own: string | null; parts: (string | null)[] }>();
   /** The last filing, so a caller (a test, the tool) can wait for it. */
@@ -66,7 +70,7 @@ export class BotTickets {
   private fresh: string | null = null;
 
   /** Read the tickets again when next asked: a turn ended, or the tab or a worker may have written. */
-  forget() { this.cache = null; this.reports.clear(); }
+  forget() { this.cache = null; this.reports.clear(); this.merged.clear(); }
 
   private reportsOf(card: TicketCard) {
     let found = this.reports.get(card.id);
@@ -206,15 +210,35 @@ export class BotTickets {
     catch (error) { this.bot.log(`pins.json could not be read: ${(error as Error).message}`); return []; }
   }
 
-  /** Each pin under the number its ticket has now (a merged or renumbered one's old number still leads there). */
-  private pinned(): PaneCard[] {
-    const pins = this.pins();
-    if (!pins.length) return [];
+  /**
+   * The ticket each pin is on now (`id`), by the ticket's `key`, which a renumbering or an undo keeps: `own` when the pin was
+   * made on it, else on one since merged into it. No entry: the ticket is gone, and its pin waits for an undo.
+   */
+  private places(pins: readonly Pin[]) {
+    const places = new Map<string, { id: string; own: boolean }>();
+    if (!pins.length) return places;
     const cards = this.board();
-    return pins.flatMap(pin => {
-      const found = cards.find(card => card.id === pin.ticket) ?? cards.find(card => card.aliases.includes(pin.ticket));
-      return found ? [paneCard(found.id, pin)] : [];
-    });
+    for (const card of cards) places.set(card.key, { id: card.id, own: true });
+    if (pins.some(pin => !places.has(pin.key))) {
+      for (const card of cards) if (card.parts.length) for (const key of this.mergedKeys(card.id)) if (!places.has(key)) places.set(key, { id: card.id, own: false });
+    }
+    return places;
+  }
+
+  private mergedKeys(id: string): string[] {
+    let keys = this.merged.get(id);
+    if (!keys) this.merged.set(id, keys = mergedKeys(this.bot.profile.folder, id));
+    return keys;
+  }
+
+  /** One card a ticket: the one pinned on it, else the last pinned on a ticket merged into it. */
+  private pinned(): PaneCard[] {
+    const pins = this.pins(), places = this.places(pins), shown = new Map<string, Pin & { own: boolean }>();
+    for (const pin of pins) {
+      const place = places.get(pin.key);
+      if (place && (place.own || !shown.get(place.id)?.own)) shown.set(place.id, { ...pin, own: place.own });
+    }
+    return [...shown].map(([id, pin]) => paneCard(id, pin));
   }
 
   /** app_tickets `pin`: keeps a card on a ticket; "" takes it off. */
@@ -226,21 +250,19 @@ export class BotTickets {
     if (!ticket) throw new Error(`There is no ticket ${id}.`);
     if (typeof args.card !== "string") throw new Error("pin needs card: the id html_render returned (\"\" takes it off).");
     const card = args.card === "" ? null : attachedCard(this.bot.store.directory, args.card);
-    const rest = this.pins().filter(pin => pin.ticket !== ticket.id && !ticket.aliases.includes(pin.ticket));
-    if (card && rest.length >= PIN_LIMIT) throw new Error(`At most ${PIN_LIMIT} tickets keep a card: take one off first.`);
-    if (!this.bot.readOnly) this.pinFile().write({ pins: card ? [...rest, { ticket: ticket.id, ...card }] : rest });
-    return card ? { pinned: ticket.id } : { unpinned: ticket.id };
-  }
-
-  /** Pins follow their tickets through a renumbering, before another ticket takes an old number. */
-  private repin(ops: readonly TicketOp[]) {
-    const pins = this.pins();
-    if (!pins.length || this.bot.readOnly) return;
-    for (const op of ops) if (op.op === "renumber") {
-      const map = new Map(Object.entries(op.map).map(([from, to]) => [from.toUpperCase(), to.toUpperCase()]));
-      for (const pin of pins) pin.ticket = map.get(pin.ticket) ?? pin.ticket;
+    const pins = this.pins(), places = this.places(pins);
+    // Taking it off takes what merged tickets left too, or one of those would show in its place.
+    const rest = pins.filter(pin => pin.key !== ticket.key && (card !== null || places.get(pin.key)?.id !== ticket.id));
+    const others = new Set(rest.flatMap(pin => { const place = places.get(pin.key); return place && place.id !== ticket.id ? [place.id] : []; }));
+    if (card && others.size >= PIN_LIMIT) throw new Error(`At most ${PIN_LIMIT} tickets keep a card: take one off first.`);
+    const next = card ? [...rest, { key: ticket.key, ...card }] : rest;
+    // Those of gone tickets are kept for an undo, the oldest let go first.
+    while (next.length > PIN_KEEP) {
+      const gone = next.findIndex(pin => !places.has(pin.key) && pin.key !== ticket.key);
+      next.splice(Math.max(0, gone), 1);
     }
-    this.pinFile().write({ pins });
+    if (!this.bot.readOnly) this.pinFile().write({ pins: next });
+    return card ? { pinned: ticket.id } : { unpinned: ticket.id };
   }
 
   /** The pane's own presses and its watch (`tickets.pane`): only the user's page sends them. */
@@ -302,7 +324,6 @@ export class BotTickets {
       const done = await reorganise(folder, args.ops as TicketOp[], this.lookup);
       this.bot.settings.markTicketUsed();
       this.changed();
-      this.repin(args.ops as TicketOp[]);
       return { done: true, undo: "action \"undo\" takes this whole change back", tickets: brief(done.tickets) };
     }
     if (args.action === "undo") {

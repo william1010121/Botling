@@ -96,6 +96,10 @@ const bootstrap = `
 for (const name of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','WebTransport','PaymentRequest']) {
   Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
 }
+// A page that throws is told to the card: a copy pinned outside the chat leaves it out.
+const failed = () => parent.postMessage({ type: 'botling-html-failed' }, '*');
+addEventListener('error', event => { if (event.error != null) failed(); });
+addEventListener('unhandledrejection', failed);
 addEventListener('DOMContentLoaded', () => {
   const root = document.documentElement;
   const body = document.body;

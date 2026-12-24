@@ -1,13 +1,17 @@
 // The ticket pane's live card (core/bot/running.ts, pane-cards.ts): a run's script that the user allows once and the app
 // runs by itself, the card pinned under the run or on a ticket, and no model turn for any of it until the job is over.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+// @ts-expect-error jsdom ships without .d.ts
+import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fileReply, ticketBoard } from "../../plugin-sdk/tickets/chat";
 import type { Command } from "../../src/contract";
-import { attachHtmlRender } from "../../src/core/app-tools/html-render";
+import { HTML_RENDER_INFO } from "../../src/contract/html-render";
+import { attachHtmlRender, renderDocument } from "../../src/core/app-tools/html-render";
 import { htmlDataPath, readHtmlRender } from "../../src/core/app-tools/html-render-store";
 import { BotCards } from "../../src/core/bot/cards";
+import { attachedCard, filesRevision } from "../../src/core/bot/pane-cards";
 import { BotRunning, SCRIPT_MS, SLOW_READ_MS, STALL_MS, type RunningHost } from "../../src/core/bot/running";
 import { BotTickets } from "../../src/core/bot/tickets";
 import { ComponentCommands, type CommandOutcome } from "../../src/core/components/commands";
@@ -56,7 +60,8 @@ function world() {
     html: "<p>chart</p>", data: [{ file: join(dir, "data.json") }] }).id;
   const data = () => JSON.parse(readFileSync(join(dir, "data.json"), "utf8"));
   const job = (step: string) => writeFileSync(join(dir, "job.txt"), step);
-  return { dir, store, clock, settings, woken, commands, cards, host, running, chart, data, job };
+  const script = (body: string) => writeFileSync(join(dir, ".bot", "card-scripts", "metrics.cjs"), body);
+  return { dir, store, clock, settings, woken, commands, cards, host, self, running, chart, data, job, script };
 }
 
 /** The slow read is due again. */
@@ -187,5 +192,242 @@ describe("a card on a ticket", () => {
     expect(await shown(tickets)).toEqual([["T-07", card]]);
     await expect(tool(tickets, { action: "pin", id: "T-07", card: "" })).resolves.toEqual({ unpinned: "T-07" });
     expect(await shown(tickets)).toBeUndefined();
+  });
+});
+
+/** An allowed script of `body`, and the runs it feeds. */
+function allowed(body: string) {
+  const app = world();
+  app.script(body);
+  app.commands.approve(COMMAND, app.dir);
+  return { app, running: app.running() };
+}
+async function hours(app: ReturnType<typeof world>, running: BotRunning, count: number) {
+  for (let i = 0; i < count * 6; i++) await later(app, running);
+}
+
+describe("a stall", () => {
+  it("is called when the script only writes the same card data again", async () => {
+    const { app, running } = allowed(`require("fs").writeFileSync("data.json", JSON.stringify({ step: 3 })); console.log("3/10");`);
+    running.run({ name: "train", matter: "A", script: COMMAND, card: app.chart() }, "claude");
+    await running.tick();
+    await hours(app, running, 3);
+    expect(running.view()[0]!.rows[0]!.state).toBe("stalled");
+    expect(app.woken).toHaveLength(1);
+  });
+
+  it("is called when the card reads the saved output and it stays the same", async () => {
+    const { app, running } = allowed(`console.log("3/10");`);
+    const made = running.run({ name: "train", matter: "A", script: COMMAND }, "claude") as { id: string; output: string };
+    const card = attachHtmlRender(app.store, "reply-1", [], { requestId: "out", title: "T", html: "<p>x</p>", data: [{ file: made.output }] }).id;
+    running.run({ id: made.id, card }, "claude");
+    await running.tick();
+    await hours(app, running, 3);
+    expect(running.view()[0]!.rows[0]!.state).toBe("stalled");
+    expect(app.woken).toHaveLength(1);
+  });
+
+  it("ends a full run that went quiet, card and all", async () => {
+    const { app, running } = allowed(`require("fs").writeFileSync("data.json", "{}"); console.log("10/10");`);
+    running.run({ name: "train", matter: "A", script: COMMAND, card: app.chart() }, "claude");
+    await running.tick();
+    await hours(app, running, 1);
+    expect(app.woken).toHaveLength(1);
+    expect(app.woken[0]).toContain("ended");
+  });
+
+  it("is not called while a script that prints nothing changes what the card holds", async () => {
+    const { app, running } = allowed(`const fs = require("fs"); fs.writeFileSync("data.json", JSON.stringify({ n: fs.readFileSync("job.txt", "utf8") }));`);
+    running.run({ name: "train", matter: "A", script: COMMAND, card: app.chart() }, "claude");
+    for (let i = 0; i < 12; i++) { app.job(String(i)); await later(app, running); }
+    expect(running.view()[0]!.rows[0]!.state).toBe("running");
+    expect(app.woken).toEqual([]);
+  });
+
+  it("judges a large file by what it holds, and has the card read it again when it was written", () => {
+    const app = world(), file = join(app.dir, "big.bin");
+    const write = (tail: string, at: number) => { writeFileSync(file, "x".repeat(1_200_000) + tail); utimesSync(file, at, at); };
+    write("a", 1_000);
+    const [mark, rev] = [filesRevision([file]), filesRevision([file], true)];
+    write("a", 2_000);
+    expect(filesRevision([file])).toBe(mark);
+    expect(filesRevision([file], true)).not.toBe(rev);
+    write("b", 3_000);
+    expect(filesRevision([file])).not.toBe(mark);
+  });
+});
+
+describe("a script's last words", () => {
+  it.each([["FAILED out of memory", "failed"], ["DONE", "done"]])("%s counts at once though it exits non-zero", async (line, state) => {
+    const { app, running } = allowed(`console.log(${JSON.stringify(line)}); process.exit(1);`);
+    running.run({ name: "train", matter: "A", script: COMMAND }, "claude");
+    await running.tick();
+    expect(app.woken).toHaveLength(1);
+    expect(app.woken[0]).toContain(state === "failed" ? "failed" : "ended");
+  });
+});
+
+describe("an answer that comes too late", () => {
+  const changes: [string, (app: ReturnType<typeof world>, running: BotRunning, id: string) => void][] = [
+    ["ticket mode went off", app => { app.settings.ticketMode = false; }],
+    ["the run was ended", (_app, running, id) => { running.run({ id, state: "done" }, "claude"); }],
+    ["the run was dismissed", (_app, running, id) => running.dismiss(id)],
+    ["the script was replaced", (_app, running, id) => { running.run({ id, script: "node .bot/card-scripts/other.cjs" }, "claude"); }],
+  ];
+  it.each(changes)("is dropped when %s", async (_why, change) => {
+    const app = world(), running = app.running();
+    let finish = (_outcome: CommandOutcome) => {};
+    app.cards.runScript.mockImplementation(() => new Promise<CommandOutcome>(resolve => { finish = resolve; }));
+    const made = running.run({ name: "train", matter: "A", script: COMMAND }, "claude") as { id: string; output: string };
+    const tick = running.tick();
+    change(app, running, made.id);
+    finish({ data: "7", ranAt: 1 });
+    await tick;
+    expect(readFileSync(made.output, "utf8")).toBe("null");
+  });
+});
+
+describe("what the guards hold", () => {
+  it("runs nothing and shows no card with ticket mode off", async () => {
+    const app = world(), tickets = new BotTickets(foreign(app.host));
+    await fileReply(app.dir, { bot: "bot-a", reply: "r1", words: "w", tag: { id: "new", title: "One" } });
+    await tickets.tool({ action: "pin", id: "T-01", card: app.chart() }, "coordinator", "claude");
+    app.commands.approve(COMMAND, app.dir);
+    tickets.running.run({ name: "train", matter: "A", script: COMMAND }, "claude");
+    app.settings.ticketMode = false;
+    tickets.running.watch();
+    expect(app.cards.runScript).not.toHaveBeenCalled();
+    expect(await tickets.pane({ type: "tickets.pane", botId: "bot-a", do: "watch" })).toEqual({ needsApproval: null });
+    await expect(tickets.tool({ action: "pin", id: "T-01", card: "" }, "coordinator", "claude")).rejects.toThrow("Ticket mode is off");
+  });
+
+  it("keeps a run to one of source and script", () => {
+    const app = world(), running = app.running();
+    const { id } = running.run({ name: "train", matter: "A", source: "train.log" }, "claude") as { id: string };
+    const kept = () => JSON.parse(readFileSync(join(app.dir, "running.json"), "utf8")).runs[0];
+    running.run({ id, script: COMMAND }, "claude");
+    expect(kept()).toMatchObject({ script: COMMAND });
+    expect(kept().source).toBeUndefined();
+    running.run({ id, source: "train.log" }, "claude");
+    expect(kept().script).toBeUndefined();
+  });
+
+  it("runs no script for a read-only bot, nor one that now leads out of the folder", async () => {
+    const app = world();
+    app.commands.approve(COMMAND, app.dir);
+    const run = () => BotCards.prototype.runScript.call(foreign(app.self), COMMAND);
+    app.self.host.readOnly = true;
+    await expect(run()).resolves.toBeNull();
+    app.self.host.readOnly = false;
+    const outside = join(tempDir("outside"), "x.cjs"), inside = join(app.dir, ".bot", "card-scripts", "metrics.cjs");
+    writeFileSync(outside, `console.log("out")`);
+    rmSync(inside);
+    symlinkSync(outside, inside);
+    const got = await run();
+    expect(got?.error).toContain("no longer under");
+    expect(got?.data).toBeUndefined();
+  });
+
+  it("watches no copied file", () => {
+    const app = world(), copy = join(app.dir, "copy.json");
+    writeFileSync(copy, "{}");
+    const card = attachHtmlRender(app.store, "reply-1", [], { requestId: "c", title: "T", html: "<p>x</p>",
+      data: [{ file: join(app.dir, "data.json") }, { file: copy, copy: true }] }).id;
+    expect(attachedCard(app.store, card).files).toEqual([expect.stringContaining("data.json")]);
+  });
+
+  it("takes the data-changed message only from the chat page", () => {
+    const encoded = Buffer.from("<p>x</p>").toString("base64");
+    const dom = new JSDOM(HTML_RENDER_INFO.template, { runScripts: "dangerously", beforeParse(window: any) {
+      window.ccb = { data: { html: encoded } };
+      window.matchMedia = () => ({ matches: false, addEventListener() {} });
+    } });
+    const window = dom.window as any, inner = window.document.querySelector("iframe").contentWindow;
+    const told = vi.spyOn(inner, "postMessage");
+    const send = (source: unknown) => window.dispatchEvent(new window.MessageEvent("message", { source, data: { ccbChanged: true } }));
+    send(null);
+    expect(told).not.toHaveBeenCalled();
+    send(window);
+    expect(told).toHaveBeenCalledWith({ type: "botling-data-changed" }, "*");
+    // A page that threw is passed up to the chat page, from the card's own frame only.
+    const up = vi.spyOn(window, "postMessage");
+    const threw = (source: unknown) => window.dispatchEvent(new window.MessageEvent("message", { source, origin: "null", data: { type: "botling-html-failed" } }));
+    threw(window);
+    expect(up).not.toHaveBeenCalled();
+    threw(inner);
+    expect(up).toHaveBeenCalledWith({ ccb: "html-failed" }, "*");
+  });
+
+  it.each([["<script>throw new Error('x')</script>"], ["<script>Promise.reject(new Error('x'))</script>"], ["<script>missing()</script>"]])("has a page that fails say so: %s", async body => {
+    const told: unknown[] = [];
+    const dom = new JSDOM(renderDocument(body), { runScripts: "dangerously", beforeParse(window: any) {
+      window.postMessage = (message: unknown) => told.push(message);
+    } });
+    // jsdom raises no unhandledrejection of its own.
+    if (body.includes("reject")) dom.window.dispatchEvent(new dom.window.Event("unhandledrejection"));
+    await vi.waitFor(() => expect(told).toContainEqual({ type: "botling-html-failed" }));
+  });
+});
+
+describe("pins and their tickets", () => {
+  async function board(count: number) {
+    const app = world(), tickets = new BotTickets(foreign(app.host));
+    const tool = (args: Record<string, unknown>) => tickets.tool(args, "coordinator", "claude");
+    await tool({ action: "change", ops: Array.from({ length: count }, (_, i) => ({ op: "create", title: `Ticket ${i + 1}` })) });
+    const shown = async () => (await tickets.pane({ type: "tickets.pane", botId: "bot-a", do: "watch" })).cards?.map(each => [each.key, each.renderId]) ?? [];
+    const change = (...ops: object[]) => tool({ action: "change", ops });
+    const pin = (id: string, card: string) => tool({ action: "pin", id, card });
+    return { app, tickets, tool, change, pin, shown };
+  }
+
+  it("come back to their ticket when a renumbering is undone, and never show on another", async () => {
+    const { app, tool, change, pin, shown } = await board(2);
+    const a = app.chart("a");
+    await pin("T-01", a);
+    await change({ op: "renumber", map: { "T-01": "T-07" } });
+    expect(await shown()).toEqual([["T-07", a]]);
+    await tool({ action: "undo" });
+    expect(await shown()).toEqual([["T-01", a]]);
+    await change({ op: "renumber", map: { "T-01": "T-02", "T-02": "T-01" } });
+    expect(await shown()).toEqual([["T-02", a]]);
+  });
+
+  it("wait out a removal without holding a place", async () => {
+    const { app, tool, change, pin, shown } = await board(21);
+    const card = app.chart();
+    for (let i = 1; i <= 20; i++) await pin(`T-${String(i).padStart(2, "0")}`, card);
+    await expect(pin("T-21", card)).rejects.toThrow("At most 20");
+    await change({ op: "remove", id: "T-01" });
+    expect((await shown()).map(([key]) => key)).not.toContain("T-01");
+    await tool({ action: "undo" });
+    expect((await shown()).map(([key]) => key)).toContain("T-01");
+    await change({ op: "remove", id: "T-01" });
+    await expect(pin("T-21", card)).resolves.toEqual({ pinned: "T-21" });
+    expect(await shown()).toHaveLength(20);
+  });
+
+  it("follow a merge, where the target's own card wins", async () => {
+    const { app, tool, change, pin, shown } = await board(3);
+    const a = app.chart("a"), b = app.chart("b");
+    await pin("T-02", b);
+    await change({ op: "merge", from: ["T-02"], into: "T-01" });
+    expect(await shown()).toEqual([["T-01", b]]);
+    await tool({ action: "undo" });
+    expect(await shown()).toEqual([["T-02", b]]);
+    // Merged twice over: still found.
+    await change({ op: "merge", from: ["T-02"], into: "T-01" });
+    await change({ op: "merge", from: ["T-01"], into: "T-03" });
+    expect(await shown()).toEqual([["T-03", b]]);
+    await pin("T-03", a);
+    expect(await shown()).toEqual([["T-03", a]]);
+    await pin("T-03", "");
+    expect(await shown()).toEqual([]);
+  });
+
+  it("are not written by a read-only bot", async () => {
+    const { app, pin, shown } = await board(1);
+    (app.host as { readOnly: boolean }).readOnly = true;
+    await pin("T-01", app.chart());
+    expect(await shown()).toEqual([]);
   });
 });
