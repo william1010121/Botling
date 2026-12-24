@@ -349,9 +349,12 @@ export function stateItems(ticket: Row, solve: () => void, reopen: () => void, m
   } else {
     const action = button("標為已解", solve, "primary");
     action.prepend(svgIcon("checkCircle"));
-    action.disabled = !!open;
+    // Made from chat and still going there: no question to name, and the store refuses it until chat answers.
+    const going = !open && made && !ticket.answer;
+    action.disabled = !!open || going;
     items.push(action);
     if (open) items.push(el("p", "caption", "Q" + open.n + " 還在研究，答完才能標為已解。"));
+    else if (going) items.push(el("p", "caption", "聊天裡這張還在進行中，有結論後才能標為已解。"));
   }
   return items;
 }
