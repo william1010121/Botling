@@ -367,9 +367,15 @@ export interface RunningRowView {
   id: string; kind: "worker" | "run" | "next"; state: "running" | "done" | "failed" | "stopped" | "stalled" | "waiting" | "unreadable" | "approve" | "undone";
   name: string; startedAt?: number; current?: number | null; total?: number | null; percent?: number | null; host?: string; note?: string;
 }
+/** A card the ticket pane pins (contract/tickets.ts `PaneCard`). */
+export interface PaneCardView { key: string; messageId: string; renderId: string; rev: string }
 export interface RunningMatterView { matter: string; title: string; rows: RunningRowView[] }
 
 export interface ChatState {
+  /** A few lines shown to read (the floating report's replies): no input box, each reply with a way to it in the chat. */
+  excerpt?: boolean;
+  /** With `excerpt`: the chart pinned to the window's ticket; its copy in these lines may ask for that ticket's steps. */
+  excerptChart?: { ticket: string; messageId: string; renderId: string };
   ticketMode?: boolean;
   tickets?: { items: TicketItemView[]; target: string | null; picked: boolean; running?: RunningMatterView[] };
   graphicMode?: boolean;
@@ -505,6 +511,9 @@ export type Action =
   | { type: "stopHandoff"; botID: string; handoffID: string }
   | { type: "openURL"; url: string; label: string }
   | { type: "openReport"; url: string; label: string }
+  | { type: "openTicketStep"; ticket: string; step: string }
+  | { type: "excerptJump"; messageID: string }
+  | { type: "excerptHeight"; height: number }
   | { type: "openExternal"; url: string; shown?: string }
   | { type: "revealFile"; url: string; shown?: string }
   /** A local file's link, chip or picture dragged out of the chat: the app starts an OS file drag of it. */

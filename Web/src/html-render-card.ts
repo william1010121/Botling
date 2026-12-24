@@ -154,9 +154,15 @@ function htmlComponent(drawn: Drawn, render: Renderer, html: string | null, expa
   const component = componentElement(render.name, render.info, JSON.stringify(data), null, key);
   const frame = component?.querySelector<ComponentFrame>("iframe");
   if (frame && later) frame.ccbDocument = html;
+  if (frame && drawn.ticket) frame.ccbTicket = drawn.ticket;
+  if (frame && !drawn.pinned) frame.ccbAttachment = { messageId: drawn.messageId, renderId: drawn.ref.id };
   // Read when the page asks, by the card's attachment as it is then (a draft's frame stays when html_render attaches it).
+  // The pane hides a pinned card whose page throws or cannot read a file: the run's own row says what there is to say.
+  const failed = drawn.pinned ? () => { drawn.card.dataset.failed = ""; } : undefined;
+  if (frame) frame.ccbFailed = failed;
   if (frame) frame.ccbFile = name => new Promise((resolve, reject) =>
-    patiently(() => render.data(drawn.botId, drawn.messageId, drawn.ref.id, name), () => frame.isConnected, resolve, reject));
+    patiently(() => render.data(drawn.botId, drawn.messageId, drawn.ref.id, name), () => frame.isConnected,
+      blob => { if (!blob) failed?.(); resolve(blob); }, error => { failed?.(); reject(error); }));
   return component;
 }
 
@@ -196,7 +202,7 @@ function copyIdButton(renderId: string): HTMLButtonElement {
 type Ref = NonNullable<MessageView["htmlRenders"]>[number];
 type Renderer = NonNullable<typeof renderer>;
 /** One card on the page: what it should show (`ref`) and, once its frame is in, the document it drew. */
-interface Drawn { card: HTMLElement; key: string; botId: string; messageId: string; ref: Ref; html?: string | null; shownId?: string }
+interface Drawn { card: HTMLElement; key: string; botId: string; messageId: string; ref: Ref; ticket?: string; html?: string | null; shownId?: string; pinned?: boolean }
 
 /**
  * Cards with a slot (a draft from html_preview, and what takes its place): the one on screen stays (`keepFrames` keeps it by
@@ -324,7 +330,11 @@ function revise(drawn: Drawn, render: Renderer): void {
     if (html === null && ref.draft) return;
     // A draft of the same page under another id was given other data: its frame holds the old, so it is drawn again.
     if (html !== undefined && (html !== drawn.html || ref.draft && ref.id !== drawn.shownId)) swapDocument(drawn, render, html);
-    for (const frame of drawn.card.querySelectorAll(":scope > .component > iframe")) frame.setAttribute("aria-label", ref.title);
+    for (const frame of drawn.card.querySelectorAll<ComponentFrame>(":scope > .component > iframe")) {
+      frame.setAttribute("aria-label", ref.title);
+      // A kept frame is the new attachment's now: its pin names that id, not the draft's.
+      if (!drawn.pinned && html !== undefined) frame.ccbAttachment = { messageId: drawn.messageId, renderId: ref.id };
+    }
     dress(drawn, render);
   };
   // A read that only failed for now leaves what is on screen (`undefined`).
@@ -332,18 +342,27 @@ function revise(drawn: Drawn, render: Renderer): void {
     error => show(error instanceof TransientRead ? undefined : null));
 }
 
-/** Chat attachments use the component sandbox without entering the library or a pin toolbar. */
-export function htmlRenderCard(botId: string, messageId: string, ref: Ref): HTMLElement {
+/** Tells a card on screen that its data files changed: the page reads them again without loading again. */
+export function htmlDataChanged(card: HTMLElement): void {
+  for (const frame of card.querySelectorAll("iframe")) frame.contentWindow?.postMessage({ ccbChanged: true }, "*");
+}
+
+/**
+ * Chat attachments use the component sandbox without entering the library or a pin toolbar. `pinned`: the copy outside the
+ * message list (the ticket pane), which is read at once rather than when it comes near the list, and has its own height.
+ * `ticket`: the ticket it is pinned to, whose steps its page may open (`botling.openStep`).
+ */
+export function htmlRenderCard(botId: string, messageId: string, ref: Ref, pinned = false, ticket?: string): HTMLElement {
   const card = document.createElement("div");
   card.className = "chat-html-render figure figure-wide";
   const named = JSON.stringify([botId, messageId, ref.id]);
   if (ref.slot) slotOf.set(named, ref.slot);
   const slot = slotOf.get(named);
-  const key = JSON.stringify([botId, messageId, slot ?? ref.id]);
+  const key = JSON.stringify([botId, messageId, slot ?? ref.id, ...(pinned ? ["pinned"] : [])]);
   inlineVisualKeys.set(card, key);
   const render = renderer;
   if (!render) { card.textContent = ref.title; return card; }
-  const drawn: Drawn = { card, key, botId, messageId, ref };
+  const drawn: Drawn = { card, key, botId, messageId, ref, pinned, ...(ticket ? { ticket } : {}) };
   if (slot) {
     // Cards drawn and gone since (another chat, an ended turn) are let go, with their frames and documents.
     for (const [other, gone] of slotted) if (gone.html !== undefined && !gone.card.isConnected) slotted.delete(other);
@@ -365,6 +384,7 @@ export function htmlRenderCard(botId: string, messageId: string, ref: Ref): HTML
       // This copy is the one on screen (the old row was replaced whole): it holds the slot from now on.
       if (slot && card.isConnected) slotted.set(key, drawn);
       showHtml(drawn, render, html);
+      if (pinned && !html) card.dataset.failed = "";
     };
     const held = keptDocument(botId, messageId, wanted);
     // On the page already (`buildNear`, right after a redraw): drawn in that same pass.
@@ -372,6 +392,8 @@ export function htmlRenderCard(botId: string, messageId: string, ref: Ref): HTML
     patiently(() => held !== null ? Promise.resolve(held) : render.read(botId, messageId, wanted.id), () => card.isConnected && drawn.ref === wanted,
       html => { keep(botId, messageId, wanted, html); show(html); }, () => show(null));
   };
-  if (!whenNear(card, load)) load();
+  // A pinned card is put in the page by its caller, in this same task.
+  if (pinned) queueMicrotask(load);
+  else if (!whenNear(card, load)) load();
   return card;
 }

@@ -8,6 +8,7 @@ import { EFFORTS_BY_ENGINE, type EffortLevel } from "../../contract/efforts";
 import { isClaudeModel } from "../../contract/claude-model";
 import { appTools, workerAppTools } from "../app-tools/registry";
 import type { OrchestrationRules } from "../orchestration/default-rules";
+import { MARK_ENV, workerMark } from "../process/leftovers";
 import { composeClaudeWorker } from "../prompt-arch";
 import type { WorkerLedgerRecord } from "../worker-core";
 import type { ClaudeAdapterOptions } from "./claude-workers";
@@ -126,6 +127,8 @@ export function claudeWorkerLaunch(options: ClaudeAdapterOptions, r: Readonly<Wo
     // Monitor is off for workers (2026-11-18, the user): a `tail -f` Monitor never exits, so the run sat at "Monitor running". Also under a definition's own tools list.
     disallowedTools: [...new Set([...(base.disallowedTools ?? []), "SendMessage", "TaskStop", "Monitor"])],
     ...(def?.tools ? { tools: def.tools } : {}),
+    // Its commands inherit this, so what they leave behind can be told apart and ended (process/leftovers.ts).
+    env: { ...base.env, [MARK_ENV]: workerMark(r.id) },
     ...(extra.length ? { addDirs: [...new Set([...(base.addDirs ?? []), ...extra])] } : {}),
     // A worker a plugin started (M7-O03a, review F3/F4): never the bot's skip-the-cards modes, and none of the "always allow" rules the user gave the bot (M7-O04).
     ...(r.engineData.pluginStarted === true ? { bypassPermissions: false, autoMode: false, askPermission: true, allowRules: [] } : {}),

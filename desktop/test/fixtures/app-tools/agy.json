@@ -296,7 +296,7 @@
  },
  {
   "name": "app_tickets",
-  "description": "Ticket mode: what is running, and the project's tickets (also the research tickets tab). Running is shown to the user beside the chat, kept up by the app. run: register a long run as you start it {name, matter, source?}; matter is the short name of the user's request, the same as its workers' app_handoff group; source is where it writes progress, a file path or ssh:<host>:<path> (a fresh log; have the job print a line starting DONE or FAILED). Returns id; with id, change it or end it (state). A run without source you must end yourself. next: {matter, text} records what the user wants done after that matter's workers and runs; the app wakes you once they have ended, or one failed or stalled (\"\" takes it back). list: every ticket with the replies on it, and recent replies on none. change: apply ops in one call, all or nothing, as many as you like: create {ref?, title, parent?, state?, conclusion?}; set {id, title?, state?, conclusion?, parent? (\"\" for none), open? (questions still unanswered, one line each)}; renumber {map: {\"T-05\": \"T-01\", …}}; merge {from: [ids], into: an id, a ref or \"new\", title?, conclusion?, state?} (the merged tickets leave the list and are kept inside, their old numbers still lead there); move {messages: [reply ids], to: id or ref} (split: create, then move); remove {id}. state is open, waiting (on the user) or done. undo: takes back the last change as a whole. export: write the tickets' chat to their data/chat.md; with full, only when the user asked for a full report, also keep the first ticket's current report and show the full one under way in the research tickets tab.",
+  "description": "Ticket mode: what is running, and the project's tickets (also the research tickets tab). The app shows both in a narrow pane beside the chat and keeps what is running up to date with no turn of yours. run {name, matter}: register a long run as you start it (matter: a few words for the user's request, the same as its workers' app_handoff group). Returns id; with id, change it or end it (state). Progress is read from source (where the job writes: a file path or ssh:<host>:<path>, a fresh log) or script (`python3|node|bash .bot/card-scripts/<file>` with plain arguments; the user allows it once, then the app runs it about every 30 s while the pane shows, else every 10 min); either prints a line starting DONE or FAILED when the job is over, and a script that exits non-zero shows as unreadable unless it printed that line. A stall is judged by what is printed and what the card's data files hold, so data holding only a new clock time counts as progress. With neither you end the run. Its card is a live html_render id under it: draw it for about 260 px from data files (data, without copy) that the job or script rewrites, and call botling.onchange(draw) in the page. A script may print the data instead: each output is saved (JSON as is, text as a JSON string) to the `output` file returned with the id, so register first, attach the card with that file as data, then run {id, card}. pin {id: \"T-01\", card}: keeps a card on a ticket (\"\" takes it off). A ticket with two or more steps (merged parts) gets an evolution chart: draw it with html_render and pin it, showing which step each one branched from, which paths were dropped and which is current; redraw and pin it again when the conclusion changes or tickets are merged. Layout and style are yours. It shows under the conclusion, about 260 px wide or wider. Each node is a <button> calling botling.openStep(\"T-04\") (a merged part's id, or the ticket's own), which opens that step's report. Chart only numbers you have. In a list or change result, needChart names the tickets still without theirs. next {matter, text}: what the user wants done after that matter's workers and runs; the app wakes you once they have ended, or one failed or stalled (\"\" takes it back). list: every ticket with the replies on it, and recent replies on none. change: apply ops in one call, all or nothing, as many as you like: create {ref?, title, parent?, state?, conclusion?}; set {id, title?, state?, conclusion?, parent? (\"\" for none), open? (questions still unanswered, one line each)}; renumber {map: {\"T-05\": \"T-01\", …}}; merge {from: [ids], into: an id, a ref or \"new\", title?, conclusion?, state?} (the merged tickets leave the list and are kept inside, their old numbers still lead there); move {messages: [reply ids], to: id or ref} (split: create, then move); remove {id}. state is open, waiting (on the user) or done. undo: takes back the last change as a whole. export: write the tickets' chat to their data/chat.md; with full, only when the user asked for a full report, also keep the first ticket's current report and show the full one under way in the research tickets tab.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -308,6 +308,7 @@
       "undo",
       "export",
       "run",
+      "pin",
       "next"
      ]
     },
@@ -399,7 +400,7 @@
     },
     "id": {
      "type": "string",
-     "description": "run: the run to change or end."
+     "description": "run: the run to change or end. pin: the ticket."
     },
     "name": {
      "type": "string",
@@ -412,6 +413,14 @@
     "source": {
      "type": "string",
      "description": "run: a file path or ssh:<host>:<path>."
+    },
+    "script": {
+     "type": "string",
+     "description": "run: a command for a script under .bot/card-scripts/, instead of source."
+    },
+    "card": {
+     "type": "string",
+     "description": "run, pin: an html_render id to show (\"\" takes it off)."
     },
     "state": {
      "type": "string",
@@ -905,7 +914,7 @@
  },
  {
   "name": "html_render",
-  "description": "Attach an offline snapshot of HTML or SVG to the current reply. Call html_preview first and inspect the result, then pass the `preview` code it returned: that attaches exactly the previewed document, so you do not write it again. Supply exactly one of preview, html (inline) or file (absolute local path). Use html or file when you have no code from this turn; relative CSS, JS and images under the file’s folder are embedded offline, and data (as in html_preview; a code already holds its data) gives it files to read by name; copy: true takes the copy now. The same saved page takes other data without being rewritten. Place it with a standalone <render id=\"ID\"/> line. Unreferenced charts appear above the reply. Reuse requestId only to retry the same attachment.",
+  "description": "Attach an offline snapshot of HTML or SVG to the current reply. Call html_preview first and inspect the result, then pass the `preview` code it returned: that attaches exactly the previewed document, so you do not write it again. Supply exactly one of preview, html (inline) or file (absolute local path). Use html or file when you have no code from this turn; relative CSS, JS and images under the file’s folder are embedded offline, and data (as in html_preview; a code already holds its data) gives it files to read by name; copy: true takes the copy now. The same saved page takes other data without being rewritten. Place it with a standalone <render id=\"ID\"/> line. Unreferenced charts appear above the reply. Reuse requestId only to retry the same attachment. With app_tickets, the evolution chart of a research ticket with two or more steps is such a card: draw or redraw it when the conclusion changes or tickets are merged, pin it to the ticket, and make each node a <button> calling botling.openStep(\"T-04\").",
   "inputSchema": {
    "type": "object",
    "properties": {

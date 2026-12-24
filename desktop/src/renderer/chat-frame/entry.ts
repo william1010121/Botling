@@ -179,6 +179,8 @@ fromShell(message => {
     window.ccb.focus();
   } else if (message.botling === "jumpTo") {
     window.ccb.jumpTo(message.botID, message.messageID);
+  } else if (message.botling === "ticketAsk") {
+    window.ccb.ticketAsk(message.botID, message.ticket, message.words);
   } else if (message.botling === "composerQuote") {
     // The Note's "ask about this block": after the chat's draft, the caret at the end (composer-quote.ts in the shell).
     let inserted = false;
@@ -186,6 +188,8 @@ fromShell(message => {
     toShell({ botling: "action", action: { type: "composerQuoteResult", requestID: message.requestID, inserted } });
   } else if (message.botling === "taskOutput") {
     if (document.documentElement.dataset.chat === message.botID) window.ccb.taskOutput(message.messageID, message.taskID, message.text, message.failed);
+  } else if (message.botling === "ticketCards") {
+    window.ccb.ticketCards(message.botID, message.cards);
   } else if (message.botling === "detailReply") {
     window.ccb.detailReply(message.requestID, message.ok, message.value);
   }

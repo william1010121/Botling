@@ -2,6 +2,7 @@
 // process tree) on request. After `stop()` returns, no further delta or finish callback fires for
 // this turn — late output from a dying process is dropped here, not by the UI.
 import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type TerminateResult } from "../process/tree";
+import { MARK_ENV } from "../process/leftovers";
 import { cliStartError, executableEnvironment, resolveExecutable } from "../process/executable";
 import { ndjsonLines } from "./ndjson";
 
@@ -71,7 +72,7 @@ export function claudeArguments(config: AgentConfig): string[] {
 export function childEnvironment(extra: Record<string, string | undefined> = {}): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
-  for (const key of ["CLAUDECODE", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_ENTRYPOINT", "ELECTRON_RUN_AS_NODE"]) delete env[key];
+  for (const key of ["CLAUDECODE", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_ENTRYPOINT", "ELECTRON_RUN_AS_NODE", MARK_ENV]) delete env[key];
   for (const [key, value] of Object.entries(extra)) {
     if (value === undefined) delete env[key];
     else env[key] = value;

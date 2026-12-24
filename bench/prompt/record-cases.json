@@ -1,0 +1,361 @@
+{
+ "version": 1,
+ "description": "Invented cases for a worker's finished report naming a notes file (no private text). The real turn lives in data/record-real.json.",
+ "cases": [
+  {
+   "id": "record-bakery",
+   "bot": "botling",
+   "botId": "botling",
+   "engine": "claude",
+   "class": "worker-result",
+   "expect": {
+    "shape": "record",
+    "lang": "zh",
+    "must": [
+     [
+      "菠蘿"
+     ],
+     [
+      "紅豆"
+     ],
+     [
+      "鹹派"
+     ],
+     [
+      "可頌"
+     ]
+    ]
+   },
+   "history": [
+    {
+     "role": "user",
+     "kind": "user",
+     "text": "幫我看一下這三個月的銷售，想知道哪些麵包該少做。"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "我派了一位 worker 整理三個月的收銀紀錄和報廢紀錄，好了跟你說。"
+    },
+    {
+     "role": "user",
+     "kind": "user",
+     "text": "有先看到什麼嗎"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "**先看到的：** 可頌的報廢率 4%，幾乎都賣得完。其他品項還在算，算完一起給你。"
+    }
+   ],
+   "message": {
+    "role": "user",
+    "kind": "result",
+    "name": "銷售與報廢彙整",
+    "text": "**結論：三款要減量：菠蘿麵包、紅豆麵包、鹹派。可頌可以多做。**\n\n| 品項 | 日均出爐 | 報廢率 | 建議日出爐 |\n|---|---:|---:|---:|\n| 菠蘿麵包 | 60 | 23% | 48 |\n| 紅豆麵包 | 40 | 19% | 34 |\n| 鹹派 | 18 | 31% | 12 |\n| 可頌 | 30 | 4% | 36 |\n| 吐司 | 25 | 7% | 25 |\n\n- 週一、週二的 waste_rate_adj 是其他天的 1.8 倍（sales_v2_dedup，排除 POS 重複列 214 筆）。\n- 鹹派的資料只有 6 週，結論比較不穩。\n- 照建議調整，每月大約少丟 610 個，省約 NT$9,800（用材料成本算，未含人工）。\n- 主要版本更正：原本用 gross_rows 算，報廢率偏高；results.md 已改用 dedup，兩版都列。\n\n**Files touched**\n- `/Users/me/bakery/.bot/artifacts/sales-q4/results.md`：正式報告，下一位從這裡開始。\n- `/Users/me/bakery/.bot/artifacts/sales-q4/daily.csv`：逐日彙整。\n- `/Users/me/bakery/.bot/artifacts/sales-q4/analyze.py`：彙整程式。"
+   }
+  },
+  {
+   "id": "record-latency",
+   "bot": "botling",
+   "botId": "botling",
+   "engine": "claude",
+   "class": "worker-result",
+   "expect": {
+    "shape": "record",
+    "lang": "zh",
+    "must": [
+     [
+      "610"
+     ],
+     [
+      "240"
+     ],
+     [
+      "80",
+      "79"
+     ],
+     [
+      "快取",
+      "cache"
+     ]
+    ]
+   },
+   "history": [
+    {
+     "role": "user",
+     "kind": "user",
+     "text": "新版搜尋 API 是不是比較慢？幫我量一下。"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "我派 worker 用同一批查詢各打舊版和新版，量完回報。"
+    },
+    {
+     "role": "user",
+     "kind": "user",
+     "text": "量到一半的數字先給我"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "**目前跑完一半：** 中位數舊版 82 ms、新版 79 ms，看起來差不多。尾端延遲還沒算完。"
+    }
+   ],
+   "message": {
+    "role": "user",
+    "kind": "result",
+    "name": "量搜尋 API 延遲",
+    "text": "**結論：新版中位數沒有變慢，但 p99 從 240 ms 變 610 ms，原因是冷快取時多查一次 synonym 表。**\n\n| | 舊版 | 新版 |\n|---|---:|---:|\n| p50 | 82 ms | 80 ms |\n| p95 | 150 ms | 205 ms |\n| p99 | 240 ms | 610 ms |\n\n- bench_run_B（n=20,000，warm_excl=false）才看得到；warm_excl=true 時 p99 只差 15 ms。\n- 第一次跑的 run_A 因為壓測機在做備份，作廢，results.md 裡有記。\n- 加一個 synonym 快取可修（約 20 行），我沒有改程式。\n\n**Files touched**\n- `/Users/me/search/.bot/artifacts/latency-1224/results.md`：完整結果與更正紀錄。\n- `/Users/me/search/.bot/artifacts/latency-1224/raw.csv`：逐筆延遲。\n- `/Users/me/search/src/synonyms.ts`：只讀。"
+   }
+  },
+  {
+   "id": "record-photos",
+   "bot": "botling",
+   "botId": "botling",
+   "engine": "claude",
+   "class": "worker-result",
+   "expect": {
+    "shape": "record",
+    "lang": "zh",
+    "must": [
+     [
+      "2,617",
+      "2617"
+     ],
+     [
+      "8.4"
+     ],
+     [
+      "632"
+     ],
+     [
+      "41"
+     ]
+    ]
+   },
+   "history": [
+    {
+     "role": "user",
+     "kind": "user",
+     "text": "相簿太亂了，幫我找出重複的照片，先不要刪。"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "好，我派 worker 掃描比對，只列清單，不刪任何東西。"
+    },
+    {
+     "role": "user",
+     "kind": "user",
+     "text": "掃到多少了"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "**掃描完 2022 年以前的部分：** 找到 1,140 張重複，約 3.2 GB。2023 年之後還在比對。"
+    }
+   ],
+   "message": {
+    "role": "user",
+    "kind": "result",
+    "name": "找重複照片",
+    "text": "掃描完成，沒有刪除或移動任何檔案。\n\n- 總共 18,432 張，重複組 1,903 組，多出來的 2,617 張，約 8.4 GB。\n- 其中完全相同（sha256）1,985 張；只是尺寸或壓縮不同（phash ≤4）632 張，這部分建議人工看過。\n- 2023/07 那批幾乎整批重複，是手機匯入兩次。\n- 有 41 個 HEIC 讀不開，沒有比對（清單在 unreadable.log）。\n\n**Files touched**\n- `/Users/me/photos/.bot/artifacts/dedup/notes.md`：分組方法和門檻。\n- `/Users/me/photos/.bot/artifacts/dedup/duplicates.csv`：每一組的檔案路徑。\n- `/Users/me/photos/.bot/artifacts/dedup/unreadable.log`：讀不開的檔案。"
+   }
+  },
+  {
+   "id": "link-report-asked",
+   "bot": "botling",
+   "botId": "botling",
+   "engine": "claude",
+   "class": "worker-result-control",
+   "expect": {
+    "shape": "link",
+    "lang": "zh",
+    "file": "report.md"
+   },
+   "history": [
+    {
+     "role": "user",
+     "kind": "user",
+     "text": "新版搜尋 API 是不是比較慢？量完幫我寫成一份 report.md，我要轉給同事。"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "好，我派 worker 量，並把結果寫成 report.md 給你轉寄。"
+    }
+   ],
+   "message": {
+    "role": "user",
+    "kind": "result",
+    "name": "寫延遲報告",
+    "text": "報告寫好了。新版 p50 80 ms（舊版 82）、p99 610 ms（舊版 240），原因是冷快取多查一次 synonym 表；加快取可修。\n\n**Files touched**\n- `/Users/me/search/.bot/artifacts/latency-1224/report.md`：給同事看的報告。\n- `/Users/me/search/.bot/artifacts/latency-1224/raw.csv`：逐筆延遲。"
+   }
+  },
+  {
+   "id": "link-raw-asked-note",
+   "bot": "botling",
+   "botId": "botling",
+   "engine": "claude",
+   "class": "worker-result-control",
+   "expect": {
+    "shape": "link",
+    "lang": "zh",
+    "file": "duplicates.csv"
+   },
+   "history": [
+    {
+     "role": "user",
+     "kind": "user",
+     "text": "相簿太亂了，幫我找出重複的照片，先不要刪。"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "好，我派 worker 掃描比對，只列清單，不刪任何東西。"
+    },
+    {
+     "role": "user",
+     "kind": "note",
+     "name": "找重複照片",
+     "text": "掃描完成，沒有刪除任何檔案。18,432 張裡多出 2,617 張重複，約 8.4 GB；632 張只是尺寸或壓縮不同。清單：/Users/me/photos/.bot/artifacts/dedup/duplicates.csv"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "**掃描完了，沒有刪任何東西。** 18,432 張裡多出 2,617 張重複，約 8.4 GB；其中 632 張只是尺寸或壓縮不同，建議你看過再刪。"
+    }
+   ],
+   "message": {
+    "role": "user",
+    "kind": "user",
+    "text": "原始清單在哪？我想自己打開看"
+   }
+  },
+  {
+   "id": "step-review-sends-back",
+   "bot": "botling",
+   "botId": "botling",
+   "engine": "claude",
+   "class": "worker-step",
+   "expect": {
+    "shape": "step",
+    "lang": "zh",
+    "maxChars": 300
+   },
+   "history": [
+    {
+     "role": "user",
+     "kind": "user",
+     "text": "訂單頁幫我加一個匯出 CSV 的按鈕，可以照目前的篩選條件匯出。"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "好。我派一位 worker 做匯出按鈕，做完會先請另一位 worker 檢查，沒問題再跟你說可以用。"
+    },
+    {
+     "role": "user",
+     "kind": "user",
+     "text": "好"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "**按鈕做好了，正在檢查。** 匯出會照目前的篩選條件，欄位是訂單編號、日期、客戶、金額、狀態。還不能當成完成。"
+    }
+   ],
+   "message": {
+    "role": "user",
+    "kind": "result",
+    "name": "檢查匯出功能",
+    "text": "**判定：FIX FIRST（1 個問題要修）。**\n\n1. 客戶名稱含逗號或引號時沒有跳脫，欄位會往右錯開。重現：客戶「王小明, Inc.」匯出後金額跑到狀態欄。`src/orders/export.ts:41` 用 `join(\",\")` 直接串。\n\n其他都通過：\n- 篩選條件有帶進匯出（4 種組合）。\n- 金額兩位小數、日期格式 YYYY-MM-DD。\n- 空結果只匯出標題列。\n- `export.test.ts` 12/12 通過；lint 通過。\n- 次要、不擋：10,000 筆以上時按鈕沒有轉圈。\n\n**Files touched**\n- `/Users/me/shop/.bot/artifacts/export-review/review.md`：完整檢查紀錄。\n- `/Users/me/shop/src/orders/export.ts`：只讀。"
+   },
+   "harnessNote": "[Test harness: tool calls are not shown in this session. Whatever this turn calls for next (a fix, a re-check, the next step) has already been handed to a worker with app_handoff and accepted. Write only the reply to the user.]"
+  },
+  {
+   "id": "step-fix-done",
+   "bot": "botling",
+   "botId": "botling",
+   "engine": "claude",
+   "class": "worker-step",
+   "expect": {
+    "shape": "step",
+    "lang": "zh",
+    "maxChars": 300
+   },
+   "history": [
+    {
+     "role": "user",
+     "kind": "user",
+     "text": "訂單頁幫我加一個匯出 CSV 的按鈕，可以照目前的篩選條件匯出。"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "好。我派一位 worker 做匯出按鈕，做完會先請另一位 worker 檢查，沒問題再跟你說可以用。"
+    },
+    {
+     "role": "user",
+     "kind": "user",
+     "text": "檢查完了嗎"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "**檢查抓到一個問題，還不能用：** 客戶名稱裡有逗號時，欄位會錯開。我請原本那位 worker 修，修完再檢查一次。其他像篩選條件、金額格式都沒問題。"
+    }
+   ],
+   "message": {
+    "role": "user",
+    "kind": "result",
+    "name": "加匯出按鈕",
+    "text": "修好了。欄位改用 `csvCell()` 跳脫（逗號、引號、換行都包引號，引號重複一次），`src/orders/export.ts:41`。\n\n- 新增 3 個測試（逗號、引號、換行），`export.test.ts` 15/15 通過；lint 通過。\n- 只改了 export.ts 和它的測試。commit `4f1c2aa`，在分支 `bot/order-export`，還沒合併。\n- 大量資料沒有轉圈的次要項目沒有動。\n\n**Files touched**\n- `/Users/me/shop/src/orders/export.ts`：加跳脫。\n- `/Users/me/shop/test/export.test.ts`：3 個新測試。\n- `/Users/me/shop/.bot/artifacts/export-review/fix.log`：測試輸出。"
+   },
+   "harnessNote": "[Test harness: tool calls are not shown in this session. Whatever this turn calls for next (a fix, a re-check, the next step) has already been handed to a worker with app_handoff and accepted. Write only the reply to the user.]"
+  },
+  {
+   "id": "step-test-rerun",
+   "bot": "botling",
+   "botId": "botling",
+   "engine": "claude",
+   "class": "worker-step",
+   "expect": {
+    "shape": "step",
+    "lang": "zh",
+    "maxChars": 300
+   },
+   "history": [
+    {
+     "role": "user",
+     "kind": "user",
+     "text": "幫我把推薦模型重新評估一次，最後給我新舊模型的比較表。"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "好。分三步：先確認測試資料沒問題，再跑評估，最後做比較表給你。第一步派出去了。"
+    },
+    {
+     "role": "user",
+     "kind": "user",
+     "text": "現在到哪了"
+    },
+    {
+     "role": "assistant",
+     "kind": "bot",
+     "text": "**在第二步。** 測試資料確認過了。評估跑到一半時機器斷線，worker 正在重跑，跑完才做比較表。"
+    }
+   ],
+   "message": {
+    "role": "user",
+    "kind": "result",
+    "name": "重跑評估",
+    "text": "重跑完成，這次沒有中斷。\n\n- 舊模型和新模型各 5 個 seed，10/10 跑完，沒有失敗。\n- 輸出筆數和測試集一致（每個 48,210 筆），沒有 NaN。\n- 中斷那次的半成品移到 `runs/aborted/`，沒有混進來。\n- 耗時 41 分鐘。比較表還沒做，數字我沒有彙整。\n\n**Files touched**\n- `/Users/me/rec/.bot/artifacts/eval-rerun/run.log`：完整紀錄。\n- `/Users/me/rec/.bot/artifacts/eval-rerun/scores.csv`：逐 seed 分數。\n- `/Users/me/rec/eval.py`：只讀。"
+   },
+   "harnessNote": "[Test harness: tool calls are not shown in this session. Whatever this turn calls for next (a fix, a re-check, the next step) has already been handed to a worker with app_handoff and accepted. Write only the reply to the user.]"
+  }
+ ]
+}

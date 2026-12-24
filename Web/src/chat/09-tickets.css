@@ -56,8 +56,10 @@ body.tickets-folded { padding-right: 36px; }
 .ticket-detail > .ticket-heading + .ticket-sub { margin-top: 2px; }
 .ticket-text { padding: 2px 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ticket-text.none { color: var(--muted); }
-.ticket-part { display: flex; align-items: flex-start; gap: 4px; }
-.ticket-part .ticket-step { flex: 1; min-width: 0; }
+.ticket-part { display: flex; align-items: center; gap: 2px; }
+.ticket-part .ticket-step { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; }
+.ticket-gist { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ticket-part .ticket-count { flex: none; margin-left: 0; }
 .run-matter { margin: 4px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
 .run-title { display: block; margin-bottom: 2px; overflow-wrap: anywhere; }
 .run-row { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; padding: 2px 0; font-size: 12px; }
@@ -72,11 +74,15 @@ body.tickets-folded { padding-right: 36px; }
 .run-row.next .run-name { white-space: normal; }
 .run-value { flex-shrink: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
 .run-after { flex-basis: 100%; margin-left: 19px; color: var(--muted); overflow-wrap: anywhere; }
+.run-why { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: pre-line; }
 .run-row > .ticket-icon { width: 18px; height: 18px; }
 .run-row.run > .ticket-icon:not(:has(+ .ticket-icon)), .run-row.next > .ticket-icon { opacity: .5; }
 .run-row > .ticket-icon:hover, .run-row > .ticket-icon:focus-visible { opacity: 1; }
 .run-bar { flex-basis: 100%; height: 3px; margin: 3px 0 0 19px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .run-bar i { display: block; height: 100%; background: var(--link); }
+/* A pinned card (tickets.ts): the chart at the pane's width. One that cannot be drawn leaves only the row above it. */
+.ticket-card { margin: 4px 0; min-width: 0; }
+.ticket-card:has(> [data-failed]) { display: none; }
 .ticket-sub { margin-top: 4px; font-size: 11px; color: var(--faint); }
 .ticket-step { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 3px 4px; border-radius: 6px; font-size: 12px; cursor: pointer; }
 .ticket-step:hover { background: var(--hover); }

@@ -6,6 +6,7 @@
 import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from "node:child_process";
 import { runPromise } from "../effect/runtime";
 import { groupAlive } from "./kill-tree";
+import { MARK_ENV, sweepMark } from "./leftovers";
 
 export interface TerminateResult {
   /** Process ids that were signalled (the leader's group or tree). */
@@ -58,7 +59,9 @@ export function processTreeAdapter(platform: NodeJS.Platform = process.platform)
   return platform === "win32" ? new WindowsTreeAdapter() : new PosixGroupAdapter(platform);
 }
 
-function supervise(child: ChildProcessWithoutNullStreams, platform: string): ManagedProcess {
+function supervise(child: ChildProcessWithoutNullStreams, platform: string, mark?: string): ManagedProcess {
+  // A worker's session ending (finished, cancelled, timed out, crashed): what its commands left goes with it.
+  if (mark) child.once("exit", () => { void sweepMark(mark); });
   const pid = child.pid ?? -1;
   const windows = platform === "win32";
   // Node emits spawn/error on the next tick. This boundary stays synchronous for
@@ -110,7 +113,7 @@ export class PosixGroupAdapter implements ProcessTreeAdapter {
   }
 
   spawn(command: string, args: string[], options: Omit<SpawnOptionsWithoutStdio, "detached" | "stdio">): ManagedProcess {
-    return supervise(spawn(command, args, { ...options, detached: true, stdio: "pipe" }), this.platform);
+    return supervise(spawn(command, args, { ...options, detached: true, stdio: "pipe" }), this.platform, options.env?.[MARK_ENV]);
   }
 }
 

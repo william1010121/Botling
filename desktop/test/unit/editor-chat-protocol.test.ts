@@ -69,6 +69,8 @@ const down = {
   focus: { native: true, messages: [{ botling: "focus" }] },
   jumpTo: { native: true, messages: [{ botling: "jumpTo", botID: botId, messageID: id }] },
   composerQuote: { native: true, messages: [{ botling: "composerQuote", requestID: 1, botID: botId, text: "Quote", focus: true }] },
+  ticketCards: { native: true, messages: [{ botling: "ticketCards", botID: botId, cards: [{ key: "run-1", messageId: id, renderId: "1".repeat(64), rev: "a" }] }] },
+  ticketAsk: { native: true, messages: [{ botling: "ticketAsk", botID: botId, ticket: "T-02", words: "Quote" }] },
   // ChatFrame sends focus recovery directly to the iframe.
   recoverFocus: { native: false, messages: [{ botling: "recoverFocus" }] },
 } satisfies Samples<ShellMessage>;
@@ -143,6 +145,13 @@ it.each([
   { ok: false, uncertain: "yes" },
 ])("rejects invalid composer uncertainty %j", result => {
   fixture("down").check({ botling: "composerResult", requestID: id, ...result }, false);
+});
+
+it("limits the pinned cards the editor takes", () => {
+  const card = { key: "run-1", messageId: id, renderId: "1".repeat(64), rev: "a" };
+  fixture("down").check({ botling: "ticketCards", botID: botId, cards: Array.from({ length: 301 }, () => card) }, false);
+  fixture("down").check({ botling: "ticketCards", botID: botId, cards: [{ ...card, rev: 1 }] }, false);
+  fixture("down").check({ botling: "ticketCards", botID: botId, cards: [{ ...card, key: "k".repeat(201) }] }, false);
 });
 
 it("rejects the removed Workflow commands and the legacy editor workflow packets", () => {

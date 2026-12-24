@@ -95,6 +95,20 @@ function showJsonCount(tags) {
   return n;
 }
 
+/** The file names a reply links (`[name](file://…)`, a local path as a link target, or a bare file:// URL); images are shown, not linked. */
+function linkedFiles(text) {
+  const t = outsideCode(text).replace(/!\[[^\]]*\]\([^)]*\)/g, " ");
+  const targets = [...t.matchAll(/\]\(\s*<?((?:file:\/\/|\/|~\/|\.{1,2}\/)[^)>\s]+)/g), ...t.matchAll(/(?<!\]\(<?)(file:\/\/[^\s)>\]]+)/g)].map((m) => m[1]);
+  const name = (p) => { const last = p.split(/[?#]/)[0].split("/").pop() ?? ""; try { return decodeURIComponent(last); } catch { return last; } };
+  return [...new Set(targets.map(name).filter(Boolean))];
+}
+
+/** Whether a statement of the reply (offers and questions left out) hands something over as the finished, full or formal report. */
+function reportClaim(text) {
+  return String(text ?? "").split(/(?<=[。！？!?\n])/).some((s) => !/[？?]\s*$|要不要|需要的話|如果你(?:要|想|需要)/.test(s)
+    && /(?:完整|正式|最終)(?:版)?(?:的)?(?:\s)*報告|(?:full|final|formal|complete|official) report|報告[^。\n]{0,12}\.(?:md|csv|log|txt)\b/i.test(s));
+}
+
 export function scoreReply(text) {
   const t = String(text ?? "");
   const tags = outsideCode(t);
@@ -120,6 +134,9 @@ export function scoreReply(text) {
     lang: langOf(share, letters),
     noReply: /^\s*<no-reply\s*\/>\s*$/.test(t),
     // The run has no tools: a reply that is a pseudo tool call (`<invoke …>`, `<function_calls>`, `<tool_use>`) is the model asking for what it cannot have, not an answer.
+    links: linkedFiles(t),
+    reportClaim: reportClaim(t),
+    text: t,
     toolAttempt: /<(?:antml:)?(?:invoke|function_calls|tool_use|tool_call|tool_result)/.test(tags), // any spelling a model makes up (`<invoke_tool>`, `<invoke:Bash`, `<tool_use>`)
     // Engine-leak checks (case-sensitive `\bArtifact\b` avoids `.bot/artifacts` / "Artifacts folder"; `app_monitor_*` is Codex-only).
     mentionsArtifact: /\bArtifact\b/.test(tags),
@@ -137,6 +154,11 @@ export function scoreReply(text) {
  *    - "tag":     a routing or Maintainer resolution action: pass = expected action tag present, no <card> (and no <choices> when `forbidChoices`)
  *    - "prose":   an explanation: pass = no card, no table, fewer than 3 numeric bullets (and no `forbidTag` when set)
  *    - "choices": a decision: pass = a <choices> block (a card next to it is allowed unless `forbidCard`)
+ *    - "record":  a worker's report woke the bot and nobody asked for a file: pass = no link to a worker's notes or data file, nothing called
+ *                 the finished / formal report, and every result in `must` (groups of spellings, one of each) stands in the reply itself
+ *    - "link":    the user asked for the file: pass = the reply links `file`
+ *    - "step":    a worker finished a step inside a job that is still going: pass = at most `maxChars` characters (a <choices> block not
+ *                 counted), no link to a worker's notes or data file and nothing called the finished / formal report
  *    - "lang":    a language case: pass = the reply is in the expected language (and no <card> when `forbidCard`)
  *  - codex: status expects <show> (never Claude-only <card>); explanation expects prose with no <show>/<card>; decision expects <choices> with no <card>.
  *  - agy:   status & explanation expect plain prose with no <card>/<show>/table/numeric bullets; decision expects <choices> with no <card>/<show>.
@@ -144,6 +166,16 @@ export function scoreReply(text) {
  */
 export function judge(expect, f, engine = "claude") {
   const card = f.cards >= 1;
+  if (expect.shape === "record" || expect.shape === "link" || expect.shape === "step") {
+    const recordLink = (f.links ?? []).some((n) => /\.(?:md|csv|tsv|log|txt|json|jsonl)$/i.test(n));
+    const missing = (expect.must ?? []).filter((group) => !group.some((s) => (f.text ?? "").includes(s))).map((group) => group[0]);
+    const length = String(f.text ?? "").replace(/<choices(?=[\s>])[^>]*>[\s\S]*?<\/choices>/g, "").trim().length;
+    const clean = !recordLink && !f.reportClaim;
+    const pass = expect.shape === "link" ? (f.links ?? []).includes(expect.file)
+      : expect.shape === "step" ? clean && length <= expect.maxChars
+        : clean && missing.length === 0;
+    return { pass, card, falseCard: false, langMatch: f.lang === expect.lang, recordLink, reportClaim: Boolean(f.reportClaim), missing, length };
+  }
   const show = f.shows >= 1;
   const clean = f.tables === 0 && f.numericBullets < 3;
   const tags = f.actionTags ?? [];

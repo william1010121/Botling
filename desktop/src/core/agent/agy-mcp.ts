@@ -130,6 +130,8 @@ export class AgyMcpBridge {
     private browser?: (name: BotToolName, args: Args) => Promise<unknown>, private routines?: (args: Args) => unknown,
     appToolOptions: AppToolOptions = {}, extraTools: readonly TabMcpTool[] = [], isWorker = false, commandWaitMs?: number,
     private wait?: (args: Args) => Promise<unknown>,
+    /** More environment for its commands: a worker's mark (process/leftovers.ts). */
+    private commandEnv: Record<string, string> = {},
   ) {
     // Already resolved by the caller (agyCommandWaitMs); a bad value keeps the plain wait, and it never exceeds it.
     this.commandWaitMs = typeof commandWaitMs === 'number' && Number.isFinite(commandWaitMs) && commandWaitMs > 0
@@ -385,9 +387,12 @@ export class AgyMcpBridge {
     if(name==='app_handoff' && args.engine!==undefined && !['agy','codex','claude'].includes(String(args.engine)))throw new Error('Cross-engine workers unavailable.');
     return this.delegate(name,args);
   }
-  private command(command:string, full = false):Promise<AgyCommandResult> {
+  private commandEnvironment():Record<string,string> {
     const inherited:Record<string,string>={};for(const key of ['HOME','PATH','USER','TMPDIR','LANG'])if(process.env[key])inherited[key]=process.env[key]!;
-    const env = executableEnvironment(inherited);
+    return {...executableEnvironment(inherited),...this.commandEnv};
+  }
+  private command(command:string, full = false):Promise<AgyCommandResult> {
+    const env = this.commandEnvironment();
     if(process.platform!=='darwin')return Promise.reject(new Error('Verified macOS command containment is required.'));
     this.scratch??=realpathSync(mkdtempSync(join(tmpdir(),'botling-agy-command-')));
     env.TMPDIR=this.scratch;

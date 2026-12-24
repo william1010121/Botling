@@ -11,6 +11,7 @@ Measures whether a bot's system prompt makes a bot answer the way the product wa
 | `score.mjs` | the scorer: a reply's text in, features out (cards, numeric bullets, tables, `<choices>`, language share, length, shape); `judge`, `aggregate` |
 | `run.mjs` | the runner: cases through `claude -p` with no tools, a budget ledger (`mayStart`, fails closed), resumable |
 | `html-stub.mjs` | a stand-in for `html_preview` and `html_render` over MCP stdio (`run.mjs --html-tools`): the variant's own tool descriptions, fixed answers, nothing drawn |
+| `record-cases.json` | invented cases for a worker's finished report that names a notes file (the real turn is in `data/record-real.json`) |
 | `private.mjs` | `DATA_DIR` and `assertPrivate`: refuses to write cases or results anywhere git would pick them up |
 | `data/` | **not in git** (`.gitignore`: `bench/*/data/`): `cases.json`, `cases.review.txt`, runs (`run1/`: `samples.jsonl`, `ledger.json`, `report.md`) |
 
@@ -38,6 +39,17 @@ answered**. The real reply only shows the situation was real (for a status case,
 | language | lang | Chinese after English history (expects Chinese) and English controls (expect English) |
 
 At most N cases of a class per bot. Token-looking strings are redacted.
+
+Hand-written cases add two shapes for a finished worker (`message.kind: "result"`: framed as the variant's `<app_task_result>` with the sentence the app
+puts after it, `before` going ahead of it; `"note"` is the interim note). `record`: nobody asked for a file, so no link to a .md, .csv or log file, nothing
+called the full or formal report, and every result in `must` stands in the reply itself. `link`: the user asked for `file`, so the reply links it.
+A case's `harnessNote` replaces the `--tools-note` line for that case.
+`step`: the worker finished a step inside a job that is still going, so the reply is at most `maxChars` characters (choices not counted), with no such link or claim.
+
+```
+node bench/prompt/run.mjs --cases bench/prompt/record-cases.json --cases bench/prompt/data/record-real.json --tools-note --setting-sources project \
+  --out bench/prompt/data/record --variant main=<main checkout> --variant fix=<this checkout> --model opus --budget 5
+```
 
 ## Running
 

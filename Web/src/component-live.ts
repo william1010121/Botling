@@ -268,8 +268,10 @@ export function commandCard(
   const updatingPin = options.bar === false && hasData && (status === "idle" || status === "running");
   // The last run failed but its result is still there (the core keeps it): the card keeps showing it, as it was.
   const keptAfterFailure = status === "failed" && hasData;
+  // A few lines to read (excerpt.ts): nothing runs there, neither by itself nor by a press.
+  const readOnly = document.body.classList.contains("excerpt");
   // Runs again by itself every so often while on screen (its about.md's Refresh line).
-  if (display.command && typeof display.every === "number" && display.every > 0) {
+  if (!readOnly && display.command && typeof display.every === "number" && display.every > 0) {
     const key = `${messageID}/${index}`;
     card.dataset.every = String(Math.max(1, display.every));
     card.dataset.liveKey = key;
@@ -376,7 +378,8 @@ export function commandCard(
   } else {
     const waiting = document.createElement("div");
     waiting.className = options.bar === false ? "command-waiting pinned" : "command-waiting";
-    waiting.innerHTML = `<span class="spinner" aria-hidden="true"></span><span>${escapeHTML(t("command.runningFirst"))}</span>`;
+    waiting.innerHTML = readOnly && status === "idle" ? `<span>${escapeHTML(t("command.notRunHere"))}</span>`
+      : `<span class="spinner" aria-hidden="true"></span><span>${escapeHTML(t("command.runningFirst"))}</span>`;
     // As tall as the component was when it was last drawn, so its first drawing takes the place without moving what is below.
     const remembered = options.heightKey ? rememberedHeight(options.heightKey) : 0;
     if (remembered > 0) waiting.style.minHeight = `${remembered}px`;
@@ -385,7 +388,7 @@ export function commandCard(
   }
 
   // Drawing the cached pin must still trigger its first refresh. History cards remain lazy.
-  if (status === "idle") {
+  if (status === "idle" && !readOnly) {
     const key = JSON.stringify([messageID, index, shown.folder, shown.command]);
     const first = () => {
       if (requestedRuns.has(key)) return;

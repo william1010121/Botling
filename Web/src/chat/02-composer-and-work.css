@@ -60,7 +60,7 @@ button.primary:disabled { opacity: 0.4; cursor: default; }
   display: inline-flex; align-items: center; gap: 2px; height: var(--control-h); padding: 2px; flex: none;
   border: 1px solid var(--border); border-radius: var(--control-radius);
 }
-.answer-with[hidden], .answer-hint[hidden] { display: none; }
+.answer-with[hidden] { display: none; }
 .answer-chip {
   height: calc(var(--control-h) - 6px); padding: 0 10px; border-radius: 8px; border: none; background: transparent;
   display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap;
@@ -71,8 +71,6 @@ button.primary:disabled { opacity: 0.4; cursor: default; }
 .answer-chip[data-head="claude"].picked::before { background: var(--claude); }
 .answer-chip[data-head="codex"].picked::before { background: var(--codex); }
 .answer-chip[data-head="both"].picked::before { background: linear-gradient(90deg, var(--claude) 50%, var(--codex) 50%); }
-.answer-hint { font-size: 11.5px; color: var(--faint); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-@container composer (max-width: 430px) { .answer-hint { display: none; } }
 /* The dot each head has (Claude warm, Codex blue) */
 .head-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 .head-dot[data-head="claude"] { background: var(--claude); }

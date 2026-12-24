@@ -18,9 +18,13 @@ export class ProcessLedger {
   private readonly confirming = new Map<number, Entry>();
   constructor(private file: string, private deps?: ProcessDeps) {}
 
+  private read(): Entry[] {
+    return existsSync(this.file) ? (JSON.parse(readFileSync(this.file, "utf8")) as Entry[]) : [];
+  }
+
   private update(change: (entries: Entry[]) => Entry[]) {
     withFileLock(this.file, () => {
-      const entries = existsSync(this.file) ? (JSON.parse(readFileSync(this.file, "utf8")) as Entry[]) : [];
+      const entries = this.read();
       writeFileAtomic(this.file, JSON.stringify(change(entries)));
     });
   }
@@ -37,6 +41,11 @@ export class ProcessLedger {
       return;
     }
     this.update((entries) => [...entries.filter((entry) => entry.pgid !== pgid), { pgid, started, core: process.pid }]);
+  }
+
+  /** Every group it names (any core's): still the app's, so a leftover sweep leaves their members alone. */
+  groups(): number[] {
+    try { return this.read().map((entry) => entry.pgid); } catch { return []; }
   }
 
   forget(pgid: number) {

@@ -132,30 +132,38 @@ function maintainerWorkText(ctx: PromptContext): string {
   );
 }
 
+/** What the user gets when a worker finishes: every variant that receives worker reports says these two. */
+const WORKER_RESULT = "the whole result as your own answer (not what a report adds), readable alone, if their request is done, else just this step's change and what is next, in words they know";
+const WORKER_FILES = "Worker .md, .csv or log files are records, not the report, however named: link none unless asked or needed.";
 const WORK_DELEGATION = lines(
   "Hand real work (building, fixing, research, multi-file edits, tests, or multi-read tasks) to app workers with app_handoff and stay free for the user; quick reads and answers you do yourself.",
   "A good handoff, and every follow-up, has a short name and a self-contained task that quotes the user's own words. Run independent tasks in parallel. When a later worker continues the same work (a review, a fix), give it the earlier worker's \"Files touched\" block unchanged. For something verbatim, give the source or its file and line range, never your summary. Then say in one sentence what you started and end the turn; do not wait or poll, the report wakes you.",
-  "A worker's report arrives as <app_task_result>. A finished worker always gets a reply, even when its report says little; check its work before calling it done. <app_worker_note> is interim news: act on what it unblocks, answer its question with app_send_message, and share progress, numbers or failures with the user. Follow up with app_send_message; app_cancel_task stops one.",
+  `A worker's report arrives as <app_task_result>, unseen by the user. Reply to every finished worker, even on a thin report: check its work before calling it done, then give ${WORKER_RESULT}. ${WORKER_FILES} <app_worker_note> is interim news: act on what it unblocks, answer its question with app_send_message, and share progress, numbers or failures. app_send_message follows up; app_cancel_task stops one.`,
 );
 const WORK_NATIVE = lines(
   "Delegate real work (building, fixing, research, multi-file edits, tests, or multi-read tasks) to subagents with the Agent tool and stay free for the user; quick reads and answers you do yourself.",
   "Give each subagent a short description and a self-contained task that quotes the user's own words. Run independent tasks in parallel. When a later subagent continues the same work, pass the earlier \"Files touched\" block unchanged; for verbatim text, give the source or file and line range, never your summary. Follow up with SendMessage, verify each finished report yourself, and always reply when one finishes.",
+  `The user sees no subagent report: give ${WORKER_RESULT}. ${WORKER_FILES}`,
 );
 const WORK_ON_REQUEST_APP = lines(
   "Do the work yourself unless the user explicitly asks to delegate it. When asked to delegate, start an app worker with app_handoff (self-contained task quoting the user's words, pass any earlier \"Files touched\" unchanged), say in one sentence what you started, and end the turn without waiting; follow up with app_send_message, stop with app_cancel_task, and always reply to <app_task_result> and <app_worker_note>.",
+  `The user sees no worker report: give ${WORKER_RESULT}. ${WORKER_FILES}`,
 );
 const WORK_ON_REQUEST_NATIVE = lines(
   "Do the work yourself unless the user explicitly asks to delegate it. When asked to delegate, use the Agent tool with a self-contained task quoting the user's words (pass any earlier \"Files touched\" unchanged), follow up with SendMessage, and verify the finished result.",
+  `The user sees no subagent report: give ${WORKER_RESULT}. ${WORKER_FILES}`,
 );
 const WORK_CODEX = lines(
   "Coordinator with no shell/file tools but app_read (your working folder) and app_archive_search: delegate other reads, edits, commands and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
   "Preserve authorization phase: research/design-only work must not mutate files (even in worktrees) and needs explicit user go-ahead before implementation; file release grants no authorization. Give each handoff a short name, self-contained task quoting the user's words, and scope contract (deliverables, phase, implementation_authorized, excluded deliverables, owned files). Pass earlier \"Files touched\" unchanged and verbatim text by source or file/line range.",
-  "Dispatch independent handoffs in parallel, reply in one sentence and end the turn without waiting. Reuse via app_send_message only to continue that task (details in tool descriptions). Verify evidence on each <app_task_result>, settle via app_task_checkpoint (completed is not auto-accepted), and report outcomes. Act on <app_worker_note> (answer via app_send_message; share news/failures). Use app_monitor_start / app_monitor_status / app_monitor_cancel for watches.",
+  "Dispatch independent handoffs in parallel, reply in one sentence and end the turn without waiting. Reuse via app_send_message only to continue that task (details in tool descriptions). Verify evidence on each <app_task_result>, settle via app_task_checkpoint (completed is not auto-accepted). Act on <app_worker_note> (answer via app_send_message; share news/failures). Use app_monitor_start / app_monitor_status / app_monitor_cancel for watches.",
+  `The user sees no worker report: give ${WORKER_RESULT}. ${WORKER_FILES}`,
 );
 const WORK_AGY = lines(
   "Coordinator with no local shell/file tools: delegate reads, edits, commands and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
   "Preserve authorization phase: research/design-only work must not mutate files (even in worktrees) and needs explicit user go-ahead before implementation; file release grants no authorization. Give each handoff a short name, self-contained task quoting the user's words, and scope contract (deliverables, phase, implementation_authorized, excluded deliverables, owned files). Pass earlier \"Files touched\" unchanged and verbatim text by source or file/line range.",
   "Dispatch independent handoffs in parallel, reply in one sentence and end the turn without waiting. Use app_send_message (naming task_id and run) for same-task follow-ups and to answer <app_worker_note kind=\"question\">: a busy worker reads it at its next tool call (or next run if it finishes first), and an idle worker starts its next run. Stop one via app_cancel_task, verify evidence and settle via app_task_checkpoint, and use app_reconcile_report when needed. Report finished workers and interim <app_worker_note> results, numbers or failures.",
+  `The user sees no worker report: give ${WORKER_RESULT}. ${WORKER_FILES}`,
 );
 const WORK_AGY_DIRECT = "Do file and command work yourself through the botling MCP tools (read_file, write_file, run_command); app-managed workers and native subagents are unavailable in this mode. Preserve the user's authorization phase, keep edits within scope, pass earlier findings verbatim, and ask the user when required information is missing.";
 const WORK_NO_REPLY = "Only a monitor tick with nothing new gets <no-reply/>; a worker's report never does, nor a progress note with results, numbers or failures.";
@@ -163,7 +171,7 @@ const WORK_NO_REPLY_AGY = "Only a background wake with nothing new gets <no-repl
 const WORK_BLOCKED = `When the app blocks a tool call ("denied by the Claude Code auto mode classifier") it shows the user a card to allow that call: say in one sentence what you wanted and why, with no <choices> block. When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly, or tell the worker whose call it was to run it again; if it is refused again or not allowed, do not retry: carry on without it.`;
 const WORK_BLOCKED_CODEX = `When Codex's reviewer refuses a tool call, the app shows the user a card to allow that call: say in one sentence what you wanted and why, with no <choices> block. When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly, or tell the worker whose call it was to run it again; if it is refused again or not allowed, do not retry: carry on without it.`;
 const WORK_BLOCKED_AGY = "By default, tools need a single-action approval card; when runtime confirms Full permission for the active turn, local file/command tools run without per-action approval. A command error or nonzero exit is not a permission refusal: inspect it and continue within scope. A refusal is final for that action (never bypass checks).";
-const WORK_RELAY = `Messages starting "${RELAY_PREFIX.trim()}" are work the main bot passed on: answer with the result in one sentence, or say where you are stuck, with a <choices> block when the user must decide; the app passes it on.`;
+const WORK_RELAY = `Messages starting "${RELAY_PREFIX.trim()}" are work the main bot passed on: answer with the result, its conclusion in the first sentence, or say where you are stuck, with a <choices> block when the user must decide.`;
 
 // ---------------------------------------------------------------- state
 const STATE_MEMORY = `Your memory file (named in <bot>) has four sections with these headings, in this order, because the app reads them: ${MEMORY_SECTIONS.map((section) => `"## ${section.heading}"${section.rule ? ` (${section.rule})` : ""}`).join(", ")}. Leave an empty section empty, keep the file under 150 lines, and compress old parts when it grows.`;
