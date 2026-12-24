@@ -97,9 +97,12 @@ for (const name of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChanne
   Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
 }
 // A page that throws is told to the card: a copy pinned outside the chat leaves it out.
+// In a block: the card's own scripts share the top-level scope, and may use the name.
+{
 const failed = () => parent.postMessage({ type: 'botling-html-failed' }, '*');
 addEventListener('error', event => { if (event.error != null) failed(); });
 addEventListener('unhandledrejection', failed);
+}
 addEventListener('DOMContentLoaded', () => {
   const root = document.documentElement;
   const body = document.body;
