@@ -80,7 +80,7 @@ it("a tab remembered for a bot shows when its chat opens", async () => {
 it("a main bot whose last tab was Whiteboard opens on Chat, with that tab gone from the header", async () => {
   const key = "botling.whiteboard/botling.whiteboard";
   localStorage.setItem("botling.mainWhiteboard", "1");
-  const settings = { ...settingsView({}), mainTabs: { [MAIN]: key }, tabLayouts: { [MAIN]: { defaultTab: key, shown: [key], hidden: [], labels: { [key]: "Board" } } } };
+  const settings = { ...settingsView({}), mainTabs: { [MAIN]: key }, tabLayouts: { [MAIN]: { defaultTab: key, order: [key], shown: [key], hidden: [], labels: { [key]: "Board" } } } };
   const { host, buttons } = await render(MAIN, { plugins: { ...plugins, mainTabs: [] }, settings });
   expect(buttons()).toEqual(["Chat", "Storage"]);
   expect(host.querySelector(".board-switch button")?.getAttribute("aria-pressed")).toBe("true");
