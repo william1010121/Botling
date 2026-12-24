@@ -147,6 +147,11 @@ export class TicketPanel {
 
   /** The one ticket that attachment is pinned to now: its copy in the chat opens steps like the pane's does. */
   private pinnedTo(messageId: string, renderId: string): string | undefined {
+    // The floating report's replies have no ticket mode: they are told of their own ticket's chart alone.
+    if (this.state?.excerpt) {
+      const chart = this.state.excerptChart;
+      return chart?.messageId === messageId && chart.renderId === renderId ? chart.ticket : undefined;
+    }
     if (this.state?.ticketMode !== true || this.state.subagent) return undefined;
     const found = (this.state.tickets?.items ?? []).filter(item => {
       const card = this.cards.get(item.id);

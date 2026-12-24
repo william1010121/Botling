@@ -134,6 +134,33 @@ it("opens nothing from the reply's copy with ticket mode off or in a subagent's 
   }
 });
 
+it("opens steps in the floating report's replies from its ticket's chart alone, with no pane there", async () => {
+  const panel = new TicketPanel(box);
+  const excerpt = { ...state, ticketMode: false, tickets: undefined, excerpt: true, excerptChart: { ticket: "T-02", messageId: "reply", renderId: card.renderId } };
+  panel.update(excerpt as ChatState, document.createElement("div"));
+  const copy = async (messageId: string, id: string) => {
+    const made = htmlRenderCard("B", messageId, { id, title: "c" });
+    document.body.append(made);
+    await settle();
+    post.mockClear();
+    say(made.querySelector("iframe")!, { ccb: "open-step", step: "T-04" });
+    return post.mock.calls.map(call => call[0]);
+  };
+  expect(await copy("reply", card.renderId)).toEqual([{ type: "openTicketStep", ticket: "T-02", step: "T-04" }]);
+  expect(await copy("reply", "2".repeat(64))).toEqual([]);
+  expect(await copy("later", card.renderId)).toEqual([]);
+  expect(document.querySelector<HTMLElement>(".ticket-panel")!.hidden).toBe(true);
+});
+
+it("tells an excerpt of its ticket's chart only, and of none pinned on two tickets", async () => {
+  const { excerptChart } = await import("../../src/renderer/chat-frame/excerpt-state");
+  const view = { ...state.tickets!, items: [ticket, { ...ticket, id: "T-05" }] } as never;
+  const found = { ticket: "T-02", messageId: "reply", renderId: card.renderId };
+  expect(excerptChart([card, { ...card, key: "run-1" }], view, "T-02")).toEqual(found);
+  expect(excerptChart([card], view, "T-05")).toBeUndefined();
+  expect(excerptChart([card, { ...card, key: "T-05" }], view, "T-02")).toBeUndefined();
+});
+
 it("passes a page's call on from the card only while the press in it is fresh", () => {
   const { template } = HTML_RENDER_INFO;
   const script = template.slice(template.indexOf("<script>") + 8, template.lastIndexOf("</script>"));

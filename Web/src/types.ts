@@ -374,6 +374,8 @@ export interface RunningMatterView { matter: string; title: string; rows: Runnin
 export interface ChatState {
   /** A few lines shown to read (the floating report's replies): no input box, each reply with a way to it in the chat. */
   excerpt?: boolean;
+  /** With `excerpt`: the chart pinned to the window's ticket; its copy in these lines may ask for that ticket's steps. */
+  excerptChart?: { ticket: string; messageId: string; renderId: string };
   ticketMode?: boolean;
   tickets?: { items: TicketItemView[]; target: string | null; picked: boolean; running?: RunningMatterView[] };
   graphicMode?: boolean;

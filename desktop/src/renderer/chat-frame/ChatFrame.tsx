@@ -6,7 +6,7 @@ import { chatAnswerCommand, deliverCardAnswer, sendChatAnswer, typedWords } from
 import { composerBarMessage } from "../ComposerBar";
 import { inputTrace } from "../input-trace";
 import { ReportViewer } from "../ReportViewer";
-import { excerptState } from "./excerpt-state";
+import { excerptChart, excerptState } from "./excerpt-state";
 import { TicketReport } from "../TicketReport";
 import { stepMessages, ticketSteps, type TicketStep } from "../ticket-report";
 import { setReportOpener } from "../report-opener";
@@ -46,7 +46,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
   /** An additional chat in the shell uses its own iframe and leaves focus where it is. */
   passive?: boolean;
   /** Only these lines of the shown chat, to read (a ticket step's replies in the floating report); with `passive`. */
-  excerpt?: { messages: MessageView[]; onJump(id: string): void; onHeight(height: number): void; onReport(url: string): void };
+  excerpt?: { ticket: string; messages: MessageView[]; onStep(step: string): void; onJump(id: string): void; onHeight(height: number): void; onReport(url: string): void };
   /** The bot's newest line, for the report preview's strip (FloatingChat). */
   stripLine?: string;
   /** The bot whose strip the report preview offers (ReportViewer): only while its native chat can show there, i.e. the
@@ -103,6 +103,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
 
   const excerptRef = useRef(excerpt);
   excerptRef.current = excerpt;
+  const chartRef = useRef<ReturnType<typeof excerptChart>>(undefined);
 
   const channel = useMemo(() => new ChatStateChannel(() => {
     const target = frame.current?.contentWindow;
@@ -127,7 +128,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       // The chat's menus are what the kernel slots of `botling.chat` hold (chat-slot.ts).
       plugins: chatPlugins(current.plugins),
     });
-    if (only) state = excerptState(state, only.messages);
+    if (only) state = excerptState(state, only.messages, chartRef.current);
     // Back in a project bot from its child chat: "New while you were in Release" over what came meanwhile.
     if (!current.subagent && !only) {
       state.messages = withNewSince(state.messages, newSinceMark(leaveMarks.current[bot.id], state.messages), (id, text) => ({
@@ -143,6 +144,18 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
   const slots = useChatSlotsVersion();
   useEffect(() => { channel.update(view.chat?.botId, store.chatTrace); }, [channel, store, view, replying, askAbout, slots, excerpt?.messages]);
   useEffect(() => channel.reset, [channel]);
+  // An excerpt asks once which chart is pinned to its ticket (a quiet read), so that chart's nodes work there too.
+  const excerptTicket = excerpt?.ticket, excerptBot = excerptTicket ? view.chat?.botId : undefined;
+  useEffect(() => {
+    if (!excerptTicket || !excerptBot) return;
+    let live = true;
+    void client.request({ type: "tickets.pane", botId: excerptBot, do: "watch" }).then(result => {
+      if (!live) return;
+      chartRef.current = excerptChart(result.cards ?? [], store.getChatView().bots.find(candidate => candidate.id === excerptBot)?.tickets, excerptTicket);
+      channel.update(excerptBot, store.chatTrace);
+    }).catch(() => {});
+    return () => { live = false; chartRef.current = undefined; };
+  }, [client, store, channel, excerptTicket, excerptBot]);
 
   // Plugins' web parts, asked for again whenever the library changes (only what changed reloads in the page).
   const plugins = useSyncExternalStore(store.subscribe, () => store.getView().plugins);
@@ -547,7 +560,11 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "openTicketStep": {
           if (!chat || message.linkSource !== "user" || typeof action.ticket !== "string" || typeof action.step !== "string") return;
           const tickets = store.getChatView().bots.find(candidate => candidate.id === chat.botId)?.tickets;
-          if (ticketSteps(tickets, action.ticket).some(step => step.id === action.step)) setTicketStep({ botId: chat.botId, ticket: action.ticket, step: action.step });
+          if (!ticketSteps(tickets, action.ticket).some(step => step.id === action.step)) return;
+          // From a reply shown in the floating window: its ticket's chart switches that window, and no second one opens.
+          const only = excerptRef.current;
+          if (!only) setTicketStep({ botId: chat.botId, ticket: action.ticket, step: action.step });
+          else if (action.ticket === only.ticket) only.onStep(action.step);
           return;
         }
         // A local file's link or picture dragged out of the chat: main checks it is this chat's file and starts an OS file drag.
@@ -785,7 +802,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       read={replies => stepMessages(replies, store.getChatView().chat?.messages ?? [], !!store.getChatView().chat?.history?.hasMore,
         (before, until) => client.request({ type: "chat.history", botId, before, until }))}
       draw={(messages, onHeight) => <ChatFrame passive client={client} store={store} onError={onError} onSent={onSent} onAsk={onAsk}
-        excerpt={{ messages, onHeight, onJump: messageID => inChat({ botling: "jumpTo", botID: botId, messageID }, false),
+        excerpt={{ ticket, messages, onHeight, onStep: next => setTicketStep({ botId, ticket, step: next }), onJump: messageID => inChat({ botling: "jumpTo", botID: botId, messageID }, false),
           onReport: url => { setTicketStep(null); setReport({ botId, url }); } }} />} />;
   }
   if (editor()) return <>{viewer}{floating}<div id="chat-frame" ref={placeholder} aria-label="Chat" style={{ position: "relative", overflow: "hidden" }}>

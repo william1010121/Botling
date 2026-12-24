@@ -39,6 +39,8 @@ const tickets = {
       { id: "T-03", title: "B-1", conclusion: "Direction is off.", replies: ["r1", "r2"], report: "file:///p/T-03/report.md" },
       { id: "T-04", title: "Confidence weights", conclusion: "Worse on all five.", replies: ["r3"], report: null },
     ],
+  }, {
+    id: "T-05", title: "Another", state: "open", parent: null, conclusion: null, replies: [], open: [], report: null, parts: [],
   }],
 };
 const bot = { id: "project", name: "Project", role: "manager", avatar: "square", folder: "/work", phase: "awake", working: false,
@@ -83,6 +85,8 @@ async function mount(failure?: string) {
     post(envelope) {
       const { id, cmd } = RequestEnvelope.parse(envelope);
       let result: unknown = { specs: [] };
+      // What the pane's watch answers: one chart pinned to T-02.
+      if (cmd.type === "tickets.pane") result = { needsApproval: null, cards: [{ key: "T-02", messageId: "r3", renderId: "1".repeat(64), rev: "a" }] };
       if (cmd.type === "chat.history") {
         history.push({ before: cmd.before, until: cmd.until });
         result = { messages: older, hasMore: false, older: 0 };
@@ -192,6 +196,27 @@ describe("the floating small report", () => {
     vi.useRealTimers();
     expect(view.dialog()).toBeNull();
     expect(view.down.filter(message => message.botling === "jumpTo").at(-1)).toEqual({ botling: "jumpTo", botID: bot.id, messageID: "r3" });
+  });
+
+  it("switches its own step from the chart in a reply it shows, on the user's press and for its ticket only", async () => {
+    const view = await mount();
+    await view.open("T-04");
+    const chat = await view.excerpt();
+    expect(chat.state()!.excerptChart).toEqual({ ticket: "T-02", messageId: "r3", renderId: "1".repeat(64) });
+    // Still an excerpt to read: nothing of ticket mode but that.
+    expect([chat.state()!.ticketMode, chat.state()!.tickets]).toEqual([false, undefined]);
+    const ask = (step: string, linkSource = "user", ticket = "T-02") => chat.say({ botling: "action", linkSource, action: { type: "openTicketStep", ticket, step } });
+    const count = () => view.dialog()!.querySelector(".ticket-report-count")!.textContent;
+    expect(count()).toBe("2／3");
+    await ask("T-03", "component");
+    await ask("T-05", "user", "T-05");
+    await ask("T-99");
+    expect(count()).toBe("2／3");
+    expect(view.dialog()!.querySelector(".ticket-report-tag")!.textContent).toBe("T-02 · T-04");
+    await ask("T-03");
+    expect(document.querySelectorAll("dialog.ticket-report")).toHaveLength(1);
+    expect(view.dialog()!.querySelector(".ticket-report-tag")!.textContent).toBe("T-02 · T-03");
+    expect(count()).toBe("1／3");
   });
 
   it("switches a step with a report to its replies and back, reading what the chat does not hold", async () => {
