@@ -283,6 +283,8 @@
 .settings-panel-head { gap: 4px; }
 .panel-settings { display: flex; flex-direction: column; }
 .panel-settings .settings-group:first-child { margin-top: 0; }
+/* Around controls drawn from kept content (`Kept`, last-answer.ts): the wrapper draws nothing. */
+.kept-view { display: contents; }
 .panel-settings .settings-row { flex-wrap: wrap; gap: 6px 16px; }
 .panel-settings .settings-control { flex-wrap: wrap; max-width: 100%; }
 .panel-settings .bot-worker-model .settings-control { display: grid; min-width: 0; gap: 4px; }

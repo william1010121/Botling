@@ -24,6 +24,7 @@ import { resolveSection, settingsNav, type SettingsSection } from "./settings-pa
 import { useCoreSettings } from "./settings-slot";
 import { usePluginSettings } from "./settings-feed";
 import { ModelsWorkers } from "./ModelsWorkers";
+import { useLastAnswer } from "./last-answer";
 import { ChatSummaries, type CodexModelOption } from "./chat-summaries";
 export { BotSettings } from "./BotPanelSettings";
 export type { SettingsSection } from "./settings-pages";
@@ -33,16 +34,12 @@ const LANGUAGES: { id: SettingsView["language"]; label: string }[] = [
 ];
 const STALL = [5, 10, 15, 30, 60, 0];
 
-/** The models the local Codex lists (`codex.models`, asked of `codex app-server` once per run); empty until it answers. */
+const isCodexModels = (value: unknown): value is { models: CodexModelOption[] } => Array.isArray((value as { models?: unknown } | null)?.models);
+
+/** The models the local Codex lists (`codex.models`, asked of `codex app-server` once per run): the last list at once, empty before the first answer. */
 function useCodexModels(client: Client, wanted = true) {
-  const [models, setModels] = useState<CodexModelOption[]>([]);
-  useEffect(() => {
-    if (!wanted) return;
-    let live = true;
-    void client.request({ type: "codex.models" }).then((result) => { if (live) setModels(Array.isArray(result?.models) ? result.models : []); }, () => { if (live) setModels([]); });
-    return () => { live = false; };
-  }, [client, wanted]);
-  return models;
+  const answer = useLastAnswer(client, "codex.models", () => client.request({ type: "codex.models" }), isCodexModels, { enabled: wanted });
+  return useMemo(() => answer.view?.models ?? [], [answer.view]);
 }
 
 export function SettingsSheet({ client, settings, bot, bots = [], plugins, initialSection = "general", onClose, onOpenBot }: { client: Client; settings: SettingsView | null; bot: BotView | null; bots?: BotView[]; plugins: PluginsView | null; initialSection?: SettingsSection; onClose: () => void; onOpenBot?: (botId: string) => void }) {

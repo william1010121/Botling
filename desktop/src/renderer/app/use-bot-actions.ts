@@ -81,10 +81,7 @@ export function useSubagentActions({ client, store, fail, setError, setAgentMenu
     // A sub bot is a bot of its own: its chat opens, with the input box (a subagent's view is read-only).
     const target = rowTarget(row);
     if (target.kind === "bot") { void store.select(target.botId); return; }
-    const show = () => client.request({ type: "subagent.view", botId, subagentId: row.id })
-      .then((result) => { if (store.getView().chat?.botId === botId) store.watch(result.subagent); }, fail);
-    if (store.getView().chat?.botId === botId) void show();
-    else void store.select(botId).then(show);
+    void store.openWorker(botId, row.id, () => client.request({ type: "subagent.view", botId, subagentId: row.id })).catch(fail);
   }, [client, store, fail]);
   const settleSubagent = useCallback((botId: string, row: SubagentRowView, settled: boolean) => {
     void client.request({ type: "subagent.settle", botId, subagentId: row.id, settled }).catch(fail);
