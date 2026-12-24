@@ -437,6 +437,15 @@ describe("pins and their tickets", () => {
     expect(await shown()).toEqual([]);
   });
 
+  it("show the target's own card though the merged one was pinned later", async () => {
+    const { app, change, pin, shown } = await board(2);
+    const a = app.chart("a"), b = app.chart("b");
+    await pin("T-01", a);
+    await pin("T-02", b);
+    await change({ op: "merge", from: ["T-02"], into: "T-01" });
+    expect(await shown()).toEqual([["T-01", a]]);
+  });
+
   it("are not written by a read-only bot", async () => {
     const { app, pin, shown } = await board(1);
     (app.host as { readOnly: boolean }).readOnly = true;
