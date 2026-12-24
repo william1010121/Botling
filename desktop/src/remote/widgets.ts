@@ -38,8 +38,8 @@ export type PinOutcome = { ok: true; result: unknown } | { ok: false; code: "una
 /** What the widgets need of botlingd. */
 export interface WidgetDaemon {
   state(): "live" | "connecting" | "offline";
-  /** The bot's chat: `board` is botling.board's `chat.pluginData`. Followed, so changes are noticed. */
-  chat(botId: string): Promise<{ board?: unknown }>;
+  /** The bot's chat: `board` is botling.board's `chat.pluginData`. Followed, so changes are noticed. `now`: read now. */
+  chat(botId: string, now?: boolean): Promise<{ board?: unknown }>;
   /** A component's template, from the library as `bots()` last read it; null: there is none. */
   component(name: string): string | null;
   /** The sizes its about.md hints at, by which the computer picks the one an opened pin is drawn at. */
