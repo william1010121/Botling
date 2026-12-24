@@ -67,7 +67,9 @@ describe("the mark reaches a worker's commands", () => {
     const folder = tempDir("leftover-bridge");
     mkdirSync(join(folder, "profile"));
     const bridge = new AgyMcpBridge(folder, join(folder, "profile"), undefined, undefined, undefined, () => false, undefined, [], undefined, undefined, undefined, {}, [], true, undefined, undefined, { [MARK_ENV]: "t.w1" });
-    expect(JSON.stringify(await (bridge as any).command(`printf 'mark=%s' "$${MARK_ENV}"`, true))).toContain("mark=t.w1");
+    expect((bridge as any).commandEnvironment()[MARK_ENV]).toBe("t.w1");
+    // A command itself runs on macOS only.
+    if (process.platform === "darwin") expect(JSON.stringify(await (bridge as any).command(`printf 'mark=%s' "$${MARK_ENV}"`, true))).toContain("mark=t.w1");
   });
 });
 
