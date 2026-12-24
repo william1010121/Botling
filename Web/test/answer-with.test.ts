@@ -199,20 +199,20 @@ describe("Answer with inside the input box", () => {
     replyingTo: null, pendingFiles: [], components: {}, answerWith,
   } as ChatState);
 
-  it("sits in the toolbar under the text: +, the graphic-reply switch, the segmented heads, the keys, then the ⚙ session button and send", () => {
+  it("sits in the toolbar under the text: +, the graphic-reply switch, the segmented heads, then the ⚙ session button and send", () => {
     document.body.innerHTML = "";
     const composer = new Composer(document.body);
     composer.update(state(answer));
     const tools = document.querySelector(".composer > .composer-tools")!;
-    expect([...tools.children].map((child) => child.className)).toEqual(["plus", "graphic-group", "graphic-mode ticket-mode", "ticket-target", "ic-icon-btn ticket-icon ticket-clear", "answer-with", "answer-hint", "composer-gap", "session-open", "send"]);
+    expect([...tools.children].map((child) => child.className)).toEqual(["plus", "graphic-group", "graphic-mode ticket-mode", "ticket-target", "ic-icon-btn ticket-icon ticket-clear", "answer-with", "composer-gap", "session-open", "send"]);
     expect(tools.querySelector(".answer-with")?.getAttribute("aria-label")).toBe("Answer with");
-    expect(tools.querySelector(".answer-hint")?.textContent).toBe("⌥1 ⌥2 ⌥3 · or type @codex");
+    // The shortcuts are told by each button's tooltip, not by words in the row.
+    expect([...tools.querySelectorAll<HTMLElement>(".answer-chip")].map((chip) => chip.title.split(" · ")[1])).toEqual(["⌥1", "⌥2", "⌥3"]);
     expect(document.querySelector(".composer > .composer-row .editor")).not.toBeNull();
     // Nothing outside the box any more.
     expect(document.body.children).toHaveLength(1);
     composer.update(state(null));
     expect(tools.querySelector<HTMLElement>(".answer-with")!.hidden).toBe(true);
-    expect(tools.querySelector<HTMLElement>(".answer-hint")!.hidden).toBe(true);
     composer.view.destroy();
   });
 });

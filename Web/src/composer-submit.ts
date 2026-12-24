@@ -61,7 +61,6 @@ export class ComposerSubmit {
   private get chipRow(): HTMLElement { return this.host["chipRow"]; }
   private get chipPreview(): HTMLElement { return this.host["chipPreview"]; }
   private get answerRow(): HTMLElement { return this.host["answerRow"]; }
-  private get answerHint(): HTMLElement { return this.host["answerHint"]; }
   private get submissionStatus(): HTMLElement { return this.host["submissionStatus"]; }
   private get sendButton(): HTMLButtonElement { return this.host["sendButton"]; }
   private get mentions(): Mention[] { return this.host["mentions"]; }
@@ -344,7 +343,6 @@ export class ComposerSubmit {
   private drawAnswer(): void {
     const answer = this.answer;
     this.answerRow.hidden = !answer;
-    this.answerHint.hidden = !answer || answer.options.length < 2;
     this.answerRow.innerHTML = "";
     this.root.classList.toggle("answering", !!answer);
     if (!answer) return;
@@ -371,8 +369,6 @@ export class ComposerSubmit {
         segment.append(chip, menu); this.answerRow.append(segment);
       } else this.answerRow.append(chip);
     });
-    if (answer.options.length < 2) { this.answerHint.textContent = ""; return; }
-    this.answerHint.textContent = t("composer.answerHint", { keys: answer.options.map((_, index) => `⌥${index + 1}`).join(" ") });
   }
 
   private pickAnswer(id: string): void {

@@ -6,13 +6,14 @@ import { buildNear, detailReply, keepFrames, releaseFrames } from "./components"
 import { parkCards, restoreCards } from "./card-park";
 import { startTaskTicks, taskOutput } from "./tasks";
 import { Composer, sendFile } from "./composer";
+import { showExcerpt } from "./excerpt";
 import { extensions, jumpTo, messageElement, refreshRetryNote, replyTools, refreshThinkNote, typingElement, updateTypingElement } from "./messages";
 import { fillSubagentBar, subagentLiveElement, subagentMessageElement } from "./subagent";
 import { showMainSpeed } from "./subagent-speed";
 import { handleMediaClicks } from "./lightbox";
 import { installLinkMenu, setLinkMenu } from "./link-menu";
 import { PluginHost, type PluginSpec } from "./plugins";
-import type { ChatState, Draft, MessageView, StatePatch } from "./types";
+import type { ChatState, Draft, MessageView, StatePatch, PaneCardView } from "./types";
 import { applyPatch } from "./patch";
 import { escapeHTML } from "./util";
 import { installImeGuard } from "./ime";
@@ -224,6 +225,7 @@ class Chat {
     }
     // The chat style (the board's look is CSS under body.chat-board; its byline and turn classes are drawn below).
     this.board = applyChatStyle(document.body, state.chatStyle);
+    document.body.classList.toggle("excerpt", !!state.excerpt);
     const subagentID = state.subagent?.id ?? null;
     const switched = state.botID !== this.botID || subagentID !== this.subagentID;
     let animateArrivals = !switched && !redrawing;
@@ -461,6 +463,7 @@ class Chat {
     this.plugins.chatState(state);
     this.composer.update(state);
     this.ticketPanel.update(state, this.list);
+    if (state.excerpt) showExcerpt(this.list, this.scroller);
     // Live activity belongs at the latest end, not after an older window.
     for (const row of this.typing.values()) row.style.display = this.historyLatest.hidden ? "" : "none";
     if (this.workerWaiting) this.workerWaiting.style.display = this.historyLatest.hidden ? "" : "none";
@@ -481,6 +484,7 @@ class Chat {
         this.readingAnchor = { element: kept, top: place!.top };
       }
     }
+    if (state.excerpt) this.stuck = false;
     if (this.stuck) this.scrollToBottom();
     // The component frames now in view (or near it) are built; the rest once scrolled to.
     buildNear();
@@ -628,12 +632,18 @@ class Chat {
     this.composer.focus();
   }
 
+  ticketCards(botID: string, cards: PaneCardView[]): void { this.ticketPanel.setCards(botID, cards); }
+
   setDrafts(drafts: Record<string, Draft>): void {
     this.composer.setDrafts(drafts);
   }
 
   draftToKeep(): Draft {
     return this.composer.draftToKeep();
+  }
+
+  ticketAsk(botID: string, ticket: string, words: string): void {
+    if (this.last?.botID === botID && !this.last.subagent) this.ticketPanel.ask(ticket, words);
   }
 
   quote(botID: string, text: string, focus: boolean): boolean {
@@ -767,6 +777,8 @@ declare global {
       draftToKeep(): Draft;
       /** A block quoted into chat `botID`'s input box (after its draft, the caret at the end); false: nothing written. */
       quote(botID: string, text: string, focus: boolean): boolean;
+      /** The floating report's "bring into chat": `words` into chat `botID`'s input box, the next message on `ticket`. */
+      ticketAsk(botID: string, ticket: string, words: string): void;
       /** Goes to line `id` of chat `botID` once that chat shows (a plugin's botling.openChat(botId, messageId)). */
       jumpTo(botID: string, id: string): void;
       answerWithSaved(ack: { botID: string; requestID: number; chosen: string }): void;
@@ -782,6 +794,7 @@ declare global {
       approvalReply(requestId: number, allowed: boolean): void;
       pluginEvent(plugin: string, event: string, data: unknown): void;
       detailReply(requestID: number, ok: boolean, value: string): void;
+      ticketCards(botID: string, cards: PaneCardView[]): void;
       taskOutput(messageID: string, taskID: string, text: string, failed?: boolean): void;
       focus(): void;
       /** Whether the app's window is shown (not minimized, hidden or fully covered). */
@@ -830,6 +843,7 @@ window.ccb = {
   setDrafts: (drafts) => chat.setDrafts(drafts),
   draftToKeep: () => chat.draftToKeep(),
   quote: (botID, text, focus) => chat.quote(botID, text, focus),
+  ticketAsk: (botID, ticket, words) => chat.ticketAsk(botID, ticket, words),
   jumpTo: (botID, id) => chat.jumpTo(botID, id),
   answerWithSaved: (ack) => chat.answerWithSaved(ack),
   answerFailed: (ack) => chat.answerFailed(ack),
@@ -844,6 +858,7 @@ window.ccb = {
   approvalReply: (requestId, allowed) => chat.plugins.approvalReply(requestId, allowed),
   pluginEvent: (plugin, event, data) => chat.plugins.pluginEvent(plugin, event, data),
   detailReply: (requestID, ok, value) => detailReply(requestID, ok, value),
+  ticketCards: (botID, cards) => chat.ticketCards(botID, cards),
   taskOutput: (messageID, taskID, text, failed) => taskOutput(messageID, taskID, text, failed),
   showPanel: (key) => showPanel(key),
   focus: () => chat.focus(),

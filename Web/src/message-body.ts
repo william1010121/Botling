@@ -86,7 +86,7 @@ export function botBody(message: MessageView, components: Record<string, Compone
     text.innerHTML = renderMarkdown(piece, message.id);
     enhanceMarkdownCards(text, message.streaming === true && to === message.text.length);
     // A long bot reply folds behind an expand control (long-reply.ts); one with a chart card in it is read whole.
-    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`, !!message.htmlRenders?.length || overlays.length > 0 || text.querySelector(".md-plot-card") !== null) : text);
+    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`, !!message.htmlRenders?.length || document.body.classList.contains("excerpt") || overlays.length > 0 || text.querySelector(".md-plot-card") !== null) : text);
   };
   // A component in it spans the reply edge to edge, and the reply the whole message column: the
   // bubble is its frame, as a tile is on the Board (a plugin's own component keeps its place).

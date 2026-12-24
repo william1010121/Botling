@@ -2,20 +2,23 @@
 // shows. The tickets themselves are the project's (plugin-sdk/tickets), shared with the 研究工單 tab; what is running
 // (在跑) is running.ts.
 import { join } from "node:path";
+import { z } from "zod";
 import { pathToFileURL } from "node:url";
 import {
-  fileReply, partReports, reorganise, ticketBoard, undoReorganise, unfileReply, writeChatData, type ReplyLookup, type TicketCard, type TicketOp, type TicketTag,
+  fileReply, mergedKeys, partReports, reorganise, ticketBoard, undoReorganise, unfileReply, writeChatData, type ReplyLookup, type TicketCard, type TicketOp, type TicketTag,
 } from "../../../plugin-sdk/tickets/chat";
 import { askFocus, beginFullReport, partFolders } from "../../../plugin-sdk/tickets/full-report";
 import { findReport } from "../../../plugin-sdk/tickets/store";
 import type { Command, ResultOf } from "../../contract";
 import { liveApprovalCommand } from "../../contract/live-source";
-import type { TicketsView } from "../../contract/tickets";
+import type { PaneCard, TicketsView } from "../../contract/tickets";
 import type { Bot } from "../bot";
 import type { Engine } from "../heads";
 import type { ToolCaller } from "../note-tools";
 import { ticketNote } from "../prompt-arch/words";
+import { attachedCard, paneCard, PinnedCard } from "./pane-cards";
 import { BotRunning, type RunningHost } from "./running";
+import { stateFile } from "../state-file";
 import { swiftDateISO, type ChatRecord } from "../store/records";
 import type { Turn } from "./types";
 
@@ -24,6 +27,11 @@ const firstLine = (text: string) => clip(text.replace(/\s+/g, " ").trim(), 80);
 /** Unfiled replies `list` shows, newest last. */
 const UNFILED = 60;
 const NOTE_TICKETS = 40;
+const PIN_LIMIT = 20;
+/** Cards pinned on tickets (<storeDir>/pins.json): this bot's, since the attachment is in its chat. */
+const PIN_KEEP = 40;
+const Pins = z.object({ pins: z.array(PinnedCard.extend({ key: z.string() })) });
+type Pin = z.infer<typeof Pins>["pins"][number];
 
 type TicketHost = RunningHost & Readonly<Pick<Bot, "settings" | "records" | "subagents">>;
 const BY_BOT = new WeakMap<Bot, BotTickets>();
@@ -36,6 +44,8 @@ export function ticketsOf(bot: Bot): BotTickets {
 
 export class BotTickets {
   private cache: TicketCard[] | null = null;
+  /** The `key`s merged into a ticket, read when a pin needs them. */
+  private readonly merged = new Map<string, string[]>();
   /** Each ticket's report and its merged parts', as file URLs; read with the board. */
   private reports = new Map<string, { own: string | null; parts: (string | null)[] }>();
   /** The last filing, so a caller (a test, the tool) can wait for it. */
@@ -60,7 +70,7 @@ export class BotTickets {
   private fresh: string | null = null;
 
   /** Read the tickets again when next asked: a turn ended, or the tab or a worker may have written. */
-  forget() { this.cache = null; this.reports.clear(); }
+  forget() { this.cache = null; this.reports.clear(); this.merged.clear(); }
 
   private reportsOf(card: TicketCard) {
     let found = this.reports.get(card.id);
@@ -190,11 +200,95 @@ export class BotTickets {
     return { bot: this.bot.id, ...(ask ? { ask: ask.id } : {}), at: swiftDateISO(this.bot.records[at]!.date) };
   };
 
+  private pinFile() {
+    return stateFile<z.infer<typeof Pins>>({ path: join(this.bot.profile.storeDir, "pins.json"), schema: Pins, onCorrupt: "keep-and-rename", maxBytes: 128 * 1024,
+      fallback: () => ({ pins: [] }) });
+  }
+
+  private pins() {
+    try { return this.pinFile().read().pins; }
+    catch (error) { this.bot.log(`pins.json could not be read: ${(error as Error).message}`); return []; }
+  }
+
+  /**
+   * The ticket each pin is on now (`id`), by the ticket's `key`, which a renumbering or an undo keeps: `own` when the pin was
+   * made on it, else on one since merged into it. No entry: the ticket is gone, and its pin waits for an undo.
+   */
+  private places(pins: readonly Pin[]) {
+    const places = new Map<string, { id: string; own: boolean }>();
+    if (!pins.length) return places;
+    const cards = this.board();
+    for (const card of cards) places.set(card.key, { id: card.id, own: true });
+    if (pins.some(pin => !places.has(pin.key))) {
+      for (const card of cards) if (card.parts.length) for (const key of this.mergedKeys(card.id)) if (!places.has(key)) places.set(key, { id: card.id, own: false });
+    }
+    return places;
+  }
+
+  private mergedKeys(id: string): string[] {
+    let keys = this.merged.get(id);
+    if (!keys) this.merged.set(id, keys = mergedKeys(this.bot.profile.folder, id));
+    return keys;
+  }
+
+  /** One card a ticket: the one pinned on it, else the last pinned on a ticket merged into it. */
+  private shownPins() {
+    const pins = this.pins(), places = this.places(pins), shown = new Map<string, Pin & { own: boolean }>();
+    for (const pin of pins) {
+      const place = places.get(pin.key);
+      if (place && (place.own || !shown.get(place.id)?.own)) shown.set(place.id, { ...pin, own: place.own });
+    }
+    return shown;
+  }
+
+  private pinned(): PaneCard[] {
+    return [...this.shownPins()].map(([id, pin]) => paneCard(id, pin));
+  }
+
+  /** The tickets among `cards` with two or more steps (the rows of the pane's step list) and no card of their own (none, or a
+   * merged ticket's), for the bot to draw. */
+  private needChart(cards: readonly TicketCard[]): { needChart?: string[] } {
+    if (!this.bot.settings.ticketMode) return {};
+    this.forget();
+    const shown = this.shownPins();
+    const ids = cards.filter(card => card.parts.length >= 2 && !shown.get(card.id)?.own).map(card => card.id);
+    return ids.length ? { needChart: ids } : {};
+  }
+
+  /** app_tickets `pin`: keeps a card on a ticket; "" takes it off. */
+  private pin(args: Record<string, unknown>): Record<string, unknown> {
+    if (!this.bot.settings.ticketMode) throw new Error("Ticket mode is off for this bot: nothing is pinned.");
+    this.forget();
+    const id = String(args.id ?? "").toUpperCase();
+    const ticket = this.board().find(card => card.id === id) ?? this.board().find(card => card.aliases.includes(id));
+    if (!ticket) throw new Error(`There is no ticket ${id}.`);
+    if (typeof args.card !== "string") throw new Error("pin needs card: the id html_render returned (\"\" takes it off).");
+    const card = args.card === "" ? null : attachedCard(this.bot.store.directory, args.card);
+    const pins = this.pins(), places = this.places(pins);
+    // Taking it off takes what merged tickets left too, or one of those would show in its place.
+    const rest = pins.filter(pin => pin.key !== ticket.key && (card !== null || places.get(pin.key)?.id !== ticket.id));
+    const others = new Set(rest.flatMap(pin => { const place = places.get(pin.key); return place && place.id !== ticket.id ? [place.id] : []; }));
+    if (card && others.size >= PIN_LIMIT) throw new Error(`At most ${PIN_LIMIT} tickets keep a card: take one off first.`);
+    const next = card ? [...rest, { key: ticket.key, ...card }] : rest;
+    // Those of gone tickets are kept for an undo, the oldest let go first.
+    while (next.length > PIN_KEEP) {
+      const gone = next.findIndex(pin => !places.has(pin.key) && pin.key !== ticket.key);
+      next.splice(Math.max(0, gone), 1);
+    }
+    if (!this.bot.readOnly) this.pinFile().write({ pins: next });
+    return card ? { pinned: ticket.id } : { unpinned: ticket.id };
+  }
+
   /** The pane's own presses and its watch (`tickets.pane`): only the user's page sends them. */
   async pane(cmd: Extract<Command, { type: "tickets.pane" }>): Promise<ResultOf<"tickets.pane">> {
     const none = { needsApproval: null };
     if (cmd.do === "open") await askFocus(this.bot.profile.folder, cmd.row ?? "");
-    else if (cmd.do === "watch") this.running.watch();
+    else if (cmd.do === "watch") {
+      if (!this.bot.settings.ticketMode) return none;
+      this.running.watch();
+      const cards = [...this.running.cards(), ...this.pinned()];
+      return cards.length ? { ...none, cards } : none;
+    }
     else if (cmd.do === "dismiss") this.running.dismiss(cmd.row ?? "");
     else if (cmd.do === "unfile" || cmd.do === "split") {
       await this.filed;
@@ -204,7 +298,8 @@ export class BotTickets {
       // The once-per-host approval, for a host a registered run reads.
       const host = cmd.host ?? "";
       if (!this.running.view().some(matter => matter.rows.some(row => row.host === host))) return none;
-      const command = liveApprovalCommand(host), state = this.bot.cards.commandApproval(command);
+      // A run's script is asked for as the command it is (it has a space, a host never does).
+      const command = host.includes(" ") ? host : liveApprovalCommand(host), state = this.bot.cards.commandApproval(command);
       if (!state) return none;
       if (state.approved) return cmd.do === "allow" ? { ...none, accepted: true } : none;
       if (cmd.do === "ask") return { needsApproval: { command, folder: state.folder, detail: null, card: `Ticket mode: ${host}`.slice(0, 100) } };
@@ -221,6 +316,7 @@ export class BotTickets {
     if (caller !== "coordinator") throw new Error("Only the bot itself changes tickets and what is running.");
     if (args.action === "run") return this.running.run(args, engine, turn);
     if (args.action === "next") return this.running.after(args, engine);
+    if (args.action === "pin") return this.pin(args);
     const folder = this.bot.profile.folder;
     await this.filed;
     const brief = (cards: readonly TicketCard[]) => cards.map(({ id, title, state, conclusion, parent, aliases, open }) =>
@@ -235,6 +331,7 @@ export class BotTickets {
           replies: cards[i]!.messages.map(message => ({ reply: message.reply, at: message.at.slice(0, 16), starts: text.get(message.reply) ?? "" })) })),
         unfiled: this.replies().filter(record => !filed.has(record.id)).slice(-UNFILED)
           .map(record => ({ reply: record.id, at: swiftDateISO(record.date).slice(0, 16), starts: firstLine(record.text) })),
+        ...this.needChart(cards),
       };
     }
     if (args.action === "change") {
@@ -242,7 +339,7 @@ export class BotTickets {
       const done = await reorganise(folder, args.ops as TicketOp[], this.lookup);
       this.bot.settings.markTicketUsed();
       this.changed();
-      return { done: true, undo: "action \"undo\" takes this whole change back", tickets: brief(done.tickets) };
+      return { done: true, undo: "action \"undo\" takes this whole change back", tickets: brief(done.tickets), ...this.needChart(done.tickets) };
     }
     if (args.action === "undo") {
       const done = await undoReorganise(folder);

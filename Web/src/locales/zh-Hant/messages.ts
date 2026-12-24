@@ -47,7 +47,6 @@ export const messages: Record<keyof typeof en, Word> = {
   "composer.removeFile": "移除 {name}",
   // composer.ts, more
   "composer.answerWith": "回答者",
-  "composer.answerHint": "{keys} · 或輸入 @codex",
   "composer.library": "元件庫",
   "messages.queued": "排隊中",
   "messages.queuedHint": "等目前這一輪結束後才會送出。",
@@ -108,6 +107,7 @@ export const messages: Record<keyof typeof en, Word> = {
   "command.failed": "指令執行失敗",
   "command.nothing": "沒有可顯示的內容",
   "command.runningFirst": "正在執行指令…",
+  "command.notRunHere": "尚未執行，用 ↗ 到聊天裡執行。",
   "session.open": "這個 bot 的模型設定",
   "session.title": "這個 bot · {name}",
   "session.head": "Head",

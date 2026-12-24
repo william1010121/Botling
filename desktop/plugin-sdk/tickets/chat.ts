@@ -21,6 +21,8 @@ export { CHAT_STATES, CONCLUSION_LIMIT, type ChatState, type TicketMessage } fro
 /** A ticket as chat shows it. */
 export interface TicketCard {
   id: string;
+  /** The ticket's own for as long as it is: a renumbering or an undo keeps it, another ticket never takes it. */
+  key: string;
   title: string;
   state: ChatState;
   conclusion: string | null;
@@ -69,7 +71,7 @@ function adopt(ticket: Ticket, chat: TicketChat): TicketChat {
 function card(ticket: Ticket, chat: TicketChat | null): TicketCard {
   const own = chat ? adopt(ticket, chat) : derived(ticket);
   return {
-    id: ticket.id, title: shownTitle(ticket), parent: ticket.parentId, updatedAt: ticket.updatedAt,
+    id: ticket.id, key: ticket.requestId, title: shownTitle(ticket), parent: ticket.parentId, updatedAt: ticket.updatedAt,
     // The tab's own questions and its 已解 come first: they are newer than what chat last wrote.
     state: openQuestion(ticket) ? "open" : ticket.solvedAt ? "done" : own.state,
     conclusion: own.conclusion, messages: own.messages, parts: own.parts, open: own.open, aliases: own.aliases, tasks: own.tasks, reportPath: ticket.reportPath,
@@ -745,4 +747,26 @@ export function writeChatData(folder: string, id: string, text: string): Promise
     writeFileAtomic(join(data, "chat.md"), text);
     return join(data, "chat.md");
   });
+}
+
+/** The `key`s of the tickets merged into ticket `id`, those merged into them too. */
+export function mergedKeys(folder: string, id: string): string[] {
+  const keys: string[] = [];
+  const walk = (dir: string, depth: number) => {
+    let names: string[];
+    try { names = readdirSync(join(dir, "merged")); }
+    catch { return; }
+    for (const name of names) {
+      const at = join(dir, "merged", name);
+      if (!lstatSync(at, { throwIfNoEntry: false })?.isDirectory()) continue;
+      try {
+        const saved = JSON.parse(readFile(join(at, "ticket.json"), JOURNAL_LIMIT, () => {}) ?? "null") as { ticket?: { requestId?: unknown }; requestId?: unknown } | null;
+        const key = saved?.ticket?.requestId ?? saved?.requestId;
+        if (typeof key === "string") keys.push(key);
+      } catch { /* a part that cannot be read has no key */ }
+      if (depth < 8) walk(at, depth + 1);
+    }
+  };
+  walk(join(folder, ".bot", "tickets", id), 0);
+  return keys;
 }
