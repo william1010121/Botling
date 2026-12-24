@@ -138,7 +138,8 @@ describe("the pane", () => {
     press(".ticket-main");
     expect(document.querySelector(".ticket-text")!.textContent).toBe("Follow the system.");
     for (const button of document.querySelectorAll<HTMLButtonElement>("[data-url]")) button.click();
-    expect(post.mock.calls.map(call => (call[0] as { url?: string }).url)).toEqual([merged.report, merged.parts[0]!.report]);
+    // Opening a ticket also asks for its pinned card, which carries no url.
+    expect(post.mock.calls.map(call => (call[0] as { url?: string }).url).filter(Boolean)).toEqual([merged.report, merged.parts[0]!.report]);
     press('[aria-label="接著問"]');
     expect(configureModels).toHaveBeenCalledWith("B", { ticketTarget: "T-05" });
     press('[aria-label="返回"]');
@@ -157,7 +158,7 @@ describe("the pane", () => {
     const buttons = replies.querySelectorAll<HTMLButtonElement>(".ticket-filed .ticket-icon");
     expect(buttons).toHaveLength(2);
     buttons.forEach(button => button.click());
-    expect(post.mock.calls.map(call => call[0])).toEqual([{ type: "ticketPane", do: "unfile", reply: "r1" }, { type: "ticketPane", do: "split", reply: "r1" }]);
+    expect(post.mock.calls.map(call => call[0]).filter(message => (message as { do?: string }).do !== "watch")).toEqual([{ type: "ticketPane", do: "unfile", reply: "r1" }, { type: "ticketPane", do: "split", reply: "r1" }]);
     post.mockRestore();
   });
 

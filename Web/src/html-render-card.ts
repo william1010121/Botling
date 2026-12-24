@@ -334,7 +334,7 @@ function revise(drawn: Drawn, render: Renderer): void {
 
 /** Tells a card on screen that its data files changed: the page reads them again without loading again. */
 export function htmlDataChanged(card: HTMLElement): void {
-  for (const frame of card.querySelectorAll<HTMLIFrameElement>(":scope > .component > iframe")) frame.contentWindow?.postMessage({ ccbChanged: true }, "*");
+  for (const frame of card.querySelectorAll("iframe")) frame.contentWindow?.postMessage({ ccbChanged: true }, "*");
 }
 
 /**
