@@ -36,7 +36,7 @@ import {
   ChatMeta, type Command, type Event, type MessageView, type ResultOf, type WireError,
 } from "../contract";
 import { z } from "zod";
-import {
+import { WELCOME_PLUGIN_WEB_BY_REF,
   PluginName, slotKey,
   type Entry, type MessageOf, type StreamId, type Target, type Via,
 } from "../protocol";
@@ -284,13 +284,13 @@ export class RendererAdapter {
     const server = this.options.link.server;
     const held = this.pluginsWebBase && this.pluginsWebBase.server === server ? this.pluginsWebBase : null;
     // With a bundle reader, sources come by content key: the server sends none that this machine already has.
-    const byRef = this.options.bundles ? { byRef: true as const } : {};
+    const byRef = this.options.bundles && this.options.link.views?.[WELCOME_PLUGIN_WEB_BY_REF] === 1 ? { byRef: true as const } : {};
     const first = { ...(held ? { have: held.stamp } : {}), ...byRef };
     let answer: unknown;
     try {
       answer = await this.options.link.request({ type: "plugins.web", ...first });
     } catch (error) {
-      // Older servers reject unknown `have` / `byRef` with bad_request (CS-25): drop them and ask whole once.
+      // A server that rejects `have` with bad_request (CS-25): drop them and ask whole once.
       if (!Object.keys(first).length || (error as { wire?: WireError } | null)?.wire?.code !== "bad_request") throw error;
       this.pluginsWebBase = null;
       answer = await this.options.link.request({ type: "plugins.web" });

@@ -86,7 +86,7 @@ describe("the welcome", () => {
   it("says this server takes a phone's uploads with chat.send", async () => {
     const { socket, session } = open(async () => null);
     await socket.until(() => socket.frames().some((frame) => frame.t === "welcome"), "the welcome");
-    expect(socket.frames().find((frame) => frame.t === "welcome")).toMatchObject({ views: { uploads: 1 } });
+    expect(socket.frames().find((frame) => frame.t === "welcome")).toMatchObject({ views: { uploads: 1, pluginWebByRef: 1 } });
     session.close();
   });
 });
@@ -103,6 +103,8 @@ describe("plugins.web for a front end that has not taken the last answer", () =>
     socket.feed({ t: "req", req: "w3", cmd: { type: "plugins.web" } } as never);
     socket.feed({ t: "req", req: "o1", cmd: { type: "settings.get" } } as never);
     await socket.until(() => answered("o1"), "another request's answer");
+    // Everything already queued has run: an ask that did not wait would have reached the engine by now.
+    await new Promise((resolve) => setImmediate(resolve));
     expect(asked).toEqual(["plugins.web", "settings.get"]);
     expect(answered("w2")).toBe(false);
     socket.emit("drain");

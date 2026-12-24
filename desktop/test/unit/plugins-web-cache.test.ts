@@ -290,8 +290,10 @@ describe("RendererAdapter plugins.web caching, `have` protocol, and compatibilit
   async function makeRig(
     onPluginsWeb: (cmd: Extract<Command, { type: "plugins.web" }>, reply: (res: { ok: true; result: unknown } | { ok: false; error: { code: "bad_request" | "internal"; message: string } }) => void) => void,
     bundles?: BundleFetcher,
+    views: Record<string, number> = { pluginWebByRef: 1 },
   ) {
     const server = new FakeServer();
+    server.views = views;
     const clock = new FakeClock();
     const reqs: Command[] = [];
     server.onMessage = (message: Message) => {
@@ -530,12 +532,10 @@ describe("RendererAdapter plugins.web caching, `have` protocol, and compatibilit
     expect(sentSources.at(-1)).toEqual([C]);
   });
 
-  it("byRef: an old server that refuses it is asked plainly (CS-25)", async () => {
-    const r = await makeRig((cmd, reply) => {
-      if (cmd.byRef) return reply({ ok: false, error: { code: "bad_request", message: "Unrecognized key: byRef" } });
-      reply({ ok: true, result: { specs: [spec("a", "V1")] } });
-    }, async () => { throw new Error("none"); });
+  it("byRef: a server that does not say it takes it is never sent it (CS-25)", async () => {
+    const r = await makeRig((_cmd, reply) => reply({ ok: true, result: { specs: [spec("a", "V1")] } }), async () => { throw new Error("none"); }, {});
     expect(await r.adapter.request({ type: "plugins.web" })).toEqual({ ok: true, result: { specs: [spec("a", "V1")] } });
+    expect(r.webReqs()).toEqual([{ type: "plugins.web" }]);
   });
 });
 
