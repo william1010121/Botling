@@ -10,7 +10,7 @@ import { unixDial } from "../../src/fe-link/unix-dial";
 import { AdminClient } from "../../src/server/admin-client";
 import { AfterListen } from "../../src/server/botlingd-after-listen";
 import { Botlingd } from "../../src/server/botlingd";
-import { MIN_FE_VERSION } from "../../src/server/botlingd-start";
+import { builtInRowsCurrent, MIN_FE_VERSION } from "../../src/server/botlingd-start";
 import { SessionCommands, type SessionLink } from "../../src/server/session/session-commands";
 import { folderHash } from "../../src/core/plugins/catalog";
 import { saveProjectRow } from "../../src/core/projects";
@@ -271,6 +271,15 @@ describe("botlingd with held start-up work", () => {
     const daemon = await held();
     expect(boardHash(dataDir)).toBe(shippedBoardHash(daemon));
     expect(pluginRows()).toBe(1);
+  });
+
+  it("counts a built-in whose folder cannot be hashed as not current", () => {
+    const content = (builtIn: boolean) => ({
+      serverId: "s", hub: { reader: () => undefined },
+      core: { plugins: { registry: { plugins: [{ builtIn, manifest: { name: "gone" }, folder: join(desktop, "no-such-plugin") }] } } },
+    }) as unknown as Parameters<typeof builtInRowsCurrent>[0];
+    expect(builtInRowsCurrent(content(true))).toBe(false);
+    expect(builtInRowsCurrent(content(false))).toBe(true);
   });
 
   it("answers the first snapshot before the plugin rows are synced, then syncs them", async () => {
