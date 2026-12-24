@@ -23,6 +23,7 @@
 // Charts: a chart the bot drew (html_render) is named by its line in `chat.read` and given by `render.get` as botlingd
 // stored it (read by `chat.htmlRender`, by that line); an id no line names is refused with nothing read; after the
 // revocation it is refused too.
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../../../relay/src/config";
@@ -34,7 +35,7 @@ import { DeviceStore, initHost, roomOfKey, sha256hex } from "../../src/remote/de
 import { RemoteGateway } from "../../src/remote/gateway";
 import { HostLink } from "../../src/remote/host-link";
 import { Journal } from "../../src/remote/journal";
-import type { ActionReceipt, RemoteBot, RemoteBotSettings, RemoteChat, RemoteLine, RemoteOlder, RemoteFound, RemoteRenderDoc } from "../../src/remote/wire";
+import type { ActionReceipt, RemoteBot, RemoteBotList, RemoteBotSettings, RemoteChat, RemoteLine, RemoteOlder, RemoteFound, RemoteRenderDoc } from "../../src/remote/wire";
 import { HostConnection, pair } from "../../web-remote/src/client";
 import { BotlingdProcess, mainBotOf, ScriptClient, testRoot } from "../botlingd-harness";
 import { until } from "../helpers";
@@ -48,7 +49,7 @@ let shared: Promise<{ daemon: BotlingdProcess; MAIN: string }> | null = null;
 /** One botlingd for the file (started once). */
 function botlingd(): Promise<{ daemon: BotlingdProcess; MAIN: string }> {
   return shared ??= (async () => {
-    const daemon = new BotlingdProcess(join(root, "data"));
+    const daemon = new BotlingdProcess(join(root, "data"), { FAKE_CLAUDE_INPUT: join(root, "engine-input.jsonl") });
     closers.push(() => daemon.stop("SIGKILL"));
     await daemon.ready();
     return { daemon, MAIN: mainBotOf(join(root, "data")) };
@@ -56,6 +57,13 @@ function botlingd(): Promise<{ daemon: BotlingdProcess; MAIN: string }> {
 }
 
 const text = (raw: string | Uint8Array): string => typeof raw === "string" ? raw : new TextDecoder().decode(raw);
+
+/** What the fake engine read for the message carrying `probe` (null: it has not read it). */
+function engineRead(probe: string): string | null {
+  const file = join(root, "engine-input.jsonl");
+  const lines = existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(0, -1) : [];
+  return lines.map((line) => (JSON.parse(line) as { text: string }).text).find((said) => said.includes(probe)) ?? null;
+}
 
 /** The top-level `t` of a wire frame. */
 function typeOf(raw: string | Uint8Array): string {
@@ -658,6 +666,36 @@ describe("remote v1 on a real botlingd", () => {
     expect(await call("bot.configure", { botId, engine: engine.engine, field: "effort", value: null, was: "xhigh" })).toMatchObject({ ok: false, error: { code: "changed" } });
     expect((await shown()).list).toEqual({ pinned: true, idle: true });
     expect(settings.pinnedBots.map((id) => id.toLowerCase())).not.toContain(MAIN.toLowerCase());
+
+    // Visual replies: the phone's change lands in botlingd, comes back in the phone's list and goes with the next turn;
+    // one made on the computer comes to the phone's list.
+    const turn = async (probe: string, key: string) => {
+      expect(await call("chat.send", { botId, text: `/say ${probe}`, key })).toMatchObject({ ok: true });
+      await until(async () => {
+        const chat = await call("chat.read", { botId }) as { result: RemoteChat };
+        return chat.result.lines.some((line) => line.role === "bot" && line.text === probe && line.state === "done");
+      }, { timeout: 60_000, every: 300, what: `the reply to ${probe}` });
+      return engineRead(probe)!;
+    };
+    const graphic = async () => ((await call("bots.list", {})) as { result: RemoteBotList }).result.bots.find((bot) => bot.id === botId)!.graphic;
+    expect(await graphic()).toEqual({ on: false });
+    expect(await turn("probe-while-off", "e2e-graphic-off")).not.toContain("turned on visual replies");
+    expect(await call("bot.graphic", { botId, field: "graphicMode", value: true, was: false })).toMatchObject({ ok: true });
+    expect(await call("bot.graphic", { botId, field: "polishedMode", value: true, was: false })).toMatchObject({ ok: true });
+    expect(await read({ type: "bot.settings", botId })).toMatchObject({ graphicMode: true, polishedMode: true });
+    expect(await graphic()).toEqual({ on: true, polished: true });
+    expect(await turn("probe-while-on", "e2e-graphic-on1")).toMatch(/turned on visual replies[\s\S]*turned on polished pictures/);
+
+    // On the computer: the command's `inc` is the server's incarnation (the srv: stream's logId), not the bot stream's;
+    // with another one botlingd answers `cmd.retry` and there is no result.
+    const notices: Array<string[] | null> = [];
+    port.onChange((bots) => notices.push(bots));
+    const stream = `bot:${botId}` as const;
+    observer.cmd({ origin: "observer", originEpoch: observer.originEpoch, target: stream, n: 1 }, { type: "bot.configure", botId, slidesMode: true }, observer.logIdOf(observer.srv)!);
+    const switched = await observer.wait((m): m is MessageOf<"cmd.result"> => m.t === "cmd.result" && m.slot.target === stream, "the computer's switch");
+    expect(switched.outcome, JSON.stringify(switched.outcome)).toMatchObject({ kind: "applied" });
+    await until(() => notices.some((bots) => bots === null || bots.includes(botId)), { timeout: 60_000, what: "a change notice after the computer's switch" });
+    expect(await graphic()).toEqual({ on: true, polished: true, slides: true });
     expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
   }, 120_000);
 
@@ -749,6 +787,7 @@ describe("remote v1 on a real botlingd", () => {
     closers.push(() => conn.stop());
     conn.start();
     await until(() => conn.connState === "live", { timeout: 10_000, what: "device live" });
+    expect([conn.prefs, conn.graphic]).toEqual([true, true]);
     expect(await conn.call("chat.read", { botId: MAIN })).toMatchObject({ ok: true });
 
     // A change in the followed chat: the agent asks botlingd which bots the device sees, and the session ends under it.

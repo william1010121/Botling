@@ -65,6 +65,7 @@ The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the g
 | `turn.stop` | stop one reply of a bot in scope: `{botId, turnId, key}` | only while that turn is the one running (else `finished`); botlingd refuses an ended turn as well, so an old tap never stops a newer reply; journaled by `(device, key)` |
 | `bot.settings` | one bot's choices: per engine on for it (the primary first) the model, thinking effort, worker model and worker effort, the models that engine offers (id and name only), and its pin and Idle | a bot in the device's scope; no paths, routes, commands or permissions; see "One bot's settings" |
 | `bot.configure` | set one of `model`, `effort`, `workerModel`, `workerEffort` of one engine: `{botId, engine, field, value, was}` | a value offered for the bot now, or null (the default); else `bad_request`; `changed` when the computer no longer holds `was` |
+| `bot.graphic` | set one of `graphicMode`, `polishedMode`, `slidesMode`: `{botId, field, value, was}`, both booleans | a bot in the device's scope; `changed` when the computer no longer holds `was`; only what the Mac's composer offers; see "Visual replies" |
 | `bot.pin` | pin or unpin one bot: `{botId, value, was}` | only that bot's id is added to or taken out of `pinnedBots`; none for the Main bot, Maintainer, sub bots or (to pin) an idle bot |
 | `bot.idle` | move one bot into or out of Idle: `{botId, value, was}` | the same, for `idleBots` |
 | `receipt` | result of an earlier action by its key | `done` / `pending` / `failed` / `unknown` |
@@ -753,6 +754,28 @@ There is no compare-and-set in Core, so `was` is checked by the agent, not where
   (also the Core taking a bot out of Idle because it got a message). Changes by paired devices do not lose each other:
   the agent writes one at a time.
 - The window is normally milliseconds; with a botlingd that is slow to answer it is as long as botlingd takes.
+
+## Visual replies (圖文模式)
+
+The Mac's composer switch (`Web/src/composer-submit.ts`) at the upper left of the phone's composer: a button with the
+Mac's chart icon, small switch, colours and on state (the two refinements' icons join it while on), floating like the
+jump button so the text field keeps its width; the chat keeps 44 px under its last line for it, the work pill's row.
+A tap opens a small menu: the switch, and, only while it is on and usable (as on the Mac), 精美 (`polishedMode`) and
+簡報圖 (`slidesMode`), with the Mac's words.
+
+- **Stored per bot** on the computer (`graphicMode`, `polishedMode`, `slidesMode` in the bot's settings). Nothing goes with
+  a message: botlingd adds the visual note to a turn from the bot's own setting (`core/bot/delivery.ts`), so a message
+  sent from the phone follows it. While a change is out, Send waits, as on the Mac.
+- **State** comes in `bots.list` (`bot.graphic`: `on`, `blocked`, `polished`, `slides`), so it follows changes made on
+  the computer by the same change notices and catch-up reads as the rest.
+- **Changing** is `bot.graphic` only (`remote/graphic.ts`): the agent builds `bot.configure` with that one boolean.
+  Checks: the bot in the device's scope; `was` (else `changed`); read-only refused; turning on refused while blocked;
+  refinements refused while the mode is off or blocked; turning off always allowed; the device and scope asked again
+  after the reads and as the write goes out; the same 5 s outbox life as the other settings writes, never sent late.
+  `bot.configure` from a device takes no more than before. No permission, tool or path is involved.
+- **Capability:** `ready` says `graphic: true`. Without it (an older agent) there is no button. Offline, or while what
+  shows is a kept list, the button shows the last state and cannot be tapped.
+- It needs a new agent and page only: the app's `bot.configure` and bot views already carry the three fields.
 
 ## Colours
 
