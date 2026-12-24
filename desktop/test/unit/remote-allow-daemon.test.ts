@@ -22,7 +22,6 @@ const closers: Array<() => unknown> = [];
 afterAll(async () => { for (const close of closers.reverse()) await close(); });
 
 function resultOf<T>(answer: CallResult): T {
-  expect(answer).toMatchObject({ ok: true });
   if (!answer.ok) throw new Error(`call failed: ${answer.error.code} ${answer.error.message}`);
   return answer.result as T;
 }
