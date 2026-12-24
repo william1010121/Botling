@@ -95,7 +95,7 @@ describe("shell variables and empty brackets", () => {
     for (const text of ["$HOME/$USER", "${HOME}/bin:${PATH}", "$PATH 與 [文件](https://example.com/?x=$)", "\\(  \\) 與 \\[ \\]"]) {
       for (const html of [renderMarkdown(text), renderPlainWithMath(text)]) expect(inlineCount(html) + displayCount(html) + (html.match(/class="katex"/g) ?? []).length, text).toBe(0);
     }
-    expect(renderMarkdown("$PATH 與 [文件](https://example.com/?x=$)")).toContain('href="https://example.com/?x=$"');
+    expect(renderMarkdown("$PATH 與 [文件](https://example.com/?x=$)")).toContain('data-url="https://example.com/?x=$"');
     expect(inlineCount(renderMarkdown("設$x$為解，$y$。($a$)"))).toBe(3);
   });
 });
