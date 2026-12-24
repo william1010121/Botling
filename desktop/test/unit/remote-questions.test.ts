@@ -22,7 +22,7 @@ import { FakeDaemon, fakeBot, line as fakeLine } from "../remote-fakes";
 
 const BOT = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 
-const TWO = 'Two things first.\n<choices question="Which database?">\n- Postgres*\n- SQLite\n</choices>\n<choices question="Which theme?">\n- Dark\n- Light\n</choices>';
+const TWO = 'Two things first.\n<choices question="Which database?">\n* Postgres\n- SQLite\n</choices>\n<choices question="Which theme?">\n- Dark\n- Light\n</choices>';
 const ONE = 'One thing first.\n<choices question="Which database?">\n- Postgres\n- SQLite\n</choices>';
 const PLAIN = "Which way?\n<choices>\n- Fast\n- Slow\n</choices>";
 const MULTI = 'Features.\n<choices question="Which features?" multiple="true">\n- Login\n- Export\n</choices>\n<choices question="Which theme?">\n- Dark\n- Light\n</choices>';
