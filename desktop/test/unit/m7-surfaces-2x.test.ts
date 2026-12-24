@@ -333,9 +333,9 @@ describe("Settings and the gear, drawn with every built-in plugin loaded", () =>
     await vi.waitFor(() => { expect(feedIds("view/settings.section")).toHaveLength(3); });
     const got: Record<string, string> = {};
     for (const id of [...pages, ...PLUGIN_PAGES]) { await mountSheet(view, id as SettingsSection); got[`page:${id}`] = navAndHeader(); }
-    // the Plugins list and the gear's count are the whole shared fixture (20 plugins: botling.tickets in, botling.report out, 2026-12-15),
+    // the Plugins list and the gear's count are the whole shared fixture (19 plugins: botling.tickets in, botling.report and botling.whiteboard out),
     // the same list settings-slots-dom draws; the settings pages stay the three of the 18-plugin record
-    expect(full.plugins).toHaveLength(20);
+    expect(full.plugins).toHaveLength(19);
     const all: PluginsView = { ...full, settingsSections: view.settingsSections };
     for (const id of ["general", "botling.usage/botling.usage.settings", "plugins"] as const) { await mountSheet(id === "plugins" ? all : view, id as SettingsSection); got[`dialog:${id}`] = ids(q(".settings")!.outerHTML); }
     await act(async () => root.render(createElement(SidebarSettings, { client: client(), settings: settingsView({}), plugins: all, settingsOpen: false, onOpen() {} })));
