@@ -13,9 +13,9 @@ import { imageMediaType } from "../attachments";
 import { settingsChange, type HotSettings } from "./hot-settings";
 import { effortForModel } from "../../contract/efforts";
 import { agyChartSelector, AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS } from "./agy-mcp";
-import { agy15PermissionAction, agyWorkerEnabledTools, extractBotlingToolName, isSupportedAcpServer } from "./agy-worker-policy";
+import { agy15PermissionAction, agyWorkerEnabledTools, extractBotlingToolName, checkAcpServer } from "./agy-worker-policy";
 import { isBotTool } from "../bot-tools";
-import { ACP_TOOLS, AGY_CONVERSATION_GONE, AGY_SIGN_IN_FAILURE, json, obj, str, type Obj } from "./agy-acp-wire";
+import { ACP_TOOLS, AGY_CONVERSATION_GONE, AGY_SIGN_IN_FAILURE, agyUnsupportedFailure, json, obj, str, type Obj } from "./agy-acp-wire";
 import { JsonRpcPeer, JsonRpcTimeoutError } from "./jsonrpc-peer";
 
 const ACP_CLOSED = "ACP connection closed.";
@@ -153,8 +153,13 @@ export class AgyAcpProtocol {
   }
   private async initialize() {
     const init = await this.call("initialize", { protocolVersion: 1, clientInfo: { name: "Botling", version: "2" }, clientCapabilities: {} }, { timeoutMs: 60_000 });
-    const version = init.protocolVersion === 1 ? isSupportedAcpServer(init.agentInfo) : null;
-    if (!version) throw new Error("Unverified ACP server version; no task submitted.");
+    const server = checkAcpServer(init);
+    if ("found" in server) {
+      let language: string | undefined;
+      try { language = this.config.language?.(); } catch { /* English */ }
+      throw new Error(agyUnsupportedFailure(server.found, language));
+    }
+    const { version } = server;
     this.acpVersion = version;
     if (this.config.resume && init.agentCapabilities?.loadSession !== true) throw new Error("ACP cannot restore this conversation.");
     const meta: Obj = { antigravity: { enabledTools: this.sessionTools() } };

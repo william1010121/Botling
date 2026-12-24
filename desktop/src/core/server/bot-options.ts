@@ -108,7 +108,7 @@ export class CoreBotOptions {
       bundledSkillsRoot: options.skills?.bundledRoot,
       htmlPreviewTheme: () => settingsView(settingsNow()).appTheme,
       engineModels: options.engineModels,
-      agyConfig: options.agyConfig ? (p, config) => options.agyConfig!(p, { ...config, rules: () => this.host.orchestrationRules() }) : options.agyConfig,
+      agyConfig: options.agyConfig ? (p, config) => options.agyConfig!(p, { ...config, rules: () => this.host.orchestrationRules(), language: () => this.host.language() }) : options.agyConfig,
       orchestrationRules: () => this.host.orchestrationRules(),
       shotCommand: () => options.shotCommand ?? null,
       workerAdmit: (kind, args, run, plugin) => this.host.plugins.admitWorker(profile.id, kind, args, run, plugin),

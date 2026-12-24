@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { str, type Obj } from "./agy-acp-wire";
+import { obj, str, type Obj } from "./agy-acp-wire";
 
 // What an app-managed Antigravity WORKER may do. The head (main chat) is not governed here: it keeps `ACP_TOOLS` (agy-acp-wire.ts) and
 // its own `agyBypassPermissions` choice. Everything that decides a worker's permission mode and native tool inventory is in
@@ -166,13 +166,37 @@ export const AGY_15_TEAM_ID = "EQHXZ8M8AV";
 /** True when `command` targets the Antigravity 1.5.x single Go binary (`agy`) rather than legacy 1.4.3 `agy_acp_server.par`. */
 export const isAgy15Command = (command: string): boolean => basename(command) === "agy";
 
-/** Classify a verified ACP `initialize` `agentInfo` as `"1.4"`, `"1.5"`, or `null` (unverified). */
+/**
+ * Classify an ACP `initialize` `agentInfo`: `"1.4"` is the pinned legacy server, `"1.5"` the standalone `agy` line
+ * (every 1.x from 1.5 on: agy updates itself, so no single minor is pinned), `null` anything else.
+ */
 export function isSupportedAcpServer(agentInfo: unknown): "1.4" | "1.5" | null {
   if (!agentInfo || typeof agentInfo !== "object") return null;
   const info = agentInfo as { name?: unknown; version?: unknown };
   if (info.name === "antigravity-acp" && info.version === ACP_VERSION_14) return "1.4";
-  if (info.name === "Antigravity ACP Server" && typeof info.version === "string" && /^1\.5\.\d+/.test(info.version)) return "1.5";
-  return null;
+  const minor = info.name === "Antigravity ACP Server" && typeof info.version === "string" ? /^1\.(\d+)\.\d+/.exec(info.version)?.[1] : undefined;
+  return minor !== undefined && Number(minor) >= 5 ? "1.5" : null;
+}
+
+/** What Botling needs a standalone `agy` server to advertise: resume, the HTTP tool bridge, images and its instructions. */
+const ACP_NEEDED_CAPABILITIES: readonly (readonly [string, (capabilities: Obj) => unknown])[] = [
+  ["loadSession", (c) => c.loadSession],
+  ["mcpCapabilities.http", (c) => obj(c.mcpCapabilities).http],
+  ["promptCapabilities.image", (c) => obj(c.promptCapabilities).image],
+  ["systemPrompt.append", (c) => obj(obj(obj(c._meta).antigravity).systemPrompt).append],
+];
+
+/** Whether Botling may use the server that answered `initialize`; refused: what was found, for the user. */
+export function checkAcpServer(init: Obj): { version: "1.4" | "1.5" } | { found: string } {
+  const version = isSupportedAcpServer(init.agentInfo);
+  const info = obj(init.agentInfo);
+  // Outside text: one short clean line.
+  const clean = (v: unknown) => str(v).replace(/[^\w .()-]/g, "?").slice(0, 60);
+  const found = [info.name === "Antigravity ACP Server" ? "" : clean(info.name), clean(info.version)].filter(Boolean).join(" ") || "?";
+  if (init.protocolVersion !== 1) return { found: `${found} (ACP protocol ${clean(String(init.protocolVersion))})` };
+  if (!version) return { found };
+  const missing = version === "1.4" ? [] : ACP_NEEDED_CAPABILITIES.filter(([, read]) => read(obj(init.agentCapabilities)) !== true).map(([name]) => name);
+  return missing.length ? { found: `${found} (missing ${missing.join(", ")})` } : { version };
 }
 
 /** CLI arguments for launching the ACP server: `agy acp --gemini-dir ... --app-data-dir antigravity-acp` for 1.5.x, `[]` for 1.4.3. */

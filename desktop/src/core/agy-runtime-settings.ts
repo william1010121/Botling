@@ -44,7 +44,7 @@ export function validateAgyRuntimePath(command: string, workspace: string) {
     verifyAgyFileHelper(helper, workspace);
     accessSync(helper, constants.X_OK);
   } catch (error) {
-    throw new Error(`Antigravity runtime validation failed: ${(error as Error).message}. Open ${location} and select the official macOS arm64 ACP 1.5.x agy binary (or ACP 1.4.3 agy_acp_server.par with localharness_external) and the verified Botling file helper outside the project. Legacy CLI remains disabled.`);
+    throw new Error(`Antigravity runtime validation failed: ${(error as Error).message}. Open ${location} and select the official macOS arm64 agy binary (1.5 or a later 1.x) (or ACP 1.4.3 agy_acp_server.par with localharness_external) and the verified Botling file helper outside the project. Legacy CLI remains disabled.`);
   }
 }
 
@@ -61,7 +61,7 @@ export function agyRuntimeStatus(raw: RawSettings, workspace: string) {
   if (process.platform !== "darwin" || process.arch !== "arm64") return { ...choice, valid: false, message: "Antigravity ACP requires macOS arm64. Automatic local installation is unavailable on this host." };
   try {
     const effective = resolveAgyRuntime(raw, workspace);
-    const label = isAgy15Command(effective) ? 'ACP 1.5.x' : 'ACP 1.4.3';
+    const label = isAgy15Command(effective) ? 'agy' : 'ACP 1.4.3';
     return { ...choice, valid: true, message: `Official ${label} runtime and Botling helper verified. Project location is checked again at launch; Google sign-in and connection have not been tested.` };
   } catch (error) { return { ...choice, valid: false, message: (error as Error).message }; }
 }

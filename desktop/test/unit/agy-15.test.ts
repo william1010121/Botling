@@ -19,13 +19,16 @@ import {
   extractBotlingToolName,
   isAgy15Command,
   isSupportedAcpServer,
+  checkAcpServer,
   resolveAgyFileHelper,
 } from "../../src/core/agent/agy-worker-policy";
+import { isAgyUnsupported } from "../../src/core/agent/agy-acp-wire";
 import { discoverModels } from "../../src/core/agent/model-discovery";
 import { agyRuntimeChoice } from "../../src/core/agy-runtime-settings";
 import { ensureAgyFileHelper } from "../../src/core/agy-runtime-install";
 import type { AgyConfig } from "../../src/core/agent/agy";
 
+const needed = { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } };
 const dirs: string[] = [];
 const clients: AgyAcpProtocol[] = [];
 const managers: AgyWorkers[] = [];
@@ -50,6 +53,23 @@ describe("ACP 1.5.x runtime detection, spawn args, verification, and helper reso
     expect(isSupportedAcpServer({ name: "Antigravity ACP Server", version: "1.4.3" })).toBeNull();
     expect(isSupportedAcpServer({ name: "other", version: "1.5.16" })).toBeNull();
     expect(isSupportedAcpServer(null)).toBeNull();
+  });
+
+  it("accepts every 1.x from 1.5 on that has what Botling needs, and refuses the rest with what it found", () => {
+    const agy = (version: string, over: Record<string, unknown> = {}) =>
+      ({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version }, agentCapabilities: needed, ...over });
+    for (const version of ["1.5.16", "1.6.4", "1.12.0"]) expect(checkAcpServer(agy(version))).toEqual({ version: "1.5" });
+    for (const version of ["1.4.9", "2.0.0", "11.6.0", "1.6"]) expect(checkAcpServer(agy(version))).toEqual({ found: version });
+    expect(checkAcpServer(agy("1.6.4", { protocolVersion: 2 }))).toEqual({ found: "1.6.4 (ACP protocol 2)" });
+    expect(checkAcpServer(agy("1.6.4", { agentInfo: { name: "Other\nServer", version: "1.6.4" } }))).toEqual({ found: "Other?Server 1.6.4" });
+    for (const [missing, capabilities] of [
+      ["loadSession", { ...needed, loadSession: false }],
+      ["mcpCapabilities.http", { ...needed, mcpCapabilities: {} }],
+      ["promptCapabilities.image", { ...needed, promptCapabilities: undefined }],
+      ["systemPrompt.append", { ...needed, _meta: { antigravity: {} } }],
+    ] as const) expect(checkAcpServer(agy("1.6.4", { agentCapabilities: capabilities }))).toEqual({ found: `1.6.4 (missing ${missing})` });
+    // The pinned legacy server is judged as before.
+    expect(checkAcpServer({ protocolVersion: 1, agentInfo: { name: "antigravity-acp", version: "1.4.3" } })).toEqual({ version: "1.4" });
   });
 
   it("builds acp subcommand arguments only for 1.5.x and includes addDirs", () => {
@@ -220,10 +240,23 @@ describe("AgyAcpProtocol on ACP 1.5.x", () => {
     return { client, frames, items, errors, reply, replyErr, onAllow };
   }
 
+  it("refuses another major version before any session, in the app's language, as neither quota nor sign-in", async () => {
+    for (const [language, words] of [["en", "not a quota or sign-in problem"], ["zh-Hant", "這不是配額或登入問題"]] as const) {
+      const h = harness15({ language: () => language });
+      const turn = h.client.send("hello", "turn").catch(() => {});
+      h.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "2.0.0" }, agentCapabilities: needed });
+      await turn;
+      expect(h.frames.map((f) => f.method)).toEqual(["initialize"]);
+      expect(h.errors[0]!.message).toContain("2.0.0");
+      expect(h.errors[0]!.message).toContain(words);
+      expect(isAgyUnsupported(h.errors[0]!.message)).toBe(true);
+    }
+  });
+
   it("grants the inner tool and arguments when a lazy MCP call is approved", async () => {
     const h = harness15({ worker: true });
     const turn = h.client.send("read a file", "turn");
-    h.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.27" } });
+    h.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.27" }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } } });
     await tick();
     h.reply({ sessionId: "s" });
     for (let i = 0; i < 3; i++) {
@@ -256,7 +289,7 @@ describe("AgyAcpProtocol on ACP 1.5.x", () => {
     // Case 1: Gemini 4 Neon with xhigh + Full permission
     const h1 = harness15({ model: "gemini-4-neon-xhigh", effort: "xhigh", bypassPermissions: true });
     const done1 = h1.client.send("hi", "u1");
-    h1.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" }, agentCapabilities: { loadSession: true } });
+    h1.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } } });
     await tick();
     const sessionNew = h1.frames.at(-1);
     expect(sessionNew.method).toBe("session/new");
@@ -303,7 +336,7 @@ describe("AgyAcpProtocol on ACP 1.5.x", () => {
     // Case 2: Orchestrator model omits thought_level via config_option_update -> skips set_config_option(thought_level) cleanly
     const h2 = harness15({ model: "gemini-pro-orchestrator-neon", effort: "high" });
     const done2 = h2.client.send("hi", "u2");
-    h2.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" }, agentCapabilities: { loadSession: true } });
+    h2.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } } });
     await tick();
     h2.reply({
       sessionId: "s2",
@@ -348,7 +381,7 @@ describe("AgyAcpProtocol on ACP 1.5.x", () => {
         if (!m.method || m.id === undefined) return;
         const p = m.params ?? {};
         let result: any = {};
-        if (m.method === "initialize") result = { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" }, agentCapabilities: { loadSession: true } };
+        if (m.method === "initialize") result = { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } } };
         else if (m.method === "session/new") result = { sessionId: "s-neon", models, configOptions: options() };
         else if (m.method === "session/load") result = { models, configOptions: options() };
         else if (m.method === "session/set_model") {
@@ -433,7 +466,7 @@ describe("AgyAcpProtocol on ACP 1.5.x", () => {
   it("tolerates -32602 race when thought_level is rejected before config_option_update arrives", async () => {
     const h = harness15({ model: "gemini-pro-orchestrator-neon", effort: "high" });
     const done = h.client.send("hi", "u3");
-    h.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" }, agentCapabilities: { loadSession: true } });
+    h.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } } });
     await tick();
     h.reply({
       sessionId: "s3",
@@ -505,7 +538,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
   const m = JSON.parse(line);
   fs.appendFileSync(${JSON.stringify(log)}, line + "\\n");
   const send = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
-  if (m.method === "initialize") send({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" } });
+  if (m.method === "initialize") send({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } } });
   if (m.method === "session/new") send({ sessionId: "s", models: { currentModelId: "gemini-4-neon-high", availableModels: [{ modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" }, { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" }] } });
 });
 `);
@@ -534,7 +567,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
   const m = JSON.parse(line);
   fs.appendFileSync(${JSON.stringify(log)}, line + "\\n");
   const send = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
-  if (m.method === "initialize") send({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" } });
+  if (m.method === "initialize") send({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } } });
   if (m.method === "session/new") send({ sessionId: "s", configOptions: options("gemini-4-neon"), models: { currentModelId: "gemini-4-neon-high", availableModels: [
     { modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" }, { modelId: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
     { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" }, { modelId: "refused-high", name: "Refused" }] } });
@@ -569,7 +602,7 @@ const answer = ${answer};
 require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const m = JSON.parse(line);
   const send = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
-  if (m.method === "initialize") send({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" } });
+  if (m.method === "initialize") send({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } } });
   if (m.method === "session/new") send({ sessionId: "s", configOptions: options(bases[0]), models: { currentModelId: bases[0], availableModels: bases.map((modelId) => ({ modelId, name: modelId })) } });
   if (m.method === "session/set_config_option") answer(m.params.value, send, options);
 });
