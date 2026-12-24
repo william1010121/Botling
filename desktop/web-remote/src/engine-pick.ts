@@ -127,7 +127,7 @@ export class EnginePick {
       return h("button", {
         class: "pick-row", role: "menuitemradio", "aria-checked": String(engine === current), "data-key": engine,
         ...(busy ? { disabled: true } : {}), onclick: () => { void this.pick(engine); },
-      }, icon, h("span", {}, name), engine === current ? tick() : null);
+      }, icon, h("span", { class: "pick-name" }, name), engine === current ? tick() : null);
     }));
   }
 }
