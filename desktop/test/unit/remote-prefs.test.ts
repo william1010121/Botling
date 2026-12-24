@@ -43,7 +43,7 @@ class PrefsDaemon extends FakeDaemon {
     if (command.type === "settings.set") {
       const { key, value } = command.change as { key: "pinnedBots" | "idleBots"; value: string[] };
       this.look_ = { ...this.look_, [key === "pinnedBots" ? "pinned" : "idle"]: value };
-    } else {
+    } else if (command.type === "bot.configure") {
       const { type: _type, botId: _bot, efforts, ...fields } = command;
       this.view_ = { ...this.view_, ...fields, ...(efforts ? { efforts: { claude: null, codex: null, agy: null, ...this.view_.efforts, ...efforts } } : {}) } as BotSettingsView;
     }
@@ -379,6 +379,10 @@ async function open(storage: MemoryFeStorage, prefsLifeMs: number) {
 }
 const pin: PrefsCommand = { type: "settings.set", change: { key: "pinnedBots", value: ["B1"] } } as PrefsCommand;
 
+const pick: PrefsCommand = { type: "heads.answerWith", botId: "B1", to: "codex" } as PrefsCommand;
+// An engine pick is held to the same as a settings change: never sent late or after revocation.
+const CHANGES = [pin, pick];
+
 describe("remote v1 bot settings: the daemon link", () => {
   it("submits nothing while not connected, or when no longer allowed", async () => {
     const storage = new MemoryFeStorage();
@@ -418,11 +422,11 @@ describe("remote v1 bot settings: the daemon link", () => {
     expect((await storage.load()).items).toEqual([]);
   });
 
-  it("does not send a change again on a reconnect once the device may not", async () => {
+  it.each(CHANGES)("does not send a change again on a reconnect once the device may not: $type", async (change) => {
     const storage = new MemoryFeStorage();
     const { link, server } = await open(storage, 60_000);
     let paired = true;
-    const written = link.write(pin, () => paired);
+    const written = link.write(change, () => paired);
     await until(() => server.commands().length === 1, { what: "the change sent once" });
     paired = false;
     server.drop();
@@ -432,10 +436,10 @@ describe("remote v1 bot settings: the daemon link", () => {
     expect((await storage.load()).items).toEqual([]);
   });
 
-  it("does not send a change again on a reconnect after its life, also before its timer ran", async () => {
+  it.each(CHANGES)("does not send a change again on a reconnect after its life, also before its timer ran: $type", async (change) => {
     const storage = new MemoryFeStorage();
     const { link, server } = await open(storage, 60_000);
-    const written = link.write(pin, () => true);
+    const written = link.write(change, () => true);
     await until(() => server.commands().length === 1, { what: "the change sent once" });
     // As after the computer slept: the clock is past the life, the timer has not fired.
     const real = Date.now;
@@ -452,15 +456,15 @@ describe("remote v1 bot settings: the daemon link", () => {
     for (const op of ["bot.configure", "bot.pin", "bot.idle"]) await expect(connection.call(op, {}), op).resolves.toMatchObject({ ok: false, error: { code: "offline" } });
   });
 
-  it("never sends a change left by an agent that stopped", async () => {
+  it.each(CHANGES)("never sends a change left by an agent that stopped: $type", async (change) => {
     const storage = new MemoryFeStorage();
     const first = await open(storage, 60_000);
-    void first.link.write(pin, () => true);
+    void first.link.write(change, () => true);
     await until(() => first.server.commands().length === 1, { what: "the change sent once" });
     await first.link.close();
     const next = await open(storage, 60_000);
     expect(next.link.restored()).toEqual([]);
     await until(async () => (await storage.load()).items.length === 0, { what: "the outbox empty" });
-    expect(next.server.commands().filter((frame) => frame.cmd?.type === "settings.set")).toEqual([]);
+    expect(next.server.commands().filter((frame) => frame.cmd?.type === change.type)).toEqual([]);
   });
 });

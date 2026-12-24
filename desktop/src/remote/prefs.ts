@@ -26,7 +26,7 @@ export const MODEL_FRESH_MS = 10 * 60_000;
 export const MODEL_FAILED_MS = 15_000;
 
 /** The only commands this module ever hands to the port. */
-export type PrefsCommand = Extract<Command, { type: "settings.set" } | { type: "bot.configure" }>;
+export type PrefsCommand = Extract<Command, { type: "settings.set" } | { type: "bot.configure" } | { type: "heads.answerWith" }>;
 
 /** What botlingd gives for one bot's settings and takes back (daemon-port.ts; a fake in unit tests). */
 export interface PrefsPort {
@@ -220,6 +220,21 @@ export async function configureBot(host: PrefsHost, botId: string, engine: Remot
     return no("bad_request", "The computer does not offer that value for this bot.");
   }
   return finish(botId, await host.daemon.write(configureCommand(botId, view, engine, field, value), () => host.allowed(bot)));
+}
+
+/** `bot.answer`: the Mac composer's engine pick, the bot's recipient from now on. */
+export async function setAnswer(host: PrefsHost, botId: string, engine: RemoteEngine, was: RemoteEngine): Promise<CallResult> {
+  if (!await host.bot(botId)) return NO_BOT();
+  await host.beforeDispatch?.();
+  const [bot, view] = await Promise.all([host.bot(botId), host.daemon.botSettings(botId)]);
+  // No await from here to the write.
+  if (!bot) return NO_BOT();
+  if (!host.allowed(bot)) return REVOKED();
+  if (!view.engines.includes(engine)) return no("engine_off", "That engine is no longer on for this bot.");
+  const now = view.primaryEffective;
+  if (now === engine) return { ok: true, result: { botId } };
+  if (now !== was) return CHANGED();
+  return finish(botId, await host.daemon.write({ type: "heads.answerWith", botId, to: engine }, () => host.allowed(bot)));
 }
 
 type Effort = NonNullable<BotSettingsView["effort"]> | null;

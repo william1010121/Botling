@@ -101,8 +101,8 @@ function recordingDial(socketPath: string): { dial: Dial; inbound: string[]; out
   return { dial, inbound, outbound, commands, first };
 }
 
-/** The reads and actions the agent may ask botlingd for: nine reads, one mark (`chat.read`), four actions, two bot setting writes, nothing else. */
-const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:chat.htmlRender", "req:chat.history", "req:chat.read", "req:chat.search", "req:bot.settings", "req:engine.models", "cmd:settings.set", "cmd:bot.configure", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer", "cmd:turn.stop"]);
+/** The reads and actions the agent may ask botlingd for: nine reads, one mark (`chat.read`), four actions, three bot setting writes, nothing else. */
+const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:chat.htmlRender", "req:chat.history", "req:chat.read", "req:chat.search", "req:bot.settings", "req:engine.models", "cmd:settings.set", "cmd:bot.configure", "cmd:heads.answerWith", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer", "cmd:turn.stop"]);
 
 /** What the agent may send botlingd: session frames only, never admin, content or shell answers. */
 const AGENT_SENDS = new Set(["hello", "sub", "unsub", "ack", "history", "live.resync", "cmd", "cancel", "req", "ping", "bye"]);
@@ -156,6 +156,7 @@ describe("remote v1 on a real botlingd", () => {
     closers.push(() => conn.stop());
     conn.start();
     await until(() => conn.connState === "live", { timeout: 10_000, what: "device live" });
+    expect(conn.answerWith).toBe(true);
 
     const list = await conn.call<{ bots: RemoteBot[] }>("bots.list");
     expect(list.ok, JSON.stringify(list)).toBe(true);
@@ -622,6 +623,50 @@ describe("remote v1 on a real botlingd", () => {
 
     expect(await conn.call("chat.send", { botId: MAIN, text: "stop", key: "e2e-watch-0002" })).toMatchObject({ ok: true });
     await until(async () => { const read = await conn.call<RemoteChat>("chat.read", { botId: MAIN, limit: 1 }); return read.ok && !read.result.running; }, { timeout: 60_000, every: 200, what: "the slow turn over" });
+  }, 120_000);
+
+  it("chooses who a bot's messages go to, as the computer's pick does", async () => {
+    const { daemon, MAIN } = await botlingd();
+    const observer = new ScriptClient("computer");
+    closers.push(() => observer.close());
+    await observer.connect(daemon.socket, daemon.token);
+    await observer.sub(observer.srv);
+    await until(() => observer.logIdOf(observer.srv), { what: "the srv stream" });
+    observer.cmd({ origin: "computer", originEpoch: observer.originEpoch, target: observer.srv, n: 1 }, { type: "bots.create", name: "Duo", job: "Two heads" }, observer.logIdOf(observer.srv)!);
+    const made = await observer.wait((m): m is MessageOf<"cmd.result"> => m.t === "cmd.result" && m.slot.origin === "computer", "bots.create");
+    const botId = (made.outcome as { result: { botId: string } }).result.botId;
+    expect(botId).not.toBe(MAIN);
+    const stream = `bot:${botId}` as const;
+    observer.cmd({ origin: "computer", originEpoch: observer.originEpoch, target: stream, n: 1 }, { type: "heads.set", botId, engines: ["claude", "codex"] }, observer.logIdOf(observer.srv)!);
+    const set = await observer.wait((m): m is MessageOf<"cmd.result"> => m.t === "cmd.result" && m.slot.target === stream, "heads.set");
+    expect(set.outcome, JSON.stringify(set.outcome)).toMatchObject({ kind: "applied" });
+    const read = async (command: Record<string, unknown>) => ((await observer.req(command)) as { result: unknown }).result;
+
+    const stateDir = join(root, "engines");
+    initHost(stateDir, { hostName: "engine-mac", relay: "ws://127.0.0.1:1/ws" });
+    const devices = new DeviceStore(stateDir);
+    const device = devices.completePairing(sha256hex(devices.createOffer({ bots: "*", project: null }).secret), "phone", "q".repeat(43))!;
+    const wire = recordingDial(daemon.socket);
+    const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial: wire.dial, token: () => daemon.token, outcomeWaitMs: 30_000, prefsLifeMs: 30_000 });
+    closers.push(() => port.close());
+    const gateway = new RemoteGateway({ hostId: "HE", hostName: "engine-mac", devices, journal: new Journal(stateDir), daemon: port });
+    port.start();
+    await until(() => port.state() === "live", { timeout: 30_000, what: "daemon link live" });
+    const call = (op: string, args: unknown) => gateway.call(device.id, op, args);
+    const answer = async () => (await call("chat.read", { botId }) as { result: RemoteChat }).result.answer;
+
+    expect(await answer()).toEqual({ engines: ["claude", "codex"], to: "claude" });
+    expect(await call("bot.answer", { botId, engine: "codex", was: "claude" })).toMatchObject({ ok: true });
+    expect(await read({ type: "bot.settings", botId })).toMatchObject({ primaryEffective: "codex" });
+    // The computer's open window learns of it from the bot's stream; the phone reads it at once.
+    expect((await read({ type: "chat.open", botId }) as { heads: { answerWith: string } }).heads.answerWith).toBe("codex");
+    expect(await answer()).toEqual({ engines: ["claude", "codex"], to: "codex" });
+
+    // A message written for Claude goes there though the bot's pick is Codex now.
+    expect(await call("chat.send", { botId, text: "/say probe-for-claude", key: "e2e-engine-0001", to: "claude" })).toMatchObject({ ok: true, result: { state: "done" } });
+    await until(() => engineRead("probe-for-claude"), { timeout: 60_000, every: 300, what: "Claude reading it" });
+    expect(await read({ type: "bot.settings", botId })).toMatchObject({ primaryEffective: "codex" });
+    expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
   }, 120_000);
 
   it("reads and changes one bot's settings: pin, Idle and effort, as this botlingd then holds them", async () => {

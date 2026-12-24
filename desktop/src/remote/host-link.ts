@@ -117,7 +117,7 @@ export class HostLink {
   private search(): { search?: true } { this.searchTold = this.options.gateway.offersSearch(); return this.searchTold ? { search: true } : {}; }
   private searchTold = false;
   /** What `ready` adds when a bot's settings can be read and changed. */
-  private prefs(): { prefs?: true; graphic?: true } { return this.options.gateway.offersPrefs() ? { prefs: true, graphic: true } : {}; }
+  private prefs(): { prefs?: true; graphic?: true; answerWith?: true } { return this.options.gateway.offersPrefs() ? { prefs: true, graphic: true, answerWith: true } : {}; }
   /** The `features` the devices were last told. */
   private features = 0;
   private readonly limits: LinkLimits;

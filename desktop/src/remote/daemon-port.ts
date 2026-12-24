@@ -6,8 +6,8 @@
 // (pins, the Idle group, face colours) and `subagent.view` (a running worker's last step)) as `req`, one mark (`chat.read`, a chat's unread count to 0), and four actions (`chat.send`,
 // `chat.choose`, `chat.answer`, `turn.stop`) as slots in
 // its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. For one bot's
-// settings (prefs.ts) it also reads `bot.settings` and `engine.models`, and writes `bot.configure` or `settings.set` (the
-// pin or Idle list only). A widget's refresh (`plugins.call` to botling.board, `pinAction`) goes the same way, and so do the commands behind
+// settings (prefs.ts) it also reads `bot.settings` and `engine.models`, and writes `bot.configure`, `heads.answerWith`
+// (who new messages go to) or `settings.set` (the pin or Idle list only). A widget's refresh (`plugins.call` to botling.board, `pinAction`) goes the same way, and so do the commands behind
 // "Allow and run" (`ownCommand`, allow.ts). None of
 // these is ever sent late: given up after a few seconds, and at a restart. It reads the outbox
 // as stored before it connects (`restored`), names each slot the moment the outbox holds it (`act`'s `stored`), and
@@ -354,7 +354,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     const chat = await this.openChat(botId, now);
     const data = chat.pluginData;
     const board = data && Object.hasOwn(data, BOARD_PLUGIN) ? data[BOARD_PLUGIN] : undefined;
-    return { messages: chat.messages, running: chat.running, live: chat.live, ...(chat.history ? { history: chat.history } : {}), ...(board ? { board } : {}) };
+    return { messages: chat.messages, running: chat.running, live: chat.live, ...(chat.history ? { history: chat.history } : {}), ...(chat.heads ? { heads: chat.heads } : {}), ...(board ? { board } : {}) };
   }
 
   async look(now = false): Promise<DaemonLook> {
@@ -519,6 +519,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
       // Whatever came of it, the values are read again (the next write checks against them).
       this.looks.drop();
       this.list.drop();
+      if (command.type === "heads.answerWith") this.chats.get(command.botId)?.answer.drop();
     }
   }
 
@@ -769,7 +770,7 @@ function rebuilt(answer: ChatSnapshot, held: Map<string, MessageView>): { messag
 
 const NOT_NOW = "this settings change may not be sent now";
 
-const isPrefs = (cmd: Command): boolean => cmd.type === "settings.set" || cmd.type === "bot.configure";
+const isPrefs = (cmd: Command): boolean => cmd.type === "settings.set" || cmd.type === "bot.configure" || cmd.type === "heads.answerWith";
 
 function recordOf(item: OutboxItem): OutboxRecord {
   const action = actionOf(item.cmd);

@@ -8,7 +8,7 @@
 // a bot's own line links (files.ts), never a path a device names. `bot.settings` / `bot.configure` / `bot.pin` /
 // `bot.idle` read and change a fixed few choices of one bot (prefs.ts). `allow.read` / `allow.run` allow the command a component waits for (allow.ts). Not here at all:
 // plugin and install approvals, any other file, any other setting, plugins, adding or removing bots, shell, anything of the machine.
-import type { BotView, Command, MessageView, UploadRef, WaitingView, StepView, SubagentView, ResultOf } from "../contract";
+import type { BotView, Command, HeadsView, MessageView, UploadRef, WaitingView, StepView, SubagentView, ResultOf } from "../contract";
 import { actionPrint, type RemoteAction } from "./action";
 import { Allow, type AllowArgs } from "./allow";
 import { approvalCard, approvalOpen } from "./approval";
@@ -23,7 +23,7 @@ import { workRead, type WorkArgs } from "./worklog";
 import { Widgets, type PinAction, type PinOutcome, type WidgetCaller } from "./widgets";
 import type { Journal } from "./journal";
 import { graphicOf, setGraphic } from "./graphic";
-import { configureBot, readBotSettings, setListed, type PrefsHost, type PrefsPort } from "./prefs";
+import { configureBot, readBotSettings, setAnswer, setListed, type PrefsHost, type PrefsPort } from "./prefs";
 import type { Upload, Uploads } from "./uploads";
 import { actionFor, answerRefusal, approvalRefusal, askedOf, chooseRefusal, fail, remoteLine, type ActionOp, type Asked, type Pick_ } from "./lines";
 import { known, LiveLines } from "./live";
@@ -45,6 +45,8 @@ export interface DaemonChat {
   running: { turnId: string; messageId: string } | null;
   live: StepView[];
   history?: { hasMore: boolean };
+  /** A bot with two heads: its engines and who new messages go to (`heads`, core/bot/views.ts). */
+  heads?: Pick<HeadsView, "engines" | "answerWith">;
   /** botling.board's `chat.pluginData`: the bot's pinned widgets (widgets.ts copies what may go). */
   board?: unknown;
 }
@@ -408,7 +410,7 @@ export class RemoteGateway {
       case "chat.send": case "chat.choose": case "chat.answer": case "approval.answer": case "turn.stop": return this.action(device, op, args);
       case "upload.begin": case "upload.chunk": return this.upload(device, op, args);
       case "file.read": return this.fileReads?.read(device, args as FileReadArgs) ?? fail("forbidden", "file.read is not available remotely.");
-      case "bot.settings": case "bot.configure": case "bot.pin": case "bot.idle": case "bot.graphic": return this.prefs(device, op, args);
+      case "bot.settings": case "bot.configure": case "bot.pin": case "bot.idle": case "bot.graphic": case "bot.answer": return this.prefs(device, op, args);
       case "card.read": return this.chatCards.read(this.widgetCaller(device), args as unknown as CardArgs);
       case "card.part": return this.chatCards.part(this.widgetCaller(device), args as unknown as Parameters<ChatCards["part"]>[1]);
       case "card.pin": return this.chatCards.pin(this.widgetCaller(device, true), args as unknown as CardPinArgs);
@@ -420,7 +422,7 @@ export class RemoteGateway {
     }
   }
 
-  private async prefs(device: DeviceRecord, op: "bot.settings" | "bot.configure" | "bot.pin" | "bot.idle" | "bot.graphic", args: Record<string, unknown>): Promise<CallResult> {
+  private async prefs(device: DeviceRecord, op: "bot.settings" | "bot.configure" | "bot.pin" | "bot.idle" | "bot.graphic" | "bot.answer", args: Record<string, unknown>): Promise<CallResult> {
     if (!this.offersPrefs()) return fail("forbidden", `${op} is not available remotely.`);
     const host: PrefsHost = {
       daemon: this.options.daemon as PrefsHost["daemon"],
@@ -431,7 +433,9 @@ export class RemoteGateway {
     };
     const botId = args.botId as string;
     if (op === "bot.settings") return readBotSettings(host, botId);
-    const change = this.prefsTail.then(() => op === "bot.graphic"
+    const change = this.prefsTail.then(() => op === "bot.answer"
+      ? setAnswer(host, botId, args.engine as RemoteEngine, args.was as RemoteEngine)
+      : op === "bot.graphic"
       ? setGraphic(host, botId, args.field as GraphicField, args.value as boolean, args.was as boolean)
       : op === "bot.configure"
       ? configureBot(host, botId, args.engine as RemoteEngine, args.field as PrefField, args.value as string | null, args.was as string | null)
@@ -686,6 +690,7 @@ export class RemoteGateway {
     const pinned = pinnedCards(chat.board);
     const view: RemoteChat = {
       botId, ...(widgets ? { widgets } : {}), ...(pinned.length ? { pinned } : {}), lines: have ? known(lines, have) as RemoteLine[] : lines, more: chat.history?.hasMore === true || chat.messages.length > lines.length,
+      ...answerOf(chat.heads),
       running: chat.running ? { turnId: chat.running.turnId, replyId: chat.running.messageId, steps: chat.live.slice(-3).map((step) => step.title.slice(0, 200)) } : null,
     };
     const since = view.running ? chat.messages.find((message) => message.id === view.running!.replyId)?.time : undefined;
@@ -778,7 +783,10 @@ export class RemoteGateway {
     try {
       let checked: CallResult | null = null;
       try {
-        if (!(await this.visibleBots(device, true)).some((bot) => bot.id === botId)) checked = fail("not_found", "No such bot on this host.");
+        const bot = (await this.visibleBots(device, true)).find((item) => item.id === botId);
+        if (!bot) checked = fail("not_found", "No such bot on this host.");
+        // Never to another engine than the one the message was written for (the core would fall back to the bot's own).
+        else if (op === "chat.send" && args.to && !bot.heads.includes(args.to as RemoteEngine)) checked = fail("engine_off", "That engine is no longer on for this bot; nothing was sent.");
         else if (op === "turn.stop") {
           // botlingd refuses a turn that ended as well (`changed`); here a turn only queued is not stopped either.
           if ((await daemon.chat(botId, true)).running?.turnId !== args.turnId) checked = fail("finished", "That reply already finished.");
@@ -915,6 +923,12 @@ function remoteBot(bot: BotView, doing: string | null, look: DaemonLook | null, 
     maintainer: bot.maintainer === true, lastAt: bot.lastActivity ?? null,
     graphic: graphicOf(bot),
   };
+}
+
+/** The engine choice of a chat, when there is one to make. */
+function answerOf(heads: DaemonChat["heads"]): Pick<RemoteChat, "answer"> {
+  const to = heads?.answerWith;
+  return heads && heads.engines.length > 1 && to && to !== "both" && heads.engines.includes(to) ? { answer: { engines: [...heads.engines], to } } : {};
 }
 
 /** The last sentence said in a line, as plain words: no chart markers, code fences or Markdown marks. */

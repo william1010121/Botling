@@ -64,12 +64,13 @@ import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
 import { ChatCards, type ChatCardsDeps } from "./chat-card";
 import { rowTime } from "./list";
 import type { OfflineCache, Stored } from "./offline";
-import type { RemoteApproval, RemoteCardRef, RemoteGraphic, RemoteHit, RemoteWidgetSummary } from "../../src/remote/wire";
+import type { RemoteApproval, RemoteCardRef, RemoteEngine, RemoteGraphic, RemoteHit, RemoteWidgetSummary } from "../../src/remote/wire";
 import { AllowSheet } from "./allow";
 import { approvalNotShown, approvalView, visible } from "./approval";
 import type { PageStore, Prefs, Unconfirmed } from "./store";
 import { applyLook, GEAR, SETTINGS_WORDS, SettingsPage } from "./settings";
 import { BOT_WORDS, BotSettingsPage } from "./bot-settings";
+import { EnginePick } from "./engine-pick";
 import { VisualMode } from "./graphic";
 import type { UpdateResult } from "./update";
 import { chatAddress, parseChatAddress, type ChatAt } from "./address";
@@ -102,7 +103,7 @@ export function isEarlier(item: RemoteWaiting, now: number): boolean {
 }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
 export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; work?: number; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; approval?: RemoteApproval; closed?: string; approvalCut?: true; lasts?: true; renders?: RenderRef[]; cards?: RemoteCardRef[]; attachments?: Array<{ name: string; kind: string }> }
-export interface RemoteChat { widgets?: RemoteWidgetSummary; pinned?: Array<{ name: string; waits?: true; id?: string }>; botId: string; lines: RemoteLine[]; more: boolean; from?: string; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
+export interface RemoteChat { widgets?: RemoteWidgetSummary; pinned?: Array<{ name: string; waits?: true; id?: string }>; botId: string; lines: RemoteLine[]; more: boolean; from?: string; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null; answer?: { engines: RemoteEngine[]; to: RemoteEngine } }
 /** A bot list or chat as the host answered it: an entry may be only the hash of one the page holds. */
 type Same = { h: string; same?: true };
 interface Receipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: { code: string; message: string } }
@@ -172,7 +173,7 @@ const FEATURE_PICTURES = 3;
 /** A message whose pictures the host says it lost is uploaded again this many times before it is given back. */
 const REUPLOADS = 3;
 /** A sent message no longer tracked but still to be shown: taken (until a read brings its line) or refused. */
-interface Echo { key: string; hostId: string; botId: string; text: string; pictures?: PictureRefs; state: "sent" | "failed"; after: number; error?: string }
+interface Echo { key: string; hostId: string; botId: string; text: string; pictures?: PictureRefs; to?: RemoteEngine; state: "sent" | "failed"; after: number; error?: string }
 /** A message of this device as it shows after a chat's lines. */
 interface Outgoing { key: string; text: string; pictures?: PictureRefs; state: "queued" | "sending" | "sent" | "unconfirmed" | "unknown" | "failed"; busy: boolean; item?: Unconfirmed; echo?: Echo }
 interface ReadState { running: boolean; again: boolean; urgent: boolean; at: number; timer: ReturnType<typeof setTimeout> | null; wake: (() => void) | null }
@@ -294,7 +295,7 @@ const T = zh ? {
   reconnecting: (at: string) => at ? `重新連線中 · ${at} 的內容` : "重新連線中", other: "其他…",
   addPicture: "加照片", removePicture: "移除照片", retryPicture: "再傳一次", tooMany: `一則訊息最多 ${MAX_PICTURES} 張照片`,
   unreadable: "這張照片無法使用（這個瀏覽器讀不了）", tooLarge: "這張照片太大，無法使用", pictureGone: "這台裝置上的照片不見了，沒有送出",
-  uploading: (percent: number) => `照片上傳中 ${percent}%`, pictureFailed: "照片沒有傳上去", noPictures: "電腦端還不能收照片（請更新）",
+  uploading: (percent: number) => `照片上傳中 ${percent}%`, pictureFailed: "照片沒有傳上去", noPictures: "電腦端還不能收照片（請更新）", engineOff: "這個 bot 已經沒有開這個引擎，沒有送出", noEngineChoice: "電腦上的 Botling 現在不能指定引擎，先不送出",
   removeAsk: (name: string, drafts: number, pending: number) => `從這台裝置移除「${name}」？會一併刪除這台裝置上該電腦的 ${drafts} 份草稿與 ${pending} 筆未確認動作。電腦那邊的配對要在電腦上撤銷。`,
 } : {
   bots: "Bots", live: "Connected", connecting: "Connecting", offline: "Offline", revoked: "Revoked",
@@ -321,7 +322,7 @@ const T = zh ? {
   reconnecting: (at: string) => at ? `Reconnecting · as of ${at}` : "Reconnecting", other: "Other…",
   addPicture: "Add a picture", removePicture: "Remove the picture", retryPicture: "Upload again", tooMany: `At most ${MAX_PICTURES} pictures go with one message`,
   unreadable: "This picture cannot be used (this browser cannot read it)", tooLarge: "This picture is too large to be used", pictureGone: "A picture is no longer on this device; nothing was sent",
-  uploading: (percent: number) => `Uploading pictures ${percent}%`, pictureFailed: "A picture did not upload", noPictures: "The computer cannot take pictures yet (update it)",
+  uploading: (percent: number) => `Uploading pictures ${percent}%`, pictureFailed: "A picture did not upload", noPictures: "The computer cannot take pictures yet (update it)", engineOff: "That engine is no longer on for this bot; nothing was sent", noEngineChoice: "The computer cannot choose the engine right now; not sent",
   removeAsk: (name: string, drafts: number, pending: number) => `Remove "${name}" from this device? Its ${drafts} draft(s) and ${pending} unconfirmed action(s) on this device go too. Revoke the pairing on the computer itself.`,
 };
 
@@ -334,6 +335,7 @@ function errorText(error: { code: string; message: string } | undefined): string
     case "revoked": return T.revokedShort;
     case "offline": return T.offlineDraft;
     case "changed": return T.approvalChanged;
+    case "engine_off": return T.engineOff;
     default: return error?.message ?? "";
   }
 }
@@ -501,6 +503,10 @@ export class RemoteApp {
   private readonly botPage: BotSettingsPage;
   /** The open bot's visual replies, at the composer (graphic.ts). */
   private readonly visual: VisualMode;
+  /** The engine the open bot's messages go to, at the composer's left (engine-pick.ts). */
+  private readonly engines: EnginePick;
+  /** When the chat held was last asked for, by host and bot. */
+  private readonly chatAsked = new Map<string, number>();
   /** The look chosen on the settings page (kept here too, so it holds when the browser keeps nothing). */
   private look: Prefs;
   private readonly pictures: Pictures;
@@ -592,7 +598,14 @@ export class RemoteApp {
       now: () => this.now(),
       changed: () => { this.render(); this.sendWaiting(); },
     });
-    const composerBox = h("div", { class: "composer" }, this.visual.el, this.work.el, jump, this.tray.row, this.tray.plus, quoting, send, this.tray.input);
+    this.engines = new EnginePick({
+      call: (hostId, args) => this.hosts.get(hostId)?.conn.call("bot.answer", args) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } }),
+      icon: (engine) => ({ name: ENGINES[engine]?.name ?? engine, icon: engineIcon(engine) }),
+      chatAgain: (hostId, botId) => { if (hostId === this.hostId && botId === this.botId) this.refreshChat(); },
+      say: (words, hostId) => { this.say(words, hostId); this.renderNotice(); },
+      now: () => this.now(),
+    });
+    const composerBox = h("div", { class: "composer" }, this.visual.el, this.work.el, jump, this.tray.row, this.engines.el, this.tray.plus, quoting, send, this.tray.input);
     pane.append(pick, lines);
     const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot");
     const strip = slot("strip-slot");
@@ -1739,6 +1752,7 @@ export class RemoteApp {
       }
     }
     this.keepChat(key, next);
+    this.chatAsked.set(key, asked);
     this.readAt.set(key, this.now());
     this.marks.chatRead(key, asked);
     this.marks.fresh(key, seq, asOpened(this.chats.get(key)!.lines.at(-1)));
@@ -2124,7 +2138,7 @@ export class RemoteApp {
     const going = new Set(pictures.map((picture) => picture.id));
     this.echoes = this.echoes.filter((echo) => !(echo.state === "failed" && echo.hostId === hostKey && echo.botId === botId
       && (echo.pictures ? echo.pictures.some((picture) => going.has(picture.id)) : `\n${text}\n`.includes(`\n${echo.text}\n`))));
-    this.enqueue(host, botId, text, pictures);
+    this.enqueue(host, botId, text, pictures, this.engines.value(hostKey, botId));
     this.toLatest();
   }
 
@@ -2142,12 +2156,12 @@ export class RemoteApp {
   }
 
   /** A new message: shown and kept at once, then sent after the ones before it. */
-  private enqueue(host: HostState, botId: string, text: string, pictures: PictureRefs = []): void {
+  private enqueue(host: HostState, botId: string, text: string, pictures: PictureRefs = [], to?: RemoteEngine): void {
     const key = actionKey();
     const hostId = host.pairing.hostId;
     const last = this.deps.store.unconfirmed().at(-1)?.at ?? 0;
     this.before.set(key, new Set((this.chats.get(`${hostId}/${botId}`)?.lines ?? []).filter((line) => line.role === "user").map((line) => line.id)));
-    this.deps.store.addUnconfirmed({ key, hostId, botId, op: "chat.send", text, at: Math.max(this.now(), last + 1), queued: true, ...(pictures.length ? { pictures } : {}) });
+    this.deps.store.addUnconfirmed({ key, hostId, botId, op: "chat.send", text, at: Math.max(this.now(), last + 1), queued: true, ...(pictures.length ? { pictures } : {}), ...(to ? { to } : {}) });
     this.render();
     this.toLatest();
     void this.pump(host, botId);
@@ -2229,6 +2243,8 @@ export class RemoteApp {
    * chat with the reason and a way to take it back, and does not hold up the messages written after it.
    */
   private stuck(host: HostState, item: Unconfirmed): boolean {
+    // Sent without its engine it would go to another one: it waits (and can be taken back).
+    if (item.to && !host.conn.answerWith) return true;
     if (!item.pictures?.length) return false;
     return host.features < FEATURE_PICTURES || item.pictures.some((picture) => this.pictures.state(picture.id).error);
   }
@@ -2236,7 +2252,7 @@ export class RemoteApp {
   /** A message's `chat.send`. */
   private sendCall(host: HostState, item: Unconfirmed): Promise<CallResult<Receipt>> {
     const uploads = item.pictures?.map((picture) => ({ uploadId: picture.id, name: picture.name }));
-    return host.conn.call<Receipt>("chat.send", { botId: item.botId, text: item.text, key: item.key, ...(uploads ? { uploads } : {}) });
+    return host.conn.call<Receipt>("chat.send", { botId: item.botId, text: item.text, key: item.key, ...(uploads ? { uploads } : {}), ...(item.to ? { to: item.to } : {}) });
   }
 
   /** The connection is back (or the page is): every chat with a message waiting goes on, without its backoff. */
@@ -2335,7 +2351,10 @@ export class RemoteApp {
     const pictures = (echo.pictures ?? []).filter((picture) => free.has(picture.id));
     if (!echo.text && !pictures.length) { this.render(); return; }
     this.pictures.retry(pictures.map((picture) => picture.id));
-    this.enqueue(host, echo.botId, echo.text, pictures);
+    // Refused because its engine is off: the one shown now, or none (the computer's pick) when that is still it.
+    const shown = this.engines.value(echo.hostId, echo.botId);
+    const to = echo.error !== T.engineOff ? echo.to : shown !== echo.to ? shown : undefined;
+    this.enqueue(host, echo.botId, echo.text, pictures, to);
   }
 
   /** A message not yet sent is taken back into the draft. */
@@ -2603,7 +2622,7 @@ export class RemoteApp {
     const done = result.ok && result.result.state === "done";
     const failed = async (error: { code: string; message: string } | undefined, words: string) => {
       if (!await store.settle(key, (taken) => this.restore(taken))) return;
-      if (message) this.echoes.push({ key, hostId, botId: message.botId, text: message.text, ...(message.pictures ? { pictures: message.pictures } : {}), state: "failed", after: 0, error: errorText(error) });
+      if (message) this.echoes.push({ key, hostId, botId: message.botId, text: message.text, ...(message.pictures ? { pictures: message.pictures } : {}), ...(message.to ? { to: message.to } : {}), state: "failed", after: 0, error: errorText(error) });
       this.say(words, hostId);
     };
     const lost = message?.pictures && (result.ok ? result.result.error : result.error)?.code === "upload_missing";
@@ -2619,7 +2638,7 @@ export class RemoteApp {
         this.decided(item);
         // Off this device first: a page closed in between asks for the receipt again, and finds nothing left over.
         if (message?.pictures) this.pictures.sent(message.pictures.map((picture) => picture.id));
-        if (await store.settle(key) && message) this.echoes.push({ key, hostId, botId: message.botId, text: message.text, ...(message.pictures ? { pictures: message.pictures } : {}), state: "sent", after: this.readSeq });
+        if (await store.settle(key) && message) this.echoes.push({ key, hostId, botId: message.botId, text: message.text, ...(message.pictures ? { pictures: message.pictures } : {}), ...(message.to ? { to: message.to } : {}), state: "sent", after: this.readSeq });
       } else if (receipt.state === "failed") await failed(receipt.error, `${T.failed}: ${errorText(receipt.error)}`);
       else if (receipt.state === "unknown" && !message) await store.markUnknown(key);
       else if (receipt.state === "pending" && message) this.held.add(key);
@@ -2897,6 +2916,20 @@ export class RemoteApp {
     } : null);
     if (this.settings.open || this.botPage.open || this.widgets.open || this.files.open) this.visual.close();
     this.el.pane.classList.toggle("with-graphic", !this.visual.el.hidden);
+  }
+
+  /**
+   * The engine button: only for a bot with a choice, and only with an agent that takes it (`ready`'s `answerWith`); with
+   * the computer away, or of a kept chat, it shows the engine but cannot be tapped.
+   */
+  private syncEngine(chat: RemoteChat | null, host: HostState): void {
+    const offered = host.state !== "revoked" && (host.state !== "live" || host.conn.answerWith === true);
+    const key = `${host.pairing.hostId}/${this.botId}`;
+    this.engines.show(chat?.answer && offered && this.botId ? {
+      hostId: host.pairing.hostId, botId: this.botId, answer: chat.answer,
+      live: host.state === "live" && !this.stored.has(key), chatAsked: this.chatAsked.get(key) ?? 0,
+    } : null);
+    if (this.settings.open || this.botPage.open || this.widgets.open || this.files.open) this.engines.close();
   }
 
   /** The notice, when it is the page's or the current host's. */
@@ -3215,6 +3248,7 @@ export class RemoteApp {
       this.shownChat = null;
       this.work.show(null, false);
       this.visual.show(null);
+      this.engines.show(null);
       pane.classList.remove("with-graphic");
       return;
     }
@@ -3233,6 +3267,7 @@ export class RemoteApp {
     const roomed = pane.classList.contains("with-graphic");
     this.syncWork(chat, bot, host);
     this.syncVisual(bot, host);
+    this.syncEngine(chat, host);
     // At its end (and no finger on it): new lines pull the chat along. Otherwise the first line in view is remembered, to
     // keep it there after the redraw.
     const pin = first || (this.nearBottom() && !this.touching);
@@ -3488,7 +3523,8 @@ export class RemoteApp {
     const total = sizes?.reduce((sum, item) => sum + item.size, 0) ?? 0;
     const uploading = mine.state === "queued" && host.state === "live" && total > 0 && mine.pictures!.some((picture) => !this.pictures.state(picture.id).done)
       ? T.uploading(Math.floor(sizes!.reduce((sum, item) => sum + item.got, 0) / total * 20) * 5) : null;
-    const held = stuck ? T.pictureFailed : unsupported ? T.noPictures : uploading;
+    const noEngine = mine.state === "queued" && !!mine.item?.to && host.state === "live" && !host.conn.answerWith;
+    const held = noEngine ? T.noEngineChoice : stuck ? T.pictureFailed : unsupported ? T.noPictures : uploading;
     const words = held ?? { queued: T.queued, sending: T.sendingNote, sent: T.sendingNote, unconfirmed: T.unconfirmed, unknown: T.unknownReceipt, failed: `${T.failed}: ${mine.echo?.error ?? ""}` }[mine.state];
     const button = (label: string, icon: string, run: () => void, off = false) =>
       h("button", { class: "out-btn", title: label, "aria-label": label, disabled: off, onclick: run }, svg(icon, label));
@@ -3513,7 +3549,7 @@ export class RemoteApp {
           ? { key: picture.id, name: picture.name, thumb: this.pictures.thumbOf(picture.name) }
           : this.shotOf(picture, host, false))) : null,
         mine.text ? h("div", { class: "text" }, ...typed(mine.text)) : null),
-      h("div", { class: "out-state", title: words }, svg(stuck || unsupported || mine.state === "failed" || mine.state === "unknown" ? ICON.alert : mine.state === "sent" ? ICON.check : ICON.clock, words),
+      h("div", { class: "out-state", title: words }, svg(noEngine || stuck || unsupported || mine.state === "failed" || mine.state === "unknown" ? ICON.alert : mine.state === "sent" ? ICON.check : ICON.clock, words),
         held ? h("span", {}, held) : mine.state === "queued" ? h("span", {}, T.sendWhenLive) : quiet ? null : h("span", {}, words), ...actions));
   }
 
