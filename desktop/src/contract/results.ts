@@ -27,7 +27,7 @@ export const RENDERER_COMMANDS = new Set<CommandType>([
   "component.command", "component.approve", "component.detail", "component.save", "component.report", "component.revert", "chat.feedback", "codex.models", "engine.models", "card.page",
   "plugins.list", "plugins.enable", "plugins.store", "plugins.storeInstall", "plugins.storeDismiss", "plugins.revert", "plugins.remove", "plugins.setting", "plugins.secret", "plugins.command", "plugins.tabCommand", "plugins.linkCommand", "plugins.panel", "plugins.call", "plugins.approvalAsk", "plugins.approve", "plugins.tileImages", "plugins.noteSnapshot", "plugins.openLink", "plugin.grant",
   "project.files", "project.preview", "plugins.web", "plugins.loaded", "plugins.failed", "plugins.notice", "files.pick", "files.data", "files.remove",
-  "settings.get", "settings.set", "engineDefaults.applyAll", "agy.runtime.check", "agy.runtime.install", "bot.settings", "bot.alwaysAllowed", "bot.alwaysAllowed.remove", "bot.configure", "bot.restart", "skills.view", "skills.setBot", "skills.common", "skills.apply", "externalMcp.view", "externalMcp.setBot", "projects.pick", "waiting.list", "waiting.ignore",
+  "settings.get", "settings.set", "engineDefaults.applyAll", "agy.runtime.check", "agy.runtime.install", "bot.settings", "bot.alwaysAllowed", "bot.alwaysAllowed.remove", "bot.configure", "tickets.pane", "bot.restart", "skills.view", "skills.setBot", "skills.common", "skills.apply", "externalMcp.view", "externalMcp.setBot", "projects.pick", "waiting.list", "waiting.ignore",
   "subagent.settle", "agent.targets", "agent.move", "agent.message", "agent.stop", "card.redo", "subbot.close", "subbot.discuss", "bots.create", "bots.remove", "results.list", "result.open", "link.open", "link.drag", "worker.file",
   "storage.list", "storage.add", "storage.pick", "storage.remove", "storage.open", "storage.drag",
   "updates.check", "updates.open", "updates.stage", "updates.restart", "usage.view", "doctor.view", "doctor.run", "doctor.updateClaude", "doctor.copy", "chat.reloadPage",
@@ -242,6 +242,7 @@ export interface Results {
   "boot.commit": Record<string, never>;
   "bot.settings": BotSettingsView;
   /** The entries in effect; after `remove`, what is left. */
+  "tickets.pane": { needsApproval: import("./views").ApprovalAskView | null };
   "bot.alwaysAllowed": { entries: string[] };
   "bot.alwaysAllowed.remove": { entries: string[] };
   "skills.view": SkillsView;

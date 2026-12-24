@@ -561,6 +561,26 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "componentRevert":
           if (typeof action.name === "string") void client.request({ type: "component.revert", name: action.name.slice(0, 200) }).catch(onError);
           return;
+        // Ticket mode's pane. Its watch is a quiet read; unfiling is undone by app_tickets; allowing a host goes through
+        // this page's ApprovalSheet, and only its Allow allows.
+        case "ticketPane": {
+          const what = action.do;
+          if (!chat || (what !== "watch" && what !== "dismiss" && what !== "unfile" && what !== "split" && what !== "allow")) return;
+          const botId = chat.botId;
+          const text = (value: unknown, limit: number) => typeof value === "string" ? value.slice(0, limit) : undefined;
+          if (what === "watch") { void client.request({ type: "tickets.pane", botId, do: what }).catch(() => {}); return; }
+          if (!paced(`ticketPane:${what}:${text(action.reply, 64) ?? text(action.row, 200) ?? text(action.host, 200)}`)) return;
+          if (what !== "allow") {
+            void client.request({ type: "tickets.pane", botId, do: what, reply: text(action.reply, 64), row: text(action.row, 200) }).catch(onError);
+            return;
+          }
+          const host = text(action.host, 200);
+          void client.request({ type: "tickets.pane", botId, do: "ask", host }).then(asked => {
+            const view = asked.needsApproval;
+            if (view) onAsk(view, { type: "tickets.pane", botId, do: "allow", host, command: view.command, folder: view.folder });
+          }).catch(onError);
+          return;
+        }
         case "componentSave":
           if (chat && typeof action.messageID === "string" && typeof action.index === "number" && typeof action.data === "string" && paced(`save:${action.messageID}/${action.index}`)) {
             void client.request({ type: "component.save", botId: chat.botId, messageId: action.messageID, index: action.index, data: action.data }).catch(onError);

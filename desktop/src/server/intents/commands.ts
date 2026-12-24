@@ -140,6 +140,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "skills.common": legacy("settings.json pending shared-skill edits, and the shared folder when no bot runs", "low", "marks the same pending edit again (or finds it applied)"),
   "skills.apply": legacy("the shared skill folder (links) and settings.json", "low", "nothing pending is left: no change"),
   "externalMcp.setBot": legacy("settings.json botExternalMcp (the core's settings write)", "none", "sets the same value again"),
+  "tickets.pane": legacy("ticket mode's pane: reads runs, dismisses a row, takes a filing back, the once-per-host approval", "none", SAME),
   "bot.configure": legacy("a bot's head settings (bot.json), applied by the core's head restart rules", "none", SAME),
   "bot.alwaysAllowed.remove": legacy("a bot's bot.json alwaysAllowed (the core's settings write)", "none", "nothing: already removed"),
   "bot.restart": reserveSlot("requests a head restart before its next message", "medium", "can schedule another restart after the first is consumed"),

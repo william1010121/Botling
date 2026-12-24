@@ -366,7 +366,7 @@ export class BotWorkers {
     if (isTabTool(name)) return this.routedTools.tab(name, args, caller);
     if (name === LIST_MODELS_TOOL) return this.routedTools.models(args, caller, to => workerDefaultFor(this.engine, this.routedTools.activeRoute(this.engine), to, workerPreset(to, this.presets)));
     if (name === WORKER_DEFAULT_TOOL) return this.routedTools.setWorkerDefault(args, caller, to => workerPreset(to, this.presets));
-    if (name === TICKET_TOOL) return ticketsOf(this.owner).tool(args, caller);
+    if (name === TICKET_TOOL) return ticketsOf(this.owner).tool(args, caller, this.engine);
     if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller });
     if (name === ARCHIVE_SEARCH_TOOL) return this.archiveSearch(args, caller);
     if (name === APP_SETTINGS_TOOL) return runAppSettings(args, caller, this.options.appSettings);

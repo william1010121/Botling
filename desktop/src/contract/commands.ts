@@ -520,6 +520,16 @@ const BASE_COMMANDS = [
     /** Project-level default worker route override (null: clear and fall back to app global workerRoutes). */
     workerRoute: WorkerRoute.nullable().optional(),
   }),
+  /**
+   * Ticket mode's pane beside the chat (the user's own page only, no plugin): `watch` reads the registered runs while the
+   * pane shows them; `dismiss` takes a run or a recorded step off 在跑; `unfile` / `split` take a reply's filing back or
+   * give it a ticket of its own; `ask` answers what the approval sheet shows before `allow` lets the app read `host`.
+   */
+  z.strictObject({
+    type: z.literal("tickets.pane"), botId, do: z.enum(["watch", "dismiss", "unfile", "split", "ask", "allow"]),
+    reply: id.optional(), row: z.string().min(1).max(200).optional(), host: z.string().min(1).max(400).optional(),
+    command: z.string().min(1).max(20_000).optional(), folder: z.string().min(1).max(4_000).optional(),
+  }),
   /** Settings → Engines and models → "Apply to all bots": every bot's engines, models, effort and primary become the app's defaults. Needs `confirmed: true`, as the UI asks first. */
   z.strictObject({ type: z.literal("engineDefaults.applyAll"), confirmed: z.literal(true) }),
   /** Main only: "Add project…" (main's folder picker), then `projects.add`; the new bot is selected. */
@@ -554,7 +564,7 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("card.image"), token: z.string().regex(/^[0-9a-f]{40}$/) }),
 ] as const;
 /** The user's own lists of what a bot may do unasked: never granted to a plugin (`grantAllows` refuses them too). */
-export const USER_ONLY_COMMAND_TYPES = ["bot.alwaysAllowed", "bot.alwaysAllowed.remove"] as const;
+export const USER_ONLY_COMMAND_TYPES = ["bot.alwaysAllowed", "bot.alwaysAllowed.remove", "tickets.pane"] as const;
 type BaseCommandType = (typeof BASE_COMMANDS)[number]["shape"]["type"]["value"];
 const BASE_COMMAND_TYPES = BASE_COMMANDS.map((schema) => schema.shape.type.value) as [BaseCommandType, ...BaseCommandType[]];
 /**

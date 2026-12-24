@@ -72,6 +72,11 @@ export function appNote(words: string): string {
   return `(App: ${words})`;
 }
 
+/** kind: app.say — ticket mode's one wake-up for a matter (core/bot/running.ts): what happened, what to do, then the facts. */
+export function runningNote(what: string, then: string, facts: string): string {
+  return `(App: ${what}. ${then})\n${facts}`;
+}
+
 /** kind: app.card */
 export function noOpenCard(name: string): string {
   return `(App: ${name} has no open card, so none was shown. Do not ask its question again yourself; if it still needs the user, it asks in its own chat.)`;
@@ -710,6 +715,7 @@ export const NOTE_KINDS = {
   projectsDeclined: "app.projects",
   ruleAsNote: "app.rule",
   appNote: "app.say",
+  runningNote: "app.say",
   noBotRemoved: "app.remove",
   removeAlready: "app.remove",
   removeAsked: "app.remove",

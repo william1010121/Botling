@@ -380,7 +380,7 @@ describe("the composer's choice and the bot's turns", () => {
       ticketMode: true, ticketTarget: "T-02" as string | null, ticketUsed: false,
       setTicketTarget(target: string | null) { this.ticketTarget = target; }, markTicketUsed() {},
     };
-    const bot = foreign<Bot>({ id: BOT, profile: { folder }, records: [], subagents: { list: [] }, settings, log() {}, updated() {} });
+    const bot = foreign<Bot>({ id: BOT, profile: { folder, storeDir: folder }, records: [], subagents: { list: [] }, subagentRowBook: { subagentRows: () => [] }, settings, log() {}, updated() {} });
     return { settings, tickets: ticketsOf(bot) };
   };
 
@@ -420,16 +420,16 @@ describe("the app_tickets tool", () => {
     const folder = tempDir("ticket-mode");
     const records = [{ id: "u1", role: "user", text: "Which theme?", date: 0 }, { id: "r1", role: "bot", text: "Dark.", date: 1 }];
     const tool = ticketsOf(foreign<Bot>({
-      id: BOT, profile: { folder }, records, settings: { markTicketUsed() {} }, log() {}, updated() {},
+      id: BOT, profile: { folder, storeDir: folder }, records, settings: { markTicketUsed() {} }, subagentRowBook: { subagentRows: () => [] }, log() {}, updated() {},
     }));
-    expect(await tool.tool({ action: "list" }, "coordinator")).toMatchObject({ tickets: [], unfiled: [{ reply: "r1", starts: "Dark." }] });
-    await tool.tool({ action: "change", ops: [{ op: "create", ref: "a", title: "Theme" }, { op: "move", messages: ["r1"], to: "a" }] }, "coordinator");
+    expect(await tool.tool({ action: "list" }, "coordinator", "claude")).toMatchObject({ tickets: [], unfiled: [{ reply: "r1", starts: "Dark." }] });
+    await tool.tool({ action: "change", ops: [{ op: "create", ref: "a", title: "Theme" }, { op: "move", messages: ["r1"], to: "a" }] }, "coordinator", "claude");
     expect(repliesOf(folder, "T-01")).toEqual(["r1"]);
-    const { files } = await tool.tool({ action: "export", ids: ["T-01"] }, "coordinator") as { files: string[] };
+    const { files } = await tool.tool({ action: "export", ids: ["T-01"] }, "coordinator", "claude") as { files: string[] };
     expect(readFileSync(files[0]!, "utf8")).toContain("Which theme?");
-    await tool.tool({ action: "undo" }, "coordinator");
+    await tool.tool({ action: "undo" }, "coordinator", "claude");
     expect(ticketBoard(folder)).toEqual([]);
-    await expect(tool.tool({ action: "list" }, "worker")).rejects.toThrow();
+    await expect(tool.tool({ action: "list" }, "worker", "claude")).rejects.toThrow();
   });
 });
 
@@ -500,5 +500,6 @@ describe("through the core", () => {
     await until(() => ticketBoard(folder)[0]!.messages.length === 2);
     await send("/say Unpicked.");
     expect(ticketBoard(folder)).toHaveLength(1);
+    expect(await core.call({ type: "tickets.pane", botId: MAIN, do: "watch" })).toEqual({ needsApproval: null });
   });
 });
