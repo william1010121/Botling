@@ -57,6 +57,8 @@ it("marks a report older than the conclusion from the two times, and guesses not
   const folder = await merged();
   age(folder, "T-01");
   expect(ticketPages(folder).get("T-01")!.outdated).toBe(true);
+  // A file's time is coarser than Date.now() on Linux: written in the same few milliseconds it can read as older.
+  await new Promise(done => setTimeout(done, 20));
   await report(folder, "T-01", "Written again");
   expect(ticketPages(folder).get("T-01")!.outdated).toBe(false);
   // The same conclusion filed again keeps its time.
