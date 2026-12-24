@@ -6,6 +6,7 @@ import { monitorUnconfirmed } from "../prompt-arch/notes";
 import { claudeConfigFolder } from "../claude-files";
 import { HEAD_CAPABILITIES, type HeadAdapter } from "./head-adapter";
 import { inspectClaudeRestart } from "../claude-restart";
+import { HTML_RENDER_CHART, HTML_RENDER_TOOL } from "../../contract/html-render";
 import { MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE, managedSignature,
   type ManagedInventory, type HeadItem, type CodexOutput, type WorkerDependency, type WorkerRecord } from "./codex-types";
 import { CodexSession } from "./codex";
@@ -34,10 +35,13 @@ export function reply(said: { text: string; phase: string | null }[]): string {
 // bot names its session (a UUID) before it starts. Under <core>/codex-threads/, as 1.x.
 
 // app_tickets is additive too (2026-12-24): a thread started without it, or with an earlier form of it, resumes on its fixed list.
+// So is html_render's sentence on ticket charts, which a thread started before it does not have.
 // A signature is the tool list, or `{ tools, revision }` when there are extra tools.
 const withoutTickets = (signature: string) => {
-  const made = JSON.parse(signature) as { name: string }[] | { tools: { name: string }[] };
-  const kept = (tools: { name: string }[]) => tools.filter(tool => tool.name !== "app_tickets");
+  type Tool = { name: string; description?: string };
+  const made = JSON.parse(signature) as Tool[] | { tools: Tool[] };
+  const kept = (tools: Tool[]) => tools.filter(tool => tool.name !== "app_tickets")
+    .map(tool => tool.name === HTML_RENDER_TOOL && tool.description ? { ...tool, description: tool.description.replace(HTML_RENDER_CHART, "") } : tool);
   return JSON.stringify(Array.isArray(made) ? kept(made) : { ...made, tools: kept(made.tools) });
 };
 

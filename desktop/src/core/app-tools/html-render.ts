@@ -96,6 +96,17 @@ const bootstrap = `
 for (const name of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','WebTransport','PaymentRequest']) {
   Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
 }
+// botling.openStep("T-04"): a ticket's pinned chart asks for that step's small report. Only from a trusted click or key press;
+// the card around this page checks the press was in it, and only a card pinned to a ticket is answered (Web/src/component-frames.ts).
+{
+  const openStep = step => {
+    const event = window.event;
+    if (event?.isTrusted && (event.type === 'click' || event.type === 'keydown') && typeof step === 'string') {
+      parent.postMessage({ type: 'botling-open-step', step }, '*');
+    }
+  };
+  Object.defineProperty(window, 'botling', { configurable: true, value: Object.freeze({ openStep }) });
+}
 addEventListener('DOMContentLoaded', () => {
   const root = document.documentElement;
   const body = document.body;

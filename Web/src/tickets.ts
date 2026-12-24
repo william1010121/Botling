@@ -189,14 +189,14 @@ export class TicketPanel {
   }
 
   /** The card pinned to `key` (a run or a ticket), the same element for as long as it shows the same attachment. */
-  private card(key: string, title: string): HTMLElement | null {
+  private card(key: string, title: string, ticket?: string): HTMLElement | null {
     const pinned = this.cards.get(key);
     if (!pinned) return null;
     let shown = this.shownCards.get(key);
     if (!shown || shown.renderId !== pinned.renderId || shown.messageId !== pinned.messageId) {
       const element = el("div", "ticket-card");
       element.dataset.pin = key;
-      element.append(htmlRenderCard(this.state!.botID, pinned.messageId, { id: pinned.renderId, title }, true));
+      element.append(htmlRenderCard(this.state!.botID, pinned.messageId, { id: pinned.renderId, title }, true, ticket));
       this.shownCards.set(key, shown = { ...pinned, element });
     }
     this.used.add(key);
@@ -413,6 +413,21 @@ export class TicketPanel {
     return this.button("eye", t("tickets.openReport"), () => openTicketStep(ticket, step));
   }
 
+  /** The ticket's steps in order as dots, its conclusion last; each opens its small report. */
+  private nodeLine(item: TicketItemView): HTMLElement {
+    const line = el("div", "ticket-line");
+    for (const step of [...item.parts, item]) {
+      const node = el("button", "ticket-node");
+      node.type = "button";
+      node.title = step.conclusion ?? step.title;
+      node.setAttribute("aria-label", `${step.id} ${node.title}`);
+      node.append(el("i"), el("span", "ticket-id", step.id));
+      node.addEventListener("click", () => openTicketStep(item.id, step.id));
+      line.append(node);
+    }
+    return line;
+  }
+
   /** One ticket in place of the list: its conclusion, how it got here and what is still unanswered. */
   private drawTicket(item: TicketItemView): HTMLElement[] {
     const head = el("header", "ticket-head");
@@ -424,7 +439,7 @@ export class TicketPanel {
       this.openInTab(item.id),
       this.button("chevronRight", t("tickets.fold"), () => this.fold(true)));
     this.detail.dataset.ticket = item.id;
-    const card = this.card(item.id, item.title);
+    const card = this.card(item.id, item.title, item.id);
     const detail = el("div");
     detail.append(el("div", "ticket-heading", item.title), el("div", "ticket-sub", t(`tickets.state.${item.state}`)),
       el("div", item.conclusion ? "ticket-text" : "ticket-text none", item.conclusion ?? t("tickets.noConclusion")));
@@ -432,14 +447,16 @@ export class TicketPanel {
     detail.replaceChildren();
     if (item.parts.length) {
       detail.append(el("div", "ticket-sub", t("tickets.path")));
+      // The steps as a compact index: one row each, the message behind it a click away.
       for (const part of item.parts) {
         const line = el("div", "ticket-part");
         const step = el("button", "ticket-step");
         step.type = "button";
-        step.append(el("span", "ticket-id", part.id), ` ${part.conclusion ?? part.title}`);
-        if (part.replies.length) step.append(el("span", "ticket-count", t("tickets.messages", { count: part.replies.length })));
+        step.title = part.conclusion ?? part.title;
+        step.append(el("span", "ticket-id", part.id), " ", el("span", "ticket-gist", step.title));
+        if (part.replies.length) step.append(" ", el("span", "ticket-count", t("tickets.messages", { count: part.replies.length })));
         step.addEventListener("click", () => { if (part.replies[0]) jumpTo(part.replies[0]); });
-        line.append(step, ...(part.report ? [this.reportButton(item.id, part.id)] : []));
+        line.append(step, this.reportButton(item.id, part.id));
         detail.append(line);
       }
     }
@@ -453,7 +470,8 @@ export class TicketPanel {
         detail.append(ask);
       }
     }
-    arrange(this.detail, [...above, ...(card ? [card] : []), ...detail.childNodes]);
+    // The chart the bot drew comes first; without one (or when it cannot be drawn) the app's own line of the steps.
+    arrange(this.detail, [...above, ...(card ? [card] : []), ...(item.parts.length ? [this.nodeLine(item)] : []), ...detail.childNodes]);
     return [head, this.detail];
   }
 

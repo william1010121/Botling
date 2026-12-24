@@ -13,7 +13,7 @@
 // thread: unify the wording in one planned Codex tool update, not piecemeal.
 
 import {
-  HTML_DATA_FILES_LIMIT, HTML_FILE_PATH_LIMIT, HTML_INPUT_LIMIT, HTML_PREVIEW_TOOL, HTML_RENDER_TOOL, HTML_PREVIEW_WIDTH, HTML_COLUMN_WIDEST, HTML_REQUEST_ID,
+  HTML_DATA_FILES_LIMIT, HTML_FILE_PATH_LIMIT, HTML_INPUT_LIMIT, HTML_RENDER_CHART, HTML_PREVIEW_TOOL, HTML_RENDER_TOOL, HTML_PREVIEW_WIDTH, HTML_COLUMN_WIDEST, HTML_REQUEST_ID,
   HTML_TITLE_LIMIT, HTML_VISUAL_TOOLS, type HtmlVisualTool,
 } from "../../contract/html-render";
 
@@ -227,7 +227,7 @@ const htmlRenderForm: ToolForm = {
     'relative CSS, JS and images under the file’s folder are embedded offline, and data (as in html_preview; a code already holds its data) ' +
     'gives it files to read by name; copy: true takes the copy now. The same saved page takes other data without being rewritten. ' +
     'Place it with a standalone <render id="ID"/> line. Unreferenced charts appear above the reply. ' +
-    'Reuse requestId only to retry the same attachment.',
+    'Reuse requestId only to retry the same attachment.' + HTML_RENDER_CHART,
   params: ["requestId", "preview", "html", "file", "data", "title", "height"], required: ["requestId", "title"],
 };
 
@@ -339,26 +339,29 @@ function ticketsForm(): ToolForm {
   return {
     description: "Ticket mode: what is running, and the project's tickets (also the research tickets tab). The app shows both " +
       "in a narrow pane beside the chat and keeps what is running up to date with no turn of yours. " +
-      "run: register a long run as you start it {name, matter}; matter is the short name of the user's request, the same as its " +
-      "workers' app_handoff group. Returns id; with id, change it or end it (state). Its progress is read from source (where the " +
-      "job writes: a file path or ssh:<host>:<path>, a fresh log) or from script (`python3|node|bash .bot/card-scripts/<file>` with " +
-      "plain arguments; the user allows it once, then the app runs it about every 30 s while the pane shows, else every 10 min). " +
-      "Either prints a line starting DONE or FAILED when the job is over; a script that exits non-zero shows as unreadable. " +
-      "A run with neither you end yourself. " +
-      "card: a live card under the run, the render id html_render returned. Draw it for about 260 px from data files (data, without " +
-      "copy) that the job or script rewrites, and in the page call botling.onchange(draw) so it reads them again. A script may " +
-      "instead print the data: each run's output is saved (JSON as is, text as a JSON string) to the file `output` returned with " +
-      "the id, so register the script first, attach the card with that file as data, then run {id, card}. " +
-      "pin: {id: \"T-01\", card} keeps a card on a ticket (\"\" takes it off). " +
-      "next: {matter, text} records what the user wants done after that matter's workers and runs; the app wakes you once they have " +
-      "ended, or one failed or stalled (\"\" takes it back). " +
-      "list: every ticket with the replies on it, and recent replies on none. change: apply ops in one call, all or nothing, as many as you like: " +
-      "create {ref?, title, parent?, state?, conclusion?}; set {id, title?, state?, conclusion?, parent? (\"\" for none), open? (questions still unanswered, one line each)}; " +
-      "renumber {map: {\"T-05\": \"T-01\", …}}; " +
-      "merge {from: [ids], into: an id, a ref or \"new\", title?, conclusion?, state?} " +
+      "run {name, matter}: register a long run as you start it (matter: a few words for the user's request, the same as its workers' " +
+      "app_handoff group). Returns id; with id, change it or end it (state). Progress is read from source (where the job writes: " +
+      "a file path or ssh:<host>:<path>, a fresh log) or script (`python3|node|bash .bot/card-scripts/<file>` with plain arguments; " +
+      "the user allows it once, then the app runs it about every 30 s while the pane shows, else every 10 min); either prints a line " +
+      "starting DONE or FAILED when the job is over, and a script that exits non-zero shows as unreadable. With neither you end the run. " +
+      "Its card is a live html_render id under it: draw it for about 260 px from data files (data, without copy) that the job or " +
+      "script rewrites, and call botling.onchange(draw) in the page. A script may print the data instead: each output is saved (JSON " +
+      "as is, text as a JSON string) to the `output` file returned with the id, so register first, attach the card with that file as " +
+      "data, then run {id, card}. " +
+      "pin {id: \"T-01\", card}: keeps a card on a ticket (\"\" takes it off). Pin the ticket's evolution chart: draw it with html_render, " +
+      "and redraw and pin it again when the ticket gets a new conclusion or tickets are merged. It shows under the conclusion, about " +
+      "260 px wide or wider. Each node is a <button> calling botling.openStep(\"T-04\") (a merged part's id, or the ticket's own), which " +
+      "opens that step's report. Chart only numbers you have. " +
+      "next {matter, text}: what the user wants done after that matter's workers and runs; the app wakes you once they have ended, or " +
+      "one failed or stalled (\"\" takes it back). " +
+      "list: every ticket with the replies on it, and recent replies on none. " +
+      "change: apply ops in one call, all or nothing, as many as you like: create {ref?, title, parent?, state?, conclusion?}; " +
+      "set {id, title?, state?, conclusion?, parent? (\"\" for none), open? (questions still unanswered, one line each)}; " +
+      "renumber {map: {\"T-05\": \"T-01\", …}}; merge {from: [ids], into: an id, a ref or \"new\", title?, conclusion?, state?} " +
       "(the merged tickets leave the list and are kept inside, their old numbers still lead there); " +
       "move {messages: [reply ids], to: id or ref} (split: create, then move); remove {id}. state is open, waiting (on the user) or done. " +
-      "undo: takes back the last change as a whole. export: write the tickets' chat to their data/chat.md; with full, only when the user asked for a full report, " +
+      "undo: takes back the last change as a whole. " +
+      "export: write the tickets' chat to their data/chat.md; with full, only when the user asked for a full report, " +
       "also keep the first ticket's current report and show the full one under way in the research tickets tab.",
     params: ["action", "ops", "ids", "full", "id", "name", "matter", "source", "script", "card", "state", "text"], required: ["action"],
     schemas: {

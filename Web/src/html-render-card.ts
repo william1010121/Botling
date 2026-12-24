@@ -154,6 +154,7 @@ function htmlComponent(drawn: Drawn, render: Renderer, html: string | null, expa
   const component = componentElement(render.name, render.info, JSON.stringify(data), null, key);
   const frame = component?.querySelector<ComponentFrame>("iframe");
   if (frame && later) frame.ccbDocument = html;
+  if (frame && drawn.ticket) frame.ccbTicket = drawn.ticket;
   // Read when the page asks, by the card's attachment as it is then (a draft's frame stays when html_render attaches it).
   if (frame) frame.ccbFile = name => new Promise((resolve, reject) =>
     patiently(() => render.data(drawn.botId, drawn.messageId, drawn.ref.id, name), () => frame.isConnected, resolve, reject));
@@ -196,7 +197,7 @@ function copyIdButton(renderId: string): HTMLButtonElement {
 type Ref = NonNullable<MessageView["htmlRenders"]>[number];
 type Renderer = NonNullable<typeof renderer>;
 /** One card on the page: what it should show (`ref`) and, once its frame is in, the document it drew. */
-interface Drawn { card: HTMLElement; key: string; botId: string; messageId: string; ref: Ref; html?: string | null; shownId?: string }
+interface Drawn { card: HTMLElement; key: string; botId: string; messageId: string; ref: Ref; ticket?: string; html?: string | null; shownId?: string }
 
 /**
  * Cards with a slot (a draft from html_preview, and what takes its place): the one on screen stays (`keepFrames` keeps it by
@@ -340,8 +341,9 @@ export function htmlDataChanged(card: HTMLElement): void {
 /**
  * Chat attachments use the component sandbox without entering the library or a pin toolbar. `pinned`: the copy outside the
  * message list (the ticket pane), which is read at once rather than when it comes near the list, and has its own height.
+ * `ticket`: the ticket it is pinned to, whose steps its page may open (`botling.openStep`).
  */
-export function htmlRenderCard(botId: string, messageId: string, ref: Ref, pinned = false): HTMLElement {
+export function htmlRenderCard(botId: string, messageId: string, ref: Ref, pinned = false, ticket?: string): HTMLElement {
   const card = document.createElement("div");
   card.className = "chat-html-render figure figure-wide";
   const named = JSON.stringify([botId, messageId, ref.id]);
@@ -351,7 +353,7 @@ export function htmlRenderCard(botId: string, messageId: string, ref: Ref, pinne
   inlineVisualKeys.set(card, key);
   const render = renderer;
   if (!render) { card.textContent = ref.title; return card; }
-  const drawn: Drawn = { card, key, botId, messageId, ref };
+  const drawn: Drawn = { card, key, botId, messageId, ref, ...(ticket ? { ticket } : {}) };
   if (slot) {
     // Cards drawn and gone since (another chat, an ended turn) are let go, with their frames and documents.
     for (const [other, gone] of slotted) if (gone.html !== undefined && !gone.card.isConnected) slotted.delete(other);

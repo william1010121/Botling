@@ -64,7 +64,7 @@ export function dataManifest(files: readonly HtmlDataFile[]): string {
 /**
  * The page's side, run ahead of its own scripts: `await botling.text(name)`, `json(name)` and `blob(name)`. Each file is asked
  * of the card once, when first read, until the card says the data changed (a card the ticket pane pins): the next read then
- * asks again, and what the page gave `botling.onchange(fn)` is called. A page with no data gets no `botling` at all.
+ * asks again, and what the page gave `botling.onchange(fn)` is called. A page with no data gets no file reader.
  */
 export const DATA_BOOTSTRAP = `
 {
@@ -120,6 +120,6 @@ export const DATA_BOOTSTRAP = `
   Object.defineProperty(window, 'botlingReading', { value: () => reading.size });
   const onchange = call => { if (typeof call === 'function') changed.push(call); };
   Object.defineProperty(window, 'botling', { configurable: true,
-    value: Object.freeze({ files, text: tracked(text), json: tracked(json), blob: tracked(blob), onchange }) });
+    value: Object.freeze({ ...window.botling, files, text: tracked(text), json: tracked(json), blob: tracked(blob), onchange }) });
 }
 `;

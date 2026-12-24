@@ -24,6 +24,13 @@ function userClick():boolean {
  const event=window.event;
  return event instanceof MouseEvent && event.type==='click' && event.isTrusted;
 }
+// A node of a chart pinned to a ticket (component-frames.ts `open-step`): the card's frame passed on the user's own press
+// in it, and only that ticket's steps may be asked for.
+function cardStep(frame:(HTMLIFrameElement & {ccbTicket?:string})|null|undefined,ticket:unknown):boolean {
+ const event=window.event;
+ return event instanceof MessageEvent && (event.data as {ccb?:unknown}|null)?.ccb==='open-step'
+   && !!frame?.ccbTicket && frame.ccbTicket===ticket && navigator.userActivation?.isActive===true;
+}
 // A file drag out of the chat (Web/src/lightbox.ts dragFile) comes only from the user's own drag of the link that names it.
 function userDrag(url:unknown):boolean {
  const event=window.event;
@@ -39,11 +46,11 @@ function userDrag(url:unknown):boolean {
         if (value?.type === "dragFile" && !userDrag(value.url)) return;
         // Mirrored for a reload or restart (draft-keep.ts); the app still receives the action as before.
         if (nativeChat && value?.type === "draft") keepDraft(keptDraftStore(), (value as { botID?: unknown }).botID as string, value as { text?: unknown; cursor?: unknown } as { text: unknown; cursor: unknown });
-        const linkSource = (value?.type === "openURL" || value?.type === "openReport") && userLink(value.url) || value?.type === "revealFile" && reportReveal(value.url) || value?.type === "openTicketStep" && userClick() ? "user" : "component";
         const event=window.event;
+        const component=event instanceof MessageEvent?[...document.querySelectorAll<HTMLIFrameElement>('iframe.component-frame')].find(frame=>frame.contentWindow===event.source):null;
+        const linkSource = (value?.type === "openURL" || value?.type === "openReport") && userLink(value.url) || value?.type === "revealFile" && reportReveal(value.url) || value?.type === "openTicketStep" && (userClick() || cardStep(component, (value as { ticket?: unknown }).ticket)) ? "user" : "component";
         // A web link clicked with ⌘ opens in the default browser; a plain click in the app's browser pane.
         const linkExternal = linkSource === "user" && event instanceof MouseEvent && clickOpensOutside(event, /Mac/i.test(navigator.platform) ? "darwin" : "other");
-        const component=event instanceof MessageEvent?[...document.querySelectorAll<HTMLIFrameElement>('iframe.component-frame')].find(frame=>frame.contentWindow===event.source):null;
         const linkPinId=component?(component as HTMLIFrameElement & {ccbPin?:string}).ccbPin:undefined;
         const linkMessageId=component&&!linkPinId?(component.closest<HTMLElement>('.row[data-id]')?.dataset.id||'unattributed-component'):undefined;
         return toShell({ botling: "action", action: action as {type:string;[key:string]:unknown}, linkSource, reportPreview: isReportAction(component, value), ...(linkExternal ? { linkExternal: true } : {}), ...(linkMessageId?{linkMessageId}:{}), ...(linkPinId?{linkPinId}:{}) });

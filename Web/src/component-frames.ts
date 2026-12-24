@@ -10,6 +10,7 @@ import { componentTokensCss, onComponentTokens } from "./component-tokens";
 import { chatSize, resizeFrame, answerPicks, saveLimit, componentPage, type Surface, type AnswerImage, type ComponentAnswer, type AnswerHandler, type SaveHandler, type ComponentFrame, type DetailTarget } from "./component-page";
 // drawBehind and reportControl are still in components.ts (M7-S30c moves them); both are used only when called, not at import.
 import { drawBehind, reportControl } from "./components";
+import { openTicketStep } from "./ticket-step";
 
 /** runDetail calls sent to Swift, by request number: the frame that asked and its own number. */
 const detailCalls = new Map<number, { source: MessageEventSource; id: number }>();
@@ -269,7 +270,7 @@ function finishAttachment(frame: ComponentFrame, attachment: HTMLElement, height
 // Frames are found by their window when they speak (frame-protocol.ts), so a message sent before the
 // frame's own load event is not lost. A library component is no plugin's: it has no call or command.
 window.addEventListener("message", (event) => {
-  const message = event.data as { ccb?: string; height?: number; index?: number; text?: string; images?: unknown; url?: string; label?: string; scope?: unknown; commit?: unknown; spec?: unknown; id?: unknown; values?: unknown };
+  const message = event.data as { ccb?: string; step?: unknown; height?: number; index?: number; text?: string; images?: unknown; url?: string; label?: string; scope?: unknown; commit?: unknown; spec?: unknown; id?: unknown; values?: unknown };
   if (!message?.ccb) return;
   const frame = frameOf(document.querySelectorAll<ComponentFrame>("iframe.component-frame"), event.source);
   if (!frame) return;
@@ -305,6 +306,9 @@ window.addEventListener("message", (event) => {
     if (!frame.ccbFile || typeof id !== "number" || typeof name !== "string") return;
     const answer = (blob: Blob | null) => source.postMessage({ ccbFile: blob ? { id, blob } : { id, error: t("chart.dataMissing", { name }) } }, "*");
     void frame.ccbFile(name).then(answer, () => answer(null));
+  } else if (message.ccb === "open-step") {
+    // A node of a chart pinned to a ticket (html-render-card.ts); any other card names no ticket. The app page checks the step.
+    if (frame.ccbTicket && typeof message.step === "string") openTicketStep(frame.ccbTicket, message.step);
   } else if (message.ccb === "html-render-escape") {
     frame.closest<HTMLDialogElement>("dialog.html-render-dialog")?.close();
   } else if (message.ccb === "answer" && frame.ccbAnswer) {

@@ -72,7 +72,9 @@ it("puts only the names of the files in the document: no content, no path, and o
   expect(renderDocument({ html: page, data: [{ file: two, name: "d" }, { file: two }] })).not.toBe(document);
   const plain = renderDocument(page);
   expect(plain).not.toContain("data-botling-files");
-  expect(run(plain).window.botling).toBeUndefined();
+  // No file reader: only a chart's way to open a ticket step.
+  expect(Object.keys(run(plain).window.botling!)).toEqual(["openStep"]);
+  expect(Object.keys(run(document).window.botling!)).toContain("openStep");
 });
 
 it("reads a file by name once, as text, JSON or a Blob, and says which reads cannot work", async () => {

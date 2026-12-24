@@ -2,6 +2,9 @@
 import { z } from "zod";
 
 export const HTML_RENDER_TOOL = "html_render";
+/** html_render's sentence on ticket charts. Added at the end, so a Codex thread started without it still resumes (codex-head.ts). */
+export const HTML_RENDER_CHART = " With app_tickets, a research ticket\u2019s evolution chart is such a card: draw or redraw it when the ticket " +
+  "gets a new conclusion or tickets are merged, pin it to the ticket, and make each node a <button> calling botling.openStep(\"T-04\").";
 export const HTML_PREVIEW_TOOL = "html_preview";
 export const HTML_VISUAL_TOOLS = [HTML_RENDER_TOOL, HTML_PREVIEW_TOOL] as const;
 export type HtmlVisualTool = typeof HTML_VISUAL_TOOLS[number];
@@ -217,6 +220,12 @@ const TEMPLATE = [
   "    const message = event.data;",
   "    if (message?.type === 'botling-data-request' && typeof message.id === 'number' && typeof message.name === 'string') {",
   "      parent.postMessage({ ccb: 'want-data', id: message.id, name: message.name }, '*');",
+  "      return;",
+  "    }",
+  // botling.openStep in the page: passed on only while the user's own click or key press in this card is fresh. The sandboxed
+  // page cannot fake that; a press in the page also activates this frame, one elsewhere in the chat does not.
+  "    if (message?.type === 'botling-open-step') {",
+  "      if (typeof message.step === 'string' && navigator.userActivation?.isActive) parent.postMessage({ ccb: 'open-step', step: message.step.slice(0, 32) }, '*');",
   "      return;",
   "    }",
   "    if (data.expanded && message?.type === 'botling-html-escape') {",
