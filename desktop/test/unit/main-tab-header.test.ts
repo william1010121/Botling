@@ -24,9 +24,7 @@ const plugins: PluginsView = {
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); localStorage.clear(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; });
 
-async function render(botId: string, extra: Partial<WorkspaceView> = {}, whiteboard = false) {
-  // The whiteboard off unless asked, as after picking Chat: this test is about the plugin tabs.
-  localStorage.setItem("botling.mainWhiteboard", whiteboard ? "1" : "0");
+async function render(botId: string, extra: Partial<WorkspaceView> = {}) {
   const backingStore = new WorkspaceStore(async () => { throw Error("Unexpected snapshot"); });
   const defaults = backingStore.getView();
   let view: WorkspaceView = { ...defaults, ready: true, bots: [bot(MAIN, "main", "Main bot"), bot(PROJECT, "manager", "Site")], settings: settingsView({}), plugins, chat: { botId, messages: [], running: null, live: [] }, ...extra };
@@ -73,48 +71,21 @@ it("pressing a tab keeps it for that bot, and its frame takes the chat's place; 
   expect(requests).toContainEqual({ type: "settings.set", change: { key: "mainTab", value: { botId: MAIN, tab: null } } });
 });
 
-it("a tab remembered for a bot shows when its chat opens, in the whiteboard's place too", async () => {
-  const { host } = await render(MAIN, { settings: { ...settingsView({}), mainTabs: { [MAIN]: "board/board.wall" } } }, true);
+it("a tab remembered for a bot shows when its chat opens", async () => {
+  const { host } = await render(MAIN, { settings: { ...settingsView({}), mainTabs: { [MAIN]: "board/board.wall" } } });
   expect(host.querySelector(".main-tab")).not.toBeNull();
-  expect(host.querySelector(".chat-column")?.classList.contains("whiteboard-on")).toBe(false);
 });
 
-// botling.whiteboard's tab (plan W5) takes the place of the app page's own Whiteboard button and page while that plugin is on.
-const board: PluginsView = { ...plugins, mainTabs: [{ plugin: "botling.whiteboard", id: "botling.whiteboard", title: "Whiteboard", icon: "people", forRole: "main" }] };
-
-it("with botling.whiteboard on, its tab is the Whiteboard button (same place, same icon) and the app page's own is gone", async () => {
-  const { host, buttons } = await render(MAIN, { plugins: board }, true);
-  expect(buttons()).toEqual(["Chat", "Whiteboard", "Storage"]);
-  const tab = host.querySelector<HTMLButtonElement>('.main-tab-switch[data-tab="botling.whiteboard/botling.whiteboard"]')!;
-  expect(tab.className).toContain("whiteboard-switch");
-  expect(tab.querySelector("svg")).not.toBeNull();
-  // The main bot opens on it unless Chat or Storage was picked last (the choice the page kept for its own whiteboard goes on).
-  expect(host.querySelector(".main-tab")?.getAttribute("data-plugin")).toBe("botling.whiteboard");
-  expect(host.querySelector(".whiteboard")).toBeNull();
-  expect(tab.getAttribute("aria-pressed")).toBe("true");
-  expect(host.querySelector(".chat-column")?.className).toContain("main-tab-on");
-});
-
-it("picking Chat keeps Chat for the next start; picking the Whiteboard tab again keeps the tab", async () => {
-  const { host, requests, update } = await render(MAIN, { plugins: board }, true);
-  const chat = [...host.querySelectorAll<HTMLButtonElement>(".board-switch button")].find((button) => button.textContent === "Chat")!;
-  await act(async () => chat.click());
-  expect(localStorage.getItem("botling.mainWhiteboard")).toBe("0");
-  await update({});
+// botling.whiteboard was removed: what an earlier build saved about its tab still loads.
+it("a main bot whose last tab was Whiteboard opens on Chat, with that tab gone from the header", async () => {
+  const key = "botling.whiteboard/botling.whiteboard";
+  localStorage.setItem("botling.mainWhiteboard", "1");
+  const settings = { ...settingsView({}), mainTabs: { [MAIN]: key }, tabLayouts: { [MAIN]: { defaultTab: key, shown: [key], hidden: [], labels: { [key]: "Board" } } } };
+  const { host, buttons } = await render(MAIN, { plugins: { ...plugins, mainTabs: [] }, settings });
+  expect(buttons()).toEqual(["Chat", "Storage"]);
+  expect(host.querySelector(".board-switch button")?.getAttribute("aria-pressed")).toBe("true");
   expect(host.querySelector(".main-tab")).toBeNull();
-  expect(chat.getAttribute("aria-pressed")).toBe("true");
-  const tab = host.querySelector<HTMLButtonElement>(".main-tab-switch.whiteboard-switch")!;
-  await act(async () => tab.click());
-  expect(localStorage.getItem("botling.mainWhiteboard")).toBe("1");
-  expect(requests).toContainEqual({ type: "settings.set", change: { key: "mainTab", value: { botId: MAIN, tab: "botling.whiteboard/botling.whiteboard" } } });
-});
-
-it("with the plugin off there is no Whiteboard button (the core has no whiteboard of its own); a project bot has none either", async () => {
-  const off = await render(MAIN, { plugins: { ...plugins, mainTabs: [] } }, true);
-  expect(off.buttons()).toEqual(["Chat", "Storage"]);
-  expect(off.host.querySelector(".chat-column")?.className).not.toContain("whiteboard-on");
-  const project = await render(PROJECT, { plugins: board }, true);
-  expect(project.buttons()).toEqual(["Chat", "Storage"]);
+  expect(host.querySelector(".chat-column")?.className).not.toContain("main-tab-on");
 });
 
 it("there is no Board button, with botling.board on, off or not known yet; the Storage tab is always there", async () => {

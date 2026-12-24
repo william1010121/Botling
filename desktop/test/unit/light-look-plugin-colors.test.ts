@@ -9,7 +9,6 @@ const sheets = [
   "desktop/builtin-plugins/botling.chat-extras/src/chat-extras.css",
   "desktop/builtin-plugins/botling.deps/src/deps.css",
   "desktop/builtin-plugins/botling.usage/src/usage.css",
-  "desktop/builtin-plugins/botling.whiteboard/src/board.css",
 ];
 
 describe("the light look in migrated plugins", () => {

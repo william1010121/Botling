@@ -48,7 +48,7 @@ export function preview(record: ChatRecord): string {
 /** Tags held back while still being written, and those that end with their opening `>` (attributes only). */
 const BLOCK_TAGS = ["choices", "show", "component", "new-bot", "sub-bot", "remove-sub-bot", "remove-bot", "new-project", "plugin", "install", "need-folder",
   "give-component", "take-component", "suggest-component", "component-spec", "component-declined", "open-question", "no-reply",
-  "task", "reaction", "decision-ref", "end", "block", "agent-message", "agent-stop", "card", "render"];
+  "task", "reaction", "decision-ref", "end", "block", "agent-message", "agent-stop", "card", "render", "whiteboard"];
 const ATTRIBUTE_TAGS = new Set(["task", "reaction", "decision-ref", "open-question", "agent-stop", "remove-sub-bot", "remove-bot"]);
 
 /**
@@ -59,7 +59,7 @@ export function streamingText(raw: string): string {
   // Tags in code are examples: they are looked for outside code only (code that is not closed yet counts as code).
   const outside = masked(raw);
   let cut = -1;
-  for (const name of [...BLOCK_TAGS, ...pluginTagNames(raw)]) {
+  for (const name of [...BLOCK_TAGS, ...pluginTagNames()]) {
     const opener = new RegExp(`<${name}(?=[\\s/>]|$)`, "g");
     let open = -1;
     for (const match of outside.matchAll(opener)) open = match.index!;

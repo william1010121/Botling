@@ -8,6 +8,10 @@ release is a `v<version>` tag and is published as GitHub's Latest; a Botling 3 r
 installs stay on `v3` and never see it. The app keeps the name "Botling 3" for 4.0.0 (product name, app id and data
 folder unchanged).
 
+## Unreleased
+
+- **The main bot's Whiteboard tab is gone.** The built-in `botling.whiteboard` plugin was removed, with the `<whiteboard>` picture tag: the main bot opens on Chat, an old `<whiteboard>` tag stays hidden, and its stored data is left on disk. Research Board, pins and the chat's board layout are unchanged.
+
 ## 4.0.0
 
 - **4.x has its own update channel.** A 4.x release is a `v4.x.y-v4` tag and its update feed is `v4-mac.yml`. Installed 3.x apps stay on the `v3` channel and will not update themselves to 4.x; the first 4.x install is manual, and a 4.x app then follows `v4`.

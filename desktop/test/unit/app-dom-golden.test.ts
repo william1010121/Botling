@@ -37,7 +37,6 @@ function fixturePlugins(): PluginsView {
 }
 
 async function pageMarkup(bots: BotView[], plugins: PluginsView | null): Promise<string> {
-  localStorage.setItem("botling.mainWhiteboard", "0");
   const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
   const defaults = backingStore.getView();
   const view: WorkspaceView = { ...defaults, ready: true, bots, settings: settingsView({}), plugins, chat: bots[0] ? { botId: bots[0].id, messages: [], running: null, live: [] } : defaults.chat };

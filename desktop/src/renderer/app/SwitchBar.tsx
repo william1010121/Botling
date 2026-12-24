@@ -20,21 +20,19 @@ export interface SwitchBarProps {
   setWorkersMenu: (botId: string | null) => void;
   openSubagent: (botId: string, row: Pick<SubagentRowView, "id" | "subBot">) => void;
   tab: MainTab | null;
-  boardTab: MainTab | null;
   dispatchOn: boolean;
   /** Whether the Resource dispatch tab is offered here (the desktop shell's resources bridge). */
   dispatchOffered: boolean;
   storageOn: boolean;
   tabs: MainTab[];
   tabLayout: TabLayout;
-  setWhiteboardOn: (on: boolean) => void;
   chooseTab: (botId: string, next: MainTab | NativeTab | null) => void;
 }
 
 /** The Chat / tabs switch (1.x's BoardSwitch bar): its own centered bar above the messages, with the workers badge. */
 export function SwitchBar({
-  client, fail, bot, view, web, seenFailed, workersMenu, setWorkersMenu, openSubagent, tab, boardTab, dispatchOn, dispatchOffered, storageOn, tabs, tabLayout,
-  setWhiteboardOn, chooseTab,
+  client, fail, bot, view, web, seenFailed, workersMenu, setWorkersMenu, openSubagent, tab, dispatchOn, dispatchOffered, storageOn, tabs, tabLayout,
+  chooseTab,
 }: SwitchBarProps) {
   // Resource dispatch is a tab.
   const current = dispatchOn ? DISPATCH_TAB : storageOn ? STORAGE_TAB : tab ? tabKey(tab) : CHAT_TAB;
@@ -52,8 +50,8 @@ export function SwitchBar({
       {/* The left slot keeps the switch centred; the workers' badge sits at the right. */}
       <div className="board-switch-left" />
       <BotTabBar key={bot.id} lang={view.settings?.effectiveLanguage} tabs={tabs} layout={tabLayout} desktop={!web}
-        current={current} history={recent} boardTab={boardTab} dispatch={dispatchOffered} customizable={!web && !bot.tab && !isMaintainer(bot)}
-        onChoose={(next) => { setWhiteboardOn(!!next && next === boardTab); chooseTab(bot.id, next); }}
+        current={current} history={recent} dispatch={dispatchOffered} customizable={!web && !bot.tab && !isMaintainer(bot)}
+        onChoose={(next) => chooseTab(bot.id, next)}
         onEdit={async (catalog, edit) => {
           try {
             await client.request({ type: "settings.set", change: { key: "tabLayout", value: { botId: bot.id, catalog, ...edit } } });

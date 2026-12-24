@@ -16,13 +16,6 @@
       "chat": "float"
     },
     {
-      "plugin": "botling.whiteboard",
-      "id": "botling.whiteboard",
-      "title": "Whiteboard",
-      "icon": "people",
-      "forRole": "main"
-    },
-    {
       "plugin": "zed.tools",
       "id": "zed.tools.tab",
       "title": "Zed",

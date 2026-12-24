@@ -23,12 +23,12 @@ export const TICKETS_PLUGIN = "botling.tickets";
 export const OFFICIAL_INDEX_URL = `https://raw.githubusercontent.com/${OFFICIAL.owner}/${OFFICIAL.repo}/${OFFICIAL.ref}/index.json`;
 /** These former shipped names may enter as ordinary library plugins from the official catalog. */
 const migratedNames = new Set([
-  "botling.cards", "botling.catchup", "botling.whiteboard", "botling.usage", "botling.deps",
+  "botling.cards", "botling.catchup", "botling.usage", "botling.deps",
   "botling.chat-extras", "botling.pin-area",
 ]);
 export const isMigratedName = (name: string): boolean => migratedNames.has(name);
 /** Former shipped plugins whose feature the app removed: a library copy of one is not loaded (its folder stays on disk). */
-const retiredNames = new Set(["botling.report"]);
+const retiredNames = new Set(["botling.report", "botling.whiteboard"]);
 export const isRetiredName = (name: string): boolean => retiredNames.has(name);
 
 /** The settings.json key that points the catalog elsewhere, for testing. */

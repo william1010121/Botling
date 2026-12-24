@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { RequestFailed } from "./client";
 import type { LeaveMarks } from "./sub-bot-nav";
 
@@ -12,14 +12,3 @@ export const failureText = (failure: unknown): string => (failure instanceof Req
  * header (the phone's bot list button) and the left column's foot in place of the desktop's add,
  * plugin and settings controls, which the web has no commands for. The desktop passes neither. */
 export interface WebChrome { headerLead?: ReactNode; railFooter: ReactNode }
-
-/** The main view of the main bot: the whiteboard tab unless you last picked Chat or Storage (kept for the next start). */
-const CHOICE_KEY = "botling.mainWhiteboard";
-export function useWhiteboardChoice(): [boolean, (on: boolean) => void] {
-  const [on, setOn] = useState(() => { try { return localStorage.getItem(CHOICE_KEY) !== "0"; } catch { return true; } });
-  const choose = useCallback((next: boolean) => {
-    setOn(next);
-    try { localStorage.setItem(CHOICE_KEY, next ? "1" : "0"); } catch { /* no storage: this session only */ }
-  }, []);
-  return [on, choose];
-}

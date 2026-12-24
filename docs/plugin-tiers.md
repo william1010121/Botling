@@ -1,8 +1,8 @@
 # Built-in Plugin & Distributed Surface Tiers
 
-Botling ships **18** built-in plugins under `desktop/builtin-plugins/` plus one cross-machine surface (the SSH-managed remote `botlingd`). To keep verification, UI polish, and maintenance cost proportional to daily product value, every built-in plugin and distributed surface is assigned to **Tier 1 (Active Core)** or **Tier 2 (Maintenance-Frozen)**.
+Botling ships **17** built-in plugins under `desktop/builtin-plugins/` plus one cross-machine surface (the SSH-managed remote `botlingd`). To keep verification, UI polish, and maintenance cost proportional to daily product value, every built-in plugin and distributed surface is assigned to **Tier 1 (Active Core)** or **Tier 2 (Maintenance-Frozen)**.
 
-Updated 2026-12-01 for Botling 4.0.0 (architecture review): the SSH-managed remote `botlingd` is Tier 1, and the stale distributed rows are gone (see below). Updated 2026-12-15: the former report plugin was removed from the app (research tickets write free-form offline HTML; the chat diagram worker and chart code it shared with the chat now live in `desktop/src/chat-visual/`).
+Updated 2026-12-01 for Botling 4.0.0 (architecture review): the SSH-managed remote `botlingd` is Tier 1, and the stale distributed rows are gone (see below). Updated 2026-12-15: the former report plugin was removed from the app (research tickets write free-form offline HTML; the chat diagram worker and chart code it shared with the chat now live in `desktop/src/chat-visual/`). Updated 2026-12-24: `botling.whiteboard` (the main bot's Whiteboard tab and the `<whiteboard>` picture tag) was removed at the owner's request; its stored data stays on disk.
 
 ## Tier 1 — Active Core (8 built-in plugins + the SSH-managed remote server)
 
@@ -34,17 +34,16 @@ Actively maintained, refined, and evolved alongside the Botling core.
 |---|---|
 | Gemini app connection (`desktop/src/core/outside-mcp/`) | A Streamable-HTTP MCP endpoint on `127.0.0.1` that offers `html_preview` and `html_render` to the Gemini Mac app's Local MCP (through the stdio shim `~/.local/bin/botling-html-mcp`) and to Gemini CLI. Approved by the owner on 2026-12-15 by asking for the feature. Always ready while Botling runs (no switch; Settings → Engine setup → Gemini app shows the command and output folder). Bearer token, Host must be this listener, any Origin refused. It is not a revival of the removed HTTPS bridge: nothing listens beyond this Mac. Design and limits: `docs/gemini-html-mcp.md`. |
 
-## Tier 2 — Maintenance-Frozen (10 built-in plugins)
+## Tier 2 — Maintenance-Frozen (9 built-in plugins)
 
 Keep building cleanly and passing existing tests. **Severe regression and security bugfixes only — no new features, no cross-app UI micro-tuning, and no new core/shell hooks added solely for Tier 2.**
 
-### Frozen built-in plugins (10)
+### Frozen built-in plugins (9)
 | Plugin | Scope |
 |---|---|
 | `botling.pin-area` | Pin 區 task card strip above chat. |
 | `botling.git` | App-managed git worktrees panel and Worktrees settings page. (`ReviewView` and the host's `review.*` are still in the tree but not shown: the Review tab was removed from the header.) |
 | `botling.terminal` | Bottom-panel `node-pty` / xterm.js terminal. |
-| `botling.whiteboard` | Main bot multi-bot whiteboard tab and `<whiteboard>` preview cards. |
 | `botling.component-studio` | `<suggest-component>` studio workflow with Maintainer. |
 | `botling.dev` | Botling self-development tools (`<install-build>`, `<app-screenshot/>`). |
 | `botling.usage` | Quota rings in quick settings and Settings → Usage page. |
@@ -69,9 +68,9 @@ Mobile over public HTTPS is a possible phase 2 of the remote server and needs it
 
 ## Plugin split-out plan
 
-The plugin library catalog (`catalog.ts`) lists several built-ins as "once built in", while this tree still ships all 18, so two copies of some sources exist. Plugins call into the app by relative imports (`Web/src`, `Web/host/src`, `desktop/src`), so a plugin that leaves the repo takes a vendored copy of that code with it.
+The plugin library catalog (`catalog.ts`) lists several built-ins as "once built in", while this tree still ships all 17, so two copies of some sources exist. Plugins call into the app by relative imports (`Web/src`, `Web/host/src`, `desktop/src`), so a plugin that leaves the repo takes a vendored copy of that code with it.
 
-- **Split out first** (small, Tier 2, rarely changed, little vendored code): `botling.deps`, `botling.whiteboard`, `botling.usage`. They prove the catalog flow.
+- **Split out first** (small, Tier 2, rarely changed, little vendored code): `botling.deps`, `botling.usage`. They prove the catalog flow.
 - **Wait for the plugin SDK** (`@botling/plugin-sdk`, skeleton in `desktop/plugin-sdk` (P14a)): `botling.catchup`, `botling.cards` (Tier 1, changing daily; splitting them now means every change touches two repos), and `botling.pin-area`, `botling.chat-extras`, `ccb-latex` (large vendored copies). They move when the SDK has cut the vendored copy to close to nothing.
 - **Stay built in:** `botling.tickets`, `botling.note`, `botling.board`, `botling.routines`, `botling.orchestration`, `botling.design`, and the Tier 2 plugins not named above (`botling.git`, `botling.terminal`, `botling.component-studio`, `botling.dev`) until someone decides otherwise.
 

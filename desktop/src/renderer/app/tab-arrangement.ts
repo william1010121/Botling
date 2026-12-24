@@ -1,5 +1,5 @@
 import { CHAT_TAB, type TabLayout } from "../../contract/tab-layout";
-import { DISPATCH_TAB, NOTE_PLUGIN, STORAGE_TAB, tabKey, WHITEBOARD_PLUGIN, type MainTab } from "../main-tabs";
+import { DISPATCH_TAB, NOTE_PLUGIN, STORAGE_TAB, tabKey, type MainTab } from "../main-tabs";
 
 export interface HeaderTab {
   key: string;
@@ -10,7 +10,7 @@ export interface HeaderTab {
 }
 
 const CHAT: HeaderTab = { key: CHAT_TAB, title: "Chat", icon: "bubble", aliases: "聊天 對話" };
-const isBuiltInTab = (tab: MainTab) => tab.plugin === NOTE_PLUGIN || tab.plugin === WHITEBOARD_PLUGIN;
+const isBuiltInTab = (tab: MainTab) => tab.plugin === NOTE_PLUGIN;
 
 /** The bar's tabs: Chat, the plugins' tabs, Storage, and (`dispatchTitle`: where it is offered) Resource dispatch. */
 export function tabCatalog(tabs: MainTab[], storageTitle: string, dispatchTitle?: string): HeaderTab[] {

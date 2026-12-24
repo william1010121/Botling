@@ -90,7 +90,6 @@ export class CorePluginWorld {
       timing: host?.timing,
       onPid: (pid, alive) => (alive ? this.host.ledger.record(pid) : this.host.ledger.forget(pid)),
       ...(options.mayRunServerPart ? { mayRunServerPart: options.mayRunServerPart } : {}),
-      whiteboardApproval: options.whiteboardApproval,
       ...(options.separateHosts !== undefined ? { separateHosts: options.separateHosts } : {}),
       ...(options.pluginGrant ? { pluginGrant: options.pluginGrant } : {}),
       ...(options.pluginAsks ? { pluginAsks: options.pluginAsks } : {}),

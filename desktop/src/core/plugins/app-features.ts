@@ -166,13 +166,6 @@ export const BUILTIN_FEATURES: Readonly<Record<string, readonly string[]>> = {
   "botling.usage": [
     "api.usage.view",
   ],
-  "botling.whiteboard": [
-    "api.approvals.run",
-    "api.bots.send",
-    "api.replyTags.on",
-    "api.settings.app",
-    "api.workspace.component", "api.workspace.ignoreWaiting", "api.workspace.onChange",
-  ],
   "ccb-latex": [
     "ccb.codemirror.view",
     "ccb.composer.addExtension", "ccb.composer.showPopover", "ccb.composer.view",

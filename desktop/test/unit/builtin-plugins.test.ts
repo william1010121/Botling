@@ -33,7 +33,7 @@ const card = (root: string) => join(root, "plugins", "ccb-components", "componen
 
 describe("the built-in plugins as shipped", () => {
   it("ships each built-in plugin passing the plugin check without its sources", () => {
-    expect(readdirSync(built).sort()).toEqual(["botling.board", "botling.cards", "botling.catchup", "botling.chat-extras", "botling.component-studio", "botling.deps", "botling.design", "botling.dev", "botling.git", "botling.note", "botling.orchestration", "botling.pin-area", "botling.routines", "botling.terminal", "botling.tickets", "botling.usage", "botling.whiteboard", "ccb-latex"]);
+    expect(readdirSync(built).sort()).toEqual(["botling.board", "botling.cards", "botling.catchup", "botling.chat-extras", "botling.component-studio", "botling.deps", "botling.design", "botling.dev", "botling.git", "botling.note", "botling.orchestration", "botling.pin-area", "botling.routines", "botling.terminal", "botling.tickets", "botling.usage", "ccb-latex"]);
     for (const name of readdirSync(built)) {
       expect(checkPlugin(join(built, name), "builtIn"), name).toEqual([]);
       for (const left of ["src", "test", "build.json"]) expect(existsSync(join(built, name, left)), `${name}/${left}`).toBe(false);

@@ -36,7 +36,7 @@ import { reconcileView } from "../../src/renderer/shell/plugin-feed";
 import { WorkspaceStore, type WorkspaceView } from "../../src/renderer/store";
 import { openPane, paneView, type Pane } from "../browser-pane-harness";
 import { desktop } from "../helpers";
-import { drawPage, fixtureView, mainBot as mainSlotBot, NOTE_TAB, siteBot, SITE, type Page, type PageOptions } from "../main-slot-harness";
+import { drawPage, fixtureView, NOTE_TAB, siteBot, SITE, type Page, type PageOptions } from "../main-slot-harness";
 import { pluginsWithMenus } from "../sidebar-page";
 import { STORAGE_TAB } from "../../src/renderer/main-tabs";
 
@@ -137,7 +137,6 @@ const siteLike: BotView = { id: BOT, name: "Site", role: "manager", avatar: "squ
 
 /** app-dom-golden.test.ts's page: the step-1 view surfaces as the plugin list, a manager bot with a chat, or no bot and no plugin list. */
 async function appDomMarkup(bots: BotView[], plugins: PluginsView | null): Promise<string> {
-  localStorage.setItem("botling.mainWhiteboard", "0");
   const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
   const defaults = backingStore.getView();
   const view: WorkspaceView = { ...defaults, ready: true, bots, settings: settingsView({}), plugins, chat: bots[0] ? { botId: bots[0].id, messages: [], running: null, live: [] } : defaults.chat };
@@ -175,7 +174,6 @@ describe("the whole app page, drawn with every built-in plugin loaded, is the pa
     { name: "chat", options: {} },
     { name: "note-tab", options: { mainTabs: { [SITE]: NOTE_TAB } } },
     { name: "storage-tab", options: { mainTabs: { [SITE]: STORAGE_TAB } } },
-    { name: "main-whiteboard", options: { bots: [mainSlotBot], shown: mainSlotBot.id, whiteboard: null } },
   ];
   for (const { name, options } of CASES) {
     it(`chat-main: ${name} (the chat column, the tabs, the rail, the right panel, the bottom panel and the gear in one page)`, async () => {

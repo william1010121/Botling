@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
 import { EMPTY_TAB_LAYOUT, tabLayoutFor } from "../../src/contract/tab-layout";
-import { NOTE_PLUGIN, STORAGE_TAB, tabKey, WHITEBOARD_PLUGIN, type MainTab } from "../../src/renderer/main-tabs";
+import { NOTE_PLUGIN, STORAGE_TAB, tabKey, type MainTab } from "../../src/renderer/main-tabs";
 import { arrangeTabs, moveTab, tabCatalog } from "../../src/renderer/app/tab-arrangement";
 
 const note: MainTab = { plugin: NOTE_PLUGIN, id: "note", title: "Note", forRole: "any" };
-const board: MainTab = { plugin: WHITEBOARD_PLUGIN, id: "board", title: "Whiteboard", forRole: "main" };
+const board: MainTab = { plugin: "acme.wall", id: "board", title: "Wall", forRole: "marked" };
 const bench: MainTab = { plugin: "card-bench", id: "bench.tab", title: "Bench", forRole: "any" };
 const review: MainTab = { plugin: "card-bench", id: "review.tab", title: "Review", forRole: "any" };
 const coach: MainTab = { plugin: "reading-coach", id: "coach.paper", title: "Reading", forRole: "marked" };
@@ -21,7 +21,7 @@ it("applies explicit visibility and labels, skips unavailable tabs and appends n
   const order = [STORAGE_TAB, tabKey(note), "removed/view", tabKey(bench), tabKey(bench), tabKey(coach), "chat"];
   const { all, bar } = arrangeTabs(catalog, layout, order, "chat");
   expect(all.map((tab) => tab.key)).toEqual(["chat", STORAGE_TAB, tabKey(note), tabKey(bench), tabKey(coach), tabKey(board), tabKey(review)]);
-  expect(bar.map((tab) => tab.title)).toEqual(["Chat", "Storage", "Results", "Whiteboard"]);
+  expect(bar.map((tab) => tab.title)).toEqual(["Chat", "Storage", "Results", "Wall"]);
 });
 
 it("adds an unpinned tab temporarily while open and removes it on departure", () => {

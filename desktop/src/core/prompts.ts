@@ -19,14 +19,14 @@ export { VERBATIM_HANDOFF_RULE } from "./prompts/delegation";
 import type { Engine } from "./heads";
 import { composeSystem, composeWorker } from "./prompt-arch/compose";
 import { makeContext, normalize, type NormalInput } from "./prompt-arch/context";
-import { LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, headsRule, profilePaths, WHITEBOARD_PICTURE_LINE } from "./prompt-arch/words";
+import { LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, headsRule, profilePaths } from "./prompt-arch/words";
 import type { AppLanguage, BotPrompts, DesktopProfile, HeadsSettings, MaintainerFacts, PromptInput, ResultPublishing, SlotEntry } from "./prompt-arch/types";
 export type { AppLanguage, BotPrompts, CommandTool, HeadsSettings, MaintainerFacts, PromptInput, ResultPublishing, SlotEntry } from "./prompt-arch/types";
 export {
   AGY_BREVITY_RULE, ARTIFACT_PAGE, CHOICES_NOT_MEMORY_RULE, CLAUDE_WORKERS_RULE, CODEX_MAIN_NO_FILES_LINE, FILE_LINK_RULE,
   HAND_WRITTEN_PAGE, LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, NATIVE_SUBAGENT_LINE, ON_REQUEST_SUBAGENT_LINE, ON_REQUEST_WORKERS_RULE,
   QUESTION_GROUP_RULE, RELAY_PREFIX, RESTATE_RULE,
-  SITE_TOOLS_RULE, SUB_BOT_RELAY_PREFIX, WHITEBOARD_PICTURE_LINE, claudeWorkersRule, codexLocalReportRule, fillSection,
+  SITE_TOOLS_RULE, SUB_BOT_RELAY_PREFIX, claudeWorkersRule, codexLocalReportRule, fillSection,
   headsRule, instructionsFileLine, languageRule, localPage, noteRule, onRequestWorkersRule,
   PLUGIN_CHILD_CHAT_LINE, profilePaths, reportOnlyRule, resultsRule, routinesRule, shellQuote,
 } from "./prompt-arch/words";
@@ -154,13 +154,8 @@ export const PARTS_NOTE = "(I sent this in parts before you answered; here is al
 export const withoutPartsNote = (text: string) => (text.startsWith(PARTS_NOTE) ? text.slice(PARTS_NOTE.length) : text); // prompt-lint-allow: reading a user message back, not writing a prompt
 
 
-/**
- * The slot lines the core gives for a feature on its way to a plugin. The whiteboard picture line is botling.whiteboard's own line without the pointer to its
- * skill (the plugin's line of the same id replaces it; a core without the plugin has no skill to point to).
- */
-export const CORE_SLOT_ENTRIES: readonly SlotEntry[] = [
-  { id: "botling.whiteboard.picture", slot: "actions.tags", line: WHITEBOARD_PICTURE_LINE, roles: ["manager", "bot"], engines: ["claude", "codex"], requires: ["components"] },
-];
+/** The slot lines the core gives for a feature on its way to a plugin (none now). */
+export const CORE_SLOT_ENTRIES: readonly SlotEntry[] = [];
 /** The core's lines with plugins' after them; a plugin's line with the id of a core one takes its place (only its own: the id starts with its name). */
 export function withPluginSlots(entries: readonly (SlotEntry & { plugin: string })[], core: readonly SlotEntry[] = CORE_SLOT_ENTRIES): SlotEntry[] {
   const own = (entry: SlotEntry & { plugin: string }) => entry.id.startsWith(`${entry.plugin}.`);

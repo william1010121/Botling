@@ -80,8 +80,8 @@ describe("which lines a text is told", () => {
       { ...entry("b", "actions.tags"), plugin: "zeta", id: "zeta.b" }, entry("z", "actions.tags"), { ...entry("a", "actions.tags"), plugin: "zeta", id: "zeta.a" }, entry("a", "actions.tags"),
     ]);
     const text = render("manager", "claude", slots).system;
-    const order = lines(text).filter((line) => /^- (ACME|<whiteboard)/.test(line)).map((line) => line.slice(2, 12));
-    expect(order).toEqual(["<whiteboar", "ACME-a", "ACME-z", "ACME-a", "ACME-b"]);
+    const order = lines(text).filter((line) => /^- ACME/.test(line)).map((line) => line.slice(2, 12));
+    expect(order).toEqual(["ACME-a", "ACME-z", "ACME-a", "ACME-b"]);
   });
   it("only a line that is one line within its slot's entry cap, and only while the slot's total holds (the first that does not fit ends the list)", () => {
     const cap = SLOT_CAPS["state.extra"];
@@ -120,7 +120,7 @@ describe("which lines a text is told", () => {
         .map((line) => line.replace(/^- /, "")[1]);
     // reply.output: 2 x 400 = 800 fits, a third does not.
     expect(told(fill("reply.output", 400, 3), "reply.output")).toEqual(["0", "1"]);
-    // actions.tags: the core's whiteboard line counts in the total; 240-character entries fill what is left of 1200.
+    // actions.tags: any core line counts in the total; 240-character entries fill what is left of 1200.
     const core = CORE_SLOT_ENTRIES.filter((line) => line.slot === "actions.tags" && line.roles.includes("manager")).reduce((sum, line) => sum + line.line.length, 0);
     const room = Math.floor((1_200 - core) / 240);
     expect(room).toBeGreaterThan(0);

@@ -431,52 +431,6 @@
     "link": "Usage by bot"
   },
   {
-    "kind": "view",
-    "plugin": "botling.whiteboard",
-    "id": "botling.whiteboard",
-    "title": "Whiteboard",
-    "icon": "people",
-    "where": "mainTab",
-    "forRole": "main"
-  },
-  {
-    "kind": "replyTag",
-    "plugin": "botling.whiteboard",
-    "tag": "whiteboard"
-  },
-  {
-    "kind": "promptSlot",
-    "plugin": "botling.whiteboard",
-    "id": "botling.whiteboard.picture",
-    "slot": "actions.tags",
-    "line": "<whiteboard name=\"component\" size=\"1x1\">JSON</whiteboard> puts a small live picture on your card on the main bot's whiteboard; load the whiteboard skill (botling.whiteboard) before the first one.",
-    "roles": [
-      "manager",
-      "bot"
-    ],
-    "engines": [
-      "claude",
-      "codex"
-    ],
-    "requires": [
-      "components"
-    ],
-    "skill": "botling.whiteboard:whiteboard"
-  },
-  {
-    "kind": "agent",
-    "plugin": "botling.whiteboard",
-    "claude": null,
-    "mcp": null,
-    "skills": [
-      {
-        "name": "whiteboard",
-        "dir": "skills/whiteboard"
-      }
-    ],
-    "agents": []
-  },
-  {
     "kind": "command",
     "plugin": "ccb-latex",
     "id": "ccb-latex.insert",

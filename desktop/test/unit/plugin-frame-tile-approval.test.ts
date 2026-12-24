@@ -1,16 +1,11 @@
 // @vitest-environment jsdom
-// A bot's own picture for its card on the main bot's whiteboard, as botling.whiteboard will draw it
-// (plugin-extraction.md W3, W4): the <whiteboard> tag (the plugin's reply tag), the line every bot but
-// the main bot is told (the core's prompt section, byte for byte),
-// and the picture itself: the plugin's frame asks the app page for a tile, and a picture's command is
-// allowed only on the app page's ApprovalSheet, never by the frame. Hostile frames stay contained.
+// A plugin's frame on the app page asks for a tile (a library component drawn small) and for a command's approval: the
+// command is allowed only on the app page's ApprovalSheet, never by the frame. Hostile frames stay contained.
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { parseReply, saysNothing } from "../../src/core/reply";
-import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, routinesRule, WHITEBOARD_PICTURE_LINE } from "../../src/core/prompts";
 import { tempDir, until } from "../helpers";
 import { CoreHarness } from "../core-harness";
 import { writeLibrary } from "../fixtures/components";
@@ -21,36 +16,6 @@ import { FrameBroker, registerPluginFrame } from "../../src/renderer/frame-broke
 import { pluginFrameHost, TILE_DATA_MAX } from "../../src/renderer/plugin-frame-host";
 import { panelPage } from "../../src/renderer/panel-page";
 import { COMPONENT_CSP, PANEL_CSP, tileNavigation } from "../../src/main/card-page";
-
-describe("<whiteboard> in a reply", () => {
-  it("is botling.whiteboard's reply tag: the same tag, handed to the plugin whole", () => {
-    expect(parseReply('Done. <whiteboard name="gitlog" command="git log --oneline" size="2x1"></whiteboard>', ["whiteboard"])).toMatchObject({
-      body: "Done.", pluginTags: [{ tag: "whiteboard", attributes: { name: "gitlog", command: "git log --oneline", size: "2x1" }, body: "" }],
-    });
-    expect(parseReply("Cleared. <whiteboard clear/>", ["whiteboard"]).pluginTags).toEqual([{ tag: "whiteboard", attributes: {}, body: "" }]);
-  });
-});
-
-describe("the line bots are told", () => {
-  const profile = (role: "main" | "manager" | "bot") => ({ name: "P", role, folder: "/tmp/p", memoryPath: role === "main" ? "memory.md" : ".bot/memory.md", job: role === "bot" ? "News" : null });
-  it("is added in <actions> for every bot but the main bot (and omitted from base botPrompts)", () => {
-    for (const role of ["manager", "bot"] as const) {
-      const plain = botPrompts({ profile: profile(role) });
-      const system = desktopPrompts(plain, profile(role)).system;
-      expect(plain.system).not.toContain("<whiteboard");
-      const actions = system.slice(system.indexOf("<actions>\n"), system.indexOf("</actions>"));
-      expect(actions).toContain(`- ${WHITEBOARD_PICTURE_LINE}`);
-    }
-    const main = botPrompts({ profile: profile("main") });
-    const mainDesktop = desktopPrompts(main, profile("main"), "claude", false).system;
-    expect(mainDesktop).not.toContain("<whiteboard");
-    expect(mainDesktop).toContain("<remove-bot");
-    expect(WHITEBOARD_PICTURE_LINE).toContain('<whiteboard name="component" size="1x1">JSON</whiteboard>');
-    expect(WHITEBOARD_PICTURE_LINE).not.toContain("\n");
-    // It is the core's one-line slot entry (actions.tags, no components on Antigravity); botling.whiteboard's own line of the same id adds the skill to load.
-    expect(CORE_SLOT_ENTRIES).toContainEqual({ id: "botling.whiteboard.picture", slot: "actions.tags", line: WHITEBOARD_PICTURE_LINE, roles: ["manager", "bot"], engines: ["claude", "codex"], requires: ["components"] });
-  });
-});
 
 // ---------------------------------------------------------------------------------------------
 // The plugin's frame on the app page (jsdom): FrameBroker + plugin-frame-host + the page's ApprovalSheet.
@@ -108,7 +73,7 @@ function fakeCore() {
   return { client, sent, approved };
 }
 
-describe("botling.whiteboard's frame asks the app page for a tile and an approval", () => {
+describe("a plugin's frame asks the app page for a tile and an approval", () => {
   let host: HTMLDivElement;
   let root: ReturnType<typeof createRoot>;
   let broker: FrameBroker;

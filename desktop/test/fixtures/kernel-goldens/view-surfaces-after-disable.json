@@ -7,13 +7,6 @@
       "icon": "list.bullet.rectangle",
       "forRole": "project",
       "chat": "float"
-    },
-    {
-      "plugin": "botling.whiteboard",
-      "id": "botling.whiteboard",
-      "title": "Whiteboard",
-      "icon": "people",
-      "forRole": "main"
     }
   ],
   "settingsSections": [

@@ -59,7 +59,6 @@ afterEach(async () => {
 
 /** Mounts App with the terminal's panel row; `.markup()` is the page's HTML with the document's counters written as `:rN:` / `/N`. */
 async function mountPage(plugins: PluginsView | null = pluginsView()) {
-  localStorage.setItem("botling.mainWhiteboard", "0");
   const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
   const defaults = backingStore.getView();
   const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({ rightPanelPinned: true }), plugins, chat: { botId: BOT, messages: [], running: null, live: [] } };

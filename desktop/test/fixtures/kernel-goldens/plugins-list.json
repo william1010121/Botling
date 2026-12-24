@@ -525,28 +525,6 @@
       "panels": []
     },
     {
-      "name": "botling.whiteboard",
-      "title": "Whiteboard",
-      "version": "1.0.0",
-      "description": "The main bot's whiteboard: every bot's card (what waits on you, what runs, what is idle), numbers, charts and each bot's report, in a tab beside Chat and Board. A bot may give its card a small picture with <whiteboard>.",
-      "enabled": true,
-      "failure": null,
-      "hostState": "starting",
-      "installedFrom": null,
-      "builtIn": true,
-      "permissions": [
-        "bots",
-        "exec"
-      ],
-      "parts": [
-        "web",
-        "host"
-      ],
-      "settings": [],
-      "commands": [],
-      "panels": []
-    },
-    {
       "name": "ccb-latex",
       "title": "LaTeX",
       "version": "1.0.0",
@@ -820,13 +798,6 @@
       "icon": "list.bullet.rectangle",
       "forRole": "project",
       "chat": "float"
-    },
-    {
-      "plugin": "botling.whiteboard",
-      "id": "botling.whiteboard",
-      "title": "Whiteboard",
-      "icon": "people",
-      "forRole": "main"
     },
     {
       "plugin": "zed.tools",

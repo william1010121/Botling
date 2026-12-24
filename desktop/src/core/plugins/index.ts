@@ -253,15 +253,9 @@ export class Plugins {
     }
   }
 
-  whiteboardRevision() {
-    return hostEvents.whiteboardRevision.call(this, this.snapshotRoot, this.hostMeta.get("botling.whiteboard")?.dir);
-  }
-
   private syncReplyTags() {
     const owners = this.replyTagOwners();
-    const external = !this.shipped("botling.whiteboard") && ofKind(this.registry.contributions(), "replyTag")
-      .some(entry => entry.plugin === "botling.whiteboard" && entry.tag === "whiteboard");
-    setPluginTags([...owners.keys()].filter(tag => !external || tag !== "whiteboard"), external ? () => this.whiteboardRevision() : undefined);
+    setPluginTags([...owners.keys()]);
   }
 
   private sync() {

@@ -22,7 +22,7 @@ export const siteBot = make(SITE, "Site", "manager");
 export const otherBot = make(OTHER, "Blog", "manager");
 export const mainBot = make(MAIN, "Main", "main");
 
-/** The kernel-goldens plugin list: plugins by name and the step-1 view surfaces (main tabs: Note for any bot, Whiteboard for the main bot, Zed for marked bots). */
+/** The kernel-goldens plugin list: plugins by name and the step-1 view surfaces (main tabs: Note for any bot, Zed for marked bots). */
 export const fixtureView = (): PluginsView => JSON.parse(readFileSync(join(desktop, "test", "fixtures", "kernel-goldens", "plugins-list.json"), "utf8")) as PluginsView;
 export const NOTE_TAB = "botling.note/botling.note.tab";
 
@@ -34,8 +34,6 @@ export interface PageOptions {
   plugins?: PluginsView | null;
   /** The tab each bot last showed (settings.json `mainTabs`). */
   mainTabs?: Record<string, string>;
-  /** Left unset (the main bot opens on the whiteboard) unless "0". */
-  whiteboard?: "0" | null;
   /** Command types the stub client answers with a failure (the page's error bar). */
   failing?: string[];
   /** The browser page's chrome (the bots drawer button, "This device"); none draws the desktop's page. */
@@ -53,11 +51,10 @@ export interface Page {
 }
 
 export async function drawPage(options: PageOptions = {}): Promise<Page> {
-  if (options.whiteboard === null) localStorage.removeItem("botling.mainWhiteboard"); else localStorage.setItem("botling.mainWhiteboard", "0");
   (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
   const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
   const defaults = backingStore.getView();
-  let held: Required<PageOptions> = { bots: [siteBot], shown: SITE, plugins: fixtureView(), mainTabs: {}, whiteboard: "0", failing: [], web: undefined, ...options } as Required<PageOptions>;
+  let held: Required<PageOptions> = { bots: [siteBot], shown: SITE, plugins: fixtureView(), mainTabs: {}, failing: [], web: undefined, ...options } as Required<PageOptions>;
   const viewOf = (): WorkspaceView => ({ ...defaults, ready: true, coreSwap: held.coreSwap, bots: held.bots, settings: settingsView({ mainTabs: held.mainTabs }), plugins: held.plugins,
     chat: { botId: held.shown, messages: [], running: null, live: [] } });
   let current = viewOf();

@@ -368,7 +368,6 @@ describe("the whole page with the plugin away", () => {
     await one.start([{ name: BOT_PANEL_PLUGIN, codeHash: shipped.codeHash }]); // refused: not in that manifest
     expect(one.unavailable(BOT_PANEL_PLUGIN)).toBe(true);
     seenBy(one);
-    localStorage.setItem("botling.mainWhiteboard", "0");
     const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
     const defaults = backingStore.getView();
     const bot = { ...projectBot, id: "B0000000-0000-4000-8000-000000000001" } as BotView;

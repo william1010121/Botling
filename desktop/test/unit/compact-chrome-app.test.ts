@@ -26,7 +26,6 @@ let lastRequest: ReturnType<typeof vi.fn> = vi.fn();
 /** Changes the last page's view and tells the page (a snapshot from the core). */
 let setView: (change: Partial<WorkspaceView>) => Promise<void> = async () => {};
 async function page(settings: SettingsView, { bots = [bot], botId = BOT, web, waiting }: { bots?: BotView[]; botId?: string; web?: WebChrome; waiting?: WorkspaceView["waiting"] } = {}): Promise<HTMLElement> {
-  localStorage.setItem("botling.mainWhiteboard", "0");
   const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
   const defaults = backingStore.getView();
   let view: WorkspaceView = { ...defaults, ready: true, bots, settings, plugins: null, chat: { botId, messages: [], running: null, live: [] }, ...(waiting ? { waiting } : {}) };

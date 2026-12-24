@@ -35,7 +35,6 @@ afterEach(async () => {
 });
 
 async function page(web: boolean): Promise<HTMLElement> {
-  localStorage.setItem("botling.mainWhiteboard", "0");
   const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
   const defaults = backingStore.getView();
   const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({}), plugins: plugins(), chat: { botId: BOT, messages: [], running: null, live: [] } };

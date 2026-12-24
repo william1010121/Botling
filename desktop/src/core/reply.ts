@@ -8,8 +8,8 @@
 // - <reaction …/> on a line of its own sets the bot's own reaction;
 // - <show> becomes a component display (kept in 1.x's `displays` format; 2.0 does not draw them yet);
 // - a tag a plugin declares (`replyTags`, plugins/contributions.ts) comes out of the text, drawn nowhere in the
-//   chat, and is handed to that plugin; with none declared nothing here changes (<whiteboard> is
-//   botling.whiteboard's this way);
+//   chat, and is handed to that plugin; with none declared nothing here changes;
+// - <whiteboard> (botling.whiteboard was removed) is taken out and dropped, so an old message or session never shows it raw;
 // - the other requests (<component>, <plugin>, <install>, <new-bot>, <new-project>, …) are
 //   parsed and taken out of the text, so the chat never shows raw tags; 2.0 acts on none of them yet
 //   and says so (bot.ts).
@@ -54,7 +54,7 @@ export interface ReactionAction { messageId: string; emoji: string; present: boo
 export interface CompletionSignal { kind: "end" | "block"; evidence: string }
 
 /** A tag a plugin declared, as the bot wrote it (`<deploy-status env="prod">{"ok":true}</deploy-status>`). */
-export interface PluginTag { revision?: string; tag: string; attributes: Record<string, string>; body: string }
+export interface PluginTag { tag: string; attributes: Record<string, string>; body: string }
 
 export interface Parsed {
   /** Plugins' tags outside code, in order; absent when there are none. */
@@ -91,16 +91,15 @@ const ticketTag = () => /<ticket(\s+(?:[A-Za-z-]+\s*=\s*(?:"[^"]*"|'[^']*')\s*)+
 const openQuestionTag = () => /<open-question\s+from\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:\/>|>\s*<\/open-question>)/g;
 const projectTag = () => /<new-project\s+folder\s*=\s*"([^"]+)"(?:\s+machine\s*=\s*"([^"]*)")?\s*(?:\/>|>\s*([\s\S]*?)\s*<\/new-project>)/g;
 export const showTag = () => /<show((?:\s+[A-Za-z-]+\s*=\s*(?:"[^"]*"|'[^']*'))+)\s*(?:\/>|>\s*([\s\S]*?)\s*<\/show>)/g;
+/** The removed whiteboard picture, in every form it was written (`<whiteboard …>JSON</whiteboard>`, `<whiteboard clear/>`). */
+const whiteboardTag = () => declaredTag(["whiteboard"]);
 /** The tags plugins declare now (set by the core when its plugins change); parseReply reads them by default. */
 let declaredTags: readonly string[] = [];
 const tagName = (tag: string) => /^[a-z][a-z0-9-]{0,39}$/.test(tag);
-let externalWhiteboard: (() => string | null) | undefined;
-export function setPluginTags(tags: readonly string[], whiteboard?: () => string | null) {
+export function setPluginTags(tags: readonly string[]) {
   declaredTags = [...new Set(tags)].filter(tagName);
-  externalWhiteboard = whiteboard;
 }
-export const pluginTagNames = (reply?: string): readonly string[] =>
-  (reply === undefined || reply.includes("<whiteboard")) && externalWhiteboard?.() ? [...declaredTags, "whiteboard"] : declaredTags;
+export const pluginTagNames = (): readonly string[] => declaredTags;
 const declaredTag = (tags: readonly string[]) => new RegExp(`<(${tags.join("|")})((?:\\s+[A-Za-z-]+(?:\\s*=\\s*(?:"[^"]*"|'[^']*'))?)*)\\s*(?:\\/>|>\\s*([\\s\\S]*?)\\s*<\\/\\1>)`, "g");
 /**
  * Plugin tags whose body is also meant for the chat: only the tag itself leaves the reply, its words stay as plain text (`<pin-say>` of botling.pin-area: a card's
@@ -296,9 +295,7 @@ export function parseReply(reply: string, tags: readonly string[] = declaredTags
 
   // Plugins' tags: every one leaves the text and is handed on, in order.
   const pluginTags: PluginTag[] = [];
-  const revision = tags === declaredTags && reply.includes("<whiteboard") ? externalWhiteboard?.() : null;
   const own = tags.filter(tagName);
-  if (revision) own.push("whiteboard");
   if (own.length) for (const hit of hits(declaredTag(own), mask).reverse()) {
     const name = group(text, hit, 0);
     const body = group(text, hit, 2);
@@ -312,7 +309,7 @@ export function parseReply(reply: string, tags: readonly string[] = declaredTags
       else replace(hit.index, hit.length, "");
       continue;
     }
-    pluginTags.unshift({ tag: name, attributes: attributes(group(text, hit, 1)), body: body.slice(0, PLUGIN_TAG_BODY_MAX), ...(name === "whiteboard" && revision ? { revision } : {}) });
+    pluginTags.unshift({ tag: name, attributes: attributes(group(text, hit, 1)), body: body.slice(0, PLUGIN_TAG_BODY_MAX) });
     replace(hit.index, hit.length, "");
   }
 
@@ -369,6 +366,8 @@ export function parseReply(reply: string, tags: readonly string[] = declaredTags
   take(noReplyTag, () => {});
   // Task cards are gone; a <task …/> line is dropped, never shown and never acted on.
   take(taskTag, () => {});
+  // So is the whiteboard picture (botling.whiteboard was removed).
+  take(whiteboardTag, () => {});
   take(folderTag, ([path]) => requests.push({ kind: "folder", path: path! }));
   const openQuestions: BotRequest[] = [];
   take(openQuestionTag, ([a, b]) => { const from = trimWS(a || b!); if (from) openQuestions.unshift({ kind: "openQuestion", from }); });

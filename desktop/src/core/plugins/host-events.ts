@@ -52,7 +52,6 @@ export interface HostEventsHost {
   noteFile(botId: string): string;
   replayHeld(): void;
   replyTagOwners(): Map<string, string>;
-  whiteboardRevision(): string | null;
   shipped(name: string): boolean;
   studioPlugin(name: string): StudioWorld | null;
 }
@@ -118,24 +117,18 @@ export function replied(this: HostEventsHost, bot: BotInfo, text: string) {
 
 /**
  * Whether a plugin ships with the app. Only one may take over what the core gives today (a handed tag such as
- * <whiteboard>, a core prompt section's id): a library plugin of the same name replaces a built-in one, so the
+ * <install-build>, a core prompt section's id): a library plugin of the same name replaces a built-in one, so the
  * name alone proves nothing.
  */
 export function shipped(this: HostEventsHost, name: string) {
   return this.registry.plugin(name)?.builtIn === true;
 }
 
-function whiteboardMatches(host: HostEventsHost, revision: string | undefined): boolean {
-  if (host.shipped("botling.whiteboard")) return revision === undefined;
-  return revision !== undefined && revision === host.whiteboardRevision();
-}
-
 /** Each tag enabled plugins declare (`replyTags`), with the plugin it goes to: the first by name when two declare it. */
 export function replyTagOwners(this: HostEventsHost): Map<string, string> {
   const owners = new Map<string, string>();
   for (const entry of ofKind(this.registry.contributions(), "replyTag")) {
-    if (HANDED_TAGS[entry.tag] !== undefined && !this.shipped(entry.plugin)
-      && !(entry.tag === "whiteboard" && this.whiteboardRevision())) continue;
+    if (HANDED_TAGS[entry.tag] !== undefined && !this.shipped(entry.plugin)) continue;
     if (!owners.has(entry.tag)) owners.set(entry.tag, entry.plugin);
   }
   return owners;
@@ -151,7 +144,6 @@ export function replyTags(this: HostEventsHost, bot: BotInfo, tags: PluginTag[])
   for (const tag of tags) {
     const plugin = owners.get(tag.tag);
     if (!plugin || !this.loaded(plugin)) continue;
-    if (tag.tag === "whiteboard" && !whiteboardMatches(this, tag.revision)) continue;
     const host = this.hostFor(plugin);
     if (host.runs(plugin) && !this.held.has(plugin)) host.replyTag(plugin, bot, tag);
     else this.held.hold(plugin, bot, tag);
@@ -166,7 +158,6 @@ export function replayHeld(this: HostEventsHost) {
     const host = this.hostFor(plugin);
     if (!this.held.has(plugin) || !this.loaded(plugin) || !host.runs(plugin)) continue;
     for (const entry of this.held.take(plugin)) {
-      if (entry.tag === "whiteboard" && !whiteboardMatches(this, entry.revision)) continue;
       if (this.replyTagOwners().get(entry.tag) === plugin) host.replyTag(plugin, entry.bot, { tag: entry.tag, attributes: entry.attributes, body: entry.body });
     }
   }
@@ -178,8 +169,7 @@ export function replayHeld(this: HostEventsHost) {
  */
 export function promptSlots(this: HostEventsHost) {
   return ofKind(this.registry.contributions(), "promptSlot")
-    .filter((entry) => !CORE_SLOT_ENTRIES.some((core) => core.id === entry.id) || this.shipped(entry.plugin)
-      || (entry.plugin === "botling.whiteboard" && entry.id === "botling.whiteboard.picture" && this.replyTagOwners().has("whiteboard")))
+    .filter((entry) => !CORE_SLOT_ENTRIES.some((core) => core.id === entry.id) || this.shipped(entry.plugin))
     // A line that names a command goes with a plugin shipped with the app only (it tells bots to run that command).
     .filter((entry) => entry.command === undefined || this.shipped(entry.plugin));
 }
@@ -456,21 +446,6 @@ export function notified(this: HostEventsHost, method: string, params: unknown, 
       world.log(`plugin host: unknown notification ${method.slice(0, 80)}`);
   }
 }
-
-export function whiteboardRevision(this: HostEventsHost, snapshotRoot: string, hostDir?: string): string | null {
-  const name = "botling.whiteboard";
-  if (!this.loaded(name) || !hostDir) return null;
-  try {
-    const approval = this.options.whiteboardApproval?.();
-    if (!approval || !/^[0-9a-f]{64}$/.test(approval.codeHash)) return null;
-    const revision = approval.codeHash;
-    const dir = join(snapshotRoot, revision);
-    if (hostDir !== dir || !this.registry.revisionVerified(name, dir, true, revision)) return null;
-    const enabled = this.registry.whiteboardInstallGeneration(revision);
-    return enabled === null ? null : JSON.stringify([revision, approval.logId, approval.rowRev, enabled]);
-  } catch { return null; }
-}
-
 
 /** A panel's (or another view's: a main-area tab) web part and settings, for its sandboxed frame. */
 export function panel(this: HostEventsHost, name: string, id: string) {

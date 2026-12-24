@@ -24,7 +24,6 @@ interface Props {
   layout: TabLayout;
   current: string;
   history: string[];
-  boardTab: MainTab | null;
   desktop: boolean;
   /** Whether the Resource dispatch tab is offered (the desktop shell, with its resources bridge). */
   dispatch: boolean;
@@ -35,7 +34,7 @@ interface Props {
   tabEngine: (tab: MainTab) => BotView["heads"][number] | undefined;
 }
 
-export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desktop, dispatch, customizable, onChoose, onEdit, tabBotMenu, tabEngine }: Props) {
+export function BotTabBar({ lang, tabs, layout, current, history, desktop, dispatch, customizable, onChoose, onEdit, tabBotMenu, tabEngine }: Props) {
   const [popup, setPopup] = useState<Popup | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [savingOrder, setSavingOrder] = useState<{ order: string[]; visibility?: Edit["visibility"] } | null>(null);
@@ -161,7 +160,7 @@ export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desk
         if (renaming === tab.key) return <span className="tab-inline-editor" key={tab.key}>
           <RenameTab tab={tab} lang={lang} onSave={(text) => saveLabel(tab.key, text)} onCancel={() => setRenaming(null)} />
         </span>;
-        const variant = tab.pluginTab === boardTab ? " whiteboard-switch" : tab.key === STORAGE_TAB ? " storage-switch" : tab.key === DISPATCH_TAB ? " dispatch-switch" : "";
+        const variant = tab.key === STORAGE_TAB ? " storage-switch" : tab.key === DISPATCH_TAB ? " dispatch-switch" : "";
         return <button key={tab.key} type="button" className={fixed ? undefined : `main-tab-switch${variant}`}
           data-tab={fixed ? undefined : tab.key} data-arrange-key={tab.key} data-temporary={!tab.pinned || undefined}
           style={active === tab ? { maxWidth: fit.fit.activeWidth ?? undefined } : undefined} data-dragging={drag.preview?.key === tab.key}
