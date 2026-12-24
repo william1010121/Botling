@@ -107,6 +107,7 @@ export const messages = {
   "command.failed": "The command failed",
   "command.nothing": "Nothing to show",
   "command.runningFirst": "Running the command…",
+  "command.notRunHere": "Not run yet. Open it in the chat (↗) to run it.",
   "session.open": "Model settings for this bot",
   "session.title": "This bot · {name}",
   "session.head": "Head",

@@ -7,6 +7,7 @@ import { composerBarMessage } from "../ComposerBar";
 import { inputTrace } from "../input-trace";
 import { ReportViewer } from "../ReportViewer";
 import { excerptChart, excerptState } from "./excerpt-state";
+import { excerptAllows } from "./excerpt-allow";
 import { TicketReport } from "../TicketReport";
 import { stepMessages, ticketSteps, type TicketStep } from "../ticket-report";
 import { setReportOpener } from "../report-opener";
@@ -306,6 +307,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     };
     const receive = (message: FrameMessage | null) => {
       if (!message || typeof message !== "object") return;
+      if (excerptRef.current && !excerptAllows(message)) return;
       const chat = store.getView().chat;
       if (message.botling === "stop") {
         // Every turn under way (with two heads, both may work).
@@ -801,8 +803,8 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       onReveal={url => { void open(url, { reveal: true }).catch(onError); }}
       read={replies => stepMessages(replies, store.getChatView().chat?.messages ?? [], !!store.getChatView().chat?.history?.hasMore,
         (before, until) => client.request({ type: "chat.history", botId, before, until }))}
-      draw={(messages, onHeight) => <ChatFrame passive client={client} store={store} onError={onError} onSent={onSent} onAsk={onAsk}
-        excerpt={{ ticket, messages, onHeight, onStep: next => setTicketStep({ botId, ticket, step: next }), onJump: messageID => inChat({ botling: "jumpTo", botID: botId, messageID }, false),
+      draw={(messages, onHeight, onStep) => <ChatFrame passive client={client} store={store} onError={onError} onSent={onSent} onAsk={onAsk}
+        excerpt={{ ticket, messages, onHeight, onStep, onJump: messageID => inChat({ botling: "jumpTo", botID: botId, messageID }, false),
           onReport: url => { setTicketStep(null); setReport({ botId, url }); } }} />} />;
   }
   if (editor()) return <>{viewer}{floating}<div id="chat-frame" ref={placeholder} aria-label="Chat" style={{ position: "relative", overflow: "hidden" }}>

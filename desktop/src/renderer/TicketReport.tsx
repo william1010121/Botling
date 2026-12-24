@@ -23,7 +23,7 @@ export function TicketReport({ ticket, steps, step, lang, mac, load, read, draw,
   onStep: (step: string) => void; onClose: () => void; onBring: (step: TicketStep) => void;
   onFull: (url: string) => void; onReveal: (report: string) => void;
   read: (replies: readonly string[]) => Promise<StepMessages>;
-  draw: (messages: StepMessages["messages"], onHeight: (height: number) => void) => ReactNode;
+  draw: (messages: StepMessages["messages"], onHeight: (height: number) => void, onStep: (step: string) => void) => ReactNode;
 }) {
   const index = steps.findIndex(candidate => candidate.id === step);
   const shown = steps[index];
@@ -43,6 +43,8 @@ export function TicketReport({ ticket, steps, step, lang, mac, load, read, draw,
   const body = useRef<HTMLDivElement>(null);
   const loader = useRef(load);
   loader.current = load;
+  /** The page the window shows now: a height measured for any other is not taken. */
+  const shownPage = useRef<string | null>(null);
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -69,7 +71,7 @@ export function TicketReport({ ticket, steps, step, lang, mac, load, read, draw,
   useEffect(() => {
     const measured = (event: Event) => {
       const { page: url, height } = (event as CustomEvent<{ page: string; height: number }>).detail;
-      if (height > 0) setSize({ url, height });
+      if (height > 0 && url === shownPage.current) setSize({ url, height });
     };
     window.addEventListener(REPORT_HEIGHT, measured);
     return () => window.removeEventListener(REPORT_HEIGHT, measured);
@@ -82,6 +84,7 @@ export function TicketReport({ ticket, steps, step, lang, mac, load, read, draw,
   if (!shown) return null;
   const say = (key: Parameters<typeof tIn>[1], values?: Parameters<typeof tIn>[2]) => tIn(lang ?? "en", key, values);
   const ready = report && page?.report === report ? page : null;
+  shownPage.current = ready?.url ?? null;
   const sized = ready?.url && size?.url === ready.url ? size : null;
   const waiting = !!report && (!ready || (!!ready.url && !sized));
   const height = !report ? undefined : sized ? sized.height ?? "100vh" : waiting ? held ?? 96 : undefined;
@@ -126,7 +129,7 @@ export function TicketReport({ ticket, steps, step, lang, mac, load, read, draw,
               {!!answers?.missing && <p className="ticket-report-none" role="status">{say("ticketReport.gone", { n: answers.missing })}</p>}
             </div>}
             {!!answers?.messages.length && <div key={step} className="ticket-report-replies" style={{ height: talkSized ?? 360 }}>
-              {draw(answers.messages, height => setTalkHeight({ step, height }))}
+              {draw(answers.messages, height => setTalkHeight({ step, height }), to => { if (to !== step) move(to); })}
             </div>}
           </>}
       </div>

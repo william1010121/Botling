@@ -21,17 +21,35 @@ export function forwardFrameEscape(contents: WebContents): void {
  */
 export function forwardReportHeight(contents: WebContents): void {
   let turn = Promise.resolve();
+  // Each report's frame is measured once: reading its whole tree again at every later frame load would cost for nothing.
+  const measured = new Set<string>();
   contents.on("did-frame-finish-load", () => {
-    for (const frame of contents.mainFrame.framesInSubtree) {
-      const page = frame.parent?.url;
-      if (frame.url !== "about:srcdoc" || !page?.startsWith("botling-card://page/")) continue;
-      turn = turn.then(() => readHeight(contents, page)).then(height => {
-        if (height === null) return;
+    turn = turn.then(async () => {
+      const reports = contents.mainFrame.framesInSubtree.filter(frame => frame.url === "about:srcdoc"
+        && frame.parent?.url.startsWith("botling-card://page/") && !measured.has(`${frame.processId}:${frame.routingId}`));
+      if (!reports.length) return;
+      // Only the page the floating window shows: other report pages (cards in the chat behind it) are left alone.
+      const wanted: unknown = await contents.executeJavaScript(`document.querySelector(".ticket-report-body iframe")?.getAttribute("src")`);
+      for (const frame of reports) {
+        const page = frame.parent!.url;
+        if (page !== wanted) continue;
+        const height = await measure(contents, page);
+        if (height === null) continue;
+        measured.add(`${frame.processId}:${frame.routingId}`);
         const detail = JSON.stringify({ page, height });
-        return contents.executeJavaScript(`window.dispatchEvent(new CustomEvent("botling:report-height",{detail:${detail}}))`);
-      }).catch(() => {});
-    }
+        await contents.executeJavaScript(`window.dispatchEvent(new CustomEvent("botling:report-height",{detail:${detail}}))`);
+      }
+    }).catch(() => {});
   });
+}
+
+/** The frame is at times not listed or laid out the moment it says it loaded: asked a few times before giving up. */
+async function measure(contents: WebContents, page: string): Promise<number | null> {
+  for (let left = 3; ; left -= 1) {
+    const height = await readHeight(contents, page).catch(() => null);
+    if (height !== null || !left) return height;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
 }
 
 interface DomNode { nodeId: number; nodeName: string; children?: DomNode[]; contentDocument?: DomNode }
