@@ -20,13 +20,15 @@ export interface MainCommandContext {
   /** The in-app browser of the window that owns `contents`. */
   browserFor(contents: WebContents): Pick<BrowserHost, "open" | "openFile"> | null;
   /** Serves `html` once from `botling-card://page/<token>`; returns that URL. */
-  addPage(html: string, panel?: boolean, markdown?: boolean, panelId?: string): string;
+  addPage(html: string, panel?: boolean, markdown?: boolean, panelId?: string, csp?: string): string;
   /** The chat's and KaTeX's stylesheets a Markdown result page is drawn with. */
   markdownStyles(): { chatCSS: string; katexCSS: string };
   /** Settings → Appearance → Report pages, now. */
   reportTheme(): ReportTheme;
   /** Whether the app is drawn dark now. */
   appDark(): boolean;
+  /** botling.tickets' report drawing script (ticket-report-page.ts). */
+  reportPageScript(): string;
   readonly updater: Pick<Updater, "check" | "download" | "releasePage">;
   announce(view: UpdateView): UpdateView;
   /** One install request at a time (a release's download and restart). */

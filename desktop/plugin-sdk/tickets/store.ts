@@ -776,10 +776,58 @@ export async function saveModelTitle(folder: string, id: string, title: string) 
   });
 }
 
+/** A folder a report is read from: a ticket's, or one of a ticket merged into it. `check`: it is still the folder opened. */
+export type ReportDir = { path: string; check: () => void };
+
+function reportDir(root: string, id: string, merged: readonly string[] = []): ReportDir | null {
+  const top = ticketDir(root, id, false);
+  if (!top) return null;
+  let path = top.path, check = sameDirectory(root, id, top.identity, "Report directory changed.");
+  for (const name of merged) {
+    // Both levels of one merge (`merged/<name>`) must be real folders, and stay the ones opened.
+    for (const part of ["merged", name]) {
+      const at = join(path, part), identity = directory(at, false), outer = check;
+      if (!identity) return null;
+      path = at;
+      check = () => {
+        outer();
+        if (!sameFile(identity, lstatSync(at, { throwIfNoEntry: false }))) throw new Error("Report directory changed.");
+      };
+    }
+  }
+  return { path, check };
+}
+
 function readReportFile(root: string, id: string, name = reportName, limit = reportLimit) {
-  const dir = ticketDir(root, id, false);
-  if (!dir) return null;
-  return readFile(join(dir.path, name), limit, sameDirectory(root, id, dir.identity, "Report directory changed."));
+  const dir = reportDir(root, id);
+  return dir && readFile(join(dir.path, name), limit, dir.check);
+}
+
+const REPORT_PATH = /^(.+)\/\.bot\/tickets\/(T-\d{2,10})((?:\/merged\/T-\d{2,10}(?:-\d+)?)*)\/(report\.(?:md|html))$/;
+
+/**
+ * The report file `path` names, a ticket's own or one merged into it: a regular file reached through real folders only.
+ * Null for any other path, a missing file or a link anywhere on the way.
+ */
+export function findReport(path: string): { dir: ReportDir; name: string } | null {
+  const match = REPORT_PATH.exec(path);
+  if (!match) return null;
+  try {
+    const dir = reportDir(projectRoot(match[1]!), match[2]!, match[3]!.split("/merged/").filter(Boolean));
+    if (!dir || !lstatSync(join(dir.path, match[4]!), { throwIfNoEntry: false })?.isFile()) return null;
+    return { dir, name: match[4]! };
+  } catch { return null; }
+}
+
+/** The text of the report `findReport` found: report.html as it is, report.md with the cards it places (one it cannot read: missing). */
+export function readFoundReport(found: { dir: ReportDir; name: string }):
+  { format: "html"; text: string } | { format: "md"; text: string; cards: Map<string, string | null> } | null {
+  if (found.name === reportName) {
+    const text = readFile(join(found.dir.path, reportName), reportLimit, found.dir.check);
+    return text === null ? null : { format: "html", text };
+  }
+  const md = mdReport(found.dir, false);
+  return md && { format: "md", ...md };
 }
 
 /** The live progress card of ticket `id` (`step … --card`) with its HTML, or null; throws when its file cannot be read. */
@@ -789,28 +837,27 @@ export function readCard(folder: string, id: string): { path: string; q: number;
 }
 
 /** A card file of the Markdown report (`cards/<name>.html`), or null when it or the cards folder is missing. */
-function readCardFile(root: string, id: string, name: string) {
+function readCardIn(dir: ReportDir, name: string) {
   if (!CARD_NAME.test(name)) throw new Error("Expected a card name of letters, digits, _ or -.");
-  const dir = ticketDir(root, id, false);
-  if (!dir) return null;
-  const checkTicket = sameDirectory(root, id, dir.identity, "Report directory changed.");
-  checkTicket();
+  dir.check();
   const path = join(dir.path, cardsName);
   const cards = lstatSync(path, { throwIfNoEntry: false });
   if (!cards) return null;
   if (!cards.isDirectory()) throw new Error("Expected a real cards directory.");
   return readFile(join(path, name + ".html"), CARD_LIMIT, () => {
-    checkTicket();
+    dir.check();
     if (!sameFile(cards, lstatSync(path, { throwIfNoEntry: false }))) throw new Error("Cards directory changed.");
   });
 }
 
-/**
- * The Markdown report with every card it places (null: missing), refused past the limits of report-md.ts. `strict`
- * (attaching) refuses a card it cannot read; else (the tab, --preview) it is drawn as missing, as is one past the total.
- */
-export function readMdReport(root: string, id: string, strict = true) {
-  const text = readReportFile(root, id, reportMdName, REPORT_MD_LIMIT);
+function readCardFile(root: string, id: string, name: string) {
+  const dir = reportDir(root, id);
+  if (!dir) { if (!CARD_NAME.test(name)) throw new Error("Expected a card name of letters, digits, _ or -."); return null; }
+  return readCardIn(dir, name);
+}
+
+function mdReport(dir: ReportDir, strict: boolean) {
+  const text = readFile(join(dir.path, reportMdName), REPORT_MD_LIMIT, dir.check);
   if (text === null) return null;
   const names = reportCards(text);
   if (names.length > CARD_COUNT_LIMIT) throw new Error(`report.md places ${names.length} cards; at most ${CARD_COUNT_LIMIT}.`);
@@ -819,7 +866,7 @@ export function readMdReport(root: string, id: string, strict = true) {
   for (const name of names) {
     let card: string | null;
     try {
-      card = readCardFile(root, id, name);
+      card = readCardIn(dir, name);
       if (card !== null && total + Buffer.byteLength(card) > REPORT_TOTAL_LIMIT) {
         throw new Error(`report.md and its cards exceed ${REPORT_TOTAL_LIMIT / 1024} KiB.`);
       }
@@ -831,6 +878,15 @@ export function readMdReport(root: string, id: string, strict = true) {
     cards.set(name, card);
   }
   return { text, cards };
+}
+
+/**
+ * The Markdown report with every card it places (null: missing), refused past the limits of report-md.ts. `strict`
+ * (attaching) refuses a card it cannot read; else (the tab, --preview) it is drawn as missing, as is one past the total.
+ */
+export function readMdReport(root: string, id: string, strict = true) {
+  const dir = reportDir(root, id);
+  return dir && mdReport(dir, strict);
 }
 
 const base64 = (text: string) => Buffer.from(text, "utf8").toString("base64");

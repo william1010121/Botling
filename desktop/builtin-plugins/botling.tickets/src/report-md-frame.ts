@@ -106,6 +106,10 @@ export function reportMdCss() {
   return pageCss;
 }
 
+/** What report.html sits on in a view of its own (report-page.ts), as it does on the tab's panel; its own styles win. */
+export const reportBackdropCss = () => frameTokens(tokens) + ":root{color-scheme:dark}@media (prefers-color-scheme: light){:root{color-scheme:light}}"
+  + "html{background:var(--bubble);color:var(--text)}";
+
 /** Inside each card's shadow root: the chat card's defaults (scoped like the card's own CSS), then the card's. */
 const CARD_BASE = scopeCardCss(HTML_RENDER_BASE_STYLE) + "\n.card-html{display:block}";
 
