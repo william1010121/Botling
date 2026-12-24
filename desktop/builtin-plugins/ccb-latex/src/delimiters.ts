@@ -4,8 +4,9 @@
  * `$…$` and `\(…\)` inline, `$$…$$` and `\[…\]` on their own, none of them empty. Single dollars follow Pandoc's rule so
  * prices are left alone: the opening `$` has a non-space right after it, the closing `$` a non-space right before it and
  * no digit, Latin letter, `_` or `{` right after it (`$HOME/$USER`, `${PATH}` are shell). A `$` with one of those last
- * three after it starts something of its own, so no formula reaches past it. A backtick between the two means the second
- * `$` is some code span's (a price before `` `$x$` `` stays a price), and a web link between them is a link.
+ * three after it starts something of its own, so no formula reaches past it. A backtick between two `$` or two `$$`
+ * means the second is some code span's (a price before `` `$x$` `` stays a price), and a web link between two `$` is a
+ * link.
  */
 export interface Formula { tex: string; display: boolean; end: number }
 
@@ -64,8 +65,8 @@ export function formulas(src: string): (start: number) => Formula | null {
     if (src[start + 1] === "$") {
       const close = next("$$", start + 2);
       if (close === -1) return null;
-      const tex = src.slice(start + 2, close);
-      return tex.trim() === "" ? null : { tex, display: true, end: close + 2 };
+      const tex = src.slice(start + 2, close), tick = next("`", start + 2);
+      return tex.trim() === "" || (tick !== -1 && tick < close) ? null : { tex, display: true, end: close + 2 };
     }
     const close = opens(src, start) ? next("$", start + 2) : -1;
     if (close === -1 || !closes(src, close)) return null;

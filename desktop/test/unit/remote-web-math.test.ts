@@ -101,6 +101,13 @@ describe("remote page formulas: what is one", () => {
     expect(el.querySelector("p")!.textContent).toBe("$$ 在 shell 是目前的 PID");
   });
 
+  it("pairs no $$ with one in code further on, in the user's words either", () => {
+    const text = "$$ 在 shell 是目前的 PID\n```\necho hi\n```\n建暫存檔 `tmp.$$`，之後刪掉";
+    for (const render of [reply, own]) expect(found(render(text))).toEqual([]);
+    expect(own(text).textContent).toContain("$$ 在 shell 是目前的 PID\n```\necho hi");
+    expect(found(reply("$$ 是 PID，用 `kill $$` 結束"))).toEqual([]);
+  });
+
   it("leaves shell variables, and a link after one, alone", () => {
     for (const render of [reply, own]) {
       for (const text of ["$HOME/$USER", "${HOME}/bin:${PATH}", "cd $A/$_b", "$HOME/$USER 和 ${x}"]) {
