@@ -3,6 +3,7 @@
 // policy hooks + permission gate, mcp_botling_* grant normalization, per-handoff model/effort overrides, and
 // model discovery.
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -186,6 +187,9 @@ describe("ACP 1.5.x PreToolUse policy hooks and tool-name normalization", () => 
     const headHooks = buildAgy15PolicyHooks({ worker: false, full: true }) as any;
     const headMatcher = headHooks["botling-policy"].PreToolUse[0].matcher as string;
     expect(headMatcher).not.toContain("(?!"); // Go RE2 forbids negative lookahead
+    // agy 1.6 ignores enabledTools: what the matched hook prints is the only thing that stops the tool.
+    const command = headHooks["botling-policy"].PreToolUse[0].hooks[0].command as string;
+    expect(JSON.parse(execFileSync("/bin/sh", ["-c", command], { encoding: "utf8" })).decision).toBe("deny");
     const headRe = new RegExp(headMatcher);
     expect(headRe.test("mcp_botling_app_handoff")).toBe(false);
     expect(headRe.test("mcp_botling_read_file")).toBe(false);
