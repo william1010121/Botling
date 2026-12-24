@@ -70,6 +70,17 @@ export class Session extends SessionCore implements ShellWindow {
     });
   }
 
+  protected override sendRes(...args: Parameters<SessionCore["sendRes"]>): boolean {
+    const sent = super.sendRes(...args);
+    const [message, command] = args;
+    if (sent && message.ok && command === "chat.snapshot" && this.kind.local) {
+      // Told once the answer has left this process: at once when the socket kept up, else when its buffer has drained.
+      if (this.socket.writableNeedDrain) this.socket.once("drain", () => this.host.viewSent?.());
+      else this.host.viewSent?.();
+    }
+    return sent;
+  }
+
   override send(message: Message, what?: string): boolean {
     if (message.t === "welcome" && !this.kind.peer && !this.host.satellite && this.host.engine.isReadOnlyPluginCall !== undefined) {
       return super.send({ ...message, views: { ...message.views, pluginReadReq: 1 } }, what);

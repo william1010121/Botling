@@ -7,6 +7,10 @@ import type { PeerGrant } from "../peer/dispatch";
 import { cancelAnswer } from "../slots";
 import type { SessionHost } from "./session-types";
 
+const NO_PLUGIN_ROWS: ReadonlySet<string> = new Set([
+  "plugins.web", "plugins.store", "plugins.storeDismiss", "plugins.file", "plugins.loaded", "plugins.failed", "plugins.notice",
+]);
+
 export interface RequestTiming {
   started: number;
   traceId?: string;
@@ -75,6 +79,16 @@ export class SessionCommands {
     void this.cancel(message, true);
   }
 
+  /**
+   * A plugin command reads grants from the `plugin:` rows, stale after an update until the first sync: it waits for that
+   * sync, and so does the user's `plugin.grant`. What reads neither a grant nor a program part (`NO_PLUGIN_ROWS`: asked
+   * by the window while it draws its first view) does not, so it cannot release the held work ahead of that view.
+   */
+  private pluginRowsFor(type: string): Promise<void> | undefined {
+    const needsRows = type === "plugin.grant" || (type.startsWith("plugins.") && !NO_PLUGIN_ROWS.has(type));
+    return needsRows ? this.host.pluginRows?.() : undefined;
+  }
+
   async cmd(body: CmdBody): Promise<void> {
     if (this.state === "closed") return;
     // F5 (R01 review): a `peer` command is never a `cmd`; refused by name here, never left to the default branch below
@@ -83,6 +97,8 @@ export class SessionCommands {
     const stated = this.cmdScope(body);
     if (!("scope" in stated)) { this.bye(stated.reason, stated.detail); return; }
     const { scope } = stated;
+    const rows = this.pluginRowsFor(body.cmd.type);
+    if (rows) await rows;
     const reply = (message: Message) => { this.send(message, body.cmd.type); };
     const route = routeOf(body.cmd.type).kind;
     try {
@@ -125,6 +141,10 @@ export class SessionCommands {
 
   async req(message: MessageOf<"req">): Promise<void> {
     const cmd = message.cmd as Command;
+    // Before the refusal check: a `plugins.call` is served as a req only when its plugin's program part may run, which
+    // after an update is known once the rows are synced. No await for any other request: it is answered in this turn.
+    const rows = this.pluginRowsFor(cmd.type);
+    if (rows) await rows;
     const refused = this.reqRefusal(cmd);
     if (refused) {
       this.send({ t: "res", req: message.req, ok: false, error: refused }, cmd.type);
