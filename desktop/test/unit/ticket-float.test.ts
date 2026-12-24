@@ -68,7 +68,7 @@ afterEach(async () => {
 });
 
 /** The chat host over the native surface, as the app window runs it. */
-async function mount(failure?: string, runs: { turnId: string }[] = []) {
+async function mount(failure?: string, runs: object[] = []) {
   const down: ShellMessage[] = [];
   const listeners = new Map<string, (event: unknown, value: unknown) => void>();
   const stamp = { surfaceId: "surface", documentGeneration: "document" };
@@ -205,7 +205,7 @@ describe("the floating small report", () => {
   });
 
   it("lets the replies shown to read ask for nothing but what reads", async () => {
-    const view = await mount(undefined, [{ turnId: "turn" }]);
+    const view = await mount(undefined, [{ turnId: "turn", head: "claude", live: [] }]);
     await view.open("T-04");
     const chat = await view.excerpt();
     vi.mocked(composerBarMessage).mockClear();
@@ -247,6 +247,7 @@ describe("the floating small report", () => {
   it("shows a reply's command as something that cannot be run here", () => {
     const post = vi.spyOn(bridge, "post").mockImplementation(() => {});
     setLanguage("en");
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     document.body.classList.add("excerpt");
     const list = document.createElement("div");
     const run = (status: string) => commandCard({ name: "todo", data: "null", command: "ls", folder: "/work", every: 5, status } as never, "r3", 0, () => null);
