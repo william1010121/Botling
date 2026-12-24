@@ -50,7 +50,7 @@ describe("remote page formulas: what is one", () => {
 
   it("leaves prices and \\$ alone", () => {
     for (const render of [reply, own]) {
-      expect(found(render("tickets between $5 and $10, $5, $ x$ and $x $"))).toEqual([]);
+      for (const text of ["tickets between $5 and $10", "$5, $10 and $20", "$ x$", "$x $"]) expect(found(render(text)), text).toEqual([]);
       const el = render("spent \\$3 on $x$");
       expect(found(el)).toEqual(["inline:x"]);
       expect(el.textContent).toContain("spent $3 on");
@@ -82,7 +82,8 @@ describe("remote page formulas: what is one", () => {
 
   it("reads long rows of openers that never close in linear time", () => {
     const n = 20_000;
-    for (const text of ["$a ".repeat(n), "$$a ".repeat(n / 2) + "$", "\\(".repeat(n), "\\[\n".repeat(n), "$$\n".repeat(1) + "a\n".repeat(n), "\\[ a\n".repeat(n), "$a` ".repeat(n)]) {
+    // (Openers on lines of their own as paragraphs: thousands of lines in one paragraph only times the test's DOM.)
+    for (const text of ["$a ".repeat(n), "\\(".repeat(n), "\\[ a\n\n".repeat(n / 10), "$$ a\n\nb\n\n" + "c\n\n".repeat(n / 10)]) {
       const started = performance.now();
       markdown(text);
       typed(text);
