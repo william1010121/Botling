@@ -103,6 +103,37 @@ it("answers the reply's own copy of the chart only while that render is pinned o
   }
 });
 
+it("opens nothing from the reply's copy of a chart on two tickets, while each ticket's own copy still works", async () => {
+  const other = { ...ticket, id: "T-05" };
+  const panel = new TicketPanel(box);
+  panel.update({ ...state, tickets: { ...state.tickets!, items: [ticket, other] } } as ChatState, document.createElement("div"));
+  panel.setCards("B", [card, { ...card, key: "T-05" }]);
+  const reply = htmlRenderCard("B", "reply", { id: card.renderId, title: "c" });
+  document.body.append(reply);
+  document.querySelector<HTMLButtonElement>(".ticket-main")!.click();
+  await settle();
+  post.mockClear();
+  say(reply.querySelector("iframe")!, { ccb: "open-step", step: "T-04" });
+  expect(post).not.toHaveBeenCalled();
+  say(document.querySelector<HTMLIFrameElement>(".ticket-detail .ticket-card iframe")!, { ccb: "open-step", step: "T-04" });
+  expect(post).toHaveBeenCalledWith({ type: "openTicketStep", ticket: "T-02", step: "T-04" });
+});
+
+it("opens nothing from the reply's copy with ticket mode off or in a subagent's view", async () => {
+  const panel = new TicketPanel(box);
+  panel.update(state, document.createElement("div"));
+  panel.setCards("B", [card]);
+  const reply = htmlRenderCard("B", "reply", { id: card.renderId, title: "c" });
+  document.body.append(reply);
+  await settle();
+  for (const away of [{ ticketMode: false }, { subagent: { id: "s1" } }]) {
+    panel.update({ ...state, ...away } as unknown as ChatState, document.createElement("div"));
+    post.mockClear();
+    say(reply.querySelector("iframe")!, { ccb: "open-step", step: "T-04" });
+    expect(post).not.toHaveBeenCalled();
+  }
+});
+
 it("passes a page's call on from the card only while the press in it is fresh", () => {
   const { template } = HTML_RENDER_INFO;
   const script = template.slice(template.indexOf("<script>") + 8, template.lastIndexOf("</script>"));
