@@ -450,7 +450,7 @@ export class WorkerLives {
         live.approvals.set(event.nativeId, structuredClone(event.input));
         this.emit({
           kind: "permission", requestId: workerRequestId(r.id, live.run, event.nativeId), tool: event.tool, summary: event.summary, input: { ...event.input }, workerId: r.id,
-          ...(event.safetyCheck ? { safetyCheck: event.safetyCheck } : {}), ...(event.noAlways ? { noAlways: true } : {}),
+          ...(event.safetyCheck ? { safetyCheck: event.safetyCheck } : {}), ...(event.noAlways ? { noAlways: true } : {}), ...(event.fullPermission ? { fullPermission: true } : {}),
         });
         return;
       case "permissionCancelled":

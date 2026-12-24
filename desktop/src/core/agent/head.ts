@@ -393,7 +393,9 @@ export class ClaudeHead implements HeadAdapter {
         this.write({ type: "control_response", response: { subtype: "error", request_id: item.requestId, error: "Not supported by Botling." } });
         continue;
       }
-      this.handlers.onItem(item);
+      // What the process runs with, not the setting now: a plugin-started worker or a harmless head never has it.
+      if (item.kind === "permission" && item.safetyCheck && this.config.bypassPermissions && !this.config.harmless) this.handlers.onItem({ ...item, fullPermission: true });
+      else this.handlers.onItem(item);
     }
   }
 

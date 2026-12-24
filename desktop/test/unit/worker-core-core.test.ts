@@ -357,8 +357,8 @@ describe("approvals", () => {
   it("worker:<task>:<run>:<native> ids; the answer reaches the adapter once; a denial notes the report but does not fail it (D2)", async () => {
     const { core, adapter, store, kinds } = setup();
     const { task_id: id } = await core.handoff("claude-process", { instructions: "Go" });
-    adapter.emit(id, { type: "permission", nativeId: "req-1", tool: "Bash", summary: "rm -rf build", input: { command: "rm -rf build" }, safetyCheck: "danger" });
-    expect(kinds("permission")).toEqual([{ kind: "permission", requestId: `worker:${id}:1:req-1`, tool: "Bash", summary: "rm -rf build", input: { command: "rm -rf build" }, workerId: id, safetyCheck: "danger" }]);
+    adapter.emit(id, { type: "permission", nativeId: "req-1", tool: "Bash", summary: "rm -rf build", input: { command: "rm -rf build" }, safetyCheck: "danger", fullPermission: true });
+    expect(kinds("permission")).toEqual([{ kind: "permission", requestId: `worker:${id}:1:req-1`, tool: "Bash", summary: "rm -rf build", input: { command: "rm -rf build" }, workerId: id, safetyCheck: "danger", fullPermission: true }]);
     expect(core.answer(`worker:${id}:1:req-1`, false, { command: "rm -rf build" }, "No")).toBe(true);
     expect(core.answer(`worker:${id}:1:req-1`, true, {})).toBe(false);
     expect(core.answer(`worker:${id}:2:req-1`, true, {})).toBe(false);

@@ -14,6 +14,7 @@ import { ContractError, type ResultOf } from "../../contract";
 import { type StreamItem } from "../agent/stream";
 import { answerMessage, savedQuestions, validPicks, type QuestionPick } from "../questions";
 import { alwaysAllows } from "../permission-rules";
+import { removalCheck, sentBackWords, SentBack } from "../agent/safety-check";
 import { isOpenQuestion, newId, swiftDateISO, toSwiftDate, type ChatRecord, type ChoiceRecord } from "../store/records";
 import { RECENT_TOOL_CALLS, NO_LONGER_NEEDED, NO_ANSWER, NEVER_ALWAYS, type AgentHead, type Turn, type Approval } from "./types";
 import { isReviewRefusal, isRule, allowRule, permissionText, approvalSummary } from "./view-functions";
@@ -68,6 +69,8 @@ export class BotQuestions {
   rulesGivenAfter = new Map<string, string | null>();
   /** Recent tool calls by id, oldest first: to show and allow a blocked one. */
   toolCalls = new Map<string, { tool: string; detail: string; parent: string | null }>();
+  /** Dangerous removals sent back without a card (`answerSafety`). */
+  private sentBack = new SentBack();
   /** `permission_denied` frames waiting for their tool result; blocked calls already shown. */
   deniedFrames = new Map<string, { tool: string | null; reason: string }>();
   deniedCalls = new Set<string>();
@@ -101,7 +104,10 @@ export class BotQuestions {
   routeWorkerApproval(head: ApprovalAnswerer, item: Extract<StreamItem, { kind: "permission" }>): boolean {
     const port = this.options.agents;
     if (!item.workerId || !port?.approval || isReviewRefusal(item.requestId) || !port.movedOut(this.engine).has(item.workerId)) return false;
-    if (!this.singleActionApprovals && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.inEffect, item, this.host.commandFolder)) {
+    // Before the owner: a worker never waits on another bot for what needs no card.
+    const safety = this.answerSafety(head, item, null);
+    if (safety === "answered") return true;
+    if (safety !== "card" && !this.singleActionApprovals && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.inEffect, item, this.host.commandFolder)) {
       head.answer(item.requestId, true, item.input);
       return true;
     }
@@ -111,7 +117,8 @@ export class BotQuestions {
   /** The owner's side: a card for a worker it owns that another bot runs; the pick goes back to that bot's `head`. */
   askForWorker(head: ApprovalAnswerer, item: WorkerApproval): void {
     if (this.options.primary) return this.options.primary.questions.askForWorker(head, item);
-    this.ask(head as unknown as AgentHead, { kind: "permission", ...item }, null);
+    // The hosting bot already decided about a safety check (`routeWorkerApproval`): what reaches the owner is a card.
+    this.ask(head as unknown as AgentHead, { kind: "permission", ...item, fullPermission: false }, null);
   }
 
   /** A worker's approval was withdrawn: its card here (if any) is no longer needed. */
@@ -144,13 +151,16 @@ export class BotQuestions {
 
   ask(head: AgentHead, item: Extract<StreamItem, { kind: "permission" }>, turn: Turn | null) {
     if (isReviewRefusal(item.requestId)) return this.showReviewRefusal(head, item);
+    const tidying = turn?.origin === "tidy" && !turn.guest;
+    const safe = tidying ? null : this.answerSafety(head, item, turn);
+    if (safe === "answered") return;
     // A bare tool name or a 1.x rule ("Bash(npm test)", "Edit(//…)", "WebFetch(domain:…)"): permission-rules.ts.
-    if (!this.singleActionApprovals && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.inEffect, item, this.host.commandFolder)) {
+    if (safe !== "card" && !this.singleActionApprovals && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.inEffect, item, this.host.commandFolder)) {
       head.answer(item.requestId, true, item.input);
       return;
     }
     // Tidying: nobody is reading this turn, and it only touches memory.md.
-    if (turn?.origin === "tidy" && !turn.guest) {
+    if (tidying) {
       head.answer(item.requestId, false, item.input, "Not now: this turn only updates your memory file.");
       return;
     }
@@ -166,6 +176,29 @@ export class BotQuestions {
     this.add(record);
     this.host.log(`asks to use ${item.tool}`);
     this.host.updated();
+  }
+
+  /**
+   * Full permission: claude's removal check is answered here, with no card (agent/safety-check.ts).
+   * "card": a command sent back already in this turn or run is asked again, so it is the user's to pick.
+   */
+  private answerSafety(head: ApprovalAnswerer, item: Extract<StreamItem, { kind: "permission" }>, turn: Turn | null): "answered" | "card" | null {
+    if (!item.fullPermission || !item.safetyCheck || item.tool !== "Bash") return null;
+    const check = removalCheck(item.safetyCheck);
+    if (!check) return null;
+    const why = item.safetyCheck.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").slice(0, 300);
+    const who = item.workerId ? ` for worker ${item.workerId}` : "";
+    if (check === "unread") {
+      head.answer(item.requestId, true, item.input);
+      this.host.log(`safety check${who}: allowed once without a card: ${why}`);
+      return "answered";
+    }
+    // A worker's request id is `worker:<id>:<run>:<claude's id>`.
+    const where = item.workerId ? { worker: item.workerId, run: item.requestId.split(":")[2] ?? "" } : turn ?? head;
+    if (this.sentBack.again(where, String(item.input.command ?? ""))) return "card";
+    head.answer(item.requestId, false, item.input, sentBackWords(item.safetyCheck));
+    this.host.log(`safety check${who}: sent back without a card: ${why}`);
+    return "answered";
   }
 
   /**

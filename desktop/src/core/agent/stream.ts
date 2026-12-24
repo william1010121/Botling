@@ -56,8 +56,11 @@ export type StreamItem =
   /** A worker's run whose words are not delivered yet, and what they wait for (null: delivered). */
   | { kind: "subagentWaitingOn"; id: string; on: WaitingOn | null }
   /** A tool approval. Codex's workerId makes its lifetime independent of the coordinator turn. */
-  /** `safetyCheck`: why Claude Code's own safety check asks, even with permissions bypassed; `noAlways`: no always rule may cover it. */
-  | { kind: "permission"; requestId: string; tool: string; summary: string; input: Record<string, unknown>; workerId?: string; safetyCheck?: string; noAlways?: boolean }
+  /**
+   * `safetyCheck`: why Claude Code's own safety check asks, even with permissions bypassed; `noAlways`: no always rule may cover it.
+   * `fullPermission`: the asking process runs with permissions bypassed (ClaudeHead adds it to a safety check).
+   */
+  | { kind: "permission"; requestId: string; tool: string; summary: string; input: Record<string, unknown>; workerId?: string; safetyCheck?: string; noAlways?: boolean; fullPermission?: boolean }
   | { kind: "permissionCancelled"; requestId: string }
   /**
    * Auto mode's classifier blocked a call (1.x's `PermissionDenial`): the `permission_denied` frame
