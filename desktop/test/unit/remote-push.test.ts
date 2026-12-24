@@ -204,6 +204,8 @@ describe("remote v1 pushed changes", () => {
     await t.call("chat.read", { botId: "B1" });
     await t.followChat();
     t.follows.stop("chat");
+    // Calls are taken in order: once this is answered, the computer has heard the `unfollow`.
+    await t.call("host.info", {});
     t.say("B1", "c", "nobody follows");
     await t.followList();
     t.daemon.bots_ = [fakeBot("B1", "alpha", { working: true }), t.daemon.bots_[1]!];

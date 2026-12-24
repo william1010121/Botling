@@ -79,7 +79,7 @@ afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); document.body.replace
 
 describe("remote v1 page: following", () => {
   it("reads with `follow`, then draws what is pushed and asks for nothing", async () => {
-    const { root, host, names } = await opened();
+    const { app, root, host, names } = await opened();
     expect(host.ops("bots.list")[0]!.args.follow).toBeGreaterThan(0);
     expect(host.ops("chat.read").at(-1)!.args.follow).toBeGreaterThan(0);
     const reads = host.sent.length;
@@ -88,6 +88,8 @@ describe("remote v1 page: following", () => {
     await settle();
     expect(chatText(root)).toContain("words of B1");
     expect(chatText(root)).toContain("a pushed line");
+    // A phone draws the list when it is on screen.
+    app.closeChat();
     expect(names().join(" ")).toContain("gamma");
     expect(names().join(" ")).not.toContain("B1");
     expect(host.msgs("got").map((item) => [item.part, item.n])).toEqual([["chat", 1], ["list", 1]]);
