@@ -359,8 +359,9 @@ export class DaemonLink implements DaemonPort, PrefsPort {
 
   private async readHeld(botId: string, kept: KeptChat): Promise<ChatSnapshot> {
     if (this.link.views?.[WELCOME_HELD_LINES] !== 1) return await this.read({ type: "chat.open", botId }) as ChatSnapshot;
-    const held = new Map(kept.lines);
-    let answer = await this.read({ type: "chat.open", botId, have: [...held.keys()].slice(-HAVE_KEYS) }) as ChatSnapshot;
+    // Only the keys sent are matched: botlingd sends a line whose key was left out, so it must not count as held.
+    const held = new Map([...kept.lines].slice(-HAVE_KEYS));
+    let answer = await this.read({ type: "chat.open", botId, have: [...held.keys()] }) as ChatSnapshot;
     let lines = rebuilt(answer, held);
     // A key that stands for no line held: the whole page.
     if (!lines) {
