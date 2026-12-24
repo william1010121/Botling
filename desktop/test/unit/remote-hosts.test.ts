@@ -114,6 +114,28 @@ async function slowHost(name: string, limits: NonNullable<HostLinkOptions["limit
 const drained = (host: TestHost) => until(() => host.link.queueStats().frames === 0, { what: "the queue drained" });
 
 describe("remote v1 across two hosts", () => {
+  it("tells a device to read again, naming no bot, when it cannot be read which bots it sees", async () => {
+    const made = makeHost("unread");
+    const relay = await startTestRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.config.roomKey)] });
+    cleanups.push(() => relay.close());
+    const url = `ws://127.0.0.1:${relay.port}/ws`;
+    const logs: string[] = [];
+    const host = await runHost(made, url, "hi", { log: (text) => logs.push(text) });
+    const paired = await pair(url, await linkFor(host), "phone");
+    const noticed: Array<string[] | null> = [];
+    const conn = new HostConnection(paired, { url, onChanged: (bots) => noticed.push(bots) });
+    cleanups.push(() => conn.stop());
+    conn.start();
+    await until(() => conn.connState === "live", { timeout: 10_000, what: "device live" });
+    await conn.call("host.info");
+    const before = noticed.length;
+    host.daemon.bots = async () => { throw new Error("botlingd did not answer"); };
+    host.daemon.changed(["SAME-BOT"]);
+    await until(() => noticed.length > before, { what: "a notice" });
+    expect(noticed.slice(before)).toEqual([null]);
+    expect(logs.some((text) => text.includes("change notice failed"))).toBe(true);
+  });
+
   it("keeps the same bot id apart per host; revocation ends one host only and survives that host's reconnect", async () => {
     const madeA = makeHost("mac");
     const madeB = makeHost("linux");

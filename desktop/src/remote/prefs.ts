@@ -127,7 +127,7 @@ export async function setListed(host: PrefsHost, key: "pinnedBots" | "idleBots",
   await host.beforeDispatch?.();
   const bot = await host.bot(botId);
   // The lists are read last: the whole list is written back, so what the computer changes after this read is lost.
-  const look = await host.daemon.look();
+  const look = await host.daemon.look(true);
   // No await from here to the write.
   if (!bot) return NO_BOT();
   if (!host.allowed(bot)) return REVOKED();

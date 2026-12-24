@@ -136,7 +136,8 @@ export interface DaemonPort extends Partial<PrefsPort> {
    */
   peek?(botId: string): Promise<DaemonChat>;
   /** The desktop's left column look (settings.json, read only): pinned bot ids, and each bot's settled face colour. */
-  look(): Promise<DaemonLook>;
+  /** `now`: read now, for the change that writes the whole pinned or Idle list back. */
+  look(now?: boolean): Promise<DaemonLook>;
   /** A component's template from the library as `bots()` last read it; null: there is none. */
   component(name: string): string | null;
   /** Its size hints (about.md's `Sizes:`), as read with the template. */
@@ -374,7 +375,8 @@ export class RemoteGateway {
       }, args.botId as string, args.id as string, args.before as string | undefined);
       case "chat.markRead": return markRead({
         daemon: this.options.daemon,
-        sees: async (botId) => (await this.visibleBots(device)).some((bot) => bot.id === botId),
+        // A mark writes: the list is read now.
+        sees: async (botId) => (await this.visibleBots(device, true)).some((bot) => bot.id === botId),
         paired: () => this.options.devices.current(device.id) !== null,
       }, args.botId as string, args.through as string);
       case "receipt": {
@@ -428,6 +430,7 @@ export class RemoteGateway {
     let seen: BotView | undefined;
     return {
       deviceId: device.id,
+      now: fresh,
       sees: async (botId) => !!(seen = (await this.visibleBots(device, fresh)).find((bot) => bot.id === botId)),
       allowed: (botId) => {
         const now = this.options.devices.current(device.id);

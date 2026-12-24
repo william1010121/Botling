@@ -13,6 +13,7 @@ import { DeviceStore, sha256hex } from "../../src/remote/devices";
 import { RemoteGateway } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
 import { Kept } from "../../src/remote/kept";
+import { setListed, type PrefsHost } from "../../src/remote/prefs";
 import { until } from "../helpers";
 import { FakeDaemon, fakeBot, line } from "../remote-fakes";
 
@@ -231,6 +232,25 @@ describe("kept reads on the daemon link", () => {
     expect(host.state.reqs.at(-1)!.have).toEqual([]);
   });
 
+  it("sends no more line keys than `chat.open` takes, the newest of them", async () => {
+    const host = server();
+    host.state.lines = Array.from({ length: 5_001 }, (_, i) => line(`m${i}`, "x"));
+    const { port } = await link(host);
+    port.follow("B1");
+    await port.chat("B1", true);
+    expect((await port.chat("B1", true)).messages).toHaveLength(5_001);
+    expect(host.state.reqs.at(-1)!.have).toHaveLength(5_000);
+    expect(host.state.sent.at(-1)).toEqual(["m0"]);
+  });
+
+  it("reads the settings at that moment when asked for now", async () => {
+    const host = server();
+    const { port } = await link(host);
+    await port.look(); await port.look();
+    await port.look(true);
+    expect(host.count("settings.get")).toBe(2);
+  });
+
   it("asks an older botlingd for chats the way it knows", async () => {
     const host = server({ [WELCOME_BOTS_ONLY]: 1 });
     const { port } = await link(host);
@@ -298,6 +318,33 @@ describe("the gateway and a kept list", () => {
     daemon.nows = [];
     await gateway.call(device.id, "turn.stop", { botId: "B1", turnId: "t1", key: "kept-stop-0001" });
     expect(daemon.nows).toEqual([true]);
+  });
+
+  it("marks read and refreshes a widget only on what it reads now", async () => {
+    const { device, daemon, gateway } = setup();
+    expect(await gateway.call(device.id, "chat.markRead", { botId: "B2", through: "m2" }))
+      .toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(daemon.marked).toEqual([]);
+    daemon.nows = [];
+    await gateway.call(device.id, "widgets.refresh", { botId: "B2" });
+    expect(daemon.nows).toEqual([]);
+    await gateway.call(device.id, "widgets.refresh", { botId: "B1" });
+    expect(daemon.nows).toEqual([true]);
+  });
+
+  it("writes the pinned list back from the settings as they are now", async () => {
+    const written: unknown[] = [];
+    const host = {
+      daemon: {
+        look: async (now?: boolean) => ({ pinned: now ? ["OTHER"] : [], colors: {} }),
+        write: async (command: unknown) => { written.push(command); return { ok: true }; },
+        follow: () => undefined,
+      },
+      bot: async () => fakeBot("B1", "alpha"),
+      allowed: () => true,
+    } as unknown as PrefsHost;
+    await setListed(host, "pinnedBots", "B1", true, false);
+    expect(written).toEqual([{ type: "settings.set", change: { key: "pinnedBots", value: ["OTHER", "B1"] } }]);
   });
 
   it("refuses a revoked device whatever is kept", async () => {

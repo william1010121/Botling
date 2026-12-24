@@ -765,7 +765,9 @@ describe("remote v1 on a real botlingd", () => {
     await until(() => Date.now() - lastChangedAt >= 1_000, { timeout: 15_000, what: "no notice for a second" });
     net.deaf = true;
     const asked = net.asked;
-    observer.cmd({ origin: "observer", originEpoch: observer.originEpoch, target: `bot:${MAIN}`, n: 1 }, { type: "chat.send", botId: MAIN, text: "/say while the agent asks" }, observer.logIdOf(`bot:${MAIN}`)!);
+    observer.cmd({ origin: "observer", originEpoch: observer.originEpoch, target: `bot:${MAIN}`, n: 1 }, { type: "chat.send", botId: MAIN, text: "/say while the agent asks" }, observer.logIdOf(observer.srv)!);
+    // Sent at all: botlingd answers a command under another stream's log id with `cmd.retry` and runs nothing.
+    await observer.wait((m): m is MessageOf<"cmd.result"> => m.t === "cmd.result" && m.slot.target === `bot:${MAIN}`, "chat.send");
     await until(() => net.asked > asked, { timeout: 30_000, what: "the agent's read for the notice" });
     net.down = true;
     net.cut();
@@ -774,11 +776,16 @@ describe("remote v1 on a real botlingd", () => {
     // Made while the agent is away: only the reattach can tell the device.
     observer.cmd({ origin: "observer", originEpoch: observer.originEpoch, target: observer.srv, n: 1 }, { type: "bots.create", name: "Missed", job: "Made while away" }, observer.logIdOf(observer.srv)!);
     await observer.wait((m): m is MessageOf<"cmd.result"> => m.t === "cmd.result" && m.slot.target === observer.srv, "bots.create");
-    const before = changed.length;
+    let seen = changed.length;
     net.deaf = false;
     net.down = false;
-    await until(() => changed.slice(before).includes(null), { timeout: 30_000, what: "a whole-list notice after the reattach" });
-    const list = await conn.call<{ bots: Array<{ name: string }> }>("bots.list", {});
-    expect(list.ok && list.result.bots.map((bot) => bot.name)).toContain("Missed");
+    // As the page does: it reads when told. A notice from while the agent was away may still arrive and its read fails.
+    await until(async () => {
+      const fresh = changed.slice(seen);
+      seen += fresh.length;
+      if (!fresh.includes(null)) return false;
+      const list = await conn.call<{ bots: Array<{ name: string }> }>("bots.list", {});
+      return list.ok && list.result.bots.some((bot) => bot.name === "Missed");
+    }, { timeout: 30_000, what: "a whole-list notice after the reattach, and the list it leads to" });
   }, 120_000);
 });

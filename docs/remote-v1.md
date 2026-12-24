@@ -178,12 +178,15 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   cannot read or new component templates drop it), the waiting list and the settings (dropped on their own events), and
   a followed bot's chat (dropped by anything on its stream, running text included). Everything is dropped on a new
   session, and no kept answer is used past 60 s (what botlingd changes without saying). Kept answers serve what only
-  shows or notifies: `bots.list`, `chat.read`, `chat.older`, notices and running text, keep-awake. Always read at that
-  moment: everything an action, a settings change, an upload, a file read, a widget refresh or a mark acts on (the bot
-  list and the chat). The device record (paired, scope) is read from disk for every call as before and is never kept;
-  a bot's folder, which scope goes by, never changes. A kept list can be behind by as long as botlingd takes to write
-  the change (about 0.2 s). To a botlingd whose welcome says `views.heldLines`, a followed chat read again sends `have`
-  (the keys of the lines held) and gets `lineKeys` for the page with only the other lines; an older botlingd is asked
+  shows or notifies: `bots.list`, `chat.read`, the bot a `chat.older`, search, work log, chart or widget read is asked
+  for, notices and running text, keep-awake. Read at that moment: the bot list, and the chat when one is acted on, for
+  an action, a settings change, an upload, a file read, a widget refresh or a mark; a pin or Idle change also reads
+  the settings, since it writes the whole list back. The device record (paired, scope) is read from disk for every call
+  as before and is never kept; a bot's folder, which scope goes by, never changes. A kept list is normally behind by
+  as long as botlingd takes to write the change (about 0.2 s), and at worst by the 60 s above (a stream that says
+  nothing while the session stands). A notice whose visibility check fails tells the device to read again, naming no
+  bot. To a botlingd whose welcome says `views.heldLines`, a followed chat read again sends `have`
+  (the keys of the lines held, at most the newest 5000) and gets `lineKeys` for the page with only the other lines; an older botlingd is asked
   the old way, and an older agent gets the old answer.
 - **Reading ahead.** With the list read and no other read out, the page reads the chats waiting for the user and then
   the unread ones, at most 5, one at a time, with `chat.read` `peek`: it takes none of the 8 followed places and marks

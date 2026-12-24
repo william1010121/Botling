@@ -43,6 +43,8 @@ export const REMOTE_DEVICE_ID = "remote-v1";
 const OUTCOME_WAIT_MS = 15_000;
 /** Bot streams followed at once for change notices and card bases. */
 const FOLLOW_LIMIT = 8;
+/** The most line keys `chat.open` takes in `have` (contract/commands.ts): a page of very short lines has more. */
+const HAVE_KEYS = 5_000;
 const NO_UPLOADS = "This computer's Botling is too old to take pictures (update the app)";
 /** Change notices are coalesced to at most one per this many ms. */
 const NOTICE_MS = 500;
@@ -311,8 +313,8 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     return this.keptRead(this.waits, async () => await this.read({ type: "waiting.list" }) as WaitingView);
   }
 
-  private async keptRead<T>(kept: Kept<T>, read: () => Promise<T>): Promise<T> {
-    const held = this.told() ? kept.get() : undefined;
+  private async keptRead<T>(kept: Kept<T>, read: () => Promise<T>, now = false): Promise<T> {
+    const held = !now && this.told() ? kept.get() : undefined;
     if (held !== undefined) return held;
     const since = kept.mark();
     const value = await read();
@@ -333,11 +335,11 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     return { messages: chat.messages, running: chat.running, live: chat.live, ...(chat.history ? { history: chat.history } : {}), ...(board ? { board } : {}) };
   }
 
-  async look(): Promise<DaemonLook> {
+  async look(now = false): Promise<DaemonLook> {
     return this.keptRead(this.looks, async () => {
       const settings = await this.read({ type: "settings.get" }) as { pinnedBots?: string[]; idleBots?: string[]; botColors?: DaemonLook["colors"] };
       return { pinned: settings.pinnedBots ?? [], colors: settings.botColors ?? {}, ...(settings.idleBots ? { idle: settings.idleBots } : {}) };
-    });
+    }, now);
   }
 
   /**
@@ -358,7 +360,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   private async readHeld(botId: string, kept: KeptChat): Promise<ChatSnapshot> {
     if (this.link.views?.[WELCOME_HELD_LINES] !== 1) return await this.read({ type: "chat.open", botId }) as ChatSnapshot;
     const held = new Map(kept.lines);
-    let answer = await this.read({ type: "chat.open", botId, have: [...held.keys()] }) as ChatSnapshot;
+    let answer = await this.read({ type: "chat.open", botId, have: [...held.keys()].slice(-HAVE_KEYS) }) as ChatSnapshot;
     let lines = rebuilt(answer, held);
     // A key that stands for no line held: the whole page.
     if (!lines) {

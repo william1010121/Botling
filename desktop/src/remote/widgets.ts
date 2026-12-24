@@ -104,6 +104,8 @@ const fits = (content: string): boolean => Buffer.byteLength(content) <= MAX_WID
 
 export interface WidgetCaller {
   deviceId: string;
+  /** Read the bot's pins now rather than from what is kept (a refresh acts on them). */
+  now?: boolean;
   /** Whether the device sees this bot now (botlingd read). */
   sees(botId: string): Promise<boolean>;
   /** Whether it is still paired with that bot in its scope, without waiting: asked again after every read. */
@@ -209,7 +211,7 @@ export class Widgets {
   /** The bot's pins, for a device that sees it, checked again after the reads. */
   private async pins(caller: WidgetCaller, botId: string): Promise<Pin[] | CallResult> {
     if (!(await caller.sees(botId))) return fail("not_found", "No such bot on this host.");
-    const chat = await this.daemon.chat(botId);
+    const chat = await this.daemon.chat(botId, caller.now);
     if (!caller.allowed(botId)) return fail("revoked", "This device is no longer paired with this host.");
     return readPins(chat.board);
   }
