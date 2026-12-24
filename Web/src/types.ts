@@ -367,6 +367,8 @@ export interface RunningRowView {
   id: string; kind: "worker" | "run" | "next"; state: "running" | "done" | "failed" | "stopped" | "stalled" | "waiting" | "unreadable" | "approve" | "undone";
   name: string; startedAt?: number; current?: number | null; total?: number | null; percent?: number | null; host?: string; note?: string;
 }
+/** A card the ticket pane pins (contract/tickets.ts `PaneCard`). */
+export interface PaneCardView { key: string; messageId: string; renderId: string; rev: string }
 export interface RunningMatterView { matter: string; title: string; rows: RunningRowView[] }
 
 export interface ChatState {

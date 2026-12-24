@@ -568,7 +568,11 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           if (!chat || (what !== "watch" && what !== "dismiss" && what !== "unfile" && what !== "split" && what !== "allow" && what !== "open")) return;
           const botId = chat.botId;
           const text = (value: unknown, limit: number) => typeof value === "string" ? value.slice(0, limit) : undefined;
-          if (what === "watch") { void client.request({ type: "tickets.pane", botId, do: what }).catch(() => {}); return; }
+          // The answer names the pinned cards, which only the page holds.
+          if (what === "watch") {
+            void client.request({ type: "tickets.pane", botId, do: what }).then(result => postToChat({ botling: "ticketCards", botID: botId, cards: result.cards ?? [] })).catch(() => {});
+            return;
+          }
           if (!paced(`ticketPane:${what}:${text(action.reply, 64) ?? text(action.row, 200) ?? text(action.host, 200)}`)) return;
           if (what !== "allow") {
             void client.request({ type: "tickets.pane", botId, do: what, reply: text(action.reply, 64), row: text(action.row, 200) }).catch(onError);

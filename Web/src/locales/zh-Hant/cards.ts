@@ -63,6 +63,7 @@ export const cards: Record<keyof typeof en, Word> = {
   "tickets.filed": "收進「{ticket}」",
   "tickets.dismiss": "從清單移除",
   "tickets.allow": "允許讀取 {host}",
+  "tickets.allowScript": "允許執行 {command}",
   "tickets.widen": "拖曳調整寬度",
   "tickets.elapsed": "已 {time}",
   "tickets.minutes": "{count} 分",

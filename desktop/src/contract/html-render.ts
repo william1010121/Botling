@@ -199,6 +199,12 @@ const TEMPLATE = [
   "  paint();",
   "  look.addEventListener('change', paint);",
   "  window.addEventListener('message', (event) => {",
+  // The data files changed (a card the ticket pane pins): the page reads them again, and an old read error goes.
+  "    if (event.source === parent && event.data?.ccbChanged === true) {",
+  "      for (const note of box.querySelectorAll('.hr-note')) note.remove();",
+  "      frame.contentWindow?.postMessage({ type: 'botling-data-changed' }, '*');",
+  "      return;",
+  "    }",
   // The chat page's answer about a data file, passed down; a file it cannot read is also said above the page.
   "    const answer = event.source === parent ? event.data?.ccbFile : null;",
   "    if (answer) {",

@@ -12,7 +12,7 @@ import { showMainSpeed } from "./subagent-speed";
 import { handleMediaClicks } from "./lightbox";
 import { installLinkMenu, setLinkMenu } from "./link-menu";
 import { PluginHost, type PluginSpec } from "./plugins";
-import type { ChatState, Draft, MessageView, StatePatch } from "./types";
+import type { ChatState, Draft, MessageView, StatePatch, PaneCardView } from "./types";
 import { applyPatch } from "./patch";
 import { escapeHTML } from "./util";
 import { installImeGuard } from "./ime";
@@ -628,6 +628,8 @@ class Chat {
     this.composer.focus();
   }
 
+  ticketCards(botID: string, cards: PaneCardView[]): void { this.ticketPanel.setCards(botID, cards); }
+
   setDrafts(drafts: Record<string, Draft>): void {
     this.composer.setDrafts(drafts);
   }
@@ -782,6 +784,7 @@ declare global {
       approvalReply(requestId: number, allowed: boolean): void;
       pluginEvent(plugin: string, event: string, data: unknown): void;
       detailReply(requestID: number, ok: boolean, value: string): void;
+      ticketCards(botID: string, cards: PaneCardView[]): void;
       taskOutput(messageID: string, taskID: string, text: string, failed?: boolean): void;
       focus(): void;
       /** Whether the app's window is shown (not minimized, hidden or fully covered). */
@@ -844,6 +847,7 @@ window.ccb = {
   approvalReply: (requestId, allowed) => chat.plugins.approvalReply(requestId, allowed),
   pluginEvent: (plugin, event, data) => chat.plugins.pluginEvent(plugin, event, data),
   detailReply: (requestID, ok, value) => detailReply(requestID, ok, value),
+  ticketCards: (botID, cards) => chat.ticketCards(botID, cards),
   taskOutput: (messageID, taskID, text, failed) => taskOutput(messageID, taskID, text, failed),
   showPanel: (key) => showPanel(key),
   focus: () => chat.focus(),

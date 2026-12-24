@@ -1,14 +1,16 @@
 // Ticket mode in chat: the switch and the next message's ticket beside the input box, the ticket's number on a filed
 // reply, and the pane beside the chat: 在跑 on top (kept up by the app), the tickets below, one ticket's details inside it.
 // The same tickets are the 研究工單 tab, which the pane's arrow opens at one of them.
-// All of it is drawn from ChatState.tickets.
+// All of it is drawn from ChatState.tickets, except the pinned cards: the answer to the pane's watch names those (they are
+// not stored with the view), and a card on screen is kept through redraws, so its page never loads again.
 import { STATE_GROUPS, ticketTree } from "../../desktop/plugin-sdk/tickets/groups";
 import { post } from "./bridge";
 import { composerHost, type ModelChange } from "./composer-host";
+import { htmlDataChanged, htmlRenderCard } from "./html-render-card";
 import { el, icon, iconButton, stateIcons } from "./inline-card";
 import { t } from "./i18n";
 import { jumpTo } from "./message-body";
-import type { ChatState, RunningMatterView, RunningRowView, TicketItemView } from "./types";
+import type { ChatState, PaneCardView, RunningMatterView, RunningRowView, TicketItemView } from "./types";
 
 const FOLDED = "botling.tickets.folded";
 /** A window this narrow has no room beside the chat: the list is a strip until opened, and then ends above the input box. */
@@ -82,6 +84,25 @@ export interface TicketHost {
   focus(): void;
 }
 
+/**
+ * Makes `nodes` the children of `parent`. One that is already there is not taken out (an iframe taken out loads again); one
+ * that changes place is moved with `moveBefore`, which keeps it loaded.
+ */
+function arrange(parent: HTMLElement, nodes: readonly Node[]): void {
+  const wanted = new Set(nodes);
+  for (const child of [...parent.childNodes]) if (!wanted.has(child)) child.remove();
+  const moving = parent as HTMLElement & { moveBefore?(node: Node, before: Node | null): void };
+  nodes.forEach((node, index) => {
+    const there = parent.childNodes[index] ?? null;
+    if (there === node) return;
+    if (node.parentNode === parent && moving.moveBefore) moving.moveBefore(node, there);
+    else parent.insertBefore(node, there);
+  });
+}
+
+/** A pinned card on screen. */
+interface Shown extends PaneCardView { element: HTMLElement }
+
 /** The ticket numbers on replies and the pane beside the chat. */
 export class TicketPanel {
   private readonly root = el("aside", "ticket-panel");
@@ -96,6 +117,14 @@ export class TicketPanel {
   private drawn = "";
   private failed = "";
   private timer: ReturnType<typeof setInterval> | undefined;
+  /** The cards pinned now (by run or ticket), and the ones on screen. */
+  private cards = new Map<string, PaneCardView>();
+  private readonly shownCards = new Map<string, Shown>();
+  private used = new Set<string>();
+  private readonly scroll = el("div", "ticket-list");
+  private readonly detail = el("div", "ticket-list ticket-detail");
+  private readonly matters = new Map<string, HTMLElement>();
+  private asked: string | null = null;
 
   constructor(private readonly host: TicketHost) {
     this.root.hidden = true;
@@ -135,10 +164,42 @@ export class TicketPanel {
   }
 
   update(state: ChatState, list: HTMLElement): void {
-    if (state.botID !== this.state?.botID) { this.opened = null; this.failed = ""; }
+    if (state.botID !== this.state?.botID) {
+      this.opened = null; this.failed = "";
+      this.cards.clear(); this.shownCards.clear(); this.matters.clear();
+    }
     this.state = state;
     this.label(list);
     this.draw();
+  }
+
+  /** The watch's answer: the pinned cards as they are now. A card whose data changed is told to read it again. */
+  setCards(botID: string, cards: readonly PaneCardView[]): void {
+    if (botID !== this.state?.botID) return;
+    this.cards = new Map(cards.map(card => [card.key, card]));
+    for (const [key, shown] of this.shownCards) {
+      const now = this.cards.get(key);
+      if (now && now.renderId === shown.renderId && now.rev !== shown.rev) {
+        shown.rev = now.rev;
+        htmlDataChanged(shown.element);
+      }
+    }
+    this.draw();
+  }
+
+  /** The card pinned to `key` (a run or a ticket), the same element for as long as it shows the same attachment. */
+  private card(key: string, title: string): HTMLElement | null {
+    const pinned = this.cards.get(key);
+    if (!pinned) return null;
+    let shown = this.shownCards.get(key);
+    if (!shown || shown.renderId !== pinned.renderId || shown.messageId !== pinned.messageId) {
+      const element = el("div", "ticket-card");
+      element.dataset.pin = key;
+      element.append(htmlRenderCard(this.state!.botID, pinned.messageId, { id: pinned.renderId, title }, true));
+      this.shownCards.set(key, shown = { ...pinned, element });
+    }
+    this.used.add(key);
+    return shown.element;
   }
 
   /** The number of the ticket a reply is filed on, on the reply, with taking that back beside it. */
@@ -199,7 +260,7 @@ export class TicketPanel {
     if (this.timer !== undefined) return;
     const ask = () => {
       if (document.visibilityState === "hidden") return;
-      if (this.state?.tickets?.running?.some(matter => matter.rows.some(row => row.kind === "run"))) this.send({ do: "watch" });
+      if (this.opened || this.state?.tickets?.running?.some(matter => matter.rows.some(row => row.kind === "run"))) this.send({ do: "watch" });
       this.draw();
     };
     this.timer = setInterval(ask, WATCH_MS);
@@ -214,10 +275,16 @@ export class TicketPanel {
     this.root.hidden = !shown;
     document.body.classList.toggle("tickets-open", shown && !this.folded);
     document.body.classList.toggle("tickets-folded", shown && this.folded);
-    this.watch(shown && !this.folded && running.length > 0);
+    this.watch(shown && !this.folded && (running.length > 0 || this.opened !== null));
     if (!shown) return;
     const items = state.tickets?.items ?? [];
+    // A ticket just opened asks for its card at once.
+    if (this.opened !== this.asked && !this.folded) {
+      this.asked = this.opened;
+      if (this.opened) this.send({ do: "watch" });
+    }
     const drawn = JSON.stringify([items, running, this.folded, this.opened, this.failed, state.botID,
+      [...this.cards.values()].map(card => [card.key, card.renderId, card.messageId]),
       running.length ? Math.floor(Date.now() / 60_000) : 0]);
     if (drawn === this.drawn) return;
     this.drawn = drawn;
@@ -231,6 +298,10 @@ export class TicketPanel {
         count.insertAdjacentHTML("afterbegin", stateIcons.running);
       }
       this.root.replaceChildren(open, count);
+      // Gone from the page: built anew when the pane opens again.
+      this.shownCards.clear();
+      this.matters.clear();
+      this.asked = null;
       // A host a run cannot be read from until the user allows it.
       if (running.some(matter => matter.rows.some(row => row.state === "approve"))) {
         const need = this.button("shield", t("tickets.needsYou"), () => this.fold(false));
@@ -241,36 +312,38 @@ export class TicketPanel {
     }
     const scrolled = this.root.querySelector(".ticket-list")?.scrollTop ?? 0;
     const opened = items.find(item => item.id === this.opened);
-    if (opened) this.drawTicket(opened);
-    else this.drawList(items, running);
-    this.root.prepend(this.handle);
+    this.used = new Set();
+    const parts = opened ? this.drawTicket(opened) : this.drawList(items, running);
+    for (const key of this.shownCards.keys()) if (!this.used.has(key)) this.shownCards.delete(key);
     this.handle.title = t("tickets.widen");
-    if (this.failed) this.root.append(el("div", "ticket-failed", this.failed));
-    const scroll = this.root.querySelector(".ticket-list");
-    if (scroll) scroll.scrollTop = scrolled;
+    arrange(this.root, [this.handle, ...parts, ...(this.failed ? [el("div", "ticket-failed", this.failed)] : [])]);
+    parts.at(-1)!.scrollTop = scrolled;
   }
 
-  private drawList(items: readonly TicketItemView[], running: readonly RunningMatterView[]): void {
+  private drawList(items: readonly TicketItemView[], running: readonly RunningMatterView[]): HTMLElement[] {
     const head = el("header", "ticket-head");
     head.append(el("strong", "", t("tickets.title")), this.button("chevronRight", t("tickets.fold"), () => this.fold(true)));
-    const scroll = el("div", "ticket-list");
+    const entries: Node[] = [];
     if (running.length) {
-      scroll.append(el("div", "ticket-group", `${t("tickets.running")} ${running.length}`), ...running.map(matter => this.matter(matter)));
+      entries.push(el("div", "ticket-group", `${t("tickets.running")} ${running.length}`), ...running.map(matter => this.matter(matter)));
     }
+    for (const key of this.matters.keys()) if (!running.some(matter => matter.matter === key)) this.matters.delete(key);
     for (const group of STATE_GROUPS) {
       const rows = items.filter(item => item.state === group);
       if (!rows.length) continue;
-      scroll.append(el("div", "ticket-group", `${t(`tickets.state.${group}`)} ${rows.length}`));
-      for (const { item, depth } of ticketTree(rows)) scroll.append(this.row(item, depth));
+      entries.push(el("div", "ticket-group", `${t(`tickets.state.${group}`)} ${rows.length}`));
+      for (const { item, depth } of ticketTree(rows)) entries.push(this.row(item, depth));
     }
-    if (!items.length) scroll.append(el("div", "ticket-empty", t("tickets.empty")));
-    this.root.replaceChildren(head, scroll);
+    if (!items.length) entries.push(el("div", "ticket-empty", t("tickets.empty")));
+    arrange(this.scroll, entries);
+    return [head, this.scroll];
   }
 
   /** One matter of 在跑: its workers, its registered runs and the step waiting on them. */
   private matter(matter: RunningMatterView): HTMLElement {
-    const box = el("div", "run-matter");
-    box.append(el("b", "run-title", matter.title));
+    let box = this.matters.get(matter.matter);
+    if (!box) this.matters.set(matter.matter, box = el("div", "run-matter"));
+    const parts: Node[] = [el("b", "run-title", matter.title)];
     for (const row of matter.rows) {
       const line = el("div", `run-row ${row.state} ${row.kind}`);
       const glyph = el("span", "run-icon");
@@ -282,7 +355,9 @@ export class TicketPanel {
       line.append(glyph, name, el("small", "run-value", runValue(row)));
       if (row.state === "approve" && row.host) {
         const host = row.host;
-        line.append(this.button("check", t("tickets.allow", { host }), () => this.send({ do: "allow", host })));
+        // A run's script is named by its command, which has a space; a host never does.
+        const allow = host.includes(" ") ? t("tickets.allowScript", { command: host }) : t("tickets.allow", { host });
+        line.append(this.button("check", allow, () => this.send({ do: "allow", host })));
       }
       // Taking a run off the list only stops tracking it.
       const tracked = row.kind === "run" && row.state !== "done" && row.state !== "failed";
@@ -295,8 +370,12 @@ export class TicketPanel {
         line.append(bar);
       }
       if (row.kind === "next" && row.state === "waiting" && row.note) line.append(el("small", "run-after", t("tickets.after", { names: row.note })));
-      box.append(line);
+      if (row.state === "unreadable" && row.note) line.append(el("small", "run-after run-why", row.note));
+      parts.push(line);
+      const card = row.kind === "run" ? this.card(row.id, row.name) : null;
+      if (card) parts.push(card);
     }
+    arrange(box, parts);
     return box;
   }
 
@@ -336,7 +415,7 @@ export class TicketPanel {
   }
 
   /** One ticket in place of the list: its conclusion, how it got here and what is still unanswered. */
-  private drawTicket(item: TicketItemView): void {
+  private drawTicket(item: TicketItemView): HTMLElement[] {
     const head = el("header", "ticket-head");
     head.append(this.button("chevronLeft", t("tickets.back"), () => { this.opened = null; this.draw(); }),
       el("strong", "ticket-title", item.id), ...(item.report ? [this.reportButton(item.report, item.title)] : []));
@@ -345,10 +424,13 @@ export class TicketPanel {
     head.append(this.button("pen", t("tickets.ask"), () => this.ask(item.id)),
       this.openInTab(item.id),
       this.button("chevronRight", t("tickets.fold"), () => this.fold(true)));
-    const detail = el("div", "ticket-list ticket-detail");
-    detail.dataset.ticket = item.id;
+    this.detail.dataset.ticket = item.id;
+    const card = this.card(item.id, item.title);
+    const detail = el("div");
     detail.append(el("div", "ticket-heading", item.title), el("div", "ticket-sub", t(`tickets.state.${item.state}`)),
       el("div", item.conclusion ? "ticket-text" : "ticket-text none", item.conclusion ?? t("tickets.noConclusion")));
+    const above = [...detail.childNodes];
+    detail.replaceChildren();
     if (item.parts.length) {
       detail.append(el("div", "ticket-sub", t("tickets.path")));
       for (const part of item.parts) {
@@ -372,7 +454,8 @@ export class TicketPanel {
         detail.append(ask);
       }
     }
-    this.root.replaceChildren(head, detail);
+    arrange(this.detail, [...above, ...(card ? [card] : []), ...detail.childNodes]);
+    return [head, this.detail];
   }
 
   /** The next message goes to this ticket (the composer says so, and × there takes it back). */

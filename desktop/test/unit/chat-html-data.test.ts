@@ -429,3 +429,23 @@ it("asks again for what failed for now, and not for what is not there", async ()
   expect(editorMessageAllowed("down", { botling: "htmlRender", id: randomUUID(), html: null, retry: true })).toBe(true);
   expect(editorMessageAllowed("down", { botling: "htmlRender", id: randomUUID(), html: null, retry: "yes" })).toBe(false);
 });
+
+it("reads a file again once the card says the data changed, and tells the page; until then it keeps what it read", async () => {
+  const dir = folder();
+  const files: Record<string, string> = { d: "one" };
+  const { window, asked } = run(renderDocument({ html: page, data: [{ file: put(dir, "d", "x"), name: "d" }] }), files);
+  const botling = window.botling as Botling & { onchange(call: () => void): void };
+  const changed = vi.fn();
+  botling.onchange(changed);
+  await expect(botling.text("d")).resolves.toBe("one");
+  files.d = "two";
+  await expect(botling.text("d")).resolves.toBe("one");
+  const view = window as unknown as Window & typeof globalThis;
+  // Only the card says so.
+  view.dispatchEvent(new view.MessageEvent("message", { source: null, data: { type: "botling-data-changed" } }));
+  expect(changed).not.toHaveBeenCalled();
+  view.dispatchEvent(new view.MessageEvent("message", { source: view, data: { type: "botling-data-changed" } }));
+  expect(changed).toHaveBeenCalledOnce();
+  await expect(botling.text("d")).resolves.toBe("two");
+  expect(asked).toEqual(["d", "d"]);
+});

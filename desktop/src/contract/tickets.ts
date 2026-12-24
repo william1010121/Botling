@@ -68,3 +68,9 @@ export const TicketsView = view({
   running: z.array(RunningMatter).max(30).optional(),
 });
 export type TicketsView = z.infer<typeof TicketsView>;
+
+/**
+ * A card the pane pins (`tickets.pane` watch answers them): under the run or on the ticket `key` names. `rev` changes when
+ * its data does. Never part of a stored view: server.db entries must stay readable by older, strict builds.
+ */
+export interface PaneCard { key: string; messageId: string; renderId: string; rev: string }

@@ -2,17 +2,22 @@
 // one wake-up when it is over. A matter is a job of the worker rows (`group`: `g:<name>` or `t:<turn>`); the workers are
 // read from the rows, and only what the app cannot know otherwise is kept here (<storeDir>/running.json): the long runs
 // the bot registered and the step to do after them. Runs are read through core/live-sources, under its once-per-host
-// approval. All of it rests while ticket mode is off.
+// approval. A run may instead name a script under .bot/card-scripts/ that the app runs for it, once the user allowed it, and
+// a card (pane-cards.ts) the pane shows under it. All of it rests while ticket mode is off.
 import { createHash } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { liveApprovalCommand, parseLiveSource, type LiveReading } from "../../contract/live-source";
-import type { RunningMatter, RunningRow } from "../../contract/tickets";
+import type { PaneCard, RunningMatter, RunningRow } from "../../contract/tickets";
 import type { Bot } from "../bot";
 import type { Engine } from "../heads";
 import { LiveSources } from "../live-sources/service";
 import { reportOwed } from "../worker-core/status";
-import { cleanLine } from "../live-sources/progress";
+import { cleanLine, readProgress, tailLines } from "../live-sources/progress";
+import { writeFileAtomic } from "../durable/atomic";
+import { cardScriptCommand } from "../worker-cards";
+import { attachedCard, filesRevision, paneCard, PinnedCard } from "./pane-cards";
 import { runningNote } from "../prompt-arch/notes";
 import { stateFile } from "../state-file";
 import { newId } from "../store/records";
@@ -20,6 +25,9 @@ import type { Turn } from "./types";
 
 /** How often a run is read while no pane shows it. */
 export const SLOW_READ_MS = 10 * 60_000;
+/** How long after its last run a script runs again while a pane shows it. */
+export const SCRIPT_MS = 30_000;
+const SCRIPT_LIMIT = 200;
 /** A run whose output has not changed for this long has stalled. */
 export const STALL_MS = 30 * 60_000;
 /** A run at 100% with no more output for this long is over (without a DONE line): an epoch's bar is often full through a long evaluation. */
@@ -37,6 +45,7 @@ const Run = z.object({
   readAt: z.number().optional(),
   current: z.number().nullable().optional(), total: z.number().nullable().optional(), percent: z.number().nullable().optional(),
   last: z.string().optional(),
+  script: z.string().optional(), card: PinnedCard.optional(),
   problem: z.object({ kind: z.enum(["unreadable", "approve"]), note: z.string(), host: z.string().optional() }).optional(),
   /** The bot has been told (by a wake, a report turn, or because it said so itself). */
   told: z.object({ end: z.boolean().optional(), stalled: z.boolean().optional() }),
@@ -53,7 +62,7 @@ type Followed = Pick<Turn, "done" | "matter" | "carries">;
 /** The recorded step a turn was handed: the row of this matter recorded `at`. */
 type Carried = NonNullable<Turn["carries"]>[number];
 
-export type RunningHost = Readonly<Pick<Bot, "id" | "profile" | "log" | "updated" | "readOnly" | "problem" | "shuttingDown" | "cards" | "deliverTo" | "members">> & {
+export type RunningHost = Readonly<Pick<Bot, "id" | "profile" | "log" | "updated" | "readOnly" | "problem" | "shuttingDown" | "cards" | "deliverTo" | "members" | "store">> & {
   readonly settings: Pick<Bot["settings"], "ticketMode">;
   readonly turn?: Followed | null;
   readonly subagentRowBook: Pick<Bot["subagentRowBook"], "subagentRows">;
@@ -64,7 +73,7 @@ interface Worker { id: string; title: string; status: string; wait?: string; sta
 interface Matter { matter: string; title: string; workers: Worker[]; runs: Run[]; next?: Next }
 
 const clip = (text: string, limit: number) => cleanLine(text, limit);
-const stalled = (run: Run) => run.state === "running" && !!run.source && run.readAt !== undefined && run.problem?.kind !== "approve" && run.readAt - run.seen.at >= STALL_MS;
+const stalled = (run: Run) => run.state === "running" && !!(run.source || run.script) && run.readAt !== undefined && run.problem?.kind !== "approve" && run.readAt - run.seen.at >= STALL_MS;
 const active = (matter: Matter) => matter.workers.some(worker => worker.status === "running" || worker.wait) || matter.runs.some(run => run.state === "running");
 
 /** Why the bot should hear of a matter now; null: nothing to tell. */
@@ -219,6 +228,46 @@ export class BotRunning {
 
   private watched() { return this.load().runs.filter(run => this.open(run) && run.source).slice(0, RUN_LIMIT); }
 
+  private scripted() { return this.load().runs.filter(run => this.open(run) && run.script).slice(0, RUN_LIMIT); }
+
+  /** Where the app saves what a run's script printed, for the run's card to read. */
+  private output(id: string) { return join(this.bot.profile.folder, ".bot", "card-scripts", "out", `${id}.json`); }
+
+  /** Runs a run's script once, unless it is running now. What it printed is read as a source's tail is. */
+  private async script(run: Run): Promise<void> {
+    const command = run.script!;
+    if (this.reading.has(run.id)) return;
+    this.reading.add(run.id);
+    try {
+      const outcome = await this.bot.cards.runScript(command);
+      // The mode went off, or the run was ended, dismissed or given another script meanwhile.
+      if (this.off || !this.open(run) || !this.load().runs.includes(run) || run.script !== command) return;
+      const none = { source: command, progress: null, error: null, readAt: this.now(), approval: null };
+      if (!outcome) {
+        this.take([[run, { ...none, status: "approve", approval: { host: command, command, folder: this.bot.profile.folder } }]]);
+      } else if (outcome.data === undefined) {
+        this.take([[run, { ...none, status: "error", error: outcome.error ?? "The script failed." }]]);
+      } else {
+        const value: unknown = JSON.parse(outcome.data);
+        const text = typeof value === "string" ? value : outcome.data;
+        if (text) {
+          mkdirSync(join(this.output(run.id), ".."), { recursive: true });
+          writeFileAtomic(this.output(run.id), outcome.data);
+        }
+        this.take([[run, { ...none, status: "ok", progress: readProgress(text), tail: tailLines(text) }]]);
+      }
+    } catch (error) {
+      this.bot.log(`running: ${run.id}'s script was not run: ${(error as Error).message}`);
+    } finally { this.reading.delete(run.id); }
+  }
+
+  /** The cards of the runs listed now. */
+  cards(): PaneCard[] {
+    if (this.off) return [];
+    this.matters();
+    return this.load().runs.flatMap(run => run.card ? [paneCard(run.id, run.card)] : []);
+  }
+
   private apply(run: Run, reading: LiveReading): boolean {
     const before = JSON.stringify(run);
     if (reading.status === "approve") {
@@ -228,7 +277,9 @@ export class BotRunning {
       run.problem = { kind: "unreadable", note: clip(reading.error ?? "could not be read", 300) };
     } else if (reading.status === "ok" && reading.readAt !== null && reading.readAt > (run.readAt ?? 0)) {
       const tail = (reading.tail ?? []).map(line => line.trim()).filter(Boolean);
-      const mark = createHash("sha1").update(tail.slice(-20).join("\n")).digest("hex");
+      // A script may print nothing and only rewrite its card's files: those are its output too.
+      const files = run.script && run.card ? `\n${filesRevision(run.card.files)}` : "";
+      const mark = createHash("sha1").update(tail.slice(-20).join("\n") + files).digest("hex");
       run.readAt = reading.readAt;
       delete run.problem;
       if (mark !== run.seen.mark) {
@@ -268,6 +319,7 @@ export class BotRunning {
 
   /** The pane shows the runs now: hand on what was read and keep reading for as long as it keeps asking. */
   watch() {
+    if (!this.off) for (const run of this.scripted()) if (this.now() - (run.readAt ?? 0) >= SCRIPT_MS) void this.script(run);
     const runs = this.off ? [] : this.watched();
     if (!runs.length) { this.live?.unwatch("running", "pane"); return; }
     const readings = this.sources().watch("running", "pane", this.bot.id, runs.map(run => run.source!));
@@ -285,6 +337,7 @@ export class BotRunning {
       catch (error) { this.bot.log(`running: ${run.id} was not read: ${(error as Error).message}`); }
       finally { this.reading.delete(run.id); }
     });
+    reads.push(...this.scripted().filter(run => this.now() - (run.readAt ?? 0) >= SLOW_READ_MS).map(run => this.script(run)));
     this.wake();
     this.refresh();
     return Promise.all(reads).then(() => {});
@@ -442,6 +495,14 @@ export class BotRunning {
     return { source, approve: `The user has not allowed the app to read ${parsed.host} yet; the ticket-mode pane asks them.` };
   }
 
+  private command(value: unknown): string {
+    const folder = this.bot.profile.folder;
+    const text = String(value).trim();
+    const command = text.length <= SCRIPT_LIMIT ? cardScriptCommand(text, { scriptsDir: join(folder, ".bot", "card-scripts"), folder }) : null;
+    if (!command) throw new Error(`script is python3, node, bash or sh and a file under .bot/card-scripts/, then plain arguments (no quotes, pipes or ".."), at most ${SCRIPT_LIMIT} characters.`);
+    return command;
+  }
+
   /** app_tickets `run`: registers a long run, or (with `id`) changes or ends it. */
   /** `turn`: the asking head's turn under way (a partner head has its own). */
   run(args: Record<string, unknown>, engine: Engine, turn: Followed | null | undefined = this.bot.turn): Record<string, unknown> {
@@ -450,13 +511,16 @@ export class BotRunning {
     const name = args.name === undefined ? undefined : clip(String(args.name), 100);
     const source = args.source === undefined || args.source === "" ? undefined : this.source(args.source);
     const ending = args.state === undefined ? undefined : z.enum(["done", "failed"]).parse(args.state);
+    const script = args.script === undefined || args.script === "" ? undefined : this.command(args.script);
+    if (script && source) throw new Error("A run has a source or a script, not both.");
+    const card = args.card === undefined || args.card === "" ? undefined : attachedCard(this.bot.store.directory, args.card);
     let run: Run;
     if (args.id === undefined) {
       if (!name) throw new Error("run needs a name (and matter).");
       if (state.runs.filter(row => row.state === "running").length >= RUN_LIMIT) throw new Error(`At most ${RUN_LIMIT} runs at once: end some first.`);
       const now = this.now();
       run = { id: `run-${newId().slice(0, 8).toLowerCase()}`, ...this.matterOf(args.matter), name, engine, state: "running", startedAt: now,
-        ...(source ? { source: source.source } : {}), seen: { mark: "", at: now }, told: {} };
+        ...(source ? { source: source.source } : {}), ...(script ? { script } : {}), seen: { mark: "", at: now }, told: {} };
       state.runs.push(run);
     } else {
       const found = state.runs.find(row => row.id === args.id);
@@ -464,7 +528,18 @@ export class BotRunning {
       run = found;
       if (name) run.name = name;
       if (args.matter !== undefined) Object.assign(run, this.matterOf(args.matter));
-      if (source) Object.assign(run, { source: source.source, seen: { mark: "", at: this.now() }, state: "running", told: {}, readAt: undefined, problem: undefined, quiet: undefined });
+      const again = { seen: { mark: "", at: this.now() }, state: "running" as const, told: {}, readAt: undefined, problem: undefined, quiet: undefined };
+      if (source) Object.assign(run, { source: source.source, script: undefined, ...again });
+      if (script) Object.assign(run, { script, source: undefined, ...again });
+    }
+    if (card) run.card = card;
+    else if (args.card === "") delete run.card;
+    // There before the script ever ran, so that html_render can name it as a data file.
+    let output: string | undefined;
+    if (script) {
+      output = this.output(run.id);
+      mkdirSync(join(output, ".."), { recursive: true });
+      writeFileAtomic(output, "null");
     }
     let then: string | undefined;
     if (ending) {
@@ -481,7 +556,8 @@ export class BotRunning {
     }
     this.save();
     this.refresh();
-    return { id: run.id, matter: run.title, ...(source?.approve ? { note: source.approve } : {}), ...(then ? { next: then } : {}) };
+    const approve = script && !this.bot.cards.commandApproval(script)?.approved ? "The user has not allowed this script yet; the ticket-mode pane asks them." : source?.approve;
+    return { id: run.id, matter: run.title, ...(output ? { output } : {}), ...(approve ? { note: approve } : {}), ...(then ? { next: then } : {}) };
   }
 
   /** app_tickets `next`: what the user said to do after what is running ("" takes it back). */

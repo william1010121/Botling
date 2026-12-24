@@ -2,6 +2,7 @@
 // shows. The tickets themselves are the project's (plugin-sdk/tickets), shared with the 研究工單 tab; what is running
 // (在跑) is running.ts.
 import { join } from "node:path";
+import { z } from "zod";
 import { pathToFileURL } from "node:url";
 import {
   fileReply, partReports, reorganise, ticketBoard, undoReorganise, unfileReply, writeChatData, type ReplyLookup, type TicketCard, type TicketOp, type TicketTag,
@@ -10,12 +11,14 @@ import { askFocus, beginFullReport, partFolders } from "../../../plugin-sdk/tick
 import { findReport } from "../../../plugin-sdk/tickets/store";
 import type { Command, ResultOf } from "../../contract";
 import { liveApprovalCommand } from "../../contract/live-source";
-import type { TicketsView } from "../../contract/tickets";
+import type { PaneCard, TicketsView } from "../../contract/tickets";
 import type { Bot } from "../bot";
 import type { Engine } from "../heads";
 import type { ToolCaller } from "../note-tools";
 import { ticketNote } from "../prompt-arch/words";
+import { attachedCard, paneCard, PinnedCard } from "./pane-cards";
 import { BotRunning, type RunningHost } from "./running";
+import { stateFile } from "../state-file";
 import { swiftDateISO, type ChatRecord } from "../store/records";
 import type { Turn } from "./types";
 
@@ -24,6 +27,9 @@ const firstLine = (text: string) => clip(text.replace(/\s+/g, " ").trim(), 80);
 /** Unfiled replies `list` shows, newest last. */
 const UNFILED = 60;
 const NOTE_TICKETS = 40;
+const PIN_LIMIT = 20;
+/** Cards pinned on tickets (<storeDir>/pins.json): this bot's, since the attachment is in its chat. */
+const Pins = z.object({ pins: z.array(PinnedCard.extend({ ticket: z.string() })) });
 
 type TicketHost = RunningHost & Readonly<Pick<Bot, "settings" | "records" | "subagents">>;
 const BY_BOT = new WeakMap<Bot, BotTickets>();
@@ -190,11 +196,63 @@ export class BotTickets {
     return { bot: this.bot.id, ...(ask ? { ask: ask.id } : {}), at: swiftDateISO(this.bot.records[at]!.date) };
   };
 
+  private pinFile() {
+    return stateFile<z.infer<typeof Pins>>({ path: join(this.bot.profile.storeDir, "pins.json"), schema: Pins, onCorrupt: "keep-and-rename", maxBytes: 128 * 1024,
+      fallback: () => ({ pins: [] }) });
+  }
+
+  private pins() {
+    try { return this.pinFile().read().pins; }
+    catch (error) { this.bot.log(`pins.json could not be read: ${(error as Error).message}`); return []; }
+  }
+
+  /** Each pin under the number its ticket has now (a merged or renumbered one's old number still leads there). */
+  private pinned(): PaneCard[] {
+    const pins = this.pins();
+    if (!pins.length) return [];
+    const cards = this.board();
+    return pins.flatMap(pin => {
+      const found = cards.find(card => card.id === pin.ticket) ?? cards.find(card => card.aliases.includes(pin.ticket));
+      return found ? [paneCard(found.id, pin)] : [];
+    });
+  }
+
+  /** app_tickets `pin`: keeps a card on a ticket; "" takes it off. */
+  private pin(args: Record<string, unknown>): Record<string, unknown> {
+    if (!this.bot.settings.ticketMode) throw new Error("Ticket mode is off for this bot: nothing is pinned.");
+    this.forget();
+    const id = String(args.id ?? "").toUpperCase();
+    const ticket = this.board().find(card => card.id === id) ?? this.board().find(card => card.aliases.includes(id));
+    if (!ticket) throw new Error(`There is no ticket ${id}.`);
+    if (typeof args.card !== "string") throw new Error("pin needs card: the id html_render returned (\"\" takes it off).");
+    const card = args.card === "" ? null : attachedCard(this.bot.store.directory, args.card);
+    const rest = this.pins().filter(pin => pin.ticket !== ticket.id && !ticket.aliases.includes(pin.ticket));
+    if (card && rest.length >= PIN_LIMIT) throw new Error(`At most ${PIN_LIMIT} tickets keep a card: take one off first.`);
+    if (!this.bot.readOnly) this.pinFile().write({ pins: card ? [...rest, { ticket: ticket.id, ...card }] : rest });
+    return card ? { pinned: ticket.id } : { unpinned: ticket.id };
+  }
+
+  /** Pins follow their tickets through a renumbering, before another ticket takes an old number. */
+  private repin(ops: readonly TicketOp[]) {
+    const pins = this.pins();
+    if (!pins.length || this.bot.readOnly) return;
+    for (const op of ops) if (op.op === "renumber") {
+      const map = new Map(Object.entries(op.map).map(([from, to]) => [from.toUpperCase(), to.toUpperCase()]));
+      for (const pin of pins) pin.ticket = map.get(pin.ticket) ?? pin.ticket;
+    }
+    this.pinFile().write({ pins });
+  }
+
   /** The pane's own presses and its watch (`tickets.pane`): only the user's page sends them. */
   async pane(cmd: Extract<Command, { type: "tickets.pane" }>): Promise<ResultOf<"tickets.pane">> {
     const none = { needsApproval: null };
     if (cmd.do === "open") await askFocus(this.bot.profile.folder, cmd.row ?? "");
-    else if (cmd.do === "watch") this.running.watch();
+    else if (cmd.do === "watch") {
+      if (!this.bot.settings.ticketMode) return none;
+      this.running.watch();
+      const cards = [...this.running.cards(), ...this.pinned()];
+      return cards.length ? { ...none, cards } : none;
+    }
     else if (cmd.do === "dismiss") this.running.dismiss(cmd.row ?? "");
     else if (cmd.do === "unfile" || cmd.do === "split") {
       await this.filed;
@@ -204,7 +262,8 @@ export class BotTickets {
       // The once-per-host approval, for a host a registered run reads.
       const host = cmd.host ?? "";
       if (!this.running.view().some(matter => matter.rows.some(row => row.host === host))) return none;
-      const command = liveApprovalCommand(host), state = this.bot.cards.commandApproval(command);
+      // A run's script is asked for as the command it is (it has a space, a host never does).
+      const command = host.includes(" ") ? host : liveApprovalCommand(host), state = this.bot.cards.commandApproval(command);
       if (!state) return none;
       if (state.approved) return cmd.do === "allow" ? { ...none, accepted: true } : none;
       if (cmd.do === "ask") return { needsApproval: { command, folder: state.folder, detail: null, card: `Ticket mode: ${host}`.slice(0, 100) } };
@@ -221,6 +280,7 @@ export class BotTickets {
     if (caller !== "coordinator") throw new Error("Only the bot itself changes tickets and what is running.");
     if (args.action === "run") return this.running.run(args, engine, turn);
     if (args.action === "next") return this.running.after(args, engine);
+    if (args.action === "pin") return this.pin(args);
     const folder = this.bot.profile.folder;
     await this.filed;
     const brief = (cards: readonly TicketCard[]) => cards.map(({ id, title, state, conclusion, parent, aliases, open }) =>
@@ -242,6 +302,7 @@ export class BotTickets {
       const done = await reorganise(folder, args.ops as TicketOp[], this.lookup);
       this.bot.settings.markTicketUsed();
       this.changed();
+      this.repin(args.ops as TicketOp[]);
       return { done: true, undo: "action \"undo\" takes this whole change back", tickets: brief(done.tickets) };
     }
     if (args.action === "undo") {

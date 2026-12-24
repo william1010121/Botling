@@ -63,7 +63,8 @@ export function dataManifest(files: readonly HtmlDataFile[]): string {
 
 /**
  * The page's side, run ahead of its own scripts: `await botling.text(name)`, `json(name)` and `blob(name)`. Each file is asked
- * of the card once, when first read. A page with no data gets no `botling` at all.
+ * of the card once, when first read, until the card says the data changed (a card the ticket pane pins): the next read then
+ * asks again, and what the page gave `botling.onchange(fn)` is called. A page with no data gets no `botling` at all.
  */
 export const DATA_BOOTSTRAP = `
 {
@@ -72,9 +73,16 @@ export const DATA_BOOTSTRAP = `
   manifest.remove();
   const waiting = new Map();
   const blobs = new Map();
+  const changed = [];
   let next = 0;
   addEventListener('message', event => {
-    if (event.source !== parent || event.data?.type !== 'botling-data') return;
+    if (event.source !== parent) return;
+    if (event.data?.type === 'botling-data-changed') {
+      blobs.clear();
+      for (const call of changed) call();
+      return;
+    }
+    if (event.data?.type !== 'botling-data') return;
     const request = waiting.get(event.data.id);
     if (!request) return;
     waiting.delete(event.data.id);
@@ -110,7 +118,8 @@ export const DATA_BOOTSTRAP = `
     return one.finally(() => setTimeout(() => reading.delete(one)));
   };
   Object.defineProperty(window, 'botlingReading', { value: () => reading.size });
+  const onchange = call => { if (typeof call === 'function') changed.push(call); };
   Object.defineProperty(window, 'botling', { configurable: true,
-    value: Object.freeze({ files, text: tracked(text), json: tracked(json), blob: tracked(blob) }) });
+    value: Object.freeze({ files, text: tracked(text), json: tracked(json), blob: tracked(blob), onchange }) });
 }
 `;

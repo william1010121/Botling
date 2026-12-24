@@ -8,7 +8,7 @@ import { componentNoJson, componentsKeptData } from "../prompt-arch/notes";
 import type { ApprovalAskView, Event, MessageView, ResultOf, WorkerCardView } from "../../contract";
 import type { Bot } from "../bot";
 import type { BotContext } from "./context";
-import { detailValues, type CommandStatus } from "../components/commands";
+import { COMMAND_TIMEOUT_MS, detailValues, execute, OUTPUT_LIMIT, type CommandOutcome, type CommandStatus } from "../components/commands";
 import { APP_DRAWN, COMPONENT_LIMIT, componentRoles, countedComponents, safeName, type ComponentKnowledge, type ComponentLibrary } from "../components/library";
 import { displayCommand, displayView, type ComponentsContext, type DisplayData } from "../components/service";
 import { cardData, PAGE_COMPONENT, previewCards } from "../page-preview";
@@ -364,6 +364,17 @@ export class BotCards {
     if (this.options.primary) return this.options.primary.cards.commandApproval(command);
     const context = this.context;
     return context ? { folder: this.commandFolder, approved: context.commands.isApproved(command, this.commandFolder) } : null;
+  }
+
+  /** One run of a ticket-mode run's script (running.ts), if the user allowed that command here; null when not. */
+  async runScript(command: string): Promise<CommandOutcome | null> {
+    if (this.options.primary) return this.options.primary.cards.runScript(command);
+    const context = this.context;
+    const folder = this.commandFolder;
+    if (!context || this.host.readOnly || !context.commands.isApproved(command, folder)) return null;
+    // Checked again here: the script may be a link that leads out of the folder by now.
+    if (!cardScriptCommand(command, { scriptsDir: join(folder, ".bot", "card-scripts"), folder })) return { error: "The script is no longer under .bot/card-scripts/.", ranAt: Date.now() };
+    return execute(command, folder, COMMAND_TIMEOUT_MS, OUTPUT_LIMIT, (pid, alive) => context.commands.onPid(pid, alive));
   }
 
   /** The user allowed a plugin's command on the app page's ApprovalSheet: remembered for this bot's folder, as a card's. */

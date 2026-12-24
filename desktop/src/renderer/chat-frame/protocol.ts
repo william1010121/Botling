@@ -107,6 +107,8 @@ export type ShellMessage =
   | { botling: "pluginEvent"; plugin: string; name: string; data: unknown }
   /** A component's `ccb.runDetail` answer (`ccb.detailReply`). */
   | { botling: "detailReply"; requestID: number; ok: boolean; value: string }
+  /** The answer to the ticket pane's watch: the cards pinned now (`ccb.ticketCards`). */
+  | { botling: "ticketCards"; botID: string; cards: import("../../contract/tickets").PaneCard[] }
   /** The cursor back in the input box (after the left column's search; `ccb.focus`). */
   | { botling: "focus" }
   /** Go to line `messageID` of chat `botID` once it shows (a plugin's botling.openChat(botId, messageId)). */

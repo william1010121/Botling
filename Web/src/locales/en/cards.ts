@@ -63,6 +63,7 @@ export const cards = {
   "tickets.filed": "Filed in “{ticket}”",
   "tickets.dismiss": "Remove from the list",
   "tickets.allow": "Allow reading {host}",
+  "tickets.allowScript": "Allow running {command}",
   "tickets.widen": "Drag to resize",
   "tickets.elapsed": "{time}",
   "tickets.minutes": "{count} min",

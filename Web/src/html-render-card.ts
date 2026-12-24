@@ -332,14 +332,22 @@ function revise(drawn: Drawn, render: Renderer): void {
     error => show(error instanceof TransientRead ? undefined : null));
 }
 
-/** Chat attachments use the component sandbox without entering the library or a pin toolbar. */
-export function htmlRenderCard(botId: string, messageId: string, ref: Ref): HTMLElement {
+/** Tells a card on screen that its data files changed: the page reads them again without loading again. */
+export function htmlDataChanged(card: HTMLElement): void {
+  for (const frame of card.querySelectorAll<HTMLIFrameElement>(":scope > .component > iframe")) frame.contentWindow?.postMessage({ ccbChanged: true }, "*");
+}
+
+/**
+ * Chat attachments use the component sandbox without entering the library or a pin toolbar. `pinned`: the copy outside the
+ * message list (the ticket pane), which is read at once rather than when it comes near the list, and has its own height.
+ */
+export function htmlRenderCard(botId: string, messageId: string, ref: Ref, pinned = false): HTMLElement {
   const card = document.createElement("div");
   card.className = "chat-html-render figure figure-wide";
   const named = JSON.stringify([botId, messageId, ref.id]);
   if (ref.slot) slotOf.set(named, ref.slot);
   const slot = slotOf.get(named);
-  const key = JSON.stringify([botId, messageId, slot ?? ref.id]);
+  const key = JSON.stringify([botId, messageId, slot ?? ref.id, ...(pinned ? ["pinned"] : [])]);
   inlineVisualKeys.set(card, key);
   const render = renderer;
   if (!render) { card.textContent = ref.title; return card; }
@@ -365,6 +373,8 @@ export function htmlRenderCard(botId: string, messageId: string, ref: Ref): HTML
       // This copy is the one on screen (the old row was replaced whole): it holds the slot from now on.
       if (slot && card.isConnected) slotted.set(key, drawn);
       showHtml(drawn, render, html);
+      // The pane hides a pinned card it cannot draw: the run's own row says what there is to say.
+      if (pinned && !html) card.dataset.failed = "";
     };
     const held = keptDocument(botId, messageId, wanted);
     // On the page already (`buildNear`, right after a redraw): drawn in that same pass.
@@ -372,6 +382,8 @@ export function htmlRenderCard(botId: string, messageId: string, ref: Ref): HTML
     patiently(() => held !== null ? Promise.resolve(held) : render.read(botId, messageId, wanted.id), () => card.isConnected && drawn.ref === wanted,
       html => { keep(botId, messageId, wanted, html); show(html); }, () => show(null));
   };
-  if (!whenNear(card, load)) load();
+  // A pinned card is put in the page by its caller, in this same task.
+  if (pinned) queueMicrotask(load);
+  else if (!whenNear(card, load)) load();
   return card;
 }
