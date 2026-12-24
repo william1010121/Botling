@@ -163,9 +163,12 @@ export class ChatCards {
     card.queued = true;
     const host = card.at.hostId;
     const next = (this.reads.get(host) ?? Promise.resolve()).then(async () => {
+      // Still queued while it is read: a redraw meanwhile asks no second read.
+      const rev = card.ref.rev;
+      if (card.el.isConnected && this.deps.live(host)) await this.load(card);
       card.queued = false;
-      if (!card.el.isConnected || !this.deps.live(host)) return;
-      await this.load(card);
+      // It changed while it was read.
+      if (card.ref.rev !== rev && !card.failed) this.want(card);
     }).catch(() => { card.queued = false; card.failed = true; this.paint(card); });
     this.reads.set(host, next);
   }
@@ -180,7 +183,6 @@ export class ChatCards {
   }
 
   private async load(card: Card): Promise<void> {
-    const rev = card.ref.rev;
     const answer = await this.ask<RemoteCard>(card, "card.read");
     if (!answer.ok) { card.failed = true; this.paint(card); return; }
     const info = answer.result;
@@ -193,7 +195,6 @@ export class ChatCards {
     }
     // Inside `onResize`: a card that grows keeps a chat at its end there.
     this.deps.onResize(() => this.show(card, info, held));
-    if (card.ref.rev !== rev) this.want(card);
   }
 
   private show(card: Card, info: RemoteCard, held: Card["held"]): void {
