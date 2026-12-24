@@ -166,6 +166,21 @@ describe("plugins.web contract and Core conditional stamp", () => {
     expect(afterRestart.stamp).not.toBe(afterFail.stamp);
   });
 
+  it("`byRef` names each source by its content key and sends only the ones in `need`", async () => {
+    const dir = tempDir("plugins-web-byref");
+    writePlugin(join(dir, "plugins"), "alpha", { web: "export const a = 'é';" });
+    writePlugin(join(dir, "plugins"), "beta", { web: "export const b = 2;" });
+    const core = openCore(dir);
+    const ref = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+    const bare = await callCore(core, { type: "plugins.web", byRef: true });
+    expect(bare.specs.map((s) => [s.source, s.sourceRef])).toEqual([["", ref("export const a = 'é';")], ["", ref("export const b = 2;")]]);
+    const one = await callCore(core, { type: "plugins.web", byRef: true, need: [ref("export const b = 2;")] });
+    expect(one.specs.map((s) => s.source)).toEqual(["", "export const b = 2;"]);
+    expect(await callCore(core, { type: "plugins.web", byRef: true, have: bare.stamp })).toEqual({ specs: [], stamp: bare.stamp, unchanged: true });
+    const whole = await callCore(core, { type: "plugins.web" });
+    expect(whole.specs.map((s) => [s.source, "sourceRef" in s])).toEqual([["export const a = 'é';", false], ["export const b = 2;", false]]);
+  });
+
   it("before boot.commit (not activated), returns empty specs with no stamp even if `have` is sent", async () => {
     const dir = tempDir("plugins-web-pending");
     writePlugin(join(dir, "plugins"), "demo-web", { web: "export const v = 1;" });
@@ -275,8 +290,10 @@ describe("RendererAdapter plugins.web caching, `have` protocol, and compatibilit
   async function makeRig(
     onPluginsWeb: (cmd: Extract<Command, { type: "plugins.web" }>, reply: (res: { ok: true; result: unknown } | { ok: false; error: { code: "bad_request" | "internal"; message: string } }) => void) => void,
     bundles?: BundleFetcher,
+    views: Record<string, number> = { pluginWebByRef: 1 },
   ) {
     const server = new FakeServer();
+    server.views = views;
     const clock = new FakeClock();
     const reqs: Command[] = [];
     server.onMessage = (message: Message) => {
@@ -382,7 +399,7 @@ describe("RendererAdapter plugins.web caching, `have` protocol, and compatibilit
     await flush();
     const second = await r.adapter.request({ type: "plugins.web" });
     expect((second as { ok: true; result: { specs: { source: string }[] } }).result.specs[0]!.source).toBe(A2);
-    expect(r.webReqs()).toEqual([{ type: "plugins.web" }, { type: "plugins.web", have: stamp }]);
+    expect(r.webReqs()).toEqual([{ type: "plugins.web", byRef: true }, { type: "plugins.web", have: stamp, byRef: true }]);
     expect(fetched.map((f) => f.ref)).toEqual([refOf(A1), refOf(A2)]);
   });
 
@@ -433,7 +450,7 @@ describe("RendererAdapter plugins.web caching, `have` protocol, and compatibilit
     expect(failed.ok).toBe(false);
   });
 
-  it("does not save a stale stamp if invalidated mid-flight (CS-02)", async () => {
+  it("a change mid-flight: one following ask with the stale stamp, which the server answers whole (CS-02)", async () => {
     let releaseFirst: (() => void) | null = null;
     let calls = 0;
     const r = await makeRig((cmd, reply) => {
@@ -450,13 +467,84 @@ describe("RendererAdapter plugins.web caching, `have` protocol, and compatibilit
     expect(releaseFirst).not.toBeNull();
     // Invalidation lands while first request is still in flight.
     await r.adapter.request({ type: "plugins.enable", name: "a", enabled: true });
+    // Asked again and again while the first is still in flight, with more changes between: nothing more is sent.
+    const second = r.adapter.request({ type: "plugins.web" });
+    await r.adapter.request({ type: "plugins.enable", name: "a", enabled: false });
+    const third = r.adapter.request({ type: "plugins.web" });
+    await flush();
+    expect(r.webReqs()).toHaveLength(1);
     releaseFirst!();
     await firstPromise;
 
-    // Next request must NOT send the stale stamp from before the invalidation.
-    const second = await r.adapter.request({ type: "plugins.web" });
-    expect(second).toEqual({ ok: true, result: { specs: [spec("a", "FRESH")], stamp: "srv:2:fresh" } });
-    expect(r.webReqs()).toEqual([{ type: "plugins.web" }, { type: "plugins.web" }]);
+    const fresh = { ok: true, result: { specs: [spec("a", "FRESH")], stamp: "srv:2:fresh" } };
+    expect(await second).toEqual(fresh);
+    expect(await third).toEqual(fresh);
+    expect(r.webReqs()).toEqual([{ type: "plugins.web" }, { type: "plugins.web", have: "srv:1:stale" }]);
+  });
+
+  it("byRef: an app start takes no source over the wire, a changed part is read or asked for alone, and bad bytes are refused", async () => {
+    const A = "export const a = 1;";
+    const B = "export const b = 1;";
+    const B2 = "export const b = 2;";
+    const C = "export const c = 1;";
+    const disk = new Map([[refOf(A), A], [refOf(B), B]]);
+    const reads: string[] = [];
+    const bundles: BundleFetcher = async (req) => {
+      reads.push(req.ref);
+      const text = disk.get(req.ref);
+      if (text === undefined) throw new Error("the web part is not on this machine");
+      return text;
+    };
+    let parts = [["a", A], ["b", B]] as Array<[string, string]>;
+    let version = 1;
+    const sentSources: string[][] = [];
+    const r = await makeRig((cmd, reply) => {
+      const stamp = `srv:${version}:aaaa1111bbbb`;
+      if (cmd.have === stamp) return reply({ ok: true, result: { specs: [], stamp, unchanged: true } });
+      const specs = parts.map(([name, source]) => !cmd.byRef ? spec(name, source)
+        : { ...spec(name, cmd.need?.includes(refOf(source)) ? source : ""), sourceRef: refOf(source) });
+      sentSources.push(specs.map((s) => s.source).filter(Boolean));
+      reply({ ok: true, result: { specs, stamp } });
+    }, bundles);
+    const ask = async () => ((await r.adapter.request({ type: "plugins.web" })) as { ok: true; result: { specs: unknown[] } }).result.specs;
+    const change = () => r.adapter.request({ type: "plugins.enable", name: "a", enabled: true });
+
+    expect(await ask()).toEqual([spec("a", A), spec("b", B)]);
+    expect(r.webReqs()).toEqual([{ type: "plugins.web", byRef: true }]);
+    expect(sentSources).toEqual([[]]);
+
+    // b changes and its bundle is not on disk yet: only b's source crosses the wire, and a is not read again.
+    parts = [["a", A], ["b", B2]];
+    version = 2;
+    reads.length = 0;
+    await change();
+    expect(await ask()).toEqual([spec("a", A), spec("b", B2)]);
+    expect(sentSources.slice(1)).toEqual([[], [B2]]);
+    expect(r.webReqs().at(-1)).toEqual({ type: "plugins.web", byRef: true, need: [refOf(B2)] });
+    expect(reads).toEqual([refOf(B2)]);
+
+    // A file holding other bytes than its key is never used: the server's copy is asked for.
+    parts = [["a", A], ["c", C]];
+    version = 3;
+    disk.set(refOf(C), "tampered");
+    await change();
+    expect(await ask()).toEqual([spec("a", A), spec("c", C)]);
+    expect(sentSources.at(-1)).toEqual([C]);
+  });
+
+  it("byRef: `need` is not sent once the attached server no longer says it takes it (CS-02)", async () => {
+    let drop = () => {};
+    const r = await makeRig((cmd, reply) => reply({ ok: true, result: { specs: [cmd.byRef ? { ...spec("a", ""), sourceRef: refOf("V1") } : spec("a", "V1")] } }),
+      async () => { drop(); throw new Error("none"); });
+    drop = () => { Object.defineProperty(links.at(-1)!.link, "views", { get: () => ({}), configurable: true }); };
+    expect(await r.adapter.request({ type: "plugins.web" })).toEqual({ ok: true, result: { specs: [spec("a", "V1")] } });
+    expect(r.webReqs()).toEqual([{ type: "plugins.web", byRef: true }, { type: "plugins.web" }]);
+  });
+
+  it("byRef: a server that does not say it takes it is never sent it (CS-25)", async () => {
+    const r = await makeRig((_cmd, reply) => reply({ ok: true, result: { specs: [spec("a", "V1")] } }), async () => { throw new Error("none"); }, {});
+    expect(await r.adapter.request({ type: "plugins.web" })).toEqual({ ok: true, result: { specs: [spec("a", "V1")] } });
+    expect(r.webReqs()).toEqual([{ type: "plugins.web" }]);
   });
 });
 

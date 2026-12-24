@@ -88,6 +88,40 @@ export async function specsByRef(answer: unknown, by: BySource, served: Map<stri
   return { ...(answer as object), specs: next.filter((spec) => spec !== undefined) };
 }
 
+/**
+ * A `byRef` `plugins.web` answer made whole: each entry that names a `sourceRef` and carries no source gets the text of that
+ * content key, from `held` or read by the fetcher (the bytes of the hash or nothing). `held` is left holding the keys of this
+ * answer only. `missing` names the keys that could not be had here (the caller asks the server for those).
+ */
+export async function fillSources(
+  answer: unknown, fetch: BundleFetcher | undefined, held: Map<string, string>,
+): Promise<{ answer: unknown; missing: string[] }> {
+  const specs = (answer as { specs?: unknown } | null)?.specs;
+  if (!Array.isArray(specs)) return { answer, missing: [] };
+  const texts = new Map<string, string>();
+  const missing: string[] = [];
+  const whole = await Promise.all(specs.map(async (spec: unknown) => {
+    const { sourceRef: ref, ...rest } = (spec ?? {}) as { sourceRef?: unknown; name?: unknown; source?: unknown };
+    if (typeof ref !== "string") return spec;
+    let text = typeof rest.source === "string" && rest.source !== "" ? rest.source : held.get(ref);
+    if (text === undefined && fetch && typeof rest.name === "string" && PLUGIN_NAME.test(rest.name)) {
+      try {
+        const read = await fetch({ plugin: rest.name, ref });
+        if (await bundleMatches(read, ref)) text = read;
+      } catch { /* not had here: the server's copy is asked for */ }
+    }
+    // An empty web part is its own key: nothing to ask for.
+    if (text === undefined && await bundleMatches("", ref)) text = "";
+    if (text === undefined) { missing.push(ref); return spec; }
+    // Only bytes that are the key's are held under it (a source the server sent is used as before, hashed before it is kept).
+    if (held.get(ref) === text || await bundleMatches(text, ref)) texts.set(ref, text);
+    return { ...rest, source: text };
+  }));
+  held.clear();
+  for (const [ref, text] of texts) held.set(ref, text);
+  return { answer: { ...(answer as object), specs: whole }, missing };
+}
+
 /** The `plugins.panel` answer with its `source` from the row's bundle where the row names one. Throws `BundleRefusedError` when the bytes were refused. */
 export async function panelByRef(answer: unknown, by: BySource, name: string, served: Map<string, string>): Promise<unknown> {
   if (!answer || typeof answer !== "object" || typeof (answer as { source?: unknown }).source !== "string") return answer;

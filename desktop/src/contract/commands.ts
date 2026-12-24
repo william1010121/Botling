@@ -535,6 +535,12 @@ const BASE_COMMANDS = [
     type: z.literal("plugins.web"),
     /** The version the caller holds (an earlier answer's `stamp`): when it still matches, `specs` comes back empty with `unchanged`. */
     have: z.string().min(1).max(100).optional(),
+    /**
+     * The caller reads web parts by content key (main-v3, from botlingd's `plugin-bundles`): each spec comes with `sourceRef`
+     * (`sha256:` of its source) and an empty `source`, except the refs named in `need`.
+     */
+    byRef: z.literal(true).optional(),
+    need: z.array(z.string().regex(/^sha256:[0-9a-f]{64}$/)).max(100).optional(),
   }),
   /** The chat page loaded a plugin's web part (kept as the one to fall back to). */
   z.strictObject({ type: z.literal("plugins.loaded"), name: PluginName }),

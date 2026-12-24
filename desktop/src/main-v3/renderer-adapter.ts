@@ -37,7 +37,7 @@ import {
 } from "../contract";
 import { z } from "zod";
 import {
-  PluginName, slotKey,
+  PluginName, slotKey, WELCOME_PLUGIN_WEB_BY_REF,
   type Entry, type MessageOf, type StreamId, type Target, type Via,
 } from "../protocol";
 import { PluginRow } from "../protocol/table-rows";
@@ -49,7 +49,7 @@ import {
 } from "./adapter-types";
 import { AdapterEntries } from "./adapter-entries";
 import { BundleRefusedError } from "../contract/bundle-ref";
-import { panelByRef, rowWeb, specsByRef } from "./web-by-ref";
+import { fillSources, panelByRef, rowWeb, specsByRef } from "./web-by-ref";
 
 // The names that used to be defined here, still exported from this path.
 export { NOTICE_ID, noticeText, pendingLine, pendingLineId, READ_COMMANDS } from "./adapter-types";
@@ -85,15 +85,18 @@ export class RendererAdapter {
   private stopped = false;
   private unsubscribe: (() => void) | null = null;
   /**
-   * The last `plugins.web` answer (every web part's source, ~2 MB with the built-in plugins). The 2.x window asks for it
-   * again each time its chat frame re-binds (at every app render, every 30 s at least), and the specs only change with
-   * the library: kept until a `plugins.updated` event, a plugins command, or a new epoch (M1 demo bug 1).
+   * The `plugins.web` answer as of the last change (every web part's source, ~8.6 MB with the built-in plugins). The 2.x
+   * window asks for it again each time its chat frame re-binds (at every app render, every 30 s at least), and the specs only
+   * change with the library: kept until a `plugins.updated` event, a plugins command, or a new epoch (M1 demo bug 1).
    */
   private pluginsWeb: Promise<unknown> | null = null;
-  /** Bumps on every `pluginsWeb` invalidation so an in-flight answer never updates `pluginsWebBase` stale. */
-  private pluginsWebGen = 0;
-  /** Last stamped raw server `plugins.web` answer (before `specsByRef`), reused on `unchanged: true`. */
+  /** The one ask under way, and the one that follows it (not sent yet, so it sees every change until it is). */
+  private pluginsWebFlight: Promise<unknown> | null = null;
+  private pluginsWebNext: Promise<unknown> | null = null;
+  /** Last stamped whole server `plugins.web` answer (before `specsByRef`), reused on `unchanged: true`. */
   private pluginsWebBase: { server: string | null; stamp: string; raw: unknown } | null = null;
+  /** The web parts of that answer by content key: only a key not in here is read from disk or asked for. */
+  private readonly bundleTexts = new Map<string, string>();
   /** M7-09b: the row key (code hash and bundle reference) each plugin's web part was last answered from, to tell a row that moved. */
   private readonly webKeys = new Map<string, string>();
   /** `plugins.call` methods whose `req` the server refused lately: sent as `cmd` until this time (clock ms). */
@@ -252,62 +255,76 @@ export class RendererAdapter {
 
   private invalidatePluginsWeb(): void {
     this.pluginsWeb = null;
-    this.pluginsWebGen += 1;
     this.pluginCmdUntil.clear();
   }
 
+  /** One ask at a time: a change while one is under way (however many) is answered by one more ask after it. */
   private pluginsWebAnswer(): Promise<unknown> {
+    if (this.pluginsWebNext) return this.pluginsWebNext;
     if (this.pluginsWeb) return this.pluginsWeb;
-    const gen = this.pluginsWebGen;
-    const asked = this.fetchPluginsWeb(gen);
+    const flight = this.pluginsWebFlight;
+    if (!flight) return this.startPluginsWeb();
+    const start = () => this.startPluginsWeb();
+    this.pluginsWebNext = flight.then(start, start);
+    return this.pluginsWebNext;
+  }
+
+  private startPluginsWeb(): Promise<unknown> {
+    this.pluginsWebNext = null;
+    const asked = this.fetchPluginsWeb();
     this.pluginsWeb = asked;
+    this.pluginsWebFlight = asked;
+    const settled = () => { if (this.pluginsWebFlight === asked) this.pluginsWebFlight = null; };
     // A failed answer is not kept: the next ask goes to the server again.
-    asked.catch(() => { if (this.pluginsWeb === asked) this.pluginsWeb = null; });
+    asked.then(settled, () => { settled(); if (this.pluginsWeb === asked) this.pluginsWeb = null; });
     return asked;
   }
 
-  private async fetchPluginsWeb(gen: number): Promise<unknown> {
+  private async fetchPluginsWeb(): Promise<unknown> {
     const server = this.options.link.server;
     const held = this.pluginsWebBase && this.pluginsWebBase.server === server ? this.pluginsWebBase : null;
+    // With a bundle reader, sources come by content key: the server sends none that this machine already has.
+    const byRef = this.options.bundles && this.options.link.views?.[WELCOME_PLUGIN_WEB_BY_REF] === 1 ? { byRef: true as const } : {};
+    const first = { ...(held ? { have: held.stamp } : {}), ...byRef };
     let answer: unknown;
-    if (held) {
-      try {
-        answer = await this.options.link.request({ type: "plugins.web", have: held.stamp });
-      } catch (error) {
-        // Older servers reject unknown `have` with bad_request (CS-25): drop the stamp and ask whole once.
-        if ((error as { wire?: WireError } | null)?.wire?.code !== "bad_request") throw error;
-        if (this.pluginsWebBase === held) this.pluginsWebBase = null;
-        answer = await this.options.link.request({ type: "plugins.web" });
-      }
-    } else {
+    try {
+      answer = await this.options.link.request({ type: "plugins.web", ...first });
+    } catch (error) {
+      // A server that rejects `have` with bad_request (CS-25): drop them and ask whole once.
+      if (!Object.keys(first).length || (error as { wire?: WireError } | null)?.wire?.code !== "bad_request") throw error;
+      this.pluginsWebBase = null;
       answer = await this.options.link.request({ type: "plugins.web" });
     }
-    const raw = await this.resolvePluginsWebRaw(answer, held, server, gen);
+    const unchanged = PluginsWebUnchanged.safeParse(answer);
+    if (unchanged.success) {
+      if (held && unchanged.data.stamp === held.stamp) return specsByRef(held.raw, this.bySource(), this.webKeys);
+      // Mismatched or unexpected `unchanged` (CS-19 / CS-12): never return empty specs; ask whole once.
+      this.pluginsWebBase = null;
+      answer = await this.options.link.request({ type: "plugins.web" });
+      if (PluginsWebUnchanged.safeParse(answer).success) throw new Error("The server returned an unchanged plugins.web answer without a held copy.");
+    }
+    const raw = await this.wholePluginsWeb(answer);
+    this.rememberPluginsWebBase(raw, server);
     return specsByRef(raw, this.bySource(), this.webKeys);
   }
 
-  private async resolvePluginsWebRaw(
-    answer: unknown,
-    held: { server: string | null; stamp: string; raw: unknown } | null,
-    server: string | null,
-    gen: number,
-  ): Promise<unknown> {
-    const unchanged = PluginsWebUnchanged.safeParse(answer);
-    if (unchanged.success) {
-      if (held && unchanged.data.stamp === held.stamp) return held.raw;
-      // Mismatched or unexpected `unchanged` (CS-19 / CS-12): never return empty specs; ask whole once.
-      if (this.pluginsWebBase === held) this.pluginsWebBase = null;
-      const fresh = await this.options.link.request({ type: "plugins.web" });
-      if (PluginsWebUnchanged.safeParse(fresh).success) throw new Error("The server returned an unchanged plugins.web answer without a held copy.");
-      this.rememberPluginsWebBase(fresh, server, gen);
-      return fresh;
-    }
-    this.rememberPluginsWebBase(answer, server, gen);
-    return answer;
+  /** Fills a `byRef` answer: from the held texts, the bundle files, then the server for the rest, then the server whole. */
+  private async wholePluginsWeb(answer: unknown): Promise<unknown> {
+    const filled = await fillSources(answer, this.options.bundles, this.bundleTexts);
+    if (!filled.missing.length) return filled.answer;
+    // The files were read since that check: the session attached now may be a server that drops it for `need` (CS-02).
+    if (this.options.link.views?.[WELCOME_PLUGIN_WEB_BY_REF] !== 1) return this.options.link.request({ type: "plugins.web" });
+    const rest = await this.options.link.request({ type: "plugins.web", byRef: true, need: filled.missing.slice(0, 100) });
+    // What the first answer did give is held too, so it is not read twice.
+    const second = await fillSources(rest, this.options.bundles, this.bundleTexts);
+    if (!second.missing.length) return second.answer;
+    // The web parts moved between the two asks: whole, once.
+    return this.options.link.request({ type: "plugins.web" });
   }
 
-  private rememberPluginsWebBase(answer: unknown, server: string | null, gen: number): void {
-    if (this.stopped || gen !== this.pluginsWebGen || this.options.link.server !== server) return;
+  /** A stamp and the answer it came with stay true together: kept even if a change landed meanwhile (the server compares). */
+  private rememberPluginsWebBase(answer: unknown, server: string | null): void {
+    if (this.stopped || this.options.link.server !== server) return;
     const stamped = PluginsWebStamped.safeParse(answer);
     this.pluginsWebBase = stamped.success ? { server, stamp: stamped.data.stamp, raw: answer } : null;
   }
