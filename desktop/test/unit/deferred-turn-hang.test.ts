@@ -92,11 +92,15 @@ it('a turn set aside that claude never begins times out, and what waited behind 
  expect(head.sent.some((s)=>s.text.includes('sent news on that request'))).toBe(false);
  await until(()=>finished(events,appTurn),{what:'the turn claude never began ended',timeout:2000});
  expect(finished(events,appTurn)).toMatchObject({status:'stopped'});
+ // Your line goes first, then the app's message that waited before it.
+ await until(()=>head.sent.some((s)=>s.text.includes('現在卡在這一個頁面')),{what:'your line was sent',timeout:2000});
+ expect(head.sent.some((s)=>s.text.includes('sent news on that request'))).toBe(false);
+ head.item(fakeItem({kind:'command',id:head.sent.at(-1)!.id.toLowerCase(),state:'started'}));
+ head.item(fakeItem({kind:'result',ok:true,text:'About your page',subtype:'end_turn'}));await settle();
  await until(()=>head.sent.some((s)=>s.text.includes('sent news on that request')),{what:'the waiting @ answer was sent',timeout:2000});
  head.item(fakeItem({kind:'command',id:head.sent.at(-1)!.id.toLowerCase(),state:'started'}));
  head.item(fakeItem({kind:'result',ok:true,text:'Said it',subtype:'end_turn'}));await settle();
  expect(finished(events,tla)).toMatchObject({status:'done'});
- await until(()=>head.sent.some((s)=>s.text.includes('現在卡在這一個頁面')),{what:'your line was sent',timeout:2000});
 });
 
 it('a turn set aside that claude does begin is left alone (its "started" stops the clock)',async()=>{
@@ -130,14 +134,15 @@ it('a paused restart shows your own words behind it and sends what waited at you
  expect(b.choose(id,0)).toMatchObject({accepted:true});
  await until(()=>fixture.heads[0]?.sent.length===1,{what:'the first waiting message was sent',timeout:2000});
  const head=fixture.heads[0];
- expect(head.sent[0].text).toContain('answered you in the chat');
+ // Yours go first, in your order; the app's message that was ahead of them follows.
  for(let i=0;i<3;i++){
   await until(()=>head.sent.length===i+1,{what:`message ${i+1} sent`,timeout:2000});
   head.item(fakeItem({kind:'command',id:head.sent[i].id.toLowerCase(),state:'started'}));
   head.item(fakeItem({kind:'result',ok:true,text:`Answer ${i+1}`,subtype:'end_turn'}));await settle();
  }
- expect(head.sent.map((s)=>s.id)).toEqual([expect.any(String),'U-1','U-2']);
- expect(head.sent[2].text).toContain('你可以快速回答嗎？');
+ expect(head.sent.map((s)=>s.id)).toEqual(['U-1','U-2',expect.any(String)]);
+ expect(head.sent[1].text).toContain('你可以快速回答嗎？');
+ expect(head.sent[2].text).toContain('answered you in the chat');
  // A second pick sends nothing again.
  expect(b.choose(id,0)).toMatchObject({accepted:false});
 });

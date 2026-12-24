@@ -133,8 +133,6 @@ export class TurnControl {
   private get nextInLine(): Turn | undefined {
     return this.queue.find((turn) => turn.open && turn.origin === "user") ?? this.queue.find((turn) => turn.open);
   }
-  /** A message of yours waits: a later one neither pauses nor joins the turn under way ahead of it. */
-  private get userWaits(): boolean { return this.nextInLine?.origin === "user"; }
   /** The message whose turn it is leaves the line, if any. */
   dequeue(): Turn | undefined {
     const next = this.nextInLine;
@@ -316,7 +314,7 @@ export class TurnControl {
    */
   private canPause(current: Turn, next: Turn): boolean {
     if (next.origin !== "user" || next.plugin || current.origin === "user" || current.origin === "tidy" || this.paused) return false;
-    if (!current.open || !current.sent || !current.head?.running || current.head !== this.head || this.userWaits || this.draining || this.ignoreResults) return false;
+    if (!current.open || !current.sent || !current.head?.running || current.head !== this.head || this.queue.length || this.draining || this.ignoreResults) return false;
     if (this.approvals.size || this.subagents.running.some((subagent) => !subagent.background)) return false;
     const pause = this.head?.capabilities.pause;
     return pause === "any" || (pause === "conducted" && current.conducted);
@@ -371,7 +369,7 @@ export class TurnControl {
     // claude reads a line on its stdin at its next step, so an open approval (answered by its card, never by words) or a
     // foreground subagent does not stop the user's own turn from taking it. Work the user did not start keeps those
     // gates: there `canPause` refused for them, and joining it unpaused would turn it into the user's turn.
-    if (this.userWaits) return false;
+    if (this.queue.length) return false;
     return current.origin === "user" || (!this.approvals.size && !this.subagents.running.some((subagent) => !subagent.background));
   }
 
@@ -386,9 +384,9 @@ export class TurnControl {
     if (!head?.capabilities.insertAtToolResult || typeof head.offerInsert !== "function") return false;
     if (next.origin !== "user" || next.plugin || current.origin === "tidy" || current.conducted || !current.open || !current.sent) return false;
     if (current.head !== head || !head.running || this.draining || this.ignoreResults || this.ending.has(head)) return false;
-    // Behind a message of yours that waits for the next turn it would jump the order.
+    // Behind a message that waits for the next turn it would jump the order.
     const offered = new Set(this.inserting.values());
-    if (this.queue.some((turn) => turn.open && turn.origin === "user" && !offered.has(turn))) return false;
+    if (this.queue.some((turn) => !offered.has(turn))) return false;
     if (current.origin !== "user" && this.approvals.size) return false;
     if (this.turnImages(next).length) return false;
     const id = (next.userId ?? next.messageId).toLowerCase();
