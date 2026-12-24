@@ -209,7 +209,7 @@ describe("remote v1: a card with several questions", () => {
     feed.follow("peer", { t: "follow", part: "chat", f: 1, botId: BOT, lines: [] });
     await until(() => sent.length > 0, { what: "push" });
     const pushed = patch<RemoteLine>([], (sent[0] as unknown as { lines: RemoteLine[] }).lines)!.find((l) => l.id === id)!;
-    const { h: _hash, ...line } = pushed;
+    const { h: _hash, ...line } = pushed as RemoteLine & { h?: string };
     expect(line).toEqual(await t.read(id));
     expect(labels(line.questions)).toEqual(BOTH);
     expect(line.choices).toBeUndefined();
