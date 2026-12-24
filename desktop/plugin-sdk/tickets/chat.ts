@@ -212,7 +212,8 @@ export function fileReply(folder: string, filing: Filing): Promise<string | null
     const stated = stateOf(tag.state);
     chat.state = stated ?? chat.state;
     const conclusion = oneLine(tag.conclusion, CONCLUSION_LIMIT);
-    if (conclusion) { chat.conclusion = conclusion; chat.concludedAt = at; }
+    // The same words filed again keep their time: a report written since is not older than them.
+    if (conclusion && (conclusion !== chat.conclusion || !chat.concludedAt)) { chat.conclusion = conclusion; chat.concludedAt = at; }
     if (tag.open !== undefined) chat.open = tag.open.split("|").map(line => oneLine(line, CONCLUSION_LIMIT)).filter(Boolean).slice(0, 30);
     // Something left open takes a solved ticket up again.
     if (!stated && tag.open !== undefined && chat.open.length && chat.state === "done") chat.state = "open";
@@ -231,7 +232,7 @@ export function fileReply(folder: string, filing: Filing): Promise<string | null
     }
     if (filing.reply) {
       chat.messages = [...chat.messages.filter(message => message.reply !== filing.reply),
-        { bot: filing.bot, reply: filing.reply, ...(filing.ask ? { ask: filing.ask } : {}), at, was: before }];
+        { bot: filing.bot, reply: filing.reply, ...(filing.ask ? { ask: filing.ask } : {}), at, was: before, ...(conclusion ? { conclusion } : {}) }];
     }
     sync(ticket, chat, at);
     ticket.updatedAt = at;
@@ -441,8 +442,9 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
         reopen(draft.ticket, draft.chat);
       }
       if (fields.conclusion !== undefined) {
-        draft.chat.conclusion = oneLine(fields.conclusion, CONCLUSION_LIMIT) || null;
-        draft.chat.concludedAt = at;
+        const next = oneLine(fields.conclusion, CONCLUSION_LIMIT) || null;
+        if (next !== draft.chat.conclusion || !draft.chat.concludedAt) draft.chat.concludedAt = at;
+        draft.chat.conclusion = next;
       }
       if (fields.open !== undefined) draft.chat.open = fields.open.map(line => oneLine(line, CONCLUSION_LIMIT)).filter(Boolean).slice(0, 30);
       if (fields.parent !== undefined) {
@@ -497,13 +499,15 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
         if (!op.from?.length) throw new Error("merge needs the tickets to take in (from).");
         const sources = [...new Set(op.from.map(get))];
         const target = op.into === "new" ? create(op.title ?? "") : get(op.into);
+        // Before the merge names it anew.
+        if (op.into !== "new" && !target.chat.parts.length) target.chat.own ??= { title: shownTitle(target.ticket), conclusion: target.chat.conclusion };
         set(target, { title: op.title, state: op.state, conclusion: op.conclusion });
         for (const source of sources) {
           if (source === target) continue;
           const mine = source.chat;
           const own = new Set(mine.parts.flatMap(part => part.replies));
           target.chat.parts.push(...mine.parts, {
-            id: source.id, title: shownTitle(source.ticket), conclusion: mine.conclusion, state: mine.state,
+            id: source.id, title: shownTitle(source.ticket), conclusion: mine.conclusion, state: mine.state, at,
             replies: mine.messages.map(message => message.reply).filter(reply => !own.has(reply)),
           });
           target.chat.messages = [...target.chat.messages, ...mine.messages].sort((a, b) => a.at.localeCompare(b.at));

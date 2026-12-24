@@ -17,9 +17,13 @@ const message = z.object({
   bot: z.string(), reply: z.string(), ask: z.string().optional(), at: z.string(),
   /** What the ticket said before this reply was filed on it (`made`: this reply made it), for taking the filing back. */
   was: z.object({ state: z.enum(["open", "waiting", "done"]), conclusion: z.string().nullable(), made: z.boolean() }).optional(),
+  /** The conclusion this reply filed, when it filed one. */
+  conclusion: z.string().optional(),
 });
 /** A ticket merged into this one: its old number, what it had found and which replies were its own. */
-const part = z.object({ id: z.string(), title: z.string(), conclusion: z.string().nullable(), state: z.enum(CHAT_STATES), replies: z.array(z.string()) });
+const part = z.object({ id: z.string(), title: z.string(), conclusion: z.string().nullable(), state: z.enum(CHAT_STATES), replies: z.array(z.string()),
+  /** When it was merged in. */
+  at: z.string().optional() });
 const chatSchema = z.object({
   version: z.literal(1),
   /** The ticket was made from chat (its ticket.json follows this file's state and conclusion). */
@@ -34,6 +38,8 @@ const chatSchema = z.object({
   /** Numbers that led here before (renumbered or merged). */
   aliases: z.array(z.string()).default([]),
   parts: z.array(part).default([]),
+  /** The ticket's own work before the first merge: what it was called and had concluded then. */
+  own: z.object({ title: z.string(), conclusion: z.string().nullable() }).optional(),
   /** Questions not answered yet, one line each. */
   open: z.array(z.string()).default([]),
   /** Worker tasks started by replies on this ticket: their reports come back to it. */
