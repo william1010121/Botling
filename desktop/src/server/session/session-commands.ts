@@ -80,8 +80,9 @@ export class SessionCommands {
    * sync, and so does the user's `plugin.grant`. What reads neither a grant nor a program part (`NO_PLUGIN_ROWS`: asked
    * by the window while it draws its first view) does not, so it cannot release the held work ahead of that view.
    */
-  private async pluginRowsFor(type: string): Promise<void> {
-    if (type === "plugin.grant" || (type.startsWith("plugins.") && !NO_PLUGIN_ROWS.has(type))) await this.host.pluginRows?.();
+  private pluginRowsFor(type: string): Promise<void> | undefined {
+    const needsRows = type === "plugin.grant" || (type.startsWith("plugins.") && !NO_PLUGIN_ROWS.has(type));
+    return needsRows ? this.host.pluginRows?.() : undefined;
   }
 
   async cmd(body: CmdBody): Promise<void> {
@@ -92,7 +93,8 @@ export class SessionCommands {
     const stated = this.cmdScope(body);
     if (!("scope" in stated)) { this.bye(stated.reason, stated.detail); return; }
     const { scope } = stated;
-    await this.pluginRowsFor(body.cmd.type);
+    const rows = this.pluginRowsFor(body.cmd.type);
+    if (rows) await rows;
     const reply = (message: Message) => { this.send(message, body.cmd.type); };
     const route = routeOf(body.cmd.type).kind;
     try {
@@ -136,8 +138,9 @@ export class SessionCommands {
   async req(message: MessageOf<"req">): Promise<void> {
     const cmd = message.cmd as Command;
     // Before the refusal check: a `plugins.call` is served as a req only when its plugin's program part may run, which
-    // after an update is known once the rows are synced.
-    await this.pluginRowsFor(cmd.type);
+    // after an update is known once the rows are synced. No await for any other request: it is answered in this turn.
+    const rows = this.pluginRowsFor(cmd.type);
+    if (rows) await rows;
     const refused = this.reqRefusal(cmd);
     if (refused) {
       this.send({ t: "res", req: message.req, ok: false, error: refused }, cmd.type);
