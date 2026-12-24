@@ -2,13 +2,18 @@
 // (report-md.ts), and a hash of each section's own lines (whitespace runs count as one space) and of the card files placed
 // on them, so changing a card marks its section changed. A nested section's lines count for it, not for the one around it.
 import { createHash } from "node:crypto";
-// The package path, not "markdown-it": desktop/tsconfig.json maps that name to its type declarations, and the bundler follows it.
-import MarkdownIt from "markdown-it/index.mjs";
+import type MarkdownIt from "markdown-it";
 import type { ParsedSection } from "./sections";
 import { reportRules, reportStructure } from "./report-md";
 
 /** The block structure only: the chat's own options (Web/src/markdown.ts), whose inline rules do not move blocks. */
-const parser = () => reportRules(new MarkdownIt({ html: false, linkify: false, breaks: true, typographer: false }));
+const parser = () => {
+  // Required here, not imported: botlingd loads this file at start-up and markdown-it only when a report is read.
+  // The bundlers still put it inside botlingd and ticket.mjs, and run it on this first call.
+  // The package path, not "markdown-it": desktop/tsconfig.json maps that name to its type declarations, and the bundler follows it.
+  const { default: Parser } = require("markdown-it/index.mjs") as { default: typeof MarkdownIt };
+  return reportRules(new Parser({ html: false, linkify: false, breaks: true, typographer: false }));
+};
 let md: MarkdownIt | null = null;
 
 /** The text as markdown-it reads it (core `normalize`), so its line numbers index these lines. */

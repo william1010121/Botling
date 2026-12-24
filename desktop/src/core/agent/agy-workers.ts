@@ -381,6 +381,7 @@ export class AgyWorkers {
     throw new Error('Unsupported worker tool.');
   }
   beginReport(id: string, run: number): boolean { return this.core.beginReport(id, run); }
+  canReport(id: string, run: number) { return this.core.canReport({ id, run }); }
   beginReportBatch(id: string, run: number, queued: ReadonlyMap<string, number>) {
     return this.core.beginReportBatch({ id, run }, queued);
   }

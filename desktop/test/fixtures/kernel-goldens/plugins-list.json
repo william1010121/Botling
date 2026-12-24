@@ -323,7 +323,7 @@
     {
       "name": "botling.note",
       "title": "Note",
-      "version": "1.19.1",
+      "version": "1.19.2",
       "description": "A Note tab in each bot's header: edit the bot's own markdown note (.bot/note.md) in place; a line renders as markdown (images, KaTeX math, code, lists) once the cursor leaves it; follows the app's light/dark theme. One note can fork into routes (route tabs, a route overview, `<!-- branch / route -->` comments in the same note.md); a + button and the / menu insert headings, to-dos and images. A cell is a whole chunk of Markdown, cut by `<!-- cell -->` lines (a note without them is one cell per route); each cell is framed with a colored bar by type, can be dragged by its grip (into the route a branch shows, out of a branch, between routes, up/down; Cmd+Z undoes it) and has a toolbar to split at the cursor (Ctrl+Shift+-), merge with the next (Ctrl+Shift+M), insert, move (also into and out of branches), delete and change type (Markdown, code, math). Markdown (GFM pipe) tables render as real tables (header, borders, column alignment) and are edited cell by cell in place (Tab / Shift+Tab, Enter adds a row, a hover bar and right-click menu add or delete rows and columns, \"/表格\" inserts one); the file keeps tidy pipe-table text and untouched tables keep their bytes. Whole lines can be selected across lines, cells and tables (mouse drag, Shift+click, Shift+arrows; Cmd+A selects the cell, again the whole shown note); Cmd+C copies the Markdown (no cell, branch or route lines; only the shown routes), and typing or Delete replaces the selection (Cmd+Z undoes it). Each branch remembers its own shown route, nested branches per parent route (switching a branch away and back brings back the deeper routes chosen there), and the app keeps those choices and the cursor / scroll per note across tab switches and restarts (plugin storage, never note.md). A `<show name=\"…\">JSON</show>` (or `<show name=\"…\" command=\"…\"></show>`) on its own line(s), as the chat writes it, is drawn as a live card in a cell of its own (the note keeps the plain text): a card with a Command runs it once allowed (th",
       "enabled": true,
       "failure": null,
@@ -485,7 +485,7 @@
     {
       "name": "botling.tickets",
       "title": "研究工單",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "Project research tickets, worker progress, and offline HTML reports.",
       "enabled": true,
       "failure": null,

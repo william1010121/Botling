@@ -358,13 +358,13 @@ describe("a rules set reaches the workers' own instructions", () => {
     expect(claudeWorkerPolicy(MARKED)).not.toContain("Files touched");
     const h = claudeHarness();
     await h.workers.tool("app_handoff", { instructions: "first" });
-    expect(h.heads[0]!.config.systemPrompt).toBe(composeClaudeWorker({ workingFolder: h.cwd }).text);
+    expect(h.heads[0]!.config.systemPrompt).toBe(composeClaudeWorker({ waits: true, workingFolder: h.cwd }).text);
     (h.workers as unknown as { adapter: { options: { rules?: () => OrchestrationRules | undefined } } }).adapter.options.rules = () => MARKED;
     await h.workers.tool("app_handoff", { instructions: "second" });
-    expect(h.heads[1]!.config.systemPrompt).toBe(composeClaudeWorker({ rules: MARKED, workingFolder: h.cwd }).text);
+    expect(h.heads[1]!.config.systemPrompt).toBe(composeClaudeWorker({ rules: MARKED, waits: true, workingFolder: h.cwd }).text);
     (h.workers as unknown as { adapter: { options: { rules?: () => OrchestrationRules | undefined } } }).adapter.options.rules = () => undefined;
     await h.workers.tool("app_handoff", { instructions: "third" });
-    expect(h.heads[2]!.config.systemPrompt).toBe(composeClaudeWorker({ workingFolder: h.cwd }).text);
+    expect(h.heads[2]!.config.systemPrompt).toBe(composeClaudeWorker({ waits: true, workingFolder: h.cwd }).text);
     await h.workers.close();
   });
 

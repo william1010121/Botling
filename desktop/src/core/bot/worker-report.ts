@@ -1,6 +1,6 @@
 import type { Bot } from "../bot";
 import type { Turn } from "./types";
-import { reportTag, type ReportRef, type WorkerCore } from "../worker-core";
+import { JOINED_NOTES_LIMIT, joinWorkerNotes, reportTag, type ReportRef, type WorkerCore } from "../worker-core";
 
 type ReportHost = Readonly<Pick<Bot, "turns" | "tidying" | "switching" | "swapHold" | "shuttingDown" | "group" | "workers">>;
 
@@ -46,4 +46,30 @@ export function prepareWorkerReport(turn: Turn): boolean {
     dispatch.settle(false, turn.reportRetryDelayMs);
   });
   return true;
+}
+
+/**
+ * `first` is a message whose turn has come. When it is a progress note, the other progress notes in `queue` join its words,
+ * in order, up to `JOINED_NOTES_LIMIT` (the rest stay in line): returned, closed, for the caller to take out of the line.
+ * A note whose reply also goes to another chat (`relayTo`) stays on its own, and notes join only those of the same plugin.
+ */
+export function joinWaitingNotes(queue: readonly Turn[], first: Turn, mark: (turn: Turn) => void): Turn[] {
+  const joinable = (turn: Turn) => turn.workerNote?.kind === "report" && !turn.relayTo && turn.plugin === first.plugin;
+  if (!joinable(first)) return [];
+  const part = (turn: Turn) => ({ words: turn.words, tail: turn.workerNote!.tail });
+  const taken: Turn[] = [];
+  let words = first.words;
+  for (const turn of queue.filter((candidate) => candidate.open && joinable(candidate))) {
+    mark(turn);
+    const more = joinWorkerNotes([first, ...taken, turn].map(part));
+    if (Buffer.byteLength(JSON.stringify(more)) > JOINED_NOTES_LIMIT) break;
+    taken.push(turn);
+    words = more;
+  }
+  if (!taken.length) return [];
+  for (const turn of taken) turn.open = false;
+  first.words = words;
+  // No longer one note: should it wait again (a restart), it goes as it is.
+  first.workerNote = undefined;
+  return taken;
 }

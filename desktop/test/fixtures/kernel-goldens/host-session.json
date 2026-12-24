@@ -14,24 +14,8 @@
             "columns"
           ]
         },
-        "events": [
-          "noteChanged"
-        ]
-      }
-    },
-    {
-      "method": "registered",
-      "params": {
-        "beforeSend": 1,
-        "afterReply": 0,
-        "commands": [
-          "acme-board.open",
-          "acme-board.refresh"
-        ],
-        "exposed": {
-          "acme-board": [
-            "columns"
-          ]
+        "readOnlyExposed": {
+          "acme-board": []
         },
         "events": [
           "noteChanged"
@@ -52,24 +36,8 @@
             "columns"
           ]
         },
-        "events": [
-          "noteChanged"
-        ]
-      }
-    },
-    {
-      "method": "registered",
-      "params": {
-        "beforeSend": 1,
-        "afterReply": 0,
-        "commands": [
-          "acme-board.open",
-          "acme-board.refresh"
-        ],
-        "exposed": {
-          "acme-board": [
-            "columns"
-          ]
+        "readOnlyExposed": {
+          "acme-board": []
         },
         "events": [
           "noteChanged"
@@ -89,6 +57,53 @@
           "acme-board": [
             "columns"
           ]
+        },
+        "readOnlyExposed": {
+          "acme-board": []
+        },
+        "events": [
+          "noteChanged"
+        ]
+      }
+    },
+    {
+      "method": "registered",
+      "params": {
+        "beforeSend": 1,
+        "afterReply": 0,
+        "commands": [
+          "acme-board.open",
+          "acme-board.refresh"
+        ],
+        "exposed": {
+          "acme-board": [
+            "columns"
+          ]
+        },
+        "readOnlyExposed": {
+          "acme-board": []
+        },
+        "events": [
+          "noteChanged"
+        ]
+      }
+    },
+    {
+      "method": "registered",
+      "params": {
+        "beforeSend": 1,
+        "afterReply": 0,
+        "commands": [
+          "acme-board.open",
+          "acme-board.refresh"
+        ],
+        "exposed": {
+          "acme-board": [
+            "columns"
+          ]
+        },
+        "readOnlyExposed": {
+          "acme-board": []
         },
         "events": [
           "noteChanged"
@@ -112,27 +127,9 @@
             "search"
           ]
         },
-        "events": [
-          "noteChanged"
-        ]
-      }
-    },
-    {
-      "method": "registered",
-      "params": {
-        "beforeSend": 2,
-        "afterReply": 1,
-        "commands": [
-          "acme-board.open",
-          "acme-board.refresh"
-        ],
-        "exposed": {
-          "acme-board": [
-            "columns"
-          ],
-          "zed.tools": [
-            "search"
-          ]
+        "readOnlyExposed": {
+          "acme-board": [],
+          "zed.tools": []
         },
         "events": [
           "noteChanged"
@@ -156,6 +153,10 @@
             "search"
           ]
         },
+        "readOnlyExposed": {
+          "acme-board": [],
+          "zed.tools": []
+        },
         "events": [
           "noteChanged"
         ]
@@ -177,6 +178,36 @@
           "zed.tools": [
             "search"
           ]
+        },
+        "readOnlyExposed": {
+          "acme-board": [],
+          "zed.tools": []
+        },
+        "events": [
+          "noteChanged"
+        ]
+      }
+    },
+    {
+      "method": "registered",
+      "params": {
+        "beforeSend": 2,
+        "afterReply": 1,
+        "commands": [
+          "acme-board.open",
+          "acme-board.refresh"
+        ],
+        "exposed": {
+          "acme-board": [
+            "columns"
+          ],
+          "zed.tools": [
+            "search"
+          ]
+        },
+        "readOnlyExposed": {
+          "acme-board": [],
+          "zed.tools": []
         },
         "events": [
           "noteChanged",
@@ -201,6 +232,10 @@
             "search"
           ]
         },
+        "readOnlyExposed": {
+          "acme-board": [],
+          "zed.tools": []
+        },
         "events": [
           "noteChanged",
           "workspace.changed",
@@ -224,6 +259,10 @@
           "zed.tools": [
             "search"
           ]
+        },
+        "readOnlyExposed": {
+          "acme-board": [],
+          "zed.tools": []
         },
         "events": [
           "noteChanged",
@@ -333,6 +372,10 @@
             "search"
           ]
         },
+        "readOnlyExposed": {
+          "acme-board": [],
+          "zed.tools": []
+        },
         "events": [
           "noteChanged",
           "workspace.changed",
@@ -362,19 +405,8 @@
             "search"
           ]
         },
-        "events": []
-      }
-    },
-    {
-      "method": "registered",
-      "params": {
-        "beforeSend": 1,
-        "afterReply": 1,
-        "commands": [],
-        "exposed": {
-          "zed.tools": [
-            "search"
-          ]
+        "readOnlyExposed": {
+          "zed.tools": []
         },
         "events": []
       }
@@ -390,6 +422,9 @@
             "search"
           ]
         },
+        "readOnlyExposed": {
+          "zed.tools": []
+        },
         "events": []
       }
     },
@@ -403,6 +438,26 @@
           "zed.tools": [
             "search"
           ]
+        },
+        "readOnlyExposed": {
+          "zed.tools": []
+        },
+        "events": []
+      }
+    },
+    {
+      "method": "registered",
+      "params": {
+        "beforeSend": 1,
+        "afterReply": 1,
+        "commands": [],
+        "exposed": {
+          "zed.tools": [
+            "search"
+          ]
+        },
+        "readOnlyExposed": {
+          "zed.tools": []
         },
         "events": [
           "workspace.changed"
@@ -420,6 +475,9 @@
             "search"
           ]
         },
+        "readOnlyExposed": {
+          "zed.tools": []
+        },
         "events": [
           "workspace.changed",
           "turnFinished"
@@ -436,6 +494,9 @@
           "zed.tools": [
             "search"
           ]
+        },
+        "readOnlyExposed": {
+          "zed.tools": []
         },
         "events": [
           "workspace.changed",

@@ -55,7 +55,7 @@ describe("the plugin host on the kernel", () => {
     expect(written.find((message) => message.id === 7)?.error?.message).toBe('No command "slow.run".');
     await host.receive({ id: 8, method: "event", params: { name: "chatRead", data: {} } });
     expect(world.has("heard")).toBe(false);
-    expect(registered()).toEqual({ beforeSend: 0, afterReply: 0, commands: [], exposed: {}, events: [] });
+    expect(registered()).toEqual({ beforeSend: 0, afterReply: 0, commands: [], exposed: {}, readOnlyExposed: {}, events: [] });
     // And it loads again normally.
     const again = makeHost({ quick: (ccb) => { ccb.commands.register("quick.run", () => 3); } });
     expect((await again.host.sync([spec("quick")])).loaded).toEqual(["quick"]);

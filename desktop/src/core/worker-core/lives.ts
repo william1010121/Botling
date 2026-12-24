@@ -137,6 +137,14 @@ export class WorkerLives {
     this.save();
   }
 
+  canReport(ref: ReportRef): boolean { return !!this.pendingReport(ref); }
+
+  /** The report a coordinator without checkpoints has not been given yet, as the message that would have carried it. */
+  unreadReport(r: WorkerLedgerRecord): string | undefined {
+    return this.options.port.ack === "none" && !r.owner && r.status !== "running" && r.report.state === "pending"
+      ? reportTag(reportOf(r), "none") : undefined;
+  }
+
   beginReport(id: string, run: number): boolean {
     const r = this.pendingReport({ id, run });
     if (!r) return false;

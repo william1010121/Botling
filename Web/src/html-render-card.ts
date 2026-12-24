@@ -15,6 +15,46 @@ let renderer: { name: string; info: ComponentInfo; read: ReadHtmlRender; data: R
 
 export function setHtmlRenderCard(name: string, info: ComponentInfo, read: ReadHtmlRender, data: ReadHtmlData = async () => null): void {
   renderer = { name, info, read, data };
+  keptDocuments.clear();
+  keptSize = 0;
+}
+
+/**
+ * The documents of the last attached charts, so a chat come back to draws them without a skeleton. An attached render id
+ * never names another document (html_render refuses that); a draft's does, so drafts are not kept. Only the documents:
+ * data files are read each time.
+ */
+export const keptLimit = { documents: 24, characters: 16_000_000 };
+const keptDocuments = new Map<string, string>();
+let keptSize = 0;
+const documentKey = (botId: string, messageId: string, renderId: string) => JSON.stringify([botId, messageId, renderId]);
+
+function forgetDocument(key: string): void {
+  keptSize -= keptDocuments.get(key)?.length ?? 0;
+  keptDocuments.delete(key);
+}
+
+function keepDocument(key: string, html: string): void {
+  forgetDocument(key);
+  if (html.length > keptLimit.characters) return;
+  keptDocuments.set(key, html);
+  keptSize += html.length;
+  while (keptDocuments.size > keptLimit.documents || keptSize > keptLimit.characters) forgetDocument(keptDocuments.keys().next().value!);
+}
+
+/** The kept document of an attached chart, which now is the newest; null when there is none. */
+function keptDocument(botId: string, messageId: string, ref: Ref): string | null {
+  if (ref.draft) return null;
+  const key = documentKey(botId, messageId, ref.id);
+  const html = keptDocuments.get(key);
+  if (html === undefined) return null;
+  keepDocument(key, html);
+  return html;
+}
+
+/** An attached chart's answer, kept; called as it arrives, so the card still gets it in that tick. */
+function keep(botId: string, messageId: string, ref: Ref, html: string | null): void {
+  if (html && !ref.draft) keepDocument(documentKey(botId, messageId, ref.id), html);
 }
 
 /** The waits before a read that failed for a passing reason is made again; after the last, the card says it cannot load. */
@@ -288,7 +328,7 @@ function revise(drawn: Drawn, render: Renderer): void {
     dress(drawn, render);
   };
   // A read that only failed for now leaves what is on screen (`undefined`).
-  patiently<string | null | undefined>(() => render.read(drawn.botId, drawn.messageId, ref.id), wanted, show,
+  patiently<string | null | undefined>(() => render.read(drawn.botId, drawn.messageId, ref.id), wanted, html => { keep(drawn.botId, drawn.messageId, ref, html ?? null); show(html); },
     error => show(error instanceof TransientRead ? undefined : null));
 }
 
@@ -316,16 +356,21 @@ export function htmlRenderCard(botId: string, messageId: string, ref: Ref): HTML
   }
   card.style.minHeight = `${rememberedHeight(`${key}/${render.name}`) || (ref.height ?? placeholderHeight)}px`;
   card.setAttribute("aria-busy", "true");
-  card.append(plotSkeleton());
-  const load = () => {
+  // A kept chart holds its height and draws without a skeleton, still only once it comes near.
+  if (keptDocument(botId, messageId, ref) === null) card.append(plotSkeleton());
+  const load = (): void => {
     const wanted = drawn.ref;
-    const show = (html: string | null) => {
+    const show = (html: string | null): void => {
       if (drawn.ref !== wanted) return load();
       // This copy is the one on screen (the old row was replaced whole): it holds the slot from now on.
       if (slot && card.isConnected) slotted.set(key, drawn);
       showHtml(drawn, render, html);
     };
-    patiently(() => render.read(botId, messageId, wanted.id), () => card.isConnected && drawn.ref === wanted, show, () => show(null));
+    const held = keptDocument(botId, messageId, wanted);
+    // On the page already (`buildNear`, right after a redraw): drawn in that same pass.
+    if (held !== null && card.isConnected) return show(held);
+    patiently(() => held !== null ? Promise.resolve(held) : render.read(botId, messageId, wanted.id), () => card.isConnected && drawn.ref === wanted,
+      html => { keep(botId, messageId, wanted, html); show(html); }, () => show(null));
   };
   if (!whenNear(card, load)) load();
   return card;

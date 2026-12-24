@@ -342,9 +342,11 @@ it.each(["restart", "swap"] as const)("%s journal restores the queued routine to
   };
   recover();
   recover();
+  await vi.waitFor(() => expect(fixture.sends.filter(send => send.messageId === manualLine).map(send => send.engine)).toEqual(["Claude"]));
+  // A restart restores both at once, and yours goes first: the routine follows when your turn ends.
+  if (kind === "restart") after.finishTurn(after.turn!, "done");
   await vi.waitFor(() => expect(fixture.sends.filter(send => send.words.includes(marker)).map(send => send.engine)).toEqual(["Codex"]));
   expect(after.partners.get("codex")?.turn).toMatchObject({ routine: true, routineEngine: "codex" });
-  await vi.waitFor(() => expect(fixture.sends.filter(send => send.messageId === manualLine).map(send => send.engine)).toEqual(["Claude"]));
   expect(after.turn?.routineEngine).toBeUndefined();
 });
 

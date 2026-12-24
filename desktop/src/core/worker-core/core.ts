@@ -141,7 +141,7 @@ export type ChoiceReceipt = WorkerChoice & {
 // host: R13 receiptHost; continued: the report writer used within the hour took the job as its next run (same task_id).
 export interface HandoffResult extends Partial<ChoiceReceipt> { accepted: true; task_id: string; run: number; host?: string; continued?: true }
 export interface MessageArgs { task_id?: unknown; run?: unknown; message?: unknown }
-export interface MessageResult { task_id: string; run: number; status: "steered" | "accepted" }
+export interface MessageResult { task_id: string; run: number; status: "steered" | "accepted"; /** The last run's report, not given before this one started. */ unread_report?: string }
 export interface CheckpointArgs { task_id?: unknown; run?: unknown; outcome?: unknown; evidence?: unknown; dependency_task_id?: unknown }
 export interface CheckpointResult { task_id: string; run: number; outcome: string; evidence: string; dependency_task_id?: string }
 export interface NotifyResult { task_id: string; run: number; kind: WorkerNote["kind"]; delivered: true; to: "owner" }
@@ -748,6 +748,8 @@ export class WorkerCore implements WorkerHost {
     const used = last.status === "running" ? this.now() : last.endedAt ?? last.createdAt;
     if (this.now() - used > REPORT_WRITER_KEEP_MS) return null;
     try { this.requirePriorReport(last); } catch { return null; }
+    // Its next run would replace a report not given yet, and a handoff's receipt carries none.
+    if (this.runs.unreadReport(last)) return null;
     const sent = await this.sendToWorker(last.id, instructions, "coordinator");
     if (!sent.ok) {
       this.options.log(`report writer ${last.id} not continued (${sent.reason}): a new one starts`);
@@ -841,13 +843,18 @@ export class WorkerCore implements WorkerHost {
     const run = r.run;
     const receiving = receivingTurn && this.activeReports.get(r.id) === run
       ? (seen: number) => seen === run && this.activeReports.get(r.id) === run && receivingTurn() : undefined;
+    // A next run replaces the last one's report. One the coordinator has not been given goes back with this receipt
+    // (without checkpoints nothing else holds it: 2026-12-24, three reports dropped this way).
+    const unread = this.runs.unreadReport(r);
+    const receipt = (next: number, how: string): MessageResult => ({ task_id: r.id, run: next, status: how === "steered" ? "steered" : "accepted",
+      ...(unread && next !== run ? { unread_report: unread } : {}) });
     const gated = await this.options.gateMessage?.(r.id, words, receiving);
-    if (gated) return { task_id: r.id, run: gated.run, status: gated.how === "steered" ? "steered" : "accepted" };
+    if (gated) return receipt(gated.run, gated.how);
     if (this.closed) throw new Error("Workers are closed: the app is stopping.");
     this.requirePriorReport(this.owned(r.id, run));
     const sent = await this.sendToWorker(r.id, words, "coordinator");
     if (!sent.ok) throw new Error(sent.reason);
-    return { task_id: r.id, run: sent.run, status: sent.how === "steered" ? "steered" : "accepted" };
+    return receipt(sent.run, sent.how);
   }
 
   private ranModelSources(r: WorkerLedgerRecord): RanModelSources {
@@ -985,6 +992,7 @@ export class WorkerCore implements WorkerHost {
 
   beginReport(id: string, run: number): boolean { return this.runs.beginReport(id, run); }
   beginReportBatch(report: ReportRef, queued?: ReadonlyMap<string, number>): WorkerReport[] { return this.runs.beginReportBatch(report, queued); }
+  canReport(report: ReportRef): boolean { return this.runs.canReport(report); }
   get hasQueuedReport(): boolean { return this.queued.size > 0; }
   releaseQueuedReport({ id, run }: ReportRef): void {
     const record = this.records.get(id);

@@ -175,6 +175,13 @@ it("starts a new writer when the setting's engine changed or the last report is 
   held.adapters.agy.end(c.task_id);
   const d = await held.handoff(writerJob("two"));
   expect(d.task_id).not.toBe(c.task_id);
+  // Without checkpoints a report still waiting would be replaced by that writer's next run: a new writer instead.
+  const unread = setup({ engine: "claude", model: null }, "none", "busy");
+  const f = await unread.handoff(writerJob("one"));
+  unread.adapters.claude.end(f.task_id);
+  const g = await unread.handoff(writerJob("two"));
+  expect(g.task_id).not.toBe(f.task_id);
+  expect(g.continued).toBeUndefined();
 });
 
 it("starts a new writer at once when the model or effort changes; Default and the model it resolves to are one choice", async () => {

@@ -21,8 +21,11 @@
 //      again at the head (an ordinary `appendEntries`, same body) when it lies below the cut and no newer one of it is
 //      above the cut (an update that came in during the scan wins), so it stays the "first kept full state" of its
 //      object. Bots no longer in `bots` are not carried.
-//      Entries are evicted in steps (`batchEntries` per command); a stop or crash between steps leaves a shorter log
-//      that still verifies, and the next run plans again and continues. `compaction.pruned` is written when every
+//      Entries are evicted in steps (at most `batchEntries` entries and `evictBytes` of body per command); a stop or
+//      crash between steps leaves a shorter log that still verifies, and the next run plans again and continues.
+//      The writer runs on botlingd's event loop, so every command blocks every screen while it runs. The scan, carry,
+//      eviction and `incremental_vacuum` commands each size themselves by how long the last one took (COMMIT included),
+//      aiming at `batchMs` (20 ms), and rest `pauseFor` that long before the next. `compaction.pruned` is written when every
 //      stream is done.
 //   2. VACUUM, at the first start after the prune finished (`runStartupVacuum`, at open, before the writer and any
 //      reader exist): `auto_vacuum` is set to INCREMENTAL (it takes effect in the VACUUM) and the file shrinks to its
@@ -128,7 +131,8 @@ const bigEnough = (db: Db, options: CompactionOptions): boolean =>
  * `keepBytes` (but at least `minKeepEntries`). Walks back from the head over contiguous seqs only.
  */
 function keepFrom(db: Db, stream: string, head: number, tail: number, keep: Keep): number {
-  const rows = db.prepare("SELECT seq, length(CAST(body AS BLOB)) AS n FROM entries WHERE stream = ? AND seq > ? ORDER BY seq DESC LIMIT ?")
+  // `octet_length` reads a row's header only: the same bytes as `length(CAST(body AS BLOB))` without loading each body.
+  const rows = db.prepare("SELECT seq, octet_length(body) AS n FROM entries WHERE stream = ? AND seq > ? ORDER BY seq DESC LIMIT ?")
     .all(stream, tail, keep.keepEntries);
   let first = head + 1;
   let bytes = 0;
@@ -149,15 +153,22 @@ type Keep = Required<Pick<CompactionOptions, "keepEntries" | "keepBytes" | "minK
 interface LatestState { bots: Map<string, number>; settings: number | null }
 const emptyState = (): LatestState => ({ bots: new Map(), settings: null });
 
-/** Adds the state entries with seq in [from, to] of `stream` to `into` (later seqs replace earlier ones). */
+/**
+ * Adds the state entries with seq in [from, to] of `stream` to `into` (later seqs replace earlier ones). Throws on a
+ * `bot.updated` stored as a diff: it cannot be read here, so the stream is left as it is.
+ */
 function scanLatestState(db: Db, stream: string, from: number, to: number, into: LatestState): void {
   const rows = db.prepare(
-    "SELECT seq, kind, json_extract(body, '$.bot.id') AS id, json_extract(body, '$.settings') IS NOT NULL AS has FROM entries " +
-    "WHERE stream = ? AND seq >= ? AND seq <= ? AND kind IN ('bot.updated', 'settings.updated') AND base IS NULL AND json_valid(body) ORDER BY seq",
+    "SELECT seq, kind, base IS NOT NULL AS diff, " +
+    "CASE WHEN base IS NULL AND json_valid(body) THEN json_extract(body, '$.bot.id') END AS id, " +
+    "CASE WHEN base IS NULL AND json_valid(body) THEN json_extract(body, '$.settings') IS NOT NULL END AS has " +
+    "FROM entries WHERE stream = ? AND seq >= ? AND seq <= ? AND kind IN ('bot.updated', 'settings.updated') ORDER BY seq",
   ).all(stream, from, to);
   for (const row of rows) {
-    if (row.kind === "bot.updated") { if (row.id != null) into.bots.set(String(row.id), Number(row.seq)); }
-    else if (Number(row.has) === 1) into.settings = Number(row.seq);
+    if (row.kind === "bot.updated") {
+      if (Number(row.diff) === 1) throw new Error(`${stream} holds bot.updated entries stored as diffs: not pruned`);
+      if (row.id != null) into.bots.set(String(row.id), Number(row.seq));
+    } else if (Number(row.has) === 1) into.settings = Number(row.seq);
   }
 }
 
@@ -179,23 +190,30 @@ function currentBotBody(body: Record<string, unknown>): Record<string, unknown> 
   return { ...body, bot: kept };
 }
 
+interface CarryPick { seq: number; kind: string; botId: string | null }
+
+/** The latest state entries found up to the cut, oldest first: what eviction up to the cut would lose. */
+function carryPicks(latest: LatestState): CarryPick[] {
+  const picks: CarryPick[] = [];
+  for (const [botId, seq] of latest.bots) picks.push({ seq, kind: "bot.updated", botId });
+  if (latest.settings !== null) picks.push({ seq: latest.settings, kind: "settings.updated", botId: null });
+  return picks.sort((x, y) => x.seq - y.seq);
+}
+
 /**
- * Writes the latest state entries of `latest` (all at or below `cut`) again at the head of the `srv:` stream, except
- * those a newer entry above `cut` already replaces (an update that came in while the scan ran) and bots that are gone.
- * Returns how many.
+ * Writes up to `count` of `picks` again at the head of the `srv:` stream and takes them off the list, except those a newer
+ * entry above the cut already replaces and bots that are gone. `newer` holds what is above the cut up to `scanned`; what
+ * arrived since is read in this same command, so an update that came in before it wins. Returns how many were written
+ * and the head it read up to.
  */
-function carryLatestState(db: Db, stream: string, cut: number, latest: LatestState): number {
-  const newer = emptyState();
-  scanLatestState(db, stream, cut + 1, Number.MAX_SAFE_INTEGER, newer);
-  const picks: Array<{ seq: number; kind: string }> = [];
-  for (const [id, seq] of latest.bots) {
-    if (seq > cut || newer.bots.has(id)) continue;
-    if (!db.prepare("SELECT 1 FROM bots WHERE botId = ?").get(id)) continue; // a bot that is gone
-    picks.push({ seq, kind: "bot.updated" });
-  }
-  if (latest.settings !== null && latest.settings <= cut && newer.settings === null) picks.push({ seq: latest.settings, kind: "settings.updated" });
+function carryLatestState(db: Db, stream: string, picks: CarryPick[], count: number, newer: LatestState, scanned: number): { carried: number; scanned: number } {
+  const head = readStream(db, stream)!.head;
+  scanLatestState(db, stream, scanned + 1, head, newer);
   const items: AppendItem[] = [];
-  for (const pick of picks.sort((x, y) => x.seq - y.seq)) {
+  while (picks.length && items.length < count) {
+    const pick = picks.shift()!;
+    if (pick.botId === null ? newer.settings !== null : newer.bots.has(pick.botId)) continue;
+    if (pick.botId !== null && !db.prepare("SELECT 1 FROM bots WHERE botId = ?").get(pick.botId)) continue; // a bot that is gone
     const read = readEntries(db, stream, pick.seq, { maxEntries: 1, maxBytes: Number.MAX_SAFE_INTEGER }).entries[0];
     if (read && read.seq === pick.seq && read.kind === pick.kind) {
       const body = read.body as Record<string, unknown>;
@@ -203,7 +221,7 @@ function carryLatestState(db: Db, stream: string, cut: number, latest: LatestSta
     }
   }
   if (items.length) appendEntries(db, stream, items);
-  return items.length;
+  return { carried: items.length, scanned: head };
 }
 
 function vacuum(db: Db, options: CompactionOptions, log: (line: string) => void): VacuumOutcome {
@@ -295,16 +313,22 @@ export interface PruneReport {
 export interface PruneDeps extends CompactionOptions {
   /** Runs a synchronous command inside the writer (`store.submit`): one short transaction. */
   submit<T>(command: (db: Db) => T, label?: WriterLabel): Promise<T>;
-  /** Entries evicted per command (default 200). */
+  /** Entries evicted per command at most (default 200). */
   batchEntries?: number;
-  /** Seqs scanned per command when looking for the latest state of the `srv:` stream (default 200). */
+  /** Body bytes evicted per command at most (default 1 MiB; one larger entry goes alone). */
+  evictBytes?: number;
+  /** Seqs scanned per command at most when looking for the latest state of the `srv:` stream (default 200). */
   scanSpan?: number;
+  /** How long one command should take; the next one's size follows the last one's time (default 20 ms). */
+  batchMs?: number;
+  /** Tests: the milliseconds clock the commands are timed with (default `performance.now`). */
+  clock?: () => number;
   /**
    * A periodic run (startBackgroundPrune): the one-time marker does not stop it (it is written by the first run only), a run
    * that evicted nothing logs nothing, and the pages it freed are given back by small `incremental_vacuum` steps.
    */
   recurring?: boolean;
-  /** Pages one `incremental_vacuum` command gives back (default 1 000). */
+  /** Pages one `incremental_vacuum` command gives back at most (default 1 000). */
   reclaimPages?: number;
   /** Pages a run gives back at most (default 50 000). */
   maxReclaimPages?: number;
@@ -316,12 +340,66 @@ export interface PruneDeps extends CompactionOptions {
   receiptBatchRows?: number;
   /** Max receipt outcome bytes deleted per short writer batch (default RECEIPT_BATCH_BYTES). */
   receiptBatchBytes?: number;
-  /** Between two commands, so the writer's other work goes first (default 25 ms). */
-  pause?: () => Promise<void>;
+  /** Between two commands, so waiting requests and turns go first (default `pauseFor` the last command's time). */
+  pause?: (lastMs?: number) => Promise<void>;
   stopped?: () => boolean;
 }
 
-const pausing = () => new Promise<void>((resolve) => setTimeout(resolve, 25));
+/** The rest after a command that took `ms`: three times as long (the prune holds the loop about a quarter of the time), 50 to 250 ms. */
+export const pauseFor = (ms: number): number => Math.min(250, Math.max(50, ms * 3));
+const pausing = (lastMs = 0) => new Promise<void>((resolve) => setTimeout(resolve, pauseFor(lastMs)));
+
+/**
+ * The size of the next command of one kind, from how long the last one took: at most double, at least a quarter, never
+ * under `least`. The floor is what keeps the prune up with an hour of writes on a busy machine, where every command is
+ * slow whatever its size (a commit, a checkpoint): without it the sizes fall to one and the run takes hours.
+ */
+function batchSizer(initial: number, least: number, most: number, targetMs: number) {
+  const floor = Math.min(least, most);
+  let size = Math.max(floor, Math.min(initial, most));
+  return {
+    get size() { return size; },
+    took(ms: number) {
+      size = Math.max(floor, Math.min(most, Math.round(size * Math.max(0.25, Math.min(2, targetMs / Math.max(ms, 0.1))))));
+    },
+  };
+}
+
+type Sizer = ReturnType<typeof batchSizer>;
+
+/** One run's sizes, shared by its streams (what was learnt on one holds for the next). */
+function sizers(deps: PruneDeps) {
+  const target = deps.batchMs ?? 20;
+  return {
+    scan: batchSizer(10, 5, Math.max(1, deps.scanSpan ?? 200), target),
+    carry: batchSizer(4, 1, 200, target),
+    evict: batchSizer(10, 8, Math.max(1, deps.batchEntries ?? 200), target),
+    vacuum: batchSizer(32, 16, Math.max(1, deps.reclaimPages ?? 1_000), target),
+  };
+}
+
+/** Runs one sized command, adapts its size to the time it took (COMMIT included), and gives that time for the pause. */
+async function sized<T>(deps: PruneDeps, run: PruneDeps["submit"], sizer: Sizer, label: WriterLabel, command: (db: Db, size: number) => T): Promise<{ out: T; ms: number }> {
+  const clock = deps.clock ?? (() => performance.now());
+  let started = 0;
+  const out = await run((db) => { started = clock(); return command(db, sizer.size); }, label);
+  const ms = clock() - started;
+  sizer.took(ms);
+  return { out, ms };
+}
+
+/** How far one eviction goes: up to `limit`, but no more than `maxBytes` of body (at least one entry). */
+function evictUpTo(db: Db, stream: string, tail: number, limit: number, maxBytes: number): number {
+  const rows = db.prepare("SELECT seq, octet_length(body) AS n FROM entries WHERE stream = ? AND seq > ? AND seq <= ? ORDER BY seq").all(stream, tail, limit);
+  let bytes = 0;
+  let to = tail;
+  for (const row of rows) {
+    bytes += Number(row.n);
+    if (to > tail && bytes > maxBytes) return to;
+    to = Number(row.seq);
+  }
+  return limit;
+}
 
 /**
  * The one-time prune, as many short writer commands (see the top of this file for the rule). Resumable: it plans each
@@ -371,10 +449,11 @@ export async function pruneInBackground(deps: PruneDeps): Promise<PruneReport> {
     // A periodic run after the first says something only when it did something.
     const quiet = deps.recurring === true && !gate.first;
     if (!quiet) log(`compaction: pruning old log entries of ${gate.streams.length} streams in the background`);
+    const sizes = sizers(deps);
     for (const stream of gate.streams) {
       if (stopped()) { report.stopped = true; break; }
       try {
-        const done = await pruneStream(deps, run, stream);
+        const done = await pruneStream(deps, run, sizes, stream);
         report.streams.push(done.result);
         if (!quiet && (done.result.evicted || done.result.carried)) log(`compaction: ${stream}: evicted ${done.result.evicted} old entries, kept ${done.result.kept}${done.result.carried ? ` (${done.result.carried} latest state entries written again)` : ""}`);
         if (done.stopped) { report.stopped = true; break; }
@@ -389,7 +468,7 @@ export async function pruneInBackground(deps: PruneDeps): Promise<PruneReport> {
       await run((db) => setMarker(db, PRUNED_KEY, { at: (deps.now ?? Date.now)(), streams: report.streams.length, evicted }));
     }
     let reclaimed = 0;
-    if (deps.recurring && evicted > 0 && !stopped()) reclaimed = await reclaimFreePages(deps, run, stopped);
+    if (deps.recurring && evicted > 0 && !stopped()) reclaimed = await reclaimFreePages(deps, run, sizes.vacuum, stopped);
     await runReceipts();
     if (quiet) {
       if (evicted > 0 || report.failed.length) {
@@ -411,25 +490,24 @@ export async function pruneInBackground(deps: PruneDeps): Promise<PruneReport> {
  * so nothing else waits for long) when the file is `auto_vacuum = INCREMENTAL`; a file that is not keeps them for reuse.
  * Stops at `maxReclaimPages`, at the end of the free pages, or when asked. Returns the pages given back.
  */
-async function reclaimFreePages(deps: PruneDeps, run: PruneDeps["submit"], stopped: () => boolean): Promise<number> {
-  const step = Math.max(1, deps.reclaimPages ?? 1_000);
+async function reclaimFreePages(deps: PruneDeps, run: PruneDeps["submit"], sizer: Sizer, stopped: () => boolean): Promise<number> {
   const budget = Math.max(0, deps.maxReclaimPages ?? 50_000);
   const pause = deps.pause ?? pausing;
   let given = 0;
   try {
     while (given < budget && !stopped()) {
-      const pages = await run((db) => {
+      const { out: pages, ms } = await sized(deps, run, sizer, "prune:vacuum", (db, size) => {
         if (Number(db.pragma("auto_vacuum")) !== 2) return 0;
         const free = Number(db.pragma("freelist_count"));
         if (free <= 0) return 0;
-        const n = Math.min(step, free, budget - given);
+        const n = Math.min(size, free, budget - given);
         // `.all()` runs it to the end: `pragma()` would take one step only.
         db.prepare(`PRAGMA incremental_vacuum(${n})`).all();
         return n;
-      }, "prune:vacuum");
+      });
       if (pages <= 0) break;
       given += pages;
-      await pause();
+      await pause(ms);
     }
   } catch (error) {
     if (!(error instanceof WriterClosedError)) deps.log?.(`compaction: giving free pages back stopped: ${String((error as Error)?.message ?? error)}`);
@@ -437,10 +515,9 @@ async function reclaimFreePages(deps: PruneDeps, run: PruneDeps["submit"], stopp
   return given;
 }
 
-async function pruneStream(deps: PruneDeps, run: PruneDeps["submit"], stream: string): Promise<{ result: StreamPrune; stopped: boolean }> {
+async function pruneStream(deps: PruneDeps, run: PruneDeps["submit"], sizes: ReturnType<typeof sizers>, stream: string): Promise<{ result: StreamPrune; stopped: boolean }> {
   const keep: Keep = { keepEntries: deps.keepEntries ?? 500, keepBytes: deps.keepBytes ?? 8 * MIB, minKeepEntries: deps.minKeepEntries ?? 50 };
-  const batch = Math.max(1, deps.batchEntries ?? 200);
-  const span = Math.max(1, deps.scanSpan ?? 200);
+  const maxBytes = Math.max(1, deps.evictBytes ?? MIB);
   const pause = deps.pause ?? pausing;
   const stopped = () => deps.stopped?.() === true;
   const plan = await run((db) => {
@@ -451,36 +528,54 @@ async function pruneStream(deps: PruneDeps, run: PruneDeps["submit"], stream: st
   const kept = (carried: number) => plan.head - Math.max(plan.cut, plan.tail) + carried;
   if (plan.cut <= plan.tail) return { result: { stream, evicted: 0, kept: kept(0), carried: 0 }, stopped: false };
   let carried = 0;
+  let evicted = 0;
+  const end = (halted: boolean) => {
+    if (evicted) deps.changed?.(stream);
+    return { result: { stream, evicted, kept: kept(carried), carried }, stopped: halted };
+  };
   if (stream.startsWith("srv:")) {
     if (plan.state !== "active") throw new Error(`${stream} is ${plan.state}: its latest state entries cannot be written again`);
-    // The scan below reads whole bodies only. `okey IS NOT NULL` keeps this on the partial index (rows written after v15).
-    const diffs = await run((db) => db.prepare("SELECT 1 FROM entries WHERE stream = ? AND okey IS NOT NULL AND base IS NOT NULL AND kind = 'bot.updated' LIMIT 1").get(stream));
-    if (diffs) throw new Error(`${stream} holds bot.updated entries stored as diffs: not pruned`);
+    // Up to the cut: what eviction would lose. Above it (up to the planned head): what already replaces that.
     const latest = emptyState();
-    for (let from = plan.tail + 1; from <= plan.cut; from += span) {
-      if (stopped()) return { result: { stream, evicted: 0, kept: kept(0), carried: 0 }, stopped: true };
-      await run((db) => scanLatestState(db, stream, from, Math.min(plan.cut, from + span - 1), latest));
-      await pause();
+    const newer = emptyState();
+    let from = plan.tail + 1;
+    for (const [into, upTo] of [[latest, plan.cut], [newer, plan.head]] as const) {
+      while (from <= upTo) {
+        if (stopped()) return end(true);
+        const { out, ms } = await sized(deps, run, sizes.scan, "prune:scan", (db, size) => {
+          const to = Math.min(upTo, from + size - 1);
+          scanLatestState(db, stream, from, to, into);
+          return to;
+        });
+        from = out + 1;
+        await pause(ms);
+      }
     }
-    carried = await run((db) => carryLatestState(db, stream, plan.cut, latest));
-    if (carried) deps.changed?.(stream);
+    const picks = carryPicks(latest);
+    let scanned = plan.head;
+    do {
+      if (stopped()) return end(true);
+      const { out, ms } = await sized(deps, run, sizes.carry, "prune:scan", (db, size) => carryLatestState(db, stream, picks, size, newer, scanned));
+      scanned = out.scanned;
+      carried += out.carried;
+      if (out.carried) deps.changed?.(stream);
+      if (picks.length) await pause(ms);
+    } while (picks.length);
   }
-  let evicted = 0;
   for (;;) {
-    if (stopped()) { if (evicted) deps.changed?.(stream); return { result: { stream, evicted, kept: kept(carried), carried }, stopped: true }; }
-    const step = await run((db) => {
+    if (stopped()) return end(true);
+    const { out: step, ms } = await sized(deps, run, sizes.evict, "prune:evict", (db, size) => {
       const row = readStream(db, stream);
       if (!row) throw new Error(`stream ${stream} vanished`);
       if (row.tail >= plan.cut) return { count: 0, done: true };
-      const to = Math.min(plan.cut, row.tail + batch);
+      const to = evictUpTo(db, stream, row.tail, Math.min(plan.cut, row.tail + size), maxBytes);
       return { count: evictEntries(db, stream, to), done: to >= plan.cut };
-    }, "prune:evict");
+    });
     evicted += step.count;
     if (step.done) break;
-    await pause();
+    await pause(ms);
   }
-  if (evicted) deps.changed?.(stream);
-  return { result: { stream, evicted, kept: kept(carried), carried }, stopped: false };
+  return end(false);
 }
 
 export interface BackgroundPrune { stop(): Promise<void> }

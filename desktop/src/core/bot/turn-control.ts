@@ -9,7 +9,7 @@
 // delegate for every name moved here that something outside this class reaches, and an accessor for every field.
 // Not moved (still in `Bot`): `redrawQueued` (the decisions card). `begin` is `launch` here (M7-S60) and stays in `Bot` as its delegate,
 // because a test patches `begin` on the instance and `routeTurn` must reach that patch.
-import { prepareWorkerReport } from "./worker-report";
+import { joinWaitingNotes, prepareWorkerReport } from "./worker-report";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ContractError, type Event, type ResultOf } from "../../contract";
@@ -20,6 +20,7 @@ import { archiveLine, reportNote } from "../briefing";
 import { fromPromise } from "../effect/from-promise";
 import { runPromise } from "../effect/runtime";
 import { isActive, type Engine } from "../heads";
+import { NOTE_OVERTAKEN } from "../prompt-arch/notes";
 import { PAUSE_NOTE, RESUME_NOTE } from "../prompts";
 import { parseReply } from "../reply";
 import type { SubagentRecord } from "../subagents";
@@ -111,6 +112,8 @@ export class TurnControl {
    * A "started" for a line then means claude read it into that turn (3353d2d9), never a turn of its own.
    */
   claudeMidTurn = new WeakSet<AgentHead>();
+  /** A turn that carries workers' reports began since one of the app's waiting messages last left the line (`reportGoesFirst`). */
+  private reportWentLast = false;
   /** Your lines offered into an Antigravity turn (`offerInsert`), by id: in the queue ("Queued") until it reads them. */
   inserting = new Map<string, Turn>();
   /** Our turn that claude has not begun yet, set aside while it answers the other head's words first. */
@@ -126,8 +129,20 @@ export class TurnControl {
   enqueue(turn: Turn) { this.queue.push(turn); }
   /** A message that waits for this head's own work before a model/effort restart goes first in line (`holdForSettings`). */
   enqueueFirst(turn: Turn) { this.queue.unshift(turn); }
-  /** The message first in line leaves it, if any. */
-  dequeue(): Turn | undefined { return this.queue.shift(); }
+  /**
+   * Who is next: your waiting messages, in the order you wrote them, before any of the app's; among the app's, workers'
+   * questions (in their order) before the rest; else the first in line.
+   */
+  private get nextInLine(): Turn | undefined {
+    return this.queue.find((turn) => turn.open && turn.origin === "user")
+      ?? this.queue.find((turn) => turn.open && turn.workerNote?.kind === "question")
+      ?? this.queue.find((turn) => turn.open);
+  }
+  /** The message whose turn it is leaves the line, if any. */
+  dequeue(): Turn | undefined {
+    const next = this.nextInLine;
+    return next ? this.queue.splice(this.queue.indexOf(next), 1)[0] : this.queue.shift();
+  }
   /** The message at `at` leaves the line (read into the turn under way, or taken back). */
   dequeueAt(at: number) { this.queue.splice(at, 1); }
   /** Every waiting message leaves the line (quitting): the caller ends them. */
@@ -188,6 +203,21 @@ export class TurnControl {
   /** No turn is under way. */
   close() { this.turn = null; }
 
+  /** A head whose workers report in a turn it starts itself (Codex, Antigravity) began one. */
+  reportBegan() { this.reportWentLast = true; }
+
+  /**
+   * A finished worker's report goes before the app's own waiting messages (workers' notes, routines, checks). Those come
+   * faster than a busy head answers them, so a report that waited for an empty line waited for hours (2026-12-24: 36
+   * reports, up to 116 minutes, their slots left empty). Your own messages still go first (`nextInLine`), and after a
+   * report turn one of the app's waiting messages goes before the next report, so neither side starves.
+   */
+  get reportGoesFirst(): boolean {
+    if (this.reportWentLast || this.paused || this.swapHold || this.switching || this.switchReady) return false;
+    const next = this.nextInLine;
+    return !!next && next.origin !== "user";
+  }
+
   // ---- Moved from `Bot` ----
   /** Makes `turn` the one under way and sends it (waking the bot if it sleeps): the body of `Bot.begin`, which stays there as its delegate. */
   launch(turn: Turn, head?: AgentHead) {
@@ -211,6 +241,7 @@ export class TurnControl {
       this.settle(turn, "stopped");
       return;
     }
+    if (turn.report) this.reportBegan();
     this.start(turn);
     if (!turn.tabRequestId) this.delivered(turn);
     this.redrawQueued(turn);
@@ -526,6 +557,14 @@ export class TurnControl {
     this.unbegun = null;
   }
 
+  /** A worker's note that its final report has overtaken says so: its question is no longer open. */
+  private markOvertakenNote(turn: Turn) {
+    const note = turn.origin === "app" ? /^<app_worker_note task_id="([^"]+)" run="(\d+)"/.exec(turn.words) : null;
+    if (!note) return;
+    const record = this.host.workers.claudeWorkerHost?.core.get(note[1]!);
+    if (record && record.run === Number(note[2]) && record.status !== "running" && record.report.state === "acknowledged") turn.words = `${NOTE_OVERTAKEN}\n\n${turn.words}`;
+  }
+
   /** The next waiting message, if any; else the idle clock starts. */
   next(): void {
     if (this.host.settings.retiringHead) void this.host.settings.retryHandoff();
@@ -555,7 +594,17 @@ export class TurnControl {
         void this.handOver();
         return;
       }
+      if (this.reportGoesFirst) {
+        // Antigravity's head starts the report turn itself, once the turn that just ended has let go of it.
+        if (head?.running && head.reportsWaiting?.()) return;
+        this.host.workers.claudeWorkerHost?.redeliver();
+        if (this.turn) return;
+        // The report's turn waits for a model or effort restart: it is first in line, held like a message.
+        if (this.settingsHold) continue;
+      }
       const waiting = this.dequeue();
+      // Your own message is no turn of the app's: it leaves the reports and the app's messages taking turns as they were.
+      if (waiting && waiting.origin !== "user") this.reportWentLast = false;
       if (!waiting) {
         this.host.workers.claudeWorkerHost?.redeliver();
         this.scheduleIdle();
@@ -563,6 +612,13 @@ export class TurnControl {
       }
       this.withdrawInsert(waiting);
       if (!waiting.open) continue;
+      this.markOvertakenNote(waiting);
+      // Every other progress note in line goes with it; each leaves the line and ends as this turn does.
+      for (const note of joinWaitingNotes(this.queue, waiting, (turn) => this.markOvertakenNote(turn))) {
+        this.dequeueAt(this.queue.indexOf(note));
+        this.delivered(note);
+        void waiting.done.then((status) => { this.recordFinished(note.id, status); note.resolve(status); });
+      }
       this.begin(waiting);
       return;
     }

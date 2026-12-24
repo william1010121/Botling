@@ -474,9 +474,8 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "openSubagent": {
           if (!chat || typeof action.id !== "string") return;
           const botId = chat.botId;
-          void client.request({ type: "subagent.view", botId, subagentId: action.id })
-            .then((result) => { if (store.getView().chat?.botId === botId) store.watch(result.subagent); })
-            .catch(onError);
+          const subagentId = action.id;
+          void store.openWorker(botId, subagentId, () => client.request({ type: "subagent.view", botId, subagentId })).catch(onError);
           return;
         }
         // Components and pins: each becomes a contract command the core checks again (the card, its

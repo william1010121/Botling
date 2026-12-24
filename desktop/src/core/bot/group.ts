@@ -22,7 +22,7 @@ import { ticketsOf } from "./tickets";
 import type { TicketDeliveryStatus } from "../../contract/research-tickets";
 
 type DeliveryOptions = Partial<Pick<Turn,
-  "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery" | "report" | "chart" | "ticket" | "tabRequestId" | "prepareReport" | "relayTo"
+  "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery" | "report" | "workerNote" | "chart" | "ticket" | "tabRequestId" | "prepareReport" | "relayTo"
 >> & { ids?: PresetTurnIds };
 
 interface SendOptions {
@@ -275,6 +275,7 @@ export class BotGroup {
     if (extra.ticket) turn.ticket = extra.ticket;
     if (extra.prepareReport) turn.prepareReport = extra.prepareReport;
     if (extra.report) turn.report = true;
+    if (extra.workerNote) turn.workerNote = extra.workerNote;
     if (extra.relayTo) turn.relayTo = extra.relayTo;
     if (extra.routine) { turn.routine = true; turn.routineEngine = head; }
     if (extra.released) turn.released = true;

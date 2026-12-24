@@ -2,6 +2,7 @@
 // `RuntimeStage`, `SessionStage`) and takes the stages before it as its parameter, so the types say which phase may read
 // which field. `StartContext` is the intersection of all of them. `Later` holds the few values a closure made in an early
 // phase reads once a later phase has made it: each slot throws `LateSlotUnsetError` when read before it is set.
+import type { AfterListen } from "./botlingd-after-listen";
 import type { Core } from "../core/server";
 import type { DataDirLock } from "../core/store/data-dir-lock";
 import type { WelcomeServer } from "../protocol/messages";
@@ -81,6 +82,8 @@ export interface StoreStage<D = StartDaemon> {
    * `peerToken()` read the files again on every call (each hello and peer request).
    */
   satellite: Satellite | null;
+  /** Start-up work held until the window has its first view (botlingd-after-listen.ts). */
+  afterListen: AfterListen;
 }
 
 /** `openIdentity`: the server id and the fixed bot ids. */
