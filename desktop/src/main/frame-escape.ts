@@ -7,8 +7,58 @@ export function forwardFrameEscape(contents: WebContents): void {
     if (input.type !== "keyDown" || input.key !== "Escape") return;
     // The report itself is a srcdoc frame inside the report page's frame.
     let frame = contents.focusedFrame;
-    while (frame && !frame.url.startsWith("botling-card://")) frame = frame.parent;
+    // Or the chat page embedded in the floating report to show a step's replies.
+    while (frame && !frame.url.startsWith("botling-card://") && !(frame.parent && frame.url.startsWith("botling-chat://"))) frame = frame.parent;
     if (!frame) return;
     void contents.executeJavaScript(`window.dispatchEvent(new Event("botling:frame-escape"))`).catch(() => {});
   });
+}
+
+/**
+ * The same silence for a report's height. Its frame runs no script at all (sandbox=""), so nothing is run in it: main reads
+ * the laid-out box of its document over the debugging protocol, detaches again, and tells the app page, so the floating
+ * small report is only as tall as its content. No height (DevTools holds the debugger, say): the window takes the full one.
+ */
+export function forwardReportHeight(contents: WebContents): void {
+  let turn = Promise.resolve();
+  contents.on("did-frame-finish-load", () => {
+    for (const frame of contents.mainFrame.framesInSubtree) {
+      const page = frame.parent?.url;
+      if (frame.url !== "about:srcdoc" || !page?.startsWith("botling-card://page/")) continue;
+      turn = turn.then(() => readHeight(contents, page)).then(height => {
+        if (height === null) return;
+        const detail = JSON.stringify({ page, height });
+        return contents.executeJavaScript(`window.dispatchEvent(new CustomEvent("botling:report-height",{detail:${detail}}))`);
+      }).catch(() => {});
+    }
+  });
+}
+
+interface DomNode { nodeId: number; nodeName: string; children?: DomNode[]; contentDocument?: DomNode }
+
+/** The height of the document framed inside the report page `url`, or null when it cannot be read. */
+async function readHeight(contents: WebContents, url: string): Promise<number | null> {
+  const protocol = contents.debugger;
+  if (protocol.isAttached()) return null;
+  protocol.attach("1.3");
+  try {
+    const { targetInfos } = await protocol.sendCommand("Target.getTargets") as { targetInfos: { targetId: string; type: string; url: string }[] };
+    const target = targetInfos.find(info => info.type === "iframe" && info.url === url);
+    if (!target) return null;
+    const { sessionId } = await protocol.sendCommand("Target.attachToTarget", { targetId: target.targetId, flatten: true }) as { sessionId: string };
+    const { root } = await protocol.sendCommand("DOM.getDocument", { depth: -1, pierce: true }, sessionId) as { root: DomNode };
+    const inner = (node: DomNode, framed: boolean): DomNode | undefined => {
+      if (framed && node.nodeName === "HTML") return node;
+      if (node.contentDocument) return inner(node.contentDocument, true);
+      for (const child of node.children ?? []) { const found = inner(child, framed); if (found) return found; }
+      return undefined;
+    };
+    const html = inner(root, false);
+    if (!html) return null;
+    const { model } = await protocol.sendCommand("DOM.getBoxModel", { nodeId: html.nodeId }, sessionId) as { model: { height: number } };
+    // One more pixel: the box comes rounded, and a fraction short shows a scrollbar.
+    return Math.ceil(model.height) + 1;
+  } finally {
+    protocol.detach();
+  }
 }

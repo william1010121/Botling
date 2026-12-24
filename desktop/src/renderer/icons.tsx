@@ -37,6 +37,7 @@ const paths: Record<string, string> = {
   tray: "M2.5 9.5l1.6-5.2a1 1 0 0 1 1-.8h5.8a1 1 0 0 1 1 .8l1.6 5.2v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1zM2.5 9.5h3.2l.8 1.5h3l.8-1.5h3.2",
   more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
   doc: "M4.5 2h4.5l2.5 2.5V14h-7zM9 2v2.5h2.5",
+  chats: "M2.5 2.5h8v6h-4l-2 2v-2h-2zM12 6h1.5v6h-1.5v2l-2-2H7",
   expand: "M9.5 3H13v3.5M13 3L9 7M6.5 13H3V9.5M3 13l4-4",
   folder: "M2.5 5a1 1 0 0 1 1-1h2.8l1.4 1.5h4.8a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z",
   // Copy: the chat page's own glyph (Web/src/markdown-cards.ts, two overlapping sheets) in this 16-unit box.

@@ -9,15 +9,16 @@ import { setComposerHost } from "../../../Web/src/composer-host";
 import { setLanguage } from "../../../Web/src/i18n";
 import { TicketPanel } from "../../../Web/src/tickets";
 import type { ChatState } from "../../../Web/src/types";
-import { PROTOCOL_VERSION, RequestEnvelope, type BotView, type ResultOf } from "../../src/contract";
+import { PROTOCOL_VERSION, RequestEnvelope, type BotView, type MessageView, type ResultOf } from "../../src/contract";
 import { EDITOR_CHANNEL, editorMessageAllowed } from "../../src/editor-host-wire";
-import { forwardFrameEscape } from "../../src/main/frame-escape";
+import { forwardFrameEscape, forwardReportHeight } from "../../src/main/frame-escape";
 import { editorBridge } from "../../src/preload/editor-bridge";
 import { ChatFrame } from "../../src/renderer/chat-frame/ChatFrame";
 import type { FrameMessage, ShellMessage } from "../../src/renderer/chat-frame/protocol";
 import { Client } from "../../src/renderer/client";
 import { WorkspaceStore } from "../../src/renderer/store";
-import { FRAME_ESCAPE } from "../../src/renderer/TicketReport";
+import { repeatsOpening, stepMessages } from "../../src/renderer/ticket-report";
+import { FRAME_ESCAPE, REPORT_HEIGHT } from "../../src/renderer/TicketReport";
 
 vi.mock("../../src/renderer/ComposerBar", async (original) => ({
   ...await original<typeof import("../../src/renderer/ComposerBar")>(), composerBarMessage: vi.fn(),
@@ -42,6 +43,10 @@ const tickets = {
 };
 const bot = { id: "project", name: "Project", role: "manager", avatar: "square", folder: "/work", phase: "awake", working: false,
   approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [], tickets } as unknown as BotView;
+const line = (id: string, role: "user" | "bot", text: string): MessageView => ({ id, role, text, time: "2026-12-20T08:00:00.000Z" });
+// The chat holds only its newest lines: r1 and r2 are read from history.
+const older = [line("u1", "user", "How did B-1 go?"), line("r1", "bot", "Direction is off."), line("r2", "bot", "Second look.")];
+const held = [line("u3", "user", "Weights?"), line("r3", "bot", "| fold | score |\n|---|---|\n| 1 | 70 |")];
 const page = (url: string) => `botling-card://page/${url.split("/").at(-2)}`;
 
 let cleanup: (() => Promise<void>) | null = null;
@@ -55,7 +60,7 @@ afterEach(async () => {
 });
 
 /** The chat host over the native surface, as the app window runs it. */
-async function mount() {
+async function mount(failure?: string) {
   const down: ShellMessage[] = [];
   const listeners = new Map<string, (event: unknown, value: unknown) => void>();
   const stamp = { surfaceId: "surface", documentGeneration: "document" };
@@ -68,21 +73,28 @@ async function mount() {
   const store = new WorkspaceStore(async (): Promise<ResultOf<"chat.snapshot">> => ({
     epoch: "test", seq: 0, bots: [bot], imported: null, components: {},
     plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
-    chat: { botId: bot.id, messages: [], running: null, live: [], runs: [], heads: null },
+    chat: { botId: bot.id, messages: held, history: { hasMore: true, older: older.length }, running: null, live: [], runs: [], heads: null },
   }));
   await store.select(bot.id);
   let respond: (message: unknown) => void = () => {};
   const opened: { url: string; reveal?: boolean }[] = [];
+  const history: { before: string; until: string | undefined }[] = [];
   const client = new Client({ protocol: PROTOCOL_VERSION, subscribe(fn) { respond = fn; return () => {}; },
     post(envelope) {
       const { id, cmd } = RequestEnvelope.parse(envelope);
       let result: unknown = { specs: [] };
+      if (cmd.type === "chat.history") {
+        history.push({ before: cmd.before, until: cmd.until });
+        result = { messages: older, hasMore: false, older: 0 };
+      }
       if (cmd.type === "link.open") {
         expect(cmd).toMatchObject({ report: true, source: "user", botId: bot.id });
         opened.push({ url: cmd.url, ...(cmd.reveal ? { reveal: true } : {}) });
         result = cmd.reveal ? { opened: true } : { opened: true, previewURL: page(cmd.url) };
       }
-      queueMicrotask(() => respond({ v: PROTOCOL_VERSION, id, ok: true, result }));
+      queueMicrotask(() => respond(failure && cmd.type === "link.open"
+        ? { v: PROTOCOL_VERSION, id, ok: false, error: { code: "internal", message: failure } }
+        : { v: PROTOCOL_VERSION, id, ok: true, result }));
     } });
   const host = document.createElement("div");
   document.body.append(host);
@@ -94,7 +106,20 @@ async function mount() {
   const send = (data: unknown) => act(async () => { listeners.get(EDITOR_CHANNEL.shell)!({}, { stamp, message: data as FrameMessage }); await flush(); });
   const dialog = () => document.querySelector<HTMLDialogElement>("dialog.ticket-report");
   return {
-    down, opened, dialog,
+    down, opened, history, dialog,
+    /** The chat page embedded for a step's replies: what it was sent once it said it was up, and a way to speak as it. */
+    async excerpt() {
+      const inner = dialog()!.querySelector<HTMLIFrameElement>("iframe.passive-parent-chat")!;
+      const sent: ShellMessage[] = [];
+      vi.spyOn(inner.contentWindow!, "postMessage").mockImplementation(((message: ShellMessage) => { sent.push(message); }) as Window["postMessage"]);
+      const say = (data: unknown) => act(async () => {
+        window.dispatchEvent(new MessageEvent("message", { data, source: inner.contentWindow, origin: "botling-chat://chat" }));
+        await flush();
+      });
+      await say({ botling: "action", action: { type: "ready" } });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+      return { sent, say, state: () => sent.findLast(message => message.botling === "state")?.state };
+    },
     open: (step: string, linkSource = "user") => send({ botling: "action", linkSource, action: { type: "openTicketStep", ticket: "T-02", step } }),
     button: (label: string) => dialog()!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`),
     press: (element: Element) => act(async () => { element.dispatchEvent(new MouseEvent("click", { bubbles: true })); await flush(); }),
@@ -147,19 +172,48 @@ describe("the floating small report", () => {
     expect(view.dialog()!.textContent).toContain("Confidence weights");
   });
 
-  it("shows a step without a report as its conclusion and goes to its messages", async () => {
+  it("shows a step without a report as its conclusion and its replies, drawn by the chat page, older ones read", async () => {
     const view = await mount();
     await view.open("T-04");
-    expect(view.frame()).toBeNull();
     expect(view.button("Open full size")).toBeNull();
     expect(view.dialog()!.textContent).toContain("Worse on all five.");
     expect(view.opened).toEqual([]);
+    expect(view.history).toEqual([]);
+    const chat = await view.excerpt();
+    expect(chat.state()!.excerpt).toBe(true);
+    expect(chat.state()!.messages.map(message => message.id)).toEqual(["u3", "r3"]);
+    expect(chat.state()!.messages[0]!.stamp).toBeNull();
+    expect(chat.state()!.messages[1]!.stamp).toBeTruthy();
+    await chat.say({ botling: "action", action: { type: "excerptHeight", height: 212 } });
+    expect(view.dialog()!.querySelector<HTMLElement>(".ticket-report-replies")!.style.height).toBe("212px");
     vi.useFakeTimers();
-    await view.press([...view.dialog()!.querySelectorAll("button")].find(button => button.textContent?.includes("Go to the reply"))!);
+    await chat.say({ botling: "action", action: { type: "excerptJump", messageID: "r3" } });
     await act(async () => { vi.runAllTimers(); });
     vi.useRealTimers();
     expect(view.dialog()).toBeNull();
-    expect(view.down.at(-1)).toEqual({ botling: "jumpTo", botID: bot.id, messageID: "r3" });
+    expect(view.down.filter(message => message.botling === "jumpTo").at(-1)).toEqual({ botling: "jumpTo", botID: bot.id, messageID: "r3" });
+  });
+
+  it("switches a step with a report to its replies and back, reading what the chat does not hold", async () => {
+    const view = await mount();
+    await view.open("T-03");
+    await view.press(view.button("Show the messages")!);
+    expect(view.history).toEqual([{ before: "u3", until: "r1" }]);
+    const chat = await view.excerpt();
+    expect(chat.state()!.messages.map(message => message.id)).toEqual(["u1", "r1", "r2"]);
+    // The conclusion is only how the first reply begins: said once.
+    expect(view.dialog()!.querySelector(".ticket-report-text.lead")).toBeNull();
+    await view.press(view.button("Show the report")!);
+    expect(view.frame()!.getAttribute("src")).toBe(page("file:///p/T-03/report.md"));
+  });
+
+  it("keeps what it can read when a reply is gone or history fails", async () => {
+    const gone = await stepMessages(["r1", "x"], held, true, async () => ({ messages: older, hasMore: false, older: 0, found: true }));
+    expect([gone.messages.map(message => message.id), gone.missing]).toEqual([["u1", "r1"], 1]);
+    const failed = await stepMessages(["r1", "r3"], held, true, async () => { throw new Error("not connected"); });
+    expect([failed.messages.map(message => message.id), failed.missing, failed.failed]).toEqual([["u3", "r3"], 1, "not connected"]);
+    expect(repeatsOpening("**Direction** is off…", "Direction is off. More follows.")).toBe(true);
+    expect(repeatsOpening("Worse on all five.", "| fold | score |")).toBe(false);
   });
 
   it("brings the step into the chat: the window closes and the chat page is asked to add the words", async () => {
@@ -173,6 +227,42 @@ describe("the floating small report", () => {
     const ask = view.down.find(message => message.botling === "ticketAsk")!;
     expect(ask).toEqual({ botling: "ticketAsk", botID: bot.id, ticket: "T-02", words: "〔T-02 Method B › T-04 Confidence weights〕" });
     expect(editorMessageAllowed("down", ask)).toBe(true);
+  });
+
+  it("is as tall as the report's page says, and keeps that height while the next one loads", async () => {
+    const view = await mount();
+    const body = () => view.dialog()!.querySelector<HTMLElement>(".ticket-report-body")!;
+    const measured = (url: string, height: number) => act(async () => {
+      window.dispatchEvent(new CustomEvent(REPORT_HEIGHT, { detail: { page: page(url), height } }));
+    });
+    await view.open("T-03");
+    expect(body().classList.contains("waiting")).toBe(true);
+    await measured("file:///p/T-02/report.md", 900);
+    expect(body().classList.contains("waiting")).toBe(true);
+    await measured("file:///p/T-03/report.md", 210);
+    expect([body().style.height, body().classList.contains("waiting")]).toEqual(["210px", false]);
+    Object.defineProperty(body(), "offsetHeight", { configurable: true, value: 210 });
+    await view.press(view.button("Next step")!);
+    expect(body().style.height).toBe("");
+    await view.press(view.button("Next step")!);
+    expect([body().style.height, body().classList.contains("waiting")]).toEqual(["210px", true]);
+  });
+
+  it("takes the full height when no height comes", async () => {
+    const view = await mount();
+    await view.open("T-03");
+    vi.useFakeTimers();
+    await act(async () => { view.frame()!.dispatchEvent(new Event("load")); });
+    await act(async () => { vi.runAllTimers(); });
+    vi.useRealTimers();
+    expect(view.dialog()!.querySelector<HTMLElement>(".ticket-report-body")!.style.height).toBe("100vh");
+  });
+
+  it("shows why a report could not be loaded", async () => {
+    const view = await mount("report.md is gone");
+    await view.open("T-03");
+    expect(view.frame()).toBeNull();
+    expect(view.dialog()!.querySelector('[role="status"]')!.textContent).toContain("report.md is gone");
   });
 
   it("keeps full size and reveal in Finder within reach", async () => {
@@ -235,4 +325,28 @@ it("sends Escape on from a report's frame only", () => {
   contents.focusedFrame = { url: "app://botling/index.html", parent: null };
   listener({}, { type: "keyDown", key: "Escape" });
   expect(contents.executeJavaScript).toHaveBeenCalledTimes(1);
+});
+
+it("reads how tall a report's document is without running anything in it, and tells the app page", async () => {
+  let listener = () => {};
+  const inner = { url: "about:srcdoc", parent: { url: "botling-card://page/x" } };
+  const other = { url: "about:srcdoc", parent: { url: "app://botling/index.html" } };
+  const document = { nodeId: 1, nodeName: "#document", children: [{ nodeId: 2, nodeName: "HTML", children: [
+    { nodeId: 3, nodeName: "IFRAME", contentDocument: { nodeId: 4, nodeName: "#document", children: [{ nodeId: 5, nodeName: "HTML" }] } }] }] };
+  const answers: Record<string, unknown> = {
+    "Target.getTargets": { targetInfos: [{ targetId: "t", type: "iframe", url: "botling-card://page/x" }] },
+    "Target.attachToTarget": { sessionId: "s" }, "DOM.getDocument": { root: document }, "DOM.getBoxModel": { model: { height: 209.4 } },
+  };
+  let attached = false;
+  const sendCommand = vi.fn(async (method: string, _params?: unknown) => answers[method]);
+  const contents = { mainFrame: { framesInSubtree: [other, inner] }, executeJavaScript: vi.fn(async (_code: string) => {}),
+    debugger: { isAttached: () => attached, attach: () => { attached = true; }, detach: () => { attached = false; }, sendCommand },
+    on: (_name: string, fn: typeof listener) => { listener = fn; } };
+  forwardReportHeight(contents as unknown as Parameters<typeof forwardReportHeight>[0]);
+  listener();
+  for (let i = 0; i < 30; i += 1) await Promise.resolve();
+  expect(sendCommand.mock.calls.find(call => call[0] === "DOM.getBoxModel")![1]).toEqual({ nodeId: 5 });
+  expect(attached).toBe(false);
+  expect(contents.executeJavaScript).toHaveBeenCalledTimes(1);
+  expect(contents.executeJavaScript.mock.calls[0]![0]).toContain(`${REPORT_HEIGHT}",{detail:{"page":"botling-card://page/x","height":211}}`);
 });
