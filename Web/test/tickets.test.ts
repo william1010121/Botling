@@ -137,8 +137,8 @@ describe("the pane", () => {
     new TicketPanel(box).update(state({ tickets: { items: [merged], target: null, picked: false } }), list());
     press(".ticket-main");
     expect(document.querySelector(".ticket-text")!.textContent).toBe("Follow the system.");
-    for (const button of document.querySelectorAll<HTMLButtonElement>("[data-url]")) button.click();
-    expect(post.mock.calls.map(call => (call[0] as { url?: string }).url)).toEqual([merged.report, merged.parts[0]!.report]);
+    for (const button of document.querySelectorAll<HTMLButtonElement>('[aria-label="打開報告"]')) button.click();
+    expect(post.mock.calls.map(call => call[0])).toEqual([{ type: "openTicketStep", ticket: "T-05", step: "T-05" }, { type: "openTicketStep", ticket: "T-05", step: "T-02" }]);
     press('[aria-label="接著問"]');
     expect(configureModels).toHaveBeenCalledWith("B", { ticketTarget: "T-05" });
     press('[aria-label="返回"]');
