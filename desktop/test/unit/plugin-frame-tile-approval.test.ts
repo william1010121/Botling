@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir, until } from "../helpers";
+import { setReactActEnvironment } from "../helpers/typed-fakes";
 import { CoreHarness } from "../core-harness";
 import { writeLibrary } from "../fixtures/components";
 import { Command, PROTOCOL_VERSION, RENDERER_COMMANDS, type BotView, type ComponentInfoView } from "../../src/contract";
@@ -82,13 +83,13 @@ describe("a plugin's frame asks the app page for a tile and an approval", () => 
     document.body.append(host);
     root = createRoot(host);
     broker = new FrameBroker(window, { name: "test panel broker" });
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    setReactActEnvironment(true);
   });
   afterEach(async () => {
     await act(async () => root.unmount());
     broker.dispose();
     document.body.innerHTML = "";
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false;
+    setReactActEnvironment(false);
   });
 
   /** The app page: its own sheet, and the plugin's frame registered for `plugin`. */

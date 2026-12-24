@@ -48,7 +48,8 @@ function userDrag(url:unknown):boolean {
         if (nativeChat && value?.type === "draft") keepDraft(keptDraftStore(), (value as { botID?: unknown }).botID as string, value as { text?: unknown; cursor?: unknown } as { text: unknown; cursor: unknown });
         const event=window.event;
         const component=event instanceof MessageEvent?[...document.querySelectorAll<HTMLIFrameElement>('iframe.component-frame')].find(frame=>frame.contentWindow===event.source):null;
-        const linkSource = (value?.type === "openURL" || value?.type === "openReport") && userLink(value.url) || value?.type === "revealFile" && reportReveal(value.url) || value?.type === "openTicketStep" && (userClick() || cardStep(component, (value as { ticket?: unknown }).ticket)) ? "user" : "component";
+        const linkSource = (value?.type === "openURL" || value?.type === "openReport") && userLink(value.url) || value?.type === "revealFile" && reportReveal(value.url)
+          || value?.type === "openTicketStep" && (userClick() || cardStep(component, (value as { ticket?: unknown }).ticket)) ? "user" : "component";
         // A web link clicked with ⌘ opens in the default browser; a plain click in the app's browser pane.
         const linkExternal = linkSource === "user" && event instanceof MouseEvent && clickOpensOutside(event, /Mac/i.test(navigator.platform) ? "darwin" : "other");
         const linkPinId=component?(component as HTMLIFrameElement & {ccbPin?:string}).ccbPin:undefined;

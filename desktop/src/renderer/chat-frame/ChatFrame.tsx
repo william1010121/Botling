@@ -22,7 +22,7 @@ import { Command, type ApprovalAskView, type BotView, type MessageView } from ".
 import { Client, RequestFailed } from "../client";
 import { DELIVERY_UNCONFIRMED } from "../delivery";
 import { WorkspaceStore } from "../store";
-import { chatState, chatStyleSetting, subagentState } from "../payload";
+import { chatState, chatStyleSetting, stamp, subagentState } from "../payload";
 import { composerModelChange } from "./composer-model-keys";
 import { chatPlugins, useChatSlotsVersion } from "../chat-slot";
 import { chatLinkOffered, keybindingsOf, offered, type PluginMenu } from "../plugin-commands";
@@ -129,7 +129,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       // The chat's menus are what the kernel slots of `botling.chat` hold (chat-slot.ts).
       plugins: chatPlugins(current.plugins),
     });
-    if (only) state = excerptState(state, only.messages, chartRef.current);
+    if (only) state = excerptState(state, only.messages, stamp, chartRef.current);
     // Back in a project bot from its child chat: "New while you were in Release" over what came meanwhile.
     if (!current.subagent && !only) {
       state.messages = withNewSince(state.messages, newSinceMark(leaveMarks.current[bot.id], state.messages), (id, text) => ({

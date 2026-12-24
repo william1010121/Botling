@@ -114,7 +114,8 @@ export function commandEnvironment(): NodeJS.ProcessEnv {
 }
 
 /** Runs `command` in `folder` with no input, stopping its whole group after `timeoutMs` or once it prints more than `limit` bytes (`execute`). */
-export function execute(command: string, folder: string, timeoutMs = COMMAND_TIMEOUT_MS, limit = OUTPUT_LIMIT, onPid?: (pid: number, alive: boolean) => void, keepFailed = false): Promise<CommandOutcome> {
+export function execute(command: string, folder: string, timeoutMs = COMMAND_TIMEOUT_MS, limit = OUTPUT_LIMIT,
+  onPid?: (pid: number, alive: boolean) => void, keepFailed = false): Promise<CommandOutcome> {
   return new Promise((done) => {
     let isFolder = false;
     try { isFolder = statSync(folder).isDirectory(); } catch { /* not there */ }
