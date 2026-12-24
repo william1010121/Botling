@@ -2,7 +2,7 @@
 // one wake-up when it is over. A matter is a job of the worker rows (`group`: `g:<name>` or `t:<turn>`); the workers are
 // read from the rows, and only what the app cannot know otherwise is kept here (<storeDir>/running.json): the long runs
 // the bot registered and the step to do after them. Runs are read through core/live-sources, under its once-per-host
-// approval.
+// approval. All of it rests while ticket mode is off.
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
@@ -11,6 +11,7 @@ import type { RunningMatter, RunningRow } from "../../contract/tickets";
 import type { Bot } from "../bot";
 import type { Engine } from "../heads";
 import { LiveSources } from "../live-sources/service";
+import { reportOwed } from "../worker-core/status";
 import { cleanLine } from "../live-sources/progress";
 import { runningNote } from "../prompt-arch/notes";
 import { stateFile } from "../state-file";
@@ -21,14 +22,16 @@ import type { Turn } from "./types";
 export const SLOW_READ_MS = 10 * 60_000;
 /** A run whose output has not changed for this long has stalled. */
 export const STALL_MS = 30 * 60_000;
-/** A run at 100% with no more output for this long is over (without a DONE line). */
-export const QUIET_DONE_MS = 2 * 60_000;
+/** A run at 100% with no more output for this long is over (without a DONE line): an epoch's bar is often full through a long evaluation. */
+export const QUIET_DONE_MS = STALL_MS;
 const RUN_LIMIT = 20;
 const NEXT_LIMIT = 300;
 
 const Run = z.object({
   id: z.string(), matter: z.string(), title: z.string(), name: z.string(), source: z.string().optional(), engine: z.enum(["claude", "codex", "agy"]),
   state: z.enum(["running", "done", "failed"]), startedAt: z.number(), endedAt: z.number().optional(),
+  /** Over because its full bar went quiet: later output, before the bot was told, brings it back. */
+  quiet: z.boolean().optional(),
   /** The output as last seen and since when it has been that. */
   seen: z.object({ mark: z.string(), at: z.number() }),
   readAt: z.number().optional(),
@@ -38,13 +41,19 @@ const Run = z.object({
   /** The bot has been told (by a wake, a report turn, or because it said so itself). */
   told: z.object({ end: z.boolean().optional(), stalled: z.boolean().optional() }),
 });
-const Next = z.object({ matter: z.string(), title: z.string(), text: z.string(), engine: z.enum(["claude", "codex", "agy"]), at: z.number(), wokenAt: z.number().optional() });
+const Next = z.object({ matter: z.string(), title: z.string(), text: z.string(), engine: z.enum(["claude", "codex", "agy"]), at: z.number(), wokenAt: z.number().optional(),
+  /** Never to be sent again by the app: its turn failed or was lost, or what it waited for was taken off the list. */
+  undone: z.boolean().optional() });
 const State = z.object({ runs: z.array(Run), next: z.array(Next), since: z.record(z.string(), z.number()) });
 type Run = z.infer<typeof Run>;
 type Next = z.infer<typeof Next>;
 type State = z.infer<typeof State>;
 
+type Followed = Pick<Turn, "done" | "matter">;
+
 export type RunningHost = Readonly<Pick<Bot, "id" | "profile" | "log" | "updated" | "readOnly" | "problem" | "shuttingDown" | "cards" | "deliverTo" | "members">> & {
+  readonly settings: Pick<Bot["settings"], "ticketMode">;
+  readonly turn?: Followed | null;
   readonly subagentRowBook: Pick<Bot["subagentRowBook"], "subagentRows">;
   readonly routines: Pick<Bot["routines"], "reachableHead">;
 };
@@ -62,7 +71,7 @@ function due(matter: Matter) {
   const stopped = matter.runs.filter(run => stalled(run) && !run.told.stalled);
   const busy = active(matter);
   const ended = busy ? [] : matter.runs.filter(run => run.state === "done" && !run.told.end);
-  const next = matter.next && !matter.next.wokenAt ? matter.next : undefined;
+  const next = matter.next && !matter.next.wokenAt && !matter.next.undone ? matter.next : undefined;
   return failed.length || stopped.length || ended.length || (!busy && next) ? { failed, stalled: stopped, ended, next, busy } : null;
 }
 
@@ -72,10 +81,24 @@ export class BotRunning {
   private readonly reading = new Set<string>();
   /** Matters whose wake or report turn is still under way. */
   private readonly telling = new Set<string>();
+  /** Told to a report turn its head is only now opening (Codex, Antigravity): `began` follows it. */
+  private opening: { matter: string; title: string }[] = [];
+  /** Matters whose turn with the next step just ended without finishing: the app's own retry of it may still do it. */
+  private readonly lost = new Set<string>();
   private shown = "";
 
   constructor(private readonly bot: RunningHost, private readonly now: () => number = Date.now,
     private readonly read?: ConstructorParameters<typeof LiveSources>[0]["read"]) {}
+
+  private get off() { return !this.bot.settings.ticketMode; }
+
+  private reportState(id: string) {
+    for (const member of this.bot.members) {
+      const state = member.workers.workerViews.get(id)?.report.state;
+      if (state) return state;
+    }
+    return undefined;
+  }
 
   private file() {
     return stateFile<State>({ path: join(this.bot.profile.storeDir, "running.json"), schema: State, onCorrupt: "keep-and-rename", maxBytes: 256 * 1024,
@@ -109,7 +132,13 @@ export class BotRunning {
       if (!row) found.set(matter, row = { matter, title, workers: [], runs: [] });
       return row;
     };
-    for (const worker of workers) if (worker.status === "running" || worker.wait) at(worker.matter, worker.group);
+    // A failed worker stays until the bot's turn on its report has ended.
+    const shown = (worker: Worker) => {
+      if (worker.status === "running" || worker.wait) return true;
+      const report = worker.status === "failed" ? this.reportState(worker.id) : undefined;
+      return !!report && reportOwed(report);
+    };
+    for (const worker of workers) if (shown(worker)) at(worker.matter, worker.group);
     for (const run of state.runs) if (run.state !== "done" || !run.told.end) at(run.matter, run.title);
     for (const next of state.next) at(next.matter, next.title).next = next;
     let changed = false;
@@ -124,7 +153,7 @@ export class BotRunning {
         changed = true;
       }
       // Its ended workers too, those that ended while this matter was going.
-      matter.workers = all.filter(worker => worker.status === "running" || worker.wait || (worker.endedAt ?? 0) >= since);
+      matter.workers = all.filter(worker => shown(worker) || (worker.endedAt ?? 0) >= since);
     }
     // A matter that is over is forgotten: its finished runs and its start.
     const runs = state.runs.filter(run => found.has(run.matter));
@@ -152,10 +181,19 @@ export class BotRunning {
           ...(run.percent != null ? { percent: run.percent } : {}),
           ...(run.problem?.host ? { host: run.problem.host } : {}), ...(run.problem?.note ? { note: run.problem.note } : {}),
         })),
-        ...(matter.next ? [{ id: `next:${matter.matter}`.slice(0, 200), kind: "next" as const, name: matter.next.text,
-          state: matter.next.wokenAt ? "running" as const : "waiting" as const, ...(matter.next.wokenAt ? { startedAt: matter.next.wokenAt } : {}) }] : []),
+        ...(matter.next ? [this.nextRow(matter, matter.next)] : []),
       ].slice(-60),
     }));
+  }
+
+  private nextRow(matter: Matter, next: Next): RunningRow {
+    const state = next.undone ? "undone" : next.wokenAt ? "running" : "waiting";
+    const waits = state !== "waiting" ? "" : clip([
+      ...matter.workers.filter(worker => worker.status === "running" || worker.wait).map(worker => clip(worker.title, 60)),
+      ...matter.runs.filter(run => run.state === "running").map(run => clip(run.name, 60)),
+    ].join(", "), 400);
+    return { id: `next:${matter.matter}`.slice(0, 200), kind: "next", name: next.text, state,
+      ...(state === "running" ? { startedAt: next.wokenAt! } : {}), ...(waits ? { note: waits } : {}) };
   }
 
   private refresh() {
@@ -174,7 +212,10 @@ export class BotRunning {
     });
   }
 
-  private watched() { return this.load().runs.filter(run => run.state === "running" && run.source).slice(0, RUN_LIMIT); }
+  /** Still read: running, or closed only for being quiet and not told yet. */
+  private open(run: Run) { return run.state === "running" || !!run.quiet && !run.told.end; }
+
+  private watched() { return this.load().runs.filter(run => this.open(run) && run.source).slice(0, RUN_LIMIT); }
 
   private apply(run: Run, reading: LiveReading): boolean {
     const before = JSON.stringify(run);
@@ -188,7 +229,10 @@ export class BotRunning {
       const mark = createHash("sha1").update(tail.slice(-20).join("\n")).digest("hex");
       run.readAt = reading.readAt;
       delete run.problem;
-      if (mark !== run.seen.mark) run.seen = { mark, at: reading.readAt };
+      if (mark !== run.seen.mark) {
+        run.seen = { mark, at: reading.readAt };
+        if (run.quiet) { run.state = "running"; delete run.endedAt; delete run.quiet; }
+      }
       const progress = reading.progress;
       run.current = progress?.current ?? null;
       run.total = progress?.total ?? null;
@@ -200,7 +244,12 @@ export class BotRunning {
           : /"(?:status|state)"\s*:\s*"failed"/.test(last ?? "") ? "failed"
             : /"(?:status|state)"\s*:\s*"(?:done|completed)"/.test(last ?? "") ? "done"
               : run.percent === 100 && run.readAt - run.seen.at >= QUIET_DONE_MS ? "done" : null;
-      if (said) { run.state = said; run.endedAt = this.now(); }
+      if (said && run.state === "running") {
+        run.state = said;
+        run.endedAt = this.now();
+        // Said by the output itself (a DONE or FAILED line, a status): final.
+        if (said === "done" && run.percent === 100 && !tail.slice(-20).some(line => /^DONE\b/.test(line)) && !/"(?:status|state)"/.test(last ?? "")) run.quiet = true;
+      }
     }
     return JSON.stringify(run) !== before;
   }
@@ -208,7 +257,7 @@ export class BotRunning {
   private take(readings: readonly (readonly [Run, LiveReading])[]) {
     let changed = false;
     // A run the bot ended or the user dismissed meanwhile is no longer in the list, or no longer running.
-    for (const [run, reading] of readings) if (run.state === "running" && this.load().runs.includes(run)) changed = this.apply(run, reading) || changed;
+    for (const [run, reading] of readings) if (!this.off && this.open(run) && this.load().runs.includes(run)) changed = this.apply(run, reading) || changed;
     if (!changed) return;
     this.save();
     this.wake();
@@ -217,7 +266,7 @@ export class BotRunning {
 
   /** The pane shows the runs now: hand on what was read and keep reading for as long as it keeps asking. */
   watch() {
-    const runs = this.watched();
+    const runs = this.off ? [] : this.watched();
     if (!runs.length) { this.live?.unwatch("running", "pane"); return; }
     const readings = this.sources().watch("running", "pane", this.bot.id, runs.map(run => run.source!));
     this.take(runs.map((run, i) => [run, readings[i]!] as const));
@@ -225,6 +274,7 @@ export class BotRunning {
 
   /** The app's clock (every 15 s): a slow read of runs nothing has read lately, and the wake-up when one is due. */
   tick(): Promise<void> {
+    if (this.off) return Promise.resolve();
     const state = this.load();
     if (!state.runs.length && !state.next.length) return Promise.resolve();
     const reads = this.watched().filter(run => !this.reading.has(run.id) && this.now() - (run.readAt ?? 0) >= SLOW_READ_MS).map(async run => {
@@ -272,20 +322,36 @@ export class BotRunning {
     return text;
   }
 
-  /** Once the turn that was told ends, a step it started nothing for leaves the list: its reply says what happened. */
-  private follow(matter: string, turn: Pick<Turn, "done">) {
+  /** A turn that was told: the step leaves the list once it ends `done`; ended any other way it stays, as not done. */
+  private follow(matter: string, title: string, turn: Followed) {
     this.telling.add(matter);
-    void turn.done.catch(() => {}).then(() => {
+    this.lost.delete(matter);
+    turn.matter ??= { id: matter, title };
+    void turn.done.catch(() => "failed" as const).then(status => {
       this.telling.delete(matter);
+      // Ended by the app going away: found again at the next start (`settle`).
+      if (this.bot.shuttingDown) return;
       const state = this.load();
-      const before = state.next.length;
-      state.next = state.next.filter(next => next.matter !== matter || !next.wokenAt);
-      if (state.next.length !== before && !this.bot.shuttingDown) { this.save(); this.refresh(); }
+      const next = state.next.find(row => row.matter === matter && row.wokenAt);
+      if (!next) return;
+      if (status === "done") state.next = state.next.filter(row => row !== next);
+      else { next.undone = true; this.lost.add(matter); }
+      this.save();
+      this.refresh();
     });
   }
 
+  /** Every turn composed: the app's retry of a turn that was cut off carries its step on; a message of the user's ends the wait. */
+  resume(turn: Turn) {
+    if (turn.origin === "user") this.lost.clear();
+    else if (turn.automaticRecovery) for (const matter of [...this.lost]) {
+      const next = this.load().next.find(row => row.matter === matter && row.wokenAt);
+      if (next) this.follow(matter, next.title, turn);
+    }
+  }
+
   private wake() {
-    if (this.bot.readOnly || this.bot.shuttingDown || this.bot.problem || this.bot.profile.problem) return;
+    if (this.off || this.bot.readOnly || this.bot.shuttingDown || this.bot.problem || this.bot.profile.problem) return;
     this.settle();
     for (const matter of this.matters()) {
       const found = due(matter);
@@ -293,38 +359,47 @@ export class BotRunning {
       const engine = (found.next ?? matter.runs[0])?.engine;
       try {
         const text = this.tell(matter, found);
-        this.follow(matter.matter, this.bot.deliverTo(this.bot.routines.reachableHead(engine), text, null, { origin: "app", routine: true }));
+        this.follow(matter.matter, matter.title, this.bot.deliverTo(this.bot.routines.reachableHead(engine), text, null, { origin: "app", routine: true }));
       } catch (error) { this.bot.log(`running: ${matter.title} could not wake the bot: ${(error as Error).message}`); }
     }
   }
 
-  /** A woken step gives way to a worker or run started for it; one left over from a turn that is gone (a restart) goes. */
+  /** A step sent to a turn that is gone (a restart, or a stop between recording and sending) is not done, and not sent again. */
   private settle() {
     const state = this.load();
-    const matters = this.matters();
-    const gone = state.next.filter(next => {
-      if (!next.wokenAt) return false;
-      const matter = matters.find(row => row.matter === next.matter);
-      return !!matter?.workers.some(worker => worker.startedAt > next.wokenAt!) || !!matter?.runs.some(run => run.startedAt > next.wokenAt!)
-        || !this.telling.has(next.matter);
-    });
+    const gone = state.next.filter(next => next.wokenAt && !next.undone && !this.telling.has(next.matter));
     if (!gone.length) return;
-    state.next = state.next.filter(next => !gone.includes(next));
+    for (const next of gone) next.undone = true;
     this.save();
   }
 
-  /** What a worker report's turn is told of matters that came due with it (no second wake-up). */
-  reportNote(turn: Turn): string | null {
+  /** Tells what has come due to a report turn (`hold` takes each matter): that turn carries it, so no second wake-up. */
+  private dueNote(hold: (matter: Matter) => void): string | null {
+    if (this.off) return null;
     const state = this.load();
-    if (!turn.report || (!state.runs.length && !state.next.length)) return null;
+    if (!state.runs.length && !state.next.length) return null;
     const told = this.matters().flatMap(matter => {
       const found = due(matter);
       if (!found) return [];
       const text = this.tell(matter, found);
-      this.follow(matter.matter, turn);
+      hold(matter);
       return [text];
     });
     return told.length ? told.join("\n\n") : null;
+  }
+
+  /** What a worker report's turn is told as it is composed. */
+  reportNote(turn: Turn): string | null {
+    return turn.report ? this.dueNote(matter => this.follow(matter.matter, matter.title, turn)) : null;
+  }
+
+  /** The same for a report turn a Codex or Antigravity head opens itself (config `dueNote`); `began` follows that turn. */
+  headNote(): string | null {
+    return this.dueNote(matter => { this.telling.add(matter.matter); this.opening.push({ matter: matter.matter, title: matter.title }); });
+  }
+
+  began(turn: Followed) {
+    for (const row of this.opening.splice(0)) this.follow(row.matter, row.title, turn);
   }
 
   // ---- The bot's and the user's changes -------------------------------------------------------------------------------
@@ -346,6 +421,7 @@ export class BotRunning {
 
   /** app_tickets `run`: registers a long run, or (with `id`) changes or ends it. */
   run(args: Record<string, unknown>, engine: Engine): Record<string, unknown> {
+    if (this.off) throw new Error("Ticket mode is off for this bot: nothing is registered.");
     const state = this.load();
     const name = args.name === undefined ? undefined : clip(String(args.name), 100);
     const source = args.source === undefined || args.source === "" ? undefined : this.source(args.source);
@@ -364,17 +440,20 @@ export class BotRunning {
       run = found;
       if (name) run.name = name;
       if (args.matter !== undefined) Object.assign(run, this.matterOf(args.matter));
-      if (source) Object.assign(run, { source: source.source, seen: { mark: "", at: this.now() }, state: "running", told: {}, readAt: undefined, problem: undefined });
+      if (source) Object.assign(run, { source: source.source, seen: { mark: "", at: this.now() }, state: "running", told: {}, readAt: undefined, problem: undefined, quiet: undefined });
     }
     let then: string | undefined;
     if (ending) {
-      Object.assign(run, { state: ending, endedAt: this.now(), problem: undefined });
+      Object.assign(run, { state: ending, endedAt: this.now(), problem: undefined, quiet: undefined });
       run.told.end = true;
       // Said by the bot itself: its recorded step is handed back here instead of a wake-up.
       const matter = this.matters().find(row => row.matter === run.matter);
-      if (matter?.next && !matter.next.wokenAt && !active(matter)) {
+      if (matter?.next && !matter.next.wokenAt && !matter.next.undone && !active(matter)) {
         then = `The user's recorded next step: "${matter.next.text}". Do it now.`;
-        state.next = state.next.filter(next => next !== matter.next);
+        // Kept until this turn ends `done`, as after a wake-up.
+        const turn = this.bot.turn;
+        if (turn) { matter.next.wokenAt = this.now(); this.follow(matter.matter, matter.title, turn); }
+        else state.next = state.next.filter(next => next !== matter.next);
       }
     }
     this.save();
@@ -384,6 +463,7 @@ export class BotRunning {
 
   /** app_tickets `next`: what the user said to do after what is running ("" takes it back). */
   after(args: Record<string, unknown>, engine: Engine): Record<string, unknown> {
+    if (this.off) throw new Error("Ticket mode is off for this bot: nothing is recorded.");
     const state = this.load(), matters = this.matters();
     const { matter, title } = this.matterOf(args.matter, matters);
     const text = clip(String(args.text ?? ""), NEXT_LIMIT);
@@ -398,21 +478,28 @@ export class BotRunning {
     return text ? { recorded: text, matter: title, note: "The app wakes you when it has all ended, or one fails or stalls." } : { cleared: title };
   }
 
-  /** × on a row: a run or a recorded step leaves 在跑 (workers are the worker list's own). */
+  /**
+   * × on a row: a run stops being tracked (it is not stopped), or a recorded step leaves (workers are the worker list's own).
+   * With nothing else of the matter running, its step stays listed as not done: taking a row off is not the run ending.
+   */
   dismiss(row: string) {
     const state = this.load();
-    state.runs = state.runs.filter(run => run.id !== row);
+    const run = state.runs.find(found => found.id === row);
+    state.runs = state.runs.filter(found => found !== run);
     state.next = state.next.filter(next => `next:${next.matter}`.slice(0, 200) !== row);
+    const matter = run?.state === "running" ? this.matters().find(found => found.matter === run.matter) : undefined;
+    if (matter?.next && !matter.next.wokenAt && !active(matter)) matter.next.undone = true;
     this.save();
     this.refresh();
   }
 
   /** One line per matter for the turn's note. */
   lines(): string[] {
+    if (this.off) return [];
     return this.matters().slice(0, 10).map(matter => `- ${clip(matter.title, 60)}: ${[
       ...matter.workers.map(worker => `${clip(worker.title, 40)} (${worker.wait ? "waiting" : worker.status})`),
       ...matter.runs.map(run => `${run.name} (${run.id}, ${run.state}${run.percent != null ? ` ${run.percent}%` : ""})`),
-      ...(matter.next ? [`then: ${matter.next.text}`] : []),
+      ...(matter.next ? [`then${matter.next.undone ? " (not done; only if the user asks again)" : ""}: ${matter.next.text}`] : []),
     ].join("; ")}`);
   }
 }

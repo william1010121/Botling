@@ -213,6 +213,8 @@ export class HeadEvents {
         if (item.taskId) this.host.turns.reportBegan();
         // The app's worker id is authoritative even when the report is not a hand-off.
         if (item.taskId) turn.ended.push(item.taskId, ...(item.otherTaskIds ?? []));
+        if (item.taskId) turn.reportOf = item.taskId;
+        ticketsOf(this.owner).running.began(turn);
         this.relayIfCallInWork(turn, item.taskId, "report", item.run);
         // The report of a worker that owns a hand-off goes back as that hand-off's reply (`managedWorkerReportStarted`).
         const handoff = item.taskId ? this.host.workers.endTaskHandoff(item.taskId) : undefined;

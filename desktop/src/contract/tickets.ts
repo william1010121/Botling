@@ -23,13 +23,15 @@ export const TicketItem = z.strictObject({
   report: z.string().max(8_000).nullable(),
   /** This bot's replies whose filing can be taken back (复原) or moved to a ticket of its own; `made`: it made this ticket. */
   filed: z.array(z.strictObject({ reply: z.string().max(64), made: z.boolean() })).max(40),
+  /** A reply was just filed on it (until the user's next message). */
+  fresh: z.literal(true).optional(),
 });
 
 /** One row of 在跑: a worker, a registered run, or the step recorded to do after them. Numbers only when a source gave them. */
 export const RunningRow = z.strictObject({
   id: z.string().max(200),
   kind: z.enum(["worker", "run", "next"]),
-  state: z.enum(["running", "done", "failed", "stopped", "stalled", "waiting", "unreadable", "approve"]),
+  state: z.enum(["running", "done", "failed", "stopped", "stalled", "waiting", "unreadable", "approve", "undone"]),
   name: z.string().max(400),
   /** ms since epoch. */
   startedAt: z.number().optional(),

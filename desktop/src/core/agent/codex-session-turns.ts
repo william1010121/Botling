@@ -250,10 +250,11 @@ export class CodexSessionTurns {
     // per-turn rule rides first in the tool output itself, read as the turn goes out.
     const rule = this.config.graphicRule?.() ?? null;
     const graphic = rule !== null;
+    const due = this.config.dueNote?.() ?? null;
     const output = payloads.length === 1 ? payloads[0] : { reports: payloads };
     const params: Record<string, unknown> = {
       threadId: this.threadId, input: [], environments: [],
-      toolOutput: { name: "app_task_result", namespace: null, output: JSON.stringify(rule !== null ? { reply_rule: rule, ...output } : output, null, 2) },
+      toolOutput: { name: "app_task_result", namespace: null, output: JSON.stringify({ ...(rule !== null ? { reply_rule: rule } : {}), ...(due !== null ? { app_note: due } : {}), ...output }, null, 2) },
     };
     this.turnSettings(params);
     this.nextReviewer(params);

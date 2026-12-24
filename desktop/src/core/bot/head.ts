@@ -1,4 +1,5 @@
 import { runPromise } from "../effect/runtime";
+import { ticketsOf } from "./tickets";
 import { confirmRetiredHead, retireHead } from "./restart";
 import { HTML_PREVIEW_TOOL, isHtmlVisualTool, type HtmlRenderRef } from "../../contract/html-render";
 import { previewChatHtml } from "../app-tools/html-preview";
@@ -310,6 +311,8 @@ export class BotHead {
   get canRenderHtml(): boolean { return this.htmlBlocked === null; }
   /** Graphic mode's rule as a note for a turn a head starts itself (a worker's report), null while graphic replies are off. */
   graphicRule(): string | null { return this.graphicReplies ? this.visualNote(true) : null; }
+  /** What ticket mode has to say in a report turn a head opens itself; not in the tidy's. */
+  dueNote(): string | null { return this.tidying ? null : ticketsOf(this.owner).running.headNote(); }
   /** The per-turn visual note as the polished and slides switches stand now; `report`: the turn brings a worker's report. */
   visualNote(report: boolean): string {
     const { slidesMode: slides, polishedMode: polished } = this.owner.settings;
@@ -426,7 +429,7 @@ export class BotHead {
       const config = this.options.agyConfig(this.profile, { command: "agy", extraTools,
         cacheWindowMs: (engine, model) => workerCacheWindowMs(this.options.launch?.().workerCacheWindow, engine, model),
         cwd: tree?.cwd ?? this.profile.folder, ...(tree ? { addDirs: tree.addDirs } : {}), sessionId: start.sessionId, resume: start.resume,
-        bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => !this.turn && (!this.queue.length || !!this.settingsHold || this.turns.reportGoesFirst) && !this.draining && !this.shuttingDown, graphicRule: () => this.graphicRule(), });
+        bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => !this.turn && (!this.queue.length || !!this.settingsHold || this.turns.reportGoesFirst) && !this.draining && !this.shuttingDown, graphicRule: () => this.graphicRule(), dueNote: () => this.dueNote(), });
       if (config.transport !== "acp") throw new ContractError("conflict", AGY_EXECUTION_BLOCKED);
       head = new AgyAcpHead(config, { onItem: item => this.onItem(head, item), onExit: exit => this.onExit(head, exit) }, undefined,
         { core: this.workerCore, sink: (item) => this.onWorkerOutput(item) });
@@ -447,7 +450,7 @@ export class BotHead {
       const restartTurn=this.restartProviderTurn;
       const restartRecovery=this.restartWorkersSince;
       this.host.restarts.restartResumed();
-      head = new CodexHead({...config, extraTools, tabToolStamp, graphicRule: () => this.graphicRule(), drawingMethod: (path: string) => this.drawingMethod(path),
+      head = new CodexHead({...config, extraTools, tabToolStamp, graphicRule: () => this.graphicRule(), dueNote: () => this.dueNote(), drawingMethod: (path: string) => this.drawingMethod(path),
         browser: (name, args, caller) => this.botTool(head, name, args, caller), restartWorkers, restartRecovery, restartTurn, strictResume:this.restartRecovery && config.resume,
         workerCore: this.workerCore, workerSink: (item) => this.onWorkerOutput(item)}, { onItem: item => {
         this.onItem(head, item);

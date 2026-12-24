@@ -1,12 +1,12 @@
 // Ticket mode of one bot: the note each turn gets, filing its reply under a ticket, the app_tickets tool and what chat
 // shows. The tickets themselves are the project's (plugin-sdk/tickets), shared with the 研究工單 tab; what is running
 // (在跑) is running.ts.
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   fileReply, partReports, reorganise, ticketBoard, undoReorganise, unfileReply, writeChatData, type ReplyLookup, type TicketCard, type TicketOp, type TicketTag,
 } from "../../../plugin-sdk/tickets/chat";
+import { findReport } from "../../../plugin-sdk/tickets/store";
 import type { Command, ResultOf } from "../../contract";
 import { liveApprovalCommand } from "../../contract/live-source";
 import type { TicketsView } from "../../contract/tickets";
@@ -55,6 +55,9 @@ export class BotTickets {
     return this.cache;
   }
 
+  /** The ticket a reply was just filed on: marked in the pane. */
+  private fresh: string | null = null;
+
   /** Read the tickets again when next asked: a turn ended, or the tab or a worker may have written. */
   forget() { this.cache = null; this.reports.clear(); }
 
@@ -63,7 +66,7 @@ export class BotTickets {
     if (!found) {
       const folder = this.bot.profile.folder, url = (path: string | null) => path ? pathToFileURL(path).href : null;
       const own = card.reportPath ? join(folder, card.reportPath) : null;
-      found = { own: url(own && existsSync(own) ? own : null), parts: partReports(folder, card.id, card.parts.slice(-40).map(part => part.id)).map(url) };
+      found = { own: url(own && findReport(own) ? own : null), parts: partReports(folder, card.id, card.parts.slice(-40).map(part => part.id)).map(url) };
       this.reports.set(card.id, found);
     }
     return found;
@@ -100,6 +103,7 @@ export class BotTickets {
       const reports = this.reportsOf(card);
       return {
         report: reports.own,
+        ...(card.id === this.fresh ? { fresh: true as const } : {}),
         filed: card.messages.filter(message => message.bot === this.bot.id && message.was).slice(-40)
           .map(message => ({ reply: message.reply, made: message.was!.made })),
         id: card.id, title: clip(card.title, 200), state: card.state, parent: card.parent,
@@ -119,6 +123,7 @@ export class BotTickets {
 
   /** The composer's choice, taken by the message being sent now (also one that waits in line); none with the mode off. */
   take(): Turn["ticket"] {
+    this.fresh = null;
     if (!this.bot.settings.ticketMode) return undefined;
     const target = this.bot.settings.ticketTarget;
     if (target !== null) {
@@ -137,6 +142,7 @@ export class BotTickets {
 
   /** The note a turn gets: ticket mode's while it is on, and for a worker report's turn what came due with it. */
   compose(turn: Turn): string | null {
+    this.running.resume(turn);
     const due = this.running.reportNote(turn);
     if (!this.bot.settings.ticketMode) { delete turn.ticket; return due; }
     this.forget();
@@ -161,6 +167,7 @@ export class BotTickets {
       ...(tag ? { tag } : {}), target: sent.target, started, reports: ended, words: ask?.text || record?.text || "",
     }).then(id => {
       if (!id) return;
+      this.fresh = id;
       this.bot.settings.markTicketUsed();
       this.changed();
     }, error => this.bot.log(`the reply was not filed under a ticket: ${(error as Error).message}`));
@@ -196,11 +203,13 @@ export class BotTickets {
       const host = cmd.host ?? "";
       if (!this.running.view().some(matter => matter.rows.some(row => row.host === host))) return none;
       const command = liveApprovalCommand(host), state = this.bot.cards.commandApproval(command);
-      if (!state || state.approved) return none;
+      if (!state) return none;
+      if (state.approved) return cmd.do === "allow" ? { ...none, accepted: true } : none;
       if (cmd.do === "ask") return { needsApproval: { command, folder: state.folder, detail: null, card: `Ticket mode: ${host}`.slice(0, 100) } };
       if (cmd.command !== command || cmd.folder !== state.folder) throw new Error("That is not what was asked.");
       this.bot.cards.approveCommand(command);
       this.running.watch();
+      return { ...none, accepted: true };
     }
     return none;
   }
