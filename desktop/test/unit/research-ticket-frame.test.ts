@@ -116,10 +116,12 @@ it("keeps the report mounted through progress and topic edits and draws the app 
       button("回到工單").click();
       expect(root.querySelector("nav")?.hidden).toBe(false);
       // The header's title button (df2c86b7e) shows the question's words ("Question") until the ticket has a title.
-      expect(root.querySelector(".meta")?.textContent).toBe("工單T-01Question類型不懂的問題主題待歸類");
+      expect(root.querySelector(".meta")?.textContent).toBe("T-01Question");
       expect(root.querySelector(".meta .title-edit")?.textContent).toBe("Question");
       expect(root.querySelector(".meta .topic path")?.getAttribute("d")).toBe(chromeIconPaths.pencil);
-      button("變更主題").click();
+      // Type and topic are in ⋯.
+      button("類型、主題與合併").click();
+      expect(root.querySelector("#pop")?.textContent).toContain("類型 · 不懂的問題");
       const input = root.querySelector<HTMLInputElement>('[aria-label="工單主題"]')!;
       input.value = "資料";
       capacity = { ...capacity, running: 3 };
@@ -130,7 +132,7 @@ it("keeps the report mounted through progress and topic edits and draws the app 
       await vi.advanceTimersByTimeAsync(0);
       expect(host.mock.calls.filter(([method]) => method === "setTopic")).toHaveLength(1);
       expect(host).toHaveBeenCalledWith("setTopic", { botId: "project", id: "T-01", topic: "資料" });
-      expect(root.querySelector(".pinned")?.textContent).toContain("資料");
+      expect(rows[0]!.topic).toBe("資料");
       expect(root.querySelector("iframe")).toBe(frame);
       expect(removed.some(node => node === frame || node.contains(frame))).toBe(false);
 
@@ -302,9 +304,9 @@ it("moves through its menus by keyboard like the app's menus and gives focus bac
     expect(pop().hidden).toBe(true);
     expect(focused().getAttribute("data-menu")).toBe("filter");
     // The topic editor is a dialog: its box first, arrows reach the topics, Tab cycles inside it.
-    anchor("變更主題").click();
+    anchor("類型、主題與合併").click();
     expect(pop().getAttribute("role")).toBe("dialog");
-    expect(anchor("變更主題").getAttribute("aria-haspopup")).toBe("dialog");
+    expect(anchor("類型、主題與合併").getAttribute("aria-haspopup")).toBe("dialog");
     expect(focused().getAttribute("aria-label")).toBe("工單主題");
     key("Home");
     expect(focused().getAttribute("aria-label")).toBe("工單主題");
@@ -313,7 +315,8 @@ it("moves through its menus by keyboard like the app's menus and gives focus bac
     key("Tab", { shiftKey: true });
     key("Tab", { shiftKey: true });
     expect(focused().closest("#pop")).not.toBeNull();
-    expect(focused().textContent).toContain("gamma");
+    // The last stop is the merge list, after the topics.
+    expect(focused().textContent).toContain("併進來");
     key("Escape");
     expect(pop().hidden).toBe(true);
     expect(focused().getAttribute("data-menu")).toBe("edit");
@@ -328,7 +331,7 @@ it("remembers the folded question tree in the frame's shell storage across ticke
   const first = await mountPanel(rows, undefined, storage);
   try {
     expect(first.find("nav").hidden).toBe(false);
-    first.click("收合問題樹");
+    first.click("收合工單列表");
     await vi.advanceTimersByTimeAsync(0);
     expect(first.find("nav").hidden).toBe(true);
     expect(sets(storage.set, "railCollapsed")).toEqual([true]);
@@ -344,7 +347,7 @@ it("remembers the folded question tree in the frame's shell storage across ticke
   try {
     expect(storage.get).toHaveBeenCalledWith("railCollapsed");
     expect(second.find("nav").hidden).toBe(true);
-    second.click("展開問題樹");
+    second.click("展開工單列表");
     await vi.advanceTimersByTimeAsync(0);
     expect(second.find("nav").hidden).toBe(false);
     expect(sets(storage.set, "railCollapsed")).toEqual([true, false]);
@@ -359,8 +362,8 @@ it("remembers the folded question tree in the frame's shell storage across ticke
   const third = await mountPanel(rows, undefined, slow);
   try {
     await vi.advanceTimersByTimeAsync(100);
-    third.click("收合問題樹");
-    third.click("展開問題樹");
+    third.click("收合工單列表");
+    third.click("展開工單列表");
     answer(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(third.find("nav").hidden).toBe(false);
@@ -371,7 +374,7 @@ it("remembers the folded question tree in the frame's shell storage across ticke
   const fourth = await mountPanel(rows, undefined, broken);
   try {
     expect(fourth.find("nav").hidden).toBe(false);
-    fourth.click("收合問題樹");
+    fourth.click("收合工單列表");
     await vi.advanceTimersByTimeAsync(0);
     expect(fourth.find("nav").hidden).toBe(true);
   } finally { fourth.dispose(); }
@@ -421,16 +424,16 @@ it("keeps the folded tree when the view is switched in a narrow window and the w
     await vi.advanceTimersByTimeAsync(0);
   };
   try {
-    click("收合問題樹");
+    click("收合工單列表");
     await vi.advanceTimersByTimeAsync(0);
     expect(find("nav").hidden).toBe(true);
     await resize(390);
     click("返回工單列表");
     expect(find("nav").hidden).toBe(false);
-    click("切換檢視 · 問題樹");
+    click("切換檢視 · 依狀態");
     item("未解聚焦");
     click("切換檢視 · 未解聚焦");
-    item("問題樹");
+    item("依狀態");
     await vi.advanceTimersByTimeAsync(0);
     expect(find("nav").hidden).toBe(false);
     await resize(1200);
@@ -498,7 +501,6 @@ it("brings back the last ticket, its reading mode and scroll per project, and fa
   const first = await mountPanel(rows, report, storage);
   try {
     expect(first.find(".meta .id").textContent).toBe("T-01");
-    first.click("顯示已解工單");
     first.item("T-02", ".ticket-row");
     await vi.advanceTimersByTimeAsync(0);
     first.click("展開閱讀報告");
@@ -559,7 +561,7 @@ it("brings back the board or the narrow list when no ticket was open", async () 
   const rows = [row("T-01"), row("T-02")];
   const first = await mountPanel(rows, undefined, storage);
   try {
-    first.click("切換檢視 · 問題樹");
+    first.click("切換檢視 · 依狀態");
     first.item("未解聚焦");
     await vi.advanceTimersByTimeAsync(300);
     expect(kept.get("lastTicket:project")).toEqual({ id: null, focus: true, reading: false, top: 0, quote: 0 });
@@ -630,7 +632,7 @@ it("does not overwrite the stored place before it is read, follows a late answer
   };
   const acts: [string, (panel: Panel) => void][] = [
     ["draft", panel => panel.type("draft")],
-    ["fold", panel => press(panel, "收合問題樹")],
+    ["fold", panel => press(panel, "收合工單列表")],
     ["key", panel => panel.input.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }))],
     ["wheel", panel => panel.find("#messages").dispatchEvent(new Event("wheel"))],
   ];
@@ -741,6 +743,10 @@ it("retains unresolved descendants, filter and folds, lists sub-tickets under th
   const { root, find, click, item, dispose } = await mountPanel(rows, method =>
     method === "workerCapacity" ? { limit: null, running: 7, queuedTaskIds: ["job", "other"] } : null);
   try {
+    // The question tree (the list opens grouped by state), with the 有結論 tickets hidden.
+    click("切換檢視 · 依狀態");
+    item("問題樹");
+    click("隱藏有結論工單");
     // Every question of T-01 is answered: its worker is in the report's 工作紀錄.
     click("工作紀錄");
     expect(find("#pop").textContent).toContain("主 bot 指派 Codex");
@@ -768,7 +774,7 @@ it("retains unresolved descendants, filter and folds, lists sub-tickets under th
     expect(find(".no-report").textContent).toContain("這張工單沒有附上報告");
     find(".parent").click();
     expect(find(".meta .id").textContent).toBe("T-01");
-    click("隱藏已解工單");
+    click("隱藏有結論工單");
     click("Worker 執行中 7，上限 ∞，排隊中 2");
     expect(find("#pop").textContent).toContain("T-03");
     expect(find("#pop").textContent).not.toContain("T-01");
@@ -855,7 +861,7 @@ it("asks again on the same ticket: the question walks 已送出 → 已答, and 
   });
   const q = (n: number) => [...root.querySelectorAll<HTMLElement>(".q")].find(node => node.querySelector(".qn")?.textContent === "Q" + n)!;
   try {
-    expect(find(".statepick .state").textContent).toBe("待審視");
+    expect(find(".statepick .state").textContent).toBe("等你");
     expect(find(".board").firstElementChild).toBe(find(".qa"));
     expect(q(1).classList.contains("latest")).toBe(true);
     expect(q(1).querySelector(".ans .words")!.textContent).toBe("μ 偏高來自暖機樣本。");
@@ -868,7 +874,7 @@ it("asks again on the same ticket: the question walks 已送出 → 已答, and 
     expect(call.mock.calls.filter(([method]) => method === "ask")).toHaveLength(1);
     expect(call.mock.calls.some(([method]) => method === "submit")).toBe(false);
     expect(find(".meta .id").textContent).toBe("T-01");
-    expect(find(".statepick .state").textContent).toBe("執行中");
+    expect(find(".statepick .state").textContent).toBe("進行中");
     expect(q(2).classList.contains("open-q")).toBe(true);
     expect(q(2).querySelector(".qt")!.textContent).toBe("那現在 μ 的估計還差哪裡了");
     expect(q(2).querySelector(".flowline .on")!.textContent).toBe("已送出");
@@ -897,7 +903,7 @@ it("asks again on the same ticket: the question walks 已送出 → 已答, and 
     };
     await vi.advanceTimersByTimeAsync(2500);
     expect(root.querySelector(".upd")).toBeNull();
-    expect(find(".statepick .state").textContent).toBe("待審視");
+    expect(find(".statepick .state").textContent).toBe("等你");
     expect(q(2).classList.contains("latest")).toBe(true);
     expect(q(2).querySelector(".ans .words")!.textContent).toBe("差在兩處：暖機前 200 步把均值拉高約 6 點。");
     expect([...q(2).querySelectorAll(".chip")].map(chip => chip.textContent)).toEqual(["§1偏差從哪來", "§2等你決定"]);
@@ -1016,26 +1022,26 @@ it("derives the state from the questions; the user marks 已解, never while a q
   });
   const state = "狀態會自動判斷；點開可標為已解或重新開啟";
   try {
-    expect(find(".statepick .state").textContent).toBe("待審視");
+    expect(find(".statepick .state").textContent).toBe("等你");
     click(state);
     expect(find("#pop .rule.now").textContent).toContain("每一題都答了");
     item("標為已解");
     await vi.advanceTimersByTimeAsync(0);
     expect(call).toHaveBeenCalledWith("solve", { botId: "project", id: "T-01" });
-    expect(find(".statepick .state").textContent).toBe("已解");
+    expect(find(".statepick .state").textContent).toBe("有結論");
     expect(find("#notice").textContent).toBe("T-01 已標為已解");
     expect(root.querySelector("textarea")!.placeholder).toBe("再問一題會重新開啟這張工單…");
     click("重新開啟");
     await vi.advanceTimersByTimeAsync(0);
-    expect(find(".statepick .state").textContent).toBe("待審視");
+    expect(find(".statepick .state").textContent).toBe("等你");
     click("標為已解");
     await vi.advanceTimersByTimeAsync(0);
-    expect(find(".statepick .state").textContent).toBe("已解");
+    expect(find(".statepick .state").textContent).toBe("有結論");
     // Asking again opens the ticket; while a question is open it cannot be marked 已解.
     type("還有一題");
     enter();
     await vi.advanceTimersByTimeAsync(0);
-    expect(find(".statepick .state").textContent).toBe("執行中");
+    expect(find(".statepick .state").textContent).toBe("進行中");
     expect(root.querySelector('[aria-label="標為已解"]')).toBeNull();
     click(state);
     const solve = [...root.querySelectorAll<HTMLButtonElement>("#pop button")].find(node => node.textContent?.includes("標為已解"))!;

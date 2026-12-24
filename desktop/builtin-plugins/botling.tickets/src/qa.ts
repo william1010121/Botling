@@ -6,7 +6,8 @@ import type { Answer, Origin, Question, Section, Ticket } from "../../../plugin-
 import { type State, sectionLabel, shownTitle } from "../../../plugin-sdk/tickets/model";
 import { type LiveSlot, drawProgress } from "./progress";
 import { type ReportMarks, sectionHeading } from "./report-frame";
-import { button, divider, el, heading, icon, stamp, stateLabel, svgIcon } from "./dom";
+import type { PageInfo } from "../../../plugin-sdk/tickets/page";
+import { button, chatLabel, divider, el, heading, icon, stamp, stateLabel, svgIcon } from "./dom";
 
 export const STAGE_NAMES = ["已送出", "主 bot 收到", "研究中", "已答"] as const;
 /** Rows shown before the oldest folded answered questions go behind 「更早的 N 題」. */
@@ -14,7 +15,7 @@ const VISIBLE_ROWS = 4;
 /** An answer longer than this offers 「全文」 (the row shows two lines). */
 const LONG_ANSWER = 60;
 
-type Row = Ticket & { state: State; queued?: boolean };
+type Row = Ticket & { state: State; queued?: boolean; page?: PageInfo };
 /** One question of a ticket as the page shows it: Q1 is the ticket itself. */
 export type Asked = { n: number; text: string; at: string; delivery: Ticket["delivery"]; requestId: string; answer: Answer | null };
 
@@ -23,6 +24,11 @@ export function questionsOf(ticket: Ticket): Asked[] {
     { n: 1, text: ticket.text, at: ticket.createdAt, delivery: ticket.delivery, requestId: ticket.requestId, answer: ticket.answer },
     ...ticket.questions.map((question: Question, i) => ({ ...question, n: i + 2 })),
   ];
+}
+
+/** The questions asked: a ticket made from chat (`made`) was never asked its own text. */
+export function askedQuestions(ticket: Ticket, made = false): Asked[] {
+  return questionsOf(ticket).filter(question => !(made && question.n === 1 && !question.answer?.cites.length));
 }
 
 /** The steps written for question `n` (a step without a number, from before questions were numbered, counts for Q1). */
@@ -111,6 +117,9 @@ export type QaHost = Readonly<{
   jump(section: string): void;
   fork(origin: Origin): void;
   retry(id: string, requestId?: string): void;
+  /** Made from chat; what to show when nothing was ever asked here. */
+  made: boolean;
+  none: HTMLElement | null;
 }>;
 
 /** An answer's line. One without a line (converted from before) is in the report, or, with no report, has no words. */
@@ -190,14 +199,15 @@ function subRow(host: QaHost, child: Row, parent: Ticket) {
   const answered = questionsOf(child).filter(question => question.answer).at(-1)?.answer;
   const last = child.steps.at(-1);
   if (answered) line.append(el("span", "qa-ans clip", answerWords(child, answered)));
-  else line.append(el("span", "clip muted grow", last ? "研究中 · 步驟 " + last.step + " " + last.note : questionDelivery({ ...child, n: 1 }) || "等待主 bot"));
+  else line.append(el("span", "clip muted grow", last ? "研究中 · 步驟 " + last.step + " " + last.note
+    : child.page?.made ? child.page.conclusion ?? "" : questionDelivery({ ...child, n: 1 }) || "等待主 bot"));
   const origin = child.origin;
   if (origin && "section" in origin) {
     const from = el("span", "from", "從 " + sectionLabel(origin.section));
     from.title = "從 " + parent.id + " 報告 " + sectionLabel(origin.section) + " 分出來";
     line.append(from);
   }
-  line.append(stateLabel(child.state, child.queued), svgIcon("chevronRight", 13));
+  line.append(child.page ? chatLabel(child.page.state, child.queued) : stateLabel(child.state, child.queued), svgIcon("chevronRight", 13));
   node.append(mark, line);
   return node;
 }
@@ -209,7 +219,7 @@ function subRow(host: QaHost, child: Row, parent: Ticket) {
  */
 export function drawQa(host: QaHost, ticket: Row, children: Row[], parent: Ticket | undefined) {
   const { box, toggled, full } = host;
-  const questions = questionsOf(ticket);
+  const questions = askedQuestions(ticket, host.made);
   const latest = questions.filter(question => question.answer).at(-1);
   const key = (question: Asked) => ticket.id + ":" + question.n;
   const unfolded = (question: Asked) => !question.answer || (question === latest) !== toggled.has(key(question));
@@ -273,7 +283,7 @@ export function drawQa(host: QaHost, ticket: Row, children: Row[], parent: Ticke
   for (const child of children) {
     const origin = child.origin;
     const row = subRow(host, child, ticket);
-    if (origin && "q" in origin && origin.q <= questions.length) after.set(origin.q, [...after.get(origin.q) ?? [], row]);
+    if (origin && "q" in origin && questions.some(question => question.n === origin.q)) after.set(origin.q, [...after.get(origin.q) ?? [], row]);
     else tail.push(row);
   }
 
@@ -287,7 +297,8 @@ export function drawQa(host: QaHost, ticket: Row, children: Row[], parent: Ticke
   }
   const head = el("div", "qa-head"), title = el("b");
   title.append(svgIcon("bubble", 13), "你的問題");
-  head.append(title, el("span", "", questions.length + " 題" + (children.length ? " · " + children.length + " 張子工單" : "")), el("span", "gap"));
+  if (!questions.length) title.replaceChildren(svgIcon("bubble", 13), "聊天裡做的");
+  head.append(title, el("span", "", (questions.length ? questions.length + " 題" : "沒有另外提問") + (children.length ? " · " + children.length + " 張子工單" : "")), el("span", "gap"));
   if (parent && ticket.parentId) {
     const origin = ticket.origin;
     const where = origin && "q" in origin ? "Q" + origin.q : origin && "section" in origin ? sectionLabel(origin.section) : "";
@@ -308,6 +319,7 @@ export function drawQa(host: QaHost, ticket: Row, children: Row[], parent: Ticke
     else box.replaceChildren(head, toggle);
   }
   if (!box.contains(head)) box.replaceChildren(head);
+  if (!questions.length && host.none) box.append(host.none);
   questions.forEach((question, index) => {
     if (index >= hidden) box.append(rows[index]!);
     // A hidden question's sub-tickets stay in view.
@@ -317,7 +329,7 @@ export function drawQa(host: QaHost, ticket: Row, children: Row[], parent: Ticke
 }
 
 /** The status menu: the state is derived; the user marks 已解 or opens the ticket again. */
-export function stateItems(ticket: Row, solve: () => void, reopen: () => void) {
+export function stateItems(ticket: Row, solve: () => void, reopen: () => void, made = false) {
   const rules: [State, string][] = [
     ["規劃中", "新工單的第一題已送出，主 bot 還沒派 worker"], ["執行中", "還有題目在研究"],
     ["待審視", "每一題都答了"], ["已解", "你標記的；再問一題會自動重開"],
@@ -329,7 +341,7 @@ export function stateItems(ticket: Row, solve: () => void, reopen: () => void) {
     items.push(rule);
   }
   items.push(divider());
-  const open = questionsOf(ticket).find(question => !question.answer);
+  const open = askedQuestions(ticket, made).find(question => !question.answer);
   if (ticket.state === "已解") {
     const action = button("重新開啟（回到待審視）", reopen, "primary");
     action.prepend(svgIcon("uturn"));
