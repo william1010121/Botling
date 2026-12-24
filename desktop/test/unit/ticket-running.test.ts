@@ -339,6 +339,22 @@ describe("two woken turns of one matter", () => {
     }
   });
 
+  it("does not settle a newer step recorded while the older one's turn is under way", async () => {
+    const { app, running } = await woke();
+    app.clock.at += 1000;
+    const check = app.worker("check", "SPDIM");
+    running.after({ matter: "SPDIM", text: "then the figure" }, "claude");
+    app.finish(check);
+    await running.tick();
+    expect(app.woken[1]!.text).toContain("then the figure");
+    app.woken[0]!.end("done");
+    await settled();
+    expect(next(running)).toBeDefined();
+    app.woken[1]!.end("failed");
+    await settled();
+    expect(next(running)).toMatchObject({ state: "undone" });
+  });
+
   it("removes the step once the turn that carries it ends done", async () => {
     const { app, running } = await wokenTwice();
     app.woken[0]!.end("done");
