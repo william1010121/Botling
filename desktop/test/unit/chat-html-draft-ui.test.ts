@@ -75,6 +75,16 @@ it("keeps the draft's own frame when html_render takes it over, with the attache
   expect(page.frames()).toEqual([frame]);
 });
 
+it("names the attached render on the frame it took over from the draft, so a pin of it is found", async () => {
+  const page = chat();
+  await settled();
+  const [frame] = page.frames() as Array<HTMLIFrameElement & { ccbAttachment?: { renderId: string } }>;
+  expect(frame!.ccbAttachment?.renderId).toBe(draft.id);
+  await page.redraw([final], `Words\n\n<render id="${final.id}"/>`);
+  expect(page.frames()).toEqual([frame]);
+  expect(frame!.ccbAttachment?.renderId).toBe(final.id);
+});
+
 it("draws a changed version behind the shown one and swaps once it has a size", async () => {
   vi.useFakeTimers();
   const page = chat();

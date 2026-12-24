@@ -330,7 +330,11 @@ function revise(drawn: Drawn, render: Renderer): void {
     if (html === null && ref.draft) return;
     // A draft of the same page under another id was given other data: its frame holds the old, so it is drawn again.
     if (html !== undefined && (html !== drawn.html || ref.draft && ref.id !== drawn.shownId)) swapDocument(drawn, render, html);
-    for (const frame of drawn.card.querySelectorAll(":scope > .component > iframe")) frame.setAttribute("aria-label", ref.title);
+    for (const frame of drawn.card.querySelectorAll<ComponentFrame>(":scope > .component > iframe")) {
+      frame.setAttribute("aria-label", ref.title);
+      // A kept frame is the new attachment's now: its pin names that id, not the draft's.
+      if (!drawn.pinned && html !== undefined) frame.ccbAttachment = { messageId: drawn.messageId, renderId: ref.id };
+    }
     dress(drawn, render);
   };
   // A read that only failed for now leaves what is on screen (`undefined`).
