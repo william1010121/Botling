@@ -66,7 +66,7 @@ export abstract class SessionCore {
     this.closedSignal = new Promise<void>((resolve) => this.closedHandlers.push(resolve));
     this.commands = new SessionCommands({
       host, self: this,
-      kind: () => this.kind, state: () => this.state, deviceId: () => this.deviceId, closedSignal: () => this.closedSignal,
+      kind: () => this.kind, state: () => this.state, deviceId: () => this.deviceId, closedSignal: () => this.closedSignal, taken: () => this.taken(),
       send: (message, what) => this.send(message, what), sendRes: (message, command, timing) => this.sendRes(message, command, timing),
       bye: (reason, detail, slot) => this.bye(reason, detail, slot), unsettled: (detail, slot) => this.unsettled(detail, slot),
       cmdScope: (body) => this.cmdScope(body), reqRefusal: (cmd) => this.reqRefusal(cmd),
@@ -86,6 +86,7 @@ export abstract class SessionCore {
   protected abstract checkHello(hello: MessageOf<"hello">): ShellRefusal | null;
   protected abstract cmdScope(body: CmdBody): { scope: Scope } | ShellRefusal;
   protected abstract reqRefusal(cmd: Command): { code: "bad_request" | "forbidden"; message: string } | null;
+  protected taken(): Promise<void> { return Promise.resolve(); }
   protected frameRefusal(): ShellRefusal | null { return null; }
   protected subRefusal(_stream: StreamId): string | null { return null; }
   protected opened(_hello: MessageOf<"hello">): void {}

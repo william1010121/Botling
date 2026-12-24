@@ -23,6 +23,7 @@ const LOCAL = { local: true } as const;
 class FakeSocket extends EventEmitter {
   destroyed = false;
   writableLength = 0;
+  writableNeedDrain = false;
   readonly writes: Uint8Array[] = [];
   write(bytes: Uint8Array): boolean { this.writes.push(bytes); this.emit("wrote"); return true; }
   end(): void { /* the session closes itself */ }
@@ -87,6 +88,33 @@ describe("the welcome", () => {
     await socket.until(() => socket.frames().some((frame) => frame.t === "welcome"), "the welcome");
     expect(socket.frames().find((frame) => frame.t === "welcome")).toMatchObject({ views: { uploads: 1 } });
     session.close();
+  });
+});
+
+describe("plugins.web for a front end that has not taken the last answer", () => {
+  it("is not made or queued until the socket drains; other requests are answered meanwhile", async () => {
+    const asked: string[] = [];
+    const { socket, session } = open(async (cmd) => { asked.push(cmd.type); return cmd.type === "plugins.web" ? { ...bigSpecs(), n: asked.length } : {}; });
+    const answered = (req: string) => socket.frames().some((frame) => (frame.t === "res" || frame.t === "res.part") && frame.req === req);
+    socket.writableNeedDrain = true;
+    socket.feed({ t: "req", req: "w1", cmd: { type: "plugins.web" } } as never);
+    await socket.until(() => answered("w1"), "the first answer");
+    socket.feed({ t: "req", req: "w2", cmd: { type: "plugins.web" } } as never);
+    socket.feed({ t: "req", req: "w3", cmd: { type: "plugins.web" } } as never);
+    socket.feed({ t: "req", req: "o1", cmd: { type: "settings.get" } } as never);
+    await socket.until(() => answered("o1"), "another request's answer");
+    expect(asked).toEqual(["plugins.web", "settings.get"]);
+    expect(answered("w2")).toBe(false);
+    socket.emit("drain");
+    await socket.until(() => answered("w2"), "the second answer");
+    expect(asked).toEqual(["plugins.web", "settings.get", "plugins.web"]);
+    expect(answered("w3")).toBe(false);
+    // A session that ends lets the rest go: nothing more is made for it.
+    session.close();
+    socket.emit("close");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(asked).toHaveLength(3);
+    expect(socket.listenerCount("drain")).toBe(0);
   });
 });
 

@@ -687,7 +687,7 @@ export class Plugins {
 
   /** Every web part for the chat page; each style becomes a URL the chat origin serves. */
   webSpecs(): WebPluginSpecView[] { return this.registry.webSpecsAnswer("").specs; }
-  webSpecsAnswer(epoch: string, have?: string) { return this.registry.webSpecsAnswer(epoch, have); }
+  webSpecsAnswer(epoch: string, have?: string, need?: ReadonlySet<string>) { return this.registry.webSpecsAnswer(epoch, have, need); }
 
   /** The chat page loaded a web part. */
   webLoaded(name: string) {

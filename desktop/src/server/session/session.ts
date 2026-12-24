@@ -60,6 +60,16 @@ export class Session extends SessionCore implements ShellWindow {
 
   protected get writable(): boolean { return !this.socket.destroyed; }
 
+  protected override taken(): Promise<void> {
+    const socket = this.socket;
+    if (this.state === "closed" || socket.destroyed || !socket.writableNeedDrain) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => { socket.off("drain", done); socket.off("close", done); resolve(); };
+      socket.once("drain", done);
+      socket.once("close", done);
+    });
+  }
+
   override send(message: Message, what?: string): boolean {
     if (message.t === "welcome" && !this.kind.peer && !this.host.satellite && this.host.engine.isReadOnlyPluginCall !== undefined) {
       return super.send({ ...message, views: { ...message.views, pluginReadReq: 1 } }, what);

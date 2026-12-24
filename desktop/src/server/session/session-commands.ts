@@ -18,6 +18,8 @@ export interface SessionLink {
   state(): "hello" | "open" | "closed";
   deviceId(): string | null;
   closedSignal(): Promise<void>;
+  /** Resolves when the front end has taken what is queued for it (or the session ended). */
+  taken(): Promise<void>;
   send(message: Message, what?: string): boolean;
   sendRes(message: MessageOf<"res">, command: string, timing?: RequestTiming): boolean;
   bye(reason: MessageOf<"bye">["reason"], detail?: string, slot?: Slot): void;
@@ -47,6 +49,8 @@ export class SessionCommands {
   private cancelRefusal(message: MessageOf<"cancel">): boolean { return this.session.cancelRefusal(message); }
 
   private readonly cmdChains = new Map<string, Promise<void>>();
+  /** The `plugins.web` asks of this session, one after another: see `req`. */
+  private webTurn: Promise<void> = Promise.resolve();
 
   constructor(private readonly session: SessionLink) {}
 
@@ -129,13 +133,26 @@ export class SessionCommands {
     if (cmd.type === "slot.result") { await this.slotResult(message.req, cmd.slot); return; }
     if (routeOf(cmd.type).kind === "peer") { await this.peerReq(message.req, cmd); return; }
     if (cmd.type === "chat.search") this.stopSearchesOnClose(cmd.key);
+    if (cmd.type !== "plugins.web") return this.run(message.req, cmd);
+    // A whole answer is megabytes: the next is not made (so is as new as can be) until the front end has taken this one,
+    // never queued behind it on the socket.
+    const turn = this.webTurn.then(async () => {
+      if (this.state === "closed") return;
+      await this.run(message.req, cmd);
+      await this.session.taken();
+    });
+    this.webTurn = turn.catch(() => {});
+    return turn;
+  }
+
+  private async run(req: string, cmd: Command): Promise<void> {
     const timing = { started: performance.now(), traceId: "switchTrace" in cmd ? cmd.switchTrace : undefined };
     try {
       const result = await this.host.engine.run(cmd);
-      this.sendRes({ t: "res", req: message.req, ok: true, result: result ?? null }, cmd.type, timing);
+      this.sendRes({ t: "res", req, ok: true, result: result ?? null }, cmd.type, timing);
     } catch (error) {
       const wire = error instanceof ContractError ? error.toWire() : { code: "internal" as const, message: errorText(error).slice(0, 2_000) };
-      this.sendRes({ t: "res", req: message.req, ok: false, error: wire }, cmd.type, timing);
+      this.sendRes({ t: "res", req, ok: false, error: wire }, cmd.type, timing);
     }
   }
 
