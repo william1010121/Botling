@@ -449,10 +449,12 @@ describe("the app_tickets tool", () => {
     const merge = (from: string) => call({ action: "change", ops: [{ op: "merge", from: [from], into: "T-01" }] });
     // One step is no path yet.
     expect(await merge("T-02")).not.toHaveProperty("needChart");
-    expect((await merge("T-03")).needChart).toEqual(["T-01"]);
-    expect((await call({ action: "list" })).needChart).toEqual(["T-01"]);
+    // A merged ticket's chart shows on the target, which still needs one of its own.
     const card = "a".repeat(64);
     renderFile(folder, card).write({ messageId: "r1", html: "<p></p>" });
+    await call({ action: "pin", id: "T-03", card });
+    expect((await merge("T-03")).needChart).toEqual(["T-01"]);
+    expect((await call({ action: "list" })).needChart).toEqual(["T-01"]);
     await call({ action: "pin", id: "T-01", card });
     expect(await call({ action: "list" })).not.toHaveProperty("needChart");
     expect(await call({ action: "change", ops: [{ op: "set", id: "T-01", conclusion: "Both." }] })).not.toHaveProperty("needChart");

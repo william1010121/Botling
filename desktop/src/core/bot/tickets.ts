@@ -245,12 +245,13 @@ export class BotTickets {
     return [...this.shownPins()].map(([id, pin]) => paneCard(id, pin));
   }
 
-  /** The tickets among `cards` with two or more steps (the rows of the pane's step list) and no card, for the bot to draw. */
+  /** The tickets among `cards` with two or more steps (the rows of the pane's step list) and no card of their own (none, or a
+   * merged ticket's), for the bot to draw. */
   private needChart(cards: readonly TicketCard[]): { needChart?: string[] } {
     if (!this.bot.settings.ticketMode) return {};
     this.forget();
     const shown = this.shownPins();
-    const ids = cards.filter(card => card.parts.length >= 2 && !shown.has(card.id)).map(card => card.id);
+    const ids = cards.filter(card => card.parts.length >= 2 && !shown.get(card.id)?.own).map(card => card.id);
     return ids.length ? { needChart: ids } : {};
   }
 
