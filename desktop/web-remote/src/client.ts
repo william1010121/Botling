@@ -25,7 +25,7 @@ export type ConnState = "connecting" | "live" | "offline" | "revoked";
 export interface CallError { code: string; message: string }
 export type CallResult<T = unknown> = { ok: true; result: T } | { ok: false; error: CallError };
 
-const ACTIONS = new Set(["chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "bot.configure", "bot.pin", "bot.idle", "bot.graphic",
+const ACTIONS = new Set(["chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "bot.configure", "bot.pin", "bot.idle", "bot.graphic", "bot.answer",
   // Asks the computer to run something: never held for later, never asked twice.
   "widgets.refresh", "card.pin", "allow.run"]);
 const BACKOFF_MS = [500, 1_000, 2_000, 5_000, 10_000];
@@ -152,6 +152,7 @@ export class HostConnection {
   private hostFiles = false;
   private hostPrefs = false;
   private hostGraphic = false;
+  private hostAnswerWith = false;
   private hostWidgets = false;
   private hostAllow = false;
   private hostPush = false;
@@ -183,6 +184,8 @@ export class HostConnection {
   get prefs(): boolean { return this.state === "live" && this.hostPrefs; }
   /** The agent can change a bot's visual replies (`bot.graphic`). */
   get graphic(): boolean { return this.state === "live" && this.hostGraphic; }
+  /** The agent takes an engine for a message (`chat.send`'s `to`) and can change the bot's pick (`bot.answer`). */
+  get answerWith(): boolean { return this.state === "live" && this.hostAnswerWith; }
 
   /** Whether the host serves pinned widgets (false: an older agent, or not live). */
   get widgets(): boolean { return this.state === "live" && this.hostWidgets; }
@@ -406,7 +409,7 @@ export class HostConnection {
     this.waitingSince = [...this.outstanding.values()].some((call) => call.sent) ? this.heardAt : 0;
     this.dropSpare();
     let msg: { t: string; d?: string; code?: string };
-    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; history?: boolean; search?: boolean; work?: boolean; prefs?: boolean; graphic?: boolean; widgets?: boolean; allow?: boolean; push?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
+    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; history?: boolean; search?: boolean; work?: boolean; prefs?: boolean; graphic?: boolean; answerWith?: boolean; widgets?: boolean; allow?: boolean; push?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
     try {
       msg = JSON.parse(text) as typeof msg;
       if (msg.t === "joined") { this.joined = true; this.denied = 0; this.deniedSince = 0; return; }
@@ -427,6 +430,7 @@ export class HostConnection {
       this.hostFiles = inner.files === true;
       this.hostPrefs = inner.prefs === true;
       this.hostGraphic = inner.graphic === true;
+      this.hostAnswerWith = inner.answerWith === true;
       this.hostWidgets = inner.widgets === true;
       this.hostAllow = inner.allow === true;
       this.hostPush = inner.push === true;

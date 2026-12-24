@@ -9,6 +9,7 @@
 // shows in both; a failed message's words are put back once, `RemoteApp.restore` skips words already there) or a late
 // "unknown" may mark an item another tab just settled (it stays listed until its receipt is checked again). Nothing is
 // done twice because of it: a message sent again (app.ts `pump`, or the user's tap) always goes under the same key.
+import type { RemoteEngine } from "../../src/remote/wire";
 import type { Pairing } from "./client";
 
 const PREFIX = "botling-remote.v1.";
@@ -34,6 +35,8 @@ export interface Unconfirmed {
   key: string; hostId: string; botId: string; op: string; text: string; at: number; messageId?: string;
   /** A message's pictures (their records are `pictures.ts`'s, kept until the message is taken). */
   pictures?: Array<{ id: string; name: string }>;
+  /** The engine a message was written for (`chat.send`'s `to`); absent: the bot's own pick at delivery. */
+  to?: RemoteEngine;
   /** The turn a stop is for. */
   turnId?: string;
   /** The host had no record of it when last asked (it may still be on its way): not confirmed, not failed. */

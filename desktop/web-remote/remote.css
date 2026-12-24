@@ -368,6 +368,20 @@ summary::-webkit-details-marker { display: none; }
 .bubble .text:empty { display: none; }
 .composer > .plus .icon { width: 20px; height: 20px; }
 .composer.preparing .send { opacity: .45; }
+/* Who the message goes to (engine-pick.ts): the engine's mark left of the +, its menu above it. */
+.pick-engine { position: relative; flex: none; margin: 0 -4px 0 -12px; -webkit-user-select: none; user-select: none; }
+.pick-engine[hidden], .pick-menu[hidden] { display: none; }
+.composer > .pick-engine:not([hidden]) + .plus { margin-left: 0; }
+.pick-btn { position: relative; width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+.pick-btn::after { content: ""; position: absolute; inset: -2px; }
+.pick-btn:disabled { opacity: .5; }
+.pick-engine .eng { width: 18px; height: 18px; flex: none; }
+.pick-menu { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 6; width: 200px; padding: 4px; border: 1px solid var(--strong-line); border-radius: 14px; background: var(--popover); box-shadow: 0 6px 24px rgb(0 0 0 / calc(.3 * var(--shade))); }
+.pick-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 10px; border-radius: 10px; text-align: left; color: var(--text); font-size: 14px; }
+.pick-row span { flex: 1; min-width: 0; }
+.pick-row[aria-checked="true"] { background: var(--selected); font-weight: 600; }
+.pick-row .icon { width: 16px; height: 16px; flex: none; color: var(--blue); }
+.pick-row:disabled { opacity: .5; }
 .shots { display: flex; flex-wrap: wrap; gap: 8px; }
 .shots[hidden] { display: none; }
 .shot { position: relative; width: 64px; height: 64px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: var(--raised); display: inline-flex; flex: none; }

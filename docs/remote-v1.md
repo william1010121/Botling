@@ -63,7 +63,8 @@ The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the g
 | `card.pin` | pin that card's component to its bot, or take the pin off: `{botId, messageId, card, on, key}` | the computer's own `pin` / `unpin` of botling.board; no component, pin id or command in the request; runs nothing the computer has not allowed; see "Component cards" |
 | `allow.read` | what one waiting component would run: `{botId, pin}` or `{botId, messageId, card, before?}` → component name, folder, the whole command, the Detail command, and a hash | a bot in scope; only a component that waits for its command (`already_answered` otherwise), and only when all of it can be shown; see "Allowing a component's command from the phone" |
 | `allow.run` | allow that: the same ids with `{hash, key}` | no command in the request; everything read again from botlingd and refused (`changed`) when it differs; one answer at a time, once per key; given up unless botlingd takes it within 5 s, never sent later |
-| `chat.send` | send text (≤ 8000 chars) | journaled by `(device, key)` |
+| `chat.send` | send text (≤ 8000 chars); `to`: the engine it goes to | journaled by `(device, key)`, `to` included; an engine no longer on for the bot: `engine_off`, nothing sent; see "Choosing the engine" |
+| `bot.answer` | who the bot's new messages go to: `{botId, engine, was}` | the computer's `heads.answerWith`; a bot in scope, an engine on for it; `changed` when the computer no longer holds `was` |
 | `chat.choose` | pick one ordinary choice | not approvals, not action choices, never a question group (botlingd would answer its first question and skip the rest); once per line |
 | `chat.answer` | answer a single-choice question group (`picks`: an option's index or `{other}`, the user's own words ≤ 1000 chars, per question, every question answered), or an ordinary choice in words (`text` ≤ 8000 chars, recorded as that question's answer) | exactly one of `picks`/`text`; never an approval or an action choice; a group takes `picks` only; multi-select → "answer elsewhere"; once per line, the same lock as `chat.choose` |
 | `approval.answer` | pick one button of a tool approval card: `{botId, messageId, index, action, hash, key}` (`action`: allowOnce, alwaysAllow or deny) | only a tool approval whose card was shown whole, still open, its text and buttons still those the page showed (`hash`), the button still doing what the page said; once per line, the computer's answer and the device's: the first wins; given up unless botlingd takes it within 5 s, never sent later |
@@ -128,6 +129,20 @@ It is remembered for that folder, so it runs again without asking; it is taken b
   and is not sent again.
 - Needs the new agent (`allow: true` in `ready`) and the page the relay serves; an older agent: the page says to allow
   it on the computer. botlingd, botling.board and the Mac app are unchanged.
+
+### Choosing the engine
+
+A bot with two or more engines on shows the current one's mark at the left of the composer; a tap lists them (user
+decision 2026-12-24). It does what the computer's composer pick does:
+
+- A pick changes the bot's recipient from now on (`bot.answer` → `heads.answerWith`), so an open computer window moves
+  its pick too, and a pick made there shows on the phone (`chat.read`'s `answer`).
+- Every message also carries the engine shown when it was written (`chat.send`'s `to`), queued and offline ones
+  included, and a retry keeps it (same key: never sent twice). An engine turned off for the bot meanwhile is refused
+  (`engine_off`), not sent to another.
+- Offline the mark shows but cannot be tapped. Choice cards and approvals go where they went.
+- Needs an agent that says `answerWith: true` in `ready`; an older one: no mark, no `to`, and a message still waiting
+  with an engine is held (it can be taken back). botlingd and the Mac app are unchanged.
 
 `turn.stop` stops the bot's current reply only, as the desktop's Stop button does. App workers in their own process
 (Claude) keep running; a native subagent inside the reply stops with it. Codex's and Antigravity's workers run inside

@@ -109,7 +109,7 @@ export type ActionOp = "chat.send" | "chat.choose" | "chat.answer" | "approval.a
 
 /** The action of a checked call. */
 export function actionFor(op: ActionOp, botId: string, args: Record<string, unknown>, uploads: UploadRef[] = []): RemoteAction {
-  if (op === "chat.send") return { op, botId, text: args.text as string, ...(uploads.length ? { uploads } : {}) };
+  if (op === "chat.send") return { op, botId, text: args.text as string, ...(uploads.length ? { uploads } : {}), ...(args.to ? { to: args.to as "claude" | "codex" | "agy" } : {}) };
   if (op === "turn.stop") return { op, botId, turnId: args.turnId as string };
   const messageId = args.messageId as string;
   // botlingd takes an approval's pick as any other: what differs is what the gateway checks and how long it may wait.

@@ -86,7 +86,7 @@ const RenderId = z.string().regex(HTML_RENDER_ID);
 
 export const REMOTE_OPS = [
   "host.info", "bots.list", "chat.read", "chat.older", "chat.search", "chat.markRead", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
-  "upload.begin", "upload.chunk", "file.read", "work.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "bot.graphic", "widgets.read", "widgets.part", "widgets.refresh", "card.read", "card.part", "card.pin", "allow.read", "allow.run",
+  "upload.begin", "upload.chunk", "file.read", "work.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "bot.graphic", "bot.answer", "widgets.read", "widgets.part", "widgets.refresh", "card.read", "card.part", "card.pin", "allow.read", "allow.run",
 ] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
@@ -123,9 +123,12 @@ export const OpArgs = {
    */
   "work.read": z.strictObject({ botId: Id, messageId: Id.optional(), workerId: Id.optional(), before: Id.optional(), step: z.string().min(1).max(200).optional() })
     .refine((args) => (args.messageId === undefined) !== (args.workerId === undefined)),
-  /** `uploads`: pictures already uploaded by this device for this bot; with them the text may be empty. */
+  /**
+   * `uploads`: pictures already uploaded by this device for this bot; with them the text may be empty. `to`: the engine
+   * this message goes to (the computer's `chat.send`); only to an agent that says `answerWith` in `ready`.
+   */
   "chat.send": z.strictObject({
-    botId: Id, text: z.string().max(MAX_SEND_CHARS), key: Key,
+    botId: Id, text: z.string().max(MAX_SEND_CHARS), key: Key, to: z.enum(REMOTE_ENGINES).optional(),
     uploads: z.array(z.strictObject({ uploadId: UploadId, name: z.string().min(1).max(200) })).min(1).max(MAX_UPLOADS).optional(),
   }).refine((args) => args.text.length > 0 || args.uploads !== undefined),
   /** Says what is coming and asks how much of it the host already has (to go on from there). */
@@ -174,6 +177,8 @@ export const OpArgs = {
   "bot.settings": z.strictObject({ botId: Id }),
   "bot.configure": z.strictObject({ botId: Id, engine: z.enum(REMOTE_ENGINES), field: z.enum(PREF_FIELDS), value: PrefValue, was: PrefValue }),
   "bot.graphic": z.strictObject({ botId: Id, field: z.enum(GRAPHIC_FIELDS), value: z.boolean(), was: z.boolean() }),
+  /** Who the bot's new messages go to from now on: the computer's composer pick (`heads.answerWith`). */
+  "bot.answer": z.strictObject({ botId: Id, engine: z.enum(REMOTE_ENGINES), was: z.enum(REMOTE_ENGINES) }),
   "bot.pin": Listed,
   "bot.idle": Listed,
   /** The bot's pinned widgets (widgets.ts). `ready` says `widgets: true`; an older agent does not know these three. */
@@ -227,7 +232,9 @@ export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revok
   /** A settings change went out and no answer came: it may still apply. */
   | "unconfirmed"
   /** That widget was refreshed a moment ago. */
-  | "too_soon";
+  | "too_soon"
+  /** The engine asked for is no longer on for this bot. */
+  | "engine_off";
 export interface RemoteError { code: RemoteErrorCode; message: string }
 
 /** Host → device. */
@@ -235,7 +242,7 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; search?: true; work?: true; prefs?: true; graphic?: true; widgets?: true; allow?: true; push?: true }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; search?: true; work?: true; prefs?: true; graphic?: true; answerWith?: true; widgets?: true; allow?: true; push?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }
@@ -396,6 +403,8 @@ export interface UploadState { received: number; done: boolean }
 /** `render.get`'s answer: the chart's offline HTML document as botlingd stored it. */
 export interface RemoteRenderDoc { botId: string; id: string; html: string }
 export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean;
+  /** A bot with two or more engines: those on for it, and the one new messages go to. Absent: one engine. */
+  answer?: { engines: RemoteEngine[]; to: RemoteEngine };
   /**
    * The first line of the run that reaches the chat's end without a gap: what `chat.older` goes back from (an open
    * approval further back than the lines asked for may stand before it). An older agent says none.
