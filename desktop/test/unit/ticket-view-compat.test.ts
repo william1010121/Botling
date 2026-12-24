@@ -1,5 +1,6 @@
 // server.db keeps the `bot.updated` entries older builds wrote, and a batch with one refused entry is not sent at all: the
-// window then never gets its bots (2026-12-24, the ticket views without `report` / `filed`).
+// window then never gets its bots (2026-12-24, the ticket views without `report` / `filed`). A field of a later build is
+// skipped and kept (CS-25).
 import { describe, expect, it } from "vitest";
 import { TicketsView } from "../../src/contract/tickets";
 import { encodeFrame, type Message } from "../../src/protocol";
@@ -15,10 +16,23 @@ const newer = {
 const bot = (tickets: unknown) => ({ id: BOT, name: "Site", role: "manager", avatar: "square", folder: "/w", phase: "awake", working: false,
   approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [], tickets });
 
-describe("ticket views of an older build", () => {
+describe("ticket views of another build", () => {
   it("are read as they were stored, with nothing added", () => {
     expect(TicketsView.parse(older)).toEqual(older);
     expect(TicketsView.parse(newer)).toEqual(newer);
+  });
+
+  it("reads a later build's record, and sends it unchanged", () => {
+    const later = {
+      items: [{ ...item, pin: "p1", parts: [{ ...part, pin: "p2" }], filed: [{ reply: "r1", made: true, pin: "p3" }] }],
+      target: "T-01", picked: false, pins: ["p4"],
+      running: [{ matter: "m", title: "Run", pin: "p5", rows: [{ id: "x", kind: "run", state: "running", name: "n", pin: "p6" }] }],
+    };
+    expect(TicketsView.parse(later)).toEqual(later);
+    const entry = { stream: "srv:gb47ybbhssdkg57yl2mttyez4d", logId: "logAAAAAAAAA", seq: 1, hash: "b".repeat(64), hlc: { ms: 1, c: 0 }, kind: "bot.updated", body: { bot: bot(later) } };
+    const sent = encodeFrame({ t: "batch", stream: entry.stream, logId: entry.logId, from: 1, to: 1, prevHash: "0".repeat(64), more: false, entries: [entry] } as unknown as Message, "server", { local: true });
+    expect(sent).toMatchObject({ ok: true });
+    if (sent.ok) expect(JSON.parse(sent.text).entries[0].body.bot.tickets).toEqual(later);
   });
 
   it("go out in one batch with this build's own", () => {
