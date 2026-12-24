@@ -60,7 +60,9 @@ function mount(info: Info, pinned?: RemoteChat["pinned"]) {
   const note = () => $(".chat-card .widget-note")!.textContent;
   const ops = (op: string) => sent.filter((item) => item.op === op);
   const setState = (next: "live" | "offline") => { host.connState = next; connection.onState?.(next); };
-  return { app, root, sent, ops, $, card, pin, more, note, setState };
+  // The computer says the chat changed: the page reads it again.
+  const changed = (change: (chat: RemoteChat) => void) => { change(chat); connection.onChanged?.(["B1"]); };
+  return { app, root, sent, ops, $, card, pin, more, note, setState, changed };
 }
 
 const drawn = (mounted: ReturnType<typeof mount>) => until(() => mounted.$(".chat-card iframe"));
@@ -135,6 +137,36 @@ describe("remote v1 page: component cards", () => {
       document.body.replaceChildren();
       localStorage.clear();
     }
+  });
+
+  it("keeps the card, its frame and its button while the line's words grow", async () => {
+    const mounted = mount({ name: "usage", pin: "card" });
+    const frame = await drawn(mounted);
+    const card = mounted.card();
+    const button = mounted.pin();
+    mounted.changed((chat) => { chat.lines[0]!.text += "\n\nMore words."; });
+    await until(() => mounted.$("[data-line='a1']")!.textContent!.includes("More words."));
+    expect(mounted.card()).toBe(card);
+    expect(mounted.$(".chat-card iframe")).toBe(frame);
+    expect(mounted.pin()).toBe(button);
+    expect(mounted.ops("card.read")).toHaveLength(1);
+  });
+
+  it("draws every card of a chat with many, fetching a template they share once", async () => {
+    const many = 30;
+    const mounted = mount({ name: "usage" });
+    await drawn(mounted);
+    mounted.changed((chat) => {
+      chat.lines = Array.from({ length: many }, (_, at) => ({ ...chat.lines[0]!, id: `m${at}` }));
+    });
+    await until(() => mounted.root.querySelectorAll(".chat-card iframe").length === many);
+    expect(mounted.ops("card.part").filter((item) => item.args.part === "template")).toHaveLength(1);
+    // The oldest card still gets its document.
+    const frame = mounted.$<HTMLIFrameElement>("[data-line='m0'] iframe")!;
+    let posted: { html?: string } = {};
+    frame.contentWindow!.postMessage = ((message: typeof posted) => { posted = message; }) as typeof window.postMessage;
+    window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, origin: "null", data: { type: "botling-card-ready" } }));
+    expect(posted.html).toContain("id=\"probe\"");
   });
 
   it("sends no pin while offline, then or later", async () => {

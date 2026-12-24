@@ -3,8 +3,8 @@
 // cannot be drawn here says its name and why; it is never left out. Its pin button pins the component to the bot's
 // widgets (`card.pin`: the computer decides what that means); a snapshot is told apart from the live pin it makes.
 //
-// A card is read only when it comes near the chat's scroll box, one card at a time per computer. Nothing is kept
-// beyond this page. A pin is never queued: offline its button is off.
+// A card is read only when it comes near the chat's scroll box, one card at a time per computer; templates and data are
+// kept by hash, so cards of one component fetch its template once. Nothing is kept beyond this page. A pin is never queued: offline its button is off.
 import type { ComponentInfo } from "../../../Web/src/types";
 import { chatSize } from "../../../Web/src/component-page";
 import type { RemoteCard, RemoteCardPin, RemoteCardRef, RemoteWidgetPart } from "../../src/remote/wire";
@@ -31,7 +31,7 @@ export interface CardAt { hostId: string; botId: string; messageId: string; befo
 
 const zh = typeof navigator !== "undefined" && /^zh/i.test(navigator.language);
 export const CARD_WORDS = zh ? {
-  pin: "釘到這個 bot 的小工具", pinLive: "釘即時版", pinLiveTitle: "釘選即時版：會自己更新，內容可能和這張快照不同", pinned: "已釘選，打開小工具", live: "即時版", unpin: "取消釘選", more: "更多",
+  pin: "釘到這個 bot 的組件", pinLive: "釘即時版", pinLiveTitle: "釘選即時版：會自己更新，內容可能和這張快照不同", pinned: "已釘選，打開組件", live: "即時版", unpin: "取消釘選", more: "更多",
   waits: "等電腦允許指令後才會更新", differs: "即時版會自己更新，內容可能和快照不同", noCommand: "這個元件沒有指令，不能釘選", off: "電腦的 Board 沒開，不能釘選",
   loading: "讀取中…", away: "連上後顯示", unread: "讀不到這張卡", retry: "再試一次", gone: "元件已經不在了", large: "太大了，請在電腦上看", computer: "只能在電腦上看",
   approve: "要先在電腦上允許指令", running: "電腦正在更新…", failed: "上次更新失敗", empty: "要先在電腦上開啟一次", pictures: "圖片只能在電腦上看",
@@ -72,6 +72,10 @@ interface Card {
   doc: string;
   /** Its template and data as read, for a theme change. */
   held: { template: string; data: string } | null;
+  /** The ref's `rev` of what was last read (null: nothing yet). */
+  read: string | null;
+  /** What the head, menu and note were last built from. */
+  painted: string;
   near: boolean;
   queued: boolean;
   failed: boolean;
@@ -91,6 +95,8 @@ export class ChatCards {
   private readonly cards = new Map<string, Card>();
   /** One read at a time per computer. */
   private readonly reads = new Map<string, Promise<void>>();
+  /** Templates and data by their hash, newest last. */
+  private readonly contents = new Map<string, string>();
   private observer: IntersectionObserver | null | undefined;
 
   constructor(private readonly scroller: () => Element | null, private readonly deps: ChatCardsDeps) {
@@ -109,21 +115,28 @@ export class ChatCards {
     } else {
       card = this.make(key, at, ref);
       this.cards.set(key, card);
-      while (this.cards.size > KEEP) this.cards.delete(this.cards.keys().next().value!);
       this.watch(card);
     }
     this.paint(card);
     if (!shown.has(mark(ref))) return card.el;
-    const place = h("div", {});
+    // The same tag as the card's element: dom.ts matches a kept child by tag and mark.
+    const place = h("article", {});
     place.dataset.render = mark(ref);
     return place;
   }
 
   /** The chat's pins or the connection may have changed. */
   update(): void {
+    // Only cards no longer in the page are dropped: one on screen keeps its reads and its frame's messages.
+    for (const [key, card] of this.cards) {
+      if (this.cards.size <= KEEP) break;
+      if (card.el.isConnected) continue;
+      this.observer?.unobserve(card.el);
+      this.cards.delete(key);
+    }
     for (const card of this.cards.values()) {
       if (!card.el.isConnected) continue;
-      if (card.near && !card.info && !card.failed) this.want(card);
+      if (card.near && card.read !== card.ref.rev && !card.failed) this.want(card);
       this.paint(card);
     }
   }
@@ -139,7 +152,7 @@ export class ChatCards {
     const body = h("div", { class: "widget-body" });
     const el = h("article", { class: "widget chat-card" }, head, menu, note, body);
     el.dataset.render = mark(ref);
-    return { key, at, ref, el, head, note, menu, body, info: null, frame: null, doc: "", held: null, near: false, queued: false, failed: false, open: false, busy: false, said: null, did: null };
+    return { key, at, ref, el, head, note, menu, body, info: null, frame: null, doc: "", held: null, read: null, painted: "", near: false, queued: false, failed: false, open: false, busy: false, said: null, did: null };
   }
 
   private watch(card: Card): void {
@@ -182,17 +195,25 @@ export class ChatCards {
     }
   }
 
+  /** A read that did not come through: offline it is asked again once back, else the card says so. */
+  private unread(card: Card): void {
+    card.failed = this.deps.live(card.at.hostId);
+    this.paint(card);
+  }
+
   private async load(card: Card): Promise<void> {
+    const rev = card.ref.rev;
     const answer = await this.ask<RemoteCard>(card, "card.read");
-    if (!answer.ok) { card.failed = true; this.paint(card); return; }
+    if (!answer.ok) { this.unread(card); return; }
     const info = answer.result;
     let held: Card["held"] = null;
     if (info.template && info.data) {
       const template = await this.content(card, "template", info.template);
       const data = template === null ? null : await this.content(card, "data", info.data);
-      if (template === null || data === null) { card.failed = true; this.paint(card); return; }
+      if (template === null || data === null) { this.unread(card); return; }
       held = { template, data };
     }
+    card.read = rev;
     // Inside `onResize`: a card that grows keeps a chat at its end there.
     this.deps.onResize(() => this.show(card, info, held));
   }
@@ -208,6 +229,8 @@ export class ChatCards {
   }
 
   private async content(card: Card, part: "template" | "data", hash: string): Promise<string | null> {
+    const kept = this.contents.get(hash);
+    if (kept !== undefined) return kept;
     const pieces: Uint8Array[] = [];
     let offset = 0, total = 1;
     while (offset < total) {
@@ -223,7 +246,11 @@ export class ChatCards {
     const whole = new Uint8Array(offset);
     let end = 0;
     for (const piece of pieces) { whole.set(piece, end); end += piece.length; }
-    try { return await (this.deps.inflate ?? gunzip)(whole); } catch { return null; }
+    let text: string;
+    try { text = await (this.deps.inflate ?? gunzip)(whole); } catch { return null; }
+    this.contents.set(hash, text);
+    while (this.contents.size > KEEP) this.contents.delete(this.contents.keys().next().value!);
+    return text;
   }
 
   private frameFor(card: Card, doc: string): void {
@@ -243,6 +270,10 @@ export class ChatCards {
     if (card.did !== null && card.did === !!held) card.did = null;
     const pinned = card.did ?? !!held;
     const snapshot = info?.pin === "live";
+    // Built anew only on a change: a button replaced by every redraw of a running reply would lose a tap.
+    const painted = JSON.stringify([ref.name, info, !!card.frame, pinned, !!held?.waits, live, card.busy, card.open, card.said, card.failed]);
+    if (painted === card.painted) return;
+    card.painted = painted;
     const icon = (path: string, label: string) => svg(path, label);
     const button = (cls: string, label: string, run: () => void, off: boolean, ...children: Array<Node | string>) =>
       h("button", { class: cls, title: label, "aria-label": label, disabled: off, onclick: run }, ...children);
@@ -252,7 +283,7 @@ export class ChatCards {
     } else if (info && (info.pin === "card" || info.pin === "live") && info.state !== "gone") {
       const label = snapshot ? CARD_WORDS.pinLiveTitle : CARD_WORDS.pin;
       tools.push(button("card-pin", label, () => { void this.pin(card, true); }, !live || card.busy, icon(PIN, label),
-        ...(snapshot ? [h("span", {}, CARD_WORDS.pinLive), icon(LIVE, CARD_WORDS.live)] : [])));
+        ...(snapshot ? [h("span", {}, CARD_WORDS.pinLive)] : [])));
     }
     // What is looked for: unpinning, or why there is no pin button.
     // A card that is gone or only the computer's says that already; no second reason.
