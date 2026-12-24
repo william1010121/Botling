@@ -65,6 +65,7 @@ import { ChatCards, type ChatCardsDeps } from "./chat-card";
 import { rowTime } from "./list";
 import type { OfflineCache, Stored } from "./offline";
 import type { RemoteApproval, RemoteCardRef, RemoteGraphic, RemoteHit, RemoteWidgetSummary } from "../../src/remote/wire";
+import { AllowSheet } from "./allow";
 import { approvalNotShown, approvalView, visible } from "./approval";
 import type { PageStore, Prefs, Unconfirmed } from "./store";
 import { applyLook, GEAR, SETTINGS_WORDS, SettingsPage } from "./settings";
@@ -101,12 +102,14 @@ export function isEarlier(item: RemoteWaiting, now: number): boolean {
 }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
 export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; work?: number; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; approval?: RemoteApproval; closed?: string; approvalCut?: true; lasts?: true; renders?: RenderRef[]; cards?: RemoteCardRef[]; attachments?: Array<{ name: string; kind: string }> }
-export interface RemoteChat { widgets?: RemoteWidgetSummary; pinned?: Array<{ name: string; waits?: true }>; botId: string; lines: RemoteLine[]; more: boolean; from?: string; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
+export interface RemoteChat { widgets?: RemoteWidgetSummary; pinned?: Array<{ name: string; waits?: true; id?: string }>; botId: string; lines: RemoteLine[]; more: boolean; from?: string; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
 /** A bot list or chat as the host answered it: an entry may be only the hash of one the page holds. */
 type Same = { h: string; same?: true };
 interface Receipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: { code: string; message: string } }
 
 export interface AppDeps {
+  /** How long the allow sheet's button stays off (tests). */
+  allowArmMs?: number;
   /** How widgets' gzipped contents are read (tests; default the browser's own). */
   inflate?: WidgetsDeps["inflate"];
   store: PageStore;
@@ -454,6 +457,7 @@ export class RemoteApp {
   private readonly cards: RenderCards;
   /** Component cards in bot lines (chat-card.ts). */
   private readonly chatCards: ChatCards;
+  private readonly allowSheet: AllowSheet;
   /** A finger is on the scroll box: a redraw meanwhile does not pull the chat to its end (iOS stops a drag the page scrolls under). */
   private touching = false;
   /** The open chat's older lines (history.ts); null: none read, or no chat. */
@@ -660,9 +664,19 @@ export class RemoteApp {
       call: <T>(hostId: string, op: string, args: unknown) => this.hosts.get(hostId)?.conn.call<T>(op, args) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } }),
       live: (hostId) => this.hosts.get(hostId)?.state === "live",
       theme: () => this.look.theme,
+      canAllow: (hostId) => !!this.hosts.get(hostId)?.conn.allow,
+      allow: (hostId, target, allowed) => this.allowSheet.show(hostId, target, allowed),
       ...(deps.inflate ? { inflate: deps.inflate } : {}),
     });
-    const app = h("div", { class: "app" }, header, side, stack, this.widgets.el, dim, menu, this.settings.el, this.botPage.el, this.files.el);
+    this.allowSheet = new AllowSheet({
+      call: <T>(hostId: string, op: string, args: unknown) => this.hosts.get(hostId)?.conn.call<T>(op, args) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } }),
+      live: (hostId) => this.hosts.get(hostId)?.state === "live",
+      botName: (hostId, botId) => this.hosts.get(hostId)?.bots.find((bot) => bot.id === botId)?.name ?? "",
+      opened: (close) => this.history.overlayOpened(close),
+      closed: () => this.history.overlayClosed(),
+      ...(deps.allowArmMs === undefined ? {} : { armMs: deps.allowArmMs }),
+    });
+    const app = h("div", { class: "app" }, header, side, stack, this.widgets.el, dim, menu, this.settings.el, this.botPage.el, this.files.el, this.allowSheet.el);
     main.addEventListener("scroll", () => {
       this.syncJump();
       if (this.rolling) clearTimeout(this.rolling);
@@ -686,6 +700,8 @@ export class RemoteApp {
       pinned: (hostId, botId) => (this.hostId === hostId && this.chat?.botId === botId ? this.chat.pinned : undefined) ?? [],
       theme: () => this.look.theme,
       changed: () => { void this.read(true); },
+      canAllow: (hostId) => !!this.hosts.get(hostId)?.conn.allow && !this.kept(),
+      allow: (hostId, target, allowed) => this.allowSheet.show(hostId, target, allowed),
       openWidgets: () => this.openWidgets(),
       onResize: (resize) => this.keepEnd(resize),
       ...(deps.inflate ? { inflate: deps.inflate } : {}),
@@ -2815,6 +2831,9 @@ export class RemoteApp {
     sync(this.el.empty, !this.hosts.size ? [h("p", { class: "empty" }, T.noHosts)] : []);
     this.renderChat(host);
     this.widgets.update();
+    // A sheet left over from another chat goes with it.
+    if (this.allowSheet.open && !this.allowSheet.of(this.hostId, this.botId)) this.allowSheet.close();
+    this.allowSheet.update();
     this.syncJump();
     const address = chatOpen ? chatAddress(host.pairing.hostId, this.botId!) : "";
     if (address !== this.addressed) { this.addressed = address; this.deps.address?.write(address); }

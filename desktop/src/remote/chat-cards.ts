@@ -42,11 +42,12 @@ export function remoteCards(message: MessageView, textLength: number): RemoteCar
 }
 
 /** The components pinned on a bot, by name, as the computer's card bars mark them. */
-export function pinnedCards(board: unknown): Array<{ name: string; waits?: true }> {
-  const out = new Map<string, { name: string; waits?: true }>();
+export function pinnedCards(board: unknown): Array<{ name: string; waits?: true; id?: string }> {
+  const out = new Map<string, { name: string; waits?: true; id?: string }>();
   for (const pin of readPins(board)) {
     const name = clean(pin.name, NAME_CHARS);
-    if (!out.has(name)) out.set(name, { name, ...(pin.state === "approve" ? { waits: true as const } : {}) });
+    // `id`: the pin a device allows when the component waits (allow.ts).
+    if (!out.has(name)) out.set(name, { name, ...(pin.state === "approve" ? { waits: true as const, id: pin.id } : {}) });
   }
   return [...out.values()];
 }
@@ -149,11 +150,11 @@ export class ChatCards {
     return answer(!outcome.ok && outcome.code === "unconfirmed" ? "unconfirmed" : "not_done");
   }
 
-  /** The card in its line, for a device that sees the bot: a line a read can show, or one before `before`. */
-  private async find(caller: WidgetCaller, args: CardArgs): Promise<{ display: Display; message: MessageView; board: unknown } | Extract<CallResult, { ok: false }>> {
+  /** The card in its line, for a device that sees the bot: a line a read can show, or one before `before`. `caller.now`: read now. */
+  async find(caller: WidgetCaller, args: CardArgs): Promise<{ display: Display; message: MessageView; board: unknown } | Extract<CallResult, { ok: false }>> {
     const gone = () => fail("not_found", "That card is not in the chat.") as Extract<CallResult, { ok: false }>;
     if (!(await caller.sees(args.botId))) return fail("not_found", "No such bot on this host.") as Extract<CallResult, { ok: false }>;
-    const chat = await this.daemon.chat(args.botId);
+    const chat = await this.daemon.chat(args.botId, caller.now);
     const named = (message: MessageView) => message.id === args.messageId;
     let message = chat.messages.filter((item) => item.role !== "divider").slice(-MAX_READ_LINES).find(named);
     if (!message && args.before !== undefined) message = (await this.daemon.older(args.botId, args.before))?.messages.find(named);

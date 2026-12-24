@@ -7,8 +7,9 @@
 // `chat.choose`, `chat.answer`, `turn.stop`) as slots in
 // its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. For one bot's
 // settings (prefs.ts) it also reads `bot.settings` and `engine.models`, and writes `bot.configure` or `settings.set` (the
-// pin or Idle list only). A widget's refresh (`plugins.call` to botling.board, `pinAction`) goes the same way. Neither of
-// these two is ever sent late: given up after a few seconds, and at a restart. It reads the outbox
+// pin or Idle list only). A widget's refresh (`plugins.call` to botling.board, `pinAction`) goes the same way, and so do the commands behind
+// "Allow and run" (`ownCommand`, allow.ts). None of
+// these is ever sent late: given up after a few seconds, and at a restart. It reads the outbox
 // as stored before it connects (`restored`), names each slot the moment the outbox holds it (`act`'s `stored`), and
 // drops a slot's item only when the gateway says the journal has its outcome (`release`).
 // Change notices come from `srv:`, which carries every bot's new view (`bot.updated`, `bot.removed`) and the app's own
@@ -32,7 +33,7 @@ import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
 import { botOfBody, Kept, KEPT_MS, withBot } from "./kept";
 import { PREFS_LIFE_MS, type PrefsCommand, type PrefsPort } from "./prefs";
 import type { RemoteEngine } from "./wire";
-import type { ActLimits, DaemonChat, DaemonFinal, DaemonLook, DaemonOutcome, DaemonPort, DaemonWorker, OutboxRecord } from "./gateway";
+import type { ActLimits, AllowCommand, DaemonChat, DaemonFinal, DaemonLook, DaemonOutcome, DaemonPort, DaemonWorker, OutboxRecord } from "./gateway";
 import { BOARD_PLUGIN, type PinAction, type PinOutcome } from "./widgets";
 
 declare const __BOTLING_BUILD_VERSION__: string;
@@ -68,6 +69,12 @@ type Final = DaemonFinal;
 
 /** What one `chat.history` page is asked for (more than a frame holds: a device's line is smaller than botlingd's). */
 const OLDER_BYTES = 256 * 1024;
+
+/** Sent only now or never (`quick`): a widget's refresh and the commands behind "Allow and run". The agent sends no other of these. */
+const QUICK: ReadonlySet<string> = new Set(["plugins.call", "plugins.approvalAsk", "plugins.approve", "component.approve"]);
+/** A command as one text, whatever order its keys are in. */
+const canonical = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) =>
+  item !== null && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1))) : item);
 
 export class DaemonLink implements DaemonPort, PrefsPort {
   private readonly outcomeListeners = new Set<(slot: string, outcome: Final, movedFrom: string | null, print: string | null, createdAt: number | null) => void>();
@@ -129,7 +136,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
       // (first or again after a reconnect).
       unsendable: (cmd, views) => {
         if (isPrefs(cmd)) return made ? made.mayNotSend(cmd) : NOT_NOW;
-        if (cmd.type === "plugins.call") return made?.pinRefusal(cmd) ?? null;
+        if (QUICK.has(cmd.type)) return made?.pinRefusal(cmd) ?? null;
         return cmd.type === "chat.send" && cmd.uploads?.length && views[WELCOME_UPLOADS] !== 1 ? NO_UPLOADS : null;
       },
       tolerate: (frame, detail) => {
@@ -141,10 +148,10 @@ export class DaemonLink implements DaemonPort, PrefsPort {
       get token() { return options.token(); },
     });
     const ours = saved.items.filter((item) => item.slot.origin === REMOTE_DEVICE_ID);
-    made = new DaemonLink(link, options, ours.filter((item) => !isPrefs(item.cmd) && item.cmd.type !== "plugins.call").map(recordOf));
+    made = new DaemonLink(link, options, ours.filter((item) => !isPrefs(item.cmd) && !QUICK.has(item.cmd.type)).map(recordOf));
     for (const item of ours) {
       // A refresh left over from before the restart is never sent late.
-      if (item.cmd.type === "plugins.call") {
+      if (QUICK.has(item.cmd.type)) {
         made.abandoning.push((item.outcome ? link.dismiss(item.slot) : link.giveUp(item.slot)).catch(() => undefined));
       }
       // Nor is a settings change: given up before the first connection.
@@ -272,15 +279,24 @@ export class DaemonLink implements DaemonPort, PrefsPort {
 
   async pinAction(botId: string, action: PinAction, limits: ActLimits): Promise<PinOutcome> {
     const server = this.link.server;
-    if (!this.link.status.attached || !server) return { ok: false, code: "unavailable" };
+    // The server's own stream, not the bot's: a slow plugin never holds up a message to the bot.
+    const outcome = await this.quick(`srv:${server}` as Target, { type: "plugins.call", name: BOARD_PLUGIN, method: "action", params: { botId, action }, from: "chat" }, limits);
+    return outcome.ok ? { ok: true, result: (outcome.result as { result?: unknown } | undefined)?.result } : outcome;
+  }
+
+  ownCommand(command: AllowCommand, limits: ActLimits): Promise<PinOutcome> {
+    return this.quick(`bot:${command.botId}` as Target, command, limits);
+  }
+
+  /** A command that is only worth sending now: given up after `limits.lifeMs`, never kept for later or journaled. */
+  private async quick(target: Target, cmd: Command, limits: ActLimits): Promise<PinOutcome> {
+    if (!this.link.status.attached || !this.link.server) return { ok: false, code: "unavailable" };
     if (!limits.allowed()) return { ok: false, code: "revoked" };
-    const params = { botId, action };
-    const gateKey = JSON.stringify(params);
+    const gateKey = canonical(cmd);
     const gate = { allowed: limits.allowed, until: Date.now() + limits.lifeMs, sent: false };
     this.pinGates.set(gateKey, gate);
     try {
-      // The server's own stream, not the bot's: a slow plugin never holds up a message to the bot.
-      const item = await this.link.submit(`srv:${server}` as Target, { type: "plugins.call", name: BOARD_PLUGIN, method: "action", params, from: "chat" });
+      const item = await this.link.submit(target, cmd);
       const outcome = item.outcome ? this.pinDone(item) : await new Promise<PinOutcome>((resolve) => {
         const key = slotKey(item.slot);
         const life = setTimeout(() => {
@@ -300,8 +316,8 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   }
 
   /** Why a refresh may not be written now (null: it may): no longer asked for, too late, or the device may not any more. */
-  private pinRefusal(cmd: Extract<Command, { type: "plugins.call" }>): string | null {
-    const gate = this.pinGates.get(JSON.stringify(cmd.params));
+  private pinRefusal(cmd: Command): string | null {
+    const gate = this.pinGates.get(canonical(cmd));
     if (!gate || Date.now() >= gate.until || !gate.allowed()) return "a widget refresh that may not be sent any more";
     gate.sent = true;
     return null;
@@ -312,7 +328,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     void this.link.dismiss(item.slot).catch(() => undefined);
     const outcome = item.outcome!;
     // Only that it ran or not: a refusal's words may name files of the computer's.
-    return outcome.kind === "applied" ? { ok: true, result: (outcome.result as { result?: unknown } | undefined)?.result } : { ok: false, code: "refused" };
+    return outcome.kind === "applied" ? { ok: true, result: outcome.result } : { ok: false, code: "refused" };
   }
 
   async waiting(): Promise<WaitingView> {
@@ -582,7 +598,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   private onEvent(event: FeLinkEvent): void {
     if (event.type === "outcome") {
       if (!event.item.outcome) return;
-      if (event.item.cmd.type === "plugins.call") {
+      if (QUICK.has(event.item.cmd.type)) {
         const slot = slotKey(event.item.slot);
         const waiter = this.pinWaiters.get(slot);
         this.pinWaiters.delete(slot);

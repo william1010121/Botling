@@ -61,6 +61,8 @@ The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the g
 | `card.read` | one component card a line shows: its name, state, sizes, the hashes of its template and data, and whether and how it can be pinned | by bot, line and place (and `before` for an older line), never a component name; never a command, folder, detail, error or picture; see "Component cards" |
 | `card.part` | the template or data of that card, gzipped, in pieces ≤ 96 KiB (≤ 1 MiB before gzip) | by the same and a hash; changed content is `changed` |
 | `card.pin` | pin that card's component to its bot, or take the pin off: `{botId, messageId, card, on, key}` | the computer's own `pin` / `unpin` of botling.board; no component, pin id or command in the request; runs nothing the computer has not allowed; see "Component cards" |
+| `allow.read` | what one waiting component would run: `{botId, pin}` or `{botId, messageId, card, before?}` → component name, folder, the whole command, the Detail command, and a hash | a bot in scope; only a component that waits for its command (`already_answered` otherwise), and only when all of it can be shown; see "Allowing a component's command from the phone" |
+| `allow.run` | allow that: the same ids with `{hash, key}` | no command in the request; everything read again from botlingd and refused (`changed`) when it differs; one answer at a time, once per key; given up unless botlingd takes it within 5 s, never sent later |
 | `chat.send` | send text (≤ 8000 chars) | journaled by `(device, key)` |
 | `chat.choose` | pick one ordinary choice | not approvals, not action choices, never a question group (botlingd would answer its first question and skip the rest); once per line |
 | `chat.answer` | answer a single-choice question group (`picks`: an option's index or `{other}`, the user's own words ≤ 1000 chars, per question, every question answered), or an ordinary choice in words (`text` ≤ 8000 chars, recorded as that question's answer) | exactly one of `picks`/`text`; never an approval or an action choice; a group takes `picks` only; multi-select → "answer elsewhere"; once per line, the same lock as `chat.choose` |
@@ -74,9 +76,9 @@ The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the g
 | `receipt` | result of an earlier action by its key | `done` / `pending` / `failed` / `unknown` |
 
 Anything else (`turn.start`, `component.approve`, `shell.*`, `shell.done`, install, raw `settings.set`/`bot.configure`, plugin
-calls, raw RPC, any other file) is refused before parsing. Component, plugin, install and remove cards are answered only on
-the computer. A device can pin and unpin a component card a chat shows (`card.pin`), but a pin's command is allowed and
-changed only on the computer, and no command comes from a device.
+calls, raw RPC, any other file) is refused before parsing. Component question, plugin, install and remove cards are
+answered only on the computer. A device can pin and unpin a component card a chat shows (`card.pin`) and allow the command
+a component waits for (`allow.run`); a command is changed only on the computer, and no command comes from a device.
 
 ### Tool approvals from the phone
 
@@ -103,6 +105,29 @@ included (taken back only on the computer).
   days (`lasts` on its line lets the page's pill apply the same rule); it can still be answered in the chat. A restart
   of Botling closes such a card ("No longer needed"): no count, no buttons.
 - An older host agent sends no card (the page says "answer on the computer"); an older page ignores the new fields.
+
+### Allowing a component's command from the phone
+
+A component whose command (or Detail command) is not allowed in its folder waits: a pinned widget, and a card in a chat.
+A paired device may allow it for a bot in its scope (the same user decision as tool approvals).
+**The risk this adds:** whoever holds an unlocked paired phone, or controls the relay, can allow a component's command.
+It is remembered for that folder, so it runs again without asking; it is taken back only on the computer.
+
+- **What is shown** (`allow.ts`, `web-remote/src/allow.ts`): component, bot, folder, the whole command and the Detail
+  command, control and format characters written as `U+XXXX`, in the tool approval's card; 允許 / 取消. Allow turns on a
+  moment after the command appears, so the tap that opened it cannot press it. A command that was cut, or too long to
+  show whole (over 8000 characters with folder and Detail), cannot be allowed here.
+- **What is sent:** ids and the hash of what was shown. The agent reads the component, command and folder again and
+  refuses when anything differs, when the component, pin or line is gone, when nothing waits any more, or when the device
+  no longer has that bot (checked again after every await). One answer at a time; a key sent again does nothing again.
+- **Who approves:** the computer's own commands. A chat card: `component.approve` (allows and runs). A pin:
+  `plugins.approvalAsk` for what the computer's sheet would show, `plugins.approve`, then the pin's `pinCommand`, so the
+  data appears without a second tap. The record is the computer's `approved-commands.json`, written by the app: allowed
+  on the phone is allowed on the computer, and the reverse. No new store or setting.
+- **Never late:** offline the button is off and nothing is kept; an answer with no reply says it may have been allowed
+  and is not sent again.
+- Needs the new agent (`allow: true` in `ready`) and the page the relay serves; an older agent: the page says to allow
+  it on the computer. botlingd, botling.board and the Mac app are unchanged.
 
 `turn.stop` stops the bot's current reply only, as the desktop's Stop button does. App workers in their own process
 (Claude) keep running; a native subagent inside the reply stops with it. Codex's and Antigravity's workers run inside
@@ -257,10 +282,12 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
 - **Pinned widgets can be read and re-run.** Whoever holds an unlocked paired phone, or controls the relay, can read
   the templates and data of the widgets pinned on bots in that device's scope, and can make the computer run again a
   pin's command that was already allowed there (at most once in 30 s per pin), never another command.
+- **Component commands can be allowed.** The same person can allow the command a component of a bot in the device's scope
+  waits for (the command the computer holds, never one of their own).
 - **Component cards can be read and pinned.** Whoever holds an unlocked paired phone, or controls the relay, can read
   the templates and data of the cards shown in the chats in that device's scope, and can pin or unpin components on
   those bots. A new pin of a command already allowed on the computer runs as any pin of it does; one not yet allowed
-  waits there.
+  waits until it is allowed, on the computer or by `allow.run`.
 - **The relay sees everything in clear.** TLS (`wss://`) ends at the relay (or at its TLS proxy), and there is no
   end-to-end layer in v1, so whoever runs the relay or the proxy, or can read its memory, sees: the room key a host
   opens its room with (which is the room's credential), every device's **raw access token** at `join` (the relay
@@ -877,8 +904,9 @@ place of the chat and composer, and back. Version 1 is look and refresh: buttons
   component exists. Everything a device gets is copied field by field from the plugin's `chat.pluginData` and the
   component library. `ready` says `widgets: true`; a page on an older agent shows no button.
 - **Refresh:** opening the page sends `widgets.refresh` without an id (the plugin's `pinShown` for the pins set to
-  refresh when shown); ↻ sends one id (`pinCommand`, `force`). The plugin's approval request is dropped and the page
-  says to allow it on the computer. A refresh is checked again (still asked for, within 5 s, the device still allowed)
+  refresh when shown); ↻ sends one id (`pinCommand`, `force`). The plugin's approval request is dropped. A pin that
+  waits for its command is not part of the "when shown" refresh (so it does not take its 30 s), and shows Allow instead of
+  ↻ (with an older agent: "allow it on the computer"). A refresh is checked again (still asked for, within 5 s, the device still allowed)
   as it is written to botlingd; one written with no answer keeps the 30 s limit and the page says it may have run.
   `pinsVisible` is never sent. The new data is read again after 2, 5 and 10 s as well
   as on the chat's change notice (a notice over botlingd's size limit does not arrive).
@@ -907,8 +935,9 @@ A component card a reply shows (`<show>`) is drawn on the phone in its place in 
   pinned by name, as the picker does. A component without a command gets no pin button, and its ⋯ says why. A component
   already pinned on the bot shows as pinned (a tap opens the widgets; ⋯ unpins) and is not pinned twice. Pins refresh
   when shown.
-- **Commands:** none is sent by the phone or to it. A pin whose command is not allowed yet is made; card and widget say
-  it waits for the computer.
+- **Commands:** none is sent by the phone. A pin whose command is not allowed yet is made; card and widget say the
+  command has to be allowed and offer Allow (see "Allowing a component's command from the phone"), which also covers a
+  card in the chat that is not pinned. Only that sheet carries a command to the phone.
 - **Charts** (`html_render`) cannot be pinned, on the phone or on the computer.
 - Needs the new agent and the page the relay serves; botlingd, botling.board and the Mac app are unchanged.
 
@@ -941,6 +970,9 @@ A component card a reply shows (`<show>`) is drawn on the phone in its place in 
 | `desktop/test/unit/remote-cards.test.ts` | `card.*`: only what a card is drawn from leaves, each state, scope and revocation (also during an await), no component or command from the device, the pin it asks of the plugin, one pin per component, a key once, not done / unconfirmed / offline |
 | `desktop/test/unit/remote-web-cards.test.ts` | the page (jsdom): a card in its place and in the frame, pin and unpin, waiting, the reasons, offline |
 | `desktop/test/unit/remote-cards-daemon.test.ts` | a real botlingd: a reply's `<show>` cards read, pinned to the widgets and unpinned; a device without the bot refused |
+| `desktop/test/unit/remote-allow.test.ts` | `allow.*`: the whole command shown and approved once, no command taken, changed / cut / too long / gone refused, scope and revocation (also during an await), unconfirmed and offline |
+| `desktop/test/unit/remote-allow-daemon.test.ts` | a real botlingd: a pin and a chat card waiting, allowed from a device, data shown, `approved-commands.json` as the app writes it; other bot, changed, too long and twice refused |
+| `desktop/test/unit/remote-web-allow.test.ts` | the page (jsdom): Allow on a widget and a card, the sheet, ids and hash only, once, cancel, offline, older agent |
 | `desktop/test/unit/remote-worklog.test.ts` | `work.read`: no input or output, own workers only, scope and revocation (also during the read), paging, one frame, running and older lines |
 | `desktop/test/unit/chat-search.test.ts` | `chat.search` in the Core: newest first, the limit, markers, excerpts, the loop given back, superseded |
 | `desktop/test/unit/remote-older.test.ts` | `chat.older`: scope, revoked or out of scope during the read, every line once back to the start, divider pages, one frame, read only, `from`, an older line's chart |

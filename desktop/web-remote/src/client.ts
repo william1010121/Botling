@@ -27,7 +27,7 @@ export type CallResult<T = unknown> = { ok: true; result: T } | { ok: false; err
 
 const ACTIONS = new Set(["chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "bot.configure", "bot.pin", "bot.idle", "bot.graphic",
   // Asks the computer to run something: never held for later, never asked twice.
-  "widgets.refresh", "card.pin"]);
+  "widgets.refresh", "card.pin", "allow.run"]);
 const BACKOFF_MS = [500, 1_000, 2_000, 5_000, 10_000];
 const CALL_TIMEOUT_MS = 30_000;
 // deniedMs: refusals count as a revocation only once they have gone on this long (a relay restart refuses for a moment).
@@ -153,6 +153,7 @@ export class HostConnection {
   private hostPrefs = false;
   private hostGraphic = false;
   private hostWidgets = false;
+  private hostAllow = false;
   private hostPush = false;
   private sessions = 0;
   private watched: string | null = null;
@@ -185,6 +186,8 @@ export class HostConnection {
 
   /** Whether the host serves pinned widgets (false: an older agent, or not live). */
   get widgets(): boolean { return this.state === "live" && this.hostWidgets; }
+  /** The agent allows a component's command (kept while away, so the page's words do not flip to "on the computer"). */
+  get allow(): boolean { return this.hostAllow; }
 
   /** Whether the host sends changes of what is followed (false: an older agent, or not live). */
   get push(): boolean { return this.state === "live" && this.hostPush; }
@@ -403,7 +406,7 @@ export class HostConnection {
     this.waitingSince = [...this.outstanding.values()].some((call) => call.sent) ? this.heardAt : 0;
     this.dropSpare();
     let msg: { t: string; d?: string; code?: string };
-    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; history?: boolean; search?: boolean; work?: boolean; prefs?: boolean; graphic?: boolean; widgets?: boolean; push?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
+    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; history?: boolean; search?: boolean; work?: boolean; prefs?: boolean; graphic?: boolean; widgets?: boolean; allow?: boolean; push?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
     try {
       msg = JSON.parse(text) as typeof msg;
       if (msg.t === "joined") { this.joined = true; this.denied = 0; this.deniedSince = 0; return; }
@@ -425,6 +428,7 @@ export class HostConnection {
       this.hostPrefs = inner.prefs === true;
       this.hostGraphic = inner.graphic === true;
       this.hostWidgets = inner.widgets === true;
+      this.hostAllow = inner.allow === true;
       this.hostPush = inner.push === true;
       this.sessions++;
       const wasLive = this.state === "live";

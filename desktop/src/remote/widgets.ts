@@ -196,7 +196,8 @@ export class Widgets {
     }
     const answer = (state: RemoteWidgetRefresh["state"], ids: string[] = []): CallResult => ({ ok: true, result: { state, ids } satisfies RemoteWidgetRefresh });
     if (!wanted.length) return answer("nothing");
-    const keys = wanted.map((pin) => `${botId}/${pin.id}`);
+    // One waiting to be allowed runs nothing, so it does not take its 30 s (allow.ts runs it once allowed).
+    const keys = wanted.filter((pin) => pin.state !== "approve").map((pin) => `${botId}/${pin.id}`);
     for (const key of keys) this.ran.set(key, now);
     const ids = wanted.map((pin) => pin.id);
     const outcome = await this.daemon.pinAction(botId, id === undefined ? { type: "pinShown", ids } : { type: "pinCommand", id, force: true },

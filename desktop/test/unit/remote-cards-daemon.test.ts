@@ -70,7 +70,7 @@ describe("remote v1 component cards on a real botlingd", () => {
     const after = await chat();
     expect(after.widgets).toMatchObject({ count: 1 });
     // Its command is not allowed on the computer yet: pinned, and waiting, with nothing run.
-    expect(after.pinned).toEqual([{ name: "gitlog", waits: true }]);
+    expect(after.pinned).toEqual([{ name: "gitlog", waits: true, id: expect.any(String) }]);
     const widgets = resultOf<RemoteWidgets>(await call("widgets.read", { botId: MAIN }));
     expect(widgets.items).toMatchObject([{ name: "gitlog", state: "approve" }]);
     expect(JSON.stringify([after, widgets, card])).not.toContain("printf");
@@ -84,6 +84,6 @@ describe("remote v1 component cards on a real botlingd", () => {
     const runAt = { botId: MAIN, messageId: run.id, card: 0 };
     expect(resultOf<RemoteCard>(await call("card.read", runAt))).toEqual({ name: "gitlog", pin: "card", state: "approve" });
     expect(resultOf<RemoteCardPin>(await call("card.pin", { ...runAt, on: true, key: "cards-pin-0003" }))).toEqual({ state: "pinned" });
-    expect((await chat()).pinned).toEqual([{ name: "gitlog", waits: true }]);
+    expect((await chat()).pinned).toEqual([{ name: "gitlog", waits: true, id: expect.any(String) }]);
   }, 180_000);
 });

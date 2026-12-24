@@ -3,7 +3,7 @@
 // as stored at start (`restored`) for the restart cases; reads that can be made to wait; chart snapshots by bot, line and id.
 import type { BotView, MessageView, WaitingView, ResultOf } from "../src/contract";
 import { actionPrint, type RemoteAction } from "../src/remote/action";
-import type { ActLimits, DaemonChat, DaemonFinal, DaemonWorker, DaemonOutcome, DaemonPort, OutboxRecord } from "../src/remote/gateway";
+import type { ActLimits, AllowCommand, DaemonChat, DaemonFinal, DaemonWorker, DaemonOutcome, DaemonPort, OutboxRecord } from "../src/remote/gateway";
 import type { PinAction, PinOutcome } from "../src/remote/widgets";
 
 export function fakeBot(id: string, name: string, over: Partial<BotView> = {}): BotView {
@@ -88,6 +88,16 @@ export class FakeDaemon implements DaemonPort {
     this.pins.push({ botId, action });
     if (this.pinGate) await this.pinGate;
     return this.pinAnswer(action);
+  }
+  /** The computer's commands behind "Allow and run" (allow.ts): those sent, what it answers, and a wait before it does. */
+  owns: AllowCommand[] = [];
+  ownAnswer: (command: AllowCommand) => PinOutcome = () => ({ ok: true, result: { accepted: true } });
+  ownGate: Promise<void> | null = null;
+  async ownCommand(command: AllowCommand, limits: ActLimits): Promise<PinOutcome> {
+    if (!limits.allowed()) return { ok: false, code: "revoked" };
+    this.owns.push(command);
+    if (this.ownGate) await this.ownGate;
+    return this.ownAnswer(command);
   }
   /** Workers' views by `<botId>/<workerId>` (`worker`), and those asked for. */
   workers_ = new Map<string, DaemonWorker>();

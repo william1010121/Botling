@@ -16,6 +16,8 @@ export const APPROVAL_MAX_CHARS = 8_000;
  */
 const FIT = /… \(\d+ more characters are not shown here/;
 const CUT = [/…(?=$| \(worker ")/, /… \(\d+ characters in all\)/, FIT];
+/** Whether something shortened this text before it got here. */
+export const cut = (text: string): boolean => CUT.some((mark) => mark.test(text));
 /** What codex's reviewer names a call it gives no command of (core/agent/codex-session-rpc.ts `reviewed`). */
 const UNNAMED = /^(a call|command|execve|writeStdin|networkAccess|mcpToolCall|requestPermissions)$/;
 /** The line before the tool's name: who asks (`Bot.permissionText`, `showReviewRefusal`, `showDenial`). */

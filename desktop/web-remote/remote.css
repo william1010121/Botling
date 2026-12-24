@@ -709,6 +709,20 @@ summary::-webkit-details-marker { display: none; }
 .chat-card .widget-note { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .chat-card .widget-note .icon { width: 16px; height: 16px; flex: none; }
 .chat-card .render-retry { width: 44px; height: 44px; }
+/* A component waiting for its command to be allowed (allow.ts). */
+.allow-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; min-height: 36px; padding: 0 16px; border-radius: 999px; background: var(--blue); color: var(--on-blue); font-size: 14px; font-weight: 700; }
+.allow-btn .icon { width: 16px; height: 16px; }
+.allow-btn:disabled { background: var(--raised); color: var(--faint); }
+.widget-allow { padding: 0 14px 12px; }
+.widget-allow[hidden] { display: none; }
+.chat-card .widget-note .allow-btn { margin-left: auto; }
+.chat-card .widget-note > .allow-btn .icon { width: 16px; height: 16px; }
+.allow-layer { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-height, 100dvh); z-index: 18; display: flex; align-items: center; justify-content: center; padding: 12px calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); background: rgb(0 0 0 / calc(.45 * var(--shade))); }
+.allow-layer[hidden] { display: none; }
+.allow-card { width: 100%; max-width: 520px; max-height: 100%; margin: 0; }
+.allow-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.allow-body > * { flex: none; }
+.allow-folder { direction: ltr; unicode-bidi: bidi-override; }
 .widgets-foot { order: 999; margin: 0; color: var(--faint); font-size: 12px; text-align: center; }
 .widgets-cut { order: 998; }
 /* A narrow head: the time gives way to the name. */

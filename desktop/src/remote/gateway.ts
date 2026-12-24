@@ -6,10 +6,11 @@
 // pictures for one `chat.send` (uploads.ts). `approval.answer` picks one button of a tool approval card the device was
 // shown whole (approval.ts); `chat.choose` and `chat.answer` still refuse approvals. `file.read` gives a piece of a file
 // a bot's own line links (files.ts), never a path a device names. `bot.settings` / `bot.configure` / `bot.pin` /
-// `bot.idle` read and change a fixed few choices of one bot (prefs.ts). Not here at all: component, plugin and install
-// approvals, any other file, any other setting, plugins, adding or removing bots, shell, anything of the machine.
-import type { BotView, MessageView, UploadRef, WaitingView, StepView, SubagentView, ResultOf } from "../contract";
+// `bot.idle` read and change a fixed few choices of one bot (prefs.ts). `allow.read` / `allow.run` allow the command a component waits for (allow.ts). Not here at all:
+// plugin and install approvals, any other file, any other setting, plugins, adding or removing bots, shell, anything of the machine.
+import type { BotView, Command, MessageView, UploadRef, WaitingView, StepView, SubagentView, ResultOf } from "../contract";
 import { actionPrint, type RemoteAction } from "./action";
+import { Allow, type AllowArgs } from "./allow";
 import { approvalCard, approvalOpen } from "./approval";
 import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
 import { FileReads, type FileReadArgs } from "./files";
@@ -29,7 +30,7 @@ import { known, LiveLines } from "./live";
 import { reconcile } from "./reconcile";
 import {
   FEATURES, FEATURES_UPLOADS, fitsOneFrame, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
-  type GraphicField, type PrefField, type RemoteEngine, type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
+  type GraphicField, type PrefField, type RemoteAllowTarget, type RemoteEngine, type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
 } from "./wire";
 
 /** What an action came to at botlingd: applied (with the reply line's id for a message), refused, or not known yet. */
@@ -75,6 +76,9 @@ export interface ActLimits {
   /** Asked again right before it goes into the outbox. */
   allowed(): boolean;
 }
+
+/** The computer's own commands behind "Allow and run" (allow.ts). */
+export type AllowCommand = Extract<Command, { type: "plugins.approvalAsk" | "plugins.approve" | "component.approve" }>;
 
 /** An approval botlingd has not answered this soon is given up. */
 export const APPROVAL_LIFE_MS = 5_000;
@@ -148,6 +152,8 @@ export interface DaemonPort extends Partial<PrefsPort> {
   componentSizes(name: string): string[];
   /** botling.board's ↻ or "shown" (widgets.ts), given up after `limits.lifeMs`; nothing while botlingd is away. */
   pinAction(botId: string, action: PinAction, limits: ActLimits): Promise<PinOutcome>;
+  /** One of allow.ts's commands, given up after `limits.lifeMs`; nothing while botlingd is away. */
+  ownCommand(command: AllowCommand, limits: ActLimits): Promise<PinOutcome>;
   /** The same read for a bot's approval cards (`readApprovals`), followed by none. */
   cardLines(botId: string): Promise<MessageView[]>;
   /** Takes a bot's unread count to 0 (botlingd's `chat.read`). Only for a bot a device was checked for. */
@@ -242,6 +248,7 @@ export class RemoteGateway {
   private prefsTail: Promise<unknown> = Promise.resolve();
   private readonly widgets: Widgets;
   private readonly chatCards: ChatCards;
+  private readonly allow: Allow;
 
   constructor(private readonly options: GatewayOptions) {
     this.fileReads = options.serverData === undefined ? null : new FileReads({
@@ -252,6 +259,7 @@ export class RemoteGateway {
     this.liveLines = new LiveLines(options.daemon);
     this.widgets = new Widgets(options.daemon, options.now);
     this.chatCards = new ChatCards(options.daemon, this.widgets);
+    this.allow = new Allow(options.daemon, this.chatCards);
     options.daemon.onChange((bots, liveOnly) => {
       this.rev++;
       for (const listener of this.changeListeners) listener(this.rev, bots, liveOnly === true);
@@ -404,6 +412,8 @@ export class RemoteGateway {
       case "card.read": return this.chatCards.read(this.widgetCaller(device), args as unknown as CardArgs);
       case "card.part": return this.chatCards.part(this.widgetCaller(device), args as unknown as Parameters<ChatCards["part"]>[1]);
       case "card.pin": return this.chatCards.pin(this.widgetCaller(device, true), args as unknown as CardPinArgs);
+      case "allow.read": return this.allow.read(this.widgetCaller(device, true), args as unknown as RemoteAllowTarget);
+      case "allow.run": return this.allow.run(this.widgetCaller(device, true), args as unknown as AllowArgs);
       case "widgets.read": return this.widgets.read(this.widgetCaller(device), args.botId as string);
       case "widgets.part": return this.widgets.part(this.widgetCaller(device), args as Parameters<Widgets["part"]>[1]);
       case "widgets.refresh": return this.widgets.refresh(this.widgetCaller(device, true), args.botId as string, args.id as string | undefined);

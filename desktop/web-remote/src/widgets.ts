@@ -10,7 +10,8 @@
 // an action), and contents are asked for one piece at a time.
 import { chatSize, componentPage } from "../../../Web/src/component-page";
 import type { ComponentInfo, PinSize } from "../../../Web/src/types";
-import type { RemoteWidget, RemoteWidgetPart, RemoteWidgetRefresh, RemoteWidgets } from "../../src/remote/wire";
+import type { RemoteAllowTarget, RemoteWidget, RemoteWidgetPart, RemoteWidgetRefresh, RemoteWidgets } from "../../src/remote/wire";
+import { allowButton, ALLOW_WORDS } from "./allow";
 import type { CallResult } from "./client";
 import { h, svg } from "./dom";
 import { schemeRule, themedQueries } from "./render-card";
@@ -20,6 +21,9 @@ export interface WidgetsDeps {
   call<T>(hostId: string, op: "widgets.read" | "widgets.part" | "widgets.refresh", args: unknown): Promise<CallResult<T>>;
   live(hostId: string): boolean;
   theme(): ThemeChoice;
+  /** Opens the sheet that allows a waiting component's command; absent (or `canAllow` false): only on the computer. */
+  allow?(hostId: string, target: RemoteAllowTarget, allowed: () => void): void;
+  canAllow?(hostId: string): boolean;
   /** Gzipped bytes back to text (tests give their own). */
   inflate?: (bytes: Uint8Array) => Promise<string>;
 }
@@ -76,6 +80,8 @@ interface Card {
   time: HTMLElement;
   button: HTMLButtonElement;
   note: HTMLElement;
+  /** The Allow button, while its command waits. */
+  ask: HTMLElement;
   body: HTMLElement;
   item: RemoteWidget;
   frame: HTMLIFrameElement | null;
@@ -289,9 +295,11 @@ export class WidgetsPanel {
     const button = h("button", { class: "widget-refresh", title: WIDGET_WORDS.refresh, "aria-label": WIDGET_WORDS.refresh, onclick: () => { void this.refresh(item.id); } }, svg(REFRESH_ICON, WIDGET_WORDS.refresh));
     const note = h("p", { class: "widget-note", role: "status" });
     const body = h("div", { class: "widget-body" });
-    const el = h("article", { class: "widget" }, h("header", { class: "widget-head" }, name, chip, h("span", { class: "spacer" }), time, button), note, body);
+    const ask = h("div", { class: "widget-allow" });
+    ask.hidden = true;
+    const el = h("article", { class: "widget" }, h("header", { class: "widget-head" }, name, chip, h("span", { class: "spacer" }), time, button), note, ask, body);
     el.dataset.widget = item.id;
-    return { el, name, chip, time, button, note, body, item, frame: null, doc: "", drawn: null, live: false, said: null, unread: false };
+    return { el, name, chip, time, button, note, ask, body, item, frame: null, doc: "", drawn: null, live: false, said: null, unread: false };
   }
 
   private paint(card: Card): void {
@@ -299,21 +307,45 @@ export class WidgetsPanel {
     const live = this.at !== null && this.deps.live(this.at.hostId);
     const busy = this.asked.has(item.id) || item.state === "running";
     card.name.textContent = item.name;
-    card.chip.textContent = item.chip?.text ?? "";
+    // The board's own word for a pin that never ran, in the page's language.
+    card.chip.textContent = item.chip?.text === "Allow?" ? ALLOW_WORDS.chip : item.chip?.text ?? "";
     card.chip.className = `widget-chip ${item.chip?.tone ?? "neutral"}`;
     card.chip.hidden = !item.chip?.text;
     card.time.textContent = item.ranAt ? WIDGET_WORDS.at(item.ranAt) : "";
-    card.button.hidden = !item.refreshable;
+    // Waiting to be allowed is what there is to say: not a refresh's words, and there is nothing to refresh.
+    const waits = item.state === "approve" && !this.asked.has(item.id) && !item.gone && !item.large;
+    const canAllow = this.at !== null && !!this.deps.allow && !!this.deps.canAllow?.(this.at.hostId);
+    card.button.hidden = !item.refreshable || waits;
     card.button.disabled = !live || busy;
     card.button.classList.toggle("spinning", busy && live);
-    const note = item.gone ? WIDGET_WORDS.gone : item.large ? WIDGET_WORDS.large : card.said
-      ?? (card.unread ? WIDGET_WORDS.unread : busy ? WIDGET_WORDS.running : item.state === "approve" ? WIDGET_WORDS.approve : item.state === "failed" ? WIDGET_WORDS.failed
+    const note = item.gone ? WIDGET_WORDS.gone : item.large ? WIDGET_WORDS.large : waits ? canAllow ? ALLOW_WORDS.waits : WIDGET_WORDS.approve : card.said
+      ?? (card.unread ? WIDGET_WORDS.unread : busy ? WIDGET_WORDS.running : item.state === "failed" ? WIDGET_WORDS.failed
         : !card.frame ? WIDGET_WORDS.loading : "");
+    card.ask.hidden = !(waits && canAllow);
+    // Built only when it changes: a button replaced by every redraw would lose a tap.
+    const asking = card.ask.hidden ? "" : String(!live);
+    if (card.ask.dataset.asking !== asking) {
+      card.ask.dataset.asking = asking;
+      card.ask.replaceChildren(...(card.ask.hidden ? [] : [allowButton(() => this.askAllow(item.id), !live)]));
+    }
     card.note.textContent = note;
     card.note.hidden = !note;
     card.note.classList.toggle("bad", note === WIDGET_WORDS.failed);
     // One that waits for the computer's OK with no data yet says so, without an empty frame under it.
     card.body.hidden = !card.frame || (item.state === "approve" && card.drawn !== null && this.contents.get(card.drawn.data) === "null");
+  }
+
+  private askAllow(id: string): void {
+    const at = this.at;
+    if (!at) return;
+    const turn = this.turn;
+    this.deps.allow?.(at.hostId, { botId: at.botId, pin: id }, () => {
+      if (turn !== this.turn) return;
+      const card = this.cards.get(id);
+      if (!card) return;
+      // Allowed: the computer runs it (asked again here in case it was allowed on the computer and not run since).
+      void this.refresh(id);
+    });
   }
 
   /** ↻ on one widget (`id`), or what opening asks: run again what the computer already allowed. */
@@ -358,7 +390,7 @@ export class WidgetsPanel {
       mark(ids);
       this.readAgain(turn);
     } else {
-      say(id === undefined ? ids : [id], state === "needs_approval" ? WIDGET_WORDS.approve : state === "not_run" ? WIDGET_WORDS.notRun : null);
+      say(id === undefined ? ids : [id], state === "not_run" ? WIDGET_WORDS.notRun : null);
       void this.read();
     }
   }

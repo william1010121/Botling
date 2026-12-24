@@ -7,7 +7,8 @@
 // kept by hash, so cards of one component fetch its template once. Nothing is kept beyond this page. A pin is never queued: offline its button is off.
 import type { ComponentInfo } from "../../../Web/src/types";
 import { chatSize } from "../../../Web/src/component-page";
-import type { RemoteCard, RemoteCardPin, RemoteCardRef, RemoteWidgetPart } from "../../src/remote/wire";
+import type { RemoteAllowTarget, RemoteCard, RemoteCardPin, RemoteCardRef, RemoteWidgetPart } from "../../src/remote/wire";
+import { allowButton, ALLOW_ICON, ALLOW_WORDS } from "./allow";
 import { actionKey, type CallResult } from "./client";
 import { h, svg } from "./dom";
 import type { ThemeChoice } from "./store";
@@ -17,7 +18,10 @@ export interface ChatCardsDeps {
   call<T>(hostId: string, op: "card.read" | "card.part" | "card.pin", args: unknown): Promise<CallResult<T>>;
   live(hostId: string): boolean;
   /** The components pinned on this bot, as the open chat last said. */
-  pinned(hostId: string, botId: string): ReadonlyArray<{ name: string; waits?: true }>;
+  pinned(hostId: string, botId: string): ReadonlyArray<{ name: string; waits?: true; id?: string }>;
+  /** Opens the sheet that allows a waiting component's command; absent (or `canAllow` false): only on the computer. */
+  allow?(hostId: string, target: RemoteAllowTarget, allowed: () => void): void;
+  canAllow?(hostId: string): boolean;
   theme(): ThemeChoice;
   /** A pin was made or taken off: the chat is read again, for the header's button. */
   changed(): void;
@@ -271,7 +275,8 @@ export class ChatCards {
     const pinned = card.did ?? !!held;
     const snapshot = info?.pin === "live";
     // Built anew only on a change: a button replaced by every redraw of a running reply would lose a tap.
-    const painted = JSON.stringify([ref.name, info, !!card.frame, pinned, !!held?.waits, live, card.busy, card.open, card.said, card.failed]);
+    const canAllow = !!this.deps.allow && !!this.deps.canAllow?.(hostId);
+    const painted = JSON.stringify([ref.name, info, !!card.frame, pinned, !!held?.waits, held?.id, canAllow, live, card.busy, card.open, card.said, card.failed]);
     if (painted === card.painted) return;
     card.painted = painted;
     const icon = (path: string, label: string) => svg(path, label);
@@ -295,16 +300,33 @@ export class ChatCards {
       : [h("p", {}, info!.pin === "off" ? CARD_WORDS.off : CARD_WORDS.noCommand)];
     card.menu.replaceChildren(...menu);
     card.menu.hidden = !menu.length;
+    // What waits to be allowed: this card's own command, or else the pin of this component.
+    const pinWaits = pinned && !!held?.waits && info?.state !== "approve";
+    const waiting: RemoteAllowTarget | null = !canAllow ? null : info?.state === "approve" ? { botId, messageId: card.at.messageId, card: ref.index, ...card.at.before() }
+      : pinWaits && held?.id ? { botId, pin: held.id } : null;
     const state = !info ? card.failed ? CARD_WORDS.unread : live ? CARD_WORDS.loading : CARD_WORDS.away
+      : info.state === "approve" && canAllow ? ALLOW_WORDS.waits
       : info.state !== "ok" ? CARD_WORDS[info.state] : info.pictures ? CARD_WORDS.pictures : "";
-    const words = [card.said, pinned && held?.waits && info?.state !== "approve" ? CARD_WORDS.waits : "", state].filter(Boolean);
+    const words = [card.said, pinWaits ? waiting ? ALLOW_WORDS.waits : CARD_WORDS.waits : "", state].filter(Boolean);
+    const allow = waiting ? [allowButton(() => this.deps.allow!(hostId, waiting, () => this.allowed(card)), !live)] : [];
     const text = h("span", {}, words.join(" · "));
     const cannot = !!info && !card.frame;
     const retry = card.failed && !info ? [button("render-retry", CARD_WORDS.retry, () => { card.failed = false; this.want(card); this.paint(card); }, !live, icon(LIVE, CARD_WORDS.retry))] : [];
-    card.note.replaceChildren(...(cannot ? [icon(LAPTOP, CARD_WORDS.computer)] : []), text, ...retry);
+    const lead = waiting ? [icon(ALLOW_ICON, ALLOW_WORDS.allow)] : cannot ? [icon(LAPTOP, CARD_WORDS.computer)] : [];
+    card.note.replaceChildren(...lead, text, ...allow, ...retry);
     card.note.hidden = !words.length;
     card.note.classList.toggle("bad", info?.state === "failed");
     card.body.hidden = !card.frame;
+  }
+
+  /** Its command (or its pin's) was allowed: read it, and the chat's pins, again. */
+  private allowed(card: Card): void {
+    card.said = null;
+    card.read = null;
+    card.failed = false;
+    this.want(card);
+    this.paint(card);
+    this.deps.changed();
   }
 
   private async pin(card: Card, on: boolean): Promise<void> {

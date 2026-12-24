@@ -254,7 +254,7 @@ describe("remote v1 cards: pin", () => {
     const { call, board } = setup();
     board.pins.push({ id: "p1", name: "disk", display: display("disk", { command: COMMAND, status: "approve" }) });
     const chat = resultOf<RemoteChat>(await call("chat.read", { botId: "B1" }));
-    expect(chat.pinned).toEqual([{ name: "disk", waits: true }]);
+    expect(chat.pinned).toEqual([{ name: "disk", waits: true, id: expect.any(String) }]);
     expect(JSON.stringify(chat)).not.toContain("SECRET");
   });
 

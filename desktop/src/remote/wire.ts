@@ -84,7 +84,7 @@ const RenderId = z.string().regex(HTML_RENDER_ID);
 
 export const REMOTE_OPS = [
   "host.info", "bots.list", "chat.read", "chat.older", "chat.search", "chat.markRead", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
-  "upload.begin", "upload.chunk", "file.read", "work.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "bot.graphic", "widgets.read", "widgets.part", "widgets.refresh", "card.read", "card.part", "card.pin",
+  "upload.begin", "upload.chunk", "file.read", "work.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "bot.graphic", "widgets.read", "widgets.part", "widgets.refresh", "card.read", "card.part", "card.pin", "allow.read", "allow.run",
 ] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
@@ -188,6 +188,9 @@ export const OpArgs = {
   "card.part": z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), part: z.enum(["template", "data"]), hash: z.string().regex(/^[A-Za-z0-9_-]{16}$/), offset: z.number().int().min(0).max(2 * MAX_WIDGET_BYTES) }),
   /** Pins or unpins the card's component on its bot. Never a command, component or path from the device. */
   "card.pin": z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), on: z.boolean(), key: Key }),
+  /** What a waiting component would run, and allowing it (allow.ts). `ready` says `allow: true`. Never a command. */
+  "allow.read": z.union([z.strictObject({ botId: Id, pin: Id }), z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional() })]),
+  "allow.run": z.union([z.strictObject({ botId: Id, pin: Id, hash: Hash, key: Key }), z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), hash: Hash, key: Key })]),
 } satisfies Record<RemoteOp, z.ZodType>;
 
 /** Device → host. */
@@ -230,7 +233,7 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; search?: true; work?: true; prefs?: true; graphic?: true; widgets?: true; push?: true }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; search?: true; work?: true; prefs?: true; graphic?: true; widgets?: true; allow?: true; push?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }
@@ -379,6 +382,11 @@ export interface RemoteCard {
   pin: "card" | "live" | "none" | "off";
 }
 export interface RemoteCardPin { state: "pinned" | "unpinned" | "not_done" | "unconfirmed" }
+/** What `allow.read` / `allow.run` are about: a pin of a bot, or a card in one of its lines. */
+export type RemoteAllowTarget = { botId: string; pin: string } | { botId: string; messageId: string; card: number; before?: string };
+/** `allow.read`'s answer: what the computer's "Allow and run" sheet shows, whole. `hash`: what `allow.run` answers to. */
+export interface RemoteAllow { name: string; folder: string; command: string; detail: string | null; hash: string }
+export interface RemoteAllowRun { state: "allowed" | "not_done" | "unconfirmed" }
 /** A chart a line names: its id (for `render.get`), title and the height the bot asked for (CSS px), if it did. */
 export interface RemoteRenderRef { id: string; title: string; height: number | null }
 /** `upload.begin` / `upload.chunk`'s answer: bytes the host has from the start; `done`: whole, checked and kept. */
@@ -395,8 +403,8 @@ export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean;
   running: { turnId: string; replyId: string; steps: string[]; /** When its reply line began (ISO-8601), if it has one yet. */ since?: string } | null;
   /** It has pinned widgets that can be drawn (the header button). Absent: none. */
   widgets?: RemoteWidgetSummary;
-  /** The components pinned on this bot, by name (`waits`: its command waits for permission on the computer). Absent: none. */
-  pinned?: Array<{ name: string; waits?: true }> }
+  /** The components pinned on this bot, by name (`waits`: its command waits to be allowed; `id`: that pin's). Absent: none. */
+  pinned?: Array<{ name: string; waits?: true; id?: string }> }
 /** `chat.older`'s answer: lines before `before`, oldest first. `more`: still older ones wait; else this reaches the start. */
 /** One step, as the computer lists it: never what went into the tool or came out of it. */
 export interface RemoteStep {
