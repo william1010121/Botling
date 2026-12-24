@@ -21,11 +21,15 @@ const PAGE_FILES: Record<string, string> = {
   "sw.js": "text/javascript; charset=utf-8",
   "pdfview.js": "text/javascript; charset=utf-8",
   "pdf.worker.js": "text/javascript; charset=utf-8",
+  "katex.js": "text/javascript; charset=utf-8",
+  "katex.css": "text/css; charset=utf-8",
 };
+/** The formulas' fonts (katex.css), by name: woff2 only. */
+const MATH_FONT = /^fonts\/KaTeX_[A-Za-z0-9_-]+\.woff2$/;
 /** pdf.js's character maps and standard fonts, asked for by name: one folder deep, no dot or slash in the name itself. */
 const PDF_DATA = /^(?:cmaps\/[A-Za-z0-9_-]+\.bcmap|standard_fonts\/[A-Za-z0-9_-]+\.(?:pfb|ttf))$/;
 
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob:; connect-src 'self'; manifest-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src blob:; connect-src 'self'; manifest-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 /**
  * The chart frame (web-remote/card.html): a bot's chart is written into it, so it runs that chart's inline styles and
  * scripts (a srcdoc frame would take the page's own policy, which allows neither). `sandbox allow-scripts` gives it an
@@ -80,7 +84,7 @@ export function startRelay(config: RelayConfig): Promise<RelayServer> {
     const path = (req.url ?? "/").split(/[?#]/, 1)[0]!;
     if (path === "/healthz") { res.writeHead(200, { "Content-Type": "application/json" }); res.end(req.method === "HEAD" ? undefined : JSON.stringify({ ok: true })); return; }
     const name = path === "/" ? "index.html" : path.slice(1);
-    const type = Object.hasOwn(PAGE_FILES, name) ? PAGE_FILES[name] : PDF_DATA.test(name) ? "application/octet-stream" : undefined;
+    const type = Object.hasOwn(PAGE_FILES, name) ? PAGE_FILES[name] : MATH_FONT.test(name) ? "font/woff2" : PDF_DATA.test(name) ? "application/octet-stream" : undefined;
     if (!config.staticDir || !type) { res.writeHead(404, { "Content-Type": "text/plain" }); res.end(req.method === "HEAD" ? undefined : "Not found"); return; }
     readFile(join(config.staticDir, name)).then((body) => {
       const card = name === "card.html";

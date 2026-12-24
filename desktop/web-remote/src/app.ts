@@ -56,6 +56,7 @@ import { ChatHistory, edgeSwipe, type Nav } from "./back";
 import { ChatFiles, type ChatFilesDeps } from "./files";
 import type { FilePiece } from "../../src/remote/wire";
 import { h, morph, svg, sync, type Child } from "./dom";
+import { onMathDraw } from "./math";
 import { face } from "./face";
 import { inline, markdown, plain } from "./markdown";
 import { typed } from "./typed";
@@ -707,6 +708,7 @@ export class RemoteApp {
     // A chart that grows once loaded (its own height) pushes the chat's end down: a chat that was at its end stays there,
     // as for a new line (not under a finger; iOS has no scroll anchoring to do it).
     this.cards = new RenderCards(() => main, (resize) => this.keepEnd(resize), () => this.look.theme);
+    onMathDraw((change) => this.keepEnd(change));
     this.chatCards = new ChatCards(() => main, {
       call: <T>(hostId: string, op: string, args: unknown) => this.hosts.get(hostId)?.conn.call<T>(op, args) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } }),
       live: (hostId) => this.hosts.get(hostId)?.state === "live" && !this.kept(),
@@ -857,7 +859,7 @@ export class RemoteApp {
     main.addEventListener("touchstart", (event) => {
       const touch = event.touches?.[0];
       // Not in a box that scrolls by itself, nor on a field.
-      const own = event.target instanceof Element && event.target.closest(".log-box, pre, .md-table, input, textarea");
+      const own = event.target instanceof Element && event.target.closest(".log-box, pre, .md-table, .math, input, textarea");
       from = touch && event.touches.length === 1 && !own ? { x: touch.clientX, y: touch.clientY } : null;
     }, { passive: true });
     main.addEventListener("touchmove", (event) => {

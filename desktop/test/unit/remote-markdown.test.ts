@@ -110,7 +110,7 @@ describe("remote page markdown: inline", () => {
     expect(words(inline("`**甲：**B`")).innerHTML).toBe("<code>**甲：**B</code>");
   });
 
-  it("leaves math and raw HTML as written", () => {
+  it("leaves math (its source, until it is typeset) and raw HTML as written", () => {
     const source = "$a*b*c$ 和 $$x_1 + y_2$$ 與 <img src=x onerror=alert(1)> <script>alert(1)</script>";
     const box = render(source);
     expect(box.textContent).toBe(source);

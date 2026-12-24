@@ -1,6 +1,7 @@
 // Remote v1 page (docs/remote-v1.md): copying a message or a code block, and quoting a reply into the composer. A quote is
 // what the computer's chat writes there (`ccb.composer.insertQuote`, Web/src/composer.ts `quoteAppend`): each line after
 // "> ", as a paragraph of its own.
+import { selectionText } from "./math";
 import { h, svg } from "./dom";
 
 const zh = typeof navigator !== "undefined" && /^zh/i.test(navigator.language);
@@ -72,5 +73,5 @@ export function selectedReply(lines: HTMLElement): string {
   const line = (node: Node | null) => (node instanceof Element ? node : node?.parentElement)?.closest(".line.role-bot .bubble") ?? null;
   const from = line(selection.anchorNode);
   if (!from || from !== line(selection.focusNode) || !lines.contains(from)) return "";
-  return selection.toString().trim();
+  return (selectionText(selection) ?? selection.toString()).trim();
 }

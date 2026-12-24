@@ -446,7 +446,7 @@ describe("remote v1 page: its own files kept (sw.js)", () => {
   const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
   /** The worker in a bare context: a server answering from `server`, caches in memory. */
-  function worker(version: string, files: Record<string, string>, server: Map<string, string>, stores: Map<string, Map<string, Response>>) {
+  function worker(version: string, files: Record<string, string>, server: Map<string, string>, stores: Map<string, Map<string, Response>>, later: Record<string, string> = {}) {
     const listeners = new Map<string, (event: unknown) => void>();
     const fetched: string[] = [];
     const caches = {
@@ -456,6 +456,7 @@ describe("remote v1 page: its own files kept (sw.js)", () => {
         return { put: async (key: string, value: Response) => { map.set(key, value); }, match: async (key: string) => map.get(key)?.clone() };
       },
       keys: async () => [...stores.keys()],
+      match: async (key: string) => [...stores.values()].find((map) => map.has(key))?.get(key)?.clone(),
       delete: async (name: string) => stores.delete(name),
     };
     const fetch = async (input: string | { url: string }) => {
@@ -465,7 +466,8 @@ describe("remote v1 page: its own files kept (sw.js)", () => {
     };
     const self = { location: { origin: "https://relay.test" }, skipWaiting: vi.fn(async () => undefined), clients: { claim: async () => undefined }, addEventListener: (type: string, run: (event: unknown) => void) => listeners.set(type, run) };
     const hashes = Object.fromEntries(Object.entries(files).map(([name, text]) => [name, sha(text)]));
-    runInNewContext(`const VERSION = ${JSON.stringify(version)};\nconst FILES = ${JSON.stringify(hashes)};\n${source}`, { self, caches, fetch, crypto: webcrypto, URL, Response });
+    const lazy = Object.fromEntries(Object.entries(later).map(([name, text]) => [name, sha(text)]));
+    runInNewContext(`const VERSION = ${JSON.stringify(version)};\nconst FILES = ${JSON.stringify(hashes)};\nconst LAZY = ${JSON.stringify(lazy)};\n${source}`, { self, caches, fetch, crypto: webcrypto, URL, Response });
     const event = (type: string) => {
       let done: Promise<unknown> = Promise.resolve();
       listeners.get(type)!({ waitUntil: (promise: Promise<unknown>) => { done = promise; } });
@@ -506,6 +508,31 @@ describe("remote v1 page: its own files kept (sw.js)", () => {
     expect([...stores.keys()]).toEqual(["botling-page-two"]);
     expect(await (await second.ask("https://relay.test/app.js")!).text()).toBe("app 2");
     expect(await (await second.ask("https://relay.test/")!).text()).toBe("page 2");
+  });
+
+  it("keeps a formula file once it is used, and takes it along to the next version", async () => {
+    const stores = new Map<string, Map<string, Response>>();
+    const math = { "katex.js": "katex 1", "fonts/KaTeX_Main-Regular.woff2": "font", "katex.css": "sheet" };
+    const first = worker("one", v1, serve({ ...v1, ...math }), stores, math);
+    await first.install();
+    await first.activate();
+    expect(first.fetched.filter((path) => path.includes("atex") || path.includes("KaTeX"))).toEqual([]);
+    for (const [name, text] of [["katex.js", "katex 1"], ["fonts/KaTeX_Main-Regular.woff2", "font"]]) expect(await (await first.ask(`https://relay.test/${name}?try=2`)!).text()).toBe(text);
+    expect([...stores.get("botling-page-one")!.keys()].filter((key) => key.includes("atex") || key.includes("KaTeX"))).toEqual(["/katex.js", "/fonts/KaTeX_Main-Regular.woff2"]);
+    // One the server has another of is passed on, not kept.
+    const wrong = worker("one", v1, serve({ ...v1, "katex.css": "other" }), stores, math);
+    expect(await (await wrong.ask("https://relay.test/katex.css")!).text()).toBe("other");
+    expect(stores.get("botling-page-one")!.has("/katex.css")).toBe(false);
+
+    const next = { ...math, "katex.js": "katex 2" };
+    const second = worker("two", v1, serve({ ...v1, ...next }), stores, next);
+    await second.install();
+    await second.activate();
+    const kept = stores.get("botling-page-two")!;
+    expect(await kept.get("/katex.js")!.clone().text()).toBe("katex 2");
+    expect(await kept.get("/fonts/KaTeX_Main-Regular.woff2")!.clone().text()).toBe("font");
+    expect(kept.has("/katex.css")).toBe(false);
+    expect(second.fetched).not.toContain("/fonts/KaTeX_Main-Regular.woff2");
   });
 
   it("the build writes a new version when any file changes", async () => {
