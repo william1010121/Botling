@@ -72,18 +72,29 @@ export class PushFeed {
   private readonly timing: PushTimings;
   private sweep: ReturnType<typeof setInterval> | null = null;
   private swept = 0;
+  /** Counts the news; where each was last seen says whether a read was overtaken by any. */
+  private news = 0;
+  private listNews = 0;
+  private anyNews = 0;
+  private readonly botNews = new Map<string, number>();
 
   constructor(private readonly gateway: Pick<RemoteGateway, "call">, private readonly io: PushIO, timings: Partial<PushTimings> = {}) {
     this.timing = { ...TIMINGS, ...timings };
   }
 
-  /** The device read this part with `follow`: what it was answered is what it holds. */
-  adopt(peer: string, part: PushPart, f: number, args: { botId?: string; limit?: number }, result: object): void {
+  /** Taken before a read that is to be followed, and given to `adopt`. */
+  seen(): number { return this.news; }
+
+  /**
+   * The device read this part with `follow`: what it was answered is what it holds. That answer is the following's first:
+   * nothing is computed again unless news came since `since` (another list right behind the first would only read more).
+   */
+  adopt(peer: string, part: PushPart, f: number, args: { botId?: string; limit?: number }, result: object, since: number): void {
     const { lists, head } = split(part, result);
     const held = Object.fromEntries(Object.entries(lists).map(([name, items]) => [name, items.map((item) => item.h)]));
     const sub = this.put(peer, part, f, args, held, headKey(head));
-    // A change since the read was answered has had nobody to tell.
-    this.mark(peer, sub);
+    // News that came while it was read has had nobody to tell.
+    if ((part === "list" ? this.listNews : Math.max(this.anyNews, this.botNews.get(sub.botId) ?? 0)) > since) this.mark(peer, sub);
   }
 
   /** The device says what it holds (back after a drop, or a chat shown again): it is sent what differs, or that nothing does. */
@@ -123,6 +134,9 @@ export class PushFeed {
 
   /** Something changed in these bots (null: anything may have). */
   dirty(bots: string[] | null): void {
+    this.listNews = ++this.news;
+    if (bots === null) this.anyNews = this.news;
+    else for (const bot of bots) this.botNews.set(bot, this.news);
     for (const [peer, parts] of this.subs) {
       for (const sub of parts.values()) if (sub.part === "list" || bots === null || bots.includes(sub.botId)) this.mark(peer, sub);
     }

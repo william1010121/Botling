@@ -39,16 +39,27 @@ const context = await browser.newContext({ bypassCSP: true, viewport: { width: 3
 await context.addInitScript(() => {
   const at = () => performance.timeOrigin + performance.now();
   window.__frames = [];
+  // The opening's own steps, ms from the navigation (the first of each).
+  window.__marks = {};
+  if (window.__style) addEventListener("DOMContentLoaded", () => { const style = document.createElement("style"); style.textContent = window.__style; document.head.append(style); });
+  const stamp = (name) => { window.__marks[name] ??= Math.round(performance.now()); };
+  stamp("head");
+  addEventListener("DOMContentLoaded", () => stamp("dom"));
+  new MutationObserver(() => { if (document.querySelector(".bot-line > .bot")) stamp("rows"); }).observe(document, { childList: true, subtree: true });
   const Real = window.WebSocket;
   window.WebSocket = class extends Real {
     constructor(url) {
       super(url);
+      stamp("wsNew");
+      this.addEventListener("open", () => stamp("wsOpen"));
+      this.addEventListener("message", (event) => { const t = String(event.data); if (t.startsWith('{"t":"joined"')) stamp("joined"); else if (t.startsWith('{"t":"d"')) { stamp("ready"); if (t.length > 600) stamp("answer"); } });
       this.addEventListener("message", (event) => { if (String(event.data).startsWith('{"t":"d"')) window.__frames.push({ dir: "down", at: at(), bytes: event.data.length }); });
     }
     send(data) {
       const text = String(data);
       if (text.startsWith('{"t":"d"')) {
         const inner = JSON.parse(JSON.parse(text).d);
+        if (inner.op === "bots.list") stamp("asked");
         window.__frames.push({ dir: "up", at: at(), bytes: text.length, kind: inner.op ?? inner.t });
       }
       super.send(data);
@@ -69,6 +80,8 @@ await context.addInitScript(() => {
     look();
   });
 });
+// An experiment's own styles (never the page's): STYLE="..." node ...
+if (process.env.STYLE) await context.addInitScript((css) => { window.__style = css; }, process.env.STYLE);
 const open = async () => {
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
@@ -85,6 +98,16 @@ await page.click(".pair-btn");
 await page.waitForFunction(() => document.querySelectorAll(".bot").length >= 20, null, { timeout: 60_000 });
 await sleep(4_000);
 
+/** Waits until the agent has read the chats its list needs (80 bots, a few a list): what a computer long on has done. */
+const warm = async () => {
+  for (let i = 0; i < 20; i++) {
+    const at = host.spans.length;
+    await sleep(12_000);
+    if (!host.spans.slice(at).some((s) => s.kind === "botlingd" && s.name === "chat.open")) return step("warm");
+  }
+  step("never warm");
+};
+if (process.env.WARM === "1") await warm();
 const clock = () => page.evaluate(() => performance.timeOrigin + performance.now());
 const median = (values) => { const sorted = [...values].sort((a, b) => a - b); return sorted[Math.floor(sorted.length / 2)]; };
 const row = (id) => `.bot-line > .bot >> nth=${id}`;
@@ -132,16 +155,18 @@ async function run(trigger, settle = 2_500, byPhone = true) {
   return {
     ms: to - from, parts, bytes, frames: phone.length, requests: phone.filter((f) => f.dir === "up" && !["watch", "follow", "unfollow", "got", "check"].includes(f.kind)).length,
     ops: phone.filter((f) => f.dir === "up").map((f) => f.kind), reads: spans.filter((s) => s.kind === "botlingd").length, read: spans.filter((s) => s.kind === "botlingd").reduce((n, s) => n + (s.bytes ?? 0), 0),
+    byCommand: spans.filter((s) => s.kind === "botlingd").reduce((all, s) => ({ ...all, [s.name]: (all[s.name] ?? 0) + 1 }), {}),
   };
 }
 const results = {};
+const spread = (values) => `${Math.round(median(values))} (${Math.round(Math.min(...values))}-${Math.round(Math.max(...values))})`;
 const note = (name, runs) => {
   const round = (value) => Math.round(value);
   const pick = (key) => median(runs.map((r) => r[key]));
   const result = {
     ms: round(pick("ms")), bytes: pick("bytes"), frames: pick("frames"), requests: pick("requests"), botlingdReads: pick("reads"), botlingdBytes: pick("read"),
     split: Object.fromEntries(Object.keys(runs[0].parts).map((key) => [key, round(median(runs.map((r) => r.parts[key])))])),
-    allMs: runs.map((r) => round(r.ms)), ops: runs[0].ops.join(" "),
+    allMs: runs.map((r) => round(r.ms)), ops: runs[0].ops.join(" "), byCommand: runs[0].byCommand,
   };
   results[name] = result;
   console.log(name, JSON.stringify(result));
@@ -149,9 +174,48 @@ const note = (name, runs) => {
 const rows = () => page.locator(".bot-line > .bot");
 const back = async () => { await page.evaluate(() => history.back()); await sleep(600); };
 
+// Where the opening's time goes: the steps' times, and the page's own CPU by function (CDP profiler, 100 us).
+if (want.has("open")) {
+  const marks = [], self = new Map();
+  let busy = 0;
+  for (let i = 0; i < 5; i++) {
+    await page.close();
+    page = await open();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Profiler.enable");
+    await cdp.send("Profiler.setSamplingInterval", { interval: 100 });
+    await cdp.send("Profiler.start");
+    await page.goto(`http://127.0.0.1:${proxy.port}/`, { waitUntil: "commit" });
+    await page.waitForFunction(() => window.__marks?.answer, null, { polling: 5 });
+    await sleep(100);
+    marks.push(await page.evaluate(() => ({ ...window.__marks, ...Object.fromEntries(performance.getEntriesByType("resource").filter((r) => /app\.js|remote\.css/.test(r.name)).map((r) => [r.name.split("/").pop(), Math.round(r.responseEnd)])) })));
+    const { profile } = await cdp.send("Profiler.stop");
+    const names = new Map(profile.nodes.map((n) => [n.id, `${n.callFrame.functionName || "(anonymous)"} ${n.callFrame.url.split("/").pop()}:${n.callFrame.lineNumber}:${n.callFrame.columnNumber}`]));
+    profile.samples.forEach((id, at) => {
+      const name = names.get(id), ms = (profile.timeDeltas[at] ?? 0) / 1000;
+      if (name.startsWith("(idle)")) return;
+      busy += ms;
+      self.set(name, (self.get(name) ?? 0) + ms);
+    });
+  }
+  // And what the browser itself spends it on (one traced opening).
+  await page.close();
+  page = await open();
+  await browser.startTracing(page, { categories: ["devtools.timeline", "v8", "blink.user_timing", "disabled-by-default-v8.compile"] });
+  await page.goto(`http://127.0.0.1:${proxy.port}/`, { waitUntil: "commit" });
+  await page.waitForFunction(() => window.__marks?.answer, null, { polling: 5 });
+  await sleep(100);
+  const traced = JSON.parse((await browser.stopTracing()).toString()).traceEvents.filter((e) => e.ph === "X" && e.dur > 0);
+  const byName = new Map();
+  for (const e of traced) byName.set(e.name, (byName.get(e.name) ?? 0) + e.dur / 1000);
+  for (const [name, ms] of [...byName].sort((a, b) => b[1] - a[1]).slice(0, 18)) console.log("open trace", ms.toFixed(1), name);
+  console.log("open steps", JSON.stringify(Object.fromEntries(Object.keys(marks[0]).map((key) => [key, spread(marks.map((m) => m[key] ?? -1))]))));
+  console.log("open cpu busy ms per opening", Math.round(busy / 5));
+  for (const [name, ms] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 14)) console.log("open cpu", (ms / 5).toFixed(1), name);
+}
 if (want.has("list")) {
   const runs = [];
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 5; i++) {
     await page.close();
     page = await open();
     runs.push(await run(async () => {
@@ -278,7 +342,7 @@ if (want.has("idle")) {
   if (await page.evaluate(() => document.querySelector(".app.chat-open") !== null)) await back();
   await sleep(12_000);
   const idle = await run(async () => { const from = await clock(); await sleep(60_000); return [from, await clock()]; }, 0);
-  results["g idle minute, list on screen"] = { bytes: idle.bytes, frames: idle.frames, requests: idle.requests, botlingdReads: idle.reads, botlingdBytes: idle.read };
+  results["g idle minute, list on screen"] = { bytes: idle.bytes, frames: idle.frames, requests: idle.requests, botlingdReads: idle.reads, botlingdBytes: idle.read, byCommand: idle.byCommand };
   console.log("g idle", JSON.stringify(results["g idle minute, list on screen"]));
 }
 console.log("RESULTS", JSON.stringify({ synthetic: true, rtt, results }));

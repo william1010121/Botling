@@ -214,6 +214,8 @@ const SYNC_MS = 30_000;
 const LIST_SYNC_MS = 10_000;
 /** A followed list or chat changes by itself; this often the computer is asked whether it is current. */
 const CHECK_MS = 60_000;
+/** Hidden longer than this, a connection is taken as likely gone (client.ts opens the second one at once). */
+const AWAY_MS = 5_000;
 /** How many lines of the chat on screen are followed. */
 const FOLLOW_LINES = 60;
 /** A chat opened again this soon after it was last on screen is gone straight back to (ms). */
@@ -497,6 +499,8 @@ export class RemoteApp {
   private readonly preloaded = new Map<string, { sig: string; at: number }>();
   private preloadTimer: ReturnType<typeof setTimeout> | null = null;
   private preloading = false;
+  /** Since when the page has been in the background (null: in front). */
+  private hiddenAt: number | null = null;
   /** The chat (host/bot) opened from the address or from last time, until a read or a list says it is there. */
   private restoring: string | null = null;
   /** What the address was last made to say. */
@@ -912,10 +916,12 @@ export class RemoteApp {
    * once (bot list, and the open chat of the host shown). Several events at once read once: a read still out is not
    * asked again.
    */
-  resume(): void {
+  resume(away = false): void {
+    const gone = away || (this.hiddenAt !== null && this.now() - this.hiddenAt >= AWAY_MS);
+    this.hiddenAt = null;
     this.marks.retry();
     for (const host of this.hosts.values()) {
-      host.conn.resume();
+      host.conn.resume(gone);
       this.syncHost(host, true);
       this.wake(host.pairing.hostId);
     }
@@ -930,6 +936,7 @@ export class RemoteApp {
   /** The page went to the background: no catch-up reads until it is back (`resume`). */
   pause(): void {
     this.touching = false; // a touch the page never heard end (it went away mid-touch) is over
+    this.hiddenAt ??= this.now();
     this.keepLast();
     for (const hostId of [...this.syncTimers.keys()]) this.disarmSync(hostId);
     this.disarmChat();
@@ -2722,9 +2729,11 @@ export class RemoteApp {
    */
   private composerResize(change: () => void): void {
     const pin = this.botId !== null && this.nearBottom() && !this.touching;
+    // Nothing to hold in place: the box is not measured (each measure lays the page out).
+    if (!pin) { change(); return; }
     const height = this.el.composerBox.offsetHeight;
     change();
-    if (pin && this.el.composerBox.offsetHeight !== height) this.el.main.scrollTop = this.el.main.scrollHeight;
+    if (this.el.composerBox.offsetHeight !== height) this.el.main.scrollTop = this.el.main.scrollHeight;
   }
 
   /** A second computer's width: the bot list stays left of the chat. */

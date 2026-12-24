@@ -341,6 +341,7 @@ export class HostLink {
       return;
     }
     this.calls.set(peer, running + 1);
+    const since = this.feed.seen();
     let result: Awaited<ReturnType<RemoteGateway["call"]>>;
     try {
       result = await this.options.gateway.call(device.id, parsed.op, parsed.args);
@@ -353,7 +354,7 @@ export class HostLink {
     else if (result.ok && (parsed.op === "bots.list" || parsed.op === "chat.read")) {
       // The gateway has checked these arguments. A read ahead follows nothing.
       const args = parsed.args as { follow?: number; botId?: string; limit?: number; peek?: true } | undefined;
-      if (args?.follow && !args.peek) this.feed.adopt(peer, parsed.op === "bots.list" ? "list" : "chat", args.follow, args, result.result as object);
+      if (args?.follow && !args.peek) this.feed.adopt(peer, parsed.op === "bots.list" ? "list" : "chat", args.follow, args, result.result as object, since);
     }
   }
 

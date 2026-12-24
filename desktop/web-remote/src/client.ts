@@ -15,7 +15,8 @@
 // Liveness (a phone's socket can be half-open after sleep or a network change, with no close event): a connection must
 // be live (the host's `ready`) within `readyMs` of connecting; live, it pings the relay every `pingMs` and is given up
 // after `idleMs` without a frame; when the page comes back (`resume`) a live connection is probed, and if nothing is
-// heard within `probeMs` a second one is opened beside it (the first heard is kept). Giving up is the same as a close: actions out become `unconfirmed`, reads are asked
+// heard within `probeMs` a second one is opened beside it (the first heard is kept). Back from being away (hidden a
+// while, the network changed), the second one is opened at once, without the wait. Giving up is the same as a close: actions out become `unconfirmed`, reads are asked
 // again, and it reconnects after a jittered backoff.
 
 export interface Pairing { hostId: string; hostName: string; room: string; token: string; deviceId: string; expiresAt: number }
@@ -31,6 +32,8 @@ const BACKOFF_MS = [500, 1_000, 2_000, 5_000, 10_000];
 const CALL_TIMEOUT_MS = 30_000;
 // deniedMs: refusals count as a revocation only once they have gone on this long (a relay restart refuses for a moment).
 const LIVENESS = { readyMs: 15_000, pingMs: 10_000, idleMs: 45_000, probeMs: 300, stallMs: 8_000, tickMs: 1_000, deniedMs: 10_000 };
+/** Least time between two second connections opened at once on coming back (events come in bunches, a network flaps). */
+const SPARE_GAP_MS = 1_000;
 /** A connection still not live this long after it was opened is given up when the page comes back to the front. */
 const STUCK_MS = 4_000;
 
@@ -234,17 +237,22 @@ export class HostConnection {
 
   /**
    * The page came back or the network changed: connect now, or, live, check the connection is still there (a socket
-   * can look open after a phone slept) and give it up if the relay does not answer.
+   * can look open after a phone slept) and give it up if the relay does not answer. `away`: it was likely lost (the page
+   * was hidden a while, the network changed), so a second one is opened now and whichever answers is kept.
    */
-  resume(): void {
+  resume(away = false): void {
     if (this.stopped || this.state === "revoked") return;
     if (this.state === "live" && this.ws) {
+      const now = Date.now();
+      // Silent past `idleMs` only because the page was frozen: it has until the second one is ready to answer.
+      if (away) this.heardAt = Math.max(this.heardAt, now - this.timing.idleMs + this.timing.readyMs);
       if (!this.probeAt) {
-        this.probeAt = Date.now();
+        this.probeAt = now;
         this.ping();
         // Sooner than the next tick: nothing heard by then, a second connection is opened beside this one.
         setTimeout(() => this.tick(), this.timing.probeMs + 5);
       }
+      if (away && !this.spare && now - this.spareAt >= SPARE_GAP_MS) this.openSpare();
       return;
     }
     if (this.ws && Date.now() - this.openedAt >= STUCK_MS) this.lost();

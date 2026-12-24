@@ -5,7 +5,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_CONFIG } from "../../../relay/src/config";
 import { startRelay } from "../../../relay/src/server";
 import { diff, patch } from "../../src/remote/delta";
@@ -223,6 +223,25 @@ describe("remote v1 pushed changes", () => {
     expect(t.frames.filter((frame) => frame.part === "chat")).toEqual([]);
   });
 
+  it("pushes what changed while a followed read was still out", async () => {
+    const t = await setup();
+    const slow = gate();
+    let out = false;
+    // The first read answers with the list as it was when it was asked.
+    t.daemon.bots = async () => {
+      const asked = t.daemon.bots_;
+      if (!out) { out = true; await slow.wait; }
+      return asked;
+    };
+    const reading = t.followList();
+    await until(() => out, { what: "being read" });
+    t.daemon.bots_ = [fakeBot("B1", "renamed"), t.daemon.bots_[1]!];
+    t.daemon.changed(["B1"]);
+    slow.open();
+    expect((await reading).list.bots[0]!.name).toBe("alpha");
+    await until(() => t.pushes.some((item) => item.kind === "changed"), { what: "the change" });
+  });
+
   it("asks for a full read when a push is missing or does not fit, and gives up after two in a row", async () => {
     const t = await setup();
     const { f } = await t.followChat();
@@ -250,19 +269,49 @@ describe("remote v1 push feed", () => {
     return { made, sent, reads: () => reads, set: (next: string) => { text = next; } };
   }
   const held = [{ id: "a", text: "one" }];
+  /** A following of the chat B1 as read `held`, with news of it that came while it was being read. */
+  const overtaken = (made: PushFeed, peer = "p", f = 1) => {
+    const since = made.seen();
+    made.dirty(["B1"]);
+    made.adopt(peer, "chat", f, { botId: "B1" }, { botId: "B1", lines: held }, since);
+  };
 
   it("looks again once a read is followed: a change between the read and its answer is not lost", async () => {
     const t = feed();
     t.set("two");
-    t.made.adopt("p", "chat", 1, { botId: "B1" }, { botId: "B1", lines: held });
+    overtaken(t.made);
     await until(() => t.sent.length === 1, { what: "sent" });
     expect(t.sent[0]).toMatchObject({ n: 1, lines: [{ text: "two" }] });
+  });
+
+  it("takes the read's answer as the following's first: nothing is computed again without news of that part", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = feed();
+      t.made.dirty(["B1"]);
+      const since = t.made.seen();
+      // News of another bot concerns a list, not this chat.
+      t.made.dirty(["B2"]);
+      t.made.adopt("p", "chat", 1, { botId: "B1" }, { botId: "B1", lines: held }, since);
+      t.made.adopt("q", "list", 1, {}, { bots: [], waiting: [] }, t.made.seen());
+      t.set("two");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(t.reads()).toBe(0);
+      // News that did overtake a read: of this chat, or of anything.
+      const before = t.made.seen();
+      t.made.dirty(null);
+      t.made.adopt("r", "chat", 1, { botId: "B1" }, { botId: "B1", lines: held }, before);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(t.sent.filter((message) => (message as { part: string }).part === "chat").length).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reads nothing while frames still wait for the device, then sends what is newest", async () => {
     let stuck = true, asked = 0;
     const t = feed({ waiting: () => { asked++; return stuck; } });
-    t.made.adopt("p", "chat", 1, { botId: "B1" }, { botId: "B1", lines: held });
+    overtaken(t.made);
     t.set("two");
     t.set("three");
     await until(() => asked > 2, { what: "held back, more than once" });
@@ -277,7 +326,7 @@ describe("remote v1 push feed", () => {
     let calls = 0;
     const t = feed({ device: () => (++calls === 1 ? "d1" : null) });
     t.set("two");
-    t.made.adopt("p", "chat", 1, { botId: "B1" }, { botId: "B1", lines: held });
+    overtaken(t.made);
     await until(() => calls >= 2, { what: "checked again" });
     await settle();
     expect(t.sent).toEqual([]);
@@ -290,7 +339,7 @@ describe("remote v1 push feed", () => {
     const made = new PushFeed({ call: async () => { reads++; await slow.wait; return { ok: true as const, result: { botId: "B1", lines: [{ id: "a", text: "two" }] } }; } },
       { device: () => "d1", send: (_peer, message) => { sent.push(message); return true; }, waiting: () => false }, FAST);
     closers.push(() => made.stop());
-    made.adopt("p", "chat", 1, { botId: "B1" }, { botId: "B1", lines: held });
+    overtaken(made);
     await until(() => reads === 1, { what: "being read" });
     made.unfollow("p", "chat");
     slow.open();
@@ -301,13 +350,13 @@ describe("remote v1 push feed", () => {
   it("says to read again when a push is too large to send, and forgets a dropped connection", async () => {
     const t = feed({ fits: false });
     t.set("two");
-    t.made.adopt("p", "chat", 1, { botId: "B1" }, { botId: "B1", lines: held });
+    overtaken(t.made);
     await until(() => t.sent.length === 2, { what: "push then resync" });
     expect(t.sent[1]).toEqual({ t: "push", part: "chat", f: 1, resync: true });
-    t.made.adopt("q", "chat", 1, { botId: "B1" }, { botId: "B1", lines: held });
+    overtaken(t.made, "q");
     t.made.drop("q");
     t.made.dirty(null);
-    t.made.adopt("r", "chat", 2, { botId: "B1" }, { botId: "B1", lines: held });
+    overtaken(t.made, "r", 2);
     await until(() => t.sent.length === 4, { what: "r only" });
     expect(t.reads()).toBe(2);
   });

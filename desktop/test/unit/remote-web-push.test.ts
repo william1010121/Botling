@@ -22,7 +22,8 @@ class Host {
   options!: HostConnectionOptions;
   start(): void { this.options.onState?.("live"); }
   stop(): void {}
-  resume(): void {}
+  away: boolean[] = [];
+  resume(away = false): void { this.away.push(away); }
   watch(): void {}
   tell(message: Record<string, unknown>): void { if (this.push) this.told.push(message); }
   call<T>(op: string, args: Record<string, unknown> = {}): Promise<CallResult<T>> {
@@ -159,6 +160,18 @@ describe("remote v1 page: following", () => {
     await settle();
     expect(host.msgs("follow").map((item) => item.part).sort()).toEqual(["chat", "list"]);
     expect(host.sent.slice(reads)).toEqual([]);
+  });
+
+  it("tells the connection it was away only after being hidden for a while", async () => {
+    const { host, show } = await opened();
+    show(false);
+    await vi.advanceTimersByTimeAsync(6_000);
+    show(true);
+    expect(host.away.at(-1)).toBe(true);
+    show(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    show(true);
+    expect(host.away.at(-1)).toBe(false);
   });
 
   it("asks an older computer for nothing new and reads on each change, as before", async () => {
