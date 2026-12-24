@@ -230,7 +230,7 @@ describe("full permission answers a removal check without a card", () => {
   it("answers a moved worker without asking its owner; what does reach the owner is a card there", () => {
     const h = harness();
     const approval = vi.fn((_host: unknown, _id: string, item: any, head: any) => { (h.bot as any).questions.askForWorker(head, item); return true; });
-    (h.bot as any).options.agents = { movedOut: () => new Set([h.ID]), approval, retained: () => [] };
+    (h.bot as any).options.agents = { movedOut: () => new Set([h.ID]), approval, retained: () => [], movedInRows: () => [] };
     h.fromWorker(DANGER);
     h.fromWorker(UNSURE);
     expect(approval).not.toHaveBeenCalled();
