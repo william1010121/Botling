@@ -530,7 +530,7 @@ export type Action =
   | { type: "componentDetail"; requestID: number; name: string; folder: string; values: Record<string, string | number>; card?: string; command?: string }
   | { type: "componentSave"; messageID: string; index: number; data: string }
   /** Ticket mode's pane: it is showing 在跑 (watch), or the user pressed one of its buttons. */
-  | { type: "ticketPane"; do: "watch" | "dismiss" | "unfile" | "split" | "allow"; reply?: string; row?: string; host?: string }
+  | { type: "ticketPane"; do: "watch" | "dismiss" | "unfile" | "split" | "allow" | "open"; reply?: string; row?: string; host?: string }
   | { type: "pluginError"; name: string; message: string }
   | { type: "pluginNotice"; name: string; text: string }
   | { type: "pluginLoaded"; name: string; version: string }

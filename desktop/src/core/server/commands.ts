@@ -1,3 +1,4 @@
+import { RESEARCH_TICKETS_VIEW } from "../../contract/research-tickets";
 import { htmlDataPath, htmlDraftDataPath, htmlRenderAnswer, readHtmlRender } from "../app-tools/html-render-store";
 // M7-S67: `CoreCommands` cut out of `Core` (core/server.ts). The command switch: `handle` (one case per contract command), `snapshot`, the
 // settings view and `changeSetting`, and the two fields they own (`shownChat`, `snapshotHeld`). What it borrows from `Core` is the narrow
@@ -266,7 +267,12 @@ export class CoreCommands {
       case "skills.apply": return this.host.skills.readView(this.host.skills.apply(cmd.mode, cmd.seen));
       case "externalMcp.view": this.host.checkBot(cmd.botId); return this.externalMcp.view(cmd.botId);
       case "externalMcp.setBot": this.host.checkBot(cmd.botId); return this.externalMcp.setBot(cmd.botId, cmd.name, cmd.source, cmd.on, cmd.configHash);
-      case "tickets.pane": return ticketsOf(this.host.bot(cmd.botId)).pane(cmd);
+      case "tickets.pane": {
+        const bot = this.host.bot(cmd.botId), done = await ticketsOf(bot).pane(cmd);
+        // The pane's arrow: the project's 研究工單 tab, which reads the ticket to show from what `pane` left.
+        if (cmd.do === "open") this.host.event({ type: "plugins.openTab", plugin: "botling.tickets", view: RESEARCH_TICKETS_VIEW, botId: bot.profile.parent ?? cmd.botId });
+        return done;
+      }
       case "bot.configure": {
         const { type: _type, botId, ...change } = cmd;
         const bot = this.host.bot(botId);

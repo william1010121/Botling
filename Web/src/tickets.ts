@@ -1,6 +1,8 @@
 // Ticket mode in chat: the switch and the next message's ticket beside the input box, the ticket's number on a filed
 // reply, and the pane beside the chat: 在跑 on top (kept up by the app), the tickets below, one ticket's details inside it.
+// The same tickets are the 研究工單 tab, which the pane's arrow opens at one of them.
 // All of it is drawn from ChatState.tickets.
+import { STATE_GROUPS, ticketTree } from "../../desktop/plugin-sdk/tickets/groups";
 import { post } from "./bridge";
 import { composerHost, type ModelChange } from "./composer-host";
 import { el, icon, iconButton, stateIcons } from "./inline-card";
@@ -9,11 +11,8 @@ import { jumpTo } from "./message-body";
 import type { ChatState, RunningMatterView, RunningRowView, TicketItemView } from "./types";
 
 const FOLDED = "botling.tickets.folded";
-const GROUPS = ["open", "waiting", "done"] as const;
 /** A window this narrow has no room beside the chat: the list is a strip until opened, and then ends above the input box. */
 const NARROW = "(max-width: 640px)";
-/** A second press on 整理成報告 within this time asks for nothing more. */
-const REPORT_AGAIN_MS = 5000;
 const WIDTH = "botling.tickets.width";
 const DEFAULT_WIDTH = 280, MIN_WIDTH = 220;
 /** How often a showing pane asks for its runs to be read. */
@@ -90,12 +89,10 @@ export class TicketPanel {
   private state: ChatState | null = null;
   /** The ticket whose details the pane shows in place of its list. */
   private opened: string | null = null;
-  private picking: Set<string> | null = null;
   private readonly narrow = window.matchMedia?.(NARROW);
   private foldedWide = globalThis.localStorage?.getItem(FOLDED) === "1";
   private foldedNarrow = true;
   private width = Number(globalThis.localStorage?.getItem(WIDTH)) || DEFAULT_WIDTH;
-  private reported = { key: "", at: 0 };
   private drawn = "";
   private failed = "";
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -138,7 +135,7 @@ export class TicketPanel {
   }
 
   update(state: ChatState, list: HTMLElement): void {
-    if (state.botID !== this.state?.botID) { this.opened = null; this.picking = null; this.failed = ""; }
+    if (state.botID !== this.state?.botID) { this.opened = null; this.failed = ""; }
     this.state = state;
     this.label(list);
     this.draw();
@@ -177,7 +174,7 @@ export class TicketPanel {
     }
   }
 
-  private send(action: { do: "watch" | "dismiss" | "unfile" | "split" | "allow"; reply?: string; row?: string; host?: string }): void {
+  private send(action: { do: "watch" | "dismiss" | "unfile" | "split" | "allow" | "open"; reply?: string; row?: string; host?: string }): void {
     post({ type: "ticketPane", ...action });
   }
 
@@ -220,7 +217,7 @@ export class TicketPanel {
     this.watch(shown && !this.folded && running.length > 0);
     if (!shown) return;
     const items = state.tickets?.items ?? [];
-    const drawn = JSON.stringify([items, running, this.folded, this.opened, this.picking && [...this.picking], this.failed, state.botID,
+    const drawn = JSON.stringify([items, running, this.folded, this.opened, this.failed, state.botID,
       running.length ? Math.floor(Date.now() / 60_000) : 0]);
     if (drawn === this.drawn) return;
     this.drawn = drawn;
@@ -238,7 +235,7 @@ export class TicketPanel {
     }
     const scrolled = this.root.querySelector(".ticket-list")?.scrollTop ?? 0;
     const opened = items.find(item => item.id === this.opened);
-    if (opened && !this.picking) this.drawTicket(opened);
+    if (opened) this.drawTicket(opened);
     else this.drawList(items, running);
     this.root.prepend(this.handle);
     this.handle.title = t("tickets.widen");
@@ -249,27 +246,19 @@ export class TicketPanel {
 
   private drawList(items: readonly TicketItemView[], running: readonly RunningMatterView[]): void {
     const head = el("header", "ticket-head");
-    const pick = this.button("check", t("tickets.pick"), () => { this.picking = this.picking ? null : new Set(); this.draw(); });
-    pick.setAttribute("aria-pressed", String(!!this.picking));
-    head.append(el("strong", "", t("tickets.title")), pick, this.button("chevronRight", t("tickets.fold"), () => this.fold(true)));
+    head.append(el("strong", "", t("tickets.title")), this.button("chevronRight", t("tickets.fold"), () => this.fold(true)));
     const scroll = el("div", "ticket-list");
     if (running.length) {
       scroll.append(el("div", "ticket-group", `${t("tickets.running")} ${running.length}`), ...running.map(matter => this.matter(matter)));
     }
-    for (const group of GROUPS) {
+    for (const group of STATE_GROUPS) {
       const rows = items.filter(item => item.state === group);
       if (!rows.length) continue;
       scroll.append(el("div", "ticket-group", `${t(`tickets.state.${group}`)} ${rows.length}`));
-      for (const { item, depth } of tree(rows)) scroll.append(this.row(item, depth));
+      for (const { item, depth } of ticketTree(rows)) scroll.append(this.row(item, depth));
     }
     if (!items.length) scroll.append(el("div", "ticket-empty", t("tickets.empty")));
     this.root.replaceChildren(head, scroll);
-    if (this.picking?.size) {
-      const report = el("button", "ticket-report", t("tickets.report", { count: this.picking.size }));
-      report.type = "button";
-      report.addEventListener("click", () => { this.report(items.filter(item => this.picking?.has(item.id))); });
-      this.root.append(report);
-    }
   }
 
   /** One matter of 在跑: its workers, its registered runs and the step waiting on them. */
@@ -317,23 +306,15 @@ export class TicketPanel {
     name.append(el("span", "ticket-id", item.id), ` ${item.title}`);
     main.append(name);
     if (item.conclusion) main.append(el("span", "ticket-conclusion", item.conclusion));
-    main.addEventListener("click", () => {
-      if (this.picking) {
-        if (!this.picking.delete(item.id)) this.picking.add(item.id);
-      } else this.opened = item.id;
-      this.draw();
-    });
-    if (this.picking) {
-      const box = el("input");
-      box.type = "checkbox";
-      box.checked = this.picking.has(item.id);
-      box.tabIndex = -1;
-      line.append(box);
-    }
-    line.append(main);
-    if (!this.picking) line.append(this.button("report", t("tickets.reportOne"), () => this.report([item])));
+    main.addEventListener("click", () => { this.opened = item.id; this.draw(); });
+    line.append(main, this.openInTab(item.id));
     unit.append(line);
     return unit;
+  }
+
+  /** The arrow: this ticket in the 研究工單 tab. */
+  private openInTab(id: string) {
+    return this.button("arrowOut", t("tickets.openTab"), () => this.send({ do: "open", row: id }));
   }
 
   /** Opens a report in the app's own view; the press must be the user's own (`data-url`, shim.ts). */
@@ -351,7 +332,7 @@ export class TicketPanel {
     const reply = item.replies.at(-1);
     if (reply) head.append(this.button("message", t("tickets.jump"), () => jumpTo(reply)));
     head.append(this.button("pen", t("tickets.ask"), () => this.ask(item.id)),
-      this.button("report", t("tickets.reportOne"), () => this.report([item])),
+      this.openInTab(item.id),
       this.button("chevronRight", t("tickets.fold"), () => this.fold(true)));
     const detail = el("div", "ticket-list ticket-detail");
     detail.dataset.ticket = item.id;
@@ -397,31 +378,6 @@ export class TicketPanel {
     else if (!written.split("\n").includes(words)) this.host.append(`${written.endsWith("\n") ? "" : "\n"}${words}`);
     this.host.focus();
   }
-
-  /** 整理成報告: the user's press is a message in the chat, and the bot runs the report writer as for any request. */
-  private report(items: readonly TicketItemView[]): void {
-    const about = items.find(item => item.id === this.opened) ?? items[0];
-    if (!about) return;
-    const key = items.map(item => item.id).join();
-    if (this.reported.key === key && Date.now() - this.reported.at < REPORT_AGAIN_MS) return;
-    this.reported = { key, at: Date.now() };
-    const text = t("tickets.reportMessage", { tickets: items.map(item => `${item.id}「${item.title}」`).join("、") });
-    const botID = this.state!.botID;
-    this.picking = null;
-    this.failed = "";
-    const send = async () => {
-      // The message is filed on the ticket it asks about.
-      await composerHost?.configureModels?.(botID, { ticketTarget: about.id });
-      if (composerHost) await composerHost.send({ type: "send", botID, text });
-      else post({ type: "send", text });
-    };
-    void send().catch((error: unknown) => {
-      this.reported = { key: "", at: 0 };
-      this.failed = t("tickets.failed", { error: error instanceof Error ? error.message : String(error) });
-      this.draw();
-    });
-    this.draw();
-  }
 }
 
 const runIcon = (row: RunningRowView): string =>
@@ -442,16 +398,4 @@ function runValue(row: RunningRowView): string {
   const minutes = Math.max(0, Math.floor((Date.now() - row.startedAt) / 60_000));
   const time = minutes < 60 ? t("tickets.minutes", { count: minutes }) : t("tickets.hours", { h: Math.floor(minutes / 60), m: minutes % 60 });
   return t("tickets.elapsed", { time });
-}
-
-/** A group's tickets with each child under its parent, when the parent is in the same group. */
-function tree(rows: readonly TicketItemView[]): { item: TicketItemView; depth: number }[] {
-  const here = new Set(rows.map(row => row.id));
-  const out: { item: TicketItemView; depth: number }[] = [];
-  const add = (item: TicketItemView, depth: number) => {
-    out.push({ item, depth });
-    for (const child of rows.filter(row => row.parent === item.id)) add(child, Math.min(depth + 1, 4));
-  };
-  for (const item of rows.filter(row => !row.parent || !here.has(row.parent))) add(item, 0);
-  return out;
 }

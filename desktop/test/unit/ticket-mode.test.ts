@@ -427,6 +427,8 @@ describe("the app_tickets tool", () => {
     expect(repliesOf(folder, "T-01")).toEqual(["r1"]);
     const { files } = await tool.tool({ action: "export", ids: ["T-01"] }, "coordinator", "claude") as { files: string[] };
     expect(readFileSync(files[0]!, "utf8")).toContain("Which theme?");
+    // Writing it up: the tab shows the full report under way on the first ticket.
+    expect(JSON.parse(readFileSync(join(folder, ".bot", "tickets", "T-01", "full.json"), "utf8"))).toMatchObject({ tickets: ["T-01"] });
     await tool.tool({ action: "undo" }, "coordinator", "claude");
     expect(ticketBoard(folder)).toEqual([]);
     await expect(tool.tool({ action: "list" }, "worker", "claude")).rejects.toThrow();

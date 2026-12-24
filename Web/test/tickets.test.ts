@@ -1,5 +1,5 @@
 // Ticket mode's controls and list (tickets.ts): what the composer's ticket says, labels only with the mode on, the list
-// folded in a narrow window, one report per press, and the pane's 在跑, width, details and filing buttons.
+// folded in a narrow window, the arrow to the 研究工單 tab, and the pane's 在跑, width, details and filing buttons.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setComposerHost } from "../src/composer-host";
 import * as bridge from "../src/bridge";
@@ -68,14 +68,14 @@ describe("the list", () => {
     expect(document.querySelector(".ticket-panel")!.classList.contains("folded")).toBe(false);
   });
 
-  it("asks for a report once however fast it is pressed, on that ticket", async () => {
+  it("opens a ticket in the 研究工單 tab with its arrow, and offers no report of its own", () => {
+    const post = vi.spyOn(bridge, "post").mockImplementation(() => {});
     new TicketPanel(box).update(state(), list());
-    const button = () => document.querySelector<HTMLButtonElement>(".ticket-row > .ticket-icon")!;
-    button().click();
-    button().click();
-    await vi.waitFor(() => expect(send).toHaveBeenCalled());
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(configureModels).toHaveBeenCalledWith("B", { ticketTarget: "T-05" });
+    document.querySelector<HTMLButtonElement>('.ticket-row [aria-label="到研究工單打開"]')!.click();
+    expect(post).toHaveBeenCalledWith({ type: "ticketPane", do: "open", row: "T-05" });
+    expect(document.querySelector(".ticket-panel")!.textContent).not.toContain("整理成報告");
+    expect(document.querySelector(".ticket-panel input[type=checkbox]")).toBeNull();
+    post.mockRestore();
   });
 });
 

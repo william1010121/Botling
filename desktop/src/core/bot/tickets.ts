@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import {
   fileReply, partReports, reorganise, ticketBoard, undoReorganise, unfileReply, writeChatData, type ReplyLookup, type TicketCard, type TicketOp, type TicketTag,
 } from "../../../plugin-sdk/tickets/chat";
+import { askFocus, beginFullReport, partFolders } from "../../../plugin-sdk/tickets/full-report";
 import type { Command, ResultOf } from "../../contract";
 import { liveApprovalCommand } from "../../contract/live-source";
 import type { TicketsView } from "../../contract/tickets";
@@ -185,7 +186,8 @@ export class BotTickets {
   /** The pane's own presses and its watch (`tickets.pane`): only the user's page sends them. */
   async pane(cmd: Extract<Command, { type: "tickets.pane" }>): Promise<ResultOf<"tickets.pane">> {
     const none = { needsApproval: null };
-    if (cmd.do === "watch") this.running.watch();
+    if (cmd.do === "open") await askFocus(this.bot.profile.folder, cmd.row ?? "");
+    else if (cmd.do === "watch") this.running.watch();
     else if (cmd.do === "dismiss") this.running.dismiss(cmd.row ?? "");
     else if (cmd.do === "unfile" || cmd.do === "split") {
       await this.filed;
@@ -250,10 +252,15 @@ export class BotTickets {
           const ask = records.get(message.ask ?? ""), reply = records.get(message.reply);
           return reply ? [`## ${message.at.slice(0, 16)}`, ...(ask ? ["", "**User:**", "", ask.text] : []), "", "**Reply:**", "", reply.text, ""] : [];
         });
-        const parts = card.parts.map(part => `- ${part.id} ${part.title}: ${part.conclusion ?? ""}`);
+        const folders = partFolders(folder, card.id, card.parts.map(part => part.id));
+        const parts = card.parts.map((part, i) => `- ${part.id} ${part.title}: ${part.conclusion ?? ""}${folders[i] ? ` (its report and data: ${folders[i]})` : ""}`);
         files.push(await writeChatData(folder, card.id, [`# ${card.id} ${card.title}`, "", card.conclusion ?? "", ...(parts.length ? ["", ...parts] : []), "", ...said].join("\n")));
       }
-      return { files, next: "For a full report the user asked for, load the research-tickets skill and hand these to the report writer as it says under Ticket mode." };
+      // Writing up: the report it has now is kept, and the tab shows the full one under way.
+      const written = ids.map(wanted => (cards.find(row => row.id === wanted) ?? cards.find(row => row.aliases.includes(wanted)))!.id);
+      await beginFullReport(folder, [...new Set(written)]);
+      this.forget();
+      return { files, next: `The full report goes on ${written[0]}. Load the research-tickets skill and hand these files to the report writer as it says under Full report.` };
     }
     throw new Error("action is list, change, undo, export, run or next.");
   }

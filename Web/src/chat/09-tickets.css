@@ -41,7 +41,6 @@ body.tickets-folded { padding-right: 36px; }
 .ticket-unit { margin-left: calc(var(--depth) * 14px); }
 .ticket-row { display: flex; align-items: flex-start; gap: 4px; padding: 2px; border-radius: 8px; }
 .ticket-row:hover { background: var(--hover); }
-.ticket-row input { margin: 6px 0 0 4px; pointer-events: none; }
 .ticket-row > .ticket-icon { visibility: hidden; }
 .ticket-row:hover > .ticket-icon, .ticket-row > .ticket-icon:focus-visible { visibility: visible; }
 .ticket-main { flex: 1; min-width: 0; display: flex; flex-direction: column; text-align: left; border: 0; background: transparent; padding: 3px 4px; cursor: pointer; }
@@ -82,7 +81,6 @@ body.tickets-folded { padding-right: 36px; }
 .ticket-count { font-size: 11px; color: var(--faint); }
 .ticket-count.live { display: flex; flex-direction: column; align-items: center; color: var(--link); }
 .ticket-empty { margin: 12px 6px; color: var(--muted); }
-.ticket-report { margin: 8px; height: var(--control-h); border: 1px solid var(--accent-line); border-radius: var(--control-radius); background: var(--accent-bg); color: var(--link); cursor: pointer; }
 .ticket-failed { margin: 0 8px 8px; font-size: 12px; color: var(--error); }
 @media (max-width: 640px) {
   body.tickets-open { padding-right: 36px; }

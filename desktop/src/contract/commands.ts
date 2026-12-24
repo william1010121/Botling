@@ -526,7 +526,7 @@ const BASE_COMMANDS = [
    * give it a ticket of its own; `ask` answers what the approval sheet shows before `allow` lets the app read `host`.
    */
   z.strictObject({
-    type: z.literal("tickets.pane"), botId, do: z.enum(["watch", "dismiss", "unfile", "split", "ask", "allow"]),
+    type: z.literal("tickets.pane"), botId, do: z.enum(["watch", "dismiss", "unfile", "split", "ask", "allow", "open"]),
     reply: id.optional(), row: z.string().min(1).max(200).optional(), host: z.string().min(1).max(400).optional(),
     command: z.string().min(1).max(20_000).optional(), folder: z.string().min(1).max(4_000).optional(),
   }),

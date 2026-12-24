@@ -565,7 +565,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         // this page's ApprovalSheet, and only its Allow allows.
         case "ticketPane": {
           const what = action.do;
-          if (!chat || (what !== "watch" && what !== "dismiss" && what !== "unfile" && what !== "split" && what !== "allow")) return;
+          if (!chat || (what !== "watch" && what !== "dismiss" && what !== "unfile" && what !== "split" && what !== "allow" && what !== "open")) return;
           const botId = chat.botId;
           const text = (value: unknown, limit: number) => typeof value === "string" ? value.slice(0, limit) : undefined;
           if (what === "watch") { void client.request({ type: "tickets.pane", botId, do: what }).catch(() => {}); return; }

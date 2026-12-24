@@ -39,6 +39,7 @@ const bodies = {
   terminal: `<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7 10 3 2.5L7 15M12.5 15H17"/>`,
   branch: `<circle cx="6" cy="5.5" r="2"/><circle cx="6" cy="18.5" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7.5v9M18 11c0 3-3 3.5-7 4.5-2.3.6-5 .5-5 .5"/>`,
   arrowRight: `<path d="M5 12h14M13 6l6 6-6 6"/>`,
+  arrowOut: `<path d="M8 16 18 6M10 6h8v8"/>`,
   send: `<path d="M12 19V5M6 11l6-6 6 6"/>`,
   sparkle: `<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="currentColor" stroke="none"/>`,
   bot: `<rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13v1.5M15 13v1.5"/>`,
