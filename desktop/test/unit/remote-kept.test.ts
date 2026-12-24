@@ -234,7 +234,8 @@ describe("kept reads on the daemon link", () => {
 
   it("sends no more line keys than `chat.open` takes, the newest of them", async () => {
     const host = server();
-    host.state.lines = Array.from({ length: 5_001 }, (_, i) => line(`m${i}`, "x"));
+    // Lines of the fewest bytes: the fake answers in one frame, which real ones of this number would not fit.
+    host.state.lines = Array.from({ length: 5_001 }, (_, i) => ({ id: `m${i}` }) as MessageView);
     const { port } = await link(host);
     port.follow("B1");
     await port.chat("B1", true);
@@ -337,7 +338,7 @@ describe("the gateway and a kept list", () => {
     const host = {
       daemon: {
         look: async (now?: boolean) => ({ pinned: now ? ["OTHER"] : [], colors: {} }),
-        write: async (command: unknown) => { written.push(command); return { ok: true }; },
+        write: async (command: unknown) => { written.push(command); return { state: "done" }; },
         follow: () => undefined,
       },
       bot: async () => fakeBot("B1", "alpha"),
