@@ -49,7 +49,8 @@ import { actionButton, copy, COPY, decorateCode, QUOTE, quoteAppend, quoteOf, AC
 import { Past, PAGE, lastBefore, DRAWN, SEEK_PAGE } from "./history";
 import { MAX_PICTURES, Pictures, stemOf, type PicturesDeps } from "./pictures";
 import { pastedPictures, shots, Tray, type Shot } from "./tray";
-import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pairing, PairLink } from "./client";
+import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pairing, PairLink, PushFrame } from "./client";
+import { Follows, type Lists } from "./follow";
 import { actionKey, parsePairLink } from "./client";
 import { ChatHistory, edgeSwipe, type Nav } from "./back";
 import { ChatFiles, type ChatFilesDeps } from "./files";
@@ -60,9 +61,10 @@ import { inline, markdown, plain } from "./markdown";
 import { typed } from "./typed";
 import { ReadMarks } from "./read-state";
 import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
+import { ChatCards, type ChatCardsDeps } from "./chat-card";
 import { rowTime } from "./list";
 import type { OfflineCache, Stored } from "./offline";
-import type { RemoteApproval, RemoteGraphic, RemoteHit, RemoteWidgetSummary } from "../../src/remote/wire";
+import type { RemoteApproval, RemoteCardRef, RemoteGraphic, RemoteHit, RemoteWidgetSummary } from "../../src/remote/wire";
 import { approvalNotShown, approvalView, visible } from "./approval";
 import type { PageStore, Prefs, Unconfirmed } from "./store";
 import { applyLook, GEAR, SETTINGS_WORDS, SettingsPage } from "./settings";
@@ -98,8 +100,8 @@ export function isEarlier(item: RemoteWaiting, now: number): boolean {
   return item.replied === true || (item.at !== null && now - Date.parse(item.at) > EARLIER_MS);
 }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
-export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; work?: number; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; approval?: RemoteApproval; closed?: string; approvalCut?: true; lasts?: true; renders?: RenderRef[]; attachments?: Array<{ name: string; kind: string }> }
-export interface RemoteChat { widgets?: RemoteWidgetSummary; botId: string; lines: RemoteLine[]; more: boolean; from?: string; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
+export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; work?: number; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; approval?: RemoteApproval; closed?: string; approvalCut?: true; lasts?: true; renders?: RenderRef[]; cards?: RemoteCardRef[]; attachments?: Array<{ name: string; kind: string }> }
+export interface RemoteChat { widgets?: RemoteWidgetSummary; pinned?: Array<{ name: string; waits?: true }>; botId: string; lines: RemoteLine[]; more: boolean; from?: string; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
 /** A bot list or chat as the host answered it: an entry may be only the hash of one the page holds. */
 type Same = { h: string; same?: true };
 interface Receipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: { code: string; message: string } }
@@ -130,6 +132,8 @@ export interface AppDeps {
   syncMs?: number;
   /** The same for the bot list while it is on screen (ms; default `syncMs`, else 10 000). */
   listSyncMs?: number;
+  /** How often a followed list or chat is checked (ms; tests). */
+  checkMs?: number;
   /** The page's address after `#` names the chat shown, so each window keeps its own (none: not kept). */
   address?: { read(): string; write(hash: string): void };
   /** How long the page is left alone before a chat is read ahead (ms; default 300). */
@@ -214,6 +218,12 @@ const REPLY_WAIT_MS = 3_000;
 const SYNC_MS = 30_000;
 /** The bot list while it is on screen (with the page in front): read again this soon. */
 const LIST_SYNC_MS = 10_000;
+/** A followed list or chat changes by itself; this often the computer is asked whether it is current. */
+const CHECK_MS = 60_000;
+/** Hidden longer than this, a connection is taken as likely gone (client.ts opens the second one at once). */
+const AWAY_MS = 5_000;
+/** How many lines of the chat on screen are followed. */
+const FOLLOW_LINES = 60;
 /** A chat opened again this soon after it was last on screen is gone straight back to (ms). */
 const RETURN_MS = 30 * 60_000;
 /** Chats read ahead of a tap, at most: those waiting for the user, then unread ones. */
@@ -249,7 +259,7 @@ const SEARCH_PAUSE_MS = 350, SEARCH_CHARS = 2;
 /** Pages of older lines read to reach a line found, at most. */
 const SEEK_PAGES = 300;
 
-interface HostState { peek?: boolean; pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; features: number; work?: boolean; prefs?: boolean; listAt?: number; listAsked?: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean;
+interface HostState { follows: Follows; /** Pushes are applied one after another. */ applying?: Promise<void>; peek?: boolean; pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; features: number; work?: boolean; prefs?: boolean; listAt?: number; listAsked?: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean;
   /** The list on screen is the one kept from before (no read has come yet): nothing in it can be acted on. */
   stored?: boolean;
   /** The bot ids of the last whole list read (a bot not in it keeps no chat). */
@@ -442,6 +452,8 @@ export class RemoteApp {
   private paintQueued = false;
   /** Charts in bot lines (render-card.ts): read when near the chat's visible part, shown in sandboxed frames. */
   private readonly cards: RenderCards;
+  /** Component cards in bot lines (chat-card.ts). */
+  private readonly chatCards: ChatCards;
   /** A finger is on the scroll box: a redraw meanwhile does not pull the chat to its end (iOS stops a drag the page scrolls under). */
   private touching = false;
   /** The open chat's older lines (history.ts); null: none read, or no chat. */
@@ -498,6 +510,8 @@ export class RemoteApp {
   private readonly preloaded = new Map<string, { sig: string; at: number }>();
   private preloadTimer: ReturnType<typeof setTimeout> | null = null;
   private preloading = false;
+  /** Since when the page has been in the background (null: in front). */
+  private hiddenAt: number | null = null;
   /** The chat (host/bot) opened from the address or from last time, until a read or a list says it is there. */
   private restoring: string | null = null;
   /** What the address was last made to say. */
@@ -666,6 +680,16 @@ export class RemoteApp {
     // A chart that grows once loaded (its own height) pushes the chat's end down: a chat that was at its end stays there,
     // as for a new line (not under a finger; iOS has no scroll anchoring to do it).
     this.cards = new RenderCards(() => main, (resize) => this.keepEnd(resize), () => this.look.theme);
+    this.chatCards = new ChatCards(() => main, {
+      call: <T>(hostId: string, op: string, args: unknown) => this.hosts.get(hostId)?.conn.call<T>(op, args) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } }),
+      live: (hostId) => this.hosts.get(hostId)?.state === "live" && !this.kept(),
+      pinned: (hostId, botId) => (this.hostId === hostId && this.chat?.botId === botId ? this.chat.pinned : undefined) ?? [],
+      theme: () => this.look.theme,
+      changed: () => { void this.read(true); },
+      openWidgets: () => this.openWidgets(),
+      onResize: (resize) => this.keepEnd(resize),
+      ...(deps.inflate ? { inflate: deps.inflate } : {}),
+    } satisfies ChatCardsDeps);
     this.look = deps.store.prefs();
     applyLook(this.look, root.ownerDocument);
     // "System": the page follows the phone when it turns dark or light.
@@ -861,7 +885,7 @@ export class RemoteApp {
       applyLook(prefs, this.el.app.ownerDocument);
       if (this.composer) this.fit(this.composer.el);
     });
-    if (old.theme !== prefs.theme) { this.cards.retheme(); this.widgets.retheme(); }
+    if (old.theme !== prefs.theme) { this.cards.retheme(); this.chatCards.retheme(); this.widgets.retheme(); }
     this.render();
   }
 
@@ -888,7 +912,8 @@ export class RemoteApp {
     this.hosts.get(pairing.hostId)?.conn.stop();
     this.disarmSync(pairing.hostId);
     this.entries.delete(pairing.hostId);
-    const host: HostState = { pairing, state: "connecting", shown: "connecting", note: null, features: 0, bots: [], waiting: [], loaded: false, conn: null as unknown as HostConnection };
+    const host: HostState = { pairing, state: "connecting", shown: "connecting", note: null, features: 0, bots: [], waiting: [], loaded: false, conn: null as unknown as HostConnection, follows: null as unknown as Follows };
+    host.follows = new Follows(() => host.conn);
     host.conn = this.deps.connect(pairing, {
       url: this.deps.url,
       onState: (state) => {
@@ -908,6 +933,7 @@ export class RemoteApp {
       },
       onChanged: (bots) => this.onChanged(host, bots),
       onLive: (live) => this.onLive(host, live),
+      onPush: (frame) => this.onPush(host, frame),
     });
     this.hosts.set(pairing.hostId, host);
     host.conn.start();
@@ -918,10 +944,12 @@ export class RemoteApp {
    * once (bot list, and the open chat of the host shown). Several events at once read once: a read still out is not
    * asked again.
    */
-  resume(): void {
+  resume(away = false): void {
+    const gone = away || (this.hiddenAt !== null && this.now() - this.hiddenAt >= AWAY_MS);
+    this.hiddenAt = null;
     this.marks.retry();
     for (const host of this.hosts.values()) {
-      host.conn.resume();
+      host.conn.resume(gone);
       this.syncHost(host, true);
       this.wake(host.pairing.hostId);
     }
@@ -936,10 +964,13 @@ export class RemoteApp {
   /** The page went to the background: no catch-up reads until it is back (`resume`). */
   pause(): void {
     this.touching = false; // a touch the page never heard end (it went away mid-touch) is over
+    this.hiddenAt ??= this.now();
     this.keepLast();
     for (const hostId of [...this.syncTimers.keys()]) this.disarmSync(hostId);
     this.disarmChat();
     this.syncWatch();
+    // Nothing is sent to a page nobody sees: back, it says what it holds and gets what differs.
+    for (const host of this.hosts.values()) { host.follows.stop("list"); host.follows.stop("chat"); }
     void this.deps.offline?.flush();
   }
 
@@ -1381,8 +1412,68 @@ export class RemoteApp {
   private syncHost(host: HostState, chatToo: boolean): void {
     const hostId = host.pairing.hostId;
     if (this.hosts.get(hostId) !== host || host.state !== "live" || !this.visible()) return;
-    if (!this.lists.get(hostId)?.running) void this.loadHost(host);
-    if (chatToo && this.current === host && this.botId && !this.reads.get(`${hostId}/${this.botId}`)?.running) void this.readChat();
+    if (host.follows.on("list")) host.follows.ask("list");
+    else if (!this.lists.get(hostId)?.running) this.refreshList(host);
+    if (!chatToo || this.current !== host || !this.botId) return;
+    if (host.follows.on("chat", this.botId)) host.follows.ask("chat");
+    else if (!this.reads.get(`${hostId}/${this.botId}`)?.running) this.refreshChat();
+  }
+
+  /** The list is brought up to date: nothing to do while it is followed, else what differs from the list held, or a read. */
+  private refreshList(host: HostState): void {
+    if (host.follows.on("list")) return;
+    // Never the list kept from before, which is shown with nothing going on.
+    if (!host.loaded || host.stored || !this.visible() || !host.follows.follow("list", "", undefined, { bots: host.bots, waiting: host.waiting } as Lists)) void this.loadHost(host);
+  }
+
+  /** The open chat, likewise. */
+  private refreshChat(): void {
+    const host = this.current, botId = this.botId;
+    if (!host || !botId || host.follows.on("chat", botId)) return;
+    if (!this.followChat(host, botId)) void this.readChat();
+  }
+
+  private followChat(host: HostState, botId: string): boolean {
+    const key = `${host.pairing.hostId}/${botId}`;
+    const chat = this.chats.get(key);
+    // A short first read is read on; a jump to a question has its own read.
+    if (!chat || this.partial.has(key) || this.focus || !this.visible() || host.state !== "live") return false;
+    return host.follows.follow("chat", botId, FOLLOW_LINES, { lines: chat.lines.slice(-FOLLOW_LINES) } as Lists);
+  }
+
+  private onPush(host: HostState, frame: PushFrame): void {
+    const hostId = host.pairing.hostId;
+    if (this.hosts.get(hostId) !== host || (host.state as ConnState) === "revoked") return;
+    const pushed = host.follows.take(frame);
+    if (!pushed) return;
+    const { part, botId } = pushed;
+    const key = `${hostId}/${botId}`;
+    if (pushed.kind === "resync") {
+      if (part === "list") void this.loadHost(host);
+      else if (this.showing(host, botId)) void this.readChat();
+      return;
+    }
+    if (part === "list") {
+      if (pushed.kind === "same") host.listAt = this.now();
+      else {
+        const list = pushed.value as unknown as { bots: RemoteBot[]; waiting: RemoteWaiting[]; cut?: boolean; peek?: boolean };
+        this.applyList(host, list, new Map([...list.bots, ...list.waiting].map((item) => [(item as unknown as Same).h!, item])), this.now());
+      }
+      this.armSync(host);
+      return;
+    }
+    host.applying = (host.applying ?? Promise.resolve()).then(async () => {
+      if (this.hosts.get(hostId) !== host || !host.follows.on("chat", botId)) return;
+      if (pushed.kind === "changed") await this.applyChat(host, botId, pushed.value as unknown as RemoteChat, ++this.readSeq, this.now(), "push");
+      else this.readAt.set(key, this.now());
+      if (this.showing(host, botId)) this.armChat(host, botId, true);
+    }).catch(() => { host.follows.stop("chat"); });
+  }
+
+  /** Bubbles of messages taken whose line the chat now shows. */
+  private pruneEchoes(hostId: string, botId: string): void {
+    const kept = new Set(this.outgoing(hostId, botId, this.chats.get(`${hostId}/${botId}`) ?? null).map((mine) => mine.key));
+    this.echoes = this.echoes.filter((echo) => !(echo.state === "sent" && echo.hostId === hostId && echo.botId === botId && !kept.has(echo.key)));
   }
 
   /** How long until the next catch-up: the sync time after a success, a doubling retry (up to it) after failures. */
@@ -1405,7 +1496,7 @@ export class RemoteApp {
     this.disarmSync(hostId);
     if (host.state !== "live" || !this.visible()) return;
     const fails = this.lists.get(hostId)?.fails ?? 0;
-    let delay = this.syncDelay(fails, this.listEvery());
+    let delay = host.follows.on("list") ? this.deps.checkMs ?? CHECK_MS : this.syncDelay(fails, this.listEvery());
     if (since && !fails && host.listAt !== undefined) delay = Math.max(0, host.listAt + delay - this.now());
     this.syncTimers.set(hostId, setTimeout(() => {
       this.syncTimers.delete(hostId);
@@ -1425,8 +1516,10 @@ export class RemoteApp {
     const timer = setTimeout(() => {
       if (this.chatSync?.timer !== timer) return;
       // Kept (with its failures) until the read's answer arms it again; a read still out answers for it.
-      if (this.showing(host, botId) && host.state === "live" && this.visible() && !this.reads.get(key)?.running) void this.readChat();
-    }, this.syncDelay(fails));
+      if (!this.showing(host, botId) || host.state !== "live" || !this.visible()) return;
+      if (host.follows.on("chat", botId)) { host.follows.ask("chat"); this.armChat(host, botId, true); }
+      else if (!this.reads.get(key)?.running) void this.readChat();
+    }, host.follows.on("chat", botId) ? this.deps.checkMs ?? CHECK_MS : this.syncDelay(fails));
     this.chatSync = { key, timer, fails };
   }
 
@@ -1454,11 +1547,11 @@ export class RemoteApp {
   private onChanged(host: HostState, bots: string[] | null): void {
     // Catch up by reading (after a reconnect `bots` is null): never by replaying anything. The bot list carries the
     // waiting questions and progress, so it is read on every change, the open chat when it is among the changed.
-    void this.loadHost(host);
+    this.refreshList(host);
     this.botPage.hostChanged(host.pairing.hostId);
     if (bots === null) void this.checkReceipts(host, false);
     if (host.pairing.hostId === this.hostId && this.botId && (bots === null || bots.includes(this.botId))) {
-      void this.readChat();
+      this.refreshChat();
       if (this.widgets.of(host.pairing.hostId, this.botId)) this.widgets.changed();
     }
   }
@@ -1479,36 +1572,18 @@ export class RemoteApp {
         state.at = this.now();
         const held = this.entries.get(hostId) ?? new Map<string, unknown>();
         const asked = this.now();
-        const list = await host.conn.call<{ bots: Array<RemoteBot & Same>; waiting: Array<RemoteWaiting & Same>; cut?: boolean; peek?: boolean }>("bots.list", (host.conn.features ?? 0) >= 1 ? { have: [...held.keys()] } : {});
+        const f = this.visible() ? host.follows.next("list") : undefined;
+        const list = await host.conn.call<{ bots: Array<RemoteBot & Same>; waiting: Array<RemoteWaiting & Same>; cut?: boolean; peek?: boolean }>("bots.list", (host.conn.features ?? 0) >= 1 ? { have: [...held.keys()], ...(f ? { follow: f } : {}) } : {});
         ok = list.ok;
         if (list.ok && this.hosts.get(hostId) === host) {
           const next = new Map<string, unknown>();
           const bots = filled<RemoteBot>(list.result.bots, held, next);
           const waiting = filled<RemoteWaiting>(list.result.waiting, held, next);
           if (!bots || !waiting) { this.entries.delete(hostId); state.again = true; continue; }
-          this.entries.set(hostId, next);
-          host.listAt = this.now();
-          host.listAsked = asked;
-          this.marks.listed(hostId, bots, asked);
-          host.bots = bots;
-          host.waiting = waiting;
-          host.cut = list.result.cut === true;
-          host.peek = list.result.peek === true;
-          host.loaded = true;
-          host.stored = false;
-          host.listed = host.cut ? undefined : new Set(bots.map((bot) => bot.id));
-          this.dropUnseen(hostId, host.listed);
-          this.deps.offline?.list(host.pairing, bots, waiting, host.cut, asked);
-          // A sent decision is said on its card while the question still waits; once it is gone, so is the note.
-          const open = new Set(host.waiting.map((item) => `${hostId}/${item.botId}/${item.messageId}`));
-          for (const key of [...this.sent.keys()]) if (key.startsWith(`${hostId}/`) && !open.has(key)) this.sent.delete(key);
-          // An address naming a bot this computer does not list for this device: the list.
-          if (this.restoring?.startsWith(`${hostId}/`) && host.listed) {
-            if (host.listed.has(this.restoring.slice(hostId.length + 1))) this.restoring = null;
-            else this.giveUpRestore();
-          }
-          this.render();
-          this.preloadSoon();
+          if (f) host.follows.adopt("list", f, "", undefined, { bots, waiting } as Lists);
+          this.applyList(host, { bots, waiting, cut: list.result.cut, peek: list.result.peek }, next, asked);
+          // Hidden while it was read: nothing was followed yet to end then.
+          if (f && !this.visible()) host.follows.stop("list");
         } else if (!list.ok && !host.loaded && this.hosts.get(hostId) === host && list.error.code !== "revoked") {
           // Never loaded: an empty host would look like one with no bots, so the reason is said.
           this.say(`${T.listFailed}: ${errorText(list.error)}`, hostId);
@@ -1522,6 +1597,37 @@ export class RemoteApp {
       state.fails = ok ? 0 : state.fails + 1;
       this.armSync(host);
     }
+  }
+
+  /** A bot list as the computer has it now, read or pushed, taken into the page. */
+  private applyList(host: HostState, list: { bots: RemoteBot[]; waiting: RemoteWaiting[]; cut?: boolean; peek?: boolean }, held: Map<string, unknown>, asked: number): void {
+    const hostId = host.pairing.hostId;
+    const { bots, waiting } = list;
+    this.entries.set(hostId, held);
+    host.listAt = this.now();
+    host.listAsked = asked;
+    this.marks.listed(hostId, bots, asked);
+    host.bots = bots;
+    host.waiting = waiting;
+    host.cut = list.cut === true;
+    host.peek = list.peek === true;
+    host.loaded = true;
+    host.stored = false;
+    host.listed = host.cut ? undefined : new Set(bots.map((bot) => bot.id));
+    this.dropUnseen(hostId, host.listed);
+    this.deps.offline?.list(host.pairing, bots, waiting, host.cut, asked);
+    // A sent decision is said on its card while the question still waits; once it is gone, so is the note.
+    const open = new Set(host.waiting.map((item) => `${hostId}/${item.botId}/${item.messageId}`));
+    for (const key of [...this.sent.keys()]) if (key.startsWith(`${hostId}/`) && !open.has(key)) this.sent.delete(key);
+    // An address naming a bot this computer does not list for this device: the list.
+    if (this.restoring?.startsWith(`${hostId}/`) && host.listed) {
+      if (host.listed.has(this.restoring.slice(hostId.length + 1))) this.restoring = null;
+      else this.giveUpRestore();
+    }
+    // A followed chat is current by construction: an unread count the list gives for it needs no read before marking.
+    if (this.current === host && this.botId && host.follows.on("chat", this.botId)) this.marks.chatRead(`${hostId}/${this.botId}`, this.now());
+    this.render();
+    this.preloadSoon();
   }
 
   private now(): number { return (this.deps.now ?? Date.now)(); }
@@ -1567,7 +1673,10 @@ export class RemoteApp {
         for (const line of deltas ? this.chats.get(key)?.lines ?? [] : []) if (line.h) held.set(line.h, line);
         const short = deltas && !this.chats.has(key) && (!this.focus || this.rowFocus);
         const seq = ++this.readSeq;
-        const read: CallResult<RemoteChat> = await host.conn.call<RemoteChat>("chat.read", { botId, limit: short ? FIRST_LINES : this.focus && !this.rowFocus ? 80 : 60, ...(deltas ? { have: [...held.keys()] } : {}) });
+        const limit = short ? FIRST_LINES : this.focus && !this.rowFocus ? 80 : FOLLOW_LINES;
+        // A short first read is read on, and that one follows.
+        const f = short || !this.visible() ? undefined : host.follows.next("chat");
+        const read: CallResult<RemoteChat> = await host.conn.call<RemoteChat>("chat.read", { botId, limit, ...(deltas ? { have: [...held.keys()] } : {}), ...(f ? { follow: f } : {}) });
         const fresh = read.ok && read.result.botId === botId;
         if (this.restoring === key && this.showing(host, botId)) {
           if (!read.ok && read.error.code === "not_found") { this.giveUpRestore(); break; }
@@ -1576,37 +1685,13 @@ export class RemoteApp {
         if (read.ok && fresh && this.hosts.get(host.pairing.hostId) === host && host.state !== "revoked" && (!host.listed || host.listed.has(botId))) {
           const lines = filled<RemoteLine>(read.result.lines as Array<RemoteLine & Same>, held);
           if (!lines) { this.chats.delete(key); state.again = true; continue; }
-          const prev = this.chats.get(key);
-          const next = this.merged(prev, { ...read.result, lines });
-          if (this.showing(host, botId)) {
-            const past = this.pastOf(key);
-            const back = !this.nearBottom();
-            // Lines came in faster than they were read (the page was away): read back to what is held.
-            if (!past.slide(prev, next, back)) {
-              await past.bridge(prev, next, async (before) => {
-                const older = await host.conn.call<{ lines: RemoteLine[]; more: boolean }>("chat.older", { botId, before, limit: PAGE });
-                return older.ok ? older.result : null;
-              });
-              // The computer may have been removed or the device revoked while it was read back.
-              if (this.hosts.get(host.pairing.hostId) !== host || (host.state as ConnState) === "revoked") break;
-            }
-          }
+          if (f) host.follows.adopt("chat", f, botId, limit, { lines } as Lists);
           if (short) this.partial.add(key); else this.partial.delete(key);
-          this.keepChat(key, next);
-          this.readAt.set(key, this.now());
-          this.marks.chatRead(key, state.at);
-          this.marks.fresh(key, seq, asOpened(this.chats.get(key)!.lines.at(-1)));
-          if (this.awaited?.key === key && replied(this.chats.get(key)!, this.awaited.reply)) this.awaited = null;
-          this.stored.delete(key);
-          this.deps.offline?.chat(host.pairing, this.chats.get(key)!, state.at);
-          // A message taken before this read was asked has its line in it now.
-          this.echoes = this.echoes.filter((echo) => !(echo.state === "sent" && echo.hostId === host.pairing.hostId && echo.botId === botId && echo.after < seq));
+          if (!await this.applyChat(host, botId, { ...read.result, lines }, seq, state.at, "read")) break;
           if (short) { state.again = true; state.urgent = true; }
-          if (this.showing(host, botId)) {
-            this.chat = this.chats.get(key)!;
-            this.render();
-          }
         }
+        // The computer follows one chat: not one left, or a page hidden, while it was read.
+        if (f && host.follows.chat() !== null && (!this.visible() || !this.showing(host, host.follows.chat()!))) host.follows.stop("chat");
         // This chat's own deadline moves only with its own reads, and only while it is still shown (a left chat's late
         // answer sets nothing).
         if (this.showing(host, botId)) this.armChat(host, botId, fresh);
@@ -1614,6 +1699,44 @@ export class RemoteApp {
     } finally {
       state.running = false;
     }
+  }
+
+  /**
+   * A chat as the computer has it now, read (`seq`: the read's number) or pushed, taken into the page. False: the
+   * computer went while older lines were read back.
+   */
+  private async applyChat(host: HostState, botId: string, result: RemoteChat, seq: number, asked: number, by: "read" | "push"): Promise<boolean> {
+    const key = `${host.pairing.hostId}/${botId}`;
+    const prev = this.chats.get(key);
+    const next = this.merged(prev, result);
+    if (this.showing(host, botId)) {
+      const past = this.pastOf(key);
+      const back = !this.nearBottom();
+      // Lines came in faster than they were read (the page was away): read back to what is held.
+      if (!past.slide(prev, next, back)) {
+        await past.bridge(prev, next, async (before) => {
+          const older = await host.conn.call<{ lines: RemoteLine[]; more: boolean }>("chat.older", { botId, before, limit: PAGE });
+          return older.ok ? older.result : null;
+        });
+        // The computer may have been removed or the device revoked while it was read back.
+        if (this.hosts.get(host.pairing.hostId) !== host || (host.state as ConnState) === "revoked") return false;
+      }
+    }
+    this.keepChat(key, next);
+    this.readAt.set(key, this.now());
+    this.marks.chatRead(key, asked);
+    this.marks.fresh(key, seq, asOpened(this.chats.get(key)!.lines.at(-1)));
+    if (this.awaited?.key === key && replied(this.chats.get(key)!, this.awaited.reply)) this.awaited = null;
+    this.stored.delete(key);
+    this.deps.offline?.chat(host.pairing, this.chats.get(key)!, asked);
+    // A message taken before this read was asked has its line in it now; a push says only by the line itself.
+    if (by === "read") this.echoes = this.echoes.filter((echo) => !(echo.state === "sent" && echo.hostId === host.pairing.hostId && echo.botId === botId && echo.after < seq));
+    else this.pruneEchoes(host.pairing.hostId, botId);
+    if (this.showing(host, botId)) {
+      this.chat = this.chats.get(key)!;
+      this.render();
+    }
+    return true;
   }
 
   // ----------------------------------------------------------------------------------------------
@@ -1740,6 +1863,10 @@ export class RemoteApp {
   /** Chats left: a background read waiting for its turn is dropped (it wakes, sees the chat is gone, and stops). */
   private leaveReads(): void {
     const open = this.hostId && this.botId ? `${this.hostId}/${this.botId}` : null;
+    for (const host of this.hosts.values()) {
+      const followed = host.follows.chat();
+      if (followed !== null && `${host.pairing.hostId}/${followed}` !== open) host.follows.stop("chat");
+    }
     if (this.chatSync && this.chatSync.key !== open) this.disarmChat();
     for (const [key, state] of this.reads) {
       if (key === open) continue;
@@ -1827,7 +1954,10 @@ export class RemoteApp {
     this.focusComposer();
     if (host && !this.wide()) this.armSync(host, true);
     // Restored before any connection: its read goes once the host is live, knowing what that host takes.
-    if (!restore || host?.state === "live") void this.read(true);
+    if (restore && host?.state !== "live") return;
+    // A chat held whole is followed: only what differs comes.
+    if (!restore && !focus && seen && host && this.followChat(host, botId)) this.armChat(host, botId, true);
+    else void this.read(true);
   }
 
   private slideIn(): void {
@@ -2443,8 +2573,8 @@ export class RemoteApp {
       if (await store.settle(item.key)) this.say(error.code === "finished" ? T.alreadyDone : `${T.failed}: ${errorText(error)}`, hostId);
     }
     this.render();
-    void this.loadHost(host);
-    if (hostId === this.hostId) void this.readChat();
+    this.refreshList(host);
+    if (hostId === this.hostId) this.refreshChat();
     return done;
   }
 
@@ -2492,10 +2622,14 @@ export class RemoteApp {
       const receipt = result.result as { state: string; messageId?: string };
       if (receipt.state === "done" && receipt.messageId) this.awaited = { key: `${hostId}/${message.botId}`, reply: receipt.messageId, until: this.now() + REPLY_WAIT_MS };
     }
+    if (message) this.pruneEchoes(hostId, message.botId);
     this.render();
-    // The answer may have changed the chat, its waiting questions and progress.
-    void this.loadHost(host);
-    if (hostId === this.hostId) void (message ? this.read(true) : this.readChat());
+    // The answer may have changed the chat, its waiting questions and progress; what is followed comes by itself.
+    this.refreshList(host);
+    if (hostId === this.hostId) {
+      if (message && !host.follows.on("chat", message.botId)) void this.read(true);
+      else this.refreshChat();
+    }
     return done;
   }
 
@@ -2645,9 +2779,11 @@ export class RemoteApp {
    */
   private composerResize(change: () => void): void {
     const pin = this.botId !== null && this.nearBottom() && !this.touching;
+    // Nothing to hold in place: the box is not measured (each measure lays the page out).
+    if (!pin) { change(); return; }
     const height = this.el.composerBox.offsetHeight;
     change();
-    if (pin && this.el.composerBox.offsetHeight !== height) this.el.main.scrollTop = this.el.main.scrollHeight;
+    if (this.el.composerBox.offsetHeight !== height) this.el.main.scrollTop = this.el.main.scrollHeight;
   }
 
   /** A second computer's width: the bot list stays left of the chat. */
@@ -3192,7 +3328,7 @@ export class RemoteApp {
       const card = line.choices || line.questions;
       // A question card is always changed in place (its field keeps the focus and an IME composition): only its shape, not
       // its state, asks for a new one.
-      const shape = card ? JSON.stringify(["card", line.choices?.length, line.questions?.map((item) => item.options.length), line.renders?.length, away, over]) : rest;
+      const shape = card ? JSON.stringify(["card", line.choices?.length, line.questions?.map((item) => item.options.length), line.renders?.length, line.cards?.length, away, over]) : rest;
       nodes.push(kept(line.id, `${rest}\u0000${state}${cut}\u0000${text}`, shape, (shown) => this.lineView(line, bot, shown, away, over)));
     }
     // What is on its way and what is under the chat follow its newest line: not drawn while that is not.
@@ -3216,6 +3352,8 @@ export class RemoteApp {
       else list.insertBefore(node, at);
     }
     this.actionRow(all);
+    // A card kept in place follows the chat's pins and the connection.
+    this.chatCards.update();
     // A field kept in place shows the words held for it (a pick empties them), except while composing.
     for (const input of this.composingAnswer ? [] : list.querySelectorAll<HTMLInputElement>("input.other-input")) {
       const value = this.ownWords.get(input.getAttribute("data-key")!)?.[Number(input.getAttribute("data-question"))] ?? "";
@@ -3406,13 +3544,14 @@ export class RemoteApp {
     if (folded) return h("div", { class: `line role-relay folded${streaming}`, "data-line": line.id }, h("div", { class: "bubble" }, folded, line.cut ? h("div", { class: "cut" }, T.cut) : null));
     const hostId = this.hostId ?? "", botId = this.botId ?? "";
     const before = lastBefore(() => this.beforeOf(hostId, botId, line.id));
-    if (line.renders?.length) before();
+    if (line.renders?.length || line.cards?.length) before();
+    const cardOf = (ref: RemoteCardRef) => this.chatCards.el({ hostId, botId, messageId: line.id, before }, ref, shown);
     const read = (id: string) => this.hosts.get(hostId)?.conn.call<RenderDoc>("render.get", { botId, id, ...before() }) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } });
     const attached = line.attachments?.length
       ? shots(line.attachments.map((attachment, index) => ({ key: `${line.id}/${index}`, name: attachment.name.replace(/^\d{8}-\d{6}-/, ""), thumb: this.pictures.thumbOf(attachment.name) }))) : null;
     // A tool approval shown whole is its card alone (the line's text is what the card shows).
     const card = line.approval;
-    const words = card ? [] : this.cards.lineBody(line, `${hostId}/${botId}`, read, shown, away);
+    const words = card ? [] : this.cards.lineBody(line, `${hostId}/${botId}`, read, shown, away, cardOf);
     if (line.role === "bot") { this.files.decorate(words, hostId, botId, line.id); decorateCode(words); }
     const body: Child[] = card ? [attached] : [attached, ...words, line.cut ? h("div", { class: "cut" }, T.cut) : null];
     const host = this.current;
@@ -3430,7 +3569,7 @@ export class RemoteApp {
     else if (line.elsewhere && !this.sent.has(this.lineKey(line.id))) body.push(h("div", { class: "elsewhere" }, over ? T.earlierAnswer : T.answerElsewhere));
     if (line.choices || line.questions) body.push(this.choiceCard(line, bot, over));
     // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
-    const cls = `line role-${line.role}${card ? " has-approval" : ""}${streaming}${line.renders?.length ? " has-renders" : ""}`;
+    const cls = `line role-${line.role}${card ? " has-approval" : ""}${streaming}${line.renders?.length || line.cards?.length ? " has-renders" : ""}`;
     return h("div", { class: cls, "data-line": line.id }, host ? this.replyLog(host, botId, line) : null, h("div", { class: "bubble" }, ...body));
   }
 

@@ -3,6 +3,7 @@
 import type { ChoiceView, MessageView, UploadRef } from "../contract";
 import type { RemoteAction } from "./action";
 import { approvalCard, approvalOpen } from "./approval";
+import { remoteCards } from "./chat-cards";
 import type { CallResult } from "./gateway";
 import { remoteRenders } from "./render";
 import { MAX_LINE_CHARS, type RemoteChoice, type RemoteError, type RemoteLine, type RemoteQuestion } from "./wire";
@@ -21,6 +22,13 @@ function questionOf(text: string): string {
   return (paragraphs.at(-1) ?? "").slice(0, QUESTION_CHARS);
 }
 
+/**
+ * A line with `questions` is a question group whatever `choices` holds: the core also copies the first question's options
+ * there (core/reply.ts). Read as an ordinary choice it would show, and answer, that one question only. Every place that
+ * decides asks this before it looks at `choices`.
+ */
+const isGroup = (line: MessageView): boolean => !!line.questions?.length;
+
 const shortChoice = (choice: ChoiceView): RemoteChoice => ({ label: choice.label.slice(0, LABEL_CHARS), detail: choice.detail ? choice.detail.slice(0, LABEL_CHARS) : null, recommended: choice.recommended });
 
 /**
@@ -30,14 +38,15 @@ const shortChoice = (choice: ChoiceView): RemoteChoice => ({ label: choice.label
  */
 export function askedOf(line: MessageView): Asked {
   const question = questionOf(line.text);
+  if (isGroup(line)) {
+    const questions = line.questions!;
+    const fits = questions.length <= 5 && questions.every((item) => item.options.length <= 12);
+    if (line.approval || questions.some((item) => item.multiple) || !fits) return { question, answerable: false };
+    return { question, questions: questions.map((item) => ({ question: item.question.slice(0, QUESTION_CHARS), options: item.options.map(shortChoice) })), answerable: questionsOpen(line) };
+  }
   if (line.choices?.length) {
     if (line.approval || line.choices.some((choice) => choice.action !== null) || line.choices.length > 20) return { question, answerable: false };
     return { question, choices: line.choices.map(shortChoice), answerable: choiceOpen(line) };
-  }
-  if (line.questions?.length) {
-    const fits = line.questions.length <= 5 && line.questions.every((item) => item.options.length <= 12);
-    if (line.approval || line.questions.some((item) => item.multiple) || !fits) return { question, answerable: false };
-    return { question, questions: line.questions.map((item) => ({ question: item.question.slice(0, QUESTION_CHARS), options: item.options.map(shortChoice) })), answerable: questionsOpen(line) };
   }
   return { question, answerable: !line.approval };
 }
@@ -46,16 +55,25 @@ const plainChoice = (choice: ChoiceView): RemoteChoice => ({ label: choice.label
 
 /** A choice the device may answer: no approval, no tool action on any button, not answered, not set aside, not waiting. */
 function choiceOpen(line: MessageView): boolean {
-  return !!line.choices?.length && !line.approval && line.choices.every((choice) => choice.action === null)
+  return !isGroup(line) && !!line.choices?.length && !line.approval && line.choices.every((choice) => choice.action === null)
     && (line.chosen ?? null) === null && !line.answer && !line.ignoredAt && !line.queued;
 }
 
 function questionsOpen(line: MessageView): boolean {
-  return !!line.questions?.length && !line.approval && line.questions.every((question) => !question.multiple) && !line.picks?.length
-    && !line.answer && !line.ignoredAt && !line.queued;
+  return isGroup(line) && !line.approval && line.questions!.every((question) => !question.multiple) && !line.picks?.length
+    && (line.chosen ?? null) === null && !line.answer && !line.ignoredAt && !line.queued;
+}
+
+/** A question group a device may answer (`chat.answer` with `picks`), or why not. */
+function groupRefusal(line: MessageView): CallResult | null {
+  if (!isGroup(line) || line.approval || line.questions!.some((question) => question.multiple)) return fail("not_answerable", "This one is answered on the computer.");
+  return questionsOpen(line) ? null : fail("already_answered", "These questions were already answered.");
 }
 
 export function chooseRefusal(line: MessageView, index: number): CallResult | null {
+  // One button cannot answer a group: botlingd would take it for the first question and skip the rest. A page sends it
+  // only from a card read before the agent knew better; the words say what to do about it.
+  if (isGroup(line)) return groupRefusal(line) ?? fail("bad_request", "These questions are answered together; reload the page to answer all of them.");
   if (!line.choices?.length || line.approval || line.choices.some((choice) => choice.action !== null)) return fail("not_answerable", "This one is answered on the computer.");
   if (!choiceOpen(line)) return fail("already_answered", "This question was already answered.");
   if (index >= line.choices.length) return fail("bad_request", "No such option.");
@@ -76,12 +94,12 @@ export function approvalRefusal(line: MessageView, index: number, action: string
 /** A question group takes `picks`; an ordinary choice takes words instead of a button (no `picks`). */
 export function answerRefusal(line: MessageView, picks: Pick_[] | undefined): CallResult | null {
   if (picks === undefined) {
-    if (!line.choices?.length || line.approval || line.choices.some((choice) => choice.action !== null)) return fail("not_answerable", "This one is answered on the computer.");
+    if (isGroup(line) || !line.choices?.length || line.approval || line.choices.some((choice) => choice.action !== null)) return fail("not_answerable", "This one is answered on the computer.");
     return choiceOpen(line) ? null : fail("already_answered", "This question was already answered.");
   }
-  if (!line.questions?.length || line.approval || line.questions.some((question) => question.multiple)) return fail("not_answerable", "This one is answered on the computer.");
-  if (!questionsOpen(line)) return fail("already_answered", "These questions were already answered.");
-  if (picks.length !== line.questions.length || picks.some((pick, i) => typeof pick === "number" && pick >= line.questions![i]!.options.length)) return fail("bad_request", "One option per question.");
+  const refused = groupRefusal(line);
+  if (refused) return refused;
+  if (picks.length !== line.questions!.length || picks.some((pick, i) => typeof pick === "number" && pick >= line.questions![i]!.options.length)) return fail("bad_request", "One option per question.");
   return null;
 }
 
@@ -107,16 +125,16 @@ export function remoteLine(message: MessageView): RemoteLine {
   const role = message.role === "user" || message.role === "error" || message.role === "bot" || message.role === "relay" ? message.role : "notice";
   const cut = message.text.length > MAX_LINE_CHARS;
   const line: RemoteLine = { id: message.id, role, text: cut ? message.text.slice(0, MAX_LINE_CHARS) : message.text, time: message.time, state: message.state ?? null, cut };
-  if (message.choices?.length) {
-    if (message.approval || message.choices.some((choice) => choice.action !== null)) line.elsewhere = true;
-    else { line.choices = message.choices.map(plainChoice); line.chosen = message.chosen ?? null; line.answerable = choiceOpen(message); }
-  } else if (message.questions?.length) {
-    if (message.approval || message.questions.some((question) => question.multiple)) line.elsewhere = true;
+  if (isGroup(message)) {
+    if (message.approval || message.questions!.some((question) => question.multiple)) line.elsewhere = true;
     else {
-      line.questions = message.questions.map((question) => ({ question: question.question, options: question.options.map(plainChoice) }));
+      line.questions = message.questions!.map((question) => ({ question: question.question, options: question.options.map(plainChoice) }));
       line.picked = message.picks?.length ? message.picks.map((pick) => pick.options[0] ?? -1) : null;
       line.answerable = questionsOpen(message);
     }
+  } else if (message.choices?.length) {
+    if (message.approval || message.choices.some((choice) => choice.action !== null)) line.elsewhere = true;
+    else { line.choices = message.choices.map(plainChoice); line.chosen = message.chosen ?? null; line.answerable = choiceOpen(message); }
   } else if (message.approval) line.elsewhere = true;
   if (message.approval) {
     const card = approvalCard(message);
@@ -131,6 +149,8 @@ export function remoteLine(message: MessageView): RemoteLine {
   if (message.attachments?.length) line.attachments = message.attachments.slice(0, 8).map((file) => ({ name: file.name.slice(0, 200), kind: file.kind }));
   const renders = remoteRenders(message);
   if (renders) line.renders = renders;
+  const cards = remoteCards(message, line.text.length);
+  if (cards) line.cards = cards;
   const tools = message.steps?.filter((step) => step.kind !== "text").length;
   if (tools) line.work = tools;
   return line;

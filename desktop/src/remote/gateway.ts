@@ -16,6 +16,7 @@ import { FileReads, type FileReadArgs } from "./files";
 import { markRead } from "./mark-read";
 import { chatOlder, lineBefore } from "./older";
 import { chatSearch } from "./search";
+import { ChatCards, pinnedCards, type CardPinArgs, type CardArgs } from "./chat-cards";
 import { renderGet } from "./render";
 import { workRead, type WorkArgs } from "./worklog";
 import { Widgets, type PinAction, type PinOutcome, type WidgetCaller } from "./widgets";
@@ -123,6 +124,8 @@ export interface DaemonPort extends Partial<PrefsPort> {
   onOutcome(listener: (slot: string, outcome: DaemonFinal, movedFrom: string | null, print: string | null, createdAt: number | null) => void): () => void;
   /** Called when something may have changed: bot ids, or null for the bot list. */
   onChange(listener: (bots: string[] | null, liveOnly?: boolean) => void): () => void;
+  /** The same news as `onChange` as it arrives, not gathered (running text aside): what a push goes by. */
+  onDirty?(listener: (bots: string[] | null) => void): () => void;
   /** Called when a followed bot's running text grew (absent: this port sends no running text). */
   onLive?(listener: (botId: string) => void): () => void;
   /** That bot's running segment now (the turn's text since its last step). */
@@ -238,6 +241,7 @@ export class RemoteGateway {
   /** Changes of bot settings, one at a time (pin and Idle write a whole list). */
   private prefsTail: Promise<unknown> = Promise.resolve();
   private readonly widgets: Widgets;
+  private readonly chatCards: ChatCards;
 
   constructor(private readonly options: GatewayOptions) {
     this.fileReads = options.serverData === undefined ? null : new FileReads({
@@ -247,6 +251,7 @@ export class RemoteGateway {
     });
     this.liveLines = new LiveLines(options.daemon);
     this.widgets = new Widgets(options.daemon, options.now);
+    this.chatCards = new ChatCards(options.daemon, this.widgets);
     options.daemon.onChange((bots, liveOnly) => {
       this.rev++;
       for (const listener of this.changeListeners) listener(this.rev, bots, liveOnly === true);
@@ -293,6 +298,11 @@ export class RemoteGateway {
   offersPrefs(): boolean {
     const { daemon } = this.options;
     return !!daemon.botSettings && !!daemon.engineModels && !!daemon.write;
+  }
+
+  /** News as it arrives, for what is pushed to a following device (push.ts). */
+  onDirty(listener: (bots: string[] | null) => void): () => void {
+    return this.options.daemon.onDirty?.(listener) ?? this.options.daemon.onChange((bots, liveOnly) => { if (!liveOnly) listener(bots); });
   }
 
   onLive(listener: (botId: string) => void): () => void {
@@ -391,6 +401,9 @@ export class RemoteGateway {
       case "upload.begin": case "upload.chunk": return this.upload(device, op, args);
       case "file.read": return this.fileReads?.read(device, args as FileReadArgs) ?? fail("forbidden", "file.read is not available remotely.");
       case "bot.settings": case "bot.configure": case "bot.pin": case "bot.idle": case "bot.graphic": return this.prefs(device, op, args);
+      case "card.read": return this.chatCards.read(this.widgetCaller(device), args as unknown as CardArgs);
+      case "card.part": return this.chatCards.part(this.widgetCaller(device), args as unknown as Parameters<ChatCards["part"]>[1]);
+      case "card.pin": return this.chatCards.pin(this.widgetCaller(device, true), args as unknown as CardPinArgs);
       case "widgets.read": return this.widgets.read(this.widgetCaller(device), args.botId as string);
       case "widgets.part": return this.widgets.part(this.widgetCaller(device), args as Parameters<Widgets["part"]>[1]);
       case "widgets.refresh": return this.widgets.refresh(this.widgetCaller(device, true), args.botId as string, args.id as string | undefined);
@@ -660,8 +673,9 @@ export class RemoteGateway {
     const held = messages.map(approvalOpen);
     const lines = messages.map(remoteLine);
     const widgets = this.widgets.summary(chat.board);
+    const pinned = pinnedCards(chat.board);
     const view: RemoteChat = {
-      botId, ...(widgets ? { widgets } : {}), lines: have ? known(lines, have) as RemoteLine[] : lines, more: chat.history?.hasMore === true || chat.messages.length > lines.length,
+      botId, ...(widgets ? { widgets } : {}), ...(pinned.length ? { pinned } : {}), lines: have ? known(lines, have) as RemoteLine[] : lines, more: chat.history?.hasMore === true || chat.messages.length > lines.length,
       running: chat.running ? { turnId: chat.running.turnId, replyId: chat.running.messageId, steps: chat.live.slice(-3).map((step) => step.title.slice(0, 200)) } : null,
     };
     const since = view.running ? chat.messages.find((message) => message.id === view.running!.replyId)?.time : undefined;

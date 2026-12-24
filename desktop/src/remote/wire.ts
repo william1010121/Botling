@@ -35,6 +35,8 @@ export const MAX_WIDGET_CHUNK = 96 * 1024;
 const Id = z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/);
 /** A device's idempotency key for one action (one per tap, kept while it waits for a receipt). */
 const Key = z.string().min(8).max(80).regex(/^[A-Za-z0-9_-]+$/);
+/** A card's place among its line's (the core draws at most 20). */
+const CardIndex = z.number().int().min(0).max(19);
 
 /**
  * What this agent adds beyond v1's first version, told to the page in `ready` (`features`): 1 = `watch` and `live`
@@ -50,6 +52,17 @@ export const FEATURES_UPLOADS = 3;
 const UploadId = z.string().regex(UPLOAD_ID);
 /** A content hash of one line, bot or waiting item (`h`), as `have` lists them. */
 const Hash = z.string().regex(/^[A-Za-z0-9_-]{12}$/);
+
+/**
+ * A number the page makes for one following of a list or a chat (`follow` on its read, or the `follow` message): what
+ * the host pushes carries it, so a push for an earlier one is dropped. Only to an agent that says `push` in `ready`.
+ */
+const Follow = z.number().int().min(1).max(2 ** 31);
+export const PUSH_PARTS = ["list", "chat"] as const;
+export type PushPart = (typeof PUSH_PARTS)[number];
+const Part = z.enum(PUSH_PARTS);
+/** Which push of a following (0: none yet). */
+const Push = z.number().int().min(0).max(2 ** 40);
 
 /** The engines, and the only fields of one a device may change (`bot.configure`). */
 export const REMOTE_ENGINES = ["claude", "codex", "agy"] as const;
@@ -71,18 +84,19 @@ const RenderId = z.string().regex(HTML_RENDER_ID);
 
 export const REMOTE_OPS = [
   "host.info", "bots.list", "chat.read", "chat.older", "chat.search", "chat.markRead", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
-  "upload.begin", "upload.chunk", "file.read", "work.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "bot.graphic", "widgets.read", "widgets.part", "widgets.refresh",
+  "upload.begin", "upload.chunk", "file.read", "work.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "bot.graphic", "widgets.read", "widgets.part", "widgets.refresh", "card.read", "card.part", "card.pin",
 ] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
 export const OpArgs = {
   "host.info": z.strictObject({}),
   /** `have`: the `h` of bots and waiting items the page holds; those still the same come back as `{ same: h }`. */
-  "bots.list": z.strictObject({ have: z.array(Hash).max(600).optional() }),
+  "bots.list": z.strictObject({ have: z.array(Hash).max(600).optional(), follow: Follow.optional() }),
   "chat.read": z.strictObject({
     botId: Id, limit: z.number().int().min(1).max(MAX_READ_LINES).optional(), have: z.array(Hash).max(MAX_READ_LINES * 2).optional(),
     /** Read ahead of a tap: the chat is not followed. Only to an agent whose bot list says `peek`. */
     peek: z.literal(true).optional(),
+    follow: Follow.optional(),
   }),
   /**
    * The lines before line `before` of this bot's chat, a page of them (older.ts), back to the start of the chat. An agent
@@ -166,6 +180,14 @@ export const OpArgs = {
   "widgets.part": z.strictObject({ botId: Id, id: Id, part: z.enum(["template", "data"]), hash: z.string().regex(/^[A-Za-z0-9_-]{16}$/), offset: z.number().int().min(0).max(2 * MAX_WIDGET_BYTES) }),
   /** `id`: that pin's ↻; none: what being shown does. Never a command: only what the computer already allowed runs. */
   "widgets.refresh": z.strictObject({ botId: Id, id: Id.optional() }),
+  /**
+   * The component cards of a line (chat-cards.ts), named by bot, line and place alone (`before`: an older line, as
+   * `render.get`). Only a line with `cards` is asked about: an older agent names none.
+   */
+  "card.read": z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional() }),
+  "card.part": z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), part: z.enum(["template", "data"]), hash: z.string().regex(/^[A-Za-z0-9_-]{16}$/), offset: z.number().int().min(0).max(2 * MAX_WIDGET_BYTES) }),
+  /** Pins or unpins the card's component on its bot. Never a command, component or path from the device. */
+  "card.pin": z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), on: z.boolean(), key: Key }),
 } satisfies Record<RemoteOp, z.ZodType>;
 
 /** Device → host. */
@@ -175,6 +197,16 @@ export const DeviceMessage = z.discriminatedUnion("t", [
   /** The chat this connection shows (null: none): its running reply is sent as `live` frames. Reads nothing new. */
   z.strictObject({ t: z.literal("watch"), botId: Id.nullable() }),
   z.strictObject({ t: z.literal("call"), id: z.string().min(1).max(40), op: z.string().max(40), args: z.unknown() }),
+  /** The hashes it holds, in order (the list's `bots` and `waiting`, or a chat's `lines`): send what differs, then changes. */
+  z.strictObject({
+    t: z.literal("follow"), part: Part, f: Follow, botId: Id.optional(), limit: z.number().int().min(1).max(MAX_READ_LINES).optional(),
+    bots: z.array(Hash).max(600).optional(), waiting: z.array(Hash).max(100).optional(), lines: z.array(Hash).max(MAX_READ_LINES * 2).optional(),
+  }),
+  z.strictObject({ t: z.literal("unfollow"), part: Part }),
+  /** Push `n` of following `f` has arrived: the host sends no more than two ahead of this. */
+  z.strictObject({ t: z.literal("got"), part: Part, f: Follow, n: Push }),
+  /** The page's slow safety check: answered with `same`, with what differs, or with `resync`. */
+  z.strictObject({ t: z.literal("check"), part: Part, f: Follow, n: Push }),
 ]);
 export type DeviceMessage = z.infer<typeof DeviceMessage>;
 
@@ -198,13 +230,20 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; search?: true; work?: true; prefs?: true; graphic?: true; widgets?: true }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; search?: true; work?: true; prefs?: true; graphic?: true; widgets?: true; push?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }
   | { t: "res"; id: string; ok: false; error: RemoteError }
   /** Something a device may read changed (no content): `bots` null means the bot list itself. */
   | { t: "changed"; rev: number; bots: string[] | null }
+  /**
+   * A followed list or chat changed (delta.ts): `head` is the read's result without its lists, which come as runs of what
+   * the page holds and whole items (`bots`, `waiting` / `lines`). `same`: nothing differs (to `check`). `resync`: read again.
+   */
+  | { t: "push"; part: PushPart; f: number; n: number; head: object; bots?: unknown[]; waiting?: unknown[]; lines?: unknown[] }
+  | { t: "push"; part: PushPart; f: number; n: number; same: true }
+  | { t: "push"; part: PushPart; f: number; resync: true }
   | { t: "revoked" };
 
 // ------------------------------------------------------------------------------------------------
@@ -315,7 +354,31 @@ export interface RemoteLine {
   attachments?: Array<{ name: string; kind: "image" | "video" | "file" }>;
   /** Charts the bot drew for this line (html_render): placed at their `<render id="…"/>` line in `text`, else above it. */
   renders?: RemoteRenderRef[];
+  /** Component cards the line shows (`<show>`), placed at `at` in `text` (null: after it); read with `card.read`. */
+  cards?: RemoteCardRef[];
 }
+/** `rev`: changes when the card's data or state does, so the page reads it again. */
+export interface RemoteCardRef { index: number; name: string; at: number | null; rev: string }
+/**
+ * `card.read`'s answer: what a card is drawn from, never its command, folder, detail or error. `state`: `ok` drawn;
+ * `running` / `failed` / `approve` (its command waits for permission on the computer) / `empty` (its command has not run)
+ * are of a card with a command; `gone` no such component; `large` over the cap; `computer` drawn only there.
+ */
+export interface RemoteCard {
+  name: string;
+  state: "ok" | "running" | "failed" | "approve" | "empty" | "gone" | "large" | "computer";
+  /** Hashes of its template and data (`card.part`); absent when there is nothing to draw. */
+  template?: string; data?: string;
+  sizes?: string[];
+  /** It names pictures of the computer's, which a device does not get. */
+  pictures?: true;
+  /**
+   * What a pin would be, by the computer's rules: `card` this card's own command; `live` the component's own command (the
+   * card is a snapshot); `none` no command, so there is nothing to pin; `off` the computer's Board is not there.
+   */
+  pin: "card" | "live" | "none" | "off";
+}
+export interface RemoteCardPin { state: "pinned" | "unpinned" | "not_done" | "unconfirmed" }
 /** A chart a line names: its id (for `render.get`), title and the height the bot asked for (CSS px), if it did. */
 export interface RemoteRenderRef { id: string; title: string; height: number | null }
 /** `upload.begin` / `upload.chunk`'s answer: bytes the host has from the start; `done`: whole, checked and kept. */
@@ -331,7 +394,9 @@ export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean;
   /** The turn under way (started, not just queued): its id, its reply line, its last few steps. */
   running: { turnId: string; replyId: string; steps: string[]; /** When its reply line began (ISO-8601), if it has one yet. */ since?: string } | null;
   /** It has pinned widgets that can be drawn (the header button). Absent: none. */
-  widgets?: RemoteWidgetSummary }
+  widgets?: RemoteWidgetSummary;
+  /** The components pinned on this bot, by name (`waits`: its command waits for permission on the computer). Absent: none. */
+  pinned?: Array<{ name: string; waits?: true }> }
 /** `chat.older`'s answer: lines before `before`, oldest first. `more`: still older ones wait; else this reaches the start. */
 /** One step, as the computer lists it: never what went into the tool or came out of it. */
 export interface RemoteStep {
