@@ -60,8 +60,7 @@ export class Allow {
     const outcome = await this.daemon.ownCommand(found.approve, limits);
     if (!outcome.ok && outcome.code === "revoked") return fail("revoked", "This device is no longer paired with this host.");
     if (!outcome.ok && outcome.code === "unavailable") return fail("unavailable", "The Botling server is not connected; nothing was sent.");
-    if (!caller.allowed(args.botId)) return fail("revoked", "This device is no longer paired with this host.");
-    // What the computer has now says whether it was done.
+    // What the computer has now says whether it was done (that read checks the device again).
     const after = await this.find(caller, target as RemoteAllowTarget);
     let state: RemoteAllowRun["state"];
     if ("ok" in after && after.error.code === "already_answered") state = "allowed";
@@ -94,7 +93,6 @@ export class Allow {
     const { botId, pin: id } = target;
     if (!(await caller.sees(botId))) return refuse("not_found", "No such bot on this host.");
     const chat = await this.daemon.chat(botId, true);
-    if (!caller.allowed(botId)) return refuse("revoked", "This device is no longer paired with this host.");
     const pin = readPins(chat.board).slice(0, MAX_WIDGETS).find((one) => one.id === id);
     const raw = pin ? (field(record(chat.board)!, "pins") as unknown[]).map(record).find((one) => one && field(one, "id") === id) : undefined;
     const display = raw ? record(field(raw, "display")) : null;

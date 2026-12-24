@@ -20,12 +20,12 @@ export interface AllowDeps {
 const zh = typeof navigator !== "undefined" && /^zh/i.test(navigator.language);
 export const ALLOW_WORDS = zh ? {
   allow: "允許", cancel: "取消", title: "允許執行這個指令嗎？", bot: "bot", line: "組件的資料來自執行這個指令，執行位置：", detail: "另外，打開詳細內容時會執行這個指令：",
-  remembered: "這個資料夾會記住這個指令的允許，之後執行不再詢問。", waits: "指令要先允許才會執行", chip: "待允許", loading: "讀取中…", sending: "送出中…",
+  remembered: "這個資料夾會記住這個指令的允許，之後執行不再詢問。", waits: "指令要先允許才會執行", chip: "待允許", inWidgets: "打開組件看資料", loading: "讀取中…", sending: "送出中…",
   offline: "目前離線，連上後才能按", tooLarge: "指令太長或不完整，請在電腦上允許", gone: "這個組件已經不在了", changed: "指令剛剛改過，請再看一次",
   notDone: "電腦沒有完成", unsure: "沒收到回覆，可能已經允許", unread: "讀不到，稍後再試",
 } : {
   allow: "Allow", cancel: "Cancel", title: "Allow this command to run?", bot: "bot", line: "This component gets its data by running this command in", detail: "and, for details when you open one, this command:",
-  remembered: "Remembered for this command in this folder: it runs again without asking.", waits: "Its command has to be allowed before it runs", chip: "Allow?", loading: "Loading…", sending: "Sending…",
+  remembered: "Remembered for this command in this folder: it runs again without asking.", waits: "Its command has to be allowed before it runs", chip: "Allow?", inWidgets: "Its data is in the widgets", loading: "Loading…", sending: "Sending…",
   offline: "Offline: answer once connected", tooLarge: "The command is too long or incomplete here: allow it on the computer", gone: "This component is gone", changed: "The command just changed; read it again",
   notDone: "The computer did not do it", unsure: "No answer; it may be allowed", unread: "Could not load it; try again later",
 };

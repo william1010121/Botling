@@ -315,7 +315,7 @@ export class WidgetsPanel {
     // Waiting to be allowed is what there is to say: not a refresh's words, and there is nothing to refresh.
     const waits = item.state === "approve" && !this.asked.has(item.id) && !item.gone && !item.large;
     const canAllow = this.at !== null && !!this.deps.allow && !!this.deps.canAllow?.(this.at.hostId);
-    card.button.hidden = !item.refreshable || waits;
+    card.button.hidden = !item.refreshable || (waits && canAllow);
     card.button.disabled = !live || busy;
     card.button.classList.toggle("spinning", busy && live);
     const note = item.gone ? WIDGET_WORDS.gone : item.large ? WIDGET_WORDS.large : waits ? canAllow ? ALLOW_WORDS.waits : WIDGET_WORDS.approve : card.said

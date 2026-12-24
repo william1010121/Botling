@@ -16,7 +16,7 @@ const HASH = "h".repeat(43);
 
 interface Sent { op: string; args: Record<string, unknown> }
 
-function mount(options: { allow?: boolean; kind?: "card" | "pin" } = {}) {
+function mount(options: { allow?: boolean; kind?: "card" | "pin" | "empty"; allowedAlready?: boolean } = {}) {
   const root = document.createElement("div");
   document.body.append(root);
   const sent: Sent[] = [];
@@ -37,8 +37,14 @@ function mount(options: { allow?: boolean; kind?: "card" | "pin" } = {}) {
     if (op === "chat.read") return ok(structuredClone(chat));
     if (op === "widgets.read") return ok({ botId: "B1", items: [{ id: "P1", name: "gpu", chip: state.allowed ? null : { text: "Allow?", tone: "warning" }, state: state.allowed ? "ok" : "approve", refreshable: true, template: "T".repeat(16), data: "D".repeat(16) }] });
     if (op === "widgets.part") { const text = args.part === "data" ? "null" : "<div></div>"; return ok({ hash: args.hash, offset: 0, total: gzipSync(text).length, data: gzipSync(text).toString("base64") }); }
-    if (op === "widgets.refresh") return ok({ state: state.allowed ? "started" : "needs_approval", ids: args.id ? [args.id] : [] });
+    if (op === "widgets.refresh") {
+      // A pin shown as waiting whose command the computer has allowed: asked for by id, it runs.
+      if (options.allowedAlready && args.id) { state.allowed = true; chat.pinned = [{ name: "gpu" }]; }
+      return ok({ state: state.allowed ? "started" : "needs_approval", ids: args.id ? [args.id] : [] });
+    }
+    if (op === "card.read" && options.kind === "empty") return ok({ name: "gpu", state: "empty", pin: "card" });
     if (op === "card.read") return ok(state.allowed ? { name: "gpu", state: "running", pin: "card" } : { name: "gpu", state: options.kind === "pin" ? "ok" : "approve", pin: "card" });
+    if (op === "allow.read" && options.allowedAlready) return { ok: false, error: { code: "already_answered", message: "" } };
     if (op === "allow.read") return ok({ name: "gpu", folder: "/work/alpha", command: state.changedOnce ? "echo new" : COMMAND, detail: "echo {x}", hash: HASH });
     if (op === "allow.run") {
       if (hold) await hold;
@@ -58,7 +64,8 @@ function mount(options: { allow?: boolean; kind?: "card" | "pin" } = {}) {
   app.openChat("B1");
   const $ = <T extends Element = HTMLElement>(selector: string) => root.querySelector<T>(selector);
   const ops = (op: string) => sent.filter((item) => item.op === op);
-  const sheet = () => $<HTMLElement>(".allow-layer:not([hidden])");
+  // Not `:not([hidden])`: jsdom's selector engine keeps giving the element it found before the attribute was set.
+  const sheet = () => { const layer = $<HTMLElement>(".allow-layer"); return layer && !layer.hidden ? layer : null; };
   const tap = (selector: string) => $<HTMLButtonElement>(selector)!.click();
   const setState = (next: "live" | "offline") => { host.connState = next; connection.onState?.(next); };
   const gateRun = () => { hold = new Promise<void>((resolve) => { release = resolve; }); return () => { hold = null; release(); }; };
@@ -127,10 +134,33 @@ describe("remote v1 page: allowing a component's command", () => {
     expect(mounted.ops("allow.read")[0]!.args).toEqual({ botId: "B1", pin: "P1" });
   });
 
+  it("runs a pin still shown as waiting whose command is allowed already, with no sheet left open", async () => {
+    const mounted = mount({ allowedAlready: true });
+    await widgetsOpen(mounted);
+    mounted.tap(".widgets-list .allow-btn");
+    await until(() => !mounted.sheet() && mounted.ops("widgets.refresh").some((item) => item.args.id === "P1"));
+    await until(() => !mounted.$(".widgets-list .allow-btn"));
+    expect(mounted.ops("allow.run")).toEqual([]);
+  });
+
+  it("does not send the user to the computer for a pinned card that has no data of its own", async () => {
+    const mounted = mount({ kind: "empty" });
+    const note = () => mounted.$(".chat-card .widget-note")?.textContent ?? "";
+    await until(() => note().includes("has to be allowed"));
+    expect(note()).not.toContain("computer");
+    mounted.tap(".chat-card .allow-btn");
+    await until(() => mounted.$(".allow-run") && !mounted.$<HTMLButtonElement>(".allow-run")!.disabled);
+    mounted.tap(".allow-run");
+    await until(() => note().includes("Its data is in the widgets"));
+    expect(note()).not.toContain("computer");
+  });
+
   it("says to use the computer with an agent that cannot allow", async () => {
     const mounted = mount({ allow: false });
     await widgetsOpen(mounted);
     expect(mounted.$(".widgets-list .widget-note")!.textContent).toBe("Allow it on the computer first");
+    // As before for such an agent: ↻ stays.
+    expect(mounted.$<HTMLElement>(".widgets-list .widget-refresh")!.hidden).toBe(false);
     expect(mounted.$(".widgets-list .allow-btn")).toBeNull();
   });
 });

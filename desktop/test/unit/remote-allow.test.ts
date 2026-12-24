@@ -154,6 +154,15 @@ describe.each(Object.entries(TARGETS))("remote v1 allow: a waiting %s", (kind, t
     expect(code(await asking)).toBe("revoked");
   });
 
+  it("sends no approval for a device revoked just before it would be sent", async () => {
+    const made = setup();
+    const shown = await read(made);
+    made.daemon.ownSending = (command) => { if (command.type !== "plugins.approvalAsk") made.devices.revoke(made.device.id); };
+    expect(code(await made.call("allow.run", { ...target, hash: shown.hash, key: KEY }))).toBe("revoked");
+    expect(made.approvals()).toEqual([]);
+    expect(made.computer.approved.size).toBe(0);
+  });
+
   it("says what came of an approval botlingd did not confirm, and keeps none for later", async () => {
     const made = setup();
     const shown = await read(made);
@@ -169,6 +178,38 @@ describe.each(Object.entries(TARGETS))("remote v1 allow: a waiting %s", (kind, t
 });
 
 describe("remote v1 allow: waiting pins", () => {
+  it("gives no command to a device revoked while the computer is asked about it", async () => {
+    const made = setup();
+    const wait = gate();
+    made.daemon.ownGate = wait.wait;
+    const asking = made.call("allow.read", TARGETS.pin);
+    await until(() => made.daemon.owns.length > 0, { timeout: 2_000, what: "the ask on its way" });
+    made.devices.revoke(made.device.id);
+    wait.open();
+    expect(code(await asking)).toBe("revoked");
+  });
+
+  it("refuses when the computer's sheet would name another command than the pin shows", async () => {
+    const made = setup();
+    const shown = resultOf<RemoteAllow>(await made.call("allow.read", TARGETS.pin));
+    made.daemon.ownAnswer = () => ({ ok: true, result: { needsApproval: { command: "rm -rf ~", folder: "/work/alpha", detail: DETAIL, card: "gpu" } } });
+    expect(code(await made.call("allow.read", TARGETS.pin))).toBe("changed");
+    expect(code(await made.call("allow.run", { ...TARGETS.pin, hash: shown.hash, key: KEY }))).toBe("changed");
+    expect(made.approvals()).toEqual([]);
+  });
+
+  it("gets data for a pin still shown as waiting although its command is allowed: nothing to allow, and it runs", async () => {
+    const made = setup();
+    // Allowed on the computer since the pins were last published.
+    made.computer.approved.add(COMMAND);
+    expect(code(await made.call("allow.read", TARGETS.pin))).toBe("already_answered");
+    // Opening the widgets page, and the page's refresh after that answer.
+    expect(resultOf(await made.call("widgets.refresh", { botId: "B1" }))).toEqual({ state: "started", ids: [PIN] });
+    expect(resultOf(await made.call("widgets.refresh", { botId: "B1", id: PIN }))).toEqual({ state: "started", ids: [PIN] });
+    expect(made.daemon.pins.map((item) => item.action)).toEqual([{ type: "pinShown", ids: [PIN] }, { type: "pinCommand", id: PIN, force: true }]);
+    expect(made.approvals()).toEqual([]);
+  });
+
   it("names the waiting pin to the chat, and a refresh of it takes none of its 30 s", async () => {
     const { call } = setup();
     expect(resultOf<RemoteChat>(await call("chat.read", { botId: "B1" })).pinned).toEqual([{ name: "gpu", waits: true, id: PIN }]);

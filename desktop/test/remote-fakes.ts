@@ -93,7 +93,10 @@ export class FakeDaemon implements DaemonPort {
   owns: AllowCommand[] = [];
   ownAnswer: (command: AllowCommand) => PinOutcome = () => ({ ok: true, result: { accepted: true } });
   ownGate: Promise<void> | null = null;
+  /** Runs as a command is about to be sent, before the last check that it may be. */
+  ownSending: (command: AllowCommand) => void = () => {};
   async ownCommand(command: AllowCommand, limits: ActLimits): Promise<PinOutcome> {
+    this.ownSending(command);
     if (!limits.allowed()) return { ok: false, code: "revoked" };
     this.owns.push(command);
     if (this.ownGate) await this.ownGate;

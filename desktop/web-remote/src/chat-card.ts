@@ -304,7 +304,10 @@ export class ChatCards {
     const pinWaits = pinned && !!held?.waits && info?.state !== "approve";
     const waiting: RemoteAllowTarget | null = !canAllow ? null : info?.state === "approve" ? { botId, messageId: card.at.messageId, card: ref.index, ...card.at.before() }
       : pinWaits && held?.id ? { botId, pin: held.id } : null;
-    const state = !info ? card.failed ? CARD_WORDS.unread : live ? CARD_WORDS.loading : CARD_WORDS.away
+    // Allowed, and this line's own card never ran (its pin does the running): the data is the pin's, not the computer's to open.
+    const inPin = canAllow && pinned && info?.state === "empty";
+    const state = inPin ? pinWaits ? "" : ALLOW_WORDS.inWidgets
+      : !info ? card.failed ? CARD_WORDS.unread : live ? CARD_WORDS.loading : CARD_WORDS.away
       : info.state === "approve" && canAllow ? ALLOW_WORDS.waits
       : info.state !== "ok" ? CARD_WORDS[info.state] : info.pictures ? CARD_WORDS.pictures : "";
     const words = [card.said, pinWaits ? waiting ? ALLOW_WORDS.waits : CARD_WORDS.waits : "", state].filter(Boolean);
@@ -312,7 +315,7 @@ export class ChatCards {
     const text = h("span", {}, words.join(" · "));
     const cannot = !!info && !card.frame;
     const retry = card.failed && !info ? [button("render-retry", CARD_WORDS.retry, () => { card.failed = false; this.want(card); this.paint(card); }, !live, icon(LIVE, CARD_WORDS.retry))] : [];
-    const lead = waiting ? [icon(ALLOW_ICON, ALLOW_WORDS.allow)] : cannot ? [icon(LAPTOP, CARD_WORDS.computer)] : [];
+    const lead = waiting ? [icon(ALLOW_ICON, ALLOW_WORDS.allow)] : inPin ? [icon(PIN, ALLOW_WORDS.inWidgets)] : cannot ? [icon(LAPTOP, CARD_WORDS.computer)] : [];
     card.note.replaceChildren(...lead, text, ...allow, ...retry);
     card.note.hidden = !words.length;
     card.note.classList.toggle("bad", info?.state === "failed");
