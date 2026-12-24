@@ -171,6 +171,7 @@ describe("remote v1 page: choosing the engine", () => {
     expect(world.host.sent[0]).toMatchObject({ text: "later", to: "codex" });
     world.app.pause();
     document.body.replaceChildren();
+    await world.offline!.flush(); // nothing of that page is still to be written under the copies changed below
 
     // As an older page stored it, or damaged: the chat is still shown, without a pick.
     for (const answer of [undefined, { engines: ["claude"], to: "codex" }, { engines: "codex", to: "codex" }, { engines: ["gpt"], to: "gpt" }]) {
