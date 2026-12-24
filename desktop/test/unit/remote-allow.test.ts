@@ -134,7 +134,7 @@ describe.each(Object.entries(TARGETS))("remote v1 allow: a waiting %s", (kind, t
     const made = setup();
     const shown = await read(made);
     const hold = gate();
-    made.daemon.readGate = hold.promise;
+    made.daemon.readGate = hold.wait;
     const pending = made.call("allow.run", { ...target, hash: shown.hash, key: KEY });
     await until(() => made.daemon.gatedReads > 0, { timeout: 2_000, what: "a read under way" });
     made.devices.revoke(made.device.id);
