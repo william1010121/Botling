@@ -9,6 +9,11 @@ export const TicketState = z.enum(["open", "waiting", "done"]);
 const id = z.string().max(16);
 const line = z.string().max(400);
 const replies = z.array(z.string().max(64)).max(40);
+/**
+ * `report`, `parts[].report` and `filed` came after the first ticket views were stored: the `bot.updated` entries an
+ * older build left in server.db have none, and one refused entry stops the whole `srv:` stream. Optional and not
+ * defaulted: a sent entry stays as it was hashed. A field added here later must be optional too.
+ */
 export const TicketItem = z.strictObject({
   id,
   title: line,
@@ -17,12 +22,12 @@ export const TicketItem = z.strictObject({
   parent: id.nullable(),
   replies,
   /** Tickets merged into this one: what each had found. */
-  parts: z.array(z.strictObject({ id, title: line, conclusion: line.nullable(), replies, report: z.string().max(8_000).nullable() })).max(40),
+  parts: z.array(z.strictObject({ id, title: line, conclusion: line.nullable(), replies, report: z.string().max(8_000).nullable().optional() })).max(40),
   open: z.array(line).max(30),
   /** The attached report as a file URL; null without one. */
-  report: z.string().max(8_000).nullable(),
+  report: z.string().max(8_000).nullable().optional(),
   /** This bot's replies whose filing can be taken back (复原) or moved to a ticket of its own; `made`: it made this ticket. */
-  filed: z.array(z.strictObject({ reply: z.string().max(64), made: z.boolean() })).max(40),
+  filed: z.array(z.strictObject({ reply: z.string().max(64), made: z.boolean() })).max(40).optional(),
   /** A reply was just filed on it (until the user's next message). */
   fresh: z.literal(true).optional(),
 });
