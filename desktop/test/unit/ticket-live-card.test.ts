@@ -372,6 +372,15 @@ describe("what the guards hold", () => {
     await vi.waitFor(() => expect(says(body).failed()).toBeGreaterThan(0));
   });
 
+  it("leaves the card's own scripts every name, and still hears them throw", async () => {
+    const page = says("<script>const failed = 1; window.ran = failed;</script>");
+    await new Promise<void>(resolve => page.window.addEventListener("load", () => resolve()));
+    expect((page.window as any).ran).toBe(1);
+    expect(page.failed()).toBe(0);
+    const throwing = says("<script>const failed = 1; window.ran = failed; missing()</script>");
+    await vi.waitFor(() => expect(throwing.failed()).toBe(1));
+    expect((throwing.window as any).ran).toBe(1);
+  });
   it("has a promise nobody caught say so too, and a sound page say nothing", async () => {
     const page = says("<p>sound</p>");
     await new Promise<void>(resolve => page.window.addEventListener("load", () => resolve()));
