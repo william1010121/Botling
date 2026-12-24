@@ -44,6 +44,8 @@ export class Follows {
   /** A read asked with `follow: f` was answered: what it gave is what the computer counts as held. */
   adopt(part: PushPart, f: number, botId: string, limit: number | undefined, lists: Lists): void {
     this.check();
+    // One started after that read was asked stands, as on the computer.
+    if ((this.following.get(part)?.f ?? 0) > f) return;
     this.following.set(part, { session: this.session, f, botId, limit, n: 0, held: copies(lists) });
   }
 

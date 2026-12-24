@@ -90,6 +90,10 @@ export class PushFeed {
    * nothing is computed again unless news came since `since` (another list right behind the first would only read more).
    */
   adopt(peer: string, part: PushPart, f: number, args: { botId?: string; limit?: number }, result: object, since: number): void {
+    // A following asked for after this read was (another chat tapped while it was out) stands. The answer has gone all the
+    // same and may be older than what was already pushed, so the following says where it is once more.
+    const newer = this.subs.get(peer)?.get(part);
+    if (newer && newer.f > f) { newer.head = ""; this.mark(peer, newer); return; }
     const { lists, head } = split(part, result);
     const held = Object.fromEntries(Object.entries(lists).map(([name, items]) => [name, items.map((item) => item.h)]));
     const sub = this.put(peer, part, f, args, held, headKey(head));

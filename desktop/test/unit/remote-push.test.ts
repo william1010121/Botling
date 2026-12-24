@@ -308,6 +308,25 @@ describe("remote v1 push feed", () => {
     }
   });
 
+  it("keeps a following asked for after a read that is answered late, and says its state again", async () => {
+    const t = feed();
+    const since = t.made.seen();
+    t.made.follow("p", { t: "follow", part: "chat", f: 2, botId: "B1", lines: [] });
+    await until(() => t.sent.length === 1, { what: "the following's first" });
+    // The read of another chat, asked before that follow, is answered now.
+    t.made.adopt("p", "chat", 1, { botId: "B2" }, { botId: "B2", lines: held }, since);
+    await until(() => t.sent.length === 2, { what: "said again" });
+    expect(t.sent[1]).toMatchObject({ f: 2, n: 2, head: { botId: "B1" } });
+  });
+
+  it("keeps the page's newer following when an older read is answered", () => {
+    const follows = new Follows(() => ({ push: true, session: 1, tell: () => undefined }) as unknown as HostConnection);
+    const f = follows.next("chat")!;
+    follows.follow("chat", "B2", 60, { lines: [] });
+    follows.adopt("chat", f, "B1", 60, { lines: [] });
+    expect(follows.chat()).toBe("B2");
+  });
+
   it("reads nothing while frames still wait for the device, then sends what is newest", async () => {
     let stuck = true, asked = 0;
     const t = feed({ waiting: () => { asked++; return stuck; } });

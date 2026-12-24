@@ -1569,6 +1569,8 @@ export class RemoteApp {
           if (!bots || !waiting) { this.entries.delete(hostId); state.again = true; continue; }
           if (f) host.follows.adopt("list", f, "", undefined, { bots, waiting } as Lists);
           this.applyList(host, { bots, waiting, cut: list.result.cut, peek: list.result.peek }, next, asked);
+          // Hidden while it was read: nothing was followed yet to end then.
+          if (f && !this.visible()) host.follows.stop("list");
         } else if (!list.ok && !host.loaded && this.hosts.get(hostId) === host && list.error.code !== "revoked") {
           // Never loaded: an empty host would look like one with no bots, so the reason is said.
           this.say(`${T.listFailed}: ${errorText(list.error)}`, hostId);
@@ -1675,8 +1677,8 @@ export class RemoteApp {
           if (!await this.applyChat(host, botId, { ...read.result, lines }, seq, state.at, "read")) break;
           if (short) { state.again = true; state.urgent = true; }
         }
-        // The computer follows one chat: not one left while it was read.
-        if (f && host.follows.chat() !== null && !this.showing(host, host.follows.chat()!)) host.follows.stop("chat");
+        // The computer follows one chat: not one left, or a page hidden, while it was read.
+        if (f && host.follows.chat() !== null && (!this.visible() || !this.showing(host, host.follows.chat()!))) host.follows.stop("chat");
         // This chat's own deadline moves only with its own reads, and only while it is still shown (a left chat's late
         // answer sets nothing).
         if (this.showing(host, botId)) this.armChat(host, botId, fresh);

@@ -162,6 +162,21 @@ describe("remote v1 page: following", () => {
     expect(host.sent.slice(reads)).toEqual([]);
   });
 
+  it("ends a following whose read is answered after the page was hidden", async () => {
+    const { host, show } = await opened();
+    const real = host.call.bind(host);
+    const release: Array<() => void> = [];
+    host.call = (<T>(op: string, args: Record<string, unknown> = {}) => new Promise<CallResult<T>>((resolve) => { release.push(() => void real<T>(op, args).then(resolve)); })) as Host["call"];
+    push(host, { part: "list", f: followed(host, "list"), resync: true });
+    push(host, { part: "chat", f: followed(host, "chat"), resync: true });
+    await settle();
+    show(false);
+    const before = host.msgs("unfollow").length;
+    for (const answer of release.splice(0)) answer();
+    await settle();
+    expect(host.msgs("unfollow").slice(before).map((item) => item.part).sort()).toEqual(["chat", "list"]);
+  });
+
   it("tells the connection it was away only after being hidden for a while", async () => {
     const { host, show } = await opened();
     show(false);
