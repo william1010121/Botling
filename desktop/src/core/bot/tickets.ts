@@ -265,6 +265,8 @@ export class BotTickets {
         const parts = card.parts.map((part, i) => `- ${part.id} ${part.title}: ${part.conclusion ?? ""}${folders[i] ? ` (its report and data: ${folders[i]})` : ""}`);
         files.push(await writeChatData(folder, card.id, [`# ${card.id} ${card.title}`, "", card.conclusion ?? "", ...(parts.length ? ["", ...parts] : []), "", ...said].join("\n")));
       }
+      // Only a full report touches the tickets; an export alone just writes the chat.
+      if (args.full !== true) return { files, next: "For a full report the user asked for, export again with full: true." };
       // Writing up: the report it has now is kept, and the tab shows the full one under way.
       const written = ids.map(wanted => (cards.find(row => row.id === wanted) ?? cards.find(row => row.aliases.includes(wanted)))!.id);
       await beginFullReport(folder, [...new Set(written)]);

@@ -335,6 +335,7 @@ main>.bar { padding: 0 18px; gap: 6px; }
 .send:disabled { background: var(--muted); }
 #notice { max-height: 12vh; overflow: auto; color: var(--muted); font-size: 12px; padding: 0 5px 4px; min-height: 0; }
 #notice:empty { display: none; }
+#notice .icon { width: 22px; height: 22px; margin-left: 4px; vertical-align: middle; }
 
 #pop { outline: none; position: fixed; z-index: 30; background: var(--popover); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 32px rgb(0 0 0 / calc(.45 * var(--shade))); max-width: calc(100vw - 16px); max-height: min(74vh,580px); overflow: auto; font-size: 13px; padding: 5px; min-width: 160px; }
 #pop>button { padding: 7px 9px; width: 100%; gap: 8px; justify-content: flex-start; }

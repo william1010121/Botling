@@ -203,6 +203,9 @@ it("jumps to a section of the ticket's own report while it is opened from its ro
     await until(() => root.querySelector(".meta .id")?.textContent === "T-01");
     root.querySelector<HTMLButtonElement>('.path-row[data-row="own"] button[aria-label^="開"]')!.click();
     await until(() => !!root.querySelector("iframe"));
+    // report.html sits on the tab's background (dark in the dark theme), and its own styles come after.
+    expect(root.querySelector("iframe")!.srcdoc).toContain("<head><style>:root{");
+    expect(root.querySelector("iframe")!.srcdoc).toContain("html{background:var(--bubble);color:var(--text)}</style>");
     const posted = vi.spyOn(root.querySelector("iframe")!.contentWindow!, "postMessage").mockImplementation(() => {});
     root.querySelector<HTMLButtonElement>(".secpick")!.click();
     [...root.querySelectorAll<HTMLButtonElement>(".secrow button")][0]!.click();
@@ -240,6 +243,27 @@ it("keeps the ticket's own work record through a second merge", async () => {
   await file(folder, "new", "時鐘差 3 ms", { title: "時鐘" });
   await reorganise(folder, [{ op: "merge", from: ["T-04"], into: "T-01", conclusion: "全部可用" }]);
   expect(ticketPages(folder).get("T-01")!.own).toEqual({ title: "其他資料", conclusion: "IMU 可用" });
+});
+
+it("takes a merge made in the tab back from the line that said it", async () => {
+  const folder = await merged();
+  await file(folder, "new", "時鐘差 3 ms", { title: "時鐘" });
+  const { root, dispose } = await mount(folder);
+  const press = (selector: string, text = "") => [...root.querySelectorAll<HTMLButtonElement>(selector)]
+    .find(node => node.textContent!.includes(text))!.click();
+  try {
+    await until(() => root.querySelector(".meta .id")?.textContent === "T-01");
+    press('button[aria-label="類型、主題與合併"]');
+    press(".merge-in", "併進來");
+    await until(() => !!root.textContent?.includes("併進 T-01"));
+    press(".merge-in", "時鐘");
+    await until(() => !!root.querySelector('#notice button[aria-label="復原這次合併"]'));
+    expect(ticketBoard(folder).map(card => card.id)).toEqual(["T-01"]);
+    press('#notice button[aria-label="復原這次合併"]');
+    await until(() => ticketBoard(folder).length === 2);
+    expect(ticketBoard(folder).map(card => card.id)).toEqual(["T-01", "T-04"]);
+    await until(() => root.querySelector("#notice")!.textContent === "T-04 已分開");
+  } finally { dispose(); }
 });
 
 it("reaches no report through a linked folder, at any level", async () => {

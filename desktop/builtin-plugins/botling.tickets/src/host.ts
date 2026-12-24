@@ -8,7 +8,7 @@ import {
   askQuestion, askSchema, claimDelivery, createTicket, finishDelivery, idSchema, listTickets, readCard, readReport, readReportCard, readTicketAt,
   reopenTicket, reportCardIn, reportIn, setTopic, setTitle, solveTicket, submissionSchema, titleText, topicName, type Ticket,
 } from "../../../plugin-sdk/tickets/store";
-import { reorganise, ticketBoard } from "../../../plugin-sdk/tickets/chat";
+import { reorganise, ticketBoard, undoReorganise } from "../../../plugin-sdk/tickets/chat";
 import { beginFullReport, partFolders, reportFolder, takeFocus, updateFullReport } from "../../../plugin-sdk/tickets/full-report";
 import { ticketPages } from "../../../plugin-sdk/tickets/page";
 import { Titler, codexTitle } from "./title";
@@ -218,6 +218,12 @@ export function activate(api: ResearchTicketsApi) {
     api.ui.expose("merge", async input => {
       const { botId, id, source } = Detail.extend({ source: idSchema }).parse(input);
       await reorganise(await project(botId), [{ op: "merge", from: [source], into: id }]);
+      return null;
+    }),
+    // The merge just made in the tab, taken back as app_tickets `undo` does.
+    api.ui.expose("unmerge", async input => {
+      const { botId } = Bot.parse(input);
+      await undoReorganise(await project(botId));
       return null;
     }),
     api.ui.expose("submit", async input => {

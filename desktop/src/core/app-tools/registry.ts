@@ -145,6 +145,7 @@ const PARAMS = {
   change: () => ({ type: "object" }),
   // app_tickets' own (ticketsForm, whose `schemas` give each one's words).
   ops: () => ({ type: "array" }),
+  full: () => ({ type: "boolean" }),
   matter: () => text,
   source: () => text,
   state: () => text,
@@ -347,8 +348,9 @@ function ticketsForm(): ToolForm {
       "merge {from: [ids], into: an id, a ref or \"new\", title?, conclusion?, state?} " +
       "(the merged tickets leave the list and are kept inside, their old numbers still lead there); " +
       "move {messages: [reply ids], to: id or ref} (split: create, then move); remove {id}. state is open, waiting (on the user) or done. " +
-      "undo: takes back the last change as a whole. export: write the tickets' chat to their data/chat.md, for a full report the user asked for.",
-    params: ["action", "ops", "ids", "id", "name", "matter", "source", "state", "text"], required: ["action"],
+      "undo: takes back the last change as a whole. export: write the tickets' chat to their data/chat.md; with full, only when the user asked for a full report, " +
+      "also keep the first ticket's current report and show the full one under way in the research tickets tab.",
+    params: ["action", "ops", "ids", "full", "id", "name", "matter", "source", "state", "text"], required: ["action"],
     schemas: {
       action: { type: "string", enum: ["list", "change", "undo", "export", "run", "next"] },
       ops: { type: "array", items: { type: "object", required: ["op"], properties: {
@@ -357,6 +359,7 @@ function ticketsForm(): ToolForm {
         open: strings, map: { type: "object", additionalProperties: string }, from: strings, into: string, messages: strings, to: string,
       } } },
       ids: { type: "array", items: string, description: "export: the ticket ids." },
+      full: { type: "boolean", description: "export: a full report the user asked for is about to be written." },
       id: { type: "string", description: "run: the run to change or end." },
       name: { type: "string", description: "run: what is running, a few words." },
       matter: { type: "string", description: "run, next: the matter's short name." },

@@ -618,8 +618,13 @@ export function activate(ccb: Ccb) {
     const mergeIn = (id: string, source: string) => mutate(async () => {
       await call("merge", { id, source });
       partTickets.clear();
-      status.textContent = source + " 已併進 " + id;
+      status.replaceChildren(source + " 已併進 " + id, icon("uturn", "復原這次合併", () => void unmerge(source)));
     }, "無法合併。");
+    const unmerge = (source: string) => mutate(async () => {
+      await call("unmerge");
+      partTickets.clear();
+      status.textContent = source + " 已分開";
+    }, "無法復原合併。");
 
     function loadPart(ticket: TicketRow, part: PagePart, index: number) {
       const key = ticket.id + ":" + index + ":" + part.id;
