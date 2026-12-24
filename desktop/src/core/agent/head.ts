@@ -120,6 +120,9 @@ export const SITE_TOOLS_GUARD_HOOK = "botling-site-tools-guard";
 /** How long the CLI has to answer the policy `initialize` before the head fails closed. Under load it took ~20 s (2026-11-06). */
 export const POLICY_INIT_TIMEOUT_MS = 60_000;
 
+const backgroundRequest = (toolUseId: string) =>
+  ({ type: "control_request", request_id: `background-${randomUUID()}`, request: { subtype: "background_tasks", tool_use_id: toolUseId } });
+
 /** The hook's answer: every Agent/Task call is denied with `reason` (shown to the model as "PreToolUse:Agent hook error: <reason>"). */
 export function agentGuardDecision(input: any, reason: string): Record<string, unknown> {
   if (input?.hook_event_name !== "PreToolUse" || !NATIVE_AGENT_TOOLS.includes(input?.tool_name)) return {};
@@ -474,13 +477,21 @@ export class ClaudeHead implements HeadAdapter {
     const message = { type: "user", message: { role: "user", content }, uuid: uuid.toLowerCase(), ...(options.now ? { priority: "now" } : {}) };
     const outgoing: unknown[] = [];
     if (options.now) {
-      for (const toolUseId of this.foregroundAgents) {
-        outgoing.push({ type: "control_request", request_id: `background-${randomUUID()}`, request: { subtype: "background_tasks", tool_use_id: toolUseId } });
-      }
+      for (const toolUseId of this.foregroundAgents) outgoing.push(backgroundRequest(toolUseId));
       this.foregroundAgents.clear();
     }
     outgoing.push(message);
     for (const value of outgoing) if (this.monitorInit) this.queuedMessages.push(value); else this.write(value);
+  }
+
+  /**
+   * Moves a running foreground tool call (a shell command, a subagent) to the background: it goes on, and claude reads
+   * the words waiting for it. Nothing waits for the answer: claude refuses in a command's first seconds, or once it ended.
+   */
+  background(toolUseId: string) {
+    if (this.monitorPolicyFailed) return;
+    const request = backgroundRequest(toolUseId);
+    if (this.monitorInit) this.queuedMessages.push(request); else this.write(request);
   }
 
   /** Answers a permission request: run it (with its input unchanged), or not (`message` says why to claude). */

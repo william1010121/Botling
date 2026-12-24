@@ -45,6 +45,10 @@ export type StreamItem =
    * `monitor_mcp`: `monitor` true). It ends with a `task_notification` (`subagentEnded` with this id).
    */
   | { kind: "backgroundStarted"; id: string; description: string; monitor: boolean }
+  /** A shell command runs in the foreground under a task (`task_started`, after about 3 s): it can be moved to the background. */
+  | { kind: "shellStarted"; id: string; taskId: string; description: string }
+  /** A foreground command went on in the background (`task_updated`, which names only its task). */
+  | { kind: "shellMoved"; taskId: string }
   /** claude retries the API with no answer from it (`api_retry` with no HTTP status): the network may be gone (1.x's `connectionTrouble`). */
   | { kind: "connectionTrouble" }
   /** claude gave up on the API with no answer from it (1.x's `connectionLost`); `parent`: a subagent's line. */
@@ -206,6 +210,9 @@ export function parseLine(line: string): StreamItem[] {
         if (type === "local_bash" && message.is_backgrounded === true && typeof message.tool_use_id === "string") {
           return [{ kind: "backgroundStarted", id: message.tool_use_id, description, monitor: false }];
         }
+        if (type === "local_bash" && message.is_backgrounded === false && typeof message.tool_use_id === "string" && typeof message.task_id === "string") {
+          return [{ kind: "shellStarted", id: message.tool_use_id, taskId: message.task_id, description }];
+        }
         // A Monitor on a socket or an MCP server (not claude's own ambient sockets).
         if ((type === "monitor_ws" || type === "monitor_mcp") && message.ambient !== true && typeof message.tool_use_id === "string") {
           return [{ kind: "backgroundStarted", id: message.tool_use_id, description, monitor: true }];
@@ -219,6 +226,9 @@ export function parseLine(line: string): StreamItem[] {
           background: message.is_backgrounded === true,
           ...(typeof message.task_id === "string" ? {agentID:message.task_id} : {}),
         }];
+      }
+      if (message.subtype === "task_updated") {
+        return message.patch?.is_backgrounded === true && typeof message.task_id === "string" ? [{ kind: "shellMoved", taskId: message.task_id }] : [];
       }
       if (message.subtype === "permission_denied") {
         // Only the classifier's; deny rules, modes and safety checks stand. The tool result after it says whether it was a block.

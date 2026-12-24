@@ -180,6 +180,8 @@ export class HeadEvents {
     if (head !== this.head || this.ending.has(head)) return;
     // Workers' own items come through `onWorkerOutput` only.
     if (item.kind === "workerReport" || item.kind === "workerNote") return;
+    // A worker's business only (claude-workers.ts): here they would count as a turn's output.
+    if (item.kind === "shellStarted" || item.kind === "shellMoved") return;
     if (item.kind === "request") { this.noteRequest(item.request); return; }
     // The coordinator's own model call (a subagent's, an init or a monitor is none): its session is warm from here on. A Codex or
     // Antigravity worker's items come through `onWorkerOutput`, never here, so they do not count either.
