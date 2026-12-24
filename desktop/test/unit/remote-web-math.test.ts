@@ -59,6 +59,8 @@ describe("remote page formulas: what is one", () => {
 
   it("does not touch code, even after a price", () => {
     for (const text of ["`$x$` and $y", "```\necho $HOME$\n```", "    $a$", "價格 $5 和 $10 不是公式，`$x$` 是程式", "``a $x$ b``"]) expect(found(reply(text)), text).toEqual([]);
+    // Only the backtick rule refuses these: the dollar in the code could close.
+    for (const render of [reply, own]) expect(found(render("$5 和 `a$` 是程式"))).toEqual([]);
     for (const text of ["`$x$` and $y", "```\necho $HOME$ **b**\n```\n", "~~~\n$$a$$", "價格 $5 和 $10 不是公式，`$x$` 是程式"]) expect(found(own(text)), text).toEqual([]);
     expect(own("```\n$a$\n```\n$b$ `c`").textContent).toBe("```\n$a$\n```\n$b$ c");
   });
