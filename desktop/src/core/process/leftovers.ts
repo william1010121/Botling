@@ -190,6 +190,15 @@ function sweep(mine: (mark: string) => boolean): Promise<void> {
 /** After a worker's run ended or one of its processes exited. */
 export function sweepMark(mark: string): Promise<void> { return sweep((found) => found === mark); }
 export function sweepWorker(workerId: string): Promise<void> { return sweepMark(workerMark(workerId)); }
+let startup: ReturnType<typeof setTimeout> | undefined;
+/** The startup sweep, a moment later; cancelled when the core shuts down first. */
+export function scheduleStartupSweep(delayMs = 5_000): void {
+  clearTimeout(startup);
+  startup = setTimeout(() => { void sweepAll(); }, delayMs);
+  startup.unref?.();
+}
+export function cancelStartupSweep(): void { clearTimeout(startup); }
+
 /** At startup: what an earlier core of this data folder left. */
 export function sweepAll(): Promise<void> {
   const tag = active?.tag;

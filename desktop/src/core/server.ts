@@ -30,7 +30,7 @@ import { maintainerEditorBinding } from "./agent/component-editor";
 import { StorageBook } from "./storage";
 import { FileBotStore, readJSON } from "./store/bot-store";
 import { retireSubBots } from "./retired-sub-bots";
-import { configureLeftovers, sweepAll } from "./process/leftovers";
+import { cancelStartupSweep, configureLeftovers, scheduleStartupSweep } from "./process/leftovers";
 import { ProcessLedger } from "./process/ledger";
 import { Doctor, DoctorModel } from "./doctor";
 import { UsageBook } from "./usage";
@@ -195,8 +195,6 @@ export class Core {
     this.maintainer.pluginGranted(this.plugins.titleOf(name));
   }
 
-  private startupSweep: ReturnType<typeof setTimeout> | undefined;
-
   constructor(readonly options: CoreOptions) {
     trackDevInstallVerification(this, options.dataDir);
     const marks = new PhaseMarks(options.phaseLog, "core construct");
@@ -212,8 +210,7 @@ export class Core {
     // Workers' commands run in groups of their own, which the ledger does not name: the sweep ends those (by the mark
     // the app gave each worker). At startup a moment later, once the agents the ledger ended are gone.
     configureLeftovers({ dataDir: options.dataDir, liveGroups: () => this.ledger.groups(), log: (message) => this.log(message) });
-    this.startupSweep = setTimeout(() => { void sweepAll(); }, 5_000);
-    this.startupSweep.unref?.();
+    scheduleStartupSweep();
     marks.lap("storage, ledger, leftovers");
     this.importOnce();
     marks.lap("import once");
@@ -705,7 +702,7 @@ export class Core {
   cancelRestart(...a: Parameters<CoreSwap["cancelRestart"]>) { return this.coreSwap.cancelRestart(...a); }
 
   async shutdown() {
-    clearTimeout(this.startupSweep);
+    cancelStartupSweep();
     stopAgyWorkerMaintenance(this);
     // Re-snapshot synchronously: completion/cancellation after confirmation wins over intent.
     const journal=new RestartJournal(this.options.dataDir);
