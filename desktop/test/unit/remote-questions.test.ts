@@ -135,7 +135,7 @@ describe("remote v1: a card with several questions", () => {
     await t.core.handle({ type: "chat.answer", botId: BOT, messageId: id, text: "", picks: [{ options: [1] }, { options: [], skipped: true }] }, new AbortController().signal);
     expect(await t.read(id)).toMatchObject({ answerable: false, picked: [1, -1] });
     for (const [op, args] of [["chat.choose", { index: 0 }], ["chat.answer", { picks: [0, 0] }]] as const) {
-      expect(await t.gateway.call(t.device.id, op, { botId: BOT, messageId: id, key: `late-${op}-01`, ...args })).toMatchObject({ ok: false, error: { code: "already_answered" } });
+      expect(await t.gateway.call(t.device.id, op, { botId: BOT, messageId: id, key: `late-${op.slice(5)}-01`, ...args })).toMatchObject({ ok: false, error: { code: "already_answered" } });
     }
   });
 
