@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { childEnvironment } from "../../src/core/agent/runner";
 import {
-  configureLeftovers, listLeftovers, MARK_ENV, parseStdout, sweepAll, sweepLeftovers, sweepMark, sweepWorker, workerMark, type LeftoverDeps,
+  configureLeftovers, failedRun, listLeftovers, MARK_ENV, parseStdout, sweepAll, sweepLeftovers, sweepMark, sweepWorker, workerMark, type LeftoverDeps,
 } from "../../src/core/process/leftovers";
 import { processTreeAdapter } from "../../src/core/process/tree";
 import { claudeHarness } from "../claude-workers-fake";
@@ -124,6 +124,16 @@ describe("what a sweep ends", () => {
 
   it("does not end what lsof does not show", async () => {
     expect(await list([left, { pid: 101, ppid: 100 }])).toEqual({ end: [100], keep: [[101, "lsof does not show its output"]] });
+  });
+
+  it.each<[string, object, string, boolean]>([
+    ["exits 1 with its output (a pid gone)", { code: 1 }, "p1\n", false],
+    ["exits 1 with none", { code: 1 }, "", true],
+    ["is killed at the time limit", { killed: true, signal: "SIGKILL" }, "p1\nf1\ntPIPE\nn", true],
+    ["is ended by a signal", { killed: false, signal: "SIGTERM" }, "p1\n", true],
+    ["says more than maxBuffer", { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }, "p1\n", true],
+  ])("takes no part of an answer: a run that %s", (_, error, out, failed) => {
+    expect(failedRun(Object.assign(new Error("x"), error), out)).toBe(failed);
   });
 
   it("ends nothing when lsof fails", async () => {

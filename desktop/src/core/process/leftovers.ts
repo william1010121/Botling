@@ -9,9 +9,10 @@
 // Inside a tree that is ended, a process stays, with what it started, when it writes to a regular file that is not
 // the root's stdout (compared by device and inode: a job started on purpose), leads a process group of its own, or
 // lsof does not show its stdout. A tree whose root writes to a file, to /dev/null or to a live reader is left.
+// So a cancel also ends a tool shell's background job that writes to /dev/null or pipes into `tee`.
 // Never matched by name, never `pkill`. macOS only. macOS hides the environment of its own binaries (/bin/sh,
 // sleep) and of some apps (Chrome): a tree with no readable mark in it is left.
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileException } from "node:child_process";
 import { createHash } from "node:crypto";
 
 export const MARK_ENV = "BOTLING_WORKER_MARK";
@@ -29,10 +30,18 @@ export interface LeftoverDeps {
   platform: NodeJS.Platform;
   uid: number;
   self: number;
-  /** Stdout of a program; lsof also exits 1 when one pid is gone, so output is kept whatever the status. */
+  /** Stdout of a program, whole: rejects rather than answer with part of it (failedRun). */
   exec(file: string, args: string[]): Promise<string>;
   kill(pid: number, signal: NodeJS.Signals): void;
   sleep(ms: number): Promise<void>;
+}
+
+/**
+ * Whether a run that ended in `error` answers nothing. lsof exits 1 when one pid is gone, its output whole. A run
+ * killed (the time limit) or over maxBuffer may stop mid-line, where a pipe with a reader reads like one with none.
+ */
+export function failedRun(error: ExecFileException, stdout: string): boolean {
+  return !stdout || !!error.killed || !!error.signal || error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
 }
 
 const systemDeps: LeftoverDeps = {
@@ -41,7 +50,7 @@ const systemDeps: LeftoverDeps = {
   get self() { return process.pid; },
   exec: (file, args) => new Promise((resolve, reject) => {
     const child = execFile(file, args, { timeout: 10_000, killSignal: "SIGKILL", maxBuffer: 32 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } },
-      (error, stdout) => { clearTimeout(late); if (error && !stdout) reject(error); else resolve(stdout); });
+      (error, stdout) => { clearTimeout(late); if (error && failedRun(error, stdout)) reject(error); else resolve(stdout); });
     // One stuck in the kernel (lsof on a process whose volume is gone) outlives even SIGKILL: stop waiting for it.
     const late = setTimeout(() => { child.unref(); reject(new Error(`${file} did not end in time`)); }, 11_000);
     late.unref();
