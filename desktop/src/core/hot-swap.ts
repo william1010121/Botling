@@ -31,11 +31,18 @@ export function ticketOf(value: unknown): { ticket?: SavedTicket } {
   const read = savedTicket.safeParse(value);
   return read.success ? { ticket: read.data } : {};
 }
+/** A waiting note's `Turn.workerNote`, as a swap or restart file keeps it; anything else is read as none. */
+const savedWorkerNote = z.object({ kind: z.enum(["report", "question"]), tail: z.string().min(1) });
+export function workerNoteOf(value: unknown): { workerNote?: z.infer<typeof savedWorkerNote> } {
+  const read = savedWorkerNote.safeParse(value);
+  return read.success ? { workerNote: read.data } : {};
+}
 export interface SwapQueued {
   tabRequestId?: string; words: string; userId: string | null; origin: string;
   plugin?: string; routineEngine?: Engine; automaticRecovery?: true; chart?: ChartKind; ticket?: SavedTicket;
   /** A worker's report that waited (`Turn.report`). */
   report?: true;
+  workerNote?: z.infer<typeof savedWorkerNote>;
 }
 
 export interface SwapEntry {

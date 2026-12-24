@@ -20,6 +20,7 @@ import { archiveLine, reportNote } from "../briefing";
 import { fromPromise } from "../effect/from-promise";
 import { runPromise } from "../effect/runtime";
 import { isActive, type Engine } from "../heads";
+import { JOINED_NOTES_LIMIT, joinWorkerNotes } from "../worker-core";
 import { NOTE_OVERTAKEN } from "../prompt-arch/notes";
 import { PAUSE_NOTE, RESUME_NOTE } from "../prompts";
 import { parseReply } from "../reply";
@@ -129,9 +130,14 @@ export class TurnControl {
   enqueue(turn: Turn) { this.queue.push(turn); }
   /** A message that waits for this head's own work before a model/effort restart goes first in line (`holdForSettings`). */
   enqueueFirst(turn: Turn) { this.queue.unshift(turn); }
-  /** Who is next: your waiting messages, in the order you wrote them, before any of the app's; else the first in line. */
+  /**
+   * Who is next: your waiting messages, in the order you wrote them, before any of the app's; among the app's, workers'
+   * questions (in their order) before the rest; else the first in line.
+   */
   private get nextInLine(): Turn | undefined {
-    return this.queue.find((turn) => turn.open && turn.origin === "user") ?? this.queue.find((turn) => turn.open);
+    return this.queue.find((turn) => turn.open && turn.origin === "user")
+      ?? this.queue.find((turn) => turn.open && turn.workerNote?.kind === "question")
+      ?? this.queue.find((turn) => turn.open);
   }
   /** The message whose turn it is leaves the line, if any. */
   dequeue(): Turn | undefined {
@@ -560,6 +566,34 @@ export class TurnControl {
     if (record && record.run === Number(note[2]) && record.status !== "running" && record.report.state === "acknowledged") turn.words = `${NOTE_OVERTAKEN}\n\n${turn.words}`;
   }
 
+  /**
+   * `first` is a progress note whose turn has come: the other progress notes in line join it, in order, as one turn (up to
+   * `JOINED_NOTES_LIMIT`; the rest stay in line). Each ends as `first` does. A note whose reply also goes to another chat
+   * (`relayTo`) stays on its own, and notes are joined only with those of the same plugin.
+   */
+  private joinNotes(first: Turn) {
+    const joinable = (turn: Turn) => turn.workerNote?.kind === "report" && !turn.relayTo && turn.plugin === first.plugin;
+    if (!joinable(first)) return;
+    const notes = [{ words: first.words, tail: first.workerNote!.tail }];
+    let words = first.words;
+    for (const turn of this.queue.filter((candidate) => candidate.open && joinable(candidate))) {
+      this.markOvertakenNote(turn);
+      const more = joinWorkerNotes([...notes, { words: turn.words, tail: turn.workerNote!.tail }]);
+      if (Buffer.byteLength(JSON.stringify(more)) > JOINED_NOTES_LIMIT) break;
+      notes.push({ words: turn.words, tail: turn.workerNote!.tail });
+      words = more;
+      this.dequeueAt(this.queue.indexOf(turn));
+      turn.open = false;
+      this.delivered(turn);
+      void first.done.then((status) => { this.recordFinished(turn.id, status); turn.resolve(status); });
+    }
+    if (notes.length === 1) return;
+    first.words = words;
+    // No longer one note: should it wait again (a restart), it goes as it is.
+    first.workerNote = undefined;
+    this.log(`${notes.length} waiting progress notes go in one turn`);
+  }
+
   /** The next waiting message, if any; else the idle clock starts. */
   next(): void {
     if (this.host.settings.retiringHead) void this.host.settings.retryHandoff();
@@ -608,6 +642,7 @@ export class TurnControl {
       this.withdrawInsert(waiting);
       if (!waiting.open) continue;
       this.markOvertakenNote(waiting);
+      this.joinNotes(waiting);
       this.begin(waiting);
       return;
     }

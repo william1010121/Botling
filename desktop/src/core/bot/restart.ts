@@ -24,7 +24,7 @@ import { fromPromise } from "../effect/from-promise";
 import { endTree, type TreeHandle } from "../process/tree";
 import type { BotContext } from "./context";
 import { displayName, type Engine } from "../heads";
-import { CONTINUE_NOTE, ticketOf, type SwapEntry, type SwapQueued } from "../hot-swap";
+import { CONTINUE_NOTE, ticketOf, workerNoteOf, type SwapEntry, type SwapQueued } from "../hot-swap";
 import { PLUGINS_RESTART, type AgentHead, type BotOptions, type Origin, type Turn } from "./types";
 import { RESEND_WAITING, RESTART_NOTE, restartPausedNotice, type RestartEntry } from "../restart-continuation";
 import { newId, toSwiftDate } from "../store/records";
@@ -56,7 +56,7 @@ function queuedSnapshot(turn: Turn): SwapQueued {
   return { words: turn.words, userId: turn.userId, origin: turn.origin,
     ...(turn.tabRequestId ? { tabRequestId: turn.tabRequestId } : {}),
     ...(turn.automaticRecovery ? { automaticRecovery: true } : {}),
-    ...(turn.report ? { report: true as const } : {}),
+    ...(turn.report ? { report: true as const } : {}), ...(turn.workerNote ? { workerNote: turn.workerNote } : {}),
     ...(turn.plugin ? { plugin: turn.plugin } : {}), ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}),
     ...chartSnapshot(turn), ...ticketOf(turn.ticket) };
 }
@@ -607,6 +607,7 @@ export class BotRestart {
         Object.assign(turn, restoredRoutine(saved));
         if (saved.automaticRecovery === true) turn.automaticRecovery = true;
         if (saved.report === true) turn.report = true;
+        Object.assign(turn, workerNoteOf(saved.workerNote));
         if (saved.plugin) turn.plugin = saved.plugin;
         Object.assign(turn, ticketOf(saved.ticket));
         turn.chart = this.restoreChart(saved.chart)?.chart;
@@ -652,6 +653,7 @@ export class BotRestart {
       Object.assign(turn, restoredRoutine(saved));
       if (saved.automaticRecovery === true) turn.automaticRecovery = true;
       if (saved.report === true) turn.report = true;
+      Object.assign(turn, workerNoteOf(saved.workerNote));
       if(saved.plugin)turn.plugin=saved.plugin;
       Object.assign(turn, ticketOf(saved.ticket));
       turn.chart = this.restoreChart(saved.chart)?.chart;
@@ -703,7 +705,7 @@ export class BotRestart {
             tabRequestId: turn.tabRequestId,
             chart: chart?.chart,
             ...(turn.automaticRecovery === true ? { automaticRecovery: true } : {}), ...(turn.report === true ? { report: true } : {}), ...(turn.plugin ? { plugin: turn.plugin } : {}),
-            ...ticketOf(turn.ticket),
+            ...workerNoteOf(turn.workerNote), ...ticketOf(turn.ticket),
           });
         } catch (error) {
           if (!turn.routineEngine) throw error;

@@ -127,6 +127,19 @@ export function workerNoteText(n: Pick<WorkerNote, "id" | "run" | "kind" | "name
   return `<app_worker_note task_id="${attr(n.id)}" run="${n.run}" kind="${n.kind}"${from} name="${attr(n.name)}">\n${`${n.message}${files}`.replaceAll("<", "&lt;")}\n</app_worker_note>\n${tail}`;
 }
 
+const NOTE_CLOSE = "\n</app_worker_note>\n";
+/** The tail of a note's message (`workerNoteText`; the body's `<` are escaped, so the first closing tag is the real one). */
+export const workerNoteTail = (text: string) => text.slice(text.indexOf(NOTE_CLOSE) + NOTE_CLOSE.length);
+
+/** Waiting progress notes go in one message up to this many bytes (JSON-escaped UTF-8); the rest wait for the next. */
+export const JOINED_NOTES_LIMIT = 64 * 1024;
+
+/** Several notes' messages as one: each note's element (and what was put before it) in order, then each tail once. */
+export function joinWorkerNotes(notes: readonly { words: string; tail: string }[]): string {
+  const elements = notes.map((n) => n.words.slice(0, -(n.tail.length + 1))).join("\n\n");
+  return `${elements}\n${[...new Set(notes.map((n) => n.tail))].join("\n")}`;
+}
+
 /** The owner's chat line for a note (a relay line, not the user's). */
 export function workerNoteLine(n: Pick<WorkerNote, "kind" | "name" | "message" | "files" | "stillRunning">): string {
   const files = n.files.length ? `\n${n.files.join("\n")}` : "";

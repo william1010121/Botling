@@ -44,7 +44,7 @@ import type { SubagentHistory } from "../store/subagent-store";
 import { toolCount, type SubagentBook, type SubagentRecord } from "../subagents";
 import type { RequestEvent } from "../token-speed";
 import { totalTokens } from "../usage";
-import { resumableRun, resumeRefusal, Satellites, WorkerCore, WorkerLedger, workerNoteLine, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
+import { resumableRun, resumeRefusal, Satellites, WorkerCore, WorkerLedger, workerNoteLine, workerNoteTail, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
 import { ledgerAtStart, projectWorker } from "../worker-projection";
 import { deliverWorkerReport } from "./worker-report";
 import { BotContext } from "./context";
@@ -491,7 +491,8 @@ export class BotWorkers {
       bot.add({ id: newId(), role: "relay", text: workerNoteLine(note), date: toSwiftDate() });
       // Plugins hear what a worker said, not the app's still-running note.
       if (!note.stillRunning) this.owner.options.workerNoted?.({ ...(note.id ? { id: note.id } : {}), kind: note.kind, message: note.message });
-      this.relayIfCallInWork(bot.deliverTo(engine ? bot.recordsBook.headOr(engine) : this.engine, text, null, { origin: "app", ...this.pluginBehind(note.id) }), note.id, "note", note.run);
+      this.relayIfCallInWork(bot.deliverTo(engine ? bot.recordsBook.headOr(engine) : this.engine, text, null, { origin: "app", ...this.pluginBehind(note.id),
+        ...(note.stillRunning ? {} : { workerNote: { kind: note.kind, tail: workerNoteTail(text) } }) }), note.id, "note", note.run);
       return true;
     } catch (error) { this.log(`worker note not delivered: ${(error as Error).message}`); return false; }
   }
