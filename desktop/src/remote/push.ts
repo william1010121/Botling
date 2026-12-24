@@ -191,7 +191,7 @@ export class PushFeed {
         ? await this.gateway.call(device, "bots.list", {})
         : await this.gateway.call(device, "chat.read", { botId: sub.botId, ...(sub.limit ? { limit: sub.limit } : {}) });
       // Unfollowed, followed anew or gone while it was read; and the pairing, again, right before anything goes.
-      if (!this.current(peer, sub) || this.io.device(peer) !== device || !this.current(peer, sub)) return;
+      if (this.io.device(peer) !== device || !this.current(peer, sub)) return;
       if (!answer.ok) { this.resync(peer, sub); return; }
       const { lists, head } = split(sub.part, answer.result as object);
       const held = Object.fromEntries(Object.entries(lists).map(([name, items]) => [name, items.map((item) => item.h)]));

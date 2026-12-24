@@ -200,18 +200,27 @@ describe("remote v1 pushed changes", () => {
 
   it("follows nothing for a read ahead, an unfollowed part, or a page that never asks", async () => {
     const t = await setup();
-    await t.call("chat.read", { botId: "B1", follow: 7, peek: true });
+    await t.followList();
+    await t.call("chat.read", { botId: "B1", follow: 77, peek: true });
     await t.call("chat.read", { botId: "B1" });
+    // Two list pushes after the change: a chat push for it would have come by the second.
+    const rounds = async (id: string) => {
+      t.say("B1", id, "nobody follows the chat");
+      for (const working of [true, false]) {
+        const before = t.frames.filter((frame) => frame.part === "list").length;
+        t.daemon.bots_ = [fakeBot("B1", "alpha", { working }), t.daemon.bots_[1]!];
+        t.daemon.changed(["B1"]);
+        await until(() => t.frames.filter((frame) => frame.part === "list").length > before, { what: "list push" });
+      }
+    };
+    await rounds("c");
+    expect(t.frames.filter((frame) => frame.part === "chat")).toEqual([]);
     await t.followChat();
     t.follows.stop("chat");
     // Calls are taken in order: once this is answered, the computer has heard the `unfollow`.
     await t.call("host.info", {});
-    t.say("B1", "c", "nobody follows");
-    await t.followList();
-    t.daemon.bots_ = [fakeBot("B1", "alpha", { working: true }), t.daemon.bots_[1]!];
-    t.daemon.changed(["B1"]);
-    await until(() => t.frames.length > 0, { what: "list push" });
-    expect(t.frames.map((frame) => frame.part)).toEqual(["list"]);
+    await rounds("d");
+    expect(t.frames.filter((frame) => frame.part === "chat")).toEqual([]);
   });
 
   it("asks for a full read when a push is missing or does not fit, and gives up after two in a row", async () => {
@@ -272,6 +281,21 @@ describe("remote v1 push feed", () => {
     await until(() => calls >= 2, { what: "checked again" });
     await settle();
     expect(t.sent).toEqual([]);
+  });
+
+  it("sends nothing for a following dropped or replaced while it was being read", async () => {
+    const sent: HostMessage[] = [];
+    const slow = gate();
+    let reads = 0;
+    const made = new PushFeed({ call: async () => { reads++; await slow.wait; return { ok: true as const, result: { botId: "B1", lines: [{ id: "a", text: "two" }] } }; } },
+      { device: () => "d1", send: (_peer, message) => { sent.push(message); return true; }, waiting: () => false }, FAST);
+    closers.push(() => made.stop());
+    made.adopt("p", "chat", 1, { botId: "B1" }, { botId: "B1", lines: held });
+    await until(() => reads === 1, { what: "being read" });
+    made.unfollow("p", "chat");
+    slow.open();
+    await settle();
+    expect(sent).toEqual([]);
   });
 
   it("says to read again when a push is too large to send, and forgets a dropped connection", async () => {
