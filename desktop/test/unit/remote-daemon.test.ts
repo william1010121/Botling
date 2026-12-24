@@ -746,7 +746,8 @@ describe("remote v1 on a real botlingd", () => {
     await until(() => relay.relay.allows(roomOfKey(config.roomKey), secret), { what: "the pairing code in the relay's allow list" });
     const pairing = await pair(url, { v: 1, relayRoom: roomOfKey(config.roomKey), hostId: config.hostId, hostName: config.hostName, secret }, "phone");
     const changed: Array<string[] | null> = [];
-    const conn = new HostConnection(pairing, { url, onChanged: (bots) => changed.push(bots) });
+    let lastChangedAt = 0;
+    const conn = new HostConnection(pairing, { url, onChanged: (bots) => { changed.push(bots); lastChangedAt = Date.now(); } });
     closers.push(() => conn.stop());
     conn.start();
     await until(() => conn.connState === "live", { timeout: 10_000, what: "device live" });
@@ -759,6 +760,9 @@ describe("remote v1 on a real botlingd", () => {
     await observer.sub(observer.srv);
     await observer.sub(`bot:${MAIN}`);
     await until(() => observer.logIdOf(observer.srv) && observer.logIdOf(`bot:${MAIN}`), { what: "the streams" });
+    // The first read's own subscription notice reads too: waited out, so the read below is the message's.
+    await until(() => changed.some((bots) => bots?.includes(MAIN)), { timeout: 10_000, what: "the first read's subscription notice" });
+    await until(() => Date.now() - lastChangedAt >= 1_000, { timeout: 15_000, what: "no notice for a second" });
     net.deaf = true;
     const asked = net.asked;
     observer.cmd({ origin: "observer", originEpoch: observer.originEpoch, target: `bot:${MAIN}`, n: 1 }, { type: "chat.send", botId: MAIN, text: "/say while the agent asks" }, observer.logIdOf(`bot:${MAIN}`)!);
