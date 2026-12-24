@@ -2590,6 +2590,26 @@ describe("remote v1 page: the phone's screens", () => {
     expect(host().ops("chat.answer").map((item) => item.args.picks)).toEqual([[0, { other: "XXL" }]]);
   });
 
+  it("draws a card an older agent sent as one question again as the group, with no reload", async () => {
+    const options = [{ label: "Red", detail: null, recommended: false }, { label: "Blue", detail: null, recommended: false }];
+    const old = { id: "g1", role: "bot", text: "Two", time: "", state: "done", cut: false, answerable: true, choices: options, chosen: null };
+    let lines: RemoteChat["lines"] = [old];
+    const { root, host } = await opened(2, [], () => null, { auto: () => (op) => op === "chat.read" ? { ok: true, result: { ...chat, lines } } : op === "bots.list" ? defaultAuto(op) : null });
+    // A tap made on the old card is kept: it was the first question's.
+    root.querySelectorAll<HTMLButtonElement>(".lines .choice")[1]!.click();
+    const { choices: _choices, chosen: _chosen, ...rest } = old;
+    lines = [{ ...rest, questions: [{ question: "Colour?", options }, { question: "Size?", options }], picked: null }];
+    host().options.onChanged!(null);
+    await later(20);
+    expect(root.querySelectorAll(".lines .question")).toHaveLength(2);
+    expect(send(root).disabled).toBe(true);
+    root.querySelectorAll(".lines .question")[1]!.querySelector<HTMLButtonElement>(".choice")!.click();
+    send(root).click();
+    await flush();
+    expect(host().ops("chat.answer").map((item) => item.args.picks)).toEqual([[1, 0]]);
+    expect(host().ops("chat.choose")).toHaveLength(0);
+  });
+
   it("counts the current open questions on the head's pill and steps through exactly those", async () => {
     const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
     const question = (id: string, minutes: number) => ({ ...chat.lines[0]!, id, time: at(minutes) });
