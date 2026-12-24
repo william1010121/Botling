@@ -1,3 +1,4 @@
+import { RESEARCH_TICKETS_VIEW } from "../../contract/research-tickets";
 import { htmlDataPath, htmlDraftDataPath, htmlRenderAnswer, readHtmlRender } from "../app-tools/html-render-store";
 // M7-S67: `CoreCommands` cut out of `Core` (core/server.ts). The command switch: `handle` (one case per contract command), `snapshot`, the
 // settings view and `changeSetting`, and the two fields they own (`shownChat`, `snapshotHeld`). What it borrows from `Core` is the narrow
@@ -5,6 +6,7 @@ import { htmlDataPath, htmlDraftDataPath, htmlRenderAnswer, readHtmlRender } fro
 import { slowPerf } from "../perf-slow";
 import { ChatSearch } from "../chat-search";
 import type { ChatRecord } from "../store/records";
+import { ticketsOf } from "../bot/tickets";
 import type { Core } from "../server";
 import { isAbsolute, join } from "node:path";
 import { rmSync, statSync } from "node:fs";
@@ -239,6 +241,8 @@ export class CoreCommands {
         // A file attached in this chat (yours, a relayed report's, a reply's): the app copied it into
         // the bot's folder and the chat shows it, so your click on it opens it (a component's does not).
         if(cmd.source==="user"&&!cmd.messageId&&!cmd.pinId&&lines.some(line=>line.attachments?.some(file=>typeof file?.url==="string"&&same(file.url))))linked=true;
+        // A ticket's report, opened from the ticket-mode pane: your own press only.
+        if(cmd.source==="user"&&!cmd.messageId&&!cmd.pinId&&ticketsOf(this.host.bot(cmd.botId)).isReport(cmd.url)){result=true;linked=true;}
         return {result,linked};
       }
       case "results.list": return { results: this.host.bot(cmd.botId).results().slice(0, 200) };
@@ -263,6 +267,12 @@ export class CoreCommands {
       case "skills.apply": return this.host.skills.readView(this.host.skills.apply(cmd.mode, cmd.seen));
       case "externalMcp.view": this.host.checkBot(cmd.botId); return this.externalMcp.view(cmd.botId);
       case "externalMcp.setBot": this.host.checkBot(cmd.botId); return this.externalMcp.setBot(cmd.botId, cmd.name, cmd.source, cmd.on, cmd.configHash);
+      case "tickets.pane": {
+        const bot = this.host.bot(cmd.botId), done = await ticketsOf(bot).pane(cmd);
+        // The pane's arrow: the project's 研究工單 tab, which reads the ticket to show from what `pane` left.
+        if (cmd.do === "open") this.host.event({ type: "plugins.openTab", plugin: "botling.tickets", view: RESEARCH_TICKETS_VIEW, botId: bot.profile.parent ?? cmd.botId });
+        return done;
+      }
       case "bot.configure": {
         const { type: _type, botId, ...change } = cmd;
         const bot = this.host.bot(botId);

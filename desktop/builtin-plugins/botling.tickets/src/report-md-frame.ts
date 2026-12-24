@@ -15,7 +15,7 @@ import chatPage from "../../../../Web/src/chat/01-page-and-messages.css";
 import chatCards from "../../../../Web/src/chat/06-markdown-cards.css";
 import tokens from "tickets-theme";
 import { CARD_NAME, reportRules } from "../../../plugin-sdk/tickets/report-md";
-import { type ReportMarks, cleanDocument, markStyle, reportHead } from "./report-frame";
+import { type ReportMarks, cleanDocument, markStyle, reportDocument, reportHead } from "./report-frame";
 import { declarationOf, frameTokens, pickRules, scopeCardCss } from "./report-css";
 
 const escape = (text: string) => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
@@ -105,6 +105,14 @@ export function reportMdCss() {
     + ".report-details > :last-child{margin-bottom:10px}";
   return pageCss;
 }
+
+/** What report.html sits on in a view of its own (report-page.ts), as it does on the tab's panel; its own styles win. */
+export const reportBackdropCss = () => frameTokens(tokens) + ":root{color-scheme:dark}@media (prefers-color-scheme: light){:root{color-scheme:light}}"
+  + "html{background:var(--bubble);color:var(--text)}";
+
+/** report.html's document on that backdrop: first in the head, so the report's own styles win. */
+export const htmlReportDocument = (html: string, marks: ReportMarks = []) =>
+  reportDocument(html, marks).replace("<head>", `<head><style>${reportBackdropCss()}</style>`);
 
 /** Inside each card's shadow root: the chat card's defaults (scoped like the card's own CSS), then the card's. */
 const CARD_BASE = scopeCardCss(HTML_RENDER_BASE_STYLE) + "\n.card-html{display:block}";
@@ -208,7 +216,7 @@ export type LoadedReport = { key: string; source: string; srcdoc: (marks: Report
 export async function loadReport(call: (method: string, input: object) => Promise<unknown>, id: string, cache: CardCache): Promise<LoadedReport | null> {
   const reply = await call("report", { id });
   if (reply === null || reply === undefined) return null;
-  if (typeof reply === "string") return { key: "html\0" + reply, source: reply, srcdoc: () => undefined };
+  if (typeof reply === "string") return { key: "html\0" + reply, source: reply, srcdoc: marks => htmlReportDocument(reply, marks) };
   if (!isReportMd(reply)) throw new Error("Unknown report.");
   const text = fromBase64(reply.md);
   // The host names valid cards only (store.ts `reportCards`), and its `reportCard` checks the name again.

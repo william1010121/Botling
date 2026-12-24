@@ -112,6 +112,16 @@ export class LiveSources {
     });
   }
 
+  /** One read now of a source nothing watches (the app's slow look at a registered run), then let go again. */
+  async readNow(botId: string, source: string): Promise<LiveReading> {
+    const view = `once\n${source}`;
+    this.watch("app", view, botId, [source]);
+    await this.polls.get(`${botId}\n${source}`)?.reading$;
+    const [reading] = this.watch("app", view, botId, [source]);
+    this.unwatch("app", view);
+    return reading!;
+  }
+
   /** `view` of `owner` is hidden: every source it watched is let go now (a poll nobody else watches stops). */
   unwatch(owner: string, view: string): void {
     const lease = `${owner}\n${view}`;

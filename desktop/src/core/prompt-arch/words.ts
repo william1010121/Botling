@@ -101,22 +101,21 @@ export const GRAPHIC_REPORT_RULE = [
 ].join(" ");
 
 /**
- * Ticket mode's note on each turn (user decision 2026-12-24): the bot files its reply in the reply itself, so filing costs
- * no extra model turn. Few rules; reorganising is the app_tickets tool's.
+ * Ticket mode's note on each turn (user decision 2026-12-24): a matter is shown running by the app, and filed as one
+ * ticket when it is over, in the reply itself, so filing costs no extra model turn. Few rules; the rest is app_tickets'.
  */
-export function ticketNote(rows: readonly string[], picked: string | null, latest: string | null): string {
-  const belongs = picked === "new" ? "The user marked this message as a new ticket."
-    : picked ? `The user's composer says this message belongs to ${picked}.`
-      : latest ? `The composer expects this message to continue ${latest}; file it where it really belongs.` : "";
+export function ticketNote(rows: readonly string[], picked: string | null, running: readonly string[]): string {
+  const belongs = picked === "new" ? "The user marked this message as a new ticket: file this reply."
+    : picked ? `The user's composer says this message belongs to ${picked}: file this reply there.` : "";
   return [
-    "For this reply only: the user turned on ticket mode, so they can see what they are working on.",
-    "Answer as you usually would, then file the reply: make its very last line, which the user does not see,",
-    '<ticket id="T-07" state="open" conclusion="one sentence" open="what is unsolved | another"/>',
-    'A new matter is id="new" with title="a short title", and parent="T-07" when it grew out of that one; otherwise title= renames.',
-    "state is open (being worked on), waiting (on the user) or done (concluded). open= replaces the ticket's unsolved list: leave it out to keep it, open=\"\" when nothing is.",
-    "Work you hand to workers stays on its ticket: file the reply that brings their result under it.",
-    "To rename, renumber, merge, split or move tickets, use app_tickets when you have it.",
+    "For this reply only: the user turned on ticket mode. Tickets keep the conclusions of finished matters (a matter is one request of the user's); what is still running they watch in a pane the app draws from your workers and registered runs.",
+    "When a whole matter is over, file its one conclusion: make the reply's very last line, which the user does not see,",
+    '<ticket id="T-07" state="done" conclusion="one sentence"/>',
+    'with the ticket it belongs with, or id="new" title="a short title" when none fits. Do not file while it still runs, nor an ordinary question and answer unless the user asks to keep it.',
+    'state may also be open or waiting (on the user); open="what is unsolved | another" replaces the unsolved list (open="" when nothing is), parent="T-07" puts a new ticket under one, title= renames.',
+    "Give the workers of one matter the same app_handoff group. When you have app_tickets: register a long run as you start it (run), record what the user wants done after what is running (next) instead of waiting for it, and use it to reorganise tickets.",
     ...(belongs ? [belongs] : []),
+    ...(running.length ? ["Running now:", ...running] : []),
     ...(rows.length ? ["Tickets now:", ...rows] : ["There are no tickets yet."]),
   ].join("\n");
 }

@@ -321,6 +321,7 @@ export class AgyAcpHead implements HeadAdapter {
     // A report turn never passes the bot's Delivery.compose: graphic mode's per-turn rule comes from here, read now.
     const rule = request.taskId && !this.config.worker ? this.config.graphicRule?.() ?? null : null;
     const graphic = rule !== null;
+    const due = request.taskId && !this.config.worker ? this.config.dueNote?.() ?? null : null;
     if (request.taskId) {
       const claimed = new Map(reports.map(report => [report.id, report.run]));
       this.queue = this.queue.filter(q => !q.taskId || claimed.get(q.taskId) !== q.taskRun);
@@ -337,7 +338,7 @@ export class AgyAcpHead implements HeadAdapter {
     };
     try {
       const text = reports.length ? reports.map(report => reportTag(report, "checkpoint")).join("\n\n") : request.text;
-      let sent = [atWork, rule ?? "", text].filter(Boolean).join("\n\n");
+      let sent = [atWork, rule ?? "", due ?? "", text].filter(Boolean).join("\n\n");
       let chart = request.chart;
       let completed = await submit(sent, request.uuid, request.images, chart);
       // Cancelled for words no tool result carried: the same turn again, the words added (a turn that ended on its

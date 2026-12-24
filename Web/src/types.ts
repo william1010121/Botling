@@ -354,13 +354,24 @@ export interface SubagentWaitingOn { kind: "command" | "monitor" | "agent" | "pr
 /** A ticket in ticket mode (tickets.ts); `replies`: this chat's replies filed on it, oldest first. */
 export interface TicketItemView {
   id: string; title: string; state: "open" | "waiting" | "done"; conclusion: string | null; parent: string | null; replies: string[];
-  parts: { id: string; title: string; conclusion: string | null; replies: string[] }[];
+  parts: { id: string; title: string; conclusion: string | null; replies: string[]; report?: string | null }[];
   open: string[];
+  /** The attached report as a file URL. */
+  report?: string | null;
+  /** This bot's replies whose filing can be taken back; `made`: it made this ticket. */
+  filed?: { reply: string; made: boolean }[];
+  fresh?: true;
 }
+/** One row of 在跑; numbers only when a source gave them. */
+export interface RunningRowView {
+  id: string; kind: "worker" | "run" | "next"; state: "running" | "done" | "failed" | "stopped" | "stalled" | "waiting" | "unreadable" | "approve" | "undone";
+  name: string; startedAt?: number; current?: number | null; total?: number | null; percent?: number | null; host?: string; note?: string;
+}
+export interface RunningMatterView { matter: string; title: string; rows: RunningRowView[] }
 
 export interface ChatState {
   ticketMode?: boolean;
-  tickets?: { items: TicketItemView[]; target: string | null; picked: boolean };
+  tickets?: { items: TicketItemView[]; target: string | null; picked: boolean; running?: RunningMatterView[] };
   graphicMode?: boolean;
   /** Why graphic mode cannot be turned on now (it can still be turned off unless read-only). */
   graphicModeBlocked?: "readOnly" | "unsupported";
@@ -519,6 +530,8 @@ export type Action =
   | { type: "componentCommand"; sourceChat?: SourceChat; previewRequest?: string; messageID: string; index: number; command: string; folder: string; detail?: string; force?: boolean; live?: boolean }
   | { type: "componentDetail"; requestID: number; name: string; folder: string; values: Record<string, string | number>; card?: string; command?: string }
   | { type: "componentSave"; messageID: string; index: number; data: string }
+  /** Ticket mode's pane: it is showing 在跑 (watch), or the user pressed one of its buttons. */
+  | { type: "ticketPane"; do: "watch" | "dismiss" | "unfile" | "split" | "allow" | "open"; reply?: string; row?: string; host?: string }
   | { type: "pluginError"; name: string; message: string }
   | { type: "pluginNotice"; name: string; text: string }
   | { type: "pluginLoaded"; name: string; version: string }

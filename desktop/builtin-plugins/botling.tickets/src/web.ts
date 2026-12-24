@@ -8,9 +8,11 @@ import { tickProgress } from "./progress";
 import { liveView } from "./live-view";
 import { type ReportView, reportFrame, watchReport } from "./report-frame";
 import { type CardCache, loadReport } from "./report-md-frame";
-import { button, divider, el, gap, heading, icon, ident, separator, stateLabel, stamp, svgIcon } from "./dom";
-import { drawQa, questionDelivery, questionsOf, reportMarks, sectionItems, stageOf, stateItems } from "./qa";
-import { type TicketRow, board, capacityItems, historyItems, topicCounts, tree } from "./views";
+import { button, chatLabel, divider, el, gap, heading, icon, ident, separator, stamp, svgIcon } from "./dom";
+import { askedQuestions, drawQa, questionDelivery, questionsOf, reportMarks, sectionItems, stageOf, stateItems } from "./qa";
+import type { PageInfo, PagePart } from "../../../plugin-sdk/tickets/page";
+import { type Item, type ReplyRef, type Viewing, chatJump, filedText, hasPath, ownRow, partDetail, pathRow, pickView, reportItems, summary, underWay, writingLine } from "./page";
+import { type TicketRow, board, capacityItems, groupOf, historyItems, stateList, titleOf, topicCounts, tree } from "./views";
 import css from "./style.css";
 import tokens from "tickets-theme";
 
@@ -18,6 +20,8 @@ type Ccb = {
   context?: { botId?: string };
   panels: { register(id: string, mount: (root: HTMLElement) => () => void): void };
   host: { call(method: string, input: object): Promise<unknown> };
+  /** Botling's own commands (panel-page.ts): here botling.openChat(botId, messageId). */
+  commands?: { execute(id: string, ...args: string[]): void };
   /** The frame's per-device shell storage (panel-page.ts `ccb.storage`, shell/storage.ts), this plugin's namespace only. */
   storage?: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<unknown> };
   /** What the plugin's program part pushes (`ui.emit`; panel-page.ts `ccb.on`). */
@@ -41,7 +45,7 @@ function readDraft(value: unknown): Draft | null {
   return { text: raw.text.slice(0, TEXT_LIMIT), type: raw.type!, fork: raw.fork ?? null, ...(typeof raw.request?.requestId === "string" ? { request: raw.request } : {}) };
 }
 
-const asRow = (ticket: Ticket, queued = false): TicketRow => ({ ...ticket, state: ticketState(ticket), queued });
+const asRow = (ticket: Ticket & { page?: PageInfo; focus?: boolean }, queued = false): TicketRow => ({ ...ticket, state: ticketState(ticket), queued });
 
 export function activate(ccb: Ccb) {
   ccb.panels.register(VIEW, root => {
@@ -49,12 +53,18 @@ export function activate(ccb: Ccb) {
     const call = (method: string, params: object = {}) => ccb.host.call(method, { botId, ...params });
     let capacity: TicketWorkerCapacity | null = null;
     let tickets: TicketRow[] = [], selected: string | null = null, topic: string | null = null;
-    let narrow = innerWidth <= 840, focus = false, listing = true, collapsed = false, reading = false, showSolved = false;
+    let narrow = innerWidth <= 840, focus = false, listing = true, collapsed = false, reading = false, showSolved = true;
+    // The list by state (as the chat pane) or the question tree by topic; 有結論 shown in the board is its own choice.
+    let byTopic = false, boardSolved = false;
+    // What the report area shows instead of the attached report, the full report being chosen, and rows opened.
+    let merging = false, wanted: string | null = null, viewing: Viewing | null = null, picking = false, adding: string[] = [], toJump = "";
+    const unticked = new Set<string>(), pathToggled = new Set<string>(), partTickets = new Map<string, Ticket | null>();
     let loaded = false, busy = false, disposed = false, refreshing = false, refreshAgain = false;
-    let reportTicket: string | null = null, reportSource: string | null | undefined, reportMarked = "";
+    let reportTicket: string | null = null, reportFrom = "", reportSource: string | null | undefined, reportMarked = "";
     // What the drawn report was read from (report.html's text, or report.md with its card hashes); the cards read so far.
     let reportKey: string | null | undefined;
-    const cards: CardCache = new Map();
+    // Card files by the report they belong to (`from`): two reports may both have a `progress.html`.
+    const cards = new Map<string, CardCache>();
     // Questions folded or unfolded against the default, answers shown in full, and open 「更早的 N 題」 (this mount only).
     const toggled = new Set<string>(), full = new Set<string>(), older = new Set<string>();
     const drafts = new Map<string | null, Draft>();
@@ -63,7 +73,8 @@ export function activate(ccb: Ccb) {
     const seen = new Map<string, number>();
     const progressFolds = progressMemory(ccb.storage, botId, () => { if (!disposed && loaded) draw(); }, () => tickets.map(row => row.id));
     const current = () => tickets.find(ticket => ticket.id === selected);
-    const visible = () => showSolved ? tickets : tickets.filter(ticket => ticket.state !== "已解");
+    const visible = () => focus ? tickets.filter(ticket => boardSolved || ticket.state !== "已解")
+      : showSolved ? tickets : tickets.filter(ticket => groupOf(ticket) !== "done");
     // What was typed and not sent, also before this mount (memory.ts): the app removes the panel on every tab switch.
     const unsent = draftMemory(ccb.storage, botId, drafts, readDraft, () => {
       if (disposed) return;
@@ -92,7 +103,7 @@ export function activate(ccb: Ccb) {
     let navigated = false, saved: Place | null = null;
     // A stored scroll offset still to reach (restoreScroll), and the shown report frame's sizing and jumps.
     let restoring: number | null = null, view: ReportView | null = null;
-    const place = placeMemory(ccb.storage, botId, () => ({ id: selected, focus, reading, top: Math.round(scroll.top), quote: Math.round(scroll.quote) }));
+    const place = placeMemory(ccb.storage, botId, () => ({ id: selected, focus, reading, top: Math.round(scroll.top), quote: Math.round(scroll.quote), ...(byTopic ? { byTopic: true as const } : {}) }));
     const placeRead = place.read.then(stored => {
       saved = stored;
       if (disposed || !loaded) return;
@@ -111,9 +122,11 @@ export function activate(ccb: Ccb) {
     empty.append(loading);
     // One ticket is one report: the questions (Q1 is the ticket's text) with their one-line answers, then the report.
     const messages = el("div"), boardBox = el("section", "board"), qa = el("div", "qa"), rows = el("div", "qa-rows");
-    const note = el("div", "bot-column"), progress = el("div", "note-by report-head"), report = el("div");
+    const note = el("div", "bot-column"), progress = el("div", "note-by report-head"), report = el("div"), making = el("div", "making");
+    // Above the questions: the conclusion and how the ticket got there; below them: the merged tickets.
+    const top = el("div", "page-top"), parts = el("div", "path");
     messages.id = "messages";
-    note.append(progress, report);
+    note.append(progress, making, report);
     boardBox.append(qa, note);
     messages.append(boardBox);
 
@@ -136,7 +149,7 @@ export function activate(ccb: Ccb) {
     branch.prepend(svgIcon("fork", 14));
     acts.append(again, branch);
     ask.append(acts, forkTag);
-    qa.append(rows, ask);
+    qa.append(top, rows, parts);
     // The live slots, the --watch readings and the worker's own card of the shown ticket (live-view.ts).
     const lives = liveView({
       botId, qa, call, on: ccb.on?.bind(ccb), requestApproval: ccb.requestApproval?.bind(ccb),
@@ -144,7 +157,7 @@ export function activate(ccb: Ccb) {
       watched: () => { const ticket = current(); return ticket?.watch?.length ? [ticket.id] : []; },
     });
     form.append(input, tools);
-    composer.append(form);
+    composer.append(form, ask);
     main.append(header, lanes, empty, messages, composer);
     shell.append(rail, main);
     const menu = menus(shell);
@@ -154,6 +167,11 @@ export function activate(ccb: Ccb) {
       if (loaded) navigated = true;
       menu.close();
       selected = id;
+      viewing = null;
+      picking = false;
+      adding = [];
+      unticked.clear();
+      toJump = "";
       listing = asList;
       reading = false;
       input.value = draft().text;
@@ -167,6 +185,7 @@ export function activate(ccb: Ccb) {
       const at = saved; saved = null;
       if (!at) return false;
       focus = at.focus;
+      byTopic = !!at.byTopic;
       if (at.id === null || !tickets.some(ticket => ticket.id === at.id)) choose(narrow || focus ? null : visible()[0]?.id ?? null, true);
       else { choose(at.id); reveal(); reading = at.reading; scroll.top = at.top; }
       return true;
@@ -182,7 +201,10 @@ export function activate(ccb: Ccb) {
     function reveal() {
       const ticket = current();
       if (!ticket) return;
-      if (ticket.state === "已解") showSolved = true;
+      if (ticket.state === "已解" && focus) boardSolved = true;
+      else if (ticket.state === "已解") showSolved = true;
+      if (groupOf(ticket) === "done") showSolved = true;
+      folds.delete("state:" + groupOf(ticket));
       if (topic !== ticket.topic) topic = null;
       folds.delete("topic:" + ticket.topic);
       let parent = ticket.parentId;
@@ -230,6 +252,9 @@ export function activate(ccb: Ccb) {
       send.disabled = again.disabled = branch.disabled = busy || !input.value.trim();
     }
 
+    /** A reply's line in chat. */
+    const jumpChat = (to: ReplyRef) => ccb.commands?.execute("botling.openChat", to.bot, to.reply);
+
     function forkWords(ticket: Ticket, origin: Origin) {
       if ("q" in origin) return { label: "Q" + origin.q, text: questionsOf(ticket)[origin.q - 1]?.text ?? "" };
       return { label: sectionLabel(origin.section), text: ticket.sections.find(row => row.id === origin.section)?.title ?? "" };
@@ -249,6 +274,8 @@ export function activate(ccb: Ccb) {
       // Moving the box drops its focus, so it moves only when the page changes between a ticket and a new one.
       const home = ticket ? ask : form;
       if (input.parentElement !== home) home.prepend(input);
+      ask.hidden = !ticket;
+      form.hidden = !!ticket;
       tools.replaceChildren();
       if (ticket) {
         const origin = data.fork, words = origin && forkWords(ticket, origin);
@@ -283,8 +310,9 @@ export function activate(ccb: Ccb) {
     }
 
     function toggleSolved() {
-      showSolved = !showSolved;
-      if (!showSolved && current()?.state === "已解") choose(visible()[0]?.id ?? null, listing);
+      if (focus) boardSolved = !boardSolved;
+      else showSolved = !showSolved;
+      if (current() && !visible().includes(current()!)) choose(visible()[0]?.id ?? null, listing);
       draw();
       void refresh();
     }
@@ -293,24 +321,28 @@ export function activate(ccb: Ccb) {
       topic = name;
       if (topic) {
         folds.delete("topic:" + topic);
+        for (const state of ["open", "waiting", "done"]) folds.delete("state:" + state);
         if (!narrow && current()?.topic !== topic) return open(visible().find(row => row.topic === name)!.id);
       }
       draw();
     }
 
     function drawControls(target: HTMLElement, rows: TicketRow[]) {
-      function view(board: boolean) {
+      function view(board: boolean, topics: boolean) {
         focus = board;
+        byTopic = topics;
         topic = null;
-        choose(board || narrow ? null : rows[0]?.id ?? null, true);
+        choose(board || narrow ? null : visible()[0]?.id ?? null, true);
         draw();
         void refresh();
       }
-      const switcher = picker("view", "切換檢視", focus ? "未解聚焦" : "問題樹", () => [
-        option("問題樹", !focus, () => view(false)), option("未解聚焦", focus, () => view(true)),
+      const name = focus ? "未解聚焦" : byTopic ? "問題樹" : "依狀態";
+      const switcher = picker("view", "切換檢視", name, () => [
+        option("依狀態", !focus && !byTopic, () => view(false, false)), option("問題樹", !focus && byTopic, () => view(false, true)),
+        option("未解聚焦", focus, () => view(true, byTopic)),
       ]);
-      switcher.prepend(svgIcon(focus ? "grid" : "workflow", 16));
-      const count = tickets.filter(row => row.state !== "已解").length;
+      switcher.prepend(svgIcon(focus ? "grid" : byTopic ? "workflow" : "queue", 16));
+      const count = tickets.filter(row => groupOf(row) !== "done").length;
       target.replaceChildren(switcher, el("span", "amount", count + " 未解"), gap());
       if (!focus) {
         const control = icon("sliders", "依主題篩選");
@@ -320,9 +352,10 @@ export function activate(ccb: Ccb) {
           ...Array.from(topicCounts(rows), ([name, n]) => option(name + "　" + n, name === topic, () => setFilter(name))),
         ]));
       }
-      const solved = icon(showSolved ? "eyeSlash" : "checkCircle", showSolved ? "隱藏已解工單" : "顯示已解工單", toggleSolved);
-      solved.setAttribute("aria-pressed", String(showSolved));
-      solved.classList.toggle("on", showSolved);
+      const shown = focus ? boardSolved : showSolved, what = focus ? "已解" : "有結論";
+      const solved = icon(shown ? "eyeSlash" : "checkCircle", (shown ? "隱藏" : "顯示") + what + "工單", toggleSolved);
+      solved.setAttribute("aria-pressed", String(shown));
+      solved.classList.toggle("on", shown && focus);
       target.append(solved, icon("plus", "開新工單", create));
     }
 
@@ -379,11 +412,38 @@ export function activate(ccb: Ccb) {
       return [heading("變更 " + ticket.id + " 的標題"), editor, el("p", "caption", "原本的問題：" + (ticket.text.length > 200 ? ticket.text.slice(0, 200) + "…" : ticket.text))];
     }
 
+    /** ⋯: the type, the topic, and (a list of its own) taking another ticket into this one. */
+    function moreItems(ticket: TicketRow, pickMerge: () => void) {
+      if (!merging) {
+        const merge = button("把另一張工單併進來", pickMerge, "topic-choice merge-in");
+        return [heading("類型 · " + ticket.type), ...topicEditor(ticket), divider(), merge];
+      }
+      return [heading("併進 " + ticket.id), ...tickets.filter(row => row.id !== ticket.id && row.parentId !== ticket.id).map(row => {
+        const item = button("", () => { menu.close(); void mergeIn(ticket.id, row.id); }, "topic-choice merge-in");
+        item.append(ident(row), el("span", "clip", titleOf(row)));
+        item.title = row.id + " 併進 " + ticket.id + "：它的問題、回答和報告收在 " + ticket.id + " 底下，清單上不再單獨列出";
+        return item;
+      })];
+    }
+
+    /** The ⋯ button: it always opens on the type and topic; the merge list reopens it. */
+    function moreButton(ticket: TicketRow) {
+      const node: HTMLButtonElement = menu.attach(icon("more", "類型、主題與合併"), "edit", "類型、主題與合併", () => moreItems(ticket, () => {
+        menu.close();
+        merging = true;
+        show.call(node, new MouseEvent("click") as PointerEvent);
+      }));
+      const show = node.onclick!, keys = node.onkeydown!;
+      node.onclick = event => { merging = false; show.call(node, event); };
+      node.onkeydown = event => { merging = false; keys.call(node, event); };
+      return node;
+    }
+
     function drawHeader(ticket?: TicketRow) {
       header.replaceChildren();
       if (tickets.length) {
         if (narrow || focus) header.append(icon("chevronLeft", "返回工單列表", () => { choose(null, true); draw(); }));
-        else header.append(icon("sidebarLeft", collapsed || reading ? "展開問題樹" : "收合問題樹", () => {
+        else header.append(icon("sidebarLeft", collapsed || reading ? "展開工單列表" : "收合工單列表", () => {
           fold(!collapsed && !reading);
           reading = false;
           draw();
@@ -392,11 +452,11 @@ export function activate(ccb: Ccb) {
       if (!ticket) header.append(el("strong", "", "研究工單"));
       else {
         const meta = el("div", "meta");
-        meta.append(el("span", "label hide-small", "工單"), ident(ticket));
+        meta.append(ident(ticket));
         const name = button("", null, "topic title-edit");
-        name.append(el("span", "clip", shownTitle(ticket)), svgIcon("pencil"));
+        name.append(el("span", "clip", titleOf(ticket)), svgIcon("pencil"));
         meta.append(menu.attach(name, "rename", "變更標題", () => titleEditor(ticket)));
-        name.title = "變更標題 · " + shownTitle(ticket) + (ticket.title ? "\n原本的問題：" + ticket.text : "");
+        name.title = "變更標題 · " + titleOf(ticket) + (ticket.title ? "\n原本的問題：" + ticket.text : "");
         const parent = ticket.parentId, origin = ticket.origin;
         if (parent) {
           const where = !origin ? "" : "q" in origin ? "Q" + origin.q : sectionLabel(origin.section);
@@ -406,34 +466,54 @@ export function activate(ccb: Ccb) {
           link.title = (where ? "從 " + parent + " 的 " + where + " 分出來" : parent + " 的子工單") + " · 回到母工單";
           meta.append(link);
         }
-        const type = el("span", "line type"), pair = el("span", "line topic-pair");
-        type.append(el("span", "label", "類型"), ticket.type);
-        const edit = button("", null, "topic");
-        edit.append(el("span", "clip", ticket.topic), svgIcon("pencil"));
-        pair.append(el("span", "label", "主題"), menu.attach(edit, "edit", "變更主題", () => topicEditor(ticket)));
-        edit.title = "變更主題 · " + ticket.topic;
-        meta.append(separator(), type, separator(), pair);
         header.append(meta, gap());
-        // The state is derived; its menu explains the rules and marks the ticket 已解 or opens it again.
+        // The state is derived, as in the chat pane; its menu explains the research rules and marks 已解 or reopens.
         const pick = button("", null, "statepick");
-        pick.append(stateLabel(ticket.state, ticket.queued), svgIcon("chevronDown", 11));
+        pick.append(chatLabel(groupOf(ticket), ticket.queued), svgIcon("chevronDown", 11));
         header.append(menu.attach(pick, "state", "狀態會自動判斷；點開可標為已解或重新開啟",
-          () => stateItems(ticket, () => void solve(ticket.id), () => void reopen(ticket.id))));
-        if (ticket.state === "待審視") {
+          () => stateItems(ticket, () => void solve(ticket.id), () => void reopen(ticket.id), ticket.page?.made)));
+        if (groupOf(ticket) === "waiting") {
           const quick = icon("checkCircle", "標為已解", () => void solve(ticket.id));
           quick.classList.add("solve");
           header.append(quick);
         } else if (ticket.state === "已解") header.append(icon("uturn", "重新開啟", () => void reopen(ticket.id)));
+        if (ticket.page?.reply) header.append(chatJump(ticket.page.reply, jumpChat));
+        header.append(moreButton(ticket));
         header.append(separator());
         return;
       }
       header.append(gap());
     }
 
+    /** A cited section: in the drawn report, or (a merged ticket keeps its own behind its row) once that one is shown. */
     function jump(section: string) {
       restoring = null;
-      view?.jump(section);
+      const ticket = current();
+      if (report.querySelector("iframe") && (!viewing || (ticket && viewing.from === ownReport(ticket)?.from))) return view?.jump(section);
+      toJump = section;
+      if (ticket?.page) show(ownReport(ticket) ?? { from: "", label: "報告" });
     }
+
+    function show(next: Viewing | null) {
+      viewing = next;
+      picking = false;
+      draw();
+      report.scrollIntoView?.({ block: "nearest" });
+      void refresh();
+    }
+
+    /** The ticket's own report: the attached one, or, once that is a full report, the last one kept from before. */
+    function ownReport(ticket: TicketRow): Viewing | null {
+      const label = (ticket.page?.own.title ?? "原本") + "的報告";
+      if (!ticket.page?.full) return ticket.reportPath ? { from: "", label } : null;
+      const kept = ticket.page.versions.find(version => !version.full);
+      return kept ? { from: "version:" + kept.name, label } : null;
+    }
+
+    /** The attached report stays behind the rows while merged tickets have no report of them all together. */
+    const apart = (ticket: TicketRow) => !!ticket.page && hasPath(ticket.page) && !ticket.page.full;
+    /** What the report area draws: `from` as the host takes it, or null for no report. */
+    const shownFrom = (ticket: TicketRow) => picking ? null : viewing ? viewing.from : ticket.reportPath && !apart(ticket) ? "" : null;
 
     /** The report's frame, as tall as its content (report-frame.ts `watchReport`): the page is the one scroll area. */
     function showFrame(frame: HTMLIFrameElement) {
@@ -445,34 +525,56 @@ export function activate(ccb: Ccb) {
       report.replaceChildren(frame);
     }
 
+    const versionItems = (ticket: TicketRow) => [heading("舊版本 · " + ticket.id), ...ticket.page!.versions.map(version => {
+      const when = new Date(version.at).toLocaleString();
+      return option((version.full ? "完整報告 · " : "報告 · ") + when, viewing?.from === "version:" + version.name,
+        () => show({ from: "version:" + version.name, label: "舊版本 · " + when }));
+    })];
+
+    function pick() {
+      picking = true;
+      viewing = null;
+      reading = false;
+      draw();
+    }
+
     function drawReportHead(ticket: TicketRow) {
+      const page = ticket.page, from = shownFrom(ticket);
       const title = el("span", "line report-title");
-      title.append(svgIcon("doc", 14), "報告");
+      title.append(svgIcon("doc", 14), viewing ? viewing.label : page?.full || picking || (page && apart(ticket)) ? "完整報告" : "報告");
       progress.replaceChildren(title);
       const live = ticket.sections.filter(section => section.hash !== null);
-      if (live.length) {
+      if (live.length && from === "") {
         const pick = button("", null, "secpick");
         pick.append(el("span", "sec", "§"), live.length + " 段", svgIcon("chevronDown", 11));
         progress.append(menu.attach(pick, "sections", "報告段落：點一下跳到該段，⑂ 從該段開子工單",
           () => sectionItems(ticket, id => { menu.close(); jump(id); }, fork)));
       }
-      if (ticket.reportPath) {
+      if (from === "") {
         const latest = Math.max(0, ...ticket.sections.flatMap(section => section.log.map(entry => entry.q ?? 0)));
         progress.append(separator(), stamp(ticket.updatedAt, "更新於 "));
         if (latest) progress.append(el("span", "muted", " · Q" + latest));
-      } else progress.append(el("span", "muted", "尚未產生"));
+        if (page?.outdated) progress.append(el("span", "old-note", "比結論舊"));
+      } else if (!ticket.reportPath && !viewing) progress.append(el("span", "muted", "尚未產生"));
       // 報告更新中: a worker wrote a step for a question that is not answered yet.
       const working = questionsOf(ticket).find(question => !question.answer && stageOf(ticket, question) === 2);
-      if (working && ticket.reportPath) {
+      if (working && ticket.reportPath && from === "") {
         const update = el("span", "upd", "報告更新中 · Q" + working.n);
         update.prepend(svgIcon("refresh", 12));
         progress.append(separator(), update);
       }
       progress.append(gap());
+      if (viewing) progress.append(icon("xmark", "關掉這一份，回到現在的報告", () => { reading = false; show(null); }));
+      if (page?.versions.length && !picking) {
+        const older = button("", null, "secpick");
+        older.append("舊版本 " + page.versions.length, svgIcon("chevronDown", 11));
+        progress.append(menu.attach(older, "versions", "舊版本", () => versionItems(ticket)));
+      }
+      if (page && !picking && !underWay(page.writing) && from !== null) progress.append(button("做完整報告", pick, "make"));
       if (ticket.steps.length || ticket.assigned) {
         progress.append(menu.attach(icon("history", "工作紀錄"), "history", "工作紀錄", () => historyItems(ticket)));
       }
-      if (ticket.reportPath) {
+      if (from !== null) {
         progress.append(icon(reading ? "collapse" : "expand", reading ? "回到工單" : "展開閱讀報告", () => {
           reading = !reading;
           draw();
@@ -480,32 +582,140 @@ export function activate(ccb: Ccb) {
       }
     }
 
+    /** Above the report: choosing what goes into a full report, or its progress while it is written. */
+    function drawMaking(ticket: TicketRow) {
+      const page = ticket.page;
+      if (page && picking) {
+        const others = adding.flatMap(id => {
+          const row = tickets.find(each => each.id === id);
+          return row ? [{ id, title: titleOf(row), conclusion: row.page?.conclusion ?? null }] : [];
+        });
+        const items = reportItems(ticket, page, others);
+        const add = button("＋ 加別張工單", null, "link add-ticket");
+        menu.attach(add, "add", "加別張工單進同一份報告", () => tickets.filter(row => row.id !== ticket.id)
+          .map(row => option(row.id + " " + titleOf(row), adding.includes(row.id), () => {
+            adding = adding.includes(row.id) ? adding.filter(id => id !== row.id) : [...adding, row.id];
+            draw();
+          })));
+        making.replaceChildren(...pickView(items, unticked, key => { if (!unticked.delete(key)) unticked.add(key); draw(); }, add,
+          () => void writeReport(ticket, items), () => { picking = false; draw(); }));
+      } else if (page?.writing) making.replaceChildren(writingLine(ticket, page.writing, () => void dismissReport(ticket.id)));
+      else making.replaceChildren();
+    }
+
+    function writeReport(ticket: TicketRow, items: Item[]) {
+      const words = ({ name, text, said = text }: Item) => name + (said ? "（" + said.slice(0, 80) + "）" : "");
+      const include = items.filter(item => !unticked.has(item.key)).map(words);
+      const exclude = items.filter(item => unticked.has(item.key)).map(words);
+      const others = adding;
+      return mutate(async () => {
+        await call("writeReport", { id: ticket.id, requestId: crypto.randomUUID(), others, include, exclude });
+        if (selected === ticket.id) picking = false;
+      }, "無法要求完整報告。");
+    }
+
+    const dismissReport = (id: string) => mutate(() => call("dismissReport", { id }) as Promise<void>);
+    const mergeIn = (id: string, source: string) => mutate(async () => {
+      const { undo } = await call("merge", { id, source }) as { undo: number };
+      partTickets.clear();
+      status.replaceChildren(source + " 已併進 " + id, icon("uturn", "復原這次合併", () => void unmerge(source, undo)));
+    }, "無法合併。");
+    const unmerge = (source: string, undo: number) => mutate(async () => {
+      await call("unmerge", { undo });
+      partTickets.clear();
+      status.textContent = source + " 已分開";
+    }, "併單之後工單又改過，沒辦法復原這次合併。");
+
+    function loadPart(ticket: TicketRow, part: PagePart, index: number) {
+      const key = ticket.id + ":" + index + ":" + part.id;
+      if (partTickets.has(key)) return partTickets.get(key);
+      partTickets.set(key, undefined as unknown as Ticket | null);
+      void call("part", { id: ticket.id, index }).then(found => {
+        partTickets.set(key, found as Ticket | null);
+        if (!disposed) draw();
+      }, () => { partTickets.delete(key); });
+      return undefined;
+    }
+
+    /** The conclusion, what is unresolved and the rows of how the ticket got there. */
+    function drawPath(ticket: TicketRow) {
+      const page = ticket.page;
+      if (!page) {
+        top.replaceChildren();
+        parts.replaceChildren();
+        rows.hidden = false;
+        return;
+      }
+      const opened = (key: string, byDefault: boolean) => pathToggled.has(ticket.id + ":" + key) !== byDefault;
+      const flip = (key: string) => () => {
+        const at = ticket.id + ":" + key;
+        if (!pathToggled.delete(at)) pathToggled.add(at);
+        draw();
+      };
+      const ownOpen = opened("own", !hasPath(page) || askedQuestions(ticket, page.made).some(question => !question.answer));
+      const kept = ownReport(ticket);
+      top.replaceChildren(...summary(ticket, page, words => { input.value = words; setDraft({ ...draft(), text: words }); resizeInput(); input.focus(); }),
+        el("h2", "section-head", "怎麼走到這裡"),
+        ...page.filed.map(filed => {
+          const row = pathRow({ key: "filed:" + filed.reply, name: "之後收進來", text: filedText(filed, page.conclusion), report: null, fresh: true,
+            expanded: false, toggle: () => jumpChat(filed) });
+          row.lastElementChild!.replaceWith(chatJump(filed, jumpChat));
+          return row;
+        }),
+        ownRow(ticket, page, ownOpen, flip("own"), hasPath(page) && kept ? () => show(kept) : null));
+      rows.hidden = !ownOpen;
+      parts.replaceChildren(...page.parts.flatMap((part, index) => {
+        const key = "part:" + index, expanded = opened(key, false);
+        const row = pathRow({ key, name: part.title, text: part.conclusion ?? "", expanded, toggle: flip(key),
+          report: part.report ? () => show({ from: key, label: part.id + " " + part.title }) : null });
+        row.title = part.id + " " + part.title + (part.conclusion ? "\n" + part.conclusion : "");
+        return expanded ? [row, partDetail(part, loadPart(ticket, part, index), jumpChat)] : [row];
+      }));
+    }
+
     function drawDetail(ticket: TicketRow) {
       qa.hidden = reading;
       const children = tickets.filter(row => row.parentId === ticket.id);
       const parent = ticket.parentId ? tickets.find(row => row.id === ticket.parentId) : undefined;
+      drawPath(ticket);
       lives.draw(ticket, parts => drawQa({
         box: rows, report: reportTicket === ticket.id ? reportSource : undefined, toggled, full, older,
         progress: progressFolds, seen, ...parts, redraw: draw, open, jump, fork,
         retry: (id, requestId) => void retry(id, requestId),
+        made: !!ticket.page?.made, none: ticket.page?.reply ? chatJump(ticket.page.reply, jumpChat) : null,
       }, ticket, children, parent));
       drawReportHead(ticket);
-      boardBox.classList.toggle("has-report", !!ticket.reportPath);
-      if (ticket.reportPath) {
-        if (reportTicket !== ticket.id) {
+      drawMaking(ticket);
+      const from = shownFrom(ticket);
+      boardBox.classList.toggle("has-report", from !== null);
+      if (from !== null) {
+        if (reportTicket !== ticket.id || reportFrom !== from) {
           reportTicket = ticket.id;
+          reportFrom = from;
           reportSource = reportKey = undefined;
           reportMarked = "";
           report.className = "frame";
           report.replaceChildren(el("p", "no-report", "正在載入報告…"));
         }
-      } else {
-        const first = questionsOf(ticket)[0]!;
-        const message = questionDelivery(first) || (ticket.queued ? "已排入佇列。開始執行後，這裡會顯示進度。"
-          : ticket.state === "已解" ? "這張工單沒有附上報告。" : "第一題答完後，報告會出現在這裡。");
-        report.className = "no-report";
-        report.replaceChildren(svgIcon("doc"), message);
+        return;
       }
+      reportTicket = null;
+      reportSource = reportKey = undefined;
+      reading = false;
+      view?.stop();
+      if (picking) return report.replaceChildren();
+      const first = askedQuestions(ticket, ticket.page?.made)[0];
+      report.className = "no-report";
+      if (apart(ticket)) {
+        const writing = underWay(ticket.page!.writing);
+        report.replaceChildren(svgIcon("doc"), writing ? "寫好後會顯示在這裡。" : "還沒有合起來的報告",
+          ...(writing ? [] : [button("做完整報告", pick, "make go")]));
+        return;
+      }
+      const message = (first && questionDelivery(first)) || (ticket.queued ? "已排入佇列。開始執行後，這裡會顯示進度。"
+        : ticket.state === "已解" ? "這張工單沒有附上報告。" : first ? "第一題答完後，報告會出現在這裡。" : "還沒有報告。");
+      report.replaceChildren(svgIcon("doc"), message,
+        ...(ticket.page && !first && !underWay(ticket.page.writing) ? [button("做完整報告", pick, "make go")] : []));
     }
 
     function draw() {
@@ -517,7 +727,7 @@ export function activate(ccb: Ccb) {
       }
       const rows = visible(), ticket = current();
       if (!rows.some(row => row.topic === topic)) topic = null;
-      if (!ticket?.reportPath) {
+      if (!ticket) {
         reading = false;
         reportTicket = null;
         // Not kept for the next ticket: the answer's chips take their titles from this ticket's report only.
@@ -534,7 +744,8 @@ export function activate(ccb: Ccb) {
         drawControls(controls, rows);
         filter.hidden = !topic;
         if (topic) filter.replaceChildren(el("span", "clip", topic), gap(), icon("xmark", "清除主題篩選", () => setFilter(null)));
-        if (rows.length) list.replaceChildren(tree(rows, tickets, selected, open, folds, topic, draw));
+        if (rows.length) list.replaceChildren(byTopic ? tree(rows, tickets, selected, open, folds, topic, draw)
+          : stateList(rows, selected, open, folds, topic, draw));
         else if (listOnly) {
           const done = el("section", "empty");
           done.append(svgIcon("checkCircle", 30), heading("目前沒有未解工單"), button("查看已解工單", toggleSolved, "link"),
@@ -546,7 +757,7 @@ export function activate(ccb: Ccb) {
       else if (!listOnly) drawHeader(ticket);
       if (capacity) drawCapacity(listOnly ? controls : header, capacity);
       lanes.hidden = !boardView || !rows.length;
-      if (!lanes.hidden) lanes.replaceChildren(board(rows, open, showSolved));
+      if (!lanes.hidden) lanes.replaceChildren(board(rows, open, boardSolved));
       else lanes.replaceChildren();
       empty.hidden = listOnly || !!ticket || !lanes.hidden;
       if (!empty.hidden) {
@@ -557,10 +768,9 @@ export function activate(ccb: Ccb) {
       }
       messages.hidden = !ticket;
       if (ticket) drawDetail(ticket);
-      composer.hidden = reading || !!ticket;
+      composer.hidden = reading;
       if (listOnly) rail.append(status);
       else if (reading) main.append(status);
-      else if (ticket) qa.append(status);
       else composer.prepend(status);
       drawComposer();
       menu.render();
@@ -573,10 +783,11 @@ export function activate(ccb: Ccb) {
       refreshing = true;
       try {
         const [rows, workers] = await Promise.all([
-          call("list") as Promise<Ticket[]>,
+          call("list") as Promise<(Ticket & { page?: PageInfo; focus?: boolean })[]>,
           (call("workerCapacity") as Promise<TicketWorkerCapacity>).catch(() => null),
           loaded || railReady,
         ]);
+        wanted = rows.find(row => row.focus)?.id ?? wanted;
         // A submission or navigation may have overtaken this snapshot. Read again after it settles.
         if (disposed || refreshAgain) return;
         const queued = new Set(workers?.queuedTaskIds);
@@ -593,13 +804,26 @@ export function activate(ccb: Ccb) {
           draw();
           if (resumed) restoreScroll();
         }
+        // The chat pane's arrow named one ticket (said once by the host).
+        if (wanted && !busy) {
+          const id = wanted;
+          wanted = null;
+          focus = false;
+          open(id);
+        }
         const ticket = current();
-        if (!ticket?.reportPath) return;
+        if (!ticket) return;
+        const from = shownFrom(ticket);
+        if (from === null) return;
         try {
-          const loaded = await loadReport(call, ticket.id, cards);
-          if (disposed || reportTicket !== ticket.id) return;
+          let cache = cards.get(ticket.id + "@" + from);
+          if (!cache) cards.set(ticket.id + "@" + from, cache = new Map());
+          const where = from ? { from } : {};
+          const loaded = await loadReport((method, input) => call(method, { ...input, ...where }), ticket.id, cache);
+          if (disposed || reportTicket !== ticket.id || reportFrom !== from) return;
           // Read the marks after the await: a poll may have brought a newer answer for this ticket meanwhile.
-          const marks = reportMarks(current() ?? ticket), marked = JSON.stringify(marks), key = loaded?.key ?? null;
+          // Another report than the attached one carries none of the ticket's marks.
+          const marks = reportMarks(from ? { ...ticket, sections: [], questions: [], answer: null } : current() ?? ticket), marked = JSON.stringify(marks), key = loaded?.key ?? null;
           if (key !== reportKey || marked !== reportMarked) {
             if (loaded) showFrame(reportFrame(loaded.source, marks, loaded.srcdoc(marks)));
             else report.replaceChildren(el("p", "no-report", "找不到已附上的報告。"));
@@ -607,11 +831,13 @@ export function activate(ccb: Ccb) {
             reportSource = loaded?.source ?? null;
             reportKey = key;
             reportMarked = marked;
+            if (toJump && loaded) view?.jump(toJump);
+            toJump = "";
             // Chips of sections the ticket does not track yet take their titles from this report.
             if (titled) draw();
           }
         } catch {
-          if (!disposed && reportTicket === ticket.id && !report.querySelector("iframe")) {
+          if (!disposed && reportTicket === ticket.id && reportFrom === from && !report.querySelector("iframe")) {
             reportSource = reportKey = undefined;
             report.replaceChildren(el("p", "no-report", "無法讀取報告，稍後重試。"));
           }
@@ -646,7 +872,8 @@ export function activate(ccb: Ccb) {
 
     /** Puts a ticket the host returned in place of its row, keeping the queue mark. */
     function replace(ticket: Ticket) {
-      tickets = tickets.map(row => row.id === ticket.id ? asRow(ticket, row.queued) : row);
+      // A reply without the page keeps the one last read; the next poll brings the new one.
+      tickets = tickets.map(row => row.id === ticket.id ? asRow({ page: row.page, ...ticket }, row.queued) : row);
     }
 
     function changeTopic(id: string, topic: string) {

@@ -88,6 +88,8 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
       "doctor.updateClaude": "machine",
       // 2026-12-23: a bot's Always allow entries, the local window only.
       "bot.alwaysAllowed": "admin", "bot.alwaysAllowed.remove": "admin",
+      // 2026-12-24: ticket mode's pane (在跑): the user's page only (USER_ONLY_COMMAND_TYPES).
+      "tickets.pane": "manage",
     };
     for (const [type, scope] of Object.entries(added)) expect(COMMAND_SCOPES[type as keyof typeof COMMAND_SCOPES], type).toBe(scope);
     const rest = Object.entries(COMMAND_SCOPES).filter(([type]) => !(PLUGIN_COMMANDS as readonly string[]).includes(type) && !Object.hasOwn(added, type)).map(([type, scope]) => `${type}:${scope}`).sort();

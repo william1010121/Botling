@@ -103,6 +103,7 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "settings.set": manage,
   "engineDefaults.applyAll": manage,
   "bot.configure": manage,
+  "tickets.pane": manage,
   "bot.restart": manage,
   "heads.set": manage,
   "heads.answerWith": manage,

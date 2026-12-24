@@ -33,7 +33,7 @@ export const PLACE_KEY = "lastTicket:";
 /** Scrolling settles this long before the place is written, so the storage gets one write, not one per scroll event. */
 export const PLACE_SAVE_MS = 300;
 
-export type Place = { id: string | null; focus: boolean; reading: boolean; top: number; quote: number };
+export type Place = { id: string | null; focus: boolean; reading: boolean; top: number; quote: number; byTopic?: true };
 
 /** A stored place as this panel writes it, or null for anything else. */
 export function readPlace(value: unknown): Place | null {
@@ -42,7 +42,7 @@ export function readPlace(value: unknown): Place | null {
   const id = typeof raw.id === "string" ? raw.id : raw.id === null ? null : undefined;
   if (id === undefined) return null;
   const offset = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
-  return { id, focus: raw.focus === true, reading: raw.reading === true, top: offset(raw.top), quote: offset(raw.quote) };
+  return { id, focus: raw.focus === true, reading: raw.reading === true, top: offset(raw.top), quote: offset(raw.quote), ...(raw.byTopic === true ? { byTopic: true as const } : {}) };
 }
 
 /**
@@ -79,7 +79,7 @@ export function placeMemory(storage: Storage | undefined, botId: string, current
     remember() {
       if (!known || closed) return;
       const place = current();
-      if (!last || place.id !== last.id || place.focus !== last.focus || place.reading !== last.reading) return save();
+      if (!last || place.id !== last.id || place.focus !== last.focus || place.byTopic !== last.byTopic || place.reading !== last.reading) return save();
       clearTimeout(timer);
       timer = window.setTimeout(save, PLACE_SAVE_MS);
     },

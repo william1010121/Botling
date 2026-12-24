@@ -366,7 +366,7 @@ export class BotRoutines {
   }
 
   /** The head a job of `engine`'s wakes: that one while this chat still reaches it, else the main head (as `cronHead`). */
-  private reachableHead(engine: Engine | undefined): Engine {
+  reachableHead(engine: Engine | undefined): Engine {
     return engine && this.ctx.allowsEngineRoute(engine) ? engine : this.mainHead();
   }
 

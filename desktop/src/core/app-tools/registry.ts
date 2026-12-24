@@ -143,8 +143,12 @@ const PARAMS = {
   clear: () => ({ type: "boolean" }),
   // app_settings' own (appSettingsForm).
   change: () => ({ type: "object" }),
-  // app_tickets' own (ticketsForm).
+  // app_tickets' own (ticketsForm, whose `schemas` give each one's words).
   ops: () => ({ type: "array" }),
+  full: () => ({ type: "boolean" }),
+  matter: () => text,
+  source: () => text,
+  state: () => text,
   // app_restart_bot's own (restartBotForm).
   bots: () => ({ type: "array", items: text, minItems: 1, maxItems: RESTART_BOTS_LIMIT, description: "Bot names or ids." }),
   // app_archive_search's own (its form's `schemas` give each one's words).
@@ -325,29 +329,43 @@ const restartBotForm: ToolForm = {
 };
 
 /**
- * app_tickets (core/bot/tickets.ts, user decision 2026-12-24): the bot reorganises the project's tickets freely. The safety
- * is the tool's (one record per call, undone as a whole; nothing lost), not limits on what it may do.
+ * app_tickets (core/bot/tickets.ts and running.ts, user decisions 2026-12-24): what is running, and the project's
+ * tickets, which the bot reorganises freely. The safety of the latter is the tool's (one record per call, undone as a
+ * whole; nothing lost), not limits on what it may do.
  */
 function ticketsForm(): ToolForm {
   const string = { type: "string" }, strings = { type: "array", items: string };
   return {
-    description: "The project's tickets (ticket mode and the research tickets tab). list: every ticket with the replies on it, " +
-      "and recent replies on none. change: apply ops in one call, all or nothing, as many as you like: " +
+    description: "Ticket mode: what is running, and the project's tickets (also the research tickets tab). " +
+      "Running is shown to the user beside the chat, kept up by the app. run: register a long run as you start it {name, matter, source?}; " +
+      "matter is the short name of the user's request, the same as its workers' app_handoff group; source is where it writes progress, " +
+      "a file path or ssh:<host>:<path> (a fresh log; have the job print a line starting DONE or FAILED). Returns id; with id, change it or end it (state). " +
+      "A run without source you must end yourself. next: {matter, text} records what the user wants done after that matter's workers and runs; " +
+      "the app wakes you once they have ended, or one failed or stalled (\"\" takes it back). " +
+      "list: every ticket with the replies on it, and recent replies on none. change: apply ops in one call, all or nothing, as many as you like: " +
       "create {ref?, title, parent?, state?, conclusion?}; set {id, title?, state?, conclusion?, parent? (\"\" for none), open? (questions still unanswered, one line each)}; " +
       "renumber {map: {\"T-05\": \"T-01\", …}}; " +
       "merge {from: [ids], into: an id, a ref or \"new\", title?, conclusion?, state?} " +
       "(the merged tickets leave the list and are kept inside, their old numbers still lead there); " +
       "move {messages: [reply ids], to: id or ref} (split: create, then move); remove {id}. state is open, waiting (on the user) or done. " +
-      "undo: takes back the last change as a whole. export: write the tickets' chat to their data/chat.md, for a full report the user asked for.",
-    params: ["action", "ops", "ids"], required: ["action"],
+      "undo: takes back the last change as a whole. export: write the tickets' chat to their data/chat.md; with full, only when the user asked for a full report, " +
+      "also keep the first ticket's current report and show the full one under way in the research tickets tab.",
+    params: ["action", "ops", "ids", "full", "id", "name", "matter", "source", "state", "text"], required: ["action"],
     schemas: {
-      action: { type: "string", enum: ["list", "change", "undo", "export"] },
+      action: { type: "string", enum: ["list", "change", "undo", "export", "run", "next"] },
       ops: { type: "array", items: { type: "object", required: ["op"], properties: {
         op: { type: "string", enum: ["create", "set", "renumber", "merge", "move", "remove"] },
         id: string, ref: string, title: string, parent: string, state: { type: "string", enum: ["open", "waiting", "done"] }, conclusion: string,
         open: strings, map: { type: "object", additionalProperties: string }, from: strings, into: string, messages: strings, to: string,
       } } },
       ids: { type: "array", items: string, description: "export: the ticket ids." },
+      full: { type: "boolean", description: "export: a full report the user asked for is about to be written." },
+      id: { type: "string", description: "run: the run to change or end." },
+      name: { type: "string", description: "run: what is running, a few words." },
+      matter: { type: "string", description: "run, next: the matter's short name." },
+      source: { type: "string", description: "run: a file path or ssh:<host>:<path>." },
+      state: { type: "string", enum: ["done", "failed"], description: "run with id: how it ended." },
+      text: { type: "string", description: "next: what to do after, one line." },
     },
   };
 }

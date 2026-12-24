@@ -62,6 +62,7 @@ import { SubagentBook, readSubagent, type SubagentRecord } from "./subagents";
 import type { ComponentKnowledge } from "./components/library";
 import type { QuestionPick } from "./questions";
 import type { WorkerLedgerRecord, WorkerNote } from "./worker-core";
+import { ticketsOf } from "./bot/tickets";
 import { BotRoutines } from "./bot/bot-routines";
 import { BotStore, type HeadState } from "./store/bot-store";
 import type { Outage } from "./network-resume";
@@ -698,6 +699,7 @@ export class Bot {
   changeRoutine(args: Record<string, unknown>): ResultOf<"routines.change"> { return this.routines.changeRoutine(args); }
   checkRoutines(now?: number) {
     this.routines.checkRoutines(now);
+    void ticketsOf(this).running.tick().catch((error: unknown) => this.log(`running: ${(error as Error).message}`));
     // Its folder came back or went away (an external disk): the row is told again on the clock, so its banner follows.
     const problem = this.profile.problem;
     if (this.folderProblem !== undefined && problem !== this.folderProblem) this.refresh();
@@ -786,6 +788,7 @@ export class Bot {
     this.clearIdle();
     this.clearApiRetry();
     this.shuttingDown = true;
+    ticketsOf(this).running.dispose();
     // Messages still waiting never reached claude.
     for (const waiting of this.turns.dequeueAll()) { waiting.open = false; waiting.resolve("stopped"); }
     this.restarts.abandonSettingsHold();

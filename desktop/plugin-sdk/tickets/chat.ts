@@ -31,6 +31,8 @@ export interface TicketCard {
   aliases: string[];
   tasks: string[];
   updatedAt: string;
+  /** The attached report, from the project folder. */
+  reportPath: string | null;
 }
 
 const oneLine = (text: string | null | undefined, limit: number) => {
@@ -70,7 +72,7 @@ function card(ticket: Ticket, chat: TicketChat | null): TicketCard {
     id: ticket.id, title: shownTitle(ticket), parent: ticket.parentId, updatedAt: ticket.updatedAt,
     // The tab's own questions and its 已解 come first: they are newer than what chat last wrote.
     state: openQuestion(ticket) ? "open" : ticket.solvedAt ? "done" : own.state,
-    conclusion: own.conclusion, messages: own.messages, parts: own.parts, open: own.open, aliases: own.aliases, tasks: own.tasks,
+    conclusion: own.conclusion, messages: own.messages, parts: own.parts, open: own.open, aliases: own.aliases, tasks: own.tasks, reportPath: ticket.reportPath,
   };
 }
 
@@ -203,12 +205,15 @@ export function fileReply(folder: string, filing: Filing): Promise<string | null
       chat = emptyChat();
       cards.push(found = card(ticket, chat));
     }
+    const before = chat.messages.find(message => message.reply === filing.reply)?.was
+      ?? { state: chat.state, conclusion: chat.conclusion, made: !tickets.some(row => row.id === ticket.id) };
     const parent = find(cards, tag.parent);
     if (parent && mayParent(cards, ticket.id, parent.id)) ticket.parentId = parent.id;
     const stated = stateOf(tag.state);
     chat.state = stated ?? chat.state;
     const conclusion = oneLine(tag.conclusion, CONCLUSION_LIMIT);
-    if (conclusion) { chat.conclusion = conclusion; chat.concludedAt = at; }
+    // The same words filed again keep their time: a report written since is not older than them.
+    if (conclusion && (conclusion !== chat.conclusion || !chat.concludedAt)) { chat.conclusion = conclusion; chat.concludedAt = at; }
     if (tag.open !== undefined) chat.open = tag.open.split("|").map(line => oneLine(line, CONCLUSION_LIMIT)).filter(Boolean).slice(0, 30);
     // Something left open takes a solved ticket up again.
     if (!stated && tag.open !== undefined && chat.open.length && chat.state === "done") chat.state = "open";
@@ -227,7 +232,7 @@ export function fileReply(folder: string, filing: Filing): Promise<string | null
     }
     if (filing.reply) {
       chat.messages = [...chat.messages.filter(message => message.reply !== filing.reply),
-        { bot: filing.bot, reply: filing.reply, ...(filing.ask ? { ask: filing.ask } : {}), at }];
+        { bot: filing.bot, reply: filing.reply, ...(filing.ask ? { ask: filing.ask } : {}), at, was: before, ...(conclusion ? { conclusion } : {}) }];
     }
     sync(ticket, chat, at);
     ticket.updatedAt = at;
@@ -245,7 +250,9 @@ export type TicketOp =
   | { op: "renumber"; map: Record<string, string> }
   | { op: "merge"; from: string[]; into: string; title?: string; state?: string; conclusion?: string }
   | { op: "move"; messages: string[]; to: string }
-  | { op: "remove"; id: string };
+  | { op: "remove"; id: string }
+  /** Takes one reply off whatever ticket it is on (the pane's 復原). */
+  | { op: "unfile"; reply: string };
 
 /** What chat knows of a reply that is on no ticket yet. */
 export type ReplyLookup = (reply: string) => Omit<TicketMessage, "reply"> | null;
@@ -435,8 +442,9 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
         reopen(draft.ticket, draft.chat);
       }
       if (fields.conclusion !== undefined) {
-        draft.chat.conclusion = oneLine(fields.conclusion, CONCLUSION_LIMIT) || null;
-        draft.chat.concludedAt = at;
+        const next = oneLine(fields.conclusion, CONCLUSION_LIMIT) || null;
+        if (next !== draft.chat.conclusion || !draft.chat.concludedAt) draft.chat.concludedAt = at;
+        draft.chat.conclusion = next;
       }
       if (fields.open !== undefined) draft.chat.open = fields.open.map(line => oneLine(line, CONCLUSION_LIMIT)).filter(Boolean).slice(0, 30);
       if (fields.parent !== undefined) {
@@ -491,13 +499,15 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
         if (!op.from?.length) throw new Error("merge needs the tickets to take in (from).");
         const sources = [...new Set(op.from.map(get))];
         const target = op.into === "new" ? create(op.title ?? "") : get(op.into);
+        // Before the merge names it anew.
+        if (op.into !== "new" && !target.chat.parts.length) target.chat.own ??= { title: shownTitle(target.ticket), conclusion: target.chat.conclusion };
         set(target, { title: op.title, state: op.state, conclusion: op.conclusion });
         for (const source of sources) {
           if (source === target) continue;
           const mine = source.chat;
           const own = new Set(mine.parts.flatMap(part => part.replies));
           target.chat.parts.push(...mine.parts, {
-            id: source.id, title: shownTitle(source.ticket), conclusion: mine.conclusion, state: mine.state,
+            id: source.id, title: shownTitle(source.ticket), conclusion: mine.conclusion, state: mine.state, at,
             replies: mine.messages.map(message => message.reply).filter(reply => !own.has(reply)),
           });
           target.chat.messages = [...target.chat.messages, ...mine.messages].sort((a, b) => a.at.localeCompare(b.at));
@@ -533,6 +543,12 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
           target.touched = true;
         }
         target.chat.messages.sort((a, b) => a.at.localeCompare(b.at));
+      } else if (op.op === "unfile") {
+        for (const row of live()) {
+          if (!row.chat.messages.some(message => message.reply === op.reply)) continue;
+          row.chat.messages = row.chat.messages.filter(message => message.reply !== op.reply);
+          row.touched = true;
+        }
       } else if (op.op === "remove") {
         const draft = get(op.id);
         draft.removed = true;
@@ -601,26 +617,71 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
   });
 }
 
+/**
+ * The pane's 復原 and 另開一張: takes the filing of `reply` back, or gives it a ticket of its own. The ticket gets back
+ * what it said before (only while this is still its newest reply); one the reply made goes. One reorganisation, so
+ * app_tickets `undo` takes it back.
+ */
+export function unfileReply(folder: string, reply: string, ownTicket: boolean): Promise<unknown> {
+  const card = ticketBoard(folder).find(row => row.messages.some(message => message.reply === reply));
+  const message = card?.messages.find(row => row.reply === reply);
+  if (!card || !message?.was) return Promise.reject(new Error("That filing cannot be taken back any more."));
+  const { was } = message;
+  if (was.made && !ownTicket && card.messages.length === 1 && !card.parts.length && !card.reportPath) return reorganise(folder, [{ op: "remove", id: card.id }]);
+  const ops: TicketOp[] = ownTicket
+    ? [{ op: "create", ref: "own", title: card.conclusion ?? card.title, state: card.state, ...(card.conclusion ? { conclusion: card.conclusion } : {}) }, { op: "move", messages: [reply], to: "own" }]
+    : [{ op: "unfile", reply }];
+  if (!was.made && card.messages.at(-1)?.reply === reply) ops.push({ op: "set", id: card.id, state: was.state, conclusion: was.conclusion ?? "" });
+  return reorganise(folder, ops);
+}
+
+/** The report of each ticket merged into `id` (their folders lie under its `merged/`), as paths, in `parts`' order. */
+export function partReports(folder: string, id: string, parts: readonly string[]): (string | null)[] {
+  if (!parts.length) return [];
+  const found = new Map<string, string[]>();
+  const walk = (dir: string, depth: number) => {
+    let names: string[];
+    try { names = readdirSync(join(dir, "merged")).sort(); }
+    catch { return; }
+    for (const name of names) {
+      const own = /^(T-\d{2,10})(?:-\d+)?$/.exec(name)?.[1];
+      const at = join(dir, "merged", name);
+      if (!own || !lstatSync(at, { throwIfNoEntry: false })?.isDirectory()) continue;
+      const report = [join(at, "report.md"), join(at, "report.html")].find(path => lstatSync(path, { throwIfNoEntry: false })?.isFile());
+      if (report) found.set(own, [...found.get(own) ?? [], report]);
+      if (depth < 8) walk(at, depth + 1);
+    }
+  };
+  walk(join(folder, ".bot", "tickets", id), 0);
+  return parts.map(part => found.get(part)?.shift() ?? null);
+}
+
 /** What a later change in the 研究工單 tab or by a worker would have touched; chat's own filing is not in it. */
 const work = (ticket: Ticket) => JSON.stringify([ticket.reportPath, ticket.questions.map(row => [row.requestId, row.answer?.text]), ticket.steps.length, ticket.sections.map(row => row.hash)]);
 
 /**
  * Undoes the last reorganisation not undone yet, as a whole. Replies filed since stay on their tickets, and so do a later
  * title, 已解 and worker tasks. Refused when a ticket it made or changed got a report, a step or a question since.
- * An undo that was cut off is finished instead, and no further one is started.
+ * An undo that was cut off is finished instead, and no further one is started. `expected`: the one the caller means
+ * (`reorganise`'s `undo`); refused when the last one is another.
  */
-export function undoReorganise(folder: string): Promise<{ undone: number; tickets: TicketCard[] }> {
+export function undoReorganise(folder: string, expected?: number): Promise<{ undone: number; tickets: TicketCard[] }> {
   return change(folder, store => {
     const root = store.root, path = history(root), tickets = join(root, ".bot", "tickets");
     const result = (undone: number) => ({ undone, tickets: readAll(root).map(ticket => card(ticket, readChat(root, ticket.id))) });
     const finished = recover(root);
-    if (finished !== null) return result(finished);
+    const another = "Cannot undo: the tickets were reorganised since.";
+    if (finished !== null) {
+      if (expected !== undefined && finished !== expected) throw new Error(another);
+      return result(finished);
+    }
     let number = 0, journal: Journal | null = null;
     for (const n of journalNumbers(path).reverse()) {
       const read = readJournal(path, n);
       if (read && !read.undone) { number = n; journal = read; break; }
     }
     if (!journal) throw new Error("There is no reorganisation to undo.");
+    if (expected !== undefined && number !== expected) throw new Error(another);
     const extra = new Map<Entry, TicketMessage[]>(), tasks = new Map<Entry, string[]>();
     const later = new Map<Entry, Undo["restore"][number]["later"]>();
     for (const entry of journal.entries) {

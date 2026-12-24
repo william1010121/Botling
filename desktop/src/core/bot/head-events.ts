@@ -213,6 +213,8 @@ export class HeadEvents {
         if (item.taskId) this.host.turns.reportBegan();
         // The app's worker id is authoritative even when the report is not a hand-off.
         if (item.taskId) turn.ended.push(item.taskId, ...(item.otherTaskIds ?? []));
+        if (item.taskId) turn.reportOf = item.taskId;
+        ticketsOf(this.owner).running.began(turn);
         this.relayIfCallInWork(turn, item.taskId, "report", item.run);
         // The report of a worker that owns a hand-off goes back as that hand-off's reply (`managedWorkerReportStarted`).
         const handoff = item.taskId ? this.host.workers.endTaskHandoff(item.taskId) : undefined;
@@ -387,7 +389,7 @@ export class HeadEvents {
         // Its turn ended with claude's connection error: say so, and wait for the network instead of going to sleep (`showNetworkLoss`).
         if (end.status === "failed" && turn.lostConnection && turn.origin !== "tidy") {
           turn.reply = new ReplyText();
-          this.recordOutage({ turnFailed: true, report: turn.report });
+          this.recordOutage({ turnFailed: true, report: turn.report, carries: turn.carries });
           this.finishTurn(turn, "failed", lostText(item.error || item.text));
           this.bumpUnread();
           return;
@@ -688,7 +690,7 @@ export class HeadEvents {
       this.store.saveHead(this.session);
       if (lostToNetwork) {
         const shown = this.outage !== null;
-        this.recordOutage({ subagents: cutOff, lostSession, report: failedTurn ? turn?.report : undefined });
+        this.recordOutage({ subagents: cutOff, lostSession, report: failedTurn ? turn?.report : undefined, carries: failedTurn ? turn?.carries : undefined });
         if (!shown) {
           this.add({ id: newId(), role: "error", text: lostText(connectionErrorLine(exit.stderr)), date: toSwiftDate() });
           this.bumpUnread();

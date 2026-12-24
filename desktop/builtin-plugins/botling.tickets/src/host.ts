@@ -5,9 +5,12 @@ import { LIVE_VIEW_SOURCES, type LiveReading } from "../../../plugin-sdk/live-so
 import { sectionLabel } from "../../../plugin-sdk/tickets/model";
 import { CARD_NAME } from "../../../plugin-sdk/tickets/report-md";
 import {
-  askQuestion, askSchema, claimDelivery, createTicket, finishDelivery, listTickets, readCard, readReport, readReportCard, reopenTicket, setTopic,
-  setTitle, solveTicket, submissionSchema, titleText, topicName, type Ticket,
+  askQuestion, askSchema, claimDelivery, createTicket, finishDelivery, idSchema, listTickets, readCard, readReport, readReportCard, readTicketAt,
+  reopenTicket, reportCardIn, reportIn, setTopic, setTitle, solveTicket, submissionSchema, titleText, topicName, type Ticket,
 } from "../../../plugin-sdk/tickets/store";
+import { reorganise, ticketBoard, undoReorganise } from "../../../plugin-sdk/tickets/chat";
+import { beginFullReport, partFolders, reportFolder, takeFocus, updateFullReport } from "../../../plugin-sdk/tickets/full-report";
+import { ticketPages } from "../../../plugin-sdk/tickets/page";
 import { Titler, codexTitle } from "./title";
 
 const Bot = z.object({ botId: z.string().min(1).max(64) });
@@ -18,6 +21,10 @@ const Retry = Detail.extend({ requestId: z.uuid().optional() });
 /** A shown ticket view's live progress: its own id (a lease key in the core) and the tickets it shows now. */
 const Live = Bot.extend({ view: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), ids: z.array(z.string().max(16)).max(LIVE_VIEW_SOURCES) });
 const LiveStop = Bot.extend({ view: Live.shape.view });
+/** A report other than the attached one: a merged ticket's (by its place in the ticket's parts) or a kept version. */
+const From = z.string().regex(/^(?:part:\d{1,3}|version:\d{8}-\d{9}(?:-\d+)?)$/).optional();
+const items = z.array(z.string().max(300)).max(80);
+const WriteReport = Detail.extend({ requestId: z.uuid(), others: z.array(idSchema).max(30), include: items.min(1), exclude: items });
 /** Unsent tickets and questions one list call reconciles; the rest wait for the next poll. */
 const RECONCILE = 10;
 
@@ -56,6 +63,20 @@ export function shownCard(ticket: Ticket): NonNullable<Ticket["card"]> | null {
   return answer === null ? card : null;
 }
 
+/** The request a press of 開始寫 sends: `said` is the user's message in chat, `context` what the coordinator reads with it. */
+export function fullReportWake(tickets: readonly { id: string; title: string }[], include: readonly string[], exclude: readonly string[],
+  guide: string, cli: string, folder: string) {
+  const first = tickets[0]!;
+  const said = `把工單 ${tickets.map(row => `${row.id}「${line(row.title, 40)}」`).join("、")}整理成完整報告。\n寫進去：${include.map(text => line(text, 120)).join("；")}`
+    + (exclude.length ? `\n不用寫：${exclude.map(text => line(text, 120)).join("；")}` : "");
+  const context = [
+    `〔研究工單 ${first.id} 完整報告〕使用者在研究工單分頁按了「開始寫」，報告放在 ${first.id}。照工單指南的 Full report 一節做；工單：${tickets.map(row => row.id).join(", ")}。`,
+    `先讀工單指南 ${JSON.stringify(guide)}。CLI：${JSON.stringify(cli)}。專案：${JSON.stringify(folder)}。`,
+    "分頁已顯示撰寫中，寫完前不用在 Chat 回報。",
+  ].join("\n");
+  return { said, context };
+}
+
 /** The wake's first lines for question `n` of `ticket` (1: the ticket's own text). */
 export function wakeContext(ticket: Ticket, n: number, parent: Ticket | undefined, guide: string, cli: string, folder: string) {
   const where = originText(ticket, parent);
@@ -70,6 +91,9 @@ export function wakeContext(ticket: Ticket, n: number, parent: Ticket | undefine
     "工單全文與報告留在分頁。Chat 通知依工單指南處理。",
   ].join("\n");
 }
+
+/** The numbers merged into `id`, in the order the tab lists them. */
+const partsOf = (folder: string, id: string) => ticketBoard(folder).find(row => row.id === id)?.parts.map(part => part.id) ?? [];
 
 export function activate(api: ResearchTicketsApi) {
   // The project coordinator is the owner. Sub bots can share the same folder, but aren't returned by bots.list.
@@ -130,7 +154,9 @@ export function activate(api: ResearchTicketsApi) {
       }
       // Tickets from before titles (or whose title call failed before a restart) get one while they are shown.
       void titler.want(folder, rows);
-      return rows;
+      // The chat pane's arrow names a ticket once; the pages are read with the same code as the pane (chat.ts).
+      const focus = takeFocus(folder), pages = ticketPages(folder);
+      return rows.map(row => ({ ...row, page: pages.get(row.id), ...(row.id === focus ? { focus: true } : {}) }));
     }),
     api.ui.expose("setTopic", async input => {
       const { botId, id, topic } = Detail.extend({ topic: topicName }).parse(input);
@@ -141,13 +167,65 @@ export function activate(api: ResearchTicketsApi) {
       return setTitle(await project(botId), id, title);
     }),
     api.ui.expose("report", async input => {
-      const { botId, id } = Detail.parse(input);
-      return readReport(await project(botId), id);
+      const { botId, id, from } = Detail.extend({ from: From }).parse(input);
+      const folder = await project(botId);
+      if (!from) return readReport(folder, id);
+      const at = reportFolder(folder, id, from, partsOf(folder, id));
+      return at ? reportIn(at) : null;
     }, { readOnly: true }),
     api.ui.expose("reportCard", async input => {
-      const { botId, id, name } = Detail.extend({ name: z.string().regex(CARD_NAME) }).parse(input);
-      return readReportCard(await project(botId), id, name);
+      const { botId, id, name, from } = Detail.extend({ name: z.string().regex(CARD_NAME), from: From }).parse(input);
+      const folder = await project(botId);
+      if (!from) return readReportCard(folder, id, name);
+      const at = reportFolder(folder, id, from, partsOf(folder, id));
+      return at ? reportCardIn(at, name) : null;
     }, { readOnly: true }),
+    // A merged ticket's own ticket file: the questions, answers and steps of that time.
+    api.ui.expose("part", async input => {
+      const { botId, id, index } = Detail.extend({ index: z.number().int().min(0).max(999) }).parse(input);
+      const folder = await project(botId);
+      const parts = partsOf(folder, id), path = partFolders(folder, id, parts)[index];
+      if (!path) return null;
+      return readTicketAt(path, parts[index]!);
+    }, { readOnly: true }),
+    api.ui.expose("writeReport", async input => {
+      const { botId, id, requestId, others, include, exclude } = WriteReport.parse(input);
+      const folder = await project(botId);
+      const cards = ticketBoard(folder);
+      const tickets = [...new Set([id, ...others])].map(wanted => {
+        const card = cards.find(row => row.id === wanted);
+        if (!card) throw new Error(`沒有工單 ${wanted}。`);
+        return card;
+      });
+      await beginFullReport(folder, tickets.map(row => row.id));
+      const { said, context } = fullReportWake(tickets, include, exclude, join(api.plugin.dir, "skills", "research-tickets", "SKILL.md"),
+        join(api.plugin.dir, "bin", "ticket.mjs"), folder);
+      // Only a known outcome is recorded: "sending" (the usual answer to a new request) is the report under way.
+      try {
+        const result = await api.tickets.deliver(botId, said, context, requestId, false);
+        if (result !== "sending") await updateFullReport(folder, id, { delivery: result });
+      } catch (error) {
+        await updateFullReport(folder, id, { delivery: "uncertain" });
+        throw error;
+      }
+      return null;
+    }),
+    api.ui.expose("dismissReport", async input => {
+      const { botId, id } = Detail.parse(input);
+      await updateFullReport(await project(botId), id, { dismissed: true });
+      return null;
+    }),
+    api.ui.expose("merge", async input => {
+      const { botId, id, source } = Detail.extend({ source: idSchema }).parse(input);
+      const { undo } = await reorganise(await project(botId), [{ op: "merge", from: [source], into: id }]);
+      return { undo };
+    }),
+    // The merge just made in the tab, taken back as app_tickets `undo` does.
+    api.ui.expose("unmerge", async input => {
+      const { botId, undo } = Bot.extend({ undo: z.number().int().nonnegative() }).parse(input);
+      await undoReorganise(await project(botId), undo);
+      return null;
+    }),
     api.ui.expose("submit", async input => {
       const { botId, submission } = Submit.parse(input);
       const folder = await project(botId);

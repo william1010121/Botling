@@ -35,6 +35,7 @@ export const paths = {
   bubble: "M3 3h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2v-2H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z",
   history: "M2.8 8a5.2 5.2 0 1 0 1.5-3.7M2.6 2.8v2.6h2.6M8 5.3V8l1.9 1.2",
   arrowRight: "M3 8h9.5M9 4.5L12.5 8 9 11.5",
+  more: "M3 7.6v.8M8 7.6v.8M13 7.6v.8",
   fork: "M6.4 3.6a1.4 1.4 0 1 1-2.8 0 1.4 1.4 0 1 1 2.8 0zM12.4 3.6a1.4 1.4 0 1 1-2.8 0 1.4 1.4 0 1 1 2.8 0zM5 5v8.5M11 5c0 3.6-6 2.6-6 6",
 };
 
@@ -83,6 +84,18 @@ export function stamp(iso: string, prefix = "") {
 }
 
 export const updated = (ticket: Ticket, prefix = "") => stamp(ticket.updatedAt, prefix);
+
+export const CHAT_STATE_NAMES = { open: "進行中", waiting: "等你", done: "有結論" } as const;
+
+/** The state the chat pane shows: 進行中, 等你 or 有結論. */
+export function chatLabel(state: keyof typeof CHAT_STATE_NAMES, queued = false) {
+  const node = el("span", queued ? "state queued" : "state");
+  node.dataset.s = state;
+  node.title = "工單狀態：" + CHAT_STATE_NAMES[state] + (queued ? "，worker 排隊中" : "");
+  if (queued) node.append(svgIcon("queue", 13), "排隊中");
+  else node.textContent = CHAT_STATE_NAMES[state];
+  return node;
+}
 
 export function stateLabel(state: State, queued = false, lane = false) {
   const node = el("span", queued ? "state queued" : "state");

@@ -1,7 +1,8 @@
 // Ticket mode's controls and list (tickets.ts): what the composer's ticket says, labels only with the mode on, the list
-// folded in a narrow window, and one report per press.
+// folded in a narrow window, the arrow to the 研究工單 tab, and the pane's 在跑, width, details and filing buttons.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setComposerHost } from "../src/composer-host";
+import * as bridge from "../src/bridge";
 import { setLanguage } from "../src/i18n";
 import { TicketControls, TicketPanel } from "../src/tickets";
 import type { ChatState } from "../src/types";
@@ -67,13 +68,133 @@ describe("the list", () => {
     expect(document.querySelector(".ticket-panel")!.classList.contains("folded")).toBe(false);
   });
 
-  it("asks for a report once however fast it is pressed, on that ticket", async () => {
+  it("opens a ticket in the 研究工單 tab with its arrow, and offers no report of its own", () => {
+    const post = vi.spyOn(bridge, "post").mockImplementation(() => {});
     new TicketPanel(box).update(state(), list());
-    const button = () => document.querySelector<HTMLButtonElement>(".ticket-row > .ticket-icon")!;
-    button().click();
-    button().click();
-    await vi.waitFor(() => expect(send).toHaveBeenCalled());
-    expect(send).toHaveBeenCalledTimes(1);
+    document.querySelector<HTMLButtonElement>('.ticket-row [aria-label="到研究工單打開"]')!.click();
+    expect(post).toHaveBeenCalledWith({ type: "ticketPane", do: "open", row: "T-05" });
+    expect(document.querySelector(".ticket-panel")!.textContent).not.toContain("整理成報告");
+    expect(document.querySelector(".ticket-panel input[type=checkbox]")).toBeNull();
+    post.mockRestore();
+  });
+});
+
+describe("the pane", () => {
+  const posted = () => vi.spyOn(bridge, "post").mockImplementation(() => {});
+  const press = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
+  const running = [{ matter: "g:spdim", title: "SPDIM", rows: [
+    { id: "w1", kind: "worker", state: "running", name: "check", startedAt: Date.now() - 38 * 60_000 },
+    { id: "run-1", kind: "run", state: "running", name: "train", current: 569, total: 800 },
+    { id: "run-2", kind: "run", state: "approve", name: "far", host: "lab" },
+    { id: "next:g:spdim", kind: "next", state: "waiting", name: "put it in the paper" },
+  ] }];
+  const tickets = (more: object = {}) => state({ tickets: { items: [item("T-05", "Dark mode")], target: null, picked: false, running }, ...more });
+
+  it("shows what runs, with a bar only for numbers, and sends its buttons", () => {
+    const post = posted();
+    new TicketPanel(box).update(tickets(), list());
+    expect([...document.querySelectorAll(".run-value")].map(value => value.textContent)).toEqual(["已 38 分", "569／800", "尚未允許讀取", ""]);
+    expect(document.querySelectorAll(".run-bar")).toHaveLength(1);
+    press('.run-row.approve [aria-label="允許讀取 lab"]');
+    press('.run-row.next [aria-label="從清單移除"]');
+    expect(post.mock.calls.map(call => call[0])).toEqual([{ type: "ticketPane", do: "allow", host: "lab" }, { type: "ticketPane", do: "dismiss", row: "next:g:spdim" }]);
+    post.mockRestore();
+  });
+
+  it("asks for its runs to be read only while it shows them", () => {
+    vi.useFakeTimers();
+    const post = posted();
+    const panel = new TicketPanel(box);
+    panel.update(tickets(), list());
+    vi.advanceTimersByTime(10_000);
+    expect(post.mock.calls.filter(call => (call[0] as { do?: string }).do === "watch").length).toBeGreaterThanOrEqual(2);
+    press('[aria-label="收起"]');
+    post.mockClear();
+    vi.advanceTimersByTime(60_000);
+    expect(post).not.toHaveBeenCalled();
+    expect(document.querySelector(".ticket-count.live")?.textContent).toBe("1");
+    post.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it("is dragged wider and remembers it", () => {
+    new TicketPanel(box).update(tickets(), list());
+    const handle = document.querySelector(".ticket-resize")!;
+    const pointer = (type: string, x: number) => handle.dispatchEvent(new MouseEvent(type, { clientX: x, button: 0, bubbles: true }));
+    pointer("pointerdown", window.innerWidth - 280);
+    pointer("pointermove", window.innerWidth - 400);
+    pointer("pointerup", window.innerWidth - 400);
+    expect(localStorage.getItem("botling.tickets.width")).toBe("400");
+    document.body.innerHTML = "";
+    new TicketPanel(box);
+    expect(document.body.style.getPropertyValue("--ticket-w")).toBe("400px");
+  });
+
+  it("opens a ticket's details in place, with its report and each merged part's", () => {
+    const post = posted();
+    const merged = { ...item("T-05", "Dark mode"), replies: [], conclusion: "Follow the system.", report: "file:///p/.bot/tickets/T-05/report.md",
+      parts: [{ id: "T-02", title: "Old", conclusion: null, replies: [], report: "file:///p/.bot/tickets/T-05/merged/T-02/report.html" }] };
+    new TicketPanel(box).update(state({ tickets: { items: [merged], target: null, picked: false } }), list());
+    press(".ticket-main");
+    expect(document.querySelector(".ticket-text")!.textContent).toBe("Follow the system.");
+    for (const button of document.querySelectorAll<HTMLButtonElement>("[data-url]")) button.click();
+    expect(post.mock.calls.map(call => (call[0] as { url?: string }).url)).toEqual([merged.report, merged.parts[0]!.report]);
+    press('[aria-label="接著問"]');
     expect(configureModels).toHaveBeenCalledWith("B", { ticketTarget: "T-05" });
+    press('[aria-label="返回"]');
+    expect(document.querySelector(".ticket-main")).not.toBeNull();
+    post.mockRestore();
+  });
+
+  it("offers to take a filing back on the reply, and a ticket of its own only for an old one", () => {
+    const post = posted();
+    const replies = list();
+    const filed = (made: boolean) => state({ tickets: { items: [{ ...item("T-05", "Dark mode"), filed: [{ reply: "r1", made }] }], target: null, picked: false } });
+    const panel = new TicketPanel(box);
+    panel.update(filed(true), replies);
+    expect(replies.querySelectorAll(".ticket-filed .ticket-icon")).toHaveLength(1);
+    panel.update(filed(false), replies);
+    const buttons = replies.querySelectorAll<HTMLButtonElement>(".ticket-filed .ticket-icon");
+    expect(buttons).toHaveLength(2);
+    buttons.forEach(button => button.click());
+    expect(post.mock.calls.map(call => call[0])).toEqual([{ type: "ticketPane", do: "unfile", reply: "r1" }, { type: "ticketPane", do: "split", reply: "r1" }]);
+    post.mockRestore();
+  });
+
+  it("takes a picked ticket off the composer", () => {
+    const controls = new TicketControls();
+    controls.update(state());
+    expect(controls.clear.hidden).toBe(true);
+    controls.update(state({ tickets: { items: [item("T-05", "Dark mode")], target: "T-05", picked: true } }));
+    controls.clear.click();
+    expect(configureModels).toHaveBeenCalledWith("B", { ticketTarget: null });
+  });
+});
+
+describe("what the pane says about a run and the step waiting on it", () => {
+  const rows = (more: object[]) => state({ tickets: { items: [{ ...item("T-05", "Dark mode"), fresh: true, conclusion: "Yes." }], target: null, picked: false,
+    running: [{ matter: "g:spdim", title: "SPDIM", rows: more }] } });
+  const run = { id: "run-1", kind: "run", state: "running", name: "train" };
+
+  it("says what the step waits for, that taking a run off does not stop it, and marks what was just filed", () => {
+    new TicketPanel(box).update(rows([run, { id: "next:g:spdim", kind: "next", state: "waiting", name: "put it in", note: "train" }]), list());
+    expect(document.querySelector(".run-after")!.textContent).toBe("等 train 跑完");
+    expect(document.querySelector('.run-row.run [aria-label="不再追蹤（不會停掉這個工作）"]')).not.toBeNull();
+    expect(document.querySelector(".ticket-row.fresh .ticket-conclusion")!.textContent).toBe("剛收進來 · Yes.");
+  });
+
+  it("shows a step that was not done as that", () => {
+    new TicketPanel(box).update(rows([{ id: "next:g:spdim", kind: "next", state: "undone", name: "put it in" }]), list());
+    expect(document.querySelector(".run-row.undone .run-value")!.textContent).toBe("未完成");
+    expect(document.querySelector(".run-after")).toBeNull();
+  });
+
+  it("shows on the folded strip that a host still needs allowing", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => {} }));
+    new TicketPanel(box).update(rows([{ ...run, state: "approve", host: "lab" }]), list());
+    expect(document.querySelector('.ticket-panel.folded .ticket-need[aria-label="需要你：有主機還沒允許讀取"]')).not.toBeNull();
+    document.body.innerHTML = "";
+    new TicketPanel(box).update(rows([run]), list());
+    expect(document.querySelector(".ticket-need")).toBeNull();
   });
 });

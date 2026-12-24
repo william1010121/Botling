@@ -34,6 +34,8 @@ export interface AgyConfig {
    * Read as that turn goes out; absent: off. The bot hands the text in (core/agent does not import prompt-arch).
    */
   graphicRule?: () => string | null;
+  /** `CodexConfig.dueNote`. */
+  dueNote?: () => string | null;
   prefixArgs?: string[];
   cwd: string;
   /** More folders the file tools may use: the project's `.bot` when the session starts in an app worktree. */

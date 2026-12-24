@@ -1,11 +1,11 @@
 ---
 name: research-tickets
-description: "Operate Botling research tickets: tickets asked in the 研究工單 tab (one report each, short answers citing its sections), and writing up tickets filed from chat in ticket mode."
+description: "Operate Botling research tickets: tickets asked in the 研究工單 tab (one report each, short answers citing its sections), tickets filed from chat in ticket mode, and writing full reports of either."
 ---
 
 # Research tickets
 
-Tickets come from two places. In the **研究工單 tab** the user writes them and their questions, a bot never drafts one there, and everything below up to Ticket mode is about these. In **ticket mode** the bot files its chat replies under tickets (see Ticket mode). A tab ticket is **one report**. Its questions (Q1 is the ticket's own text, Q2… are asked later on the same ticket) each get a short answer that cites sections of that report. The state follows from the questions and answers; only the user marks 已解, and asking again reopens it.
+Tickets come from two places: the user writes them in the **研究工單 tab**, where a bot never drafts one, or the bot files its chat replies under them in **ticket mode**. The tab and the pane beside the chat show the same tickets. The sections on the coordinator, research worker and report writer are about tickets asked in the tab; **Full report** and **Ticket mode** cover the rest. A tab ticket is **one report**. Its questions (Q1 is the ticket's own text, Q2… are asked later on the same ticket) each get a short answer that cites sections of that report. The state follows from the questions and answers; only the user marks 已解, and asking again reopens it.
 
 The wake names the ticket and question, the CLI and the project (without a wake, the CLI is `../../bin/ticket.mjs` from this guide's folder). Ticket data changes only through that CLI, always as `node "$CLI" --project "$PROJECT" …`, so a worktree reaches the same tickets. `… --help` lists the commands; `… step --help`, `… report --help` and `… answer --help` give each one's details.
 
@@ -33,12 +33,22 @@ A ticket's folder `$PROJECT/.bot/tickets/T-07/` is shared by three roles. **Rese
 - **The report** is `$PROJECT/.bot/tickets/T-07/report.md`: Markdown (math in `$…$` and `$$…$$` is typeset, as in Chat) with sections as headings ending in `{#s1}`, and HTML cards (charts, diagrams, tables) in `.bot/tickets/T-07/cards/`. `report --help` has the format, the cards' theme variables and the limits; `example/report.md` beside this guide is a short report with its cards. Answers cite sections by id and the tab marks a cited section 已更新 when it changes, so a section keeps its id across revisions and a new section takes an unused one.
 - **Drawn as Chat's visual replies:** The report is drawn like a Chat reply with visual replies on. Put numbers, comparisons, flows and timelines in cards rather than Markdown tables, even when a table would do; a table inside a card is fine. The form is yours: as many cards as the content needs, each a file cards/NAME.html on its own <render file="cards/NAME.html"/> line wherever it helps. Design layout and style freely to fit the content. Take colors from the theme variables so each card reads in both light and dark; never hard-code a page background. A report card is one file drawn without scripts: inline <style> and SVG, images only as data: URLs. When html_preview is available, check each card with it as you draw it (file: the card's absolute path), then the whole report with report --preview. Outside the cards, keep code and commands in text so they can be copied.
 - The user reads the report for its findings: run details such as parameters, how a number was checked or job IDs stay in `data/`, not in the report.
-- **After each save** of the report or a card, `report T-07 --q 3` attaches it and prints the section ids added, changed and removed. Return the ticket ID, those ids and whether it is done or blocked; the coordinator answers. A later job for this project may come to you as your next run, on the same ticket or another.
+- **Attaching:** `report T-07 --q 3` attaches `report.md` with its cards and prints the section ids added, changed and removed. While answering a question, run it after each save of the report or a card, so the tab follows the work; a full report is attached once, when all of it is written (see **Full report**). Return the ticket ID, those ids and whether it is done or blocked; the coordinator answers. A later job for this project may come to you as your next run, on the same ticket or another.
+
+## Full report
+
+A full report sums up a ticket, the tickets merged into it and any other tickets asked for, as they stand now. Write one only when the user asks: by **開始寫** in the tab (the wake `〔研究工單 T-07 完整報告〕`, whose message lists what to write in and what to leave out) or in Chat.
+
+One report, on the first ticket, also when several are written up together. The report it replaces stays as an earlier version.
+
+- **Coordinator, with `app_tickets`:** `action: "export"`, the ticket ids and `full: true`. It writes each ticket's chat to its `data/chat.md`, which also names the folders of merged tickets with their reports and data, keeps the first ticket's current report and shows the full one as under way in the tab.
+- **Coordinator, without `app_tickets`:** the writer works from each ticket's folder (`ticket.json`, `chat.json` and `merged/`). Nothing keeps the old report for you: before the handoff, when the first ticket already has a report file, copy it (and `cards/`, if it has them) into `versions/YYYYMMDD-HHMMSS000/` in that ticket's folder (the time now; `cp -p`, so the copy keeps when it was written).
+- **Handoff:** give the writer (`group: "report-writer"`, as above) every ticket ID and file path, what the user wants in and left out, and that this is a full report.
+- **Writer:** numbers and conclusions follow each ticket's current conclusion; where an older report or message disagrees, the current one wins. Leave out what the user unticked. Read a merged ticket's report and `data/` under `merged/`. Write the whole report first (`report --preview` checks it without attaching) and run `report T-07` only when it is complete: that tells the tab the full report has arrived. Until then, `step` lines show in the tab as its progress.
+- **Telling the user:** a request from the tab needs no line in Chat (the tab shows it arrive); for one made in Chat, say the report is in the 研究工單 tab. No `answer` is needed for a ticket with no open question.
 
 ## Ticket mode
 
-While the user has ticket mode on, each turn's note says how to file the reply; the reply itself is the report, and no `report.md` is needed. `app_tickets`, when you have it, reorganises tickets whenever the user asks, with the mode on or off.
-
-A full report is written only when the user asks (the 整理成報告 press is such a request): `app_tickets` with `action: "export"` writes each ticket's chat to its `data/chat.md`; then hand the writer those files as below (`group: "report-writer"`). Several tickets written up together make one report, on the first one; give the writer every `chat.md` path. No `answer` is needed for a ticket with no open question: tell the user in Chat that the report is in the 研究工單 tab.
+While the user has ticket mode on, each turn's note says how to file the reply; the reply itself is the report, and no `report.md` is needed unless a full report is asked for. `app_tickets`, when you have it, reorganises tickets whenever the user asks, with the mode on or off.
 
 Projects can set topic rules in `.bot/tickets.json`: `"topics": [{"name": "Methods", "keywords": ["baseline"]}]`. The first matching keyword sets a new root ticket's topic; the user can change it in the tab.

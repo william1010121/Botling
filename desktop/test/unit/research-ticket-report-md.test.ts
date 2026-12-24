@@ -316,7 +316,9 @@ it("reads a Markdown report and asks again only for cards whose hash changed", a
   reply = "<h1>舊報告</h1>";
   const old = await frame.loadReport(call, "T-01", cache);
   expect(old).toMatchObject({ source: "<h1>舊報告</h1>" });
-  expect(old!.srcdoc([])).toBeUndefined();
+  // Its document is the report on the tab's background, ahead of its own styles.
+  expect(old!.srcdoc([])).toContain("<head><style>");
+  expect(old!.srcdoc([])).toContain("<h1>舊報告</h1>");
   reply = null;
   await expect(frame.loadReport(call, "T-01", cache)).resolves.toBeNull();
 });

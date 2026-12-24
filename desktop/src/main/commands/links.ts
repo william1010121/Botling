@@ -12,6 +12,7 @@ import { linkPdfPath } from "../../main-v3/browser-pdf-v3";
 import { linkOpenWay, markdownLinkPath, reportPreviewURL } from "../report-preview";
 import { markdownPage } from "../markdown-page";
 import { resolveReportTheme } from "../report-theme";
+import { ticketReportPage } from "../ticket-report-page";
 import { openWorkerFile } from "../worker-file";
 import type { CommandHandlers, MainCommandContext } from "./context";
 
@@ -48,6 +49,11 @@ export function linkCommands(ctx: MainCommandContext): { handlers: CommandHandle
     if (report && source !== "user") throw Object.assign(new Error("A report opens only from your own press of its button."),{code:"not_found"});
     const access = await core.call({type:"link.authorize",source,botId,url,...(messageId?{messageId}:{}),...(pinId?{pinId}:{}),...(cardImage?{cardImage}:{})});
     if (!(source === "user" && /^(https?|mailto):/i.test(url)) && !access.linked) throw Object.assign(new Error("That link is not in this chat."),{code:"not_found"});
+    // A ticket's report (the pane's button, or a chat one): drawn as the 研究工單 tab draws it, never the file itself.
+    if (report && !reveal) {
+      const page = ticketReportPage(url, ctx.reportPageScript, resolveReportTheme(ctx.reportTheme(), ctx.appDark));
+      if (page) { openedResults.push(url); return { opened: true, previewURL: ctx.addPage(page.html, false, false, undefined, page.csp) }; }
+    }
     const pane = sender ? browserFor(sender) : null;
     const way = linkOpenWay({ url, source, preview, reveal, external, report, pane: !!pane });
     if (way === "pane") {

@@ -2,25 +2,64 @@
 import type { TicketWorkerCapacity } from "../../../plugin-sdk/research-tickets";
 import type { Ticket } from "../../../plugin-sdk/tickets/store";
 import { STATES, shownTitle, type State } from "../../../plugin-sdk/tickets/model";
-import { button, divider, el, heading, ident, stateLabel, svgIcon, updated } from "./dom";
-import { questionDelivery, questionsOf, stepsOf } from "./qa";
+import type { PageInfo } from "../../../plugin-sdk/tickets/page";
+import { STATE_GROUPS, ticketTree } from "../../../plugin-sdk/tickets/groups";
+import { CHAT_STATE_NAMES, button, chatLabel, divider, el, heading, ident, stateLabel, svgIcon, updated } from "./dom";
+import { reportIcon } from "./page";
+import { askedQuestions, questionDelivery, questionsOf, stepsOf } from "./qa";
 import { shortNote } from "./progress";
 
 /** A ticket as the page holds it: its state is derived (model.ts `ticketState`), `queued` comes from the worker queue. */
-export type TicketRow = Ticket & { state: State; queued?: boolean };
+export type TicketRow = Ticket & { state: State; queued?: boolean; page?: PageInfo; focus?: boolean };
 export type Open = (id: string) => void;
 
-export function ticketRow(ticket: TicketRow, open: Open, lane = false) {
+export const titleOf = (ticket: TicketRow) => ticket.page?.title ?? shownTitle(ticket);
+/** The chat pane's group; a ticket the list has not read yet (just made) by the same rule for one without chat. */
+export const groupOf = (ticket: TicketRow) => ticket.page?.state
+  ?? (questionsOf(ticket).some(question => !question.answer) ? "open" : ticket.solvedAt ? "done" : "waiting");
+
+/** `list` groups by state itself, so its rows show the conclusion instead of the state. */
+export function ticketRow(ticket: TicketRow, open: Open, kind: "list" | "tree" | "lane" = "tree") {
   const node = button("", () => open(ticket.id), "ticket ticket-row");
   const line = el("span", "subline");
   line.append(ident(ticket));
-  if (!lane || ticket.queued) line.append(stateLabel(ticket.state, ticket.queued));
-  const note = rowNote(ticket);
+  if (kind === "tree" || (kind === "lane" && ticket.queued)) line.append(chatLabel(groupOf(ticket), ticket.queued));
+  else if (ticket.queued) line.append(chatLabel(groupOf(ticket), true));
+  const waiting = askedQuestions(ticket, ticket.page?.made).some(question => !question.answer);
+  const note = kind === "list" && !waiting ? ticket.page?.conclusion ?? rowNote(ticket) : rowNote(ticket);
   if (note) line.append(el("span", "clip progress-note", note));
-  else if (lane) line.append(el("span", "clip", ticket.topic));
+  else if (kind === "lane") line.append(el("span", "clip", ticket.topic));
   node.title = ticket.text + (note ? "\n" + note : "");
-  node.append(el("span", "title clip", shownTitle(ticket)), line);
+  const top = el("span", "title-line");
+  top.append(el("span", "title clip", titleOf(ticket)));
+  if (ticket.reportPath) top.append(reportIcon(!!ticket.page?.outdated));
+  node.append(top, line);
   return node;
+}
+
+/** The chat pane's list: 進行中, 等你, 有結論, each child under its parent when both are in the group. */
+export function stateList(rows: TicketRow[], selected: string | null, open: Open, folds: Set<string>, topic: string | null, redraw: () => void) {
+  const group = document.createDocumentFragment();
+  for (const state of STATE_GROUPS) {
+    const here = rows.filter(row => groupOf(row) === state && (!topic || row.topic === topic));
+    if (!here.length) continue;
+    const key = "state:" + state, folded = folds.has(key);
+    const title = button("", () => { if (!folds.delete(key)) folds.add(key); redraw(); }, "group");
+    title.title = (folded ? "展開" : "收合") + CHAT_STATE_NAMES[state];
+    title.setAttribute("aria-expanded", String(!folded));
+    title.append(svgIcon(folded ? "chevronRight" : "chevronDown", 13), el("span", "clip", CHAT_STATE_NAMES[state]), el("span", "count", String(here.length)));
+    group.append(title);
+    if (folded) continue;
+    for (const { item, depth } of ticketTree(here.map(row => ({ id: row.id, parent: row.parentId, row })))) {
+      const node = el("div", "node");
+      node.style.marginLeft = depth * 14 + "px";
+      const line = ticketRow(item.row, open, "list");
+      line.setAttribute("aria-current", String(selected === item.id));
+      node.append(line);
+      group.append(node);
+    }
+  }
+  return group;
 }
 
 export function topicCounts(rows: Ticket[]) {
@@ -94,7 +133,7 @@ export function board(tickets: TicketRow[], open: Open, showSolved: boolean) {
     const title = heading("");
     title.append(stateLabel(state, false, true), el("span", "amount", String(rows.length)));
     section.append(title);
-    for (const row of rows) section.append(ticketRow(row, open, true));
+    for (const row of rows) section.append(ticketRow(row, open, "lane"));
     if (!rows.length) section.append(el("p", "", "目前沒有工單"));
     group.append(section);
   }
@@ -103,8 +142,8 @@ export function board(tickets: TicketRow[], open: Open, showSolved: boolean) {
 
 /** The list row's one line: where the open question is, or how many were answered. */
 export function rowNote(ticket: TicketRow) {
-  const questions = questionsOf(ticket), open = questions.find(question => !question.answer);
-  if (!open) return questions.length + " 題 · 都答了";
+  const questions = askedQuestions(ticket, ticket.page?.made), open = questions.find(question => !question.answer);
+  if (!open) return questions.length ? questions.length + " 題 · 都答了" : ticket.page?.conclusion ?? "";
   const problem = open.delivery === "uncertain" ? "傳送結果未確認" : open.delivery === "sent" || open.delivery === "sending" ? "" : "尚未送達";
   const last = stepsOf(ticket, open.n).at(-1);
   return "Q" + open.n + " " + (problem || (last ? "研究中 · " + last.step + " " + last.note
