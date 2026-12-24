@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { writeFileAtomic } from '../durable/atomic';
 import { childEnvironment } from './runner';
 import { resolveExecutable } from '../process/executable';
 import { processTreeAdapter } from '../process/tree';
@@ -181,13 +182,82 @@ export async function discoverModels(engine: ModelEngine, command: DiscoveryComm
   } catch { return discoveryFailure(engine, 'unavailable', 'The configured engine could not be queried. Check the runtime and retry.'); }
   finally { rmSync(scratch, { recursive: true, force: true }); }
 }
-/** Only in-flight requests are shared. Refresh always queries the runtime again. */
-export function modelDiscoveryService(query: (engine: ModelEngine, botId: string) => Promise<ModelDiscovery>) {
+/** A kept list answers alone for this long; an older one still answers at once, and the engine is asked behind it. */
+export const MODEL_LIST_FRESH_MS = 10 * 60_000;
+/** How soon a failed look behind a kept list is tried again. */
+const RETRY_MS = 60_000;
+/** Kept lists at most (one per engine and bot folder). */
+const MAX_KEPT = 100;
+
+export interface ModelListOptions {
+  /** What the engine's list comes from besides the folder (its program): a list kept under another value is dropped. */
+  stamp?: (engine: ModelEngine) => string;
+  /** Where kept lists stay over an app restart. */
+  file?: string;
+  now?: () => number;
+}
+interface Kept { stamp: string; at: number; tried: number; result: ModelDiscovery }
+
+/** A list read back from the file: only a whole `ready` one. Fields another build added are left out. */
+function keptResult(value: any): ModelDiscovery | null {
+  if (!value || value.status !== 'ready' || typeof value.source !== 'string' || typeof value.message !== 'string' || !Array.isArray(value.models)) return null;
+  const models = value.models.filter((m: any) => m && validId(m.id) && typeof m.name === 'string' && typeof m.isDefault === 'boolean' && (m.efforts === null || (Array.isArray(m.efforts) && m.efforts.every((e: unknown) => typeof e === 'string'))));
+  return { status: 'ready', models: models.slice(0, 200).map((m: any) => ({ id: m.id, name: m.name, isDefault: m.isDefault, efforts: m.efforts })), source: value.source, message: value.message };
+}
+
+/**
+ * The last `ready` list per engine and bot folder (Claude and Codex read the folder's own settings; Antigravity runs in
+ * a scratch folder, so all bots share its list). A kept list answers at once; one older than `MODEL_LIST_FRESH_MS` also
+ * starts one query behind it, whose list the next reader gets. A failure is never kept and never replaces a list; a
+ * signed-out answer or another `stamp` drops it. `refresh` asks the runtime again and answers with what it said.
+ */
+export function modelDiscoveryService(query: (engine: ModelEngine, folder: string) => Promise<ModelDiscovery>, options: ModelListOptions = {}) {
+  const { file, now = Date.now } = options;
+  const kept = new Map<string, Kept>();
   const pending = new Map<string, Promise<ModelDiscovery>>();
-  return (engine: ModelEngine, botId: string) => {
-    const key = `${engine}:${botId}`;
-    let result = pending.get(key);
-    if (!result) { result = query(engine, botId).finally(() => pending.delete(key)); pending.set(key, result); }
+  if (file) {
+    try {
+      for (const entry of JSON.parse(readFileSync(file, 'utf8')).lists.slice(-MAX_KEPT)) {
+        const result = keptResult(entry?.result);
+        // Read back, a list counts as old: it shows at once and is looked at again.
+        if (result && typeof entry.key === 'string' && typeof entry.stamp === 'string') kept.set(entry.key, { stamp: entry.stamp, at: -Infinity, tried: -Infinity, result });
+      }
+    } catch { /* No file yet, or not ours: the engines are asked. */ }
+  }
+  const save = () => {
+    if (!file) return;
+    try { writeFileAtomic(file, JSON.stringify({ lists: [...kept].map(([key, { stamp, result }]) => ({ key, stamp, result })) })); } catch { /* Kept in memory only. */ }
+  };
+  const ask = (engine: ModelEngine, folder: string, key: string, stamp: string) => {
+    const running = `${key}\n${stamp}`;
+    let result = pending.get(running);
+    if (!result) {
+      result = query(engine, folder).then(found => {
+        const before = kept.get(key);
+        if (found.status === 'ready') {
+          kept.delete(key);
+          kept.set(key, { stamp, at: now(), tried: now(), result: found });
+          while (kept.size > MAX_KEPT) kept.delete(kept.keys().next().value!);
+          save();
+        } else if (found.status === 'signed-out') {
+          if (kept.delete(key)) save();
+        } else if (before) before.tried = now();
+        return found;
+      }).finally(() => pending.delete(running));
+      pending.set(running, result);
+    }
     return result;
+  };
+  return (engine: ModelEngine, folder: string, refresh = false): Promise<ModelDiscovery> => {
+    const key = engine === 'agy' ? engine : `${engine}:${folder}`;
+    const stamp = options.stamp?.(engine) ?? '';
+    let entry = kept.get(key);
+    if (entry && entry.stamp !== stamp) { kept.delete(key); save(); entry = undefined; }
+    if (!entry || refresh) return ask(engine, folder, key, stamp);
+    if (now() - entry.at >= MODEL_LIST_FRESH_MS && now() - entry.tried >= RETRY_MS) {
+      entry.tried = now();
+      void ask(engine, folder, key, stamp).catch(() => {});
+    }
+    return Promise.resolve(entry.result);
   };
 }

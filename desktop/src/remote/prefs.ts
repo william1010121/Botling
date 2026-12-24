@@ -18,6 +18,12 @@ export const PREFS_LIFE_MS = 5_000;
 /** Models one engine's list carries at most (three engines' lists fit one frame). */
 const MAX_MODELS = 80;
 const NAME_CHARS = 100;
+/** How long `bot.settings` waits for a list it does not hold; past it the answer says `loading` and the page reads again. */
+export const MODEL_WAIT_MS = 300;
+/** A held list this old is still answered at once, and read again behind the answer. */
+export const MODEL_FRESH_MS = 10 * 60_000;
+/** How long a failed read is answered again before the computer is asked anew (the page's re-reads must end). */
+export const MODEL_FAILED_MS = 15_000;
 
 /** The only commands this module ever hands to the port. */
 export type PrefsCommand = Extract<Command, { type: "settings.set" } | { type: "bot.configure" }>;
@@ -51,9 +57,52 @@ export function listable(bot: Pick<BotView, "role" | "parent" | "maintainer">): 
 
 type Models = Map<RemoteEngine, ModelDiscovery>;
 
+/** The last `ready` list of one bot's engine, the last failure (never in its place), and the read that is out. */
+interface Held { list: ModelDiscovery | null; at: number; failed: ModelDiscovery | null; failedAt: number; reading: Promise<ModelDiscovery> | null }
+
+// Held by the agent too: an app whose core keeps no lists starts an engine for every `engine.models`. Model names only,
+// nothing of any device; who gets them is checked by each caller as before.
+const held = new WeakMap<PrefsPort, Map<string, Held>>();
+
+/** The list for this bot's engine: a held one at once, else the read that is (or now goes) out. */
+function modelList(daemon: PrefsPort, botId: string, engine: RemoteEngine): ModelDiscovery | Promise<ModelDiscovery> {
+  let lists = held.get(daemon);
+  if (!lists) held.set(daemon, lists = new Map());
+  const key = `${botId}:${engine}`;
+  let entry = lists.get(key);
+  if (!entry) lists.set(key, entry = { list: null, at: 0, failed: null, failedAt: 0, reading: null });
+  const one = entry;
+  const now = Date.now();
+  const justFailed = one.failed !== null && now - one.failedAt < MODEL_FAILED_MS;
+  if (!justFailed && !one.reading && (!one.list || now - one.at >= MODEL_FRESH_MS)) {
+    const unread: ModelDiscovery = { status: "error", models: [], source: "", message: "" };
+    one.reading = daemon.engineModels(botId, engine).catch(() => unread).then((found) => {
+      one.reading = null;
+      if (found.status === "ready") { one.list = found; one.at = Date.now(); one.failed = null; }
+      else {
+        one.failed = found; one.failedAt = Date.now();
+        if (found.status === "signed-out") one.list = null;
+      }
+      return one.list ?? found;
+    });
+  }
+  return one.list ?? one.reading ?? one.failed!;
+}
+
+/** Every engine's list, waited for. */
 async function readModels(daemon: PrefsPort, botId: string, engines: RemoteEngine[]): Promise<Models> {
-  const failed: ModelDiscovery = { status: "error", models: [], source: "", message: "" };
-  return new Map(await Promise.all(engines.map(async (engine) => [engine, await daemon.engineModels(botId, engine).catch(() => failed)] as const)));
+  return new Map(await Promise.all(engines.map(async (engine) => [engine, await modelList(daemon, botId, engine)] as const)));
+}
+
+/** The lists there are within `MODEL_WAIT_MS`: an engine still being read is left out. */
+async function readyModels(daemon: PrefsPort, botId: string, engines: RemoteEngine[]): Promise<Models> {
+  const models: Models = new Map();
+  const reads = engines.map(async (engine) => { models.set(engine, await modelList(daemon, botId, engine)); });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([Promise.all(reads), new Promise<void>((resolve) => { timer = setTimeout(resolve, MODEL_WAIT_MS); })]);
+  clearTimeout(timer);
+  // A copy: a list that comes later does not change this answer half way.
+  return new Map(models);
 }
 
 /** The models an engine offers for this bot now (none when they could not be read). */
@@ -90,6 +139,7 @@ function engineSettings(view: BotSettingsView, models: Models, engine: RemoteEng
     engine,
     models: offered(models, engine).map((model) => ({ id: model.id, name: model.name.slice(0, NAME_CHARS) })),
     ...(models.get(engine)?.status === "ready" ? {} : { noModels: true as const }),
+    ...(models.has(engine) ? {} : { loading: true as const }),
     model: head,
     effort: effortOf(models, engine, head, view.efforts?.[engine] ?? view.effort ?? null),
     ...(routed ? { routed } : { workerModel: workers.model ?? null }),
@@ -110,7 +160,7 @@ export async function readBotSettings(host: PrefsHost, botId: string): Promise<C
   const bot = await host.bot(botId);
   if (!bot) return NO_BOT();
   const [view, look] = await Promise.all([host.daemon.botSettings(botId), host.daemon.look()]);
-  const models = await readModels(host.daemon, botId, enginesOf(view));
+  const models = await readyModels(host.daemon, botId, enginesOf(view));
   if (!host.allowed(bot)) return REVOKED();
   // Its changes on the computer now come as change notices.
   host.daemon.follow(botId);
@@ -149,7 +199,7 @@ export async function configureBot(host: PrefsHost, botId: string, engine: Remot
   if (!first) return NO_BOT();
   const engines = enginesOf(await host.daemon.botSettings(botId));
   if (!engines.includes(engine)) return no("changed", "That engine is no longer on for this bot.");
-  // The slow read first: what the values are compared with is read after it.
+  // The read that can be slow first: what the values are compared with is read after it.
   const models = await readModels(host.daemon, botId, engines);
   await host.beforeDispatch?.();
   const [bot, view] = await Promise.all([host.bot(botId), host.daemon.botSettings(botId)]);

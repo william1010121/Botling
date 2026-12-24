@@ -349,8 +349,8 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           const botId = chat.botId;
           const run = async () => {
             if (action.operation === 'settings') return client.request({type:'bot.settings',botId});
-            if (action.operation === 'catalog' && ['claude','codex','agy'].includes(String(action.value)))
-              return client.request({type:'engine.models',botId,engine:action.value as 'claude'|'codex'|'agy'});
+            if ((action.operation === 'catalog' || action.operation === 'refresh') && ['claude','codex','agy'].includes(String(action.value)))
+              return client.request({type:'engine.models',botId,engine:action.value as 'claude'|'codex'|'agy',...(action.operation === 'refresh' ? {refresh:true} : {})});
             if (action.operation === 'save') {
               const change = composerModelChange(action.value);
               if (!change) throw new Error('Invalid model setting');

@@ -498,7 +498,7 @@ describe("Settings' model, effort and permission choices", () => {
     const { host, done } = await render(createElement(BotSettings, { client: fakeClient({}, sent, view), bot }));
     try {
       expect(host.querySelectorAll(".segmented")).toHaveLength(0);
-      expect(headings(host)).toEqual(["Engines in this bot", "Primary engine", "Claude", "Codex"]);
+      expect(headings(host)).toEqual(["Engines in this bot", "Primary engine", "Claude", "Codex", "Permissions"]);
       const where = (label: string) => select(host, label).closest("section")?.getAttribute("aria-label");
       expect(where("Claude head model")).toBe("Claude");
       expect(where("Claude workers' model")).toBe("Claude");
@@ -675,7 +675,7 @@ describe("Settings' model, effort and permission choices", () => {
     const view: BotSettingsView = { botId: "main", engines: [engine], model: "opus", effort: "medium", subagentModel: null, codexModel: null };
     const { host, done } = await render(createElement(BotSettings, { client: fakeClient({}, sent, view), bot }));
     try {
-      expect(headings(host)).toEqual(["Engines in this bot", name(engine)]);
+      expect(headings(host)).toEqual(["Engines in this bot", name(engine), "Permissions"]);
       const active = host.querySelector<HTMLInputElement>(`input[aria-label="${name(engine)}"]`)!;
       const inactive = host.querySelector<HTMLInputElement>(`input[aria-label="${name(other)}"]`)!;
       expect(active.checked).toBe(true);

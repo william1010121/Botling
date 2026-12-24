@@ -31,7 +31,8 @@ export interface ModelCatalog { status: string; message: string; models: {id: st
 
 export interface ComposerHost {
   modelSettings?(botID: string): Promise<ModelPreferences>;
-  modelCatalog?(botID: string, engine: ModelEngine): Promise<ModelCatalog>;
+  /** `refresh`: ask the engine again instead of the kept list. */
+  modelCatalog?(botID: string, engine: ModelEngine, refresh?: boolean): Promise<ModelCatalog>;
   configureModels?(botID: string, change: ModelChange): Promise<ModelPreferences>;
   /** Opens this bot's full settings page in the app ("Full settings…" in the ⚙ popover). */
   openBotSettings?(): void;

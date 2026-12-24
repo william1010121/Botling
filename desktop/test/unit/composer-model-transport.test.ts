@@ -14,6 +14,8 @@ it('routes model catalog and acknowledged per-engine saves through the native ed
  const discovery=composerHost!.modelCatalog!('A','codex');action=wire.sent.at(-1).action;expect(action).toMatchObject({operation:'catalog',value:'codex'});
  const catalog={status:'ready',message:'',models:[{id:'from-runtime',name:'Runtime display name',isDefault:true,efforts:['low','high']}]};
  const reply={...packet,requestID:action.requestID,value:catalog};expect(editorMessageAllowed('down',reply)).toBe(true);respond(reply);expect(await discovery).toEqual(catalog);
+ const again=composerHost!.modelCatalog!('A','codex',true);action=wire.sent.at(-1).action;expect(action).toMatchObject({operation:'refresh',value:'codex'});
+ respond({...reply,requestID:action.requestID});expect(await again).toEqual(catalog);
  const save=composerHost!.configureModels!('A',{codexModel:'from-runtime'});action=wire.sent.at(-1).action;
  expect(action).toMatchObject({operation:'save',value:{codexModel:'from-runtime'}});
  respond({...packet,requestID:action.requestID,value:{...settings,codexModel:'from-runtime'}});expect(await save).toMatchObject({codexModel:'from-runtime'});

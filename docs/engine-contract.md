@@ -51,6 +51,12 @@ Capabilities beyond the Core Contract are declared explicitly per engine, in one
 | `toolInventoryKeepsSession` | Keep the native conversation when the tab’s tool inventory changes. | Claude: yes · Codex: no · Antigravity: no (conservative until a live ACP check) | Create a new provider conversation and keep the old chat history. |
 | `isolatedGit` | Single-request automatic approval for isolated `bot/` worktree commits (`isolated-git.ts`). | Claude: no · Codex: yes · Antigravity: no | Fall back to normal manual approval for git commands; omit isolated-git grant wording. |
 
+**Model lists** (`engine.models`, `app_list_models`; `modelDiscoveryService`, `agent/model-discovery.ts`): the core
+keeps the last `ready` list per engine and bot folder (Antigravity: one for all), in `model-lists.json` over restarts.
+A kept list answers at once; after 10 minutes the engine is also asked behind it, and the next reader gets that list.
+A failure never replaces a list; a `signed-out` answer, or another or updated engine program, drops it;
+`refresh: true` (the Refresh buttons) asks the engine. [check: model-discovery.test.ts]
+
 Codex keeps the dynamic tools set at `thread/start`. A coordinator can resume a thread with a compatible standard
 or pre-`app_read` stamp. Resuming preserves the existing inventory and stamp. A thread stamped with any other
 inventory (for example the project Workflow tools, removed on 2026-12-16, one from before `app_archive_search`, added on 2026-12-18, one from before `html_render` took `preview`, 2026-12-22, or one from before the two tools took `data`, 2026-12-24) is not resumed: a new coordinator thread
