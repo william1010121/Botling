@@ -74,7 +74,7 @@ describe.each(Object.entries(TARGETS))("remote v1 allow: a waiting %s", (kind, t
     expect(code(await made.call("allow.run", { ...target, hash: shown.hash, key: "allow-key-000002" }))).toBe("already_answered");
     expect(code(await made.call("allow.read", target))).toBe("already_answered");
     expect(made.approvals()).toHaveLength(1);
-    expect(code(await made.call("allow.run", { ...target, hash: "other-hash-000000", key: KEY }))).toBe("bad_request");
+    expect(code(await made.call("allow.run", { ...target, hash: "b".repeat(43), key: KEY }))).toBe("bad_request");
   });
 
   it("never takes a command from the device", async () => {

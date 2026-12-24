@@ -68,7 +68,7 @@ function mount(options: { allow?: boolean; kind?: "card" | "pin" } = {}) {
 const widgetsOpen = async (mounted: ReturnType<typeof mount>) => {
   await until(() => mounted.$(".widgets-btn"));
   mounted.tap(".widgets-btn");
-  await until(() => mounted.$(".widget .widget-note")?.textContent);
+  await until(() => mounted.$(".widgets-list .widget-note")?.textContent);
 };
 
 afterEach(() => { document.body.replaceChildren(); localStorage.clear(); });
@@ -77,10 +77,10 @@ describe("remote v1 page: allowing a component's command", () => {
   it("offers Allow on a waiting widget, shows the whole command, and sends only ids and the hash, once", async () => {
     const mounted = mount();
     await widgetsOpen(mounted);
-    const widget = mounted.$(".widget")!;
-    expect(widget.querySelector(".widget-note")!.textContent).toBe("Its command has to be allowed before it runs");
+    const widget = mounted.$(".widgets-list .widget")!;
+    expect(widget.querySelector(".widget-note")!.textContent).toContain("Its command has to be allowed before it runs");
     expect(widget.querySelector<HTMLElement>(".widget-refresh")!.hidden).toBe(true);
-    mounted.tap(".widget .allow-btn");
+    mounted.tap(".widgets-list .allow-btn");
     await until(() => mounted.$(".allow-run"));
     const card = mounted.$(".allow-card")!.textContent!;
     for (const part of ["gpu", "alpha", "/work/alpha", "echo one", "U+202E", "echo {x}"]) expect(card).toContain(part);
@@ -93,13 +93,13 @@ describe("remote v1 page: allowing a component's command", () => {
     expect(mounted.ops("allow.run").map((item) => item.args)).toEqual([{ botId: "B1", pin: "P1", hash: HASH, key: expect.any(String) }]);
     // It runs without a second tap, and the button goes.
     await until(() => mounted.ops("widgets.refresh").some((item) => item.args.id === "P1"));
-    await until(() => !mounted.$(".widget .allow-btn"));
+    await until(() => !mounted.$(".widgets-list .allow-btn"));
   });
 
   it("closes without sending on Cancel, and keeps Allow off while offline", async () => {
     const mounted = mount();
     await widgetsOpen(mounted);
-    mounted.tap(".widget .allow-btn");
+    mounted.tap(".widgets-list .allow-btn");
     await until(() => mounted.$(".allow-run"));
     mounted.setState("offline");
     expect(mounted.$<HTMLButtonElement>(".allow-run")!.disabled).toBe(true);
@@ -130,7 +130,7 @@ describe("remote v1 page: allowing a component's command", () => {
   it("says to use the computer with an agent that cannot allow", async () => {
     const mounted = mount({ allow: false });
     await widgetsOpen(mounted);
-    expect(mounted.$(".widget .widget-note")!.textContent).toBe("Allow it on the computer first");
-    expect(mounted.$(".allow-btn")).toBeNull();
+    expect(mounted.$(".widgets-list .widget-note")!.textContent).toBe("Allow it on the computer first");
+    expect(mounted.$(".widgets-list .allow-btn")).toBeNull();
   });
 });

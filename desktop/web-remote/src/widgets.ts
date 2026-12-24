@@ -390,7 +390,8 @@ export class WidgetsPanel {
       mark(ids);
       this.readAgain(turn);
     } else {
-      say(id === undefined ? ids : [id], state === "not_run" ? WIDGET_WORDS.notRun : null);
+      // One that waits says it by its own state once read again (with Allow); this is for a list read before it waited.
+      say(id === undefined ? ids : [id], state === "needs_approval" ? WIDGET_WORDS.approve : state === "not_run" ? WIDGET_WORDS.notRun : null);
       void this.read();
     }
   }

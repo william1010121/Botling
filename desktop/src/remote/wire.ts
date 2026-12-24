@@ -52,6 +52,8 @@ export const FEATURES_UPLOADS = 3;
 const UploadId = z.string().regex(UPLOAD_ID);
 /** A content hash of one line, bot or waiting item (`h`), as `have` lists them. */
 const Hash = z.string().regex(/^[A-Za-z0-9_-]{12}$/);
+/** `allow.read`'s hash of what it showed (a sha256, base64url). */
+const ShownHash = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
 /**
  * A number the page makes for one following of a list or a chat (`follow` on its read, or the `follow` message): what
@@ -190,7 +192,7 @@ export const OpArgs = {
   "card.pin": z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), on: z.boolean(), key: Key }),
   /** What a waiting component would run, and allowing it (allow.ts). `ready` says `allow: true`. Never a command. */
   "allow.read": z.union([z.strictObject({ botId: Id, pin: Id }), z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional() })]),
-  "allow.run": z.union([z.strictObject({ botId: Id, pin: Id, hash: Hash, key: Key }), z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), hash: Hash, key: Key })]),
+  "allow.run": z.union([z.strictObject({ botId: Id, pin: Id, hash: ShownHash, key: Key }), z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), hash: ShownHash, key: Key })]),
 } satisfies Record<RemoteOp, z.ZodType>;
 
 /** Device → host. */
