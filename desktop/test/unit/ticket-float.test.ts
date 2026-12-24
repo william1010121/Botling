@@ -93,7 +93,7 @@ async function mount(failure?: string) {
         result = cmd.reveal ? { opened: true } : { opened: true, previewURL: page(cmd.url) };
       }
       queueMicrotask(() => respond(failure && cmd.type === "link.open"
-        ? { v: PROTOCOL_VERSION, id, ok: false, error: { code: "failed", message: failure } }
+        ? { v: PROTOCOL_VERSION, id, ok: false, error: { code: "internal", message: failure } }
         : { v: PROTOCOL_VERSION, id, ok: true, result }));
     } });
   const host = document.createElement("div");
@@ -346,5 +346,5 @@ it("reads how tall a report's document is without running anything in it, and te
   expect(sendCommand.mock.calls.find(call => call[0] === "DOM.getBoxModel")![1]).toEqual({ nodeId: 5 });
   expect(attached).toBe(false);
   expect(contents.executeJavaScript).toHaveBeenCalledTimes(1);
-  expect(contents.executeJavaScript.mock.calls[0]![0]).toContain(`${REPORT_HEIGHT}",{detail:{"page":"botling-card://page/x","height":210}}`);
+  expect(contents.executeJavaScript.mock.calls[0]![0]).toContain(`${REPORT_HEIGHT}",{detail:{"page":"botling-card://page/x","height":211}}`);
 });

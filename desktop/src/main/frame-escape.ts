@@ -56,7 +56,8 @@ async function readHeight(contents: WebContents, url: string): Promise<number | 
     const html = inner(root, false);
     if (!html) return null;
     const { model } = await protocol.sendCommand("DOM.getBoxModel", { nodeId: html.nodeId }, sessionId) as { model: { height: number } };
-    return Math.ceil(model.height);
+    // One more pixel: the box comes rounded, and a fraction short shows a scrollbar.
+    return Math.ceil(model.height) + 1;
   } finally {
     protocol.detach();
   }
