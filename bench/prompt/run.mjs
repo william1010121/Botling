@@ -166,6 +166,19 @@ export function renderCallsOf(out) {
   return n;
 }
 
+const WORKER_ID = "00000000-0000-4000-8000-000000000000";
+/**
+ * The message that began a case's turn, framed as the variant's app frames it: a user's words, a worker's interim note, or (kind "result")
+ * a finished worker's <app_task_result> with the sentence the app puts after it; `before` is what the app put ahead of it (turn notes).
+ */
+export function saidOf(message, framing) {
+  const { kind, text, name = "worker", before } = message;
+  const said = kind === "note" ? framing.note({ id: WORKER_ID, run: 1, kind: "report", name, message: text, files: [] })
+    : kind === "result" ? framing.report({ id: WORKER_ID, run: 1, engine: "claude", status: "completed", report: text })
+      : text;
+  return before ? `${before}\n\n${said}` : said;
+}
+
 /** The features of a sample, read again from its text with today's scorer (a scorer change then applies to the samples already paid for). */
 const rescored = (s) => {
   if (typeof s.text !== "string") return s.features;
@@ -188,7 +201,7 @@ async function main() {
   const args = process.argv.slice(2);
   const all = (name) => args.flatMap((a, i) => (a === `--${name}` ? [args[i + 1]] : []));
   const opt = (name, def) => all(name)[0] ?? def;
-  const casesFile = opt("cases", join(DATA_DIR, "cases.json")), outDir = opt("out", join(DATA_DIR, "run1"));
+  const casesFiles = all("cases").length ? all("cases") : [join(DATA_DIR, "cases.json")], outDir = opt("out", join(DATA_DIR, "run1"));
   if (!all("variant").length) { process.stderr.write("usage: run.mjs [--cases cases.json] [--out dir] --variant name=checkout[@salt] ... [--engine claude|codex|agy] [--runs 3] [--model opus] [--effort medium] [--concurrency 4] [--budget 50] [--idle 25] [--timeout 150] [--attempts 4] [--tools-note] [--cwd dir] [--limit n] [--only ids] [--data dir] [--dry]\n"); process.exit(2); }
   const engine = opt("engine", "claude");
   if (!["claude", "codex", "agy"].includes(engine)) { process.stderr.write(`--engine must be claude, codex or agy, not "${engine}"\n`); process.exit(2); }
@@ -201,7 +214,7 @@ async function main() {
   if (toolsNote && control) { process.stderr.write("--tools-note and --control are two different settings: pick one\n"); process.exit(2); }
   const only = opt("only") ? new Set(opt("only").split(",")) : null;
   const variants = parseVariants(all("variant"));
-  let cases = JSON.parse(readFileSync(resolve(casesFile), "utf8")).cases.filter((c) => !only || only.has(c.id));
+  let cases = casesFiles.flatMap((file) => JSON.parse(readFileSync(resolve(file), "utf8")).cases).filter((c) => !only || only.has(c.id));
   if (opt("limit")) cases = cases.slice(0, Number(opt("limit")));
   const out = resolve(outDir);
   assertPrivate(join(out, "samples.jsonl"));
@@ -227,7 +240,11 @@ async function main() {
         if (typeof t.noteFrame !== "string" || !t.noteFrame.includes(NOTE_SLOT)) throw new Error(`--texts has no worker-note framing for ${v.name}`);
         return t.noteFrame.replace(NOTE_SLOT, () => n.message);
       };
-      texts.set(`${v.name}|${botId}`, { text: t.text, sha: sha(t.text).slice(0, 16), framing: { graphicNote: t.graphicNote, htmlTools: t.htmlTools, note } });
+      const report = (w) => {
+        if (typeof t.reportFrame !== "string" || !t.reportFrame.includes(NOTE_SLOT)) throw new Error(`--texts has no worker-report framing for ${v.name}`);
+        return t.reportFrame.replace(NOTE_SLOT, () => w.report);
+      };
+      texts.set(`${v.name}|${botId}`, { text: t.text, sha: sha(t.text).slice(0, 16), framing: { graphicNote: t.graphicNote, htmlTools: t.htmlTools, note, report } });
     }
   } else {
     for (const v of variants) {
@@ -250,7 +267,7 @@ async function main() {
     for (const [key, t] of texts) {
       const [name, botId] = key.split("|");
       const noteFrame = t.framing.note({ id: "00000000-0000-4000-8000-000000000000", run: 1, kind: "report", name: "worker", message: NOTE_SLOT, files: [] });
-      (variantsOut[name] ??= {})[botId] = { text: t.text, graphicNote: t.framing.graphicNote ?? null, htmlTools: t.framing.htmlTools ?? null, noteFrame };
+      (variantsOut[name] ??= {})[botId] = { text: t.text, graphicNote: t.framing.graphicNote ?? null, htmlTools: t.framing.htmlTools ?? null, noteFrame, reportFrame: t.framing.report({ id: WORKER_ID, run: 1, engine: "claude", status: "completed", report: NOTE_SLOT }) };
     }
     writeFileSync(file, JSON.stringify({ variants: variantsOut }, null, 1));
     process.stdout.write(`wrote ${texts.size} texts to ${file}\n`);
@@ -276,9 +293,10 @@ async function main() {
     for (let run = 0; run < runs; run++) {
       const mcp = mcpOf.get(v.name);
       const graphic = c.graphic ? `|graphic:${sha(t.framing.graphicNote ?? "").slice(0, 12)}` : "";
-      const key = sha(`${t.sha}|${c.id}|${run}|${v.salt}|${model}|${effort}${engine !== "claude" ? `|${engine}` : ""}${toolsNote ? "|note" : ""}${control ? "|ctl" : ""}${opt("cwd") ? "|cwd" : ""}${mcp ? `|html:${mcp.sha}` : ""}${graphic}${settingSources !== "user" ? `|ss:${settingSources}` : ""}`).slice(0, 20);
+      const frame = c.message.kind === "result" ? `|frame:${sha(saidOf(c.message, t.framing)).slice(0, 12)}` : "";
+      const key = sha(`${t.sha}|${c.id}|${run}|${v.salt}|${model}|${effort}${engine !== "claude" ? `|${engine}` : ""}${toolsNote ? `|note${c.harnessNote ? `:${sha(c.harnessNote).slice(0, 12)}` : ""}` : ""}${control ? "|ctl" : ""}${opt("cwd") ? "|cwd" : ""}${mcp ? `|html:${mcp.sha}` : ""}${graphic}${frame}${settingSources !== "user" ? `|ss:${settingSources}` : ""}`).slice(0, 20);
       plan.push({ variant: v.name, caseId: c.id, run, key });
-      if (!jobs.has(key)) jobs.set(key, { key, c, run, system: toolsNote ? t.text + TOOLS_NOTE : t.text, promptSha: t.sha, framing: t.framing, mcp });
+      if (!jobs.has(key)) jobs.set(key, { key, c, run, system: toolsNote ? t.text + (c.harnessNote ? `\n\n${c.harnessNote}` : TOOLS_NOTE) : t.text, promptSha: t.sha, framing: t.framing, mcp });
     }
   }
   // Ordered by case and run, not by variant, so a run stopped at the budget has every variant for the cases it reached.
@@ -310,7 +328,7 @@ async function main() {
       inflight++;
       const { c, framing } = job;
       const sid = sessionOf(c, framing);
-      const said = c.message.kind === "note" ? framing.note({ id: "00000000-0000-4000-8000-000000000000", run: 1, kind: "report", name: c.message.name ?? "worker", message: c.message.text, files: [] }) : c.message.text;
+      const said = saidOf(c.message, framing);
       // A case of a user who turned on visual replies: the turn starts with the app's note, as bot/delivery.ts writes it.
       const prompt = c.graphic ? `${framing.graphicNote}\n\n${said}` : said;
       const base = ["-p", "--model", model, "--effort", effort, "--tools", "", "--append-system-prompt", job.system, "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", settingSources, "--strict-mcp-config", "--disable-slash-commands",
