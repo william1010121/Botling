@@ -17,8 +17,8 @@ interface FakeRow { id: string; title: string; status: string; group: string; st
 function world(dir = tempDir("running")) {
   const rows: FakeRow[] = [], reports = new Map<string, { report: { state: string } }>(), allowed = new Set<string>();
   const clock = { at: 1_000_000 };
-  const output = { text: "step 1/10", fail: false };
-  const woken: { text: string; end: (status?: string) => void; turn: { done: Promise<string> } }[] = [];
+  const output: { text: string; fail: boolean; b?: string } = { text: "step 1/10", fail: false };
+  const woken: { text: string; end: (status?: string) => void; turn: { done: Promise<string>; carries?: unknown[] } }[] = [];
   const settings = { ticketMode: true };
   const facts = { readOnly: false };
   const host = foreign<RunningHost>({
@@ -28,7 +28,7 @@ function world(dir = tempDir("running")) {
     cards: { commandApproval: (command: string) => ({ folder: dir, approved: allowed.has(command) }), approveCommand: (command: string) => { allowed.add(command); } },
     deliverTo: (_head: unknown, text: string) => {
       let resolve = (_status: string) => {};
-      const turn = { done: new Promise<string>(done => { resolve = done; }) };
+      const turn: { done: Promise<string>; carries?: unknown[] } = { done: new Promise<string>(done => { resolve = done; }) };
       woken.push({ text, end: (status = "done") => resolve(status), turn });
       return turn;
     },
@@ -39,9 +39,10 @@ function world(dir = tempDir("running")) {
     })) },
     routines: { reachableHead: () => ({}) },
   });
-  const running = () => new BotRunning(host, () => clock.at, async () => {
+  const running = () => new BotRunning(host, () => clock.at, async (...args: unknown[]) => {
     if (output.fail) throw new Error("no such file");
-    return output.text;
+    // `b.log` can say something else than the other sources.
+    return JSON.stringify(args).includes("b.log") ? output.b ?? output.text : output.text;
   });
   const worker = (id: string, group: string, status = "running") => {
     const row = { id, title: id, status, group, startedAt: clock.at, endedAt: status === "running" ? null : clock.at };
@@ -238,14 +239,16 @@ describe("the user's next step is never lost", () => {
     const retried = await woke();
     retried.app.woken[0]!.end("stopped");
     await settled();
-    retried.running.resume(foreign({ origin: "app", automaticRecovery: true, done: Promise.resolve("done") }));
+    // The app's retry is made with what the cut-off turn carried (progress.ts).
+    const carries = retried.app.woken[0]!.turn.carries;
+    retried.running.resume(foreign({ origin: "app", automaticRecovery: true, carries, done: Promise.resolve("done") }));
     await settled();
     expect(retried.running.view()).toEqual([]);
     const spoke = await woke();
     spoke.app.woken[0]!.end("stopped");
     await settled();
     spoke.running.resume(foreign({ origin: "user", done: Promise.resolve("done") }));
-    spoke.running.resume(foreign({ origin: "app", automaticRecovery: true, done: Promise.resolve("done") }));
+    spoke.running.resume(foreign({ origin: "app", automaticRecovery: true, carries: spoke.app.woken[0]!.turn.carries, done: Promise.resolve("done") }));
     await settled();
     expect(next(spoke.running)).toMatchObject({ state: "undone" });
   });
@@ -300,6 +303,94 @@ describe("the user's next step is never lost", () => {
     app.finish(check);
     await running.tick();
     expect(app.woken).toHaveLength(1);
+  });
+});
+
+/** Two runs and a step: `a` fails and wakes turn A while `b` runs; `b` ends and queues turn B, which carries the step. */
+async function wokenTwice() {
+  const app = world(), running = app.running();
+  app.output.b = "step 1";
+  running.run({ name: "a", matter: "SPDIM", source: "a.log" }, "claude");
+  running.run({ name: "b", matter: "SPDIM", source: "b.log" }, "claude");
+  running.after({ matter: "SPDIM", text: "put it in the paper" }, "claude");
+  app.output.text = "FAILED";
+  await running.tick();
+  expect(app.woken[0]!.text).toContain("Other work of it still runs");
+  app.output.b = "DONE";
+  await later(app, running, 20 * 60_000);
+  await running.tick();
+  expect(app.woken).toHaveLength(2);
+  expect(app.woken[1]!.text).toContain("Do it now");
+  return { app, running };
+}
+
+describe("two woken turns of one matter", () => {
+  it("leaves the step to the turn that carries it when the earlier one ends", async () => {
+    for (const first of ["done", "failed"]) {
+      const { app, running } = await wokenTwice();
+      app.woken[0]!.end(first);
+      await settled();
+      await running.tick();
+      expect(next(running)).not.toMatchObject({ state: "undone" });
+      expect(next(running)).toBeDefined();
+      app.woken[1]!.end("failed");
+      await settled();
+      expect(next(running)).toMatchObject({ state: "undone" });
+    }
+  });
+
+  it("removes the step once the turn that carries it ends done", async () => {
+    const { app, running } = await wokenTwice();
+    app.woken[0]!.end("done");
+    app.woken[1]!.end("done");
+    await settled();
+    expect(next(running)).toBeUndefined();
+  });
+});
+
+describe("another turn's recovery", () => {
+  it("does not settle the step of a woken turn that failed", async () => {
+    const { app, running } = await woke();
+    app.woken[0]!.end("failed");
+    await settled();
+    running.resume(foreign({ origin: "app", done: Promise.resolve("done") }));
+    running.resume(foreign({ origin: "app", automaticRecovery: true, done: Promise.resolve("done") }));
+    running.resume(foreign({ origin: "app", automaticRecovery: true, carries: [{ matter: "g:paper", title: "Paper", at: 1 }], done: Promise.resolve("done") }));
+    await settled();
+    expect(next(running)).toMatchObject({ state: "undone" });
+  });
+});
+
+describe("a report turn composed again", () => {
+  it("is told the same words, so the step it carries is in what was sent", async () => {
+    const app = world(), running = app.running();
+    const check = app.worker("check", "SPDIM");
+    running.after({ matter: "SPDIM", text: "put it in the paper" }, "claude");
+    app.finish(check);
+    let end = (_status: string) => {};
+    const turn = foreign<Parameters<BotRunning["reportNote"]>[0]>({ report: true, done: new Promise<string>(resolve => { end = resolve; }) });
+    const first = running.reportNote(turn);
+    expect(first).toContain("put it in the paper");
+    // Its resume failed: the same turn is composed and sent once more.
+    expect(running.reportNote(turn)).toBe(first);
+    end("done");
+    await settled();
+    expect(running.view()).toEqual([]);
+  });
+});
+
+describe("a partner head closing the run itself", () => {
+  it("keeps the step until that head's turn ends, not the owner's", async () => {
+    const app = world(), running = app.running();
+    let end = (_status: string) => {};
+    const partner = foreign<Parameters<BotRunning["run"]>[2]>({ done: new Promise<string>(resolve => { end = resolve; }) });
+    const { id } = running.run({ name: "train", matter: "SPDIM" }, "codex") as { id: string };
+    running.after({ matter: "SPDIM", text: "put it in the paper" }, "codex");
+    expect(running.run({ id, state: "done" }, "codex", partner).next).toContain("put it in the paper");
+    expect(next(running)).toBeDefined();
+    end("failed");
+    await settled();
+    expect(next(running)).toMatchObject({ state: "undone" });
   });
 });
 
@@ -408,6 +499,11 @@ describe("a worker started in a turn about a matter", () => {
     expect(listed(job({ id: "t9", origin: "app", words: report, matter: { id: "g:spdim", title: "SPDIM" } }))).toEqual({ id: "g:spdim", title: "SPDIM" });
     expect(listed(job({ id: "t9", origin: "app", words: report, matter: { id: "t:t1", title: "Compare" } }))).toEqual({ id: "t:t1", title: "Compare" });
     expect(listed(job({ id: "t9", origin: "background", words: "", reportOf: "w1" }, { w1: { turnId: "t1", turnTitle: "Compare" } })))
+      .toEqual({ id: "t:t1", title: "Compare" });
+  });
+
+  it("follows the report's own worker when the turn was also told of another matter", () => {
+    expect(listed(job({ id: "t9", origin: "app", report: true, words: "", reportOf: "w1", matter: { id: "g:paper", title: "Paper" } }, { w1: { turnId: "t1", turnTitle: "Compare" } })))
       .toEqual({ id: "t:t1", title: "Compare" });
   });
 

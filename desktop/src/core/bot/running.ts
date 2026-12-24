@@ -49,7 +49,9 @@ type Run = z.infer<typeof Run>;
 type Next = z.infer<typeof Next>;
 type State = z.infer<typeof State>;
 
-type Followed = Pick<Turn, "done" | "matter">;
+type Followed = Pick<Turn, "done" | "matter" | "carries">;
+/** The recorded step a turn was handed: the row of this matter recorded `at`. */
+type Carried = NonNullable<Turn["carries"]>[number];
 
 export type RunningHost = Readonly<Pick<Bot, "id" | "profile" | "log" | "updated" | "readOnly" | "problem" | "shuttingDown" | "cards" | "deliverTo" | "members">> & {
   readonly settings: Pick<Bot["settings"], "ticketMode">;
@@ -80,10 +82,10 @@ export class BotRunning {
   private live: LiveSources | null = null;
   private readonly reading = new Set<string>();
   /** Matters whose wake or report turn is still under way. */
-  private readonly telling = new Set<string>();
+  private readonly telling = new Map<string, number>();
   /** Told to a report turn its head is only now opening (Codex, Antigravity): `began` follows it. */
-  private opening: { matter: string; title: string }[] = [];
-  /** Matters whose turn with the next step just ended without finishing: the app's own retry of it may still do it. */
+  private opening: { matter: string; title: string; at: number | undefined }[] = [];
+  /** Steps (`matter:at`) whose turn just ended without finishing: the app's own retry of that turn may still do one. */
   private readonly lost = new Set<string>();
   private shown = "";
 
@@ -313,40 +315,55 @@ export class BotRunning {
   }
 
   /** Marks what is told, saved before it is sent: an event is told once, also over a restart. */
-  private tell(matter: Matter, found: NonNullable<ReturnType<typeof due>>): string {
+  private tell(matter: Matter, found: NonNullable<ReturnType<typeof due>>): { text: string; at?: number } {
     const text = this.facts(matter, found);
     for (const run of [...found.failed, ...found.ended]) run.told.end = true;
     for (const run of found.stalled) run.told.stalled = true;
-    if (found.next && !found.busy) found.next.wokenAt = this.now();
+    const carried = found.next && !found.busy ? found.next : undefined;
+    if (carried) carried.wokenAt = this.now();
     this.save();
-    return text;
+    return { text, ...(carried ? { at: carried.at } : {}) };
   }
 
-  /** A turn that was told: the step leaves the list once it ends `done`; ended any other way it stays, as not done. */
-  private follow(matter: string, title: string, turn: Followed) {
-    this.telling.add(matter);
-    this.lost.delete(matter);
+  /** A turn under way was told of this matter. */
+  private hold(matter: string) { this.telling.set(matter, (this.telling.get(matter) ?? 0) + 1); }
+  private release(matter: string) {
+    const left = (this.telling.get(matter) ?? 0) - 1;
+    if (left > 0) this.telling.set(matter, left);
+    else this.telling.delete(matter);
+  }
+
+  /**
+   * A turn that was told. The step it carries (`at`; none while other work still ran) leaves the list once this turn
+   * ends `done`; ended any other way it stays, as not done. A turn never settles a step it was not handed.
+   */
+  private follow(matter: string, title: string, turn: Followed, at?: number) {
+    this.hold(matter);
     turn.matter ??= { id: matter, title };
+    if (at !== undefined) {
+      this.lost.delete(`${matter}:${at}`);
+      // Kept on the turn too: the app's retry of it takes the step on (`resume`).
+      if (!turn.carries?.some(step => step.matter === matter && step.at === at)) (turn.carries ??= []).push({ matter, title, at });
+    }
     void turn.done.catch(() => "failed" as const).then(status => {
-      this.telling.delete(matter);
+      this.release(matter);
       // Ended by the app going away: found again at the next start (`settle`).
-      if (this.bot.shuttingDown) return;
+      if (this.bot.shuttingDown || at === undefined) return;
       const state = this.load();
-      const next = state.next.find(row => row.matter === matter && row.wokenAt);
+      const next = state.next.find(row => row.matter === matter && row.at === at && row.wokenAt);
       if (!next) return;
       if (status === "done") state.next = state.next.filter(row => row !== next);
-      else { next.undone = true; this.lost.add(matter); }
+      else { next.undone = true; this.lost.add(`${matter}:${at}`); }
       this.save();
       this.refresh();
     });
   }
 
-  /** Every turn composed: the app's retry of a turn that was cut off carries its step on; a message of the user's ends the wait. */
+  /** Every turn composed: the app's retry of a turn that was cut off takes that turn's step on; a message of the user's ends the wait. */
   resume(turn: Turn) {
     if (turn.origin === "user") this.lost.clear();
-    else if (turn.automaticRecovery) for (const matter of [...this.lost]) {
-      const next = this.load().next.find(row => row.matter === matter && row.wokenAt);
-      if (next) this.follow(matter, next.title, turn);
+    else if (turn.automaticRecovery) for (const step of turn.carries ?? []) {
+      if (this.lost.has(`${step.matter}:${step.at}`)) this.follow(step.matter, step.title, turn, step.at);
     }
   }
 
@@ -358,8 +375,8 @@ export class BotRunning {
       if (!found || this.owed(matter)) continue;
       const engine = (found.next ?? matter.runs[0])?.engine;
       try {
-        const text = this.tell(matter, found);
-        this.follow(matter.matter, matter.title, this.bot.deliverTo(this.bot.routines.reachableHead(engine), text, null, { origin: "app", routine: true }));
+        const { text, at } = this.tell(matter, found);
+        this.follow(matter.matter, matter.title, this.bot.deliverTo(this.bot.routines.reachableHead(engine), text, null, { origin: "app", routine: true }), at);
       } catch (error) { this.bot.log(`running: ${matter.title} could not wake the bot: ${(error as Error).message}`); }
     }
   }
@@ -374,15 +391,15 @@ export class BotRunning {
   }
 
   /** Tells what has come due to a report turn (`hold` takes each matter): that turn carries it, so no second wake-up. */
-  private dueNote(hold: (matter: Matter) => void): string | null {
+  private dueNote(take: (matter: Matter, at: number | undefined) => void): string | null {
     if (this.off) return null;
     const state = this.load();
     if (!state.runs.length && !state.next.length) return null;
     const told = this.matters().flatMap(matter => {
       const found = due(matter);
       if (!found) return [];
-      const text = this.tell(matter, found);
-      hold(matter);
+      const { text, at } = this.tell(matter, found);
+      take(matter, at);
       return [text];
     });
     return told.length ? told.join("\n\n") : null;
@@ -390,16 +407,22 @@ export class BotRunning {
 
   /** What a worker report's turn is told as it is composed. */
   reportNote(turn: Turn): string | null {
-    return turn.report ? this.dueNote(matter => this.follow(matter.matter, matter.title, turn)) : null;
+    if (!turn.report) return null;
+    const more = this.dueNote((matter, at) => this.follow(matter.matter, matter.title, turn, at));
+    // Kept on the turn: sent again (its resume failed) it is composed again, and what was told is not due twice.
+    const note = [turn.dueNote, more].filter(Boolean).join("\n\n");
+    if (!note) return null;
+    turn.dueNote = note;
+    return note;
   }
 
   /** The same for a report turn a Codex or Antigravity head opens itself (config `dueNote`); `began` follows that turn. */
   headNote(): string | null {
-    return this.dueNote(matter => { this.telling.add(matter.matter); this.opening.push({ matter: matter.matter, title: matter.title }); });
+    return this.dueNote((matter, at) => { this.hold(matter.matter); this.opening.push({ matter: matter.matter, title: matter.title, at }); });
   }
 
   began(turn: Followed) {
-    for (const row of this.opening.splice(0)) this.follow(row.matter, row.title, turn);
+    for (const row of this.opening.splice(0)) { this.release(row.matter); this.follow(row.matter, row.title, turn, row.at); }
   }
 
   // ---- The bot's and the user's changes -------------------------------------------------------------------------------
@@ -420,7 +443,8 @@ export class BotRunning {
   }
 
   /** app_tickets `run`: registers a long run, or (with `id`) changes or ends it. */
-  run(args: Record<string, unknown>, engine: Engine): Record<string, unknown> {
+  /** `turn`: the asking head's turn under way (a partner head has its own). */
+  run(args: Record<string, unknown>, engine: Engine, turn: Followed | null | undefined = this.bot.turn): Record<string, unknown> {
     if (this.off) throw new Error("Ticket mode is off for this bot: nothing is registered.");
     const state = this.load();
     const name = args.name === undefined ? undefined : clip(String(args.name), 100);
@@ -451,8 +475,7 @@ export class BotRunning {
       if (matter?.next && !matter.next.wokenAt && !matter.next.undone && !active(matter)) {
         then = `The user's recorded next step: "${matter.next.text}". Do it now.`;
         // Kept until this turn ends `done`, as after a wake-up.
-        const turn = this.bot.turn;
-        if (turn) { matter.next.wokenAt = this.now(); this.follow(matter.matter, matter.title, turn); }
+        if (turn) { matter.next.wokenAt = this.now(); this.follow(matter.matter, matter.title, turn, matter.next.at); }
         else state.next = state.next.filter(next => next !== matter.next);
       }
     }

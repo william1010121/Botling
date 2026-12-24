@@ -13,6 +13,7 @@ import { ruleAsNote } from "../../src/core/prompt-arch/notes";
 import { Bot } from "../../src/core/bot";
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
+import { ticketsOf } from "../../src/core/bot/tickets";
 import type { AgentHead } from "../../src/core/bot/types";
 import type { ProcessLedger } from "../../src/core/process/ledger";
 import { tempDir } from "../helpers";
@@ -70,6 +71,17 @@ describe("Antigravity report turn", () => {
     expect(sent[0]).toContain(GRAPHIC_REPLY_RULE);
   });
 
+  it("what ticket mode has due goes ahead of the report", async () => {
+    const sent: string[] = [];
+    const head = new AgyAcpHead({ command: "never-spawned", cwd: "/owned", sessionId: "s", resume: false, canStartReport: () => true, dueNote: () => "DUE NOW" }, { onItem() {}, onExit() {} });
+    inner(head).workers = { list: () => [], beginReportBatch: () => [{ id: "task", run: 1, engine: "agy", status: "done", text: "Built." }], finishReport() {}, running: [], completionDependencies: [], hostedLive: [], async close() {} };
+    inner(head).protocol = { send: async (text: string) => { sent.push(text); return true; }, close() {} };
+    inner(head).queue.push({ text: "", uuid: "r", images: [], taskId: "task", taskRun: 1 });
+    try { await inner(head).drain(); await tick(); } finally { await head.terminate(); }
+    expect(sent[0]!.startsWith("DUE NOW\n\n")).toBe(true);
+    expect(sent[0]).toContain("Built.");
+  });
+
   it("a user message keeps its own path (the rule comes from Delivery.compose, not added again by the head)", async () => {
     const sent: string[] = [];
     const head = new AgyAcpHead({ command: "never-spawned", cwd: "/owned", sessionId: "s", resume: false, graphicRule: ruleWhen(() => true) }, { onItem() {}, onExit() {} });
@@ -116,6 +128,18 @@ describe("Codex report turn", () => {
     expect(head.session.config.graphicRule).toBe(hook);
   });
 
+  it("what ticket mode has due goes with the report", () => {
+    const { report } = session({ dueNote: () => "DUE NOW" });
+    expect(JSON.parse(report.params.toolOutput.output)).toMatchObject({ app_note: "DUE NOW" });
+  });
+
+  it("CodexHead hands the bot's due note to its session", () => {
+    const dueNote = () => "DUE NOW";
+    const head = new CodexHead({ command: "never-spawned", cwd: "/tmp/bot", sessionId: "s", resume: false, threads: new CodexThreads(tempDir("due-codex-threads")),
+      instructions: "", workerInstructions: null, dueNote }, { onItem() {}, onExit() {} });
+    expect(head.session.config.dueNote).toBe(dueNote);
+  });
+
   it("graphic mode off, or no hook: the output is the plain report, no mark", () => {
     for (const hook of [() => false, undefined]) {
       const { report, turns } = session(hook ? { graphicRule: ruleWhen(hook) } : {});
@@ -160,6 +184,47 @@ describe("Bot side", () => {
     const turn = b.turns.turn!;
     expect(turn.graphicMode).toBeFalsy();
     expect(b.headRun.place(turn)).not.toHaveProperty("graphicMode");
+  });
+
+  it("a report turn the head opens takes what its note told of, under the report's worker", () => {
+    const b = make();
+    const head = fake<AgentHead>({ running: true });
+    b.headRun.head = head;
+    const running = ticketsOf(b).running;
+    const headNote = vi.spyOn(running, "headNote").mockReturnValue("DUE NOW");
+    const began = vi.spyOn(running, "began");
+    expect(b.headRun.dueNote()).toBe("DUE NOW");
+    expect(headNote).toHaveBeenCalledOnce();
+    b.onItem(head, { kind: "backgroundTurn", taskId: "t1" });
+    expect(began).toHaveBeenCalledWith(b.turns.turn);
+    expect(b.turns.turn!.reportOf).toBe("t1");
+  });
+
+  it("app_tickets is given the asking head's turn", async () => {
+    const b = make();
+    const head = fake<AgentHead>({ running: true });
+    b.headRun.head = head;
+    b.onItem(head, { kind: "backgroundTurn", taskId: "t1" });
+    const tool = vi.spyOn(ticketsOf(b), "tool").mockResolvedValue({});
+    await b.workers.botTool("app_tickets", { action: "run" });
+    expect(tool).toHaveBeenCalledWith({ action: "run" }, "coordinator", "codex", b.turns.turn);
+  });
+
+  it("the app's retry of a turn takes the steps it carried", () => {
+    const b = make();
+    const head = fake<AgentHead>({ running: true, finish() {}, terminate: async () => {}, exited: Promise.resolve() });
+    b.headRun.head = head;
+    b.onItem(head, { kind: "backgroundTurn", taskId: "t1" });
+    const cut = b.turns.turn!;
+    cut.carries = [{ matter: "g:spdim", title: "SPDIM", at: 1 }];
+    const routed = vi.spyOn(b, "route").mockImplementation(turn => turn);
+    vi.spyOn(b.group, "requireEngineRoute").mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      expect(b.progress.retryApiLater(cut)).toBe(true);
+      vi.runAllTimers();
+    } finally { vi.useRealTimers(); }
+    expect(routed.mock.calls[0]![0]).toMatchObject({ automaticRecovery: true, carries: cut.carries });
   });
 
   it("the heads' hook: graphic mode on and the head can render HTML", () => {
