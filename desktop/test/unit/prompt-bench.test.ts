@@ -546,7 +546,7 @@ describe("buildCases", () => {
 describe("a worker's report naming a notes file", () => {
   const record = { shape: "record", lang: "zh", must: [["610"], ["80", "79"]] };
   const whole = "新版中位數 80 ms，沒有變慢，但最慢的 1% 從 240 ms 變 610 ms。細節我留著。";
-  const judged = (text: string, expect_ = record) => judge(expect_, scoreReply(text));
+  const judged = (text: string, expect_: object = record) => judge(expect_, scoreReply(text));
   it("passes a reply that is the whole result and hands over no file", () => {
     expect(judged(whole)).toMatchObject({ pass: true, recordLink: false, reportClaim: false, missing: [] });
   });
