@@ -11,10 +11,11 @@
 // these two is ever sent late: given up after a few seconds, and at a restart. It reads the outbox
 // as stored before it connects (`restored`), names each slot the moment the outbox holds it (`act`'s `stored`), and
 // drops a slot's item only when the gateway says the journal has its outcome (`release`).
-// Change notices come from the bot streams it follows (`follow`): a bot whose chat a device read or that an action went
-// to (the gateway asks once its checks pass), the newest 8 for all devices together, nothing more. botlingd has no
-// summary stream of every bot's changes (`srv:` holds this server's own rows, not chats), so a bot outside those 8 gets
-// no notice; the page reads its bot lists again on its own (web-remote/src/app.ts, docs/remote-v1.md).
+// Change notices come from `srv:`, which carries every bot's new view (`bot.updated`, `bot.removed`) and the app's own
+// news, and from the bot streams it follows (`follow`): a bot whose chat a device read or that an action went to (the
+// gateway asks once its checks pass), the newest 8 for all devices together.
+// What it has read is kept and not read again until those streams say it changed (kept.ts, docs/remote-v1.md "Kept
+// reads"): `listed()` is the list as botlingd last told it, `bots()` a read made now (for what acts on the answer).
 // botlingd may be another build than this agent (the installed app against the repo's build): a batch whose only fault
 // is a contract event body this build does not know is taken anyway (`tolerateBatch`), as the agent never reads those
 // bodies; refusing it ended the session and replayed the same batch from the same cursor forever.
@@ -25,9 +26,10 @@ import type { ModelDiscovery } from "../contract/model-discovery";
 import { FeLink, systemClock, type Dial, type FeLinkEvent, type FeStorage, type OutboxItem } from "../fe-link";
 import {
   BATCH_ENTRIES_LIMIT, Entry, ENTRY_KINDS, EntryHash, Hlc, LogId, ProtocolEntryEvent, Seq, Slot, slotKey, StreamId,
-  type Message, type Target, WELCOME_BOTS_ONLY, WELCOME_CHAT_SEARCH, WELCOME_UPLOADS,
+  type Message, type Target, WELCOME_BOTS_ONLY, WELCOME_CHAT_SEARCH, WELCOME_HELD_LINES, WELCOME_UPLOADS,
 } from "../protocol";
 import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
+import { botOfBody, Kept, KEPT_MS, withBot } from "./kept";
 import { PREFS_LIFE_MS, type PrefsCommand, type PrefsPort } from "./prefs";
 import type { RemoteEngine } from "./wire";
 import type { ActLimits, DaemonChat, DaemonFinal, DaemonLook, DaemonOutcome, DaemonPort, DaemonWorker, OutboxRecord } from "./gateway";
@@ -41,6 +43,8 @@ export const REMOTE_DEVICE_ID = "remote-v1";
 const OUTCOME_WAIT_MS = 15_000;
 /** Bot streams followed at once for change notices and card bases. */
 const FOLLOW_LIMIT = 8;
+/** The most line keys `chat.open` takes in `have` (contract/commands.ts): a page of very short lines has more. */
+const HAVE_KEYS = 5_000;
 const NO_UPLOADS = "This computer's Botling is too old to take pictures (update the app)";
 /** Change notices are coalesced to at most one per this many ms. */
 const NOTICE_MS = 500;
@@ -53,7 +57,12 @@ export interface DaemonLinkOptions {
   outcomeWaitMs?: number;
   /** How long a settings change may wait for botlingd (default `PREFS_LIFE_MS`). */
   prefsLifeMs?: number;
+  /** How long a kept answer is used at most (default `KEPT_MS`). */
+  keptMs?: number;
 }
+
+/** A followed chat: its last answer while nothing changed, and its lines by the server's keys (not sent again). */
+interface KeptChat { answer: Kept<ChatSnapshot>; lines: Map<string, MessageView> }
 
 type Final = DaemonFinal;
 
@@ -72,6 +81,11 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   /** Monotonic sequence for `bots()` reads so an invalidated older read finishing late cannot roll back newer components. */
   private botsSeq = 0;
   private appliedBotsSeq = 0;
+  private readonly list: Kept<BotView[]>;
+  private readonly waits: Kept<WaitingView>;
+  private readonly looks: Kept<DaemonLook>;
+  /** By bot, the followed ones only: their streams say when a chat changed. */
+  private readonly chats = new Map<string, KeptChat>();
   /** The component library's templates as the last `chat.snapshot` that carried them gave them. */
   private templates = new Map<string, string>();
   /** The library's size hints by component (about.md's `Sizes:`), kept as the templates are. */
@@ -86,6 +100,8 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   private pendingList = false;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private srv: string | null = null;
+  /** `state()` as devices were last told of it. */
+  private toldState: "live" | "connecting" | "offline" | null = null;
   private started = false;
   private closed = false;
   private readonly abandoning: Array<Promise<unknown>> = [];
@@ -93,6 +109,10 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   private writing: { cmd: Command; until: number; allowed: () => boolean; sent: boolean; revoked: boolean } | null = null;
 
   private constructor(private readonly link: FeLink, private readonly options: DaemonLinkOptions, private readonly stored: OutboxRecord[]) {
+    const ms = options.keptMs ?? KEPT_MS;
+    this.list = new Kept(ms);
+    this.waits = new Kept(ms);
+    this.looks = new Kept(ms);
     link.on((event) => this.onEvent(event));
   }
 
@@ -205,8 +225,23 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     return pending;
   }
 
+  /**
+   * The list without a read while botlingd has said of no change to it, else a read. It can be as far behind as the
+   * stream is (botlingd writes a bot's change some 200 ms after it): what acts on a bot reads `bots()`.
+   */
+  listed(): Promise<BotView[]> {
+    const kept = this.told() ? this.list.get() : undefined;
+    return kept ? Promise.resolve(kept) : this.bots();
+  }
+
+  /** Whether changes reach the agent now: attached, and following this server's own stream. */
+  private told(): boolean {
+    return this.link.status.attached && this.srv !== null && this.link.cursor(`srv:${this.srv}` as never) !== null;
+  }
+
   private async readBots(): Promise<BotView[]> {
     const seq = ++this.botsSeq;
+    const since = this.list.mark();
     const have = this.componentsStamp ? { haveComponents: this.componentsStamp } : {};
     type BotsAnswer = { bots: BotView[]; componentsStamp?: string; components?: Record<string, { template?: unknown; sizes?: unknown }>; componentsUnchanged?: boolean };
     const light = this.link.views?.[WELCOME_BOTS_ONLY] === 1 ? { botsOnly: true as const } : {};
@@ -220,6 +255,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
           ? [[name, info.sizes.filter((size): size is string => typeof size === "string" && /^[1-9]x[1-9]$/.test(size)).slice(0, 16)] as const] : []));
       }
       if (answer.componentsStamp) this.componentsStamp = answer.componentsStamp;
+      this.list.put(answer.bots, since);
     }
     return answer.bots;
   }
@@ -274,38 +310,84 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   }
 
   async waiting(): Promise<WaitingView> {
-    return await this.read({ type: "waiting.list" }) as WaitingView;
+    return this.keptRead(this.waits, async () => await this.read({ type: "waiting.list" }) as WaitingView);
   }
 
-  async chat(botId: string): Promise<DaemonChat> {
+  private async keptRead<T>(kept: Kept<T>, read: () => Promise<T>, now = false): Promise<T> {
+    const held = !now && this.told() ? kept.get() : undefined;
+    if (held !== undefined) return held;
+    const since = kept.mark();
+    const value = await read();
+    kept.put(value, since);
+    return value;
+  }
+
+  async chat(botId: string, now = false): Promise<DaemonChat> {
     this.follow(botId);
-    return this.peek(botId);
+    return this.peek(botId, now);
   }
 
   /** `chat` without the follow (a device reading ahead). */
-  async peek(botId: string): Promise<DaemonChat> {
-    const chat = await this.read({ type: "chat.open", botId }) as ChatSnapshot;
+  async peek(botId: string, now = false): Promise<DaemonChat> {
+    const chat = await this.openChat(botId, now);
     const data = chat.pluginData;
     const board = data && Object.hasOwn(data, BOARD_PLUGIN) ? data[BOARD_PLUGIN] : undefined;
     return { messages: chat.messages, running: chat.running, live: chat.live, ...(chat.history ? { history: chat.history } : {}), ...(board ? { board } : {}) };
   }
 
-  async look(): Promise<DaemonLook> {
-    const settings = await this.read({ type: "settings.get" }) as { pinnedBots?: string[]; idleBots?: string[]; botColors?: DaemonLook["colors"] };
-    return { pinned: settings.pinnedBots ?? [], colors: settings.botColors ?? {}, ...(settings.idleBots ? { idle: settings.idleBots } : {}) };
+  async look(now = false): Promise<DaemonLook> {
+    return this.keptRead(this.looks, async () => {
+      const settings = await this.read({ type: "settings.get" }) as { pinnedBots?: string[]; idleBots?: string[]; botColors?: DaemonLook["colors"] };
+      return { pinned: settings.pinnedBots ?? [], colors: settings.botColors ?? {}, ...(settings.idleBots ? { idle: settings.idleBots } : {}) };
+    }, now);
   }
 
-  /** Not followed: reading a waiting question's options must not push a device's open chat out of the followed few. */
+  /**
+   * A bot's chat as `chat.open` gives it. A followed chat that its stream says nothing of is not read; read again, a
+   * botlingd that can leaves out the lines the agent already holds. `now` reads whatever is kept.
+   */
+  private async openChat(botId: string, now = false): Promise<ChatSnapshot> {
+    const kept = this.chats.get(botId);
+    const synced = () => this.link.status.attached && this.link.cursor(`bot:${botId}` as never) !== null;
+    const held = !now && kept && synced() ? kept.answer.get() : undefined;
+    if (held) return held;
+    const since = kept?.answer.mark() ?? 0;
+    const chat = kept ? await this.readHeld(botId, kept) : await this.read({ type: "chat.open", botId }) as ChatSnapshot;
+    if (synced()) kept?.answer.put(chat, since);
+    return chat;
+  }
+
+  private async readHeld(botId: string, kept: KeptChat): Promise<ChatSnapshot> {
+    if (this.link.views?.[WELCOME_HELD_LINES] !== 1) return await this.read({ type: "chat.open", botId }) as ChatSnapshot;
+    // Only the keys sent are matched: botlingd sends a line whose key was left out, so it must not count as held.
+    const held = new Map([...kept.lines].slice(-HAVE_KEYS));
+    let answer = await this.read({ type: "chat.open", botId, have: [...held.keys()] }) as ChatSnapshot;
+    let lines = rebuilt(answer, held);
+    // A key that stands for no line held: the whole page.
+    if (!lines) {
+      answer = await this.read({ type: "chat.open", botId, have: [] }) as ChatSnapshot;
+      lines = rebuilt(answer, new Map());
+      if (!lines) throw new Error("botlingd's chat lines do not match their keys");
+    }
+    kept.lines = lines.byKey;
+    const { lineKeys: _keys, ...chat } = answer;
+    return { ...chat, messages: lines.messages };
+  }
+
+  /**
+   * Not followed: reading a waiting question's options must not push a device's open chat out of the followed few.
+   * Always read now: a mark and an answer act on it.
+   */
   async lines(botId: string): Promise<MessageView[]> {
-    return (await this.read({ type: "chat.open", botId }) as ChatSnapshot).messages;
+    return (await this.openChat(botId, true)).messages;
   }
 
-  /** Not followed, like `lines`. */
-  async cardLines(botId: string): Promise<MessageView[]> { return this.lines(botId); }
+  /** Not followed, like `lines`; only shown, so a kept chat does. */
+  async cardLines(botId: string): Promise<MessageView[]> { return (await this.openChat(botId)).messages; }
 
   /** Not followed, like `lines`. */
   async lastSaid(botId: string): Promise<string | null> {
-    const chat = await this.read({ type: "chat.open", botId }) as ChatSnapshot;
+    const chat = await this.openChat(botId);
     for (let i = chat.messages.length - 1; i >= 0; i--) {
       const message = chat.messages[i]!;
       if ((message.role === "user" || message.role === "bot") && message.text.trim()) return message.text;
@@ -365,6 +447,8 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   async markRead(botId: string): Promise<void> {
     await this.read({ type: "chat.read", botId });
     this.botsInflight = null;
+    // Its `bot.updated` follows; a list read before that must not show it unread.
+    this.list.patch((bots) => bots.map((bot) => bot.id === botId && bot.unread ? { ...bot, unread: 0 } : bot));
   }
 
   async botSettings(botId: string): Promise<BotSettingsView> {
@@ -410,6 +494,9 @@ export class DaemonLink implements DaemonPort, PrefsPort {
       return writing.revoked ? revoked : outcome;
     } finally {
       this.writing = null;
+      // Whatever came of it, the values are read again (the next write checks against them).
+      this.looks.drop();
+      this.list.drop();
     }
   }
 
@@ -440,8 +527,13 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     const at = this.followed.indexOf(botId);
     if (at >= 0) this.followed.splice(at, 1);
     this.followed.push(botId);
+    if (!this.chats.has(botId)) this.chats.set(botId, { answer: new Kept(this.options.keptMs ?? KEPT_MS), lines: new Map() });
     this.link.subscribe(`bot:${botId}` as never);
-    while (this.followed.length > FOLLOW_LIMIT) this.link.unsubscribe(`bot:${this.followed.shift()!}` as never);
+    while (this.followed.length > FOLLOW_LIMIT) {
+      const old = this.followed.shift()!;
+      this.chats.delete(old);
+      this.link.unsubscribe(`bot:${old}` as never);
+    }
   }
 
   async act(action: RemoteAction, stored: (slot: string) => void, limits?: ActLimits): Promise<DaemonOutcome> {
@@ -503,17 +595,28 @@ export class DaemonLink implements DaemonPort, PrefsPort {
       if (waiter) { this.waiters.delete(key); if (movedFrom) this.waiters.delete(movedFrom); waiter(outcome); }
       return;
     }
+    if (event.type === "attached") {
+      // Another session: what changed in between is not all told.
+      this.list.drop();
+      this.waits.drop();
+      this.looks.drop();
+      for (const chat of this.chats.values()) { chat.answer.drop(); chat.lines.clear(); }
+      return;
+    }
     if (event.type === "state") {
       const server = this.link.server;
       if (server && server !== this.srv) {
         this.srv = server;
         this.link.subscribe(`srv:${server}` as never);
       }
-      this.notice(null);
+      // The link goes to "catching up" and back around what it is sent: only botlingd coming or going is news.
+      const now = this.state();
+      if (now !== this.toldState) { this.toldState = now; this.notice(null); }
       return;
     }
     if (event.type === "live" && event.view && !event.stale && event.stream.startsWith("bot:")) {
       const botId = event.stream.slice(4);
+      this.chats.get(botId)?.answer.drop();
       this.notice([botId], true);
       for (const listener of this.liveListeners) listener(botId);
       return;
@@ -521,9 +624,41 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     const stream = event.type === "entries" ? event.stream : event.type === "snap" ? event.snap.stream : event.type === "reset" ? event.reset.stream
       : event.type === "live" ? event.stream : null;
     if (!stream) return;
-    if (stream.startsWith("bot:") || stream.startsWith("srv:")) this.botsInflight = null;
-    if (stream.startsWith("bot:")) this.notice([stream.slice(4)]);
-    else if (stream.startsWith("srv:")) this.notice(null);
+    if (stream.startsWith("bot:")) {
+      this.botsInflight = null;
+      this.chats.get(stream.slice(4))?.answer.drop();
+      this.notice([stream.slice(4)]);
+    } else if (stream.startsWith("srv:")) {
+      this.botsInflight = null;
+      if (event.type === "entries") this.onServerEntries(event.entries);
+      else {
+        this.list.drop();
+        this.waits.drop();
+        this.looks.drop();
+        this.notice(null);
+      }
+    }
+  }
+
+  /** This server's own rows: a bot's new view takes its place in the kept list; the rest says what to read again. */
+  private onServerEntries(entries: ReadonlyArray<{ kind: string; body: unknown }>): void {
+    const changed: string[] = [];
+    let other = false;
+    for (const entry of entries) {
+      const bot = entry.kind === "bot.updated" ? botOfBody(entry.body) : null;
+      if (bot) {
+        this.list.patch((bots) => withBot(bots, bot));
+        changed.push(bot.id);
+        continue;
+      }
+      other = true;
+      // A removal, a view this build cannot read, the library's templates (read with the list): read the list again.
+      if (entry.kind === "bot.removed" || entry.kind === "bot.updated" || entry.kind === "components.updated") this.list.drop();
+      if (entry.kind === "waiting.updated") this.waits.drop();
+      if (entry.kind === "settings.updated") this.looks.drop();
+    }
+    if (changed.length) this.notice(changed);
+    if (other) this.notice(null);
   }
 
   private notice(bots: string[] | null, textOnly = false): void {
@@ -590,6 +725,23 @@ function noteOnce(log: ((text: string) => void) | undefined, text: string): void
   if (!log || noted.has(line) || noted.size > 200) return;
   noted.add(line);
   log(line);
+}
+
+/** The page's lines in order from those sent and those held, by the server's keys; null when one is in neither. */
+function rebuilt(answer: ChatSnapshot, held: Map<string, MessageView>): { messages: MessageView[]; byKey: Map<string, MessageView> } | null {
+  const keys = answer.lineKeys;
+  if (!keys) return { messages: answer.messages, byKey: new Map() };
+  const byKey = new Map<string, MessageView>();
+  const messages: MessageView[] = [];
+  let sent = 0;
+  for (const key of keys) {
+    // Sent lines come in the page's order, the held ones left out.
+    const line = held.get(key) ?? answer.messages[sent++];
+    if (!line) return null;
+    byKey.set(key, line);
+    messages.push(line);
+  }
+  return sent === answer.messages.length ? { messages, byKey } : null;
 }
 
 const NOT_NOW = "this settings change may not be sent now";

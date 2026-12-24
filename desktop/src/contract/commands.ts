@@ -201,7 +201,9 @@ const BASE_COMMANDS = [
     // Window-to-main only. The adapter strips this before requesting a workspace snapshot.
     switchTrace,
   }),
-  z.strictObject({ type: z.literal("chat.open"), botId, switchTrace }),
+  // `have` (only to a server whose welcome says `heldLines`): the `lineKeys` of lines the caller holds. The answer then
+  // carries `lineKeys` for the whole page in order and `messages` only for the others.
+  z.strictObject({ type: z.literal("chat.open"), botId, switchTrace, have: z.array(z.string().max(32)).max(5_000).optional() }),
   z.strictObject({ type: z.literal("chat.meta"), botId, switchTrace }),
   /**
    * A page of older lines (the snapshot holds only the newest, `ChatSnapshot.history`): those before the line `before`,

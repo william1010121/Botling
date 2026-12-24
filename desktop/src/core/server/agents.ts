@@ -94,16 +94,19 @@ export class CoreAgents {
       }])),
       movedInRows: () => this.movedInRows(id),
       settle: (ownerBotId, nativeId, settled) => this.agents.settle(ownerBotId, nativeId, settled),
-      rowInfo: (engine, nativeId) => {
+      rowInfo: (engine, nativeId, owners) => {
         const record = this.agents.byNative(id, engine, nativeId);
         if (!record) return {};
-        return { agentId: record.id, ...(this.agentFlags().agentMoves ? { movable: this.movability(record) } : {}) };
+        return { agentId: record.id, ...(this.agentFlags().agentMoves ? { movable: this.movability(record, owners) } : {}) };
       },
     };
   }
 
-  private movability(record: AgentRecord): { ok: boolean; reason: string | null } {
-    const owner = this.botFacts(record.owner.botId);
+  /** `owners`: facts already read for this one list of rows (reading them reads settings.json and stats the folder). */
+  private movability(record: AgentRecord, owners?: Map<string, unknown>): { ok: boolean; reason: string | null } {
+    const id = record.owner.botId;
+    let owner = owners?.get(id) as BotFacts | null | undefined;
+    if (owner === undefined) { owner = this.botFacts(id); owners?.set(id, owner); }
     if (!owner) return { ok: false, reason: "Its owner is gone." };
     const reason = unmovable(record, { owner, pending: this.agents.moving(record.id), claudeOwnerMoves: this.agentFlags().claudeOwnerMoves });
     return { ok: !reason, reason: reason ? reason.slice(0, 200) : null };
@@ -112,6 +115,7 @@ export class CoreAgents {
   /** The rows of agents this bot owns that another bot runs: the host's row, with the registry's status, settling and host. */
   private movedInRows(ownerId: string): SubagentRowView[] {
     const moves = this.agentFlags().agentMoves;
+    const owners = new Map<string, unknown>();
     return this.agents.movedIn(ownerId).map((record): SubagentRowView => {
       const row = this.host.bots.get(record.host.botId)?.workers.subagentRowFor(record.nativeId) ?? null;
       return {
@@ -129,7 +133,7 @@ export class CoreAgents {
         prompt: rowPromptPreview(row?.prompt ?? record.summary.prompt),
         agentId: record.id,
         host: { botId: record.host.botId, name: this.agentBotName(record.host.botId).slice(0, 400) },
-        ...(moves ? { movable: this.movability(record) } : {}),
+        ...(moves ? { movable: this.movability(record, owners) } : {}),
       };
     });
   }

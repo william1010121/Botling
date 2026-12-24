@@ -134,8 +134,8 @@ export class HostLink {
     this.checkTimer = setInterval(() => this.check(), options.checkMs ?? CHECK_MS);
     this.checkTimer.unref?.();
     this.stopChanges = options.gateway.onChange((rev, bots, liveOnly) => {
-      // With botlingd away nothing can say which bots a device sees: this notice is dropped. The link attaching again
-      // sends every device `changed` with no bots, so each reads again what it missed (daemon-port.ts).
+      // A device whose visibility check fails (botlingd away) is told `changed` with no bots; the link attaching again
+      // sends that too, so each reads again what it missed (daemon-port.ts).
       this.notify(rev, bots, liveOnly).catch((error) => this.options.log?.(`remote: change notice failed: ${error instanceof Error ? error.message : String(error)}`));
     });
     this.stopLive = options.gateway.onLive((botId) => {
@@ -458,7 +458,14 @@ export class HostLink {
       if (bots) {
         visible = [];
         // Running text of the chat it watches reaches it as `live` frames: no notice, so nothing is read again for it.
-        for (const bot of bots) if (!(liveOnly && known.watch?.botId === bot) && await this.options.gateway.sees(known.deviceId, bot)) visible.push(bot);
+        try {
+          for (const bot of bots) if (!(liveOnly && known.watch?.botId === bot) && await this.options.gateway.sees(known.deviceId, bot)) visible.push(bot);
+        } catch (error) {
+          // Which of them it sees could not be read: it is told to read again, naming none, rather than nothing.
+          this.options.log?.(`remote: change notice failed: ${error instanceof Error ? error.message : String(error)}`);
+          if (this.options.devices.current(known.deviceId)) this.toPeer(peer, { t: "changed", rev, bots: null });
+          continue;
+        }
         if (!visible.length) continue;
       }
       this.toPeer(peer, { t: "changed", rev, bots: visible });

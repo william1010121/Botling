@@ -22,6 +22,7 @@ import { ContractError, type Command, type ResultOf, type SettingsChange, type S
 import { filePath, pageInCard } from "../page-preview";
 import { PAGE_COMPONENT } from "../preview-url";
 import { reportBadChart } from "./bad-chart";
+import { withoutHeld } from "./held-lines";
 import { profilePaths } from "../prompts";
 import { storageItems } from "../storage";
 import { usageView } from "../usage";
@@ -159,7 +160,8 @@ export class CoreCommands {
       }
       case "chat.open": {
         const bot = this.host.bot(cmd.botId);
-        return { ...bot.snapshot(), ...this.chatExtras(bot.id) } satisfies ResultOf<"chat.open">;
+        const chat = { ...bot.snapshot(), ...this.chatExtras(bot.id) } satisfies ResultOf<"chat.open">;
+        return cmd.have ? withoutHeld(chat, cmd.have) : chat;
       }
       case "chat.meta":
         return { ...this.host.bot(cmd.botId).snapshot(true), ...this.chatExtras(cmd.botId) } satisfies ResultOf<"chat.meta">;

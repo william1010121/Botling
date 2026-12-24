@@ -85,8 +85,14 @@ const ASK_CHARS = 200;
 export interface DaemonPort extends Partial<PrefsPort> {
   state(): "live" | "connecting" | "offline";
   bots(): Promise<BotView[]>;
+  /**
+   * The list as botlingd last told it, without a read while it has said of no change (daemon-port.ts); an unchanged bot
+   * is the same object as before. For what only shows or notifies; absent: `bots()` for all.
+   */
+  listed?(): Promise<BotView[]>;
   waiting(): Promise<WaitingView>;
-  chat(botId: string): Promise<DaemonChat>;
+  /** A bot's recent chat, followed. A chat botlingd has said nothing new of is not read again, unless `now`. */
+  chat(botId: string, now?: boolean): Promise<DaemonChat>;
   /** A page of lines before line `before` (botlingd's `chat.history`), oldest first; null: that line is not in the chat. */
   older(botId: string, before: string): Promise<{ messages: MessageView[]; more: boolean } | null>;
   /** `chat.search` over these bots; null: the botlingd attached cannot. */
@@ -131,7 +137,8 @@ export interface DaemonPort extends Partial<PrefsPort> {
    */
   peek?(botId: string): Promise<DaemonChat>;
   /** The desktop's left column look (settings.json, read only): pinned bot ids, and each bot's settled face colour. */
-  look(): Promise<DaemonLook>;
+  /** `now`: read now, for the change that writes the whole pinned or Idle list back. */
+  look(now?: boolean): Promise<DaemonLook>;
   /** A component's template from the library as `bots()` last read it; null: there is none. */
   component(name: string): string | null;
   /** Its size hints (about.md's `Sizes:`), as read with the template. */
@@ -235,7 +242,7 @@ export class RemoteGateway {
   constructor(private readonly options: GatewayOptions) {
     this.fileReads = options.serverData === undefined ? null : new FileReads({
       devices: options.devices, serverData: options.serverData, now: options.now, beforeRead: options.beforeFileRead,
-      bots: (device) => this.visibleBots(device), messages: async (botId) => (await options.daemon.chat(botId)).messages,
+      bots: (device) => this.visibleBots(device, true), messages: async (botId) => (await options.daemon.chat(botId, true)).messages,
       older: (botId, messageId, before) => lineBefore(options.daemon, botId, messageId, before),
     });
     this.liveLines = new LiveLines(options.daemon);
@@ -369,7 +376,8 @@ export class RemoteGateway {
       }, args.botId as string, args.id as string, args.before as string | undefined);
       case "chat.markRead": return markRead({
         daemon: this.options.daemon,
-        sees: async (botId) => (await this.visibleBots(device)).some((bot) => bot.id === botId),
+        // A mark writes: the list is read now.
+        sees: async (botId) => (await this.visibleBots(device, true)).some((bot) => bot.id === botId),
         paired: () => this.options.devices.current(device.id) !== null,
       }, args.botId as string, args.through as string);
       case "receipt": {
@@ -385,7 +393,7 @@ export class RemoteGateway {
       case "bot.settings": case "bot.configure": case "bot.pin": case "bot.idle": case "bot.graphic": return this.prefs(device, op, args);
       case "widgets.read": return this.widgets.read(this.widgetCaller(device), args.botId as string);
       case "widgets.part": return this.widgets.part(this.widgetCaller(device), args as Parameters<Widgets["part"]>[1]);
-      case "widgets.refresh": return this.widgets.refresh(this.widgetCaller(device), args.botId as string, args.id as string | undefined);
+      case "widgets.refresh": return this.widgets.refresh(this.widgetCaller(device, true), args.botId as string, args.id as string | undefined);
     }
   }
 
@@ -393,7 +401,7 @@ export class RemoteGateway {
     if (!this.offersPrefs()) return fail("forbidden", `${op} is not available remotely.`);
     const host: PrefsHost = {
       daemon: this.options.daemon as PrefsHost["daemon"],
-      bot: async (botId) => (await this.visibleBots(device)).find((bot) => bot.id === botId) ?? null,
+      bot: async (botId) => (await this.visibleBots(device, true)).find((bot) => bot.id === botId) ?? null,
       // The device as it is on disk now, and its scope against the bot read with the values.
       allowed: (bot) => { const now = this.options.devices.current(device.id); return now !== null && inScope(now, bot); },
       beforeDispatch: this.options.beforeDispatch,
@@ -421,11 +429,12 @@ export class RemoteGateway {
   }
 
   /** `allowed` asks the device record again, against the bot as `sees` found it. */
-  private widgetCaller(device: DeviceRecord): WidgetCaller {
+  private widgetCaller(device: DeviceRecord, fresh = false): WidgetCaller {
     let seen: BotView | undefined;
     return {
       deviceId: device.id,
-      sees: async (botId) => !!(seen = (await this.visibleBots(device)).find((bot) => bot.id === botId)),
+      now: fresh,
+      sees: async (botId) => !!(seen = (await this.visibleBots(device, fresh)).find((bot) => bot.id === botId)),
       allowed: (botId) => {
         const now = this.options.devices.current(device.id);
         return !!now && seen?.id === botId && inScope(now, seen);
@@ -433,8 +442,13 @@ export class RemoteGateway {
     };
   }
 
-  private async visibleBots(device: DeviceRecord): Promise<BotView[]> {
-    return (await this.options.daemon.bots()).filter((bot) => !bot.ephemeral && inScope(device, bot));
+  /**
+   * The bots this device may see, from the list as botlingd last told it. `now`: read now, for what writes or acts on
+   * the answer. The device record is the caller's, read from disk for every call, either way.
+   */
+  private async visibleBots(device: DeviceRecord, now = false): Promise<BotView[]> {
+    const { daemon } = this.options;
+    return (!now && daemon.listed ? await daemon.listed() : await daemon.bots()).filter((bot) => !bot.ephemeral && inScope(device, bot));
   }
 
   private async botsList(device: DeviceRecord, have?: string[]): Promise<CallResult> {
@@ -687,7 +701,7 @@ export class RemoteGateway {
     const now = (this.options.now ?? Date.now)();
     let seen = op === "upload.chunk" ? this.chunkBots.get(cacheKey) : undefined;
     if (!seen || now - seen.at >= CHUNK_SCOPE_MS) {
-      const bot = (await this.visibleBots(device)).find((item) => item.id === botId);
+      const bot = (await this.visibleBots(device, true)).find((item) => item.id === botId);
       this.chunkBots.delete(cacheKey);
       if (bot) { seen = { at: now, bot }; this.chunkBots.set(cacheKey, seen); }
       else seen = undefined;
@@ -740,12 +754,12 @@ export class RemoteGateway {
     try {
       let checked: CallResult | null = null;
       try {
-        if (!(await this.visibleBots(device)).some((bot) => bot.id === botId)) checked = fail("not_found", "No such bot on this host.");
+        if (!(await this.visibleBots(device, true)).some((bot) => bot.id === botId)) checked = fail("not_found", "No such bot on this host.");
         else if (op === "turn.stop") {
           // botlingd refuses a turn that ended as well (`changed`); here a turn only queued is not stopped either.
-          if ((await daemon.chat(botId)).running?.turnId !== args.turnId) checked = fail("finished", "That reply already finished.");
+          if ((await daemon.chat(botId, true)).running?.turnId !== args.turnId) checked = fail("finished", "That reply already finished.");
         } else if (messageId) {
-          const chat = await daemon.chat(botId);
+          const chat = await daemon.chat(botId, true);
           const line = chat.messages.find((message) => message.id === messageId);
           checked = !line ? fail("not_found", "That question is not in the chat.")
             : op === "approval.answer" ? approvalRefusal(line, args.index as number, args.action as string, args.hash as string)

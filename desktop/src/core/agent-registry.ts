@@ -671,7 +671,8 @@ export interface AgentPort {
   movedInRows(): import("../contract").SubagentRowView[];
   settle(ownerBotId: string, nativeId: string, settled: boolean): { changed: boolean } | null;
   /** The registry's part of one of this bot's own rows (its agent id and, with agentMoves on, whether it can move). */
-  rowInfo?(engine: AgentEngine, nativeId: string): { agentId?: string; movable?: { ok: boolean; reason: string | null } };
+  /** `owners`: the caller's one Map for a whole list of rows, so each owner's facts are read once. */
+  rowInfo?(engine: AgentEngine, nativeId: string, owners?: Map<string, unknown>): { agentId?: string; movable?: { ok: boolean; reason: string | null } };
   /** A run report of a worker another bot owns (its host's `workerReport`): the app routes it to the owner. */
   report?(host: HostFacts, r: { nativeId: string; run: number; status: string; text: string }): void;
   /** A note from a run under way of a worker another bot owns (its host's `workerNote`, app_notify_owner): the app hands it to the owner. */

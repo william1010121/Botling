@@ -47,8 +47,9 @@ export class BotSubagentRows {
       const out = agents?.movedOut(bot.engine);
       return bot.subagents.rows(bot.engine).filter((row) => !out?.has(row.id)).map((row) => ({ row, bot }));
     });
+    const owners = new Map<string, unknown>();
     const own: SubagentRowView[] = rows.slice(-100).map(({ row, bot }) => {
-      const info = agents?.rowInfo?.(bot.engine, row.id);
+      const info = agents?.rowInfo?.(bot.engine, row.id, owners);
       // The model or effort its bot picked over the default at handoff (core/worker-core `choiceReceipt`), when well formed.
       const pick = SubagentRowView.shape.pick.safeParse(bot.workers.workerViews.get(row.id)?.engineData.pick);
       return {

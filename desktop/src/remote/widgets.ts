@@ -38,8 +38,8 @@ export type PinOutcome = { ok: true; result: unknown } | { ok: false; code: "una
 /** What the widgets need of botlingd. */
 export interface WidgetDaemon {
   state(): "live" | "connecting" | "offline";
-  /** The bot's chat: `board` is botling.board's `chat.pluginData`. Followed, so changes are noticed. */
-  chat(botId: string): Promise<{ board?: unknown }>;
+  /** The bot's chat: `board` is botling.board's `chat.pluginData`. Followed, so changes are noticed. `now`: read now. */
+  chat(botId: string, now?: boolean): Promise<{ board?: unknown }>;
   /** A component's template, from the library as `bots()` last read it; null: there is none. */
   component(name: string): string | null;
   /** The sizes its about.md hints at, by which the computer picks the one an opened pin is drawn at. */
@@ -104,6 +104,8 @@ const fits = (content: string): boolean => Buffer.byteLength(content) <= MAX_WID
 
 export interface WidgetCaller {
   deviceId: string;
+  /** Read the bot's pins now rather than from what is kept (a refresh acts on them). */
+  now?: boolean;
   /** Whether the device sees this bot now (botlingd read). */
   sees(botId: string): Promise<boolean>;
   /** Whether it is still paired with that bot in its scope, without waiting: asked again after every read. */
@@ -209,7 +211,7 @@ export class Widgets {
   /** The bot's pins, for a device that sees it, checked again after the reads. */
   private async pins(caller: WidgetCaller, botId: string): Promise<Pin[] | CallResult> {
     if (!(await caller.sees(botId))) return fail("not_found", "No such bot on this host.");
-    const chat = await this.daemon.chat(botId);
+    const chat = await this.daemon.chat(botId, caller.now);
     if (!caller.allowed(botId)) return fail("revoked", "This device is no longer paired with this host.");
     return readPins(chat.board);
   }
