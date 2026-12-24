@@ -62,7 +62,7 @@ export async function drawPage(options: PageOptions = {}): Promise<Page> {
     chat: { botId: held.shown, messages: [], running: null, live: [] } });
   let current = viewOf();
   const listeners = new Set<() => void>();
-  const store = { getView: () => current, getChatView: () => current, get selected() { return current.chat?.botId; }, subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; }, subscribeChat: () => () => {}, showBoard: () => {}, chatPane: () => backingStore.chatPane(), select: vi.fn(async () => {}), watch: vi.fn() } as unknown as WorkspaceStore;
+  const store = { getView: () => current, getChatView: () => current, get selected() { return current.chat?.botId; }, subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; }, subscribeChat: () => () => {}, showBoard: () => {}, chatPane: () => backingStore.chatPane(), select: vi.fn(async () => {}), watch: vi.fn(), openWorker: vi.fn(async (_botId: string, _workerId: string, ask: () => Promise<unknown>) => { await ask(); }) } as unknown as WorkspaceStore;
   const requests: Page["requests"] = [];
   const client = {
     request: vi.fn(async (command: any) => {
