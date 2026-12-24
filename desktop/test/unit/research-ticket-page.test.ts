@@ -131,11 +131,15 @@ it("shows the ticket the arrow named and asks for a full report of what stays ti
   try {
     await until(() => root.querySelector(".meta .id")?.textContent === "T-01");
     expect([...root.querySelectorAll(".path-row b")].map(node => node.textContent)).toEqual(["之後收進來", "其他資料", "DB6", "語音"]);
+    // The row of what was filed since does not say again the conclusion shown above it.
+    const shown = root.querySelector(".conclusion")!.textContent!;
+    expect(root.querySelector(".path-row.fresh .path-text")!.textContent).not.toContain(shown);
     expect(root.querySelector(".list .doc-mark")).not.toBeNull();
     expect(root.textContent).not.toContain("等待主 bot");
     [...root.querySelectorAll<HTMLButtonElement>("button.make")].at(-1)!.click();
     const boxes = () => [...root.querySelectorAll<HTMLInputElement>(".pick-row input")];
     expect(boxes().map(box => box.checked)).toEqual([true, true, true, true]);
+    expect(root.querySelector(".pick-row span")!.textContent).not.toContain(shown);
     boxes()[3]!.click();
     root.querySelector<HTMLButtonElement>(".make-line button")!.click();
     await until(() => sent.length === 1);

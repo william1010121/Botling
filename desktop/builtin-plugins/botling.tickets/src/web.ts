@@ -11,7 +11,7 @@ import { type CardCache, loadReport } from "./report-md-frame";
 import { button, chatLabel, divider, el, gap, heading, icon, ident, separator, stamp, svgIcon } from "./dom";
 import { askedQuestions, drawQa, questionDelivery, questionsOf, reportMarks, sectionItems, stageOf, stateItems } from "./qa";
 import type { PageInfo, PagePart } from "../../../plugin-sdk/tickets/page";
-import { type ReplyRef, type Viewing, chatJump, hasPath, ownRow, partDetail, pathRow, pickView, reportItems, summary, writingLine } from "./page";
+import { type ReplyRef, type Viewing, chatJump, filedText, hasPath, ownRow, partDetail, pathRow, pickView, reportItems, summary, writingLine } from "./page";
 import { type TicketRow, board, capacityItems, groupOf, historyItems, stateList, titleOf, topicCounts, tree } from "./views";
 import css from "./style.css";
 import tokens from "tickets-theme";
@@ -652,7 +652,7 @@ export function activate(ccb: Ccb) {
       top.replaceChildren(...summary(ticket, page, words => { input.value = words; setDraft({ ...draft(), text: words }); resizeInput(); input.focus(); }),
         el("h2", "section-head", "怎麼走到這裡"),
         ...page.filed.map(filed => {
-          const row = pathRow({ key: "filed:" + filed.reply, name: "之後收進來", text: filed.conclusion, report: null, fresh: true,
+          const row = pathRow({ key: "filed:" + filed.reply, name: "之後收進來", text: filedText(filed, page.conclusion), report: null, fresh: true,
             expanded: false, toggle: () => jumpChat(filed) });
           row.lastElementChild!.replaceWith(chatJump(filed, jumpChat));
           return row;

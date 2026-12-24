@@ -383,7 +383,7 @@ main>.bar { padding: 0 18px; gap: 6px; }
 .unsolved { justify-content: flex-start; padding: 2px 6px; font-size: 14px; gap: 8px; }
 .unsolved::before { content: "?"; color: var(--orange-text); font-weight: 600; flex: none; }
 .path-row { display: grid; grid-template-columns: minmax(5em,10em) minmax(0,1fr) 28px 28px; align-items: center; gap: 6px; background: var(--bubble); border: 1px solid var(--line); border-radius: 12px; padding: 4px 4px 4px 12px; }
-.path-row.fresh { border-color: var(--accent-line); border-top: 2px solid var(--blue); }
+.path-row.fresh { border-top: 2px solid var(--blue); border-top-left-radius: 0; border-top-right-radius: 0; }
 .path-row b { font-size: 13px; }
 .path-text { font-size: 13px; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .icon-space { width: 28px; }
