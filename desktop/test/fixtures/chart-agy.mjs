@@ -91,7 +91,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     awaiting.get(id)(result.outcome.optionId);
     awaiting.delete(id);
   } else if (method === "initialize") {
-    respond(id, { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.1" }, agentCapabilities: { loadSession: true } });
+    respond(id, { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.1" }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } } });
   } else if (method === "session/new" || method === "session/load") {
     endpoint = params.mcpServers[0].url;
     record({ type: "session", enabledTools: params._meta.antigravity.enabledTools, tools: (await mcp("tools/list", {})).tools.map(tool => tool.name) });

@@ -8,7 +8,7 @@
 // bot shares go to `ctx`; the fields and methods of `Bot` itself go to `host`. `Bot` keeps a one-line delegate for every
 // name moved here (`monitorState` is `monitorStateOf` below: monitor-policy.test.ts calls `Bot.prototype.monitorState` on a bare object as `this`).
 import { randomUUID } from "node:crypto";
-import { isAgyConversationGone } from "../agent/agy-acp-wire";
+import { isAgyConversationGone, isAgyUnsupported } from "../agent/agy-acp-wire";
 import { capabilitiesOf } from "../agent/capabilities";
 import type { HeadItem } from "../agent/codex";
 import { monitorTask, type CommandMonitor } from "../agent/monitors";
@@ -643,7 +643,8 @@ export class HeadEvents {
         void this.deliver(turn);
         return;
       }
-      this.finishTurn(turn, "failed", `The agent exited (${why}) without finishing. ${exit.stderr.slice(-1_000)}`.trim());
+      // A refused version is not a crash: its own words, alone.
+      this.finishTurn(turn, "failed", isAgyUnsupported(exit.stderr) ? exit.stderr : `The agent exited (${why}) without finishing. ${exit.stderr.slice(-1_000)}`.trim());
       failedTurn = true;
     }
     const deferred = this.turns.takeBack();

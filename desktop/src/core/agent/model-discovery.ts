@@ -6,7 +6,8 @@ import { writeFileAtomic } from '../durable/atomic';
 import { childEnvironment } from './runner';
 import { resolveExecutable } from '../process/executable';
 import { processTreeAdapter } from '../process/tree';
-import { agySpawnArgs, isAgy15Command, isSupportedAcpServer } from './agy-worker-policy';
+import { agySpawnArgs, isAgy15Command, checkAcpServer } from './agy-worker-policy';
+import { agyUnsupportedFailure } from './agy-acp-wire';
 import { ndjsonLines } from './ndjson';
 import { JsonRpcError, JsonRpcPeer, stdioTransport } from './jsonrpc-peer';
 import type { ModelDiscovery, ModelEngine, DiscoveredModel } from '../../contract/model-discovery';
@@ -69,7 +70,7 @@ async function agyModelEfforts(rpc: JsonRpcPeer, sessionId: unknown, configOptio
     return base !== undefined && levels.has(base) ? { ...model, efforts: levels.get(base)! } : model;
   });
 }
-export interface DiscoveryCommand { file: string; prefixArgs?: string[]; env?: Record<string, string | undefined>; cwd?: string }
+export interface DiscoveryCommand { file: string; prefixArgs?: string[]; env?: Record<string, string | undefined>; cwd?: string; language?: string }
 /** No user/turn/prompt/authenticate requests. Close the process tree even on timeout or malformed output. */
 export async function discoverModels(engine: ModelEngine, command: DiscoveryCommand, timeoutMs = 20_000): Promise<ModelDiscovery> {
   const scratch = mkdtempSync(join(tmpdir(), 'botling-models-'));
@@ -156,9 +157,9 @@ export async function discoverModels(engine: ModelEngine, command: DiscoveryComm
             if (!account?.account && account?.requiresOpenaiAuth === true) return fail('signed-out', 'Codex requires sign-in. Sign in through Codex, then retry.');
             method = 'model/list'; params = { limit: 100, includeHidden: false };
           } else {
-            const version = init?.protocolVersion === 1 ? isSupportedAcpServer(init?.agentInfo) : null;
-            if (version === null) return fail('unsupported', 'The ACP runtime did not confirm its supported version.');
-            acp15 = version === '1.5';
+            const server = checkAcpServer(init ?? {});
+            if ('found' in server) return fail('unsupported', agyUnsupportedFailure(server.found, command.language));
+            acp15 = server.version === '1.5';
             method = 'session/new'; params = { cwd: scratch, mcpServers: [], _meta: { disableBuiltInTools: true, antigravity: { enabledTools: [] } } };
           }
           for (;;) {

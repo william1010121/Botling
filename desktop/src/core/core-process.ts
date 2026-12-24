@@ -8,6 +8,7 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { discoverModels, discoveryFailure, modelDiscoveryService } from "./agent/model-discovery";
+import { preferredLanguage, savedLanguage } from "./prompts";
 import { agyRuntimeChoice, agyRuntimeStatus, resolveAgyRuntime } from "./agy-runtime-settings";
 import { retrieveQuota } from "./quota";
 import { askModels, cachedModels } from "./agent/codex-models";
@@ -168,8 +169,10 @@ function queryModelsFor(env: Env, dataDir: string) {
     codex: (cwd: string) => discoverModels("codex", { file: cliCommand(env, "codex"), cwd }),
     agy: async () => {
       try {
-        const command = resolveAgyRuntime(readSettings(Layout.settings(dataDir)), dataDir);
-        return await discoverModels("agy", { file: command });
+        const settings = readSettings(Layout.settings(dataDir));
+        const command = resolveAgyRuntime(settings, dataDir);
+        const language = savedLanguage(settings.languageChoice) ?? preferredLanguage([Intl.DateTimeFormat().resolvedOptions().locale]);
+        return await discoverModels("agy", { file: command, language });
       } catch {
         return discoveryFailure("agy", "unavailable", "Configure and verify the official ACP runtime in Settings → Engines and subagents, then retry.");
       }

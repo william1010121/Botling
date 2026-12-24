@@ -18,3 +18,10 @@ export const AGY_CONVERSATION_GONE = "Antigravity conversation not found in this
 export const isAgyConversationGone = (failure: string) => failure.includes(AGY_CONVERSATION_GONE);
 export const AGY_SIGN_IN_FAILURE = "Antigravity may have refused the sign-in (ACP -32000, auth_required). This can be temporary. "
   + "Wait a minute or two and retry once. If sign-in fails again, ask the user to sign in to Antigravity again.";
+const AGY_UNSUPPORTED_EN = "This Antigravity (agy) version is not supported";
+const AGY_UNSUPPORTED_ZH = "Botling 不支援這個 Antigravity (agy) 版本";
+/** The refusal of a server Botling will not use, in the app's language. */
+export const agyUnsupportedFailure = (found: string, language?: string) => language === "zh-Hant"
+  ? `${AGY_UNSUPPORTED_ZH}：偵測到 ${found}。可用的是 1.5 以上的 1.x 版。這不是配額或登入問題；訊息沒有送出。`
+  : `${AGY_UNSUPPORTED_EN}: found ${found}. Botling works with 1.x from 1.5 on. This is not a quota or sign-in problem; nothing was sent.`;
+export const isAgyUnsupported = (failure: string) => failure.startsWith(AGY_UNSUPPORTED_EN) || failure.startsWith(AGY_UNSUPPORTED_ZH);
