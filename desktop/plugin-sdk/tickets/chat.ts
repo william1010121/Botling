@@ -31,6 +31,8 @@ export interface TicketCard {
   aliases: string[];
   tasks: string[];
   updatedAt: string;
+  /** The attached report, from the project folder. */
+  reportPath: string | null;
 }
 
 const oneLine = (text: string | null | undefined, limit: number) => {
@@ -70,7 +72,7 @@ function card(ticket: Ticket, chat: TicketChat | null): TicketCard {
     id: ticket.id, title: shownTitle(ticket), parent: ticket.parentId, updatedAt: ticket.updatedAt,
     // The tab's own questions and its 已解 come first: they are newer than what chat last wrote.
     state: openQuestion(ticket) ? "open" : ticket.solvedAt ? "done" : own.state,
-    conclusion: own.conclusion, messages: own.messages, parts: own.parts, open: own.open, aliases: own.aliases, tasks: own.tasks,
+    conclusion: own.conclusion, messages: own.messages, parts: own.parts, open: own.open, aliases: own.aliases, tasks: own.tasks, reportPath: ticket.reportPath,
   };
 }
 
@@ -203,6 +205,8 @@ export function fileReply(folder: string, filing: Filing): Promise<string | null
       chat = emptyChat();
       cards.push(found = card(ticket, chat));
     }
+    const before = chat.messages.find(message => message.reply === filing.reply)?.was
+      ?? { state: chat.state, conclusion: chat.conclusion, made: !tickets.some(row => row.id === ticket.id) };
     const parent = find(cards, tag.parent);
     if (parent && mayParent(cards, ticket.id, parent.id)) ticket.parentId = parent.id;
     const stated = stateOf(tag.state);
@@ -227,7 +231,7 @@ export function fileReply(folder: string, filing: Filing): Promise<string | null
     }
     if (filing.reply) {
       chat.messages = [...chat.messages.filter(message => message.reply !== filing.reply),
-        { bot: filing.bot, reply: filing.reply, ...(filing.ask ? { ask: filing.ask } : {}), at }];
+        { bot: filing.bot, reply: filing.reply, ...(filing.ask ? { ask: filing.ask } : {}), at, was: before }];
     }
     sync(ticket, chat, at);
     ticket.updatedAt = at;
@@ -245,7 +249,9 @@ export type TicketOp =
   | { op: "renumber"; map: Record<string, string> }
   | { op: "merge"; from: string[]; into: string; title?: string; state?: string; conclusion?: string }
   | { op: "move"; messages: string[]; to: string }
-  | { op: "remove"; id: string };
+  | { op: "remove"; id: string }
+  /** Takes one reply off whatever ticket it is on (the pane's 復原). */
+  | { op: "unfile"; reply: string };
 
 /** What chat knows of a reply that is on no ticket yet. */
 export type ReplyLookup = (reply: string) => Omit<TicketMessage, "reply"> | null;
@@ -533,6 +539,12 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
           target.touched = true;
         }
         target.chat.messages.sort((a, b) => a.at.localeCompare(b.at));
+      } else if (op.op === "unfile") {
+        for (const row of live()) {
+          if (!row.chat.messages.some(message => message.reply === op.reply)) continue;
+          row.chat.messages = row.chat.messages.filter(message => message.reply !== op.reply);
+          row.touched = true;
+        }
       } else if (op.op === "remove") {
         const draft = get(op.id);
         draft.removed = true;
@@ -599,6 +611,45 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
     }
     return { undo: number, tickets: readAll(root).map(ticket => card(ticket, readChat(root, ticket.id))) };
   });
+}
+
+/**
+ * The pane's 復原 and 另開一張: takes the filing of `reply` back, or gives it a ticket of its own. The ticket gets back
+ * what it said before (only while this is still its newest reply); one the reply made goes. One reorganisation, so
+ * app_tickets `undo` takes it back.
+ */
+export function unfileReply(folder: string, reply: string, ownTicket: boolean): Promise<unknown> {
+  const card = ticketBoard(folder).find(row => row.messages.some(message => message.reply === reply));
+  const message = card?.messages.find(row => row.reply === reply);
+  if (!card || !message?.was) return Promise.reject(new Error("That filing cannot be taken back any more."));
+  const { was } = message;
+  if (was.made && !ownTicket && card.messages.length === 1 && !card.parts.length && !card.reportPath) return reorganise(folder, [{ op: "remove", id: card.id }]);
+  const ops: TicketOp[] = ownTicket
+    ? [{ op: "create", ref: "own", title: card.conclusion ?? card.title, state: card.state, ...(card.conclusion ? { conclusion: card.conclusion } : {}) }, { op: "move", messages: [reply], to: "own" }]
+    : [{ op: "unfile", reply }];
+  if (!was.made && card.messages.at(-1)?.reply === reply) ops.push({ op: "set", id: card.id, state: was.state, conclusion: was.conclusion ?? "" });
+  return reorganise(folder, ops);
+}
+
+/** The report of each ticket merged into `id` (their folders lie under its `merged/`), as paths, in `parts`' order. */
+export function partReports(folder: string, id: string, parts: readonly string[]): (string | null)[] {
+  if (!parts.length) return [];
+  const found = new Map<string, string[]>();
+  const walk = (dir: string, depth: number) => {
+    let names: string[];
+    try { names = readdirSync(join(dir, "merged")).sort(); }
+    catch { return; }
+    for (const name of names) {
+      const own = /^(T-\d{2,10})(?:-\d+)?$/.exec(name)?.[1];
+      const at = join(dir, "merged", name);
+      if (!own || !lstatSync(at, { throwIfNoEntry: false })?.isDirectory()) continue;
+      const report = [join(at, "report.md"), join(at, "report.html")].find(path => lstatSync(path, { throwIfNoEntry: false })?.isFile());
+      if (report) found.set(own, [...found.get(own) ?? [], report]);
+      if (depth < 8) walk(at, depth + 1);
+    }
+  };
+  walk(join(folder, ".bot", "tickets", id), 0);
+  return parts.map(part => found.get(part)?.shift() ?? null);
 }
 
 /** What a later change in the 研究工單 tab or by a worker would have touched; chat's own filing is not in it. */

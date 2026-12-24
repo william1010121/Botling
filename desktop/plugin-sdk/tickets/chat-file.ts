@@ -13,7 +13,11 @@ export const CONCLUSION_LIMIT = 200;
 export const MESSAGE_KEEP = 1000;
 
 /** A bot's reply filed on the ticket, with the user's line it answers. */
-const message = z.object({ bot: z.string(), reply: z.string(), ask: z.string().optional(), at: z.string() });
+const message = z.object({
+  bot: z.string(), reply: z.string(), ask: z.string().optional(), at: z.string(),
+  /** What the ticket said before this reply was filed on it (`made`: this reply made it), for taking the filing back. */
+  was: z.object({ state: z.enum(["open", "waiting", "done"]), conclusion: z.string().nullable(), made: z.boolean() }).optional(),
+});
 /** A ticket merged into this one: its old number, what it had found and which replies were its own. */
 const part = z.object({ id: z.string(), title: z.string(), conclusion: z.string().nullable(), state: z.enum(CHAT_STATES), replies: z.array(z.string()) });
 const chatSchema = z.object({
