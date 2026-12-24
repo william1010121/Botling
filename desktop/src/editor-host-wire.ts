@@ -84,6 +84,10 @@ const messageGuards: Record<Direction, Record<string, MessageGuard>> = {
   // A plugin frame's botling.openChat(botId, messageId). The id follows frame-protocol's ARG_MAX (4 000 characters).
   jumpTo: value => keys(value,['botling','botID','messageID'])&&typeof value.botID==='string'&&value.botID.length>0&&value.botID.length<=160
    &&typeof value.messageID==='string'&&value.messageID.length>0&&value.messageID.length<=4000,
+  // The cards pinned in the ticket pane, the answer to its watch (ChatFrame.tsx, Web/src/tickets.ts setCards).
+  ticketCards: value => keys(value,['botling','botID','cards'])&&typeof value.botID==='string'&&value.botID.length>0&&value.botID.length<=160
+   &&Array.isArray(value.cards)&&value.cards.length<=300&&value.cards.every(card=>object(card)&&keys(card,['key','messageId','renderId','rev'])
+   &&Object.values(card).every(field=>typeof field==='string'&&field.length<=200)),
   // The floating chat (renderer/FloatingChat.tsx, chat-frame/float-chrome.ts): the panel's header (null: none).
   floatChrome: value => {
    const chrome=value.chrome;if(!keys(value,['botling','chrome']))return false;if(chrome===null)return true;
