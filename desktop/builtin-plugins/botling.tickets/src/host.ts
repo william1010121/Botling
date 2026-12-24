@@ -217,13 +217,13 @@ export function activate(api: ResearchTicketsApi) {
     }),
     api.ui.expose("merge", async input => {
       const { botId, id, source } = Detail.extend({ source: idSchema }).parse(input);
-      await reorganise(await project(botId), [{ op: "merge", from: [source], into: id }]);
-      return null;
+      const { undo } = await reorganise(await project(botId), [{ op: "merge", from: [source], into: id }]);
+      return { undo };
     }),
     // The merge just made in the tab, taken back as app_tickets `undo` does.
     api.ui.expose("unmerge", async input => {
-      const { botId } = Bot.parse(input);
-      await undoReorganise(await project(botId));
+      const { botId, undo } = Bot.extend({ undo: z.number().int().nonnegative() }).parse(input);
+      await undoReorganise(await project(botId), undo);
       return null;
     }),
     api.ui.expose("submit", async input => {

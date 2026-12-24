@@ -10,6 +10,8 @@ const fullSchema = z.object({
   version: z.literal(1),
   requestedAt: z.string(),
   writtenAt: z.string().optional(),
+  /** This request replaces a full report, which stays the ticket's until another is written. */
+  previousFull: z.boolean().optional(),
   /** The tickets written up together; the report is on the first. */
   tickets: z.array(z.string()).default([]),
   /** The user took the progress line away (the writer is not stopped). */

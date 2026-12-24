@@ -104,7 +104,7 @@ export function ticketPages(folder: string): Map<string, PageInfo> {
       filed: filedSince(card, chat),
       reply: lastReply(card.messages),
       outdated: ticket.reportPath !== null && written !== null && concluded !== null && written < Date.parse(concluded),
-      full: ticket.reportPath !== null && !!full?.writtenAt,
+      full: ticket.reportPath !== null && !!(full?.writtenAt || full?.previousFull),
       writing: full && !full.writtenAt && !full.dismissed ? { at: full.requestedAt, delivery: full.delivery ?? null } : null,
       versions: versionsOf(dir),
     } satisfies PageInfo];

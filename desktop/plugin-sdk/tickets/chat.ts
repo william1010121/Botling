@@ -662,20 +662,26 @@ const work = (ticket: Ticket) => JSON.stringify([ticket.reportPath, ticket.quest
 /**
  * Undoes the last reorganisation not undone yet, as a whole. Replies filed since stay on their tickets, and so do a later
  * title, 已解 and worker tasks. Refused when a ticket it made or changed got a report, a step or a question since.
- * An undo that was cut off is finished instead, and no further one is started.
+ * An undo that was cut off is finished instead, and no further one is started. `expected`: the one the caller means
+ * (`reorganise`'s `undo`); refused when the last one is another.
  */
-export function undoReorganise(folder: string): Promise<{ undone: number; tickets: TicketCard[] }> {
+export function undoReorganise(folder: string, expected?: number): Promise<{ undone: number; tickets: TicketCard[] }> {
   return change(folder, store => {
     const root = store.root, path = history(root), tickets = join(root, ".bot", "tickets");
     const result = (undone: number) => ({ undone, tickets: readAll(root).map(ticket => card(ticket, readChat(root, ticket.id))) });
     const finished = recover(root);
-    if (finished !== null) return result(finished);
+    const another = "Cannot undo: the tickets were reorganised since.";
+    if (finished !== null) {
+      if (expected !== undefined && finished !== expected) throw new Error(another);
+      return result(finished);
+    }
     let number = 0, journal: Journal | null = null;
     for (const n of journalNumbers(path).reverse()) {
       const read = readJournal(path, n);
       if (read && !read.undone) { number = n; journal = read; break; }
     }
     if (!journal) throw new Error("There is no reorganisation to undo.");
+    if (expected !== undefined && number !== expected) throw new Error(another);
     const extra = new Map<Entry, TicketMessage[]>(), tasks = new Map<Entry, string[]>();
     const later = new Map<Entry, Undo["restore"][number]["later"]>();
     for (const entry of journal.entries) {

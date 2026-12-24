@@ -111,9 +111,10 @@ export function beginFullReport(folder: string, tickets: readonly string[]): Pro
     if (!dir) throw new Error(`There is no ticket ${first}.`);
     const full = readFull(dir.path), pending = full && !full.writtenAt && !full.dismissed ? full : null;
     const at = new Date();
-    if (!pending) keep(dir.path, !!full?.writtenAt, at);
+    const previousFull = !!(full?.writtenAt || full?.previousFull);
+    if (!pending) keep(dir.path, previousFull, at);
     // Asked again, the request has no delivery outcome yet: an earlier failure is not this one's.
-    writeFull(dir.path, { version: 1, requestedAt: pending?.requestedAt ?? at.toISOString(), tickets: [...tickets] });
+    writeFull(dir.path, { version: 1, requestedAt: pending?.requestedAt ?? at.toISOString(), tickets: [...tickets], ...(previousFull ? { previousFull } : {}) });
   });
 }
 

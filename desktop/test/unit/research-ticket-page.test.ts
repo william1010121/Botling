@@ -157,6 +157,8 @@ it("shows the ticket the arrow named and asks for a full report of what stays ti
     expect(said!.split("不用寫：")[1]).toContain("T-03 語音");
     expect(said!.split("不用寫：")[0]).toContain("T-02 DB6");
     expect(context).toContain("〔研究工單 T-01 完整報告〕");
+    // A row filed since is named by the time its reply has in data/chat.md (UTC), whatever the list shows.
+    expect(said).toContain("之後收進來（" + ticketPages(folder).get("T-01")!.filed[0]!.at.slice(0, 16));
     expect(JSON.parse(readFileSync(join(folder, ".bot", "tickets", "T-01", "full.json"), "utf8"))).toMatchObject({ tickets: ["T-01"] });
     // "sending" is the usual answer: the report is under way, and nothing says the request may not have arrived.
     await until(() => root.querySelector(".writing")?.textContent?.includes("完整報告撰寫中") === true);
@@ -229,6 +231,20 @@ it("does not call a later report the full one after its request failed or was di
   expect(page().full).toBe(false);
 });
 
+it("keeps a full report the ticket's own while it is rewritten and after that is dismissed", async () => {
+  const folder = await merged();
+  const page = () => ticketPages(folder).get("T-01")!;
+  await beginFullReport(folder, ["T-01"]);
+  await report(folder, "T-01", "Everything");
+  await beginFullReport(folder, ["T-01"]);
+  expect([page().full, !!page().writing]).toEqual([true, true]);
+  await updateFullReport(folder, "T-01", { dismissed: true });
+  expect([page().full, page().writing]).toEqual([true, null]);
+  // Asked once more, the copy kept of it is still marked as a full one.
+  await beginFullReport(folder, ["T-01"]);
+  expect(page().versions.map(version => version.full)).toEqual([true, true, false]);
+});
+
 it("keeps the time a full report was written", async () => {
   const folder = await merged();
   const written = () => JSON.parse(readFileSync(join(folder, ".bot", "tickets", "T-01", "full.json"), "utf8")).writtenAt as string;
@@ -265,6 +281,30 @@ it("takes a merge made in the tab back from the line that said it", async () => 
     await until(() => ticketBoard(folder).length === 2);
     expect(ticketBoard(folder).map(card => card.id)).toEqual(["T-01", "T-04"]);
     await until(() => root.querySelector("#notice")!.textContent === "T-04 已分開");
+  } finally { dispose(); }
+});
+
+it("does not take back another change in place of the merge it offers to undo", async () => {
+  const folder = await merged();
+  await file(folder, "new", "時鐘差 3 ms", { title: "時鐘" });
+  await file(folder, "new", "阻抗偏高", { title: "阻抗" });
+  const { root, dispose } = await mount(folder);
+  const press = (selector: string, text = "") => [...root.querySelectorAll<HTMLButtonElement>(selector)]
+    .find(node => node.textContent!.includes(text))!.click();
+  const titles = () => ticketBoard(folder).map(card => [card.id, card.title]);
+  try {
+    await until(() => root.querySelector(".meta .id")?.textContent === "T-01");
+    press('button[aria-label="類型、主題與合併"]');
+    press(".merge-in", "併進來");
+    await until(() => !!root.textContent?.includes("併進 T-01"));
+    press(".merge-in", "時鐘");
+    await until(() => !!root.querySelector('#notice button[aria-label="復原這次合併"]'));
+    // The project's bot changes another ticket before the undo is pressed.
+    await reorganise(folder, [{ op: "set", id: "T-05", title: "電極阻抗" }]);
+    press('#notice button[aria-label="復原這次合併"]');
+    await until(() => root.querySelector("#notice")!.textContent === "併單之後工單又改過，沒辦法復原這次合併。");
+    expect(root.querySelector("#notice button")).toBeNull();
+    expect(titles()).toEqual([["T-01", "其他資料"], ["T-05", "電極阻抗"]]);
   } finally { dispose(); }
 });
 

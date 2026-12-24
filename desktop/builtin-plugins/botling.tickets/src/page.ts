@@ -104,12 +104,17 @@ export function filedText(filed: PageInfo["filed"][number], shown: string | null
   return new Date(filed.at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
-export type Item = { key: string; name: string; text: string };
+/** `said`: what the report writer is told in place of `text`. */
+export type Item = { key: string; name: string; text: string; said?: string };
 
 /** What a full report can take in: each row of the path (and the tickets added), all ticked until unticked. */
 export function reportItems(ticket: Ticket, page: PageInfo, others: readonly { id: string; title: string; conclusion: string | null }[]): Item[] {
   return [
-    ...page.filed.map(filed => ({ key: "filed:" + filed.reply, name: "之後收進來", text: filedText(filed, page.conclusion) })),
+    // The writer finds a row by its heading in data/chat.md, the reply's time there (core/bot/tickets.ts `export`).
+    ...page.filed.map(filed => {
+      const text = filedText(filed, page.conclusion);
+      return { key: "filed:" + filed.reply, name: "之後收進來", text, said: filed.at.slice(0, 16) + (text === filed.conclusion ? " " + text : "") };
+    }),
     { key: "own", name: ticket.id + " " + (page.own.title ?? "原本的工作"), text: page.own.conclusion ?? shownTitle(ticket) },
     ...page.parts.map((part, index) => ({ key: "part:" + index, name: part.id + " " + part.title, text: part.conclusion ?? "" })),
     ...others.map(other => ({ key: "ticket:" + other.id, name: other.id + " " + other.title, text: other.conclusion ?? "" })),

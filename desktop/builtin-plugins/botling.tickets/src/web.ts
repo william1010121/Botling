@@ -11,7 +11,7 @@ import { type CardCache, loadReport } from "./report-md-frame";
 import { button, chatLabel, divider, el, gap, heading, icon, ident, separator, stamp, svgIcon } from "./dom";
 import { askedQuestions, drawQa, questionDelivery, questionsOf, reportMarks, sectionItems, stageOf, stateItems } from "./qa";
 import type { PageInfo, PagePart } from "../../../plugin-sdk/tickets/page";
-import { type ReplyRef, type Viewing, chatJump, filedText, hasPath, ownRow, partDetail, pathRow, pickView, reportItems, summary, underWay, writingLine } from "./page";
+import { type Item, type ReplyRef, type Viewing, chatJump, filedText, hasPath, ownRow, partDetail, pathRow, pickView, reportItems, summary, underWay, writingLine } from "./page";
 import { type TicketRow, board, capacityItems, groupOf, historyItems, stateList, titleOf, topicCounts, tree } from "./views";
 import css from "./style.css";
 import tokens from "tickets-theme";
@@ -603,8 +603,8 @@ export function activate(ccb: Ccb) {
       else making.replaceChildren();
     }
 
-    function writeReport(ticket: TicketRow, items: { key: string; name: string; text: string }[]) {
-      const words = (item: { name: string; text: string }) => item.name + (item.text ? "（" + item.text.slice(0, 80) + "）" : "");
+    function writeReport(ticket: TicketRow, items: Item[]) {
+      const words = ({ name, text, said = text }: Item) => name + (said ? "（" + said.slice(0, 80) + "）" : "");
       const include = items.filter(item => !unticked.has(item.key)).map(words);
       const exclude = items.filter(item => unticked.has(item.key)).map(words);
       const others = adding;
@@ -616,15 +616,15 @@ export function activate(ccb: Ccb) {
 
     const dismissReport = (id: string) => mutate(() => call("dismissReport", { id }) as Promise<void>);
     const mergeIn = (id: string, source: string) => mutate(async () => {
-      await call("merge", { id, source });
+      const { undo } = await call("merge", { id, source }) as { undo: number };
       partTickets.clear();
-      status.replaceChildren(source + " 已併進 " + id, icon("uturn", "復原這次合併", () => void unmerge(source)));
+      status.replaceChildren(source + " 已併進 " + id, icon("uturn", "復原這次合併", () => void unmerge(source, undo)));
     }, "無法合併。");
-    const unmerge = (source: string) => mutate(async () => {
-      await call("unmerge");
+    const unmerge = (source: string, undo: number) => mutate(async () => {
+      await call("unmerge", { undo });
       partTickets.clear();
       status.textContent = source + " 已分開";
-    }, "無法復原合併。");
+    }, "併單之後工單又改過，沒辦法復原這次合併。");
 
     function loadPart(ticket: TicketRow, part: PagePart, index: number) {
       const key = ticket.id + ":" + index + ":" + part.id;
