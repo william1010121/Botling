@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const fixture = vi.hoisted(() => {
-  const heads: Head[] = [], agy: any[] = [], reportsWaiting = { value: false };
+  const heads: Head[] = [], agy: any[] = [], reportsWaiting = { value: false }, offered: string[] = [];
   class Head {
     running = false; pid = 0; exited = Promise.resolve(); completionDependencies: WorkerDependency[] = []; sent: { text: string; id: string }[] = [];
     constructor(readonly config: HeadConfig, readonly handlers: HeadHandlers) { heads.push(this); }
@@ -22,7 +22,7 @@ const fixture = vi.hoisted(() => {
     finish() { if (!this.running) return; this.running = false; this.handlers.onExit({ code: 0, signal: null, stderr: "", expected: true, silent: false }); }
     async terminate() { this.finish(); return { killed: [], forced: false }; }
   }
-  return { heads, Head, agy, reportsWaiting };
+  return { heads, Head, agy, reportsWaiting, offered };
 });
 vi.mock("../../src/core/agent/head", async (original) => {
   const { HEAD_CAPABILITIES } = await import("../../src/core/agent/head-adapter");
@@ -36,18 +36,19 @@ vi.mock("../../src/core/agent/agy-acp-head", async (original) => {
     readonly engine = "agy" as const; readonly capabilities = HEAD_CAPABILITIES.agy;
     constructor(config: any, handlers: HeadHandlers) { super(config, handlers); fixture.agy.push(this); }
     reportsWaiting() { return fixture.reportsWaiting.value; }
+    offerInsert(_id: string, text: string) { fixture.offered.push(text); return true; }
   } };
 });
 
 import { Bot } from "../../src/core/bot";
 import { mainProfile } from "../../src/core/store/workspace";
-import { botPrompts } from "../../src/core/prompts";
+import { botPrompts, PAUSE_NOTE } from "../../src/core/prompts";
 import { NOTE_OVERTAKEN } from "../../src/core/prompt-arch/notes";
 import { tempDir, until } from "../helpers";
 import { fakeItem, fakeLedger } from "../helpers/typed-fakes-b";
 
 const bots: Bot[] = [];
-afterEach(async () => { for (const b of bots.splice(0)) await b.shutdown({ tidy: false }); fixture.heads.length = 0; fixture.agy.length = 0; fixture.reportsWaiting.value = false; });
+afterEach(async () => { for (const b of bots.splice(0)) await b.shutdown({ tidy: false }); fixture.heads.length = 0; fixture.agy.length = 0; fixture.offered.length = 0; fixture.reportsWaiting.value = false; });
 
 function make(folder = tempDir("reports"), engine: "claude" | "agy" = "claude") {
   const profile = mainProfile(folder);
@@ -131,14 +132,47 @@ it("reports that wait together go in one delivery, ahead of the app's messages b
   expect(reportsIn(await next(head))).toEqual([`${workers[2]!.id}:1`]);
 });
 
-it("your message waiting behind the app's is not pushed back by a report", async () => {
-  const { b, head, workers, note, done } = await busy(2);
-  await note(1, "a note ahead of you");
-  b.send("my words, behind a note");
+it("your waiting messages go first, in your order, before the app's earlier ones and before reports", async () => {
+  const { b, head, workers, note, done } = await busy(3);
+  await note(2, "note one");
+  await note(2, "note two");
+  b.holdForSwap(true);
+  b.send("my first words");
+  b.send("my second words");
   await done(0);
-  expect(await next(head)).toContain("a note ahead of you");
-  expect(await next(head)).toContain("my words, behind a note");
+  await end(head);
+  const before = head.sent.length;
+  b.holdForSwap(false);
+  await until(() => head.sent.length === before + 1);
+  expect(head.sent.at(-1)!.text).toContain("my first words");
+  expect(await next(head)).toContain("my second words");
   expect(reportsIn(await next(head))).toEqual([`${workers[0]!.id}:1`]);
+  await done(1);
+  // Your message does not reset the turns between reports and the app's messages: after it, the note, then the report.
+  b.holdForSwap(true);
+  b.send("my third words");
+  await end(head);
+  const then = head.sent.length;
+  b.holdForSwap(false);
+  await until(() => head.sent.length === then + 1);
+  expect(head.sent.at(-1)!.text).toContain("my third words");
+  expect(await next(head)).toContain("note one");
+  expect(reportsIn(await next(head))).toEqual([`${workers[1]!.id}:1`]);
+  expect(await next(head)).toContain("note two");
+});
+
+it("the app's waiting messages keep yours from neither joining your turn nor pausing the app's", async () => {
+  const { b, head, note } = await busy(2);
+  await note(1, "note one");
+  await note(1, "note two");
+  b.send("added while you answer me");
+  await until(() => head.sent.length === 2);
+  expect(head.sent[1]!.text).toContain("added while you answer me");
+  expect(await next(head)).toContain("note one");
+  b.send("stop and hear me");
+  await until(() => head.sent.length === 4);
+  expect(head.sent[3]!.text).toContain(PAUSE_NOTE);
+  expect(head.sent[3]!.text).toContain("stop and hear me");
 });
 
 it("a note its worker's report overtook says the worker has finished", async () => {
@@ -211,4 +245,14 @@ it("an Antigravity head with a report waiting is left free to start it before th
   await end(head);
   await until(() => head.sent.length === 2);
   expect(head.sent[1]!.text).toContain("a note");
+});
+
+it("an Antigravity turn takes your message in although the app's messages wait", async () => {
+  const { b } = make(undefined, "agy");
+  b.send("start");
+  await until(() => fixture.agy[0]?.sent.length === 1);
+  b.appMessage("(App: a note)");
+  b.send("hear this now");
+  await settle();
+  expect(fixture.offered.join("\n")).toContain("hear this now");
 });

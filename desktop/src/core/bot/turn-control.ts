@@ -112,7 +112,7 @@ export class TurnControl {
    * A "started" for a line then means claude read it into that turn (3353d2d9), never a turn of its own.
    */
   claudeMidTurn = new WeakSet<AgentHead>();
-  /** A turn that carries workers' reports began since a waiting message last left the line (`reportGoesFirst`). */
+  /** A turn that carries workers' reports began since one of the app's waiting messages last left the line (`reportGoesFirst`). */
   private reportWentLast = false;
   /** Your lines offered into an Antigravity turn (`offerInsert`), by id: in the queue ("Queued") until it reads them. */
   inserting = new Map<string, Turn>();
@@ -129,8 +129,17 @@ export class TurnControl {
   enqueue(turn: Turn) { this.queue.push(turn); }
   /** A message that waits for this head's own work before a model/effort restart goes first in line (`holdForSettings`). */
   enqueueFirst(turn: Turn) { this.queue.unshift(turn); }
-  /** The message first in line leaves it, if any. */
-  dequeue(): Turn | undefined { return this.queue.shift(); }
+  /** Who is next: your waiting messages, in the order you wrote them, before any of the app's; else the first in line. */
+  private get nextInLine(): Turn | undefined {
+    return this.queue.find((turn) => turn.open && turn.origin === "user") ?? this.queue.find((turn) => turn.open);
+  }
+  /** A message of yours waits: a later one neither pauses nor joins the turn under way ahead of it. */
+  private get userWaits(): boolean { return this.nextInLine?.origin === "user"; }
+  /** The message whose turn it is leaves the line, if any. */
+  dequeue(): Turn | undefined {
+    const next = this.nextInLine;
+    return next ? this.queue.splice(this.queue.indexOf(next), 1)[0] : this.queue.shift();
+  }
   /** The message at `at` leaves the line (read into the turn under way, or taken back). */
   dequeueAt(at: number) { this.queue.splice(at, 1); }
   /** Every waiting message leaves the line (quitting): the caller ends them. */
@@ -197,14 +206,13 @@ export class TurnControl {
   /**
    * A finished worker's report goes before the app's own waiting messages (workers' notes, routines, checks). Those come
    * faster than a busy head answers them, so a report that waited for an empty line waited for hours (2026-12-24: 36
-   * reports, up to 116 minutes, their slots left empty). Your own message still goes first, and after a report turn one
-   * waiting message goes before the next, so neither side starves.
+   * reports, up to 116 minutes, their slots left empty). Your own messages still go first (`nextInLine`), and after a
+   * report turn one of the app's waiting messages goes before the next report, so neither side starves.
    */
   get reportGoesFirst(): boolean {
     if (this.reportWentLast || this.paused || this.swapHold || this.switching || this.switchReady) return false;
-    // Yours anywhere in the line, not only first: a report turn would push it one turn further back.
-    const waiting = this.queue.filter((turn) => turn.open);
-    return waiting.length > 0 && waiting.every((turn) => turn.origin !== "user");
+    const next = this.nextInLine;
+    return !!next && next.origin !== "user";
   }
 
   // ---- Moved from `Bot` ----
@@ -308,7 +316,7 @@ export class TurnControl {
    */
   private canPause(current: Turn, next: Turn): boolean {
     if (next.origin !== "user" || next.plugin || current.origin === "user" || current.origin === "tidy" || this.paused) return false;
-    if (!current.open || !current.sent || !current.head?.running || current.head !== this.head || this.queue.length || this.draining || this.ignoreResults) return false;
+    if (!current.open || !current.sent || !current.head?.running || current.head !== this.head || this.userWaits || this.draining || this.ignoreResults) return false;
     if (this.approvals.size || this.subagents.running.some((subagent) => !subagent.background)) return false;
     const pause = this.head?.capabilities.pause;
     return pause === "any" || (pause === "conducted" && current.conducted);
@@ -363,7 +371,7 @@ export class TurnControl {
     // claude reads a line on its stdin at its next step, so an open approval (answered by its card, never by words) or a
     // foreground subagent does not stop the user's own turn from taking it. Work the user did not start keeps those
     // gates: there `canPause` refused for them, and joining it unpaused would turn it into the user's turn.
-    if (this.queue.length) return false;
+    if (this.userWaits) return false;
     return current.origin === "user" || (!this.approvals.size && !this.subagents.running.some((subagent) => !subagent.background));
   }
 
@@ -378,9 +386,9 @@ export class TurnControl {
     if (!head?.capabilities.insertAtToolResult || typeof head.offerInsert !== "function") return false;
     if (next.origin !== "user" || next.plugin || current.origin === "tidy" || current.conducted || !current.open || !current.sent) return false;
     if (current.head !== head || !head.running || this.draining || this.ignoreResults || this.ending.has(head)) return false;
-    // Behind a message that waits for the next turn it would jump the order.
+    // Behind a message of yours that waits for the next turn it would jump the order.
     const offered = new Set(this.inserting.values());
-    if (this.queue.some((turn) => !offered.has(turn))) return false;
+    if (this.queue.some((turn) => turn.open && turn.origin === "user" && !offered.has(turn))) return false;
     if (current.origin !== "user" && this.approvals.size) return false;
     if (this.turnImages(next).length) return false;
     const id = (next.userId ?? next.messageId).toLowerCase();
@@ -592,7 +600,8 @@ export class TurnControl {
         if (this.settingsHold) continue;
       }
       const waiting = this.dequeue();
-      if (waiting) this.reportWentLast = false;
+      // Your own message is no turn of the app's: it leaves the reports and the app's messages taking turns as they were.
+      if (waiting && waiting.origin !== "user") this.reportWentLast = false;
       if (!waiting) {
         this.host.workers.claudeWorkerHost?.redeliver();
         this.scheduleIdle();
