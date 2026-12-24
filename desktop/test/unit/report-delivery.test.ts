@@ -56,7 +56,7 @@ function make(folder = tempDir("reports"), engine: "claude" | "agy" = "claude") 
   const b = new Bot({ profile, deferStartup: true, ledger: fakeLedger(),
     headConfig(_p, c) { return { ...c, command: "/never-spawn", cwd: folder, allowedTools: [] }; },
     agyConfig(_p, c) { return { ...c, command: "/never-spawn", cwd: folder, transport: "acp" } as any; },
-    prompts: (e, heads) => botPrompts({ profile, engine: e, heads }), emit() {}, log() {}, idleMs: 600_000, approvalTimeoutMs: 1000 });
+    prompts: (e, heads) => botPrompts({ profile, engine: e, heads }), emit() {}, log() {}, idleMs: 600_000, approvalTimeoutMs: 1000, interruptGraceMs: 10 });
   bots.push(b);
   return { b, folder };
 }
