@@ -67,7 +67,7 @@ function replay(frames: Record<string, any>[], errors: Error[]) {
       queueMicrotask(() => {
         const answer = (result: unknown) => protocol.receive({ jsonrpc: "2.0", id: frame.id, result });
         const refuse = (message: string) => protocol.receive({ jsonrpc: "2.0", id: frame.id, error: { code: -32002, message } });
-        if (frame.method === "initialize") return answer({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.20" }, agentCapabilities: { loadSession: true } });
+        if (frame.method === "initialize") return answer({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.20" }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } } });
         if (frame.id === undefined) return;
         if (frame.params?.sessionId !== SESSION) return refuse(`Unexpected ${frame.method} outside the saved session`);
         if (frame.method === "session/load") return answer({});

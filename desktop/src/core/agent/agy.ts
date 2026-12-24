@@ -24,6 +24,8 @@ export interface AgyConfig {
   browser?: BotToolRunner;
   /** The coordinator's app_routines (bot.ts `routinesTool`): its result, or a thrown error. Workers never get it. */
   routines?: (args: Record<string, unknown>) => unknown;
+  /** The app's language now, for words this engine shows the user; absent: English. Its workers inherit it. */
+  language?: () => string;
   processStarted?: (pid: number) => void;
   canStartReport?: () => boolean;
   /**

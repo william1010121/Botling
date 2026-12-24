@@ -3,7 +3,7 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {Bot} from '../../src/core/bot';
 import {botPrompts} from '../../src/core/prompts';
-import {AGY_CONVERSATION_GONE,AGY_SIGN_IN_FAILURE} from '../../src/core/agent/agy-acp-wire';
+import {AGY_CONVERSATION_GONE,AGY_SIGN_IN_FAILURE,agyUnsupportedFailure} from '../../src/core/agent/agy-acp-wire';
 import {ProcessLedger} from '../../src/core/process/ledger';
 import {mainProfile} from '../../src/core/store/workspace';
 import {tempDir,until} from '../helpers';
@@ -120,4 +120,12 @@ it('restored conductor handoffs stop rather than dispatching a forbidden engine'
 
 for(const full of [true,false]) it(`passes only the explicit Antigravity permission selection (${full}) into its head`,async()=>{
  const h=harness(full);await h.say(h.make());expect(h.launches[0]).toMatchObject({bypassPermissions:full,sessionId:session,resume:true});
+});
+it('a refused agy version is shown in its own words, not as a crash, and keeps the conversation',async()=>{
+ for(const language of ['en','zh-Hant']){
+  const {h,turn}=await exitedWith(agyUnsupportedFailure('2.0.0',language),openTurn('user'),false);
+  const finished=h.events.find(e=>e.type==='turn.finished'&&e.turnId===turn.id);
+  expect(JSON.stringify(h.events)).toContain('2.0.0');expect(JSON.stringify(h.events)).not.toContain('without finishing');
+  expect(finished).toBeDefined();expect(h.launches).toHaveLength(0);expect(h.saved()).toMatchObject({agyConversation:session});
+ }
 });

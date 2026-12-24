@@ -68,7 +68,7 @@ describe("an Antigravity head's read_file (no 12-17 read scope)", () => {
     }
     async function inTurn(h: ReturnType<typeof harness>) {
       const turn = h.client.send("hi", "u1");
-      h.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.32" } });
+      h.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.32" }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } } });
       await tick();
       h.reply({ sessionId: "s" });
       for (let i = 0; i < 3; i++) { await tick(); h.reply({ configOptions: [{ id: "mode", currentValue: "default" }] }); }

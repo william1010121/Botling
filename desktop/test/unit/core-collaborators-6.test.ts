@@ -53,6 +53,7 @@ function setup(optionsExtra: object = {}) {
     changeSetting: vi.fn(() => ({ changed: true }) as never),
     handle: vi.fn(),
     event: calls.event,
+    language: () => "en",
     ledger: { record: vi.fn() },
     log: calls.log,
     maintainer: { approvedFolders: () => ["/approved"] },

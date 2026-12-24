@@ -11,6 +11,13 @@ cumulative integration/package pass remain required.
 
 ## Authentication and runtime
 
+**Which `agy` is accepted** (`checkAcpServer`, `agy-worker-policy.ts`): `agy` updates itself, so no minor is pinned.
+A Google-signed `agy` whose server is `Antigravity ACP Server` 1.x from 1.5 on, speaking ACP protocol 1 with
+`loadSession`, `mcpCapabilities.http`, `promptCapabilities.image` and `systemPrompt.append`, is used; anything else is
+refused with the version found. Checked live on 1.6.4 (2026-12-24): it declares `run_command`, subagent, swarm and
+other built-ins whatever `enabledTools` says, so the `PreToolUse` hook (default deny) is the barrier; it has no
+built-in directory listing or search tools.
+
 The user explicitly authorized one official OAuth login/consent in message
 `65E07740-FD39-44C2-B5A0-A2F779EDEE06`. Official ACP 1.4.3 authenticate returned
 success, then session/new succeeded. The official browser flow was observed;
