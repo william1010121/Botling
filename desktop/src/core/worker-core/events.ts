@@ -39,7 +39,7 @@ export type WorkerEvent =
   /** One finished model request (token-speed.ts). The core sets scope = worker id. */
   | { type: "request"; request: Omit<RequestEvent, "scope"> }
   /** An approval the engine asks. nativeId: the engine's own request id (the core builds worker:<task>:<run>:<nativeId>). */
-  | { type: "permission"; nativeId: string; tool: string; summary: string; input: Record<string, unknown>; safetyCheck?: string; noAlways?: boolean }
+  | { type: "permission"; nativeId: string; tool: string; summary: string; input: Record<string, unknown>; safetyCheck?: string; noAlways?: boolean; fullPermission?: boolean }
   | { type: "permissionCancelled"; nativeId: string }
   | { type: "permissionDenied"; toolUseId: string; tool: string | null; reason: string; confirmed: boolean }
   | { type: "connectionLost" }
