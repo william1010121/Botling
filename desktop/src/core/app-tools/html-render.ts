@@ -107,6 +107,10 @@ for (const name of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChanne
   };
   Object.defineProperty(window, 'botling', { configurable: true, value: Object.freeze({ openStep }) });
 }
+// A page that throws is told to the card: a copy pinned outside the chat leaves it out.
+const failed = () => parent.postMessage({ type: 'botling-html-failed' }, '*');
+addEventListener('error', event => { if (event.error != null) failed(); });
+addEventListener('unhandledrejection', failed);
 addEventListener('DOMContentLoaded', () => {
   const root = document.documentElement;
   const body = document.body;

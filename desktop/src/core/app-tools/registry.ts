@@ -343,7 +343,8 @@ function ticketsForm(): ToolForm {
       "app_handoff group). Returns id; with id, change it or end it (state). Progress is read from source (where the job writes: " +
       "a file path or ssh:<host>:<path>, a fresh log) or script (`python3|node|bash .bot/card-scripts/<file>` with plain arguments; " +
       "the user allows it once, then the app runs it about every 30 s while the pane shows, else every 10 min); either prints a line " +
-      "starting DONE or FAILED when the job is over, and a script that exits non-zero shows as unreadable. With neither you end the run. " +
+      "starting DONE or FAILED when the job is over, and a script that exits non-zero shows as unreadable unless it printed that line. A stall is judged by what is printed " +
+      "and what the card's data files hold, so data holding only a new clock time counts as progress. With neither you end the run. " +
       "Its card is a live html_render id under it: draw it for about 260 px from data files (data, without copy) that the job or " +
       "script rewrites, and call botling.onchange(draw) in the page. A script may print the data instead: each output is saved (JSON " +
       "as is, text as a JSON string) to the `output` file returned with the id, so register first, attach the card with that file as " +

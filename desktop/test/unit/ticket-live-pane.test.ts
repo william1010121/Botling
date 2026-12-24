@@ -81,3 +81,35 @@ it("shows why a script could not be read, and asks to run one by its command", (
   expect(document.querySelector(".run-why")!.textContent).toContain("exit code 3");
   expect(document.querySelector('[aria-label="Allow running node .bot/card-scripts/m.cjs"]')).toBeTruthy();
 });
+
+it("leaves only the row for a card whose page throws or cannot read, and draws it anew with new data", async () => {
+  const data = vi.fn(async (): Promise<Blob | null> => null);
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, read, data);
+  const panel = new TicketPanel(box);
+  panel.update(state(), list());
+  panel.setCards("B", [card]);
+  await settle();
+  const failed = () => document.querySelector(".ticket-card > [data-failed]");
+  expect(failed()).toBeNull();
+  // The card's frame passes on that its page threw.
+  const thrown = frame();
+  window.dispatchEvent(new MessageEvent("message", { source: thrown.contentWindow, data: { ccb: "html-failed" } }));
+  expect(failed()).toBeTruthy();
+  panel.setCards("B", [{ ...card, rev: "b" }]);
+  await settle();
+  expect(frame()).not.toBe(thrown);
+  expect(failed()).toBeNull();
+  // A file it asks for that cannot be read.
+  await (frame() as HTMLIFrameElement & { ccbFile(name: string): Promise<unknown> }).ccbFile("data.json");
+  expect(failed()).toBeTruthy();
+});
+
+it("removes the last chat's card when the next chat has no ticket mode", async () => {
+  const panel = new TicketPanel(box);
+  panel.update(state(), list());
+  panel.setCards("B", [card]);
+  await settle();
+  expect(frame()).toBeTruthy();
+  panel.update({ ...state(), botID: "C", ticketMode: false } as ChatState, list());
+  expect(document.querySelector("iframe")).toBeNull();
+});

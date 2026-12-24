@@ -309,6 +309,8 @@ window.addEventListener("message", (event) => {
   } else if (message.ccb === "open-step") {
     // A node of a chart pinned to a ticket (html-render-card.ts); any other card names no ticket. The app page checks the step.
     if (frame.ccbTicket && typeof message.step === "string") openTicketStep(frame.ccbTicket, message.step);
+  } else if (message.ccb === "html-failed") {
+    frame.ccbFailed?.();
   } else if (message.ccb === "html-render-escape") {
     frame.closest<HTMLDialogElement>("dialog.html-render-dialog")?.close();
   } else if (message.ccb === "answer" && frame.ccbAnswer) {

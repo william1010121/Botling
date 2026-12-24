@@ -182,7 +182,11 @@ export class TicketPanel {
       const now = this.cards.get(key);
       if (now && now.renderId === shown.renderId && now.rev !== shown.rev) {
         shown.rev = now.rev;
-        htmlDataChanged(shown.element);
+        // A card that failed is drawn anew with the new data: its page may have stopped for good.
+        if (shown.element.querySelector("[data-failed]")) {
+          this.shownCards.delete(key);
+          this.drawn = "";
+        } else htmlDataChanged(shown.element);
       }
     }
     this.draw();
@@ -277,7 +281,15 @@ export class TicketPanel {
     document.body.classList.toggle("tickets-open", shown && !this.folded);
     document.body.classList.toggle("tickets-folded", shown && this.folded);
     this.watch(shown && !this.folded && (running.length > 0 || this.opened !== null));
-    if (!shown) return;
+    if (!shown) {
+      // Nothing of the last chat stays alive in the hidden pane: its cards' pages would go on running.
+      for (const kept of [this.root, this.scroll, this.detail]) kept.replaceChildren();
+      this.shownCards.clear();
+      this.matters.clear();
+      this.drawn = "";
+      this.asked = null;
+      return;
+    }
     const items = state.tickets?.items ?? [];
     // A ticket just opened asks for its card at once.
     if (this.opened !== this.asked && !this.folded) {

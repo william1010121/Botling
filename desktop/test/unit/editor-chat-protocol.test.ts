@@ -147,6 +147,13 @@ it.each([
   fixture("down").check({ botling: "composerResult", requestID: id, ...result }, false);
 });
 
+it("limits the pinned cards the editor takes", () => {
+  const card = { key: "run-1", messageId: id, renderId: "1".repeat(64), rev: "a" };
+  fixture("down").check({ botling: "ticketCards", botID: botId, cards: Array.from({ length: 301 }, () => card) }, false);
+  fixture("down").check({ botling: "ticketCards", botID: botId, cards: [{ ...card, rev: 1 }] }, false);
+  fixture("down").check({ botling: "ticketCards", botID: botId, cards: [{ ...card, key: "k".repeat(201) }] }, false);
+});
+
 it("rejects the removed Workflow commands and the legacy editor workflow packets", () => {
   for (const command of [
     { type: "workflow.start", botId, goal: "Review", requestId: request },

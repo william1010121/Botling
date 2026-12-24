@@ -374,7 +374,7 @@ export class BotCards {
     if (!context || this.host.readOnly || !context.commands.isApproved(command, folder)) return null;
     // Checked again here: the script may be a link that leads out of the folder by now.
     if (!cardScriptCommand(command, { scriptsDir: join(folder, ".bot", "card-scripts"), folder })) return { error: "The script is no longer under .bot/card-scripts/.", ranAt: Date.now() };
-    return execute(command, folder, COMMAND_TIMEOUT_MS, OUTPUT_LIMIT, (pid, alive) => context.commands.onPid(pid, alive));
+    return execute(command, folder, COMMAND_TIMEOUT_MS, OUTPUT_LIMIT, (pid, alive) => context.commands.onPid(pid, alive), true);
   }
 
   /** The user allowed a plugin's command on the app page's ApprovalSheet: remembered for this bot's folder, as a card's. */
