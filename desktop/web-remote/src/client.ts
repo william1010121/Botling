@@ -15,7 +15,8 @@
 // Liveness (a phone's socket can be half-open after sleep or a network change, with no close event): a connection must
 // be live (the host's `ready`) within `readyMs` of connecting; live, it pings the relay every `pingMs` and is given up
 // after `idleMs` without a frame; when the page comes back (`resume`) a live connection is probed, and if nothing is
-// heard within `probeMs` a second one is opened beside it (the first heard is kept). Giving up is the same as a close: actions out become `unconfirmed`, reads are asked
+// heard within `probeMs` a second one is opened beside it (the first heard is kept). Back from being away (hidden a
+// while, the network changed), the second one is opened at once, without the wait. Giving up is the same as a close: actions out become `unconfirmed`, reads are asked
 // again, and it reconnects after a jittered backoff.
 
 export interface Pairing { hostId: string; hostName: string; room: string; token: string; deviceId: string; expiresAt: number }
@@ -31,6 +32,8 @@ const BACKOFF_MS = [500, 1_000, 2_000, 5_000, 10_000];
 const CALL_TIMEOUT_MS = 30_000;
 // deniedMs: refusals count as a revocation only once they have gone on this long (a relay restart refuses for a moment).
 const LIVENESS = { readyMs: 15_000, pingMs: 10_000, idleMs: 45_000, probeMs: 300, stallMs: 8_000, tickMs: 1_000, deniedMs: 10_000 };
+/** Least time between two second connections opened at once on coming back (events come in bunches, a network flaps). */
+const SPARE_GAP_MS = 1_000;
 /** A connection still not live this long after it was opened is given up when the page comes back to the front. */
 const STUCK_MS = 4_000;
 
@@ -96,11 +99,16 @@ interface Outstanding { op: string; args: unknown; resolve: (result: CallResult)
 
 export interface LiveText { botId: string; messageId: string; at: number; text: string }
 
+/** A pushed change of a followed list or chat, as it came (follow.ts reads it). */
+export interface PushFrame { part?: unknown; f?: unknown; n?: unknown; head?: unknown; bots?: unknown; waiting?: unknown; lines?: unknown; same?: unknown; resync?: unknown }
+
 export interface HostConnectionOptions {
   url: string;
   onState?: (state: ConnState) => void;
   /** A watched chat's running reply: its line's text from `at` on. */
   onLive?: (live: LiveText) => void;
+  /** A followed list or chat changed. */
+  onPush?: (frame: PushFrame) => void;
   /** Something changed on the host (null: the bot list); after a reconnect it is called with null too (catch up by reading). */
   onChanged?: (bots: string[] | null) => void;
   backoffMs?: number[];
@@ -145,6 +153,8 @@ export class HostConnection {
   private hostPrefs = false;
   private hostGraphic = false;
   private hostWidgets = false;
+  private hostPush = false;
+  private sessions = 0;
   private watched: string | null = null;
 
   constructor(readonly pairing: Pairing, private readonly options: HostConnectionOptions) {
@@ -175,6 +185,18 @@ export class HostConnection {
 
   /** Whether the host serves pinned widgets (false: an older agent, or not live). */
   get widgets(): boolean { return this.state === "live" && this.hostWidgets; }
+
+  /** Whether the host sends changes of what is followed (false: an older agent, or not live). */
+  get push(): boolean { return this.state === "live" && this.hostPush; }
+
+  /** Goes up with each `ready`: the host knows nothing of what an earlier one followed. */
+  get session(): number { return this.sessions; }
+
+  /** A message about a following (`follow`, `unfollow`, `got`, `check`); only to a live host that says `push`. */
+  tell(message: { t: "follow" | "unfollow" | "got" | "check" } & Record<string, unknown>): void {
+    // `check` is answered; the others are not waited for.
+    if (this.push) this.send({ t: "d", d: JSON.stringify(message) }, message.t === "check");
+  }
 
   /** The chat shown (null: none); told to a host that sends running text, and again after each reconnect. */
   watch(botId: string | null): void {
@@ -218,17 +240,22 @@ export class HostConnection {
 
   /**
    * The page came back or the network changed: connect now, or, live, check the connection is still there (a socket
-   * can look open after a phone slept) and give it up if the relay does not answer.
+   * can look open after a phone slept) and give it up if the relay does not answer. `away`: it was likely lost (the page
+   * was hidden a while, the network changed), so a second one is opened now and whichever answers is kept.
    */
-  resume(): void {
+  resume(away = false): void {
     if (this.stopped || this.state === "revoked") return;
     if (this.state === "live" && this.ws) {
+      const now = Date.now();
+      // Silent past `idleMs` only because the page was frozen: it has until the second one is ready to answer.
+      if (away) this.heardAt = Math.max(this.heardAt, now - this.timing.idleMs + this.timing.readyMs);
       if (!this.probeAt) {
-        this.probeAt = Date.now();
+        this.probeAt = now;
         this.ping();
         // Sooner than the next tick: nothing heard by then, a second connection is opened beside this one.
         setTimeout(() => this.tick(), this.timing.probeMs + 5);
       }
+      if (away && !this.spare && now - this.spareAt >= SPARE_GAP_MS) this.openSpare();
       return;
     }
     if (this.ws && Date.now() - this.openedAt >= STUCK_MS) this.lost();
@@ -360,6 +387,7 @@ export class HostConnection {
     this.hostPrefs = false;
     this.hostGraphic = false;
     this.hostWidgets = false;
+    this.hostPush = false;
     this.stopBeat();
     this.beat = setInterval(() => this.tick(), this.timing.tickMs);
     ws.addEventListener("open", () => ws.send(JSON.stringify({ t: "join", v: 1, room: this.pairing.room, token: this.pairing.token })));
@@ -375,7 +403,7 @@ export class HostConnection {
     this.waitingSince = [...this.outstanding.values()].some((call) => call.sent) ? this.heardAt : 0;
     this.dropSpare();
     let msg: { t: string; d?: string; code?: string };
-    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; history?: boolean; search?: boolean; work?: boolean; prefs?: boolean; graphic?: boolean; widgets?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
+    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; history?: boolean; search?: boolean; work?: boolean; prefs?: boolean; graphic?: boolean; widgets?: boolean; push?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
     try {
       msg = JSON.parse(text) as typeof msg;
       if (msg.t === "joined") { this.joined = true; this.denied = 0; this.deniedSince = 0; return; }
@@ -397,6 +425,8 @@ export class HostConnection {
       this.hostPrefs = inner.prefs === true;
       this.hostGraphic = inner.graphic === true;
       this.hostWidgets = inner.widgets === true;
+      this.hostPush = inner.push === true;
+      this.sessions++;
       const wasLive = this.state === "live";
       this.setState("live");
       this.sendWatch();
@@ -411,6 +441,7 @@ export class HostConnection {
       this.options.onLive?.({ botId: inner.botId, messageId: inner.messageId, at: inner.at!, text: inner.text });
       return;
     }
+    if (inner.t === "push") { this.options.onPush?.(inner as PushFrame); return; }
     if (inner.t === "revoked") { this.revoke(); return; }
     if (inner.t === "changed") { this.options.onChanged?.(inner.bots ?? null); return; }
     if (inner.t === "res" && inner.id) {

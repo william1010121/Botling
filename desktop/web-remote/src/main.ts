@@ -43,7 +43,10 @@ function start(): void {
     version: "__BOTLING_PAGE_VERSION__",
     checkUpdate: () => updates.check(),
   });
-  for (const event of ["online", "focus", "pageshow"]) addEventListener(event, () => app.resume());
+  // The network changed, or the page is back from the browser's keep: what was open is likely gone.
+  addEventListener("online", () => app.resume(true));
+  addEventListener("pageshow", (event) => app.resume(event.persisted));
+  addEventListener("focus", () => app.resume());
   addEventListener("offline", () => app.netDown());
   addEventListener("pagehide", () => app.pause());
   // In front: caught up at once and every 30 s per host; hidden: no catch-up reads (notices still read what they name).

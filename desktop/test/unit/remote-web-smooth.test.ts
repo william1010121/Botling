@@ -338,6 +338,72 @@ describe("remote v1 page: back in front", () => {
     emit(type: string, data?: unknown): void { for (const handler of this.handlers.get(type) ?? []) handler({ data }); }
   }
 
+  const live = () => {
+    vi.stubGlobal("WebSocket", Socket);
+    Socket.made = [];
+    const conn = new LiveConnection(pairing, { url: "ws://relay/ws" });
+    conn.start();
+    const first = Socket.made[0]!;
+    first.emit("message", JSON.stringify({ t: "joined", peer: "p" }));
+    first.emit("message", JSON.stringify({ t: "d", d: JSON.stringify({ t: "ready" }) }));
+    return { conn, first };
+  };
+  const ready = JSON.stringify({ t: "d", d: JSON.stringify({ t: "ready" }) });
+  const pong = JSON.stringify({ t: "pong" });
+
+  it("back from being away, opens the second connection at once, and keeps whichever answers first", () => {
+    const { conn, first } = live();
+    try {
+      conn.resume(true);
+      conn.resume(true);
+      // At once, and only one however many events say so.
+      expect(Socket.made).toHaveLength(2);
+      first.emit("message", pong);
+      expect(Socket.made[1]!.closed).toBe(true);
+      expect(first.closed).toBe(false);
+      // A network that flaps does not open one for each event.
+      conn.resume(true);
+      expect(Socket.made).toHaveLength(2);
+      vi.advanceTimersByTime(1_100);
+      conn.resume(true);
+      expect(Socket.made).toHaveLength(3);
+      // This time the first says nothing: the second takes over, and the first is closed.
+      Socket.made[2]!.emit("message", ready);
+      expect(first.closed).toBe(true);
+      expect(conn.connState).toBe("live");
+      vi.advanceTimersByTime(5_000);
+      expect(Socket.made).toHaveLength(3);
+      // One still on its way is not joined by another.
+      conn.resume(true);
+      expect(Socket.made).toHaveLength(4);
+      vi.advanceTimersByTime(1_100);
+      conn.resume(true);
+      expect(Socket.made).toHaveLength(4);
+    } finally {
+      conn.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("back after longer than the idle time, still lets the old connection answer instead of dropping both", () => {
+    const { conn, first } = live();
+    try {
+      // The page was frozen: no timer ran, and nothing was heard for a minute.
+      vi.setSystemTime(Date.now() + 60_000);
+      conn.resume(true);
+      vi.advanceTimersByTime(1_200);
+      expect(Socket.made).toHaveLength(2);
+      expect(Socket.made[1]!.closed).toBe(false);
+      expect(conn.connState).toBe("live");
+      first.emit("message", pong);
+      expect(first.closed).toBe(false);
+      expect(Socket.made[1]!.closed).toBe(true);
+    } finally {
+      conn.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("opens a second connection only after 300 ms of silence, and closes it when the first answers", () => {
     vi.stubGlobal("WebSocket", Socket);
     Socket.made = [];

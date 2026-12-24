@@ -73,6 +73,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   private readonly outcomeListeners = new Set<(slot: string, outcome: Final, movedFrom: string | null, print: string | null, createdAt: number | null) => void>();
   private readonly changeListeners = new Set<(bots: string[] | null, liveOnly?: boolean) => void>();
   private readonly liveListeners = new Set<(botId: string) => void>();
+  private readonly dirtyListeners = new Set<(bots: string[] | null) => void>();
   private readonly waiters = new Map<string, (outcome: Final) => void>();
   private readonly followed: string[] = [];
   private componentsStamp: string | undefined;
@@ -204,6 +205,11 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   onChange(listener: (bots: string[] | null, liveOnly?: boolean) => void): () => void {
     this.changeListeners.add(listener);
     return () => this.changeListeners.delete(listener);
+  }
+
+  onDirty(listener: (bots: string[] | null) => void): () => void {
+    this.dirtyListeners.add(listener);
+    return () => this.dirtyListeners.delete(listener);
   }
 
   onLive(listener: (botId: string) => void): () => void {
@@ -662,6 +668,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   }
 
   private notice(bots: string[] | null, textOnly = false): void {
+    if (!textOnly) for (const listener of this.dirtyListeners) listener(bots);
     if (bots === null) this.pendingList = true;
     else for (const bot of bots) (textOnly ? this.pendingText : this.pendingBots).add(bot);
     if (this.noticeTimer) return;

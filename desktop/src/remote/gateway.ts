@@ -123,6 +123,8 @@ export interface DaemonPort extends Partial<PrefsPort> {
   onOutcome(listener: (slot: string, outcome: DaemonFinal, movedFrom: string | null, print: string | null, createdAt: number | null) => void): () => void;
   /** Called when something may have changed: bot ids, or null for the bot list. */
   onChange(listener: (bots: string[] | null, liveOnly?: boolean) => void): () => void;
+  /** The same news as `onChange` as it arrives, not gathered (running text aside): what a push goes by. */
+  onDirty?(listener: (bots: string[] | null) => void): () => void;
   /** Called when a followed bot's running text grew (absent: this port sends no running text). */
   onLive?(listener: (botId: string) => void): () => void;
   /** That bot's running segment now (the turn's text since its last step). */
@@ -293,6 +295,11 @@ export class RemoteGateway {
   offersPrefs(): boolean {
     const { daemon } = this.options;
     return !!daemon.botSettings && !!daemon.engineModels && !!daemon.write;
+  }
+
+  /** News as it arrives, for what is pushed to a following device (push.ts). */
+  onDirty(listener: (bots: string[] | null) => void): () => void {
+    return this.options.daemon.onDirty?.(listener) ?? this.options.daemon.onChange((bots, liveOnly) => { if (!liveOnly) listener(bots); });
   }
 
   onLive(listener: (botId: string) => void): () => void {
