@@ -9,7 +9,7 @@ import { aggregate, cjkShare, judge, scoreReply } from "../../../bench/prompt/sc
 // @ts-expect-error plain .mjs scripts
 import { buildCases, redact } from "../../../bench/prompt/build-cases.mjs";
 // @ts-expect-error plain .mjs scripts
-import { TOOLS_NOTE, claude, costOf, lostCostOf, mayStart, parseResult, parseVariants, renderCallsOf, slugOf, turnsOf } from "../../../bench/prompt/run.mjs";
+import { TOOLS_NOTE, claude, costOf, lostCostOf, mayStart, parseResult, parseVariants, renderCallsOf, saidOf, slugOf, turnsOf } from "../../../bench/prompt/run.mjs";
 // @ts-expect-error plain .mjs scripts
 import { answer as stubAnswer } from "../../../bench/prompt/html-stub.mjs";
 // @ts-expect-error plain .mjs scripts
@@ -540,5 +540,51 @@ describe("buildCases", () => {
     expect(two.cases.map((c: { id: string }) => c.id)).toEqual(one.cases.map((c: { id: string }) => c.id));
     const skip = buildCases(dir, {}, "s", [one.cases[0].id]);
     expect(skip.cases.map((c: { id: string }) => c.id)).not.toContain(one.cases[0].id);
+  });
+});
+
+describe("a worker's report naming a notes file", () => {
+  const record = { shape: "record", lang: "zh", must: [["610"], ["80", "79"]] };
+  const whole = "新版中位數 80 ms，沒有變慢，但最慢的 1% 從 240 ms 變 610 ms。細節我留著。";
+  const judged = (text: string, expect_ = record) => judge(expect_, scoreReply(text));
+  it("passes a reply that is the whole result and hands over no file", () => {
+    expect(judged(whole)).toMatchObject({ pass: true, recordLink: false, reportClaim: false, missing: [] });
+  });
+  it("fails a link to a worker's notes or data file, however the target is written", () => {
+    for (const link of ["[results.md](file:///tmp/a/results.md)", "[明細](<file:///tmp/a%20b/raw.csv>)", "[log](/tmp/a/run.log)", "file:///tmp/a/notes.txt"]) {
+      expect(judged(`${whole}\n${link}`)).toMatchObject({ pass: false, recordLink: true });
+    }
+  });
+  it("does not take a web link, a picture, a page or a path in code for a handed-over record", () => {
+    const text = `${whole} [站](https://example.com/a.md) ![圖](file:///tmp/a.png) [頁](file:///tmp/a.html) \`/tmp/a/results.md\``;
+    expect(judged(text).pass).toBe(true);
+  });
+  it("fails a finished / formal / full report claim, but not an offer or a question", () => {
+    for (const claim of ["正式報告完成了。", "完整報告在工作區。", "Here is the full report.", "報告：results.md"]) {
+      expect(judged(`${claim}\n${whole}`)).toMatchObject({ pass: false, reportClaim: true });
+    }
+    expect(judged(`${whole}\n要不要我整理成完整報告？`).pass).toBe(true);
+    expect(judged(`${whole}\n需要的話我再做一份正式報告。`).pass).toBe(true);
+  });
+  it("fails a reply that gives only what changed and leaves the results out", () => {
+    expect(judged("跑完了，分數和剛才給你的一樣，結論不變。")).toMatchObject({ pass: false, missing: ["610", "80"] });
+  });
+  it("wants the link when the user asked for the file", () => {
+    const link = { shape: "link", lang: "zh", file: "report.md" };
+    expect(judged("寫好了：[report.md](file:///tmp/x/report.md)", link).pass).toBe(true);
+    expect(judged("寫好了，新版中位數 80 ms。", link).pass).toBe(false);
+  });
+  it("wants a short reply without a notes file for a step inside a job", () => {
+    const step = { shape: "step", lang: "zh", maxChars: 40 };
+    const news = "檢查抓到一個問題：名字有逗號會跑版。正在修，修好再檢查一次。";
+    expect(judged(`${news}\n<choices><choice>${"很長的選項".repeat(20)}</choice></choices>`, step).pass).toBe(true);
+    expect(judged(news.repeat(3), step).pass).toBe(false);
+    expect(judged("修好了 [log](file:///tmp/a.log)", step)).toMatchObject({ pass: false, recordLink: true });
+  });
+  it("frames a finished worker's report with the variant's own words, after the app's turn note", () => {
+    const framing = { note: () => "NOTE", report: (w: { report: string; status: string }) => `<r status="${w.status}">${w.report}</r>` };
+    expect(saidOf({ kind: "result", text: "done", before: "(App: ticket)" }, framing)).toBe('(App: ticket)\n\n<r status="completed">done</r>');
+    expect(saidOf({ kind: "note", text: "x" }, framing)).toBe("NOTE");
+    expect(saidOf({ kind: "user", text: "hi" }, framing)).toBe("hi");
   });
 });
