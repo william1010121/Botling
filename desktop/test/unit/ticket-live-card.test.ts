@@ -339,7 +339,7 @@ describe("what the guards hold", () => {
   it("takes the data-changed message only from the chat page", () => {
     const encoded = Buffer.from("<p>x</p>").toString("base64");
     const dom = new JSDOM(HTML_RENDER_INFO.template, { runScripts: "dangerously", beforeParse(window: any) {
-      window.ccb = { data: { html: encoded } };
+      Object.assign(window, { TextDecoder, Uint8Array, ccb: { data: { html: encoded } } });
       window.matchMedia = () => ({ matches: false, addEventListener() {} });
     } });
     const window = dom.window as any, inner = window.document.querySelector("iframe").contentWindow;
@@ -358,14 +358,27 @@ describe("what the guards hold", () => {
     expect(up).toHaveBeenCalledWith({ ccb: "html-failed" }, "*");
   });
 
-  it.each([["<script>throw new Error('x')</script>"], ["<script>Promise.reject(new Error('x'))</script>"], ["<script>missing()</script>"]])("has a page that fails say so: %s", async body => {
-    const told: unknown[] = [];
+  /** What a card page tells the card, with what jsdom lacks of the bootstrap's needs filled in. */
+  function says(body: string) {
+    const told: { type?: string }[] = [];
     const dom = new JSDOM(renderDocument(body), { runScripts: "dangerously", beforeParse(window: any) {
-      window.postMessage = (message: unknown) => told.push(message);
+      window.ResizeObserver = class { observe() {} disconnect() {} };
+      window.postMessage = (message: { type?: string }) => told.push(message);
     } });
+    return { window: dom.window, failed: () => told.filter(message => message.type === "botling-html-failed").length };
+  }
+
+  it.each(["<script>throw new Error('x')</script>", "<script>missing()</script>"])("has a page that throws say so: %s", async body => {
+    await vi.waitFor(() => expect(says(body).failed()).toBeGreaterThan(0));
+  });
+
+  it("has a promise nobody caught say so too, and a sound page say nothing", async () => {
+    const page = says("<p>sound</p>");
+    await new Promise<void>(resolve => page.window.addEventListener("load", () => resolve()));
+    expect(page.failed()).toBe(0);
     // jsdom raises no unhandledrejection of its own.
-    if (body.includes("reject")) dom.window.dispatchEvent(new dom.window.Event("unhandledrejection"));
-    await vi.waitFor(() => expect(told).toContainEqual({ type: "botling-html-failed" }));
+    page.window.dispatchEvent(new page.window.Event("unhandledrejection"));
+    expect(page.failed()).toBe(1);
   });
 });
 
