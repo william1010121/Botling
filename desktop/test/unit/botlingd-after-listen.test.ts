@@ -213,9 +213,47 @@ describe("botlingd with held start-up work", () => {
   const cleanups: Array<() => unknown> = [];
   afterEach(async () => { while (cleanups.length) await cleanups.pop()!(); });
 
-  /** A server that holds its work until a view or a request asks for it (the timers are far away). */
-  async function start() {
+  function sql<T>(dataDir: string, run: (db: DatabaseSync) => T): T {
+    const db = new DatabaseSync(join(dataDir, "server.db"));
+    try {
+      db.exec("PRAGMA busy_timeout = 10000");
+      return run(db);
+    } finally { db.close(); }
+  }
+
+  /** A data folder an earlier run synced, with a plugin of the user's added since: its row says whether this run has synced. */
+  async function synced() {
     const root = testRoot("after-listen");
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const dataDir = join(root, "data");
+    mkdirSync(dataDir, { recursive: true });
+    const options = { env: botlingdEnv(dataDir), outDir: join(desktop, "out"), log: () => undefined };
+    await (await Botlingd.start(options)).stop();
+    const late = join(dataDir, "plugins", "late");
+    mkdirSync(late, { recursive: true });
+    writeFileSync(join(late, "package.json"), JSON.stringify({ name: "late", version: "1.0.0", engines: { ccb: "^2.10.0" }, ccb: { web: "web.js" } }));
+    writeFileSync(join(late, "web.js"), "export const activate = () => {}");
+    const lateRows = () => sql(dataDir, (db) => Number((db.prepare("SELECT count(*) AS n FROM rows WHERE key = 'plugin:late' AND deleted = 0").get() as { n: number }).n));
+    /** A server that holds its work until a view or a request asks for it (the timers are far away). */
+    const held = async () => {
+      const daemon = await Botlingd.start({ ...options, deferAfterListen: { noFrontEndMs: 60_000, settleMs: 0, maxMs: 60_000 } });
+      cleanups.push(() => daemon.stop());
+      return daemon;
+    };
+    return { dataDir, held, pluginRows: lateRows };
+  }
+
+  async function start() {
+    const { held, pluginRows } = await synced();
+    return { daemon: await held(), pluginRows };
+  }
+
+  const boardHash = (dataDir: string) => sql(dataDir, (db) =>
+    (db.prepare("SELECT json_extract(body, '$.codeHash') AS hash FROM rows WHERE key = 'plugin:botling.board' AND deleted = 0").get() as { hash: string } | undefined)?.hash);
+  const shippedBoardHash = (daemon: Botlingd) => folderHash(daemon.core.plugins.registry.plugins.find((plugin) => plugin.manifest.name === "botling.board")!.folder);
+
+  it("syncs before listening on a first start, so no built-in is held back from the first front end", async () => {
+    const root = testRoot("after-listen-first");
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
     const dataDir = join(root, "data");
     mkdirSync(dataDir, { recursive: true });
@@ -224,15 +262,16 @@ describe("botlingd with held start-up work", () => {
       deferAfterListen: { noFrontEndMs: 60_000, settleMs: 0, maxMs: 60_000 },
     });
     cleanups.push(() => daemon.stop());
-    const pluginRows = () => {
-      const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
-      try {
-        db.exec("PRAGMA busy_timeout = 10000");
-        return Number((db.prepare("SELECT count(*) AS n FROM rows WHERE key LIKE 'plugin:%' AND deleted = 0").get() as { n: number }).n);
-      } finally { db.close(); }
-    };
-    return { daemon, pluginRows };
-  }
+    expect(boardHash(dataDir)).toBe(shippedBoardHash(daemon));
+  });
+
+  it("syncs before listening when a built-in changed since the last run, as after an app update", async () => {
+    const { dataDir, held, pluginRows } = await synced();
+    sql(dataDir, (db) => db.prepare("UPDATE rows SET body = json_set(body, '$.codeHash', ?) WHERE key = 'plugin:botling.board'").run("0".repeat(64)));
+    const daemon = await held();
+    expect(boardHash(dataDir)).toBe(shippedBoardHash(daemon));
+    expect(pluginRows()).toBe(1);
+  });
 
   it("answers the first snapshot before the plugin rows are synced, then syncs them", async () => {
     const { daemon, pluginRows } = await start();

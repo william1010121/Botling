@@ -14,6 +14,7 @@ import { Core } from "../core/server";
 import { whiteboardApproval } from "./whiteboard-approval";
 import type { Command } from "../contract";
 import { type StreamId } from "../protocol";
+import { folderHash } from "../core/plugins/catalog";
 import { BOTLINGD_VERSION, chooseServerName, lazyLoad, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, satellitesAtStart, storeKeyOf } from "./botlingd-config";
 import { BotlingdEngine } from "./botlingd-engine";
 import type { ContentInput, CoreInput, CoreStage, IdentityStage, RuntimeInput, RuntimeStage, SessionStage, StoreStage } from "./botlingd-start-context";
@@ -336,9 +337,26 @@ export const recoverContent = Effect.fn("Botlingd.recoverContent")(function* (s:
 });
 
 /**
+ * Whether the last run's rows let every shipped built-in's program part run. No on a first start and on the first start
+ * after an app update: until the first sync, `botling.board` and the others are held back, so that start does not hold it.
+ */
+export function builtInRowsCurrent(s: ContentInput): boolean {
+  const reader = () => s.hub.reader();
+  return s.core.plugins.registry.plugins.every((plugin) => {
+    if (!plugin.builtIn) return true;
+    try {
+      return mayRunPluginServerPart(reader, `srv:${s.serverId}`, plugin.manifest.name, folderHash(plugin.folder));
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
  * One `plugin:<name>` row per installed plugin, kept current (`later.syncPlugins`) with a 60 s poll; then the 2.x exports.
- * Runs after the sessions listen (botlingd-after-listen.ts): until it has, the rows are the last run's, so a plugin whose
- * files changed since is still asked about by its old hash, and `syncPlugins` calls do nothing (the first sync is full).
+ * Runs after the sessions listen (botlingd-after-listen.ts) when `builtInRowsCurrent`: until it has, the rows are the last
+ * run's, so a plugin whose files changed since is still asked about by its old hash, and `syncPlugins` calls do nothing (the
+ * first sync is full).
  */
 export const startContent = Effect.fn("Botlingd.startContent")(function* (s: ContentInput, lifetime: DaemonLifetime) {
   const { log, later, core, runtime, feeds, pendingBotWrites, pluginHashCache, readInstalledPlugins, exports, opened } = s;

@@ -11,7 +11,7 @@ import { CORE_EXIT_DATA_DIR_IN_USE, DataDirLock, LOCK_CHECK_MS } from "../core/s
 import { backupCheckMs, DailyBackups, removeFutureDailyBackups } from "./backup-schedule";
 import { BOTLINGD_VERSION, DataDirInUseError, type BotlingdOptions } from "./botlingd-config";
 import { AfterListen } from "./botlingd-after-listen";
-import { makeDaemonLifetime, openIdentity, recoverContent, startContent, startCore, startRuntime, startSessions, type DaemonLifetime } from "./botlingd-start";
+import { builtInRowsCurrent, makeDaemonLifetime, openIdentity, recoverContent, startContent, startCore, startRuntime, startSessions, type DaemonLifetime } from "./botlingd-start";
 import { makeLater, type StartContext, type StoreStage } from "./botlingd-start-context";
 import { DbBotStores } from "./botstore";
 import { ContentService } from "./content";
@@ -164,6 +164,10 @@ export class Botlingd {
     const runtimeStage = yield* clock.measure("start", "runtime and recovery", startRuntime(withCore, lifetime));
     const withRuntime = { ...withCore, ...runtimeStage };
     yield* clock.measure("start", "content recovery", recoverContent(withRuntime));
+    const rest = clock.measure("start", "plugin rows and exports", startContent(withRuntime, lifetime));
+    // Built-ins held back by missing or old rows: sync before any front end can ask them (a phone's pin, say).
+    const early = afterListen.holds && !builtInRowsCurrent(withRuntime);
+    if (early) yield* rest;
     const sessions = yield* clock.measure("start", "sessions", Effect.sync(() => startSessions(withRuntime)));
     const s: Ctx = { ...withRuntime, ...sessions };
 
@@ -174,9 +178,8 @@ export class Botlingd {
     daemon.wakeSatellitesNow = s.wakeSatellites;
     yield* clock.measure("start", "listen", Botlingd.listenAll(s, daemon, lifetime, began));
     // The plugin rows and the 2.x exports: the window's first view needs neither (botlingd-after-listen.ts).
-    const rest = clock.measure("start", "plugin rows and exports", startContent(s, lifetime));
     if (!afterListen.holds) yield* rest;
-    else {
+    else if (!early) {
       // A stop runs what is still held before anything closes (a bot's plugin write keeps its author).
       yield* lifetime.finalize("afterListen", "held start-up work", () => afterListen.now());
       afterListen.hold(() => runPromise(rest), () => s.server.open.length, log);
