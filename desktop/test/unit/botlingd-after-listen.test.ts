@@ -166,8 +166,10 @@ describe("a plugin tool between listen and the first sync, after the plugin's co
       `export function activate(api) { api.tools.handle("progress_overview", () => ({ answer: "${answer}" })); }\n`);
     program("old");
     writeFileSync(join(packageDir, "web.js"), "export const activate = () => {}");
-    saveProjectRow(dataDir, { id: OWNER, name: "EEG", folder, avatar: "triangle" });
     const options = { env: botlingdEnv(dataDir), outDir: join(desktop, "out"), log: () => undefined };
+    // server.db first: a folder with projects.json and none reads as Botling 2.x data, which botlingd refuses.
+    await (await Botlingd.start(options)).stop();
+    saveProjectRow(dataDir, { id: OWNER, name: "EEG", folder, avatar: "triangle" });
 
     const first = await Botlingd.start(options);
     cleanups.push(() => first.stop());
