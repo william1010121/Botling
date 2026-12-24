@@ -43,6 +43,8 @@ export function TicketReport({ ticket, steps, step, lang, mac, load, read, draw,
   const body = useRef<HTMLDivElement>(null);
   const loader = useRef(load);
   loader.current = load;
+  /** The page the window shows now: a height measured for any other is not taken. */
+  const shownPage = useRef<string | null>(null);
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -69,7 +71,7 @@ export function TicketReport({ ticket, steps, step, lang, mac, load, read, draw,
   useEffect(() => {
     const measured = (event: Event) => {
       const { page: url, height } = (event as CustomEvent<{ page: string; height: number }>).detail;
-      if (height > 0) setSize({ url, height });
+      if (height > 0 && url === shownPage.current) setSize({ url, height });
     };
     window.addEventListener(REPORT_HEIGHT, measured);
     return () => window.removeEventListener(REPORT_HEIGHT, measured);
@@ -82,6 +84,7 @@ export function TicketReport({ ticket, steps, step, lang, mac, load, read, draw,
   if (!shown) return null;
   const say = (key: Parameters<typeof tIn>[1], values?: Parameters<typeof tIn>[2]) => tIn(lang ?? "en", key, values);
   const ready = report && page?.report === report ? page : null;
+  shownPage.current = ready?.url ?? null;
   const sized = ready?.url && size?.url === ready.url ? size : null;
   const waiting = !!report && (!ready || (!!ready.url && !sized));
   const height = !report ? undefined : sized ? sized.height ?? "100vh" : waiting ? held ?? 96 : undefined;

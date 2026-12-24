@@ -7,6 +7,7 @@ import { composerBarMessage } from "../ComposerBar";
 import { inputTrace } from "../input-trace";
 import { ReportViewer } from "../ReportViewer";
 import { excerptState } from "./excerpt-state";
+import { excerptAllows } from "./excerpt-allow";
 import { TicketReport } from "../TicketReport";
 import { stepMessages, ticketSteps, type TicketStep } from "../ticket-report";
 import { setReportOpener } from "../report-opener";
@@ -293,6 +294,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     };
     const receive = (message: FrameMessage | null) => {
       if (!message || typeof message !== "object") return;
+      if (excerptRef.current && !excerptAllows(message)) return;
       const chat = store.getView().chat;
       if (message.botling === "stop") {
         // Every turn under way (with two heads, both may work).

@@ -5,6 +5,8 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as bridge from "../../../Web/src/bridge";
+import { commandCard, liveCardCount } from "../../../Web/src/components";
+import { showExcerpt } from "../../../Web/src/excerpt";
 import { setComposerHost } from "../../../Web/src/composer-host";
 import { setLanguage } from "../../../Web/src/i18n";
 import { TicketPanel } from "../../../Web/src/tickets";
@@ -14,12 +16,18 @@ import { EDITOR_CHANNEL, editorMessageAllowed } from "../../src/editor-host-wire
 import { forwardFrameEscape, forwardReportHeight } from "../../src/main/frame-escape";
 import { editorBridge } from "../../src/preload/editor-bridge";
 import { ChatFrame } from "../../src/renderer/chat-frame/ChatFrame";
+import { composerBarMessage } from "../../src/renderer/ComposerBar";
+import { floatChatMessage } from "../../src/renderer/FloatingChat";
 import type { FrameMessage, ShellMessage } from "../../src/renderer/chat-frame/protocol";
 import { Client } from "../../src/renderer/client";
 import { WorkspaceStore } from "../../src/renderer/store";
 import { repeatsOpening, stepMessages } from "../../src/renderer/ticket-report";
 import { FRAME_ESCAPE, REPORT_HEIGHT } from "../../src/renderer/TicketReport";
 
+const toShell = vi.hoisted(() => vi.fn((_message: unknown) => true));
+vi.mock("../../src/renderer/chat-frame/transport", async (original) => ({
+  ...await original<typeof import("../../src/renderer/chat-frame/transport")>(), toShell, nativeChat: false,
+}));
 vi.mock("../../src/renderer/ComposerBar", async (original) => ({
   ...await original<typeof import("../../src/renderer/ComposerBar")>(), composerBarMessage: vi.fn(),
 }));
@@ -60,7 +68,7 @@ afterEach(async () => {
 });
 
 /** The chat host over the native surface, as the app window runs it. */
-async function mount(failure?: string) {
+async function mount(failure?: string, runs: { turnId: string }[] = []) {
   const down: ShellMessage[] = [];
   const listeners = new Map<string, (event: unknown, value: unknown) => void>();
   const stamp = { surfaceId: "surface", documentGeneration: "document" };
@@ -73,15 +81,17 @@ async function mount(failure?: string) {
   const store = new WorkspaceStore(async (): Promise<ResultOf<"chat.snapshot">> => ({
     epoch: "test", seq: 0, bots: [bot], imported: null, components: {},
     plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
-    chat: { botId: bot.id, messages: held, history: { hasMore: true, older: older.length }, running: null, live: [], runs: [], heads: null },
+    chat: { botId: bot.id, messages: held, history: { hasMore: true, older: older.length }, running: null, live: [], runs: runs as never, heads: null },
   }));
   await store.select(bot.id);
   let respond: (message: unknown) => void = () => {};
   const opened: { url: string; reveal?: boolean }[] = [];
   const history: { before: string; until: string | undefined }[] = [];
+  const commands: string[] = [];
   const client = new Client({ protocol: PROTOCOL_VERSION, subscribe(fn) { respond = fn; return () => {}; },
     post(envelope) {
       const { id, cmd } = RequestEnvelope.parse(envelope);
+      commands.push(cmd.type);
       let result: unknown = { specs: [] };
       if (cmd.type === "chat.history") {
         history.push({ before: cmd.before, until: cmd.until });
@@ -106,7 +116,7 @@ async function mount(failure?: string) {
   const send = (data: unknown) => act(async () => { listeners.get(EDITOR_CHANNEL.shell)!({}, { stamp, message: data as FrameMessage }); await flush(); });
   const dialog = () => document.querySelector<HTMLDialogElement>("dialog.ticket-report");
   return {
-    down, opened, history, dialog,
+    down, opened, history, dialog, commands, send, store,
     /** The chat page embedded for a step's replies: what it was sent once it said it was up, and a way to speak as it. */
     async excerpt() {
       const inner = dialog()!.querySelector<HTMLIFrameElement>("iframe.passive-parent-chat")!;
@@ -194,6 +204,67 @@ describe("the floating small report", () => {
     expect(view.down.filter(message => message.botling === "jumpTo").at(-1)).toEqual({ botling: "jumpTo", botID: bot.id, messageID: "r3" });
   });
 
+  it("lets the replies shown to read ask for nothing but what reads", async () => {
+    const view = await mount(undefined, [{ turnId: "turn" }]);
+    await view.open("T-04");
+    const chat = await view.excerpt();
+    vi.mocked(composerBarMessage).mockClear();
+    vi.mocked(floatChatMessage).mockClear();
+    const action = (type: string, more: object = {}) => ({ botling: "action", linkSource: "user", action: { type, ...more } });
+    const acts = [
+      { botling: "stop" }, { botling: "composerBarAsk" }, { botling: "floatDrag" },
+      action("setReaction", { messageID: "r3", emoji: "👍", present: true }),
+      action("componentSave", { messageID: "r3", index: 0, data: "{}" }),
+      action("componentCommand", { messageID: "r3", index: 0, command: "ls", folder: "" }),
+      action("componentDetail", { requestID: 1, name: "todo", folder: "", values: {} }),
+      action("runCommand", { id: "pin.add", via: "menu", menu: "message/context", messageID: "r3" }),
+      action("command", { id: "pin.add" }),
+      action("hostCall", { plugin: "botling.board", method: "pin", callID: 1 }),
+      action("dragFile", { url: "file:///p/a.png" }),
+      action("openSubagent", { id: "worker" }),
+      action("send", { text: "hello" }),
+      action("ticketPane", { do: "unfile", reply: "r3" }),
+      action("openTicketStep", { ticket: "T-02", step: "T-03" }),
+    ];
+    const before = { commands: view.commands.length, chat: view.store.getChatView(), sent: view.down.length };
+    for (const act of acts) await chat.say(act);
+    expect(view.commands.slice(before.commands)).toEqual([]);
+    expect(view.store.getChatView()).toBe(before.chat);
+    expect(view.down.length).toBe(before.sent);
+    expect(document.querySelectorAll("dialog.ticket-report")).toHaveLength(1);
+    expect(composerBarMessage).not.toHaveBeenCalled();
+    expect(floatChatMessage).not.toHaveBeenCalled();
+    // The chat itself takes the same presses.
+    await view.send(acts[0]);
+    await view.send(acts[3]);
+    expect(view.commands.slice(before.commands)).toEqual(["turn.stop", "chat.react"]);
+    // What reads still goes through.
+    await chat.say({ botling: "page", id: 1, html: "<p>card</p>" });
+    await chat.say(action("openReport", { url: "file:///p/T-03/report.md" }));
+    expect(view.commands.slice(before.commands + 2)).toEqual(["card.page", "link.open"]);
+  });
+
+  it("shows a reply's command as something that cannot be run here", () => {
+    const post = vi.spyOn(bridge, "post").mockImplementation(() => {});
+    setLanguage("en");
+    document.body.classList.add("excerpt");
+    const list = document.createElement("div");
+    const run = (status: string) => commandCard({ name: "todo", data: "null", command: "ls", folder: "/work", every: 5, status } as never, "r3", 0, () => null);
+    list.append(run("approve"), run("idle"));
+    list.insertAdjacentHTML("beforeend", `<div class="component" id="todo"></div><div class="chat-html-render"><div class="component" id="page"></div></div>
+      <div class="row user" data-id="u3"><div class="bubble user-bubble">one<br><br>two<br>three</div></div>`);
+    showExcerpt(list, document.createElement("div"));
+    expect(post).not.toHaveBeenCalled();
+    expect(liveCardCount()).toBe(0);
+    expect(list.querySelector<HTMLButtonElement>(".command-allow")!.disabled).toBe(true);
+    expect(list.textContent).toContain("Not run yet");
+    expect(list.querySelector("#todo")!.hasAttribute("inert")).toBe(true);
+    expect(list.querySelector("#page")!.hasAttribute("inert")).toBe(false);
+    expect(list.querySelector(".user-bubble > .excerpt-clamp")!.textContent).toBe("onetwothree");
+    expect(list.querySelectorAll(".excerpt-clamp br")).toHaveLength(2);
+    document.body.classList.remove("excerpt");
+  });
+
   it("switches a step with a report to its replies and back, reading what the chat does not hold", async () => {
     const view = await mount();
     await view.open("T-03");
@@ -241,6 +312,8 @@ describe("the floating small report", () => {
     expect(body().classList.contains("waiting")).toBe(true);
     await measured("file:///p/T-03/report.md", 210);
     expect([body().style.height, body().classList.contains("waiting")]).toEqual(["210px", false]);
+    await measured("file:///p/T-02/report.md", 900);
+    expect(body().style.height).toBe("210px");
     Object.defineProperty(body(), "offsetHeight", { configurable: true, value: 210 });
     await view.press(view.button("Next step")!);
     expect(body().style.height).toBe("");
@@ -323,28 +396,97 @@ it("sends Escape on from a report's frame only", () => {
   contents.focusedFrame = { url: "app://botling/index.html", parent: null };
   listener({}, { type: "keyDown", key: "Escape" });
   expect(contents.executeJavaScript).toHaveBeenCalledTimes(1);
+  // The chat page itself keeps its Escape; the one embedded in the window sends it on.
+  contents.focusedFrame = { url: "botling-chat://chat", parent: null };
+  listener({}, { type: "keyDown", key: "Escape" });
+  expect(contents.executeJavaScript).toHaveBeenCalledTimes(1);
+  contents.focusedFrame = { url: "botling-chat://chat", parent: { url: "app://botling/index.html", parent: null } };
+  listener({}, { type: "keyDown", key: "Escape" });
+  expect(contents.executeJavaScript).toHaveBeenCalledTimes(2);
 });
 
-it("reads how tall a report's document is without running anything in it, and tells the app page", async () => {
+const reportPage = "botling-card://page/x";
+const frameOf = (url: string, parent: string, routingId = 1) => ({ url, parent: { url: parent }, processId: 1, routingId });
+
+/** Main's side of the window: the frames it has, the page the floating window shows, and the debugging protocol. */
+function measuring(frames: object[], { attached = false, lateBy = 0, wanted = reportPage as string | null } = {}) {
   let listener = () => {};
-  const inner = { url: "about:srcdoc", parent: { url: "botling-card://page/x" } };
-  const other = { url: "about:srcdoc", parent: { url: "app://botling/index.html" } };
-  const document = { nodeId: 1, nodeName: "#document", children: [{ nodeId: 2, nodeName: "HTML", children: [
+  const tree = { nodeId: 1, nodeName: "#document", children: [{ nodeId: 2, nodeName: "HTML", children: [
     { nodeId: 3, nodeName: "IFRAME", contentDocument: { nodeId: 4, nodeName: "#document", children: [{ nodeId: 5, nodeName: "HTML" }] } }] }] };
-  const answers: Record<string, unknown> = {
-    "Target.getTargets": { targetInfos: [{ targetId: "t", type: "iframe", url: "botling-card://page/x" }] },
-    "Target.attachToTarget": { sessionId: "s" }, "DOM.getDocument": { root: document }, "DOM.getBoxModel": { model: { height: 209.4 } },
-  };
-  let attached = false;
-  const sendCommand = vi.fn(async (method: string, _params?: unknown) => answers[method]);
-  const contents = { mainFrame: { framesInSubtree: [other, inner] }, executeJavaScript: vi.fn(async (_code: string) => {}),
-    debugger: { isAttached: () => attached, attach: () => { attached = true; }, detach: () => { attached = false; }, sendCommand },
+  const answers: Record<string, unknown> = { "Target.attachToTarget": { sessionId: "s" }, "DOM.getDocument": { root: tree },
+    "DOM.getBoxModel": { model: { height: 209.4 } } };
+  let held = attached, missing = lateBy;
+  const sendCommand = vi.fn(async (method: string, _params?: unknown) => method !== "Target.getTargets" ? answers[method]
+    : { targetInfos: missing-- > 0 ? [] : [{ targetId: "other", type: "iframe", url: "botling-card://page/y" }, { targetId: "t", type: "iframe", url: reportPage }] });
+  const attach = vi.fn(() => { held = true; });
+  const told: string[] = [];
+  const contents = { mainFrame: { framesInSubtree: frames },
+    executeJavaScript: vi.fn(async (code: string) => code.startsWith("document.") ? wanted : void told.push(code)),
+    debugger: { isAttached: () => held, attach, detach: () => { held = false; }, sendCommand },
     on: (_name: string, fn: typeof listener) => { listener = fn; } };
   forwardReportHeight(contents as unknown as Parameters<typeof forwardReportHeight>[0]);
-  listener();
-  for (let i = 0; i < 30; i += 1) await Promise.resolve();
-  expect(sendCommand.mock.calls.find(call => call[0] === "DOM.getBoxModel")![1]).toEqual({ nodeId: 5 });
-  expect(attached).toBe(false);
-  expect(contents.executeJavaScript).toHaveBeenCalledTimes(1);
-  expect(contents.executeJavaScript.mock.calls[0]![0]).toContain(`${REPORT_HEIGHT}",{detail:{"page":"botling-card://page/x","height":211}}`);
+  const load = async () => { listener(); await vi.advanceTimersByTimeAsync(1000); };
+  return { load, told, sendCommand, attach, held: () => held, run: contents.executeJavaScript };
+}
+
+describe("the report's height, read by main", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const report = frameOf("about:srcdoc", reportPage);
+
+  it("reads it without running anything in the report, and tells the app page once", async () => {
+    const main = measuring([report]);
+    await main.load();
+    await main.load();
+    expect(main.sendCommand.mock.calls.find(call => call[0] === "Target.attachToTarget")![1]).toEqual({ targetId: "t", flatten: true });
+    expect(main.sendCommand.mock.calls.find(call => call[0] === "DOM.getBoxModel")![1]).toEqual({ nodeId: 5 });
+    expect(main.held()).toBe(false);
+    expect(main.attach).toHaveBeenCalledTimes(1);
+    expect(main.told).toEqual([`window.dispatchEvent(new CustomEvent("${REPORT_HEIGHT}",{detail:{"page":"${reportPage}","height":211}}))`]);
+  });
+
+  it("looks at nothing when no report's own frame is there", async () => {
+    const main = measuring([frameOf("about:blank", reportPage), frameOf("about:srcdoc", "app://botling/index.html", 2)]);
+    await main.load();
+    expect(main.run).not.toHaveBeenCalled();
+  });
+
+  it("leaves alone a report page the floating window does not show", async () => {
+    const main = measuring([report], { wanted: null });
+    await main.load();
+    expect(main.attach).not.toHaveBeenCalled();
+  });
+
+  it("never takes over a debugger someone else holds", async () => {
+    const main = measuring([report], { attached: true });
+    await main.load();
+    expect(main.attach).not.toHaveBeenCalled();
+    expect(main.told).toEqual([]);
+  });
+
+  it("asks again when the frame is not listed yet, and gives up after a few times", async () => {
+    const late = measuring([report], { lateBy: 2 });
+    await late.load();
+    expect(late.told).toHaveLength(1);
+    const never = measuring([report], { lateBy: 99 });
+    await never.load();
+    expect(never.attach).toHaveBeenCalledTimes(4);
+    expect(never.told).toEqual([]);
+  });
+});
+
+it("takes a ticket's id no longer than the wire allows", () => {
+  const ask = (ticket: string) => editorMessageAllowed("down", { botling: "ticketAsk", botID: "project", ticket, words: "Quote" });
+  expect([ask("T".repeat(16)), ask("T".repeat(17))]).toEqual([true, false]);
+});
+
+it("does not let anything but a click claim to be the user asking for a step", async () => {
+  await import("../../src/renderer/chat-frame/shim");
+  const post = () => (window as unknown as { webkit: { messageHandlers: { ccb: { postMessage(action: unknown): void } } } })
+    .webkit.messageHandlers.ccb.postMessage({ type: "openTicketStep", ticket: "T-02", step: "T-03" });
+  window.addEventListener("message", post, { once: true });
+  window.dispatchEvent(new MessageEvent("message"));
+  window.addEventListener("click", post, { once: true });
+  window.dispatchEvent(new MouseEvent("click"));
+  expect(toShell.mock.calls.map(call => (call[0] as { linkSource: string }).linkSource)).toEqual(["component", "component"]);
 });
