@@ -17,7 +17,7 @@ import { ticketsOf } from "../../src/core/bot/tickets";
 import type { AgentHead } from "../../src/core/bot/types";
 import type { ProcessLedger } from "../../src/core/process/ledger";
 import { tempDir } from "../helpers";
-import { fake } from "../helpers/typed-fakes";
+import { fake, foreign } from "../helpers/typed-fakes";
 
 const RULE = ruleAsNote(GRAPHIC_REPLY_RULE);
 const tick = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); };
@@ -212,13 +212,13 @@ describe("Bot side", () => {
 
   it("the app's retry of a turn takes the steps it carried", () => {
     const b = make();
-    const head = fake<AgentHead>({ running: true, finish() {}, terminate: async () => {}, exited: Promise.resolve() });
+    const head = foreign<AgentHead>({ running: true, finish() {}, exited: Promise.resolve() });
     b.headRun.head = head;
     b.onItem(head, { kind: "backgroundTurn", taskId: "t1" });
     const cut = b.turns.turn!;
     cut.carries = [{ matter: "g:spdim", title: "SPDIM", at: 1 }];
     const routed = vi.spyOn(b, "route").mockImplementation(turn => turn);
-    vi.spyOn(b.group, "requireEngineRoute").mockImplementation(() => {});
+    vi.spyOn(foreign<{ requireEngineRoute(): void }>(b.group), "requireEngineRoute").mockImplementation(() => {});
     vi.useFakeTimers();
     try {
       expect(b.progress.retryApiLater(cut)).toBe(true);
