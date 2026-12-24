@@ -290,7 +290,7 @@ export class TicketPanel {
         line.append(this.button("check", t("tickets.allow", { host }), () => this.send({ do: "allow", host })));
       }
       if (row.kind !== "worker") line.append(this.button("close", t("tickets.dismiss"), () => this.send({ do: "dismiss", row: row.id })));
-      const percent = row.percent ?? (row.current !== undefined && row.total ? row.current / row.total * 100 : undefined);
+      const percent = row.percent ?? (row.current != null && row.total ? row.current / row.total * 100 : undefined);
       if (percent !== undefined && row.state !== "done") {
         const bar = el("div", "run-bar"), fill = el("i");
         fill.style.width = `${Math.min(100, Math.max(0, percent))}%`;
@@ -434,9 +434,9 @@ function runValue(row: RunningRowView): string {
   if (row.state === "failed" || row.state === "stalled" || row.state === "unreadable" || row.state === "approve" || row.state === "stopped") {
     return t(`tickets.run.${row.state}`);
   }
-  if (row.state === "done") return row.current !== undefined && row.total ? `${row.current}／${row.total}` : t("tickets.run.done");
-  if (row.current !== undefined && row.total) return `${row.current}／${row.total}`;
-  if (row.percent !== undefined) return `${Math.round(row.percent)}%`;
+  if (row.state === "done") return row.current != null && row.total ? `${row.current}／${row.total}` : t("tickets.run.done");
+  if (row.current != null && row.total) return `${row.current}／${row.total}`;
+  if (row.percent != null) return `${Math.round(row.percent)}%`;
   if (row.state === "waiting") return row.kind === "worker" ? t("tickets.run.waiting") : "";
   if (row.startedAt === undefined) return "";
   const minutes = Math.max(0, Math.floor((Date.now() - row.startedAt) / 60_000));

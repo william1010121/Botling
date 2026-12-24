@@ -28,7 +28,7 @@ function world(dir = tempDir("running")) {
     members: [{ workers: { workerViews: reports } }],
     subagentRowBook: { subagentRows: () => rows.map(row => ({
       id: row.id, title: row.title, status: row.status, group: { id: `g:${row.group.toLowerCase()}`, title: row.group },
-      startedAt: new Date(row.startedAt).toISOString(), endedAt: row.endedAt === null ? null : new Date(row.endedAt).toISOString(),
+      startedAt: row.startedAt, endedAt: row.endedAt,
     })) },
     routines: { reachableHead: () => ({}) },
   });

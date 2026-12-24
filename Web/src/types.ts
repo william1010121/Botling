@@ -364,7 +364,7 @@ export interface TicketItemView {
 /** One row of 在跑; numbers only when a source gave them. */
 export interface RunningRowView {
   id: string; kind: "worker" | "run" | "next"; state: "running" | "done" | "failed" | "stopped" | "stalled" | "waiting" | "unreadable" | "approve";
-  name: string; startedAt?: number; current?: number; total?: number | null; percent?: number; host?: string; note?: string;
+  name: string; startedAt?: number; current?: number | null; total?: number | null; percent?: number | null; host?: string; note?: string;
 }
 export interface RunningMatterView { matter: string; title: string; rows: RunningRowView[] }
 

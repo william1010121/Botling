@@ -97,7 +97,7 @@ export class BotRunning {
   private workers(): (Worker & { matter: string; group: string })[] {
     return this.bot.subagentRowBook.subagentRows().flatMap(row => !row.group || row.subBot ? [] : [{
       matter: row.group.id, group: row.group.title || row.title, id: row.id, title: row.title, status: row.status,
-      ...(row.status !== "running" && row.wait ? { wait: row.wait.label } : {}), startedAt: Date.parse(row.startedAt), endedAt: row.endedAt === null ? null : Date.parse(row.endedAt),
+      ...(row.status !== "running" && row.wait ? { wait: row.wait.label } : {}), startedAt: row.startedAt, endedAt: row.endedAt,
     }]);
   }
 
