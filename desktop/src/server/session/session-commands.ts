@@ -7,6 +7,10 @@ import type { PeerGrant } from "../peer/dispatch";
 import { cancelAnswer } from "../slots";
 import type { SessionHost } from "./session-types";
 
+const NO_PLUGIN_ROWS: ReadonlySet<string> = new Set([
+  "plugins.web", "plugins.store", "plugins.storeDismiss", "plugins.file", "plugins.loaded", "plugins.failed", "plugins.notice",
+]);
+
 export interface RequestTiming {
   started: number;
   traceId?: string;
@@ -73,10 +77,11 @@ export class SessionCommands {
 
   /**
    * A plugin command reads grants from the `plugin:` rows, stale after an update until the first sync: it waits for that
-   * sync. `plugins.web` (the window's own first read) does not; the rows' change reaches it as an event.
+   * sync, and so does the user's `plugin.grant`. What reads neither a grant nor a program part (`NO_PLUGIN_ROWS`: asked
+   * by the window while it draws its first view) does not, so it cannot release the held work ahead of that view.
    */
   private async pluginRowsFor(type: string): Promise<void> {
-    if (type.startsWith("plugins.") && type !== "plugins.web") await this.host.pluginRows?.();
+    if (type === "plugin.grant" || (type.startsWith("plugins.") && !NO_PLUGIN_ROWS.has(type))) await this.host.pluginRows?.();
   }
 
   async cmd(body: CmdBody): Promise<void> {
@@ -130,13 +135,15 @@ export class SessionCommands {
 
   async req(message: MessageOf<"req">): Promise<void> {
     const cmd = message.cmd as Command;
+    // Before the refusal check: a `plugins.call` is served as a req only when its plugin's program part may run, which
+    // after an update is known once the rows are synced.
+    await this.pluginRowsFor(cmd.type);
     const refused = this.reqRefusal(cmd);
     if (refused) {
       this.send({ t: "res", req: message.req, ok: false, error: refused }, cmd.type);
       return;
     }
     if (cmd.type === "slot.result") { await this.slotResult(message.req, cmd.slot); return; }
-    await this.pluginRowsFor(cmd.type);
     if (routeOf(cmd.type).kind === "peer") { await this.peerReq(message.req, cmd); return; }
     if (cmd.type === "chat.search") this.stopSearchesOnClose(cmd.key);
     const timing = { started: performance.now(), traceId: "switchTrace" in cmd ? cmd.switchTrace : undefined };

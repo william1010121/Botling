@@ -1,6 +1,7 @@
 // Start-up work held until the window has its first view (botlingd-after-listen.ts): the plugin rows' first sync and the
 // 2.x exports. What is held must still run: after the first snapshot, for a plugin admin request, and before a stop.
-import { mkdirSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +11,9 @@ import { AdminClient } from "../../src/server/admin-client";
 import { AfterListen } from "../../src/server/botlingd-after-listen";
 import { Botlingd } from "../../src/server/botlingd";
 import { MIN_FE_VERSION } from "../../src/server/botlingd-start";
+import { SessionCommands, type SessionLink } from "../../src/server/session/session-commands";
+import { folderHash } from "../../src/core/plugins/catalog";
+import { saveProjectRow } from "../../src/core/projects";
 import { botlingdEnv, testRoot } from "../botlingd-harness";
 import { desktop, until } from "../helpers";
 
@@ -65,6 +69,140 @@ describe("AfterListen", () => {
     expect(after.holds).toBe(false);
     after.viewSent();
     await after.now();
+  });
+});
+
+describe("which session commands wait for the held plugin rows", () => {
+  /** A session whose rows are not synced until `release`; a `plugins.call` is served as a req only after that. */
+  function session() {
+    let synced = false;
+    let release!: () => void;
+    const rows = new Promise<void>((resolve) => { release = () => { synced = true; resolve(); }; });
+    const asked = vi.fn(() => rows);
+    const sent: Array<{ ok: boolean }> = [];
+    const received = vi.fn(async () => ({ status: "done" }));
+    const link = {
+      host: { pluginRows: asked, engine: { run: async () => null }, runtime: { receive: received, legacy: { receive: received } } },
+      cmdScope: () => ({ scope: "local" }),
+      kind: () => ({ local: true, peer: false }), state: () => "open",
+      reqRefusal: (cmd: { type: string }) => cmd.type === "plugins.call" && !synced ? { code: "bad_request", message: "send it as a cmd" } : null,
+      send: (message: { ok: boolean }) => { sent.push(message); return true; },
+      sendRes: (message: { ok: boolean }) => { sent.push(message); return true; },
+    };
+    const commands = new SessionCommands(link as unknown as SessionLink);
+    const req = (type: string) => commands.req({ t: "req", req: "r1", cmd: { type } } as never);
+    const cmd = (type: string) => commands.cmd({ cmd: { type }, slot: { n: 1 } } as never);
+    return { req, cmd, received, asked, sent, release };
+  }
+
+  it("does not wait for what the window asks while it draws its first view", async () => {
+    const { req, asked, sent } = session();
+    const types = ["chat.snapshot", "settings.get", "plugins.web", "plugins.store", "plugins.storeDismiss", "plugins.file",
+      "plugins.loaded", "plugins.failed", "plugins.notice"];
+    for (const type of types) await req(type);
+    expect(asked).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(types.length);
+  });
+
+  it.each(["plugins.list", "plugins.panel", "plugin.grant"])("%s waits for the rows", async (type) => {
+    const { req, asked, sent, release } = session();
+    const answered = req(type);
+    await Promise.resolve();
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(0);
+    release();
+    await answered;
+    expect(sent).toEqual([expect.objectContaining({ ok: true })]);
+  });
+
+  it("a plugin command sent as a cmd is received after the rows are synced", async () => {
+    const { cmd, received, release } = session();
+    const done = cmd("plugins.enable");
+    await Promise.resolve();
+    expect(received).not.toHaveBeenCalled();
+    release();
+    await done;
+    expect(received).toHaveBeenCalledTimes(1);
+  });
+
+  it("decides whether a plugins.call is a read only after the rows are synced", async () => {
+    const { req, sent, release } = session();
+    const answered = req("plugins.call");
+    release();
+    await answered;
+    expect(sent).toEqual([expect.objectContaining({ ok: true })]);
+  });
+});
+
+/** A routine's turn calls plugin tools through `botTool`; it may come before the first view, so before the rows are synced. */
+describe("a plugin tool between listen and the first sync, after the plugin's code changed", () => {
+  const cleanups: Array<() => unknown> = [];
+  afterEach(async () => { while (cleanups.length) await cleanups.pop()!(); });
+
+  const OWNER = "7A7A0000-0000-4000-8000-000000000001";
+  const PLUGIN = "progress-tab";
+  const source = { kind: "view", plugin: PLUGIN, view: "progress-tab.tab" } as const;
+
+  it("answers without waiting, at the old row's approval", async () => {
+    const root = testRoot("after-listen-tool");
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const dataDir = join(root, "data");
+    const folder = join(root, "project");
+    const packageDir = join(dataDir, "plugins", PLUGIN);
+    mkdirSync(packageDir, { recursive: true });
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(packageDir, "package.json"), JSON.stringify({
+      name: PLUGIN, version: "0.3.0", engines: { ccb: "^2.10.0" },
+      ccb: {
+        permissions: ["tools"], host: "host.mjs", web: "web.js",
+        contributes: {
+          views: [{ id: source.view, title: "Progress", where: "mainTab", forRole: "marked", chat: "float" }],
+          tools: [{ name: "progress_overview", effect: "read", description: "Read progress", views: [source.view], workers: true,
+            inputSchema: { type: "object", properties: {}, additionalProperties: false } }],
+        },
+      },
+    }));
+    const program = (answer: string) => writeFileSync(join(packageDir, "host.mjs"),
+      `export function activate(api) { api.tools.handle("progress_overview", () => ({ answer: "${answer}" })); }\n`);
+    program("old");
+    writeFileSync(join(packageDir, "web.js"), "export const activate = () => {}");
+    saveProjectRow(dataDir, { id: OWNER, name: "EEG", folder, avatar: "triangle" });
+    const options = { env: botlingdEnv(dataDir), outDir: join(desktop, "out"), log: () => undefined };
+
+    const first = await Botlingd.start(options);
+    cleanups.push(() => first.stop());
+    const admin = await AdminClient.connect(first.paths.socket, first.token);
+    const listed = await admin.request({ op: "plugins.list" }) as { plugins: Array<{ name: string; asks: "read" | "request" | "write" }> };
+    const granted = await admin.request({ op: "plugins.grant", plugin: PLUGIN, tier: listed.plugins.find((p) => p.name === PLUGIN)!.asks });
+    expect(granted).toMatchObject({ ok: true });
+    admin.close();
+    first.core.plugins.markedTabs.set(PLUGIN, source.view, OWNER, true);
+    await first.core.corePluginWorld.tabs.bind({ type: "tabs.bind", owner: OWNER, source, mode: "owner", requestId: randomUUID() });
+    const oldHash = folderHash(packageDir);
+    await first.stop();
+
+    program("new");
+    expect(folderHash(packageDir)).not.toBe(oldHash);
+    const daemon = await Botlingd.start({ ...options, deferAfterListen: { noFrontEndMs: 60_000, settleMs: 0, maxMs: 60_000 } });
+    cleanups.push(() => daemon.stop());
+    await until(() => daemon.core.plugins.hostFor(PLUGIN).runs(PLUGIN), { what: "program part" });
+    await expect(daemon.core.bots.get(OWNER)!.botTool("tab_progress_overview", {}, "worker")).resolves.toEqual({ answer: "new" });
+    const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
+    cleanups.push(() => db.close());
+    const row = db.prepare("SELECT body FROM rows WHERE key = ? AND deleted = 0").get(`plugin:${PLUGIN}`) as { body: string };
+    expect(JSON.parse(row.body).codeHash).toBe(oldHash);
+  });
+
+  // A built-in runs only at the hash its row was written for, so between listen and the first sync after an app update its
+  // program part is held back. None offers bot tools; one that did would leave a routine's session without them there.
+  it("no shipped built-in offers bot tools", () => {
+    const builtins = join(desktop, "builtin-plugins");
+    const offering = readdirSync(builtins).filter((name) => {
+      let manifest: { ccb?: { permissions?: string[] } };
+      try { manifest = JSON.parse(readFileSync(join(builtins, name, "package.json"), "utf8")); } catch { return false; }
+      return manifest.ccb?.permissions?.includes("tools") === true;
+    });
+    expect(offering).toEqual([]);
   });
 });
 
