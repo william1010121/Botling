@@ -64,7 +64,7 @@ import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
 import { ChatCards, type ChatCardsDeps } from "./chat-card";
 import { rowTime } from "./list";
 import type { OfflineCache, Stored } from "./offline";
-import type { RemoteApproval, RemoteCardRef, RemoteGraphic, RemoteHit, RemoteWidgetSummary } from "../../src/remote/wire";
+import type { RemoteApproval, RemoteCardRef, RemoteEngine, RemoteGraphic, RemoteHit, RemoteWidgetSummary } from "../../src/remote/wire";
 import { AllowSheet } from "./allow";
 import { approvalNotShown, approvalView, visible } from "./approval";
 import type { PageStore, Prefs, Unconfirmed } from "./store";
@@ -103,7 +103,7 @@ export function isEarlier(item: RemoteWaiting, now: number): boolean {
 }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
 export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; work?: number; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; approval?: RemoteApproval; closed?: string; approvalCut?: true; lasts?: true; renders?: RenderRef[]; cards?: RemoteCardRef[]; attachments?: Array<{ name: string; kind: string }> }
-export interface RemoteChat { widgets?: RemoteWidgetSummary; pinned?: Array<{ name: string; waits?: true; id?: string }>; botId: string; lines: RemoteLine[]; more: boolean; from?: string; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
+export interface RemoteChat { widgets?: RemoteWidgetSummary; pinned?: Array<{ name: string; waits?: true; id?: string }>; botId: string; lines: RemoteLine[]; more: boolean; from?: string; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null; answer?: { engines: RemoteEngine[]; to: RemoteEngine } }
 /** A bot list or chat as the host answered it: an entry may be only the hash of one the page holds. */
 type Same = { h: string; same?: true };
 interface Receipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: { code: string; message: string } }

@@ -19,8 +19,8 @@ class EngineDaemon extends FakeDaemon {
   to: "claude" | "codex" | "agy" = "claude";
   writes: PrefsCommand[] = [];
   override async bots() { return (await super.bots()).map((bot) => (bot.id === "B1" ? { ...bot, heads: this.engines } : bot)); }
-  override async chat(botId: string, now?: boolean): Promise<DaemonChat> {
-    const chat = await super.chat(botId, now);
+  override async chat(botId: string): Promise<DaemonChat> {
+    const chat = await super.chat(botId);
     return this.engines.length > 1 ? { ...chat, heads: { engines: this.engines, answerWith: this.to } } : chat;
   }
   async botSettings(botId: string): Promise<BotSettingsView> {

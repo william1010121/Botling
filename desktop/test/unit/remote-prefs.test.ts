@@ -43,7 +43,7 @@ class PrefsDaemon extends FakeDaemon {
     if (command.type === "settings.set") {
       const { key, value } = command.change as { key: "pinnedBots" | "idleBots"; value: string[] };
       this.look_ = { ...this.look_, [key === "pinnedBots" ? "pinned" : "idle"]: value };
-    } else {
+    } else if (command.type === "bot.configure") {
       const { type: _type, botId: _bot, efforts, ...fields } = command;
       this.view_ = { ...this.view_, ...fields, ...(efforts ? { efforts: { claude: null, codex: null, agy: null, ...this.view_.efforts, ...efforts } } : {}) } as BotSettingsView;
     }
