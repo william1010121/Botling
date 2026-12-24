@@ -1,4 +1,5 @@
 import { reportTag } from "../worker-core";
+import { MARK_ENV } from "../process/leftovers";
 import * as Effect from "effect/Effect";
 import { NOTE_AGY_INSERT, NOTE_AGY_RESTART, NOTE_AGY_WORKER_INSERT, agyWorkersBusy } from "../prompt-arch/notes";
 import { agySignInEnv } from "../agy-quota-api";
@@ -123,6 +124,7 @@ export class AgyAcpHead implements HeadAdapter {
     const signIn = agySignInEnv(home);
     const env: NodeJS.ProcessEnv = { ...signIn.env, GEMINI_HOME: home, ...(is15 ? { AGY_CLI_DISABLE_AUTO_UPDATE: "1" } : {}) };
     for (const key of ["HOME", "USER", "PATH", "TMPDIR", "LANG"]) if (process.env[key]) env[key] = process.env[key];
+    if (this.config.env?.[MARK_ENV]) env[MARK_ENV] = this.config.env[MARK_ENV];
     const mcpServers = this.connectTools(cwd, home, helperPath);
     void mcpServers.catch(() => {});
     try {

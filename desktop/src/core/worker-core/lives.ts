@@ -2,6 +2,7 @@
 // slots. It owns `lives` (the run under way on each worker), `queued` (reports the port holds) and `activeReports`; the
 // core keeps the records, the options, `closed`, the task gates and the app tools,
 // and lends them through `LivesHost`.
+import { sweepWorker } from "../process/leftovers";
 import { WAIT_WAKE_LEAD } from "../prompt-arch/notes";
 import * as Effect from "effect/Effect";
 import { fromPromise } from "../effect/from-promise";
@@ -525,6 +526,7 @@ export class WorkerLives {
 
   /** A run's end is out: subagentEnded, the report's delivery, and a waiting run may take the slot. */
   private reported(r: WorkerLedgerRecord) {
+    void sweepWorker(r.id); // What its commands left behind (process/leftovers.ts).
     this.emit({ kind: "subagentEnded", id: r.id, status: wireStatus(r.report.status ?? "failed"), summary: r.report.text ?? "" });
     this.deliver(r);
     this.startWaiting();
@@ -586,7 +588,7 @@ export class WorkerLives {
     if (r.wait) { this.options.waits?.cancel(r.wait.routine); delete r.wait; }
     this.save();
     this.emit({ kind: "subagentEnded", id: r.id, status: wireStatus("stopped"), summary: verdict.report });
-    return then(this.cleanUp(r, this.adapterOf(r)), () => this.startWaiting());
+    return then(this.cleanUp(r, this.adapterOf(r)), () => { void sweepWorker(r.id); this.startWaiting(); });
   }
 
   /**

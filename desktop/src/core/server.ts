@@ -30,6 +30,7 @@ import { maintainerEditorBinding } from "./agent/component-editor";
 import { StorageBook } from "./storage";
 import { FileBotStore, readJSON } from "./store/bot-store";
 import { retireSubBots } from "./retired-sub-bots";
+import { configureLeftovers, sweepAll } from "./process/leftovers";
 import { ProcessLedger } from "./process/ledger";
 import { Doctor, DoctorModel } from "./doctor";
 import { UsageBook } from "./usage";
@@ -206,6 +207,10 @@ export class Core {
     this.ledger = new ProcessLedger(join(options.dataDir, "children.json"));
     const leftovers = this.ledger.endLeftovers();
     if (leftovers.length) this.log(`ended agent process groups an earlier core left running: ${leftovers.join(", ")}`);
+    // Workers' commands run in groups of their own, which the ledger does not name: the sweep ends those (by the mark
+    // the app gave each worker). At startup a moment later, once the agents the ledger ended are gone.
+    configureLeftovers({ dataDir: options.dataDir, liveGroups: () => this.ledger.groups(), log: (message) => this.log(message) });
+    setTimeout(() => { void sweepAll(); }, 5_000).unref?.();
     marks.lap("storage, ledger, leftovers");
     this.importOnce();
     marks.lap("import once");

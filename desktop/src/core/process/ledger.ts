@@ -39,6 +39,11 @@ export class ProcessLedger {
     this.update((entries) => [...entries.filter((entry) => entry.pgid !== pgid), { pgid, started, core: process.pid }]);
   }
 
+  /** Every group it names (any core's): still the app's, so a leftover sweep leaves their members alone. */
+  groups(): number[] {
+    try { return (JSON.parse(readFileSync(this.file, "utf8")) as Entry[]).map((entry) => entry.pgid); } catch { return []; }
+  }
+
   forget(pgid: number) {
     if (!validPid(pgid)) return;
     const retained: Entry[] = [];

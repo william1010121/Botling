@@ -3,7 +3,8 @@
 # so a new worktree needs no install of its own: `desktop/scripts/link-deps.sh` (or `npm run link-deps`
 # once something is linked). Run it once per worktree, and again after package-lock.json changes.
 #
-# The shared installs live in $BOTLING_DEPS_DIR (default /Volumes/My-SSD/botling-work/deps), one per
+# The shared installs live in $BOTLING_DEPS_DIR (default $HOME/botling-deps: on the internal disk, as
+# binaries run from them and one from a disk that drops off spins until SIGKILL), one per
 # lockfile: desktop-<first 12 hex of the lockfile's sha256>/node_modules, made with `npm ci` the first
 # time a lockfile is seen. Worktrees on an older lockfile keep their own install untouched.
 # A real desktop/node_modules directory is left alone unless you pass --replace.
@@ -11,7 +12,7 @@ set -eu
 
 desktop=$(cd "$(dirname "$0")/.." && pwd)
 web="$desktop/../Web"
-deps=${BOTLING_DEPS_DIR:-/Volumes/My-SSD/botling-work/deps}
+deps=${BOTLING_DEPS_DIR:-$HOME/botling-deps}
 replace=0
 [ "${1:-}" = "--replace" ] && replace=1
 
