@@ -29,8 +29,8 @@ export function readFull(dir: string): FullReport | null {
 
 export const writeFull = (dir: string, full: FullReport) => writeFileAtomic(join(dir, FULL_NAME), JSON.stringify(fullSchema.parse(full), null, 2) + "\n");
 
-/** A report was attached: a full report that was waiting for it is written. */
+/** A report was attached: a full report still waiting for it is written; one that failed to go or was dismissed is not. */
 export function markWritten(dir: string, at: string) {
   const full = readFull(dir);
-  if (full && !full.writtenAt) writeFull(dir, { ...full, writtenAt: at });
+  if (full && !full.writtenAt && !full.dismissed && full.delivery !== "failed") writeFull(dir, { ...full, writtenAt: at });
 }

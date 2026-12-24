@@ -11,7 +11,7 @@ import { type CardCache, loadReport } from "./report-md-frame";
 import { button, chatLabel, divider, el, gap, heading, icon, ident, separator, stamp, svgIcon } from "./dom";
 import { askedQuestions, drawQa, questionDelivery, questionsOf, reportMarks, sectionItems, stageOf, stateItems } from "./qa";
 import type { PageInfo, PagePart } from "../../../plugin-sdk/tickets/page";
-import { type ReplyRef, type Viewing, chatJump, filedText, hasPath, ownRow, partDetail, pathRow, pickView, reportItems, summary, writingLine } from "./page";
+import { type ReplyRef, type Viewing, chatJump, filedText, hasPath, ownRow, partDetail, pathRow, pickView, reportItems, summary, underWay, writingLine } from "./page";
 import { type TicketRow, board, capacityItems, groupOf, historyItems, stateList, titleOf, topicCounts, tree } from "./views";
 import css from "./style.css";
 import tokens from "tickets-theme";
@@ -488,9 +488,9 @@ export function activate(ccb: Ccb) {
     /** A cited section: in the drawn report, or (a merged ticket keeps its own behind its row) once that one is shown. */
     function jump(section: string) {
       restoring = null;
-      if (report.querySelector("iframe") && !viewing) return view?.jump(section);
-      toJump = section;
       const ticket = current();
+      if (report.querySelector("iframe") && (!viewing || (ticket && viewing.from === ownReport(ticket)?.from))) return view?.jump(section);
+      toJump = section;
       if (ticket?.page) show(ownReport(ticket) ?? { from: "", label: "報告" });
     }
 
@@ -570,7 +570,7 @@ export function activate(ccb: Ccb) {
         older.append("舊版本 " + page.versions.length, svgIcon("chevronDown", 11));
         progress.append(menu.attach(older, "versions", "舊版本", () => versionItems(ticket)));
       }
-      if (page && !picking && !page.writing && from !== null) progress.append(button("做完整報告", pick, "make"));
+      if (page && !picking && !underWay(page.writing) && from !== null) progress.append(button("做完整報告", pick, "make"));
       if (ticket.steps.length || ticket.assigned) {
         progress.append(menu.attach(icon("history", "工作紀錄"), "history", "工作紀錄", () => historyItems(ticket)));
       }
@@ -702,14 +702,15 @@ export function activate(ccb: Ccb) {
       const first = askedQuestions(ticket, ticket.page?.made)[0];
       report.className = "no-report";
       if (apart(ticket)) {
-        report.replaceChildren(svgIcon("doc"), ticket.page!.writing ? "寫好後會顯示在這裡。" : "還沒有合起來的報告",
-          ...(ticket.page!.writing ? [] : [button("做完整報告", pick, "make go")]));
+        const writing = underWay(ticket.page!.writing);
+        report.replaceChildren(svgIcon("doc"), writing ? "寫好後會顯示在這裡。" : "還沒有合起來的報告",
+          ...(writing ? [] : [button("做完整報告", pick, "make go")]));
         return;
       }
       const message = (first && questionDelivery(first)) || (ticket.queued ? "已排入佇列。開始執行後，這裡會顯示進度。"
         : ticket.state === "已解" ? "這張工單沒有附上報告。" : first ? "第一題答完後，報告會出現在這裡。" : "還沒有報告。");
       report.replaceChildren(svgIcon("doc"), message,
-        ...(ticket.page && !first && !ticket.page.writing ? [button("做完整報告", pick, "make go")] : []));
+        ...(ticket.page && !first && !underWay(ticket.page.writing) ? [button("做完整報告", pick, "make go")] : []));
     }
 
     function draw() {

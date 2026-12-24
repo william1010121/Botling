@@ -2,13 +2,13 @@
 // The 研究工單 tab reads tickets as the chat pane does: one list, the merged tickets with their own reports, the report
 // that is older than the conclusion, and choosing what goes into a full report. Fixtures are shaped like a real project
 // (T-09 with T-10 and T-12 merged into it).
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { fileReply, reorganise, ticketBoard } from "../../plugin-sdk/tickets/chat";
-import { askFocus, beginFullReport, reportFolder, takeFocus } from "../../plugin-sdk/tickets/full-report";
+import { askFocus, beginFullReport, partFolders, reportFolder, takeFocus, updateFullReport } from "../../plugin-sdk/tickets/full-report";
 import { concludedAt, ticketPages } from "../../plugin-sdk/tickets/page";
-import { attachReport, createTicket, listTickets, readReport, reportIn } from "../../plugin-sdk/tickets/store";
+import { attachReport, createTicket, findReport, listTickets, readReport, reportIn } from "../../plugin-sdk/tickets/store";
 import { desktop, tempDir, until } from "../helpers";
 
 afterEach(() => { document.body.replaceChildren(); });
@@ -99,21 +99,21 @@ it("hands the chat pane's arrow to the tab once", async () => {
   expect(takeFocus(folder)).toBe("T-01");
   expect(takeFocus(folder)).toBeNull();
   mkdirSync(join(folder, ".bot", "tickets"), { recursive: true });
-  writeFileSync(join(folder, ".bot", "tickets", ".focus.json"), JSON.stringify({ id: "T-01", at: "2020-01-01T00:00:00Z" }));
+  writeFileSync(join(folder, ".bot", "tickets", ".focus.json"), JSON.stringify({ id: "T-01", at: Date.now() - 61_000 }));
   expect(takeFocus(folder)).toBeNull();
 });
 
-it("shows the ticket the arrow named and asks for a full report of what stays ticked", async () => {
-  const folder = await merged();
+/** The built tab on `folder`, as the app loads it, opened at T-01 by the chat pane's arrow; `sent`: what it sent the coordinator. */
+async function mount(folder: string, sent: string[][] = [], deliver: () => Promise<string> = async () => "sending") {
   const plugin = join(desktop, "out", "builtin-plugins", "botling.tickets");
   const host = await import(/* @vite-ignore */ join(plugin, "dist", "host.mjs"));
-  const methods = new Map<string, (params: object) => Promise<unknown>>(), sent: string[][] = [];
+  const methods = new Map<string, (params: object) => Promise<unknown>>();
   host.activate({
     bots: { list: async () => [{ id: "p", role: "manager" }], folder: async () => folder },
     engines: { cli: async () => null }, live: { watch: async () => [], unwatch: async () => {} },
     plugin: { dir: plugin }, subscriptions: [],
     tickets: {
-      deliver: async (_bot: string, said: string, context: string) => { sent.push([said, context]); return "sent"; },
+      deliver: async (_bot: string, said: string, context: string) => { sent.push([said, context]); return deliver(); },
       workerCapacity: async () => ({ limit: 4, running: 0, queuedTaskIds: [] }),
     },
     ui: { expose: (name: string, run: (params: object) => Promise<unknown>) => { methods.set(name, run); return { dispose() {} }; }, emit() {} },
@@ -128,6 +128,13 @@ it("shows the ticket the arrow named and asks for a full report of what stays ti
     host: { call: async (method: string, params: object) => structuredClone(await methods.get(method)!(params) ?? null) },
     panels: { register: (_id: string, mount: (el: HTMLElement) => () => void) => { dispose = mount(root); } },
   });
+  return { root, dispose: () => dispose() };
+}
+
+it("shows the ticket the arrow named and asks for a full report of what stays ticked", async () => {
+  const folder = await merged();
+  const sent: string[][] = [];
+  const { root, dispose } = await mount(folder, sent);
   try {
     await until(() => root.querySelector(".meta .id")?.textContent === "T-01");
     expect([...root.querySelectorAll(".path-row b")].map(node => node.textContent)).toEqual(["之後收進來", "其他資料", "DB6", "語音"]);
@@ -149,6 +156,103 @@ it("shows the ticket the arrow named and asks for a full report of what stays ti
     expect(said!.split("不用寫：")[0]).toContain("T-02 DB6");
     expect(context).toContain("〔研究工單 T-01 完整報告〕");
     expect(JSON.parse(readFileSync(join(folder, ".bot", "tickets", "T-01", "full.json"), "utf8"))).toMatchObject({ tickets: ["T-01"] });
+    // "sending" is the usual answer: the report is under way, and nothing says the request may not have arrived.
     await until(() => root.querySelector(".writing")?.textContent?.includes("完整報告撰寫中") === true);
+    expect(JSON.parse(readFileSync(join(folder, ".bot", "tickets", "T-01", "full.json"), "utf8")).delivery).toBeUndefined();
   } finally { dispose(); }
+});
+
+it("keeps the button in sight after a request that did not go, and takes the failure off when asked again", async () => {
+  const folder = await merged();
+  const full = () => JSON.parse(readFileSync(join(folder, ".bot", "tickets", "T-01", "full.json"), "utf8"));
+  const answers = ["failed", "sending"];
+  const { root, dispose } = await mount(folder, [], async () => answers.shift()!);
+  const ask = () => {
+    [...root.querySelectorAll<HTMLButtonElement>("button.make")].at(-1)!.click();
+    root.querySelector<HTMLButtonElement>(".make-line button")!.click();
+  };
+  try {
+    await until(() => root.querySelector(".meta .id")?.textContent === "T-01");
+    ask();
+    await until(() => root.querySelector(".writing")?.textContent?.includes("要求沒有送到主 bot") === true);
+    expect(root.querySelector("button.make")).not.toBeNull();
+    ask();
+    await until(() => root.querySelector(".writing")?.textContent?.includes("完整報告撰寫中") === true);
+    expect(full().delivery).toBeUndefined();
+  } finally { dispose(); }
+});
+
+it("records a request that threw as uncertain", async () => {
+  const folder = await merged();
+  const { root, dispose } = await mount(folder, [], async () => { throw new Error("gone"); });
+  try {
+    await until(() => root.querySelector(".meta .id")?.textContent === "T-01");
+    [...root.querySelectorAll<HTMLButtonElement>("button.make")].at(-1)!.click();
+    root.querySelector<HTMLButtonElement>(".make-line button")!.click();
+    const full = join(folder, ".bot", "tickets", "T-01", "full.json");
+    await until(() => existsSync(full) && JSON.parse(readFileSync(full, "utf8")).delivery === "uncertain");
+  } finally { dispose(); }
+});
+
+it("jumps to a section of the ticket's own report while it is opened from its row", async () => {
+  const folder = await merged();
+  writeFileSync(join(folder, ".bot", "tickets", "T-01", "report.html"), '<section id="s1"><h2>通道</h2><p>8</p></section>');
+  await attachReport(folder, "T-01");
+  const { root, dispose } = await mount(folder);
+  try {
+    await until(() => root.querySelector(".meta .id")?.textContent === "T-01");
+    root.querySelector<HTMLButtonElement>('.path-row[data-row="own"] button[aria-label^="開"]')!.click();
+    await until(() => !!root.querySelector("iframe"));
+    const posted = vi.spyOn(root.querySelector("iframe")!.contentWindow!, "postMessage").mockImplementation(() => {});
+    root.querySelector<HTMLButtonElement>(".secpick")!.click();
+    [...root.querySelectorAll<HTMLButtonElement>(".secrow button")][0]!.click();
+    expect(posted.mock.calls).toEqual([[{ type: "botling.report-jump", id: "s1" }, "*"]]);
+  } finally { dispose(); }
+});
+
+it("does not call a later report the full one after its request failed or was dismissed, and keeps the report again", async () => {
+  const folder = await merged();
+  const page = () => ticketPages(folder).get("T-01")!;
+  await beginFullReport(folder, ["T-01"]);
+  await updateFullReport(folder, "T-01", { dismissed: true });
+  await report(folder, "T-01", "Ordinary");
+  expect(page().full).toBe(false);
+  await beginFullReport(folder, ["T-01"]);
+  expect(page().versions).toHaveLength(2);
+  await updateFullReport(folder, "T-01", { delivery: "failed" });
+  await report(folder, "T-01", "Ordinary again");
+  expect(page().full).toBe(false);
+});
+
+it("keeps the time a full report was written", async () => {
+  const folder = await merged();
+  const written = () => JSON.parse(readFileSync(join(folder, ".bot", "tickets", "T-01", "full.json"), "utf8")).writtenAt as string;
+  await beginFullReport(folder, ["T-01"]);
+  await report(folder, "T-01", "Everything");
+  const first = written();
+  await new Promise(done => setTimeout(done, 5));
+  await report(folder, "T-01", "Everything, a typo fixed");
+  expect(written()).toBe(first);
+});
+
+it("keeps the ticket's own work record through a second merge", async () => {
+  const folder = await merged();
+  await file(folder, "new", "時鐘差 3 ms", { title: "時鐘" });
+  await reorganise(folder, [{ op: "merge", from: ["T-04"], into: "T-01", conclusion: "全部可用" }]);
+  expect(ticketPages(folder).get("T-01")!.own).toEqual({ title: "其他資料", conclusion: "IMU 可用" });
+});
+
+it("reaches no report through a linked folder, at any level", async () => {
+  const folder = await merged();
+  const tickets = join(folder, ".bot", "tickets", "T-01"), outside = tempDir("ticket-page-outside");
+  writeFileSync(join(outside, "report.html"), "<h1>outside</h1>");
+  await beginFullReport(folder, ["T-01"]);
+  const version = ticketPages(folder).get("T-01")!.versions[0]!.name;
+  const linked = (path: string) => { rmSync(path, { recursive: true, force: true }); symlinkSync(outside, path); };
+  linked(join(tickets, "merged", "T-02"));
+  linked(join(tickets, "versions", version));
+  expect(findReport(join(tickets, "merged", "T-02", "report.html"))).toBeNull();
+  expect(() => reportFolder(folder, "T-01", "version:" + version, [])).toThrow(/real ticket directory/);
+  expect(partFolders(folder, "T-01", ["T-02"])).toEqual([null]);
+  expect(ticketPages(folder).get("T-01")!.versions).toEqual([]);
 });

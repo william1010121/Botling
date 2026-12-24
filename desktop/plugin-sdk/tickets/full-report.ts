@@ -103,7 +103,7 @@ function keep(dir: string, full: boolean, at: Date) {
  * A full report is about to be written on the first of `tickets`: the report it has is kept, and the tab shows it under
  * way. Asked again while one is under way (the tab's press, then the coordinator's export), nothing is kept twice.
  */
-export function beginFullReport(folder: string, tickets: readonly string[], delivery?: FullReport["delivery"]): Promise<void> {
+export function beginFullReport(folder: string, tickets: readonly string[]): Promise<void> {
   const [first] = tickets;
   if (!first) return Promise.reject(new Error("No ticket."));
   return change(folder, store => {
@@ -112,10 +112,8 @@ export function beginFullReport(folder: string, tickets: readonly string[], deli
     const full = readFull(dir.path), pending = full && !full.writtenAt && !full.dismissed ? full : null;
     const at = new Date();
     if (!pending) keep(dir.path, !!full?.writtenAt, at);
-    writeFull(dir.path, {
-      version: 1, requestedAt: pending?.requestedAt ?? at.toISOString(), tickets: [...tickets],
-      ...(delivery ?? pending?.delivery ? { delivery: delivery ?? pending!.delivery } : {}),
-    });
+    // Asked again, the request has no delivery outcome yet: an earlier failure is not this one's.
+    writeFull(dir.path, { version: 1, requestedAt: pending?.requestedAt ?? at.toISOString(), tickets: [...tickets] });
   });
 }
 

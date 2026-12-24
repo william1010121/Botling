@@ -136,6 +136,9 @@ export function pickView(items: readonly Item[], unticked: ReadonlySet<string>, 
   return [head, ...rows, add, foot];
 }
 
+/** Whether a full report asked for may still come: one whose request did not go can be asked for again. */
+export const underWay = (writing: PageInfo["writing"]) => !!writing && writing.delivery !== "failed";
+
 /** The line shown while a full report is being written: its steps since it was asked for. */
 export function writingLine(ticket: Ticket, writing: NonNullable<PageInfo["writing"]>, dismiss: () => void) {
   const box = el("div", "writing");

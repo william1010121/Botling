@@ -200,13 +200,13 @@ export function activate(api: ResearchTicketsApi) {
       await beginFullReport(folder, tickets.map(row => row.id));
       const { said, context } = fullReportWake(tickets, include, exclude, join(api.plugin.dir, "skills", "research-tickets", "SKILL.md"),
         join(api.plugin.dir, "bin", "ticket.mjs"), folder);
-      let delivery: "sent" | "failed" | "uncertain" = "uncertain";
+      // Only a known outcome is recorded: "sending" (the usual answer to a new request) is the report under way.
       try {
         const result = await api.tickets.deliver(botId, said, context, requestId, false);
-        if (result !== "sending") delivery = result;
-        else return null;
-      } finally {
-        await updateFullReport(folder, id, { delivery });
+        if (result !== "sending") await updateFullReport(folder, id, { delivery: result });
+      } catch (error) {
+        await updateFullReport(folder, id, { delivery: "uncertain" });
+        throw error;
       }
       return null;
     }),
