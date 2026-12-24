@@ -106,6 +106,8 @@ export interface CodexConfig {
    * Read as that turn goes out; absent: off. The bot hands the text in (core/agent does not import prompt-arch).
    */
   graphicRule?: () => string | null;
+  /** Ticket mode: what has come due for a matter, told in the worker-report turn the head opens itself (no second wake-up). */
+  dueNote?: () => string | null;
   /** The chart skill's drawing method app_read serves besides the workspace (`method:…`), null for any other path. */
   drawingMethod?: (path: string) => string | null;
   cwd: string;

@@ -41,7 +41,7 @@ import { pluginWorkerState, startPluginWorker, type WorkerPort } from "../orches
 import type { BotStore } from "../store/bot-store";
 import { newId, toSwiftDate, type ChatRecord, type StepRecord } from "../store/records";
 import type { SubagentHistory } from "../store/subagent-store";
-import { toolCount, type SubagentBook, type SubagentRecord } from "../subagents";
+import { toolCount, type SubagentBook, type SubagentRecord, jobOf } from "../subagents";
 import type { RequestEvent } from "../token-speed";
 import { totalTokens } from "../usage";
 import { resumableRun, resumeRefusal, Satellites, WorkerCore, WorkerLedger, workerNoteLine, workerNoteTail, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
@@ -437,7 +437,12 @@ export class BotWorkers {
   /** A Claude worker's run ended: its report goes to this head as the app's message (waking it, or queued behind its turn). */
   workerReport(text: string, workerId?: string, run?: number): boolean {
     if (this.shuttingDown || this.problem || this.profile.problem) return false;
-    try { this.relayIfCallInWork((this.options.primary ?? this.host).deliverTo(this.engine, text, null, { origin: "app", report: true, ...this.pluginBehind(workerId) }), workerId, "report", run); return true; }
+    try {
+      const turn = (this.options.primary ?? this.host).deliverTo(this.engine, text, null, { origin: "app", report: true, ...this.pluginBehind(workerId) });
+      if (workerId) turn.reportOf = workerId;
+      this.relayIfCallInWork(turn, workerId, "report", run);
+      return true;
+    }
     catch (error) { this.log(`claude worker report not delivered: ${(error as Error).message}`); return false; }
   }
 
@@ -539,13 +544,17 @@ export class BotWorkers {
 
   /**
    * The turn a worker is handed off in, as its job: workers handed off in one turn are listed as one job unless their
-   * bot named one (app_handoff's `group`). Titled by the user's words (else the turn's), first 20 characters.
+   * bot named one (app_handoff's `group`). Titled by the user's words (else the turn's), first 20 characters. In a turn
+   * about a matter (ticket mode's wake-up, a worker's report) it joins that matter; a report's text titles nothing.
    */
-  jobOfTurn(): { turnId: string; title: string } | undefined {
+  jobOfTurn(): { turnId: string; title: string; group?: string } | undefined {
     const turn = this.turn ?? (this.options.primary as Bot | undefined)?.turn;
     if (!turn) return undefined;
+    const report = turn.report || turn.reportOf;
+    const of = turn.matter ?? (turn.reportOf ? jobOf(this.subagents.get(turn.reportOf) ?? {}).group : undefined);
+    if (of) return of.id.startsWith("t:") ? { turnId: of.id.slice(2), title: of.title } : { turnId: turn.id, title: of.title, group: of.title };
     const said = turn.userId ? this.owner.records.find((record) => record.id === turn.userId)?.text : undefined;
-    const words = (typeof said === "string" && said.trim() ? said : turn.words).replace(/\s+/g, " ").trim();
+    const words = (typeof said === "string" && said.trim() ? said : report ? "" : turn.words).replace(/\s+/g, " ").trim();
     return { turnId: turn.id, title: [...words].length > 20 ? `${[...words].slice(0, 20).join("")}…` : words };
   }
 

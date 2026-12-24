@@ -8,5 +8,9 @@
     "entry": "builtin-plugins/botling.tickets/src/preview-page.ts",
     "outfile": "bin/preview-page.js",
     "web": true
+  }, {
+    "entry": "builtin-plugins/botling.tickets/src/report-page.ts",
+    "outfile": "bin/report-page.js",
+    "web": true
   }]
 }

@@ -172,6 +172,8 @@ export interface CodexHeadConfig extends ManagedInventory {
   retryLog?: string | null;
   /** `CodexConfig.graphicRule`: graphic mode's rule for its worker-report turns, read as each goes out. */
   graphicRule?: () => string | null;
+  /** `CodexConfig.dueNote`. */
+  dueNote?: () => string | null;
   /** `CodexConfig.drawingMethod`. */
   drawingMethod?: (path: string) => string | null;
 }
@@ -239,6 +241,7 @@ export class CodexHead implements HeadAdapter {
       writableRoots: config.writableRoots ?? [],
       componentEditor: config.componentEditor,
       ...(config.graphicRule ? { graphicRule: config.graphicRule } : {}),
+      ...(config.dueNote ? { dueNote: config.dueNote } : {}),
       ...(config.drawingMethod ? { drawingMethod: config.drawingMethod } : {}),
     });
     this.savedWorkers = JSON.stringify(this.session.workerRecords);

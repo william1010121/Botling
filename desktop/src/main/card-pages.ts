@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { RESEARCH_TICKETS_VIEW } from "../contract/research-tickets";
 import { TICKETS_PLUGIN } from "../core/plugins/catalog";
 
-export interface CardPage { html: string; panel: boolean; markdown?: boolean; panelId?: string }
+export interface CardPage { html: string; panel: boolean; markdown?: boolean; panelId?: string; csp?: string }
 
 export class CardPages {
   private readonly pages = new Map<string, CardPage>();
@@ -25,9 +25,9 @@ export class CardPages {
   get size(): number { return this.pages.size; }
 
   /** The token a page is served at. `stored`: what is kept for it (a shot adds its probe). */
-  add(html: string, panel = false, markdown = false, stored: (html: string) => string = (text) => text, panelId?: string): string {
+  add(html: string, panel = false, markdown = false, stored: (html: string) => string = (text) => text, panelId?: string, csp?: string): string {
     const panelName = panel ? panelId : undefined;
-    const key = createHash("sha256").update(`${panel ? "p" : "-"}${markdown ? "m" : "-"}${panelName ?? ""}\0`).update(html).digest("hex");
+    const key = createHash("sha256").update(`${panel ? "p" : "-"}${markdown ? "m" : "-"}${panelName ?? ""}\0${csp ?? ""}\0`).update(html).digest("hex");
     const known = this.tokens.get(key);
     if (known !== undefined) {
       this.touch(known);
@@ -35,7 +35,7 @@ export class CardPages {
     }
     const token = randomBytes(18).toString("hex");
     const kept = stored(html);
-    this.pages.set(token, { html: kept, panel, ...(markdown ? { markdown } : {}), ...(panelName ? { panelId: panelName } : {}) });
+    this.pages.set(token, { html: kept, panel, ...(markdown ? { markdown } : {}), ...(panelName ? { panelId: panelName } : {}), ...(csp ? { csp } : {}) });
     this.chars += kept.length;
     this.tokens.set(key, token);
     this.keys.set(token, key);

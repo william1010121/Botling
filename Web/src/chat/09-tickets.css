@@ -41,6 +41,7 @@ body.tickets-folded { padding-right: 36px; }
 .ticket-unit { margin-left: calc(var(--depth) * 14px); }
 .ticket-row { display: flex; align-items: flex-start; gap: 4px; padding: 2px; border-radius: 8px; }
 .ticket-row:hover { background: var(--hover); }
+.ticket-row.fresh { border-top: 2px solid var(--link); border-radius: 0 0 8px 8px; background: var(--accent-bg); }
 .ticket-row > .ticket-icon { visibility: hidden; }
 .ticket-row:hover > .ticket-icon, .ticket-row > .ticket-icon:focus-visible { visibility: visible; }
 .ticket-main { flex: 1; min-width: 0; display: flex; flex-direction: column; text-align: left; border: 0; background: transparent; padding: 3px 4px; cursor: pointer; }
@@ -65,10 +66,12 @@ body.tickets-folded { padding-right: 36px; }
 .run-row.running .run-icon { color: var(--link); }
 .run-row.done .run-icon { color: var(--green); }
 .run-row.failed .run-icon, .run-row.failed .run-value, .run-row.unreadable .run-icon, .run-row.unreadable .run-value { color: var(--error); }
-.run-row.stalled .run-icon, .run-row.stalled .run-value, .run-row.approve .run-icon, .run-row.approve .run-value { color: var(--orange); }
+.run-row.stalled .run-icon, .run-row.stalled .run-value, .run-row.approve .run-icon, .run-row.approve .run-value,
+.run-row.undone .run-icon, .run-row.undone .run-value { color: var(--orange); }
 .run-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-row.next .run-name { white-space: normal; }
 .run-value { flex-shrink: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.run-after { flex-basis: 100%; margin-left: 19px; color: var(--muted); overflow-wrap: anywhere; }
 .run-row > .ticket-icon { width: 18px; height: 18px; }
 .run-row.run > .ticket-icon:not(:has(+ .ticket-icon)), .run-row.next > .ticket-icon { opacity: .5; }
 .run-row > .ticket-icon:hover, .run-row > .ticket-icon:focus-visible { opacity: 1; }
@@ -80,6 +83,7 @@ body.tickets-folded { padding-right: 36px; }
 .ticket-step .ticket-count { margin-left: 6px; }
 .ticket-count { font-size: 11px; color: var(--faint); }
 .ticket-count.live { display: flex; flex-direction: column; align-items: center; color: var(--link); }
+.ticket-need { color: var(--orange); }
 .ticket-empty { margin: 12px 6px; color: var(--muted); }
 .ticket-failed { margin: 0 8px 8px; font-size: 12px; color: var(--error); }
 @media (max-width: 640px) {

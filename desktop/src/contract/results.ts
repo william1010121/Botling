@@ -242,7 +242,7 @@ export interface Results {
   "boot.commit": Record<string, never>;
   "bot.settings": BotSettingsView;
   /** The entries in effect; after `remove`, what is left. */
-  "tickets.pane": { needsApproval: import("./views").ApprovalAskView | null };
+  "tickets.pane": { needsApproval: import("./views").ApprovalAskView | null; accepted?: true };
   "bot.alwaysAllowed": { entries: string[] };
   "bot.alwaysAllowed.remove": { entries: string[] };
   "skills.view": SkillsView;

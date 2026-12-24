@@ -48,6 +48,7 @@ import { INSPECT_FLAG, inspectReport } from "../core/plugins/inspect-report";
 import { ServerClient as CoreClient } from "../main-v3/server-client";
 import { readLockHolder } from "../core/store/data-dir-lock";
 import { CardPages } from "./card-pages";
+import { reportPageScript } from "./ticket-report-page";
 import { COMPONENT_CSP, PANEL_CSP, tileNavigation, cardPreviewNavigation, panelReportNavigation } from "./card-page";
 import { PAGE_COMPONENT, previewFile } from "../core/preview-url";
 import { attachmentLine, attachmentTarget, cardImageToken, deletedProbeResponse, isGoneProbe } from "../contract/attachment-url";
@@ -441,9 +442,9 @@ if (!shotMode) registerDispatchResources(ipcMain, fromAppFrame, () => {
  */
 const pages = new CardPages(400);
 /** `markdown`: a Markdown file drawn as a report page (markdown-page.ts), served under MARKDOWN_CSP (no scripts at all). */
-function addPage(html: string, panel = false, markdown = false, panelId?: string): string {
+function addPage(html: string, panel = false, markdown = false, panelId?: string, csp?: string): string {
   // A component shot measures every component page: the probe goes first in its head.
-  return `${PAGE_PREFIX}${pages.add(html, panel, markdown, (text) => (shotMode && !panel && !markdown ? withProbe(text) : text), panelId)}`;
+  return `${PAGE_PREFIX}${pages.add(html, panel, markdown, (text) => (shotMode && !panel && !markdown && !csp ? withProbe(text) : text), panelId, csp)}`;
 }
 
 /** Tests: the results main opened (BOTLING_NO_EXTERNAL=1 opens nothing for real). */
@@ -469,7 +470,7 @@ async function droppedFile(botId: string, path: string): Promise<boolean> {
 // The local commands (MAIN_COMMANDS; src/main/commands/): reached only through the origin-checked `botling:post` handler.
 const commands = createMainCommandTable({
   core, note, openedResults, openedReleases, storageDrags, linkDrags, updater, announce, withInstallRequest, restartWithContinuation,
-  browserFor, addPage, markdownStyles: markdownPageStyles, reportTheme: () => reportTheme, appDark,
+  browserFor, addPage, markdownStyles: markdownPageStyles, reportTheme: () => reportTheme, appDark, reportPageScript: reportPageScript(builtinPluginsDir),
 });
 ipcMain.on("botling:post", createPostHandler({
   appContents, note, core, commands, shotMode,
@@ -688,7 +689,7 @@ function serveApp() {
     if (url.host === "page") {
       const page = pages.get(url.pathname.slice(1));
       if (page === undefined) return new Response("Not found", { status: 404 });
-      return new Response(page.html, { headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": page.markdown ? MARKDOWN_CSP : page.panel ? PANEL_CSP : COMPONENT_CSP, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" } });
+      return new Response(page.html, { headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": page.csp ?? (page.markdown ? MARKDOWN_CSP : page.panel ? PANEL_CSP : COMPONENT_CSP), "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" } });
     }
     if (url.host === "image") {
       // Only a picture some component's data named (the core keeps which, by token).

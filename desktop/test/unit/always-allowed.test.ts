@@ -329,10 +329,10 @@ describe("worker processes", () => {
 
 describe("only the user's window may call them", () => {
   it("admin scope, never a plugin's, and no command adds an entry", () => {
-    expect(USER_ONLY_COMMAND_TYPES).toEqual(["bot.alwaysAllowed", "bot.alwaysAllowed.remove"]);
+    expect(USER_ONLY_COMMAND_TYPES).toEqual(["bot.alwaysAllowed", "bot.alwaysAllowed.remove", "tickets.pane"]);
     for (const type of USER_ONLY_COMMAND_TYPES) {
       expect(RENDERER_COMMANDS.has(type)).toBe(true);
-      expect(COMMAND_SCOPES[type]).toBe("admin");
+      expect(COMMAND_SCOPES[type]).toBe(type === "tickets.pane" ? "manage" : "admin");
       expect(CommandTypeEnum.options).not.toContain(type);
       // Declared and granted by name, and it is still refused.
       const row = foreign<Parameters<typeof grantAllows>[0]>({ name: "my.plugin", builtin: false, enabled: true, codeHash: "a".repeat(64), author: "user",
@@ -346,7 +346,7 @@ describe("only the user's window may call them", () => {
     expect(COMMAND_ROUTES["bot.alwaysAllowed.remove"].kind).toBe("legacy");
     expect(READ_COMMANDS.has("bot.alwaysAllowed")).toBe(true);
     expect(READ_COMMANDS.has("bot.alwaysAllowed.remove")).toBe(false);
-    expect(Object.keys(COMMAND_SCOPES).filter((type) => /alwaysAllowed/.test(type))).toEqual([...USER_ONLY_COMMAND_TYPES]);
+    expect(Object.keys(COMMAND_SCOPES).filter((type) => /alwaysAllowed/.test(type))).toEqual(["bot.alwaysAllowed", "bot.alwaysAllowed.remove"]);
     const parse = (cmd: unknown) => parseInbound({ v: PROTOCOL_VERSION, id: "x", cmd }).ok;
     expect(parse({ type: "bot.alwaysAllowed.remove", botId: "main", entry: "Edit" })).toBe(true);
     expect(parse({ type: "bot.alwaysAllowed.remove", botId: "main", entry: "" })).toBe(false);

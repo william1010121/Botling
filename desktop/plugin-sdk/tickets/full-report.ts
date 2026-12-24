@@ -2,11 +2,11 @@
 // `T-xx/versions/<name>/` before a full report replaces report.md, the reports of merged tickets under `T-xx/merged/`,
 // and the ticket the chat pane asked the tab to open.
 import { lstatSync, mkdirSync, readdirSync, statSync, unlinkSync, utimesSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { writeFileAtomic } from "../storage";
 import { readFile } from "./files";
 import { readFull, writeFull, type FullReport } from "./full-file";
-import { change, directory, idSchema, projectRoot, ticketDir, type ReportFolder } from "./store";
+import { change, directory, idSchema, projectRoot, reportDir, ticketDir, type ReportDir } from "./store";
 
 const REPORT_FILES = ["report.md", "report.html"] as const;
 const VERSION_NAME = /^\d{8}-\d{9}(?:-\d+)?$/;
@@ -57,23 +57,18 @@ export function versionsOf(dir: string): { name: string; at: string; full: boole
   });
 }
 
-const same = (path: string, identity: { dev: number; ino: number }, message: string) => () => {
-  const now = lstatSync(path, { throwIfNoEntry: false });
-  if (!now || now.dev !== identity.dev || now.ino !== identity.ino) throw new Error(message);
-};
-
 /**
  * The folder a report other than the attached one is read from: `part:<n>` (the n-th merged ticket, `parts` in chat's
  * order) or `version:<name>`. Null when it is not there.
  */
-export function reportFolder(folder: string, id: string, from: string, parts: readonly string[]): ReportFolder | null {
-  const root = projectRoot(folder), own = ticketDir(root, id, false);
-  if (!own) return null;
+export function reportFolder(folder: string, id: string, from: string, parts: readonly string[]): ReportDir | null {
+  const root = projectRoot(folder);
   const part = /^part:(\d{1,3})$/.exec(from), version = /^version:(.+)$/.exec(from)?.[1];
-  const path = part ? partFolders(root, id, parts)[Number(part[1])]
-    : version && VERSION_NAME.test(version) && isDir(join(own.path, "versions")) ? join(own.path, "versions", version) : null;
-  const stat = path ? lstatSync(path, { throwIfNoEntry: false }) : undefined;
-  return path && stat?.isDirectory() ? { path, check: same(path, stat, "Report directory changed.") } : null;
+  if (part) {
+    const path = partFolders(root, id, parts)[Number(part[1])];
+    return path ? reportDir(root, id, relative(join(root, ".bot", "tickets", idSchema.parse(id)), path).split(sep)) : null;
+  }
+  return version && VERSION_NAME.test(version) ? reportDir(root, id, ["versions", version]) : null;
 }
 
 /** Copies the attached report and its cards to `versions/`, before a full report takes its place. */
