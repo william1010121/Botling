@@ -124,7 +124,7 @@ export function botPrompts(input: PromptInput): BotPrompts {
 
 /**
  * The instructions as 2.0 gives them: `botPrompts`, plus the app's own layer composed in (`desktopPrompts`' arguments say which engine's workers the bot
- * uses, the plugins' slot lines and the orchestration rules). By default the slots hold the whiteboard picture line (slot actions.tags) for every bot but the main bot.
+ * uses, the plugins' slot lines and the orchestration rules). By default the core puts no line of its own in any slot (`CORE_SLOT_ENTRIES` is empty).
  */
 export function desktopPrompts(prompts: BotPrompts, profile: DesktopProfile, engine: Engine = "claude", claudeWorkers = true, slots: readonly SlotEntry[] = CORE_SLOT_ENTRIES, rules: OrchestrationRules = DEFAULT_ORCHESTRATION_RULES, maintainer: MaintainerFacts | null = null): BotPrompts {
   const input = inputs.get(prompts);
