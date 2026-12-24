@@ -380,6 +380,11 @@ describe("what the guards hold", () => {
     const throwing = says("<script>const failed = 1; window.ran = failed; missing()</script>");
     await vi.waitFor(() => expect(throwing.failed()).toBe(1));
     expect((throwing.window as any).ran).toBe(1);
+    // Nor botling.openStep's: of the bootstrap, only `botling` is a name the card sees.
+    const named = says("<script>const openStep = 2; window.ran = openStep + typeof botling.openStep;</script>");
+    await new Promise<void>(resolve => named.window.addEventListener("load", () => resolve()));
+    expect((named.window as any).ran).toBe("2function");
+    expect(named.failed()).toBe(0);
   });
   it("has a promise nobody caught say so too, and a sound page say nothing", async () => {
     const page = says("<p>sound</p>");
