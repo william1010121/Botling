@@ -748,6 +748,8 @@ export class WorkerCore implements WorkerHost {
     const used = last.status === "running" ? this.now() : last.endedAt ?? last.createdAt;
     if (this.now() - used > REPORT_WRITER_KEEP_MS) return null;
     try { this.requirePriorReport(last); } catch { return null; }
+    // Its next run would replace a report not given yet, and a handoff's receipt carries none.
+    if (this.runs.unreadReport(last)) return null;
     const sent = await this.sendToWorker(last.id, instructions, "coordinator");
     if (!sent.ok) {
       this.options.log(`report writer ${last.id} not continued (${sent.reason}): a new one starts`);

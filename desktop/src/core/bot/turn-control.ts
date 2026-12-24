@@ -202,8 +202,9 @@ export class TurnControl {
    */
   get reportGoesFirst(): boolean {
     if (this.reportWentLast || this.paused || this.swapHold || this.switching || this.switchReady) return false;
-    const next = this.queue.find((turn) => turn.open);
-    return !!next && next.origin !== "user";
+    // Yours anywhere in the line, not only first: a report turn would push it one turn further back.
+    const waiting = this.queue.filter((turn) => turn.open);
+    return waiting.length > 0 && waiting.every((turn) => turn.origin !== "user");
   }
 
   // ---- Moved from `Bot` ----

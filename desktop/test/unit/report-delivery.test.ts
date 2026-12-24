@@ -131,6 +131,16 @@ it("reports that wait together go in one delivery, ahead of the app's messages b
   expect(reportsIn(await next(head))).toEqual([`${workers[2]!.id}:1`]);
 });
 
+it("your message waiting behind the app's is not pushed back by a report", async () => {
+  const { b, head, workers, note, done } = await busy(2);
+  await note(1, "a note ahead of you");
+  b.send("my words, behind a note");
+  await done(0);
+  expect(await next(head)).toContain("a note ahead of you");
+  expect(await next(head)).toContain("my words, behind a note");
+  expect(reportsIn(await next(head))).toEqual([`${workers[0]!.id}:1`]);
+});
+
 it("a note its worker's report overtook says the worker has finished", async () => {
   const { head, note, done } = await busy(2);
   await note(1, "from the other worker");
