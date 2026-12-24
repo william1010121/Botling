@@ -2,7 +2,7 @@
 // botling.board: a waiting pin and a waiting card are read and allowed by a paired device, run, and show their data; the
 // computer's approved-commands.json holds them. A changed or cut command, a device without the bot and a second answer
 // allow nothing.
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterAll, describe, expect, it } from "vitest";
@@ -37,6 +37,11 @@ describe("remote v1 allow on a real botlingd", () => {
   it("allows a waiting pin and card from the phone, which then show data; refuses what differs", async () => {
     const data = join(root, "data");
     writeLibrary(data, ["status", "gitlog"]);
+    // A component whose Detail command is too long to show whole.
+    const wide = join(data, "plugins", "ccb-components", "components", "wide");
+    mkdirSync(wide, { recursive: true });
+    writeFileSync(join(wide, "template.html"), "<div></div>");
+    writeFileSync(join(wide, "about.md"), `A wide one.\nCommand: printf '{}'\nDetail command: printf ${"a".repeat(9_000)}`);
     const daemon = new BotlingdProcess(data);
     closers.push(() => daemon.stop("SIGKILL"));
     await daemon.ready();
@@ -112,16 +117,17 @@ describe("remote v1 allow on a real botlingd", () => {
     expect(code(await call("allow.run", { ...ownAt, hash: card.hash, key: "allow-run-0005" }))).toBe("already_answered");
 
     // A command too long to show whole is never allowed from here.
-    const long = await say(`Long: <show name="status" command="printf ${"a".repeat(9_000)}"></show>`);
+    const long = await say(`Long: <show name="wide"></show>`);
     expect(code(await call("allow.read", { botId: MAIN, messageId: long.id, card: 0 }))).toBe("too_large");
     expect(code(await call("allow.run", { botId: MAIN, messageId: long.id, card: 0, hash: "a".repeat(43), key: "allow-run-0006" }))).toBe("too_large");
     expect(approvedFile(data)).not.toContain("aaaaaaaaaa");
 
     // What the link holds to: revoked between the call and the write, an approval is never written.
+    const last = await say(`Last: <show name="status" command="printf late-one"></show>`);
     let asked = 0;
-    const late = await port.ownCommand({ type: "component.approve", botId: MAIN, messageId: long.id, index: 0, command: `printf ${"a".repeat(9_000)}`, folder: shown.folder }, { lifeMs: 5_000, allowed: () => ++asked === 1 });
+    const late = await port.ownCommand({ type: "component.approve", botId: MAIN, messageId: last.id, index: 0, command: "printf late-one", folder: shown.folder }, { lifeMs: 5_000, allowed: () => ++asked === 1 });
     expect(late).toEqual({ ok: false, code: "revoked" });
     expect(asked).toBeGreaterThan(1);
-    expect(approvedFile(data)).not.toContain("aaaaaaaaaa");
+    expect(approvedFile(data)).not.toContain("late-one");
   }, 240_000);
 });

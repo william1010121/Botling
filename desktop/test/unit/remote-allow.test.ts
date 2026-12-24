@@ -146,7 +146,7 @@ describe.each(Object.entries(TARGETS))("remote v1 allow: a waiting %s", (kind, t
     const late = setup();
     const again = await read(late);
     const wait = gate();
-    late.daemon.ownGate = wait.promise;
+    late.daemon.ownGate = wait.wait;
     const asking = late.call("allow.run", { ...target, hash: again.hash, key: KEY });
     await until(() => late.daemon.owns.length > (kind === "pin" ? 1 : 0), { timeout: 2_000, what: "the command on its way" });
     late.devices.revoke(late.device.id);

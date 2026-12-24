@@ -60,6 +60,7 @@ export class Allow {
     const outcome = await this.daemon.ownCommand(found.approve, limits);
     if (!outcome.ok && outcome.code === "revoked") return fail("revoked", "This device is no longer paired with this host.");
     if (!outcome.ok && outcome.code === "unavailable") return fail("unavailable", "The Botling server is not connected; nothing was sent.");
+    if (!caller.allowed(args.botId)) return fail("revoked", "This device is no longer paired with this host.");
     // What the computer has now says whether it was done.
     const after = await this.find(caller, target as RemoteAllowTarget);
     let state: RemoteAllowRun["state"];
