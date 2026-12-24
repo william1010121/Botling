@@ -1,5 +1,5 @@
 // What the floating small report (TicketReport.tsx) walks through: a ticket's merged parts in order, then its own conclusion.
-import type { TicketsView } from "../contract";
+import type { TicketsView } from "../contract/tickets";
 
 export interface TicketStep {
   /** A part's id, or the ticket's own id for the last step. */

@@ -69,6 +69,7 @@ const down = {
   focus: { native: true, messages: [{ botling: "focus" }] },
   jumpTo: { native: true, messages: [{ botling: "jumpTo", botID: botId, messageID: id }] },
   composerQuote: { native: true, messages: [{ botling: "composerQuote", requestID: 1, botID: botId, text: "Quote", focus: true }] },
+  ticketAsk: { native: true, messages: [{ botling: "ticketAsk", botID: botId, ticket: "T-02", words: "Quote" }] },
   // ChatFrame sends focus recovery directly to the iframe.
   recoverFocus: { native: false, messages: [{ botling: "recoverFocus" }] },
 } satisfies Samples<ShellMessage>;

@@ -5,7 +5,10 @@ import type { WebContents } from "electron";
 export function forwardFrameEscape(contents: WebContents): void {
   contents.on("before-input-event", (_event, input) => {
     if (input.type !== "keyDown" || input.key !== "Escape") return;
-    if (!contents.focusedFrame?.url.startsWith("botling-card://")) return;
+    // The report itself is a srcdoc frame inside the report page's frame.
+    let frame = contents.focusedFrame;
+    while (frame && !frame.url.startsWith("botling-card://")) frame = frame.parent;
+    if (!frame) return;
     void contents.executeJavaScript(`window.dispatchEvent(new Event("botling:frame-escape"))`).catch(() => {});
   });
 }

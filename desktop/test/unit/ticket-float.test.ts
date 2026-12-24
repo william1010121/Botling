@@ -221,7 +221,8 @@ describe("the ticket pane", () => {
 
 it("sends Escape on from a report's frame only", () => {
   let listener: (event: unknown, input: { type: string; key: string }) => void = () => {};
-  const contents = { focusedFrame: { url: "botling-card://page/x" }, executeJavaScript: vi.fn(async () => {}),
+  const report = { url: "botling-card://page/x", parent: { url: "app://botling/index.html", parent: null } };
+  const contents = { focusedFrame: { url: "about:srcdoc", parent: report as object | null }, executeJavaScript: vi.fn(async () => {}),
     on: (_name: string, fn: typeof listener) => { listener = fn; } };
   forwardFrameEscape(contents as unknown as Parameters<typeof forwardFrameEscape>[0]);
   listener({}, { type: "keyDown", key: "a" });
@@ -229,7 +230,7 @@ it("sends Escape on from a report's frame only", () => {
   expect(contents.executeJavaScript).not.toHaveBeenCalled();
   listener({}, { type: "keyDown", key: "Escape" });
   expect(contents.executeJavaScript).toHaveBeenCalledWith(`window.dispatchEvent(new Event("${FRAME_ESCAPE}"))`);
-  contents.focusedFrame.url = "app://botling/index.html";
+  contents.focusedFrame = { url: "app://botling/index.html", parent: null };
   listener({}, { type: "keyDown", key: "Escape" });
   expect(contents.executeJavaScript).toHaveBeenCalledTimes(1);
 });
