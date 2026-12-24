@@ -61,9 +61,10 @@ import { inline, markdown, plain } from "./markdown";
 import { typed } from "./typed";
 import { ReadMarks } from "./read-state";
 import { RenderCards, type RenderDoc, type RenderRef } from "./render-card";
+import { ChatCards, type ChatCardsDeps } from "./chat-card";
 import { rowTime } from "./list";
 import type { OfflineCache, Stored } from "./offline";
-import type { RemoteApproval, RemoteGraphic, RemoteHit, RemoteWidgetSummary } from "../../src/remote/wire";
+import type { RemoteApproval, RemoteCardRef, RemoteGraphic, RemoteHit, RemoteWidgetSummary } from "../../src/remote/wire";
 import { approvalNotShown, approvalView, visible } from "./approval";
 import type { PageStore, Prefs, Unconfirmed } from "./store";
 import { applyLook, GEAR, SETTINGS_WORDS, SettingsPage } from "./settings";
@@ -99,8 +100,8 @@ export function isEarlier(item: RemoteWaiting, now: number): boolean {
   return item.replied === true || (item.at !== null && now - Date.parse(item.at) > EARLIER_MS);
 }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
-export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; work?: number; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; approval?: RemoteApproval; closed?: string; approvalCut?: true; lasts?: true; renders?: RenderRef[]; attachments?: Array<{ name: string; kind: string }> }
-export interface RemoteChat { widgets?: RemoteWidgetSummary; botId: string; lines: RemoteLine[]; more: boolean; from?: string; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
+export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; work?: number; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; approval?: RemoteApproval; closed?: string; approvalCut?: true; lasts?: true; renders?: RenderRef[]; cards?: RemoteCardRef[]; attachments?: Array<{ name: string; kind: string }> }
+export interface RemoteChat { widgets?: RemoteWidgetSummary; pinned?: Array<{ name: string; waits?: true }>; botId: string; lines: RemoteLine[]; more: boolean; from?: string; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null }
 /** A bot list or chat as the host answered it: an entry may be only the hash of one the page holds. */
 type Same = { h: string; same?: true };
 interface Receipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: { code: string; message: string } }
@@ -451,6 +452,8 @@ export class RemoteApp {
   private paintQueued = false;
   /** Charts in bot lines (render-card.ts): read when near the chat's visible part, shown in sandboxed frames. */
   private readonly cards: RenderCards;
+  /** Component cards in bot lines (chat-card.ts). */
+  private readonly chatCards: ChatCards;
   /** A finger is on the scroll box: a redraw meanwhile does not pull the chat to its end (iOS stops a drag the page scrolls under). */
   private touching = false;
   /** The open chat's older lines (history.ts); null: none read, or no chat. */
@@ -677,6 +680,16 @@ export class RemoteApp {
     // A chart that grows once loaded (its own height) pushes the chat's end down: a chat that was at its end stays there,
     // as for a new line (not under a finger; iOS has no scroll anchoring to do it).
     this.cards = new RenderCards(() => main, (resize) => this.keepEnd(resize), () => this.look.theme);
+    this.chatCards = new ChatCards(() => main, {
+      call: <T>(hostId: string, op: string, args: unknown) => this.hosts.get(hostId)?.conn.call<T>(op, args) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } }),
+      live: (hostId) => this.hosts.get(hostId)?.state === "live" && !this.kept(),
+      pinned: (hostId, botId) => (this.hostId === hostId && this.chat?.botId === botId ? this.chat.pinned : undefined) ?? [],
+      theme: () => this.look.theme,
+      changed: () => { void this.read(true); },
+      openWidgets: () => this.openWidgets(),
+      onResize: (resize) => this.keepEnd(resize),
+      ...(deps.inflate ? { inflate: deps.inflate } : {}),
+    } satisfies ChatCardsDeps);
     this.look = deps.store.prefs();
     applyLook(this.look, root.ownerDocument);
     // "System": the page follows the phone when it turns dark or light.
@@ -872,7 +885,7 @@ export class RemoteApp {
       applyLook(prefs, this.el.app.ownerDocument);
       if (this.composer) this.fit(this.composer.el);
     });
-    if (old.theme !== prefs.theme) { this.cards.retheme(); this.widgets.retheme(); }
+    if (old.theme !== prefs.theme) { this.cards.retheme(); this.chatCards.retheme(); this.widgets.retheme(); }
     this.render();
   }
 
@@ -3315,7 +3328,7 @@ export class RemoteApp {
       const card = line.choices || line.questions;
       // A question card is always changed in place (its field keeps the focus and an IME composition): only its shape, not
       // its state, asks for a new one.
-      const shape = card ? JSON.stringify(["card", line.choices?.length, line.questions?.map((item) => item.options.length), line.renders?.length, away, over]) : rest;
+      const shape = card ? JSON.stringify(["card", line.choices?.length, line.questions?.map((item) => item.options.length), line.renders?.length, line.cards?.length, away, over]) : rest;
       nodes.push(kept(line.id, `${rest}\u0000${state}${cut}\u0000${text}`, shape, (shown) => this.lineView(line, bot, shown, away, over)));
     }
     // What is on its way and what is under the chat follow its newest line: not drawn while that is not.
@@ -3339,6 +3352,8 @@ export class RemoteApp {
       else list.insertBefore(node, at);
     }
     this.actionRow(all);
+    // A card kept in place follows the chat's pins and the connection.
+    this.chatCards.update();
     // A field kept in place shows the words held for it (a pick empties them), except while composing.
     for (const input of this.composingAnswer ? [] : list.querySelectorAll<HTMLInputElement>("input.other-input")) {
       const value = this.ownWords.get(input.getAttribute("data-key")!)?.[Number(input.getAttribute("data-question"))] ?? "";
@@ -3529,13 +3544,14 @@ export class RemoteApp {
     if (folded) return h("div", { class: `line role-relay folded${streaming}`, "data-line": line.id }, h("div", { class: "bubble" }, folded, line.cut ? h("div", { class: "cut" }, T.cut) : null));
     const hostId = this.hostId ?? "", botId = this.botId ?? "";
     const before = lastBefore(() => this.beforeOf(hostId, botId, line.id));
-    if (line.renders?.length) before();
+    if (line.renders?.length || line.cards?.length) before();
+    const cardOf = (ref: RemoteCardRef) => this.chatCards.el({ hostId, botId, messageId: line.id, before }, ref, shown);
     const read = (id: string) => this.hosts.get(hostId)?.conn.call<RenderDoc>("render.get", { botId, id, ...before() }) ?? Promise.resolve({ ok: false as const, error: { code: "offline", message: "" } });
     const attached = line.attachments?.length
       ? shots(line.attachments.map((attachment, index) => ({ key: `${line.id}/${index}`, name: attachment.name.replace(/^\d{8}-\d{6}-/, ""), thumb: this.pictures.thumbOf(attachment.name) }))) : null;
     // A tool approval shown whole is its card alone (the line's text is what the card shows).
     const card = line.approval;
-    const words = card ? [] : this.cards.lineBody(line, `${hostId}/${botId}`, read, shown, away);
+    const words = card ? [] : this.cards.lineBody(line, `${hostId}/${botId}`, read, shown, away, cardOf);
     if (line.role === "bot") { this.files.decorate(words, hostId, botId, line.id); decorateCode(words); }
     const body: Child[] = card ? [attached] : [attached, ...words, line.cut ? h("div", { class: "cut" }, T.cut) : null];
     const host = this.current;
@@ -3553,7 +3569,7 @@ export class RemoteApp {
     else if (line.elsewhere && !this.sent.has(this.lineKey(line.id))) body.push(h("div", { class: "elsewhere" }, over ? T.earlierAnswer : T.answerElsewhere));
     if (line.choices || line.questions) body.push(this.choiceCard(line, bot, over));
     // The role is a `role-` class: a bare `bot` or `notice` is another part's class (the bot list row, the page notice).
-    const cls = `line role-${line.role}${card ? " has-approval" : ""}${streaming}${line.renders?.length ? " has-renders" : ""}`;
+    const cls = `line role-${line.role}${card ? " has-approval" : ""}${streaming}${line.renders?.length || line.cards?.length ? " has-renders" : ""}`;
     return h("div", { class: cls, "data-line": line.id }, host ? this.replyLog(host, botId, line) : null, h("div", { class: "bubble" }, ...body));
   }
 

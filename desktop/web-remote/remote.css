@@ -689,6 +689,27 @@ summary::-webkit-details-marker { display: none; }
 .widget-note.bad { color: var(--error); }
 .widget-body iframe { display: block; width: 100%; border: 0; background: transparent; color-scheme: dark; }
 :root[data-theme="light"] .widget-body iframe { color-scheme: light; }
+/* A component card in a reply (chat-card.ts): the widget's card, its head with the pin. */
+.chat-card { margin: 6px 0; white-space: normal; }
+.chat-card .widget-head { gap: 4px; }
+.card-head:not(:has(> button)) { padding-right: 14px; }
+.card-pin, .card-more { min-width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.card-pin { padding: 0 8px; }
+.card-pin .icon, .card-more .icon { width: 18px; height: 18px; flex: none; }
+.card-pin > .icon:last-child:not(:first-child) { width: 13px; height: 13px; }
+.card-pin.on { color: var(--ask); }
+.card-pin.on > .icon:first-child { fill: currentColor; }
+.card-pin:disabled, .card-unpin:disabled { opacity: .4; }
+.card-more .icon { stroke-width: 3; }
+.card-menu { padding: 0 8px 6px 14px; font-size: 13px; color: var(--muted); text-align: right; }
+.card-menu[hidden] { display: none; }
+.card-menu p { margin: 0; padding-right: 6px; }
+.card-unpin { min-height: 36px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--error); }
+.card-unpin .icon { width: 16px; height: 16px; }
+.chat-card .widget-note[hidden] { display: none; }
+.chat-card .widget-note { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.chat-card .widget-note .icon { width: 16px; height: 16px; flex: none; }
+.chat-card .render-retry { width: 36px; height: 36px; }
 .widgets-foot { order: 999; margin: 0; color: var(--faint); font-size: 12px; text-align: center; }
 .widgets-cut { order: 998; }
 /* A narrow head: the time gives way to the name. */

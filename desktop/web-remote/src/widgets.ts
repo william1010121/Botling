@@ -59,9 +59,9 @@ const BOTH_LOOKS = /light-dark\(|prefers-color-scheme|color-scheme\s*:\s*(?:only
  * with looks for light and dark also gets the page's color-scheme (`schemeRule`); one with a single look keeps the
  * scheme it is drawn for (the component page's dark, with light text, when it says nothing).
  */
-export function widgetPage(template: string, data: string, theme: ThemeChoice, size: PinSize = "2x2"): string {
+export function widgetPage(template: string, data: string, theme: ThemeChoice, size: PinSize = "2x2", surface: "pinned" | "chat" = "pinned"): string {
   const kept = data.replaceAll("prefers-color-scheme", "\\u0070refers-color-scheme");
-  const page = themedQueries(componentPage(template, kept, {}, size, "pinned", false, false, false, false), theme);
+  const page = themedQueries(componentPage(template, kept, {}, size, surface, false, false, false, false), theme);
   return BOTH_LOOKS.test(template) ? page.replace("<style>", () => `<style>${schemeRule(theme)}</style><style>`) : page;
 }
 
@@ -312,7 +312,8 @@ export class WidgetsPanel {
     card.note.textContent = note;
     card.note.hidden = !note;
     card.note.classList.toggle("bad", note === WIDGET_WORDS.failed);
-    card.body.hidden = !card.frame;
+    // One that waits for the computer's OK with no data yet says so, without an empty frame under it.
+    card.body.hidden = !card.frame || (item.state === "approve" && card.drawn !== null && this.contents.get(card.drawn.data) === "null");
   }
 
   /** ↻ on one widget (`id`), or what opening asks: run again what the computer already allowed. */

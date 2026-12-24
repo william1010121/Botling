@@ -16,13 +16,14 @@
 // the computer; any other failure offers to try again.
 import type { CallResult } from "./client";
 import type { ThemeChoice } from "./store";
+import type { RemoteCardRef } from "../../src/remote/wire";
 import { markdown } from "./markdown";
 import { typed } from "./typed";
 
 export interface RenderRef { id: string; title: string; height: number | null }
 export interface RenderDoc { botId: string; id: string; html: string }
 /** A line as far as its charts go (app.ts's `RemoteLine`). */
-export interface RenderLine { text: string; renders?: RenderRef[]; role?: string; state?: string | null }
+export interface RenderLine { text: string; renders?: RenderRef[]; cards?: RemoteCardRef[]; role?: string; state?: string | null }
 export type ReadRender = (id: string) => Promise<CallResult<RenderDoc>>;
 
 /** The tallest a chart frame grows (as the desktop card, contract/html-render.ts `HTML_MAX_HEIGHT`). */
@@ -94,30 +95,45 @@ export function themedChart(html: string, theme: ThemeChoice = "system"): string
 /** The marker line the desktop places a chart at (Web/src/html-render-placement.ts). */
 const MARKER = /^<render[ \t]+id[ \t]*=[ \t]*(?:"([^"\r\n]*)"|'([^'\r\n]*)')[ \t]*\/>[ \t]*$/;
 
-/** The line's text cut at its charts' marker lines (a marker for a chart the line does not name stays as text). */
-export function placeRenders(line: RenderLine): Array<{ text: string } | { ref: RenderRef }> {
+/**
+ * The line's text cut at its charts' marker lines (a marker for a chart the line does not name stays as text) and at its
+ * component cards' places, as the computer places them: a card at the end, or with no place, follows the text.
+ */
+export function placeRenders(line: RenderLine): Array<{ text: string } | { ref: RenderRef } | { card: RemoteCardRef }> {
   const refs = line.renders ?? [];
   const byId = new Map(refs.map((ref) => [ref.id, ref]));
   const placed = new Set<string>();
-  const parts: Array<{ text: string } | { ref: RenderRef }> = [];
-  let text: string[] = [];
+  const parts: Array<{ text: string } | { ref: RenderRef } | { card: RemoteCardRef }> = [];
   let fence = false;
-  const flush = () => {
-    const joined = text.join("\n").replace(/^\n+|\n+$/g, "");
-    if (joined) parts.push({ text: joined });
-    text = [];
+  const words = (piece: string) => {
+    let text: string[] = [];
+    const flush = () => {
+      const joined = text.join("\n").replace(/^\n+|\n+$/g, "");
+      if (joined) parts.push({ text: joined });
+      text = [];
+    };
+    for (const row of piece.split("\n")) {
+      if (/^\s*```/.test(row)) fence = !fence;
+      const match = fence ? null : MARKER.exec(row.replace(/\r$/, ""));
+      const ref = match ? byId.get(match[1] ?? match[2] ?? "") : undefined;
+      if (ref && !placed.has(ref.id)) {
+        flush();
+        parts.push({ ref });
+        placed.add(ref.id);
+      } else text.push(row);
+    }
+    flush();
   };
-  for (const row of line.text.split("\n")) {
-    if (/^\s*```/.test(row)) fence = !fence;
-    const match = fence ? null : MARKER.exec(row.replace(/\r$/, ""));
-    const ref = match ? byId.get(match[1] ?? match[2] ?? "") : undefined;
-    if (ref && !placed.has(ref.id)) {
-      flush();
-      parts.push({ ref });
-      placed.add(ref.id);
-    } else text.push(row);
+  const cards = line.cards ?? [];
+  const inline = cards.filter((card) => card.at !== null && card.at < line.text.length).sort((a, b) => a.at! - b.at! || a.index - b.index);
+  let from = 0;
+  for (const card of inline) {
+    words(line.text.slice(from, card.at!));
+    parts.push({ card });
+    from = card.at!;
   }
-  flush();
+  words(line.text.slice(from));
+  for (const card of cards) if (!inline.includes(card)) parts.push({ card });
   return [...refs.filter((ref) => !placed.has(ref.id)).map((ref) => ({ ref })), ...parts];
 }
 
@@ -177,14 +193,16 @@ export class RenderCards {
   }
 
   /** The line's text and charts, in place; just the text (one `.text`) for a line without charts. */
-  lineBody(line: RenderLine, chatKey: string, read: ReadRender, shown: ReadonlySet<string> = new Set(), away = false): HTMLElement[] {
+  lineBody(line: RenderLine, chatKey: string, read: ReadRender, shown: ReadonlySet<string> = new Set(), away = false,
+    cardOf?: (ref: RemoteCardRef) => HTMLElement): HTMLElement[] {
     // A bot's words are Markdown. The user's own, the app's notices and relay notes (as on the desktop) stay as written.
     const words = (text: string) => textEl(text, line.role === "bot", line.state === "streaming");
-    if (!line.renders?.length) return [words(line.text)];
+    if (!line.renders?.length && !line.cards?.length) return [words(line.text)];
     const parts = placeRenders(line);
     return parts.map((part, index) => {
       // Only the last part of a line can still be half written.
       if ("text" in part) return index === parts.length - 1 ? words(part.text) : textEl(part.text, line.role === "bot", false);
+      if ("card" in part) return cardOf ? cardOf(part.card) : textEl(part.card.name, false, false);
       // A kept chat with no connection: a place holder (chart documents are never kept), not a card that would wait.
       if (away && !this.kept.has(`${chatKey}/${part.ref.id}`)) {
         const place = document.createElement("div");

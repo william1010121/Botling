@@ -3,6 +3,7 @@
 import type { ChoiceView, MessageView, UploadRef } from "../contract";
 import type { RemoteAction } from "./action";
 import { approvalCard, approvalOpen } from "./approval";
+import { remoteCards } from "./chat-cards";
 import type { CallResult } from "./gateway";
 import { remoteRenders } from "./render";
 import { MAX_LINE_CHARS, type RemoteChoice, type RemoteError, type RemoteLine, type RemoteQuestion } from "./wire";
@@ -131,6 +132,8 @@ export function remoteLine(message: MessageView): RemoteLine {
   if (message.attachments?.length) line.attachments = message.attachments.slice(0, 8).map((file) => ({ name: file.name.slice(0, 200), kind: file.kind }));
   const renders = remoteRenders(message);
   if (renders) line.renders = renders;
+  const cards = remoteCards(message, line.text.length);
+  if (cards) line.cards = cards;
   const tools = message.steps?.filter((step) => step.kind !== "text").length;
   if (tools) line.work = tools;
   return line;

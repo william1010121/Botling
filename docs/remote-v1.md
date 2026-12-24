@@ -58,6 +58,9 @@ The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the g
 | `widgets.read` | the components one bot has pinned (≤ 20): id, name, chip, state, the computer's own time text, and a hash of the template and of the data | a bot in scope; never a command, folder, detail or error; see "Pinned widgets" |
 | `widgets.part` | one template or data of a listed pin, gzipped, in pieces ≤ 96 KiB (≤ 1 MiB before gzip) | by bot, pin id and hash, never a component name or path; changed content is `changed` |
 | `widgets.refresh` | run again what the computer already allowed: one pin (its ↻), or the bot's "when shown" pins | no command in the request; 30 s per pin, one at a time per device, nothing queued |
+| `card.read` | one component card a line shows: its name, state, sizes, the hashes of its template and data, and whether and how it can be pinned | by bot, line and place (and `before` for an older line), never a component name; never a command, folder, detail, error or picture; see "Component cards" |
+| `card.part` | the template or data of that card, gzipped, in pieces ≤ 96 KiB (≤ 1 MiB before gzip) | by the same and a hash; changed content is `changed` |
+| `card.pin` | pin that card's component to its bot, or take the pin off: `{botId, messageId, card, on, key}` | the computer's own `pin` / `unpin` of botling.board; no component, pin id or command in the request; runs nothing the computer has not allowed; see "Component cards" |
 | `chat.send` | send text (≤ 8000 chars) | journaled by `(device, key)` |
 | `chat.choose` | pick one ordinary choice | not approvals, not action choices; once per line |
 | `chat.answer` | answer a single-choice question group (`picks`: an option's index or `{other}`, the user's own words ≤ 1000 chars, per question), or an ordinary choice in words (`text` ≤ 8000 chars, recorded as that question's answer) | exactly one of `picks`/`text`; never an approval or an action choice; multi-select → "answer elsewhere"; once per line, the same lock as `chat.choose` |
@@ -72,7 +75,8 @@ The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the g
 
 Anything else (`turn.start`, `component.approve`, `shell.*`, `shell.done`, install, raw `settings.set`/`bot.configure`, plugin
 calls, raw RPC, any other file) is refused before parsing. Component, plugin, install and remove cards are answered only on
-the computer; a pin's command is allowed, changed or added only there too.
+the computer. A device can pin and unpin a component card a chat shows (`card.pin`), but a pin's command is allowed and
+changed only on the computer, and no command comes from a device.
 
 ### Tool approvals from the phone
 
@@ -253,6 +257,10 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
 - **Pinned widgets can be read and re-run.** Whoever holds an unlocked paired phone, or controls the relay, can read
   the templates and data of the widgets pinned on bots in that device's scope, and can make the computer run again a
   pin's command that was already allowed there (at most once in 30 s per pin), never another command.
+- **Component cards can be read and pinned.** Whoever holds an unlocked paired phone, or controls the relay, can read
+  the templates and data of the cards shown in the chats in that device's scope, and can pin or unpin components on
+  those bots. A new pin of a command already allowed on the computer runs as any pin of it does; one not yet allowed
+  waits there.
 - **The relay sees everything in clear.** TLS (`wss://`) ends at the relay (or at its TLS proxy), and there is no
   end-to-end layer in v1, so whoever runs the relay or the proxy, or can read its memory, sees: the room key a host
   opens its room with (which is the room's credential), every device's **raw access token** at `join` (the relay
@@ -881,6 +889,29 @@ place of the chat and composer, and back. Version 1 is look and refresh: buttons
   and nothing is queued. A pin whose component is gone shows one line; a bot with only such pins shows no button.
 - Needs the new agent and the page the relay serves; the relay's code and botlingd are unchanged.
 
+## Component cards
+
+A component card a reply shows (`<show>`) is drawn on the phone in its place in the text.
+
+- **Agent** (`desktop/src/remote/chat-cards.ts`): a line names its cards (`cards`: place, name, position in the text, a
+  revision of data and state). `card.read` and `card.part` copy out the template, data and sizes of one of them, found in
+  that line by the agent. A card shown with no data and no command, and `choices` (the line's buttons), are not listed.
+- **Page** (`web-remote/src/chat-card.ts`): the card stands where the computer puts it, drawn as a pinned widget is (the
+  same frame and messages; buttons inside do nothing), read only when it comes within 600 px of the visible part, one at
+  a time per computer. A card that cannot be drawn keeps its name and says why: the component is gone, too large, only
+  for the computer (web preview and report cards), its command not allowed or not run yet. Pictures a card holds are not
+  sent; it says so.
+- **Pin:** the computer's own pin, through botling.board. A card with a command is pinned from its line. A card that is a
+  snapshot (data, no command) has no pin of its own on the computer either: when the computer's pin picker offers the
+  component, the button says it pins the **live** version, which updates itself and may differ from the snapshot; it is
+  pinned by name, as the picker does. A component without a command gets no pin button, and its ⋯ says why. A component
+  already pinned on the bot shows as pinned (a tap opens the widgets; ⋯ unpins) and is not pinned twice. Pins refresh
+  when shown.
+- **Commands:** none is sent by the phone or to it. A pin whose command is not allowed yet is made; card and widget say
+  it waits for the computer.
+- **Charts** (`html_render`) cannot be pinned, on the phone or on the computer.
+- Needs the new agent and the page the relay serves; botlingd, botling.board and the Mac app are unchanged.
+
 ## Tests
 
 | file | covers |
@@ -906,6 +937,9 @@ place of the chat and composer, and back. Version 1 is look and refresh: buttons
 | `desktop/test/unit/remote-widgets.test.ts` | `widgets.*`: scope and revocation (also during an await), a pin not in the list, no command, folder, detail or error leaves the agent, hashes and pieces, size caps, refresh limits, nothing sent while offline |
 | `desktop/test/unit/remote-web-widgets.test.ts` | the page (jsdom): the button, an older agent, the frame and its messages, refresh and its notes, offline |
 | `desktop/test/unit/remote-widgets-daemon.test.ts` | a real botlingd: a pin read, its command unapproved and then allowed on the computer, run again from a device |
+| `desktop/test/unit/remote-cards.test.ts` | `card.*`: only what a card is drawn from leaves, each state, scope and revocation (also during an await), no component or command from the device, the pin it asks of the plugin, one pin per component, a key once, not done / unconfirmed / offline |
+| `desktop/test/unit/remote-web-cards.test.ts` | the page (jsdom): a card in its place and in the frame, pin and unpin, waiting, the reasons, offline |
+| `desktop/test/unit/remote-cards-daemon.test.ts` | a real botlingd: a reply's `<show>` cards read, pinned to the widgets and unpinned; a device without the bot refused |
 | `desktop/test/unit/remote-worklog.test.ts` | `work.read`: no input or output, own workers only, scope and revocation (also during the read), paging, one frame, running and older lines |
 | `desktop/test/unit/chat-search.test.ts` | `chat.search` in the Core: newest first, the limit, markers, excerpts, the loop given back, superseded |
 | `desktop/test/unit/remote-older.test.ts` | `chat.older`: scope, revoked or out of scope during the read, every line once back to the start, divider pages, one frame, read only, `from`, an older line's chart |
@@ -914,5 +948,5 @@ place of the chat and composer, and back. Version 1 is look and refresh: buttons
 
 ## Not in v1 / next
 
-E2E encryption between page and host; multi-select answers; push notifications; approving components, plugins or installs from the phone; buttons inside widgets, pinning or unpinning from the phone, widgets kept offline; other files from the phone, or reading host files a bot did not link; the page in the desktop app's
+E2E encryption between page and host; multi-select answers; push notifications; approving components, plugins or installs from the phone; buttons inside widgets and cards, pinning from the widget list or choosing a pin's size or interval on the phone, pinning charts, widgets or cards kept offline; other files from the phone, or reading host files a bot did not link; the page in the desktop app's
 settings; deployment guide. Each needs its own review. Deployment needs a security review first.

@@ -27,7 +27,7 @@ export type CallResult<T = unknown> = { ok: true; result: T } | { ok: false; err
 
 const ACTIONS = new Set(["chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "bot.configure", "bot.pin", "bot.idle", "bot.graphic",
   // Asks the computer to run something: never held for later, never asked twice.
-  "widgets.refresh"]);
+  "widgets.refresh", "card.pin"]);
 const BACKOFF_MS = [500, 1_000, 2_000, 5_000, 10_000];
 const CALL_TIMEOUT_MS = 30_000;
 // deniedMs: refusals count as a revocation only once they have gone on this long (a relay restart refuses for a moment).

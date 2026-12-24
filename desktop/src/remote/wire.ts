@@ -35,6 +35,8 @@ export const MAX_WIDGET_CHUNK = 96 * 1024;
 const Id = z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/);
 /** A device's idempotency key for one action (one per tap, kept while it waits for a receipt). */
 const Key = z.string().min(8).max(80).regex(/^[A-Za-z0-9_-]+$/);
+/** A card's place among its line's (the core draws at most 20). */
+const CardIndex = z.number().int().min(0).max(19);
 
 /**
  * What this agent adds beyond v1's first version, told to the page in `ready` (`features`): 1 = `watch` and `live`
@@ -82,7 +84,7 @@ const RenderId = z.string().regex(HTML_RENDER_ID);
 
 export const REMOTE_OPS = [
   "host.info", "bots.list", "chat.read", "chat.older", "chat.search", "chat.markRead", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
-  "upload.begin", "upload.chunk", "file.read", "work.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "bot.graphic", "widgets.read", "widgets.part", "widgets.refresh",
+  "upload.begin", "upload.chunk", "file.read", "work.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "bot.graphic", "widgets.read", "widgets.part", "widgets.refresh", "card.read", "card.part", "card.pin",
 ] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
@@ -178,6 +180,14 @@ export const OpArgs = {
   "widgets.part": z.strictObject({ botId: Id, id: Id, part: z.enum(["template", "data"]), hash: z.string().regex(/^[A-Za-z0-9_-]{16}$/), offset: z.number().int().min(0).max(2 * MAX_WIDGET_BYTES) }),
   /** `id`: that pin's ↻; none: what being shown does. Never a command: only what the computer already allowed runs. */
   "widgets.refresh": z.strictObject({ botId: Id, id: Id.optional() }),
+  /**
+   * The component cards of a line (chat-cards.ts), named by bot, line and place alone (`before`: an older line, as
+   * `render.get`). Only a line with `cards` is asked about: an older agent names none.
+   */
+  "card.read": z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional() }),
+  "card.part": z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), part: z.enum(["template", "data"]), hash: z.string().regex(/^[A-Za-z0-9_-]{16}$/), offset: z.number().int().min(0).max(2 * MAX_WIDGET_BYTES) }),
+  /** Pins or unpins the card's component on its bot. Never a command, component or path from the device. */
+  "card.pin": z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), on: z.boolean(), key: Key }),
 } satisfies Record<RemoteOp, z.ZodType>;
 
 /** Device → host. */
@@ -344,7 +354,31 @@ export interface RemoteLine {
   attachments?: Array<{ name: string; kind: "image" | "video" | "file" }>;
   /** Charts the bot drew for this line (html_render): placed at their `<render id="…"/>` line in `text`, else above it. */
   renders?: RemoteRenderRef[];
+  /** Component cards the line shows (`<show>`), placed at `at` in `text` (null: after it); read with `card.read`. */
+  cards?: RemoteCardRef[];
 }
+/** `rev`: changes when the card's data or state does, so the page reads it again. */
+export interface RemoteCardRef { index: number; name: string; at: number | null; rev: string }
+/**
+ * `card.read`'s answer: what a card is drawn from, never its command, folder, detail or error. `state`: `ok` drawn;
+ * `running` / `failed` / `approve` (its command waits for permission on the computer) / `empty` (its command has not run)
+ * are of a card with a command; `gone` no such component; `large` over the cap; `computer` drawn only there.
+ */
+export interface RemoteCard {
+  name: string;
+  state: "ok" | "running" | "failed" | "approve" | "empty" | "gone" | "large" | "computer";
+  /** Hashes of its template and data (`card.part`); absent when there is nothing to draw. */
+  template?: string; data?: string;
+  sizes?: string[];
+  /** It names pictures of the computer's, which a device does not get. */
+  pictures?: true;
+  /**
+   * What a pin would be, by the computer's rules: `card` this card's own command; `live` the component's own command (the
+   * card is a snapshot); `none` no command, so there is nothing to pin; `off` the computer's Board is not there.
+   */
+  pin: "card" | "live" | "none" | "off";
+}
+export interface RemoteCardPin { state: "pinned" | "unpinned" | "not_done" | "unconfirmed" }
 /** A chart a line names: its id (for `render.get`), title and the height the bot asked for (CSS px), if it did. */
 export interface RemoteRenderRef { id: string; title: string; height: number | null }
 /** `upload.begin` / `upload.chunk`'s answer: bytes the host has from the start; `done`: whole, checked and kept. */
@@ -360,7 +394,9 @@ export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean;
   /** The turn under way (started, not just queued): its id, its reply line, its last few steps. */
   running: { turnId: string; replyId: string; steps: string[]; /** When its reply line began (ISO-8601), if it has one yet. */ since?: string } | null;
   /** It has pinned widgets that can be drawn (the header button). Absent: none. */
-  widgets?: RemoteWidgetSummary }
+  widgets?: RemoteWidgetSummary;
+  /** The components pinned on this bot, by name (`waits`: its command waits for permission on the computer). Absent: none. */
+  pinned?: Array<{ name: string; waits?: true }> }
 /** `chat.older`'s answer: lines before `before`, oldest first. `more`: still older ones wait; else this reaches the start. */
 /** One step, as the computer lists it: never what went into the tool or came out of it. */
 export interface RemoteStep {

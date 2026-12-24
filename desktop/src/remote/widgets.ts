@@ -30,8 +30,11 @@ const KEPT = 8;
 const NAME_CHARS = 80;
 const CHIP_CHARS = 40;
 
-/** The only two things a device's refresh asks of the plugin. */
-export type PinAction = { type: "pinCommand"; id: string; force: true } | { type: "pinShown"; ids: string[] };
+/** What a device asks of the plugin: a refresh, or a card's pin or unpin (chat-cards.ts). Never with a command. */
+export type PinAction =
+  | { type: "pinCommand"; id: string; force: true } | { type: "pinShown"; ids: string[] }
+  | { type: "pin"; id: string; messageID?: string; index?: number; name?: string; refresh: "shown"; minutes: number }
+  | { type: "unpin"; id: string };
 /** `unavailable`: never sent. `refused`: botlingd did not apply it. `unconfirmed`: sent, no answer: it may have run. */
 export type PinOutcome = { ok: true; result: unknown } | { ok: false; code: "unavailable" | "revoked" | "refused" | "unconfirmed" };
 
@@ -61,9 +64,9 @@ interface Pin {
   shown: boolean;
 }
 
-const record = (value: unknown): Record<string, unknown> | null => (value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null);
-const field = (from: Record<string, unknown>, key: string): unknown => (Object.hasOwn(from, key) ? from[key] : undefined);
-const clean = (text: string, most: number): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, most);
+export const record = (value: unknown): Record<string, unknown> | null => (value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null);
+export const field = (from: Record<string, unknown>, key: string): unknown => (Object.hasOwn(from, key) ? from[key] : undefined);
+export const clean = (text: string, most: number): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, most);
 
 /** The pins in the plugin's data, in its order; anything of another shape is left out. */
 export function readPins(board: unknown): Pin[] {
@@ -99,8 +102,8 @@ export function readPins(board: unknown): Pin[] {
   return out;
 }
 
-const hashOf = (content: string): string => createHash("sha256").update(content).digest("base64url").slice(0, 16);
-const fits = (content: string): boolean => Buffer.byteLength(content) <= MAX_WIDGET_BYTES;
+export const hashOf = (content: string): string => createHash("sha256").update(content).digest("base64url").slice(0, 16);
+export const fits = (content: string): boolean => Buffer.byteLength(content) <= MAX_WIDGET_BYTES;
 
 export interface WidgetCaller {
   deviceId: string;
@@ -153,9 +156,14 @@ export class Widgets {
     if (content === null) return fail("not_found", "That widget is not on this bot any more.");
     if (!fits(content)) return fail("too_large", "This widget is too large to send; open it on the computer.");
     if (hashOf(content) !== args.hash) return fail("changed", "The widget changed; read it again.");
-    const whole = this.gzipped(args.hash, content);
-    if (args.offset >= whole.length) return fail("bad_request", "Past the end.");
-    const result: RemoteWidgetPart = { hash: args.hash, offset: args.offset, total: whole.length, data: whole.subarray(args.offset, args.offset + MAX_WIDGET_CHUNK).toString("base64") };
+    return this.piece(args.hash, content, args.offset);
+  }
+
+  /** One gzipped piece of a template or data whose hash the caller has checked. */
+  piece(hash: string, content: string, offset: number): CallResult {
+    const whole = this.gzipped(hash, content);
+    if (offset >= whole.length) return fail("bad_request", "Past the end.");
+    const result: RemoteWidgetPart = { hash, offset, total: whole.length, data: whole.subarray(offset, offset + MAX_WIDGET_CHUNK).toString("base64") };
     return { ok: true, result };
   }
 
