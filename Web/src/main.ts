@@ -6,6 +6,7 @@ import { buildNear, detailReply, keepFrames, releaseFrames } from "./components"
 import { parkCards, restoreCards } from "./card-park";
 import { startTaskTicks, taskOutput } from "./tasks";
 import { Composer, sendFile } from "./composer";
+import { showExcerpt } from "./excerpt";
 import { extensions, jumpTo, messageElement, refreshRetryNote, replyTools, refreshThinkNote, typingElement, updateTypingElement } from "./messages";
 import { fillSubagentBar, subagentLiveElement, subagentMessageElement } from "./subagent";
 import { showMainSpeed } from "./subagent-speed";
@@ -224,6 +225,7 @@ class Chat {
     }
     // The chat style (the board's look is CSS under body.chat-board; its byline and turn classes are drawn below).
     this.board = applyChatStyle(document.body, state.chatStyle);
+    document.body.classList.toggle("excerpt", !!state.excerpt);
     const subagentID = state.subagent?.id ?? null;
     const switched = state.botID !== this.botID || subagentID !== this.subagentID;
     let animateArrivals = !switched && !redrawing;
@@ -461,6 +463,7 @@ class Chat {
     this.plugins.chatState(state);
     this.composer.update(state);
     this.ticketPanel.update(state, this.list);
+    if (state.excerpt) showExcerpt(this.list, this.scroller);
     // Live activity belongs at the latest end, not after an older window.
     for (const row of this.typing.values()) row.style.display = this.historyLatest.hidden ? "" : "none";
     if (this.workerWaiting) this.workerWaiting.style.display = this.historyLatest.hidden ? "" : "none";
@@ -481,6 +484,7 @@ class Chat {
         this.readingAnchor = { element: kept, top: place!.top };
       }
     }
+    if (state.excerpt) this.stuck = false;
     if (this.stuck) this.scrollToBottom();
     // The component frames now in view (or near it) are built; the rest once scrolled to.
     buildNear();

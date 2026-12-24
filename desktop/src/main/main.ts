@@ -1,5 +1,5 @@
 import { htmlDataTarget, isPassingError } from "../contract/html-render";
-import { forwardFrameEscape } from "./frame-escape";
+import { forwardFrameEscape, forwardReportHeight } from "./frame-escape";
 import { chatVisualDir, createChatDiagramRenderer, registerChatDiagramIpc } from "./chat-diagram";
 import { isInlineVisualUrl } from "../editor-host-wire";
 // Electron main: thin. It owns windows, sessions and protocols, checks every IPC message (who sent

@@ -8,3 +8,12 @@
 @import "./chat/07-notes-board.css";
 @import "./chat/08-inline-cards.css";
 @import "./chat/09-tickets.css";
+
+/* A few lines to read inside the floating report (excerpt.ts). */
+body.excerpt #top-area, body.excerpt #pin-area, body.excerpt #composer-slot, body.excerpt .message-actions, body.excerpt .history-latest { display: none !important; }
+body.excerpt #messages { min-height: 0; justify-content: flex-start; padding-top: 8px; }
+body.excerpt .row.user { opacity: .65; }
+body.excerpt .row.user .bubble { max-height: 3.4em; overflow: hidden; font-size: .92em; }
+body.excerpt .user-fold > .fold { display: none; }
+body.excerpt .excerpt-jump { flex: none; align-self: flex-start; margin-left: 4px; padding: 2px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
+body.excerpt .excerpt-jump:hover, body.excerpt .excerpt-jump:focus-visible { background: var(--chip); color: var(--text); }

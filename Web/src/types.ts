@@ -370,6 +370,8 @@ export interface RunningRowView {
 export interface RunningMatterView { matter: string; title: string; rows: RunningRowView[] }
 
 export interface ChatState {
+  /** A few lines shown to read (the floating report's replies): no input box, each reply with a way to it in the chat. */
+  excerpt?: boolean;
   ticketMode?: boolean;
   tickets?: { items: TicketItemView[]; target: string | null; picked: boolean; running?: RunningMatterView[] };
   graphicMode?: boolean;
@@ -506,6 +508,8 @@ export type Action =
   | { type: "openURL"; url: string; label: string }
   | { type: "openReport"; url: string; label: string }
   | { type: "openTicketStep"; ticket: string; step: string }
+  | { type: "excerptJump"; messageID: string }
+  | { type: "excerptHeight"; height: number }
   | { type: "openExternal"; url: string; shown?: string }
   | { type: "revealFile"; url: string; shown?: string }
   /** A local file's link, chip or picture dragged out of the chat: the app starts an OS file drag of it. */
