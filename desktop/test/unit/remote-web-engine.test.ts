@@ -2,10 +2,11 @@
 // The Remote v1 page's engine pick (web-remote/src/engine-pick.ts): there only for a bot with two engines and an agent
 // that says `answerWith`; a pick changes the computer's and every message carries the engine shown when it was written,
 // also one written offline and one sent again. Scripted host; no network, no window.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { RemoteApp } from "../../web-remote/src/app";
 import type { Nav } from "../../web-remote/src/back";
-import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
+import { HostConnection, type CallResult, type HostConnectionOptions, type Pairing } from "../../web-remote/src/client";
+import { OfflineCache, type Backend, type Plan } from "../../web-remote/src/offline";
 import { MemoryKeyValue, PageStore } from "../../web-remote/src/store";
 import type { RemoteChat } from "../../src/remote/wire";
 
@@ -14,7 +15,18 @@ const bot = { id: "B1", name: "alpha", role: "bot", avatar: "", parent: null, ph
 type Answer = NonNullable<RemoteChat["answer"]>;
 
 const apps: RemoteApp[] = [];
-function mount(options: { able?: boolean; answer?: Answer | null } = {}) {
+/** The kept copies' storage (offline.ts), shared by a page and the one opened after it. */
+class Memory implements Backend {
+  readonly records = new Map<string, { meta: unknown; data?: string }>();
+  async transact(plan: (metas: Map<string, unknown>) => Plan) {
+    const change = plan(new Map([...this.records].map(([key, record]) => [key, structuredClone(record.meta)])));
+    for (const key of change.remove ?? []) this.records.delete(key);
+    for (const item of change.put ?? []) this.records.set(item.key, { meta: item.meta, data: item.data ?? this.records.get(item.key)?.data });
+  }
+  async data(keys: string[]) { return new Map(keys.map((key) => [key, this.records.get(key)?.data])); }
+}
+
+function mount(options: { able?: boolean; answer?: Answer | null; kept?: Memory; away?: boolean } = {}) {
   const root = document.createElement("div");
   document.body.append(root);
   const store = new PageStore(new MemoryKeyValue());
@@ -27,18 +39,21 @@ function mount(options: { able?: boolean; answer?: Answer | null } = {}) {
     picks: [] as unknown[], sent: [] as Array<Record<string, unknown>>,
     refuse: null as null | string,
   };
+  if (options.away) host.online = false;
+  const offline = options.kept ? new OfflineCache(options.kept, { delayMs: 60_000 }) : undefined;
   let wire!: HostConnectionOptions;
   const app = new RemoteApp(root, {
-    store, nav, url: "ws://relay.test/ws", pair: async () => pairing, takeFragment: () => "", listGapMs: 0, readGapMs: 0, viewport: null, visible: () => true, frame: (run) => run(), version: "v-test",
+    store, nav, ...(offline ? { offline } : {}), url: "ws://relay.test/ws", pair: async () => pairing, takeFragment: () => "", listGapMs: 0, readGapMs: 0, viewport: null, visible: () => true, frame: (run) => run(), version: "v-test",
     connect: (_pairing, connOptions: HostConnectionOptions) => {
       wire = connOptions;
       return {
         features: 1,
         reads: true,
         get answerWith() { return host.online && host.able; },
-        start() { connOptions.onState?.("live"); connOptions.onChanged?.(null); },
+        start() { if (!host.online) { connOptions.onState?.("offline"); return; } connOptions.onState?.("live"); connOptions.onChanged?.(null); },
         stop() {}, resume() {},
         call(op: string, args: Record<string, unknown>): Promise<CallResult> {
+          if (!host.online) return Promise.resolve({ ok: false, error: { code: "offline", message: "" } });
           if (op === "bots.list") return Promise.resolve({ ok: true, result: { bots: [bot], waiting: [] } });
           if (op === "chat.read") return Promise.resolve({ ok: true, result: { botId: "B1", more: false, running: null, lines: [], ...(host.answer ? { answer: { ...host.answer } } : {}) } });
           if (op === "chat.send") {
@@ -59,7 +74,7 @@ function mount(options: { able?: boolean; answer?: Answer | null } = {}) {
   apps.push(app);
   const el = <T extends Element = HTMLElement>(query: string) => root.querySelector<T & HTMLElement>(query)!;
   return {
-    root, host, app, el, store,
+    root, host, app, el, store, offline,
     button: () => el<HTMLButtonElement>(".pick-btn"),
     rows: () => [...root.querySelectorAll<HTMLButtonElement>(".pick-row")],
     shown: () => el(".pick-btn svg")?.getAttribute("data-engine"),
@@ -137,6 +152,61 @@ describe("remote v1 page: choosing the engine", () => {
     expect(world.host.sent[0]).toMatchObject({ text: "later", to: "claude" });
   });
 
+  it("opened with no network, shows the kept chat's engine and writes messages for it; a copy from before has none", async () => {
+    const kept = new Memory();
+    const first = await open({ kept, answer: { engines: ["claude", "codex"], to: "codex" } });
+    await first.offline!.flush();
+    first.app.pause();
+    document.body.replaceChildren();
+
+    const world = mount({ kept, away: true });
+    await until(() => world.el(".bot"), "the kept list");
+    world.app.openChat("B1");
+    await until(() => world.shown() === "codex", "the kept engine");
+    expect(world.button().disabled).toBe(true);
+    world.write("later");
+    await until(() => world.el(".out-state"), "waiting");
+    world.state("live");
+    await until(() => world.host.sent.length === 1, "sent");
+    expect(world.host.sent[0]).toMatchObject({ text: "later", to: "codex" });
+    world.app.pause();
+    document.body.replaceChildren();
+
+    // As an older page stored it, or damaged: the chat is still shown, without a pick.
+    for (const answer of [undefined, { engines: ["claude"], to: "codex" }, { engines: "codex", to: "codex" }, { engines: ["gpt"], to: "gpt" }]) {
+      for (const record of kept.records.values()) {
+        const data = record.data ? JSON.parse(record.data) as Record<string, unknown> : null;
+        if (data?.lines) record.data = JSON.stringify({ ...data, answer });
+      }
+      const chats = (await new OfflineCache(kept).load([pairing])).get("H1")!.chats;
+      expect(chats.map((item) => item.botId)).toEqual(["B1"]);
+      expect(chats[0]!.chat, JSON.stringify(answer)).not.toHaveProperty("answer");
+    }
+  });
+
+  it("takes no engine from an agent whose ready does not say it can", () => {
+    const sockets: Array<Record<string, (event: { data: string }) => void>> = [];
+    vi.stubGlobal("WebSocket", class {
+      static readonly OPEN = 1;
+      readyState = 1;
+      private readonly listeners: Record<string, (event: { data: string }) => void> = {};
+      constructor() { sockets.push(this.listeners); }
+      addEventListener(type: string, run: (event: { data: string }) => void) { this.listeners[type] = run; }
+      send() {}
+      close() {}
+    });
+    const connection = new HostConnection(pairing, { url: "ws://relay.test/ws" });
+    try {
+      connection.start();
+      const ready = (more: object) => sockets[0]!.message!({ data: JSON.stringify({ t: "d", d: JSON.stringify({ t: "ready", ...more }) }) });
+      ready({ prefs: true });
+      expect(connection.connState).toBe("live");
+      expect(connection.answerWith).toBe(false);
+      ready({ prefs: true, answerWith: true });
+      expect(connection.answerWith).toBe(true);
+    } finally { connection.stop(); vi.unstubAllGlobals(); }
+  });
+
   it("holds a waiting message with an engine back from an older agent", async () => {
     const world = await open();
     world.state("offline");
@@ -144,12 +214,14 @@ describe("remote v1 page: choosing the engine", () => {
     world.host.able = false;
     world.state("live");
     await until(() => world.el(".out-state")?.textContent?.includes("choose the engine"), "held");
+    // The words show before the queue has run: it gets its turn first.
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(world.host.sent).toEqual([]);
   });
 
   it("sends a refused message again to the same engine", async () => {
     const world = await open();
-    world.host.refuse = "engine_off";
+    world.host.refuse = "forbidden";
     world.write("hello");
     await until(() => world.el(".line.failed"), "refused");
     world.host.refuse = null;
@@ -159,5 +231,23 @@ describe("remote v1 page: choosing the engine", () => {
     world.el<HTMLButtonElement>(".line.failed .out-btn").click();
     await until(() => world.host.sent.length === 2, "again");
     expect(world.host.sent.map((args) => args.to)).toEqual(["claude", "claude"]);
+  });
+
+  it("sends a message refused for an engine turned off again to the one shown, or to none when one engine is left", async () => {
+    for (const [left, to] of [[{ engines: ["codex", "agy"], to: "agy" }, "agy"], [null, undefined]] as const) {
+      const world = await open();
+      world.host.refuse = "engine_off";
+      world.write("hello");
+      await until(() => world.el(".line.failed"), "refused");
+      world.host.refuse = null;
+      world.host.answer = left as Answer | null;
+      world.notice();
+      await until(() => (left ? world.shown() === "agy" : world.el(".pick-engine").hidden), "read again");
+      world.el<HTMLButtonElement>(".line.failed .out-btn").click();
+      await until(() => world.host.sent.length === 2, "again");
+      expect(world.host.sent[1]!.to).toBe(to);
+      world.app.pause();
+      document.body.replaceChildren();
+    }
   });
 });

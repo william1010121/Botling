@@ -2351,7 +2351,10 @@ export class RemoteApp {
     const pictures = (echo.pictures ?? []).filter((picture) => free.has(picture.id));
     if (!echo.text && !pictures.length) { this.render(); return; }
     this.pictures.retry(pictures.map((picture) => picture.id));
-    this.enqueue(host, echo.botId, echo.text, pictures, echo.to);
+    // Refused because its engine is off: the one shown now, or none (the computer's pick) when that is still it.
+    const shown = this.engines.value(echo.hostId, echo.botId);
+    const to = echo.error !== T.engineOff ? echo.to : shown !== echo.to ? shown : undefined;
+    this.enqueue(host, echo.botId, echo.text, pictures, to);
   }
 
   /** A message not yet sent is taken back into the draft. */

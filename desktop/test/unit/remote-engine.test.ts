@@ -79,6 +79,19 @@ describe("remote v1 choosing the engine: gateway", () => {
     expect([...out.daemon.writes, ...gone.daemon.writes]).toEqual([]);
   });
 
+  it("asks again as the change goes out: a device revoked by then is not allowed", async () => {
+    const { call, daemon, devices, device } = setup();
+    const asked: boolean[] = [];
+    daemon.write = async (_command, allowed) => {
+      asked.push(allowed());
+      devices.revoke(device.id);
+      asked.push(allowed());
+      return { state: "failed" as const, error: { code: "revoked" as const, message: "" } };
+    };
+    expect(code(await call("bot.answer", { botId: "B1", engine: "agy", was: "claude" }))).toBe("revoked");
+    expect(asked).toEqual([true, false]);
+  });
+
   it("sends a message to the engine asked for, and the same key never again", async () => {
     const { call, daemon } = setup();
     expect(code(await call("chat.send", send("k-000001", "agy")))).toBe("ok");
@@ -105,6 +118,7 @@ describe("remote v1 choosing the engine: gateway", () => {
     expect(actionOf(commandOf(action))).toEqual(action);
     const bare = { op: "chat.send" as const, botId: "B1", text: "hi" };
     expect(actionPrint(action)).not.toBe(actionPrint(bare));
+    expect(actionPrint(action)).not.toBe(actionPrint({ ...action, to: "claude" }));
     // The print an older agent journaled for the same words.
     expect(actionPrint(bare)).toBe("TVRBoy2AzvTV9WZHVsn6DQVVuHiOsyvwZzB6jUtPrgo");
   });

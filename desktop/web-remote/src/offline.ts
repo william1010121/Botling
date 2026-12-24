@@ -39,7 +39,7 @@ export interface Backend {
 
 export interface Owner { hostId: string; deviceId: string }
 export interface StoredLine { id: string; role: string; text: string; h?: string; state: string | null }
-export interface StoredChat { botId: string; lines: StoredLine[]; more: boolean; running: unknown }
+export interface StoredChat { botId: string; lines: StoredLine[]; more: boolean; running: unknown; answer?: { engines: string[]; to: string } }
 export interface Stored {
   device: string;
   list: { at: number; bots: Array<Record<string, unknown>>; waiting: Array<Record<string, unknown>>; cut: boolean } | null;
@@ -74,6 +74,12 @@ const questions = (value: unknown) => all(value, (question) => strings(question,
 const asks = (item: Record<string, unknown>) => (item.choices === undefined || choices(item.choices)) && (item.questions === undefined || questions(item.questions));
 const lineOk = (line: Record<string, unknown>) => strings(line, "id", "role", "text") && asks(line)
   && (line.renders === undefined || all(line.renders, (ref) => strings(ref, "id", "title")));
+// The engines a kept chat may name (wire.ts REMOTE_ENGINES). A record without them, or with others, is kept without.
+const ENGINE_NAMES: unknown[] = ["claude", "codex", "agy"];
+function answerOf(value: unknown): StoredChat["answer"] {
+  if (!isObject(value) || !Array.isArray(value.engines) || !value.engines.every((engine) => ENGINE_NAMES.includes(engine)) || !value.engines.includes(value.to)) return undefined;
+  return { engines: value.engines as string[], to: value.to as string };
+}
 const botOk = (bot: Record<string, unknown>) => strings(bot, "id", "name", "avatar") && all(bot.workers, () => true);
 const waitingOk = (item: Record<string, unknown>) => strings(item, "botId", "text") && asks(item);
 
@@ -90,7 +96,7 @@ function keptChat(chat: StoredChat, limits: Limits): { text: string; size: numbe
     return { ...rest, state: null };
   });
   for (;;) {
-    const text = JSON.stringify({ botId: chat.botId, lines, more: chat.more || lines.length < chat.lines.length, running: null });
+    const text = JSON.stringify({ botId: chat.botId, lines, more: chat.more || lines.length < chat.lines.length, running: null, answer: chat.answer });
     const bytes = size(text);
     if (bytes <= limits.chatBytes) return { text, size: bytes };
     if (lines.length <= 1) return null;
@@ -220,7 +226,8 @@ export class OfflineCache {
         if (meta.kind === "list" && value && all(value.bots, botOk) && all(value.waiting, waitingOk)) {
           stored.list = { at: meta.at, bots: value.bots as Array<Record<string, unknown>>, waiting: value.waiting as Array<Record<string, unknown>>, cut: meta.bots === null };
         } else if (meta.kind === "chat" && value && value.botId === meta.botId && all(value.lines, lineOk)) {
-          stored.chats.push({ botId: meta.botId!, at: meta.at, chat: { botId: meta.botId!, lines: value.lines as unknown as StoredLine[], more: value.more === true, running: null } });
+          const answer = answerOf(value.answer);
+          stored.chats.push({ botId: meta.botId!, at: meta.at, chat: { botId: meta.botId!, lines: value.lines as unknown as StoredLine[], more: value.more === true, running: null, ...(answer ? { answer } : {}) } });
         } else { broken.push(key); continue; }
         out.set(meta.hostId, stored);
       }

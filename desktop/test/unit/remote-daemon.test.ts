@@ -156,6 +156,7 @@ describe("remote v1 on a real botlingd", () => {
     closers.push(() => conn.stop());
     conn.start();
     await until(() => conn.connState === "live", { timeout: 10_000, what: "device live" });
+    expect(conn.answerWith).toBe(true);
 
     const list = await conn.call<{ bots: RemoteBot[] }>("bots.list");
     expect(list.ok, JSON.stringify(list)).toBe(true);
