@@ -78,10 +78,9 @@ export class Composer {
   private readonly submissionStatus = document.createElement("div");
   /**
    * "Answer with" in the box's toolbar, between + and send: Both / Claude / Codex as one
-   * segmented control, then the ⌥1 ⌥2 ⌥3 hint; the app saves its choice for this bot.
+   * segmented control; the app saves its choice for this bot.
    */
   private readonly answerRow: HTMLElement;
-  private readonly answerHint: HTMLElement;
   private answer: AnswerWithView | null = null;
   private readonly models: ComposerModels;
   /** The ⚙ button beside send and the popover it opens: this bot's models, workers and machine (session-settings.ts). */
@@ -169,13 +168,10 @@ export class Composer {
     this.answerRow.className = "answer-with";
     this.answerRow.setAttribute("role", "group");
     this.answerRow.hidden = true;
-    this.answerHint = document.createElement("span");
-    this.answerHint.className = "answer-hint";
-    this.answerHint.hidden = true;
     const gap = document.createElement("span");
     gap.className = "composer-gap";
     row.append(editorHost);
-    tools.append(plus, this.submitPart.graphicGroup, this.tickets.button, this.tickets.target, this.tickets.clear, this.answerRow, this.answerHint, gap, this.session.button, this.sendButton);
+    tools.append(plus, this.submitPart.graphicGroup, this.tickets.button, this.tickets.target, this.tickets.clear, this.answerRow, gap, this.session.button, this.sendButton);
     this.mentionList = document.createElement("div");
     this.mentionList.className = "mention-list";
     this.mentionList.setAttribute("role", "listbox");

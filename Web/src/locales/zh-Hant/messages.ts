@@ -47,7 +47,6 @@ export const messages: Record<keyof typeof en, Word> = {
   "composer.removeFile": "移除 {name}",
   // composer.ts, more
   "composer.answerWith": "回答者",
-  "composer.answerHint": "{keys} · 或輸入 @codex",
   "composer.library": "元件庫",
   "messages.queued": "排隊中",
   "messages.queuedHint": "等目前這一輪結束後才會送出。",

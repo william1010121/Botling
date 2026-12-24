@@ -47,7 +47,6 @@ export const messages = {
   "composer.removeFile": "Remove {name}",
   // composer.ts, more
   "composer.answerWith": "Answer with",
-  "composer.answerHint": "{keys} · or type @codex",
   "composer.library": "library",
   "messages.queued": "Queued",
   "messages.queuedHint": "Waiting for the current turn to end; it is sent then.",
