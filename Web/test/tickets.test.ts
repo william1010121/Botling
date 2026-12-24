@@ -170,3 +170,31 @@ describe("the pane", () => {
     expect(configureModels).toHaveBeenCalledWith("B", { ticketTarget: null });
   });
 });
+
+describe("what the pane says about a run and the step waiting on it", () => {
+  const rows = (more: object[]) => state({ tickets: { items: [{ ...item("T-05", "Dark mode"), fresh: true, conclusion: "Yes." }], target: null, picked: false,
+    running: [{ matter: "g:spdim", title: "SPDIM", rows: more }] } });
+  const run = { id: "run-1", kind: "run", state: "running", name: "train" };
+
+  it("says what the step waits for, that taking a run off does not stop it, and marks what was just filed", () => {
+    new TicketPanel(box).update(rows([run, { id: "next:g:spdim", kind: "next", state: "waiting", name: "put it in", note: "train" }]), list());
+    expect(document.querySelector(".run-after")!.textContent).toBe("等 train 跑完");
+    expect(document.querySelector('.run-row.run [aria-label="不再追蹤（不會停掉這個工作）"]')).not.toBeNull();
+    expect(document.querySelector(".ticket-row.fresh .ticket-conclusion")!.textContent).toBe("剛收進來 · Yes.");
+  });
+
+  it("shows a step that was not done as that", () => {
+    new TicketPanel(box).update(rows([{ id: "next:g:spdim", kind: "next", state: "undone", name: "put it in" }]), list());
+    expect(document.querySelector(".run-row.undone .run-value")!.textContent).toBe("未完成");
+    expect(document.querySelector(".run-after")).toBeNull();
+  });
+
+  it("shows on the folded strip that a host still needs allowing", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => {} }));
+    new TicketPanel(box).update(rows([{ ...run, state: "approve", host: "lab" }]), list());
+    expect(document.querySelector('.ticket-panel.folded .ticket-need[aria-label="需要你：有主機還沒允許讀取"]')).not.toBeNull();
+    document.body.innerHTML = "";
+    new TicketPanel(box).update(rows([run]), list());
+    expect(document.querySelector(".ticket-need")).toBeNull();
+  });
+});

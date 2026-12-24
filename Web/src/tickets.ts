@@ -234,6 +234,12 @@ export class TicketPanel {
         count.insertAdjacentHTML("afterbegin", stateIcons.running);
       }
       this.root.replaceChildren(open, count);
+      // A host a run cannot be read from until the user allows it.
+      if (running.some(matter => matter.rows.some(row => row.state === "approve"))) {
+        const need = this.button("shield", t("tickets.needsYou"), () => this.fold(false));
+        need.classList.add("ticket-need");
+        this.root.append(need);
+      }
       return;
     }
     const scrolled = this.root.querySelector(".ticket-list")?.scrollTop ?? 0;
@@ -289,7 +295,9 @@ export class TicketPanel {
         const host = row.host;
         line.append(this.button("check", t("tickets.allow", { host }), () => this.send({ do: "allow", host })));
       }
-      if (row.kind !== "worker") line.append(this.button("close", t("tickets.dismiss"), () => this.send({ do: "dismiss", row: row.id })));
+      // Taking a run off the list only stops tracking it.
+      const tracked = row.kind === "run" && row.state !== "done" && row.state !== "failed";
+      if (row.kind !== "worker") line.append(this.button("close", t(tracked ? "tickets.untrack" : "tickets.dismiss"), () => this.send({ do: "dismiss", row: row.id })));
       const percent = row.percent ?? (row.current != null && row.total ? row.current / row.total * 100 : undefined);
       if (percent !== undefined && row.state !== "done") {
         const bar = el("div", "run-bar"), fill = el("i");
@@ -297,6 +305,7 @@ export class TicketPanel {
         bar.append(fill);
         line.append(bar);
       }
+      if (row.kind === "next" && row.state === "waiting" && row.note) line.append(el("small", "run-after", t("tickets.after", { names: row.note })));
       box.append(line);
     }
     return box;
@@ -311,12 +320,14 @@ export class TicketPanel {
     unit.dataset.ticket = item.id;
     unit.style.setProperty("--depth", String(depth));
     const line = el("div", "ticket-row");
+    if (item.fresh) line.classList.add("fresh");
     const main = el("button", "ticket-main");
     main.type = "button";
     const name = el("span", "ticket-name");
     name.append(el("span", "ticket-id", item.id), ` ${item.title}`);
     main.append(name);
-    if (item.conclusion) main.append(el("span", "ticket-conclusion", item.conclusion));
+    if (item.fresh) main.append(el("span", "ticket-conclusion", item.conclusion ? `${t("tickets.fresh")} · ${item.conclusion}` : t("tickets.fresh")));
+    else if (item.conclusion) main.append(el("span", "ticket-conclusion", item.conclusion));
     main.addEventListener("click", () => {
       if (this.picking) {
         if (!this.picking.delete(item.id)) this.picking.add(item.id);
@@ -431,7 +442,7 @@ const runIcon = (row: RunningRowView): string =>
 
 /** Numbers when a source gave them, otherwise how long it has been; the state in words when something is wrong. */
 function runValue(row: RunningRowView): string {
-  if (row.state === "failed" || row.state === "stalled" || row.state === "unreadable" || row.state === "approve" || row.state === "stopped") {
+  if (row.state === "failed" || row.state === "stalled" || row.state === "unreadable" || row.state === "approve" || row.state === "stopped" || row.state === "undone") {
     return t(`tickets.run.${row.state}`);
   }
   if (row.state === "done") return row.current != null && row.total ? `${row.current}／${row.total}` : t("tickets.run.done");
