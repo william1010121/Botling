@@ -38,6 +38,7 @@ export type BotOptionsHost = Readonly<Pick<Core,
   | "usage"
   // Core's own functions
   | "event"
+  | "language"
   | "log"
   // agents (CoreAgents)
   | "bot"
