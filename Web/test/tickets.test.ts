@@ -97,7 +97,7 @@ describe("the pane", () => {
     expect(document.querySelectorAll(".run-bar")).toHaveLength(1);
     press('.run-row.approve [aria-label="允許讀取 lab"]');
     press('.run-row.next [aria-label="從清單移除"]');
-    expect(post.mock.calls.map(call => call[0])).toEqual([{ type: "ticketPane", do: "allow", host: "lab" }, { type: "ticketPane", do: "dismiss", row: "next:g:spdim" }]);
+    expect(post.mock.calls.map(call => call[0]).filter(message => (message as { do?: string }).do !== "watch")).toEqual([{ type: "ticketPane", do: "allow", host: "lab" }, { type: "ticketPane", do: "dismiss", row: "next:g:spdim" }]);
     post.mockRestore();
   });
 

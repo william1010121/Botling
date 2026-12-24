@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // A ticket's evolution chart: the pinned card's page asks for a step with botling.openStep, which counts only from the
-// user's own press in a card pinned to that ticket; without a chart the pane draws its own line of the steps.
+// user's own press in a card pinned to that ticket (the pane's copy or the reply's); without a chart only the step list is there.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as bridge from "../../../Web/src/bridge";
-import { setHtmlRenderCard } from "../../../Web/src/html-render-card";
+import { htmlRenderCard, setHtmlRenderCard } from "../../../Web/src/html-render-card";
 import { setLanguage } from "../../../Web/src/i18n";
 import { TicketPanel } from "../../../Web/src/tickets";
 import type { ChatState, ComponentInfo } from "../../../Web/src/types";
@@ -41,21 +41,33 @@ function open(): TicketPanel {
 const say = (frame: HTMLIFrameElement, data: unknown) =>
   window.dispatchEvent(new MessageEvent("message", { data, source: frame.contentWindow }));
 
-it("draws its own line of the steps, the conclusion last, and each opens its small report", () => {
-  open();
-  const nodes = [...document.querySelectorAll<HTMLButtonElement>(".ticket-line .ticket-node")];
-  expect(nodes.map(node => node.textContent)).toEqual(["T-03", "T-04", "T-02"]);
-  nodes[1]!.click();
-  expect(post).toHaveBeenCalledWith({ type: "openTicketStep", ticket: "T-02", step: "T-04" });
+it("shows the conclusion and then the steps where there is no chart, or the pinned one cannot be drawn", async () => {
+  const panel = open();
+  const below = () => [...document.querySelector(".ticket-detail")!.children].map(node => node.className);
+  const plain = ["ticket-heading", "ticket-sub", "ticket-text", "ticket-sub", "ticket-part", "ticket-part"];
+  expect(below()).toEqual(plain);
+  document.querySelector<HTMLButtonElement>(".ticket-part button:last-child")!.click();
+  expect(post).toHaveBeenCalledWith({ type: "openTicketStep", ticket: "T-02", step: "T-03" });
+  panel.setCards("B", [card]);
+  await settle();
+  expect(below()).toEqual([...plain.slice(0, 3), "ticket-card", ...plain.slice(3)]);
 });
 
-it("puts the pinned chart first and answers its nodes for that ticket only", async () => {
+it("asks which cards are pinned when the tickets change, also with the pane listing them", () => {
+  const panel = new TicketPanel(box);
+  const asked = () => post.mock.calls.filter(call => (call[0] as { do?: string }).do === "watch").length;
+  panel.update(state, document.createElement("div"));
+  panel.update(state, document.createElement("div"));
+  expect(asked()).toBe(1);
+  panel.update({ ...state, tickets: { ...state.tickets!, items: [{ ...ticket, conclusion: "Kept." }] } } as ChatState, document.createElement("div"));
+  expect(asked()).toBe(2);
+});
+
+it("answers the pinned chart's nodes for that ticket only", async () => {
   const panel = open();
   panel.setCards("B", [card]);
   await settle();
-  const pinned = document.querySelector<HTMLElement>(".ticket-detail .ticket-card")!;
-  expect(pinned.nextElementSibling!.className).toBe("ticket-line");
-  const frame = pinned.querySelector<HTMLIFrameElement>("iframe")!;
+  const frame = document.querySelector<HTMLIFrameElement>(".ticket-detail .ticket-card iframe")!;
   post.mockClear();
   say(frame, { ccb: "open-step", step: "T-04" });
   expect(post).toHaveBeenCalledWith({ type: "openTicketStep", ticket: "T-02", step: "T-04" });
@@ -66,6 +78,29 @@ it("puts the pinned chart first and answers its nodes for that ticket only", asy
   post.mockClear();
   say(other, { ccb: "open-step", step: "T-04" });
   expect(post).not.toHaveBeenCalled();
+});
+
+it("answers the reply's own copy of the chart only while that render is pinned on a ticket", async () => {
+  const panel = new TicketPanel(box);
+  panel.update(state, document.createElement("div"));
+  const reply = htmlRenderCard("B", "reply", { id: card.renderId, title: "c" });
+  document.body.append(reply);
+  await settle();
+  const frame = reply.querySelector<HTMLIFrameElement & { ccbTicket?: string }>("iframe")!;
+  const press = () => { post.mockClear(); say(frame, { ccb: "open-step", step: "T-04" }); };
+  press();
+  expect(post).not.toHaveBeenCalled();
+  panel.setCards("B", [card]);
+  press();
+  expect(post).toHaveBeenCalledWith({ type: "openTicketStep", ticket: "T-02", step: "T-04" });
+  expect(frame.ccbTicket).toBe("T-02");
+  // Another render pinned in its place, or the same one from another reply: the copy says nothing again.
+  for (const now of [{ ...card, renderId: "2".repeat(64) }, { ...card, messageId: "later" }]) {
+    panel.setCards("B", [now]);
+    press();
+    expect(post).not.toHaveBeenCalled();
+    expect(frame.ccbTicket).toBeUndefined();
+  }
 });
 
 it("passes a page's call on from the card only while the press in it is fresh", () => {
@@ -106,6 +141,17 @@ it("marks a chart's request as the user's only from the frame of a card pinned t
   expect(source("T-04", "T-07")).toBe("component");
   active = false;
   expect(source("T-04")).toBe("component");
+  // The step list's report icon: the user's own click in the chat page, not a script's.
+  const clicked = (isTrusted: boolean) => {
+    sent.mockClear();
+    const stand = vi.spyOn(window, "event", "get").mockReturnValue(Object.create(MouseEvent.prototype,
+      { type: { value: "click" }, isTrusted: { value: isTrusted }, metaKey: { value: false }, ctrlKey: { value: false } }) as Event);
+    bridgeOf.postMessage({ type: "openTicketStep", ticket: "T-02", step: "T-04" });
+    stand.mockRestore();
+    return (sent.mock.calls[0]![0] as unknown as { linkSource: string }).linkSource;
+  };
+  expect(clicked(true)).toBe("user");
+  expect(clicked(false)).toBe("component");
 });
 
 it("does nothing and throws nothing for a page's own call with no press", async () => {

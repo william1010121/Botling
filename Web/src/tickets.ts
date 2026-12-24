@@ -9,7 +9,7 @@ import { composerHost, type ModelChange } from "./composer-host";
 import { htmlDataChanged, htmlRenderCard } from "./html-render-card";
 import { el, icon, iconButton, stateIcons } from "./inline-card";
 import { t } from "./i18n";
-import { openTicketStep } from "./ticket-step";
+import { openTicketStep, setPinnedTickets } from "./ticket-step";
 import { jumpTo } from "./message-body";
 import type { ChatState, PaneCardView, RunningMatterView, RunningRowView, TicketItemView } from "./types";
 
@@ -126,6 +126,8 @@ export class TicketPanel {
   private readonly detail = el("div", "ticket-list ticket-detail");
   private readonly matters = new Map<string, HTMLElement>();
   private asked: string | null = null;
+  /** The chat and tickets whose pinned cards were last asked for. */
+  private known = "";
 
   constructor(private readonly host: TicketHost) {
     this.root.hidden = true;
@@ -134,12 +136,23 @@ export class TicketPanel {
     this.handle.setAttribute("aria-orientation", "vertical");
     this.handle.addEventListener("pointerdown", event => this.drag(event));
     document.body.append(this.root);
+    setPinnedTickets((messageId, renderId) => this.pinnedTo(messageId, renderId));
     this.narrow?.addEventListener("change", () => { if (this.state) this.draw(); });
     const composer = document.getElementById("composer-slot");
     // The narrow window's opened list stops where the input box begins.
     if (composer && typeof ResizeObserver !== "undefined") {
       new ResizeObserver(() => this.root.style.setProperty("--ticket-bottom", `${window.innerHeight - composer.getBoundingClientRect().top}px`)).observe(composer);
     }
+  }
+
+  /** The one ticket that attachment is pinned to now: its copy in the chat opens steps like the pane's does. */
+  private pinnedTo(messageId: string, renderId: string): string | undefined {
+    if (this.state?.ticketMode !== true || this.state.subagent) return undefined;
+    const found = (this.state.tickets?.items ?? []).filter(item => {
+      const card = this.cards.get(item.id);
+      return card?.messageId === messageId && card.renderId === renderId;
+    });
+    return found.length === 1 ? found[0]!.id : undefined;
   }
 
   private setWidth(width: number): void {
@@ -288,9 +301,16 @@ export class TicketPanel {
       this.matters.clear();
       this.drawn = "";
       this.asked = null;
+      this.known = "";
       return;
     }
     const items = state.tickets?.items ?? [];
+    // The chat's copies of pinned charts need to know which are pinned, also while the pane is folded or lists.
+    const known = JSON.stringify([state.botID, items]);
+    if (known !== this.known) {
+      this.known = known;
+      if (items.length) this.send({ do: "watch" });
+    }
     // A ticket just opened asks for its card at once.
     if (this.opened !== this.asked && !this.folded) {
       this.asked = this.opened;
@@ -425,21 +445,6 @@ export class TicketPanel {
     return this.button("eye", t("tickets.openReport"), () => openTicketStep(ticket, step));
   }
 
-  /** The ticket's steps in order as dots, its conclusion last; each opens its small report. */
-  private nodeLine(item: TicketItemView): HTMLElement {
-    const line = el("div", "ticket-line");
-    for (const step of [...item.parts, item]) {
-      const node = el("button", "ticket-node");
-      node.type = "button";
-      node.title = step.conclusion ?? step.title;
-      node.setAttribute("aria-label", `${step.id} ${node.title}`);
-      node.append(el("i"), el("span", "ticket-id", step.id));
-      node.addEventListener("click", () => openTicketStep(item.id, step.id));
-      line.append(node);
-    }
-    return line;
-  }
-
   /** One ticket in place of the list: its conclusion, how it got here and what is still unanswered. */
   private drawTicket(item: TicketItemView): HTMLElement[] {
     const head = el("header", "ticket-head");
@@ -482,8 +487,8 @@ export class TicketPanel {
         detail.append(ask);
       }
     }
-    // The chart the bot drew comes first; without one (or when it cannot be drawn) the app's own line of the steps.
-    arrange(this.detail, [...above, ...(card ? [card] : []), ...(item.parts.length ? [this.nodeLine(item)] : []), ...detail.childNodes]);
+    // The chart the bot drew comes first; without one, or when it cannot be drawn, the steps below are all there is.
+    arrange(this.detail, [...above, ...(card ? [card] : []), ...detail.childNodes]);
     return [head, this.detail];
   }
 

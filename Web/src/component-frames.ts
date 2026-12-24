@@ -10,7 +10,7 @@ import { componentTokensCss, onComponentTokens } from "./component-tokens";
 import { chatSize, resizeFrame, answerPicks, saveLimit, componentPage, type Surface, type AnswerImage, type ComponentAnswer, type AnswerHandler, type SaveHandler, type ComponentFrame, type DetailTarget } from "./component-page";
 // drawBehind and reportControl are still in components.ts (M7-S30c moves them); both are used only when called, not at import.
 import { drawBehind, reportControl } from "./components";
-import { openTicketStep } from "./ticket-step";
+import { openTicketStep, ticketPinnedTo } from "./ticket-step";
 
 /** runDetail calls sent to Swift, by request number: the frame that asked and its own number. */
 const detailCalls = new Map<number, { source: MessageEventSource; id: number }>();
@@ -307,7 +307,9 @@ window.addEventListener("message", (event) => {
     const answer = (blob: Blob | null) => source.postMessage({ ccbFile: blob ? { id, blob } : { id, error: t("chart.dataMissing", { name }) } }, "*");
     void frame.ccbFile(name).then(answer, () => answer(null));
   } else if (message.ccb === "open-step") {
-    // A node of a chart pinned to a ticket (html-render-card.ts); any other card names no ticket. The app page checks the step.
+    // A node of a chart pinned to a ticket (html-render-card.ts), in the pane or in the reply that drew it; any other card names
+    // no ticket. The app page checks the step.
+    if (frame.ccbAttachment) frame.ccbTicket = ticketPinnedTo(frame.ccbAttachment.messageId, frame.ccbAttachment.renderId);
     if (frame.ccbTicket && typeof message.step === "string") openTicketStep(frame.ccbTicket, message.step);
   } else if (message.ccb === "html-failed") {
     frame.ccbFailed?.();

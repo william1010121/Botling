@@ -6,3 +6,9 @@ import { post } from "./bridge";
  * Call it from the user's own click (shim.ts).
  */
 export const openTicketStep = (ticket: string, step: string): void => post({ type: "openTicketStep", ticket, step });
+
+type PinnedTickets = (messageId: string, renderId: string) => string | undefined;
+let pinned: PinnedTickets = () => undefined;
+/** The ticket pane says which ticket a chat attachment is pinned to (tickets.ts). */
+export const setPinnedTickets = (find: PinnedTickets): void => { pinned = find; };
+export const ticketPinnedTo: PinnedTickets = (messageId, renderId) => pinned(messageId, renderId);

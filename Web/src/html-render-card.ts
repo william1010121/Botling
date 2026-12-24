@@ -155,6 +155,7 @@ function htmlComponent(drawn: Drawn, render: Renderer, html: string | null, expa
   const frame = component?.querySelector<ComponentFrame>("iframe");
   if (frame && later) frame.ccbDocument = html;
   if (frame && drawn.ticket) frame.ccbTicket = drawn.ticket;
+  if (frame && !drawn.pinned) frame.ccbAttachment = { messageId: drawn.messageId, renderId: drawn.ref.id };
   // Read when the page asks, by the card's attachment as it is then (a draft's frame stays when html_render attaches it).
   // The pane hides a pinned card whose page throws or cannot read a file: the run's own row says what there is to say.
   const failed = drawn.pinned ? () => { drawn.card.dataset.failed = ""; } : undefined;
