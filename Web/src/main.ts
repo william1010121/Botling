@@ -638,6 +638,10 @@ class Chat {
     return this.composer.draftToKeep();
   }
 
+  ticketAsk(botID: string, ticket: string, words: string): void {
+    if (this.last?.botID === botID && !this.last.subagent) this.ticketPanel.ask(ticket, words);
+  }
+
   quote(botID: string, text: string, focus: boolean): boolean {
     return this.composer.quote(botID, text, focus);
   }
@@ -769,6 +773,8 @@ declare global {
       draftToKeep(): Draft;
       /** A block quoted into chat `botID`'s input box (after its draft, the caret at the end); false: nothing written. */
       quote(botID: string, text: string, focus: boolean): boolean;
+      /** The floating report's "bring into chat": `words` into chat `botID`'s input box, the next message on `ticket`. */
+      ticketAsk(botID: string, ticket: string, words: string): void;
       /** Goes to line `id` of chat `botID` once that chat shows (a plugin's botling.openChat(botId, messageId)). */
       jumpTo(botID: string, id: string): void;
       answerWithSaved(ack: { botID: string; requestID: number; chosen: string }): void;
@@ -833,6 +839,7 @@ window.ccb = {
   setDrafts: (drafts) => chat.setDrafts(drafts),
   draftToKeep: () => chat.draftToKeep(),
   quote: (botID, text, focus) => chat.quote(botID, text, focus),
+  ticketAsk: (botID, ticket, words) => chat.ticketAsk(botID, ticket, words),
   jumpTo: (botID, id) => chat.jumpTo(botID, id),
   answerWithSaved: (ack) => chat.answerWithSaved(ack),
   answerFailed: (ack) => chat.answerFailed(ack),

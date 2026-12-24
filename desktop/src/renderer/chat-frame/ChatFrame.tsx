@@ -6,6 +6,8 @@ import { chatAnswerCommand, deliverCardAnswer, sendChatAnswer, typedWords } from
 import { composerBarMessage } from "../ComposerBar";
 import { inputTrace } from "../input-trace";
 import { ReportViewer } from "../ReportViewer";
+import { TicketReport } from "../TicketReport";
+import { ticketSteps, type TicketStep } from "../ticket-report";
 import { setReportOpener } from "../report-opener";
 import { chatQuoteAnswered } from "../composer-quote";
 import { shellOverlayActive } from "../ShellOverlay";
@@ -65,7 +67,9 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
   }, [editor]);
   const ready = useRef(false);
   const view = useSyncExternalStore(store.subscribeChat, store.getChatView);
-  useEffect(() => { setReport(null); }, [view.chat?.botId]);
+  /** The ticket step in the floating small report (TicketReport.tsx). */
+  const [ticketStep, setTicketStep] = useState<{ botId: string; ticket: string; step: string } | null>(null);
+  useEffect(() => { setReport(null); setTicketStep(null); }, [view.chat?.botId]);
   // The report preview's bubble (the same BotBubble as the Note tab and the browser's full screen): shows this bot's real
   // chat over the page; closed whenever the preview closes or changes. Open: the input box gets the focus; Esc in the
   // app's own page (the native chat forwards it) hides it again.
@@ -525,6 +529,13 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "openReport":
           if (chat && message.linkSource === "user" && typeof action.url === "string" && action.url) void client.request({ type: "link.open", report: true, source: "user", botId: chat.botId, url: action.url.slice(0, 8_000) }).then(result => { if (result.previewURL && store.getChatView().chat?.botId === chat.botId) setReport({botId: chat.botId, url: result.previewURL}); }).catch(onError);
           return;
+        // A ticket step's small report, floating over the window (Web/src/ticket-step.ts): from the user's own click only.
+        case "openTicketStep": {
+          if (!chat || message.linkSource !== "user" || typeof action.ticket !== "string" || typeof action.step !== "string") return;
+          const tickets = store.getChatView().bots.find(candidate => candidate.id === chat.botId)?.tickets;
+          if (ticketSteps(tickets, action.ticket).some(step => step.id === action.step)) setTicketStep({ botId: chat.botId, ticket: action.ticket, step: action.step });
+          return;
+        }
         // A local file's link or picture dragged out of the chat: main checks it is this chat's file and starts an OS file drag.
         case "dragFile":
           if (chat && typeof action.url === "string" && action.url) void client.request({ type: "link.drag", botId: chat.botId, url: action.url.slice(0, 4_000) }).catch(onError);
@@ -736,10 +747,33 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
 
   const viewer = report && report.botId === view.chat?.botId ? <ReportViewer url={report.url} onClose={() => setReport(null)}
     bubble={bubble ? { bot: bubble, look, on: reportChat, onOpen: setReportChat, line: stripLine } : undefined} /> : null;
-  if (editor()) return <>{viewer}<div id="chat-frame" ref={placeholder} aria-label="Chat" style={{ position: "relative", overflow: "hidden" }}>
+  const stepBot = ticketStep && ticketStep.botId === view.chat?.botId ? view.bots.find(candidate => candidate.id === ticketStep.botId) : undefined;
+  let floating = null;
+  if (ticketStep && stepBot) {
+    const { botId, ticket, step } = ticketStep;
+    const lang = view.settings?.effectiveLanguage ?? null;
+    const open = (url: string, more: { reveal?: boolean }) => client.request({ type: "link.open", report: true, source: "user", botId, url: url.slice(0, 8_000), ...more });
+    // After the window is gone: it gave the focus back to what had it, and the chat takes it from there (a native chat view shows again only then).
+    const inChat = (message: ShellMessage, focus: boolean) => {
+      setTicketStep(null);
+      setTimeout(() => { postToChat(message); if (focus) { focusComposer(); setTimeout(focusComposer, 120); } }, 0);
+    };
+    const bring = (shown: TicketStep) => {
+      const title = stepBot.tickets?.items.find(item => item.id === ticket)?.title ?? "";
+      const words = shown.id === ticket ? `〔${ticket} ${title}〕` : `〔${ticket} ${title} › ${shown.id} ${shown.title}〕`;
+      inChat({ botling: "ticketAsk", botID: botId, ticket, words }, true);
+    };
+    floating = <TicketReport ticket={ticket} steps={ticketSteps(stepBot.tickets, ticket)} step={step} lang={lang} mac={/Mac/i.test(navigator.platform)}
+      load={url => open(url, {}).then(result => result.previewURL ?? null)}
+      onStep={next => setTicketStep({ botId, ticket, step: next })} onClose={() => setTicketStep(null)} onBring={bring}
+      onFull={url => { setTicketStep(null); setReport({ botId, url }); }}
+      onReveal={url => { void open(url, { reveal: true }).catch(onError); }}
+      onJump={messageID => inChat({ botling: "jumpTo", botID: botId, messageID }, false)} />;
+  }
+  if (editor()) return <>{viewer}{floating}<div id="chat-frame" ref={placeholder} aria-label="Chat" style={{ position: "relative", overflow: "hidden" }}>
     {snapshot && <img data-native-chat-snapshot="" src={snapshot.image} onLoad={() => editor()?.snapshotReady(snapshot.revision)} alt="" aria-hidden="true" style={{ width: "100%", height: "100%", position: "absolute", inset: 0, pointerEvents: "none" }} />}
   </div></>;
-  if (passive) return <>{viewer}<iframe className="passive-parent-chat" ref={frame}
+  if (passive) return <>{viewer}{floating}<iframe className="passive-parent-chat" ref={frame}
     src={`${CHAT_PAGE}?${PASSIVE_CHAT_QUERY}`} sandbox={CHAT_SANDBOX} allow={CHAT_FRAME_ALLOW} title="Chat" /></>;
-  return <>{viewer}<iframe id="chat-frame" ref={frame} src={inputTrace() ? `${CHAT_PAGE}?${TEST_TRACE_QUERY}=1` : CHAT_PAGE} sandbox={CHAT_SANDBOX} allow={CHAT_FRAME_ALLOW} title="Chat" /></>;
+  return <>{viewer}{floating}<iframe id="chat-frame" ref={frame} src={inputTrace() ? `${CHAT_PAGE}?${TEST_TRACE_QUERY}=1` : CHAT_PAGE} sandbox={CHAT_SANDBOX} allow={CHAT_FRAME_ALLOW} title="Chat" /></>;
 }

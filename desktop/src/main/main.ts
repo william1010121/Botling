@@ -1,4 +1,5 @@
 import { htmlDataTarget, isPassingError } from "../contract/html-render";
+import { forwardFrameEscape } from "./frame-escape";
 import { chatVisualDir, createChatDiagramRenderer, registerChatDiagramIpc } from "./chat-diagram";
 import { isInlineVisualUrl } from "../editor-host-wire";
 // Electron main: thin. It owns windows, sessions and protocols, checks every IPC message (who sent
@@ -566,6 +567,7 @@ function createWindow() {
   window.webContents.on('did-start-navigation',(details)=>traceWriter?.observe('native.navigation.start',{contentsId:id,url:details.url.slice(0,2048),isMainFrame:details.isMainFrame,frame:traceFrameIdentity(details.frame)}));
   window.webContents.on('did-frame-finish-load',(_event,isMainFrame,processId,routingId)=>traceWriter?.observe('native.frame.loaded',{contentsId:id,isMainFrame,processId,routingId}));
   window.webContents.on('did-finish-load',()=>traceWriter?.observe('native.document.loaded',{contentsId:id}));
+  forwardFrameEscape(window.webContents);
   browserHosts.set(id, createBrowserHost(window, { note, shortcuts: () => bindingsFor(shortcutOverrides), noExternal: process.env.BOTLING_NO_EXTERNAL === "1", tools: siteToolStore(), ...(process.env.BOTLING_SITE_TOOL_SAVE_DIR ? { saveFolder: process.env.BOTLING_SITE_TOOL_SAVE_DIR } : {}) }));
   window.on("closed", () => { appContents.delete(id); browserHosts.delete(id); if (mainWindow === window) mainWindow = null; });
   window.webContents.once('did-finish-load',()=>startup.mark('window.loaded'));
