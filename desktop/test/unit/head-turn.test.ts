@@ -125,6 +125,8 @@ describe("a head turn's bubble (hasVisibleContent)", () => {
       "empty/done/user/one head/0 steps: bubble → silent",
       "empty/done/user/two heads/0 steps: bubble → silent",
       "noReply/done/user/one head/0 steps: bubble → silent",
+      "whiteboard/done/user/one head/0 steps: bubble → silent",
+      "whiteboard/done/user/two heads/0 steps: bubble → silent",
       "whitespace/done/user/one head/0 steps: bubble → silent",
       "whitespace/done/user/two heads/0 steps: bubble → silent",
     ]);

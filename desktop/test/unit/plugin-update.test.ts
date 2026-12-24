@@ -214,7 +214,7 @@ describe("former shipped names from the official catalog", () => {
     expect(t.entry().state).toBe("retired");
   });
 
-  it("botling.whiteboard is retired: a stored copy, its switch and saved state load without an error and it does not run", async () => {
+  it("botling.whiteboard is retired: a stored copy, its switch and saved state load and it does not run", async () => {
     const name = "botling.whiteboard";
     const t = setup(SAME, SAME, { name });
     await t.store.refresh();
@@ -228,7 +228,7 @@ describe("former shipped names from the official catalog", () => {
     writeFileSync(stateFile, JSON.stringify({ disabled: [name], settings: { [name]: {} }, installed: { [name]: "catalog" }, whiteboardEnablement: "kept" }));
     const restarted = new PluginRegistry(join(t.root, "plugins"), stateFile, new MemorySecretStore(), null);
     expect(restarted.plugin(name)).toBeFalsy();
-    expect(restarted.problems).toEqual({});
+    expect(restarted.problems).toEqual({ [name]: [`${name} was removed from Botling; this library copy is not loaded.`] });
     restarted.setEnabled("other", false);
     expect(JSON.parse(readFileSync(stateFile, "utf8"))).toMatchObject({ disabled: [name, "other"], whiteboardEnablement: "kept" });
     expect(existsSync(t.library)).toBe(true);

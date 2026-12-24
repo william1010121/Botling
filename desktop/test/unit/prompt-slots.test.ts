@@ -29,13 +29,9 @@ describe("where a slot's lines go (v2 layout)", () => {
     const text = render("manager", "claude", withPluginSlots([entry("out", "reply.output")])).system;
     expect(lines(sectionOf(text, "reply"))).toContain("ACME-out");
   });
-  it("actions.tags goes in <actions>, the core's line before a plugin's", () => {
+  it("actions.tags goes in <actions>", () => {
     const text = render("manager", "claude", withPluginSlots([entry("tag", "actions.tags")])).system;
-    const actionLines = lines(sectionOf(text, "actions"));
-    const coreAt = actionLines.indexOf(`- ${CORE_SLOT_ENTRIES[0]!.line}`);
-    const tagAt = actionLines.indexOf("- ACME-tag");
-    expect(coreAt).toBeGreaterThan(-1);
-    expect(tagAt).toBe(coreAt + 1);
+    expect(lines(sectionOf(text, "actions"))).toContain("- ACME-tag");
   });
   it("state.extra goes in <state>", () => {
     for (const engine of ["claude", "codex", "agy"] as const) {

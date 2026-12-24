@@ -318,13 +318,13 @@ describe("Settings and the gear, drawn with every built-in plugin loaded", () =>
   it("every page's nav and header, three whole dialogs and the gear, as the golden recorded before the settings plugin", async () => {
     await started();
     // dom.json was recorded from the 18-plugin list with three plugin pages; botling.deps (its settings page) and botling.pin-area
-    // came into the shared fixture later, as did botling.tickets, and botling.report left it (removed from Botling 2026-12-15),
-    // so the settings pages are drawn from 17 plugins. This historical fixture keeps its original settings pages.
+    // came into the shared fixture later, as did botling.tickets, and botling.report (2026-12-15) and botling.whiteboard (2026-12-24)
+    // left it (removed from Botling), so the settings pages are drawn from 16 plugins. This historical fixture keeps its original settings pages.
     const LATER = new Set(["botling.deps", "botling.pin-area", "botling.tickets"]);
     const full = fixtureView();
     const view: PluginsView = { ...full, plugins: full.plugins.filter((plugin) => !LATER.has(plugin.name)), settingsSections: (full.settingsSections ?? []).filter((row) => !LATER.has(row.plugin)) };
     expect(full.settingsSections!.map((row) => row.plugin)).toEqual(["botling.deps", "botling.git", "botling.usage", "zed.tools"]);
-    expect(view.plugins).toHaveLength(17);
+    expect(view.plugins).toHaveLength(16);
     reconcileView(view);
     const golden = JSON.parse(read("settings-slots", "dom.json")) as Record<string, string>;
     const pages = SETTINGS_GROUPS.flatMap((group) => group.pages.map((page) => page.id));
