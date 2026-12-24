@@ -147,7 +147,6 @@ Use the API object passed to the plugin for live app state, rendering hooks, hos
 | `botling.component-studio/src/desk.ts` | `ChatRecord`, `toSwiftDate` |
 | `botling.component-studio/src/specs.ts` | `ChatRecord`, `newId` |
 | `botling.component-studio/test/fake-studio.ts` | `toSwiftDate` |
-| `botling.whiteboard/test/board.test.ts` | `ChatRecord`, `isOpenQuestion` |
 
 ### `desktop/src/katex-fonts`
 
@@ -297,7 +296,6 @@ Use the API object passed to the plugin for live app state, rendering hooks, hos
 | `botling.routines/src/web.ts` | `default` |
 | `botling.terminal/src/web.ts` | `default` |
 | `botling.usage/src/web.ts` | `default` |
-| `botling.whiteboard/src/web.ts` | `default` |
 
 ### `Web/src/visible`
 

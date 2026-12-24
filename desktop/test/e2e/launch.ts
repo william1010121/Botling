@@ -14,7 +14,6 @@ export const MAIN = "6A0B0000-0000-4000-8000-000000000002";
 
 /** Before the app's page runs: Chat as the main bot's view, unless one was picked already. */
 function startOnChat() {
-  try { if (localStorage.getItem("botling.mainWhiteboard") === null) localStorage.setItem("botling.mainWhiteboard", "0"); } catch { /* a sandboxed card frame: no storage */ }
 }
 
 /** The main bot's whiteboard is its default view: switches to its chat when the whiteboard shows. */

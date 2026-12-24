@@ -36,7 +36,7 @@ import { reconcileView } from "../../src/renderer/shell/plugin-feed";
 import { WorkspaceStore, type WorkspaceView } from "../../src/renderer/store";
 import { openPane, paneView, type Pane } from "../browser-pane-harness";
 import { desktop } from "../helpers";
-import { drawPage, fixtureView, mainBot as mainSlotBot, NOTE_TAB, siteBot, SITE, type Page, type PageOptions } from "../main-slot-harness";
+import { drawPage, fixtureView, NOTE_TAB, siteBot, SITE, type Page, type PageOptions } from "../main-slot-harness";
 import { pluginsWithMenus } from "../sidebar-page";
 import { STORAGE_TAB } from "../../src/renderer/main-tabs";
 
@@ -137,7 +137,6 @@ const siteLike: BotView = { id: BOT, name: "Site", role: "manager", avatar: "squ
 
 /** app-dom-golden.test.ts's page: the step-1 view surfaces as the plugin list, a manager bot with a chat, or no bot and no plugin list. */
 async function appDomMarkup(bots: BotView[], plugins: PluginsView | null): Promise<string> {
-  localStorage.setItem("botling.mainWhiteboard", "0");
   const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
   const defaults = backingStore.getView();
   const view: WorkspaceView = { ...defaults, ready: true, bots, settings: settingsView({}), plugins, chat: bots[0] ? { botId: bots[0].id, messages: [], running: null, live: [] } : defaults.chat };
@@ -175,7 +174,6 @@ describe("the whole app page, drawn with every built-in plugin loaded, is the pa
     { name: "chat", options: {} },
     { name: "note-tab", options: { mainTabs: { [SITE]: NOTE_TAB } } },
     { name: "storage-tab", options: { mainTabs: { [SITE]: STORAGE_TAB } } },
-    { name: "main-whiteboard", options: { bots: [mainSlotBot], shown: mainSlotBot.id, whiteboard: null } },
   ];
   for (const { name, options } of CASES) {
     it(`chat-main: ${name} (the chat column, the tabs, the rail, the right panel, the bottom panel and the gear in one page)`, async () => {
@@ -320,13 +318,13 @@ describe("Settings and the gear, drawn with every built-in plugin loaded", () =>
   it("every page's nav and header, three whole dialogs and the gear, as the golden recorded before the settings plugin", async () => {
     await started();
     // dom.json was recorded from the 18-plugin list with three plugin pages; botling.deps (its settings page) and botling.pin-area
-    // came into the shared fixture later, as did botling.tickets, and botling.report left it (removed from Botling 2026-12-15),
-    // so the settings pages are drawn from 17 plugins. This historical fixture keeps its original settings pages.
+    // came into the shared fixture later, as did botling.tickets, and botling.report (2026-12-15) and botling.whiteboard (2026-12-24)
+    // left it (removed from Botling), so the settings pages are drawn from 16 plugins. This historical fixture keeps its original settings pages.
     const LATER = new Set(["botling.deps", "botling.pin-area", "botling.tickets"]);
     const full = fixtureView();
     const view: PluginsView = { ...full, plugins: full.plugins.filter((plugin) => !LATER.has(plugin.name)), settingsSections: (full.settingsSections ?? []).filter((row) => !LATER.has(row.plugin)) };
     expect(full.settingsSections!.map((row) => row.plugin)).toEqual(["botling.deps", "botling.git", "botling.usage", "zed.tools"]);
-    expect(view.plugins).toHaveLength(17);
+    expect(view.plugins).toHaveLength(16);
     reconcileView(view);
     const golden = JSON.parse(read("settings-slots", "dom.json")) as Record<string, string>;
     const pages = SETTINGS_GROUPS.flatMap((group) => group.pages.map((page) => page.id));
@@ -335,9 +333,9 @@ describe("Settings and the gear, drawn with every built-in plugin loaded", () =>
     await vi.waitFor(() => { expect(feedIds("view/settings.section")).toHaveLength(3); });
     const got: Record<string, string> = {};
     for (const id of [...pages, ...PLUGIN_PAGES]) { await mountSheet(view, id as SettingsSection); got[`page:${id}`] = navAndHeader(); }
-    // the Plugins list and the gear's count are the whole shared fixture (20 plugins: botling.tickets in, botling.report out, 2026-12-15),
+    // the Plugins list and the gear's count are the whole shared fixture (19 plugins: botling.tickets in, botling.report and botling.whiteboard out),
     // the same list settings-slots-dom draws; the settings pages stay the three of the 18-plugin record
-    expect(full.plugins).toHaveLength(20);
+    expect(full.plugins).toHaveLength(19);
     const all: PluginsView = { ...full, settingsSections: view.settingsSections };
     for (const id of ["general", "botling.usage/botling.usage.settings", "plugins"] as const) { await mountSheet(id === "plugins" ? all : view, id as SettingsSection); got[`dialog:${id}`] = ids(q(".settings")!.outerHTML); }
     await act(async () => root.render(createElement(SidebarSettings, { client: client(), settings: settingsView({}), plugins: all, settingsOpen: false, onOpen() {} })));

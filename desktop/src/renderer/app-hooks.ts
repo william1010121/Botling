@@ -167,14 +167,13 @@ export interface BuiltinRunnerInput {
   fail: (failure: unknown) => void;
   setError: (message: string | null) => void;
   chooseTab: (botId: string, next: MainTab | NativeTab | null) => void;
-  setWhiteboardOn: (on: boolean) => void;
   selectBot: (botId: string) => void;
   /** Read when a chat is opened at a line: App's `quoteNow.current`, which is declared further down than the runner. */
   dockNow: () => NoteDockNow;
 }
 
 /** Botling's own commands a plugin frame may run (the runner every plugin frame and the composer bar get). */
-export function useBuiltinRunner({ client, store, fail, setError, chooseTab, setWhiteboardOn, selectBot, dockNow: readDock }: BuiltinRunnerInput): BuiltinRunner {
+export function useBuiltinRunner({ client, store, fail, setError, chooseTab, selectBot, dockNow: readDock }: BuiltinRunnerInput): BuiltinRunner {
   // The latest reader, so the runner keeps its identity (App's `quoteNow` is a ref declared after this call).
   const dockNow = useRef(readDock);
   dockNow.current = readDock;
@@ -216,10 +215,9 @@ export function useBuiltinRunner({ client, store, fail, setError, chooseTab, set
     } else {
       if (shown) chooseTab(shown, null);
       chooseTab(botId, null);
-      setWhiteboardOn(false);
       selectBot(botId);
     }
     if (command.messageId) postToChat({ botling: "jumpTo", botID: botId, messageID: command.messageId });
-  }, [client, store, fail, chooseTab, setWhiteboardOn, selectBot]);
+  }, [client, store, fail, chooseTab, selectBot]);
   return runBuiltin;
 }

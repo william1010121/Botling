@@ -57,7 +57,6 @@ describe("bottom panels on the app page", () => {
   });
 
   it("a panel's forwarded key runs app shortcuts and its own commands (with from: \"frame\"), never another plugin's command or synthetic window keydown", async () => {
-    localStorage.setItem("botling.mainWhiteboard", "0");
     const BOT = "B0000000-0000-4000-8000-000000000001";
     const bot: BotView = { id: BOT, name: "Site", role: "manager", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
     const pluginsView: PluginsView = {

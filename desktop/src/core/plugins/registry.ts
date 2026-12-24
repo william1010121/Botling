@@ -8,8 +8,7 @@
 // first, as 1.x's `builtIns` root: read-only, on until you turn them off, and a plugin of the same name in
 // the library replaces one when its version is the same or newer (versions.ts; an older library copy is ignored). Since Phase 4a web parts run in the chat page again (it has an origin of its
 // own), with 1.x's "last version that worked" to fall back on when a new one breaks.
-import { z } from "zod";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, join, normalize, relative, resolve, sep } from "node:path";
 import { writeFileAtomic } from "../durable/atomic";
@@ -90,6 +89,7 @@ export interface HostSpec {
 }
 
 interface State {
+  /** Written by builds that had botling.whiteboard; kept so a rollback reads it. */
   whiteboardEnablement?: string;
   catchupDataUpgraded?: true;
   disabled: string[];
@@ -152,15 +152,6 @@ function plainSignature(folder: string, base = folder): string[] | null {
   }
   return lines.sort();
 }
-
-const installRecord = (name: string) => z.object({
-  whiteboardEnablement: z.unknown().optional(),
-  disabled: z.array(z.string()).optional(),
-  installed: z.object({ [name]: z.string() }),
-  revisions: z.object({ [name]: z.string().regex(/^[0-9a-f]{64}$/) }),
-});
-
-const whiteboardInstall = installRecord("botling.whiteboard");
 
 function officialInstallSource(name: string, source: string): boolean {
   const prefix = `https://github.com/${OFFICIAL.owner}/${OFFICIAL.repo}/tree/`;
@@ -250,10 +241,6 @@ export class PluginRegistry {
   // Changing
 
   setEnabled(name: string, enabled: boolean) {
-    // Save the new delivery generation atomically with the switch, even when the host is down.
-    if (name === "botling.whiteboard" && !enabled && !this.state.disabled.includes(name)) {
-      this.state.whiteboardEnablement = randomUUID();
-    }
     this.state.disabled = this.state.disabled.filter((other) => other !== name);
     if (!enabled) this.state.disabled.push(name);
     // Turning it back on gives a broken plugin another try.
@@ -388,27 +375,6 @@ export class PluginRegistry {
   /** Where a library plugin was installed from (the catalog, git, a folder), whichever copy runs; null: the library's own. */
   installedSource(name: string): string | null {
     return this.state.installed?.[name] ?? null;
-  }
-
-  whiteboardInstallGeneration(revision: string): string | null {
-    const state = this.installedRelease(revision);
-    if (!state) return null;
-    return state.whiteboardEnablement === undefined ? "initial" : z.string().uuid().safeParse(state.whiteboardEnablement).data ?? null;
-  }
-
-  /** Read enablement, installation source and revision from one persisted record at the point of use. */
-  private installedRelease(revision: string) {
-    const name = "botling.whiteboard";
-    const folder = join(this.library, name);
-    try {
-      const state = whiteboardInstall.parse(JSON.parse(readFileSync(this.stateFile, "utf8")));
-      const plugin = this.plugin(name);
-      return !!plugin?.enabled && !plugin.builtIn && plugin.folder === folder
-        && !(this.builtIns && lstatSync(join(this.builtIns, name), { throwIfNoEntry: false }))
-        && !state.disabled?.includes(name) && state.revisions[name] === revision
-        && officialInstallSource(name, state.installed[name] ?? "")
-        && this.revisionVerified(name, folder, false, revision) ? state : null;
-    } catch { return null; }
   }
 
   /** Only a fresh destination or the unchanged, enabled external release that was offered may be written. */

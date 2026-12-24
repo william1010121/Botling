@@ -368,7 +368,6 @@ describe("what the sections say", () => {
     expect(reply.indexOf("When a message signals doubt")).toBeLessThan(reply.indexOf("--acme-pages"));
     expect(section("state", full)).toContain("Acme state: the shelf is in '<artifacts folder>/acme/shelf'.");
     expect(section("actions", full)).toContain("- <acme>JSON</acme> shows an acme.");
-    expect(section("actions", full)).toContain("- <whiteboard");
     // A plugin line is one line within its caps: the section never takes a second paragraph from one.
     expect(full.split("<acme>JSON</acme>").length - 1).toBe(1);
   });
@@ -929,7 +928,7 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
       "app_handoff", "app_send_message", "app_task_checkpoint", "app_monitor_start", "app_monitor_status", "app_monitor_cancel",
       "scope contract", "implementation_authorized", "file release grants no authorization", "Files touched",
       "Codex's reviewer refuses", QUOTE_USER_ALLOWED, "app_routines", "app_note_*",
-      "<plugin>", "<install>", "<remove-bot", "<whiteboard",
+      "<plugin>", "<install>", "<remove-bot",
       "Where Codex's own guidance differs from this text, this text applies", "Results stay local", ".bot/card-scripts/",
     ]) expect(text, `codex must have ${expected}`).toContain(expected);
     // Forbidden capabilities & removed boilerplate (L-023):

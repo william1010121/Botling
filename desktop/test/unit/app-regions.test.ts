@@ -26,7 +26,6 @@ function fakeClient(): Client & { request: ReturnType<typeof vi.fn> } {
 }
 
 async function mountApp(first: BotView) {
-  localStorage.setItem("botling.mainWhiteboard", "0");
   const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
   const chat = { botId: first.id, messages: [], running: null, live: [] };
   let view: WorkspaceView = { ...backingStore.getView(), ready: true, bots: [first], settings: settingsView({}), plugins: null, chat };

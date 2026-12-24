@@ -79,7 +79,6 @@ export const RAIL_SELECTOR = "aside.rail, aside.rail-strip";
 
 /** The app page as app-dom-golden.test.ts draws it, with `fixtureBots()` and `settings`. Call after `vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW)`. */
 export async function mountPage(options: PageOptions = {}): Promise<MountedPage> {
-  localStorage.setItem("botling.mainWhiteboard", "0");
   const bots = options.bots ?? fixtureBots();
   const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
   const defaults = backingStore.getView();

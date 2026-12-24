@@ -11,7 +11,6 @@ import { fromPromise } from "../core/effect/from-promise";
 import { coreProcessOptions, plainHostNode } from "../core/core-process";
 import { PhaseMarks } from "../core/phase-marks";
 import { Core } from "../core/server";
-import { whiteboardApproval } from "./whiteboard-approval";
 import type { Command } from "../contract";
 import { type StreamId } from "../protocol";
 import { folderHash } from "../core/plugins/catalog";
@@ -194,7 +193,6 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
     mainBotId: ids.main,
     maintainerId: ids.maintainer,
     mayRunServerPart: (name, codeHash) => mayRunPluginServerPart(() => hub.reader(), `srv:${serverId}`, name, codeHash),
-    whiteboardApproval: () => whiteboardApproval(hub.reader(), `srv:${serverId}`),
     separateHosts: true,
     pluginWritten: (name, botId) => { pendingBotWrites.set(name, { botId, at: Date.now() }); void later.syncPlugins.get()(); },
     content: {

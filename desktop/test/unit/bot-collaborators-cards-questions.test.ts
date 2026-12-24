@@ -42,6 +42,28 @@ describe("Cards, Records and Questions with collaborator hosts", () => {
     expect(host.remove).not.toHaveBeenCalled();
   });
 
+  it("runs a plugin's command only once the user has approved it", () => {
+    let approved = false;
+    const run = vi.fn(async () => {});
+    const isApproved = vi.fn(() => approved);
+    const commands = fake<NonNullable<BotContext["options"]["components"]>["commands"]>({
+      isApproved, run,
+      lastRan: () => null,
+      runOf: () => null,
+      state: () => ({ status: approved ? "ready" : "approve", data: null, error: null, ranAt: null }),
+    });
+    const options = fake<BotContext["options"]>({ components: fake<NonNullable<BotContext["options"]["components"]>>({ commands }) });
+    const owner = foreign<BotContext["owner"]>({ profile: { folder: "/bot" } });
+    const cards = new BotCards(fake<CardsHost>({ readOnly: false }), context({ options, owner, id: "b1" }));
+
+    expect(cards.pluginCommand("k", "ls", { minIntervalMs: 0 })).toMatchObject({ started: false, approved: false });
+    expect(run).not.toHaveBeenCalled();
+    approved = true;
+    expect(cards.pluginCommand("k", "ls", { minIntervalMs: 0 })).toMatchObject({ started: true, approved: true });
+    expect(run).toHaveBeenCalledExactlyOnceWith("plugin/k/b1", "ls", "/bot", true);
+    expect(isApproved).toHaveBeenCalledWith("ls", "/bot");
+  });
+
   it("reads the current shutdown state when an app message is delivered", () => {
     const state = { shuttingDown: false };
     const host: RecordsHost = {

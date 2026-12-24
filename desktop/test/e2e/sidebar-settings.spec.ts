@@ -35,7 +35,6 @@ async function launch(collapsed = false, failSave = false) {
     return route.abort();
   });
   // The main bot opens on its whiteboard; these checks use the chat area, so they start on Chat.
-  await page.addInitScript(() => { try { localStorage.setItem("botling.mainWhiteboard", "0"); } catch { /* none */ } });
   await page.goto("http://sidebar.test/");
   await page.locator('.shell[data-ready="1"]').waitFor();
   return { page, file, commands };

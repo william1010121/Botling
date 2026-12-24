@@ -24,13 +24,6 @@
     "settings": {}
   },
   {
-    "name": "botling.whiteboard",
-    "id": "botling.whiteboard",
-    "title": "Whiteboard",
-    "source": "<source of botling.whiteboard>",
-    "settings": {}
-  },
-  {
     "name": "zed.tools",
     "id": "zed.tools.tab",
     "title": "Zed",

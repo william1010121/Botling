@@ -8,7 +8,7 @@
 // not touched here: a plugin is trusted after its first install); a built-in's update keeps the built-in's rights (it is
 // still `builtIn`) only while its files are what the catalog check verified; Remove puts the built-in back.
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -154,7 +154,7 @@ afterEach(() => { vi.unstubAllEnvs(); });
 const SAME: Spec = { permissions: ["files", "bots"], host: true };
 
 describe("former shipped names from the official catalog", () => {
-  it.each(["cards", "catchup", "whiteboard", "usage", "deps", "chat-extras", "pin-area"])("installs botling.%s on approval and updates as external", async suffix => {
+  it.each(["cards", "catchup", "usage", "deps", "chat-extras", "pin-area"])("installs botling.%s on approval and updates as external", async suffix => {
     const name = `botling.${suffix}`;
     const t = setup(SAME, SAME, { name });
     await t.store.refresh();
@@ -214,6 +214,26 @@ describe("former shipped names from the official catalog", () => {
     expect(t.entry().state).toBe("retired");
   });
 
+  it("botling.whiteboard is retired: a stored copy, its switch and saved state load and it does not run", async () => {
+    const name = "botling.whiteboard";
+    const t = setup(SAME, SAME, { name });
+    await t.store.refresh();
+    expect(t.entry().state).toBe("retired");
+    await t.store.install(name, { direct: true });
+    expect(t.entry().status?.kind).toBe("failed");
+    expect(t.cards()).toHaveLength(0);
+    // What an earlier build left: a library copy, the plugin named in plugins.json, and its enablement generation.
+    writeFolder(t.library, t.v1);
+    const stateFile = join(t.root, "plugins.json");
+    writeFileSync(stateFile, JSON.stringify({ disabled: [name], settings: { [name]: {} }, installed: { [name]: "catalog" }, whiteboardEnablement: "kept" }));
+    const restarted = new PluginRegistry(join(t.root, "plugins"), stateFile, new MemorySecretStore(), null);
+    expect(restarted.plugin(name)).toBeFalsy();
+    expect(restarted.problems).toEqual({ [name]: [`${name} was removed from Botling; this library copy is not loaded.`] });
+    restarted.setEnabled("other", false);
+    expect(JSON.parse(readFileSync(stateFile, "utf8"))).toMatchObject({ disabled: [name, "other"], whiteboardEnablement: "kept" });
+    expect(existsSync(t.library)).toBe(true);
+  });
+
   it("keeps a shipped copy even when the catalog version is newer", async () => {
     const name = "botling.usage";
     const t = setup(SAME, SAME, { name, builtIn: true });
@@ -225,7 +245,7 @@ describe("former shipped names from the official catalog", () => {
   });
 
   it("keeps the installed code external if a subsequent app ships the same name", async () => {
-    const name = "botling.whiteboard";
+    const name = "botling.deps";
     const t = setup(SAME, SAME, { name });
     await t.installV1();
     const builtIns = join(t.root, "later-app");

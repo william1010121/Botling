@@ -70,7 +70,7 @@ export const CORE_REPLY_TAGS = [
 ] as const;
 /** Core tags on their way to the first-party plugin that will own them (plugin-extraction.md §4.2): only that plugin may declare one. */
 export const HANDED_TAGS: Readonly<Record<string, string>> = {
-  whiteboard: "botling.whiteboard", "install-build": "botling.dev", "app-screenshot": "botling.dev",
+  "install-build": "botling.dev", "app-screenshot": "botling.dev",
   "suggest-component": "botling.component-studio", "component-spec": "botling.component-studio",
 };
 const PLUGIN_TAG = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/;

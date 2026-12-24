@@ -42,7 +42,6 @@ export interface Pane {
 
 /** Opens `tab` (a url, and the file: address of a PDF tab when it shows another) in the bot's pane and draws the page with `plugins`. */
 export async function openPane(plugins: PluginsView | null, tab: { url: string; fileUrl?: string }, language?: string): Promise<Pane> {
-  localStorage.setItem("botling.mainWhiteboard", "0");
   (window as unknown as { botling?: unknown }).botling = { browser: bridge };
   (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
   const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });

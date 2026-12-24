@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The main area as the chat plugin's (M7-07a). First the DOM goldens of the whole app page, recorded from the code before the move
-// (test/fixtures/chat-main/*.html): the page with the chat showing, with a plugin's tab, with the Storage tab and the main bot on its
-// whiteboard, each drawn with no plugin host and with `botling.chat` loaded. They must stay byte-identical when the chat column is
+// (test/fixtures/chat-main/*.html): the page with the chat showing, with a plugin's tab, and with the Storage tab,
+// each drawn with no plugin host and with `botling.chat` loaded. They must stay byte-identical when the chat column is
 // drawn from `app/main` (the plugin's contribution) and the tabs from `main/tab`.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -65,7 +65,6 @@ const CASES: { name: string; options: PageOptions }[] = [
   { name: "chat", options: {} },
   { name: "note-tab", options: { mainTabs: { [SITE]: NOTE_TAB } } },
   { name: "storage-tab", options: { mainTabs: { [SITE]: STORAGE_TAB } } },
-  { name: "main-whiteboard", options: { bots: [mainBot], shown: mainBot.id, whiteboard: null } },
 ];
 
 describe("the whole app page, as the code before the move drew it", () => {
@@ -89,7 +88,7 @@ describe("the whole app page, as the code before the move drew it", () => {
 // ---- the plugin's part (M7-07a) ----
 
 const bySlot = (slot: string) => rendererKernel.entries<{ kind?: string; region?: string; row?: { id?: string; plugin?: string } }>(slot);
-const expectedTabs = ["botling.note.tab", "botling.tickets.tab", "botling.whiteboard", "zed.tools.tab"];
+const expectedTabs = ["botling.note.tab", "botling.tickets.tab", "zed.tools.tab"];
 const slotTabIds = () => bySlot("main/tab").map(({ entry }) => entry.row?.id);
 const pressed = (page: Page) => { const one = page.host.querySelector('.board-switch button[aria-pressed="true"]'); return one ? one.getAttribute("data-tab") ?? "chat" : null; };
 const switches = (page: Page) => [...page.host.querySelectorAll(".tab-track button")].map((one) => one.getAttribute("data-tab") ?? "chat");
@@ -194,7 +193,7 @@ describe("chatMainTabs: the tabs the switch offers", () => {
     await vi.waitFor(() => { expect(slotTabIds()).toEqual(expectedTabs); });
     const late = { plugin: "late", id: "late.tab", title: "Late", forRole: "any" as const };
     expect(ids(chatMainTabs({ ...view, mainTabs: [...view.mainTabs!, late] }))).toEqual(expectedTabs);
-    expect(ids(chatMainTabs({ ...view, mainTabs: view.mainTabs!.filter((tab) => tab.plugin !== "zed.tools") }))).toEqual(["botling.note.tab", "botling.tickets.tab", "botling.whiteboard"]);
+    expect(ids(chatMainTabs({ ...view, mainTabs: view.mainTabs!.filter((tab) => tab.plugin !== "zed.tools") }))).toEqual(["botling.note.tab", "botling.tickets.tab"]);
     // A row the slot holds under another title is not the view's row either.
     expect(ids(chatMainTabs({ ...view, mainTabs: view.mainTabs!.map((tab) => (tab.plugin === "botling.note" ? { ...tab, title: "Renamed" } : tab)) }))).not.toContain("botling.note.tab");
   });
@@ -206,7 +205,7 @@ describe("chatMainTabs: the tabs the switch offers", () => {
     await vi.waitFor(() => { expect(slotTabIds()).toEqual(expectedTabs); });
     const changed: PluginsView = { ...view, plugins: view.plugins.map((plugin) => (plugin.name === "botling.note" ? { ...plugin, version: "9.9.9" } : plugin)) };
     reconcileView(changed);
-    await vi.waitFor(() => { expect(slotTabIds()).toEqual(["botling.tickets.tab", "botling.whiteboard", "zed.tools.tab", "botling.note.tab"]); });
+    await vi.waitFor(() => { expect(slotTabIds()).toEqual(["botling.tickets.tab", "zed.tools.tab", "botling.note.tab"]); });
     expect(ids(chatMainTabs(changed))).toEqual(expectedTabs);
   });
 
@@ -342,14 +341,10 @@ describe("the whole app with the chat column and the tabs from the chat plugin",
     await settle(() => { expect(pressed(page)).toBe(NOTE_TAB); });
   });
 
-  it("offers no plugin tab, only Chat and Storage, in a bot's switch while the owner has no row for the tab (the main bot's whiteboard included)", async () => {
-    const { page } = await loaded({ bots: [mainBot], shown: mainBot.id, whiteboard: null });
-    await settle(() => { expect(switches(page)).toContain("botling.whiteboard/botling.whiteboard"); });
-    expect(pressed(page)).toBe("botling.whiteboard/botling.whiteboard");
-    await act(async () => { for (const { registration, entry } of bySlot("main/tab")) if (entry.row?.plugin === "botling.whiteboard") await registration.dispose(); notifySlots(); });
-    await settle(() => { expect(switches(page)).not.toContain("botling.whiteboard/botling.whiteboard"); });
-    // With the whiteboard's tab gone the main bot shows Chat.
-    expect(pressed(page)).toBe("chat");
+  it("opens the main bot on Chat when its remembered tab is the removed Whiteboard", async () => {
+    const { page } = await loaded({ bots: [mainBot], shown: mainBot.id, mainTabs: { [mainBot.id]: "botling.whiteboard/botling.whiteboard" } });
+    await settle(() => { expect(pressed(page)).toBe("chat"); });
+    expect(switches(page)).not.toContain("botling.whiteboard/botling.whiteboard");
   });
 });
 

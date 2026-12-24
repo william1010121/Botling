@@ -1,5 +1,5 @@
 // The slot lines plugins give, end to end through the real CoreSend (prompt architecture M2 fix round): `promptSlots()` hands each entry's engines and abilities on to the
-// builder (so the whiteboard line a plugin gives still stays out of Antigravity's text), and an entry whose command cannot be resolved is dropped whole (no literal
+// builder (so the picture line a plugin gives still stays out of Antigravity's text), and an entry whose command cannot be resolved is dropped whole (no literal
 // "{{command}}" reaches a bot). The stub host has only what `prompts()` reads, the way scripts/dump-prompt.mjs builds one; the entries are representative contributions.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,13 +12,13 @@ import { Layout } from "../../src/core/store/workspace";
 
 import { COMMAND_SLOT as REPORT_ENTRY } from "../command-slot";
 
-const WHITEBOARD_ENTRY = {
-  id: "botling.whiteboard.picture", slot: "actions.tags", roles: ["manager", "bot"],
-  engines: ["claude", "codex"], requires: ["components"], line: "Use the whiteboard skill for a picture.",
+const PICTURE_ENTRY = {
+  id: "acme.wall.picture", slot: "actions.tags", roles: ["manager", "bot"],
+  engines: ["claude", "codex"], requires: ["components"], line: "Use the picture skill for a picture.",
 };
 const slotEntries = [
   { kind: "promptSlot", plugin: "acme.pages", ...REPORT_ENTRY },
-  { kind: "promptSlot", plugin: "botling.whiteboard", ...WHITEBOARD_ENTRY },
+  { kind: "promptSlot", plugin: "acme.wall", ...PICTURE_ENTRY },
 ];
 const commands = [{ plugin: "acme.pages", id: REPORT_ENTRY.command, folder: "/plugins/acme.pages", script: "/plugins/acme.pages/pages.cjs", flag: "--acme-pages", docs: "/plugins/acme.pages/guide.md" }];
 
@@ -42,12 +42,12 @@ const lines = (text: string) => text.split("\n");
 const resultsRule = (text: string) => lines(text).find((line) => line.includes("Results meant for the user")) ?? "";
 
 describe("CoreSend.promptSlots(): what an entry's engines and abilities do on the way to the text", () => {
-  it("forwards engines and requires: the whiteboard line the plugin gives is told to Claude and Codex heads, never to Antigravity's", () => {
+  it("forwards engines and requires: the picture line the plugin gives is told to Claude and Codex heads, never to Antigravity's", () => {
     const core = send(() => "report-cmd");
-    const given = core.promptSlots().find((entry: { id: string }) => entry.id === WHITEBOARD_ENTRY.id)!;
-    expect(given).toMatchObject({ engines: WHITEBOARD_ENTRY.engines, requires: WHITEBOARD_ENTRY.requires, slot: "actions.tags" });
-    for (const engine of ["claude", "codex"] as const) expect(lines(core.prompts(profile as never, engine).system), engine).toContain(`- ${WHITEBOARD_ENTRY.line}`);
-    expect(core.prompts(profile as never, "agy").system).not.toContain(WHITEBOARD_ENTRY.line);
+    const given = core.promptSlots().find((entry: { id: string }) => entry.id === PICTURE_ENTRY.id)!;
+    expect(given).toMatchObject({ engines: PICTURE_ENTRY.engines, requires: PICTURE_ENTRY.requires, slot: "actions.tags" });
+    for (const engine of ["claude", "codex"] as const) expect(lines(core.prompts(profile as never, engine).system), engine).toContain(`- ${PICTURE_ENTRY.line}`);
+    expect(core.prompts(profile as never, "agy").system).not.toContain(PICTURE_ENTRY.line);
   });
   it("an entry with neither keeps neither (the command line is for every engine)", () => {
     const given = send(() => "report-cmd").promptSlots().find((entry: { id: string }) => entry.id === REPORT_ENTRY.id)!;
@@ -71,7 +71,7 @@ describe("CoreSend.promptSlots(): what an entry's engines and abilities do on th
     }
   });
   it("an entry without a command is kept as it is, whatever the commands answer", () => {
-    expect(send(() => null).promptSlots().map((entry: { id: string }) => entry.id)).toContain(WHITEBOARD_ENTRY.id);
+    expect(send(() => null).promptSlots().map((entry: { id: string }) => entry.id)).toContain(PICTURE_ENTRY.id);
   });
 
   it("forwards heads.engines to v2 Codex prompts so Codex+Claude emits <handoff to=\"claude\"> and Codex+Agy omits it", () => {

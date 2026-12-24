@@ -144,15 +144,6 @@
     "commands": []
   },
   {
-    "name": "botling.whiteboard",
-    "version": "1.0.0",
-    "source": "<source of botling.whiteboard>",
-    "styles": [],
-    "settings": {},
-    "builtIn": true,
-    "commands": []
-  },
-  {
     "name": "ccb-latex",
     "version": "1.0.0",
     "source": "<source of ccb-latex>",

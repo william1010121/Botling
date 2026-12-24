@@ -20,7 +20,7 @@ import { useBrowserSlotsVersion } from "./browser-slot";
 import { useChatSlotsVersion } from "./chat-slot";
 import { readViewedWorkers } from "./rail-workers";
 import { useAppKeys, useBottomControls, useBuiltinRunner } from "./app-hooks";
-import { failureText, useWhiteboardChoice, type WebChrome } from "./app-shared";
+import { failureText, type WebChrome } from "./app-shared";
 export type { WebChrome } from "./app-shared";
 import { useRailState } from "./app/use-rail-state";
 import { useRailDialogs, useSettingsSheet } from "./app/use-page-dialogs";
@@ -65,8 +65,6 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const { openSettings } = settings;
   const dialogs = useRailDialogs();
   const now = useMinuteClock();
-  /** The main bot's main view: its chat, or the whiteboard plugin's tab (kept for the next start). */
-  const [whiteboardOn, setWhiteboardOn] = useWhiteboardChoice();
   const { collapsed, toggleRight, rightPinned, botCard, setBotCard, pinPanel, toggleRightKey } = useRightPanel(client, store, view, web);
   const { workersMenu, setWorkersMenu, workersMenuPending, seenFailed, seeWorker, askAbout, setAskAbout, toggleWorkers } = useWorkersState(store);
   const toggleBrowser = useToggleBrowser(store, web);
@@ -83,8 +81,8 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   }, [client, store]);
   const forwardKey = useAppKeys({ openSettings, toggleRight: toggleRightKey, toggleWorkers, toggleBrowser, toggleRail, startSearch, stepRoom, shortcutBindings,
     pluginKeys, runCommand });
-  const { chat, results, watching, bot, takeover, takeoverView, boardTab, tabPicks, tab, dispatchOn, dispatchOffered, storageOn, tabs, tabLayout } = useShownView(client, store, view, web, chatSlots,
-    whiteboardOn, setError);
+  const { chat, results, watching, bot, takeover, takeoverView, tabPicks, tab, dispatchOn, dispatchOffered, storageOn, tabs, tabLayout } = useShownView(client, store, view, web, chatSlots,
+    setError);
   useRoomMarks(bot, chat, lastRooms);
 
   const fail = useCallback((failure: unknown) => setError(failureText(failure)), []);
@@ -99,7 +97,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   /** Shows a plugin tab for a bot, the Storage tab (`STORAGE_TAB`), or none (Chat), at once, and keeps it for next time. */
   const chooseTab = tabPicks.choose;
   // Botling's own commands a plugin frame may run: a bot's chat (its Chat tab), one of a bot's results.
-  const runBuiltin = useBuiltinRunner({ client, store, fail, setError, chooseTab, setWhiteboardOn, selectBot, dockNow: () => quoteNow.current });
+  const runBuiltin = useBuiltinRunner({ client, store, fail, setError, chooseTab, selectBot, dockNow: () => quoteNow.current });
   useOpenTabRequest(store, web, view, runBuiltin);
   // A plugin's view at the right end of the row above the input box (`composerBar`), drawn in the chat page.
   useComposerBar({ client, view: useComposerBarView(view.plugins, bot && !web ? bot : null), botId: bot?.id ?? null, onBuiltin: runBuiltin, components: view.components, bots: view.bots,
@@ -128,8 +126,8 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const bottomControlsSlot = !web ? <span className="bottom-controls" ref={setBottomControls} /> : null;
   const switchBar = bot && chat && !watching ? (
     <SwitchBar client={client} fail={fail} bot={bot} view={view} web={web} seenFailed={seenFailed} workersMenu={workersMenu} setWorkersMenu={setWorkersMenu} openSubagent={openSubagent}
-      tab={tab} boardTab={boardTab} dispatchOn={dispatchOn} dispatchOffered={dispatchOffered} storageOn={storageOn} tabs={tabs} tabLayout={tabLayout}
-      setWhiteboardOn={setWhiteboardOn} chooseTab={chooseTab} />
+      tab={tab} dispatchOn={dispatchOn} dispatchOffered={dispatchOffered} storageOn={storageOn} tabs={tabs} tabLayout={tabLayout}
+      chooseTab={chooseTab} />
   ) : null;
   const alerts = <Alerts client={client} view={view} bot={bot} chat={chat} fail={fail} />;
   const workerBar = bot && shownWorker && view.subagent ? <WorkerBar key={shownWorker.id} client={client} bot={bot} worker={shownWorker} subagent={view.subagent} onAsk={askOwner}

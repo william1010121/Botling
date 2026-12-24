@@ -112,13 +112,6 @@
     "skipped": []
   },
   {
-    "name": "botling.whiteboard",
-    "builtIn": true,
-    "enabled": true,
-    "folder": "<builtins>/botling.whiteboard",
-    "skipped": []
-  },
-  {
     "name": "ccb-latex",
     "builtIn": true,
     "enabled": true,

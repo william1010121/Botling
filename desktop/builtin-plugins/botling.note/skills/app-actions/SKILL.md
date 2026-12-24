@@ -67,7 +67,6 @@ Each block has 2 to 12 options. `multiple="true"` lets the user tick several (a 
 
 ## Other lines
 
-- The whiteboard picture `<whiteboard …>` has its own skill (botling.whiteboard).
 - Routines (`app_routines`): the tool's description has the operations and limits; the older file's details are in the next section.
 - The Note: the note skill (botling.note) has the format; the `app_note_*` tools read and change it.
 

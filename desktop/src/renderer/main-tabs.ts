@@ -4,9 +4,6 @@
 import { NOTE_PLUGIN } from "../contract/note-shapes";
 import type { BotView, PluginsView } from "../contract";
 
-/** The first-party plugin whose tab takes the place of this page's own whiteboard (plan W5). */
-export const WHITEBOARD_PLUGIN = "botling.whiteboard";
-
 /**
  * The app's own Storage tab (檔案庫, StorageTab.tsx), right of the plugins' tabs: remembered in `mainTabs` like a plugin's
  * tab, under a key no plugin view can have (a plugin's name has a dot).
@@ -22,7 +19,7 @@ export const DISPATCH_TAB = "botling/dispatch";
 /** The app's own tabs, picked by their key. */
 export type NativeTab = typeof STORAGE_TAB | typeof DISPATCH_TAB;
 
-/** The first-party plugin whose tab is Note: always in the header (with Chat, Storage and the main bot's Whiteboard). */
+/** The first-party plugin whose tab is Note: always in the header (with Chat and Storage). */
 export { NOTE_PLUGIN };
 
 export type MainTab = NonNullable<PluginsView["mainTabs"]>[number];
