@@ -154,7 +154,7 @@ export function takeHandover(dataDir: string, now = Date.now(), maxAgeMs = SWAP_
           ...(TicketRequestId.safeParse(turn.tabRequestId).success ? { tabRequestId: turn.tabRequestId } : {}),
           ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}),
           ...(turn.automaticRecovery === true ? { automaticRecovery: true as const } : {}),
-          ...(turn.report === true ? { report: true as const } : {}),
+          ...(turn.report === true ? { report: true as const } : {}), ...workerNoteOf(turn.workerNote),
           ...(isChartKind(turn.chart) ? { chart: turn.chart } : {}), ...pluginOf(turn.plugin), ...ticketOf(turn.ticket) }] : []) : [];
     entries.push({ botId: item.botId, engine: item.engine as Engine, sessionId, continue: item.continue === true, queued,
       ...(isChartKind(item.chart) ? { chart: item.chart } : {}), ...pluginOf(item.plugin), ...(item.report === true ? { report: true as const } : {}), ...ticketOf(item.ticket) });

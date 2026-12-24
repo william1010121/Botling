@@ -52,6 +52,7 @@ import { JOINED_NOTES_LIMIT, NOTE_TAIL, STILL_RUNNING_TAIL, workerNoteTail, work
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
 import { NOTE_OVERTAKEN } from "../../src/core/prompt-arch/notes";
+import { takeHandover, writeHandover } from "../../src/core/hot-swap";
 import { tempDir, until } from "../helpers";
 import { fakeItem, fakeLedger } from "../helpers/typed-fakes-b";
 
@@ -353,7 +354,9 @@ it("waiting notes keep their kind through a core swap and a restart: questions f
     const { b, folder, note } = await working();
     b.holdForSwap(true);
     const p1 = note("progress one"), p2 = note("progress two"), q = note("a question?", "question");
-    const saved = JSON.parse(JSON.stringify(way === "swap" ? b.swapEntries(false) : b.restartEntries()));
+    // A swap goes through its file, as the app's does: what the reader drops is lost.
+    if (way === "swap") writeHandover(folder, b.swapEntries(false));
+    const saved = way === "swap" ? takeHandover(folder)!.entries : JSON.parse(JSON.stringify(b.restartEntries()));
     await b.shutdown({ tidy: false });
     bots.length = 0;
     fixture.heads.length = 0;
@@ -407,4 +410,22 @@ it("many waiting questions do not keep a finished report or a routine out", asyn
   expect(reportsIn(await next(head))).toEqual([`${workers[0]!.id}:1`]);
   for (let i = 1; i <= 4; i++) expect(await next(head)).toContain(`question ${i}?`);
   expect(await next(head)).toContain("a routine");
+});
+
+it("a joined turn put back in line for a restart keeps every note, through a quit too, and goes once", async () => {
+  const { b, head, note } = await working();
+  const a = note("a"), c = note("c");
+  b.folderMoved({ told: "its folder moved", shown: "new folder" });
+  const busyWork = vi.spyOn(b, "restartWorkRunning", "get").mockReturnValue(true);
+  await end(head);
+  // Held behind the head's own work: one message with both notes, still in line and in what a quit would save.
+  expect(head.sent).toHaveLength(1);
+  expect(b.queue.map((turn) => turn.words)).toEqual([joinedText([a, c])]);
+  expect(b.restartEntries()[0]!.queued.map((turn) => turn.words)).toEqual([joinedText([a, c])]);
+  busyWork.mockReturnValue(false);
+  b.restarts.checkSettingsHold();
+  await until(() => fixture.heads[1]?.sent.length === 1);
+  expect(fixture.heads[1]!.sent[0]!.text).toContain(joinedText([a, c]));
+  await end(fixture.heads[1]!);
+  expect(fixture.heads.flatMap((h) => h.sent)).toHaveLength(2);
 });
