@@ -3,6 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setComposerHost } from "../src/composer-host";
 import * as bridge from "../src/bridge";
+import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO } from "../../desktop/src/contract/html-render";
+import { htmlRenderCard, setHtmlRenderCard } from "../src/html-render-card";
 import { setLanguage } from "../src/i18n";
 import { TicketControls, TicketPanel } from "../src/tickets";
 import type { ChatState } from "../src/types";
@@ -98,6 +100,30 @@ describe("the pane", () => {
     press('.run-row.approve [aria-label="允許讀取 lab"]');
     press('.run-row.next [aria-label="從清單移除"]');
     expect(post.mock.calls.map(call => call[0]).filter(message => (message as { do?: string }).do !== "watch")).toEqual([{ type: "ticketPane", do: "allow", host: "lab" }, { type: "ticketPane", do: "dismiss", row: "next:g:spdim" }]);
+    post.mockRestore();
+  });
+
+  it("asks again after a turn that only drew and pinned a chart, so the reply's copy opens its steps", async () => {
+    const post = posted(), renderId = "1".repeat(64);
+    const sent = (type: string) => post.mock.calls.map(call => call[0] as { type: string; do?: string }).filter(message => message.type === type);
+    setHtmlRenderCard(HTML_RENDER_COMPONENT, { ...HTML_RENDER_INFO, sizes: ["4x2"], working: false, hasPrevious: false }, async () => "PCFkb2N0eXBlIGh0bWw+");
+    const panel = new TicketPanel(box);
+    const turn = (working: boolean) => panel.update(tickets({ working, messages: [{ id: "reply", htmlRenders: [{ id: renderId, title: "c" }] }] }), list());
+    turn(true);
+    const reply = htmlRenderCard("B", "reply", { id: renderId, title: "c" });
+    document.body.append(reply);
+    await new Promise(resolve => setTimeout(resolve));
+    const frame = reply.querySelector("iframe")!;
+    const node = () => window.dispatchEvent(new MessageEvent("message", { data: { ccb: "open-step", step: "T-05" }, source: frame.contentWindow }));
+    node();
+    expect(sent("openTicketStep")).toEqual([]);
+    post.mockClear();
+    turn(false);
+    expect(sent("ticketPane")).toContainEqual({ type: "ticketPane", do: "watch" });
+    // The answer to that watch.
+    panel.setCards("B", [{ key: "T-05", messageId: "reply", renderId, rev: "a" }]);
+    node();
+    expect(sent("openTicketStep")).toEqual([{ type: "openTicketStep", ticket: "T-05", step: "T-05" }]);
     post.mockRestore();
   });
 

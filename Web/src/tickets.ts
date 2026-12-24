@@ -126,7 +126,7 @@ export class TicketPanel {
   private readonly detail = el("div", "ticket-list ticket-detail");
   private readonly matters = new Map<string, HTMLElement>();
   private asked: string | null = null;
-  /** The chat and tickets whose pinned cards were last asked for. */
+  /** What the chat and its tickets looked like when the pinned cards were last asked for. */
   private known = "";
 
   constructor(private readonly host: TicketHost) {
@@ -305,8 +305,11 @@ export class TicketPanel {
       return;
     }
     const items = state.tickets?.items ?? [];
-    // The chat's copies of pinned charts need to know which are pinned, also while the pane is folded or lists.
-    const known = JSON.stringify([state.botID, items]);
+    // The chat's copies of pinned charts need to know which are pinned, also while the pane is folded or lists. A turn may
+    // only draw and pin one, leaving the tickets as they were: so also ask when a turn starts or ends, a message arrives or
+    // the newest chart in the chat changes.
+    const known = JSON.stringify([state.botID, items, state.working, state.waitingForWorkers, state.messages?.at(-1)?.id,
+      state.messages?.findLast(message => message.htmlRenders?.length)?.htmlRenders!.at(-1)!.id]);
     if (known !== this.known) {
       this.known = known;
       if (items.length) this.send({ do: "watch" });
