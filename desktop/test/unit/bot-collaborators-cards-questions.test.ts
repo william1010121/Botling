@@ -50,7 +50,7 @@ describe("Cards, Records and Questions with collaborator hosts", () => {
       isApproved, run,
       lastRan: () => null,
       runOf: () => null,
-      state: () => ({ status: approved ? "ready" : "approve", data: null, error: null, ranAt: null }),
+      state: () => ({ status: approved ? "done" as const : "approve" as const, data: null, error: null, ranAt: null }),
     });
     const options = fake<BotContext["options"]>({ components: fake<NonNullable<BotContext["options"]["components"]>>({ commands }) });
     const owner = foreign<BotContext["owner"]>({ profile: { folder: "/bot" } });
