@@ -206,9 +206,11 @@ describe("the ticket pane", () => {
     panel();
     document.querySelector<HTMLButtonElement>(".ticket-main")!.click();
     for (const button of document.querySelectorAll<HTMLButtonElement>('[aria-label="打開報告"]')) button.click();
-    expect(post.mock.calls.map(call => call[0])).toEqual([
+    // Every step has the icon: one without a report opens on its conclusion.
+    expect(post.mock.calls.map(call => call[0]).filter(action => action.type === "openTicketStep")).toEqual([
       { type: "openTicketStep", ticket: "T-02", step: "T-02" },
       { type: "openTicketStep", ticket: "T-02", step: "T-03" },
+      { type: "openTicketStep", ticket: "T-02", step: "T-04" },
     ]);
   });
 

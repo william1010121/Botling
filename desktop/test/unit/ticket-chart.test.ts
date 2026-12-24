@@ -69,7 +69,8 @@ it("puts the pinned chart first and answers its nodes for that ticket only", asy
 });
 
 it("passes a page's call on from the card only while the press in it is fresh", () => {
-  const script = HTML_RENDER_INFO.template.split("<script>")[1]!.split("</script>")[0]!;
+  const { template } = HTML_RENDER_INFO;
+  const script = template.slice(template.indexOf("<script>") + 8, template.lastIndexOf("</script>"));
   document.body.innerHTML = '<div class="hr-box"></div>';
   const sent = vi.spyOn(window.parent, "postMessage").mockImplementation(() => {});
   window.matchMedia ??= (() => ({ matches: false, addEventListener() {} })) as unknown as typeof window.matchMedia;
