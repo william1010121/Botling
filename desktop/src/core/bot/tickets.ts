@@ -330,6 +330,7 @@ export class BotTickets {
           replies: cards[i]!.messages.map(message => ({ reply: message.reply, at: message.at.slice(0, 16), starts: text.get(message.reply) ?? "" })) })),
         unfiled: this.replies().filter(record => !filed.has(record.id)).slice(-UNFILED)
           .map(record => ({ reply: record.id, at: swiftDateISO(record.date).slice(0, 16), starts: firstLine(record.text) })),
+        ...this.needChart(cards),
       };
     }
     if (args.action === "change") {
