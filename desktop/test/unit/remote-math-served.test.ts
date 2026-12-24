@@ -1,6 +1,6 @@
 // The formula files of the Remote v1 page: what web-remote/build.mjs writes, and that the relay serves each with its
 // type, under a policy that lets the page's own fonts load and nothing else new.
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -45,6 +45,16 @@ describe("remote page formula files", () => {
     expect(policy).toContain("script-src 'self';");
     expect(policy).not.toContain("unsafe");
     for (const path of ["fonts/KaTeX_Main-Regular.ttf", "fonts/other.woff2", "fonts/KaTeX_x/y.woff2", "fonts/..%2Fapp.js"]) expect((await get(path)).status, path).toBe(404);
+  });
+
+  it("serves no other file of the fonts folder, though it is there", async () => {
+    const decoys = ["other.woff2", "KaTeX_Decoy.woff2.bak", "KaTeX_Decoy.ttf", "secret.txt"].map((name) => `fonts/${name}`);
+    for (const path of decoys) writeFileSync(join(dir, path), "decoy");
+    try {
+      for (const path of decoys) expect((await get(path)).status, path).toBe(404);
+    } finally {
+      for (const path of decoys) rmSync(join(dir, path));
+    }
   });
 
   it("is named to the service worker apart from the page's files", () => {

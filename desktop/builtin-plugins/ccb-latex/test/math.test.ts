@@ -90,6 +90,16 @@ describe("LaTeX in bot replies", () => {
   });
 });
 
+describe("shell variables and empty brackets", () => {
+  it("are not formulas", () => {
+    for (const text of ["$HOME/$USER", "${HOME}/bin:${PATH}", "$PATH 與 [文件](https://example.com/?x=$)", "\\(  \\) 與 \\[ \\]"]) {
+      for (const html of [renderMarkdown(text), renderPlainWithMath(text)]) expect(inlineCount(html) + displayCount(html) + (html.match(/class="katex"/g) ?? []).length, text).toBe(0);
+    }
+    expect(renderMarkdown("$PATH 與 [文件](https://example.com/?x=$)")).toContain('href="https://example.com/?x=$"');
+    expect(inlineCount(renderMarkdown("設$x$為解，$y$。($a$)"))).toBe(3);
+  });
+});
+
 describe("your own messages", () => {
   it("are plain text with math typeset", () => {
     const html = renderPlainWithMath("**not bold** but $x^2$ is math\n<b>not a tag</b>");

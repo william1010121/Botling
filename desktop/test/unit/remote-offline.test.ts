@@ -446,14 +446,15 @@ describe("remote v1 page: its own files kept (sw.js)", () => {
   const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
   /** The worker in a bare context: a server answering from `server`, caches in memory. */
-  function worker(version: string, files: Record<string, string>, server: Map<string, string>, stores: Map<string, Map<string, Response>>, later: Record<string, string> = {}) {
+  function worker(version: string, files: Record<string, string>, server: Map<string, string>, stores: Map<string, Map<string, Response>>, later: Record<string, string> = {}, broken: { fetch?: string; put?: boolean; open?: boolean } = {}) {
     const listeners = new Map<string, (event: unknown) => void>();
     const fetched: string[] = [];
     const caches = {
       open: async (name: string) => {
+        if (broken.open) throw new Error("UnknownError");
         const map = stores.get(name) ?? new Map<string, Response>();
         stores.set(name, map);
-        return { put: async (key: string, value: Response) => { map.set(key, value); }, match: async (key: string) => map.get(key)?.clone() };
+        return { put: async (key: string, value: Response) => { if (broken.put) throw new Error("QuotaExceededError"); map.set(key, value); }, match: async (key: string) => map.get(key)?.clone() };
       },
       keys: async () => [...stores.keys()],
       match: async (key: string) => [...stores.values()].find((map) => map.has(key))?.get(key)?.clone(),
@@ -462,6 +463,7 @@ describe("remote v1 page: its own files kept (sw.js)", () => {
     const fetch = async (input: string | { url: string }) => {
       const path = typeof input === "string" ? input : new URL(input.url).pathname;
       fetched.push(path);
+      if (path === broken.fetch) throw new TypeError("Failed to fetch");
       return new Response(server.get(path) ?? "missing", { status: server.has(path) ? 200 : 404, headers: { "content-security-policy": path === "/card.html" ? "sandbox allow-scripts" : "default-src 'none'" } });
     };
     const self = { location: { origin: "https://relay.test" }, skipWaiting: vi.fn(async () => undefined), clients: { claim: async () => undefined }, addEventListener: (type: string, run: (event: unknown) => void) => listeners.set(type, run) };
@@ -533,6 +535,28 @@ describe("remote v1 page: its own files kept (sw.js)", () => {
     expect(await kept.get("/fonts/KaTeX_Main-Regular.woff2")!.clone().text()).toBe("font");
     expect(kept.has("/katex.css")).toBe(false);
     expect(second.fetched).not.toContain("/fonts/KaTeX_Main-Regular.woff2");
+  });
+
+  it("installs though a formula file to take along cannot be fetched", async () => {
+    const stores = new Map<string, Map<string, Response>>();
+    const math = { "katex.js": "katex 1" };
+    const first = worker("one", v1, serve({ ...v1, ...math }), stores, math);
+    await first.install();
+    await first.ask("https://relay.test/katex.js");
+    const next = { "katex.js": "katex 2" };
+    const second = worker("two", v1, serve({ ...v1, ...next }), stores, next, { fetch: "/katex.js" });
+    await second.install();
+    expect(second.fetched).toContain("/katex.js");
+    expect(second.self.skipWaiting).toHaveBeenCalled();
+    expect(stores.get("botling-page-two")!.has("/katex.js")).toBe(false);
+  });
+
+  it("gives the page a formula file it cannot keep", async () => {
+    const math = { "katex.js": "katex 1" };
+    for (const broken of [{ put: true }, { open: true }]) {
+      const made = worker("one", v1, serve({ ...v1, ...math }), new Map(), math, broken);
+      expect(await (await made.ask("https://relay.test/katex.js")!).text(), JSON.stringify(broken)).toBe("katex 1");
+    }
   });
 
   it("the build writes a new version when any file changes", async () => {

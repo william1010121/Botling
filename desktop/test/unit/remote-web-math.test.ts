@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formulas } from "../../builtin-plugins/ccb-latex/src/delimiters";
 import { morph } from "../../web-remote/src/dom";
 import * as view from "../../web-remote/src/katex-view";
-import { markdown } from "../../web-remote/src/markdown";
+import { inline, markdown, plain } from "../../web-remote/src/markdown";
 import { onMathDraw, selectionText, useMathLoader } from "../../web-remote/src/math";
 import { typed } from "../../web-remote/src/typed";
 
@@ -80,6 +80,56 @@ describe("remote page formulas: what is one", () => {
     expect(document.body.lastElementChild!.textContent).toBe("$x$ and \\$");
   });
 
+  it("shows a preview's formulas as their source", () => {
+    for (const text of ["答案是 $$\\sum_{i=1}^{n} \\frac{1}{i^2}$$", "\\(a_1\\) 與 \\[b\\,c\\] 及 $x*y*z$"]) {
+      const el = box(inline(plain(text), false));
+      expect(el.querySelector(".math, em"), text).toBeNull();
+      expect(el.textContent).toBe(text);
+    }
+  });
+
+  it("loses no words after a closing $$ or \\] on its line", () => {
+    for (const [open, close] of [["$$", "$$"], ["\\[", "\\]"]]) {
+      const el = reply(`${open}\nx = 1\n${close} 其中 x 是解，請照做。\n\n${open}\ny\n${close}`);
+      expect(el.textContent).toContain("其中 x 是解，請照做。");
+      expect(found(el)).toEqual(["display:\nx = 1\n", "display:\ny\n"]);
+    }
+    const el = reply("$$ 在 shell 是目前的 PID\n\n```\necho hi\n```\n\n- 建暫存檔 `tmp.$$`，之後刪掉");
+    expect(found(el)).toEqual([]);
+    expect(el.querySelector("pre")!.textContent).toBe("echo hi");
+    expect(el.querySelector("li")!.textContent).toBe("建暫存檔 tmp.$$，之後刪掉");
+    expect(el.querySelector("p")!.textContent).toBe("$$ 在 shell 是目前的 PID");
+  });
+
+  it("leaves shell variables, and a link after one, alone", () => {
+    for (const render of [reply, own]) {
+      for (const text of ["$HOME/$USER", "${HOME}/bin:${PATH}", "cd $A/$_b", "$HOME/$USER 和 ${x}"]) {
+        const el = render(text);
+        expect(found(el), text).toEqual([]);
+        expect(el.textContent).toBe(text);
+      }
+      expect(found(render("$HOME/$USER 和 $x$"))).toEqual(["inline:x"]);
+    }
+    const el = reply("$PATH 與 [文件](https://example.com/?x=$)");
+    expect(found(el)).toEqual([]);
+    expect(el.querySelector("a")!.textContent).toBe("文件");
+    expect(found(own("$PATH 與 [文件](https://example.com/?x=$)"))).toEqual([]);
+  });
+
+  it("still reads a formula followed by Chinese or punctuation", () => {
+    const text = "設$x$為解，$y^2$。($a$) $b$, $c$：$f(x)$!$E[X](t)$「$d$」$e$-$f$";
+    const expected = ["x", "y^2", "a", "b", "c", "f(x)", "E[X](t)", "d", "e", "f"].map((tex) => `inline:${tex}`);
+    expect(found(reply(text))).toEqual(expected);
+    expect(found(own(text))).toEqual(expected);
+  });
+
+  it("closes no formula at an escaped dollar, and reads an empty one as text", () => {
+    for (const text of ["$a\\$", "前 $$  $$ 後", "\\[ \\] 與 \\(  \\)", "\\[\n\n\\]"]) {
+      for (const render of [reply, own]) expect(found(render(text)), text).toEqual([]);
+    }
+    expect(found(reply("\\[1\\] \\[x\\]"))).toEqual(["display:1", "display:x"]);
+  });
+
   it("reads long rows of openers that never close in linear time", () => {
     const n = 20_000;
     // (Openers on lines of their own as paragraphs: thousands of lines in one paragraph only times the test's DOM.)
@@ -140,6 +190,28 @@ describe("remote page formulas: typesetting", () => {
     expect([...el.querySelectorAll(".math[data-bad]")].map((math) => math.textContent)).toEqual(["$\\frac{1}{$", "$\\def\\a{\\a}\\a$"]);
     expect(el.textContent).toContain("broken $\\frac{1}{$ and ");
     expect(el.querySelectorAll(".math[data-done]")).toHaveLength(1);
+  });
+
+  it("keeps the source of a formula too long or too deep to lay out", async () => {
+    await loaded();
+    const nest = (open: string, n: number) => `$${open.repeat(n)}x${"}".repeat(n)}$`;
+    for (const source of [nest("\\sqrt{", 140), nest("\\frac{1}{", 150), `$${"a+".repeat(5_000)}a$`]) {
+      const math = reply(source).querySelector(".math")!;
+      expect(math.getAttribute("data-bad"), source.slice(0, 12)).toBe("");
+      expect(math.textContent).toBe(source);
+    }
+    for (const source of [nest("\\sqrt{", 40), nest("\\frac{1}{", 40), `$${"a+".repeat(4_999)}a$`]) {
+      expect(reply(source).querySelector(".math[data-done]"), source.slice(0, 12)).not.toBeNull();
+    }
+  });
+
+  it("stops a macro that expands too often and caps what TeX sizes itself", async () => {
+    await loaded();
+    const many = reply(`$\\def\\a{x}${"\\a".repeat(1_001)}$`);
+    expect(many.querySelector(".math[data-bad]")).not.toBeNull();
+    const huge = reply("$\\rule{9999em}{1em}$").querySelector(".katex-html")!.innerHTML;
+    expect(huge).toContain("50em");
+    expect(huge).not.toContain("9999em");
   });
 
   it("builds no links from a formula and gives drawings their width without a style attribute's help", async () => {

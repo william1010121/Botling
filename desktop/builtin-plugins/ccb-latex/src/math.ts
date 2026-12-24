@@ -96,7 +96,7 @@ export function renderPlainWithMath(text: string): string {
     if (char === "\\" && (text[i + 1] === "(" || text[i + 1] === "[")) {
       const display = text[i + 1] === "[";
       const close = text.indexOf(display ? "\\]" : "\\)", i + 2);
-      if (close !== -1) {
+      if (close !== -1 && text.slice(i + 2, close).trim() !== "") {
         html += renderMath(text.slice(i + 2, close), display);
         i = close + 2;
         continue;

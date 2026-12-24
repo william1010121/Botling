@@ -793,10 +793,12 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
 
 - Which parts are formulas is one rule set with the Mac (`builtin-plugins/ccb-latex/src/delimiters.ts`): `$…$`,
   `\(…\)`, `$$…$$`, `\[…\]`, in replies, question texts, steps of work and the user's own words. Code stays code, a
-  price stays a price, a formula not closed yet stays text.
+  price or a shell variable stays as it is, a formula not closed yet stays text, and so does one on lines of its own
+  with words after its closing mark. A bot list preview shows formulas as their source.
 - The page draws each as its source in a span (`web-remote/src/math.ts`) and typesets it in place once `katex.js`,
   `katex.css` and the woff2 fonts have come: asked for only when the first formula appears, from the page's own origin
-  (CSP: `font-src 'self'` is the one addition). A formula KaTeX cannot read, or one with no KaTeX, stays as its source.
+  (CSP: `font-src 'self'` is the one addition). A formula KaTeX cannot read, or one with no KaTeX, stays as its source;
+  so does one over 10,000 characters or nested too deep to lay out safely (`katex-view.ts`).
 - KaTeX writes its sizes through the DOM, which `style-src 'self'` allows. It also writes a `style` attribute on a few
   drawings (`\vec`, `\oiint`, `\pmb`'s MathML): the browser refuses it and reports a violation; `katex-view.ts` sets
   the drawing's width again.
