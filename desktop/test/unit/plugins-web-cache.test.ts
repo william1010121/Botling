@@ -532,6 +532,15 @@ describe("RendererAdapter plugins.web caching, `have` protocol, and compatibilit
     expect(sentSources.at(-1)).toEqual([C]);
   });
 
+  it("byRef: `need` is not sent once the attached server no longer says it takes it (CS-02)", async () => {
+    let drop = () => {};
+    const r = await makeRig((cmd, reply) => reply({ ok: true, result: { specs: [cmd.byRef ? { ...spec("a", ""), sourceRef: refOf("V1") } : spec("a", "V1")] } }),
+      async () => { drop(); throw new Error("none"); });
+    drop = () => { Object.defineProperty(links.at(-1)!.link, "views", { get: () => ({}), configurable: true }); };
+    expect(await r.adapter.request({ type: "plugins.web" })).toEqual({ ok: true, result: { specs: [spec("a", "V1")] } });
+    expect(r.webReqs()).toEqual([{ type: "plugins.web", byRef: true }, { type: "plugins.web" }]);
+  });
+
   it("byRef: a server that does not say it takes it is never sent it (CS-25)", async () => {
     const r = await makeRig((_cmd, reply) => reply({ ok: true, result: { specs: [spec("a", "V1")] } }), async () => { throw new Error("none"); }, {});
     expect(await r.adapter.request({ type: "plugins.web" })).toEqual({ ok: true, result: { specs: [spec("a", "V1")] } });

@@ -36,8 +36,8 @@ import {
   ChatMeta, type Command, type Event, type MessageView, type ResultOf, type WireError,
 } from "../contract";
 import { z } from "zod";
-import { WELCOME_PLUGIN_WEB_BY_REF,
-  PluginName, slotKey,
+import {
+  PluginName, slotKey, WELCOME_PLUGIN_WEB_BY_REF,
   type Entry, type MessageOf, type StreamId, type Target, type Via,
 } from "../protocol";
 import { PluginRow } from "../protocol/table-rows";
@@ -312,6 +312,8 @@ export class RendererAdapter {
   private async wholePluginsWeb(answer: unknown): Promise<unknown> {
     const filled = await fillSources(answer, this.options.bundles, this.bundleTexts);
     if (!filled.missing.length) return filled.answer;
+    // The files were read since that check: the session attached now may be a server that drops it for `need` (CS-02).
+    if (this.options.link.views?.[WELCOME_PLUGIN_WEB_BY_REF] !== 1) return this.options.link.request({ type: "plugins.web" });
     const rest = await this.options.link.request({ type: "plugins.web", byRef: true, need: filled.missing.slice(0, 100) });
     // What the first answer did give is held too, so it is not read twice.
     const second = await fillSources(rest, this.options.bundles, this.bundleTexts);
