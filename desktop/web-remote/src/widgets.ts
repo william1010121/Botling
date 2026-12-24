@@ -29,7 +29,10 @@ export interface WidgetsDeps {
 }
 
 const START_HEIGHT = 200;
-const MAX_HEIGHT = 4096;
+/** A frame is as tall as its component says, up to this (px); a taller one is scrolled inside its frame. */
+export const MAX_HEIGHT = 4096;
+/** The component page does not scroll (`componentPage`): only a frame at the cap does, or the rest could not be read. */
+const SCROLLS_AT_CAP = `<style>@media (min-height:${MAX_HEIGHT}px){html,body{overflow-y:auto!important}}</style>`;
 /** Contents (templates and data) kept in memory, newest last. */
 const KEEP = 40;
 /** The most a content's gzipped pieces add up to. */
@@ -66,7 +69,8 @@ const BOTH_LOOKS = /light-dark\(|prefers-color-scheme|color-scheme\s*:\s*(?:only
 export function widgetPage(template: string, data: string, theme: ThemeChoice, size: PinSize = "2x2", surface: "pinned" | "chat" = "pinned"): string {
   const kept = data.replaceAll("prefers-color-scheme", "\\u0070refers-color-scheme");
   const page = themedQueries(componentPage(template, kept, {}, size, surface, false, false, false, false), theme);
-  return BOTH_LOOKS.test(template) ? page.replace("<style>", () => `<style>${schemeRule(theme)}</style><style>`) : page;
+  const looks = BOTH_LOOKS.test(template) ? `<style>${schemeRule(theme)}</style>` : "";
+  return page.replace("<style>", () => `${SCROLLS_AT_CAP}${looks}<style>`);
 }
 
 async function gunzip(bytes: Uint8Array): Promise<string> {

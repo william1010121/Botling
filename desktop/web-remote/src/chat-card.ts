@@ -12,7 +12,7 @@ import { allowButton, ALLOW_ICON, ALLOW_WORDS } from "./allow";
 import { actionKey, type CallResult } from "./client";
 import { h, svg } from "./dom";
 import type { ThemeChoice } from "./store";
-import { widgetPage } from "./widgets";
+import { MAX_HEIGHT, widgetPage } from "./widgets";
 
 export interface ChatCardsDeps {
   call<T>(hostId: string, op: "card.read" | "card.part" | "card.pin", args: unknown): Promise<CallResult<T>>;
@@ -56,7 +56,6 @@ const LAPTOP = "M4 6h16v10H4zM2 19h20";
 
 const NEAR = "600px 0px";
 const START_HEIGHT = 200;
-const MAX_HEIGHT = 4096;
 const MAX_ZIPPED = 2 * 1024 * 1024;
 const KEEP = 24;
 const BUSY_WAIT_MS = 500;

@@ -913,6 +913,7 @@ place of the chat and composer, and back. Version 1 is look and refresh: buttons
 - **Page** (`web-remote/src/widgets.ts`): each widget is drawn in `card.html`'s frame (`sandbox allow-scripts`, its own
   policy, nothing fetched) with the computer's component page and the data escaped into it. From the frame only
   "ready", a height and "live" are taken. A forced theme rewrites the component's `prefers-color-scheme` queries.
+  A frame is as tall as its component says, up to 4096 px; past that it scrolls inside (cards in a chat too).
 - **Not kept offline:** templates and data are held in memory only. Offline, what is on screen stays, ↻ is disabled
   and nothing is queued. A pin whose component is gone shows one line; a bot with only such pins shows no button.
 - Needs the new agent and the page the relay serves; the relay's code and botlingd are unchanged.

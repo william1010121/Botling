@@ -253,6 +253,13 @@ describe("remote v1 page: pinned widgets", () => {
     expect(await connection.call("widgets.refresh", { botId: "B1" })).toMatchObject({ ok: false, error: { code: "offline" } });
   });
 
+  it("lets a frame scroll inside only once it is at the height cap", () => {
+    // A frame follows its component's height up to 4096 px (above); the rest of a taller one must still be reachable.
+    for (const surface of ["pinned", "chat"] as const) {
+      expect(widgetPage(TEMPLATE, "{}", "system", "2x2", surface)).toContain("@media (min-height:4096px){html,body{overflow-y:auto!important}}");
+    }
+  });
+
   it("draws a component at the size it is given", () => {
     expect(widgetPage(TEMPLATE, "{}", "system", "4x2")).toContain('data-size="4x2"');
   });
