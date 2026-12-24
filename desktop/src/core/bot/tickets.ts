@@ -217,9 +217,9 @@ export class BotTickets {
   }
 
   /** The app_tickets tool: the coordinator reads and reorganises tickets, and says what is running. */
-  async tool(args: Record<string, unknown>, caller: ToolCaller, engine: Engine): Promise<unknown> {
+  async tool(args: Record<string, unknown>, caller: ToolCaller, engine: Engine, turn?: Turn | null): Promise<unknown> {
     if (caller !== "coordinator") throw new Error("Only the bot itself changes tickets and what is running.");
-    if (args.action === "run") return this.running.run(args, engine);
+    if (args.action === "run") return this.running.run(args, engine, turn);
     if (args.action === "next") return this.running.after(args, engine);
     const folder = this.bot.profile.folder;
     await this.filed;

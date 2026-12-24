@@ -389,7 +389,7 @@ export class HeadEvents {
         // Its turn ended with claude's connection error: say so, and wait for the network instead of going to sleep (`showNetworkLoss`).
         if (end.status === "failed" && turn.lostConnection && turn.origin !== "tidy") {
           turn.reply = new ReplyText();
-          this.recordOutage({ turnFailed: true, report: turn.report });
+          this.recordOutage({ turnFailed: true, report: turn.report, carries: turn.carries });
           this.finishTurn(turn, "failed", lostText(item.error || item.text));
           this.bumpUnread();
           return;
@@ -689,7 +689,7 @@ export class HeadEvents {
       this.store.saveHead(this.session);
       if (lostToNetwork) {
         const shown = this.outage !== null;
-        this.recordOutage({ subagents: cutOff, lostSession, report: failedTurn ? turn?.report : undefined });
+        this.recordOutage({ subagents: cutOff, lostSession, report: failedTurn ? turn?.report : undefined, carries: failedTurn ? turn?.carries : undefined });
         if (!shown) {
           this.add({ id: newId(), role: "error", text: lostText(connectionErrorLine(exit.stderr)), date: toSwiftDate() });
           this.bumpUnread();

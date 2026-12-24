@@ -366,7 +366,7 @@ export class BotWorkers {
     if (isTabTool(name)) return this.routedTools.tab(name, args, caller);
     if (name === LIST_MODELS_TOOL) return this.routedTools.models(args, caller, to => workerDefaultFor(this.engine, this.routedTools.activeRoute(this.engine), to, workerPreset(to, this.presets)));
     if (name === WORKER_DEFAULT_TOOL) return this.routedTools.setWorkerDefault(args, caller, to => workerPreset(to, this.presets));
-    if (name === TICKET_TOOL) return ticketsOf(this.owner).tool(args, caller, this.engine);
+    if (name === TICKET_TOOL) return ticketsOf(this.owner).tool(args, caller, this.engine, this.turn);
     if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller });
     if (name === ARCHIVE_SEARCH_TOOL) return this.archiveSearch(args, caller);
     if (name === APP_SETTINGS_TOOL) return runAppSettings(args, caller, this.options.appSettings);
@@ -551,7 +551,8 @@ export class BotWorkers {
     const turn = this.turn ?? (this.options.primary as Bot | undefined)?.turn;
     if (!turn) return undefined;
     const report = turn.report || turn.reportOf;
-    const of = turn.matter ?? (turn.reportOf ? jobOf(this.subagents.get(turn.reportOf) ?? {}).group : undefined);
+    // A report's own worker says the matter: the turn may also have been told of another one.
+    const of = (turn.reportOf ? jobOf(this.subagents.get(turn.reportOf) ?? {}).group : undefined) ?? turn.matter;
     if (of) return of.id.startsWith("t:") ? { turnId: of.id.slice(2), title: of.title } : { turnId: turn.id, title: of.title, group: of.title };
     const said = turn.userId ? this.owner.records.find((record) => record.id === turn.userId)?.text : undefined;
     const words = (typeof said === "string" && said.trim() ? said : report ? "" : turn.words).replace(/\s+/g, " ").trim();

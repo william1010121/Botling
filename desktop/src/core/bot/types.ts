@@ -246,6 +246,10 @@ export interface Turn {
   matter?: { id: string; title: string };
   /** The worker whose report it brings. */
   reportOf?: string;
+  /** Ticket mode: the recorded next steps it was handed, taken on by the app's retry of it. */
+  carries?: { matter: string; title: string; at: number }[];
+  /** Ticket mode: what came due with this report turn, composed again if it is sent again. */
+  dueNote?: string;
   /** Workers this turn sent a follow-up to: their reports are filed with its reply. */
   followed?: string[];
   reply: ReplyText;

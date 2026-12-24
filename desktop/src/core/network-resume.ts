@@ -19,6 +19,8 @@ export interface Outage {
   turnFailed: boolean;
   /** A turn it cut off brought a worker's report: the one that carries on does too (`Turn.report`). */
   report?: true;
+  /** The recorded next steps a turn it cut off was handed (`Turn.carries`). */
+  carries?: { matter: string; title: string; at: number }[];
   /** Subagents it cut off, by the id of the tool call that started them. */
   subagents: string[];
   /** The disconnected head's session and cache metadata, for a warm resume. */
