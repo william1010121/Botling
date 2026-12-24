@@ -574,14 +574,15 @@ export function evictEntries(db: Db, stream: string, upTo: number): number {
 }
 
 /**
- * For each object with a row that goes (seq <= to), its first row that stays (parameters: to, stream, to). Read from the
- * partial index `entries_by_okey` alone (`INDEXED BY`; `okey IS NOT NULL` lets SQLite accept the pin): no table row, so
- * no `body`, is touched. The index holds only the rows written since schema 15, and the background prune
- * (store/compaction.ts) evicts a stream in many steps, so a query that read each kept row's `base` (stored after `body`,
- * behind its overflow pages) took seconds per step on a big stream.
+ * For each object with a row that goes (seq <= to), its first row that stays, NULL when none does (parameters: stream, to,
+ * stream, to). The objects come from the rows that go alone (primary key; `+okey` keeps the partial index out), whose
+ * pages the DELETE reads anyway, and each first kept row is one seek in `entries_by_okey`: the cost follows the batch,
+ * not the stream (a group-by over the whole index took 50 ms per command at 200 000 rows, whatever the batch size).
+ * No kept row's `body` or `base` is read here.
  */
 export const REBASE_HANGING_SQL =
-  "SELECT okey, min(CASE WHEN seq > ? THEN seq END) AS first FROM entries INDEXED BY entries_by_okey WHERE stream = ? AND okey IS NOT NULL GROUP BY okey HAVING min(seq) <= ? AND first IS NOT NULL";
+  "SELECT g.okey AS okey, (SELECT e.seq FROM entries AS e INDEXED BY entries_by_okey WHERE e.stream = ? AND e.okey IS NOT NULL AND e.okey = g.okey AND e.seq > ? ORDER BY e.seq LIMIT 1) AS first "
+  + "FROM (SELECT DISTINCT okey FROM entries WHERE stream = ? AND seq <= ? AND +okey IS NOT NULL) AS g";
 
 /**
  * Before the entries up to `to` go: a diff that stays but hangs on a baseline that goes becomes a baseline itself (the
@@ -591,8 +592,9 @@ export const REBASE_HANGING_SQL =
  * wrong body.
  */
 function rebaseKept(db: Db, stream: string, to: number): void {
-  const hanging = db.prepare(REBASE_HANGING_SQL).all(to, stream, to);
-  for (const item of hanging) {
+  const going = db.prepare(REBASE_HANGING_SQL).all(stream, to, stream, to);
+  for (const item of going) {
+    if (item.first == null) continue; // every row of this object goes
     const okey = String(item.okey);
     const first = Number(item.first);
     const base = db.prepare("SELECT base FROM entries WHERE stream = ? AND seq = ?").get(stream, first)?.base;

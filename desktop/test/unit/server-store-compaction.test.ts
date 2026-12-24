@@ -888,11 +888,12 @@ describe("a v14 file upgraded to v15 (diff storage): the prune still runs and wh
     expect(marked(db, PRUNED_KEY)).toBe(false);
   });
 
-  it("the rebase query uses the partial index, so a batch does not walk the stream's old rows", () => {
+  it("the rebase query reads the rows that go and seeks the index, never walking the stream", () => {
     const { db } = open();
     fillBot(db, A, 20);
-    const plan = db.prepare(`EXPLAIN QUERY PLAN ${REBASE_HANGING_SQL}`).all(5, "bot:alpha", 5).map((row) => String(row.detail)).join("\n");
-    expect(plan).toMatch(/COVERING INDEX entries_by_okey/); // no table row is read, so no body
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${REBASE_HANGING_SQL}`).all("bot:alpha", 5, "bot:alpha", 5).map((row) => String(row.detail)).join("\n");
+    expect(plan).toMatch(/PRIMARY KEY \(stream=\? AND seq<\?\)/); // only the rows up to the cut
+    expect(plan).toMatch(/COVERING INDEX entries_by_okey \(stream=\? AND okey=\? AND seq>\?\)/); // one seek per object, no body
   });
 });
 
