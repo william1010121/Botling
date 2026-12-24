@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
-import { chromium, webkit } from "playwright";
+import { chromium } from "playwright";
 import { buildWebRemote } from "../build.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -27,12 +27,12 @@ try {
   host = await startHost(join(out, "page"));
   await host.send("/say 還沒有公式的回覆。門票 $5 到 $10。");
   await sleep(900);
-  const engine = process.argv[3] === "webkit" ? webkit : chromium;
-  browser = await engine.launch(engine === chromium ? { channel: "chrome", headless: true } : { headless: true });
+  browser = await chromium.launch({ channel: "chrome", headless: true });
   const origin = `http://127.0.0.1:${host.relayPort}`;
   const reply = [
     "行內 $e^{i\\pi}+1=0$ 與 \\(a^2+b^2=c^2\\)，根號 $\\sqrt{x^2+y^2}$，寬帽 $\\widehat{ABCD}$。",
     "$$\\sqrt[3]{\\frac{1+\\sqrt{5}}{2}}\\quad \\overbrace{a+b+c}^{3} \\quad \\vec{v}\\cdot\\overrightarrow{AB}$$",
+    "$$\\underbrace{d+e+f}_{3} \\quad \\overleftrightarrow{EF} \\quad A\\xrightarrow{\\text{long label}}B$$",
     "\\[\\begin{pmatrix} 1 & 2 & 3 \\\\ 4 & 5 & 6 \\\\ 7 & 8 & 9 \\end{pmatrix}\\]",
     "很寬的公式：",
     "$$f(x)=a_0+a_1x+a_2x^2+a_3x^3+a_4x^4+a_5x^5+a_6x^6+a_7x^7+a_8x^8+a_9x^9+a_{10}x^{10}+a_{11}x^{11}$$",
@@ -43,7 +43,7 @@ try {
   ].join("\n");
 
   for (const [scheme, width] of [["light", 390], ["dark", 360]]) {
-    const context = await browser.newContext({ locale: "zh-TW", viewport: { width, height: 844 }, deviceScaleFactor: 2, hasTouch: true, ...(engine === chromium ? { isMobile: true } : {}), colorScheme: scheme });
+    const context = await browser.newContext({ locale: "zh-TW", viewport: { width, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: scheme });
     await context.addInitScript(() => { window.violations = []; document.addEventListener("securitypolicyviolation", (e) => window.violations.push(`${e.violatedDirective} ${e.blockedURI} ${e.sample}`)); });
     const page = await context.newPage();
     const loaded = [];

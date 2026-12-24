@@ -150,6 +150,17 @@ describe("remote page formulas: typesetting", () => {
     expect(arrow.style.width).toBe(arrow.getAttribute("width"));
   });
 
+  it("leaves the width of braces, arrows and roots to katex.css", async () => {
+    await loaded();
+    const el = reply("$$\\overbrace{a+b}^{3} \\underbrace{c}_{1} \\overrightarrow{AB} \\xrightarrow{long} \\widehat{ABCD} \\sqrt{x} \\vec{v}$$");
+    const drawings = [...el.querySelectorAll<SVGElement>("svg")];
+    const wide = drawings.filter((svg) => svg.getAttribute("width") === "400em" || svg.getAttribute("width") === "100%");
+    expect(wide.length).toBeGreaterThan(5);
+    expect(wide.map((svg) => svg.style.width).filter(Boolean)).toEqual([]);
+    // \vec alone says its own width.
+    expect(drawings.filter((svg) => svg.style.width).map((svg) => svg.style.width)).toEqual(["0.471em"]);
+  });
+
   it("stays the same typeset nodes through a streaming redraw", async () => {
     await loaded();
     const line = reply("a $x$", true);

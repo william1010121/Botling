@@ -7,7 +7,8 @@ export function draw(el: HTMLElement, tex: string, display: boolean): void {
   // A box of its own: KaTeX empties the box it is given before it reads the TeX.
   const box = el.ownerDocument.createElement("span");
   katex.render(tex, box, { displayMode: display, output: "htmlAndMathml", throwOnError: true, strict: "ignore", trust: false, maxExpand: 1000, maxSize: 50 });
-  // A few drawings (\vec, \oiint) say their width in a `style` attribute, which the page's policy refuses.
-  for (const drawing of box.querySelectorAll<SVGElement>('svg[width$="em"]')) drawing.style.width = drawing.getAttribute("width")!;
+  // A few drawings (\vec, \oiint) say their width in a `style` attribute, which the page's policy refuses: set again
+  // from what it says. Only those: braces, arrows and roots are 400em wide and cut to their box by katex.css.
+  for (const drawing of box.querySelectorAll<SVGElement>("svg[style]")) drawing.style.width = /(?:^|;)\s*width:\s*([^;]+)/.exec(drawing.getAttribute("style")!)?.[1] ?? "";
   el.replaceChildren(...box.childNodes);
 }
