@@ -22,6 +22,7 @@ import {agyWorkerBypass} from './agy-worker-policy';
 import {agyCommandWaitMs} from './agy-mcp';
 import {groupAlive,processStartTime} from '../process/kill-tree';
 import {endTree,type TerminateResult} from '../process/tree';
+import {MARK_ENV,workerMark} from '../process/leftovers';
 import {movedTaskError,type ProcessIdentity,type WorkerHost,type WorkerInfo,type WorkerOwner,type WorkerOwnerResult,type WorkerSendResult} from './workers';
 import {AgyLegacyStore,WorkerCore,wireStatus,type HandoffRequest,type RecoverResult,type RunEnd,type RunHandle,type WorkerAdapter,type WorkerCoreFactory,type WorkerCoreOptions,type WorkerEvent,type WorkerLedgerRecord,type WorkerStore} from '../worker-core';
 
@@ -159,7 +160,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
     // Its mode is read now, not taken from the coordinator's start: a change in Settings reaches the next worker (agy-worker-policy.ts).
     // Its run_command answers "still running in background" 10 s inside its model's cache window (a bad source: no window).
     let windowMs:number|null=null;try{windowMs=this.config.cacheWindowMs?.(workerEngine,chosen.model)??null;}catch{windowMs=null;}
-    const config:AgyConfig={...this.config,worker:true,workerEngine,model:chosen.model,effort:chosen.effort,bypassPermissions:agyWorkerBypass(this.config),
+    const env={...this.config.env,[MARK_ENV]:workerMark(record.id)};
+    const config:AgyConfig={...this.config,env,worker:true,workerEngine,model:chosen.model,effort:chosen.effort,bypassPermissions:agyWorkerBypass(this.config),
       commandWaitMs:agyCommandWaitMs(windowMs),
       extraTools: record.startedBy ? [] : this.config.extraTools,
       // Its one app tool: a note to its owner, only from this run while it is under way.
