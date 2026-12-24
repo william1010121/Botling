@@ -116,5 +116,12 @@ describe("remote v1 allow on a real botlingd", () => {
     expect(code(await call("allow.read", { botId: MAIN, messageId: long.id, card: 0 }))).toBe("too_large");
     expect(code(await call("allow.run", { botId: MAIN, messageId: long.id, card: 0, hash: "a".repeat(43), key: "allow-run-0006" }))).toBe("too_large");
     expect(approvedFile(data)).not.toContain("aaaaaaaaaa");
+
+    // What the link holds to: revoked between the call and the write, an approval is never written.
+    let asked = 0;
+    const late = await port.ownCommand({ type: "component.approve", botId: MAIN, messageId: long.id, index: 0, command: `printf ${"a".repeat(9_000)}`, folder: shown.folder }, { lifeMs: 5_000, allowed: () => ++asked === 1 });
+    expect(late).toEqual({ ok: false, code: "revoked" });
+    expect(asked).toBeGreaterThan(1);
+    expect(approvedFile(data)).not.toContain("aaaaaaaaaa");
   }, 240_000);
 });
