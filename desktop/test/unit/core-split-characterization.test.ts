@@ -241,6 +241,7 @@ const rows: Row[] = [
   // 「這張不好」 names a chart of a bot reply: a notice holds none, so nothing is sent and nothing is filed.
   { type: "chat.badChart", cmd: (v) => ({ type: "chat.badChart", botId: MAIN, messageId: v.q1, renderId: "0".repeat(64), text: "too busy" }), err: ["not_found", "That chart is not in that reply."], events: [] },
   { type: "task.output", cmd: (v) => ({ type: "task.output", botId: MAIN, messageId: v.q1, taskId: "t1" }), ok: { text: "" }, events: [] },
+  { type: "waits.view", cmd: () => ({ type: "waits.view", botId: MAIN }), ok: { waits: [] }, events: [] },
   { type: "subagent.view", cmd: () => ({ type: "subagent.view", botId: PROJECT, subagentId: "nope" }), err: ["not_found", "No such subagent."], events: [] },
   { type: "worker.cwd", cmd: () => ({ type: "worker.cwd", botId: PROJECT, subagentId: "nope" }), ok: { cwd: "<folder>" }, events: [] },
   { type: "agent.targets", cmd: () => ({ type: "agent.targets", botId: PROJECT, subagentId: "nope" }), err: GONE_AGENT, events: [] },
