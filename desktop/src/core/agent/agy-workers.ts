@@ -261,7 +261,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
       this.prompt(live,running.length?agyCommandsGoOn(list,running.map(c=>`- ${JSON.stringify(c.command.slice(0,200))}: pid ${c.pid}`).join('\n')):agyCommandsEnded(list));
     }else{
       // What the turn said shows now, not when the next prompt starts.
-      live.handle.emit({type:'textBreak'});live.handle.emit({type:'waitingOn',on:{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0}});
+      live.handle.emit({type:'textBreak'});live.handle.emit({type:'waitingOn',on:{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0,...(running[0]!.file?{outputFile:running[0]!.file}:{})}});
     }
     return true;
   }

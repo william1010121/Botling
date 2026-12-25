@@ -100,7 +100,7 @@ function launchOf(value: unknown): Launch | null {
   const text = (key: string) => (typeof object[key] === "string" && object[key] ? (object[key] as string) : null);
   const agentId = text("agentId");
   const background = object.status === "async_launched" || object.isAsync === true || text("backgroundTaskId") !== null;
-  const outputFile = text("outputFile") ?? text("output_file") ?? text("outputPath");
+  const outputFile = text("backgroundOutputPath") ?? text("outputFile") ?? text("output_file") ?? text("outputPath");
   return agentId || background || outputFile ? { agentId, background, ...(outputFile ? { outputFile } : {}) } : null;
 }
 

@@ -132,7 +132,7 @@ function send(deps: IntentDeps, { tx, slot }: ApplyContext, cmd: Extract<Command
       kind: "turn", origin: "chat", replyId, userId,
       send: {
         text: cmd.text, ...(cmd.replyTo ? { replyTo: cmd.replyTo } : {}), ...(cmd.to ? { to: cmd.to } : {}),
-        ...(uploads.length ? { uploads } : {}), ...(fromPhone ? { fromPhone } : {}),
+        ...(uploads.length ? { uploads } : {}), ...(fromPhone || cmd.keepFiles ? { fromPhone: true } : {}), ...(cmd.noCallIns ? { noCallIns: true } : {}),
       },
     },
     state: "queued", seq: queued?.seq ?? 0, startedAt: null, endedAt: null,

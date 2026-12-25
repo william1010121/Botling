@@ -70,6 +70,8 @@ const down = {
   jumpTo: { native: true, messages: [{ botling: "jumpTo", botID: botId, messageID: id }] },
   composerQuote: { native: true, messages: [{ botling: "composerQuote", requestID: 1, botID: botId, text: "Quote", focus: true }] },
   ticketCards: { native: true, messages: [{ botling: "ticketCards", botID: botId, cards: [{ key: "run-1", messageId: id, renderId: "1".repeat(64), rev: "a" }] }] },
+  waitRows: { native: true, messages: [{ botling: "waitRows", botID: botId, rows: null },
+    { botling: "waitRows", botID: botId, rows: [{ id: "w", kind: "worker", name: "W", real: true, on: { type: "command", text: "t" }, startedAt: 1, line: "x", output: true, changedAt: 2 }] }] },
   ticketAsk: { native: true, messages: [{ botling: "ticketAsk", botID: botId, ticket: "T-02", words: "Quote" }] },
   // ChatFrame sends focus recovery directly to the iframe.
   recoverFocus: { native: false, messages: [{ botling: "recoverFocus" }] },
@@ -152,6 +154,11 @@ it("limits the pinned cards the editor takes", () => {
   fixture("down").check({ botling: "ticketCards", botID: botId, cards: Array.from({ length: 301 }, () => card) }, false);
   fixture("down").check({ botling: "ticketCards", botID: botId, cards: [{ ...card, rev: 1 }] }, false);
   fixture("down").check({ botling: "ticketCards", botID: botId, cards: [{ ...card, key: "k".repeat(201) }] }, false);
+});
+
+it("limits the rows of what is at work the editor takes", () => {
+  const row = { id: "w", kind: "worker", name: "W", real: true, on: { type: "command", text: "t" }, startedAt: 1 };
+  fixture("down").check({ botling: "waitRows", botID: botId, rows: Array.from({ length: 61 }, () => row) }, false);
 });
 
 it("rejects the removed Workflow commands and the legacy editor workflow packets", () => {

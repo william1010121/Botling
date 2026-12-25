@@ -91,7 +91,8 @@ export function backgroundOutputFile(output: string): string | undefined {
     const at = output.indexOf(marker);
     if (at < 0) continue;
     const line = output.slice(at + marker.length).split(/[\r\n\u2028\u2029]/)[0]!;
-    const path = line.split(". You ")[0]!.trim().replace(/\.$/, "");
+    // The CLI's next sentence ends the path; a path may itself hold spaces and ". ".
+    const path = line.split(/\. (?=You |If it is still running)/)[0]!.trim().replace(/\.$/, "");
     if (path) return path;
   }
 }

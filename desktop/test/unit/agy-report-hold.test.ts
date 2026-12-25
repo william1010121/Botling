@@ -209,7 +209,7 @@ describe('an Antigravity worker with a command in the background',()=>{
   const h=await setup();
   await h.background('a');
   h.end('waiting');
-  expect(h.waitingLines().at(-1)).toMatchObject({kind:'command'});
+  expect(h.waitingLines().at(-1)).toMatchObject({kind:'command',outputFile:expect.stringMatching(/\.txt$/)});
   if(cause==='Stop')await h.stop();else{await h.reported();h.accept();}
   await h.say('and now?');
   await h.prompted(2);

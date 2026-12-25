@@ -82,7 +82,7 @@ export const agyCommandYield = { graceMs: 2_000, beatMs: 5_000 };
 /** A command run_command left running in the background: its status file, rewritten (head and tail of its output) as it goes. */
 export interface AgyCommandResult { exitCode: number | null; output: string; running?: true; job?: string; pid?: number; statusFile?: string }
 /** A background command: still running, and (ended, not yet told to the model) how it ended. */
-export interface AgyRunningCommand { command: string; since: number; pid: number }
+export interface AgyRunningCommand { command: string; since: number; pid: number; file?: string }
 export interface AgyEndedCommand { command: string; code: number | null; statusFile?: string }
 export interface AgyBackgroundCommands { running(): AgyRunningCommand[]; takeEnded(): AgyEndedCommand[]; onEnd(listener: () => void): void }
 export const AGY_WAIT_WHILE_RUNNING = 'A command of yours is still running in the background, and app_wait would end this run and stop it. Nothing is waiting: end your turn instead, and the app tells you when the command ends. Or, if you no longer need it, stop it first (run_command `kill -- -<pid>`, its pid is in that command\'s result) and then call app_wait.';
@@ -461,7 +461,7 @@ export class AgyMcpBridge {
         const id=randomUUID();
         try{this.jobs??=realpathSync.native(mkdtempSync(join(tmpdir(),'botling-agy-jobs-')));}catch(error){ignore('agy-mcp: command status folder',error);}
         job={id,file:this.jobs?join(this.jobs,`${id}.txt`):''};writeStatus('running');
-        if(this.worker)this.running.set(id,{command,since:started,pid:child.pid});
+        if(this.worker)this.running.set(id,{command,since:started,pid:child.pid,...(job.file?{file:job.file}:{})});
         // A silent command's status file still says how long it has run.
         job.beat=setInterval(()=>writeStatus('running'),agyCommandYield.beatMs);
         const secs=Math.round((Date.now()-started)/1000);

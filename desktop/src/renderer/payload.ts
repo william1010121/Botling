@@ -349,6 +349,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
     // Codex waiting to try a refused request again: the typing bubble says so (`retry-note`).
     retrying: runs.length > 0 && bot.codexRetry ? { ...bot.codexRetry } : null,
     waitingForWorkers: runs.length === 0 && !answering && bot.subagents > 0,
+    ...waiting(bot, chat.messages),
     // Call-ins not answered yet, by name: shown whether or not the chat's own bot is at work.
     callIns: (bot.callIns ?? []).map((call) => ({ name: bots.find((other) => other.id === call.id)?.name ?? "A bot", state: call.state })),
     answeringIn: bot.answeringIn ? bots.find((other) => other.id === bot.answeringIn)?.name ?? "another bot" : null,
@@ -390,6 +391,20 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
     decorations: (chat.decorations ?? []).map((decoration) => decorationView(decoration)),
   };
   return { state, extras };
+}
+
+/**
+ * What the right pane counts (core/bot/waiting-rows.ts lists the same): workers running or waiting and the bot's own
+ * running commands and Monitors; `real`: those that wait for something, which alone open the pane by itself.
+ */
+function waiting(bot: BotView, messages: readonly MessageView[]): { waits?: { rows: number; real: number } } {
+  const workers = bot.subagentRows.filter((row) => !row.subBot && (row.status === "running" || row.wait));
+  const listed = new Set(workers.map((row) => row.id));
+  const commands = messages.flatMap((message) => message.backgroundTasks ?? []).filter((task) =>
+    task.status === "running" && (task.kind === "command" || task.kind === "monitor") && !(task.owner && listed.has(task.owner.id))).length;
+  const rows = workers.length + commands;
+  return rows ? { waits: { rows, real: commands + workers.filter((row) => row.status !== "running"
+    || (row.waitingOn && row.waitingOn.kind !== "apiRetry" && row.waitingOn.kind !== "process")).length } } : {};
 }
 
 function clock(iso: string | null): string | null {

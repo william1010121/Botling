@@ -13,6 +13,7 @@ folder unchanged).
 - **The 「你不在時」 (“While you were away”) summary above the chat is now off by default.** Your pinned cards are unchanged. To get the summary back, turn it on in the Plugins page under Pin 區.
 - **Large pasted pictures and files attach at full quality.** They used to fail with a Retry button.
 - **You can write while a long command runs.** A message reaches a Claude bot or worker, or an Antigravity worker, without waiting for the command to finish.
+- **See what you are waiting for.** While workers or background commands are at work, a pane beside the chat shows each one: what it waits for, the newest output line, how long it has run and since when nothing new came (marked "possibly stuck" after 30 minutes). It works without ticket mode, opens by itself only when something waits, and each row has a button that asks the bot what it is doing. The "waiting for workers" line opens it.
 - **A message sent to an Antigravity worker whose process just died is kept** for its next run.
 - **An open choices card no longer narrows the reply around it.**
 - **Long replies no longer keep opening and folding.**

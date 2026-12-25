@@ -28,6 +28,7 @@ import { isHaikuModel } from "./engine-layer";
 import type { AppToolSpec, HeadConfig, HeadHandlers } from "./head";
 import { commandEnded, type StreamItem } from "./stream";
 import type { WaitingOn } from "../worker-core/events";
+import { backgroundOutputFile } from "../background-work";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
 import { CLAUDE_WORKER_LIMIT_MAX } from "../../contract/views-settings";
 import type { OrchestrationRules } from "../orchestration/default-rules";
@@ -306,7 +307,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     // A Monitor lives: its row says so, and the report goes out at the latest when the oldest one's cap runs out. None
     // lives: the Monitor's wake turn is on its way; if it never starts, the report goes out after the grace.
     this.armHold(proc, run, live ? "cap" : "grace", live ? Math.max(0, live.since + MONITOR_HOLD_MS - Date.now()) : monitorWakeGraceMs());
-    run.emit({ type: "waitingOn", on: live ? { kind: live.kind === "monitor" ? "monitorRunning" : "command", title: live.title, since: live.since, queued: 0 } : null });
+    run.emit({ type: "waitingOn", on: live ? { kind: live.kind === "monitor" ? "monitorRunning" : "command", title: live.title, since: live.since, queued: 0, ...(live.outputFile ? { outputFile: live.outputFile } : {}) } : null });
   }
 
   /** The held report goes out when `wait` is over, unless a turn is under way by then: that turn's own result ends the run. */
@@ -387,6 +388,11 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
         if (proc.held) proc.held.run.emit({ type: "waitingOn", on: this.waitingOn(proc) });
         if (gone?.kind === "monitor" || gone?.kind === "command") this.monitorChanged(proc);
       }
+    }
+    if (item.kind === "toolResult") {
+      const task = proc.background.get(item.id), file = item.launch?.outputFile ?? backgroundOutputFile(item.output);
+      // Named only now: a row already saying what it waits for (a wake-up turn's command) is told again, with the file.
+      if (task && file && task.outputFile !== file) { task.outputFile = file; if (task.kind !== "agent") this.monitorChanged(proc); }
     }
     if (proc.monitorHold && (item.kind === "init" || item.kind === "delta" || item.kind === "textBlock" || item.kind === "assistantText" || item.kind === "toolUse" || item.kind === "toolResult")) proc.monitorHold.turn = true;
     const run = proc.run;

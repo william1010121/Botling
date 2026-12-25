@@ -48,6 +48,7 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "chat.htmlRender": read,
   "chat.htmlData": read,
   "task.output": read,
+  "waits.view": read,
   "subagent.view": read,
   "agent.targets": read,
   "results.list": read,

@@ -221,13 +221,19 @@ const BASE_COMMANDS = [
   /** Main only: the file a shown html_render card reads as its data file `name` now (main then streams it to the chat page). */
   z.strictObject({ type: z.literal("chat.htmlData"), botId, messageId: id, renderId: z.string().regex(HTML_RENDER_ID), name: z.string().regex(HTML_DATA_NAME) }),
   z.strictObject({ type: z.literal("task.output"), botId, messageId: id, taskId: z.string().min(1).max(200) }),
+  // The right pane's rows while it is open (contract/waits.ts).
+  z.strictObject({ type: z.literal("waits.view"), botId, /** The rows alone: no output file is read. */ peek: z.literal(true).optional() }),
   /** A message; while a reply is being written it joins or follows that turn (as 1.x steers). `replyTo`: a line it answers. */
   /** Your words and the files waiting in the input box (either may be empty, not both). */
   /** What a primary asks a satellite on a peer link (scope `peer`, design P). */
   ...PEER_COMMANDS,
   ...SATELLITE_COMMANDS,
   z.strictObject({ type: z.literal("chat.send"), botId, text: z.string().max(MESSAGE_TEXT_LIMIT), replyTo: id.optional(), to: AnswerTarget.optional(),
-    uploads: z.array(UploadRef).max(UPLOADS_LIMIT).optional() }),
+    uploads: z.array(UploadRef).max(UPLOADS_LIMIT).optional(),
+    /** A message a button sends, not the input box: the files waiting there stay. */
+    keepFiles: z.literal(true).optional(),
+    /** Words a button quoted: an "@name" in them calls no bot in. */
+    noCallIns: z.literal(true).optional() }),
   /** Main only: the + button's file picker (main's dialog); what you pick waits in the input box. */
   z.strictObject({ type: z.literal("files.pick"), botId }),
   /** Main only (from its dialog): files to wait in the input box. Never from a page: a page names no paths. */

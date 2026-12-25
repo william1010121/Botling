@@ -109,6 +109,8 @@ export type ShellMessage =
   | { botling: "detailReply"; requestID: number; ok: boolean; value: string }
   /** The answer to the ticket pane's watch: the cards pinned now (`ccb.ticketCards`). */
   | { botling: "ticketCards"; botID: string; cards: import("../../contract/tickets").PaneCard[] }
+  /** The answer to the right pane's rows (`ccb.waitRows`); null: they could not be read. */
+  | { botling: "waitRows"; botID: string; rows: import("../../contract/waits").WaitRow[] | null }
   /** The cursor back in the input box (after the left column's search; `ccb.focus`). */
   | { botling: "focus" }
   /** Go to line `messageID` of chat `botID` once it shows (a plugin's botling.openChat(botId, messageId)). */

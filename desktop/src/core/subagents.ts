@@ -207,7 +207,7 @@ export class SubagentBook {
   satelliteChanged?: (satelliteId: string) => void;
   private readonly hydrated = new WeakSet<SubagentRecord>();
   /** What each running worker's undelivered words wait for (`waitingOn`). */
-  private readonly waits = new Map<string, WaitingOnView>();
+  private readonly waits = new Map<string, WaitingOnView & { outputFile?: string }>();
   /**
    * An app-managed worker's status/endedAt/result are the worker ledger's projection (`project`), not its end notices
    * (shared-core spec 3.5). Off until the bot projects the ledger (S4b).
@@ -400,7 +400,7 @@ export class SubagentBook {
   }
 
   /** What its run's undelivered words wait for (null: nothing). Kept in memory only: a restart starts a new process. */
-  waitingOn(id: string, on: WaitingOnView | null): boolean {
+  waitingOn(id: string, on: (WaitingOnView & { outputFile?: string }) | null): boolean {
     const child = this.resolve(id);
     if (!child) return false;
     const before = this.waits.get(child.id) ?? null;
@@ -411,7 +411,15 @@ export class SubagentBook {
 
   /** What it waits for, while it is running. */
   waitOf(subagent: SubagentRecord): WaitingOnView | null {
-    return subagent.status === "running" ? this.waits.get(subagent.id) ?? null : null;
+    const on = subagent.status === "running" ? this.waits.get(subagent.id) : undefined;
+    if (!on) return null;
+    const { outputFile: _file, ...view } = on;
+    return view;
+  }
+
+  /** The output file of what it waits for, when its engine reported one. */
+  waitOutputOf(subagent: SubagentRecord): string | undefined {
+    return subagent.status === "running" ? this.waits.get(subagent.id)?.outputFile : undefined;
   }
 
   /** A finished request of this child, into its running token-speed sums (see token-speed.ts). */

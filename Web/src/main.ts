@@ -23,7 +23,9 @@ import { groupBoards, markLatest, watchBoards } from "./turns";
 import { firstRow, isBoard, lastRow, nextRow, prevRow, unitId } from "./rows";
 import { BoardFollow, boardTakesWheel, type BoardPlace } from "./board-follow";
 import { showSubagentHeader, slot } from "./page-elements";
+import { el, icon } from "./inline-card";
 import { installPageApi } from "./page-api";
+import type { WaitRow } from "../../desktop/src/contract/waits";
 
 // Before anything listens for keys: an input method's Return never reaches a page handler.
 installImeGuard(window);
@@ -417,18 +419,7 @@ class Chat {
       refresh();
       this.thinkTimer = setInterval(refresh, 1000);
     }
-    // Workers have their own live cards. An idle coordinator has no thinking animation.
-    if (state.waitingForWorkers && !state.working && !state.subagent) {
-      if (!this.workerWaiting) {
-        this.workerWaiting = document.createElement("div");
-        this.workerWaiting.className = "worker-waiting";
-        this.workerWaiting.setAttribute("role", "status");
-      }
-      this.workerWaiting.textContent = t("messages.waitingForWorkers");
-    } else {
-      this.workerWaiting?.remove();
-      this.workerWaiting = null;
-    }
+    this.drawWorkerWaiting(state);
     // Call-ins still out, by name, after the typing bubble: the chat's own bot at work never hides them.
     const calls = state.subagent ? [] : [
       ...(state.callIns ?? []).map((call) => t(call.state === "answering" ? "messages.callInAnswering" : "messages.callInQueued", { name: call.name })),
@@ -632,6 +623,35 @@ class Chat {
   }
 
   ticketCards(botID: string, cards: PaneCardView[]): void { this.ticketPanel.setCards(botID, cards); }
+  waitRows(botID: string, rows: WaitRow[] | null): void {
+    const before = this.ticketPanel.ready;
+    this.ticketPanel.setWaits(botID, rows);
+    // The first answer is what makes the waiting line pressable.
+    if (this.last && this.ticketPanel.ready !== before) this.drawWorkerWaiting(this.last);
+  }
+
+  /** Workers have their own live cards. An idle coordinator has no thinking animation, only this line. */
+  private drawWorkerWaiting(state: ChatState): void {
+    if (!state.waitingForWorkers || state.working || state.subagent) {
+      this.workerWaiting?.remove();
+      this.workerWaiting = null;
+      return;
+    }
+    if (!this.workerWaiting) {
+      this.workerWaiting = document.createElement("div");
+      this.workerWaiting.className = "worker-waiting";
+      this.workerWaiting.setAttribute("role", "status");
+    }
+    // Pressed, it opens the pane that says what each one is doing.
+    const words = t("messages.waitingForWorkers"), press = !!state.waits && this.ticketPanel.ready;
+    if (this.workerWaiting.textContent === words && !!this.workerWaiting.querySelector("button") === press) return;
+    if (!press) { this.workerWaiting.textContent = words; return; }
+    const button = el("button", "worker-waiting-open", words);
+    button.type = "button";
+    button.insertAdjacentHTML("beforeend", icon("chevronRight"));
+    button.addEventListener("click", () => this.ticketPanel.reveal());
+    this.workerWaiting.replaceChildren(button);
+  }
 
   setDrafts(drafts: Record<string, Draft>): void {
     this.composer.setDrafts(drafts);

@@ -103,3 +103,18 @@ it("recognizes the structured and legacy CLI output-file forms used by 1.x", () 
   expect(backgroundOutputFile("Output is being written to: /tmp/build log. You will be notified.")).toBe("/tmp/build log");
   expect(backgroundOutputFile("output_file: /tmp/agent.output\nMore")).toBe("/tmp/agent.output");
 });
+
+const written = "/Users/a b/My. Stuff/tasks/b1.output";
+it.each([
+  `Command running in background with ID: b1. Output is being written to: ${written}. You will be notified when it completes. To check interim output, use Read.`,
+  `Command was manually backgrounded by user with ID: b1. Output is being written to: ${written}. If it is still running after 30m in the background, you will be told.`,
+  `Command did not complete within its 120s timeout and was moved to the background (ID: b1. Output is being written to: ${written}. You will be notified when it completes.)`,
+])("takes only the path out of the CLI's background text: %s", (text) => {
+  expect(backgroundOutputFile(text)).toBe(written);
+});
+
+it("reads the CLI's structured backgroundOutputPath from a command's result", () => {
+  const line = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "u1", content: "moved" }] },
+    tool_use_result: { backgroundTaskId: "b1", backgroundOutputPath: written } });
+  expect(parseLine(line)).toEqual([expect.objectContaining({ kind: "toolResult", launch: { agentId: null, background: true, outputFile: written } })]);
+});

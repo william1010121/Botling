@@ -80,6 +80,24 @@ body.tickets-folded { padding-right: 36px; }
 .run-row > .ticket-icon:hover, .run-row > .ticket-icon:focus-visible { opacity: 1; }
 .run-bar { flex-basis: 100%; height: 3px; margin: 3px 0 0 19px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .run-bar i { display: block; height: 100%; background: var(--link); }
+/* What is at work now (waits.ts). */
+.ticket-panel.folded.chip { top: 8px; right: 8px; bottom: auto; width: 32px; padding: 4px 0; border: 1px solid var(--line); border-radius: 10px; }
+.wait-row { flex-shrink: 0; margin: 4px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-size: 12px; min-width: 0; }
+.wait-row.stalled { border-color: var(--orange); }
+.wait-row.opens, .run-row.opens { cursor: pointer; }
+.wait-row.opens:hover { background: var(--hover); }
+.wait-top { display: flex; align-items: center; gap: 6px; }
+.wait-row .run-icon { color: var(--link); }
+.wait-row.stalled .run-icon { color: var(--orange); }
+.wait-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; font-weight: 600; text-align: left; }
+button.wait-name { cursor: pointer; }
+.wait-what { margin-top: 2px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.wait-line { margin-top: 3px; padding: 2px 6px; border-radius: 5px; background: var(--hover); font: 11px/16px ui-monospace, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wait-none, .wait-since { margin-top: 2px; color: var(--muted); }
+.wait-since.stalled { color: var(--orange); }
+.wait-ask:disabled { opacity: .4; cursor: default; }
+.wait-more { flex-basis: 100%; min-width: 0; margin-left: 19px; }
+
 /* A pinned card (tickets.ts): the chart at the pane's width. One that cannot be drawn leaves only the row above it. */
 .ticket-card { margin: 4px 0; min-width: 0; }
 .ticket-card:has(> [data-failed]) { display: none; }
