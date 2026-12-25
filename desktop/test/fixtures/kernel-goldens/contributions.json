@@ -272,6 +272,16 @@
   {
     "kind": "setting",
     "plugin": "botling.pin-area",
+    "key": "botling.pin-area.digest",
+    "setting": {
+      "type": "boolean",
+      "default": false,
+      "title": "Show a “While you were away” summary above the pinned cards (after 30 minutes or more away)"
+    }
+  },
+  {
+    "kind": "setting",
+    "plugin": "botling.pin-area",
     "key": "botling.pin-area.sorter.enabled",
     "setting": {
       "type": "boolean",

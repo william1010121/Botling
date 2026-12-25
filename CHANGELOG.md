@@ -10,6 +10,7 @@ folder unchanged).
 
 ## 4.0.0
 
+- **The 「你不在時」 (“While you were away”) summary above the chat is now off by default.** Your pinned cards are unchanged. To get the summary back, turn it on in the Plugins page under Pin 區.
 - **Large pasted pictures and files attach at full quality.** They used to fail with a Retry button.
 - **You can write while a long command runs.** A message reaches a Claude bot or worker, or an Antigravity worker, without waiting for the command to finish.
 - **A message sent to an Antigravity worker whose process just died is kept** for its next run.

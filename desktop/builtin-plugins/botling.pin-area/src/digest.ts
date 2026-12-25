@@ -3,6 +3,8 @@
 // pins.ts keeps the presence and fetches the other bots' lines, ui.ts draws the view. Rule and limits: DESIGN.md "Phase 3".
 import { oneLine, type Book, type BookView, type Pin, type Source, type State } from "./model";
 
+/** The plugin's setting that turns the digest on. Off (the default): no block, no chip, and nothing is read from other bots. */
+export const DIGEST_SETTING = "botling.pin-area.digest";
 /** No sign of the user (a message in any chat, or the chat page being used) for this long is "away". */
 export const AWAY_MS = 30 * 60_000;
 /** Other bots listed in the digest (one line each); the rest are counted. */
