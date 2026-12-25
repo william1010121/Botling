@@ -27,6 +27,11 @@ export function editorBridge(ipc:Transport,role:'shell'|'editor',pathForFile?:(f
    if(typeof path!=='string'||!path.startsWith('/')||path.length>4096)return Promise.resolve(false);
    return ipc.invoke(EDITOR_CHANNEL.drop,{stamp,botID,path}).then(ok=>ok===true,()=>false);
   },
+  async attachClipboardImage(name:string,bytes:ArrayBuffer,botID:string):Promise<void>{
+   if(role!=='editor'||!stamp||typeof ipc.invoke!=='function')throw new Error('The chat is no longer available.');
+   const answer=await ipc.invoke(EDITOR_CHANNEL.clipboardImage,{stamp,botID,name,bytes});
+   if(answer!==true)throw new Error(typeof answer==='string'&&answer?answer:'Could not attach the pasted file.');
+  },
   subscribe(listener:(packet:Notice)=>void){if(typeof listener!=='function')throw new TypeError('subscribe takes a function');listeners.add(listener);if(stamp)listener({stamp,bound:true});return()=>{listeners.delete(listener);};},
  });
 }

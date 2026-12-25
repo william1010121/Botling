@@ -86,7 +86,7 @@ describe("the welcome", () => {
   it("says this server takes a phone's uploads with chat.send", async () => {
     const { socket, session } = open(async () => null);
     await socket.until(() => socket.frames().some((frame) => frame.t === "welcome"), "the welcome");
-    expect(socket.frames().find((frame) => frame.t === "welcome")).toMatchObject({ views: { uploads: 1, pluginWebByRef: 1 } });
+    expect(socket.frames().find((frame) => frame.t === "welcome")).toMatchObject({ views: { uploads: 1, pluginWebByRef: 1, clipboardFiles: 1 } });
     session.close();
   });
 });

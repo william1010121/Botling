@@ -45,7 +45,7 @@ import type { ConnModel, FeLinkEvent, OutboxItem } from "../fe-link";
 import type { RequestVia } from "../contract/request-via";
 import {
   botIdOf, botOfStream, CARD_COMMANDS, emptyChat, pendingLineId, READ_COMMANDS, streamOf,
-  type AdapterAnswer, type BotModel, type ChatSnapshot, type RendererAdapterOptions, type Snapshot,
+  type AdapterAnswer, type BotModel, type ChatSnapshot, type RendererAdapterOptions, type Snapshot, oldServerRefusal,
 } from "./adapter-types";
 import { AdapterEntries } from "./adapter-entries";
 import { BundleRefusedError } from "../contract/bundle-ref";
@@ -397,6 +397,8 @@ export class RendererAdapter {
         if (item.state === "not sent" || item.lost) await link.dismiss(item.slot);
       }
     }
+    // Whether the server takes a staged file is known only from its welcome.
+    if (cmd.type === "files.add" && cmd.clipboard) await this.whenAttached();
     if (this.stopped) return closingAnswer();
     // Authority at use (L-008): re-read the plugin row after any await so hot swaps or uninstalls never stamp a stale hash.
     let resolvedVia: Via | undefined;
@@ -407,6 +409,9 @@ export class RendererAdapter {
     }
     const basis = botId && CARD_COMMANDS.has(cmd.type) ? link.cursor(target) : null;
     const basisArg = basis ? { logId: basis.logId, seq: basis.seq } : undefined;
+    // Refused before the outbox keeps it: an older server would be sent it again after every reconnect.
+    const refused = oldServerRefusal(cmd, link.views);
+    if (refused) return { ok: false, error: { code: "conflict", message: refused } };
     const item = resolvedVia
       ? await link.submit(target, cmd, basisArg, resolvedVia)
       : await link.submit(target, cmd, basisArg);

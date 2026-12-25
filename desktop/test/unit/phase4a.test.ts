@@ -2,13 +2,15 @@
 // message with only files, pictures to claude as base64 blocks and to Codex as localImage, a
 // component's pictures with its answer, which files the chat origin may serve) and plugins' web
 // parts for the chat page (specs, the last version that worked, which of their files are served).
-import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { tempDir, until } from "../helpers";
+import { expectSameBytes, tempDir, until } from "../helpers";
 import { CoreHarness, MAIN } from "../core-harness";
 import { answerLabel, attachmentKind, attachmentList, attachmentsFolder, imageMediaType, keep, PendingFiles, safeName, stamp } from "../../src/core/attachments";
+import { withStagedClipboardImage } from "../../src/core/clipboard-image";
+import { MAX_CLIPBOARD_IMAGE_BYTES } from "../../src/contract/clipboard-image";
 import { PluginRegistry } from "../../src/core/plugins/registry";
 import { MemorySecretStore } from "../../src/core/plugins/secrets";
 
@@ -338,4 +340,103 @@ describe("settings (AppSettings.swift's keys)", () => {
       expect(botJSON(id).codexWorkers).toBeUndefined();
     }
   });
+});
+
+it("copies staged clipboard bytes through files.add, then removes pending copies after remove or send", async () => {
+  const dir = tempDir("clipboard-core");
+  const incoming = join(dir, "incoming");
+  const c = core(dir);
+  const name = "CleanShot @2x.png";
+  const bytes = new Uint8Array(256 * 1024 + 1).fill(83);
+  bytes.set(PNG);
+  const stage = () => withStagedClipboardImage(incoming, name, bytes.buffer, () => true, async path => {
+    return (await c.call({ type: "files.add", botId: MAIN, paths: [path], clipboard: true })).files.at(-1)!;
+  });
+
+  const removed = await stage();
+  expect(removed).toMatchObject({ name, kind: "image" });
+  expect(readdirSync(incoming)).toHaveLength(1);
+  await c.call({ type: "files.remove", botId: MAIN, id: removed.id });
+  expect(readdirSync(incoming)).toEqual([]);
+
+  const sent = await stage();
+  const pending = await c.call({ type: "attachment.file", botId: MAIN, ref: "pending:" + sent.id });
+  expectSameBytes(readFileSync(pending.path), bytes);
+  const { turnId } = await c.call({ type: "chat.send", botId: MAIN, text: "Retina image" });
+  await until(() => c.of("turn.finished").find(e => e.event.type === "turn.finished" && e.event.turnId === turnId));
+  const folder = join(dir, "main", "attachments");
+  const [kept] = readdirSync(folder);
+  expect(kept).toMatch(/-CleanShot @2x\.png$/);
+  expectSameBytes(readFileSync(join(folder, kept!)), bytes);
+  expect(readdirSync(incoming)).toEqual([]);
+});
+
+it("refuses clipboard paths outside the staging root or reaching an original through a symlink", async () => {
+  const dir = tempDir("clipboard-path-guard");
+  const incoming = join(dir, "incoming"), staging = join(incoming, "clipboard-aB3xK1");
+  mkdirSync(staging, { recursive: true, mode: 0o700 });
+  const original = join(dir, "original.png");
+  writeFileSync(original, PNG);
+  const symlink = join(staging, "symlink.png");
+  symlinkSync(original, symlink);
+  const pending = new PendingFiles(incoming, () => {});
+  await expect(pending.addClipboardPath("A", original)).rejects.toThrow("Invalid or unavailable clipboard image");
+  await expect(pending.addClipboardPath("A", symlink)).rejects.toThrow("Invalid or unavailable clipboard image");
+  expect(pending.views("A")).toEqual([]);
+  expectSameBytes(readFileSync(original), PNG);
+});
+
+/** A file in a private folder `dir/<folder>`, as the window stages one. */
+function staged(dir: string, folder: string, name = "pasted.png"): string {
+  const parent = join(dir, folder);
+  mkdirSync(parent, { recursive: true });
+  chmodSync(parent, 0o700);
+  writeFileSync(join(parent, name), PNG);
+  return join(parent, name);
+}
+
+it.each<[string, (dir: string) => string]>([
+  ["a staging folder outside incoming", dir => staged(dir, "clipboard-aB3xK1")],
+  ["a folder in incoming with another name", dir => staged(dir, "incoming/other-aB3xK1")],
+  ["a hidden file name", dir => staged(dir, "incoming/clipboard-aB3xK1", ".hidden.png")],
+  ["a folder others can read", dir => {
+    const path = staged(dir, "incoming/clipboard-aB3xK1");
+    chmodSync(dirname(path), 0o755);
+    return path;
+  }],
+  ["a hard link to another file", dir => {
+    const path = staged(dir, "incoming/clipboard-aB3xK1");
+    linkSync(path, join(dir, "original.png"));
+    return path;
+  }],
+  ["a file over the size cap", dir => {
+    const path = staged(dir, "incoming/clipboard-aB3xK1");
+    truncateSync(path, MAX_CLIPBOARD_IMAGE_BYTES + 1); // sparse
+    return path;
+  }],
+])("refuses a clipboard source that is %s", async (_why, make) => {
+  const dir = realpathSync.native(tempDir("clipboard-refusal"));
+  const pending = new PendingFiles(join(dir, "incoming"), () => {});
+  // The same layout without the fault is taken.
+  await expect(pending.addClipboardPath("A", staged(dir, "incoming/clipboard-Ok0000"))).resolves.toHaveLength(1);
+  await expect(pending.addClipboardPath("A", make(dir))).rejects.toThrow("Invalid or unavailable clipboard image");
+  expect(pending.views("A")).toHaveLength(1);
+});
+
+it("does not attach when the chat goes away while the staged file is written", async () => {
+  const incoming = join(tempDir("clipboard-gone"), "incoming");
+  const written = () => readdirSync(incoming).some(folder => readdirSync(join(incoming, folder)).some(name => statSync(join(incoming, folder, name)).size > 0));
+  const attach = vi.fn(async () => true);
+  await expect(withStagedClipboardImage(incoming, "pasted.png", new ArrayBuffer(10), () => !written(), attach)).rejects.toThrow("no longer available");
+  expect(attach).not.toHaveBeenCalled();
+  expect(readdirSync(incoming)).toEqual([]);
+});
+
+it("takes one clipboard path per files.add", async () => {
+  const dir = tempDir("clipboard-one-path");
+  const c = core(dir);
+  const incoming = realpathSync.native(dir) + "/incoming";
+  const paths = [staged(incoming, "clipboard-aB3xK1"), staged(incoming, "clipboard-aB3xK2")];
+  await expect(c.call({ type: "files.add", botId: MAIN, paths, clipboard: true })).rejects.toThrow("Choose one clipboard image");
+  await expect(c.call({ type: "files.add", botId: MAIN, paths: paths.slice(0, 1), clipboard: true })).resolves.toMatchObject({ files: [{ name: "pasted.png" }] });
 });

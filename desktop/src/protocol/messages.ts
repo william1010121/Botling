@@ -109,6 +109,11 @@ export const WELCOME_BOTS_ONLY = "botsOnly";
 /** `chat.open` takes `have` (the keys of lines the client holds) and answers with `lineKeys`. */
 export const WELCOME_HELD_LINES = "heldLines";
 export const WELCOME_CHAT_SEARCH = "chatSearch";
+/**
+ * The same for `files.add` with `clipboard` (value: 1): an older server refuses the whole frame, so a window never
+ * stores or sends one for it (main-v3/adapter-types.ts `oldServerRefusal`).
+ */
+export const WELCOME_CLIPBOARD_FILES = "clipboardFiles";
 
 export const Welcome = msg("welcome", {
   serverId: ServerId,

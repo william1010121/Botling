@@ -7,7 +7,9 @@ import {
 import {
   slotKey, REFUSE_REASON_TEXT, ProtocolEntryEvent,
   type ConnectionState, type Cursor, type MessageOf, type Outcome, type Slot, type StreamId, type Target, type Via,
+  WELCOME_CLIPBOARD_FILES,
 } from "../protocol";
+import { OLD_SERVICE_MESSAGE } from "../contract/clipboard-image";
 import type { Clock, ConnModel, FeLinkEvent, OutboxItem, PendingView, StoredCursor } from "../fe-link";
 import type { ChatView } from "../contract/workspace-view";
 import type { BundleFetcher } from "../contract/bundle-ref";
@@ -142,6 +144,11 @@ export function sizeText(bytes: number): string {
 }
 
 export const IMMEDIATE_NOTICE: ReadonlySet<ConnectionState> = new Set(["history restored", "update required"]);
+
+/** Why `cmd` must not reach the server that welcomed with `views` (it would refuse the frame and the connection), or null. */
+export function oldServerRefusal(cmd: Command, views: Readonly<Record<string, unknown>> | null | undefined): string | null {
+  return cmd.type === "files.add" && cmd.clipboard && views?.[WELCOME_CLIPBOARD_FILES] !== 1 ? OLD_SERVICE_MESSAGE : null;
+}
 
 export function wireError(outcome: Outcome, unsendable?: string): WireError {
   switch (outcome.kind) {

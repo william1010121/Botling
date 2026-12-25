@@ -18,6 +18,7 @@ import { homedir, tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import type { PendingFileView } from "../contract";
+import { readStagedClipboardImage } from "./clipboard-image";
 
 export type AttachmentKind = "image" | "video" | "file";
 
@@ -245,13 +246,22 @@ export class PendingFiles {
 
   /** A pasted or dropped file the page read (`addFileData`), written to the incoming folder. */
   async addData(botId: string, name: string, base64: string): Promise<PendingFileView[]> {
+    return this.addBytes(botId, safeName(name), base64);
+  }
+
+  /** Copy an image staged by the window into the same pending lifecycle as pasted file data. */
+  async addClipboardPath(botId: string, path: string): Promise<PendingFileView[]> {
+    const { name, bytes } = await readStagedClipboardImage(this.incomingDir, path);
+    return this.addBytes(botId, name, bytes);
+  }
+
+  private async addBytes(botId: string, name: string, contents: Buffer | string): Promise<PendingFileView[]> {
     if (this.list(botId).length + (this.writes.get(botId) ?? 0) >= 50) throw new ContractError("bad_request", "At most 50 attachments can wait in a chat.");
-    const data = Buffer.from(base64, "base64");
+    const data = typeof contents === "string" ? Buffer.from(contents, "base64") : contents;
     if (!data.length) throw new ContractError("bad_request", "The attachment is empty.");
     this.writes.set(botId, (this.writes.get(botId) ?? 0) + 1);
     const id = randomUUID().toUpperCase();
-    const safe = safeName(name);
-    const path = join(this.incomingDir, `${id}-${safe}`);
+    const path = join(this.incomingDir, `${id}-${name}`);
     let created = false;
     try {
       await mkdir(this.incomingDir, { recursive: true });
@@ -260,7 +270,7 @@ export class PendingFiles {
       try { await handle.writeFile(data); } finally { await handle.close(); }
       // A native picker may have added files while the disk write was pending.
       if (this.list(botId).length >= 50) throw new ContractError("bad_request", "At most 50 attachments can wait in a chat.");
-      this.set(botId, [...this.list(botId), { id, name: safe, path, kind: attachmentKind(path), incoming: true }]);
+      this.set(botId, [...this.list(botId), { id, name, path, kind: attachmentKind(path), incoming: true }]);
       return this.views(botId);
     } catch (error) {
       if (created) await rm(path, { force: true }).catch(() => {});

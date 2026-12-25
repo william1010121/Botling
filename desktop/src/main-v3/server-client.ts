@@ -43,6 +43,7 @@ export interface CoreClientOptions {
    */
   app?: (op: AppOp, args: Record<string, string>) => Promise<{ ok: boolean; file?: string; error?: string; data?: unknown }>;
 }
+import { oldServerRefusal } from "./adapter-types";
 import { RendererAdapter, type LinkPort } from "./renderer-adapter";
 import { BundleRefusedError, MAX_BUNDLE_BYTES, type BundleFetcher } from "../contract/bundle-ref";
 import type { RequestVia } from "../contract/request-via";
@@ -304,7 +305,9 @@ export class ServerClient {
       return await FeLink.open({
         storage, dial, deviceId: "desktop", feVersion: this.deps.feVersion ?? FE_VERSION, clock: this.clock,
         // The local socket: botlingd is usually back within seconds of a restart, so retry at 500 ms for the first minute.
-        reconnectFastMs: 500, reconnectFastWindowMs: 60_000, ...this.deps.link,
+        reconnectFastMs: 500, reconnectFastWindowMs: 60_000,
+        // Asked again as each command is written, so one queued for a newer botlingd never reaches an older one.
+        unsendable: oldServerRefusal, ...this.deps.link,
         // botlingd writes a new token at startup, so read it at each hello.
         get token() { return readToken(); },
       });

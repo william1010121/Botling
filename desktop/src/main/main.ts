@@ -18,7 +18,7 @@ import { scrubEnvironment } from "./packaged";
 import {configureHiddenApp,hidden} from "./hidden-mode";
 import { permissionAllowed } from "./permissions";
 import { sealWithSafeStorage } from "./safe-seal";
-import {nativeEditorNavigation,hasNativeEditorHost,isNativeEditorHost,prepareNativeEditorHost,reloadNativeEditor,syncNativeEditorBackgrounds} from "./editor-host";
+import {attachAnswer,type Attached,nativeEditorNavigation,hasNativeEditorHost,isNativeEditorHost,prepareNativeEditorHost,reloadNativeEditor,syncNativeEditorBackgrounds} from "./editor-host";
 import { windowPicture } from "./window-shot";
 import {appMenuTemplate} from "./app-menu";
 import {bindingsFor} from "../contract/shortcuts";
@@ -449,14 +449,11 @@ const storageDrags: string[] = [];
 const linkDrags: string[] = [];
 (globalThis as unknown as { __botlingLinkDrags: string[] }).__botlingLinkDrags = linkDrags;
 
-/**
- * A file dropped on the chat, by its path on disk: it waits in the input box like a picked one, so the
- * message attaches the original where it is (copied only from a temporary place). A folder is refused.
- */
-async function droppedFile(botId: string, path: string): Promise<boolean> {
+/** A dropped file, or a staged large paste (`clipboard`), waits in the input box like a picked one. A folder is refused. */
+async function droppedFile(botId: string, path: string, clipboard?: true): Promise<Attached> {
   try { if (!statSync(path).isFile()) return false; } catch { return false; }
-  const answer = await core.request({ type: "files.add", botId, paths: [path] });
-  return answer.ok;
+  const answer = await core.request({ type: "files.add", botId, paths: [path], ...(clipboard ? { clipboard } : {}) });
+  return attachAnswer(answer);
 }
 
 // The local commands (MAIN_COMMANDS; src/main/commands/): reached only through the origin-checked `botling:post` handler.
@@ -564,7 +561,8 @@ function createWindow() {
   window.on("closed", () => { appContents.delete(id); browserHosts.delete(id); if (mainWindow === window) mainWindow = null; });
   window.webContents.once('did-finish-load',()=>startup.mark('window.loaded'));
   const ownerReady=window.loadURL(`${APP_ORIGIN}/index.html`);
-  const editor=prepareNativeEditorHost(window,root,ownerReady,preloadDir,{onDroppedFile:droppedFile,background:()=>windowBackground(appDark()),note});
+  const editor=prepareNativeEditorHost(window,root,ownerReady,preloadDir,{onDroppedFile:droppedFile,background:()=>windowBackground(appDark()),note,
+    clipboardIncoming:join(core.paths.serverDir,"incoming")});
   const opening=editor.revealWhenReady(hidden);
   // First paint: the window revealed (with the chat's input ready, or after the reveal gate's timeout).
   void opening.then(shown=>{if(shown)startup.mark('window.shown');},()=>{});
