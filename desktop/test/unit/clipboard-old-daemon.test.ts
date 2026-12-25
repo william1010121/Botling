@@ -35,7 +35,7 @@ async function open(views: Record<string, number>, storage: FeStorage = new Memo
   return { server, client, filesAdds };
 }
 
-const stored = async (storage: FeStorage) => (await storage.load()).outbox;
+const stored = async (storage: FeStorage) => (await storage.load()).items;
 
 it("never stores or sends a staged file for a server that did not announce it, and later commands still go", async () => {
   const storage = new MemoryFeStorage();
