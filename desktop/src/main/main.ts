@@ -179,8 +179,11 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 // A second launch quits, but this module still runs to its end: it must write no file the running app uses.
-const extraInstance = !shotMode && !app.requestSingleInstanceLock({ dataDir });
-if (extraInstance) app.quit();
+let extraInstance = false;
+if (!shotMode && !app.requestSingleInstanceLock({ dataDir })) {
+  extraInstance = true;
+  app.quit();
+}
 
 let mainWindow: BrowserWindow | null = null;
 const openingWindows = new WeakMap<BrowserWindow, Promise<boolean>>();
