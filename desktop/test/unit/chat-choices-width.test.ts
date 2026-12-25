@@ -59,6 +59,10 @@ app.whenReady().then(async () => {
     }
     if (process.env.CHOICES_SHOT) {
       const win = await open(1100, 640, "style=board&only=column-render-open", "frame && frame.getBoundingClientRect().height > 100");
+      // The nested frame paints after it has its size: take pictures until the card's own words are in one.
+      const box = await win.webContents.executeJavaScript("(() => { const r = document.querySelector('#messages .wide-part').getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }; })()");
+      const lit = (image) => { const pixels = image.toBitmap(); let count = 0; for (let at = 0; at < pixels.length; at += 4) if (pixels[at] > 200 && pixels[at + 1] > 200 && pixels[at + 2] > 200) count++; return count; };
+      while (lit(await win.webContents.capturePage(box)) < 100) await new Promise((done) => setTimeout(done, 50));
       fs.writeFileSync(process.env.CHOICES_SHOT, (await win.webContents.capturePage()).toPNG());
       win.destroy();
     }
