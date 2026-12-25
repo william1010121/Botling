@@ -8,8 +8,7 @@
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { selfShotCommand, shotWrapperDirs } from "../core/shot-command";
-import { sandboxFlags } from "../core/sandbox-flags";
+import { sandboxFlags, selfShotCommand, shotWrapperDirs } from "../core/shot-command";
 import { scrubEnvironment } from "../main/packaged";
 import type { ServerCliOptions } from "../server/main";
 import { electronUtilityOf, isPackagedElectron, loadElectron, type ElectronMainLike } from "../server/packaged-electron";

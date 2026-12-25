@@ -5,7 +5,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  SHOT_WRAPPER, UNQUOTED_SAFE, installShotWrapper, shellQuote, shotCommand, shotWrapperDirs, shotWrapperScript,, selfShotCommand } from "../../src/core/shot-command";
+  SHOT_WRAPPER, UNQUOTED_SAFE, installShotWrapper, shellQuote, shotCommand, shotWrapperDirs, shotWrapperScript, } from "../../src/core/shot-command";
+import { setWindowSelfCommands } from "../../src/main/self-commands";
 import { setPackagedSelfCommands } from "../../src/main-v3/main";
 import { tempDir } from "../helpers";
 
@@ -142,13 +143,12 @@ describe("the packaged botlingd", () => {
     const env: Record<string, string | undefined> = {};
     setPackagedSelfCommands(env, "/tmp/app/botling3", dirs, argv);
     const written = readFileSync(env.BOTLING_SHOT_COMMAND!, "utf8");
-    expect(selfShotCommand("/tmp/app/botling3", [], dirs, argv)).toBe(env.BOTLING_SHOT_COMMAND);
+    const window: Record<string, string | undefined> = {};
+    setWindowSelfCommands(window, { execPath: "/tmp/app/botling3", appArgs: [], shotMode: false, dirs, argv });
+    expect(window.BOTLING_SHOT_COMMAND).toBe(env.BOTLING_SHOT_COMMAND);
     expect(readFileSync(env.BOTLING_SHOT_COMMAND!, "utf8")).toBe(written);
     expect(written.includes("--no-sandbox")).toBe(flags.length > 0);
-    const main = readFileSync(join(__dirname, "../../src/main/main.ts"), "utf8");
-    expect(main).toContain("selfShotCommand(process.execPath, app.isPackaged ? [] : [root]");
-    expect(main).not.toContain("shotCommand([");
-    expect(main).toContain("${sandboxFlags()");
+    expect(window.BOTLING_CHECK_COMMAND).toBe(env.BOTLING_CHECK_COMMAND);
   });
 });
 

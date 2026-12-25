@@ -8,7 +8,6 @@
 import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { sandboxFlags } from "./sandbox-flags";
 
 export const SHOT_WRAPPER = "botling-component-shot";
 
@@ -81,6 +80,13 @@ export function installShotWrapper(command: readonly string[], dirs: readonly st
 export function shotCommand(command: readonly string[], dirs: readonly string[]): string {
   return installShotWrapper(command, dirs) ?? `env -u ELECTRON_RUN_AS_NODE ${command.map(shellQuote).join(" ")} --component-shot`;
 }
+
+/**
+ * The sandbox switch this process was started with, for every second copy of the app it starts or writes a command for.
+ * A Linux AppImage's AppRun adds `--no-sandbox` where user namespaces are restricted (Ubuntu 24.04), and a copy started
+ * without it aborts.
+ */
+export const sandboxFlags = (argv: readonly string[] = process.argv): string[] => (argv.includes("--no-sandbox") ? ["--no-sandbox"] : []);
 
 /**
  * `shotCommand` for this app itself. The window (main/main.ts) and botlingd (main-v3/main.ts) write the same script file, so
