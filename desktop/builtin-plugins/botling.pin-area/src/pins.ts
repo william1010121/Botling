@@ -62,12 +62,21 @@ export function activatePins(api: BotlingApi, expose: Expose, now: () => number 
   // ---- 「你不在時」: when the user was last here, the digest open now, and what other bots wait on (read again from the app, never from files) ----
   let presence = D.readPresence(typeof api.storage?.get === "function" ? api.storage.get(PRESENCE) : null);
   let presenceSaved = now();
+  const readSetting = (key: string): unknown => (typeof api.settings?.get === "function" ? api.settings.get(key) : undefined);
+  const digestOn = () => readSetting(D.DIGEST_SETTING) === true;
   const savePresence = (force: boolean) => {
     const at = now();
     if (!force && at - presenceSaved < PRESENCE_SAVE_MS) return;
     presenceSaved = at;
     try { api.storage.set(PRESENCE, presence); } catch { /* kept in memory only */ }
   };
+  /** Off: a digest open now, also one an earlier build saved, is forgotten (turning it on later does not bring it back). */
+  const dropDigestIfOff = () => {
+    if (digestOn() || !presence.away) return;
+    presence = { ...presence, away: null };
+    savePresence(true);
+  };
+  dropDigestIfOff();
   const waiting = { at: 0, items: [] as D.WaitingItem[], names: new Map<string, string>() };
   /** `workspace.waiting()` and the bots' names. A failure leaves nothing (a line that may be stale is worse than none). */
   const refreshWaiting = async (): Promise<void> => {
@@ -85,7 +94,7 @@ export function activatePins(api: BotlingApi, expose: Expose, now: () => number 
     waiting.at = now();
   };
   const digestFor = (botId: string, book: M.Book): D.DigestView | null =>
-    presence.away ? D.digestOf(book, presence.away, D.othersOf(waiting.items, waiting.names, botId)) : null;
+    presence.away && digestOn() ? D.digestOf(book, presence.away, D.othersOf(waiting.items, waiting.names, botId)) : null;
   /** What the chat draws for a bot: its cards, and the digest while one is open. */
   const viewFor = (botId: string, book: M.Book): D.PinsView => {
     const away = digestFor(botId, book);
@@ -221,7 +230,6 @@ export function activatePins(api: BotlingApi, expose: Expose, now: () => number 
       return [];
     }
   };
-  const readSetting = (key: string): unknown => (typeof api.settings?.get === "function" ? api.settings.get(key) : undefined);
 
   // ---- the sort AFTER the send (4c): the line goes to the bot at once; the small model decides meanwhile; a confident assign COPIES the line and the bot's reply into the card (the chat keeps them) ----
   /** One plain line being sorted: where it is in the chat, which bot turn answers it, and what has come of the verdict. */
@@ -340,6 +348,12 @@ export function activatePins(api: BotlingApi, expose: Expose, now: () => number 
   };
 
   const subs = [
+    ...(typeof api.settings?.onChange === "function"
+      ? [api.settings.onChange(D.DIGEST_SETTING, () => {
+          dropDigestIfOff();
+          for (const botId of published) publish(botId);
+        })]
+      : []),
     // the bot's turn began: what was in the chat before it has been seen
     api.events.on("turnStarted", ({ botId, reports }) => {
       if (!bots.has(botId)) return;
@@ -540,8 +554,9 @@ export function activatePins(api: BotlingApi, expose: Expose, now: () => number 
       const botId = botOf(params);
       for (const other of bots) sweepBook(other);
       const seen = D.present(presence, now());
-      presence = seen.presence;
-      savePresence(seen.started);
+      // with the digest off only `lastPresent` is kept, so turning it on starts from the truth
+      presence = digestOn() ? seen.presence : { ...seen.presence, away: null };
+      savePresence(seen.started && digestOn());
       if (!presence.away) return { away: false };
       // a new digest, or one that has been open a while: the other bots' lines are read again, and every chat draws what is true now
       // (a message sent meanwhile has already taken the digest away: `presence` is read again by `publish`)

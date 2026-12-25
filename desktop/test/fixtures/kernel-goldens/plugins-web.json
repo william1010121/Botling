@@ -93,6 +93,7 @@
       "botling-chat://chat/plugin-files/botling.pin-area/dist/pin-area.css"
     ],
     "settings": {
+      "botling.pin-area.digest": false,
       "botling.pin-area.sorter.enabled": false,
       "botling.pin-area.sorter.engine": "claude",
       "botling.pin-area.sorter.model": "claude-haiku-5-5",

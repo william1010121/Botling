@@ -13,7 +13,7 @@ import * as C from "../src/classify";
 import type { Ask } from "../src/sorter-call";
 
 type Handler = (data: never) => unknown;
-function setup(seed: Record<string, unknown> = {}, ask: Ask | null = null) {
+function setup(seed: Record<string, unknown> = {}, ask: Ask | null = null, preset: Record<string, unknown> = {}) {
   const exposed = new Map<string, (params: unknown) => unknown>();
   const events = new Map<string, Handler>();
   const tags = new Map<string, Handler>();
@@ -30,9 +30,12 @@ function setup(seed: Record<string, unknown> = {}, ask: Ask | null = null) {
   const chatLines: { id?: string; role: string; text: string }[] = [];
   // this plugin's settings as the user set them (none: every default)
   // (the sort is off by default: the tests of the sort turn it on)
-  const settings: Record<string, unknown> = { [C.SETTING.enabled]: true };
+  const settings: Record<string, unknown> = { [C.SETTING.enabled]: true, ...preset };
+  const watchers = new Map<string, ((value: unknown) => void)[]>();
+  /** The user changes a setting while the plugin runs. */
+  const setSetting = (key: string, value: unknown) => { settings[key] = value; for (const fn of watchers.get(key) ?? []) fn(value); };
   const api = {
-    settings: { get: (key: string) => settings[key] },
+    settings: { get: (key: string) => settings[key], onChange: (key: string, fn: (value: unknown) => void) => { watchers.set(key, [...(watchers.get(key) ?? []), fn]); return () => {}; } },
     subscriptions: [] as unknown[],
     storage: { dir: "/s", get: (key: string) => (stored.has(key) ? JSON.parse(JSON.stringify(stored.get(key))) : undefined), set: (key: string, value: unknown) => { stored.set(key, JSON.parse(JSON.stringify(value))); } },
     chat: { setData, decorate, messages: vi.fn(async (botId: string) => ({ botId, name: botId, unread: 0, messages: chatLines, tasks: [] })) },
@@ -55,7 +58,7 @@ function setup(seed: Record<string, unknown> = {}, ask: Ask | null = null) {
   const send = (botId: string, text: string) => hooks[0]!({ bot: bot(botId), text } as never) as string | false | undefined;
   const sendAsync = async (botId: string, text: string) => (await hooks[0]!({ bot: bot(botId), text } as never)) as string | false | undefined;
   const book = (botId: string) => M.readBook(stored.get(`pins:${botId}`));
-  return { api, settings, subs, exposed, events, tags, hooks, stored, setData, decorate, family, waitingItems, chatLines, call, emit, tag, send, sendAsync, book, tick: (ms: number) => { clock += ms; }, now: () => clock };
+  return { api, settings, setSetting, subs, exposed, events, tags, hooks, stored, setData, decorate, family, waitingItems, chatLines, call, emit, tag, send, sendAsync, book, tick: (ms: number) => { clock += ms; }, now: () => clock };
 }
 
 describe("the program part", () => {
@@ -630,12 +633,14 @@ describe("a plain message of a chat with cards (the note it carries; the bot no 
 
 describe("「你不在時」: the digest of what happened while the user was away", () => {
   const MIN = 60_000;
+  const DIGEST = "botling.pin-area.digest";
+  /** A plugin whose user turned the digest on. */
+  const on = (seed: Record<string, unknown> = {}) => setup(seed, null, { [DIGEST]: true });
   type Setup = ReturnType<typeof setup>;
   /** The newest thing a chat was told to draw. */
   const drawn = (t: Setup, botId: string) => [...t.setData.mock.calls].reverse().find(([id]) => id === botId)![1] as D.PinsView;
   /** Bot B1 has a running card; the user is here (a sign of them is on record) and leaves from this moment. */
-  async function here() {
-    const t = setup();
+  async function here(t = on()) {
     t.family.push({ id: "B1", parent: null, name: "botling" }, { id: "B2", parent: null, name: "DAFAWU" });
     t.tag("B1", "pin-card", { id: "k", title: "Deploy", state: "run", min: "30" }, "building");
     t.tick(MIN);
@@ -649,6 +654,67 @@ describe("「你不在時」: the digest of what happened while the user was awa
     t.tick(25 * MIN);
     return t.call("touch", { botId: "B1" });
   }
+
+  it("is off by default: after 30 minutes away there is no digest, what other bots wait on is not asked for, and the cards stay", async () => {
+    const t = await here(setup());
+    t.waitingItems.push({ botId: "B2", text: "選一個版本" });
+    expect(await back(t)).toEqual({ away: false });
+    expect(drawn(t, "B1").away).toBeUndefined();
+    expect(((await t.call("view", { botId: "B1" })) as D.PinsView).away).toBeUndefined();
+    expect(drawn(t, "B1").pins).toMatchObject([{ id: "p-0001", state: "wait" }]);
+    expect(t.api.workspace.waiting).not.toHaveBeenCalled();
+    const manifest = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
+    expect(manifest.ccb.contributes.settings[DIGEST]).toMatchObject({ type: "boolean", default: false });
+  });
+
+  it("off: a digest an earlier build left open (folded or not) is not drawn, and turning it on later does not bring it back", async () => {
+    for (const collapsed of [false, true]) {
+      const first = await here();
+      await back(first);
+      first.call("collapse", { collapsed });
+      expect((first.stored.get("presence") as D.Presence).away).toMatchObject({ collapsed });
+      const t = setup(Object.fromEntries(first.stored));
+      expect(drawn(t, "B1").away).toBeUndefined();
+      expect(drawn(t, "B1").pins).toHaveLength(1);
+      expect((t.stored.get("presence") as D.Presence).away).toBeNull();
+      expect(await t.call("touch", { botId: "B1" })).toEqual({ away: false });
+      expect(t.api.workspace.waiting).not.toHaveBeenCalled();
+      t.setSetting(DIGEST, true);
+      expect(((await t.call("view", { botId: "B1" })) as D.PinsView).away).toBeUndefined();
+    }
+  });
+
+  it("turning it off takes an open digest out of every chat at once; turning it on again works from the next time away, with no restart", async () => {
+    const t = await here();
+    t.waitingItems.push({ botId: "B1", text: "確認日期" });
+    await back(t);
+    await t.call("view", { botId: "B2" });
+    expect(drawn(t, "B2").away).toBeDefined();
+    t.setSetting(DIGEST, false);
+    expect(drawn(t, "B1").away).toBeUndefined();
+    expect(drawn(t, "B2").away).toBeUndefined();
+    expect((t.stored.get("presence") as D.Presence).away).toBeNull();
+    const asked = (t.api.workspace.waiting as ReturnType<typeof vi.fn>).mock.calls.length;
+    t.tick(40 * MIN);
+    expect(await t.call("touch", { botId: "B1" })).toEqual({ away: false });
+    expect(t.api.workspace.waiting).toHaveBeenCalledTimes(asked);
+    t.setSetting(DIGEST, true);
+    expect(drawn(t, "B1").away).toBeUndefined();
+    t.tick(40 * MIN);
+    expect(await t.call("touch", { botId: "B2" })).toEqual({ away: true });
+    expect(drawn(t, "B2").away!.others).toHaveLength(1);
+  });
+
+  it("turned off while the other bots' lines are being read, nothing is drawn", async () => {
+    const t = await here();
+    t.waitingItems.push({ botId: "B2", text: "選一個版本" });
+    (t.api.workspace.waiting as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
+      t.setSetting(DIGEST, false);
+      return { items: [{ botId: "B2", text: "選一個版本", messageId: null }], doing: {} };
+    });
+    expect(await back(t)).toEqual({ away: false });
+    expect(drawn(t, "B1").away).toBeUndefined();
+  });
 
   it("a sign of the user after 30 minutes opens the digest: the cards that changed meanwhile, counted, for exactly the gap; the view call has it too", async () => {
     const t = await here();
@@ -749,7 +815,7 @@ describe("「你不在時」: the digest of what happened while the user was awa
     const first = await here();
     await back(first);
     first.call("collapse", { collapsed: true });
-    const second = setup(Object.fromEntries(first.stored));
+    const second = on(Object.fromEntries(first.stored));
     second.family.push({ id: "B2", parent: null, name: "DAFAWU" });
     second.waitingItems.push({ botId: "B2", text: "選一個版本" });
     const away = drawn(second, "B1").away!;
@@ -787,7 +853,7 @@ describe("「你不在時」: the digest of what happened while the user was awa
   });
 
   it("writes the presence at most every 5 minutes (storage.json is rewritten whole), and at once when a digest opens", async () => {
-    const t = setup();
+    const t = on();
     await t.call("touch", { botId: "B1" });
     t.tick(MIN);
     await t.call("touch", { botId: "B1" });
@@ -801,7 +867,7 @@ describe("「你不在時」: the digest of what happened while the user was awa
   });
 
   it("a touch names its bot; a presence in storage that is garbage is none", async () => {
-    const t = setup({ presence: "garbage" });
+    const t = on({ presence: "garbage" });
     await expect(t.call("touch", {})).rejects.toThrow("No bot.");
     expect(await t.call("touch", { botId: "B1" })).toEqual({ away: false });
   });

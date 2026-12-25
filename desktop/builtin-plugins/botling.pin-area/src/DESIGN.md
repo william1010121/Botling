@@ -211,6 +211,11 @@ the user's own claude login, as any bot turn does. Not tested against the real m
 
 ## Phase 3 (「你不在時」: what happened while you were away)
 
+**Off by default.** The setting `botling.pin-area.digest` (boolean, default **false**, Settings › Plugins › Pin 區) turns it on; anything but exactly `true`
+is off. Off: no block and no chip (one already open, also saved by an earlier build, is forgotten), `workspace.waiting()` is not called, and only
+`lastPresent` is kept up to date, so turning it on starts with the next time away. The change applies at once (`api.settings.onChange`, every chat is
+republished); no restart. The cards do not depend on it. Everything below is what happens while it is on.
+
 **The rule.** The user is *away* after **30 minutes** (`AWAY_MS`) with no sign of them: a message they sent in any chat (`messagePosted`, role `user`), or
 the chat page being used (pointer, key, wheel, window focus, while the page is visible). The page says so with `touch` (`ui.expose`), at most once a
 minute; the first sign after a gap of 30 minutes or more opens the digest for exactly that gap (`from` = the last sign, `to` = now). A digest still open
