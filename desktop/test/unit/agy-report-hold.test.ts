@@ -57,7 +57,7 @@ async function setup(){
  const end=(text:string)=>{const r=pending!;pending=undefined;
   (head as any).protocolItem({kind:'delta',text});
   (head as any).protocolItem({kind:'result',ok:true,how:'normal',text:'',error:'',subtype:'end_turn'});r(true);};
- const state=()=>manager.list()[0]!.status;
+ const state=()=>manager.list()[0]!.state;
  const prompted=(n:number)=>until(()=>prompts.length>=n,{what:`prompt ${n}`});
  const reported=()=>until(()=>reports.length,{what:'the report'});
  const say=(message:string)=>manager.tool('app_send_message',{task_id:task.task_id,run:1,message});
