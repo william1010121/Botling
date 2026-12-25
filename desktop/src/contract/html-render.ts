@@ -41,8 +41,6 @@ export function htmlDataTarget(url: URL): { botId: string; messageId: string; re
   const [botId, messageId, renderId, name] = ["bot", "message", "render", "name"].map(key => url.searchParams.get(key));
   return url.pathname === HTML_DATA_PATH && botId && messageId && renderId && name ? { botId, messageId, renderId, name } : null;
 }
-/** A card read that may work if asked again (the core was busy or away), unlike an answer that there is nothing to show. */
-export class TransientRead extends Error {}
 /** Wire error codes that will be the same next time; any other failure of a card read is worth asking again. */
 const DEFINITE_ERRORS = new Set(["bad_request", "unsupported_version", "forbidden", "not_found", "conflict"]);
 export const isPassingError = (code: string | undefined) => code === undefined || !DEFINITE_ERRORS.has(code);
