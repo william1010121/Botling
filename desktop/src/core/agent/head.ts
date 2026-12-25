@@ -462,8 +462,8 @@ export class ClaudeHead implements HeadAdapter {
       this.background(message.tool_use_id);
       return;
     }
-    if (message?.parent_tool_use_id) return;
-    const content = message?.message?.content;
+    if (!message || message.parent_tool_use_id) return;
+    const content = message.message?.content;
     if (!Array.isArray(content)) return;
     for (const block of content) {
       const call = message.type === "assistant" ? ToolCallBlock.safeParse(block).data : undefined;
