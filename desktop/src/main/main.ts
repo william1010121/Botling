@@ -458,10 +458,7 @@ const storageDrags: string[] = [];
 const linkDrags: string[] = [];
 (globalThis as unknown as { __botlingLinkDrags: string[] }).__botlingLinkDrags = linkDrags;
 
-/**
- * A file dropped on the chat (or a staged large paste, `clipboard`) waits in the input box like a picked one:
- * the original is attached where it is, copied only from a temporary place. A folder is refused.
- */
+/** A dropped file, or a staged large paste (`clipboard`), waits in the input box like a picked one. A folder is refused. */
 async function droppedFile(botId: string, path: string, clipboard?: true): Promise<boolean> {
   try { if (!statSync(path).isFile()) return false; } catch { return false; }
   const answer = await core.request({ type: "files.add", botId, paths: [path], ...(clipboard ? { clipboard } : {}) });
