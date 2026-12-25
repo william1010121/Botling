@@ -44,13 +44,13 @@ class Adapter implements WorkerAdapter {
 }
 
 /** One bot: its workers' core, its wait routines, and the two sides of a wait as bot.ts joins them. */
-function app(folder = tempDir("worker-wait"), store = new MemoryStore()) {
+function app(folder = tempDir("worker-wait"), store = new MemoryStore(), sessionScoped = false) {
   const adapter = new Adapter();
   const reports: string[] = [];
   const toBot: string[] = [];
   const events: unknown[] = [];
   /** What a test changes about the bot: the cache window, a coordinator too busy for reports, a host or a wake that fails. */
-  const hooks: { window?: number; queue?: boolean; creator?: "agy"; delivered?: string[]; wake?: RoutinesHost["wakeWorker"]; end?: RoutinesHost["endWorkerWait"] } = {};
+  const hooks: { session?: string; window?: number; queue?: boolean; creator?: "agy"; delivered?: string[]; wake?: RoutinesHost["wakeWorker"]; end?: RoutinesHost["endWorkerWait"] } = {};
   const port: CoordinatorPort = { ack: "none", deliver: (_r, text) => { if (hooks.queue) return "queued"; reports.push(text); return "taken"; } };
   let core!: WorkerCore;
   let routines!: BotRoutines;
@@ -63,7 +63,7 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore()) {
   Object.defineProperty(workers, "workerHostFor", { value: () => core });
   bot.workers = workers;
   core = new WorkerCore({
-    store, port, sink: { item: (item) => events.push(item) }, adapters: [adapter], ownerSessionId: () => "coord", log: () => {},
+    store, port, sink: { item: (item) => events.push(item) }, adapters: [adapter], ownerSessionId: () => hooks.session ?? "coord", sessionScoped, log: () => {},
     newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`, processStartTime: () => "t",
     workerPreset: () => ({ model: "claude-test", effort: null }), cacheWindowMs: () => hooks.window ?? null,
     waits: {
@@ -237,6 +237,58 @@ describe("a worker's app_wait", () => {
     expect(parseWaitArgs({ label: "job", command: "squeue -j 1" }, now)).toMatchObject({ cron: "*/5 * * * *", until: now + 1440 * MINUTE });
     for (const bad of [{ command: "x" }, { label: "a\nb", command: "x" }, { label: "a", command: "x\ny" }, { label: "a", command: "x", every_minutes: 0 }, { label: "a", command: "x", max_minutes: 100_000 }])
       expect(() => parseWaitArgs(bad, now)).toThrow();
+  });
+});
+
+// An Antigravity or Codex core lists only its conversation's workers, and an idle head starts a new conversation. A
+// worker that waits outlives that: the 2026-12-25 one stayed on screen, ended but "waiting", and nothing could reach it.
+describe("a waiting worker whose coordinator started a new conversation", () => {
+  const moved = async () => {
+    const h = app(tempDir("worker-wait"), new MemoryStore(), true);
+    const id = await h.waiting();
+    h.hooks.session = "coord-next";
+    return { h, id };
+  };
+
+  it("is still resumed when its job is done, and its report reaches the bot", async () => {
+    const { h, id } = await moved();
+    h.state("DONE: model saved\n");
+    await h.tick();
+    expect(h.adapter.starts).toHaveLength(2);
+    // The woken run is still this core's: counted as hosted, and listed.
+    expect(h.core.hostedLive).toEqual([id]);
+    expect(h.core.listWorkers()).toMatchObject([{ id }]);
+    h.adapter.handles.get(id)!.emit(done("Accuracy 0.91."));
+    await until(() => h.reports.length > 0);
+    expect(h.reports.join()).toContain("Accuracy 0.91.");
+    expect(h.core.get(id)!.wait).toBeUndefined();
+  });
+
+  it("can be stopped, and its report is still taken after the conversation's id changes again", async () => {
+    const { h, id } = await moved();
+    h.hooks.queue = true;
+    expect(h.core.listWorkers()).toMatchObject([{ id }]);
+    expect(await h.core.stopWorker(id)).toBe(true);
+    expect(h.core.get(id)!.wait).toBeUndefined();
+    // An ACP head names its conversation only once it has started.
+    h.hooks.session = "coord-named";
+    expect(h.core.beginReport(id, 1)).toBe(true);
+  });
+
+  it("takes the coordinator's cancel instead of an unknown task_id", async () => {
+    const { h, id } = await moved();
+    await expect(h.core.cancel(id, 1)).resolves.toEqual({ status: "done" });
+    expect(h.core.get(id)!.wait).toBeUndefined();
+    // Still listed, so a cleanup that is pending or failed can be seen and retried.
+    expect(h.core.listWorkers()).toMatchObject([{ id }]);
+  });
+
+  it("is released when its wait routine is already gone", async () => {
+    const { h, id } = await moved();
+    new ScheduledRoutineStore(join(h.folder, "scheduled-routines.json")).perform({ operation: "cancel", id: h.scheduled()[0]!.id });
+    h.routines.checkRoutines(Date.now());
+    await until(() => h.reports.length > 0);
+    expect(h.core.get(id)!.wait).toBeUndefined();
   });
 });
 

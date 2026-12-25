@@ -100,7 +100,10 @@ export interface WorkerCoreOptions {
   /** Workers at work at once (absent: no limit). More wait for a slot, listed at work with a line saying so. */
   maxRunning?(): number;
   log(line: string): void;
-  /** Only the current conversation's workers are listed and take commands (Antigravity); default: all of the member's. */
+  /**
+   * Only the current conversation's workers are listed and take commands (Codex, Antigravity); default: all of the member's.
+   * A worker that waits (app_wait) is the member's from then on: the conversation may be replaced before its job ends.
+   */
   sessionScoped?: boolean;
   /** Ids the restart journal lists: found running at load, they were interrupted by a restart, not a crash. */
   restarted?(): ReadonlySet<string>;
@@ -245,7 +248,7 @@ export class WorkerCore implements WorkerHost {
   private emit(item: HeadItem) { this.options.sink.item(item); }
   private adapterOf(r: Pick<WorkerLedgerRecord, "adapter">) { return this.options.adapters.find((a) => a.kind === r.adapter); }
   private visible(r: WorkerLedgerRecord | undefined): r is WorkerLedgerRecord {
-    return !!r && (!this.options.sessionScoped || r.ownerSessionId === this.options.ownerSessionId());
+    return !!r && (!this.options.sessionScoped || r.ownerSessionId === this.options.ownerSessionId() || !!r.wait || !!r.engineData.outlivedWait);
   }
   private find(id: unknown): WorkerLedgerRecord | undefined {
     const r = typeof id === "string" ? this.records.get(id) : undefined;
@@ -477,6 +480,8 @@ export class WorkerCore implements WorkerHost {
     if (handingOver && !byUser) return false;
     // The routine goes with it (already claimed or cancelled: nothing to do).
     this.options.waits?.cancel(routine);
+    // Its report is still owed to the bot, whichever conversation asks for it (`visible`).
+    r.engineData.outlivedWait = true;
     delete r.wait;
     if (!handingOver) {
       const old = r.report.text ?? "";
@@ -978,6 +983,8 @@ export class WorkerCore implements WorkerHost {
       if (this.closed) throw new Error("Workers are closed: the app is stopping.");
       if (this.owned(r.id, run) !== r || r.status === "running") return finish();
       if (r.report.state === "pending" || r.report.state === "delivered") r.report.state = "none";
+      // Its cleanup stays visible to the conversation that cancelled it (`visible`), to be retried if it fails.
+      if (r.wait) r.engineData.outlivedWait = true;
       delete r.wait;
       this.queued.delete(r.id);
       this.activeReports.delete(r.id);
