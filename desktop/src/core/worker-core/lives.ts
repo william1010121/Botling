@@ -299,7 +299,8 @@ export class WorkerLives {
   get completionDependencies(): WorkerDependency[] {
     return [...this.records.values()].filter((r) => this.visible(r) && !r.owner).flatMap((r): WorkerDependency[] => {
       const task = typeof r.engineData.ownershipInstructions === "string" ? r.engineData.ownershipInstructions : r.instructions;
-      if (r.status === "running" || r.cleanup === "pending" || (r.wait && !reportOwed(r.report.state))) return [{ id: r.id, run: r.run, task, state: "running", callback: "app_task_result", taskTruncated: false }];
+      if (r.status === "running" || r.cleanup === "pending" || (r.wait && !reportOwed(r.report.state)))
+        return [{ id: r.id, run: r.run, task, state: "running", callback: "app_task_result", taskTruncated: false }];
       if (reportOwed(r.report.state))
         return [{ id: r.id, run: r.run, task, state: "reportQueued", callback: "app_task_result", ...(r.report.status ? { outcome: wireStatus(r.report.status) } : {}), taskTruncated: false }];
       return [];

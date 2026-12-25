@@ -109,7 +109,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
    * `processStartTime`: a process's start time (identity); a replay maps its recorded processes. `item`: the head's item
    * sink, told a worker's conversation once ACP names it (after the run's opening items, which had none).
    */
-  constructor(private config:AgyConfig,private factory:(c:AgyConfig,h:WorkerHeadHandlers)=>AgyWorkerHead,options:{processStartTime?(pid:number):string|null;item?(item:HeadItem):void;defaults?:()=>{model:string|null;effort:string|null}}={}){
+  constructor(private config:AgyConfig,private factory:(c:AgyConfig,h:WorkerHeadHandlers)=>AgyWorkerHead,
+    options:{processStartTime?(pid:number):string|null;item?(item:HeadItem):void;defaults?:()=>{model:string|null;effort:string|null}}={}){
     if(!config.acpHome)throw new Error('Worker profile required.');
     this.startTime=options.processStartTime??processStartTime;
     this.sink=options.item;
@@ -181,7 +182,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
       // Its one app tool: a note to its owner, only from this run while it is under way.
       ...(notify?{workerNotify:(args:Record<string,unknown>)=>{if(!current())throw new Error("This worker's run is not under way: say it in your final report instead.");return notify(record.id,args);}}:{}),
       // Its wait for a long job (not a plugin's worker). `ask`: its head could not ask (Codex's dynamic tool), so the app does.
-      ...(wait&&!record.startedBy?{workerWait:async(args:Record<string,unknown>,ask?:boolean)=>{if(!current())throw new Error("This worker's run is not under way. Nothing is waiting.");return wait(record.id,args,ask===true);}}:{}),
+      ...(wait&&!record.startedBy?{workerWait:async(args:Record<string,unknown>,ask?:boolean)=>{
+        if(!current())throw new Error("This worker's run is not under way. Nothing is waiting.");return wait(record.id,args,ask===true);}}:{}),
       processStarted:pid=>{
       // A process the app cannot identify could outlive it unseen: refused (the head then stops it).
       if(!current())throw Error('Stale worker process registration.');

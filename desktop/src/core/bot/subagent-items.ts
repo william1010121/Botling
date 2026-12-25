@@ -64,7 +64,8 @@ export abstract class BotSubagentItems extends BotWorkerBridge {
         // A worker started for a bot's @: its news goes back to that bot (`callInWork`).
         if (isWorkerType(item.type)) this.linkCallInWork(item.id, item.execution?.run, item.interruptedRun);
         // A worker for handed-over work: its report carries the hand-back.
-        if (capabilitiesOf(this.engine).workersRunIn === "head" && this.turn?.conducted && this.turn.handoffId && (item.type === "codex-worker" || item.type === "agy-worker" || item.type === "ccb-core:component-editor")) {
+        if (capabilitiesOf(this.engine).workersRunIn === "head" && this.turn?.conducted && this.turn.handoffId
+          && (item.type === "codex-worker" || item.type === "agy-worker" || item.type === "ccb-core:component-editor")) {
           this.managedTaskHandoffs.set(item.id, this.turn.handoffId);
         }
         return true;
@@ -134,7 +135,9 @@ export abstract class BotSubagentItems extends BotWorkerBridge {
     if (!turnStep && !recStep) return;
     // Skip emitting `turn.steps` / `message.updated` when nothing the step chip shows changed (so EventTap coalescing holds, CS-19).
     const sat = this.subagents.satelliteOf?.(top.id);
-    const stamp = `${turnStep ? `t:${this.turn!.id}:${turnStep.done ? 1 : 0}:${turnStep.failed ? 1 : 0}` : ""}|${recStep ? `m:${record!.id}:${recStep.done ? 1 : 0}:${recStep.failed ? 1 : 0}` : ""}|${top.description}|${top.status}|${toolCount(top)}|${top.wait ? 1 : 0}|${sat ? `${sat.place}:${sat.state}` : ""}`;
+    const stamp = `${turnStep ? `t:${this.turn!.id}:${turnStep.done ? 1 : 0}:${turnStep.failed ? 1 : 0}` : ""}`
+      + `|${recStep ? `m:${record!.id}:${recStep.done ? 1 : 0}:${recStep.failed ? 1 : 0}` : ""}`
+      + `|${top.description}|${top.status}|${toolCount(top)}|${top.wait ? 1 : 0}|${sat ? `${sat.place}:${sat.state}` : ""}`;
     if (this.stepViewStamp.get(top.id) === stamp) return;
     if (this.stepViewStamp.size > 500) this.stepViewStamp.clear();
     this.stepViewStamp.set(top.id, stamp);

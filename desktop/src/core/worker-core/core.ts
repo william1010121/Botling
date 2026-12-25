@@ -292,7 +292,8 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
     return Promise.resolve(this.ops.exclusive(r.id, () => {
       if (this.closed || this.records.get(r.id) !== r || r.run !== run) return false;
       // A waiting worker is not at work: stopping it ends the wait and hands its owner what it said.
-      if (r.status !== "running") return r.wait ? this.releaseWait(r.id, r.wait.routine, waitNote ?? `The user stopped the wait "${r.wait.label}"; the job itself may still be running.`, waitNote === undefined) : false;
+      if (r.status !== "running") return r.wait
+        ? this.releaseWait(r.id, r.wait.routine, waitNote ?? `The user stopped the wait "${r.wait.label}"; the job itself may still be running.`, waitNote === undefined) : false;
       if (waitNote !== undefined) return false;
       return then(this.stop(r), () => true);
     }, "wait"));
@@ -599,7 +600,8 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
   private toOwner(r: WorkerLedgerRecord, note: WorkerNote): boolean {
     if (r.owner) {
       // Another bot owns it: the app routes the note there (the coordinator never sees it).
-      this.emit({ kind: "workerNote", id: note.id, run: note.run, engine: note.engine, noteKind: note.kind, name: note.name, message: note.message, files: note.files, ...(note.stillRunning ? { stillRunning: true as const } : {}) });
+      this.emit({ kind: "workerNote", id: note.id, run: note.run, engine: note.engine, noteKind: note.kind, name: note.name, message: note.message, files: note.files,
+        ...(note.stillRunning ? { stillRunning: true as const } : {}) });
       return true;
     }
     try { return this.options.note?.(note, workerNoteText(note)) ?? false; }

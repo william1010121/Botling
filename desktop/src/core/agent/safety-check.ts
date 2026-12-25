@@ -27,7 +27,8 @@ export function removalCheck(reason: string): RemovalCheck | null {
 
 /** What the model reads when a dangerous removal is sent back. */
 export function sentBackWords(reason: string): string {
-  return `Claude Code's safety check stopped this command: ${reason}\n\nNo one was asked about it. Rewrite the command so the removal cannot reach the wrong place (guard a variable as \${VAR:?}, or use a literal path), then run it again.`;
+  return `Claude Code's safety check stopped this command: ${reason}\n\nNo one was asked about it. Rewrite the command so `
+    + `the removal cannot reach the wrong place (guard a variable as \${VAR:?}, or use a literal path), then run it again.`;
 }
 
 /** The commands sent back in each turn (a head's, by its turn) or run (a worker's): the second time gets the card. */

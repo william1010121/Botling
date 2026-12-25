@@ -123,7 +123,8 @@ export function claudeWorkerLaunch(options: ClaudeAdapterOptions, r: Readonly<Wo
     appMcp: { server: CLAUDE_APP_SERVER, tools: [...workerTools, ...tabMcpTools(r.startedBy ? [] : options.tabTools?.(), true)] },
     agentGuard: CLAUDE_WORKER_GUARD,
     ...(siteToolsFolder ? { siteToolsGuard: { folder: siteToolsFolder } } : {}),
-    systemPrompt: workerSystemPrompt(options, def?.prompt ?? null, r.engineData.pluginStarted === true && (!def?.tools || def.tools.includes("Bash")) ? options.shotCommand?.() ?? null : null, !r.startedBy && workerTools.some((tool) => tool.name === "app_wait")),
+    systemPrompt: workerSystemPrompt(options, def?.prompt ?? null, r.engineData.pluginStarted === true && (!def?.tools || def.tools.includes("Bash")) ? options.shotCommand?.() ?? null : null,
+      !r.startedBy && workerTools.some((tool) => tool.name === "app_wait")),
     // Monitor is off for workers (2026-11-18, the user): a `tail -f` Monitor never exits, so the run sat at "Monitor running". Also under a definition's own tools list.
     disallowedTools: [...new Set([...(base.disallowedTools ?? []), "SendMessage", "TaskStop", "Monitor"])],
     ...(def?.tools ? { tools: def.tools } : {}),

@@ -36,7 +36,9 @@ import { pluginWorkerState, startPluginWorker, type WorkerPort } from "../orches
 import { newId, toSwiftDate, type ChatRecord, type StepRecord } from "../store/records";
 import { type SubagentRecord, jobOf } from "../subagents";
 import { totalTokens } from "../usage";
-import { resumableRun, resumeRefusal, Satellites, WorkerCore, WorkerLedger, workerNoteLine, workerNoteTail, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
+import {
+  resumableRun, resumeRefusal, Satellites, WorkerCore, WorkerLedger, workerNoteLine, workerNoteTail, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote,
+} from "../worker-core";
 import { ledgerAtStart, projectWorker } from "../worker-projection";
 import { deliverWorkerReport } from "./worker-report";
 import { BotContext } from "./context";
@@ -286,7 +288,8 @@ export class BotWorkers extends BotWorkerWaits {
         env: { ...base.env, ...worker.env }, workerNotify: worker.workerNotify, workerWait: worker.workerWait, browser: worker.browser, extraTools: worker.extraTools,
       }, { ...handlers,
         onItem: item => {
-          if (item.kind === "inserted" || item.kind === "init" || item.kind === "delta" || item.kind === "result" || item.kind === "permission" || item.kind === "permissionCancelled" || item.kind === "usage" || item.kind === "textBlock" || item.kind === "toolUse" || item.kind === "toolResult") handlers.onItem(item);
+          if (item.kind === "inserted" || item.kind === "init" || item.kind === "delta" || item.kind === "result" || item.kind === "permission"
+            || item.kind === "permissionCancelled" || item.kind === "usage" || item.kind === "textBlock" || item.kind === "toolUse" || item.kind === "toolResult") handlers.onItem(item);
         } });
       return {
         start() { head.start(); if (!head.pid) throw new Error("Codex worker did not start."); worker.processStarted?.(head.pid); },

@@ -336,7 +336,8 @@ export class AgyAcpHead implements HeadAdapter {
       const claimed = new Map(reports.map(report => [report.id, report.run]));
       this.queue = this.queue.filter(q => !q.taskId || claimed.get(q.taskId) !== q.taskRun);
       const otherTaskIds = reports.slice(1).map(report => report.id);
-      this.handlers.onItem({ kind: "backgroundTurn", taskId: request.taskId, run: request.taskRun, ...(otherTaskIds.length ? { otherTaskIds } : {}), ...(graphic ? { graphicMode: true as const } : {}) });
+      this.handlers.onItem({ kind: "backgroundTurn", taskId: request.taskId, run: request.taskRun, ...(otherTaskIds.length ? { otherTaskIds } : {}),
+        ...(graphic ? { graphicMode: true as const } : {}) });
     }
     // Read as the turn goes out, not when it was queued: a worker may have reported in between.
     const atWork = this.stillAtWorkNote(request.taskId);
