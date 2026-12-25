@@ -7,6 +7,7 @@ import { Composer } from "../../../Web/src/composer";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import type { ChatState } from "../../../Web/src/types";
 import { fake } from "../helpers/typed-fakes";
+import { drainMicrotasks } from "../helpers/wait-c";
 
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 
@@ -16,7 +17,7 @@ const host = (configure?: ComposerHost["configureModels"]) => setComposerHost(fa
 }));
 const state = (more: Partial<ChatState> = {}) => fake<ChatState>({ botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, graphicMode: true, ...more });
 const extras = () => [...document.querySelectorAll<HTMLButtonElement>(".graphic-extra")];
-const flush = () => new Promise<void>(done => setTimeout(done, 0));
+const flush = () => drainMicrotasks();
 
 beforeEach(() => { writes.length = 0; document.body.innerHTML = ""; setLanguage("en"); host(); });
 afterEach(() => setComposerHost(null));

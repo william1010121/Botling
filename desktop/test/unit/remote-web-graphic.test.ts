@@ -13,6 +13,8 @@ import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from 
 import { MAC_ICONS, MAC_WORDS } from "../../web-remote/src/graphic";
 import { MemoryKeyValue, PageStore } from "../../web-remote/src/store";
 import type { RemoteGraphic } from "../../src/remote/wire";
+import { until as poll } from "../helpers";
+import { drainMicrotasks } from "../helpers/wait-c";
 
 const pairing: Pairing = { hostId: "H1", hostName: "Studio", room: "r".repeat(43), token: "t".repeat(43), deviceId: "d1", expiresAt: Date.UTC(2027, 5, 20, 12) };
 const bot = { id: "B1", name: "alpha", role: "bot", avatar: "", parent: null, phase: "awake", working: false, unread: 0, approvals: 0, problem: null, job: null, doing: null, workers: [] };
@@ -66,10 +68,7 @@ function mount(options: { graphic?: boolean; shown?: RemoteGraphic } = {}) {
   };
 }
 
-async function until(check: () => unknown, what = "condition"): Promise<void> {
-  for (let i = 0; i < 400; i++) { if (check()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
-  throw new Error(`timed out: ${what}`);
-}
+const until = async (check: () => unknown, what = "condition"): Promise<void> => { await poll(check, { timeout: 2_000, every: 5, what }); };
 
 /** The app on B1's chat, its list read. */
 async function open(options: Parameters<typeof mount>[0] = {}) {
@@ -139,7 +138,7 @@ describe("remote v1 page: visual replies", () => {
     const settle = async (result: CallResult = { ok: true, result: { botId: "B1" } }) => {
       answer(result);
       await until(() => world.button()?.getAttribute("aria-busy") !== "true", "answered");
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await drainMicrotasks();
     };
     return { world, field, send, settle };
   }
@@ -149,7 +148,7 @@ describe("remote v1 page: visual replies", () => {
     world.row("graphicMode")?.click();
     send();
     expect(world.host.calls).toHaveLength(1);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await drainMicrotasks();
     expect([world.host.said, field().value]).toEqual([[], "hello"]);
     await settle();
     await until(() => world.host.said.length === 1, "sent");

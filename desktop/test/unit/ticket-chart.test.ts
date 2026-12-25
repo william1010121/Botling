@@ -8,6 +8,8 @@ import { setLanguage } from "../../../Web/src/i18n";
 import { TicketPanel } from "../../../Web/src/tickets";
 import type { ChatState, ComponentInfo } from "../../../Web/src/types";
 import { HTML_RENDER_CHART, HTML_RENDER_COMPONENT, HTML_RENDER_INFO } from "../../src/contract/html-render";
+import { drainMicrotasks } from "../helpers/wait-c";
+import { webkitBridge } from "../helpers/private-access";
 
 const info: ComponentInfo = { ...HTML_RENDER_INFO, sizes: ["4x2"], working: false, hasPrevious: false };
 const box = { text: "", setText() {}, append() {}, focus() {} };
@@ -31,7 +33,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-const settle = () => new Promise(resolve => setTimeout(resolve));
+const settle = () => drainMicrotasks();
 function open(): TicketPanel {
   const panel = new TicketPanel(box);
   panel.update(state, document.createElement("div"));
@@ -166,7 +168,7 @@ it("passes a page's call on from the card only while the press in it is fresh", 
   const script = template.slice(template.indexOf("<script>") + 8, template.lastIndexOf("</script>"));
   document.body.innerHTML = '<div class="hr-box"></div>';
   const sent = vi.spyOn(window.parent, "postMessage").mockImplementation(() => {});
-  window.matchMedia ??= (() => ({ matches: false, addEventListener() {} })) as unknown as typeof window.matchMedia;
+  if (!window.matchMedia) Object.assign(window, { matchMedia: () => ({ matches: false, addEventListener() {} }) });
   Object.assign(window, { ccb: { data: { title: "c", html: btoa("<!doctype html>") } } });
   new Function(script)();
   const child = document.querySelector<HTMLIFrameElement>("iframe")!.contentWindow;
@@ -181,7 +183,7 @@ it("passes a page's call on from the card only while the press in it is fresh", 
 
 it("marks a chart's request as the user's only from the frame of a card pinned to that ticket", async () => {
   await import("../../src/renderer/chat-frame/shim");
-  const bridgeOf = (window as unknown as { webkit: { messageHandlers: { ccb: { postMessage(action: unknown): void } } } }).webkit.messageHandlers.ccb;
+  const bridgeOf = webkitBridge();
   const sent = vi.spyOn(window.parent, "postMessage").mockImplementation(() => {});
   const frame = document.createElement("iframe") as HTMLIFrameElement & { ccbTicket?: string };
   frame.className = "component-frame";
@@ -191,7 +193,7 @@ it("marks a chart's request as the user's only from the frame of a card pinned t
     const listen = () => bridgeOf.postMessage({ type: "openTicketStep", ticket: ticketId, step });
     window.addEventListener("message", listen, { once: true });
     say(frame, { ccb: "open-step", step });
-    return (sent.mock.calls[0]![0] as unknown as { linkSource: string }).linkSource;
+    return Reflect.get(sent.mock.calls[0]![0] as object, "linkSource") as string;
   };
   expect(source("T-04")).toBe("component");
   frame.ccbTicket = "T-02";
@@ -206,7 +208,7 @@ it("marks a chart's request as the user's only from the frame of a card pinned t
       { type: { value: "click" }, isTrusted: { value: isTrusted }, metaKey: { value: false }, ctrlKey: { value: false } }) as Event);
     bridgeOf.postMessage({ type: "openTicketStep", ticket: "T-02", step: "T-04" });
     stand.mockRestore();
-    return (sent.mock.calls[0]![0] as unknown as { linkSource: string }).linkSource;
+    return Reflect.get(sent.mock.calls[0]![0] as object, "linkSource") as string;
   };
   expect(clicked(true)).toBe("user");
   expect(clicked(false)).toBe("component");
@@ -217,7 +219,7 @@ it("does nothing and throws nothing for a page's own call with no press", async 
   const script = /<script>([\s\S]*?)<\/script>/.exec(renderDocument("<p>x</p>"))![1]!;
   const sent = vi.spyOn(window.parent, "postMessage").mockImplementation(() => {});
   new Function(script)();
-  (window as unknown as { botling: { openStep(step: string): void } }).botling.openStep("T-04");
+  Reflect.get(window, "botling").openStep("T-04");
   expect(sent.mock.calls.filter(call => (call[0] as { type?: string }).type === "botling-open-step")).toEqual([]);
 });
 

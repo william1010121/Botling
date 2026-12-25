@@ -18,6 +18,7 @@ import { dictionaries, setLanguage, t } from "../../../Web/src/i18n";
 import { firstRow, lastRow, nextRow, prevRow, rowsOf, unitId } from "../../../Web/src/rows";
 import { groupBoards, watchBoards } from "../../../Web/src/turns";
 import type { ChatState, DecorationView, MessageView } from "../../../Web/src/types";
+import { drainMicrotasks } from "../helpers/wait-c";
 
 globalThis.CSS ??= { escape: (value: string) => value } as unknown as typeof CSS;
 
@@ -560,7 +561,7 @@ describe("pressing the switch of a board with no summary asks for one", () => {
 });
 
 describe("a failed ask", () => {
-  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const settle = () => drainMicrotasks();
 
   it("the renderer says it did not start (false): the switch is failed, with a tooltip, still an icon", async () => {
     askAnswer = async () => false;
@@ -719,7 +720,7 @@ describe("asking costs no model call anywhere else", () => {
 // (`stale`; `loading` or `failed` while the new one is asked for). The toggle between summary and rows is the one it always was; a second small
 // button next to it, there only while the summary is stale, asks again. The old summary stays shown until the new one is ready.
 describe("a stale summary: a second button asks again, the toggle is untouched", () => {
-  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const settle = () => drainMicrotasks();
   const stale = (run = 5) => { status = { status: "stale", run }; };
 
   it("a ready summary the renderer calls stale has the toggle (still the summary's) and a second button: an icon with a tooltip and a label, no letters", () => {
@@ -1189,7 +1190,7 @@ describe("probes (review of 2026-11-22)", () => {
 
 // Probes for the survivors of the mutation batch (run 20261122-232447-70478-b54b1986). NOT RUN: the budget was spent by the batch.
 describe("probes (mutation batch of the stale summary)", () => {
-  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const settle = () => drainMicrotasks();
 
   it("B3: a late `false` from an ask whose summary already came marks nothing: the board is idle, not failed, when the summary goes away", async () => {
     let answer!: (started: boolean) => void;

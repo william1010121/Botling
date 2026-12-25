@@ -2,7 +2,6 @@
 // runs by itself, the card pinned under the run or on a ticket, and no model turn for any of it until the job is over.
 import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-// @ts-expect-error jsdom ships without .d.ts
 import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fileReply, ticketBoard } from "../../plugin-sdk/tickets/chat";

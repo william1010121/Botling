@@ -3,7 +3,6 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-// @ts-expect-error jsdom ships without .d.ts
 import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setHtmlRenderCard } from "../../../Web/src/html-render-card";
@@ -100,7 +99,7 @@ it("reads a file by name once, as text, JSON or a Blob, and says which reads can
 it("counts a read as out until the page has had what it read", async () => {
   const dir = folder();
   const { window } = run(renderDocument({ html: page, data: [{ file: put(dir, "d", "x"), name: "d" }] }), { d: "x" });
-  const reading = () => (window as unknown as { botlingReading(): number }).botlingReading();
+  const reading = () => Reflect.get(window, "botlingReading")();
   expect(reading()).toBe(0);
   const read = window.botling!.text("d").then(() => reading());
   expect(reading()).toBe(1);
@@ -287,7 +286,7 @@ function transport(answer: (part: number | undefined) => { html: string | null; 
   const asked: Array<number | undefined> = [];
   vi.mocked(toShell).mockImplementation(message => {
     if (message.botling !== "action" || message.action.type !== "readHtmlRender") return false;
-    const { id, part } = message.action as unknown as { id: string; part?: number };
+    const { id, part }: { id: string; part?: number } = Reflect.get(message, "action");
     asked.push(part);
     queueMicrotask(() => receive({ botling: "htmlRender", id, ...answer(part) } as never));
     return true;

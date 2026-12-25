@@ -11,6 +11,9 @@ import {AgyAcpProtocol} from '../../src/core/agent/agy-acp-protocol';
 import {AgyAcpHead, AGY_REPLY_REMINDER} from '../../src/core/agent/agy-acp-head';
 import {AGY_CONVERSATION_GONE, isAgyConversationGone, ACP_TOOLS} from '../../src/core/agent/agy-acp-wire';
 import {verifyAcpRuntime} from '../../src/core/agent/agy-acp-verify';
+import {botPrompts} from '../../src/core/prompts';
+import {mainProfile} from '../../src/core/store/workspace';
+import {tempDir} from '../helpers';
 import {reportTag} from '../../src/core/worker-core/report';
 const clients:AgyAcpProtocol[]=[];
 afterEach(()=>{gate.workers=true;clients.splice(0).forEach(c=>c.close());});
@@ -320,9 +323,13 @@ describe('agy per-turn reply reminder',()=>{
  it('does not touch agy worker turns',async()=>{
   expect((await turn({worker:true},'do the task')).sent).toEqual(['do the task']);
  });
- it('is not part of the composed turn, system prompt or archive text of Claude/Codex',()=>{
-  const src=readFileSync(new URL('../../src/core/bot.ts',import.meta.url),'utf8')+readFileSync(new URL('../../src/core/prompts.ts',import.meta.url),'utf8');
-  expect(src).not.toContain('Reply rule:');
+ it('is not part of the system prompt or notes of Claude/Codex',()=>{
+  const profile=mainProfile(tempDir('agy-reminder'));
+  for(const engine of ['claude','codex'] as const){
+   const composed=JSON.stringify(botPrompts({profile,engine,heads:['claude','codex']}));
+   expect(composed.length,engine).toBeGreaterThan(1_000);
+   expect(composed,engine).not.toContain('Reply rule:');
+  }
  });
 });
 it('names the model its conversation runs on: the one it set, else the one ACP started it on',async()=>{

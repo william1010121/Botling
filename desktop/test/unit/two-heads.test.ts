@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { ledgerRecords, tempDir, until } from "../helpers";
 import { readSubagentRows } from "../subagent-disk";
 import { CoreHarness, MAIN } from "../core-harness";
+import type { ChatSnapshot, HeadsView, MessageView, StepView } from "../../src/contract";
 
 const harnesses: CoreHarness[] = [];
 function core(dir: string, env: Record<string, string> = {}) {
@@ -37,7 +38,11 @@ async function turn(c: CoreHarness, text: string, extra: Record<string, unknown>
   return { turnId, messageId, event: finished.event as { status: string; text: string } };
 }
 const bots = async (c: CoreHarness) => (await c.call({ type: "chat.snapshot", botId: MAIN })).bots;
-const lastBy = async (c: CoreHarness, engine: string) => (await c.chat()).messages.findLast((m: any) => m.role === "bot" && m.engine === engine);
+/** A line as the worker and hand-off tests read it: one that has steps. */
+type Line = MessageView & Required<Pick<MessageView, "steps">>;
+/** `c.chat()` with the snapshot's shape. */
+const chatOf = (c: CoreHarness): Promise<Omit<ChatSnapshot, "messages" | "heads"> & { messages: Line[]; heads: HeadsView }> => c.chat();
+const lastBy = async (c: CoreHarness, engine: string) => (await chatOf(c)).messages.findLast((m) => m.role === "bot" && m.engine === engine);
 
 describe("a Codex head", () => {
   it("answers through codex app-server, with the app's own thread settings and the coordinator's tools", async () => {
@@ -46,8 +51,8 @@ describe("a Codex head", () => {
     const c = core(dir);
     const { event, messageId } = await turn(c, "hello");
     expect(event).toMatchObject({ status: "done", text: "Codex says: hello" });
-    const chat = await c.chat();
-    expect(chat.messages.find((m: any) => m.id === messageId)).toMatchObject({ engine: "codex", text: "Codex says: hello" });
+    const chat = await chatOf(c);
+    expect(chat.messages.find((m) => m.id === messageId)).toMatchObject({ engine: "codex", text: "Codex says: hello" });
     expect(chat.heads).toBeNull();
     expect((await bots(c))[0]).toMatchObject({ heads: ["codex"], phase: "awake" });
     // The coordinator: workspace-write, asks first, no shell or native subagents, the app's tools.
@@ -65,7 +70,7 @@ describe("a Codex head", () => {
     expect(first.endsWith("hello")).toBe(true);
     // Which thread the session is (1.x's codex-threads layout).
     const sessions = readFileSync(join(dir, "main", "chat.json"), "utf8");
-    expect(JSON.parse(sessions).find((m: any) => m.id === messageId).engine).toBe("codex");
+    expect((JSON.parse(sessions) as Line[]).find((m) => m.id === messageId)!.engine).toBe("codex");
     expect(existsSync(join(dir, "codex-threads"))).toBe(true);
   });
 
@@ -74,15 +79,15 @@ describe("a Codex head", () => {
     codexOnly(dir);
     const c = core(dir);
     const { turnId } = await c.call({ type: "chat.send", botId: MAIN, text: "/tool ls -la" });
-    const asked = await until(async () => (await c.chat()).messages.find((m: any) => m.approval?.tool === "Bash"));
+    const asked = await until(async () => (await chatOf(c)).messages.find((m) => m.approval?.tool === "Bash"));
     expect(asked).toMatchObject({ engine: "codex", choices: [{ label: "Allow once", action: "allowOnce" }, { label: "Don't allow", action: "deny" }] });
     expect(asked.text).toContain("/bin/zsh -lc 'ls -la'");
     expect(await c.call({ type: "chat.choose", botId: MAIN, messageId: asked.id, index: 0 })).toEqual({ accepted: true });
     expect((await finishedFor(c, turnId)).event).toMatchObject({ status: "done", text: "Allowed: ran ls -la" });
-    const steps = (await c.chat()).messages.findLast((m: any) => m.engine === "codex").steps;
-    expect(steps.map((s: any) => [s.kind, s.title])).toEqual([["text", "Let me run that."], ["tool", "Run ls -la"]]);
+    const steps = (await chatOf(c)).messages.findLast((m) => m.engine === "codex")!.steps;
+    expect(steps.map((s) => [s.kind, s.title])).toEqual([["text", "Let me run that."], ["tool", "Run ls -la"]]);
     const slow = await c.call({ type: "chat.send", botId: MAIN, text: "/slow" });
-    await until(async () => (await c.chat()).running?.turnId === slow.turnId);
+    await until(async () => (await chatOf(c)).running?.turnId === slow.turnId);
     await until(() => c.of("turn.steps").some((e) => (e.event as any).turnId === slow.turnId));
     expect(await c.call({ type: "turn.stop", botId: MAIN, turnId: slow.turnId })).toMatchObject({ stopped: true, forced: false });
     expect((await finishedFor(c, slow.turnId)).event).toMatchObject({ status: "stopped" });
@@ -98,8 +103,8 @@ describe("a Codex head", () => {
     const c = core(dir, { FAKE_CODEX_WORKER_GATE: gate });
     const { event, messageId } = await turn(c, "/worker Build the parser");
     expect(event.text).toBe("A worker has it.");
-    const handed = (await c.chat()).messages.find((m: any) => m.id === messageId);
-    const step = handed.steps.find((s: any) => s.kind === "subagent");
+    const handed = (await chatOf(c)).messages.find((m) => m.id === messageId);
+    const step = handed!.steps.find((s) => s.kind === "subagent")!;
     expect(step).toMatchObject({ title: "Build the parser", status: "running" });
     expect((await bots(c))[0].subagents).toBe(1);
     // The worker's own conversation, as a subagent's.
@@ -107,12 +112,12 @@ describe("a Codex head", () => {
     expect(running).toMatchObject({ type: "codex-worker", status: "running", prompt: "Build the parser" });
     writeFileSync(gate, "");
     // Its report: the app's own turn on the coordinator, shown as Codex's reply.
-    const report = await until(async () => (await c.chat()).messages.find((m: any) => m.role === "bot" && m.text.startsWith("The worker finished")), { timeout: 10_000 });
+    const report = await until(async () => (await chatOf(c)).messages.find((m) => m.role === "bot" && m.text.startsWith("The worker finished")), { timeout: 10_000 });
     expect(report.text).toBe("The worker finished: Worker did: Build the parser");
-    expect(report.steps.map((s: any) => s.title)).toContain("Task checkpoint: complete");
-    const ended = (await c.call({ type: "subagent.view", botId: MAIN, subagentId: step.id })).subagent;
+    expect(report.steps.map((s) => s.title)).toContain("Task checkpoint: complete");
+    const ended: { steps: StepView[] } = (await c.call({ type: "subagent.view", botId: MAIN, subagentId: step.id })).subagent;
     expect(ended).toMatchObject({ status: "completed", result: "Worker did: Build the parser" });
-    expect(ended.steps.map((s: any) => s.title)).toEqual(["Run ls", "Looking into it.", "Worker did: Build the parser"]);
+    expect(ended.steps.map((s) => s.title)).toEqual(["Run ls", "Looking into it.", "Worker did: Build the parser"]);
     // The report reached the coordinator correlated by task_id; the worker's record is kept in durable history.
     const payload = JSON.parse(codexInputs(dir, "report")[0]!);
     expect(payload).toMatchObject({ task_id: step.id, name: "Build the parser", status: "completed", report: "Worker did: Build the parser", completion_scope: "worker_turn" });
@@ -137,11 +142,11 @@ describe("a Codex head", () => {
     codexOnly(dir);
     const c = core(dir, { BOTLING_IDLE_MS: "300", FAKE_CODEX_WORKER_MS: "50" });
     await turn(c, "remember this");
-    const before = (await c.chat()).messages.length;
+    const before = (await chatOf(c)).messages.length;
     await until(async () => (await bots(c))[0].phase === "asleep", { timeout: 10_000 });
     expect(readFileSync(join(dir, "main", "memory.md"), "utf8")).toContain("Tidied by the fake Codex worker");
     expect(codexInputs(dir).at(-1)).toMatch(/^\(App: You have been idle for a while and are preparing to sleep\. Use app_handoff/);
-    expect((await c.chat()).messages.length).toBe(before);
+    expect((await chatOf(c)).messages.length).toBe(before);
   });
 });
 
@@ -164,7 +169,7 @@ describe("timing as 1.x", () => {
     expect(codexInputs(dir, "steer")).toEqual([expect.stringMatching(/^second/)]);
     // (Not a turn of its own: no input ends with it. Its components note says "every 2 seconds".)
     expect(codexInputs(dir).filter((text) => /(^|\n)second$/.test(text))).toEqual([]);
-    const shown = (await c.chat()).messages.filter((m: any) => m.role !== "divider" && m.role !== "notice").map((m: any) => [m.role, m.text]);
+    const shown = (await chatOf(c)).messages.filter((m) => m.role !== "divider" && m.role !== "notice").map((m) => [m.role, m.text]);
     expect(shown).toEqual([["user", "first"], ["user", "second"], ["bot", "Codex says: first (also heard: second)"]]);
   });
 });
@@ -178,13 +183,13 @@ describe("two heads in one chat", () => {
 
   it("sends once to the saved primary and never broadcasts legacy Both", async () => {
     const dir = tempDir("heads"), c = await twoHeads(dir);
-    expect((await c.chat()).heads.answerWith).toBe("claude");
+    expect((await chatOf(c)).heads.answerWith).toBe("claude");
     await turn(c, "hello");
     expect(claudeInputs(dir)).toHaveLength(1);expect(codexInputs(dir)).toHaveLength(0);
     await c.call({type:"heads.answerWith",botId:MAIN,to:"codex"});
     await turn(c,"second",{to:"both"});
     expect(claudeInputs(dir)).toHaveLength(1);expect(codexInputs(dir)).toHaveLength(1);
-    expect((await c.chat()).heads.answerWith).toBe("codex");
+    expect((await chatOf(c)).heads.answerWith).toBe("codex");
   });
 
   it("keeps independent concurrent turns isolated without context-only dispatch", async () => {
@@ -204,7 +209,7 @@ describe("two heads in one chat", () => {
     // CS-08: fixed delay kept — proves a negative inside the built core: its claim timer (20 ms) has no observable expiry, so the 80 ms window outlasts it; the checks after it (one run, no Codex input) are the marker.
     await new Promise(resolve=>setTimeout(resolve,80));
     expect(codexInputs(dir)).toHaveLength(0);
-    expect((await c.chat()).runs).toHaveLength(1);
+    expect((await chatOf(c)).runs).toHaveLength(1);
     await c.call({type:"turn.stop",botId:MAIN,turnId:sent.turnId});
     await turn(c,"/solo fix the bug");expect(codexInputs(dir)).toHaveLength(0);
   });
@@ -214,10 +219,10 @@ describe("two heads in one chat", () => {
     const c = await twoHeads(dir);
     expect(await c.call({ type: "heads.answerWith", botId: MAIN, to: "claude" })).toEqual({ answerWith: "claude" });
     await c.call({ type: "chat.send", botId: MAIN, text: `/say Made it faster. <handoff to="codex" kind="review">Check the diff</handoff>` });
-    const back = await until(async () => (await c.chat()).messages.find((m: any) => m.engine === "claude" && m.state === "done" && m.text.startsWith("Done:")), { timeout: 10_000 });
+    const back = await until(async () => (await chatOf(c)).messages.find((m) => m.engine === "claude" && m.state === "done" && m.text.startsWith("Done:")), { timeout: 10_000 });
     expect(back.text).toBe("Done: Did it: Check the diff");
-    const messages = (await c.chat()).messages;
-    const shown = messages.filter((m: any) => m.role === "bot" || m.role === "divider").map((m: any) => [m.role, m.engine ?? null, m.text]);
+    const messages = (await chatOf(c)).messages;
+    const shown = messages.filter((m) => m.role === "bot" || m.role === "divider").map((m) => [m.role, m.engine ?? null, m.text]);
     expect(shown.slice(-4)).toEqual([
       ["bot", "claude", "Made it faster."],
       ["divider", null, "Claude → Codex: Check the diff"],
@@ -225,7 +230,7 @@ describe("two heads in one chat", () => {
       ["bot", "claude", "Done: Did it: Check the diff"],
     ]);
     expect(codexInputs(dir).at(-1)).toContain("(App: Claude, this bot's other head, asks you to review this:\nCheck the diff\n\nDo it, then reply with the result; the app gives your reply back to Claude.)");
-    const heads = (await c.chat()).heads;
+    const heads = (await chatOf(c)).heads;
     expect(heads).toMatchObject({ answerWith: "claude", rounds: null });
     expect(heads.handoffs).toMatchObject([{ from: "claude", to: "codex", kind: "review", task: "Check the diff", round: 1, limit: 0, state: "done", lines: [{ who: "claude" }, { who: "codex" }, { who: "claude" }] }]);
     expect(c.of("heads.updated").some((e) => (e.event as any).heads?.rounds?.text === "Review round 1")).toBe(true);
@@ -236,9 +241,9 @@ describe("two heads in one chat", () => {
     const dir = tempDir("heads");
     const c = core(dir);
     await c.call({ type: "chat.send", botId: MAIN, text: `/say Made it faster. <handoff to="codex" kind="review">Check the diff</handoff>` });
-    const back = await until(async () => (await c.chat()).messages.find((m: any) => m.engine === "claude" && m.state === "done" && m.text.startsWith("Done:")), { timeout: 10_000 });
+    const back = await until(async () => (await chatOf(c)).messages.find((m) => m.engine === "claude" && m.state === "done" && m.text.startsWith("Done:")), { timeout: 10_000 });
     expect(back.text).toBe("Done: Did it: Check the diff");
-    const shown = (await c.chat()).messages.filter((m: any) => m.role === "bot" || m.role === "divider" || m.role === "notice").map((m: any) => [m.role, m.engine ?? null, m.text]);
+    const shown = (await chatOf(c)).messages.filter((m) => m.role === "bot" || m.role === "divider" || m.role === "notice").map((m) => [m.role, m.engine ?? null, m.text]);
     expect(shown.slice(-4)).toEqual([
       ["bot", "claude", "Made it faster."],
       ["divider", null, "Claude → Codex: Check the diff"],
@@ -254,24 +259,24 @@ describe("two heads in one chat", () => {
     const c = await twoHeads(dir);
     await c.call({ type: "heads.answerWith", botId: MAIN, to: "claude" });
     await c.call({ type: "chat.send", botId: MAIN, text: `/say Handing it over. <handoff to="codex">/worker build the parser</handoff>` });
-    const back = await until(async () => (await c.chat()).messages.find((m: any) => m.engine === "claude" && m.state === "done" && m.text.startsWith("Done:")), { timeout: 15_000, what: "the hand-back" });
+    const back = await until(async () => (await chatOf(c)).messages.find((m) => m.engine === "claude" && m.state === "done" && m.text.startsWith("Done:")), { timeout: 15_000, what: "the hand-back" });
     expect(back.text).toBe("Done: The worker finished: Worker did: build the parser");
-    const codex = (await c.chat()).messages.filter((m: any) => m.engine === "codex").map((m: any) => m.text);
+    const codex = (await chatOf(c)).messages.filter((m) => m.engine === "codex").map((m) => m.text);
     expect(codex[0]).toBe("A worker has it.");
     // Only one hand-back: the accepting turn did not go back.
-    expect((await c.chat()).messages.filter((m: any) => m.engine === "claude" && m.text.startsWith("Done:"))).toHaveLength(1);
+    expect((await chatOf(c)).messages.filter((m) => m.engine === "claude" && m.text.startsWith("Done:"))).toHaveLength(1);
   });
 
   it("a second line to the Claude head while it answers you joins its turn: no interrupt, one reply after your line", async () => {
     const dir = tempDir("heads");
     const c = await twoHeads(dir, { FAKE_CLAUDE_INTERRUPTS: join(dir, "interrupts.log") });
     const first = await c.call({ type: "chat.send", botId: MAIN, text: "/slow", to: "claude" });
-    await until(async () => (await c.chat()).messages.some((m: any) => m.engine === "claude" && m.text.includes("word2")), { timeout: 10_000 });
+    await until(async () => (await chatOf(c)).messages.some((m) => m.engine === "claude" && m.text.includes("word2")), { timeout: 10_000 });
     const second = await c.call({ type: "chat.send", botId: MAIN, text: "and this", to: "claude" });
     expect(second.turnId).toBe(first.turnId);
     expect((await finishedFor(c, first.turnId)).event).toMatchObject({ status: "done", text: expect.stringMatching(/You said: and this$/) });
     expect(existsSync(join(dir, "interrupts.log"))).toBe(false);
-    const shown = (await c.chat()).messages.filter((m: any) => m.role === "user" || m.role === "bot").map((m: any) => [m.role, m.text.replace(/word\d+ /g, "")]);
+    const shown = (await chatOf(c)).messages.filter((m) => m.role === "user" || m.role === "bot").map((m) => [m.role, m.text.replace(/word\d+ /g, "")]);
     expect(shown.slice(-3)).toEqual([["user", "/slow"], ["user", "and this"], ["bot", "You said: and this"]]);
   });
 
@@ -281,19 +286,19 @@ describe("two heads in one chat", () => {
     await c.call({ type: "heads.answerWith", botId: MAIN, to: "codex" });
     await c.call({ type: "chat.send", botId: MAIN, text: `/say On it. <handoff to="claude">/slow build the parser</handoff>` });
     // Claude is at work on the handed-over task (it streams until interrupted).
-    await until(async () => (await c.chat()).messages.some((m: any) => m.engine === "claude" && m.text.includes("step1")), { timeout: 10_000 });
+    await until(async () => (await chatOf(c)).messages.some((m) => m.engine === "claude" && m.text.includes("step1")), { timeout: 10_000 });
     const { turnId } = await c.call({ type: "chat.send", botId: MAIN, text: "what is the time?", to: "claude" });
     expect((await finishedFor(c, turnId)).event).toMatchObject({ status: "done", text: expect.stringMatching(/You said: what is the time\?$/) });
     // It heard the pause note with your words in the turn under way (no interrupt): nothing is cut off.
     expect(lines(join(dir, "claude-input.log")).find((entry) => entry.text?.includes("what is the time?"))).toMatchObject({ midTurn: true, text: expect.stringMatching(/^\(App: I stopped what you were doing to ask you this\. Answer me first; you will be told to carry on with it after\.\)\n\nwhat is the time\?/) });
     expect(existsSync(join(dir, "interrupts.log"))).toBe(false);
-    expect((await c.chat()).messages.some((m: any) => m.state === "stopped" || m.interrupted)).toBe(false);
+    expect((await chatOf(c)).messages.some((m) => m.state === "stopped" || m.interrupted)).toBe(false);
     // Then it carries on (1.x's resume note); its reply is the hand-back, which Codex answers.
-    const back = await until(async () => (await c.chat()).messages.find((m: any) => m.engine === "codex" && m.state === "done" && m.text.startsWith("Done: Carried on")), { timeout: 10_000 });
+    const back = await until(async () => (await chatOf(c)).messages.find((m) => m.engine === "codex" && m.state === "done" && m.text.startsWith("Done: Carried on")), { timeout: 10_000 });
     expect(back.text).toBe("Done: Carried on: finished the handed work.");
     expect(claudeInputs(dir).at(-1)).toBe("(App: Now carry on with what you were doing before the user's message, where you left off.)");
-    expect((await c.chat()).heads.handoffs).toMatchObject([{ from: "codex", to: "claude", state: "done" }]);
-    const order = (await c.chat()).messages.filter((m: any) => m.role !== "divider").map((m: any) => [m.role, m.engine ?? null, m.text.replace(/step\d+\s*/g, "").trim()]);
+    expect((await chatOf(c)).heads.handoffs).toMatchObject([{ from: "codex", to: "claude", state: "done" }]);
+    const order = (await chatOf(c)).messages.filter((m) => m.role !== "divider").map((m) => [m.role, m.engine ?? null, m.text.replace(/step\d+\s*/g, "").trim()]);
     expect(order.slice(-4)).toEqual([
       ["user", null, "what is the time?"],
       ["bot", "claude", "You said: what is the time?"],
@@ -309,11 +314,11 @@ describe("two heads in one chat", () => {
     await c.call({ type: "chat.send", botId: MAIN, text: `/say On it. <handoff to="codex">/slow check the tests</handoff>` });
     await until(() => c.of("turn.steps").some((e) => JSON.stringify(e.event).includes("working on it 1")), { timeout: 10_000 });
     const { turnId } = await c.call({ type: "chat.send", botId: MAIN, text: "are you there?", to: "codex" });
-    const answered = await until(async () => (await c.chat()).messages.find((m: any) => m.engine === "codex" && m.state === "done" && m.text.startsWith("Answered you:")), { timeout: 10_000 });
+    const answered = await until(async () => (await chatOf(c)).messages.find((m) => m.engine === "codex" && m.state === "done" && m.text.startsWith("Answered you:")), { timeout: 10_000 });
     expect(answered.text).toBe("Answered you: are you there?");
     expect(codexInputs(dir, "steer").at(-1)).toMatch(/^\(App: I stopped what you were doing to ask you this\. Answer me first; you will be told to carry on with it after\.\)\n\nare you there\?/);
     expect(turnId).toBeTruthy();
-    const back = await until(async () => (await c.chat()).messages.find((m: any) => m.engine === "claude" && m.state === "done" && m.text.startsWith("Done: Carried on")), { timeout: 10_000 });
+    const back = await until(async () => (await chatOf(c)).messages.find((m) => m.engine === "claude" && m.state === "done" && m.text.startsWith("Done: Carried on")), { timeout: 10_000 });
     expect(back.text).toBe("Done: Carried on: finished the handed work.");
     expect(codexInputs(dir).at(-1)).toContain("(App: Now carry on with what you were doing before the user's message, where you left off.)");
   });
@@ -327,11 +332,11 @@ describe("two heads in one chat", () => {
     }));
     const c = core(dir);
     await c.call({ type: "chat.send", botId: MAIN, text: `/say Part one. <handoff to="codex">/handoff:claude part three</handoff>` });
-    const done = await until(async () => (await c.chat()).messages.find((m: any) => m.engine === "claude" && m.text === "Did it: part three"), { timeout: 10_000 });
+    const done = await until(async () => (await chatOf(c)).messages.find((m) => m.engine === "claude" && m.text === "Did it: part three"), { timeout: 10_000 });
     expect(done).toBeTruthy();
-    const chat = await c.chat();
+    const chat = await chatOf(c);
     expect(chat.messages).not.toContainEqual(expect.objectContaining({ role: "notice", choices: expect.any(Array) }));
-    expect(chat.heads.handoffs.map((h: any) => [h.from, h.to, h.round, h.limit])).toEqual([["claude", "codex", 1, 0], ["codex", "claude", 2, 0]]);
+    expect(chat.heads.handoffs.map((h) => [h.from, h.to, h.round, h.limit])).toEqual([["claude", "codex", 1, 0], ["codex", "claude", 2, 0]]);
   });
 
   it("stops a temporary peer's hand-offs and starts counting from one on the next user message", async () => {
@@ -339,9 +344,9 @@ describe("two heads in one chat", () => {
     const c = core(dir);
     await c.call({ type: "chat.send", botId: MAIN, text: `/say On it. <handoff to="codex">/slow check the tests</handoff>` });
     const firstWork = await until(() => c.of("turn.steps").find(e => JSON.stringify(e.event).includes("working on it 1")), { timeout: 10_000 });
-    expect((await c.chat()).heads).toMatchObject({ engines: ["claude"], rounds: { text: "Hand-off 1", limit: 0 } });
+    expect((await chatOf(c)).heads).toMatchObject({ engines: ["claude"], rounds: { text: "Hand-off 1", limit: 0 } });
     expect(await c.call({ type: "rounds.stop", botId: MAIN })).toEqual({ stopped: true });
-    const stopped = await c.chat();
+    const stopped = await chatOf(c);
     expect(stopped.heads).toBeNull();
     expect(stopped.messages).toContainEqual(expect.objectContaining({ role: "divider", text: "Stopped by you" }));
     // Stop now ends the rounds. Stop the fake peer's indefinitely running turn too to free its queue.
@@ -364,10 +369,10 @@ describe("two heads in one chat", () => {
     const dir = tempDir("heads");
     const c = await twoHeads(dir);
     const { messageId: questionTurn } = await turn(c, "/choices", { to: "claude" });
-    const question = (await c.chat()).messages.find((m: any) => m.id === questionTurn);
+    const question = (await chatOf(c)).messages.find((m) => m.id === questionTurn)!;
     expect(question).toMatchObject({ engine: "claude", choices: [{ label: "Fast" }, { label: "Slow" }] });
     await c.call({ type: "chat.send", botId: MAIN, to: "claude", text: `/say Codex, your view? <handoff to="codex" kind="discuss" decision="${question.id}">/say <decision-ref id="${question.id}"/></handoff>` });
-    const view = await until(async () => (await c.chat()).messages.find((m: any) => m.engine === "codex" && m.decisionId), { timeout: 10_000 });
+    const view = await until(async () => (await chatOf(c)).messages.find((m) => m.engine === "codex" && m.decisionId), { timeout: 10_000 });
     // The handed note carried the decision's context.
     expect(codexInputs(dir).at(-1)).toContain(`(App: Shared handoff decisions.`);
     expect(codexInputs(dir).at(-1)).toContain(`Decision ${question.id}: Which way?; options: Fast / Slow; answer: unanswered`);
@@ -377,9 +382,9 @@ describe("two heads in one chat", () => {
     const codexBefore = codexInputs(dir).length;
     expect(await c.call({ type: "chat.choose", botId: MAIN, messageId: view.id, index: 1 })).toEqual({ accepted: true });
     await until(() => claudeInputs(dir).length > claudeBefore, { timeout: 10_000 });
-    const after = (await c.chat()).messages;
-    expect(after.find((m: any) => m.id === question.id)).toMatchObject({ chosen: 1, decisionId: question.id });
-    expect(after.find((m: any) => m.id === view.id)).toMatchObject({ chosen: 1 });
+    const after = (await chatOf(c)).messages;
+    expect(after.find((m) => m.id === question.id)).toMatchObject({ chosen: 1, decisionId: question.id });
+    expect(after.find((m) => m.id === view.id)).toMatchObject({ chosen: 1 });
     expect(claudeInputs(dir).at(-1)).toMatch(new RegExp(`^\\(App: Decision ${question.id} resolved once\\. You own applying this answer;`));
     expect(claudeInputs(dir).at(-1)).toContain("Slow");
     // Answered once: the other copy cannot answer it again, and Codex was not sent the pick.
@@ -393,11 +398,11 @@ describe("two heads in one chat", () => {
     const c = await twoHeads(dir);
     await turn(c, "hello", {to:"claude"});
     await turn(c, "hello codex", {to:"codex"});
-    const before = (await c.chat()).messages.map((m: any) => [m.engine ?? null, m.text]);
+    const before = (await chatOf(c)).messages.map((m) => [m.engine ?? null, m.text]);
     await c.kill();
     const again = core(dir);
     const chat = await again.chat();
-    expect(chat.messages.map((m: any) => [m.engine ?? null, m.text])).toEqual(before);
+    expect(chat.messages.map((m) => [m.engine ?? null, m.text])).toEqual(before);
     expect(chat.heads).toMatchObject({ engines: ["claude", "codex"] });
     expect((await bots(again))[0].heads).toEqual(["claude", "codex"]);
   });

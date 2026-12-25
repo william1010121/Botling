@@ -8,8 +8,8 @@ import type { ClaudeWorkers } from "../../src/core/agent/claude-workers";
 import { ClaudeHead } from "../../src/core/agent/head";
 import { parseLine } from "../../src/core/agent/stream";
 import { HeadEvents } from "../../src/core/bot/head-events";
-import type { ProcessTreeAdapter } from "../../src/core/process/tree";
 import { claudeHarness, type FakeHead } from "../claude-workers-fake";
+import { fakeProcessTree } from "../helpers/typed-fakes-b";
 
 // The event shapes are copied from a real `claude -p --output-format stream-json --verbose` run (2.1.358).
 const started = (task: string, tool: string, more: Record<string, unknown> = {}) => ({ type: "system", subtype: "task_started",
@@ -171,8 +171,8 @@ describe("ClaudeHead.background", () => {
     const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
     child.stdin.on("data", (chunk) => { for (const text of String(chunk).split("\n").filter(Boolean)) writes.push(JSON.parse(text)); });
     const head = new ClaudeHead({ command: "claude", cwd: "/tmp", sessionId: "s", resume: false, allowedTools: ["Bash"], harmless: true },
-      { onItem() {}, onExit() {} }, { platform: "test", verified: true,
-        spawn: () => ({ pid: 1, child, terminate: async () => ({ killed: [], forced: false }) }) } as unknown as ProcessTreeAdapter);
+      { onItem() {}, onExit() {} }, fakeProcessTree({ platform: "test", verified: true,
+        spawn: () => ({ pid: 1, child, terminate: async () => ({ killed: [], forced: false }) }) }));
     head.start();
     head.background("tu1");
     head.send("Status?", "A0000000-0000-0000-0000-000000000000");

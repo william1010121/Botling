@@ -18,6 +18,7 @@ import { FakeTurnEngine } from "../fixtures/fake-turn-engine";
 import { FeLink, MemoryFeStorage } from "../../src/fe-link";
 import { RendererAdapter } from "../../src/main-v3/renderer-adapter";
 import { FakeClock, FakeServer, flush, SRV_STREAM } from "./fe-link-harness";
+import { fakeCommand } from "../helpers/typed-fakes";
 
 const root = testRoot("plugin-rescope");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -31,10 +32,10 @@ const H2 = "b".repeat(64);
 const PLUGIN_COMMANDS = ["plugins.command", "plugins.linkCommand", "plugins.tabCommand", "plugins.call"] as const;
 let folders = 0;
 
-const link = (id: string) => ({ type: "plugins.linkCommand", id, botId: BOT, messageId: "m1", url: "https://x.test/a.pdf" }) as unknown as Command;
-const tab = (id: string) => ({ type: "plugins.tabCommand", id, botId: BOT, tabId: "t1", url: "https://x.test/a.pdf" }) as unknown as Command;
-const pcommand = (id: string, extra: object = {}) => ({ type: "plugins.command", id, ...extra }) as unknown as Command;
-const pcall = (name: string) => ({ type: "plugins.call", name, method: "start", params: {}, from: "web" }) as unknown as Command;
+const link = (id: string) => fakeCommand({ type: "plugins.linkCommand", id, botId: BOT, messageId: "m1", url: "https://x.test/a.pdf" });
+const tab = (id: string) => fakeCommand({ type: "plugins.tabCommand", id, botId: BOT, tabId: "t1", url: "https://x.test/a.pdf" });
+const pcommand = (id: string, extra: object = {}) => fakeCommand({ type: "plugins.command", id, ...extra });
+const pcall = (name: string) => fakeCommand({ type: "plugins.call", name, method: "start", params: {}, from: "web" });
 /** One command of each of the four types that names plugin `plugin`. */
 const own = (plugin: string): Command[] => [pcommand(`${plugin}.go`), link(`${plugin}.go`), tab(`${plugin}.go`), pcall(plugin)];
 
@@ -141,7 +142,7 @@ describe("M5-16: pluginCommandNeedsGrant (pure)", () => {
     expect(PLUGIN_COMMAND_NEEDS_GRANT).toBe("plugin commands from a device need the plugin's grant");
     // Not a plugin command of the four: untouched (their own scope rules apply).
     for (const type of ["chat.send", "plugins.enable", "plugins.remove", "plugins.approve", "plugin.grant"]) {
-      expect(pluginCommandNeedsGrant({ type } as unknown as Command, "reply"), type).toBeNull();
+      expect(pluginCommandNeedsGrant(fakeCommand({ type }), "reply"), type).toBeNull();
     }
   });
 });
@@ -207,7 +208,7 @@ describe("M5-12b: frame commands from the real FeLink at the owner", () => {
     { type: "plugins.tileImages", name, botId: BOT, data: "{}" },
     { type: "plugins.noteSnapshot", name, botId: BOT, rect: { x: 0, y: 0, width: 10, height: 10 } },
     { type: "plugins.approvalAsk", name, botId: BOT, command: "ls", folder: "/tmp" },
-  ] as unknown as Command[];
+  ].map(fakeCommand);
   let epoch = 0;
   async function copiesFromFrame(name: string): Promise<Array<{ cmd: Command; via: Via }>> {
     const server = new FakeServer();

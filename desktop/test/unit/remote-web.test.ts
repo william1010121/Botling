@@ -30,6 +30,7 @@ import { inline } from "../../web-remote/src/markdown";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
 import { HostConnection as LiveConnection, type ConnState } from "../../web-remote/src/client";
 import { localLock, MemoryKeyValue, PageStore, type KeyValue, type LockFn } from "../../web-remote/src/store";
+import { drainMicrotasks } from "../helpers/wait-c";
 
 interface Sent { op: string; args: Record<string, unknown>; answer: (result: CallResult) => void }
 
@@ -38,6 +39,9 @@ class ScriptedHost {
   connState: "live" | "connecting" | "offline" | "revoked" = "live";
   /** The host advertises `chat.older`. */
   history = false;
+  /** `work.read` advertised; `state` as the page reads it, when a test sets it. */
+  declare work?: boolean;
+  declare state?: string;
   /** The host advertises `chat.search`. */
   search = false;
   sent: Sent[] = [];
@@ -120,7 +124,7 @@ function mount(kv: KeyValue = new MemoryKeyValue(), options: MountOptions = {}) 
   return { app, root, store, kv, host: () => hosts.get("H1")!, hosts };
 }
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const flush = () => drainMicrotasks();
 
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -1717,7 +1721,7 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
     const main = scrollBox(root);
     app.openChat("B1");
     await flush();
-    const clear = () => (app as unknown as { clearBottom(): number }).clearBottom();
+    const clear = (): number => Reflect.get(app, "clearBottom").call(app);
     main.scrollTop = 700; // at the end, nothing over the composer
     const bare = clear();
     main.scrollTop = 100; // read further back: the jump button shows
@@ -2844,7 +2848,7 @@ describe("remote v1 page: where a chat opens, and marking it read", () => {
       return { top, bottom: top + (index < 0 ? 300 : 100), height: index < 0 ? 300 : 100 } as DOMRect;
     };
     try {
-      const cards = (page.app as unknown as { cards: { onResize(resize: () => void): void } }).cards;
+      const cards: { onResize(resize: () => void): void } = Reflect.get(page.app, "cards");
       cards.onResize(() => { above = 180; });
       expect(main.scrollTop).toBe(280);
     } finally { HTMLElement.prototype.getBoundingClientRect = rect; }
@@ -2926,7 +2930,7 @@ describe("remote v1 page: where a chat opens, and marking it read", () => {
     for (const how of ["up", "hidden", "offline", "old", "preview"] as const) {
       const page = reading(how === "hidden" ? { visible: () => false } : {}, how !== "old");
       const main = scrollBox(page.root);
-      if (how === "preview") Object.defineProperty((page.app as unknown as { files: object }).files, "open", { get: () => true });
+      if (how === "preview") Object.defineProperty(Reflect.get(page.app, "files") as object, "open", { get: () => true });
       page.state.unread = how === "up" ? 0 : 3;
       await page.list();
       if (how === "offline") page.host().options.onState!("offline");
@@ -3249,7 +3253,7 @@ describe("remote v1 page: a reply's and a worker's steps", () => {
       : op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines: [reply] } }
       : op === "work.read" ? read(args) : defaultAuto(op);
     const page = mount(new MemoryKeyValue(), { auto: () => auto });
-    (page.host() as unknown as { work: boolean }).work = work;
+    page.host().work = work;
     page.host().options.onState?.("live");
     await page.app.loadHost(page.app.hosts.get("H1")!);
     page.app.openChat("B1");
@@ -3310,7 +3314,7 @@ describe("remote v1 page: lists of steps while the page is read again", () => {
       : op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running, lines } }
       : op === "work.read" ? { ok: true, result: { botId: "B1", steps, more: false, running: running !== null, ...over } } : defaultAuto(op);
     const page = mount(new MemoryKeyValue(), { auto: () => auto, now: () => clock.now });
-    (page.host() as unknown as { work: boolean }).work = true;
+    page.host().work = true;
     page.host().options.onState?.("live");
     await page.app.loadHost(page.app.hosts.get("H1")!);
     page.app.openChat("B1");
@@ -3322,10 +3326,10 @@ describe("remote v1 page: lists of steps while the page is read again", () => {
   it("a finished reply's list opened while offline loads once connected", async () => {
     const { root, host } = await opened([reply]);
     host().options.onState?.("connecting");
-    (host() as unknown as { state: string }).state = "connecting";
+    host().state = "connecting";
     await press(root, '[data-line="r1"] .log-head');
     expect(root.querySelector('[data-line="r1"] .log-note')).not.toBeNull();
-    (host() as unknown as { state: string }).state = "live";
+    host().state = "live";
     host().options.onState?.("live");
     await later(3_400); await flush();
     expect(root.querySelectorAll('[data-line="r1"] .log-row')).toHaveLength(2);
@@ -3385,7 +3389,7 @@ describe("remote v1 page: lists of steps while the page is read again", () => {
       : op === "work.read" ? { ok: true, result: { botId: "B1", more: !args.workerId && !args.step, running: true,
         steps: args.workerId ? steps : args.step ? [{ id: "z", kind: "tool", title: "First", state: "done" }] : [sub, { id: "c", kind: "tool", title: "Run it", state }, ...extra] } } : defaultAuto(op);
     const page = mount(new MemoryKeyValue(), { auto: () => auto });
-    (page.host() as unknown as { work: boolean }).work = true;
+    page.host().work = true;
     page.host().options.onState?.("live");
     await page.app.loadHost(page.app.hosts.get("H1")!);
     page.app.openChat("B1");
@@ -3426,7 +3430,7 @@ describe("remote v1 page: lists of steps while the page is read again", () => {
       : op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines: [reply] } }
       : op === "work.read" ? { ok: true, result: { botId: "B1", steps, more: false, running: false, report: "All added." } } : defaultAuto(op);
     const page = mount(new MemoryKeyValue(), { auto: () => auto });
-    (page.host() as unknown as { work: boolean }).work = work;
+    page.host().work = work;
     page.host().options.onState?.("live");
     await page.app.loadHost(page.app.hosts.get("H1")!);
     page.app.openChat("B1");

@@ -163,15 +163,14 @@ describe("the registry with a pushed copy of a built-in plugin", () => {
     expect(plugins.plugin("botling.catchup")!.pushed).toBeDefined();
     const file = join(overrides, made.dir, "dist", "web.js");
     const same = readFileSync(file, "utf8");
-    // file times of a fast disk move in steps of a few ms: wait so the change shows in the stat signature, as a real edit would
-    await new Promise((done) => setTimeout(done, 50));
-    writeFileSync(file, same.replace("pushed", "tamper"));
+    // file times of a fast disk move in steps of a few ms: give each edit its own time so it shows in the stat signature, as a real edit would
+    const edit = (text: string, after: number) => { writeFileSync(file, text); const at = new Date(Date.now() + after); utimesSync(file, at, at); };
+    edit(same.replace("pushed", "tamper"), 5_000);
     expect(same.length).toBe(readFileSync(file, "utf8").length);
     plugins.rescan(true);
     expect(plugins.plugin("botling.catchup")!.folder).toBe(join(shipped, "botling.catchup"));
     // put the text back: it is the pushed one again, and runs again
-    await new Promise((done) => setTimeout(done, 50));
-    writeFileSync(file, same);
+    edit(same, 10_000);
     plugins.rescan(true);
     expect(plugins.plugin("botling.catchup")!.pushed).toBeDefined();
   });

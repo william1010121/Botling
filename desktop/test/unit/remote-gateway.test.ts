@@ -565,7 +565,7 @@ describe("remote v1 delivery: receipts in flight and across restarts", () => {
     daemon.readGate = slow.wait;
     const sending = gateway.call(device.id, "chat.send", { botId: "B1", text: "slow", key: "slow-key-001" });
     const choosing = gateway.call(device.id, "chat.choose", { botId: "B1", messageId: "q1", index: 1, key: "slow-key-002" });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await until(() => daemon.gatedReads >= 2, { what: "both actions' checks at the gate" });
     // A change notice while sending makes the page check receipts: both must say pending.
     daemon.changed(null);
     expect(receipt(await gateway.call(device.id, "receipt", { key: "slow-key-001" }))).toEqual({ key: "slow-key-001", state: "pending" });

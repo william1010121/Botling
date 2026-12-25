@@ -7,7 +7,7 @@ import type { MessageView } from "../../../Web/src/types";
 // A long bot reply is read in the chat: folding uses a deterministic 2× DOM height rule anchored on
 // `--long-reply-fold` (`11rem`). Every reply keeps its words whole in the page (collapsing is CSS only),
 // so Find, selection and copy still see all of it.
-globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+if (!globalThis.ResizeObserver) Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
 
 function message(overrides: Partial<MessageView>): MessageView {
   return {
@@ -182,10 +182,10 @@ describe("long replies (a height that depends on the fold)", () => {
   const Observer = globalThis.ResizeObserver;
   let resized: () => void = () => {};
   beforeEach(() => {
-    globalThis.ResizeObserver = class {
+    Object.assign(globalThis, { ResizeObserver: class {
       constructor(callback: () => void) { resized = callback; }
       observe() {} unobserve() {} disconnect() {}
-    } as unknown as typeof ResizeObserver;
+    } });
     return () => { globalThis.ResizeObserver = Observer; };
   });
 

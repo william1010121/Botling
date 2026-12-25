@@ -6,14 +6,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({ heads: [] as any[], bridges: [] as unknown[][], swept: [] as { liveGroups(): number[] }[] }));
 vi.mock("../../src/core/process/leftovers", async (original) => ({
-  ...await original<any>(), configureLeftovers: (options: { liveGroups(): number[] }) => { fixture.swept.push(options); }, scheduleStartupSweep() {},
+  ...await original<typeof import("../../src/core/process/leftovers")>(), configureLeftovers: (options: { liveGroups(): number[] }) => { fixture.swept.push(options); }, scheduleStartupSweep() {},
 }));
 vi.mock("../../src/core/agent/codex", async (original) => ({
-  ...await original<any>(),
+  ...await original<typeof import("../../src/core/agent/codex")>(),
   CodexHead: class { pid = 0; answer() {} async terminate() {} constructor(readonly config: any) { fixture.heads.push(this); } },
 }));
 vi.mock("../../src/core/agent/agy-mcp", async (original) => ({
-  ...await original<any>(),
+  ...await original<typeof import("../../src/core/agent/agy-mcp")>(),
   AgyMcpBridge: class { attach?: unknown; constructor(...args: unknown[]) { fixture.bridges.push(args); } async start() { return {}; } },
 }));
 

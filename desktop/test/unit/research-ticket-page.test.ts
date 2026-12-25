@@ -21,18 +21,22 @@ async function report(folder: string, id: string, heading: string) {
   await attachReport(folder, id);
 }
 
+/** The report's file time, `offset` ms from now. */
+const stamp = (folder: string, id: string, offset: number) => { const at = new Date(Date.now() + offset); utimesSync(join(folder, ".bot", "tickets", id, "report.html"), at, at); };
 /** A report written an hour ago, whatever the test's speed. */
-const age = (folder: string, id: string) => utimesSync(join(folder, ".bot", "tickets", id, "report.html"), new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
+const age = (folder: string, id: string) => stamp(folder, id, -3_600_000);
 
 /** T-01 其他資料 with T-02 DB6 and T-03 語音 merged into it, and a conclusion filed since. */
 async function merged() {
   const folder = tempDir("ticket-page");
+  // The merge happens a minute ago, so what is filed last is later than it on any clock.
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() - 60_000 });
   await file(folder, "new", "IMU 可用", { title: "其他資料", state: "waiting" });
   await file(folder, "new", "DB6 可用", { title: "DB6", state: "done" });
   await file(folder, "new", "語音太少", { title: "語音", state: "waiting" });
   for (const [id, words] of [["T-01", "IMU report"], ["T-02", "DB6 report"], ["T-03", "Speech report"]] as const) await report(folder, id, words);
   await reorganise(folder, [{ op: "merge", from: ["T-02", "T-03"], into: "T-01", conclusion: "IMU 與 DB6 可用" }]);
-  await new Promise(done => setTimeout(done, 5));
+  vi.useRealTimers();
   await file(folder, "T-01", "DB6 對齊後納入", { open: "準確率還沒量" });
   return folder;
 }
@@ -57,9 +61,9 @@ it("marks a report older than the conclusion from the two times, and guesses not
   const folder = await merged();
   age(folder, "T-01");
   expect(ticketPages(folder).get("T-01")!.outdated).toBe(true);
-  // A file's time is coarser than Date.now() on Linux: written in the same few milliseconds it can read as older.
-  await new Promise(done => setTimeout(done, 20));
   await report(folder, "T-01", "Written again");
+  // A file's time is coarser than Date.now() on Linux: written in the same few milliseconds it can read as older.
+  stamp(folder, "T-01", 1_000);
   expect(ticketPages(folder).get("T-01")!.outdated).toBe(false);
   // The same conclusion filed again keeps its time.
   await file(folder, "T-01", "DB6 對齊後納入");
@@ -251,8 +255,9 @@ it("keeps the time a full report was written", async () => {
   await beginFullReport(folder, ["T-01"]);
   await report(folder, "T-01", "Everything");
   const first = written();
-  await new Promise(done => setTimeout(done, 5));
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60_000 });
   await report(folder, "T-01", "Everything, a typo fixed");
+  vi.useRealTimers();
   expect(written()).toBe(first);
 });
 

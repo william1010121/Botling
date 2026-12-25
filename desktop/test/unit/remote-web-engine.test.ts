@@ -9,6 +9,8 @@ import { HostConnection, type CallResult, type HostConnectionOptions, type Pairi
 import { OfflineCache, type Backend, type Plan } from "../../web-remote/src/offline";
 import { MemoryKeyValue, PageStore } from "../../web-remote/src/store";
 import type { RemoteChat } from "../../src/remote/wire";
+import { until as poll } from "../helpers";
+import { drainMicrotasks } from "../helpers/wait-c";
 
 const pairing: Pairing = { hostId: "H1", hostName: "Studio", room: "r".repeat(43), token: "t".repeat(43), deviceId: "d1", expiresAt: Date.UTC(2027, 5, 20, 12) };
 const bot = { id: "B1", name: "alpha", role: "bot", avatar: "", parent: null, phase: "awake", working: false, unread: 0, approvals: 0, problem: null, job: null, doing: null, workers: [] };
@@ -85,10 +87,7 @@ function mount(options: { able?: boolean; answer?: Answer | null; kept?: Memory;
   };
 }
 
-async function until(check: () => unknown, what = "condition"): Promise<void> {
-  for (let i = 0; i < 400; i++) { if (check()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
-  throw new Error(`timed out: ${what}`);
-}
+const until = async (check: () => unknown, what = "condition"): Promise<void> => { await poll(check, { timeout: 2_000, every: 5, what }); };
 
 async function open(options: Parameters<typeof mount>[0] = {}) {
   const world = mount(options);
@@ -114,7 +113,7 @@ describe("remote v1 page: choosing the engine", () => {
     const one = await open({ answer: null });
     expect(one.el(".pick-engine").hidden).toBe(true);
     const old = await open({ able: false });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await drainMicrotasks();
     expect(old.el(".pick-engine").hidden).toBe(true);
     old.write("hello");
     await until(() => old.host.sent.length === 1, "sent");
@@ -216,7 +215,7 @@ describe("remote v1 page: choosing the engine", () => {
     world.state("live");
     await until(() => world.el(".out-state")?.textContent?.includes("choose the engine"), "held");
     // The words show before the queue has run: it gets its turn first.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await drainMicrotasks();
     expect(world.host.sent).toEqual([]);
   });
 

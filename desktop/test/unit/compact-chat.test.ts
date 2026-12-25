@@ -18,6 +18,7 @@ import { Composer, slashItemsOf } from "../../../Web/src/composer";
 import type { ChatState } from "../../../Web/src/types";
 import type { BotView } from "../../src/contract";
 import type { MessageView, QuestionView } from "../../../Web/src/types";
+import { drainMicrotasks } from "../helpers/wait-c";
 
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 
@@ -194,7 +195,7 @@ function host(overrides: Partial<ComposerHost> = {}, current = settings()) {
   setComposerHost(value);
   return { writes, opened, value };
 }
-const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const flush = () => drainMicrotasks();
 async function popover(overrides: Partial<ComposerHost> = {}, current = settings()) {
   const h = host(overrides, current);
   const root = document.createElement("div");

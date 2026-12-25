@@ -8,7 +8,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({ spawned: [] as { child: any; writes: any[] }[], make: null as null | (() => { child: any; writes: any[] }) }));
-vi.mock("../../src/core/process/tree", async (original) => ({ ...await original<any>(), processTreeAdapter: () => ({ platform: "test", verified: true,
+vi.mock("../../src/core/process/tree", async (original) => ({ ...await original<typeof import("../../src/core/process/tree")>(), processTreeAdapter: () => ({ platform: "test", verified: true,
   spawn: () => {
     const made = fixture.make!();
     fixture.spawned.push(made);

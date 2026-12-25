@@ -24,6 +24,7 @@ import {
 } from "../../src/contract/bundle-ref";
 import type { InPageSource } from "../../src/renderer/shell/inpage-loader";
 import { desktop } from "../helpers";
+import { drainMicrotasks } from "../helpers/wait-c";
 
 const hex = (text: string | Uint8Array) => createHash("sha256").update(text).digest("hex");
 const refOf = (text: string) => `sha256:${hex(text)}`;
@@ -195,7 +196,7 @@ describe("a row change swaps that plugin only", () => {
     expect(kernel.wanted()).toContain(webInstance("c"));
     expect(kernel.waitingFor(webInstance("c"))).toEqual(['"svc.a"']);
     await loader.reconcile(withA);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await drainMicrotasks();
     expect(loader.webSource("a")?.source).toBe(A1);
     expect(loader.webSource("c")?.source).toBe(C1);
     // c's bytes were held by its loader: only a was fetched again.
@@ -313,7 +314,7 @@ describe("a web part that cannot be had, and a row that moves on", () => {
     const seen: (string | undefined)[] = [];
     loader.subscribe(() => seen.push(loader.webSource("a")?.source));
     const first = loader.reconcile(rowsOf({ a: row(h("a1"), { web: refOf(A1) }) }));
-    for (let i = 0; i < 50 && !f.calls.length; i++) await new Promise((resolve) => setTimeout(resolve, 0)); // the fetch is on its way
+    await vi.waitFor(() => expect(f.calls.length).toBeGreaterThan(0)); // the fetch is on its way
     expect(f.calls).toHaveLength(1);
     const second = loader.reconcile(rowsOf({ a: row(h("a2"), { web: refOf(A2) }) }));
     release();
@@ -356,7 +357,7 @@ describe("a web part that cannot be had, and a row that moves on", () => {
     const seen: (string | undefined)[] = [];
     loader.subscribe(() => seen.push(loader.webSource("a")?.source));
     const first = loader.reconcile(rowsOf({ a: row(h("a1"), { web: refOf(A1) }) }));
-    for (let i = 0; i < 50 && !f.calls.length; i++) await new Promise((resolve) => setTimeout(resolve, 0)); // the fetch is on its way
+    await vi.waitFor(() => expect(f.calls.length).toBeGreaterThan(0)); // the fetch is on its way
     expect(f.calls).toHaveLength(1);
     const gone = loader.reconcile(rowsOf({}));
     release();
@@ -496,7 +497,7 @@ describe("following the link's rows", () => {
     const emit = (event: { type: string; table?: { stream: string }; attached?: boolean }) => { for (const listener of [...listeners]) listener(event); };
     return { link, emit, set: (next: Map<string, unknown>) => { rows = next; }, listeners };
   }
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const settle = () => drainMicrotasks();
 
   it("loads at once, follows a change of the attached server's own table, and ignores another server's", async () => {
     const r = rig(rowsOf({ a: row(h("a1"), { web: refOf(A1) }) }));

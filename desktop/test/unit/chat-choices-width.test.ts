@@ -86,7 +86,7 @@ async function layout(): Promise<Record<string, Page>> {
   writeFileSync(join(dir, "main.cjs"), runner);
   const env: NodeJS.ProcessEnv = { ...process.env, LAYOUT_PAGE: join(dir, "page.html"), LAYOUT_PROBE: join(dir, "probe.js") };
   delete env.ELECTRON_RUN_AS_NODE;
-  const result = spawnSync(require("electron") as unknown as string, [join(dir, "main.cjs")], { env, encoding: "utf8", timeout: 90_000 });
+  const result = spawnSync(String(require("electron")), [join(dir, "main.cjs")], { env, encoding: "utf8", timeout: 90_000 });
   const line = result.stdout.split("\n").find((text) => text.startsWith("LAYOUT"));
   if (process.env.CHOICES_DEBUG) console.log(line);
   if (!line?.startsWith("LAYOUT ")) throw new Error(`offscreen layout failed: ${line ?? ""}\n${result.stderr}`);

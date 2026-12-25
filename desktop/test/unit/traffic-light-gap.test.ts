@@ -6,7 +6,6 @@
 // This test reads the real stylesheet (readStylesCss), works out the cascade for the toggle in a jsdom tree (Element.matches, then specificity,
 // then source order), evaluates its position at several zoom factors the way the page would, and pins the gap to the lights in points.
 // The zoom itself comes from the preload (webFrame.getZoomFactor(), exposed as window.botling.zoomFactor), not from window sizes. No window is opened.
-// @ts-expect-error jsdom ships without .d.ts
 import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { followUiZoom, TRAFFIC_LIGHTS_ATTRIBUTE, uiZoomFrom, UI_ZOOM_PROPERTY } from "../../src/renderer/ui-zoom";
