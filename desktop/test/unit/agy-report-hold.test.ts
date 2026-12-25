@@ -28,9 +28,9 @@ async function setup(){
  agyCommandYield.graceMs=0;agyInsertTiming.waitMs=600_000;
  const dir=mkdtempSync(join(tmpdir(),'agy-hold-'));dirs.push(dir);
  const cwd=join(dir,'workspace'),home=join(dir,'profile');mkdirSync(cwd);mkdirSync(home);
- const prompts:string[]=[],reports:string[]=[];
+ const prompts:string[]=[],reports:string[]=[],items:any[]=[];
  let head!:AgyAcpHead,pending:((ok:boolean)=>void)|undefined;
- const manager=new AgyWorkers({command:'/never-spawned',cwd,acpHome:home,sessionId:'owner',resume:false},()=>{},(_id,text)=>{reports.push(text);},(config,handlers)=>{
+ const manager=new AgyWorkers({command:'/never-spawned',cwd,acpHome:home,sessionId:'owner',resume:false},item=>{items.push(item);},(_id,text)=>{reports.push(text);},(config,handlers)=>{
   mkdirSync(config.acpHome!,{recursive:true});
   head=new AgyAcpHead(config,handlers as any);
   (head as any).start=()=>{
@@ -55,7 +55,7 @@ async function setup(){
  };
  /** The turn under way ends normally, saying `text`. */
  const end=(text:string)=>{const r=pending!;pending=undefined;
-  (head as any).protocolItem({kind:'delta',text});
+  if(text)(head as any).protocolItem({kind:'delta',text});
   (head as any).protocolItem({kind:'result',ok:true,how:'normal',text:'',error:'',subtype:'end_turn'});r(true);};
  const state=()=>manager.list()[0]!.state;
  const prompted=(n:number)=>until(()=>prompts.length>=n,{what:`prompt ${n}`});
@@ -63,7 +63,7 @@ async function setup(){
  const say=(message:string)=>manager.tool('app_send_message',{task_id:task.task_id,run:1,message});
  const stop=()=>manager.tool('app_cancel_task',{task_id:task.task_id,run:1});
  await prompted(1);
- return {manager,prompts,reports,call,background,end,state,prompted,reported,say,stop,head:()=>head};
+ return {manager,prompts,reports,items,call,background,end,state,prompted,reported,say,stop,head:()=>head};
 }
 
 describe('an Antigravity worker with a command in the background',()=>{
@@ -71,6 +71,8 @@ describe('an Antigravity worker with a command in the background',()=>{
   const h=await setup();
   const a=await h.background('a');
   h.end('still building');
+  // Shown while the run is held, not when the command ends.
+  expect(h.items.some(i=>i.kind==='subagentText'&&i.text==='still building')).toBe(true);
   expect(h.state()).toBe('running');expect(h.reports).toEqual([]);expect(alive(a.pid)).toBe(true);
   a.go();
   await h.prompted(2);
@@ -80,6 +82,17 @@ describe('an Antigravity worker with a command in the background',()=>{
   await h.reported();
   expect(h.reports).toHaveLength(1);expect(h.reports[0]).toContain('it built');expect(h.reports[0]).not.toContain('still building');
   expect(h.prompts).toHaveLength(2);
+ });
+
+ it('says the command ended when the turn told so writes nothing',async()=>{
+  const h=await setup();
+  const a=await h.background('a');
+  h.end('still building');
+  a.go();
+  await h.prompted(2);
+  h.end('');
+  await h.reported();
+  expect(h.reports[0]).toContain('still building');expect(h.reports[0]).toContain('has ended since');expect(h.reports[0]).toContain('exit 0');
  });
 
  it('takes words at once as its next prompt, once, while the command goes on',async()=>{

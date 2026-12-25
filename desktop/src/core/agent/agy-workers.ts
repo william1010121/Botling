@@ -57,7 +57,9 @@ interface AgyRun {
   /** A prompt is under way; `text`: the last text block so far (`closed`: the next delta starts another). */
   turn:boolean;text:string;closed:boolean;
   /** Set while the run is held for its background commands: their limit. `capped`: it ran out. */
-  hold?:ReturnType<typeof setTimeout>;capped?:boolean;finish(end:RunEnd):void;
+  hold?:ReturnType<typeof setTimeout>;capped?:boolean;
+  /** How the background commands ended, as told to the model. */
+  told?:string;finish(end:RunEnd):void;
   /** The model and effort it started with (model null: Antigravity's default, until ACP names it). */
   model:string|null;effort:string|null}
 /** Heads the words a run ended before reading, at the start of the worker's next run. */
@@ -246,8 +248,13 @@ export class AgyAcpAdapter implements WorkerAdapter {
       live.hold.unref?.();
     }
     if(unread){const words=[...live.offered.values()].join('\n\n');live.offered.clear();this.prompt(live,words);}
-    else if(running.length)live.handle.emit({type:'waitingOn',on:{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0}});
-    else this.prompt(live,agyCommandsEnded(ended.map(c=>`- ${JSON.stringify(c.command.slice(0,200))}: exit ${c.code??'unknown'}${c.statusFile?`, status file ${c.statusFile}`:''}`).join('\n')));
+    else if(running.length){
+      // What the turn said shows now, not when the next prompt starts.
+      live.handle.emit({type:'textBreak'});live.handle.emit({type:'waitingOn',on:{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0}});}
+    else{
+      live.told=ended.map(c=>`- ${JSON.stringify(c.command.slice(0,200))}: exit ${c.code??'unknown'}${c.statusFile?`, status file ${c.statusFile}`:''}`).join('\n');
+      this.prompt(live,agyCommandsEnded(live.told));
+    }
     return true;
   }
   /** The report of a run whose commands reached the limit: its last words, and what the app stops with it. */
@@ -289,7 +296,9 @@ export class AgyAcpAdapter implements WorkerAdapter {
         const how=item.how??(item.ok?'normal':'error');
         live.turn=false;
         if(how==='normal'&&this.goesOn(live))return;
-        return end({how,finalText:how==='normal'&&live.capped?this.stoppedNote(live):null,error:how==='normal'?null:item.error||null,detail:item.subtype});
+        // Told how its commands ended and silent since (a refused tool): the older words must not stand alone.
+        const silent=live.told&&!live.sawText&&!item.text.trim()?`${live.text}\n\n(The background command has ended since:\n${live.told})`.trim():null;
+        return end({how,finalText:how!=='normal'?null:live.capped?this.stoppedNote(live)??silent:silent,error:how==='normal'?null:item.error||null,detail:item.subtype});
       }
     }
   }
