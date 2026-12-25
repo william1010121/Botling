@@ -286,7 +286,7 @@ function transport(answer: (part: number | undefined) => { html: string | null; 
   const asked: Array<number | undefined> = [];
   vi.mocked(toShell).mockImplementation(message => {
     if (message.botling !== "action" || message.action.type !== "readHtmlRender") return false;
-    const { id, part }: { id: string; part?: number } = Reflect.get(message, "action");
+    const id = String(message.action.id), part = message.action.part === undefined ? undefined : Number(message.action.part);
     asked.push(part);
     queueMicrotask(() => receive({ botling: "htmlRender", id, ...answer(part) } as never));
     return true;

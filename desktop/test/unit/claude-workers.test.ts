@@ -16,7 +16,7 @@ import { launchSettings, workerExtraDirs } from "../../src/core/settings";
 import { claudeProc } from "../helpers/private-access";
 
 /** What `app_handoff` answers. */
-type Handoff = { task_id: string; accepted: boolean; run: number };
+type Handoff = { task_id: string; accepted: boolean; run: number; effort?: string; notice?: string };
 const CLOUDFLARE = "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare";
 /** claude 2.1.323's lines for a turn the API turned away: its error message, then a result with is_error and the status. */
 function apiError(say: (item: StreamItem) => void, status: number, text: string) {

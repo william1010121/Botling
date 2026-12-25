@@ -14,6 +14,7 @@ import {verifyAcpRuntime} from '../../src/core/agent/agy-acp-verify';
 import {botPrompts} from '../../src/core/prompts';
 import {mainProfile} from '../../src/core/store/workspace';
 import {tempDir} from '../helpers';
+import {readHeads} from '../../src/core/heads';
 import {reportTag} from '../../src/core/worker-core/report';
 const clients:AgyAcpProtocol[]=[];
 afterEach(()=>{gate.workers=true;clients.splice(0).forEach(c=>c.close());});
@@ -326,7 +327,7 @@ describe('agy per-turn reply reminder',()=>{
  it('is not part of the system prompt or notes of Claude/Codex',()=>{
   const profile=mainProfile(tempDir('agy-reminder'));
   for(const engine of ['claude','codex'] as const){
-   const composed=JSON.stringify(botPrompts({profile,engine,heads:['claude','codex']}));
+   const composed=JSON.stringify(botPrompts({profile,engine,heads:readHeads({engines:['claude','codex']},engine)}));
    expect(composed.length,engine).toBeGreaterThan(1_000);
    expect(composed,engine).not.toContain('Reply rule:');
   }

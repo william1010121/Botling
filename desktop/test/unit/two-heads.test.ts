@@ -401,7 +401,7 @@ describe("two heads in one chat", () => {
     const before = (await chatOf(c)).messages.map((m) => [m.engine ?? null, m.text]);
     await c.kill();
     const again = core(dir);
-    const chat = await again.chat();
+    const chat = await chatOf(again);
     expect(chat.messages.map((m) => [m.engine ?? null, m.text])).toEqual(before);
     expect(chat.heads).toMatchObject({ engines: ["claude", "codex"] });
     expect((await bots(again))[0].heads).toEqual(["claude", "codex"]);
