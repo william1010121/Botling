@@ -32,7 +32,6 @@ describe("ENGINE_CAPABILITIES", () => {
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].quotaProbe)).toEqual([true, true, true]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].isolatedGit)).toEqual([false, true, false]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].asksForPlugins)).toEqual([true, true, false]);
-    expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].runtimeFromSettings)).toEqual([false, false, true]);
   });
 
   it("agrees with each WorkerAdapter.steersRunning", () => {
@@ -99,6 +98,7 @@ describe("ENGINE_CAPABILITIES members that replaced engine-name comparisons in c
 // changes which engine gets which behavior.
 describe("ENGINE_CAPABILITIES members that will replace engine-name comparisons outside core/bot", () => {
   const replaced: Record<string, { member: (e: Engine) => unknown; was: (e: Engine) => unknown }> = {
+    "runtimeFromSettings (core-process.ts model list stamp)": { member: (e) => ENGINE_CAPABILITIES[e].runtimeFromSettings, was: (e) => e === "agy" },
     "toolResultImages (head.ts, codex-head.ts)": { member: (e) => ENGINE_CAPABILITIES[e].toolResultImages, was: (e) => e === "claude" || e === "codex" },
     "artifactTool (prompt-arch/context.ts publishing)": { member: (e) => ENGINE_CAPABILITIES[e].artifactTool, was: (e) => !(e === "codex" || e === "agy") },
     "specialSkills (server/send.ts, fragments/v2.ts v2.bot-skills)": { member: (e) => ENGINE_CAPABILITIES[e].specialSkills, was: (e) => e === "claude" },
