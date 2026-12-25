@@ -82,7 +82,7 @@ export class CoreSend {
   }
 
   /** Your message through the plugins' beforeSend hooks first; one can change it or stop it (`Workspace.send`). */
-  async send(botId: string, text: string, options: { replyTo?: string; to?: "both" | "claude" | "codex" | "agy"; ids?: PresetTurnIds; keepPending?: boolean }, uploads: Array<{ path: string; name: string }> = []): Promise<ResultOf<"chat.send">> {
+  async send(botId: string, text: string, options: { replyTo?: string; to?: "both" | "claude" | "codex" | "agy"; ids?: PresetTurnIds; keepPending?: boolean; noCallIns?: boolean }, uploads: Array<{ path: string; name: string }> = []): Promise<ResultOf<"chat.send">> {
     const bot = this.host.bot(botId);
     // A message to a bot in Idle brings it back to the list (the user is talking to it again).
     const idle = this.host.settingsNow().idleBots ?? [];
@@ -108,7 +108,7 @@ export class CoreSend {
     }
   }
 
-  async sendWith(bot: Bot, text: string, options: { replyTo?: string; to?: "both" | "claude" | "codex" | "agy"; files: string[]; originals?: string[]; required?: string[]; ids?: PresetTurnIds }): Promise<ResultOf<"chat.send">> {
+  async sendWith(bot: Bot, text: string, options: { replyTo?: string; to?: "both" | "claude" | "codex" | "agy"; files: string[]; originals?: string[]; required?: string[]; ids?: PresetTurnIds; noCallIns?: boolean }): Promise<ResultOf<"chat.send">> {
     if (!text.trim() && !options.files.length) throw new ContractError("bad_request", "Nothing to send.");
     const outcome = await this.host.plugins.beforeSend(this.host.botInfo(bot), text);
     if ("stoppedBy" in outcome) {
@@ -119,7 +119,7 @@ export class CoreSend {
     }
     const words = outcome.send.slice(0, 100_000) || text;
     // Bots you named with @ are called in: they answer here too, after reading the chat (`Workspace.send`).
-    const called = this.host.conversations.calledIn(words, bot.id);
+    const called = options.noCallIns ? [] : this.host.conversations.calledIn(words, bot.id);
     const chart = isChartRequest(text) ? chartRequest(this.host.options.skills?.bundledRoot, text, words) : undefined;
     const appNote = [this.host.conversations.notes(bot, called, words), chart?.note].filter(Boolean).join("\n\n");
     // The rules plugin is asked now, off the turn: the turn below reads the set that is there, whatever the plugin does (M7-O04).

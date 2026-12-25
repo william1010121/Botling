@@ -16,7 +16,7 @@ export function excerptState(state: ChatState, lines: readonly MessageView[], st
   chart?: ChatState["excerptChart"], now = new Date()): ChatState {
   return {
     ...state, excerpt: true, excerptChart: chart, working: false, ticketMode: false, tickets: undefined, pluginData: null, decorations: [], feedback: false, badChart: false,
-    handoffs: null, rounds: null, liveRuns: [], callIns: [], answeringIn: null, waitingForWorkers: false,
+    handoffs: null, rounds: null, liveRuns: [], callIns: [], answeringIn: null, waitingForWorkers: false, waits: undefined,
     messages: state.messages.map(message => {
       const line = lines.find(candidate => candidate.id === message.id);
       return { ...message, stamp: message.role === "bot" && line ? stampOf([line], 0, now) : null, open: false, choices: null, openable: false };

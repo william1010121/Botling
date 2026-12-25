@@ -391,7 +391,8 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     }
     if (item.kind === "toolResult") {
       const task = proc.background.get(item.id), file = item.launch?.outputFile ?? backgroundOutputFile(item.output);
-      if (task && file) task.outputFile = file;
+      // Named only now: a row already saying what it waits for (a wake-up turn's command) is told again, with the file.
+      if (task && file && task.outputFile !== file) { task.outputFile = file; if (task.kind !== "agent") this.monitorChanged(proc); }
     }
     if (proc.monitorHold && (item.kind === "init" || item.kind === "delta" || item.kind === "textBlock" || item.kind === "assistantText" || item.kind === "toolUse" || item.kind === "toolResult")) proc.monitorHold.turn = true;
     const run = proc.run;

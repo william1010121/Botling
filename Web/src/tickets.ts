@@ -18,6 +18,8 @@ import { jumpTo } from "./message-body";
 import type { ChatState, PaneCardView, RunningMatterView, RunningRowView, TicketItemView } from "./types";
 
 const FOLDED = "botling.tickets.folded";
+/** With ticket mode off the pane is another thing to you: folding one says nothing of the other. */
+const WAITS_FOLDED = "botling.waits.folded";
 /** A window this narrow has no room beside the chat: the list is a strip until opened, and then ends above the input box. */
 const NARROW = "(max-width: 640px)";
 const WIDTH = "botling.tickets.width";
@@ -118,6 +120,8 @@ export class TicketPanel {
   private readonly narrow = window.matchMedia?.(NARROW);
   private foldedWide = globalThis.localStorage?.getItem(FOLDED) === "1";
   private foldedNarrow = true;
+  private waitsFoldedWide = globalThis.localStorage?.getItem(WAITS_FOLDED) === "1";
+  private waitsFoldedNarrow = true;
   private width = Number(globalThis.localStorage?.getItem(WIDTH)) || DEFAULT_WIDTH;
   private drawn = "";
   private failed = "";
@@ -132,8 +136,8 @@ export class TicketPanel {
   private asked: string | null = null;
   /** What the chat and its tickets looked like when the pinned cards were last asked for. */
   private known = "";
-  /** What is at work now, as last answered; null: it could not be read. */
-  private waits: readonly WaitRow[] | null = [];
+  /** What is at work now, as last answered; null: not answered (an app too old to say shows no pane). */
+  private waits: readonly WaitRow[] | null = null;
   private readonly waitList = new WaitList();
   private waitsKnown = "";
   /** Chats whose pane opened while ticket mode was off: it stays open until nothing is at work there. */
@@ -196,7 +200,7 @@ export class TicketPanel {
     if (state.botID !== this.state?.botID) {
       this.opened = null; this.failed = "";
       this.cards.clear(); this.shownCards.clear(); this.matters.clear();
-      this.waits = []; this.waitList.clear(); this.waitsKnown = "";
+      this.waits = null; this.waitList.clear(); this.waitsKnown = "";
     }
     this.state = state;
     this.waitList.lastYours = state.messages?.findLast(message => message.role === "user")?.id ?? "";
@@ -222,12 +226,15 @@ export class TicketPanel {
     this.draw();
   }
 
-  /** The answer to `waitRows`. */
+  /** The answer to `waitRows`; a read that failed keeps the last one. */
   setWaits(botID: string, rows: readonly WaitRow[] | null): void {
-    if (botID !== this.state?.botID) return;
+    if (botID !== this.state?.botID || rows === null) return;
     this.waits = rows;
     this.draw();
   }
+
+  /** Whether the pane can show this chat's rows now. */
+  get ready(): boolean { return !!this.waits?.length; }
 
   /** The chat's "waiting for workers" line was pressed. */
   reveal(): void {
@@ -286,21 +293,41 @@ export class TicketPanel {
     post({ type: "ticketPane", ...action });
   }
 
-  private get chosenFolded() { return this.narrow?.matches ? this.foldedNarrow : this.foldedWide; }
+  private get chosenFolded() {
+    const narrow = this.narrow?.matches;
+    if (this.state?.ticketMode === true) return narrow ? this.foldedNarrow : this.foldedWide;
+    return narrow ? this.waitsFoldedNarrow : this.waitsFoldedWide;
+  }
 
   private get folded() { return this.chosenFolded || (this.state?.ticketMode !== true && !this.live.has(this.state?.botID ?? "")); }
 
   private fold(folded: boolean): void {
     if (!folded && this.state) this.live.add(this.state.botID);
-    if (this.narrow?.matches) this.foldedNarrow = folded;
-    else {
-      this.foldedWide = folded;
-      globalThis.localStorage?.setItem(FOLDED, folded ? "1" : "0");
+    const tickets = this.state?.ticketMode === true;
+    if (this.narrow?.matches) {
+      if (tickets) this.foldedNarrow = folded;
+      else this.waitsFoldedNarrow = folded;
+    } else {
+      if (tickets) this.foldedWide = folded;
+      else this.waitsFoldedWide = folded;
+      globalThis.localStorage?.setItem(tickets ? FOLDED : WAITS_FOLDED, folded ? "1" : "0");
     }
     this.draw();
   }
 
-  /** While the pane shows registered runs, has them read and the elapsed times redrawn; nothing otherwise. */
+  /** Whether anything may be at work: something is counted, or a turn is under way (its own commands are not counted yet). */
+  private get probing(): boolean {
+    const state = this.state;
+    return !!state && !state.subagent && !state.excerpt && !!(state.waits || state.working);
+  }
+
+  private get open(): boolean { return !this.root.hidden && !this.folded; }
+
+  private askWaits(): void {
+    post({ type: "waitRows", ...(this.open ? {} : { peek: true as const }) });
+  }
+
+  /** While something may be at work, or the pane shows registered runs: has them read and the elapsed times redrawn. */
   private watch(on: boolean): void {
     if (!on) {
       clearInterval(this.timer);
@@ -308,36 +335,40 @@ export class TicketPanel {
       return;
     }
     if (this.timer !== undefined) return;
-    const ask = () => {
-      if (document.visibilityState === "hidden") return;
-      if (this.state?.ticketMode === true && (this.opened || this.state.tickets?.running?.some(matter => matter.rows.some(row => row.kind === "run")))) this.send({ do: "watch" });
-      if (this.state?.waits && !this.state.subagent) post({ type: "waitRows" });
-      this.draw();
+    const runs = () => {
+      if (document.visibilityState !== "hidden" && this.open && this.state?.ticketMode === true
+        && (this.opened || this.state.tickets?.running?.some(matter => matter.rows.some(row => row.kind === "run")))) this.send({ do: "watch" });
     };
-    this.timer = setInterval(ask, WATCH_MS);
-    // Read as soon as it shows, not one interval later.
-    setTimeout(() => { if (this.timer !== undefined) ask(); }, 0);
+    this.timer = setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      runs();
+      if (this.probing) this.askWaits();
+      this.draw();
+    }, WATCH_MS);
+    // The runs are read as soon as they show, not one interval later.
+    setTimeout(() => { if (this.timer !== undefined) runs(); }, 0);
   }
 
   private draw(): void {
     const state = this.state!;
     const tickets = state.ticketMode === true && !state.subagent;
-    const atWork = state.subagent ? undefined : state.waits;
+    const probing = this.probing;
+    if (!probing && !state.subagent) { this.live.delete(state.botID); this.waits = null; this.waitList.clear(); }
+    // The answer says what is at work and what really waits; the chat's count only says when to ask.
+    const atWork = probing && this.waits?.length ? { rows: this.waits.length, real: this.waits.filter(row => row.real).length } : undefined;
     const shown = tickets || !!atWork;
     const running = tickets ? state.tickets?.running ?? [] : [];
-    if (!atWork) {
-      if (!state.subagent) { this.live.delete(state.botID); this.waits = []; this.waitList.clear(); }
-    } else if (!tickets && atWork.real > 0 && !this.chosenFolded) this.live.add(state.botID);
+    if (atWork && !tickets && atWork.real > 0 && !this.chosenFolded) this.live.add(state.botID);
     this.root.hidden = !shown;
     document.body.classList.toggle("tickets-open", shown && !this.folded);
     // With ticket mode off the folded pane is a small chip over the corner: nothing in the chat moves.
     document.body.classList.toggle("tickets-folded", tickets && this.folded);
-    this.watch(shown && !this.folded && (!!atWork || running.length > 0 || (tickets && this.opened !== null)));
-    // A row came or went: asked again at once.
-    const counted = atWork && !this.folded ? JSON.stringify([state.botID, atWork]) : "";
+    this.watch(probing || (this.open && (running.length > 0 || (tickets && this.opened !== null))));
+    // A row came or went, a turn started or ended, or the pane opened: asked again at once.
+    const counted = probing ? JSON.stringify([state.botID, state.waits, !!state.working, this.open]) : "";
     if (counted !== this.waitsKnown) {
       this.waitsKnown = counted;
-      if (counted) post({ type: "waitRows" });
+      if (counted) this.askWaits();
     }
     if (!shown) {
       // Nothing of the last chat stays alive in the hidden pane: its cards' pages would go on running.
@@ -367,7 +398,7 @@ export class TicketPanel {
     const drawn = JSON.stringify([items, running, this.folded, this.opened, this.failed, state.botID,
       [...this.cards.values()].map(card => [card.key, card.renderId, card.messageId]),
       running.length ? Math.floor(Date.now() / 60_000) : 0,
-      tickets, atWork, this.waits, atWork ? [Math.floor(Date.now() / WATCH_MS), this.waitList.lastYours] : 0]);
+      tickets, atWork, atWork ? this.waits : null, atWork ? [Math.floor(Date.now() / WATCH_MS), this.waitList.lastYours] : 0]);
     if (drawn === this.drawn) return;
     this.drawn = drawn;
     this.root.classList.toggle("folded", this.folded);
@@ -418,7 +449,7 @@ export class TicketPanel {
   private drawWaits(): HTMLElement[] {
     const head = el("header", "ticket-head");
     head.append(el("strong", "", t("waits.title")), this.button("chevronRight", t("tickets.fold"), () => this.fold(true)));
-    arrange(this.scroll, this.waits ? this.waits.map(row => this.waitList.row(row)) : [el("div", "ticket-empty", t("waits.failed"))]);
+    arrange(this.scroll, (this.waits ?? []).map(row => this.waitList.row(row)));
     return [head, this.scroll];
   }
 
@@ -428,7 +459,7 @@ export class TicketPanel {
     const entries: Node[] = [];
     // What is at work that no matter lists (the bot's own commands, workers outside a job) follows the matters.
     const listed = new Set(running.flatMap(matter => matter.rows.filter(row => row.kind === "worker").map(row => row.id)));
-    const others = this.state!.waits ? (this.waits ?? []).filter(row => !listed.has(row.id)) : [];
+    const others = this.probing ? (this.waits ?? []).filter(row => !listed.has(row.id)) : [];
     if (running.length || others.length) {
       entries.push(el("div", "ticket-group", `${t("tickets.running")} ${running.length + others.length}`), ...running.map(matter => this.matter(matter)),
         ...others.map(row => this.waitList.row(row)));
@@ -477,7 +508,7 @@ export class TicketPanel {
       }
       if (row.kind === "next" && row.state === "waiting" && row.note) line.append(el("small", "run-after", t("tickets.after", { names: row.note })));
       if (row.state === "unreadable" && row.note) line.append(el("small", "run-after run-why", row.note));
-      const wait = row.kind === "worker" && this.state!.waits ? this.waits?.find(found => found.id === row.id) : undefined;
+      const wait = row.kind === "worker" && this.probing ? this.waits?.find(found => found.id === row.id) : undefined;
       if (wait) {
         const more = el("div", "wait-more");
         more.append(...this.waitList.details(wait));

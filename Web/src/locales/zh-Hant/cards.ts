@@ -44,7 +44,6 @@ export const cards: Record<keyof typeof en, Word> = {
   "ticketReport.bring": "帶入 Chat 追問",
   "waits.title": "進行中",
   "waits.count": "{count} 個進行中",
-  "waits.failed": "讀不到目前的進度，稍後再試。",
   "waits.on.command": "等指令跑完",
   "waits.on.monitor": "監看中（Monitor）",
   "waits.on.agent": "等子代理",

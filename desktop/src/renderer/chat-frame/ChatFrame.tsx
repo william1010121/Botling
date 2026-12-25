@@ -571,19 +571,20 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         }
         // The right pane's rows while it is open: a read, asked again every few seconds.
         case "waitRows": {
-          if (!chat) return;
+          // The floating excerpt is read only: no pane, so nothing to read or ask for.
+          if (!chat || passive) return;
           const botId = chat.botId;
-          void client.request({ type: "waits.view", botId })
+          void client.request({ type: "waits.view", botId, ...(action.peek === true ? { peek: true as const } : {}) })
             .then(result => postToChat({ botling: "waitRows", botID: botId, rows: result.waits }), () => postToChat({ botling: "waitRows", botID: botId, rows: null }));
           return;
         }
         // Its ask button: an ordinary message of yours to this chat's bot; the input box's waiting files stay there.
         case "askWaiting": {
-          if (!chat || typeof action.id !== "string" || typeof action.text !== "string" || !action.text.trim()) return;
+          if (!chat || passive || typeof action.id !== "string" || typeof action.text !== "string" || !action.text.trim()) return;
           const botId = chat.botId, key = `${botId}:${action.id.slice(0, 200)}`;
           if (asking.has(key) || !paced(`askWaiting:${key}`)) return;
           asking.add(key);
-          void client.request({ type: "chat.send", botId, text: action.text.slice(0, 2_000), ...(chat.pendingFiles?.length ? { keepFiles: true as const } : {}) }).then((result) => {
+          void client.request({ type: "chat.send", botId, text: action.text.slice(0, 2_000), noCallIns: true, ...(chat.pendingFiles?.length ? { keepFiles: true as const } : {}) }).then((result) => {
             if (result.stoppedBy) { onError(new Error(`Plugin ${result.stoppedBy} stopped the message.`)); return; }
             onSent();
           }).catch(onError).finally(() => asking.delete(key));

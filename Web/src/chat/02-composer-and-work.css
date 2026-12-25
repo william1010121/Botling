@@ -39,6 +39,7 @@ button.primary:disabled { opacity: 0.4; cursor: default; }
 
 /* Typing bubble */
 .worker-waiting { padding: 6px 16px 6px 52px; color: var(--muted); font-size: 13px; }
+.worker-waiting-open svg { width: 14px; height: 14px; margin-left: 2px; vertical-align: -2px; }
 .worker-waiting-open { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .worker-waiting-open:hover, .worker-waiting-open:focus-visible { color: var(--link); text-decoration: underline; }
 .call-in-status { padding: 4px 16px 4px 52px; color: var(--muted); font-size: 13px; }

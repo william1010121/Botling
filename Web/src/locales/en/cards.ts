@@ -44,7 +44,6 @@ export const cards = {
   "ticketReport.bring": "Bring into chat",
   "waits.title": "At work now",
   "waits.count": "{count} at work",
-  "waits.failed": "Could not read what is at work. Trying again.",
   "waits.on.command": "Waiting for a command",
   "waits.on.monitor": "Watching (Monitor)",
   "waits.on.agent": "Waiting for a sub-agent",

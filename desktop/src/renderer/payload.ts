@@ -403,7 +403,8 @@ function waiting(bot: BotView, messages: readonly MessageView[]): { waits?: { ro
   const commands = messages.flatMap((message) => message.backgroundTasks ?? []).filter((task) =>
     task.status === "running" && (task.kind === "command" || task.kind === "monitor") && !(task.owner && listed.has(task.owner.id))).length;
   const rows = workers.length + commands;
-  return rows ? { waits: { rows, real: commands + workers.filter((row) => row.status !== "running" || row.waitingOn).length } } : {};
+  return rows ? { waits: { rows, real: commands + workers.filter((row) => row.status !== "running"
+    || (row.waitingOn && row.waitingOn.kind !== "apiRetry" && row.waitingOn.kind !== "process")).length } } : {};
 }
 
 function clock(iso: string | null): string | null {

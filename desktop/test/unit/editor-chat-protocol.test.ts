@@ -156,6 +156,11 @@ it("limits the pinned cards the editor takes", () => {
   fixture("down").check({ botling: "ticketCards", botID: botId, cards: [{ ...card, key: "k".repeat(201) }] }, false);
 });
 
+it("limits the rows of what is at work the editor takes", () => {
+  const row = { id: "w", kind: "worker", name: "W", real: true, on: { type: "command", text: "t" }, startedAt: 1 };
+  fixture("down").check({ botling: "waitRows", botID: botId, rows: Array.from({ length: 61 }, () => row) }, false);
+});
+
 it("rejects the removed Workflow commands and the legacy editor workflow packets", () => {
   for (const command of [
     { type: "workflow.start", botId, goal: "Review", requestId: request },

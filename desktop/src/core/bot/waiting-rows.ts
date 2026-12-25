@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import type { WaitRow } from "../../contract/waits";
+import { isWorkerType } from "../agent/workers";
 import type { Bot } from "../bot";
 import type { BackgroundTask } from "../background-tasks";
 import { cleanLine, tailLines } from "../live-sources/progress";
@@ -59,7 +60,19 @@ export class BotWaits {
 
   constructor(private readonly bot: WaitsHost, private readonly now: () => number = Date.now) {}
 
-  async rows(): Promise<WaitRow[]> {
+  /** The background work the bot has on record: its replies', and its turn under way's (kept there until it ends), each once. */
+  private tasks(): BackgroundTask[] {
+    const all = [...this.bot.members.flatMap(member => member.turn?.tasks ?? []),
+      ...this.bot.records.flatMap(message => Array.isArray(message.backgroundTasks) ? message.backgroundTasks as (BackgroundTask | null)[] : [])];
+    const byId = new Map<string, BackgroundTask>();
+    for (const task of all) if (task?.status === "running" && !byId.has(task.id)) byId.set(task.id, task);
+    return [...byId.values()];
+  }
+
+  /** `peek`: the rows alone, no output file read (the pane is not open). */
+  async rows(peek = false): Promise<WaitRow[]> {
+    const tasks = this.tasks();
+    const agents = new Set(tasks.filter(task => task.kind === "agent" && !task.owner).map(task => task.id));
     const found: { row: WaitRow; file?: string }[] = [];
     const workers = new Set<string>();
     for (const worker of this.bot.subagentRowBook.subagentRows()) {
@@ -75,28 +88,31 @@ export class BotWaits {
       } else if (on) {
         // A satellite's worker reports a path on its own machine: never read here.
         const file = record && !member!.subagents.satelliteOf?.(worker.id) ? member!.subagents.waitOutputOf(record) : undefined;
-        found.push({ row: { ...base, startedAt: on.since, real: true,
+        // A retry and an earlier process ending are only listed: they do not open the pane by themselves.
+        found.push({ row: { ...base, startedAt: on.since, real: on.kind !== "apiRetry" && on.kind !== "process",
           on: { type: on.kind === "monitorRunning" ? "monitor" : on.kind, text: cleanLine(on.title) } }, ...(file ? { file } : {}) });
       } else {
         const step = record?.steps.findLast(one => !!one.title.trim());
-        found.push({ row: { ...base, real: false, on: { type: "working", text: step ? cleanLine(step.title) : "" } } });
+        // A sub-agent the bot itself put in the background is something it waits for; a worker of its own is just at work.
+        const awaited = agents.has(worker.id) && !isWorkerType(record?.type);
+        found.push({ row: { ...base, real: awaited, on: { type: awaited ? "agent" : "working", text: step ? cleanLine(step.title) : "" } } });
       }
     }
-    for (const message of this.bot.records) {
-      const tasks = Array.isArray(message.backgroundTasks) ? message.backgroundTasks as (BackgroundTask | null)[] : [];
-      for (const task of tasks) {
-        if (task?.status !== "running" || (task.kind !== "command" && task.kind !== "monitor")) continue;
-        // A listed worker's own command is that worker's row.
-        if (task.owner && workers.has(task.owner.id)) continue;
-        const name = cleanLine(task.title || task.detail || "", 200);
-        found.push({ row: { id: `task:${message.id}:${task.id}`, kind: "command", name, real: true,
-          on: { type: task.kind, text: cleanLine(task.detail || task.title || "") }, startedAt: Math.round(fromSwiftDate(task.startedAt)) },
-          ...(task.outputFile ? { file: task.outputFile } : {}) });
-      }
+    for (const task of tasks) {
+      if (task.kind !== "command" && task.kind !== "monitor") continue;
+      // A listed worker's own command is that worker's row.
+      if (task.owner && workers.has(task.owner.id)) continue;
+      // A Monitor's chip names its owner session for diagnosis (bot/tasks.ts): a row says the description alone.
+      const title = (task.title ?? "").replace(/^Coordinator monitor: /, ""), detail = (task.detail ?? "").replace(/^Owner session: \S*\n?/, "");
+      const monitor = task.kind === "monitor";
+      found.push({ row: { id: `task:${task.id}`, kind: "command", name: cleanLine(title || detail, 200), real: true,
+        on: { type: task.kind, text: monitor ? "" : cleanLine(detail || title) }, startedAt: Math.round(fromSwiftDate(task.startedAt)) },
+        ...(task.outputFile ? { file: task.outputFile } : {}) });
     }
     // What really waits comes first.
     found.sort((a, b) => Number(b.row.real) - Number(a.row.real));
     const shown = found.slice(0, ROW_LIMIT);
+    if (peek) return shown.map(({ row }) => row);
     await Promise.all(shown.map(async ({ row, file }) => { if (file) await this.output(row, file); }));
     const kept = new Set(shown.map(({ row, file }) => `${row.id}\n${file}`));
     for (const key of this.seen.keys()) if (!kept.has(key)) this.seen.delete(key);
@@ -112,14 +128,15 @@ export class BotWaits {
     let changed: number | undefined = tail.modified;
     if (tail.rewritten) {
       const key = `${row.id}\n${path}`, before = this.seen.get(key);
-      const seen: Seen = !before ? { mark: tail.mark, at: tail.line ? now : row.startedAt, exact: !tail.line }
+      const seen: Seen = !before ? { mark: tail.mark, at: now, exact: false }
         : before.mark === tail.mark ? before : { mark: tail.mark, at: now, exact: true };
       this.seen.set(key, seen);
       changed = seen.exact || now - seen.at >= SHOW_AFTER_MS ? seen.at : undefined;
     }
     if (changed === undefined) return;
     row.changedAt = Math.round(changed);
-    if (now - changed >= STALL_MS) row.stalled = true;
+    // Only a time the file or its engine gave can say it is stuck; one watched from here says how long was seen, no more.
+    if (!tail.rewritten && now - changed >= STALL_MS) row.stalled = true;
   }
 }
 

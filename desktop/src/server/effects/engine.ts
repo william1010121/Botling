@@ -18,6 +18,8 @@ export interface TurnStart {
     uploads?: UploadRef[];
     /** Sent by the phone: the files waiting in the desktop's input box stay there. */
     fromPhone?: boolean;
+    /** Quoted words from a button: no "@name" in them calls a bot in. */
+    noCallIns?: boolean;
   };
   /** A turn kept aside earlier (an answer's message, a routine's run): the head's message as it was made. */
   words?: string;

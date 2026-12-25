@@ -1,6 +1,7 @@
 // The right pane's rows (core/bot/waiting-rows.ts): what waits and what is just at work, the newest line of the output the
 // engine reported, how fresh it is, and what the chat state counts for the pane (renderer/payload.ts).
-import { mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { closeSync, constants, mkdtempSync, openSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -24,12 +25,12 @@ const file = (name: string, text: string, modified = NOW) => {
 };
 
 interface Row { id: string; title: string; status: string; startedAt: number; waitingOn?: object; wait?: object; subBot?: string }
-function host(rows: Row[], options: { files?: Record<string, string>; steps?: Record<string, string>; satellite?: string; records?: object[] } = {}) {
-  const records = new Map(rows.map(row => [row.id, { id: row.id, status: row.status, steps: options.steps?.[row.id] ? [{ title: options.steps[row.id] }] : [] }]));
+function host(rows: Row[], options: { files?: Record<string, string>; steps?: Record<string, string>; satellite?: string; records?: object[]; turn?: object[]; types?: Record<string, string> } = {}) {
+  const records = new Map(rows.map(row => [row.id, { id: row.id, status: row.status, type: options.types?.[row.id], steps: options.steps?.[row.id] ? [{ title: options.steps[row.id] }] : [] }]));
   return {
     records: options.records ?? [],
     subagentRowBook: { subagentRows: () => rows },
-    members: [{ subagents: { get: (id: string) => records.get(id), waitOutputOf: (record: { id: string }) => options.files?.[record.id],
+    members: [{ ...(options.turn ? { turn: { tasks: options.turn } } : {}), subagents: { get: (id: string) => records.get(id), waitOutputOf: (record: { id: string }) => options.files?.[record.id],
       satelliteOf: (id: string) => id === options.satellite ? { name: "box" } : undefined } }],
   } as unknown as WaitsHost;
 }
@@ -73,7 +74,7 @@ it("lists the bot's own running commands and Monitors, not those a listed worker
     { ...task, id: "t4", owner: { id: "w", label: "w" } }, { ...task, id: "t5", kind: "monitor", title: "watch" },
   ] }];
   const found = await new BotWaits(host([{ id: "w", title: "W", status: "running", startedAt: NOW }], { records }), () => NOW).rows();
-  expect(found.map(row => row.id)).toEqual(["task:reply:t1", "task:reply:t5", "w"]);
+  expect(found.map(row => row.id)).toEqual(["task:t1", "task:t5", "w"]);
   expect(found[0]).toMatchObject({ kind: "command", name: "Run the sweep", real: true, startedAt: NOW - 5_000, line: "75%", on: { type: "command", text: "python sweep.py" } });
   expect(found[1]!.output).toBeUndefined();
 });
@@ -97,7 +98,9 @@ it("takes an Antigravity status file's change from its output, not from the head
   now += STALL_MS;
   status(1_800, "step 1\n");
   [row] = await waits.rows();
-  expect(row).toMatchObject({ changedAt: NOW, stalled: true });
+  // Watched from here, not told by the engine: how long was seen, and never "stuck".
+  expect(row).toMatchObject({ changedAt: NOW });
+  expect(row!.stalled).toBeUndefined();
   status(1_801, "step 1\nstep 2\n");
   [row] = await waits.rows();
   expect(row).toMatchObject({ changedAt: now, line: "step 2" });
@@ -123,4 +126,52 @@ it("counts for the pane what is at work and, of that, what waits", () => {
   expect(chatState({ ...bot, subagentRows: [row({ status: "completed" })] } as BotView, chat).state.waits).toBeUndefined();
   const messages = [{ id: "r", role: "bot" as const, text: "", time: new Date(0).toISOString(), backgroundTasks: [{ id: "t", kind: "command" as const, title: "c", status: "running" as const, started: 0, ended: null, detail: null, fires: null, schedule: null, recurring: null, summary: null }] }];
   expect(chatState({ ...bot, subagentRows: [] }, { ...chat, messages }).state.waits).toEqual({ rows: 1, real: 1 });
+});
+
+const command = (id: string, more: object = {}) => ({ id, kind: "command", title: "Run the sweep", detail: "python sweep.py", status: "running", startedAt: toSwiftDate(NOW - 5_000), ...more });
+
+it("lists the bot's own command while its turn is still going, once, also after the reply keeps it", async () => {
+  const during = await new BotWaits(host([], { turn: [command("t1")] }), () => NOW).rows();
+  expect(during.map(row => row.id)).toEqual(["task:t1"]);
+  const after = await new BotWaits(host([], { turn: [command("t1")], records: [{ id: "reply", backgroundTasks: [command("t1")] }] }), () => NOW).rows();
+  expect(after.map(row => row.id)).toEqual(["task:t1"]);
+});
+
+it("says a Monitor of the bot's own by its description alone", async () => {
+  const owner = "0f0f0f0f-0000-4000-8000-000000000001";
+  const [row] = await new BotWaits(host([], { turn: [command("m", { kind: "monitor", title: "Coordinator monitor: Watch the deploy", detail: `Owner session: ${owner}\ntail -f deploy.log` })] }), () => NOW).rows();
+  expect(row).toMatchObject({ name: "Watch the deploy", on: { type: "monitor", text: "" } });
+  expect(JSON.stringify(row)).not.toMatch(/Owner session|Coordinator monitor|0f0f0f0f/);
+});
+
+it("counts the bot's own background sub-agent as waited for, not a worker of its own, a retry or an ending process", async () => {
+  const running = (id: string, more: object = {}): Row => ({ id, title: id, status: "running", startedAt: NOW, ...more });
+  const rows = [running("sub"), running("worker"), running("retry", { waitingOn: { kind: "apiRetry", title: "", since: NOW, queued: 0 } }),
+    running("end", { waitingOn: { kind: "process", title: "", since: NOW, queued: 0 } })];
+  const agent = (id: string) => command(id, { kind: "agent" });
+  const found = await new BotWaits(host(rows, { turn: [agent("sub"), agent("worker")], types: { sub: "general-purpose", worker: "claude-worker" } }), () => NOW).rows();
+  expect(found.map(row => [row.id, row.real, row.on.type])).toEqual([["sub", true, "agent"], ["worker", false, "working"], ["retry", false, "apiRetry"], ["end", false, "process"]]);
+});
+
+it("reads no output when only the rows are asked for", async () => {
+  const output = file("a.output", "line\n");
+  const [row] = await new BotWaits(host([waiting("a")], { files: { a: output } }), () => NOW).rows(true);
+  expect(row).not.toHaveProperty("line");
+  expect(row).not.toHaveProperty("output");
+});
+
+it("takes only the end of a file: words before the last 8 KiB are not read", async () => {
+  const [row] = await new BotWaits(host([waiting("a")], { files: { a: file("long", `early words\n${"\n".repeat(20_000)}`) } }), () => NOW).rows();
+  expect(row).toMatchObject({ output: true });
+  expect(row).not.toHaveProperty("line");
+});
+
+it("does not wait on a FIFO reported as an output file", async () => {
+  const fifo = join(dir, "fifo");
+  execFileSync("mkfifo", [fifo]);
+  const read = new BotWaits(host([waiting("a")], { files: { a: fifo } }), () => NOW).rows();
+  const done = await Promise.race([read.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 1_000))]);
+  // Lets a blocked open go, so a failure here ends the test run too.
+  if (!done) closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
+  expect(done).toBe(true);
 });

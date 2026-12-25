@@ -171,7 +171,7 @@ export class CoreCommands {
       case "chat.send":
         // Uploads are botlingd's (its intent resolves them): refused here rather than sent without their pictures.
         if (cmd.uploads?.length) throw new ContractError("bad_request", "Uploads need botlingd; nothing was sent.");
-        return this.host.send(cmd.botId, cmd.text, { replyTo: cmd.replyTo, to: cmd.to, ...(cmd.keepFiles ? { keepPending: true } : {}) });
+        return this.host.send(cmd.botId, cmd.text, { replyTo: cmd.replyTo, to: cmd.to, ...(cmd.keepFiles ? { keepPending: true } : {}), ...(cmd.noCallIns ? { noCallIns: true } : {}) });
       case "plugins.list": return this.host.plugins.view();
       case "plugins.enable": return this.host.plugins.setEnabled(cmd.name, cmd.enabled);
       case "plugins.store": return cmd.refresh ? await this.host.pluginStore.refresh() : this.host.pluginStore.view();
@@ -347,7 +347,7 @@ export class CoreCommands {
         return { path: draft ? htmlDraftDataPath(draft, cmd.name) : htmlDataPath(bot.store.directory, cmd.messageId, cmd.renderId, cmd.name) };
       }
       case "task.output": return this.host.bot(cmd.botId).taskOutput(cmd.messageId, cmd.taskId);
-      case "waits.view": return { waits: await waitsOf(this.host.bot(cmd.botId)).rows() };
+      case "waits.view": return { waits: await waitsOf(this.host.bot(cmd.botId)).rows(cmd.peek === true) };
       case "subagent.view": return this.host.agentView(cmd.botId, cmd.subagentId);
       case "worker.cwd": {
         this.host.checkBot(cmd.botId);

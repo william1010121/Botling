@@ -24,7 +24,7 @@ const bot: BotView = { id: "project", name: "Project", role: "manager", avatar: 
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.replaceChildren(); });
 
-it("sends the question as an ordinary message, once while it is on its way, leaving the input box's files", async () => {
+async function frameOf(passive: boolean) {
   const store = new WorkspaceStore(async (): Promise<ResultOf<"chat.snapshot">> => ({
     epoch: "test", seq: 0, bots: [bot], imported: null, components: {},
     plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
@@ -32,7 +32,7 @@ it("sends the question as an ordinary message, once while it is on its way, leav
   }));
   await store.select(bot.id);
   let respond: (message: unknown) => void = () => {};
-  const sent: unknown[] = [], answers: (() => void)[] = [];
+  const sent: unknown[] = [], reads: unknown[] = [], answers: (() => void)[] = [];
   const client = new Client({ protocol: PROTOCOL_VERSION, subscribe(fn) { respond = fn; return () => {}; },
     post(envelope) {
       const { id, cmd } = RequestEnvelope.parse(envelope);
@@ -41,6 +41,7 @@ it("sends the question as an ordinary message, once while it is on its way, leav
         answers.push(() => respond({ v: PROTOCOL_VERSION, id, ok: true, result: { messageId: "m", turnId: "t" } }));
         return;
       }
+      if (cmd.type === "waits.view") reads.push(cmd);
       queueMicrotask(() => respond({ v: PROTOCOL_VERSION, id, ok: true, result: { specs: [] } }));
     },
   });
@@ -48,17 +49,32 @@ it("sends the question as an ordinary message, once while it is on its way, leav
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(createElement(ChatFrame, { client, store, onError: vi.fn(), onSent() {}, onAsk() {} })));
+  await act(async () => root.render(createElement(ChatFrame, { client, store, passive, onError: vi.fn(), onSent() {}, onAsk() {} })));
   const frame = host.querySelector("iframe")!.contentWindow!;
   vi.spyOn(frame, "postMessage").mockImplementation(() => {});
-  const ask = () => act(async () => {
-    window.dispatchEvent(new MessageEvent("message", { source: frame, origin: CHAT_ORIGIN, data: { botling: "action", action: { type: "askWaiting", id: "w1", text: "What is it doing?" } } as unknown as FrameMessage }));
+  const say = (action: object) => act(async () => {
+    window.dispatchEvent(new MessageEvent("message", { source: frame, origin: CHAT_ORIGIN, data: { botling: "action", action } as unknown as FrameMessage }));
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
   });
+  const done = () => act(async () => root.unmount());
+  return { say, sent, reads, answers, done };
+}
+
+it("sends the question as an ordinary message, once while it is on its way, calling no one in and leaving the input box's files", async () => {
+  const { say, sent, answers, done } = await frameOf(false);
+  const ask = () => say({ type: "askWaiting", id: "w1", text: "What is it doing?" });
   await ask(); await ask();
-  expect(sent).toEqual([{ type: "chat.send", botId: bot.id, text: "What is it doing?", keepFiles: true }]);
+  expect(sent).toEqual([{ type: "chat.send", botId: bot.id, text: "What is it doing?", noCallIns: true, keepFiles: true }]);
   await act(async () => { answers[0]!(); for (let i = 0; i < 5; i += 1) await Promise.resolve(); });
   await ask();
   expect(sent).toHaveLength(2);
-  await act(async () => root.unmount());
+  await done();
+});
+
+it("takes neither a read nor a question from the read-only excerpt", async () => {
+  const { say, sent, reads, done } = await frameOf(true);
+  await say({ type: "waitRows" });
+  await say({ type: "askWaiting", id: "w1", text: "What is it doing?" });
+  expect([sent, reads]).toEqual([[], []]);
+  await done();
 });

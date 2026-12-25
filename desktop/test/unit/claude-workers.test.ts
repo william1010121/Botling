@@ -1015,6 +1015,9 @@ describe("a background command the worker started holds its report back (no repo
     h.result(head, "Rerunning it.");
     await wait(20);
     expect(h.reports).toEqual([]);
+    h.say(head, { kind: "toolResult", id: "bg2", output: "Command running in background with ID: b2. Output is being written to: /tmp/tasks/b2.output", failed: false, parent: null, launch: null });
+    // The file is named after the row was told: it is told again, with it.
+    expect(waits(h).at(-1)).toMatchObject({ id: task_id, on: { title: "rerun", outputFile: "/tmp/tasks/b2.output" } });
     h.say(head, { kind: "subagentEnded", id: "bg2", status: "completed", summary: null });
     h.say(head, { kind: "init", sessionId: "00000000-0000-4000-8000-000000000002" });
     h.result(head, "The rerun passed.");
