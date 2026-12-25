@@ -669,7 +669,7 @@ export class HeadEvents {
       }
     } else if (exit.expected && this.restarting === head) {
       // Ended to start again before a message: the same session goes on (`--resume`).
-      this.host.restartEnded();
+      this.host.restarts.ended();
     } else if (!slept && ((this.restartRecovery && !(exit.expected && this.engine === "claude")) || (exit.expected && this.engine === "agy"))) {
       // Kept for the next wake: agy after a cancel or a quit (it resumes by its actual conversation ID; past the warm window the next
       // wake starts afresh: `cacheCold`), and any engine but Claude during a restart's recovery. A sleep that ends the session

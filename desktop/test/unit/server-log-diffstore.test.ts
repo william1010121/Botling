@@ -168,6 +168,23 @@ describe("snapshot entries stored as diffs", () => {
     expect(readAll(store.db, A).unreadable).toBeUndefined();
     expect(verifyStream(store.db, A)).toMatchObject({ ok: true });
   });
+  it("a cold cache counts the diffs it reads back: a full chain gets a new baseline, not one diff more", async () => {
+    const store = await setup(A);
+    const huge = "z".repeat(40_000); // so big that the count limit, not the diffs' size, ends the chain
+    const redraw = (i: number) => ({ kind: "message.updated", body: { botId: "alpha", message: { id: "m1", role: "bot", text: huge, time: TIME, chosen: i % 7 } } });
+    await store.submit((db) => { for (let i = 0; i <= MAX_DIFFS_PER_BASE; i++) appendEntries(db, A, [redraw(i)]); });
+    expect(raw(store.db, A).filter((r) => r.base !== null)).toHaveLength(MAX_DIFFS_PER_BASE);
+    const db2 = openDb(store.db.path); // no cache: the object's state is read back from its rows
+    db2.exec("PRAGMA busy_timeout = 5000");
+    try {
+      db2.exec("BEGIN IMMEDIATE");
+      appendEntries(db2, A, [redraw(MAX_DIFFS_PER_BASE + 1)]);
+      db2.exec("COMMIT");
+    } finally { db2.close(); }
+    expect(raw(store.db, A).at(-1)!.base).toBeNull();
+    expect(verifyStream(store.db, A)).toMatchObject({ ok: true });
+  });
+
   it("incremental reads use the reader cache without disturbing the writer cache on the same db, and skipSame skips identical redraws", async () => {
     const store = await setup(A);
     const sent: Entry[] = [];

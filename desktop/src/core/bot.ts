@@ -58,7 +58,7 @@ import { Conductor, readHeads, resolvePrimary, type AnswerTarget, type Conductor
 import type { CommandState, StreamItem } from "./agent/stream";
 import { archiveAll, type SeenReactions } from "./briefing";
 import type { BotPrompts } from "./prompts";
-import { SubagentBook, readSubagent, type SubagentRecord } from "./subagents";
+import type { SubagentBook, SubagentRecord } from "./subagents";
 import type { ComponentKnowledge } from "./components/library";
 import type { QuestionPick } from "./questions";
 import type { WorkerLedgerRecord, WorkerNote } from "./worker-core";
@@ -78,9 +78,10 @@ import { BotProgress } from "./bot/progress";
 import { BotTasks } from "./bot/tasks";
 import { BotGuests } from "./bot/guests";
 import { BotSettings } from "./bot/settings";
-import { SatelliteBadges } from "./bot/satellite-badges";
-import { NO_LONGER_NEEDED, readStoredSpec, type SessionStart, type BotOptions, type PresetTurnIds, type Origin, type AgentHead, type Turn, type GuestAnswer, type Approval, type Denial, type StoredSpec } from "./bot/types";
-import { sleep, preview, streamingText, isRule, allowRule, permissionText, stepView, subagentView, messageView } from "./bot/view-functions";
+import { openSubagentBook } from "./bot/subagent-book";
+import { shutdownBot } from "./bot/shutdown";
+import { readStoredSpec, type SessionStart, type BotOptions, type PresetTurnIds, type Origin, type AgentHead, type Turn, type GuestAnswer, type Approval, type Denial, type StoredSpec } from "./bot/types";
+import { preview, streamingText, isRule, allowRule, permissionText, stepView, subagentView, messageView } from "./bot/view-functions";
 import { BotRecords } from "./bot/records";
 import { BotSubagentRows } from "./bot/subagent-rows";
 import { BotGroup } from "./bot/group";
@@ -204,10 +205,6 @@ export class Bot {
   private set alwaysAllowed(value: string[]) { this.questions.alwaysAllowed = value; }
   get denialAsks(): Map<string, Denial> { return this.questions.denialAsks; }
   private set denialAsks(value: Map<string, Denial>) { this.questions.denialAsks = value; }
-  private get sessionRules(): string[] { return this.questions.sessionRules; }
-  private set sessionRules(value: string[]) { this.questions.sessionRules = value; }
-  private get rulesGivenAfter(): Map<string, string | null> { return this.questions.rulesGivenAfter; }
-  private set rulesGivenAfter(value: Map<string, string | null>) { this.questions.rulesGivenAfter = value; }
   get scheduleCalls() { return this.tasks.scheduleCalls; }
   /** Owned by BotQuestions (M7-S44); an accessor each, so a test that assigns or reads one on a Bot still works. */
   get toolCalls(): Map<string, { tool: string; detail: string; parent: string | null }> { return this.questions.toolCalls; }
@@ -311,20 +308,7 @@ export class Bot {
     this.alwaysAllowed = (primary ?? this).store.loadAlwaysAllowed();
     if (!primary) this.questions.loadHeadAllowed();
     this.recordsBook.unread = primary ? 0 : this.store.loadUnread();
-    // Kept from trimming: the ones another bot owns now (their rows and steps are its to show).
-    this.subagents = new SubagentBook(this.recordsBook.readList("subagents.json", readSubagent), () => new Set(this.options.agents?.retained(this.engine) ?? []));
-    this.subagents.sink = (id, line) => { if (!this.readOnly) this.store.stageSubagentLine(id, line); };
-    // Its app-managed workers' rows are the worker ledger's projection (`projectWorker`), never their end notices.
-    this.subagents.workerProjection = true;
-    this.subagents.loadSteps = (id) => this.store.readSubagentSteps(id).steps.slice(-500);
-    // R16: a worker on a satellite shows where it runs (its row, receipt and view), read from its ledger record now, and
-    // is drawn again when its satellite's state changes (the satellite adapter tells `satelliteChanged`).
-    const badges = new SatelliteBadges({
-      workerViews: () => this.workers.workerViews, source: () => this.options.satelliteWorkers, subagent: (id) => this.subagents.get(id),
-      redraw: (subagent) => this.subagentChanged(subagent, true, true), rowsChanged: () => this.subagentRowBook.rowsChanged(),
-    });
-    this.subagents.satelliteOf = (id) => badges.of(id);
-    this.subagents.satelliteChanged = (satelliteId) => badges.changed(satelliteId);
+    this.subagents = openSubagentBook(this);
     lap("settings, unread, subagent list");
     if (!primary) {
       this.recordsBook.specList = this.recordsBook.readList("specs.json", readStoredSpec);
@@ -444,8 +428,6 @@ export class Bot {
   settleAppQuestion(id: string, outcome: { chosen?: number; answer?: string }): void { return this.guests.settleAppQuestion(id, outcome); }
   openCopies(botId?: string): ChatRecord[] { return this.guests.openCopies(botId); }
   settleSubagent(id: string, settled: boolean): ResultOf<"subagent.settle"> { return this.guests.settleSubagent(id, settled); }
-
-  agentFacts(nativeId: string) { return this.workers.agentFacts(nativeId); }
 
   get headEngines(): Engine[] { return this.workers.headEngines; }
   /** The main head the user chose (`resolvePrimary`: answerWith > the app's default > the first engine), not merely the engine it was created with. */
@@ -585,8 +567,6 @@ export class Bot {
 
   route(turn: Turn): Turn { return this.turns.route(turn); }
 
-  private routeTurn(turn: Turn): Turn { return this.turns.routeTurn(turn); }
-
   insertDelivered(head: AgentHead, id: string) { this.turns.insertDelivered(head, id); }
 
   commandEnded(head: AgentHead, id: string, state: CommandState) { this.turns.commandEnded(head, id, state); }
@@ -615,12 +595,8 @@ export class Bot {
 
   reloadPlugins() { this.restarts.reloadPlugins(); }
 
-  /** The restart flags change only through these (M7-S58); BotRestart owns them. */
+  /** The restart flags change only through BotRestart (M7-S58), which owns them: `restarts.ended`, `release`, … */
   consumeRestart(old: AgentHead) { return this.restarts.consumed(old); }
-  restartEnded() { this.restarts.ended(); }
-  dropPluginsOnlyRestart() { this.restarts.dropPluginsOnly(); }
-  releaseRestart() { this.restarts.release(); }
-  restartSwitchedInPlace(): string { return this.restarts.switchedInPlace(); }
 
   async deliver(turn: Turn, given?: AgentHead) { return this.delivery.deliver(turn, given); }
   attachmentPath(url: string, line?: string): string | null { return this.delivery.attachmentPath(url, line); }
@@ -779,40 +755,5 @@ export class Bot {
   adoptSwap(entries: SwapEntry[]) { this.restarts.adoptSwap(entries); }
 
   /** Ends the turn and the head (with its tree) and writes everything out; for quitting. An idle awake bot tidies first (1.x). */
-  async shutdown({ tidy = true }: { tidy?: boolean } = {}) {
-    // 1.x waits for each awake bot's tidy at quit with no time limit (`putEveryoneToSleep`); the app sets a cap
-    // (`quitTidyMs`, core-process.ts) so an install or restart is not held by a slow tidy. A Bot made without one waits.
-    const tidyMs = tidy ? this.options.quitTidyMs ?? Number.POSITIVE_INFINITY : 0;
-    if (this.claimHold) { clearTimeout(this.claimHold.timer); this.claimHold.turn.resolve("stopped"); this.group.dropClaim(); }
-    const partner = Promise.allSettled(this.peers.map(peer => peer.shutdown({ tidy }))).then(results => results.find((r): r is PromiseRejectedResult => r.status === "rejected")?.reason);
-    this.clearIdle();
-    this.clearApiRetry();
-    this.shuttingDown = true;
-    ticketsOf(this).running.dispose();
-    // Messages still waiting never reached claude.
-    for (const waiting of this.turns.dequeueAll()) { waiting.open = false; waiting.resolve("stopped"); }
-    this.restarts.abandonSettingsHold();
-    if (this.deferred) { this.deferred.open = false; this.deferred.resolve("stopped"); this.turns.takeBack(); }
-    // A running turn's tree is ended at once (what it said so far stays); such a head does not tidy.
-    const working = this.shownTurn;
-    if (working) await this.stop(working.id, { quitting: true }).catch(() => {});
-    for (const id of [...this.approvals.keys()]) this.settle(id, NO_LONGER_NEEDED, false);
-    if (!working && this.head?.running && !this.turn && !this.tidying && tidyMs > 0) await this.sleep({ tidyMs });
-    if (this.head?.running) {
-      const last = this.head;
-      // A polite end first (claude writes its session); then the tree.
-      last.finish();
-      const ended = await Promise.race([last.exited.then(() => true), sleep(1_000).then(() => false)]);
-      if (!ended) await last.terminate(1_000);
-    }
-    // Its Claude workers end with the app: one at work is interrupted, to be resumed later (claude-workers.ts).
-    await this.claudeWorkerHost?.close().catch((error) => this.log(`claude workers: close failed: ${(error as Error).message}`));
-    const partnerError = await partner;
-    let historyError: unknown;
-    try { this.flushSubagents(); if (!this.readOnly) this.store.flushSubagents(); }
-    catch (error) { historyError = error; this.log(`subagents save failed during shutdown: ${String(error)}`); }
-    this.persist();
-    if (historyError) throw historyError;
-    if (partnerError) throw partnerError;
-  }
+  shutdown(options: { tidy?: boolean } = {}): Promise<void> { return shutdownBot(this, options); }
 }

@@ -219,7 +219,8 @@ export class BotGroup {
   }
 
   /** Your line as `send` makes it (who it goes to with two heads, the line it answers); `to`: the head asked for. */
-  userRecord(id: string, words: string, date: number, { replyTo, to, via }: { replyTo?: string; to?: AnswerTarget; via?: string }): { record: ChatRecord; target: Engine; quoted: ChatRecord | undefined } {
+  userRecord(id: string, words: string, date: number, { replyTo, to, via }: { replyTo?: string; to?: AnswerTarget; via?: string }):
+    { record: ChatRecord; target: Engine; quoted: ChatRecord | undefined } {
     const heads = this.headsSettings;
     const target = fitted(heads, to ?? resolvePrimary(heads, this.appPrimary()), this.appPrimary());
     const record: ChatRecord = { id, role: "user", text: words, date };

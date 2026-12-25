@@ -16,7 +16,8 @@ export function hashEntryJson(
   hlcJson: string,
   slotJson: string | null,
 ): string {
-  const input = `${prevHash}\n{"body":${bodyJson},"hlc":${hlcJson},"kind":${JSON.stringify(header.kind)},"logId":${JSON.stringify(header.logId)},"seq":${header.seq}${slotJson ? `,"slot":${slotJson}` : ""},"stream":${JSON.stringify(header.stream)}}`;
+  const input = `${prevHash}\n{"body":${bodyJson},"hlc":${hlcJson},"kind":${JSON.stringify(header.kind)},"logId":${
+    JSON.stringify(header.logId)},"seq":${header.seq}${slotJson ? `,"slot":${slotJson}` : ""},"stream":${JSON.stringify(header.stream)}}`;
   return createHash("sha256").update(input, "utf8").digest("hex");
 }
 

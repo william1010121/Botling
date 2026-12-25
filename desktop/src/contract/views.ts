@@ -477,7 +477,8 @@ export const SubagentRowView = z.strictObject({
    * handed it off (id `t:<turn>`, titled by the user's message). The left column merges a bot's workers of one job.
    */
   group: z.strictObject({ id: z.string().max(300), title: z.string().max(200) }).optional(),
-  /** Its bot handed it off on a model or effort other than its default for that engine, or on another engine than the user's default worker (`engine` on both): what it ran with, and the default (the row's icon). */
+  /** Its bot handed it off on a model or effort other than its default for that engine, or on another engine than the user's default worker
+   * (`engine` on both): what it ran with, and the default (the row's icon). */
   pick: z.strictObject({
     ...WorkerChoiceView.shape, engine: Engine.optional(), default: z.strictObject({ ...WorkerChoiceView.shape, engine: Engine.optional() }),
   }).optional(),
@@ -506,7 +507,8 @@ export const LISTED_AT_MOST = 4;
  * `TraceBook.listed`: the rows the left column lists at `now` — running, or ended (or brought back from
  * "Settled") less than 10 minutes ago, and not settled; running first, then newest first. `limit` null: all.
  */
-export function listedRows<T extends Pick<SubagentRowView, "status" | "startedAt" | "endedAt" | "unsettledAt" | "settled" | "wait">>(rows: T[], now: number, limit: number | null = LISTED_AT_MOST): T[] {
+export function listedRows<T extends Pick<SubagentRowView, "status" | "startedAt" | "endedAt" | "unsettledAt" | "settled" | "wait">>(
+  rows: T[], now: number, limit: number | null = LISTED_AT_MOST): T[] {
   const shown = ordered(rows.filter((row) => {
     if (row.settled) return false;
     if (row.status === "running" || row.wait) return true;

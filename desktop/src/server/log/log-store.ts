@@ -165,7 +165,8 @@ function step(state: ObjState | null, row: { seq: number; body: string; base: nu
   if (!state || state.baseSeq !== row.base) throw new DiffError(`entry ${row.seq} hangs on baseline ${row.base}, which is not the object's state`);
   const base = state.json !== null ? JSON.parse(state.json) : state.value;
   const value = applyPatch(base, JSON.parse(row.body));
-  return { value, json: null, canonical: null, baseSeq: state.baseSeq, baseBytes: state.baseBytes, diffCount: state.diffCount + 1, diffBytes: state.diffBytes + row.body.length, seq: row.seq, hash: row.hash };
+  return { value, json: null, canonical: null, baseSeq: state.baseSeq, baseBytes: state.baseBytes,
+    diffCount: state.diffCount + 1, diffBytes: state.diffBytes + row.body.length, seq: row.seq, hash: row.hash };
 }
 
 /** The hash before `seq` (GENESIS_HASH for 1), from the entry before it or the stream's tail; null when unknown. */
@@ -325,7 +326,8 @@ function encodeBody(db: Db, stream: string, seq: number, kind: string, bodyJson:
   const patch = JSON.stringify(diffJson(valueOf(prev), next) satisfies PatchOp[]);
   // A new baseline when the diffs since the last one would outweigh a whole body, or are too many to apply one by one.
   if (patch.length >= bodyJson.length || prev.diffCount + 1 > MAX_DIFFS_PER_BASE || prev.diffBytes + patch.length > prev.baseBytes) return baseline();
-  remember(db, key, { value: next, json: null, canonical: bodyJson, baseSeq: prev.baseSeq, baseBytes: prev.baseBytes, diffCount: prev.diffCount + 1, diffBytes: prev.diffBytes + patch.length, seq, hash });
+  remember(db, key, { value: next, json: null, canonical: bodyJson, baseSeq: prev.baseSeq, baseBytes: prev.baseBytes,
+      diffCount: prev.diffCount + 1, diffBytes: prev.diffBytes + patch.length, seq, hash });
   return { okey, base: prev.baseSeq, body: patch };
 }
 

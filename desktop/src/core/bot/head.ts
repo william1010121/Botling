@@ -377,7 +377,7 @@ export class BotHead {
     // It fell asleep before its switch of engine was done: it wakes on the new one.
     this.host.settings.applySleepingSwitch();
     this.requireEngineRoute(this.engine, this.owner.engine);
-    this.host.releaseRestart();
+    this.host.restarts.release();
     this.loadedPluginStamp = this.options.pluginStamp?.() ?? null;
     const extraTools = this.options.tabTools?.() ?? [];
     const tabToolStamp = this.options.tabToolStamp?.();
@@ -552,7 +552,7 @@ export class BotHead {
     }
     // Changed again meanwhile: the newer change still waits (a later message applies it).
     if (generation !== this.settingsGeneration) return true;
-    const shown = this.host.restartSwitchedInPlace();
+    const shown = this.host.restarts.switchedInPlace();
     this.owner.add({ id: newId(), role: "divider", text: `Switched → ${shown}`, date: toSwiftDate() });
     this.log(`switched to ${shown} in place, without a restart`);
     return true;

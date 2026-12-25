@@ -46,6 +46,13 @@ it('narrow bridge is inert before binding and sends no event object, arbitrary c
  callbacks.get(EDITOR_CHANNEL.down)!({}, {stamp:{...stamp,documentGeneration:'old'},message:{botling:'state'}});expect(received).toHaveBeenCalledTimes(1);
  callbacks.get(EDITOR_CHANNEL.unbound)!({},stamp);expect(bridge.current()).toBeNull();expect(bridge.post(message)).toBe(false);expect(send).toHaveBeenCalledTimes(1);expect(received.mock.calls.at(-1)![0]).toEqual({stamp,unbound:true});
 });
+it('binds only a stamp of exactly two well-formed ids: another key or another id shape is refused',()=>{
+ const callbacks=new Map<string,Function>(),bridge=editorBridge({on:(channel,fn)=>callbacks.set(channel,fn),send:vi.fn()},'editor'),stamp={surfaceId:'surface',documentGeneration:'document'};
+ for(const refused of [{...stamp,extra:'x'},{...stamp,surfaceId:'two words'},{...stamp,surfaceId:''},{...stamp,documentGeneration:'../document'},{...stamp,documentGeneration:'d'.repeat(81)}]){
+  callbacks.get(EDITOR_CHANNEL.bound)!({},refused);expect(bridge.current(),JSON.stringify(refused)).toBeNull();
+ }
+ callbacks.get(EDITOR_CHANNEL.bound)!({},stamp);expect(bridge.current()).toEqual(stamp);
+});
 it('preload requires the exact native root, main frame and main-provided argument together',()=>{
  expect(editorPreloadAllowed(true,EDITOR_URL,[EDITOR_ARGUMENT])).toBe(true);
  for(const [main,url,args] of [[false,EDITOR_URL,[EDITOR_ARGUMENT]],[true,'app://botling/index.html',[EDITOR_ARGUMENT]],[true,EDITOR_URL,[]],[true,EDITOR_URL+'&extra=1',[EDITOR_ARGUMENT]]] as const)expect(editorPreloadAllowed(main,url,[...args])).toBe(false);

@@ -2,7 +2,8 @@
 // commands, cancels, req/res, content.find/open, admin, shell.done, keepalive).
 import type { Command, CommandType, PeerWelcome } from "../../contract";
 import {
-  encodeFrame, encodeResFrames, encodeWireFrame, PROTOCOL_VERSION, Slot, WELCOME_BOTS_ONLY, WELCOME_CHAT_SEARCH, WELCOME_CLIPBOARD_FILES, WELCOME_HELD_LINES, WELCOME_PLUGIN_WEB_BY_REF, WELCOME_UPLOADS,
+  encodeFrame, encodeResFrames, encodeWireFrame, PROTOCOL_VERSION, Slot, WELCOME_BOTS_ONLY, WELCOME_CHAT_SEARCH,
+  WELCOME_CLIPBOARD_FILES, WELCOME_HELD_LINES, WELCOME_PLUGIN_WEB_BY_REF, WELCOME_UPLOADS,
   type CmdBody, type Message, type MessageOf, type Scope, type SessionKind, type StreamId, type WelcomeServer, type WireMessage,
 } from "../../protocol";
 import { routeOf } from "../intents";

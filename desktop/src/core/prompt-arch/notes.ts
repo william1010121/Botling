@@ -8,7 +8,7 @@
 //
 // The rules of a note (design §2.3): it never restates a system-text rule (it may point to one); a quote from another bot or the web is a payload.
 
-import { WAKE_NOTE_KINDS } from "./wake-note-kinds";
+import { NOTE_KINDS_BUT_LEADS } from "./note-kinds";
 
 /** The start of every note. */
 export const APP_LEAD = "(App: ";
@@ -145,12 +145,14 @@ export function callInStillAnswering(name: string, since: string): string {
 
 /** kind: call-in.answer */
 export function guestCardAnswer(host: string): string {
-  return `(App: The user's message below answers the card you posted in ${host}'s chat when you were called in there. You were at work, so it comes here, into your own chat: take it into what you are doing and answer here.)`;
+  return `(App: The user's message below answers the card you posted in ${
+    host}'s chat when you were called in there. You were at work, so it comes here, into your own chat: take it into what you are doing and answer here.)`;
 }
 
 /** kind: call-in.answer */
 export function relayedAnswer(callee: string): string {
-  return `(App: The user's message below answers the card ${callee} posted in this chat on your @ request. ${callee}'s own card shows the same answer, but it was not handed it as a turn: carry on with the user's request yourself, and tell it with @ and its name only if it has to act on the answer.)`;
+  return `(App: The user's message below answers the card ${callee} posted in this chat on your @ request. ${
+    callee}'s own card shows the same answer, but it was not handed it as a turn: carry on with the user's request yourself, and tell it with @ and its name only if it has to act on the answer.)`;
 }
 
 /** kind: call-in.result */
@@ -399,7 +401,8 @@ export const NOTE_ADOPTED_RUN = "(App: this worker's turn completed before the a
 
 /** kind: restart */
 export function restartInterruptedWorkers(taskIds: readonly string[]): string {
-  return `(App: Worker tasks interrupted by the restart: ${JSON.stringify(taskIds)}. Each had a pending approval, tool execution, or unconfirmed delivery. Reconcile the original tasks before deciding how to proceed.)`;
+  return `(App: Worker tasks interrupted by the restart: ${
+    JSON.stringify(taskIds)}. Each had a pending approval, tool execution, or unconfirmed delivery. Reconcile the original tasks before deciding how to proceed.)`;
 }
 
 // ---- worker-note -----------------------------------------------------------
@@ -710,123 +713,8 @@ export function componentsHeader(count: number, limit: number): string {
 
 /** Every builder in this file and the kind of note it makes. */
 export const NOTE_KINDS = {
-  agentHandedAway: "agent-moved",
-  agentHandedToYou: "agent-moved",
-  agentNothingReached: "agent-moved",
-  agentYoursAgain: "agent-moved",
-  agentsHandedToYou: "agent-moved",
-  notOwnedAgent: "agent-moved",
-  workBelongsTo: "agent-moved",
-  botCreated: "app.bot",
-  noOpenCard: "app.card",
-  noSuchBotNoCard: "app.card",
-  projectsAdded: "app.projects",
-  projectsDeclined: "app.projects",
-  ruleAsNote: "app.rule",
-  appNote: "app.say",
-  runningNote: "app.say",
-  noBotRemoved: "app.remove",
-  removeAlready: "app.remove",
-  removeAsked: "app.remove",
-  removeConfirmed: "app.remove",
-  removeKept: "app.remove",
-  subBotTagRetired: "app.retired-tag",
-  allowedAutoMode: "approval-allowed",
-  allowedCodex: "approval-allowed",
-  allowedCodexWorker: "approval-allowed",
-  allowedForSubagent: "approval-allowed",
-  autoModeAgain: "approval-allowed",
-  autoModeDenied: "approval-allowed",
-  deniedCodex: "approval-allowed",
-  deniedWithWords: "approval-allowed",
-  alsoCalledIn: "call-in.also",
-  guestCardAnswer: "call-in.answer",
-  relayedAnswer: "call-in.answer",
-  callInNameCorrected: "call-in.failed",
-  callInNotAnswered: "call-in.failed",
+  // The two lead constants are named here: only this file may use them (test/unit/prompt-arch-lint.test.ts).
   NOTE_BOT_CALLED_IN_LEAD: "call-in.lead",
   NOTE_CALLED_IN_LEAD: "call-in.lead",
-  calledInIntro: "call-in.lead",
-  botCalledInIntro: "call-in.lead",
-  reactionsSnapshotNote: "call-in.reactions",
-  calleeAnswered: "call-in.result",
-  calleeNews: "call-in.result",
-  calleeNoAnswer: "call-in.result",
-  calleeWorkerEnded: "call-in.result",
-  calledInSaid: "call-in.said",
-  callInQueued: "call-in.status",
-  callInStillAnswering: "call-in.status",
-  botCallInWork: "call-in.work",
-  callInWork: "call-in.work",
-  NOTE_DECISIONS_SHARED: "decision",
-  decisionResolved: "decision",
-  agyHandoff: "engine-handoff",
-  claudeHandoff: "engine-handoff",
-  codexHandoff: "engine-handoff",
-  NOTE_AGY_RESUME: "engine-resume",
-  NOTE_CODEX_RESUME: "engine-resume",
-  claudeResume: "engine-resume",
-  collaborationChanged: "feedback",
-  componentNoJson: "feedback",
-  componentsKeptData: "feedback",
-  subagentUnsaid: "feedback",
-  NOTE_API_RETRY: "interrupted",
-  NOTE_BACKGROUND_LOST: "interrupted",
-  networkBack: "interrupted",
-  askAlreadyInLibrary: "maintainer.ask",
-  askChange: "maintainer.ask",
-  askListFull: "maintainer.ask",
-  askNew: "maintainer.ask",
-  askPinOnly: "maintainer.ask",
-  refreshAsk: "maintainer.ask",
-  arrivalLeadNote: "maintainer.card",
-  componentNotAdded: "maintainer.card",
-  folderAgreed: "maintainer.folder",
-  folderAlreadyAllowed: "maintainer.folder",
-  folderRefused: "maintainer.folder",
-  componentGiven: "maintainer.list",
-  componentTakenOff: "maintainer.list",
-  listFull: "maintainer.list",
-  listNotInLibrary: "maintainer.list",
-  listPinOnly: "maintainer.list",
-  noSuchBotNoListChange: "maintainer.list",
-  hotUpdateBroken: "maintainer.plugin",
-  pluginAllowed: "maintainer.plugin",
-  pluginLive: "maintainer.plugin",
-  NOTE_PAUSE: "pause",
-  userWroteToOther: "peer.for-other",
-  otherHeadReplied: "peer.reply",
-  handBackEmpty: "peer.result",
-  handBackReply: "peer.result",
-  handedToYou: "peer.task",
-  otherHeadWords: "peer.words",
-  NOTE_ADOPTED_RUN: "restart",
-  NOTE_CONTINUE: "restart",
-  NOTE_RESTART: "restart",
-  nativeChildRecovery: "restart",
-  nativeChildrenLost: "restart",
-  restartInterruptedWorkers: "restart",
-  restartedNote: "restart",
-  tabToolsPendingNote: "restart",
-  NOTE_RESUME: "resume",
-  routineWake: "routine",
-  routineWakeMain: "routine",
-  agentRunFinished: "task-result.tail",
-  monitorUnconfirmed: "task-result.tail",
-  agyTidy: "tidy",
-  claudeTidy: "tidy",
-  codexTidy: "tidy",
-  ...WAKE_NOTE_KINDS,
-  watchAlert: "watch-alert",
-  waitAlert: "watch-alert",
-  workerWaitNote: "watch-alert",
-  workerColdNote: "watch-alert",
-  NOTE_AGY_CARRIED: "worker-note.tail",
-  agyCommandsEnded: "worker-note.tail",
-  agyCommandsGoOn: "worker-note.tail",
-  NOTE_AGY_INSERT: "worker-note.tail",
-  NOTE_AGY_RESTART: "worker-note.tail",
-  NOTE_AGY_WORKER_INSERT: "worker-note.tail",
-  NOTE_OVERTAKEN: "worker-note.tail",
-  agyWorkersBusy: "worker-note.tail",
+  ...NOTE_KINDS_BUT_LEADS,
 } as const;

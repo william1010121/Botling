@@ -173,7 +173,8 @@ export const ON_REQUEST_WORKERS_RULE = onRequestWorkersRule();
 export const PLUGIN_CHILD_CHAT_LINE = "- You were made by a plugin: your first message may come from the plugin or the user.";
 /** What a bot whose plugin gave it instructions in a file (`bots.create`'s `instructions`) is told. */
 export function instructionsFileLine(file: string): string {
-  return `- Your full instructions are in ${file}, kept by the plugin that made you: read that file before your first reply in each conversation (and again when you are told it changed) and follow it; where it and your job above differ, the file wins.`;
+  return `- Your full instructions are in ${
+    file}, kept by the plugin that made you: read that file before your first reply in each conversation (and again when you are told it changed) and follow it; where it and your job above differ, the file wins.`;
 }
 /**
  * The skills a bot is given by name besides the common set (M8b, special-skills.ts): a skill's folder name. One clean line wherever it is written (L-004): no path part, no space,
@@ -182,11 +183,14 @@ export function instructionsFileLine(file: string): string {
 export const SPECIAL_SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** The Claude plugin name those skills are listed under (`claudePluginName("botling.special")`): the Skill tool lists them as `botling-special:<name>`. */
 export const SPECIAL_SKILLS_CLAUDE_PLUGIN = "botling-special";
-/** The last thing in a v2 text (after `<bot>`'s user words, so the cacheable part before it never changes): the skills only this bot has. Names the caller checked are listed, any other is left out. */
+/** The last thing in a v2 text (after `<bot>`'s user words, so the cacheable part before it never changes):
+ * the skills only this bot has. Names the caller checked are listed, any other is left out. */
 export const safeSpecialSkills = (names: readonly string[] | undefined): string[] => (names ?? []).filter((name) => SPECIAL_SKILL_NAME.test(name));
 export function specialSkillsText(names: readonly string[]): string {
   const clean = safeSpecialSkills(names);
-  return ["## Your special skills", `Only you have these (the other bots do not); the Skill tool lists them as ${SPECIAL_SKILLS_CLAUDE_PLUGIN}:<name>. Load one when the work fits its description.`, ...clean.map((name) => `- ${name}`)].join("\n");
+  return ["## Your special skills",
+    `Only you have these (the other bots do not); the Skill tool lists them as ${
+      SPECIAL_SKILLS_CLAUDE_PLUGIN}:<name>. Load one when the work fits its description.`, ...clean.map((name) => `- ${name}`)].join("\n");
 }
 /** `ResultPublishing.tool`. */
 export const ARTIFACT_TOOL = "Artifact";
@@ -260,7 +264,9 @@ export function headsRule(heads: HeadsSettings, engine: Engine = "claude"): stri
   ` Shared decisions in handoff context have stable IDs. To hand over an already posted OPEN question, put decision="QUESTION-MESSAGE-UUID" on the handoff tag; this explicitly associates it with that assignment, without granting approval. When presenting the same decision again, use the supplied <decision-ref id="SOURCE-UUID"/> instead of making another choices block; the app renders its canonical options and answer. Never infer that another decision was approved, or execute a resolved decision again. Independent questions keep separate choices blocks.`];
   if (heads.handoffs) {
     const peers = (heads.engines ?? [otherRaw]).filter(peer => peer !== engine);
-    const routing = peers.map(peer => ` When the user asks you to call, use or ask ${displayName(peer)}, end your reply with <handoff to="${peer}" kind="task">…</handoff>: never emulate it with a subagent, the Agent tool or a local CLI, and this overrides the default of using subagents.`).join("");
+    const routing = peers.map(peer => ` When the user asks you to call, use or ask ${
+      displayName(peer)}, end your reply with <handoff to="${
+      peer}" kind="task">…</handoff>: never emulate it with a subagent, the Agent tool or a local CLI, and this overrides the default of using subagents.`).join("");
     parts.push(` To hand a peer (${(heads.engines ?? [otherRaw]).filter(peer => peer !== engine).join(", ")}) a piece of work, end your reply with <handoff to="${otherRaw}" kind="task">the task, with everything it needs</handoff> (use the intended engine in the to attribute) (kind="review" to have it review your work, kind="discuss" to ask its view); its reply comes back to you.${routing}`);
   }
   return parts.join("");
@@ -279,7 +285,8 @@ export function codexLocalReportRule(folder: string): string {
 
 /** What an app-attached worktree means to an agent that stands in it (relative paths, no cd, only the bot's own files in the project, no worktrees of its own). */
 export function worktreeWorkerLine(project: string): string {
-  return `a git worktree the app attached to this chat, of project ${project}. You are inside it: use relative paths; do not cd to the project folder; there, use only its .bot memory/inbox/artifacts files; do not create your own git worktrees or branches.`;
+  return `a git worktree the app attached to this chat, of project ${
+    project}. You are inside it: use relative paths; do not cd to the project folder; there, use only its .bot memory/inbox/artifacts files; do not create your own git worktrees or branches.`;
 }
 
 /** The same fact for a coordinator or manager: its working folder is the attached worktree. */
