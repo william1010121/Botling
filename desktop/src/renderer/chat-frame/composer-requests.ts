@@ -1,3 +1,6 @@
+import { z } from 'zod';
+import { guard } from '../../contract/guard';
+import { ignore } from '../../core/error-text';
 import { DeliveryUncertain, type DeliveryResult } from '../../../../Web/src/composer-host';
 export const ACCEPTANCE_TIMEOUT_MS = 30_000;
 const JOURNAL_KEY = 'botling.composerDeliveries.v1';
@@ -24,7 +27,7 @@ export class ComposerRequests {
           this.journal.set(record.requestID, { requestID: record.requestID, botID: record.botID, type: record.type, uncertain: true });
         }
       }
-    } catch { /* Storage is optional; drafts and outcomes still remain in memory. */ }
+    } catch (error) { ignore("composer journal: not read, outcomes stay in memory", error); }
   }
   unknown(botID?: string): Delivery[] { return [...this.journal.values()].filter(item => item.uncertain && (botID === undefined || item.botID === botID)); }
   request(action: { type: string; botID: string; [key: string]: unknown }, late?: (result: DeliveryResult) => void): Promise<void> {
@@ -73,6 +76,6 @@ export class ComposerRequests {
     try {
       if (this.journal.size) this.storage?.setItem(JOURNAL_KEY, JSON.stringify([...this.journal.values()]));
       else this.storage?.removeItem(JOURNAL_KEY);
-    } catch { /* Storage may be unavailable or full. */ }
+    } catch (error) { ignore("composer journal: storage unavailable or full", error); }
   }
 }

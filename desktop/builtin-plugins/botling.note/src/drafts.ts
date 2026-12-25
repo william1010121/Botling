@@ -16,6 +16,8 @@ export function draftKeeper(api: BotlingApi, saveAfter = DRAFT_SAVE_MS) {
   const queues = new Map<string, Promise<unknown>>();
   const memory = new Map<string, Held | null>(); // kept words, also when the storage fails
 
+  let storageWarned = false;
+
   const key = (botId: string) => `draft:${botId}`;
   const kept = (botId: string): Held | null => {
     if (memory.has(botId)) return memory.get(botId)!;
@@ -25,7 +27,10 @@ export function draftKeeper(api: BotlingApi, saveAfter = DRAFT_SAVE_MS) {
   const keep = (botId: string, value: Held | null) => {
     if (!value && !kept(botId)) return;
     memory.set(botId, value);
-    try { api.storage?.set?.(key(botId), value); } catch { /* kept in memory */ }
+    try { api.storage?.set?.(key(botId), value); } catch {
+      // Kept in memory. Said once, without the words.
+      if (!storageWarned) { storageWarned = true; console.warn("botling.note: unsaved words could not be stored; kept in memory only"); }
+    }
   };
   const queue = <T>(botId: string, run: () => Promise<T>): Promise<T> => {
     const next = (queues.get(botId) ?? Promise.resolve()).then(run, run);

@@ -31,6 +31,7 @@ import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { Event as ContractEvent } from "../../contract";
 import { replaceFile } from "../../core/durable/atomic";
+import { ignore } from "../../core/error-text";
 import { slowPerf } from "../../core/perf-slow";
 import { readJSON, type ChatFile } from "../../core/store/bot-store";
 import { HISTORY_LIMIT } from "../../core/store/records";
@@ -80,7 +81,7 @@ function writeDerivedAtomic(file: string, text: string): void {
     }
     replaceFile(temp, file);
   } catch (error) {
-    try { rmSync(temp, { force: true }); } catch { /* best effort cleanup */ }
+    try { rmSync(temp, { force: true }); } catch (cleanup) { ignore("exports: remove temp", cleanup); }
     throw error;
   }
 }

@@ -8,6 +8,9 @@
 //
 // The plugin whose bundle is asked for is the one the frame's own spec (or panel command) names, checked as a plugin name; its row is
 // read at that moment. Pure TypeScript: no Electron, no Node built-ins.
+import { z } from "zod";
+import { guard } from "../contract/guard";
+import { ignore } from "../core/error-text";
 import { PluginRow } from "../protocol/table-rows";
 import { BundleRefusedError, bundleMatches, webRefOf, type BundleFetcher } from "../contract/bundle-ref";
 
@@ -108,7 +111,7 @@ export async function fillSources(
       try {
         const read = await fetch({ plugin: rest.name, ref });
         if (await bundleMatches(read, ref)) text = read;
-      } catch { /* not had here: the server's copy is asked for */ }
+      } catch (error) { ignore("web-by-ref: not had here, the server's copy is asked for", error); }
     }
     // An empty web part is its own key: nothing to ask for.
     if (text === undefined && await bundleMatches("", ref)) text = "";

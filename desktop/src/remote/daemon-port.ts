@@ -20,6 +20,9 @@
 // botlingd may be another build than this agent (the installed app against the repo's build): a batch whose only fault
 // is a contract event body this build does not know is taken anyway (`tolerateBatch`), as the agent never reads those
 // bodies; refusing it ended the session and replayed the same batch from the same cursor forever.
+import { z } from "zod";
+import { guard } from "../contract/guard";
+import { ignore } from "../core/error-text";
 import { DATA_MANIFEST } from "../contract/html-render";
 import type { BotSettingsView, BotView, ChatSnapshot, Command, MessageView, ResultOf, WaitingView } from "../contract";
 import type { ModelDiscovery } from "../contract/model-discovery";
@@ -533,7 +536,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     const writing = this.writing;
     if (!writing || writing.cmd !== cmd || Date.now() > writing.until) return NOT_NOW;
     let allowed = false;
-    try { allowed = writing.allowed(); } catch { /* fail closed */ }
+    try { allowed = writing.allowed(); } catch (error) { ignore("remote: permission check failed, the change is not sent", error); }
     if (!allowed) { writing.revoked = true; return NOT_NOW; }
     writing.sent = true;
     return null;

@@ -30,6 +30,7 @@
 //     makes the bot's store failed: `durable()` rejects with it and every later save throws it (2.x throws from the
 //     save itself; here it is the next save, and `durable()`, that report it).
 // One host per server.db (the server process): two hosts on one file would each trust their own cache.
+import { ignore } from "../../core/error-text";
 import { slowPerf } from "../../core/perf-slow";
 import { encodeLine, foldLines, indexEntry, READ_TAIL_BYTES, type SubagentHistory, type SubagentLine } from "../../core/store/subagent-store";
 import { StoreError, type BotStore, type ChatFile, type HeadState } from "../../core/store/bot-store";
@@ -152,7 +153,7 @@ export class DbBotStores {
       () => {
         state.inflight.delete(promise);
         settled?.(true);
-        try { this.options.onCommitted?.(state.botId, state.directory, part); } catch { /* an observer never fails a write */ }
+        try { this.options.onCommitted?.(state.botId, state.directory, part); } catch (error) { ignore("bot store: a commit observer failed, the write stands", error); }
       },
       (error) => { state.failure ??= error; state.inflight.delete(promise); settled?.(false); },
     );
