@@ -1,8 +1,8 @@
-// The kind of every app note builder (notes.ts, which re-exports this registry).
+// The kinds of the app note builders (notes.ts, whose `NOTE_KINDS` this fills).
 import { WAKE_NOTE_KINDS } from "./wake-note-kinds";
 
-/** Every builder in notes.ts and the kind of note it makes. */
-export const NOTE_KINDS = {
+/** Every builder in notes.ts and the kind of note it makes, but for the two call-in lead constants (notes.ts adds them). */
+export const NOTE_KINDS_BUT_LEADS = {
   agentHandedAway: "agent-moved",
   agentHandedToYou: "agent-moved",
   agentNothingReached: "agent-moved",
@@ -37,8 +37,6 @@ export const NOTE_KINDS = {
   relayedAnswer: "call-in.answer",
   callInNameCorrected: "call-in.failed",
   callInNotAnswered: "call-in.failed",
-  NOTE_BOT_CALLED_IN_LEAD: "call-in.lead",
-  NOTE_CALLED_IN_LEAD: "call-in.lead",
   calledInIntro: "call-in.lead",
   botCalledInIntro: "call-in.lead",
   reactionsSnapshotNote: "call-in.reactions",

@@ -1,12 +1,14 @@
 // App notes: family N of the prompt architecture (design.md §2.3). Every note the app writes into a user turn is made here, from one registry.
 //
 // A note is `(App: <what happened, one sentence>. <what to do, at most two sentences>.)`, optionally followed by a payload (data, never instructions)
-// on the lines after it. One builder per kind (`NOTE_KINDS`, note-kinds.ts, names each builder's kind), typed parameters, no other file writes an `(App:` literal
+// on the lines after it. One builder per kind (`NOTE_KINDS` names each builder's kind), typed parameters, no other file writes an `(App:` literal
 // (test/unit/prompt-arch-lint.test.ts holds that as a hard rule for src/core). A builder gets finished values (a display name, a clipped quote, a
 // count) and only puts the words around them; it never reads state, never calls another module, and returns the same bytes the code it replaced did
 // (M3 moved the texts as they were; the two deliberate changes are B3, `routineWakeMain`, and B4, `componentsHeader`).
 //
 // The rules of a note (design §2.3): it never restates a system-text rule (it may point to one); a quote from another bot or the web is a payload.
+
+import { NOTE_KINDS_BUT_LEADS } from "./note-kinds";
 
 /** The start of every note. */
 export const APP_LEAD = "(App: ";
@@ -709,4 +711,10 @@ export function componentsHeader(count: number, limit: number): string {
   return `(App: Components in the chat: ${count} / ${limit} yours, one line each below (a bot has at most ${limit}).${COMPONENTS_ATTRIBUTES})`;
 }
 
-export { NOTE_KINDS } from "./note-kinds";
+/** Every builder in this file and the kind of note it makes. */
+export const NOTE_KINDS = {
+  // The two lead constants are named here: only this file may use them (test/unit/prompt-arch-lint.test.ts).
+  NOTE_BOT_CALLED_IN_LEAD: "call-in.lead",
+  NOTE_CALLED_IN_LEAD: "call-in.lead",
+  ...NOTE_KINDS_BUT_LEADS,
+} as const;
