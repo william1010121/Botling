@@ -544,6 +544,8 @@ describe("a wake that cannot go through now", () => {
     await until(() => !!answer);
     h.routines.checkRoutines(Date.now() + 6 * MINUTE);
     await drainMicrotasks();
+    // Still claimed: the look neither gave the check back to the schedule nor closed it under the wake.
+    expect(h.scheduled()[0]!.state).toBe("claimed");
     expect(h.core.get(id)!.wait).toBeDefined();
     expect(h.reports).toEqual([]);
     answer("busy");

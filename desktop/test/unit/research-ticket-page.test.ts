@@ -11,7 +11,7 @@ import { concludedAt, ticketPages } from "../../plugin-sdk/tickets/page";
 import { attachReport, createTicket, findReport, listTickets, readReport, reportIn } from "../../plugin-sdk/tickets/store";
 import { desktop, tempDir, until } from "../helpers";
 
-afterEach(() => { document.body.replaceChildren(); });
+afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); });
 
 const file = (folder: string, id: string, conclusion: string, extra: { title?: string; state?: string; open?: string } = {}) =>
   fileReply(folder, { bot: "p", reply: "m" + crypto.randomUUID(), words: conclusion, tag: { id, conclusion, ...extra } });

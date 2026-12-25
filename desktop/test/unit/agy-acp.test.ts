@@ -13,7 +13,10 @@ import {AGY_CONVERSATION_GONE, isAgyConversationGone, ACP_TOOLS} from '../../src
 import {verifyAcpRuntime} from '../../src/core/agent/agy-acp-verify';
 import {botPrompts} from '../../src/core/prompts';
 import {mainProfile} from '../../src/core/store/workspace';
-import {tempDir} from '../helpers';
+import {desktop,fakeCli,fakeCodex,tempDir,until} from '../helpers';
+import {MAIN} from '../core-harness';
+import {Core} from '../../src/core/server';
+import {coreProcessOptions} from '../../src/core/core-process';
 import {readHeads} from '../../src/core/heads';
 import {reportTag} from '../../src/core/worker-core/report';
 const clients:AgyAcpProtocol[]=[];
@@ -331,6 +334,21 @@ describe('agy per-turn reply reminder',()=>{
    expect(composed.length,engine).toBeGreaterThan(1_000);
    expect(composed,engine).not.toContain('Reply rule:');
   }
+ });
+ it.each(['claude','codex'] as const)('is not in the turn text the %s CLI receives',async engine=>{
+  const dir=tempDir('agy-reminder-wire'),wire=join(dir,'wire.jsonl');
+  vi.stubEnv('FAKE_CLAUDE_INPUT',wire);vi.stubEnv('FAKE_CODEX_INPUT',wire);
+  const core=new Core({...coreProcessOptions({dataDir:join(dir,'data'),outDir:join(desktop,'out'),node:null,app:null,sealer:null,
+   env:{BOTLING_AGENT:'fake',BOTLING_FAKE_CLI:fakeCli,BOTLING_FAKE_CODEX:fakeCodex,BOTLING_AGY_ACP_PATH:'',BOTLING_BUILTIN_PLUGINS:join(dir,'no-plugins'),BOTLING_ROUTINE_TICK_MS:'0',BOTLING_QUIT_TIDY_MS:'0'},
+   emit(){},log(){}}),plugins:null});
+  // The fake appends a line per message it reads; one not yet ended by "\n" is left for the next read.
+  const received=():string[]=>{try{const all=readFileSync(wire,'utf8');return all.slice(0,all.lastIndexOf('\n')+1).split('\n').filter(Boolean).map(line=>String(JSON.parse(line).text));}catch{return [];}};
+  try{
+   await core.handle({type:'heads.set',botId:MAIN,engines:[engine]},new AbortController().signal);
+   await core.handle({type:'chat.send',botId:MAIN,text:'hello there'},new AbortController().signal);
+   await until(()=>received().some(text=>text.includes('hello there')),{what:`the turn to reach ${engine}`});
+   for(const text of received())expect(text).not.toContain('Reply rule:');
+  }finally{await core.shutdown();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});}
  });
 });
 it('names the model its conversation runs on: the one it set, else the one ACP started it on',async()=>{

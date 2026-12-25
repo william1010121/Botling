@@ -169,7 +169,7 @@ it("passes a page's call on from the card only while the press in it is fresh", 
   const script = template.slice(template.indexOf("<script>") + 8, template.lastIndexOf("</script>"));
   document.body.innerHTML = '<div class="hr-box"></div>';
   const sent = vi.spyOn(window.parent, "postMessage").mockImplementation(() => {});
-  if (!window.matchMedia) Object.assign(window, { matchMedia: () => ({ matches: false, addEventListener() {} }) });
+  window.matchMedia ??= () => foreign<MediaQueryList>({ matches: false, addEventListener() {} });
   Object.assign(window, { ccb: { data: { title: "c", html: btoa("<!doctype html>") } } });
   new Function(script)();
   const child = document.querySelector<HTMLIFrameElement>("iframe")!.contentWindow;
