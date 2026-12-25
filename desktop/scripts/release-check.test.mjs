@@ -114,14 +114,16 @@ sha512: ${createHash('sha512').update(bytes).digest('base64')}
 releaseDate: '2026-10-31T00:00:00.000Z'
 `;
 
-test('assets: the zip and dmg, the <channel>-mac.yml feed (v3-mac.yml for 3.x, v4-mac.yml for 4.x), macOS only', () => {
+test('assets: the zip and dmg, the <channel>-mac.yml feed (v3-mac.yml for 3.x, v4-mac.yml for 4.x), no Windows', () => {
   assert.deepEqual(assetNames('3.2.2', 'mac'), { feed: 'v3-mac.yml', files: ['Botling-3-3.2.2-mac-arm64.zip', 'Botling-3-3.2.2-mac-arm64.dmg'] });
   assert.deepEqual(assetNames('4.0.0', 'mac'), { feed: 'v4-mac.yml', files: ['Botling-3-4.0.0-mac-arm64.zip', 'Botling-3-4.0.0-mac-arm64.dmg'] });
   checkFeed(feed3('4.0.0'), '4.0.0', 'mac', () => zip);
   assert.deepEqual(parseFeed(feed3('3.2.2')).files.map((file) => file.url), ['Botling-3-3.2.2-mac-arm64.zip']);
-  assert.throws(() => assetNames('3.2.2', 'win'), /only macOS/);
-  assert.throws(() => assetNames('3.2.2', 'linux'), /only macOS/);
-  assert.throws(() => assetNames('3.2.2', 'amiga'), /only macOS/);
+  assert.throws(() => assetNames('3.2.2', 'win'), /only macOS and Linux/);
+  assert.throws(() => assetNames('3.2.2', 'amiga'), /only macOS and Linux/);
+  assert.deepEqual(assetNames('4.0.0', 'linux'), { feed: 'v4-linux.yml', files: ['Botling-3-4.0.0-linux-x86_64.AppImage', 'Botling-3-4.0.0-linux-amd64.deb'] });
+  assert.deepEqual(assetNames('4.0.0', 'linux', 'arm64'), { feed: 'v4-linux-arm64.yml', files: ['Botling-3-4.0.0-linux-arm64.AppImage', 'Botling-3-4.0.0-linux-arm64.deb'] });
+  assert.throws(() => assetNames('4.0.0', 'linux', 'ia32'), /Unknown Linux architecture/);
   const read = () => zip;
   checkFeed(feed3('3.2.2'), '3.2.2', 'mac', read);
   assert.throws(() => checkFeed(feed3('3.2.2', zip, 'Botling-2-3.2.2-mac-arm64.zip'), '3.2.2', 'mac', read), /does not list Botling-3-3\.2\.2/);
@@ -158,13 +160,14 @@ test('--published <line> reads the gh release view and refuses a non-pre-release
 // The workflow wiring that no function can check: single Botling 3 macOS track.
 const workflow = readFileSync(join(here, '../../.github/workflows/release.yml'), 'utf8');
 const job = name => { const start = workflow.indexOf(`\n  ${name}:\n`); assert.ok(start >= 0, `job ${name}`); const next = workflow.slice(start + 1).search(/\n  [a-z]+:\n/); return next < 0 ? workflow.slice(start) : workflow.slice(start, start + 1 + next); };
-test('release.yml: only v3.* and v4.* tags trigger it, plan gates every job, and Windows/Linux 2.x jobs are gone', () => {
+test('release.yml: only v3.* and v4.* tags trigger it, plan gates every job, a Linux job per architecture, and no Windows job', () => {
   assert.match(workflow, /tags: \['v3\.\*', 'v4\.\*'\]/);
   assert.doesNotMatch(workflow, /'v2\.\*'/);
   assert.doesNotMatch(workflow, /\n  windows:\n/);
-  assert.doesNotMatch(workflow, /\n  linux:\n/);
+  assert.match(job('linux'), /npm run dist:linux/);
+  assert.match(job('linux'), /--platform linux --arch "\$ARCH"/);
   assert.match(job('plan'), /release-check\.mjs --print-plan "\$TAG"/);
-  for (const name of ['candidate', 'publish']) assert.match(job(name), /needs: (\[plan|plan)/, `${name} needs plan`);
+  for (const name of ['candidate', 'linux', 'publish']) assert.match(job(name), /needs: (\[plan|plan)/, `${name} needs plan`);
   assert.doesNotMatch(workflow, /BOTLING_V3_VERSION|TRIAL_BUILD|botlingDevTrial|dist:mac:v3|dist\/v3\//);
 });
 
@@ -183,7 +186,7 @@ test('release.yml: candidate validates the metadata, packages with dist:mac into
 
 test('release.yml: the publish job never makes a release Latest or public, and checks it after', () => {
   const publish = job('publish');
-  assert.match(publish, /needs: \[plan, candidate\]/);
+  assert.match(publish, /needs: \[plan, candidate, linux\]/);
   assert.match(publish, /RELEASE_FLAGS: \$\{\{ needs\.plan\.outputs\.release_flags \}\}/);
   assert.match(publish, /gh release edit "\$TAG" \$RELEASE_FLAGS/);
   assert.doesNotMatch(publish, /--latest\s*$/m);
@@ -276,8 +279,10 @@ const publishCheck = (version, names) => {
   });
   return { status: result.status, out: result.stdout + result.stderr };
 };
-const assets3 = ['Botling-3-3.2.2-mac-arm64.zip', 'Botling-3-3.2.2-mac-arm64.dmg', 'v3-mac.yml', 'SHA256SUMS.txt'];
-const assets4 = ['Botling-3-4.0.0-mac-arm64.zip', 'Botling-3-4.0.0-mac-arm64.dmg', 'v4-mac.yml', 'SHA256SUMS.txt'];
+const linux = (version) => [...['x86_64.AppImage', 'amd64.deb', 'arm64.AppImage', 'arm64.deb'].map(end => `Botling-3-${version}-linux-${end}`),
+  `v${version.split('.')[0]}-linux.yml`, `v${version.split('.')[0]}-linux-arm64.yml`, 'SHA256SUMS-linux-x64.txt', 'SHA256SUMS-linux-arm64.txt'];
+const assets3 = ['Botling-3-3.2.2-mac-arm64.zip', 'Botling-3-3.2.2-mac-arm64.dmg', 'v3-mac.yml', 'SHA256SUMS.txt', ...linux('3.2.2')];
+const assets4 = ['Botling-3-4.0.0-mac-arm64.zip', 'Botling-3-4.0.0-mac-arm64.dmg', 'v4-mac.yml', 'SHA256SUMS.txt', ...linux('4.0.0')];
 test('release.yml publish: a v4 release holds v4-mac.yml, not v3-mac.yml, and forbids the other feeds', () => {
   assert.equal(publishCheck('4.0.0', assets4).status, 0);
   const wrong = publishCheck('4.0.0', assets4.map(name => name === 'v4-mac.yml' ? 'v3-mac.yml' : name));
@@ -285,7 +290,7 @@ test('release.yml publish: a v4 release holds v4-mac.yml, not v3-mac.yml, and fo
   assert.match(wrong.out, /Missing asset v4-mac\.yml/);
   assert.match(publishCheck('4.0.0', [...assets4, 'latest-mac.yml']).out, /A v4 release must not hold latest-mac\.yml/);
 });
-test('release.yml publish: a v3 release holds the macOS assets and forbids legacy 2.x feeds', () => {
+test('release.yml publish: a v3 release holds the macOS and Linux assets and forbids legacy 2.x feeds', () => {
   assert.equal(publishCheck('3.2.2', assets3).status, 0);
   for (const feedName of ['latest-mac.yml', 'latest-linux.yml', 'latest.yml']) {
     const result = publishCheck('3.2.2', [...assets3, feedName]);
