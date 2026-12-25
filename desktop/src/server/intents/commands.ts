@@ -152,7 +152,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "handoff.stop": legacy("stops a hand-off between heads (core memory)", "none", "already stopped"),
   "rounds.stop": legacy("stops the heads' rounds (core memory)", "none", "already stopped"),
   "doctor.run": legacy(ASYNC, "none", "runs the checks again"),
-  "doctor.updateClaude": reserveSlot("it starts `claude update` outside the writer's transaction and answers at once", "low", "joins the update that is running, or runs `claude update` again"),
+  "doctor.updateClaude": legacy(ASYNC, "low", "joins the update that is running, or runs `claude update` again"),
   "worker.cwd": legacy("a worker's folder (agents.json)", "none", SAME),
   "agent.move": legacy(ASYNC, "low", "refused: the agent already moved"),
   "agent.message": reserveSlot(ASYNC, "high", "the agent gets the message twice"),
@@ -183,7 +183,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   // R18: a preview's bytes, relayed to the satellite as `peer.content.read` (req only, local window only).
   "satellites.content.read": read,
   "satellites.content.cancel": read,
-  "routines.change": reserveSlot("a bot's routines (routines.json); the core drops a repeated add with the same requestId", "low", "an add without a requestId makes a second routine"),
+  "routines.change": legacy("a bot's routines (routines.json); the core drops a repeated add with the same requestId", "low", "an add without a requestId makes a second routine"),
 
   // A primary's asks of a satellite (design P): `req` on a peer link only.
   "peer.worker.start": peer,

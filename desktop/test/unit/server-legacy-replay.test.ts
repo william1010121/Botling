@@ -26,12 +26,7 @@ const cardRedo = { type: "card.redo", botId: PROJECT, taskId: W1 } as const;
 const componentCommand = { type: "component.command", botId: PROJECT, messageId: "card-message", index: 0,
   command: "printf fixture", folder: "/fixture", force: true } as const;
 const groupB = [agentMessage, cardRedo, componentCommand].map((cmd) => [cmd.type, cmd] as const);
-// A second run of these does harm on its own: an add without a requestId is a second routine, an update is started again.
-const groupC: Array<[string, Command]> = ([
-  { type: "routines.change", botId: PROJECT, operation: "create", kind: "once", at: "2099-01-01T00:00:00", timezone: "Asia/Taipei", task: "fixture" },
-  { type: "doctor.updateClaude" },
-] as const).map((cmd) => [cmd.type, cmd]);
-const cases: ReadonlyArray<readonly [string, Command]> = [...pluginCases, ...groupB, ...groupC];
+const cases: ReadonlyArray<readonly [string, Command]> = [...pluginCases, ...groupB];
 const call = pluginCases[3][1];
 const unknownOutcome = { kind: "refused", reason: "invalid", detail: LEGACY_OUTCOME_UNKNOWN };
 const options = { scope: "local" } as const;
@@ -113,17 +108,6 @@ function useCoreHandler(h: Harness) {
   return { ...f, run };
 }
 
-it.each(groupC)("%s runs once for live copies and returns the committed result when the reply was lost", async (_type, cmd) => {
-  const h = await start();
-  const run = vi.spyOn(h.engine, "run").mockResolvedValue({ result: true });
-  const body = bodyOf(h, cmd);
-  const [first, copy] = await Promise.all([h.runtime.receive(body, options), h.runtime.receive(body, options)]);
-  expect(outcomeOf(first)).toEqual({ kind: "applied", result: { result: true } });
-  expect(outcomeOf(copy)).toEqual(outcomeOf(first));
-  await expectReplay(h, bodyOf(h, cmd, 2), { kind: "applied", result: { result: true } });
-  expect(run).toHaveBeenCalledTimes(2);
-});
-
 it("agent.message gives the worker engine the user's line once when the first reply was lost", async () => {
   const h = await start();
   const f = useCoreHandler(h);
@@ -158,7 +142,7 @@ it.each([false, true])("component.command replays its receipt without further di
   else expect(launch).not.toHaveBeenCalled();
 });
 
-it.each([...groupB, ...groupC])("%s settles a lost receipt without re-running in the same runtime", async (_type, cmd) => {
+it.each(groupB)("%s settles a lost receipt without re-running in the same runtime", async (_type, cmd) => {
   const h = await start();
   const run = vi.spyOn(h.engine, "run").mockResolvedValue({ result: true });
   const body = bodyOf(h, cmd);
