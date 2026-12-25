@@ -168,7 +168,8 @@ describe("full permission answers a removal check without a card", () => {
     const h = harness();
     h.ask(DANGER, turn());
     expect(h.head.answer.mock.calls).toEqual([["q", ...sentBack]]);
-    expect(h.head.answer.mock.calls[0]![3]).toMatch(/No one was asked.*\$\{VAR:\?\}.*literal path.*run it again/s);
+    expect(h.head.answer.mock.calls[0]![3]).toBe(`Claude Code's safety check stopped this command: ${DANGER}\n\nNo one was asked about it. Rewrite the command so `
+      + "the removal cannot reach the wrong place (guard a variable as ${VAR:?}, or use a literal path), then run it again.");
     expect(h.cards()).toEqual([]);
     expect(h.logged()).toEqual([expect.stringContaining("sent back without a card: Dangerous rm operation")]);
   });
