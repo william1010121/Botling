@@ -19,11 +19,11 @@ const message = (id: string, extra: Partial<MessageView>): MessageView => ({
   attachments: null, replyTo: null, replyPreview: null, openable: false, sourceEngine: "claude", sourceAuthor: "Garden", ...extra,
 });
 const render = { htmlRenders: [{ id: "a".repeat(64), title: "兩欄比較", height: 160 }] };
-const asked = { choices: [{ label: "合併", detail: "進主線" }, { label: "先不要", detail: "" }] };
+const asked = { choices: [{ label: "合併", detail: "進主線", recommended: false }, { label: "先不要", detail: "", recommended: false }] };
 const open = { ...asked, open: true };
 const answered = { ...asked, chosen: 0 };
 const column = { speaker: "Garden" };
-const notice = (choices: string[], text: string) => ({ role: "notice" as const, text, open: true, choices: choices.map(label => ({ label, detail: "" })) });
+const notice = (choices: string[], text: string) => ({ role: "notice" as const, text, open: true, choices: choices.map(label => ({ label, detail: "", recommended: false })) });
 
 const cases: MessageView[] = [];
 for (const [holder, extra] of [["column", column], ["plain", {}]] as const)
@@ -44,7 +44,7 @@ cases.push(
 
 const only = new URLSearchParams(location.search).get("only")?.split(",");
 const library: ChatState["components"] = new URLSearchParams(location.search).get("library") !== "choices" ? {} : {
-  choices: { template: "<div data-ccb-questions>Pick one</div>", version: 1, updated: false, sizes: ["4x2"], icon: null, title: "choices", pinOnly: false, working: false, hasPrevious: false },
+  choices: { template: "<div data-ccb-questions>Pick one</div>", version: 1, updated: false, sizes: ["4x2"], icon: null, title: "choices", working: false, hasPrevious: false },
 };
 const style = new URLSearchParams(location.search).get("style") === "board" ? "board" : "bubble";
 const state: ChatState = {
