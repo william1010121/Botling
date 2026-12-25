@@ -77,6 +77,8 @@ export function agyCommandWaitMs(windowMs: number | null | undefined): number {
   if (typeof windowMs !== 'number' || !Number.isFinite(windowMs) || windowMs <= 0) return AGY_COMMAND_WAIT_MS;
   return Math.max(AGY_COMMAND_WAIT_MIN_MS, Math.min(AGY_COMMAND_WAIT_MS, windowMs - 10_000));
 }
+/** A command hurried by waiting words still gets this long from its start, so a short one answers with its own output. Mutable for tests only. */
+export const agyCommandYield = { graceMs: 2_000 };
 /** A command run_command left running in the background: its status file, rewritten (head and tail of its output) as it goes. */
 export interface AgyCommandResult { exitCode: number | null; output: string; running?: true; job?: string; pid?: number; statusFile?: string }
 export const AGY_APP_TOOLS: AgyTool[] = appTools('agy');
@@ -195,6 +197,11 @@ export class AgyMcpBridge {
   }
   /** Words to add to a tool result of the turn under way (`AgyAcpHead.offerInsert`); none: undefined. */
   attach?: () => string | undefined;
+  /** Whether words wait for a tool result (`AgyAcpHead`): a command then does not sit out its soft wait. */
+  wordsWaiting?: () => boolean;
+  private hurries = new Set<() => void>();
+  /** Words arrived: each waiting command answers now (it keeps running), so they ride on its result. */
+  hurryCommands() { for (const hurry of [...this.hurries]) hurry(); }
   private calls = 0;
   /** A tool call is at work (its result, when it comes, carries any offered words). */
   get busy() { return this.calls > 0; }
@@ -429,7 +436,9 @@ export class AgyMcpBridge {
       child.child.stdout.setEncoding('utf8');child.child.stderr.setEncoding('utf8');
       child.child.stdout.on('data',capture);child.child.stderr.on('data',capture);
       // Soft wait: past it the command keeps running (Stop and close still end it); the call answers now with where to look.
-      const timer=setTimeout(()=>{
+      // Words waiting (hurry) end the wait early, the same way.
+      const background=()=>{
+        this.hurries.delete(hurry);
         if(ended)return;
         const id=randomUUID();
         try{this.jobs??=realpathSync.native(mkdtempSync(join(tmpdir(),'botling-agy-jobs-')));}catch(error){ignore('agy-mcp: command status folder',error);}
@@ -441,8 +450,12 @@ export class AgyMcpBridge {
         resolve({exitCode:null,running:true,job:id,pid:child.pid,...(job.file?{statusFile:job.file}:{}),
           output:`Command still running in background after ${secs}s (job ${id}, pid ${child.pid}); it was not stopped. ${look} `
             +`Do other work meanwhile; Stop cancels it.\n--- output so far (head and tail) ---\n${result()}`});
-      },this.commandWaitMs);
-      const finish=(code:number|null)=>{if(ended)return;ended=true;clearTimeout(timer);if(job?.timer)clearTimeout(job.timer);
+      };
+      let timer=setTimeout(background,this.commandWaitMs);
+      const hurry=()=>{this.hurries.delete(hurry);clearTimeout(timer);timer=setTimeout(background,Math.max(0,started+agyCommandYield.graceMs-Date.now()));};
+      this.hurries.add(hurry);
+      if(this.wordsWaiting?.())hurry();
+      const finish=(code:number|null)=>{if(ended)return;ended=true;clearTimeout(timer);this.hurries.delete(hurry);if(job?.timer)clearTimeout(job.timer);
         void child.terminate({graceMs:500}).finally(()=>{this.commands.delete(child);writeStatus(code);resolve({exitCode:code,output:result()});});};
       child.child.once('error',()=>finish(null));child.child.once('close',finish);
     });
