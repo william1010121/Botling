@@ -156,7 +156,8 @@ export class DaemonLink implements DaemonPort, PrefsPort {
       }
       // Nor is a settings change: given up before the first connection.
       if (isPrefs(item.cmd)) {
-        made.abandoning.push(link.giveUp(item.slot).then(() => link.dismiss(item.slot)).catch((error) => options.log?.(`remote: giving up a settings change failed: ${error instanceof Error ? error.message : String(error)}`)));
+        made.abandoning.push(link.giveUp(item.slot).then(() => link.dismiss(item.slot))
+          .catch((error) => options.log?.(`remote: giving up a settings change failed: ${error instanceof Error ? error.message : String(error)}`)));
       }
     }
     return made;
@@ -354,7 +355,8 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     const chat = await this.openChat(botId, now);
     const data = chat.pluginData;
     const board = data && Object.hasOwn(data, BOARD_PLUGIN) ? data[BOARD_PLUGIN] : undefined;
-    return { messages: chat.messages, running: chat.running, live: chat.live, ...(chat.history ? { history: chat.history } : {}), ...(chat.heads ? { heads: chat.heads } : {}), ...(board ? { board } : {}) };
+    return { messages: chat.messages, running: chat.running, live: chat.live,
+      ...(chat.history ? { history: chat.history } : {}), ...(chat.heads ? { heads: chat.heads } : {}), ...(board ? { board } : {}) };
   }
 
   async look(now = false): Promise<DaemonLook> {

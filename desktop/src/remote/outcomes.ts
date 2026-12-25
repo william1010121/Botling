@@ -29,8 +29,10 @@ export function finalOf(item: OutboxItem): Final {
   // A stop for a turn that ended is refused `changed`: nothing is wrong, there was nothing left to stop.
   if (outcome.kind === "refused" && item.cmd.type === "turn.stop" && outcome.reason === "changed") return { state: "failed", error: { code: "finished", message: "That reply already finished." } };
   // Answered on the computer or by another device first.
-  if (answers && outcome.kind === "refused" && outcome.reason === "changed" && outcome.detail?.endsWith("is closed")) return { state: "failed", error: { code: "already_answered", message: "This question was already answered." } };
-  if (item.cmd.type === "chat.choose" && outcome.kind === "skipped") return { state: "failed", error: { code: "unavailable", message: "Botling did not answer in time; it will not be sent again. See the card in the chat." } };
+  if (answers && outcome.kind === "refused" && outcome.reason === "changed" && outcome.detail?.endsWith("is closed")) return { state: "failed",
+    error: { code: "already_answered", message: "This question was already answered." } };
+  if (item.cmd.type === "chat.choose" && outcome.kind === "skipped") return { state: "failed",
+    error: { code: "unavailable", message: "Botling did not answer in time; it will not be sent again. See the card in the chat." } };
   if (item.unsendable === NO_UPLOADS) return { state: "failed", error: { code: "uploads_unsupported", message: `${NO_UPLOADS}; nothing was sent.` } };
   if (outcome.kind === "refused") return { state: "failed", error: { code: "forbidden", message: (outcome.detail ?? `Refused (${outcome.reason}).`).slice(0, 400) } };
   return { state: "failed", error: { code: "unavailable", message: `Not done (${outcome.kind}).` } };

@@ -108,7 +108,8 @@ export class Allow {
     if (!answer || field(answer, "needsApproval") === null) return allowedAlready();
     const sheet = record(field(answer, "needsApproval"));
     const detail = sheet ? field(sheet, "detail") : undefined;
-    if (!sheet || field(sheet, "command") !== command || typeof field(sheet, "folder") !== "string" || (detail !== null && typeof detail !== "string")) return refuse("changed", "What it would run changed; nothing was allowed.");
+    if (!sheet || field(sheet, "command") !== command || typeof field(sheet, "folder") !== "string" || (detail !== null && typeof detail !== "string"))
+      return refuse("changed", "What it would run changed; nothing was allowed.");
     const shownFolder = field(sheet, "folder") as string;
     const approve: AllowCommand = { type: "plugins.approve", name: BOARD_PLUGIN, botId, command, folder: shownFolder, component: pin.name, detail };
     return { name: pin.name, folder: shownFolder, command, detail, approve };

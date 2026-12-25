@@ -29,7 +29,8 @@ function questionOf(text: string): string {
  */
 const isGroup = (line: MessageView): boolean => !!line.questions?.length;
 
-const shortChoice = (choice: ChoiceView): RemoteChoice => ({ label: choice.label.slice(0, LABEL_CHARS), detail: choice.detail ? choice.detail.slice(0, LABEL_CHARS) : null, recommended: choice.recommended });
+const shortChoice = (choice: ChoiceView): RemoteChoice => ({ label: choice.label.slice(0, LABEL_CHARS),
+  detail: choice.detail ? choice.detail.slice(0, LABEL_CHARS) : null, recommended: choice.recommended });
 
 /**
  * What a waiting question's line adds to it on a phone: an ordinary choice's options, or a single-choice question group,
@@ -99,7 +100,8 @@ export function answerRefusal(line: MessageView, picks: Pick_[] | undefined): Ca
   }
   const refused = groupRefusal(line);
   if (refused) return refused;
-  if (picks.length !== line.questions!.length || picks.some((pick, i) => typeof pick === "number" && pick >= line.questions![i]!.options.length)) return fail("bad_request", "One option per question.");
+  if (picks.length !== line.questions!.length ||
+    picks.some((pick, i) => typeof pick === "number" && pick >= line.questions![i]!.options.length)) return fail("bad_request", "One option per question.");
   return null;
 }
 
