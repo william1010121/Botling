@@ -259,6 +259,10 @@ export class ClaudeHead implements HeadAdapter {
    * `now` moves them to the background first (`background_tasks`), as claude would otherwise wait for one and then stop it.
    */
   private foregroundAgents = new Set<string>();
+  /** Its own Bash calls not asked to run in the background, until their result: true once one has its task and can be moved. */
+  private foregroundShells = new Map<string, boolean>();
+  /** Messages sent `now` that claude has not begun to read: a command that can only be moved later is moved for them. */
+  private unreadNow = new Set<string>();
   /** Control requests the app waits on (`set_model`, …): resolved with whether claude answered success. */
   private controls = new Map<string, { resolve(ok: boolean): void; timer: ReturnType<typeof setTimeout> }>();
 
@@ -388,7 +392,7 @@ export class ClaudeHead implements HeadAdapter {
       return;
     }
     if (message?.type === "control_request" && message.request?.subtype === "mcp_message") { void this.appMcp(message); return; }
-    this.trackForegroundAgents(message);
+    this.trackForeground(message);
     for (const request of this.speed.observe(message, Date.now())) this.handlers.onItem({ kind: "request", request });
     for (const item of parseLine(line)) {
       if (item.kind === "unsupportedRequest") {
@@ -436,15 +440,31 @@ export class ClaudeHead implements HeadAdapter {
     }
   }
 
-  /** Its own Agent/Task calls (not a subagent's, not one in the background) from the call until its result, or the turn's end. */
-  private trackForegroundAgents(message: any) {
-    if (message?.type === "result") { this.foregroundAgents.clear(); return; }
+  /**
+   * Its own Agent/Task and Bash calls (not a subagent's, not one in the background) from the call until its result, or the
+   * turn's end. A shell command gets its task (`task_started`) a few seconds in; only from then can claude move it.
+   */
+  private trackForeground(message: any) {
+    if (message?.type === "result") { this.foregroundAgents.clear(); this.foregroundShells.clear(); return; }
+    if (message?.type === "command_lifecycle" && message.state !== "queued") { this.unreadNow.delete(String(message.command_uuid).toLowerCase()); return; }
+    if (message?.type === "system" && message.subtype === "task_started" && message.task_type === "local_bash" && message.is_backgrounded === false && this.foregroundShells.has(message.tool_use_id)) {
+      if (!this.unreadNow.size) { this.foregroundShells.set(message.tool_use_id, true); return; }
+      this.foregroundShells.delete(message.tool_use_id);
+      this.background(message.tool_use_id);
+      return;
+    }
     if (message?.parent_tool_use_id) return;
     const content = message?.message?.content;
     if (!Array.isArray(content)) return;
     for (const block of content) {
-      if (message.type === "assistant" && block?.type === "tool_use" && NATIVE_AGENT_TOOLS.includes(block.name) && typeof block.id === "string" && block.input?.run_in_background !== true) this.foregroundAgents.add(block.id);
-      if (message.type === "user" && block?.type === "tool_result" && typeof block.tool_use_id === "string") this.foregroundAgents.delete(block.tool_use_id);
+      if (message.type === "assistant" && block?.type === "tool_use" && typeof block.id === "string" && block.input?.run_in_background !== true) {
+        if (NATIVE_AGENT_TOOLS.includes(block.name)) this.foregroundAgents.add(block.id);
+        else if (block.name === "Bash") this.foregroundShells.set(block.id, false);
+      }
+      if (message.type === "user" && block?.type === "tool_result" && typeof block.tool_use_id === "string") {
+        this.foregroundAgents.delete(block.tool_use_id);
+        this.foregroundShells.delete(block.tool_use_id);
+      }
     }
   }
 
@@ -459,7 +479,8 @@ export class ClaudeHead implements HeadAdapter {
    * type, over 4.5 MB, unreadable) is left to the path the text already names.
    *
    * `now`: words for the turn under way (`priority: "now"`): claude reads them in at once instead of after the step at
-   * work. Its foreground subagents go to the background first, so they keep working (else it waits for one, then stops it).
+   * work. Its foreground subagents and shell commands go to the background first, so they keep working (else claude waits
+   * for them). A command too new to be moved is moved when it can be, while the words are unread (`trackForeground`).
    */
   send(text: string, uuid: string, images: string[] = [], options: { now?: boolean } = {}) {
     if (this.monitorPolicyFailed) return;
@@ -479,6 +500,12 @@ export class ClaudeHead implements HeadAdapter {
     if (options.now) {
       for (const toolUseId of this.foregroundAgents) outgoing.push(backgroundRequest(toolUseId));
       this.foregroundAgents.clear();
+      for (const [toolUseId, movable] of this.foregroundShells) {
+        if (!movable) continue;
+        outgoing.push(backgroundRequest(toolUseId));
+        this.foregroundShells.delete(toolUseId);
+      }
+      this.unreadNow.add(uuid.toLowerCase());
     }
     outgoing.push(message);
     for (const value of outgoing) if (this.monitorInit) this.queuedMessages.push(value); else this.write(value);
@@ -551,6 +578,7 @@ export class ClaudeHead implements HeadAdapter {
   /** Stops the turn under way; claude ends it with an error result and the session goes on. */
   interrupt(): string {
     this.queuedMessages = [];
+    this.unreadNow.clear();
     const requestId = `interrupt-${randomUUID()}`;
     this.write({ type: "control_request", request_id: requestId, request: { subtype: "interrupt" } });
     return requestId;
