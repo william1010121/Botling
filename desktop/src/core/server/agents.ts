@@ -162,7 +162,7 @@ export class CoreAgents {
     const owner = this.host.profiles.find((candidate) => candidate.id === record.owner.botId);
     if (!owner || owner.problem) return null;
     try {
-      const file = this.agentStatus.write(owner.folder, record, () => this.host.bots.get(record.host.botId)?.agentFacts(record.nativeId)?.steps ?? [], this.agentBotName(record.host.botId), force);
+      const file = this.agentStatus.write(owner.folder, record, () => this.host.bots.get(record.host.botId)?.workers.agentFacts(record.nativeId)?.steps ?? [], this.agentBotName(record.host.botId), force);
       if (record.summary.statusFile !== file) this.agents.setFiles(record.id, { statusFile: file });
       return file;
     } catch (error) {
@@ -249,7 +249,7 @@ export class CoreAgents {
   private agentViewBase(botId: string, subagentId: string): ResultOf<"subagent.view"> {
     const bot = this.host.bot(botId);
     const own = this.agents.byHostBot(botId, subagentId);
-    if (own || bot.agentFacts(subagentId)) {
+    if (own || bot.workers.agentFacts(subagentId)) {
       return bot.subagentView(subagentId, own && isDetached(own) ? { owner: this.agentBotName(own.owner.botId), host: this.agentBotName(botId) } : undefined);
     }
     const moved = this.agents.movedIn(botId).find((candidate) => candidate.nativeId === subagentId);

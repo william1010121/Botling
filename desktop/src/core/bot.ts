@@ -204,10 +204,6 @@ export class Bot {
   private set alwaysAllowed(value: string[]) { this.questions.alwaysAllowed = value; }
   get denialAsks(): Map<string, Denial> { return this.questions.denialAsks; }
   private set denialAsks(value: Map<string, Denial>) { this.questions.denialAsks = value; }
-  private get sessionRules(): string[] { return this.questions.sessionRules; }
-  private set sessionRules(value: string[]) { this.questions.sessionRules = value; }
-  private get rulesGivenAfter(): Map<string, string | null> { return this.questions.rulesGivenAfter; }
-  private set rulesGivenAfter(value: Map<string, string | null>) { this.questions.rulesGivenAfter = value; }
   get scheduleCalls() { return this.tasks.scheduleCalls; }
   /** Owned by BotQuestions (M7-S44); an accessor each, so a test that assigns or reads one on a Bot still works. */
   get toolCalls(): Map<string, { tool: string; detail: string; parent: string | null }> { return this.questions.toolCalls; }
@@ -445,8 +441,6 @@ export class Bot {
   openCopies(botId?: string): ChatRecord[] { return this.guests.openCopies(botId); }
   settleSubagent(id: string, settled: boolean): ResultOf<"subagent.settle"> { return this.guests.settleSubagent(id, settled); }
 
-  agentFacts(nativeId: string) { return this.workers.agentFacts(nativeId); }
-
   get headEngines(): Engine[] { return this.workers.headEngines; }
   /** The main head the user chose (`resolvePrimary`: answerWith > the app's default > the first engine), not merely the engine it was created with. */
   get mainHead(): Engine { return resolvePrimary(this.owner.headsSettings, this.owner.group.appPrimary()); }
@@ -585,8 +579,6 @@ export class Bot {
 
   route(turn: Turn): Turn { return this.turns.route(turn); }
 
-  private routeTurn(turn: Turn): Turn { return this.turns.routeTurn(turn); }
-
   insertDelivered(head: AgentHead, id: string) { this.turns.insertDelivered(head, id); }
 
   commandEnded(head: AgentHead, id: string, state: CommandState) { this.turns.commandEnded(head, id, state); }
@@ -615,12 +607,8 @@ export class Bot {
 
   reloadPlugins() { this.restarts.reloadPlugins(); }
 
-  /** The restart flags change only through these (M7-S58); BotRestart owns them. */
+  /** The restart flags change only through BotRestart (M7-S58), which owns them: `restarts.ended`, `release`, … */
   consumeRestart(old: AgentHead) { return this.restarts.consumed(old); }
-  restartEnded() { this.restarts.ended(); }
-  dropPluginsOnlyRestart() { this.restarts.dropPluginsOnly(); }
-  releaseRestart() { this.restarts.release(); }
-  restartSwitchedInPlace(): string { return this.restarts.switchedInPlace(); }
 
   async deliver(turn: Turn, given?: AgentHead) { return this.delivery.deliver(turn, given); }
   attachmentPath(url: string, line?: string): string | null { return this.delivery.attachmentPath(url, line); }

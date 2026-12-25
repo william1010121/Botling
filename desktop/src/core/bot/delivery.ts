@@ -102,7 +102,7 @@ export class BotDelivery {
     const old = this.head;
     let restarted: { told: string; shown: string } | null = null;
     // The restart waiting was only for plugins, and they came back to what its session has (`restartWaiting`).
-    if (!given && this.restartPending && this.restartForPluginsOnly && this.hasCurrentPlugins()) this.host.dropPluginsOnlyRestart();
+    if (!given && this.restartPending && this.restartForPluginsOnly && this.hasCurrentPlugins()) this.host.restarts.dropPluginsOnly();
     // A head that takes the new model/effort in place needs no restart, so nothing has to wait for its work.
     if (!given && this.modelSettingsPending && old?.running) {
       await this.switchInPlace(old);
