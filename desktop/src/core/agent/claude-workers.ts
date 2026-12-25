@@ -28,8 +28,8 @@ import type { HeadItem } from "./codex";
 import { isHaikuModel } from "./engine-layer";
 import type { AppToolSpec, HeadConfig, HeadHandlers } from "./head";
 import { commandEnded, type StreamItem } from "./stream";
-import { endedLines, endNotices, handLate, isHeldWake, type LateHost } from "./late-background";
-import { neverFinishedNote, stillRunningNote, unreadWordsNote, workerEndedNote, workerLateNote } from "../prompt-arch/notes";
+import { isHeldWake, type LateHost } from "./late-background";
+import { commandTitles, handOn, heldWords, lateReportText, lateWake, lostNotes, watchLate, type LateContext } from "../worker-core/claude-late";
 import type { WaitingOn } from "../worker-core/events";
 import { backgroundOutputFile } from "../background-work";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
@@ -157,7 +157,8 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
 
   private procOf(id: string): Proc {
     let proc = this.procs.get(id);
-    if (!proc) { proc = { queued: new Map(), stream: new ClaudeStreamEvents(), background: new Map(), foreground: new Map(), commands: new Set(), late: [], owed: new Set() }; this.procs.set(id, proc); }
+    if (!proc) { proc = { queued: new Map(), stream: new ClaudeStreamEvents(), background: new Map(), foreground: new Map(),
+      commands: new Set(), late: [], owed: new Set() }; this.procs.set(id, proc); }
     return proc;
   }
 
@@ -285,7 +286,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const uuid = randomUUID();
     proc.queued.set(uuid, words);
     // The words wake it anyway: ends held for its report go with them.
-    if (proc.late.length) { words = `${workerEndedNote(proc.late.join("\n"))}\n\n${words}`; proc.late = []; this.watch(r.id, proc); }
+    if (proc.late.length) { words = heldWords(proc, words); this.watch(r.id, proc); }
     // The words are read when the tool call under way returns: a foreground command goes to the background first.
     for (const command of proc.foreground.values()) proc.head.background?.(command.toolUseId);
     proc.head.send(words, uuid);
@@ -325,7 +326,8 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     // A Monitor lives: its row says so, and the report goes out at the latest when the oldest one's cap runs out. None
     // lives: the Monitor's wake turn is on its way; if it never starts, the report goes out after the grace.
     this.armHold(proc, run, live ? "cap" : "grace", live ? Math.max(0, live.since + MONITOR_HOLD_MS - Date.now()) : monitorWakeGraceMs());
-    run.emit({ type: "waitingOn", on: live ? { kind: live.kind === "monitor" ? "monitorRunning" : "command", title: live.title, since: live.since, queued: 0, ...(live.outputFile ? { outputFile: live.outputFile } : {}) } : null });
+    const file = live?.outputFile ? { outputFile: live.outputFile } : {};
+    run.emit({ type: "waitingOn", on: live ? { kind: live.kind === "monitor" ? "monitorRunning" : "command", title: live.title, since: live.since, queued: 0, ...file } : null });
   }
 
   /** The held report goes out when `wait` is over, unless a turn is under way by then: that turn's own result ends the run. */
@@ -362,54 +364,19 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     return configured !== null && Number.isFinite(configured) && configured > 0 ? configured : null;
   }
 
-  private commandTitles(proc: Proc): string[] {
-    return [...proc.background.values()].filter((task) => task.kind !== "agent").map((task) => task.title);
+  private commandTitles(proc: Proc): string[] { return commandTitles(proc); }
+
+  private get late(): LateContext {
+    return { host: this.host, closed: () => this.closed, window: (proc) => this.window(proc) };
   }
 
-  /** Tells the core what it would lose if the app went away now (only with the late path on). */
-  private watch(id: string, proc: Proc) {
-    if (!this.host || this.closed) return;
-    const watched = this.window(proc) === null ? null : { running: this.commandTitles(proc), ended: [...proc.late, ...proc.owed] };
-    const key = watched && (watched.running.length || watched.ended.length) ? JSON.stringify(watched) : undefined;
-    if (key === proc.watched) return;
-    proc.watched = key;
-    this.host.watching(id, key ? watched : null);
-  }
+  private watch(id: string, proc: Proc) { watchLate(this.late, id, proc); }
 
-  /** `ended` of a run that is over: the worker takes it (inside its window) or its owner does, once. */
-  private handOn(id: string, proc: Proc, ended: string, cold: boolean, resume: boolean) {
-    const r = proc.record, host = this.host;
-    if (!r || !host) return;
-    proc.owed.add(ended);
-    this.watch(id, proc);
-    const worker = { id, name: r.name, group: r.group, task: r.instructions };
-    // An offer can be held up (a report in line, a wait): by then the cache may be cold.
-    const warm = () => Date.now() - (proc.idleSince ?? 0) <= (this.window(proc) ?? 0);
-    handLate(host, id, (stopped) => workerLateNote(worker, ended, cold, stopped),
-      resume ? () => (warm() ? workerEndedNote(ended) : undefined) : undefined,
-      () => this.closed, () => { proc.owed.delete(ended); this.watch(id, proc); });
-  }
+  private handOn(id: string, proc: Proc, ended: string, cold: boolean, resume: boolean) { handOn(this.late, id, proc, ended, cold, resume); }
 
-  /**
-   * claude is about to wake this worker for a background command's end. false: it runs as before (a turn is under way or
-   * coming, or the end is inside the cache window of a report still held). true: blocked, and the app hands the end on.
-   */
   private backgroundWake(id: string, head: ClaudeWorkerHead, prompt: unknown): boolean {
     const proc = this.procs.get(id);
-    if (!proc || proc.head !== head || this.closed || !this.host) return false;
-    const notices = endNotices(prompt);
-    if (!notices?.every((notice) => proc.commands.has(notice.id))) return false;
-    for (const notice of notices) proc.commands.delete(notice.id);
-    const window = this.window(proc), run = proc.run, held = proc.monitorHold;
-    if (window === null || proc.queued.size || proc.held || proc.apiRetry || (run && (!held || held.turn))) return false;
-    const cold = Date.now() - (proc.idleSince ?? 0) > window;
-    if (run && !cold) return false;
-    const ended = notices.map((notice) => endedLines(notice.summary, notice.outputFile)).join("\n");
-    // Its report is still held: the blocked turn's empty result (onItem) sends it, or waits for the other commands.
-    if (run) { proc.late.push(ended); this.watch(id, proc); return true; }
-    // After the hook's answer is written: a resumed run's words follow it.
-    queueMicrotask(() => this.handOn(id, proc, ended, cold, !cold));
-    return true;
+    return !!proc && proc.head === head && lateWake(this.late, id, proc, prompt);
   }
 
   /** How long `proc` stays after a result: its model's worker cache window when one is set, else `keepAliveMs` (default 50 minutes). */
@@ -584,13 +551,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     }
     let finalText = result.ok ? result.text : kept ? earlierReportText(kept) : null;
     const running = this.window(proc) === null ? [] : this.commandTitles(proc);
-    if (proc.late.length || lost.length || running.length) {
-      const r = proc.record!;
-      const late = proc.late.length ? workerLateNote({ id: r.id, name: r.name, group: r.group, task: r.instructions }, proc.late.join("\n"), true) : null;
-      finalText = [late, late && finalText ? `Its last report:\n${finalText}` : finalText, ...lost, running.length ? stillRunningNote(running) : null]
-        .filter(Boolean).join("\n\n");
-      proc.late = [];
-    }
+    if (proc.late.length || lost.length || running.length) finalText = lateReportText(proc, finalText, lost, running);
     if (proc.record) this.watch(proc.record.id, proc);
     run.emit({ type: "end", end: {
       how: result.how ?? (result.ok ? "normal" : "error"), finalText, error, detail: result.subtype,
@@ -604,7 +565,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     proc.finishing = undefined;
     // What goes with the process: commands still running, and words sent into it that it never read.
     const running = this.closed || this.window(proc) === null ? [] : this.commandTitles(proc);
-    const lost = [...(running.length ? [neverFinishedNote(running)] : []), ...(proc.queued.size && !this.closed ? [unreadWordsNote([...proc.queued.values()])] : [])];
+    const lost = lostNotes(running, this.closed ? [] : [...proc.queued.values()]);
     proc.background.clear();
     proc.commands.clear();
     proc.foreground.clear();

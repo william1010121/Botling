@@ -78,7 +78,8 @@ export class CoreEngine implements TurnEngine {
         const { text, replyTo, to, uploads, fromPhone, noCallIns } = turn.send;
         // Checked again here, where they are taken: the folder may have changed since the intent.
         const files = uploads?.length ? this.resolve(uploads) : [];
-        const sent = await core.serverSend(turn.botId, text, { ...(replyTo ? { replyTo } : {}), ...(to ? { to } : {}), ...(fromPhone ? { keepPending: true } : {}), ...(noCallIns ? { noCallIns: true } : {}) }, ids, files);
+        const sent = await core.serverSend(turn.botId, text,
+          { ...(replyTo ? { replyTo } : {}), ...(to ? { to } : {}), ...(fromPhone ? { keepPending: true } : {}), ...(noCallIns ? { noCallIns: true } : {}) }, ids, files);
         if (!sent.turnId) return { turnId: null };
         const done = sent.turnId === turn.turnId ? this.dones.get(turn.turnId) : undefined;
         return { turnId: sent.turnId, ...(done ? { done } : {}) };

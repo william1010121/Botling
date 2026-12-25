@@ -6,10 +6,9 @@ import { extensions } from "./messages";
 import type { PluginHost, PluginSpec } from "./plugins";
 import type { SwitchTrace } from "./switch-perf";
 import { startTaskTicks, taskOutput } from "./tasks";
-import type { ChatState, Draft, PaneCardView, StatePatch } from "./types";
+import type { ChatState, Draft, PaneCardView, StatePatch, WaitRow } from "./types";
 import { escapeHTML } from "./util";
 import { setWindowVisible } from "./visible";
-import type { WaitRow } from "../../desktop/src/contract/waits";
 
 /** The page's chat, as far as `window.ccb` uses it. */
 type PageChat = Pick<Window["ccb"], "setDrafts" | "draftToKeep" | "quote" | "ticketAsk" | "jumpTo" | "answerWithSaved" | "answerFailed" | "patchState" | "ticketCards" | "waitRows" | "focus"> & {

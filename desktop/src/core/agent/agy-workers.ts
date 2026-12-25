@@ -187,7 +187,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const base=this.defaults();
     const over=this.handoffOverride(record);
     const chosen=this.runsOn(workerEngine,over.model??base.model,over.effort??base.effort);
-    const live:AgyRun={windowMs:null,late:[],record,handle,approvals:new Map(),sawText:false,ended:false,offered:new Map(),model:chosen.model,effort:chosen.effort,turn:true,text:'',closed:false,finish:()=>{}};
+    const live:AgyRun={windowMs:null,late:[],record,handle,approvals:new Map(),sawText:false,ended:false,
+      offered:new Map(),model:chosen.model,effort:chosen.effort,turn:true,text:'',closed:false,finish:()=>{}};
     this.runs.set(record.id,live);
     const current=()=>this.runs.get(record.id)===live&&!live.ended;
     const end=(end:RunEnd)=>{if(!current())return;live.ended=true;live.approvals.clear();clearTimeout(live.limit);
@@ -299,7 +300,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
       live.late.push(...ended.map(c=>endedLines(`${JSON.stringify(c.command.slice(0,200))}: exit ${c.code??'unknown'}`,null,c.statusFile?outputTail(c.statusFile,LATE_TAIL):null)));
       if(!running.length){live.finish({how:'normal',finalText:null,error:null,detail:'background late'});return true;}
       this.watch(live.record.id);
-      live.handle.emit({type:'textBreak'});live.handle.emit({type:'waitingOn',on:{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0,...(running[0]!.file?{outputFile:running[0]!.file}:{})}});
+      live.handle.emit({type:'textBreak'});
+        live.handle.emit({type:'waitingOn',on:{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0,...(running[0]!.file?{outputFile:running[0]!.file}:{})}});
       return true;
     }
     if(live.windowMs!==null&&running.length)this.watch(live.record.id);
@@ -313,7 +315,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
       this.prompt(live,running.length?agyCommandsGoOn(list,running.map(c=>`- ${JSON.stringify(c.command.slice(0,200))}: pid ${c.pid}`).join('\n')):agyCommandsEnded(list));
     }else{
       // What the turn said shows now, not when the next prompt starts.
-      live.handle.emit({type:'textBreak'});live.handle.emit({type:'waitingOn',on:{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0,...(running[0]!.file?{outputFile:running[0]!.file}:{})}});
+      live.handle.emit({type:'textBreak'});
+        live.handle.emit({type:'waitingOn',on:{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0,...(running[0]!.file?{outputFile:running[0]!.file}:{})}});
     }
     return true;
   }

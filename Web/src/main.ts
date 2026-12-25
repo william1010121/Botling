@@ -12,7 +12,7 @@ import { showMainSpeed } from "./subagent-speed";
 import { handleMediaClicks } from "./lightbox";
 import { installLinkMenu, setLinkMenu } from "./link-menu";
 import { PluginHost } from "./plugins";
-import type { ChatState, Draft, MessageView, StatePatch, PaneCardView } from "./types";
+import type { ChatState, Draft, MessageView, StatePatch, PaneCardView, WaitRow } from "./types";
 import { applyPatch } from "./patch";
 import { installImeGuard } from "./ime";
 import { watchFileDrops } from "./drops";
@@ -23,9 +23,8 @@ import { groupBoards, markLatest, watchBoards } from "./turns";
 import { firstRow, isBoard, lastRow, nextRow, prevRow, unitId } from "./rows";
 import { BoardFollow, boardTakesWheel, type BoardPlace } from "./board-follow";
 import { showSubagentHeader, slot } from "./page-elements";
-import { el, icon } from "./inline-card";
+import { addGlyph, el, icon } from "./inline-card";
 import { installPageApi } from "./page-api";
-import type { WaitRow } from "../../desktop/src/contract/waits";
 
 // Before anything listens for keys: an input method's Return never reaches a page handler.
 installImeGuard(window);
@@ -648,7 +647,7 @@ class Chat {
     if (!press) { this.workerWaiting.textContent = words; return; }
     const button = el("button", "worker-waiting-open", words);
     button.type = "button";
-    button.insertAdjacentHTML("beforeend", icon("chevronRight"));
+    addGlyph(button, icon("chevronRight"));
     button.addEventListener("click", () => this.ticketPanel.reveal());
     this.workerWaiting.replaceChildren(button);
   }

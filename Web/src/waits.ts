@@ -2,10 +2,10 @@
 // the newest line of its output, how long it has run and since when nothing new came, and a button that asks the bot
 // about it. Drawn inside the ticket pane (tickets.ts), with ticket mode on or off.
 import { formatDuration } from "../../desktop/src/contract/duration";
-import type { WaitRow } from "../../desktop/src/contract/waits";
+import type { WaitRow } from "./types";
 import { post } from "./bridge";
 import { language, t } from "./i18n";
-import { el, icon, iconButton, stateIcons } from "./inline-card";
+import { addGlyph, el, icon, iconButton, stateIcons } from "./inline-card";
 
 /** How long after a press the button stays off when no message of yours has shown up. */
 const ASK_HOLD_MS = 15_000;
@@ -113,7 +113,7 @@ export class WaitList {
     element.dataset.wait = row.id;
     const top = el("div", "wait-top");
     const mark = el("span", "run-icon");
-    mark.innerHTML = glyph(row);
+    addGlyph(mark, glyph(row));
     mark.title = row.on.type === "working" ? t("waits.on.working") : t(`waits.on.${row.on.type}`);
     mark.setAttribute("aria-label", mark.title);
     const name = el(row.kind === "worker" ? "button" : "span", "wait-name", row.name);

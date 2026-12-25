@@ -76,6 +76,11 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text
   return node;
 }
 
+/** Puts one of the app's own SVG glyphs (`icon`, `stateIcons`) into a node; never outside text. */
+export function addGlyph(node: HTMLElement, markup: string, where: "beforeend" | "afterbegin" = "beforeend"): void {
+  node.insertAdjacentHTML(where, markup);
+}
+
 export interface ButtonSpec {
   /** primary: the one decision of the card; accent: a safe next step; ghost: quiet; danger: stops something. */
   kind?: "primary" | "accent" | "ghost" | "danger" | "plain";
@@ -99,7 +104,7 @@ export function cardButton(spec: ButtonSpec): HTMLButtonElement {
 export function iconButton(name: IconName, label: string, onClick?: () => void, cls = ""): HTMLButtonElement {
   const button = el("button", `ic-icon-btn ${cls}`.trim());
   button.type = "button";
-  button.innerHTML = icon(name, 15);
+  addGlyph(button, icon(name, 15));
   button.title = label;
   button.setAttribute("aria-label", label);
   if (onClick) button.addEventListener("click", onClick);

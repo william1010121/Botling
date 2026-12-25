@@ -9,13 +9,12 @@ import { STATE_GROUPS, ticketTree } from "./ticket-groups";
 import { post } from "./bridge";
 import { composerHost, type ModelChange } from "./composer-host";
 import { htmlDataChanged, htmlRenderCard } from "./html-render-card";
-import { el, icon, iconButton, stateIcons } from "./inline-card";
+import { addGlyph, el, icon, iconButton, stateIcons } from "./inline-card";
 import { WaitList } from "./waits";
-import type { WaitRow } from "../../desktop/src/contract/waits";
 import { t } from "./i18n";
 import { openTicketStep, setPinnedTickets } from "./ticket-step";
 import { jumpTo } from "./message-body";
-import type { ChatState, PaneCardView, RunningMatterView, RunningRowView, TicketItemView } from "./types";
+import type { ChatState, PaneCardView, RunningMatterView, RunningRowView, TicketItemView, WaitRow } from "./types";
 
 const FOLDED = "botling.tickets.folded";
 /** With ticket mode off the pane is another thing to you: folding one says nothing of the other. */
@@ -415,7 +414,7 @@ export class TicketPanel {
       const open = this.button("clock", t("waits.title"), () => this.fold(false));
       const count = el("span", "ticket-count live", String(atWork!.rows));
       count.title = t("waits.count", { count: atWork!.rows });
-      count.insertAdjacentHTML("afterbegin", stateIcons.running);
+      addGlyph(count, stateIcons.running, "afterbegin");
       this.root.replaceChildren(open, count);
       this.shownCards.clear();
       this.matters.clear();

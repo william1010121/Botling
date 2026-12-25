@@ -21,7 +21,8 @@ export interface LateHost {
 export const LATE_RETRY_MS = 5_000;
 
 /** Hands `note` over once, offered again until taken; `done` runs then. `closed`: stop (the watched record says it at the next start). */
-export function handLate(host: LateHost, id: string, note: string | ((stopped: boolean) => string), resume: string | (() => string | undefined) | undefined, closed: () => boolean, done: () => void): void {
+export function handLate(host: LateHost, id: string, note: string | ((stopped: boolean) => string), resume: string | (() => string | undefined) | undefined,
+  closed: () => boolean, done: () => void): void {
   const again = () => { setTimeout(offer, LATE_RETRY_MS).unref?.(); };
   const offer = () => {
     if (closed()) return;

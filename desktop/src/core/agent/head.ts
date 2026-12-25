@@ -408,7 +408,8 @@ export class ClaudeHead implements HeadAdapter {
       return;
     }
     if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === BACKGROUND_CAP_HOOK) {
-      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: backgroundCapDecision(message.request.input, this.handlers.lateBackground?.() === true) } });
+      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id,
+        response: backgroundCapDecision(message.request.input, this.handlers.lateBackground?.() === true) } });
       return;
     }
     if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === BOT_FILES_GREP_HOOK) {
