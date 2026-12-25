@@ -983,6 +983,8 @@ export class WorkerCore implements WorkerHost {
       if (this.closed) throw new Error("Workers are closed: the app is stopping.");
       if (this.owned(r.id, run) !== r || r.status === "running") return finish();
       if (r.report.state === "pending" || r.report.state === "delivered") r.report.state = "none";
+      // Its cleanup stays visible to the conversation that cancelled it (`visible`), to be retried if it fails.
+      if (r.wait) r.engineData.outlivedWait = true;
       delete r.wait;
       this.queued.delete(r.id);
       this.activeReports.delete(r.id);

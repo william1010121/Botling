@@ -255,6 +255,9 @@ describe("a waiting worker whose coordinator started a new conversation", () => 
     h.state("DONE: model saved\n");
     await h.tick();
     expect(h.adapter.starts).toHaveLength(2);
+    // The woken run is still this core's: counted as hosted, and listed.
+    expect(h.core.hostedLive).toEqual([id]);
+    expect(h.core.listWorkers()).toMatchObject([{ id }]);
     h.adapter.handles.get(id)!.emit(done("Accuracy 0.91."));
     await until(() => h.reports.length > 0);
     expect(h.reports.join()).toContain("Accuracy 0.91.");
@@ -276,6 +279,8 @@ describe("a waiting worker whose coordinator started a new conversation", () => 
     const { h, id } = await moved();
     await expect(h.core.cancel(id, 1)).resolves.toEqual({ status: "done" });
     expect(h.core.get(id)!.wait).toBeUndefined();
+    // Still listed, so a cleanup that is pending or failed can be seen and retried.
+    expect(h.core.listWorkers()).toMatchObject([{ id }]);
   });
 
   it("is released when its wait routine is already gone", async () => {
