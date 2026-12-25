@@ -52,7 +52,7 @@ Capabilities beyond the Core Contract are declared explicitly per engine, in one
 | `isolatedGit` | Single-request automatic approval for isolated `bot/` worktree commits (`isolated-git.ts`). | Claude: no · Codex: yes · Antigravity: no | Fall back to normal manual approval for git commands; omit isolated-git grant wording. |
 
 **Model lists** (`engine.models`, `app_list_models`; `modelDiscoveryService`, `agent/model-discovery.ts`): the core
-keeps the last `ready` list per engine and bot folder (Antigravity: one for all), in `model-lists.json` over restarts.
+keeps the last `ready` list per engine and bot folder (Antigravity: one for all), in `<dataDir>/model-lists.json` over restarts.
 A kept list answers at once; after 10 minutes the engine is also asked behind it, and the next reader gets that list.
 A failure never replaces a list; a `signed-out` answer, or another or updated engine program, drops it;
 `refresh: true` (the Refresh buttons) asks the engine. [check: model-discovery.test.ts]

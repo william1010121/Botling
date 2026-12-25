@@ -76,6 +76,14 @@ test("renderer-wiring: card answers", () => {
   assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, append('const x = { type: "chat.answer" };')), ["chat-answer-single"]);
   assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, append('// type: "chat.answer" in a comment is fine')), []);
   assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, without(["chatAnswerCommand(action, chat?.botId)", "chatAnswerCommand(action)"])), ["chat-answer-single"]);
+  // sendChatAnswer: the current call passes; dropping onError or onLost, or an onLost that hands nothing back, fails.
+  const chatFrame = `${R}chat-frame/ChatFrame.tsx`;
+  assert.deepEqual(keysAfter("renderer-wiring", chatFrame, append("// unchanged call")), []);
+  const send = "sendChatAnswer(command, { client,";
+  const onLost = 'onLost: () => postToChat({ botling: "answerFailed", botID: command.botId, messageID: command.messageId, words: typedWords(command) })';
+  for (const edit of [[`${send} onError, ${onLost}`, `${send} ${onLost}`], [`${send} onError, ${onLost}`, `${send} onError`], [`${send} onError, ${onLost}`, `${send} onError, onLost: () => {}`], [`${send} onError, ${onLost}`, `${send} onError, ${onLost.replace("typedWords(command)", "[]")}`], ["sendChatAnswer(command,", "deliverCardAnswer(command,"]]) {
+    assert.deepEqual(keysAfter("renderer-wiring", chatFrame, without(edit)), ["chat-answer-single"], edit.join(" -> "));
+  }
   assert.deepEqual(keysAfter("renderer-wiring", `${R}App.tsx`, append("function approveRoute() {}")), ["approve-route-single"]);
   assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/card-answer.ts`, without(['"../shell/approve-route"', '"./approve-route"'])), ["approve-route-single"]);
 });

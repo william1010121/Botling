@@ -48,7 +48,8 @@ export default {
     if (answer && !answerAt(stripped(answer))) fail("chat-answer-single", CARD_ANSWER, 1, 'no longer builds `type: "chat.answer"`');
     if (frame) {
       lacks("chat-answer-single", frame, /chatAnswerCommand\(action, chat\?\.botId\)/, "ChatFrame no longer builds the answer with chatAnswerCommand(action, chat?.botId)");
-      lacks("chat-answer-single", frame, /sendChatAnswer\(command, \{ client, onError \}\)/, "ChatFrame no longer sends the answer with sendChatAnswer(command, { client, onError })");
+      // onLost hands the typed words back to the chat page: a call without it, or with one that does nothing, loses them.
+      lacks("chat-answer-single", frame, /sendChatAnswer\(command, \{ client, onError, onLost: \(\) => postToChat\(\{ botling: "answerFailed", botID: command\.botId, messageID: command\.messageId, words: typedWords\(command\) \}\) \}\)/, 'ChatFrame no longer sends the answer with sendChatAnswer(command, { client, onError, onLost }), onLost posting "answerFailed" with typedWords(command) to the chat page');
     }
     const routes = rendererSources(files).filter((f) => /function\s+approveRoute\b/.test(stripped(f)));
     for (const f of routes) if (f.path !== `${R}shell/approve-route.ts`) fail("approve-route-single", f.path, 1, "a second approveRoute: use shell/approve-route.ts");
