@@ -93,10 +93,12 @@ viewGet
 read
 parse
 localizeImages
+draft
 write "alpha\nbeta\n<!-- cell -->\n- gamma\n- more\n<!-- cell -->\ndelta\n" base=1
 write "alpha\nbeta\n<!-- cell -->\ndelta\n\n<!-- cell -->\n- gamma\n- more" base=2
 parse
 viewSet {"routes":{},"folds":{},"pos":{"line":3,"caret":0,"scroll":0,"editing":true,"text":"delta"}}
+draft
 viewSet {"routes":{},"folds":{},"pos":{"line":3,"caret":0,"scroll":0,"editing":true,"text":"- gamma"}}
 write "alpha\nbeta\n<!-- cell -->\n- gamma\n- more\n<!-- cell -->\ndelta\n" base=3
 parse
