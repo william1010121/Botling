@@ -247,6 +247,8 @@ export interface HeadHandlers {
   onAppTool?(name: string, args: Record<string, unknown>): Promise<unknown>;
   /** A prompt claude is about to run (`UserPromptSubmit`; its own background notices are prompts too). true: not this one. */
   onBackgroundWake?(prompt: unknown): boolean;
+  /** true: a late end of this process's own background Bash is taken by the app, so its wait is not capped. */
+  lateBackground?(): boolean;
 }
 
 export class ClaudeHead implements HeadAdapter {
@@ -330,7 +332,7 @@ export class ClaudeHead implements HeadAdapter {
     const guard = !this.config.harmless && !!this.config.agentGuard;
     const app = !this.config.harmless && this.config.appMcp ? this.config.appMcp : null;
     const siteTools = !this.config.harmless && !!this.config.siteToolsGuard;
-    const bgCap = !this.config.harmless; // background waits stay within 50 minutes (background-cap.ts)
+    const bgCap = !this.config.harmless; // background waits stay within 50 minutes, except where background-cap.ts says
     // and Grep finds a bot's own files in its gitignored .bot folder (bot-files-grep.ts)
     if (guard || app || siteTools || bgCap) {
       this.monitorInit = `monitor-policy-${randomUUID()}`;
@@ -406,7 +408,7 @@ export class ClaudeHead implements HeadAdapter {
       return;
     }
     if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === BACKGROUND_CAP_HOOK) {
-      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: backgroundCapDecision(message.request.input) } });
+      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: backgroundCapDecision(message.request.input, this.handlers.lateBackground?.() === true) } });
       return;
     }
     if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === BOT_FILES_GREP_HOOK) {

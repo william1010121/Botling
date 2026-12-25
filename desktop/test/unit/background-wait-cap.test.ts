@@ -54,11 +54,11 @@ describe("backgroundCapDecision", () => {
 
 describe("the hook on a Claude session", () => {
   const base: HeadConfig = { command: "claude", cwd: "/tmp", sessionId: "s", resume: false, allowedTools: ["Read", "Bash"] };
-  function transport(config: Partial<HeadConfig>) {
+  function transport(config: Partial<HeadConfig>, handlers: { lateBackground?(): boolean } = {}) {
     const writes: any[] = [];
     const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
     child.stdin.on("data", (chunk) => { for (const line of String(chunk).split("\n").filter(Boolean)) writes.push(JSON.parse(line)); });
-    const head = new ClaudeHead({ ...base, ...config }, { onItem() {}, onExit() {} },
+    const head = new ClaudeHead({ ...base, ...config }, { onItem() {}, onExit() {}, ...handlers },
       { platform: "test", verified: true, spawn: () => ({ pid: 1, child, terminate: async () => ({ killed: [], forced: false }) }) } as any);
     head.start();
     return { writes, receive: (value: unknown) => child.stdout.write(JSON.stringify(value) + "\n"), answered: (id: string) => until(() => writes.find((w) => w.response?.request_id === id), { what: `the hook answer ${id}` }) };
@@ -71,6 +71,13 @@ describe("the hook on a Claude session", () => {
       t.receive({ type: "control_request", request_id: "h1", request: { subtype: "hook_callback", callback_id: BACKGROUND_CAP_HOOK, input: pre("Bash", { command: "w", timeout: 3_700_000, run_in_background: true }) } });
       const answer = (await t.answered("h1")).response.response;
       expect(answer.hookSpecificOutput.updatedInput.timeout).toBe(3_000_000);
+    }
+  });
+  it("leaves a background Bash uncapped only where the handler takes its late end (a bot head has no such handler)", async () => {
+    for (const [handlers, timeout] of [[{ lateBackground: () => true }, undefined], [{ lateBackground: () => false }, 3_000_000], [{}, 3_000_000]] as const) {
+      const t = transport({}, handlers);
+      t.receive({ type: "control_request", request_id: "h1", request: { subtype: "hook_callback", callback_id: BACKGROUND_CAP_HOOK, input: pre("Bash", { command: "w", timeout: 3_700_000, run_in_background: true }) } });
+      expect((await t.answered("h1")).response.response.hookSpecificOutput?.updatedInput.timeout).toBe(timeout);
     }
   });
   it("is not registered for a harmless (test) session", () => {

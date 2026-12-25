@@ -91,6 +91,15 @@ export function workerCacheWindowMs(config: Readonly<Record<string, unknown>> | 
   return null;
 }
 
+/** Whether the user saved "none" for the model: their choice of no limit, which `workerCacheWindowMs` answers like "nothing set". */
+export function workerCacheUnlimited(config: Readonly<Record<string, unknown>> | null | undefined, engine: CacheEngine, model: string | null | undefined): boolean {
+  for (const key of workerCacheKeys(engine, model ?? "")) {
+    const saved = config && Object.hasOwn(config, key) ? WorkerCacheValue.safeParse(config[key]) : null;
+    if (saved?.success) return saved.data === "none";
+  }
+  return false;
+}
+
 /** The measured default for a model (seconds), or null when it has none (no limit by default). */
 export function workerCacheDefaultSeconds(engine: CacheEngine, model: string): number | null {
   for (const key of workerCacheKeys(engine, model)) if (Object.hasOwn(WORKER_CACHE_WINDOW_DEFAULTS, key)) return WORKER_CACHE_WINDOW_DEFAULTS[key]!;

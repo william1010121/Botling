@@ -13,7 +13,7 @@ import { AgyAcpAdapter } from "../agent/agy-workers";
 import { AgyAcpHead } from "../agent/agy-acp-head";
 import { CodexHead, CodexThreads, type HeadItem } from "../agent/codex";
 import { isWorkerHost, isWorkerType, type WorkerHost, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
-import { ClaudeWorkerAdapter, type ClaudeWorkersOptions, ClaudeWorkers, DEFAULT_CLAUDE_WORKER_LIMIT, claudeWorkersFile } from "../agent/claude-workers";
+import { ClaudeWorkerAdapter, type ClaudeWorkersOptions, ClaudeWorkers, DEFAULT_CLAUDE_WORKER_LIMIT, claudeLateWindowMs, claudeWorkersFile } from "../agent/claude-workers";
 import { hostKind, type HostFacts, type StartupHost } from "../agent-registry";
 import type { Bot, Status } from "../bot";
 import { COMPONENT_USAGE_TOOL, LIST_MODELS_TOOL, WORKER_DEFAULT_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
@@ -247,6 +247,7 @@ export class BotWorkers extends BotWorkerWaits {
       reportBatch: (core, report, text) => !this.problem && !this.profile.problem && deliverWorkerReport(this.host, core, report, text),
       extraDirs: () => this.options.launch?.().workerExtraDirs ?? [],
       keepAliveFor: (model) => workerCacheWindowMs(this.options.launch?.().workerCacheWindow, "claude", model),
+      lateWindowFor: (model) => claudeLateWindowMs(this.options.launch?.().workerCacheWindow, model),
       siteToolsFolder: () => this.options.siteToolsFolder,
       tabTools: this.options.tabTools,
       browser: (name, args, caller) => this.botTool(name, args, caller),

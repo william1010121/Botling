@@ -6,7 +6,9 @@ import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { BACKGROUND_WAIT_CAP_MS } from "../../src/core/agent/background-cap";
+import { workerCacheWindowMs } from "../../src/contract/worker-cache-window";
+import { BACKGROUND_WAIT_CAP_MS, backgroundCapDecision } from "../../src/core/agent/background-cap";
+import { CLAUDE_WORKER_KEEP_ALIVE_MS, claudeLateWindowMs } from "../../src/core/agent/claude-workers";
 import { ClaudeHead, type HeadConfig } from "../../src/core/agent/head";
 import { endNotices, HELD_WAKE_REASON, LATE_RETRY_MS, outputTail } from "../../src/core/agent/late-background";
 import { WORKER_COLD_SENTENCE } from "../../src/core/prompt-arch/notes";
@@ -236,13 +238,60 @@ describe("the app going away", () => {
   });
 });
 
-it("with no window set for the model, a command's end is left to claude as before", async () => {
-  const { h, task_id, head } = await open({ keepAliveFor: () => null });
-  start(h, head, "bg1", "batch");
-  h.result(head, "Started.");
-  await wait(2 * 3600_000 / 4);
-  expect(head.handlers.onBackgroundWake!(notice("bg1", "done"))).toBe(false);
-  expect(h.workers.core.get(task_id)!.engineData.watched).toBeUndefined();
+/** The options the bot builds from the user's saved `workerCacheWindow`. */
+const saved = (config: Record<string, number | "none">): Parameters<typeof claudeHarness>[1] => ({
+  keepAliveFor: (model) => workerCacheWindowMs(config, "claude", model), lateWindowFor: (model) => claudeLateWindowMs(config, model),
+});
+const LONG = { command: "soak", run_in_background: true, timeout: 7_200_000 };
+/** The head's cap hook for a background Bash, as the CLI would ask it. */
+const capped = (head: FakeHead, extra: object = {}) => backgroundCapDecision(
+  { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: LONG, ...extra }, head.handlers.lateBackground?.() === true);
+
+describe("which Claude workers have the late path, and so no cap", () => {
+  it("nothing set: 50 minutes is the window; the command keeps its timeout and a later end goes to the owner", async () => {
+    const { h, task_id, head } = await open(saved({}));
+    expect(capped(head)).toEqual({});
+    start(h, head, "bg1", "long soak");
+    h.result(head, "Started.");
+    await wait(CLAUDE_WORKER_KEEP_ALIVE_MS + 120_000);
+    expect(head.finished || head.terminated).toBe(false);
+    expect(end(h, head, "bg1", "long soak completed (exit code 0)")).toBe(true);
+    await wait();
+    expect(h.reports.at(-1)!.text).toContain(WORKER_COLD_SENTENCE);
+    expect(head.sent).toHaveLength(1);
+    // Nothing set stays "no limit" for a follow-up: it is not refused.
+    await wait(2 * 3600_000);
+    await h.workers.sendToWorker(task_id, "one more thing");
+    expect(h.workers.core.get(task_id)!.status).toBe("running");
+  });
+
+  it('"none": the late path is off and the cap stays', async () => {
+    const { h, head } = await open(saved({ "claude/sonnet": "none" }));
+    expect((capped(head) as any).hookSpecificOutput.updatedInput.timeout).toBe(BACKGROUND_WAIT_CAP_MS);
+    start(h, head, "bg1", "batch");
+    h.result(head, "Started.");
+    await wait(2 * 3600_000);
+    expect(head.handlers.onBackgroundWake!(notice("bg1", "done"))).toBe(false);
+  });
+
+  it("a subagent's background Bash and a Monitor stay capped", async () => {
+    const { head } = await open(saved({}));
+    expect((capped(head, { agent_id: "a1" }) as any).hookSpecificOutput.updatedInput.timeout).toBe(BACKGROUND_WAIT_CAP_MS);
+    expect((capped(head, { tool_name: "Monitor", tool_input: { command: "x", timeout_ms: 3_700_000 } }) as any).hookSpecificOutput.updatedInput.timeout_ms).toBe(BACKGROUND_WAIT_CAP_MS);
+  });
+
+  it("a command far longer than the keep-alive keeps its process, and the CLI's stop notice reaches the owner as said", async () => {
+    const { h, head } = await open();
+    start(h, head, "bg1", "long soak");
+    h.result(head, "Started.");
+    await wait(2 * 3600_000 - 1);
+    expect(head.finished || head.terminated).toBe(false);
+    expect(end(h, head, "bg1", 'Background command "long soak" was stopped after reaching its background time limit')).toBe(true);
+    await wait();
+    expect(h.reports.at(-1)!.text).toContain("was stopped after reaching its background time limit");
+    await wait(WINDOW + 1);
+    expect(head.finished).toBe(true);
+  });
 });
 
 it("a report that quotes the block reason is still a report", async () => {

@@ -23,6 +23,7 @@ import {
 import { isBotTool, type BotToolRunner } from "../bot-tools";
 import { ClaudeStreamEvents } from "./claude-worker-events";
 import { BACKGROUND_HOLDS_MS, MONITOR_HOLD_MS, clearApiRetry, clearHold, earlierReportText, monitorWakeGraceMs, nonEmpty, type Proc } from "./claude-worker-proc";
+import { workerCacheUnlimited, workerCacheWindowMs } from "../../contract/worker-cache-window";
 import type { HeadItem } from "./codex";
 import { isHaikuModel } from "./engine-layer";
 import type { AppToolSpec, HeadConfig, HeadHandlers } from "./head";
@@ -96,6 +97,8 @@ export interface ClaudeWorkersOptions {
    * stays that long after a result instead of `keepAliveMs`; null (no limit set for the model): `keepAliveMs`.
    */
   keepAliveFor?(model: string | null): number | null;
+  /** The window of the late path (a background command's end past it goes to the owner); null: off. Left out: `keepAliveFor`. */
+  lateWindowFor?(model: string | null): number | null;
   /** How long a result waits for a queued follow-up's own turn to start (default 1.5 s). */
   settleMs?: number;
   /** How many workers may be at work in their own processes at once (settings.json `claudeWorkerLimit`); more wait for a slot. */
@@ -117,6 +120,11 @@ export const DEFAULT_CLAUDE_WORKER_LIMIT = 4;
 // Claude's prompt cache lasts 1 h, so a follow-up within the hour skips the process restart and finds the process still warm.
 export const CLAUDE_WORKER_KEEP_ALIVE_MS = 50 * 60_000;
 
+/** A Claude model's late-path window: the user's, else the keep-alive when they set nothing; null: they chose "none". */
+export function claudeLateWindowMs(config: Readonly<Record<string, unknown>> | null | undefined, model: string | null): number | null {
+  return workerCacheUnlimited(config, "claude", model) ? null : workerCacheWindowMs(config, "claude", model) ?? CLAUDE_WORKER_KEEP_ALIVE_MS;
+}
+
 /** How many workers may be at work at once, from settings.json's `claudeWorkerLimit` (unset or invalid: the default; never above `CLAUDE_WORKER_LIMIT_MAX`). */
 export const workerLimit = (wanted = DEFAULT_CLAUDE_WORKER_LIMIT) =>
   (Number.isSafeInteger(wanted) && wanted >= 1 ? Math.min(wanted, CLAUDE_WORKER_LIMIT_MAX) : DEFAULT_CLAUDE_WORKER_LIMIT);
@@ -124,7 +132,7 @@ export const workerLimit = (wanted = DEFAULT_CLAUDE_WORKER_LIMIT) =>
 
 /** What the Claude adapter needs of the bot (ClaudeWorkersOptions without the journal and the coordinator). */
 export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions,
-  "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "keepAliveFor"
+  "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "keepAliveFor" | "lateWindowFor"
   | "settleMs" | "home" | "extraDirs" | "siteToolsFolder" | "browser" | "shotCommand" | "coordinatorName" | "tabTools" | "workerTools">;
 
 /**
@@ -221,6 +229,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const handlers: HeadHandlers = {
       onItem: (item) => this.onItem(r.id, head, item), onExit: (exit) => this.onExit(r.id, head, exit),
       onBackgroundWake: (prompt) => this.backgroundWake(r.id, head, prompt),
+      lateBackground: () => !!this.host && proc.head === head && this.window(proc) !== null,
       onAppTool: async (name, args) => {
         if (isBotTool(name)) {
           if (isTabTool(name) && (proc.head !== head || !proc.run || proc.record?.startedBy ||
@@ -344,10 +353,11 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     return task ? { ...task, queued } : { kind: "process", title: "", since: proc.finishingSince ?? proc.held?.since ?? Date.now(), queued };
   }
 
-  /** The worker cache window of `proc`'s model; null: none set, and a command's end is left to claude as before. */
+  /** The late path's window for `proc`'s model; null: off, and a command's end is left to claude as before. */
   private window(proc: Proc): number | null {
     let configured: number | null = null;
-    try { configured = this.options.keepAliveFor?.(proc.model ?? null) ?? null; } catch { configured = null; }
+    const of = this.options.lateWindowFor ?? this.options.keepAliveFor;
+    try { configured = of?.(proc.model ?? null) ?? null; } catch { configured = null; }
     return configured !== null && Number.isFinite(configured) && configured > 0 ? configured : null;
   }
 
@@ -355,7 +365,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     return [...proc.background.values()].filter((task) => task.kind !== "agent").map((task) => task.title);
   }
 
-  /** Tells the core what it would lose if the app went away now (only when a window is set). */
+  /** Tells the core what it would lose if the app went away now (only with the late path on). */
   private watch(id: string, proc: Proc) {
     if (!this.host || this.closed) return;
     const watched = this.window(proc) === null ? null : { running: this.commandTitles(proc), ended: [...proc.late, ...proc.owed] };
