@@ -92,7 +92,8 @@ export function scanFeatures(text: string, side: FeatureSide): string[] {
   const surface = side === "host" ? HOST_SURFACE : WEB_SURFACE;
   const found = new Set<string>();
   // Every `.<area>.<member>` pair is looked at on its own (overlapping chains such as `a.b.c.d` give both `b.c` and `c.d`).
-  for (const match of text.matchAll(/\.([A-Za-z]\w*)(?=\.([A-Za-z]\w*)(?![\w$]))/g)) {
+  // The last dot of a spread is not one: `...chat.messages` is a local's own field.
+  for (const match of text.matchAll(/(?<!\.\.)\.([A-Za-z]\w*)(?=\.([A-Za-z]\w*)(?![\w$]))/g)) {
     const members = surface.get(match[1]);
     if (members?.includes(match[2])) found.add(featureId(side, match[1], match[2]));
   }

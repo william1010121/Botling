@@ -26,6 +26,9 @@ describe("scanFeatures", () => {
     expect(scanFeatures(noise, "web")).toEqual([]);
     expect(scanFeatures("api.chat.messages(); api.usage.view()", "web")).toEqual([]);
     expect(scanFeatures("ccb.messages.render(x)", "host")).toEqual([]);
+    // A spread of a local is not a chain on the app's object; a spread of a real call still is.
+    expect(scanFeatures("x=[...chat.messages]", "host")).toEqual([]);
+    expect(scanFeatures("x=[...api.bots.list()]", "host")).toEqual(["api.bots.list"]);
     // A longer member name that only starts like a listed one is another name.
     expect(scanFeatures("api.bots.listAll(); api.bots.list2()", "host")).toEqual([]);
   });
