@@ -1,7 +1,7 @@
 // The program part's half of draft.js: it keeps the words the Note tab has not saved yet, and saves them when the tab
 // stops (it was removed, or could not save). Never over a newer note: a save is always based on the version the words
 // were typed on, and words that are refused are kept and offered when the tab opens the note again.
-import type { BotlingApi } from "../../../../Web/host/src/api";
+import type { BotlingApi } from "../../../plugin-sdk/host";
 
 /** Quiet time before the program part saves: longer than the tab's own save (SAVE_MS), which goes first, and than
  *  the time between two drafts (DRAFT_MAX_MS). */

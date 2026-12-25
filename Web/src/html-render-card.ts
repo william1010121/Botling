@@ -1,4 +1,3 @@
-import { TransientRead } from "../../desktop/src/contract/html-render";
 import { post } from "./bridge";
 import { componentElement, keepReading, placeholderHeight, rememberedHeight, whenNear } from "./component-frames";
 import type { ComponentFrame } from "./component-page";
@@ -7,6 +6,7 @@ import { icon, iconButton } from "./inline-card";
 import { inlineVisualKeys } from "./inline-visual-frame";
 import { createCopyButton } from "./markdown-cards";
 import { openReportBox } from "./report-box";
+import { TransientRead } from "./transient-read";
 import type { ComponentInfo, MessageView } from "./types";
 
 type ReadHtmlRender = (botId: string, messageId: string, renderId: string) => Promise<string | null>;

@@ -7,7 +7,8 @@ import { htmlRenderCard, setHtmlRenderCard } from "../../../Web/src/html-render-
 import { inlineVisualKeys } from "../../../Web/src/inline-visual-frame";
 import { botBody } from "../../../Web/src/message-body";
 import type { ComponentInfo, MessageView } from "../../../Web/src/types";
-import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO, TransientRead } from "../../src/contract/html-render";
+import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO } from "../../src/contract/html-render";
+import { TransientRead } from "../../../Web/src/transient-read";
 
 const ref = { id: "1".repeat(64), title: "Sales" };
 const info: ComponentInfo = { ...HTML_RENDER_INFO, sizes: ["4x2"], working: false, hasPrevious: false };
