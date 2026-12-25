@@ -162,6 +162,10 @@ describe("remote daemon link and a botlingd of another build", () => {
     await endsTheSession(skewed((frame) => { frame.extra = 1; }));
   });
 
+  it("still ends the session on an entry envelope field this build does not know", async () => {
+    await endsTheSession(skewed((frame) => { frame.entries[1].extra = 1; }));
+  });
+
   it("logs a tolerated batch once when botlingd sends it again", async () => {
     const lines: string[] = [];
     const twice = batch([{ kind: "turn.finished", body: finished({ noteOnceProbe: true }) }]);

@@ -77,7 +77,8 @@ function CatalogHead({ store, lang, onRefresh }: { store: PluginStoreView | null
 }
 
 /** One catalog plugin: what it is and asks for, and what can be done with it here. */
-function StoreItem({ entry, lang, fresh, failed, onInstall, onShowCard, onDismiss }: { entry: PluginStoreEntryView; lang: Lang | null; fresh: boolean; failed: boolean; onInstall: () => void; onShowCard?: () => void; onDismiss: () => void }) {
+function StoreItem({ entry, lang, fresh, failed, onInstall, onShowCard, onDismiss }: {
+  entry: PluginStoreEntryView; lang: Lang | null; fresh: boolean; failed: boolean; onInstall: () => void; onShowCard?: () => void; onDismiss: () => void }) {
   const w = (key: Key, values?: Record<string, string | number>) => say(lang, key, values);
   const status = entry.status;
   const busy = status?.kind === "checking" || status?.kind === "asking";

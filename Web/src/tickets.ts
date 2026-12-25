@@ -3,7 +3,7 @@
 // The same tickets are the 研究工單 tab, which the pane's arrow opens at one of them.
 // All of it is drawn from ChatState.tickets, except the pinned cards: the answer to the pane's watch names those (they are
 // not stored with the view), and a card on screen is kept through redraws, so its page never loads again.
-import { STATE_GROUPS, ticketTree } from "../../desktop/plugin-sdk/tickets/groups";
+import { STATE_GROUPS, ticketTree } from "./ticket-groups";
 import { post } from "./bridge";
 import { composerHost, type ModelChange } from "./composer-host";
 import { htmlDataChanged, htmlRenderCard } from "./html-render-card";

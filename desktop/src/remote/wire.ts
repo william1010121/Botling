@@ -86,7 +86,8 @@ const RenderId = z.string().regex(HTML_RENDER_ID);
 
 export const REMOTE_OPS = [
   "host.info", "bots.list", "chat.read", "chat.older", "chat.search", "chat.markRead", "render.get", "chat.send", "chat.choose", "chat.answer", "approval.answer", "turn.stop", "receipt",
-  "upload.begin", "upload.chunk", "file.read", "work.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "bot.graphic", "bot.answer", "widgets.read", "widgets.part", "widgets.refresh", "card.read", "card.part", "card.pin", "allow.read", "allow.run",
+  "upload.begin", "upload.chunk", "file.read", "work.read", "bot.settings", "bot.configure", "bot.pin", "bot.idle", "bot.graphic", "bot.answer",
+  "widgets.read", "widgets.part", "widgets.refresh", "card.read", "card.part", "card.pin", "allow.read", "allow.run",
 ] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 
@@ -192,12 +193,14 @@ export const OpArgs = {
    * `render.get`). Only a line with `cards` is asked about: an older agent names none.
    */
   "card.read": z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional() }),
-  "card.part": z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), part: z.enum(["template", "data"]), hash: z.string().regex(/^[A-Za-z0-9_-]{16}$/), offset: z.number().int().min(0).max(2 * MAX_WIDGET_BYTES) }),
+  "card.part": z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), part: z.enum(["template", "data"]),
+    hash: z.string().regex(/^[A-Za-z0-9_-]{16}$/), offset: z.number().int().min(0).max(2 * MAX_WIDGET_BYTES) }),
   /** Pins or unpins the card's component on its bot. Never a command, component or path from the device. */
   "card.pin": z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), on: z.boolean(), key: Key }),
   /** What a waiting component would run, and allowing it (allow.ts). `ready` says `allow: true`. Never a command. */
   "allow.read": z.union([z.strictObject({ botId: Id, pin: Id }), z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional() })]),
-  "allow.run": z.union([z.strictObject({ botId: Id, pin: Id, hash: ShownHash, key: Key }), z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), hash: ShownHash, key: Key })]),
+  "allow.run": z.union([z.strictObject({ botId: Id, pin: Id, hash: ShownHash, key: Key }),
+    z.strictObject({ botId: Id, messageId: Id, card: CardIndex, before: Id.optional(), hash: ShownHash, key: Key })]),
 } satisfies Record<RemoteOp, z.ZodType>;
 
 /** Device → host. */
@@ -242,7 +245,8 @@ export type HostMessage =
   /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
-  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; search?: true; work?: true; prefs?: true; graphic?: true; answerWith?: true; widgets?: true; allow?: true; push?: true }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; search?: true;
+        work?: true; prefs?: true; graphic?: true; answerWith?: true; widgets?: true; allow?: true; push?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }

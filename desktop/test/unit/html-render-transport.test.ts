@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { setHtmlRenderCard } from "../../../Web/src/html-render-card";
-import { TransientRead } from "../../src/contract/html-render";
+import { TransientRead } from "../../../Web/src/transient-read";
 import { installHtmlRenderTransport } from "../../src/renderer/chat-frame/html-render-transport";
 import { fromShell, toShell } from "../../src/renderer/chat-frame/transport";
 

@@ -1,5 +1,6 @@
 import { setHtmlRenderCard } from "../../../../Web/src/html-render-card";
-import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO, htmlDataUrl, isChatHtmlBase64, isHtmlSplit, offlineDocument, TransientRead, type HtmlSplit } from "../../contract/html-render";
+import { TransientRead } from "../../../../Web/src/transient-read";
+import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO, htmlDataUrl, isChatHtmlBase64, isHtmlSplit, offlineDocument, type HtmlSplit } from "../../contract/html-render";
 import { fromShell, onTransportDisconnect, toShell } from "./transport";
 
 interface Answer { html: string; split?: HtmlSplit }

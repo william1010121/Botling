@@ -157,6 +157,20 @@ describe("remote outcomes from botlingd", () => {
     expect(finalOf(item({ type: "turn.stop", botId: "B1", turnId: "T1" }, { kind: "refused", reason: "changed" }))).toMatchObject({ state: "failed", error: { code: "finished" } });
     expect(finalOf(item({ type: "turn.stop", botId: "B1", turnId: "T1" }, { kind: "refused", reason: "denied" }))).toMatchObject({ state: "failed", error: { code: "forbidden" } });
   });
+
+  it("says a skipped pick was not answered in time and will not be sent again", () => {
+    const choose = { type: "chat.choose", botId: "B1", messageId: "q1", index: 0 };
+    expect(finalOf(item(choose, { kind: "skipped" }))).toEqual({
+      state: "failed",
+      error: { code: "unavailable", message: "Botling did not answer in time; it will not be sent again. See the card in the chat." },
+    });
+  });
+
+  it("cuts a long refusal reason to 400 characters", () => {
+    const detail = "a".repeat(400) + "b".repeat(100);
+    const outcome = { kind: "refused", reason: "denied", detail };
+    expect(finalOf(item({ type: "chat.send", botId: "B1", text: "hi" }, outcome))).toEqual({ state: "failed", error: { code: "forbidden", message: "a".repeat(400) } });
+  });
 });
 
 describe("remote bots.list last sentence", () => {

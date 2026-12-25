@@ -8,6 +8,7 @@ import { inputTrace } from "../input-trace";
 import { ReportViewer } from "../ReportViewer";
 import { excerptChart, excerptState } from "./excerpt-state";
 import { excerptAllows } from "./excerpt-allow";
+import { useShellFocusRecovery } from "./focus-recovery";
 import { TicketReport } from "../TicketReport";
 import { stepMessages, ticketSteps, type TicketStep } from "../ticket-report";
 import { setReportOpener } from "../report-opener";
@@ -191,90 +192,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
   const pushShortcuts = useCallback(() => postToChat({ botling: "shortcuts", bindings: shortcutBindings, commands: pluginKeys }), [shortcutBindings, pluginKeys, postToChat]);
   useEffect(() => { if (ready.current) pushShortcuts(); }, [pushShortcuts]);
 
-  // The frame owns loss detection and text input. The shell only restores its window before
-  // typing, never serializes a key, and keeps explicit shell targets authoritative.
-  useEffect(() => {
-    if (editor() || passive) return;
-    let recoveryUntil = Date.now() + 3_000;
-    let composerIntended = true;
-    let shellTargetChosen = false;
-    let lastShellIntentAt = 0;
-    let frameStartedAt = 0;
-    let focusTimer: ReturnType<typeof setTimeout> | undefined;
-    let traceTimerPending = false;
-    const element = frame.current;
-    const mark = (event: string, extra: Record<string, unknown> = {}) => inputTrace()?.mark(event, () => ({
-      recoveryUntil, composerIntended, shellTargetChosen, lastShellIntentAt, frameStartedAt,
-      now: Date.now(), ...inputTrace()!.snapshot(), ...extra,
-    }));
-    const recoverFocus = () => {
-      mark("shell.recover.check");
-      if (!composerIntended || shellTargetChosen || Date.now() >= recoveryUntil || !document.hasFocus()) {
-        mark("shell.recover.blocked"); return;
-      }
-      const active = document.activeElement;
-      if (active !== document.body && active !== document.documentElement && active !== element) {
-        mark("shell.recover.explicitTarget"); return;
-      }
-      mark("shell.recover.focus.before");
-      element?.contentWindow?.focus();
-      mark("shell.recover.focus.after");
-      const traceId = mark("shell.recover.send");
-      const message: ShellMessage = { botling: "recoverFocus", ...(traceId ? { traceId } : {}) };
-      element?.contentWindow?.postMessage(message, CHAT_TARGET);
-    };
-    const focusChanged = () => {
-      if (traceTimerPending) mark("shell.recover.timer.cancel");
-      clearTimeout(focusTimer);
-      const cause = mark("shell.recover.timer.schedule");
-      traceTimerPending = true;
-      focusTimer = setTimeout(() => { traceTimerPending = false; mark("shell.recover.timer.fire", { cause }); recoverFocus(); }, 0);
-    };
-    const loaded = () => {
-      mark("shell.frame.load");
-      // New document time precedes its scripts/load. An old shell click must not disable the new
-      // frame; a new click/Tab while it loads must still win, even if its intent arrives later.
-      shellTargetChosen = lastShellIntentAt >= frameStartedAt;
-      focusChanged();
-    };
-    const intent = (event: MessageEvent) => {
-      if (event.source !== element?.contentWindow || event.origin !== CHAT_ORIGIN || event.data?.botling !== "composerIntent") return;
-      mark("shell.composerIntent.receive", { traceId: event.data.traceId, value: event.data.value,
-        receivedStartedAt: event.data.startedAt, receivedRecoveryUntil: event.data.recoveryUntil });
-      if (typeof event.data.startedAt !== "number" || event.data.startedAt < frameStartedAt) {
-        mark("shell.composerIntent.stale"); return;
-      }
-      if (event.data.startedAt > frameStartedAt) {
-        frameStartedAt = event.data.startedAt;
-        shellTargetChosen = lastShellIntentAt >= frameStartedAt;
-      }
-      composerIntended = event.data.value === true;
-      recoveryUntil = typeof event.data.recoveryUntil === "number" ? event.data.recoveryUntil : 0;
-      mark("shell.composerIntent.applied");
-      if (recoveryUntil) focusChanged();
-    };
-    const chooseShell = () => {
-      shellTargetChosen = true; lastShellIntentAt = performance.timeOrigin + performance.now();
-      mark("shell.intent.explicit");
-    };
-    const key = (event: KeyboardEvent) => { if (event.key === "Tab" || event.key === "Escape") chooseShell(); };
-    element?.addEventListener("load", loaded);
-    window.addEventListener("message", intent);
-    window.addEventListener("pointerdown", chooseShell, true);
-    window.addEventListener("keydown", key, true);
-    window.addEventListener("focus", focusChanged);
-    window.addEventListener("focusin", focusChanged);
-    return () => {
-      if (traceTimerPending) mark("shell.recover.timer.cancel", { cleanup: true });
-      clearTimeout(focusTimer);
-      element?.removeEventListener("load", loaded);
-      window.removeEventListener("message", intent);
-      window.removeEventListener("pointerdown", chooseShell, true);
-      window.removeEventListener("keydown", key, true);
-      window.removeEventListener("focus", focusChanged);
-      window.removeEventListener("focusin", focusChanged);
-    };
-  }, [editor, passive]);
+  useShellFocusRecovery(frame, editor, passive);
 
   // The handlers the app passes are new functions at each of its renders (every 30 s for the column's clock, and at each
   // event): the frame's listener below reads them here, so it is not made again, and a native chat that is already bound
@@ -544,13 +462,27 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "openExternal":
         case "openURL":
         case "revealFile":
-          if (chat && typeof action.url === "string" && action.url) void client.request({ type: "link.open", ...(action.type === "openExternal" || message.linkExternal === true ? { external: true } : {}), ...(message.reportPreview === true && action.type === "openURL" ? {preview: true} : {}), ...(action.type === "revealFile" ? { reveal: true } : {}), ...(cardImageOf(action.shown) ? { cardImage: cardImageOf(action.shown)! } : {}), source: message.linkSource === "user" ? "user" : "component", ...(typeof message.linkMessageId === "string" ? {messageId:message.linkMessageId} : {}), ...(typeof message.linkPinId === "string" ? {pinId:message.linkPinId} : {}), botId: chat.botId, url: action.url.slice(0, 8_000) }).then(result => { if (!result.previewURL || store.getChatView().chat?.botId !== chat.botId) return; if (excerptRef.current) excerptRef.current.onReport(result.previewURL); else setReport({botId: chat.botId, url: result.previewURL}); }).catch(onError);
+          if (chat && typeof action.url === "string" && action.url) void client.request({ type: "link.open",
+            ...(action.type === "openExternal" || message.linkExternal === true ? { external: true } : {}),
+            ...(message.reportPreview === true && action.type === "openURL" ? {preview: true} : {}),
+            ...(action.type === "revealFile" ? { reveal: true } : {}),
+            ...(cardImageOf(action.shown) ? { cardImage: cardImageOf(action.shown)! } : {}),
+            source: message.linkSource === "user" ? "user" : "component",
+            ...(typeof message.linkMessageId === "string" ? {messageId:message.linkMessageId} : {}),
+            ...(typeof message.linkPinId === "string" ? {pinId:message.linkPinId} : {}), botId: chat.botId, url: action.url.slice(0, 8_000) }).then(result => {
+            if (!result.previewURL || store.getChatView().chat?.botId !== chat.botId) return;
+            if (excerptRef.current) excerptRef.current.onReport(result.previewURL); else setReport({botId: chat.botId, url: result.previewURL});
+          }).catch(onError);
           return;
         // The press of a report button (a linked .md/.html report, Web/src/report-button.ts): main opens it in the app's own
         // view. Only the user's own press of the button counts (shim.ts marks it "user"); any other sender of the action (a
         // component's postMessage) is dropped here, and main refuses `report` from anything but a user's press.
         case "openReport":
-          if (chat && message.linkSource === "user" && typeof action.url === "string" && action.url) void client.request({ type: "link.open", report: true, source: "user", botId: chat.botId, url: action.url.slice(0, 8_000) }).then(result => { if (!result.previewURL || store.getChatView().chat?.botId !== chat.botId) return; if (excerptRef.current) excerptRef.current.onReport(result.previewURL); else setReport({botId: chat.botId, url: result.previewURL}); }).catch(onError);
+          if (chat && message.linkSource === "user" && typeof action.url === "string" && action.url) void client.request({
+            type: "link.open", report: true, source: "user", botId: chat.botId, url: action.url.slice(0, 8_000) }).then(result => {
+            if (!result.previewURL || store.getChatView().chat?.botId !== chat.botId) return;
+            if (excerptRef.current) excerptRef.current.onReport(result.previewURL); else setReport({botId: chat.botId, url: result.previewURL});
+          }).catch(onError);
           return;
         case "excerptJump":
           if (typeof action.messageID === "string") excerptRef.current?.onJump(action.messageID);

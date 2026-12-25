@@ -58,7 +58,8 @@ async function run(args: Args): Promise<void> {
   const server = serverData(args) ?? resolve(dir, "..");
   const log = (text: string) => process.stdout.write(`${new Date().toISOString()} ${text}\n`);
   const [{ SqliteFeStorage }, { unixDial }, { DaemonLink }, { RemoteGateway }, { HostLink }, { Journal }, { Uploads }, { KeepAwake, anyWorking }] = await Promise.all([
-    import("../fe-link/sqlite-storage"), import("../fe-link/unix-dial"), import("./daemon-port"), import("./gateway"), import("./host-link"), import("./journal"), import("./uploads"), import("./keep-awake"),
+    import("../fe-link/sqlite-storage"), import("../fe-link/unix-dial"), import("./daemon-port"), import("./gateway"),
+    import("./host-link"), import("./journal"), import("./uploads"), import("./keep-awake"),
   ]);
   const tokenFile = join(server, "botlingd.token");
   const daemon = await DaemonLink.open({
