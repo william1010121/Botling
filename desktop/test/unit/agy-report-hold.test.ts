@@ -288,7 +288,7 @@ describe('an Antigravity worker with a command in the background',()=>{
   }finally{clock.mockRestore();}
   expect(h.prompts).toHaveLength(1);
   expect(h.reports).toHaveLength(1);
-  for(const part of ['cache has gone cold',a.statusFile,b.statusFile,'both running','build it'])expect(h.reports[0]).toContain(part);
+  for(const part of ['cache has gone cold','a.done','b.done','status: exited 0','both running','build it'])expect(h.reports[0]).toContain(part);
   expect(a.done()&&b.done()).toBe(true);
  },30_000);
  const late=async(h:Awaited<ReturnType<typeof setup>>,go:()=>void)=>{
@@ -317,7 +317,7 @@ describe('an Antigravity worker with a command in the background',()=>{
   expect(core.get(id)!.report.text).not.toContain('status: exited 0');
   expect(core.get(id)!.engineData.watched).toMatchObject({running:[]});
   core.releaseWait(id,'routine-1','the wait is over');
-  // Offered again every few seconds until the wait is gone.
-  await until(()=>core.get(id)!.report.text!.includes('status: exited 0'),{what:'the late end',timeout:15_000});
+  // Offered again every few seconds; a report in the coordinator's line is read before the end is added to it.
+  await until(()=>{h.accept();return core.get(id)!.report.text!.includes('status: exited 0');},{what:'the late end',timeout:20_000});
  },30_000);
 });
