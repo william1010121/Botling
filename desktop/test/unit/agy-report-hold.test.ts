@@ -9,6 +9,7 @@ vi.mock('../../src/core/agent/agy-capabilities',()=>({agyWorkerRuntimeEnabled:()
 import {AgyAcpHead,agyInsertTiming} from '../../src/core/agent/agy-acp-head';
 import {AGY_WAIT_WHILE_RUNNING,agyCommandYield} from '../../src/core/agent/agy-mcp';
 import {AgyWorkers,agyBackgroundHold} from '../../src/core/agent/agy-workers';
+import {WorkerCore,type WorkerCoreFactory} from '../../src/core/worker-core';
 import {until} from '../helpers';
 
 const platform=Object.getOwnPropertyDescriptor(process,'platform')!;
@@ -26,7 +27,7 @@ const alive=(pid:number)=>{try{process.kill(pid,0);return true;}catch{return fal
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 const gated=(n:string)=>`echo $$ > ${n}.pid; while [ ! -f ${n}.go ]; do sleep 0.02; done; echo ok > ${n}.done`;
 
-async function setup(window?:number){
+async function setup(window?:number,core?:WorkerCoreFactory){
  agyCommandYield.graceMs=0;agyInsertTiming.waitMs=600_000;
  const dir=mkdtempSync(join(tmpdir(),'agy-hold-'));dirs.push(dir);
  const cwd=join(dir,'workspace'),home=join(dir,'profile');mkdirSync(cwd);mkdirSync(home);
@@ -41,7 +42,7 @@ async function setup(window?:number){
     send:(text:string)=>{(head as any).bridge.beginTurn();prompts.push(text);(head as any).protocolItem({kind:'init',sessionId:'conversation'});return new Promise<boolean>(r=>{pending=r;});}};
   };
   return head;
- });
+ },core);
  managers.push(manager);
  const task=await manager.tool('app_handoff',{instructions:'build it'});
  const bridge=()=>(head as any).bridge;
@@ -289,5 +290,34 @@ describe('an Antigravity worker with a command in the background',()=>{
   expect(h.reports).toHaveLength(1);
   for(const part of ['cache has gone cold',a.statusFile,b.statusFile,'both running','build it'])expect(h.reports[0]).toContain(part);
   expect(a.done()&&b.done()).toBe(true);
+ },30_000);
+ const late=async(h:Awaited<ReturnType<typeof setup>>,go:()=>void)=>{
+  const now=Date.now.bind(Date),clock=vi.spyOn(Date,'now').mockImplementation(()=>now()+600_001);
+  try{go();await h.reported();}finally{clock.mockRestore();}
+ };
+
+ it('a late report carries the output itself, not a status file that goes with the run',async()=>{
+  const h=await setup(600_000);
+  const a=await h.background('a');
+  h.end('running');
+  await late(h,a.go);
+  expect(h.reports[0]).not.toContain(a.statusFile);
+  expect(h.reports[0]).toContain('status: exited 0');
+ },30_000);
+
+ it('a late end in a run with its own app_wait is not parked with the report',async()=>{
+  let core!:WorkerCore;
+  const h=await setup(600_000,options=>core=new WorkerCore({...options,waits:{create:()=>'routine-1',cancel(){}}}));
+  await core.registerWait(h.manager.list()[0]!.id,{label:'remote job',command:'true',handover:'collect x'});
+  const a=await h.background('a');
+  h.end('waiting');
+  const now=Date.now.bind(Date),clock=vi.spyOn(Date,'now').mockImplementation(()=>now()+600_001);
+  try{a.go();await until(()=>h.state()!=='running',{what:'the run to end'});}finally{clock.mockRestore();}
+  const id=h.manager.list()[0]!.id;
+  expect(core.get(id)!.report.text).not.toContain('status: exited 0');
+  expect(core.get(id)!.engineData.watched).toMatchObject({running:[]});
+  core.releaseWait(id,'routine-1','the wait is over');
+  // Offered again every few seconds until the wait is gone.
+  await until(()=>core.get(id)!.report.text!.includes('status: exited 0'),{what:'the late end',timeout:15_000});
  },30_000);
 });

@@ -128,7 +128,7 @@ it.each([
  const call=h.call(gated('a'));
  h.head.offerInsert('m1','how is it going');
  const {output}=(await call).ran;
- expect(output.includes('You need not wait or poll for it: you may end your turn, and the app then holds your report (up to about 50 minutes) and tells you when the command ends. Stop cancels it.')).toBe(held);
+ expect(output.includes('You need not wait or poll for it: you may end your turn, and the app then holds your report (up to about 50 minutes) and tells you when the command ends (past your prompt cache window, if one is set, the result goes to your owner instead). Stop cancels it.')).toBe(held);
  expect(output.includes('Do other work meanwhile; Stop cancels it.')).toBe(!held);
  expect(output).not.toContain('app_wait');
  writeFileSync(h.file('go'),'');

@@ -470,7 +470,7 @@ export class AgyMcpBridge {
           : 'Its status file could not be written; check for its effects instead.';
         resolve({exitCode:null,running:true,job:id,pid:child.pid,...(job.file?{statusFile:job.file}:{}),
           output:`Command still running in background after ${secs}s (job ${id}, pid ${child.pid}); it was not stopped. ${look} `
-            +(this.worker ? 'You need not wait or poll for it: you may end your turn, and the app then holds your report (up to about 50 minutes) and tells you when the command ends. ' : 'Do other work meanwhile; ')
+            +(this.worker ? 'You need not wait or poll for it: you may end your turn, and the app then holds your report (up to about 50 minutes) and tells you when the command ends (past your prompt cache window, if one is set, the result goes to your owner instead). ' : 'Do other work meanwhile; ')
             +`Stop cancels it.\n--- output so far (head and tail) ---\n${result()}`});
       };
       let timer=setTimeout(background,this.commandWaitMs);

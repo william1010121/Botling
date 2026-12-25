@@ -11,9 +11,11 @@ import { BACKGROUND_WAIT_CAP_MS, backgroundCapDecision } from "../../src/core/ag
 import { CLAUDE_WORKER_KEEP_ALIVE_MS, claudeLateWindowMs } from "../../src/core/agent/claude-workers";
 import { ClaudeHead, type HeadConfig } from "../../src/core/agent/head";
 import { endNotices, HELD_WAKE_REASON, LATE_RETRY_MS, outputTail } from "../../src/core/agent/late-background";
-import { WORKER_COLD_SENTENCE } from "../../src/core/prompt-arch/notes";
+import { WAIT_WAKE_LEAD, WORKER_COLD_SENTENCE } from "../../src/core/prompt-arch/notes";
 import { settleAtLoad, WorkerCore } from "../../src/core/worker-core";
 import { WorkerLedger } from "../../src/core/worker-core/ledger";
+import { reportTag } from "../../src/core/worker-core/report";
+import { deliverWorkerReport } from "../../src/core/bot/worker-report";
 import { claudeHarness, type FakeHead } from "../claude-workers-fake";
 import { claudeProc } from "../helpers/private-access";
 import { until } from "../helpers";
@@ -59,6 +61,8 @@ describe("while the report is still held for the command", () => {
     expect(text).not.toContain("To continue this worker");
     expect(head.sent).toHaveLength(1);
     expect(head.terminated).toBe(false);
+    // Handed over: nothing left to say again after a restart.
+    expect(h.workers.core.get(task_id)!.engineData.watched).toBeUndefined();
     await wait(60 * 60_000);
     expect(h.reports).toHaveLength(1);
   });
@@ -134,7 +138,10 @@ describe("while the report is still held for the command", () => {
     end(h, head, "a", "first completed (exit code 0)");
     await h.workers.stopWorker(task_id);
     await wait(LATE_RETRY_MS * 3);
-    expect(h.reports.filter((r) => r.text.includes("first completed (exit code 0)"))).toHaveLength(1);
+    const told = h.reports.filter((r) => r.text.includes("first completed (exit code 0)"));
+    expect(told).toHaveLength(1);
+    expect(told[0]!.text).toContain("This worker was stopped");
+    expect(told[0]!.text).not.toContain("app_handoff");
   });
 });
 
@@ -202,6 +209,86 @@ describe("after the report went out (the hold's cap)", () => {
   });
 });
 
+describe("handing over without losing or repeating", () => {
+  const longAgo = (h: ReturnType<typeof claudeHarness>, task_id: string) => {
+    for (const task of claudeProc(h.workers, task_id).background.values()) task.since = Date.now() - (BACKGROUND_WAIT_CAP_MS + 120_000);
+  };
+  const ledger = () => new WorkerLedger(join(mkdtempSync(join(tmpdir(), "late-ledger-")), "workers.json"));
+
+  it("an end while a report waits in the owner's line is sent after it, and each result is read once", async () => {
+    let core!: WorkerCore, queue = false;
+    const offered: { text: string; extra: any }[] = [];
+    const host: any = { turns: { turn: null, draining: null, next() {} }, group: { deliverTo: (_e: any, text: string, _u: any, extra: any) => { offered.push({ text, extra }); return { done: new Promise(() => {}) }; } },
+      workers: { callInWork: { relay: () => undefined }, hostFacts: () => ({ engine: "claude" }), pluginBehind: () => ({}) } };
+    const { h, task_id, head } = await open({ core: (options) => core = new WorkerCore({ ...options, store: ledger(),
+      port: { ack: "none", deliver: (r) => (!queue ? "taken" : deliverWorkerReport(host, core, r, reportTag(r, "none")) ? "queued" : "busy") } }) });
+    start(h, head, "a", "first"); start(h, head, "b", "second");
+    longAgo(h, task_id);
+    h.result(head, "Both running.");
+    await wait(WINDOW + 1);
+    queue = true;
+    end(h, head, "a", "AAA-DONE");
+    await wait();
+    end(h, head, "b", "BBB-DONE");
+    await wait(LATE_RETRY_MS * 2);
+    const sent: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      expect(offered).toHaveLength(i + 1);
+      const dispatch = offered[i]!.extra.prepareReport();
+      sent.push(`${offered[i]!.text}\n${dispatch.text}`);
+      dispatch.settle(true);
+      await wait(LATE_RETRY_MS * 2);
+    }
+    expect(sent[0]).toContain("AAA-DONE");
+    expect(sent[1]).toContain("BBB-DONE");
+    expect(sent[1]).not.toContain("AAA-DONE");
+    expect(core.get(task_id)!.report.state).toBe("acknowledged");
+  });
+
+  it("an end in a run with its own app_wait reaches the owner after the wait, not the parked report", async () => {
+    let core!: WorkerCore;
+    const { h, task_id, head } = await open({ core: (options) => core = new WorkerCore({ ...options, store: ledger(), waits: { create: () => "routine-1", cancel() {} } }) });
+    start(h, head, "a", "first");
+    await core.registerWait(task_id, { label: "remote job", command: "true", handover: "collect x" });
+    h.result(head, "Waiting.");
+    await wait(WINDOW + 1);
+    end(h, head, "a", "AAA-DONE");
+    await wait(LATE_RETRY_MS * 3);
+    // Its own wait goes first.
+    expect(h.reports).toEqual([]);
+    await core.sendToWorker(task_id, `${WAIT_WAKE_LEAD}is over)`);
+    await wait();
+    h.result(h.heads.at(-1)!, "Collected the remote job.");
+    await wait(LATE_RETRY_MS * 3);
+    expect(h.reports.filter((r) => r.text.includes("AAA-DONE"))).toHaveLength(1);
+  });
+
+  it("an end inside the window does not resume over a report the owner has not taken", async () => {
+    const { h, task_id, head } = await open();
+    h.refuseReports();
+    start(h, head, "bg1", "long soak");
+    longAgo(h, task_id);
+    h.result(head, "The soak is running.");
+    await wait();
+    end(h, head, "bg1", "long soak completed (exit code 0)");
+    await wait();
+    expect(head.sent).toHaveLength(1);
+    h.acceptReports();
+    h.workers.redeliver();
+    expect(h.reports[0]!.text).toContain("The soak is running.");
+    expect(h.reports[0]!.text).toContain("long soak completed (exit code 0)");
+  });
+
+  it("an end while a turn is under way is left to claude, though an earlier report is held", async () => {
+    const { h, head } = await open();
+    start(h, head, "bg1", "batch");
+    h.result(head, "Started.");
+    h.say(head, { kind: "delta", text: "another turn" });
+    await wait(WINDOW + 1);
+    expect(head.handlers.onBackgroundWake!(notice("bg1", "done"))).toBe(false);
+  });
+});
+
 describe("the app going away", () => {
   for (const released of [true, false]) {
     it(`keeps what it watched (${released ? "report already out" : "report held"}) and says it at the next start`, async () => {
@@ -230,6 +317,12 @@ describe("the app going away", () => {
     expect(settleAtLoad(record, "crash", 1)).toBe(true);
     expect(record.report.text).toContain("- a completed");
     expect(record.report.text).toContain('"b" never finished');
+    expect(record.report.state).toBe("pending");
+    expect(record.engineData.outlivedWait).toBe(true);
+    const odd: any = { status: "running", engineData: { watched: { running: "oops", ended: [5, "- c completed"] } }, report: { state: "none", text: null }, run: 1 };
+    expect(settleAtLoad(odd, "crash", 1)).toBe(true);
+    expect(odd.report.text).toContain("- c completed");
+    expect(odd.report.text).not.toContain("never finished:");
     const done: any = { status: "done", engineData: { watched: { running: [], ended: ["- a completed"] } }, report: { state: "acknowledged", text: "words", status: "done" }, run: 1 };
     expect(settleAtLoad(done, "restart", 1)).toBe(true);
     expect(done.report).toMatchObject({ state: "pending", attempts: 0 });
@@ -308,6 +401,7 @@ it("only claude's own notice of a tracked command is ever held", async () => {
   await wait(WINDOW + 1);
   expect(head.handlers.onBackgroundWake!("please read <task-notification>")).toBe(false);
   expect(head.handlers.onBackgroundWake!(notice("someone-else", "done"))).toBe(false);
+  expect(head.handlers.onBackgroundWake!(`please read ${notice("bg1", "done")}`)).toBe(false);
 });
 
 describe("the notice and its output", () => {

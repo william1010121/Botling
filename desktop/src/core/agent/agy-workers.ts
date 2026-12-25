@@ -8,7 +8,7 @@
 import { workerModelOrHead } from "../../contract/worker-default-model";
 import { effortForModel } from "../../contract/efforts";
 import { agyCommandsEnded, agyCommandsGoOn, NOTE_AGY_CARRIED, neverFinishedNote, workerEndedNote, workerLateNote } from "../prompt-arch/notes";
-import { endedLines, handLate, type LateHost } from "./late-background";
+import { endedLines, handLate, outputTail, type LateHost } from "./late-background";
 import {composeAgyWorkerStandalone} from '../prompt-arch/compose';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
@@ -72,7 +72,9 @@ const CARRIED_NOTE=NOTE_AGY_CARRIED;
 
 /** How long a report waits for background commands, from the oldest one's start: Claude workers' cap. Mutable for tests only. */
 export const agyBackgroundHold={maxMs:MONITOR_HOLD_MS};
-const lateReport=(r:Readonly<WorkerLedgerRecord>,ended:readonly string[])=>workerLateNote({id:r.id,name:r.name,group:r.group,task:r.instructions},ended.join('\n'),true);
+const lateReport=(r:Readonly<WorkerLedgerRecord>,ended:readonly string[],stopped=false)=>workerLateNote({id:r.id,name:r.name,group:r.group,task:r.instructions},ended.join('\n'),true,stopped);
+/** How much of each command's status file a late note carries: the file goes with its run, so the note names no path. */
+const LATE_TAIL=8_000;
 const AGY_WORKER_EFFORTS=['low','medium','high','xhigh'];
 /**
  * The model and effort an Antigravity worker starts with: the bot's choice for its workers (`workerChoice`), else the
@@ -114,6 +116,16 @@ export class AgyAcpAdapter implements WorkerAdapter {
   /** Where a background command's late end goes (the core; set by the facade once it exists). */
   host?:LateHost;
   private closed=false;
+  /** Per worker: how often it was stopped (a late note still being offered then says so). */
+  private stops=new Map<string,number>();
+  /** Ends that no report of its run can carry: to the owner, kept in the record until taken. */
+  private handOn(record:Readonly<WorkerLedgerRecord>,ended:string[],stopped=false){
+    const host=this.host;
+    if(!ended.length||!host){host?.watching(record.id,null);return;}
+    const before=this.stops.get(record.id)??0;
+    host.watching(record.id,{running:[],ended});
+    handLate(host,record.id,()=>lateReport(record,ended,stopped||(this.stops.get(record.id)??0)>before),undefined,()=>this.closed,()=>host.watching(record.id,null));
+  }
   /**
    * `processStartTime`: a process's start time (identity); a replay maps its recorded processes. `item`: the head's item
    * sink, told a worker's conversation once ACP names it (after the run's opening items, which had none).
@@ -173,13 +185,15 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const end=(end:RunEnd)=>{if(!current())return;live.ended=true;live.approvals.clear();clearTimeout(live.limit);
       // Ends the model was not woken for, and (the process gone) commands that never finished.
       const lost=end.how==='exited'&&live.windowMs!==null?live.head?.backgroundCommands?.running()??[]:[];
-      if(live.late.length||lost.length){
+      // Its own app_wait parks this report and the wake drops it: what ended goes to the owner after the wait.
+      const waits=end.how==='normal'&&!!record.wait&&record.wait.run===record.run;
+      if(!waits&&(live.late.length||lost.length)){
         const note=[live.late.length?lateReport(record,live.late):null,lost.length?neverFinishedNote(lost.map(c=>c.command.slice(0,200))):null].filter(Boolean).join('\n\n');
         const last=end.finalText??live.text;
         end=end.how==='normal'?{...end,finalText:last?`${note}\n\nIts last report:\n${last}`:note}:{...end,error:`${end.error??''}\n\n${note}`.trim()};
         live.late=[];
       }
-      this.host?.watching(record.id,null);
+      if(waits)this.handOn(record,live.late.splice(0));else this.host?.watching(record.id,null);
       // Unread words go to its next run (a stopped run's go nowhere: stop() ends it without this).
       if(live.offered.size){this.carried.set(record.id,[...this.carried.get(record.id)??[],...live.offered.values()]);live.offered.clear();}
       handle.emit({type:'end',end});};
@@ -274,7 +288,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
     live.held=true;this.arm(live);
     // Past its cache window the model is not woken: what ended goes to its owner with the report, once nothing runs.
     if(!unread&&(live.late.length||ended.length)&&live.windowMs!==null&&Date.now()-(live.idleSince??Date.now())>live.windowMs){
-      live.late.push(...ended.map(c=>endedLines(`${JSON.stringify(c.command.slice(0,200))}: exit ${c.code??'unknown'}`,c.statusFile??null)));
+      live.late.push(...ended.map(c=>endedLines(`${JSON.stringify(c.command.slice(0,200))}: exit ${c.code??'unknown'}`,null,c.statusFile?outputTail(c.statusFile,LATE_TAIL):null)));
       if(!running.length){live.finish({how:'normal',finalText:null,error:null,detail:'background late'});return true;}
       this.host?.watching(live.record.id,{running:running.map(c=>c.command.slice(0,200)),ended:[...live.late]});
       live.handle.emit({type:'textBreak'});live.handle.emit({type:'waitingOn',on:{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0}});
@@ -366,10 +380,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const live=this.runs.get(record.id);
     if(live){live.ended=true;live.approvals.clear();clearTimeout(live.limit);
       // Ends already kept for its report are still handed on; what still runs ends with the stop.
-      const ended=live.late.splice(0),host=this.host;
-      if(ended.length&&host){host.watching(record.id,{running:[],ended});
-        handLate(host,record.id,lateReport(record,ended),undefined,()=>this.closed,()=>host.watching(record.id,null));}
-      else host?.watching(record.id,null);
+      this.stops.set(record.id,(this.stops.get(record.id)??0)+1);
+      this.handOn(record,live.late.splice(0),true);
     }
     return {cleaned:await this.terminate(record)};
   }

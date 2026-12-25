@@ -337,8 +337,8 @@ function freshWorker(worker: { id: string; group?: string }): string {
 // A worker's own background command, not handed over with app_wait (claude-workers.ts, agy-workers.ts).
 
 /** kind: watch-alert. `cold`: its cache window passed; else it could not be resumed for another reason. */
-export function workerLateNote(worker: { id: string; name: string; group?: string; task: string }, ended: string, cold: boolean): string {
-  return `${WORKER_COLD_LEAD}"${worker.name}" (task ${worker.id}) left work running in the background, and it is over. ${cold ? WORKER_COLD_SENTENCE : "It was not resumed."} ${freshWorker(worker)}\n${ended}\nThe original task:\n${String(worker.task).length > 2_000 ? `${String(worker.task).slice(0, 2_000)}…` : worker.task}\n)`;
+export function workerLateNote(worker: { id: string; name: string; group?: string; task: string }, ended: string, cold: boolean, stopped = false): string {
+  return `${WORKER_COLD_LEAD}"${worker.name}" (task ${worker.id}) left work running in the background, and it is over. ${cold ? WORKER_COLD_SENTENCE : "It was not resumed."} ${stopped ? "This worker was stopped, so do not start its work again unless the user asks for it." : freshWorker(worker)}\n${ended}\nThe original task:\n${String(worker.task).length > 2_000 ? `${String(worker.task).slice(0, 2_000)}…` : worker.task}\n)`;
 }
 
 /** kind: watch-alert. Resumes the worker itself, inside its cache window. */

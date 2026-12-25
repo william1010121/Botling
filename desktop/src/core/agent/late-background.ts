@@ -21,12 +21,13 @@ export interface LateHost {
 export const LATE_RETRY_MS = 5_000;
 
 /** Hands `note` over once, offered again until taken; `done` runs then. `closed`: stop (the watched record says it at the next start). */
-export function handLate(host: LateHost, id: string, note: string, resume: string | undefined, closed: () => boolean, done: () => void): void {
+export function handLate(host: LateHost, id: string, note: string | (() => string), resume: string | (() => string | undefined) | undefined, closed: () => boolean, done: () => void): void {
   const again = () => { setTimeout(offer, LATE_RETRY_MS).unref?.(); };
   const offer = () => {
     if (closed()) return;
     try {
-      const taken = host.lateWork(id, note, resume);
+      // Read at each offer: what is true can change while it waits.
+      const taken = host.lateWork(id, typeof note === "function" ? note() : note, typeof resume === "function" ? resume() : resume);
       if (taken instanceof Promise) void taken.then((ok) => (ok ? done() : again()), again);
       else if (taken) done(); else again();
     } catch { again(); }
@@ -50,16 +51,16 @@ export function endNotices(prompt: unknown): EndNotice[] | null {
 }
 
 /** The last bytes of a command's output file (a regular file, read through one descriptor); null: it cannot be read. */
-export function outputTail(file: string): string | null {
+export function outputTail(file: string, limit = TAIL): string | null {
   let fd: number | undefined;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = fstatSync(fd);
     if (!stat.isFile()) return null;
-    const buffer = Buffer.alloc(Math.min(stat.size, TAIL * 4));
+    const buffer = Buffer.alloc(Math.min(stat.size, limit * 4));
     const read = readSync(fd, buffer, 0, buffer.length, stat.size - buffer.length);
     const text = buffer.toString("utf8", 0, read).trimEnd();
-    return text.length > TAIL || stat.size > read ? `…${text.slice(-TAIL)}` : text;
+    return text.length > limit || stat.size > read ? `…${text.slice(-limit)}` : text;
   } catch {
     return null;
   } finally {

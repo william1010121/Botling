@@ -376,12 +376,17 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
   }
 
   /** `ended` of a run that is over: the worker takes it (inside its window) or its owner does, once. */
-  private handOn(id: string, proc: Proc, ended: string, cold: boolean, resume: boolean) {
+  private handOn(id: string, proc: Proc, ended: string, cold: boolean, resume: boolean, stopped = false) {
     const r = proc.record, host = this.host;
     if (!r || !host) return;
     proc.owed.add(ended);
     this.watch(id, proc);
-    handLate(host, id, workerLateNote({ id, name: r.name, group: r.group, task: r.instructions }, ended, cold), resume ? workerEndedNote(ended) : undefined,
+    const worker = { id, name: r.name, group: r.group, task: r.instructions }, stops = proc.stops ?? 0;
+    const isStopped = () => stopped || (proc.stops ?? 0) > stops;
+    // An offer can be held up (a report in line, a wait): by then the cache may be cold, or the worker stopped.
+    const warm = () => Date.now() - (proc.idleSince ?? 0) <= (this.window(proc) ?? 0);
+    handLate(host, id, () => workerLateNote(worker, ended, cold, isStopped()),
+      resume ? () => (!isStopped() && warm() ? workerEndedNote(ended) : undefined) : undefined,
       () => this.closed, () => { proc.owed.delete(ended); this.watch(id, proc); });
   }
 
@@ -565,6 +570,13 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     proc.apiRetries = 0;
     clearApiRetry(proc);
     if (head?.running) this.keepAlive(proc, head);
+    // This run's own app_wait parks its report and the wake drops it: what ended goes to the owner after the wait.
+    const record = proc.record;
+    if (result.ok && record?.wait && record.wait.run === record.run && (proc.late.length || lost.length)) {
+      const cold = proc.late.length > 0;
+      this.handOn(record.id, proc, [...proc.late.splice(0), ...lost].join("\n"), cold, false);
+      lost = [];
+    }
     let finalText = result.ok ? result.text : kept ? earlierReportText(kept) : null;
     const running = this.window(proc) === null ? [] : this.commandTitles(proc);
     if (proc.late.length || lost.length || running.length) {
@@ -641,9 +653,10 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     if (!proc) return { cleaned: true };
     // Stopped on purpose: what still runs ends with it; an end already held for its report is still handed on.
     const ended = proc.late.splice(0);
+    proc.stops = (proc.stops ?? 0) + 1;
     proc.background.clear();
     proc.commands.clear();
-    if (ended.length) this.handOn(r.id, proc, ended.join("\n"), false, false);
+    if (ended.length) this.handOn(r.id, proc, ended.join("\n"), false, false, true);
     else this.watch(r.id, proc);
     proc.run = undefined;
     proc.held = undefined;

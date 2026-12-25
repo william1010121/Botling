@@ -33,7 +33,7 @@ import { parseWaitArgs, WAIT_REGISTERED } from "./wait";
 import type { Watched } from "../agent/late-background";
 import { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
 import { ranModel, refuseColdCache, type RanModelSources } from "./cache-window";
-import { WAIT_WAKE_LEAD } from "../prompt-arch/notes";
+import { WAIT_WAKE_LEAD, WORKER_COLD_LEAD } from "../prompt-arch/notes";
 import { isReportWriter, firstText, WorkerChoices } from "./choice";
 import type {
   CheckpointArgs, CheckpointResult, ChoiceReceipt, HandoffResult, MessageArgs, MessageResult, NotifyResult, ReconcileArgs, ReconcileResult, WorkerCoreOptions,
@@ -396,8 +396,11 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
   private handOver(id: string, note: string): boolean {
     const r = this.records.get(id);
     if (!r || this.closed) return true;
-    if (r.status === "running" || r.report.state === "dispatching") return false;
-    const old = r.report.text;
+    // A report in the owner's line has its text fixed: what is added now would never be sent.
+    if (r.status === "running" || r.report.state === "dispatching" || this.queued.has(id)) return false;
+    // A late note the owner has read is not said again (the words under it were read with it).
+    const read = ["acknowledged", "delivered", "routed", "unresolved"].includes(r.report.state);
+    const old = read && r.report.text?.startsWith(WORKER_COLD_LEAD) ? null : r.report.text;
     // Still owed to the bot, whichever conversation asks for it (`visible`).
     r.engineData.outlivedWait = true;
     r.report = { state: "pending", text: (old ? `${note}\n\nIts last report:\n${old}` : note).slice(0, REPORT_LIMIT), status: r.report.status ?? "done", attempts: 0 };
