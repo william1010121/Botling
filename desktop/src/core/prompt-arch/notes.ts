@@ -327,7 +327,38 @@ export const WORKER_COLD_SENTENCE = "Its prompt cache has gone cold, so it was n
 
 /** kind: watch-alert */
 export function workerColdNote(wait: string, headline: string, command: string, tail: string, worker: { id: string; name: string; group?: string; task: string }, handover: string): string {
-  return `${WORKER_COLD_LEAD}"${worker.name}" (task ${worker.id}) handed the app a wait, "${wait}", which is over, ${headline}. ${WORKER_COLD_SENTENCE} Start a fresh worker with app_handoff, with the same name${worker.group ? ` and the group "${worker.group}"` : ""}, and say in its instructions that it continues task ${worker.id}; give it what is below and the worker's report.\nThe app ran its check: ${command}\nOutput (tail):\n${tail}\nHand-over: ${handover}\nThe original task:\n${worker.task}\n)`;
+  return `${WORKER_COLD_LEAD}"${worker.name}" (task ${worker.id}) handed the app a wait, "${wait}", which is over, ${headline}. ${WORKER_COLD_SENTENCE} ${freshWorker(worker)}\nThe app ran its check: ${command}\nOutput (tail):\n${tail}\nHand-over: ${handover}\nThe original task:\n${worker.task}\n)`;
+}
+
+function freshWorker(worker: { id: string; group?: string }): string {
+  return `Start a fresh worker with app_handoff, with the same name${worker.group ? ` and the group "${worker.group}"` : ""}, and say in its instructions that it continues task ${worker.id}; give it what is below and the worker's report.`;
+}
+
+// A worker's own background command, not handed over with app_wait (claude-workers.ts, agy-workers.ts).
+
+/** kind: watch-alert. `cold`: its cache window passed; else it could not be resumed for another reason. */
+export function workerLateNote(worker: { id: string; name: string; group?: string; task: string }, ended: string, cold: boolean, stopped = false): string {
+  return `${WORKER_COLD_LEAD}"${worker.name}" (task ${worker.id}) left work running in the background, and it is over. ${cold ? WORKER_COLD_SENTENCE : "It was not resumed."} ${stopped ? "This worker was stopped, so do not start its work again unless the user asks for it." : freshWorker(worker)}\n${ended}\nThe original task:\n${String(worker.task).length > 2_000 ? `${String(worker.task).slice(0, 2_000)}…` : worker.task}\n)`;
+}
+
+/** kind: watch-alert. Resumes the worker itself, inside its cache window. */
+export function workerEndedNote(ended: string): string {
+  return `(App: Work you left in the background has ended.\n${ended}\nCollect the result and finish your task.)`;
+}
+
+/** kind: watch-alert. Under a report that goes out while commands run. */
+export function stillRunningNote(titles: readonly string[]): string {
+  return `(App: Still running in the background when this report went out: ${titles.map((t) => JSON.stringify(t)).join(", ")}. How it ends comes as another message.)`;
+}
+
+/** kind: interrupted */
+export function neverFinishedNote(titles: readonly string[]): string {
+  return `(App: Background work ${titles.map((t) => JSON.stringify(t)).join(", ")} never finished: it went away with its process.)`;
+}
+
+/** kind: interrupted */
+export function unreadWordsNote(words: readonly string[]): string {
+  return `(App: The process ended before these words sent to it were read:\n${words.join("\n\n")}\n)`;
 }
 
 // ---- interrupted -----------------------------------------------------------

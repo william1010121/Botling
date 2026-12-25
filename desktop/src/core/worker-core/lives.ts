@@ -330,6 +330,7 @@ export class WorkerLives {
     else { r.run += 1; delete r.segment; }
     Object.assign(r, { status: "running", report: noReport(), runStartedAt: this.now(), endedAt: null });
     delete r.interruptedBy;
+    delete r.engineData.stopped;
     // Only the wake ends a wait; any other run carries it. The wake's words are read at the run's end if the session
     // turns out to be gone, so the owner then gets what the check said.
     if (r.wait) r.engineData.outlivedWait = true;
@@ -588,6 +589,7 @@ export class WorkerLives {
     // Stopped, but not over until its processes are: no next run starts while they may still be alive.
     Object.assign(r, { status: "stopped", endedAt: this.now(), cleanup: "pending", report: { ...noReport(), text: verdict.report, status: "stopped" } });
     if (r.wait) { this.options.waits?.cancel(r.wait.routine); delete r.wait; }
+    r.engineData.stopped = true;
     this.save();
     this.emit({ kind: "subagentEnded", id: r.id, status: wireStatus("stopped"), summary: verdict.report });
     return then(this.cleanUp(r, this.adapterOf(r)), () => { void sweepWorker(r.id, true); this.startWaiting(); });

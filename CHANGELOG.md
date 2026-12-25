@@ -12,6 +12,7 @@ folder unchanged).
 
 - **The 「你不在時」 (“While you were away”) summary above the chat is now off by default.** Your pinned cards are unchanged. To get the summary back, turn it on in the Plugins page under Pin 區.
 - **Large pasted pictures and files attach at full quality.** They used to fail with a Retry button.
+- **A background command that outlasts a worker's cache window goes to the bot.** The worker is not woken on a cold cache: the bot gets the result and can start a fresh one, and the command is not stopped for it: a Claude worker's background command is no longer cut to 50 minutes (the Claude CLI's own limits, 30 minutes by default and 2 hours at most, still apply). Claude workers do this unless the model's cache window is set to none (50 minutes when nothing is set); Antigravity workers for models with a window set.
 - **You can write while a long command runs.** A message reaches a Claude bot or worker, or an Antigravity worker, without waiting for the command to finish.
 - **See what you are waiting for.** While workers or background commands are at work, a pane beside the chat shows each one: what it waits for, the newest output line, how long it has run and since when nothing new came (marked "possibly stuck" after 30 minutes). It works without ticket mode, opens by itself only when something waits, and each row has a button that asks the bot what it is doing. The "waiting for workers" line opens it.
 - **A message sent to an Antigravity worker whose process just died is kept** for its next run.

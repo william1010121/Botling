@@ -9,6 +9,8 @@ vi.mock('../../src/core/agent/agy-capabilities',()=>({agyWorkerRuntimeEnabled:()
 import {AgyAcpHead,agyInsertTiming} from '../../src/core/agent/agy-acp-head';
 import {AGY_WAIT_WHILE_RUNNING,agyCommandYield} from '../../src/core/agent/agy-mcp';
 import {AgyWorkers,agyBackgroundHold} from '../../src/core/agent/agy-workers';
+import {WorkerCore,type WorkerCoreFactory} from '../../src/core/worker-core';
+import {WAIT_WAKE_LEAD} from '../../src/core/prompt-arch/notes';
 import {until} from '../helpers';
 
 const platform=Object.getOwnPropertyDescriptor(process,'platform')!;
@@ -26,13 +28,13 @@ const alive=(pid:number)=>{try{process.kill(pid,0);return true;}catch{return fal
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 const gated=(n:string)=>`echo $$ > ${n}.pid; while [ ! -f ${n}.go ]; do sleep 0.02; done; echo ok > ${n}.done`;
 
-async function setup(){
+async function setup(window?:number,core?:WorkerCoreFactory){
  agyCommandYield.graceMs=0;agyInsertTiming.waitMs=600_000;
  const dir=mkdtempSync(join(tmpdir(),'agy-hold-'));dirs.push(dir);
  const cwd=join(dir,'workspace'),home=join(dir,'profile');mkdirSync(cwd);mkdirSync(home);
  const prompts:string[]=[],reports:string[]=[],items:any[]=[];
  let head!:AgyAcpHead,pending:((ok:boolean)=>void)|undefined;
- const manager=new AgyWorkers({command:'/never-spawned',cwd,acpHome:home,sessionId:'owner',resume:false},item=>{items.push(item);},(_id,text)=>{reports.push(text);},(config,handlers)=>{
+ const manager=new AgyWorkers({command:'/never-spawned',cwd,acpHome:home,sessionId:'owner',resume:false,...(window?{cacheWindowMs:()=>window}:{})},item=>{items.push(item);},(_id,text)=>{reports.push(text);},(config,handlers)=>{
   mkdirSync(config.acpHome!,{recursive:true});
   head=new AgyAcpHead(config,handlers as any);
   (head as any).start=()=>{
@@ -41,7 +43,7 @@ async function setup(){
     send:(text:string)=>{(head as any).bridge.beginTurn();prompts.push(text);(head as any).protocolItem({kind:'init',sessionId:'conversation'});return new Promise<boolean>(r=>{pending=r;});}};
   };
   return head;
- });
+ },core);
  managers.push(manager);
  const task=await manager.tool('app_handoff',{instructions:'build it'});
  const bridge=()=>(head as any).bridge;
@@ -273,4 +275,99 @@ describe('an Antigravity worker with a command in the background',()=>{
   await h.reported();
   expect(h.prompts).toHaveLength(1);expect(h.reports[0]).toContain('nothing to wait for');expect(h.waitingLines()).toEqual([null]);
  });
+ it('past its cache window the model is not woken: one report carries the result, once nothing runs',async()=>{
+  const h=await setup(600_000);
+  const a=await h.background('a'),b=await h.background('b');
+  h.end('both running');
+  const now=Date.now.bind(Date),clock=vi.spyOn(Date,'now').mockImplementation(()=>now()+600_001);
+  try{
+   a.go();
+   await until(()=>h.bridge().backgroundRunning().length===1,{what:'the first command to end'});
+   expect(alive(b.pid)).toBe(true);expect(h.reports).toEqual([]);
+   b.go();
+   await h.reported();
+  }finally{clock.mockRestore();}
+  expect(h.prompts).toHaveLength(1);
+  expect(h.reports).toHaveLength(1);
+  for(const part of ['cache has gone cold','a.done','b.done','status: exited 0','both running','build it'])expect(h.reports[0]).toContain(part);
+  expect(a.done()&&b.done()).toBe(true);
+ },30_000);
+ const late=async(h:Awaited<ReturnType<typeof setup>>,go:()=>void)=>{
+  const now=Date.now.bind(Date),clock=vi.spyOn(Date,'now').mockImplementation(()=>now()+600_001);
+  try{go();await h.reported();}finally{clock.mockRestore();}
+ };
+
+ it('a late report carries the output itself, not a status file that goes with the run',async()=>{
+  const h=await setup(600_000);
+  const a=await h.background('a');
+  h.end('running');
+  await late(h,a.go);
+  expect(h.reports[0]).not.toContain(a.statusFile);
+  expect(h.reports[0]).toContain('status: exited 0');
+ },30_000);
+
+ it('a late end in a run with its own app_wait is not parked with the report',async()=>{
+  let core!:WorkerCore;
+  const h=await setup(600_000,options=>core=new WorkerCore({...options,waits:{create:()=>'routine-1',cancel(){}}}));
+  await core.registerWait(h.manager.list()[0]!.id,{label:'remote job',command:'true',handover:'collect x'});
+  const a=await h.background('a');
+  h.end('waiting');
+  const now=Date.now.bind(Date),clock=vi.spyOn(Date,'now').mockImplementation(()=>now()+600_001);
+  try{a.go();await until(()=>h.state()!=='running',{what:'the run to end'});}finally{clock.mockRestore();}
+  const id=h.manager.list()[0]!.id;
+  expect(core.get(id)!.report.text).not.toContain('status: exited 0');
+  expect(core.get(id)!.engineData.watched).toMatchObject({running:[]});
+  core.releaseWait(id,'routine-1','the wait is over');
+  // Offered again every few seconds; a report in the coordinator's line is read before the end is added to it.
+  await until(()=>{h.accept();return core.get(id)!.report.text!.includes('status: exited 0');},{what:'the late end',timeout:20_000});
+ },30_000);
+ /** A late end held behind the run's own app_wait, offered and not yet taken. */
+ const behindWait=async()=>{
+  let core!:WorkerCore;
+  const h=await setup(600_000,options=>core=new WorkerCore({...options,waits:{create:()=>'routine-1',cancel(){}}}));
+  const id=h.manager.list()[0]!.id;
+  await core.registerWait(id,{label:'remote job',command:'true',handover:'collect x'});
+  const a=await h.background('a');
+  h.end('waiting');
+  const now=Date.now.bind(Date),clock=vi.spyOn(Date,'now').mockImplementation(()=>now()+600_001);
+  try{a.go();await until(()=>h.state()!=='running',{what:'the run to end'});}finally{clock.mockRestore();}
+  return {h,id,core};
+ };
+
+ it('keeps an end not taken yet in the record when a later run ends',async()=>{
+  const {h,id,core}=await behindWait();
+  await core.sendToWorker(id,`${WAIT_WAKE_LEAD}is over)`);
+  await h.prompted(2);
+  h.end('collected');
+  await until(()=>h.state()!=='running',{what:'the woken run to end'});
+  expect(JSON.stringify(core.get(id)!.engineData.watched)).toContain('status: exited 0');
+ },30_000);
+
+ it('stopped while such an end still waits: said to be stopped, not to be started again',async()=>{
+  const {h,id,core}=await behindWait();
+  await core.stopWorker(id);
+  await until(()=>{h.accept();return core.get(id)!.report.text!.includes('status: exited 0');},{what:'the late end',timeout:20_000});
+  expect(core.get(id)!.report.text).toContain('This worker was stopped');
+  expect(core.get(id)!.report.text).not.toContain('Start a fresh worker');
+ },30_000);
+
+ it('a late end the owner has taken leaves the record',async()=>{
+  const {h,id,core}=await behindWait();
+  expect(JSON.stringify(core.get(id)!.engineData.watched)).toContain('status: exited 0');
+  core.releaseWait(id,'routine-1','the wait is over');
+  await until(()=>{h.accept();return core.get(id)!.report.text!.includes('status: exited 0');},{what:'the late end',timeout:20_000});
+  await until(()=>core.get(id)!.engineData.watched===undefined,{what:'the taken end to leave the record'});
+ },30_000);
+
+ it('stopped while its command runs: the record no longer watches it',async()=>{
+  let core!:WorkerCore;
+  const h=await setup(600_000,options=>core=new WorkerCore(options));
+  const id=h.manager.list()[0]!.id;
+  const a=await h.background('a');
+  h.end('waiting');
+  expect(core.get(id)!.engineData.watched).toMatchObject({running:[expect.stringContaining('a.go')]});
+  await h.stop();
+  await until(()=>!alive(a.pid),{what:'the command to end'});
+  expect(core.get(id)!.engineData.watched).toBeUndefined();
+ },30_000);
 });

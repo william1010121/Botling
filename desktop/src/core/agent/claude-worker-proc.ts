@@ -20,7 +20,7 @@ export interface Proc {
   /** The worker's record as the core keeps it (read only here). */
   record?: Readonly<WorkerLedgerRecord>;
   /** Words steered into the run whose turn has not started yet (command_lifecycle). */
-  queued: Set<string>;
+  queued: Map<string, string>;
   /** Its stream as WorkerEvents (text blocks, spend), the same as the component editor's. */
   stream: ClaudeStreamEvents;
   settle?: ReturnType<typeof setTimeout>;
@@ -34,6 +34,16 @@ export interface Proc {
   opening?: { run: number; base: HeadConfig | null };
   /** What its process left running in the background (a command, a Monitor, an agent), by tool call. */
   background: Map<string, { kind: "command" | "monitor" | "agent"; title: string; since: number; outputFile?: string }>;
+  /** Its commands and Monitors by tool call, until claude's notice of their end has been seen (late-background.ts). */
+  commands: Set<string>;
+  /** When its last turn ended: what a command's end is measured from, against the worker cache window. */
+  idleSince?: number;
+  /** Ends that came past the window while its report is held: they go out with that report. */
+  late: string[];
+  /** Ends handed to the core and not taken yet. */
+  owed: Set<string>;
+  /** What the core was last told it watches. */
+  watched?: string;
   /** Its shell commands running in the foreground, by task: words for the worker move them to the background. */
   foreground: Map<string, { toolUseId: string; title: string }>;
   /** The tool calls of its Monitor tool: a Monitor on a command starts a background shell task, told apart by its call. */

@@ -30,9 +30,10 @@ import { WorkerOperations, type Maybe } from "./operations";
 import { parseWorkerNote, stillRunningMessage, wireStatus, workerNoteText, type ReportRef, type WorkerNote, type WorkerReport, REPORT_LIMIT } from "./report";
 import { reportOwed, workerState, type WorkerStatus } from "./status";
 import { parseWaitArgs, WAIT_REGISTERED } from "./wait";
+import type { Watched } from "../agent/late-background";
 import { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
 import { ranModel, refuseColdCache, type RanModelSources } from "./cache-window";
-import { WAIT_WAKE_LEAD } from "../prompt-arch/notes";
+import { WAIT_WAKE_LEAD, WORKER_COLD_LEAD } from "../prompt-arch/notes";
 import { isReportWriter, firstText, WorkerChoices } from "./choice";
 import type {
   CheckpointArgs, CheckpointResult, ChoiceReceipt, HandoffResult, MessageArgs, MessageResult, NotifyResult, ReconcileArgs, ReconcileResult, WorkerCoreOptions,
@@ -353,11 +354,61 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
     // Its report is still owed to the bot, whichever conversation asks for it (`visible`).
     r.engineData.outlivedWait = true;
     delete r.wait;
+    if (byUser) r.engineData.stopped = true;
     if (!handingOver) {
       const old = r.report.text ?? "";
       const text = note.startsWith("(") ? `${note}\n\nThe report it left:\n${old}` : `(${note})\n${old}`;
       r.report = { state: "pending", text: text.slice(0, REPORT_LIMIT), status: r.report.status ?? "done", attempts: 0 };
     }
+    this.save();
+    this.deliver(r);
+    return true;
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // A worker's own background commands, past its turn (late-background.ts)
+
+  /** What the worker's process still runs, and what ended but is not handed over yet: kept, so an app that goes away says it. */
+  watching(id: string, watched: Watched | null): void {
+    const r = this.records.get(id);
+    if (!r || this.closed) return;
+    if (watched && (watched.running.length || watched.ended.length)) r.engineData.watched = watched;
+    else if (r.engineData.watched) delete r.engineData.watched;
+    else return;
+    this.save();
+  }
+
+  /**
+   * A background command's end that its worker's own turn was not let take. `resume`: the worker takes these words in its
+   * next run when it can; else its owner gets `note` with the report it left. false: not now, offer it again.
+   */
+  lateWork(id: string, note: string | ((stopped: boolean) => string), resume?: string): boolean | Promise<boolean> {
+    const r = this.records.get(id);
+    if (!r || this.closed) return true;
+    // A worker that was stopped (until its next run) is never resumed, and its owner is told it was.
+    const stopped = r.engineData.stopped === true;
+    const text = typeof note === "function" ? note(stopped) : note;
+    if (stopped) resume = undefined;
+    // A wait of its own goes first: its wake or hand-back settles the report this is added to.
+    if (r.status === "running" || r.cleanup === "pending" || r.wait || r.report.state === "dispatching") return false;
+    // A report not given yet would be dropped by a next run: then both go to the owner.
+    if (resume && r.report.state !== "pending" && r.report.state !== "unresolved") {
+      return Promise.resolve(this.sendToWorker(id, resume)).then((sent) => sent.ok || this.handOver(id, text), () => this.handOver(id, text));
+    }
+    return this.handOver(id, text);
+  }
+
+  private handOver(id: string, note: string): boolean {
+    const r = this.records.get(id);
+    if (!r || this.closed) return true;
+    // A report in the owner's line has its text fixed: what is added now would never be sent.
+    if (r.status === "running" || r.report.state === "dispatching" || this.queued.has(id)) return false;
+    // A late note the owner has read is not said again (the words under it were read with it).
+    const read = ["acknowledged", "delivered", "routed"].includes(r.report.state);
+    const old = read && r.report.text?.startsWith(WORKER_COLD_LEAD) ? null : r.report.text;
+    // Still owed to the bot, whichever conversation asks for it (`visible`).
+    r.engineData.outlivedWait = true;
+    r.report = { state: "pending", text: (old ? `${note}\n\nIts last report:\n${old}` : note).slice(0, REPORT_LIMIT), status: r.report.status ?? "done", attempts: 0 };
     this.save();
     this.deliver(r);
     return true;
@@ -695,6 +746,7 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
       // Its cleanup stays visible to the conversation that cancelled it (`visible`), to be retried if it fails.
       if (r.wait) r.engineData.outlivedWait = true;
       delete r.wait;
+      r.engineData.stopped = true;
       this.queued.delete(r.id);
       this.activeReports.delete(r.id);
       r.cleanup = "pending";
