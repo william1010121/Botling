@@ -162,7 +162,8 @@ export class CoreAgents {
     const owner = this.host.profiles.find((candidate) => candidate.id === record.owner.botId);
     if (!owner || owner.problem) return null;
     try {
-      const file = this.agentStatus.write(owner.folder, record, () => this.host.bots.get(record.host.botId)?.workers.agentFacts(record.nativeId)?.steps ?? [], this.agentBotName(record.host.botId), force);
+      const file = this.agentStatus.write(owner.folder, record,
+        () => this.host.bots.get(record.host.botId)?.workers.agentFacts(record.nativeId)?.steps ?? [], this.agentBotName(record.host.botId), force);
       if (record.summary.statusFile !== file) this.agents.setFiles(record.id, { statusFile: file });
       return file;
     } catch (error) {
