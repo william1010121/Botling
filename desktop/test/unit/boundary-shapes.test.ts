@@ -25,7 +25,7 @@ describe("a bot view off the stream", () => {
   it.each([
     ["no problem field", { problem: undefined }], ["a numeric job", { job: 1 }], ["a text count", { unread: "0" }],
     ["a row without a title", { subagentRows: [{ id: "w" }] }], ["no rows", { subagentRows: null }], ["no id", { id: undefined }],
-    ["a text flag", { working: "no" }],
+    ["a text flag", { working: "no" }], ["a numeric folder", { folder: 1 }],
   ])("is refused with %s", (_name, change) => {
     expect(botOfBody({ bot: { ...bot(), ...change } })).toBeNull();
   });

@@ -172,6 +172,14 @@ describe("remote v1 widgets: refresh", () => {
     ]);
   });
 
+  it("says nothing ran unless the plugin's count is a number above zero", async () => {
+    for (const ran of ["1", 0, undefined]) {
+      const { call, daemon } = setup();
+      daemon.pinAnswer = () => ({ ok: true, result: { ran } });
+      expect(state(await call("widgets.refresh", { botId: "B1" }))).toEqual({ state: "nothing", ids: [] });
+    }
+  });
+
   it("drops the plugin's approval request: the command does not leave", async () => {
     const { call, daemon } = setup();
     daemon.pinAnswer = () => ({ ok: true, result: { accepted: false, needsApproval: { command: `${SECRET}command`, folder: `${SECRET}folder`, detail: `${SECRET}detail`, card: "x" } } });

@@ -27,6 +27,8 @@ function server(views: Record<string, unknown> = { [WELCOME_BOTS_ONLY]: 1, [WELC
     bots: [fakeBot("B1", "alpha"), fakeBot("B2", "beta")],
     lines: [line("m1", "one"), line("m2", "two")] as MessageView[],
     reqs: [] as Cmd[],
+    /** Changes (`cmd` frames) that reached botlingd; none is answered. */
+    cmds: [] as unknown[],
     /** Answer the next `chat.open` with a key nobody holds. */
     badKey: false,
     /** What `bot.settings` adds (the visual switches). */
@@ -69,6 +71,8 @@ function server(views: Record<string, unknown> = { [WELCOME_BOTS_ONLY]: 1, [WELC
             seqs.set(stream, 1);
             deliver(handlers, { t: "snap", stream, logId: "logAAAAAAAA", seq: 1, hash: hashOf(1), view: {} });
           }
+        } else if (frame.t === "cmd") {
+          state.cmds.push(frame.cmd);
         } else if (frame.t === "req") {
           const cmd = frame.cmd as Cmd;
           state.reqs.push(cmd);
@@ -391,5 +395,27 @@ describe("visual replies over kept reads", () => {
     host.state.bots = [];
     expect(await set("graphicMode", false, true)).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(written).toHaveLength(1);
+  });
+});
+
+describe("what the daemon link refuses", () => {
+  it("sends no settings change when the permission check throws as it goes out", async () => {
+    const host = server();
+    const { port } = await link(host, { prefsLifeMs: 500 });
+    let asked = 0;
+    const outcome = await port.write({ type: "settings.set", key: "pinnedBots", value: [] } as never, () => {
+      if (++asked > 1) throw new Error("the device list cannot be read");
+      return true;
+    });
+    expect(asked).toBeGreaterThan(1);
+    expect(outcome).toMatchObject({ state: "failed", error: { code: "revoked" } });
+    expect(host.state.cmds).toEqual([]);
+  });
+
+  it("gives no chart for an answer without a document", async () => {
+    const host = server();
+    const { port } = await link(host);
+    expect(await port.htmlRender("B1", "m1", "a".repeat(64))).toBeNull();
+    expect(host.count("chat.htmlRender")).toBe(1);
   });
 });
