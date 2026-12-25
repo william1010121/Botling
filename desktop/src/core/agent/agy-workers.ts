@@ -7,7 +7,7 @@
 // over <acpHome>/workers.json (AgyLegacyStore).
 import { workerModelOrHead } from "../../contract/worker-default-model";
 import { effortForModel } from "../../contract/efforts";
-import { agyCommandsEnded, NOTE_AGY_CARRIED } from "../prompt-arch/notes";
+import { agyCommandsEnded, agyCommandsGoOn, NOTE_AGY_CARRIED } from "../prompt-arch/notes";
 import {composeAgyWorkerStandalone} from '../prompt-arch/compose';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
@@ -56,8 +56,8 @@ interface AgyRun {
   offered:Map<string,string>;
   /** A prompt is under way; `text`: the last text block so far (`closed`: the next delta starts another). */
   turn:boolean;text:string;closed:boolean;
-  /** Set while the run is held for its background commands: their limit. `capped`: it ran out. */
-  hold?:ReturnType<typeof setTimeout>;capped?:boolean;
+  /** Set once the run is held for its background commands; `limit`: the timer of the oldest one still running. */
+  held?:boolean;limit?:ReturnType<typeof setTimeout>;
   /** How the background commands ended, as told to the model. */
   told?:string;finish(end:RunEnd):void;
   /** The model and effort it started with (model null: Antigravity's default, until ACP names it). */
@@ -92,6 +92,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
   /** Words go into a run at its next tool result (AgyAcpHead.offerInsert); what it ends before reading opens its next run. */
   readonly steersRunning=true;
   private runs=new Map<string,AgyRun>();
+  /** Workers whose row last said "waiting for a command": events after Stop are dropped, so their next run clears it. */
+  private waitShown=new Set<string>();
   /** Per worker: words its last run ended before reading. */
   private carried=new Map<string,string[]>();
   private readonly defaults: () => { model: string | null; effort: string | null };
@@ -160,11 +162,12 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const live:AgyRun={record,handle,approvals:new Map(),sawText:false,ended:false,offered:new Map(),model:chosen.model,effort:chosen.effort,turn:true,text:'',closed:false,finish:()=>{}};
     this.runs.set(record.id,live);
     const current=()=>this.runs.get(record.id)===live&&!live.ended;
-    const end=(end:RunEnd)=>{if(!current())return;live.ended=true;live.approvals.clear();clearTimeout(live.hold);
+    const end=(end:RunEnd)=>{if(!current())return;live.ended=true;live.approvals.clear();clearTimeout(live.limit);
       // Unread words go to its next run (a stopped run's go nowhere: stop() ends it without this).
       if(live.offered.size){this.carried.set(record.id,[...this.carried.get(record.id)??[],...live.offered.values()]);live.offered.clear();}
       handle.emit({type:'end',end});};
     live.finish=end;
+    this.showWait(live,null);
     const carried=this.carried.get(record.id);this.carried.delete(record.id);
     if(carried?.length)words=`${CARRIED_NOTE}\n${carried.join('\n\n')}\n\n${words}`;
     this.lastEffort=chosen.effort;this.lastModel=chosen.model;
@@ -194,7 +197,11 @@ export class AgyAcpAdapter implements WorkerAdapter {
             : 'ACP worker exited before a result.';
           end({ how: exit.expected ? 'cancelled' : 'exited', finalText: null, error: exit.reason || exit.stderr || fallback, detail: 'exit' });
         }});
-      live.head.backgroundCommands?.onEnd(()=>{if(current()&&live.hold&&!live.turn&&!this.goesOn(live))end({how:'normal',finalText:null,error:null,detail:'background'});});
+      live.head.backgroundCommands?.onEnd(()=>{
+        if(!current()||!live.held)return;
+        if(live.turn)this.arm(live);
+        else if(!this.goesOn(live))end({how:'normal',finalText:this.stoppedNote(live),error:null,detail:'background'});
+      });
       if(workerEngine === "agy") agyWorkerStarting(live.head.config?.acpHome ?? config.acpHome!, record.id);
       live.head.start();live.head.send(words,randomUUID());
     }catch(error){
@@ -213,10 +220,10 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const live=this.runs.get(record.id);
     if(!live||live.ended||!live.head?.offerInsert)return false;
     // Held with no turn under way: the words are its next prompt, at once.
-    if(live.hold&&!live.turn){this.prompt(live,words);return true;}
+    if(live.held&&!live.turn){this.prompt(live,words);return true;}
     const id=randomUUID();
     // Held, a turn that cannot take them now is followed by them.
-    if(!live.head.offerInsert(id,words)&&!live.hold)return false;
+    if(!live.head.offerInsert(id,words)&&!live.held)return false;
     live.offered.set(id,words);
     return true;
   }
@@ -225,37 +232,47 @@ export class AgyAcpAdapter implements WorkerAdapter {
   /** The next prompt of a run held for its commands, in the same session. */
   private prompt(live:AgyRun,words:string){
     live.turn=true;live.sawText=false;live.closed=true;
-    live.handle.emit({type:'waitingOn',on:null});live.handle.emit({type:'textBreak'});
+    this.showWait(live,null);live.handle.emit({type:'textBreak'});
     try{live.head!.send(words,randomUUID());}catch{/* Its process is gone: onExit ends the run. */}
   }
   /**
-   * A turn ended normally (or the commands ended with none under way). True: the run goes on, so nothing is cleaned up,
-   * while run_command's commands run or the model has not been told how they ended.
+   * A turn ended normally (or a command ended with none under way). True: the run goes on, so nothing is cleaned up,
+   * while run_command's commands run or the model has not been told how one ended.
    */
   private goesOn(live:AgyRun):boolean{
     const commands=live.head?.backgroundCommands;
-    if(!commands||live.capped)return false;
-    const running=commands.running(),unread=live.offered.size&&(live.hold||running.length);
-    const ended=unread||running.length?[]:commands.takeEnded();
+    if(!commands)return false;
+    const running=commands.running();
+    if(running.some(c=>Date.now()-c.since>=agyBackgroundHold.maxMs))return false;
+    const unread=live.offered.size&&(live.held||running.length);
+    const ended=unread?[]:commands.takeEnded();
     if(!unread&&!running.length&&!ended.length)return false;
-    if(!live.hold){
-      const since=Math.min(Date.now(),...running.map(c=>c.since));
-      live.hold=setTimeout(()=>{
-        if(live.ended)return;
-        live.capped=true;
-        if(!live.turn)live.finish({how:'normal',finalText:this.stoppedNote(live),error:null,detail:'background limit'});
-      },Math.max(0,since+agyBackgroundHold.maxMs-Date.now()));
-      live.hold.unref?.();
-    }
+    live.held=true;this.arm(live);
     if(unread){const words=[...live.offered.values()].join('\n\n');live.offered.clear();this.prompt(live,words);}
-    else if(running.length){
+    else if(ended.length){
+      const list=ended.map(c=>`- ${JSON.stringify(c.command.slice(0,200))}: exit ${c.code??'unknown'}${c.statusFile?`, status file ${c.statusFile}`:''}`).join('\n');
+      live.told=live.told?`${live.told}\n${list}`:list;
+      this.prompt(live,running.length?agyCommandsGoOn(list,running.map(c=>`- ${JSON.stringify(c.command.slice(0,200))}: pid ${c.pid}`).join('\n')):agyCommandsEnded(list));
+    }else{
       // What the turn said shows now, not when the next prompt starts.
-      live.handle.emit({type:'textBreak'});live.handle.emit({type:'waitingOn',on:{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0}});}
-    else{
-      live.told=ended.map(c=>`- ${JSON.stringify(c.command.slice(0,200))}: exit ${c.code??'unknown'}${c.statusFile?`, status file ${c.statusFile}`:''}`).join('\n');
-      this.prompt(live,agyCommandsEnded(live.told));
+      live.handle.emit({type:'textBreak'});this.showWait(live,{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0});
     }
     return true;
+  }
+  /** The held report's limit, from the oldest command still running (as claude-workers.ts): armed again as that set changes. */
+  private arm(live:AgyRun){
+    clearTimeout(live.limit);
+    const running=live.head?.backgroundCommands?.running()??[];
+    if(!running.length)return;
+    // A turn under way is let finish: goesOn then finds the limit passed.
+    live.limit=setTimeout(()=>{if(!live.ended&&!live.turn)live.finish({how:'normal',finalText:this.stoppedNote(live),error:null,detail:'background limit'});},
+      Math.max(0,Math.min(...running.map(c=>c.since))+agyBackgroundHold.maxMs-Date.now()));
+    live.limit.unref?.();
+  }
+  private showWait(live:AgyRun,on:Extract<WorkerEvent,{type:'waitingOn'}>['on']){
+    const id=live.record.id;
+    if(on)this.waitShown.add(id);else if(!this.waitShown.delete(id))return;
+    live.handle.emit({type:'waitingOn',on});
   }
   /** The report of a run whose commands reached the limit: its last words, and what the app stops with it. */
   private stoppedNote(live:AgyRun):string|null{
@@ -298,7 +315,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
         if(how==='normal'&&this.goesOn(live))return;
         // Told how its commands ended and silent since (a refused tool): the older words must not stand alone.
         const silent=live.told&&!live.sawText&&!item.text.trim()?`${live.text}\n\n(The background command has ended since:\n${live.told})`.trim():null;
-        return end({how,finalText:how!=='normal'?null:live.capped?this.stoppedNote(live)??silent:silent,error:how==='normal'?null:item.error||null,detail:item.subtype});
+        return end({how,finalText:how!=='normal'?null:this.stoppedNote(live)??silent,error:how==='normal'?null:item.error||null,detail:item.subtype});
       }
     }
   }
@@ -316,7 +333,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
   }
   async stop(record:Readonly<WorkerLedgerRecord>){
     const live=this.runs.get(record.id);
-    if(live){live.ended=true;live.approvals.clear();clearTimeout(live.hold);}
+    if(live){live.ended=true;live.approvals.clear();clearTimeout(live.limit);}
     return {cleaned:await this.terminate(record)};
   }
   /** Its run ended: its process group is ended and checked before the report goes out. */
@@ -374,7 +391,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
   }
   async close(){
     const results=await Promise.allSettled([...this.runs.values()].map(async live=>{
-      live.ended=true;clearTimeout(live.hold);
+      live.ended=true;clearTimeout(live.limit);
       // WorkerCore collects adapter failures. Retain an unconfirmed head so the
       // facade can retry it through holds()/recover() before releasing the group.
       if(live.head && !await this.terminate(live.record))throw new Error(CLEANUP_INCOMPLETE);

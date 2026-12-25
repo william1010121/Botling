@@ -424,7 +424,11 @@ export const NOTE_AGY_CARRIED = '(App: Messages sent to you while your last run 
 
 /** kind: worker-note.tail */
 export function agyCommandsEnded(list: string): string {
-  return `(App: The background command you left running has ended; how is listed below. Check its output if you need to, then give your final report.)\n${list}`;
+  return `(App: A background command you left running has ended, and none is running now; how it ended is listed below. Check its output if you need to, then give your final report, including what every background command returned.)\n${list}`;
+}
+/** One ended while others still run: not the final report yet. */
+export function agyCommandsGoOn(list: string, running: string): string {
+  return `(App: A background command you left running has ended; others are still running, so this is not your final report yet. Go on with your work, end your turn to keep waiting for them, or stop one you no longer need with run_command \`kill -- -<pid>\`.)\nEnded:\n${list}\nStill running:\n${running}`;
 }
 
 // ---- maintainer ------------------------------------------------------------
@@ -819,6 +823,7 @@ export const NOTE_KINDS = {
   workerColdNote: "watch-alert",
   NOTE_AGY_CARRIED: "worker-note.tail",
   agyCommandsEnded: "worker-note.tail",
+  agyCommandsGoOn: "worker-note.tail",
   NOTE_AGY_INSERT: "worker-note.tail",
   NOTE_AGY_RESTART: "worker-note.tail",
   NOTE_AGY_WORKER_INSERT: "worker-note.tail",

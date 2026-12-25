@@ -61,13 +61,15 @@ async function setup(){
  const state=()=>manager.list()[0]!.state;
  const prompted=(n:number)=>until(()=>prompts.length>=n,{what:`prompt ${n}`});
  const reported=()=>until(()=>reports.length,{what:'the report'});
+ /** The coordinator has read the report: the worker may be written to again. */
+ const accept=()=>{manager.beginReport(task.task_id,1);manager.finishReport(task.task_id,1,true);};
  const say=(message:string)=>manager.tool('app_send_message',{task_id:task.task_id,run:1,message});
  const stop=()=>manager.tool('app_cancel_task',{task_id:task.task_id,run:1});
  const bridgeNow=bridge;
  /** What the worker's row was last told it waits for. */
  const waitingLines=()=>items.filter(i=>i.kind==='subagentWaitingOn').map(i=>i.on);
  await prompted(1);
- return {manager,prompts,reports,items,bridge:bridgeNow,waitingLines,call,background,end,state,prompted,reported,say,stop,head:()=>head};
+ return {manager,prompts,reports,items,bridge:bridgeNow,waitingLines,call,background,end,state,prompted,reported,accept,say,stop,head:()=>head};
 }
 
 describe('an Antigravity worker with a command in the background',()=>{
@@ -177,7 +179,7 @@ describe('an Antigravity worker with a command in the background',()=>{
   await sleep(started+4_800-Date.now());
   expect(h.reports).toEqual([]);expect(h.state()).toBe('running');expect(alive(b.pid)).toBe(true);
   await h.reported();
-  expect(h.reports[0]).toContain('did not finish');expect(h.reports[0]).toContain('b.pid');
+  expect(h.reports[0]).toContain('did not finish');expect(h.reports[0]).toContain('b.pid; while');
   expect(alive(b.pid)).toBe(false);
  });
 
@@ -207,7 +209,7 @@ describe('an Antigravity worker with a command in the background',()=>{
   await h.background('a');
   h.end('waiting');
   expect(h.waitingLines().at(-1)).toMatchObject({kind:'command'});
-  if(cause==='Stop')await h.stop();else await h.reported();
+  if(cause==='Stop')await h.stop();else{await h.reported();h.accept();}
   await h.say('and now?');
   await h.prompted(2);
   expect(h.waitingLines().at(-1)).toBeNull();
