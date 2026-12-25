@@ -175,3 +175,69 @@ describe("long replies (DOM folding)", () => {
     expect(wrap2.classList.contains("collapsed")).toBe(true);
   });
 });
+
+// Folding changes the layout the height was measured in: in a capped notes board the scrollbar goes away and the text gets
+// wider and shorter; in the Bubble style a folded reply's column gets wider. The decision must still settle.
+describe("long replies (a height that depends on the fold)", () => {
+  const Observer = globalThis.ResizeObserver;
+  let resized: () => void = () => {};
+  beforeEach(() => {
+    globalThis.ResizeObserver = class {
+      constructor(callback: () => void) { resized = callback; }
+      observe() {} unobserve() {} disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    return () => { globalThis.ResizeObserver = Observer; };
+  });
+
+  /** A reply 360px tall as first laid out and 340px once folded (the threshold is 352px). */
+  async function nearThreshold(id: string) {
+    const row = messageElement(message({ id, text: "一段很長的回覆。" }), {});
+    document.body.append(row);
+    const wrap = row.querySelector<HTMLElement>(".long-reply-wrap")!;
+    const heights = { open: 360, folded: 340 };
+    Object.defineProperty(wrap, "scrollHeight", {
+      get: () => wrap.classList.contains("collapsed") ? heights.folded : heights.open, configurable: true,
+    });
+    await nextFrame();
+    const toggle = row.querySelector<HTMLButtonElement>(".long-reply-toggle")!;
+    const state = () => `${wrap.classList.contains("collapsed") ? "folded" : "open"}${toggle.hidden ? "" : "+toggle"}`;
+    /** What the observer sees over `n` more size changes. */
+    const settle = (n = 6) => Array.from({ length: n }, () => { resized(); return state(); });
+    return { row, wrap, toggle, heights, settle };
+  }
+
+  it("stays folded when folding itself makes the reply measure short", async () => {
+    const { settle } = await nearThreshold("loop-1");
+    expect(settle()).toEqual(Array(6).fill("folded+toggle"));
+  });
+
+  it("keeps the user's expand and collapse, and the toggle, near the threshold", async () => {
+    const { toggle, heights, settle } = await nearThreshold("loop-2");
+    toggle.click();
+    heights.open = 340;
+    expect(settle()).toEqual(Array(6).fill("open+toggle"));
+    toggle.click();
+    expect(settle()).toEqual(Array(6).fill("folded+toggle"));
+  });
+
+  it("measures again after a real window resize or when the text got shorter", async () => {
+    const width = window.innerWidth;
+    try {
+      const resize = await nearThreshold("loop-3");
+      resize.heights.open = resize.heights.folded = 200;
+      window.innerWidth = width + 300;
+      expect(resize.settle(2)).toEqual(["open", "open"]);
+
+      const shorter = await nearThreshold("loop-4");
+      shorter.heights.open = shorter.heights.folded = 200;
+      shorter.wrap.querySelector(".markdown")!.textContent = "短";
+      expect(shorter.settle(2)).toEqual(["open", "open"]);
+    } finally { window.innerWidth = width; }
+  });
+
+  it("stays folded while the text grows", async () => {
+    const { wrap, settle } = await nearThreshold("loop-5");
+    wrap.querySelector(".markdown")!.append("又多了一句。");
+    expect(settle()).toEqual(Array(6).fill("folded+toggle"));
+  });
+});
