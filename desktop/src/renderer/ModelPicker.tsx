@@ -34,7 +34,8 @@ export function useModelDiscovery(client: Client, botId: string, engine: ModelEn
       if (value?.status === 'ready') lists.set(key, value);
       else if (value?.status === 'signed-out') lists.delete(key);
       // A failure never takes a good list off the screen; its words are said under it.
-      setAnswer({ key, revision: wanted, result: value && value.status !== 'ready' && value.status !== 'signed-out' && before ? { ...before, message: value.message, failed: true } : value ?? before ?? null });
+      setAnswer({ key, revision: wanted, result:
+        value && value.status !== 'ready' && value.status !== 'signed-out' && before ? { ...before, message: value.message, failed: true } : value ?? before ?? null });
     };
     void client.request({ type: 'engine.models', engine, botId, ...(refresh ? { refresh: true } : {}) }).then(
       take, () => take({ status: 'error', models: [], source: '', message: 'Could not load models. Retry.' }),
@@ -68,7 +69,8 @@ export function ModelPicker({ label, value, blank, discovery, onChange, subagent
         </optgroup>}
         {custom && <option value={CUSTOM_CHOICE}>{words.custom}</option>}
       </select>
-      <button type="button" disabled={loading} aria-label={words.refreshLabel(label)} onClick={refresh}>{loading ? words.loading : result?.status === 'ready' && !result.failed ? words.refresh : words.retry}</button>
+      <button type="button" disabled={loading}
+        aria-label={words.refreshLabel(label)} onClick={refresh}>{loading ? words.loading : result?.status === 'ready' && !result.failed ? words.refresh : words.retry}</button>
     </div>
     <p className="settings-note" role="status">
       {loading ? words.loadingModels : result?.status === 'ready' && !result.failed

@@ -9,7 +9,8 @@ import { validateRendererDirectory } from "../../renderer-config.mjs";
 export const CHAT_FILES = /^\/(?:(?:plotly|block)\.html|chat\.html|chat\.js|chat\.js\.map|chat\.css|frame\.css)$/;
 export const CHAT_CSP = [
   "default-src 'none'", "script-src 'self' blob:", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:",
-  "media-src 'self' data: blob:", `frame-src botling-card: ${INLINE_VISUAL_URLS.join(" ")}`, `connect-src botling-chat://chat${HTML_DATA_PATH}`, "base-uri 'none'", "form-action 'none'", "object-src 'none'",
+  "media-src 'self' data: blob:", `frame-src botling-card: ${INLINE_VISUAL_URLS.join(" ")}`, `connect-src botling-chat://chat${HTML_DATA_PATH}`,
+    "base-uri 'none'", "form-action 'none'", "object-src 'none'",
 ].join("; ");
 
 /** A visual asset may only be put in a child frame by that child's trusted chat parent. */

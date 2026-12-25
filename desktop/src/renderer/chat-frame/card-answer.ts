@@ -70,7 +70,8 @@ export function deliverCardAnswer(command: ChatAnswer | Extract<Command, { type:
 }
 
 /** Sends the answer when the route allows it; otherwise reports "Chat is unavailable." through `onError` and sends nothing. */
-export function sendChatAnswer(command: ChatAnswer, deps: { client: Pick<Client, "request">; onError: (failure: unknown) => void; onLost: () => void; host?: Parameters<typeof chatAnswerRoute>[0] }): "sent" | "refused" {
+export function sendChatAnswer(command: ChatAnswer, deps: { client: Pick<Client, "request">; onError: (failure: unknown) => void; onLost: () => void;
+  host?: Parameters<typeof chatAnswerRoute>[0] }): "sent" | "refused" {
   if (chatAnswerRoute(deps.host) !== "direct") {
     deps.onError(new Error(CHAT_UNAVAILABLE));
     deps.onLost();

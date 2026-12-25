@@ -159,7 +159,8 @@ export function PluginsPanel({ client, plugins, bots, onPanel, onClose, onAsked,
         <span className="plugins-summary">{w("plugins.summary", { n: list.length, on: list.filter((plugin) => plugin.enabled && !canInstall(plugin)).length })}</span>
       </div>
       {problem && <p className="plugins-problem plugins-page-problem" role="alert">{problem}</p>}
-      {tab === "explore" && <StoreList key="explore" client={client} store={store} setStore={setStore} fresh={storeFresh} failed={storeFailed} drop={dropStore} lang={lang} onProblem={setProblem} {...(onShowMain ? { onShowCard: onShowMain } : {})} />}
+      {tab === "explore" && <StoreList key="explore" client={client} store={store} setStore={setStore} fresh={storeFresh} failed={storeFailed} drop={dropStore}
+        lang={lang} onProblem={setProblem} {...(onShowMain ? { onShowCard: onShowMain } : {})} />}
       {tab === "deps" && <DepsTab client={client} plugins={plugins} lang={lang} />}
       {tab === "installed" && (
         <div className="plugins-split">
@@ -265,7 +266,8 @@ function PluginRow({ plugin, lang, catalog, selected, updating, updated, fresh, 
         </span>
       </button>
       {needsAllow && <button type="button" className="plugin-allow-open" onClick={onAllow}>{w("plugins.allow")}</button>}
-      {!needsAllow && update && !updating && !updated && <Kept fresh={fresh} failed={failed}><button type="button" className="plugin-update" onClick={onUpdate}>{w("plugins.updateShort")}</button></Kept>}
+      {!needsAllow && update && !updating && !updated && <Kept fresh={fresh} failed={failed}><button type="button"
+        className="plugin-update" onClick={onUpdate}>{w("plugins.updateShort")}</button></Kept>}
       {updating && <span className="plugin-spinner" role="status" aria-label={w("plugins.updating")} />}
       {updated && !updating && <span className="plugin-updated">{w("plugins.updated")}</span>}
       {/* Not allowed yet, it does not run, whatever its on/off setting says: the switch shows off and waits for Allow. */}
