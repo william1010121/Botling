@@ -3,12 +3,13 @@
 // loading parse5 and KaTeX; rendering a new attachment loads html-render.ts on first use (startup-budget.test.ts).
 import { createHash } from "node:crypto";
 import { constants, copyFileSync, lstatSync, mkdirSync, rmSync } from "node:fs";
-import { copyFile, rename } from "node:fs/promises";
+import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { CHAT_HTML_DOCUMENT_LIMIT, HTML_PART_BYTES, HTML_RENDER_ID, offlineDocument, type HtmlSplit } from "../../contract/html-render";
 import { stateFile } from "../state-file";
 import { dataError, dataFiles, dataPath, HtmlDataFile, type HtmlData } from "./html-data";
+import { replaceFile } from "../durable/atomic";
 
 // Not strict: a sidecar written by a later app may hold more, and is still read.
 const StoredDocument = z.object({ messageId: z.string(), html: z.string(), data: z.array(HtmlDataFile).optional() }).nullable();
@@ -67,7 +68,7 @@ export function writeHtmlRender(directory: string, id: string, saved: { messageI
         catch (error) {
           if (!copying) copyFileSync(from, to);
           // Under another name until whole, so a card never reads half a copy.
-          else later.push(() => copyFile(from, `${to}.part`).then(() => rename(`${to}.part`, to))
+          else later.push(() => copyFile(from, `${to}.part`).then(() => replaceFile(`${to}.part`, to))
             .catch((failed: unknown) => { removeHtmlRender(directory, id); throw dataError(index, name, failed); }));
         }
       } catch (error) { throw dataError(index, name, error); }
