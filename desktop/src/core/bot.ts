@@ -484,6 +484,8 @@ export class Bot {
   setComponentList(names: string[]) { this.cards.setComponentList(names); }
   get ownComponentNames(): string[] { return this.cards.ownComponentNames; }
 
+  get lastAsked(): string { return this.views.lastAsked; }
+
   addRoutine(cron: string, task: string): boolean { return this.routines.addRoutine(cron, task); }
 
   get awake(): boolean { return this.views.awake; }
