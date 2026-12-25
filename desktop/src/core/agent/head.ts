@@ -24,6 +24,7 @@ import { CLI_LINE_TOO_LONG, claudeEnvironment, splitLines } from "./runner";
 import { cliStartError, resolveExecutable } from "../process/executable";
 import { parseLine, type StreamItem } from "./stream";
 import { HEAD_CAPABILITIES, type HeadAdapter } from "./head-adapter";
+import { z } from "zod";
 
 export interface HeadConfig {
   /** `claude`, or the fake CLI's interpreter for tests. */
@@ -115,6 +116,14 @@ export interface AppToolSpec { name: string; description: string; inputSchema: R
 /** The PreToolUse hook that keeps native subagents out of a head whose workers the app manages. */
 export const AGENT_GUARD_HOOK = "botling-agent-guard";
 const NATIVE_AGENT_TOOLS = ["Agent", "Task"];
+const ToolCallBlock = z.object({ type: z.literal("tool_use"), id: z.string() });
+const ToolAnswerBlock = z.object({ type: z.literal("tool_result"), tool_use_id: z.string() });
+
+/** The fields of a stream frame that `trackForeground` reads. */
+interface ForegroundFrame {
+  type?: string; subtype?: string; state?: string; command_uuid?: unknown; task_type?: string; is_backgrounded?: boolean;
+  tool_use_id: string; parent_tool_use_id?: string | null; message?: { content?: unknown };
+}
 /** The PreToolUse hook that keeps every session but Maintainer's out of the browser's site tools folder. */
 export const SITE_TOOLS_GUARD_HOOK = "botling-site-tools-guard";
 /** How long the CLI has to answer the policy `initialize` before the head fails closed. Under load it took ~20 s (2026-11-06). */
@@ -444,7 +453,7 @@ export class ClaudeHead implements HeadAdapter {
    * Its own Agent/Task and Bash calls (not a subagent's, not one in the background) from the call until its result, or the
    * turn's end. A shell command gets its task (`task_started`) a few seconds in; only from then can claude move it.
    */
-  private trackForeground(message: any) {
+  private trackForeground(message: ForegroundFrame | null | undefined) {
     if (message?.type === "result") { this.foregroundAgents.clear(); this.foregroundShells.clear(); return; }
     if (message?.type === "command_lifecycle" && message.state !== "queued") { this.unreadNow.delete(String(message.command_uuid).toLowerCase()); return; }
     if (message?.type === "system" && message.subtype === "task_started" && message.task_type === "local_bash" && message.is_backgrounded === false && this.foregroundShells.has(message.tool_use_id)) {
@@ -457,13 +466,15 @@ export class ClaudeHead implements HeadAdapter {
     const content = message?.message?.content;
     if (!Array.isArray(content)) return;
     for (const block of content) {
-      if (message.type === "assistant" && block?.type === "tool_use" && typeof block.id === "string" && block.input?.run_in_background !== true) {
-        if (NATIVE_AGENT_TOOLS.includes(block.name)) this.foregroundAgents.add(block.id);
-        else if (block.name === "Bash") this.foregroundShells.set(block.id, false);
+      const call = message.type === "assistant" ? ToolCallBlock.safeParse(block).data : undefined;
+      if (call && block.input?.run_in_background !== true) {
+        if (NATIVE_AGENT_TOOLS.includes(block.name)) this.foregroundAgents.add(call.id);
+        else if (block.name === "Bash") this.foregroundShells.set(call.id, false);
       }
-      if (message.type === "user" && block?.type === "tool_result" && typeof block.tool_use_id === "string") {
-        this.foregroundAgents.delete(block.tool_use_id);
-        this.foregroundShells.delete(block.tool_use_id);
+      const answered = message.type === "user" ? ToolAnswerBlock.safeParse(block).data : undefined;
+      if (answered) {
+        this.foregroundAgents.delete(answered.tool_use_id);
+        this.foregroundShells.delete(answered.tool_use_id);
       }
     }
   }

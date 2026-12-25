@@ -118,7 +118,7 @@ export class BotQuestions {
   askForWorker(head: ApprovalAnswerer, item: WorkerApproval): void {
     if (this.options.primary) return this.options.primary.questions.askForWorker(head, item);
     // The hosting bot already decided about a safety check (`routeWorkerApproval`): what reaches the owner is a card.
-    this.ask(head as unknown as AgentHead, { kind: "permission", ...item, fullPermission: false }, null);
+    this.ask(head, { kind: "permission", ...item, fullPermission: false }, null);
   }
 
   /** A worker's approval was withdrawn: its card here (if any) is no longer needed. */
@@ -149,7 +149,7 @@ export class BotQuestions {
   // ------------------------------------------------------------------------------------------
   // Approvals
 
-  ask(head: AgentHead, item: Extract<StreamItem, { kind: "permission" }>, turn: Turn | null) {
+  ask(head: ApprovalAnswerer, item: Extract<StreamItem, { kind: "permission" }>, turn: Turn | null) {
     if (isReviewRefusal(item.requestId)) return this.showReviewRefusal(head, item);
     const tidying = turn?.origin === "tidy" && !turn.guest;
     const safe = tidying ? null : this.answerSafety(head, item, turn);
@@ -205,7 +205,7 @@ export class BotQuestions {
    * Codex's reviewer (auto mode) refused a call: the same card as a call Claude's auto mode blocked, with the
    * reviewer's reason. It waits past the turn (the head carries on without it); after the pick the head is told.
    */
-  showReviewRefusal(head: AgentHead, item: Extract<StreamItem, { kind: "permission" }>) {
+  showReviewRefusal(head: ApprovalAnswerer, item: Extract<StreamItem, { kind: "permission" }>) {
     const reason = typeof item.input.reason === "string" && item.input.reason ? `\n\nReason: ${item.input.reason.replaceAll("\n", " ")}` : "";
     const worker = typeof item.input.worker === "string" ? item.input.worker : null;
     const lead = worker ? `Worker “${worker}”: auto mode blocked` : "Auto mode blocked";

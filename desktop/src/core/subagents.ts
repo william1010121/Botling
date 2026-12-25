@@ -17,6 +17,8 @@ import { isWorkerType } from "./agent/workers";
 import { isEngine } from "./heads";
 import { fromSwiftDate, toSwiftDate, type StepRecord } from "./store/records";
 import type { SubagentLine } from "./store/subagent-store";
+import { z } from "zod";
+import { anyNumber } from "./any-number";
 
 export type SubagentStatus = "running" | "completed" | "failed" | "stopped";
 
@@ -76,8 +78,10 @@ export interface SubagentWait { routine: string; label: string; until: number; l
 /** A row's wait as the views show it. */
 export function waitView(subagent: SubagentRecord): { wait?: import("../contract").WorkerWaitView } {
   const wait = subagent.wait;
-  if (subagent.status === "running" || !wait || typeof wait.label !== "string" || !Number.isFinite(wait.until)) return {};
-  return { wait: { label: wait.label.slice(0, 200), until: fromSwiftDate(wait.until), lastCheck: typeof wait.lastCheck === "number" ? fromSwiftDate(wait.lastCheck) : null, ...(wait.broken ? { broken: true } : {}) } };
+  const label = z.string().safeParse(wait?.label).data;
+  if (subagent.status === "running" || !wait || label === undefined || !Number.isFinite(wait.until)) return {};
+  const checked = anyNumber.safeParse(wait.lastCheck).data;
+  return { wait: { label: label.slice(0, 200), until: fromSwiftDate(wait.until), lastCheck: checked !== undefined ? fromSwiftDate(checked) : null, ...(wait.broken ? { broken: true } : {}) } };
 }
 
 export interface SubagentRecord {

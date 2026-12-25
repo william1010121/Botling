@@ -262,8 +262,9 @@ export class BotTickets {
     const id = String(args.id ?? "").toUpperCase();
     const ticket = this.board().find(card => card.id === id) ?? this.board().find(card => card.aliases.includes(id));
     if (!ticket) throw new Error(`There is no ticket ${id}.`);
-    if (typeof args.card !== "string") throw new Error("pin needs card: the id html_render returned (\"\" takes it off).");
-    const card = args.card === "" ? null : attachedCard(this.bot.store.directory, args.card);
+    const asked = z.string().safeParse(args.card).data;
+    if (asked === undefined) throw new Error("pin needs card: the id html_render returned (\"\" takes it off).");
+    const card = asked === "" ? null : attachedCard(this.bot.store.directory, asked);
     const pins = this.pins(), places = this.places(pins);
     // Taking it off takes what merged tickets left too, or one of those would show in its place.
     const rest = pins.filter(pin => pin.key !== ticket.key && (card !== null || places.get(pin.key)?.id !== ticket.id));

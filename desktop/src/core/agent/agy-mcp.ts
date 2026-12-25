@@ -273,7 +273,7 @@ export class AgyMcpBridge {
       // Decoded whole: a character cut between two chunks must not become U+FFFD.
       const chunks:Buffer[]=[];let bytes=0;
       for await(const chunk of req) { bytes+=chunk.length; if(bytes>4*1024*1024){res.writeHead(413).end();return;} chunks.push(chunk); }
-      let request:any;try{request=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{res.writeHead(400).end();return;}
+      let request:{id?:unknown;method:string;params?:Args};try{request=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{res.writeHead(400).end();return;}
       res.setHeader('Content-Type','application/json');
       if(request.id===undefined){res.writeHead(202).end();return;}
       if (this.stopped || requestEpoch !== this.epoch) { res.writeHead(409).end(); return; }

@@ -54,6 +54,7 @@ describe("ACP 1.5.x runtime detection, spawn args, verification, and helper reso
     expect(isSupportedAcpServer({ name: "Antigravity ACP Server", version: "1.4.3" })).toBeNull();
     expect(isSupportedAcpServer({ name: "other", version: "1.5.16" })).toBeNull();
     expect(isSupportedAcpServer(null)).toBeNull();
+    for (const version of [undefined, 1.5, ["1.5.16"]]) expect(isSupportedAcpServer({ name: "Antigravity ACP Server", version })).toBeNull();
   });
 
   it("accepts every 1.x from 1.5 on that has what Botling needs, and refuses the rest with what it found", () => {

@@ -29,6 +29,7 @@ import { monitorPayload, type CommandMonitor } from "./monitors";
 import { minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
 import { activeReportRefs, activeReportState, codexReportPayload, type CodexReport } from "./codex-report";
 import { isReportWriter, STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type ReportRef, type WorkerReport } from "../worker-core";
+import { z } from "zod";
 /** What `CodexSessionTurns` borrows from `CodexSession`: its shared state, its views and the RPC half. */
 export interface CodexTurnsHost {
   readonly config: CodexConfig;
@@ -461,7 +462,8 @@ export class CodexSessionTurns extends CodexSessionMonitors {
       if (!turn?.id || turn.interruptAsked || params.turnId !== turn.id || !this.readWorkspace) {
         return [{ kind: "write", value: reply({ error: "Workspace reads require the current Codex coordinator turn." }, false) }];
       }
-      const method = typeof args.path === "string" ? this.config.drawingMethod?.(args.path) ?? null : null;
+      const path = z.string().safeParse(args.path).data;
+      const method = path !== undefined ? this.config.drawingMethod?.(path) ?? null : null;
       const { success, payload } = method === null ? this.readWorkspace(args) : textPage(method, args);
       return [{ kind: "write", value: reply(payload, success) }];
     }
