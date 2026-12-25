@@ -29,7 +29,7 @@ function fake(notes: Record<string, unknown> = {}) {
 it("exposes what the Note tab asks for, and hears the note events and the bot's turns (for the margin comments)", () => {
   const { api, exposed, events } = fake();
   activate(api);
-  expect([...exposed.keys()].sort()).toEqual(["assetUrls", "bots", "cards", "components", "importAsset", "localizeImages", "marginAsk", "marginCancel", "marginDelete", "marginFold", "marginList", "outline", "parse", "read", "runCard", "viewGet", "viewSet", "write"]);
+  expect([...exposed.keys()].sort()).toEqual(["assetUrls", "bots", "cards", "components", "discard", "draft", "importAsset", "localizeImages", "marginAsk", "marginCancel", "marginDelete", "marginFold", "marginList", "outline", "parse", "read", "runCard", "viewGet", "viewSet", "write"]);
   expect([...events.keys()].sort()).toEqual(["messagePosted", "noteCardChanged", "noteChanged", "noteConflict", "turnFinished", "turnStarted"]);
 });
 
