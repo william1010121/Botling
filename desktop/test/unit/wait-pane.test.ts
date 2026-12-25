@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+// The pane's rows of what is at work (Web/src/waits.ts in tickets.ts): with ticket mode off it opens by itself only when
+// something waits, stays while anything is at work, keeps a fold you made, and asks the bot once.
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as bridge from "../../../Web/src/bridge";
+import { setLanguage } from "../../../Web/src/i18n";
+import { TicketPanel } from "../../../Web/src/tickets";
+import type { Action, ChatState } from "../../../Web/src/types";
+import type { WaitRow } from "../../src/contract/waits";
+
+const box = { text: "", setText() {}, append() {}, focus() {} };
+let posted: Action[] = [];
+beforeEach(() => {
+  document.body.innerHTML = "";
+  document.body.className = "";
+  localStorage.clear();
+  setLanguage("en");
+  posted = [];
+  vi.spyOn(bridge, "post").mockImplementation(action => { posted.push(action); });
+});
+afterEach(() => vi.restoreAllMocks());
+
+const state = (waits: { rows: number; real: number } | undefined, more: object = {}) =>
+  ({ botID: "B", messages: [], ...(waits ? { waits } : {}), ...more }) as unknown as ChatState;
+const update = (panel: TicketPanel, next: ChatState) => panel.update(next, document.createElement("div"));
+const pane = () => document.querySelector<HTMLElement>(".ticket-panel")!;
+const folded = () => pane().classList.contains("folded");
+const row = (more: Partial<WaitRow> = {}): WaitRow => ({ id: "w1", kind: "worker", name: "Trainer", real: true, on: { type: "command", text: "npm run train" },
+  startedAt: Date.now() - 180_000, output: true, line: "epoch 3/10", changedAt: Date.now() - 120_000, ...more });
+
+it("opens by itself when something waits, shows the row, and goes away when nothing is at work", () => {
+  const panel = new TicketPanel(box);
+  update(panel, state(undefined));
+  expect(pane().hidden).toBe(true);
+  update(panel, state({ rows: 1, real: 1 }));
+  expect(folded()).toBe(false);
+  expect(document.body.classList.contains("tickets-open")).toBe(true);
+  expect(posted).toContainEqual({ type: "waitRows" });
+  panel.setWaits("B", [row()]);
+  const text = document.querySelector(".wait-row")!.textContent!;
+  expect(text).toContain("Trainer");
+  expect(text).toContain("Waiting for a command · npm run train");
+  expect(text).toContain("epoch 3/10");
+  expect(text).toContain("No new output for");
+  update(panel, state(undefined));
+  expect(pane().hidden).toBe(true);
+  expect(document.body.classList.contains("tickets-open")).toBe(false);
+});
+
+it("stays a small chip for ordinary running workers, without moving the chat, until pressed or revealed", () => {
+  const panel = new TicketPanel(box);
+  update(panel, state({ rows: 2, real: 0 }));
+  expect(folded()).toBe(true);
+  expect(pane().classList.contains("chip")).toBe(true);
+  expect(pane().querySelector(".ticket-count")!.textContent).toBe("2");
+  expect(document.body.className).toBe("");
+  expect(posted).toEqual([]);
+  pane().querySelector<HTMLButtonElement>("button")!.click();
+  expect(folded()).toBe(false);
+  panel.setWaits("B", [row({ real: false, on: { type: "working", text: "Read main.ts" }, output: undefined, line: undefined, changedAt: undefined })]);
+  const words = document.querySelector(".wait-row")!.textContent!;
+  expect(words).toContain("Read main.ts");
+  expect(words).not.toContain("Waiting");
+  expect(document.querySelector(".wait-line, .wait-none")).toBeNull();
+  expect(document.querySelector(".wait-ask")).toBeTruthy();
+});
+
+it("once open does not close when the bot replies or a wait ends while workers run", () => {
+  const panel = new TicketPanel(box);
+  update(panel, state({ rows: 2, real: 1 }));
+  update(panel, state({ rows: 2, real: 0 }, { working: true }));
+  expect(folded()).toBe(false);
+  update(panel, state(undefined));
+  update(panel, state({ rows: 1, real: 0 }));
+  expect(folded()).toBe(true);
+  panel.reveal();
+  expect(folded()).toBe(false);
+});
+
+it("keeps a fold you made, also for a new wait and a new page", () => {
+  const panel = new TicketPanel(box);
+  update(panel, state({ rows: 1, real: 1 }));
+  panel.setWaits("B", [row()]);
+  pane().querySelector<HTMLButtonElement>(".ticket-head button")!.click();
+  expect(folded()).toBe(true);
+  update(panel, state(undefined));
+  update(panel, state({ rows: 1, real: 1 }));
+  expect(folded()).toBe(true);
+  document.body.innerHTML = "";
+  const again = new TicketPanel(box);
+  update(again, state({ rows: 1, real: 1 }));
+  expect(folded()).toBe(true);
+});
+
+it("asks the bot once, naming the worker and quoting its output, and opens the worker on a press", () => {
+  const panel = new TicketPanel(box);
+  update(panel, state({ rows: 1, real: 1 }));
+  panel.setWaits("B", [row({ stalled: true })]);
+  expect(document.querySelector(".wait-row")!.textContent).toContain("Possibly stuck");
+  const ask = document.querySelector<HTMLButtonElement>(".wait-ask")!;
+  expect(ask.title).toBe("Ask the bot what this is doing");
+  expect(ask.getAttribute("aria-label")).toBe(ask.title);
+  posted = [];
+  ask.click(); ask.click();
+  expect(posted).toHaveLength(1);
+  expect(posted[0]).toMatchObject({ type: "askWaiting", id: "w1" });
+  const text = (posted[0] as { text: string }).text;
+  expect(text).toContain("“Trainer”");
+  expect(text).toContain("npm run train");
+  expect(text).toContain("> epoch 3/10");
+  posted = [];
+  document.querySelector<HTMLElement>(".wait-what")!.click();
+  expect(posted).toEqual([{ type: "openSubagent", id: "w1" }]);
+});
+
+it("adds the details to ticket mode's own worker row and lists nothing twice", () => {
+  const panel = new TicketPanel(box);
+  update(panel, state({ rows: 2, real: 2 }, { ticketMode: true, tickets: { items: [], target: null, picked: false,
+    running: [{ matter: "g:a", title: "A", rows: [{ id: "w1", kind: "worker", state: "running", name: "Trainer" }] }] } }));
+  panel.setWaits("B", [row(), row({ id: "task:r:t", kind: "command", name: "Sweep" })]);
+  expect(document.querySelectorAll(".run-row")).toHaveLength(1);
+  expect(document.querySelector(".run-row")!.textContent).toContain("epoch 3/10");
+  expect(document.querySelector(".run-row .wait-ask")).toBeTruthy();
+  expect([...document.querySelectorAll<HTMLElement>(".wait-row")].map(each => each.dataset.wait)).toEqual(["task:r:t"]);
+});
+
+it("says so when the rows could not be read", () => {
+  const panel = new TicketPanel(box);
+  update(panel, state({ rows: 1, real: 1 }));
+  panel.setWaits("B", null);
+  expect(pane().textContent).toContain("Could not read what is at work");
+});

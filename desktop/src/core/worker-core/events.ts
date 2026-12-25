@@ -7,7 +7,8 @@ import type { RateLimits, TokenUsage } from "../usage";
 import type { WaitingOnView } from "../../contract";
 
 /** What a run's undelivered words wait for (contract `WaitingOnView`). */
-export type WaitingOn = WaitingOnView;
+/** `outputFile`: the waited-for command's output, as the engine reported it. Kept by the core only: no view carries it. */
+export type WaitingOn = WaitingOnView & { outputFile?: string };
 
 export type { Engine };
 

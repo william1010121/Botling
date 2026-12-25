@@ -212,6 +212,8 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     // A frame's calls (saves, Detail commands, its chip) are paced: 20 at once, then 10 a second.
     // Workers whose Resume is still unanswered: a second press sends nothing.
     const resuming = new Set<string>();
+    // Rows whose question is still on its way: a second press sends nothing.
+    const asking = new Set<string>();
     const buckets = new Map<string, { tokens: number; at: number }>();
     const paced = (key: string) => {
       const now = Date.now();
@@ -565,6 +567,26 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
             const view = asked.needsApproval;
             if (view) onAsk(view, { type: "tickets.pane", botId, do: "allow", host, command: view.command, folder: view.folder });
           }).catch(onError);
+          return;
+        }
+        // The right pane's rows while it is open: a read, asked again every few seconds.
+        case "waitRows": {
+          if (!chat) return;
+          const botId = chat.botId;
+          void client.request({ type: "waits.view", botId })
+            .then(result => postToChat({ botling: "waitRows", botID: botId, rows: result.waits }), () => postToChat({ botling: "waitRows", botID: botId, rows: null }));
+          return;
+        }
+        // Its ask button: an ordinary message of yours to this chat's bot; the input box's waiting files stay there.
+        case "askWaiting": {
+          if (!chat || typeof action.id !== "string" || typeof action.text !== "string" || !action.text.trim()) return;
+          const botId = chat.botId, key = `${botId}:${action.id.slice(0, 200)}`;
+          if (asking.has(key) || !paced(`askWaiting:${key}`)) return;
+          asking.add(key);
+          void client.request({ type: "chat.send", botId, text: action.text.slice(0, 2_000), ...(chat.pendingFiles?.length ? { keepFiles: true as const } : {}) }).then((result) => {
+            if (result.stoppedBy) { onError(new Error(`Plugin ${result.stoppedBy} stopped the message.`)); return; }
+            onSent();
+          }).catch(onError).finally(() => asking.delete(key));
           return;
         }
         case "componentSave":

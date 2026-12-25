@@ -697,6 +697,15 @@ describe("a Monitor the worker started (2026-11-18: workers may use Monitor; the
     expect(h.reports[0]!.text).toContain("The deploy finished: ok.");
   });
 
+  it("carries the command's output file, as its result named it, with what it waits for", async () => {
+    const { h, head } = await open();
+    h.say(head, { kind: "backgroundStarted", id: "bg1", description: "train", monitor: false });
+    h.say(head, { kind: "toolResult", id: "bg1", output: "Command running in background with ID: b1. Output is being written to: /tmp/tasks/b1.output", failed: false, parent: null, launch: null });
+    h.result(head, "Waiting.");
+    await wait(20);
+    expect(waits(h).at(-1)).toMatchObject({ on: { kind: "command", title: "train", outputFile: "/tmp/tasks/b1.output" } });
+  });
+
   it("a Monitor on a socket or an MCP server (monitor: true) holds the run too", async () => {
     const { h, head } = await open();
     h.say(head, { kind: "backgroundStarted", id: "ws1", description: "watch the socket", monitor: true });

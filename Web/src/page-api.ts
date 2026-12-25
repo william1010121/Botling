@@ -9,9 +9,10 @@ import { startTaskTicks, taskOutput } from "./tasks";
 import type { ChatState, Draft, PaneCardView, StatePatch } from "./types";
 import { escapeHTML } from "./util";
 import { setWindowVisible } from "./visible";
+import type { WaitRow } from "../../desktop/src/contract/waits";
 
 /** The page's chat, as far as `window.ccb` uses it. */
-type PageChat = Pick<Window["ccb"], "setDrafts" | "draftToKeep" | "quote" | "ticketAsk" | "jumpTo" | "answerWithSaved" | "answerFailed" | "patchState" | "ticketCards" | "focus"> & {
+type PageChat = Pick<Window["ccb"], "setDrafts" | "draftToKeep" | "quote" | "ticketAsk" | "jumpTo" | "answerWithSaved" | "answerFailed" | "patchState" | "ticketCards" | "waitRows" | "focus"> & {
   setState(state: ChatState, redrawing?: boolean, trace?: SwitchTrace): void;
   readonly plugins: PluginHost;
 };
@@ -43,6 +44,7 @@ declare global {
       pluginEvent(plugin: string, event: string, data: unknown): void;
       detailReply(requestID: number, ok: boolean, value: string): void;
       ticketCards(botID: string, cards: PaneCardView[]): void;
+      waitRows(botID: string, rows: WaitRow[] | null): void;
       taskOutput(messageID: string, taskID: string, text: string, failed?: boolean): void;
       focus(): void;
       /** Whether the app's window is shown (not minimized, hidden or fully covered). */
@@ -106,6 +108,7 @@ export function installPageApi(chat: PageChat): void {
     pluginEvent: (plugin, event, data) => chat.plugins.pluginEvent(plugin, event, data),
     detailReply: (requestID, ok, value) => detailReply(requestID, ok, value),
     ticketCards: (botID, cards) => chat.ticketCards(botID, cards),
+    waitRows: (botID, rows) => chat.waitRows(botID, rows),
     taskOutput: (messageID, taskID, text, failed) => taskOutput(messageID, taskID, text, failed),
     showPanel: (key) => showPanel(key),
     focus: () => chat.focus(),

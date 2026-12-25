@@ -190,6 +190,8 @@ fromShell(message => {
     if (document.documentElement.dataset.chat === message.botID) window.ccb.taskOutput(message.messageID, message.taskID, message.text, message.failed);
   } else if (message.botling === "ticketCards") {
     window.ccb.ticketCards(message.botID, message.cards);
+  } else if (message.botling === "waitRows") {
+    window.ccb.waitRows(message.botID, message.rows);
   } else if (message.botling === "detailReply") {
     window.ccb.detailReply(message.requestID, message.ok, message.value);
   }

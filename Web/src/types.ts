@@ -398,6 +398,8 @@ export interface ChatState {
   working: boolean;
   /** No coordinator turn is active; worker cards continue independently. */
   waitingForWorkers?: boolean;
+  /** What the right pane counts: everything at work, and of that what waits for something. Absent: nothing. */
+  waits?: { rows: number; real: number };
   /** Bots called in here and not answered yet: answering now, or queued behind another call-in (shown beside the typing bubble). */
   callIns?: { name: string; state: "answering" | "queued" }[];
   /** This bot is answering a call-in in that bot's chat right now. */
@@ -540,6 +542,8 @@ export type Action =
   | { type: "componentDetail"; requestID: number; name: string; folder: string; values: Record<string, string | number>; card?: string; command?: string }
   | { type: "componentSave"; messageID: string; index: number; data: string }
   /** Ticket mode's pane: it is showing 在跑 (watch), or the user pressed one of its buttons. */
+  | { type: "waitRows" }
+  | { type: "askWaiting"; id: string; text: string }
   | { type: "ticketPane"; do: "watch" | "dismiss" | "unfile" | "split" | "allow" | "open"; reply?: string; row?: string; host?: string }
   | { type: "pluginError"; name: string; message: string }
   | { type: "pluginNotice"; name: string; text: string }

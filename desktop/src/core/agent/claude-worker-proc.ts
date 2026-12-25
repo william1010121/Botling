@@ -33,7 +33,7 @@ export interface Proc {
   /** The config a run started with, for its opening items (null: it went into the kept-alive process). */
   opening?: { run: number; base: HeadConfig | null };
   /** What its process left running in the background (a command, a Monitor, an agent), by tool call. */
-  background: Map<string, { kind: "command" | "monitor" | "agent"; title: string; since: number }>;
+  background: Map<string, { kind: "command" | "monitor" | "agent"; title: string; since: number; outputFile?: string }>;
   /** Its shell commands running in the foreground, by task: words for the worker move them to the background. */
   foreground: Map<string, { toolUseId: string; title: string }>;
   /** The tool calls of its Monitor tool: a Monitor on a command starts a background shell task, told apart by its call. */

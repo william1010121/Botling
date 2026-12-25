@@ -24,6 +24,7 @@ import { firstRow, isBoard, lastRow, nextRow, prevRow, unitId } from "./rows";
 import { BoardFollow, boardTakesWheel, type BoardPlace } from "./board-follow";
 import { showSubagentHeader, slot } from "./page-elements";
 import { installPageApi } from "./page-api";
+import type { WaitRow } from "../../desktop/src/contract/waits";
 
 // Before anything listens for keys: an input method's Return never reaches a page handler.
 installImeGuard(window);
@@ -424,7 +425,18 @@ class Chat {
         this.workerWaiting.className = "worker-waiting";
         this.workerWaiting.setAttribute("role", "status");
       }
-      this.workerWaiting.textContent = t("messages.waitingForWorkers");
+      // Pressed, it opens the pane that says what each one is doing.
+      const words = t("messages.waitingForWorkers"), press = !!state.waits;
+      if (this.workerWaiting.textContent !== words || !!this.workerWaiting.querySelector("button") !== press) {
+        if (press) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "worker-waiting-open";
+          button.textContent = words;
+          button.addEventListener("click", () => this.ticketPanel.reveal());
+          this.workerWaiting.replaceChildren(button);
+        } else this.workerWaiting.textContent = words;
+      }
     } else {
       this.workerWaiting?.remove();
       this.workerWaiting = null;
@@ -632,6 +644,7 @@ class Chat {
   }
 
   ticketCards(botID: string, cards: PaneCardView[]): void { this.ticketPanel.setCards(botID, cards); }
+  waitRows(botID: string, rows: WaitRow[] | null): void { this.ticketPanel.setWaits(botID, rows); }
 
   setDrafts(drafts: Record<string, Draft>): void {
     this.composer.setDrafts(drafts);

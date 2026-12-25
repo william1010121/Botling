@@ -62,6 +62,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "chat.htmlData": read,
   "tabs.list": read,
   "task.output": read,
+  "waits.view": read,
   "attachment.file": read,
   "subagent.view": read,
   "agent.targets": read,

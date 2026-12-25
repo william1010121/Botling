@@ -21,7 +21,7 @@ import type { CommandType, WebPluginSpecView } from "./commands";
 /** Commands the renderer may send. */
 export const RENDERER_COMMANDS = new Set<CommandType>([
   "chat.snapshot", "chat.history", "chat.send", "chat.choose", "chat.answer", "chat.ignoreQuestion", "chat.react", "chat.htmlRender",
-  "task.output", "subagent.view", "chat.read", "chat.shown", "turn.stop", "turn.await",
+  "task.output", "waits.view", "subagent.view", "chat.read", "chat.shown", "turn.stop", "turn.await",
   "tabs.list", "tabs.bind",
   "heads.set", "heads.answerWith", "handoff.stop", "rounds.stop", "routines.list", "routines.change",
   "component.command", "component.approve", "component.detail", "component.save", "component.report", "component.revert", "chat.feedback", "codex.models", "engine.models", "card.page",
@@ -171,6 +171,7 @@ export interface Results {
   "chat.htmlRender": { html: string | null; split?: HtmlSplit };
   "chat.htmlData": { path: string | null };
   "task.output": { text: string };
+  "waits.view": { waits: import("./waits").WaitRow[] };
   "subagent.view": { subagent: SubagentView };
   "chat.read": { read: true };
   "chat.shown": { shown: true };
