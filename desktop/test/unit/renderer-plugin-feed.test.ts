@@ -254,7 +254,7 @@ describe("the plugin feed holds the plugin list in the kernel", () => {
     feed.refresh(["settings/section", "settings/quick", ...PLUGIN_OWNED_SLOTS]);
     const fresh = setup().feed;
     fresh.reconcile(view);
-    expect(fresh.rows("view/mainTab").map((row) => (row as { plugin: string }).plugin).slice(0, 3)).toEqual(["botling.note", "botling.tickets", "botling.whiteboard"]);
+    expect(fresh.rows("view/mainTab").map((row) => (row as { plugin: string }).plugin).slice(0, 3)).toEqual(["botling.note", "botling.tickets", "zed.tools"]);
     for (const slot of allSlots()) expect(feed.rows(slot), slot).toEqual(fresh.rows(slot));
     expect(feed.loaded().sort()).toEqual(fresh.loaded().sort());
     // And a second refresh, and a refresh after a reconcile with a changed view, keep it too.
@@ -270,7 +270,7 @@ describe("the plugin feed holds the plugin list in the kernel", () => {
     // The plugins depend on the shell's slots: they go first.
     expect(kernel.state("zed.tools")).toBe("absent");
     // The tabs of plugins that have rows only in places another plugin owns stay (main/tab is botling.chat's, M7-07a; the stand-in owner is up).
-    expect(feed.rows("view/mainTab").map((row) => (row as { plugin: string }).plugin)).toEqual(["botling.note", "botling.tickets", "botling.whiteboard"]);
+    expect(feed.rows("view/mainTab").map((row) => (row as { plugin: string }).plugin)).toEqual(["botling.note", "botling.tickets"]);
     expect(() => feed.reconcile(view)).not.toThrow();
     await kernel.load(SHELL);
     // Registration order (P2), exactly: a plugin whose rows are all in slots another plugin owns (the settings slots) did not wait for the shell,

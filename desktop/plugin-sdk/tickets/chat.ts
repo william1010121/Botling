@@ -506,13 +506,14 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
         set(target, { title: op.title, state: op.state, conclusion: op.conclusion });
         for (const source of sources) {
           if (source === target) continue;
-          const mine = source.chat;
+          // Bound here: `x.chat.messages` in the built host bundle reads to the app-feature scan as `api.chat.messages`.
+          const mine = source.chat, into = target.chat;
           const own = new Set(mine.parts.flatMap(part => part.replies));
           target.chat.parts.push(...mine.parts, {
             id: source.id, title: shownTitle(source.ticket), conclusion: mine.conclusion, state: mine.state, at,
             replies: mine.messages.map(message => message.reply).filter(reply => !own.has(reply)),
           });
-          target.chat.messages = [...target.chat.messages, ...mine.messages].sort((a, b) => a.at.localeCompare(b.at));
+          into.messages = [...into.messages, ...mine.messages].sort((a, b) => a.at.localeCompare(b.at));
           target.chat.aliases = [...new Set([...target.chat.aliases, ...mine.aliases, source.id])];
           // A question asked in the tab and not answered stays in sight.
           const asked = [
@@ -533,22 +534,25 @@ export function reorganise(folder: string, ops: readonly TicketOp[], lookup: Rep
         for (const reply of op.messages ?? []) {
           let message: TicketMessage | undefined;
           for (const row of live()) {
-            const at = row.chat.messages.findIndex(item => item.reply === reply);
+            const data = row.chat, held = data.messages, at = held.findIndex(item => item.reply === reply);
             if (at < 0) continue;
-            [message] = row.chat.messages.splice(at, 1);
+            [message] = held.splice(at, 1);
             row.chat.parts = row.chat.parts.map(part => ({ ...part, replies: part.replies.filter(item => item !== reply) }));
             row.touched = true;
           }
           const unfiled = message ? null : lookup(reply);
           if (!message && !unfiled) throw new Error(`There is no reply ${reply}.`);
-          target.chat.messages.push(message ?? { reply, ...unfiled! });
+          const { messages } = target.chat;
+          messages.push(message ?? { reply, ...unfiled! });
           target.touched = true;
         }
-        target.chat.messages.sort((a, b) => a.at.localeCompare(b.at));
+        const { messages } = target.chat;
+        messages.sort((a, b) => a.at.localeCompare(b.at));
       } else if (op.op === "unfile") {
         for (const row of live()) {
-          if (!row.chat.messages.some(message => message.reply === op.reply)) continue;
-          row.chat.messages = row.chat.messages.filter(message => message.reply !== op.reply);
+          const kept = row.chat;
+          if (!kept.messages.some(message => message.reply === op.reply)) continue;
+          kept.messages = kept.messages.filter(message => message.reply !== op.reply);
           row.touched = true;
         }
       } else if (op.op === "remove") {

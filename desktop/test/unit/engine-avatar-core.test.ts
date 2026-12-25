@@ -50,7 +50,7 @@ describe("core engine identity at submission", () => {
   it("keeps Codex identity when a message queues during process startup and later begins", async () => {
     const dir = tempDir("engine-avatar-queued");
     seed(dir, "codex");
-    const core = start(dir, { FAKE_CODEX_TURN_MS: "400" });
+    const core = start(dir, { FAKE_CODEX_TURN_MS: "2000" });
     await core.chat();
     // Both commands reach the core before the child can acknowledge its first turn (steering
     // is not available yet), so the second message follows the production queue path.

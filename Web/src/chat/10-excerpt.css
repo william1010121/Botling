@@ -1,0 +1,13 @@
+/* A few lines to read inside the floating report (excerpt.ts). */
+body.excerpt #top-area, body.excerpt #pin-area, body.excerpt #composer-slot, body.excerpt .message-actions, body.excerpt .history-latest { display: none !important; }
+body.excerpt #messages { min-height: 0; justify-content: flex-start; padding-top: 8px; }
+body.excerpt .row.user { opacity: .65; }
+body.excerpt .row.user .bubble { font-size: .92em; }
+body.excerpt .excerpt-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+body.excerpt .reactions, body.excerpt .reply-button, body.excerpt .pin-holder > :not(:first-child), body.excerpt .component-side, body.excerpt .open-source, body.excerpt .preview-bar, body.excerpt .link-bar .preview-make, body.excerpt .question-ignore { display: none !important; }
+body.excerpt [inert] { opacity: .6; }
+body.excerpt .command-card button:disabled { opacity: .4; cursor: default; }
+body.excerpt .quote { pointer-events: none; }
+body.excerpt .user-fold > .fold { display: none; }
+body.excerpt .excerpt-jump { flex: none; align-self: flex-start; margin-left: 4px; padding: 2px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
+body.excerpt .excerpt-jump:hover, body.excerpt .excerpt-jump:focus-visible { background: var(--chip); color: var(--text); }

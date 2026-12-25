@@ -5,12 +5,14 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SettingsChange } from "../../src/contract";
 import { applySetting, readSettings, settingsView, writeSettings } from "../../src/core/settings";
-import { inlineTokens } from "../../../Web/kit/build.mjs";
 import { desktop, tempDir } from "../helpers";
 
 let browser: Browser;
 let script: string;
+// Imported at run time: Playwright's loader compiles static imports to require(), which cannot take this ES module (import.meta).
+let inlineTokens: (css: string, file: string) => string;
 test.beforeAll(async () => {
+  ({ inlineTokens } = await import("../../../Web/kit/build.mjs"));
   script = (await build({ entryPoints: [join(desktop, "test/fixtures/sidebar-settings-app.tsx")], bundle: true, write: false,
     format: "iife", platform: "browser", jsx: "automatic", define: { __CHARACTERS__: "{}", "process.env.NODE_ENV": '"production"' } })).outputFiles[0].text;
   browser = await chromium.launch({ headless: true, ...(process.env.BOTLING_TEST_CHROMIUM ? { executablePath: process.env.BOTLING_TEST_CHROMIUM } : {}) });

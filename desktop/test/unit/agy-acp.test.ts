@@ -200,7 +200,7 @@ it('stale report runs never submit a prompt or open a background turn',async()=>
  const sent:string[]=[],events:any[]=[];
  const head=new AgyAcpHead({command:'never-spawned',cwd:'/owned',sessionId:'s',resume:false},{onItem:i=>events.push(i),onExit(){}});
  (head as any).protocol={send:async(t:string)=>{sent.push(t);return true;},close(){}};
- (head as any).workers={beginReportBatch:()=>[],async close(){}};
+ (head as any).workers={beginReportBatch:()=>[],hostedLive:[],async close(){}};
  (head as any).queue.push({text:'stale report',uuid:'r',images:[],taskId:'task',taskRun:1});
  await (head as any).drain();expect(sent).toEqual([]);expect(events.some(e=>e.kind==='backgroundTurn')).toBe(false);await head.terminate();
 });
