@@ -14,6 +14,7 @@ import { KernelSlot } from "../../src/renderer/shell/KernelSlot";
 import { pluginFeed, reconcileView } from "../../src/renderer/shell/plugin-feed";
 import { FIRST_WEB_WAIT_MS, ShellFrame } from "../../src/renderer/shell/ShellFrame";
 import { desktop } from "../helpers";
+import { fakeClient } from "../helpers/typed-fakes";
 
 const unmounts: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -79,7 +80,7 @@ describe("ShellFrame and the plugin feed", () => {
     const view = fixture();
     let version = "1";
     const request = vi.fn(async (command: { type: string }) => (command.type === "plugins.web" ? { specs: [{ name: "botling.terminal", version }] } : null));
-    const client = { request } as unknown as Client;
+    const client = fakeClient(request);
     const ids = (slot: string) => rendererKernel.entries<{ kind: string; row: { plugin: string } }>(slot).filter(({ entry }) => entry.kind === "feed").map(({ entry, registration }) => [entry.row.plugin, registration.id]);
     const shown = await mount(createElement(ShellFrame, { legacy: page, plugins: view, client }));
     expect(request).toHaveBeenCalledWith({ type: "plugins.web" });
@@ -99,13 +100,13 @@ describe("ShellFrame and the plugin feed", () => {
 
   it("goes on without the web versions when plugins.web fails, or does not answer within FIRST_WEB_WAIT_MS (M7-02c-F review)", async () => {
     const view = fixture();
-    const failing = { request: vi.fn(async () => { throw new Error("no"); }) } as unknown as Client;
+    const failing = fakeClient(vi.fn(async () => { throw new Error("no"); }));
     const first = await mount(createElement(ShellFrame, { legacy: page, plugins: view, client: failing }));
     expect(pluginFeed.rows("app/bottom")).toEqual(view.bottomPanels);
     await first.unmount();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const silent = { request: vi.fn(() => new Promise(() => {})) } as unknown as Client;
+      const silent = fakeClient(vi.fn(() => new Promise(() => {})));
       await mount(createElement(ShellFrame, { legacy: page, plugins: view, client: silent }));
       expect(held()).toEqual([]);
       await act(async () => { vi.advanceTimersByTime(FIRST_WEB_WAIT_MS); });
@@ -116,7 +117,7 @@ describe("ShellFrame and the plugin feed", () => {
   it("drops a plugins.web answer that comes after the list changed again (the newer answer stays)", async () => {
     const view = fixture();
     const answers: ((version: string) => void)[] = [];
-    const client = { request: vi.fn(() => new Promise((resolve) => { answers.push((version) => resolve({ specs: [{ name: "botling.terminal", version }] })); })) } as unknown as Client;
+    const client = fakeClient(vi.fn(() => new Promise((resolve) => { answers.push((version) => resolve({ specs: [{ name: "botling.terminal", version }] })); })));
     const shown = await mount(createElement(ShellFrame, { legacy: page, plugins: view, client }));
     await shown.render(createElement(ShellFrame, { legacy: page, plugins: { ...view }, client }));
     await act(async () => { answers[1]!("new"); });
@@ -137,7 +138,7 @@ describe("KernelSlot and the feed's rows", () => {
   it("draws nothing for them, also when it is given a client to draw frames with", async () => {
     reconcileView(fixture());
     expect(rendererKernel.entries("app/bottom")).toHaveLength(2);
-    const client = { request: vi.fn(async () => ({ result: null })), onEvent: () => () => {} } as unknown as Client;
+    const client = fakeClient(vi.fn(async () => ({ result: null })));
     const shown = await mount(createElement(KernelSlot, { slot: "app/bottom", frames: { client } }));
     expect(shown.host.innerHTML).toBe("");
     expect(client.request).not.toHaveBeenCalled();

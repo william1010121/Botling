@@ -2,7 +2,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
-// @ts-expect-error jsdom ships without .d.ts
 import { JSDOM } from "jsdom";
 import { expect, it } from "vitest";
 import { messageElement } from "../../../Web/src/messages";

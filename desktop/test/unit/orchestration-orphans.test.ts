@@ -22,6 +22,7 @@ import { CorePluginSide } from "../../src/core/server/plugin-side";
 import type { Core } from "../../src/core/server";
 import type { Event } from "../../src/contract";
 import { ClaudeLegacyStore, fromLegacyClaude, readLedgerRecord, toLegacyClaude, WorkerLedger, type WorkerLedgerRecord } from "../../src/core/worker-core";
+import { pluginWorkersDeps } from "../helpers/private-access";
 
 const ALL = ["orchestrate", "exec", "files", "bots"];
 const H1 = "a".repeat(64), H2 = "b".repeat(64);
@@ -363,8 +364,8 @@ describe("a report the plugin is owed is not lost when its host is not there", (
     t.workers.ended("T1", 1, "completed", "one");
     t.workers.ended("T1", 2, "completed", "two");
     let calls = 0;
-    const deps = (t.workers as unknown as { deps: { tell: (...args: unknown[]) => boolean | void } }).deps;
-    deps.tell = (_plugin, _event, data) => { calls++; if (calls === 2) return false; t.told.push(data as Record<string, unknown>); };
+    const deps = pluginWorkersDeps(t.workers);
+    deps.tell = (_plugin, _event, data) => { calls++; if (calls === 2) return false; t.told.push(data as Record<string, unknown>); return undefined; };
     t.workers.redeliver();
     expect(t.told.map((data) => data.run)).toEqual([1]);
     expect((t.rows()[0]!.owed as { run: number }[]).map((owed) => owed.run)).toEqual([2]);
@@ -750,7 +751,7 @@ describe("O03b review: who may be told a report", () => {
   it("a report is told only to the version that started the worker and only while it holds its grant; meanwhile it stays owed", async () => {
     let granted = true;
     const t = book();
-    (t.workers as unknown as { deps: { world: { granted: () => boolean } } }).deps.world.granted = () => granted;
+    pluginWorkersDeps(t.workers).world.granted = () => granted;
     await t.workers.start("p", params);
     granted = false;
     t.workers.ended("T1", 1, "completed", "while revoked");
@@ -771,7 +772,7 @@ describe("O03b review: who may be told a report", () => {
     plugin(dir, "needy");
     const t = await stack(dir);
     await t.listen();
-    const tell = (t.plugins.workers() as unknown as { deps: { tell: (plugin: string, event: string, data: unknown) => unknown } }).deps.tell;
+    const tell = pluginWorkersDeps(t.plugins.workers()).tell;
     // The shared host listens for workerReport, but it does not run "elsewhere".
     expect(tell("elsewhere", "workerReport", { startedBy: "elsewhere" })).toBe(false);
     expect(t.reports()).toEqual([]);

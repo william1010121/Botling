@@ -7,6 +7,7 @@ import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { foreign } from "../helpers/typed-fakes";
 import { botWorkerReported } from "../helpers/typed-fakes-d";
 import { fixture, messages, notices, OTHER, PROJECT, relays, rows, stubTurns, turns, W1, W2 } from "../agent-owner-fake";
+import { until } from "../helpers";
 
 const opened: Core[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const core of opened.splice(0)) await core.shutdown(); });
@@ -24,7 +25,7 @@ describe.each(["codex", "agy", "claude"] as const)("a worker hosted by a %s bot,
       expect(f.host.sent).toEqual([]);
       f.host.states.set(W1, "idle");
       botWorkerReported(f.bots.get(PROJECT)!).workerReported({ kind: "workerReport", id: W1, run: 1, engine, status: "completed", report: "v1 done." });
-      await new Promise((done) => setTimeout(done, 5));
+      await until(() => f.host.sent.length, { what: "the left words to be sent" });
       expect(f.host.sent).toEqual([{ id: W1, text: "Also check v2." }]);
       expect(notices(f.bots, OTHER, /Sent the words you left for "Research the API"; it started run 2/)).toHaveLength(1);
     } else {
@@ -95,7 +96,7 @@ describe("a worker's own view shows the words it has not read yet as queued line
     expect(view.subagent.steps[0]).toMatchObject({ kind: "message", title: "Also check v2.", queued: true, from: "owner" });
     f.host.states.set(W1, "idle");
     botWorkerReported(f.bots.get(PROJECT)!).workerReported({ kind: "workerReport", id: W1, run: 1, engine: "agy", status: "completed", report: "v1 done." });
-    await new Promise((done) => setTimeout(done, 5));
+    await until(() => f.core.agentView(PROJECT, W1).subagent.steps.length === 0, { what: "the queued step to go" });
     expect(f.core.agentView(PROJECT, W1).subagent.steps).toEqual([]);
   });
 });

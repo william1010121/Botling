@@ -8,6 +8,7 @@ import { setLanguage } from "../../../Web/src/i18n";
 import { TicketPanel } from "../../../Web/src/tickets";
 import type { ChatState, ComponentInfo } from "../../../Web/src/types";
 import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO } from "../../src/contract/html-render";
+import { drainMicrotasks } from "../helpers/wait-c";
 
 const info: ComponentInfo = { ...HTML_RENDER_INFO, sizes: ["4x2"], working: false, hasPrevious: false };
 const box = { text: "", setText() {}, append() {}, focus() {} };
@@ -29,7 +30,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-const settle = () => new Promise(resolve => setTimeout(resolve));
+const settle = () => drainMicrotasks();
 const frame = () => document.querySelector<HTMLIFrameElement>(".ticket-card iframe")!;
 
 it("keeps the same frame while the row's numbers change, and tells it when the data did", async () => {

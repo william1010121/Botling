@@ -11,6 +11,7 @@ import type { Client } from "../../src/renderer/client";
 import { rendererKernel, SHELL_SURFACE } from "../../src/renderer/renderer-kernel";
 import { KernelSlot } from "../../src/renderer/shell/KernelSlot";
 import { ShellFrame } from "../../src/renderer/shell/ShellFrame";
+import { drainMicrotasks } from "../helpers/wait-c";
 
 const unmounts: (() => Promise<void>)[] = [];
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -75,7 +76,7 @@ describe("KernelSlot", () => {
   it("draws a contribution made under the other name, and one added while it is up", async () => {
     const page = await mount(createElement(KernelSlot, { slot: "view/bottomPanel" }));
     expect(page.host.innerHTML).toBe("");
-    await act(async () => { contributor("slot.late", "app/bottom", ["late"]); await new Promise((done) => setTimeout(done, 0)); });
+    await act(async () => { contributor("slot.late", "app/bottom", ["late"]); await drainMicrotasks(); });
     expect([...page.host.querySelectorAll("i")].map((node) => node.textContent)).toEqual(["late"]);
   });
 

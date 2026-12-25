@@ -9,14 +9,17 @@ import { CLAUDE_WORKER_KEEP_ALIVE_MS, ClaudeWorkers, loadAgentDefinition } from 
 import { composeClaudeWorker } from "../../src/core/prompt-arch";
 import { BACKGROUND_WAIT_CAP_MS } from "../../src/core/agent/background-cap";
 import { claudeHarness } from "../claude-workers-fake";
-import { parseLine } from "../../src/core/agent/stream";
+import { parseLine, type StreamItem } from "../../src/core/agent/stream";
 import { API_RETRY_NOTE } from "../../src/core/api-retry";
 import { headArguments, type HeadConfig } from "../../src/core/agent/head";
 import { launchSettings, workerExtraDirs } from "../../src/core/settings";
+import { claudeProc } from "../helpers/private-access";
 
+/** What `app_handoff` answers. */
+type Handoff = { task_id: string; accepted: boolean; run: number; effort?: string; notice?: string };
 const CLOUDFLARE = "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare";
 /** claude 2.1.323's lines for a turn the API turned away: its error message, then a result with is_error and the status. */
-function apiError(say: (item: any) => void, status: number, text: string) {
+function apiError(say: (item: StreamItem) => void, status: number, text: string) {
   const lines = [
     { type: "assistant", parent_tool_use_id: null, is_api_error_message: true, api_error_status: status, error: "authentication_failed", message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text }] } },
     { type: "result", subtype: "success", is_error: true, api_error_status: status, result: text, session_id: "s" },
@@ -41,7 +44,7 @@ const wait = (ms = 20) => vi.advanceTimersByTimeAsync(ms);
 describe("a Claude worker's run", () => {
   it("starts its own claude process in the host folder with the worker policy, its own session and of the app tools app_notify_owner and the browser tools", async () => {
     const h = harness();
-    const r: any = await h.workers.tool("app_handoff", { name: "Research", instructions: "Look up the API" });
+    const r = await h.workers.tool("app_handoff", { name: "Research", instructions: "Look up the API" }) as Handoff;
     expect(r).toMatchObject({ accepted: true, run: 1 });
     const head = h.heads[0]!;
     expect(head.config).toMatchObject({ cwd: h.cwd, resume: false, model: "sonnet", persistSession: true });
@@ -62,7 +65,7 @@ describe("a Claude worker's run", () => {
 
   it("follows its steps under its task id and reports to the coordinator when it ends; the process stays for a follow-up", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Do it" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Do it" }) as Handoff;
     const head = h.heads[0]!;
     h.say(head, { kind: "init", sessionId: head.config.sessionId });
     h.say(head, { kind: "toolUse", id: "tu1", tool: "Bash", title: "ls", detail: "ls", parent: null, input: { command: "ls" } });
@@ -87,7 +90,7 @@ describe("a Claude worker's run", () => {
 
   it("shows each text block of its reply as one paragraph, not one per streamed chunk, and the whole message does not repeat it", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Find the data" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Find the data" }) as Handoff;
     const head = h.heads[0]!;
     const line = (message: unknown) => { for (const item of parseLine(JSON.stringify(message))) h.say(head, item); };
     const block = (chunks: string[]) => {
@@ -109,8 +112,8 @@ describe("a Claude worker's run", () => {
 
   it("is steered while it works: the words go into the same process and run", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Long job" }) as any;
-    const sent: any = await h.workers.tool("app_send_message", { task_id, message: "Also check the tests" });
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Long job" }) as Handoff;
+    const sent = await h.workers.tool("app_send_message", { task_id, message: "Also check the tests" });
     expect(sent).toMatchObject({ status: "steered", run: 1 });
     expect(h.heads).toHaveLength(1);
     expect(h.heads[0]!.sent.map((m) => m.text)).toEqual(["Long job", "Also check the tests"]);
@@ -123,7 +126,7 @@ describe("a Claude worker's run", () => {
 
   it("waits for a steered message that got a turn of its own before it reports", async () => {
     const h = harness(undefined, { settleMs: 1_000 });
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Job" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Job" }) as Handoff;
     h.workers.sendToWorker(task_id, "Then this");
     const head = h.heads[0]!;
     h.result(head, "First part.");
@@ -138,7 +141,7 @@ describe("a Claude worker's run", () => {
     // Real claude 2.1.x: a line read in at the turn's next step still gets command_lifecycle "started" (with no init)
     // before that turn's only result; one of its own gets "started" + init after the result.
     const h = harness(undefined, { settleMs: 1_000 });
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Job" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Job" }) as Handoff;
     const head = h.heads[0]!;
     h.say(head, { kind: "init", sessionId: head.config.sessionId });
     expect(h.workers.sendToWorker(task_id, "Also this")).toEqual({ ok: true, how: "steered", run: 1 });
@@ -162,7 +165,7 @@ describe("a Claude worker's run", () => {
 
   it("continues in the kept-alive process, then with --resume of its own session once that process is gone", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "One" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "One" }) as Handoff;
     const first = h.heads[0]!;
     h.say(first, { kind: "init", sessionId: first.config.sessionId });
     h.result(first, "One done.");
@@ -181,7 +184,7 @@ describe("a Claude worker's run", () => {
   it("a run into the kept-alive process is shown on the model and effort that process runs, not a setting changed since", async () => {
     let model: string | null = "sonnet";
     const h = harness(undefined, { subagentModel: () => model });
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "One" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "One" }) as Handoff;
     const first = h.heads[0]!;
     h.say(first, { kind: "init", sessionId: first.config.sessionId });
     h.result(first, "One done.");
@@ -194,8 +197,8 @@ describe("a Claude worker's run", () => {
 
   it("is stopped alone by app_cancel_task: its process ends, no report; a later message starts its next run on its session", async () => {
     const h = harness();
-    const a = await h.workers.tool("app_handoff", { instructions: "A" }) as any;
-    const b = await h.workers.tool("app_handoff", { instructions: "B" }) as any;
+    const a = await h.workers.tool("app_handoff", { instructions: "A" }) as Handoff;
+    const b = await h.workers.tool("app_handoff", { instructions: "B" }) as Handoff;
     h.say(h.heads[0]!, { kind: "init", sessionId: h.heads[0]!.config.sessionId });
     expect(await h.workers.tool("app_cancel_task", { task_id: a.task_id })).toMatchObject({ status: "stopped" });
     expect(h.heads[0]!.terminated).toBe(true);
@@ -210,7 +213,7 @@ describe("a Claude worker's run", () => {
 
   it("fails and reports when its process crashes before a result", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Crash" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Crash" }) as Handoff;
     h.heads[0]!.exit(3);
     expect(h.items.at(-1)).toMatchObject({ kind: "subagentEnded", id: task_id, status: "failed" });
     expect(h.reports[0]!.text).toContain('status="failed"');
@@ -228,7 +231,7 @@ describe("a Claude worker's run", () => {
 
   it("refuses a stale run, an unknown task and empty instructions", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "x" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "x" }) as Handoff;
     await expect(h.workers.tool("app_send_message", { task_id, run: 7, message: "y" })).rejects.toThrow("Stale run");
     await expect(h.workers.tool("app_send_message", { task_id: "nope", message: "y" })).rejects.toThrow("Unknown task_id");
     await expect(h.workers.tool("app_handoff", { instructions: "  " })).rejects.toThrow("instructions required");
@@ -237,7 +240,7 @@ describe("a Claude worker's run", () => {
 
   it("routes its approvals by worker and run, and cancels open ones when the run ends", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "x" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "x" }) as Handoff;
     const head = h.heads[0]!;
     h.say(head, { kind: "permission", requestId: "p1", tool: "Bash", summary: "rm", input: { command: "rm x" } });
     const asked = h.items.at(-1);
@@ -256,7 +259,7 @@ describe("through the shared worker core", () => {
 
   it("forwards its tok/s samples with the worker as scope", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Measure" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Measure" }) as Handoff;
     const head = h.heads[0]!;
     h.say(head, { kind: "request", request: { ...request, scope: null } });
     expect(h.items).toContainEqual({ kind: "request", request: expect.objectContaining({ id: "r1", scope: task_id }) });
@@ -264,7 +267,7 @@ describe("through the shared worker core", () => {
 
   it("counts a run's output as thread:<session>:run<n> and turns the process's running cost into each run's spend", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Count" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Count" }) as Handoff;
     const head = h.heads[0]!;
     const session = head.config.sessionId;
     h.say(head, { kind: "init", sessionId: session });
@@ -286,7 +289,7 @@ describe("through the shared worker core", () => {
 
   it("shows a message's words once when one assistant line carries both text and a tool call", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Mixed" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Mixed" }) as Handoff;
     const head = h.heads[0]!;
     const line = (message: unknown) => { for (const item of parseLine(JSON.stringify(message))) h.say(head, item); };
     line({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } } });
@@ -299,10 +302,10 @@ describe("through the shared worker core", () => {
 
   it("fails a run that ended normally without any words, and reports the last text block when the result itself is empty", async () => {
     const h = harness();
-    const a = await h.workers.tool("app_handoff", { instructions: "Silent" }) as any;
+    const a = await h.workers.tool("app_handoff", { instructions: "Silent" }) as Handoff;
     h.result(h.heads[0]!, "");
     expect(h.items.at(-1)).toMatchObject({ kind: "subagentEnded", id: a.task_id, status: "failed", summary: expect.stringContaining("ended without a report") });
-    const b = await h.workers.tool("app_handoff", { instructions: "Wrote first" }) as any;
+    const b = await h.workers.tool("app_handoff", { instructions: "Wrote first" }) as Handoff;
     h.say(h.heads[1]!, { kind: "assistantText", text: "The answer is 42." });
     h.result(h.heads[1]!, "");
     expect(h.items.at(-1)).toEqual({ kind: "subagentEnded", id: b.task_id, status: "completed", summary: "The answer is 42." });
@@ -310,7 +313,7 @@ describe("through the shared worker core", () => {
 
   it("reports the engine's error for a failed result", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Err" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Err" }) as Handoff;
     h.result(h.heads[0]!, "API Error: 400 prompt is too long", false);
     expect(h.items.at(-1)).toMatchObject({ kind: "subagentEnded", id: task_id, status: "failed", summary: "API Error: 400 prompt is too long" });
     expect(h.reports[0]!.text).toContain('status="failed"');
@@ -318,7 +321,7 @@ describe("through the shared worker core", () => {
 
   it("tries its turn again in the same process after Cloudflare's 403, instead of failing with claude's words", () => withRetryDelays("30,30,30", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Draw the flowchart" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Draw the flowchart" }) as Handoff;
     const head = h.heads[0]!;
     h.say(head, { kind: "init", sessionId: head.config.sessionId });
     h.say(head, { kind: "toolUse", id: "tu1", tool: "Write", title: "Write a.md", detail: "a.md", parent: null, input: {} });
@@ -342,7 +345,7 @@ describe("through the shared worker core", () => {
 
   it("does not try again after a 401 (a real sign-in problem): it fails with claude's words", () => withRetryDelays("10,10,10", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Job" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Job" }) as Handoff;
     const text = 'Failed to authenticate. API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}';
     apiError((item) => h.say(h.heads[0]!, item), 401, text);
     expect(h.items.at(-1)).toMatchObject({ kind: "subagentEnded", id: task_id, status: "failed", summary: expect.stringContaining(text) });
@@ -352,7 +355,7 @@ describe("through the shared worker core", () => {
 
   it("gives up after its tries and fails in plain words, not claude's raw error", () => withRetryDelays("5,5,5", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Job" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Job" }) as Handoff;
     const head = h.heads[0]!;
     for (let attempt = 1; attempt <= 3; attempt++) {
       apiError((item) => h.say(head, item), 403, CLOUDFLARE);
@@ -373,7 +376,7 @@ describe("through the shared worker core", () => {
 
   it("words sent while it waits to try again go on with the turn in place of the retry", () => withRetryDelays("40", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Job" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Job" }) as Handoff;
     const head = h.heads[0]!;
     apiError((item) => h.say(head, item), 529, 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}');
     expect(await h.workers.tool("app_send_message", { task_id, message: "Also do X" })).toMatchObject({ status: "steered" });
@@ -394,7 +397,7 @@ describe("through the shared worker core", () => {
 
   it("writes every state change to claude-workers.json through the core's ledger record", async () => {
     const h = harness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Ledger" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Ledger" }) as Handoff;
     expect(h.workers.core.get(task_id)).toMatchObject({ status: "running", run: 1, adapter: "claude-process", engine: "claude" });
     h.result(h.heads[0]!, "Done.");
     expect(h.workers.core.get(task_id)).toMatchObject({ status: "done", report: { state: "acknowledged", text: "Done.", status: "done" } });
@@ -404,7 +407,7 @@ describe("through the shared worker core", () => {
 describe("quitting and restoring", () => {
   it("marks a running worker interrupted when the app quits, and restores it from claude-workers.json to resume its session", async () => {
     const h = claudeHarness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Long" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Long" }) as Handoff;
     const session = h.heads[0]!.config.sessionId;
     h.say(h.heads[0]!, { kind: "init", sessionId: session });
     await h.workers.close();
@@ -422,7 +425,7 @@ describe("quitting and restoring", () => {
 
   it("restores one that was at work when the app crashed as interrupted, without replaying it", async () => {
     const h = claudeHarness();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Crash me" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Crash me" }) as Handoff;
     // No close(): the journal still says it is active.
     const again = harness(h.dir);
     expect(again.workers.listWorkers()[0]).toMatchObject({ id: task_id, state: "interrupted" });
@@ -433,7 +436,7 @@ describe("quitting and restoring", () => {
   it("hands a report the coordinator could not take over again, once", async () => {
     const h = harness();
     h.refuseReports();
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "x" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "x" }) as Handoff;
     h.result(h.heads[0]!, "Result.");
     expect(h.workers.listWorkers()[0]!.state).toBe("reportPending");
     const again = harness(h.dir);
@@ -479,7 +482,7 @@ describe("agent definitions", () => {
     const h = harness(undefined, { subagentEffort: "low" });
     mkdirSync(join(h.cwd, ".claude", "agents"), { recursive: true });
     writeFileSync(join(h.cwd, ".claude", "agents", "deep.md"), "---\nname: deep\neffort: max\n---\nThink hard.\n");
-    const first: any = await h.workers.tool("app_handoff", { instructions: "A", effort: "xhigh" });
+    const first = await h.workers.tool("app_handoff", { instructions: "A", effort: "xhigh" }) as Handoff;
     expect(first.effort).toBe("xhigh");
     expect(h.heads[0]!.config.effort).toBe("xhigh");
     expect(h.items).toContainEqual(expect.objectContaining({ kind: "subagentRuntime", id: first.task_id, runtime: { engine: "claude", reasoningEffort: "xhigh" } }));
@@ -495,7 +498,7 @@ describe("agent definitions", () => {
   });
   it("ignores an effort Claude does not take, says so, and runs at the effort it would have had", async () => {
     const h = harness();
-    const r: any = await h.workers.tool("app_handoff", { instructions: "A", effort: "turbo" });
+    const r = await h.workers.tool("app_handoff", { instructions: "A", effort: "turbo" }) as Handoff;
     expect(r).toMatchObject({ accepted: true, effort: "high" });
     expect(r.notice).toContain('"turbo"');
     expect(r.notice).toContain("low, medium, high, xhigh, max");
@@ -503,10 +506,10 @@ describe("agent definitions", () => {
     mkdirSync(join(h.cwd, ".claude", "agents"), { recursive: true });
     writeFileSync(join(h.cwd, ".claude", "agents", "odd.md"), "---\nname: odd\neffort: ultra\n---\nBody\n");
     expect(loadAgentDefinition("odd", h.cwd, { home: join(h.dir, "home") })).toMatchObject({ effort: null, effortIgnored: "ultra" });
-    const odd: any = await h.workers.tool("app_handoff", { instructions: "B", subagent_type: "odd" });
+    const odd = await h.workers.tool("app_handoff", { instructions: "B", subagent_type: "odd" }) as Handoff;
     expect(odd.notice).toContain('"ultra"');
     expect(h.heads[1]!.config.effort).toBe("high");
-    const quiet: any = await h.workers.tool("app_handoff", { instructions: "C" });
+    const quiet = await h.workers.tool("app_handoff", { instructions: "C" }) as Handoff;
     expect(quiet.notice).toBeUndefined();
   });
   it("runs a built-in type as a plain worker and refuses what it cannot reproduce", async () => {
@@ -538,7 +541,7 @@ describe("agent definitions", () => {
 describe("review round 2", () => {
   it("D a stop whose terminate fails is not clean: the worker stays blocked, and a later recovery ends the process first", async () => {
     const h = claudeHarness();
-    const started: any = await h.workers.tool("app_handoff", { instructions: "Go." });
+    const started = await h.workers.tool("app_handoff", { instructions: "Go." }) as Handoff;
     const head = h.heads[0]!;
     let fail = true;
     head.terminate = async function () { if (fail) throw new Error("kill failed"); this.terminated = true; this.exit(null, true); return { killed: [], forced: false }; };
@@ -554,7 +557,7 @@ describe("review round 2", () => {
 describe("review round 3", () => {
   it("#3 a terminate that resolves with the process tree still alive is not clean: blocked, head kept, ended by recovery first", async () => {
     const h = claudeHarness();
-    const started: any = await h.workers.tool("app_handoff", { instructions: "Go." });
+    const started = await h.workers.tool("app_handoff", { instructions: "Go." }) as Handoff;
     const head = h.heads[0]!;
     let alive = true;
     head.terminate = async function () { if (alive) return { killed: [1], forced: true, alive: true }; this.terminated = true; this.exit(null, true); return { killed: [1], forced: false }; };
@@ -571,7 +574,7 @@ describe("review round 3", () => {
 describe("review round 4", () => {
   it("#3 its process's leader exiting does not drop its tree: a recovery still ends and confirms the tree before a next run", async () => {
     const h = claudeHarness();
-    const started: any = await h.workers.tool("app_handoff", { instructions: "Go." });
+    const started = await h.workers.tool("app_handoff", { instructions: "Go." }) as Handoff;
     const head = h.heads[0]!;
     let alive = true;
     head.terminate = async function () { return alive ? { killed: [1], forced: true, alive: true } : { killed: [1], forced: false }; };
@@ -591,7 +594,7 @@ describe("background work its process left running", () => {
   const waits = (h: ReturnType<typeof harness>) => h.items.filter((i) => i.kind === "subagentWaitingOn");
   // A command past the hold's cap no longer keeps the run's report back (the cap is the Monitor's, background-cap.ts): its process still lives on.
   const pastCap = (h: ReturnType<typeof harness>, task_id: string) => {
-    (h.workers as any).adapter.procs.get(task_id).background.get("bg1").since = Date.now() - (BACKGROUND_WAIT_CAP_MS + 120_000);
+    claudeProc(h.workers, task_id).background.get("bg1")!.since = Date.now() - (BACKGROUND_WAIT_CAP_MS + 120_000);
   };
 
   it("keeps an idle worker's process 50 minutes by default, inside Claude's 1 h prompt cache", () => {
@@ -600,7 +603,7 @@ describe("background work its process left running", () => {
 
   it("keeps its process past the keep-alive while a background command runs, so the next run goes in at once", async () => {
     const h = harness(undefined, { keepAliveMs: 10 });
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Deploy" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Deploy" }) as Handoff;
     const head = h.heads[0]!;
     h.say(head, bg);
     pastCap(h, task_id);
@@ -619,7 +622,7 @@ describe("background work its process left running", () => {
 
   it("never sends into a process whose stdin it closed: the run waits, says what for, takes steers, then goes into a resumed process", async () => {
     const h = harness(undefined, { keepAliveMs: 10 });
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Deploy" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Deploy" }) as Handoff;
     const old = h.heads[0]!;
     h.say(old, { kind: "init", sessionId: old.config.sessionId });
     // Its stdin is closed, but claude stays until what it left in the background is done.
@@ -649,14 +652,14 @@ describe("background work its process left running", () => {
 
   it("names the background command it waits for, and when it started", async () => {
     const h = harness(undefined, { keepAliveMs: 10 });
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Deploy" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Deploy" }) as Handoff;
     const old = h.heads[0]!;
     old.finish = function () { this.finished = true; };
     h.say(old, bg);
     pastCap(h, task_id);
     h.result(old, "Deployed.");
     // A stop of the keep-alive for another reason (it already closed stdin) leaves the command running.
-    (h.workers as any).adapter.procs.get(task_id).finishing = old;
+    claudeProc(h.workers, task_id).finishing = old;
     const before = Date.now();
     expect(h.workers.sendToWorker(task_id, "Run five")).toMatchObject({ ok: true, run: 2 });
     const on = waits(h).at(-1)!.on;
@@ -672,7 +675,7 @@ describe("a Monitor the worker started (2026-11-18: workers may use Monitor; the
   const waits = (h: ReturnType<typeof harness>) => h.items.filter((i) => i.kind === "subagentWaitingOn");
   const open = async () => {
     const h = harness(undefined, { keepAliveMs: 10 });
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Watch the deploy" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Watch the deploy" }) as Handoff;
     return { h, task_id, head: h.heads[0]! };
   };
 
@@ -729,7 +732,7 @@ describe("a Monitor the worker started (2026-11-18: workers may use Monitor; the
   const thirdStarted = { kind: "backgroundStarted", id: "mon3", description: "watch the queue", monitor: true };
   /** Its first Monitor `left` ms short of the cap (the timer on it is armed by the report). */
   const nearCap = (h: ReturnType<typeof harness>, task_id: string, left: number) => {
-    (h.workers as any).adapter.procs.get(task_id).background.get("mon1").since = Date.now() - HOLD_MS + left;
+    claudeProc(h.workers, task_id).background.get("mon1")!.since = Date.now() - HOLD_MS + left;
   };
   const failedSummary = (h: ReturnType<typeof harness>) => h.items.filter((i) => i.kind === "subagentEnded").at(-1)!;
 
@@ -944,7 +947,7 @@ describe("a background command the worker started holds its report back (no repo
   const waits = (h: ReturnType<typeof harness>) => h.items.filter((i) => i.kind === "subagentWaitingOn");
   const open = async () => {
     const h = harness(undefined, { keepAliveMs: 10 });
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Run the batch" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Run the batch" }) as Handoff;
     return { h, task_id, head: h.heads[0]! };
   };
 
@@ -981,7 +984,7 @@ describe("a background command the worker started holds its report back (no repo
     const { h, task_id, head } = await open();
     h.say(head, used); h.say(head, started);
     // Its command is 30 ms short of the cap when the report comes (the timer on it is armed by the report).
-    (h.workers as any).adapter.procs.get(task_id).background.get("bg1").since = Date.now() - (BACKGROUND_WAIT_CAP_MS + 60_000) + 30;
+    claudeProc(h.workers, task_id).background.get("bg1")!.since = Date.now() - (BACKGROUND_WAIT_CAP_MS + 60_000) + 30;
     h.result(head, "Started it; I will report when it ends.");
     await wait(10);
     expect(h.reports).toEqual([]);
@@ -1039,7 +1042,7 @@ describe.each(holders)("a live $noun holds the report back (the rules both kinds
   const waits = (h: ReturnType<typeof harness>) => h.items.filter((i) => i.kind === "subagentWaitingOn");
   const open = async () => {
     const h = harness(undefined, { keepAliveMs: 10 });
-    const { task_id } = await h.workers.tool("app_handoff", { instructions }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions }) as Handoff;
     return { h, task_id, head: h.heads[0]! };
   };
 
@@ -1054,7 +1057,7 @@ describe.each(holders)("a live $noun holds the report back (the rules both kinds
   it("past the 50-minute cap and a minute it no longer holds the report", async () => {
     const { h, task_id, head } = await open();
     h.say(head, used); h.say(head, started);
-    (h.workers as any).adapter.procs.get(task_id).background.get(id).since = Date.now() - 52 * 60_000;
+    claudeProc(h.workers, task_id).background.get(id)!.since = Date.now() - 52 * 60_000;
     h.result(head, `${noun} started.`);
     await wait(20);
     expect(h.reports.map((r) => r.run)).toEqual([1]);
@@ -1106,7 +1109,7 @@ describe.each(holders)("a live $noun holds the report back (the rules both kinds
 describe("a held run and the tree checks of earlier processes", () => {
   it("an earlier process's tree check answering late leaves a run held for the closing process alone", async () => {
     const h = harness(undefined, { keepAliveMs: 10 });
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Run one" }) as any;
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Run one" }) as Handoff;
     const first = h.heads[0]!;
     h.say(first, { kind: "init", sessionId: first.config.sessionId });
     // Its tree check (endTree) does not answer until the test says so.

@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { keepFrames } from "../../../Web/src/component-frames";
 import { renderMarkdown } from "../../../Web/src/markdown";
 import { enhanceMarkdownCards, setMermaidRenderer } from "../../../Web/src/markdown-cards";
+import { drainMicrotasks } from "../helpers/wait-c";
 
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 
@@ -39,11 +40,11 @@ it("tries a diagram that failed again the next time the row is drawn", async () 
   const fence = "```mermaid\nflowchart LR\n  C --> D\n```\n";
   const old = row(`${fence}\nfirst`);
   document.body.append(old);
-  await new Promise((done) => setTimeout(done));
+  await drainMicrotasks();
   expect(old.querySelector<HTMLElement>(".md-mermaid-card")!.dataset.mermaidState).toBe("source");
   const kept = keepFrames(old, row(`${fence}\nfirst and more`));
   old.replaceWith(kept);
-  await new Promise((done) => setTimeout(done));
+  await drainMicrotasks();
   expect(tries).toBe(2);
   expect(kept.querySelector<HTMLElement>(".md-mermaid-card")!.dataset.mermaidState).toBe("rendered");
 });
@@ -54,12 +55,12 @@ it("tries a diagram that always fails only once more, however often the reply is
   const fence = "```mermaid\nflowchart LR\n  E --> F\n```\n";
   let shown = row(`${fence}\n0`);
   document.body.append(shown);
-  await new Promise((done) => setTimeout(done));
+  await drainMicrotasks();
   for (let i = 1; i <= 6; i++) {
     const kept = keepFrames(shown, row(`${fence}\n${i}`));
     if (kept !== shown) shown.replaceWith(kept);
     shown = kept;
-    await new Promise((done) => setTimeout(done));
+    await drainMicrotasks();
   }
   expect(tries).toBe(2);
   expect(shown.textContent).toContain("E --> F");

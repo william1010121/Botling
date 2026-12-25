@@ -18,6 +18,8 @@ import { PluginWorkers, type OrchestrationWorld, type PluginFacts, type WorkerPo
 import { writeHandover, takeHandover } from "../../src/core/hot-swap";
 import { noReport } from "../../src/core/worker-core/lives";
 import { tempDir } from "../helpers";
+import { corePrivates, turnSteering, workerHandoff } from "../helpers/private-access";
+import { pluginRequest, workerCoreRecords } from "../helpers/typed-fakes-d";
 
 const ALL = ["orchestrate", "exec", "files", "bots"];
 const running: Core[] = [];
@@ -44,18 +46,18 @@ function originCore(granted: string[] = []) {
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0,
   });
   running.push(core);
-  const bots = (core as unknown as { bots: Map<string, Bot> }).bots;
+  const bots = corePrivates(core).bots;
   const main = [...bots.values()].find((bot) => bot.profile.role === "main") ?? [...bots.values()][0]!;
   main.swapHold = true;
-  const ask = (method: string, params: unknown) => (core.plugins as unknown as { requested(m: string, p: unknown): Promise<unknown> }).requested(method, params);
+  const ask = (method: string, params: unknown) => pluginRequest(core.plugins, method, params);
   const send = (name: string, text = "start workers for me") => ask("bots.send", { plugin: name, bot: "main", text });
-  const user = (text = "hello") => (core as unknown as { coreSend: CoreSend }).coreSend.sendWith(main, text, { files: [] });
+  const user = (text = "hello") => corePrivates(core).coreSend.sendWith(main, text, { files: [] });
   const startNext = (): Turn => { const turn = main.queue.shift(); if (!turn) throw new Error("no turn waits"); main.turn = turn; return turn; };
   const workers = main.ensureClaudeWorkers();
   // The handoff itself (what `run` is for the admit hook): it counts, and never starts a process.
-  const handoffNow = vi.spyOn(workers.core as unknown as { handoffNow(): Promise<unknown> }, "handoffNow").mockResolvedValue({ accepted: true, task_id: "H", run: 1 });
+  const handoffNow = vi.spyOn(workerHandoff(workers.core), "handoffNow").mockResolvedValue({ accepted: true, task_id: "H", run: 1 });
   const handoff = () => workers.core.handoff("claude-process", { instructions: "do it" });
-  const records = (workers.core as unknown as { records: Map<string, unknown> }).records;
+  const records = workerCoreRecords(workers.core);
   /** A worker already in the bot's ledger (`by`: the plugin that started it). */
   const seed = (id: string, by?: string) => records.set(id, {
     v: 3, id, engine: "claude", adapter: "claude-process", name: id, instructions: "work", type: null, ownerSessionId: "s", run: 1, status: "done",
@@ -141,7 +143,7 @@ describe("item 4: the plugin a turn stems from is fixed when the turn starts", (
     const current = t.startNext();
     await t.send("pa");
     const waiting = t.queue()[0]!;
-    const canSteer = (next: Turn) => (t.main.turns as unknown as { canSteer(current: Turn, next: Turn): boolean }).canSteer(current, next);
+    const canSteer = (next: Turn) => turnSteering(t.main.turns).canSteer(current, next);
     // The turn under way is one a user's message would be read into: a head that runs it, nothing waiting behind it.
     const head = { running: true, engine: "claude", capabilities: HEAD_CAPABILITIES.claude };
     vi.spyOn(t.main, "head", "get").mockReturnValue(head as never);

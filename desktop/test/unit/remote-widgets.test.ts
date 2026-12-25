@@ -14,6 +14,7 @@ import { RemoteGateway, type CallResult } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
 import { MAX_D_BYTES, MAX_WIDGET_BYTES, type RemoteChat, type RemoteWidgetPart, type RemoteWidgetRefresh, type RemoteWidgets } from "../../src/remote/wire";
 import { FakeDaemon, fakeBot, gate } from "../remote-fakes";
+import { until } from "../helpers";
 
 const SECRET = "SECRET-";
 /** A pin as botling.board publishes it, with everything a device must never get marked. */
@@ -97,7 +98,7 @@ describe("remote v1 widgets: what a device gets", () => {
       const held = gate();
       daemon.readGate = held.wait;
       const out = call(op, { botId: "B1", ...args });
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await until(() => daemon.gatedReads, { what: "the read at the gate" });
       devices.revoke(device.id);
       held.open();
       expect(code(await out), op).toBe("revoked");
@@ -110,7 +111,7 @@ describe("remote v1 widgets: what a device gets", () => {
     const held = gate();
     daemon.pinGate = held.wait;
     const out = call("widgets.refresh", { botId: "B1", id: "p1" });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await until(() => daemon.pins.length, { what: "the plugin to be running" });
     devices.revoke(device.id);
     held.open();
     expect(code(await out)).toBe("revoked");
@@ -230,7 +231,7 @@ describe("remote v1 widgets: refresh", () => {
     const held = gate();
     daemon.pinGate = held.wait;
     const first = call("widgets.refresh", { botId: "B1", id: "p1" });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await until(() => daemon.pins.length, { what: "the first refresh to be running" });
     expect(code(await call("widgets.refresh", { botId: "B1", id: "p2" }))).toBe("busy");
     held.open();
     state(await first);

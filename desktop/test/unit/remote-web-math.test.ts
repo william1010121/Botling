@@ -9,6 +9,7 @@ import * as view from "../../web-remote/src/katex-view";
 import { inline, markdown, plain } from "../../web-remote/src/markdown";
 import { onMathDraw, selectionText, useMathLoader } from "../../web-remote/src/math";
 import { typed } from "../../web-remote/src/typed";
+import { drainMicrotasks } from "../helpers/wait-c";
 
 const box = (nodes: Node[]): HTMLDivElement => {
   const el = document.createElement("div");
@@ -19,7 +20,7 @@ const box = (nodes: Node[]): HTMLDivElement => {
 const found = (el: Element) => [...el.querySelectorAll<HTMLElement>(".math")].map((math) => `${math.dataset.math}:${math.dataset.tex}`);
 const reply = (text: string, streaming = false) => box(markdown(text, streaming));
 const own = (text: string) => box(typed(text));
-const flush = () => new Promise((resolve) => setTimeout(resolve));
+const flush = () => drainMicrotasks();
 
 /** KaTeX has come: formulas are typeset as they are drawn. */
 async function loaded(): Promise<void> {

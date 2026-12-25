@@ -13,10 +13,15 @@ import {
   parseWaitArgs, WorkerCore,
   type CoordinatorPort, type RunHandle, type WorkerAdapter, type WorkerEvent, type WorkerLedgerRecord, type WorkerStore,
 } from "../../src/core/worker-core";
+import { drainMicrotasks } from "../helpers/wait-c";
+import { routineWatches } from "../helpers/private-access";
 
 const MINUTE = 60_000;
 const done = (finalText: string): WorkerEvent => ({ type: "end", end: { how: "normal", finalText, error: null, detail: "success" } });
 const crashed: WorkerEvent = { type: "end", end: { how: "exited", finalText: null, error: "No conversation found", detail: "" } };
+
+/** Resolves once no waited-for job is being checked. */
+const watchesOver = (routines: BotRoutines) => until(() => routineWatches(routines).size === 0);
 
 class MemoryStore implements WorkerStore {
   records: WorkerLedgerRecord[] = [];
@@ -102,8 +107,8 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore(), session
     clock += 6 * MINUTE;
     routines.checkRoutines(clock);
     // Every check it started is over, its wake included.
-    await until(() => (routines as unknown as { watchesRunning: Set<string> }).watchesRunning.size === 0);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await watchesOver(routines);
+    await drainMicrotasks();
   };
   /** A worker that started a job, asked the app to wait for it, and ended its run. */
   const waiting = async (args: Record<string, unknown> = {}) => {
@@ -295,15 +300,15 @@ describe("a waiting worker whose coordinator started a new conversation", () => 
 const WINDOW = 50 * MINUTE;
 type App = ReturnType<typeof app>;
 const record = (h: App, id: string) => (h.core as unknown as { records: Map<string, WorkerLedgerRecord> }).records.get(id)!;
-const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
 /** A look of the clock that may change nothing. */
-const look = async (h: App, minutes = 6) => { h.routines.checkRoutines(Date.now() + minutes * MINUTE); await settle(); };
+const look = async (h: App, minutes = 6) => { h.routines.checkRoutines(Date.now() + minutes * MINUTE); await watchesOver(h.routines); await drainMicrotasks(); };
 /** A later run of a waiting worker (its owner's message), ended with `end`. */
 const followUp = async (h: App, id: string, end: WorkerEvent) => {
   await h.core.sendToWorker(id, "How is it going?");
   h.adapter.handles.get(id)!.emit(end);
   await until(() => h.core.get(id)!.status !== "running");
-  await settle();
+  await watchesOver(h.routines);
+  await drainMicrotasks();
 };
 const running = async (h: App, args: Record<string, unknown> = {}) => {
   const { task_id } = await h.core.handoff("claude-process", { instructions: "Train", name: "Trainer" });
@@ -538,11 +543,13 @@ describe("a wake that cannot go through now", () => {
     h.routines.checkRoutines(Date.now() + 6 * MINUTE);
     await until(() => !!answer);
     h.routines.checkRoutines(Date.now() + 6 * MINUTE);
-    await settle();
+    await drainMicrotasks();
+    // Still claimed: the look neither gave the check back to the schedule nor closed it under the wake.
+    expect(h.scheduled()[0]!.state).toBe("claimed");
     expect(h.core.get(id)!.wait).toBeDefined();
     expect(h.reports).toEqual([]);
     answer("busy");
-    await settle();
+    await watchesOver(h.routines);
   });
 
   it("a host that is not there is tried a few times, then the bot is told once", async () => {

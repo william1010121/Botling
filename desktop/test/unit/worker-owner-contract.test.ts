@@ -12,9 +12,10 @@ import { AgyWorkers, agyWorkerHost, type AgyWorkerHead } from "../../src/core/ag
 import type { HeadHandlers } from "../../src/core/agent/head";
 import type { WorkerHost } from "../../src/core/agent/workers";
 import { claudeHarness } from "../claude-workers-fake";
+import { drainMicrotasks } from "../helpers/wait-c";
 
 const OWNER = { botId: "SUB-BOT", name: "API owner", agentId: "ag-0123456789abcdef01234567" };
-const tick = () => new Promise((done) => setTimeout(done, 5));
+const tick = () => drainMicrotasks();
 
 interface Started {
   host: WorkerHost; id: string; engine: string;

@@ -29,8 +29,8 @@ const fixture = vi.hoisted(() => {
   }
   return { heads, state, Head };
 });
-vi.mock("../../src/core/agent/head", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), ClaudeHead: class extends fixture.Head { readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } } }; });
-vi.mock("../../src/core/agent/codex", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), CodexHead: class extends fixture.Head { readonly engine = 'codex' as const; readonly capabilities = HEAD_CAPABILITIES.codex; } }; });
+vi.mock("../../src/core/agent/head", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<typeof import("../../src/core/agent/head")>(), ClaudeHead: class extends fixture.Head { readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } } }; });
+vi.mock("../../src/core/agent/codex", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<typeof import("../../src/core/agent/codex")>(), CodexHead: class extends fixture.Head { readonly engine = 'codex' as const; readonly capabilities = HEAD_CAPABILITIES.codex; } }; });
 vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
 vi.mock("../../src/core/agent/agy-acp-head", async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { AgyAcpHead: class extends fixture.Head { readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; } }; });
 import { Bot } from "../../src/core/bot";
@@ -110,6 +110,7 @@ describe("releaseClaim: a held message goes on, or is failed when its route is b
 
   it("cross-engine held turn blocked: an Antigravity route that is not enabled fails the held turn and routes nothing", async () => {
     const r = rig(["claude", "codex"]);
+    const cleared = vi.spyOn(globalThis, "clearTimeout");
     const { turn, timer } = hold(r, "claude", "claude");
     // The held head is Antigravity, which is not one of the bot's heads: the route is not allowed.
     r.peek.claimHold.held = "agy";
@@ -126,12 +127,13 @@ describe("releaseClaim: a held message goes on, or is failed when its route is b
     await flush();
     expect(fixture.heads).toHaveLength(0);
     // The release cancelled the wait.
-    await new Promise((done) => setTimeout(done, 80));
+    expect(cleared).toHaveBeenCalledWith(timer.handle);
     expect(timer.fired).toBe(false);
   });
 
   it("the lead's words go in front of the held message, with what they are about, and the held head's bot takes it", async () => {
     const r = rig(["claude", "codex"]);
+    const cleared = vi.spyOn(globalThis, "clearTimeout");
     const { turn, timer } = hold(r, "codex", "claude", "what the user said");
     expect(r.peek.allowsEngineRoute("codex", "claude")).toBe(true);
     r.peek.releaseClaim("What Claude takes on", ["about-1", "about-2"]);
@@ -142,7 +144,7 @@ describe("releaseClaim: a held message goes on, or is failed when its route is b
     await waitFor("the Codex head to be sent the message", () => fixture.heads.some((h) => h.sent.some((text: string) => text.includes("What Claude takes on"))));
     expect(r.partner("codex").turn).toBe(turn);
     expect(r.events.some((e) => e.type === "turn.finished" && e.status === "failed")).toBe(false);
-    await new Promise((done) => setTimeout(done, 80));
+    expect(cleared).toHaveBeenCalledWith(timer.handle);
     expect(timer.fired).toBe(false);
   });
 

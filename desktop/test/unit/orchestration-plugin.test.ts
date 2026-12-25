@@ -25,6 +25,7 @@ import { Core as RealCore } from "../../src/core/server";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { claudeHarness } from "../claude-workers-fake";
 import { desktop, tempDir } from "../helpers";
+import { claudeAdapterRules, coreSendBooks, corePrivates } from "../helpers/private-access";
 
 const BUILT = join(desktop, "builtin-plugins");
 const RULES_FILE = join(BUILT, "botling.orchestration", "rules.json");
@@ -152,7 +153,7 @@ describe("a plugin that fails", () => {
   it("does not stall a turn: sendWith returns while the plugin has not answered, the turn reads core's rules, and the notice comes at the limit, once", async () => {
     vi.useFakeTimers();
     const h = fixture({ builtIns: BUILT });
-    (h.send as unknown as { madeRules: OrchestrationRulesBook }).madeRules = new OrchestrationRulesBook(() => new Promise<Slots>(() => {}));
+    coreSendBooks(h.send).madeRules = new OrchestrationRulesBook(() => new Promise<Slots>(() => {}));
     const bot = fakeBot();
     for (const text of ["one", "two"]) await h.send.sendWith(bot, text, { files: [] }); // would hang if a turn waited for the plugin
     expect(bot.sent).toEqual(["one", "two"]);
@@ -301,7 +302,7 @@ const MARKED: OrchestrationRules = {
 describe("a rules set that is not core's reaches every seam (M7-O02 review MF-MJ)", () => {
   const prompts = (profile: Partial<BotProfile> & { delegation?: string }, engine: "claude" | "codex" | "agy") => {
     const h = fixture({ builtIns: null });
-    (h.send as unknown as { madeRules: unknown }).madeRules = { current: () => MARKED, refresh: async () => {} };
+    coreSendBooks(h.send).madeRules = { current: () => MARKED, refresh: async () => {} };
     return h.send.prompts({ ...PROFILE, ...profile } as BotProfile, engine);
   };
 
@@ -359,10 +360,10 @@ describe("a rules set reaches the workers' own instructions", () => {
     const h = claudeHarness();
     await h.workers.tool("app_handoff", { instructions: "first" });
     expect(h.heads[0]!.config.systemPrompt).toBe(composeClaudeWorker({ waits: true, workingFolder: h.cwd }).text);
-    (h.workers as unknown as { adapter: { options: { rules?: () => OrchestrationRules | undefined } } }).adapter.options.rules = () => MARKED;
+    claudeAdapterRules(h.workers).rules = () => MARKED;
     await h.workers.tool("app_handoff", { instructions: "second" });
     expect(h.heads[1]!.config.systemPrompt).toBe(composeClaudeWorker({ rules: MARKED, waits: true, workingFolder: h.cwd }).text);
-    (h.workers as unknown as { adapter: { options: { rules?: () => OrchestrationRules | undefined } } }).adapter.options.rules = () => undefined;
+    claudeAdapterRules(h.workers).rules = () => undefined;
     await h.workers.tool("app_handoff", { instructions: "third" });
     expect(h.heads[2]!.config.systemPrompt).toBe(composeClaudeWorker({ waits: true, workingFolder: h.cwd }).text);
     await h.workers.close();
@@ -389,7 +390,7 @@ describe("a rules set reaches the workers' own instructions", () => {
       routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
     try {
       vi.spyOn(core, "orchestrationRules").mockImplementation(() => seen.set);
-      const main = (core as unknown as { bots: Map<string, Bot> }).bots.get(MAIN_BOT_ID) as unknown as { profile: BotProfile; options: { agyConfig: (p: BotProfile, c: AgyConfig) => AgyConfig; orchestrationRules: () => OrchestrationRules }; ensureClaudeWorkers(): unknown };
+      const main = corePrivates(core).bots.get(MAIN_BOT_ID) as unknown as { profile: BotProfile; options: { agyConfig: (p: BotProfile, c: AgyConfig) => AgyConfig; orchestrationRules: () => OrchestrationRules }; ensureClaudeWorkers(): unknown };
       const agy = () => main.options.agyConfig(main.profile, { command: "agy", cwd: dir, sessionId: "s", resume: false });
       expect(agy().rules?.()).toBe(DEFAULT);
       seen.set = MARKED;
@@ -455,7 +456,7 @@ describe("a stuck event loop is not the plugin's silence (switching a bot to Ant
   /** `fixture` whose rules ask has a short limit, and a bot whose `send` is stuck for `stuckMs` (what `Bot.send` does for an Antigravity head). */
   function stuckSend(source: () => Promise<Slots | null>, stuckMs: number, limitMs = 100) {
     const h = fixture({ builtIns: BUILT });
-    (h.send as unknown as { madeRules: OrchestrationRulesBook }).madeRules = new OrchestrationRulesBook(source, limitMs);
+    coreSendBooks(h.send).madeRules = new OrchestrationRulesBook(source, limitMs);
     const bot = fakeBot();
     const plain = bot.send.bind(bot);
     (bot as { send: Bot["send"] }).send = ((...args: Parameters<Bot["send"]>) => { stall(stuckMs); return plain(...args); }) as Bot["send"];
@@ -567,7 +568,7 @@ function fixture(options: { dataDir?: string; builtIns: string | null; registry?
     conversations: { calledIn: () => [], notes: () => null, callIns: () => [] },
   } as unknown as Core;
   const send = new CoreSend(host);
-  return { send, dataDir, rules: () => (send as unknown as { rulesBook: OrchestrationRulesBook }).rulesBook };
+  return { send, dataDir, rules: () => coreSendBooks(send).rulesBook };
 }
 
 function fakeBot() {

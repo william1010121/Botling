@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as bridge from "../../../Web/src/bridge";
 import { commandCard, liveCardCount } from "../../../Web/src/components";
 import { showExcerpt } from "../../../Web/src/excerpt";
-import { setComposerHost } from "../../../Web/src/composer-host";
+import { setComposerHost, type ComposerHost, type ModelPreferences } from "../../../Web/src/composer-host";
 import { setLanguage } from "../../../Web/src/i18n";
 import { TicketPanel } from "../../../Web/src/tickets";
 import type { ChatState } from "../../../Web/src/types";
@@ -23,6 +23,9 @@ import { Client } from "../../src/renderer/client";
 import { WorkspaceStore } from "../../src/renderer/store";
 import { repeatsOpening, stepMessages } from "../../src/renderer/ticket-report";
 import { FRAME_ESCAPE, REPORT_HEIGHT } from "../../src/renderer/TicketReport";
+import { drainMicrotasks } from "../helpers/wait-c";
+import { fake } from "../helpers/typed-fakes";
+import { botlingPage, webkitBridge } from "../helpers/private-access";
 
 const toShell = vi.hoisted(() => vi.fn((_message: unknown) => true));
 vi.mock("../../src/renderer/chat-frame/transport", async (original) => ({
@@ -63,7 +66,7 @@ let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => {
   await cleanup?.();
   cleanup = null;
-  delete (window as unknown as { botling?: unknown }).botling;
+  delete botlingPage().botling;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   document.body.replaceChildren();
@@ -131,7 +134,7 @@ async function mount(failure?: string, runs: object[] = []) {
         await flush();
       });
       await say({ botling: "action", action: { type: "ready" } });
-      await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+      await act(async () => { await drainMicrotasks(); });
       return { sent, say, state: () => sent.findLast(message => message.botling === "state")?.state };
     },
     open: (step: string, linkSource = "user") => send({ botling: "action", linkSource, action: { type: "openTicketStep", ticket: "T-02", step } }),
@@ -402,7 +405,7 @@ describe("the ticket pane", () => {
     setLanguage("zh-Hant");
     post.mockClear();
     vi.spyOn(bridge, "post").mockImplementation(post);
-    setComposerHost({ configureModels: vi.fn(async () => {}) } as unknown as Parameters<typeof setComposerHost>[0]);
+    setComposerHost(fake<ComposerHost>({ configureModels: vi.fn(async () => fake<ModelPreferences>({})) }));
   });
   const panel = () => {
     const box = { text: "Already typed", setText(text: string) { this.text = text; }, append(text: string) { this.text += text; }, focus() {} };
@@ -530,8 +533,7 @@ it("takes a ticket's id no longer than the wire allows", () => {
 
 it("does not let anything but a click claim to be the user asking for a step", async () => {
   await import("../../src/renderer/chat-frame/shim");
-  const post = () => (window as unknown as { webkit: { messageHandlers: { ccb: { postMessage(action: unknown): void } } } })
-    .webkit.messageHandlers.ccb.postMessage({ type: "openTicketStep", ticket: "T-02", step: "T-03" });
+  const post = () => webkitBridge().postMessage({ type: "openTicketStep", ticket: "T-02", step: "T-03" });
   window.addEventListener("message", post, { once: true });
   window.dispatchEvent(new MessageEvent("message"));
   window.addEventListener("click", post, { once: true });
