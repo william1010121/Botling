@@ -126,4 +126,12 @@ describe("the packaged botlingd", () => {
     expect(readFileSync(env.BOTLING_SHOT_COMMAND!, "utf8")).toContain(`'${execPath}' --component-shot "$@"`);
     expect(env.BOTLING_CHECK_COMMAND).toBe(`env -u ELECTRON_RUN_AS_NODE '${execPath}' --check-plugin`);
   });
+
+  it("keeps --no-sandbox on the self commands when this process has it (Linux AppImage)", () => {
+    const root = tempDir("shot-wrapper-nosandbox");
+    const env: Record<string, string | undefined> = {};
+    setPackagedSelfCommands(env, "/tmp/app/botling3", [join(root, "bin")], ["/tmp/app/botling3", "--no-sandbox"]);
+    expect(env.BOTLING_CHECK_COMMAND).toBe("env -u ELECTRON_RUN_AS_NODE '/tmp/app/botling3' --no-sandbox --check-plugin");
+    expect(readFileSync(env.BOTLING_SHOT_COMMAND!, "utf8")).toContain(`'/tmp/app/botling3' '--no-sandbox' --component-shot "$@"`);
+  });
 });

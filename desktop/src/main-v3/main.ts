@@ -37,12 +37,14 @@ export function packagedAppId(root = resolve(__dirname, "..", "..")): string | u
  * which with the RunAsNode fuse off starts the Botling 3 window instead. Always this build's own (scrubbed or inherited
  * values are replaced).
  */
-export function setPackagedSelfCommands(env: Record<string, string | undefined>, execPath: string, wrapperDirs?: readonly string[]): void {
-  const self = `env -u ELECTRON_RUN_AS_NODE '${execPath.replaceAll("'", "'\\''")}'`;
+export function setPackagedSelfCommands(env: Record<string, string | undefined>, execPath: string, wrapperDirs?: readonly string[], argv: readonly string[] = process.argv): void {
+  // The same `--no-sandbox` this process was started with (server-client.ts botlingdLaunchSpec).
+  const flags = argv.includes("--no-sandbox") ? ["--no-sandbox"] : [];
+  const self = [`env -u ELECTRON_RUN_AS_NODE '${execPath.replaceAll("'", "'\\''")}'`, ...flags].join(" ");
   env.BOTLING_APP_COMMAND = self;
   env.BOTLING_CHECK_COMMAND = `${self} --check-plugin`;
   // A path to a script, not the command: a bot's zsh does not split a variable (core/shot-command.ts).
-  env.BOTLING_SHOT_COMMAND = shotCommand([execPath], wrapperDirs ?? shotWrapperDirs({ dataDir: env.BOTLING_SERVER_DATA_DIR, home: env.HOME || homedir(), tmp: tmpdir(), uid: process.getuid?.() }));
+  env.BOTLING_SHOT_COMMAND = shotCommand([execPath, ...flags], wrapperDirs ?? shotWrapperDirs({ dataDir: env.BOTLING_SERVER_DATA_DIR, home: env.HOME || homedir(), tmp: tmpdir(), uid: process.getuid?.() }));
 }
 
 /**

@@ -109,12 +109,15 @@ export function botlingdLaunchEnv(
 export function botlingdLaunchSpec(
   env: Record<string, string | undefined>,
   paths: ServerPaths,
-  options: { packaged?: boolean; execPath?: string; script?: string } = {},
+  options: { packaged?: boolean; execPath?: string; script?: string; argv?: readonly string[] } = {},
 ): { program: string; args: string[]; env: Record<string, string> } {
   const packaged = options.packaged ?? isPackagedElectron();
   const program = options.execPath ?? process.execPath;
   const launchEnv = botlingdLaunchEnv(env, paths, { packaged });
-  if (packaged) return { program, args: ["--botlingd", "start"], env: launchEnv };
+  // Linux AppImage: where user namespaces are restricted (Ubuntu 24.04) AppRun gives the window `--no-sandbox`, and a
+  // second Electron process without it aborts at start, so botlingd gets the same switch.
+  const sandbox = (options.argv ?? process.argv).includes("--no-sandbox") ? ["--no-sandbox"] : [];
+  if (packaged) return { program, args: [...sandbox, "--botlingd", "start"], env: launchEnv };
   if (!options.script) throw new Error("botlingd script path is required when unpackaged");
   return { program, args: [options.script, "start"], env: launchEnv };
 }

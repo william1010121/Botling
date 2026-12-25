@@ -65,6 +65,10 @@ describe("M6-07c --botlingd argument and launch builders", () => {
       env: pkgEnv,
     });
 
+    // A Linux AppImage window started with --no-sandbox hands the switch to botlingd.
+    expect(botlingdLaunchSpec(baseEnv, paths, { packaged: true, execPath: "/tmp/app/botling3", argv: ["/tmp/app/botling3", "--no-sandbox"] }).args)
+      .toEqual(["--no-sandbox", "--botlingd", "start"]);
+
     const devSpec = botlingdLaunchSpec(baseEnv, paths, {
       packaged: false,
       execPath: "/opt/electron",
