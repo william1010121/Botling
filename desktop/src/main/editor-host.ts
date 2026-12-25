@@ -2,7 +2,7 @@
 import {Menu,WebContentsView,clipboard,ipcMain,type BrowserWindow,type MenuItemConstructorOptions,type WebContents,type IpcMainEvent,type IpcMainInvokeEvent,type WebFrameMain} from 'electron';
 import {isAbsolute,join} from 'node:path';
 import {z} from 'zod';
-import {ClipboardImageBytes,ClipboardImageName} from '../contract/clipboard-image';
+import {ClipboardImageBytes,ClipboardImageName,OLD_SERVICE_MESSAGE} from '../contract/clipboard-image';
 import {BotId} from '../contract/views';
 import {withStagedClipboardImage} from '../core/clipboard-image';
 import {EditorHostBoundary} from './editor-host-boundary';
@@ -18,6 +18,7 @@ export type Attached = boolean | string;
 /** The core's refusal reaches main as `Not sent: … (<code>: <text>)`. Only that text is shown: an `internal`
  * error or a system message (no code) may name paths. */
 export function attachAnswer(answer:{ok:true}|{ok:false;error:{message:string}}):Attached {
+ if(!answer.ok && answer.error.message.includes(OLD_SERVICE_MESSAGE))return OLD_SERVICE_MESSAGE;
  return answer.ok || (/\((?:bad_request|not_found|conflict|forbidden): (.+)\)$/s.exec(answer.error.message)?.[1] ?? false);
 }
 type AttachmentHandler = (event:IpcMainInvokeEvent,value:unknown)=>Promise<Attached>;

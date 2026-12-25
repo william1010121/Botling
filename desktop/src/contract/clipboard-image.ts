@@ -5,6 +5,10 @@ import { FILE_DATA_LIMIT } from "./editor-card";
 
 export const MAX_CLIPBOARD_IMAGE_BYTES = FILE_DATA_LIMIT / 4 * 3;
 
+/** Shown when the running background service predates staged files. */
+export const OLD_SERVICE_MESSAGE = "Botling's background service is still an older version and cannot take this file directly. "
+  + "Save it on your computer and add it with the + button, or restart the computer.";
+
 const NAME_BYTES = 200;
 const utf8 = (text: string) => new TextEncoder().encode(text).length;
 
