@@ -155,10 +155,14 @@
 .question-group.ic-card .question-skip { min-height: 36px; }
 @container ic (max-width: 420px) { .question-group.ic-card .question-submit { flex-basis: 100%; height: 38px; } .question-group.ic-card .choice .detail { white-space: normal; overflow-wrap: anywhere; } }
 
-/* A size-contained card needs the available chat width, including in a one-line reply. */
-.bubble:has(.ic-card:is([data-card="choices"], [data-card="approval"], [data-card="install"], [data-card="restart-hold"])) { width: min(520px, 100%); }
+/* A size-contained card needs a definite width, including in a one-line reply: these cards give it to their reply. A reply with a
+   wide part (.row.wide) and a board note (.row.note) are as wide as their column instead, and there the card sets its own width. */
+.bubble:has(.ic-card:is([data-card="choices"], [data-card="approval"], [data-card="install"], [data-card="restart-hold"])):not(.wide, .row.note .bubble) { width: min(520px, 100%); }
 .notice-bubble:has(.ic-card:is([data-card="approval"], [data-card="install"], [data-card="restart-hold"])) { padding: 0; border: 0; background: transparent; }
 
-.row > :is(.bot-column, .speaker-column, .reaction-message-column):has(.ic-card:is([data-card="choices"], [data-card="approval"], [data-card="install"], [data-card="restart-hold"])) {
+.row:not(.wide, .note) > :is(.bot-column, .speaker-column, .reaction-message-column):has(.ic-card:is([data-card="choices"], [data-card="approval"], [data-card="install"], [data-card="restart-hold"])) {
   flex: 0 1 520px;
 }
+.row:is(.wide, .note) .ic-card:is([data-card="choices"], [data-card="approval"], [data-card="install"], [data-card="restart-hold"]) { width: min(520px, 100%); }
+/* In the Bubble style the bubble's padding is inside the 520px. */
+.row.wide:not(.note) .bot-bubble .ic-card:is([data-card="choices"], [data-card="approval"], [data-card="install"], [data-card="restart-hold"]) { width: min(520px - 2 * var(--chat-inset), 100%); }
