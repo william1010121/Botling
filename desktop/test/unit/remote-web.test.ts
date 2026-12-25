@@ -31,6 +31,7 @@ import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from 
 import { HostConnection as LiveConnection, type ConnState } from "../../web-remote/src/client";
 import { localLock, MemoryKeyValue, PageStore, type KeyValue, type LockFn } from "../../web-remote/src/store";
 import { drainMicrotasks } from "../helpers/wait-c";
+import { remoteAppPrivates } from "../helpers/private-access";
 
 interface Sent { op: string; args: Record<string, unknown>; answer: (result: CallResult) => void }
 
@@ -1721,7 +1722,7 @@ describe("remote v1 page: the redesign (design 2026-12-16)", () => {
     const main = scrollBox(root);
     app.openChat("B1");
     await flush();
-    const clear = (): number => Reflect.get(app, "clearBottom").call(app);
+    const clear = (): number => remoteAppPrivates(app).clearBottom();
     main.scrollTop = 700; // at the end, nothing over the composer
     const bare = clear();
     main.scrollTop = 100; // read further back: the jump button shows
@@ -2848,8 +2849,7 @@ describe("remote v1 page: where a chat opens, and marking it read", () => {
       return { top, bottom: top + (index < 0 ? 300 : 100), height: index < 0 ? 300 : 100 } as DOMRect;
     };
     try {
-      const cards: { onResize(resize: () => void): void } = Reflect.get(page.app, "cards");
-      cards.onResize(() => { above = 180; });
+      remoteAppPrivates(page.app).cards.onResize(() => { above = 180; });
       expect(main.scrollTop).toBe(280);
     } finally { HTMLElement.prototype.getBoundingClientRect = rect; }
   });
@@ -2930,7 +2930,7 @@ describe("remote v1 page: where a chat opens, and marking it read", () => {
     for (const how of ["up", "hidden", "offline", "old", "preview"] as const) {
       const page = reading(how === "hidden" ? { visible: () => false } : {}, how !== "old");
       const main = scrollBox(page.root);
-      if (how === "preview") Object.defineProperty(Reflect.get(page.app, "files") as object, "open", { get: () => true });
+      if (how === "preview") Object.defineProperty(remoteAppPrivates(page.app).files, "open", { get: () => true });
       page.state.unread = how === "up" ? 0 : 3;
       await page.list();
       if (how === "offline") page.host().options.onState!("offline");

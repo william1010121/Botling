@@ -9,7 +9,8 @@ import { TicketPanel } from "../../../Web/src/tickets";
 import type { ChatState, ComponentInfo } from "../../../Web/src/types";
 import { HTML_RENDER_CHART, HTML_RENDER_COMPONENT, HTML_RENDER_INFO } from "../../src/contract/html-render";
 import { drainMicrotasks } from "../helpers/wait-c";
-import { webkitBridge } from "../helpers/private-access";
+import { botlingPage, webkitBridge } from "../helpers/private-access";
+import { foreign } from "../helpers/typed-fakes";
 
 const info: ComponentInfo = { ...HTML_RENDER_INFO, sizes: ["4x2"], working: false, hasPrevious: false };
 const box = { text: "", setText() {}, append() {}, focus() {} };
@@ -193,7 +194,7 @@ it("marks a chart's request as the user's only from the frame of a card pinned t
     const listen = () => bridgeOf.postMessage({ type: "openTicketStep", ticket: ticketId, step });
     window.addEventListener("message", listen, { once: true });
     say(frame, { ccb: "open-step", step });
-    return Reflect.get(sent.mock.calls[0]![0] as object, "linkSource") as string;
+    return foreign<{ linkSource: string }>(sent.mock.calls[0]![0]).linkSource;
   };
   expect(source("T-04")).toBe("component");
   frame.ccbTicket = "T-02";
@@ -208,7 +209,7 @@ it("marks a chart's request as the user's only from the frame of a card pinned t
       { type: { value: "click" }, isTrusted: { value: isTrusted }, metaKey: { value: false }, ctrlKey: { value: false } }) as Event);
     bridgeOf.postMessage({ type: "openTicketStep", ticket: "T-02", step: "T-04" });
     stand.mockRestore();
-    return Reflect.get(sent.mock.calls[0]![0] as object, "linkSource") as string;
+    return foreign<{ linkSource: string }>(sent.mock.calls[0]![0]).linkSource;
   };
   expect(clicked(true)).toBe("user");
   expect(clicked(false)).toBe("component");
@@ -219,7 +220,7 @@ it("does nothing and throws nothing for a page's own call with no press", async 
   const script = /<script>([\s\S]*?)<\/script>/.exec(renderDocument("<p>x</p>"))![1]!;
   const sent = vi.spyOn(window.parent, "postMessage").mockImplementation(() => {});
   new Function(script)();
-  Reflect.get(window, "botling").openStep("T-04");
+  botlingPage().botling!.openStep("T-04");
   expect(sent.mock.calls.filter(call => (call[0] as { type?: string }).type === "botling-open-step")).toEqual([]);
 });
 

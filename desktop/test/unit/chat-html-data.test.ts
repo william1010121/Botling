@@ -57,7 +57,7 @@ function run(document: string, files: Record<string, string | Buffer> = {}) {
       };
     },
   });
-  return { window: dom.window as unknown as { botling?: Botling; document: Document; pwned?: number }, asked };
+  return { window: dom.window as unknown as { botling?: Botling; botlingReading(): number; document: Document; pwned?: number }, asked };
 }
 interface Botling { files: string[]; text(name: string): Promise<string>; json(name: string): Promise<unknown>; blob(name: string): Promise<Blob> }
 
@@ -99,7 +99,7 @@ it("reads a file by name once, as text, JSON or a Blob, and says which reads can
 it("counts a read as out until the page has had what it read", async () => {
   const dir = folder();
   const { window } = run(renderDocument({ html: page, data: [{ file: put(dir, "d", "x"), name: "d" }] }), { d: "x" });
-  const reading = () => Reflect.get(window, "botlingReading")();
+  const reading = () => window.botlingReading();
   expect(reading()).toBe(0);
   const read = window.botling!.text("d").then(() => reading());
   expect(reading()).toBe(1);

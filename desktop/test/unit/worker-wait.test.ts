@@ -14,13 +14,14 @@ import {
   type CoordinatorPort, type RunHandle, type WorkerAdapter, type WorkerEvent, type WorkerLedgerRecord, type WorkerStore,
 } from "../../src/core/worker-core";
 import { drainMicrotasks } from "../helpers/wait-c";
+import { routineWatches } from "../helpers/private-access";
 
 const MINUTE = 60_000;
 const done = (finalText: string): WorkerEvent => ({ type: "end", end: { how: "normal", finalText, error: null, detail: "success" } });
 const crashed: WorkerEvent = { type: "end", end: { how: "exited", finalText: null, error: "No conversation found", detail: "" } };
 
 /** Resolves once no waited-for job is being checked. */
-const watchesOver = (routines: object) => until(() => (Reflect.get(routines, "watchesRunning") as Set<string>).size === 0);
+const watchesOver = (routines: BotRoutines) => until(() => routineWatches(routines).size === 0);
 
 class MemoryStore implements WorkerStore {
   records: WorkerLedgerRecord[] = [];

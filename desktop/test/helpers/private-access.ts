@@ -1,6 +1,8 @@
-// Private members of product classes (and one page global) that the worker, orchestration and ticket tests reach, each
+// Private members of product classes (and the page globals) that the worker, orchestration and ticket tests reach, each
 // behind one named accessor beside typed-fakes.ts, so a change of the private shape changes this file only.
+import type { RemoteApp } from "../../web-remote/src/app";
 import type { Bot } from "../../src/core/bot";
+import type { BotRoutines } from "../../src/core/bot/bot-routines";
 import type { Turn } from "../../src/core/bot/types";
 import type { ClaudeWorkers } from "../../src/core/agent/claude-workers";
 import type { Proc } from "../../src/core/agent/claude-worker-proc";
@@ -47,7 +49,22 @@ export function pluginWorkersDeps(workers: PluginWorkers): { tell(...args: unkno
   return foreign<{ deps: { tell(...args: unknown[]): unknown; world: OrchestrationWorld } }>(workers).deps;
 }
 
-/** The message bridge the ticket pages put on `window.webkit`. */
-export function webkitBridge(): { postMessage(action: unknown): void } {
-  return Reflect.get(window, "webkit").messageHandlers.ccb;
+/** The message bridge the ticket pages put on `window.webkit`; the page's script must have run. */
+export function webkitBridge(): { postMessage(message: unknown): void } {
+  return foreign<{ webkit: { messageHandlers: { ccb: { postMessage(message: unknown): void } } } }>(window).webkit.messageHandlers.ccb;
+}
+
+/** `window.botling` as a rendered card's script leaves it on this page: a test calls `openStep` as the page would, or removes it. */
+export function botlingPage(): { botling?: { openStep(step: string): void } } {
+  return foreign<{ botling?: { openStep(step: string): void } }>(window);
+}
+
+/** `BotRoutines.watchesRunning` is `private`: the jobs whose watch command is running now. */
+export function routineWatches(routines: BotRoutines): ReadonlySet<string> {
+  return foreign<{ watchesRunning: Set<string> }>(routines).watchesRunning;
+}
+
+/** `RemoteApp.clearBottom`, `.cards` and `.files` are `private`. */
+export function remoteAppPrivates(app: RemoteApp): { clearBottom(): number; cards: { onResize(resize: () => void): void }; files: object } {
+  return foreign<{ clearBottom(): number; cards: { onResize(resize: () => void): void }; files: object }>(app);
 }

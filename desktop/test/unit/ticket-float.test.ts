@@ -25,7 +25,7 @@ import { repeatsOpening, stepMessages } from "../../src/renderer/ticket-report";
 import { FRAME_ESCAPE, REPORT_HEIGHT } from "../../src/renderer/TicketReport";
 import { drainMicrotasks } from "../helpers/wait-c";
 import { fake } from "../helpers/typed-fakes";
-import { webkitBridge } from "../helpers/private-access";
+import { botlingPage, webkitBridge } from "../helpers/private-access";
 
 const toShell = vi.hoisted(() => vi.fn((_message: unknown) => true));
 vi.mock("../../src/renderer/chat-frame/transport", async (original) => ({
@@ -66,7 +66,7 @@ let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => {
   await cleanup?.();
   cleanup = null;
-  Reflect.deleteProperty(window, "botling");
+  delete botlingPage().botling;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   document.body.replaceChildren();
