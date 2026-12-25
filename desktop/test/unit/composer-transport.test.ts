@@ -12,6 +12,7 @@ vi.mock('../../src/renderer/chat-frame/transport', () => ({
   get nativeChat() { return port.native; },
 }));
 import { ClipboardImageName, stagedName } from '../../src/contract/clipboard-image';
+import { UploadQueue } from '../../src/renderer/chat-frame/upload-queue';
 import { composerHost } from '../../../Web/src/composer-host';
 import { readOriginal } from '../../src/renderer/chat-frame/composer-transport';
 beforeEach(() => {
@@ -145,4 +146,14 @@ it('offers no Retry for a file too large to send: it names the limit and the + b
   expect(buttons.map(button => button.textContent)).toEqual(['Remove']);
   buttons[0]!.click();
   expect(status.textContent).toBe('');
+});
+
+it('never sends a too-large file again, even when retry() is called for it', async () => {
+  const upload = vi.fn(async () => { throw new Error('Not sent: too large to send.'); });
+  const queue = new UploadQueue(upload, () => {});
+  queue.add('A', new File([new Uint8Array([1])], 'big.bin'));
+  await vi.waitFor(() => expect(queue.items[0]!.state).toBe('failed'));
+  queue.retry(queue.items[0]!);
+  // retry() marks the item queued before it returns, so this is the whole observation.
+  expect(queue.items[0]).toMatchObject({ state: 'failed', error: 'Not sent: too large to send.' });
 });

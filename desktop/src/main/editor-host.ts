@@ -13,7 +13,14 @@ const hosts=new Map<WebContents,{loaded:boolean}>(),owners=new Set<WebContents>(
 export const hasNativeEditorHost=(owner:WebContents)=>owners.has(owner);
 /** The native chat view's own contents (the main chat, botling-chat://chat): one of the app's own pages, as the shell is. */
 export const isNativeEditorHost=(contents:WebContents)=>hosts.has(contents);
-type AttachmentHandler = (event:IpcMainInvokeEvent,value:unknown)=>Promise<boolean>;
+/** True once the file waits; false, or the app's own words for why it does not. */
+export type Attached = boolean | string;
+/** The core's refusal reaches main as `Not sent: … (<code>: <text>)`. Only that text is shown: an `internal`
+ * error or a system message (no code) may name paths. */
+export function attachAnswer(answer:{ok:true}|{ok:false;error:{message:string}}):Attached {
+ return answer.ok || (/\((?:bad_request|not_found|conflict|forbidden): (.+)\)$/s.exec(answer.error.message)?.[1] ?? false);
+}
+type AttachmentHandler = (event:IpcMainInvokeEvent,value:unknown)=>Promise<Attached>;
 const attachmentHandlers = new Map<WebContents, { drop: AttachmentHandler; clipboardImage: AttachmentHandler }>();
 let attachmentChannels = false;
 function listenForAttachments(): void {
@@ -33,7 +40,7 @@ const toMenuTemplate=(items:PageMenuEntry[]):MenuItemConstructorOptions[]=>items
  :{label:item.label,enabled:item.enabled,accelerator:item.accelerator,registerAccelerator:false,click:()=>item.run()});
 export interface NativeEditorOptions {
  /** A file dropped on the chat, by the path the editor's preload read from the dropped File; true once it waits in the input box. */
- onDroppedFile?:(botId:string,path:string,clipboard?:true)=>Promise<boolean>;
+ onDroppedFile?:(botId:string,path:string,clipboard?:true)=>Promise<Attached>;
  /** Local core's transient incoming folder, where clipboard bytes are staged before the path command. */
  clipboardIncoming?:string;
  /** The view's own background (the app's ground for the current look, app-theme.ts windowBackground): what shows before its page draws. */

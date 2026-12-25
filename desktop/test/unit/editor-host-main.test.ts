@@ -5,8 +5,10 @@ import {readFile,readdir,stat,writeFile} from 'node:fs/promises';
 import {MAX_CLIPBOARD_IMAGE_BYTES} from '../../src/contract/clipboard-image';
 import {expectSameBytes,tempDir} from '../helpers';
 import {Menu,clipboard,ipcMain,type MenuItem,type MenuItemConstructorOptions,type NativeImage} from 'electron';
-import {prepareNativeEditorHost,nativeEditorNavigation,editorBounds,reloadNativeEditor,nativeEditorLayer,isNativeEditorHost,syncNativeEditorBackgrounds} from '../../src/main/editor-host';
+import {attachAnswer,prepareNativeEditorHost,nativeEditorNavigation,editorBounds,reloadNativeEditor,nativeEditorLayer,isNativeEditorHost,syncNativeEditorBackgrounds} from '../../src/main/editor-host';
 import {EDITOR_CHANNEL,EDITOR_URL} from '../../src/editor-host-wire';
+import {wireError} from '../../src/main-v3/adapter-types';
+import {editorBridge} from '../../src/preload/editor-bridge';
 import {fake,foreign} from '../helpers/typed-fakes';
 import {markMockContentsDead} from '../helpers/typed-fakes-a';
 vi.mock('electron',async()=>{
@@ -751,4 +753,30 @@ it('never adds an attachment if staging cannot write to its incoming directory',
  expect(await handle({sender:contents,senderFrame:contents.mainFrame},packet)).toBe(false);
  expect(onDroppedFile).not.toHaveBeenCalled();
  expect(await readFile(incoming,'utf8')).toBe('original');
+});
+
+/** The window's staging handler over a fresh view, with the bot's editor as the sender. */
+async function staging(onDroppedFile:NonNullable<Parameters<typeof prepareNativeEditorHost>[4]>['onDroppedFile']){
+ const f=fixture(Promise.resolve(),{onDroppedFile,clipboardIncoming:join(tempDir('clipboard-answer'),'incoming')});
+ const stamp=await f.ready,contents=f.view.webContents;
+ const handle=foreign<(event:object,payload:unknown)=>Promise<unknown>>(vi.mocked(ipcMain.handle).mock.calls.find(call=>call[0]===EDITOR_CHANNEL.clipboardImage)![1]);
+ return{stamp,invoke:(payload:unknown)=>handle({sender:contents,senderFrame:contents.mainFrame},payload)};
+}
+it('stages one clipboard file at a time: a second one sent meanwhile is refused',async()=>{
+ const onDroppedFile=vi.fn(async()=>true),f=await staging(onDroppedFile);
+ const packet={stamp:f.stamp,botID:'MAIN',name:'pasted.png',bytes:new ArrayBuffer(10)};
+ expect(await Promise.all([f.invoke(packet),f.invoke(packet)])).toEqual([true,false]);
+ expect(onDroppedFile).toHaveBeenCalledTimes(1);
+});
+const refused=(detail:string)=>({ok:false as const,error:wireError({kind:'refused',reason:'invalid',detail} as Parameters<typeof wireError>[0])});
+it.each([
+ {answer:refused('bad_request: At most 50 attachments can wait in a chat.'),shown:'At most 50 attachments can wait in a chat.'},
+ {answer:refused("ENOSPC: no space left on device, write '/home/u/incoming/x'"),shown:'Could not attach the pasted file.'},
+ {answer:refused('internal: /home/u/incoming/x'),shown:'Could not attach the pasted file.'},
+])('a large file the core refuses says: $shown',async({answer,shown})=>{
+ const f=await staging(async()=>attachAnswer(answer));
+ const listeners=new Map<string,(event:unknown,value:unknown)=>void>();
+ const bridge=editorBridge({on:(channel,listener)=>listeners.set(channel,listener),send:()=>{},invoke:(_channel,payload)=>f.invoke(payload)},'editor');
+ listeners.get(EDITOR_CHANNEL.bound)!({},f.stamp);
+ await expect(bridge.attachClipboardImage('pasted.png',new ArrayBuffer(10),'MAIN')).rejects.toHaveProperty('message',shown);
 });

@@ -17,7 +17,7 @@ import { scrubEnvironment } from "./packaged";
 import {configureHiddenApp,hidden} from "./hidden-mode";
 import { permissionAllowed } from "./permissions";
 import { sealWithSafeStorage } from "./safe-seal";
-import {nativeEditorNavigation,hasNativeEditorHost,isNativeEditorHost,prepareNativeEditorHost,reloadNativeEditor,syncNativeEditorBackgrounds} from "./editor-host";
+import {attachAnswer,type Attached,nativeEditorNavigation,hasNativeEditorHost,isNativeEditorHost,prepareNativeEditorHost,reloadNativeEditor,syncNativeEditorBackgrounds} from "./editor-host";
 import { windowPicture } from "./window-shot";
 import {appMenuTemplate} from "./app-menu";
 import {bindingsFor} from "../contract/shortcuts";
@@ -459,10 +459,10 @@ const linkDrags: string[] = [];
 (globalThis as unknown as { __botlingLinkDrags: string[] }).__botlingLinkDrags = linkDrags;
 
 /** A dropped file, or a staged large paste (`clipboard`), waits in the input box like a picked one. A folder is refused. */
-async function droppedFile(botId: string, path: string, clipboard?: true): Promise<boolean> {
+async function droppedFile(botId: string, path: string, clipboard?: true): Promise<Attached> {
   try { if (!statSync(path).isFile()) return false; } catch { return false; }
   const answer = await core.request({ type: "files.add", botId, paths: [path], ...(clipboard ? { clipboard } : {}) });
-  return answer.ok;
+  return attachAnswer(answer);
 }
 
 // The local commands (MAIN_COMMANDS; src/main/commands/): reached only through the origin-checked `botling:post` handler.
