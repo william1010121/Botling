@@ -178,9 +178,9 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "botling-chat", privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 
-if (!shotMode && !app.requestSingleInstanceLock({ dataDir })) {
-  app.quit();
-}
+// A second launch quits, but this module still runs to its end: it must write no file the running app uses.
+const extraInstance = !shotMode && !app.requestSingleInstanceLock({ dataDir });
+if (extraInstance) app.quit();
 
 let mainWindow: BrowserWindow | null = null;
 const openingWindows = new WeakMap<BrowserWindow, Promise<boolean>>();
@@ -349,7 +349,7 @@ function coreEnvironment(): Record<string, string> {
   env.BOTLING_UPDATE_PENDING = "0";
   // Maintainer's component-shot and plugin-check commands (self-commands.ts).
   const dirs = shotWrapperDirs({ dataDir, home: process.env.HOME || homedir(), tmp: tmpdir(), uid: process.getuid?.() });
-  setWindowSelfCommands(env, { execPath: process.execPath, appArgs: app.isPackaged ? [] : [root], shotMode, dirs });
+  setWindowSelfCommands(env, { execPath: process.execPath, appArgs: app.isPackaged ? [] : [root], noFiles: shotMode || extraInstance, dirs });
   // The plugins shipped with the app (step M11), outside app.asar so bots can read them too.
   env.BOTLING_BUILTIN_PLUGINS ??= app.isPackaged ? join(process.resourcesPath, "builtin-plugins") : join(root, "out", "builtin-plugins");
   // The fake CLIs are development's (a packaged build ships neither and always runs the real ones).

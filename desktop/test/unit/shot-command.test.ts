@@ -144,11 +144,10 @@ describe("the packaged botlingd", () => {
     setPackagedSelfCommands(env, "/tmp/app/botling3", dirs, argv);
     const written = readFileSync(env.BOTLING_SHOT_COMMAND!, "utf8");
     const window: Record<string, string | undefined> = {};
-    setWindowSelfCommands(window, { execPath: "/tmp/app/botling3", appArgs: [], shotMode: false, dirs, argv });
+    setWindowSelfCommands(window, { execPath: "/tmp/app/botling3", appArgs: [], noFiles: false, dirs, argv });
     expect(window.BOTLING_SHOT_COMMAND).toBe(env.BOTLING_SHOT_COMMAND);
     expect(readFileSync(env.BOTLING_SHOT_COMMAND!, "utf8")).toBe(written);
     expect(written.includes("--no-sandbox")).toBe(flags.length > 0);
     expect(window.BOTLING_CHECK_COMMAND).toBe(env.BOTLING_CHECK_COMMAND);
   });
 });
-
