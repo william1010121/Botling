@@ -31,6 +31,11 @@ function sayWatched(record: WorkerLedgerRecord): { text: string; ended: boolean 
 /** A run that had ended already: the bot is told. A run cut now carries it in its interrupted report (`settleRun`). */
 function settleWatched(record: WorkerLedgerRecord, said: { text: string; ended: boolean } | null): void {
   if (!said) return;
+  // A run already cut at quit keeps it in its interrupted report, unless it holds a result nobody has had.
+  if (record.status === "interrupted" && !said.ended) {
+    record.report.text = `${record.report.text ?? ""}\n\n${said.text}`.slice(0, REPORT_LIMIT);
+    return;
+  }
   const old = record.report.text;
   record.engineData.outlivedWait = true;
   record.report = { state: "pending", text: (old ? `${said.text}\n\nIts last report:\n${old}` : said.text).slice(0, REPORT_LIMIT), status: record.report.status ?? "done", attempts: 0 };
