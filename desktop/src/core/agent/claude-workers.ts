@@ -121,7 +121,9 @@ export const workerLimit = (wanted = DEFAULT_CLAUDE_WORKER_LIMIT) =>
 
 
 /** What the Claude adapter needs of the bot (ClaudeWorkersOptions without the journal and the coordinator). */
-export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions, "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "keepAliveFor" | "settleMs" | "home" | "extraDirs" | "siteToolsFolder" | "browser" | "shotCommand" | "coordinatorName" | "tabTools" | "workerTools">;
+export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions,
+  "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "keepAliveFor"
+  | "settleMs" | "home" | "extraDirs" | "siteToolsFolder" | "browser" | "shotCommand" | "coordinatorName" | "tabTools" | "workerTools">;
 
 /**
  * The Claude engine adapter (shared-core spec 4.1, the Claude row of 4.2): one `claude` process per worker, its

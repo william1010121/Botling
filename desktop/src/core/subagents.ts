@@ -315,7 +315,9 @@ export class SubagentBook {
    * A subagent's run started (`job`: the job a new one is for, see `SubagentRecord.group`/`turnId`; an existing one
    * keeps the job it had).
    */
-  started(item: { id: string; description: string; type: string | null; prompt: string; background: boolean; agentID?: string; execution?: SubagentExecution; previousRunEnd?: PreviousRunEnd; group?: string }, now = toSwiftDate(), job?: { turnId: string; title: string; group?: string }): boolean {
+  started(item: { id: string; description: string; type: string | null; prompt: string; background: boolean; agentID?: string; execution?: SubagentExecution; previousRunEnd?: PreviousRunEnd;
+    group?: string },
+    now = toSwiftDate(), job?: { turnId: string; title: string; group?: string }): boolean {
     const existing = this.get(item.id) ?? (item.agentID ? this.resolve(item.agentID) : undefined);
     if (existing) {
       const previous = existing.execution;

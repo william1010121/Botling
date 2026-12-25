@@ -30,7 +30,8 @@ export function projectWorker(book: SubagentBook, chats: ChatRecord[], record: W
   const wasRunning = row?.status === "running";
   let rowChanged = status !== "running" && !!book.project(record.id, { status, endedAt: record.endedAt ? toSwiftDate(record.endedAt) : null, result: record.report.text });
   // Its wait (app_wait), keeping the last check the routine told the row.
-  const wait = row && record.wait ? { ...(row.wait?.routine === record.wait.routine ? row.wait : {}), routine: record.wait.routine, label: record.wait.label, until: toSwiftDate(record.wait.until) } : undefined;
+  const wait = row && record.wait ? { ...(row.wait?.routine === record.wait.routine ? row.wait : {}),
+    routine: record.wait.routine, label: record.wait.label, until: toSwiftDate(record.wait.until) } : undefined;
   if (row && (row.wait?.routine !== wait?.routine)) {
     if (wait) row.wait = wait;
     else delete row.wait;

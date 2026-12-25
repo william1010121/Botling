@@ -33,7 +33,8 @@ export class ClaudeStreamEvents {
       case "toolResult": this.chunks = "none"; return { type: "toolResult", id: item.id, output: item.output, failed: item.failed };
       case "permission":
         return { type: "permission", nativeId: item.requestId, tool: item.tool, summary: item.summary, input: item.input,
-          ...(item.safetyCheck ? { safetyCheck: item.safetyCheck } : {}), ...(item.fullPermission ? { fullPermission: true } : {}), // An "always" rule for app_wait would cover any command it is given later.
+          ...(item.safetyCheck ? { safetyCheck: item.safetyCheck } : {}), ...(item.fullPermission ? { fullPermission: true } : {}),
+          // An "always" rule for app_wait would cover any command it is given later.
           ...(item.noAlways || item.tool.endsWith("__app_wait") ? { noAlways: true } : {}) };
       case "permissionCancelled": return { type: "permissionCancelled", nativeId: item.requestId };
       case "permissionDenied": return { type: "permissionDenied", toolUseId: item.toolUseId, tool: item.tool, reason: item.reason, confirmed: item.confirmed };

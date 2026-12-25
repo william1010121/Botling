@@ -6,17 +6,15 @@ import { workerDefaultFor } from "../../contract/worker-default-model";
 import { alternateWorkerDefaults, workerPreset, type WorkerPresetSource } from "./worker-preset";
 import { existsSync } from "node:fs";
 import { join, basename } from "node:path";
-import { type SubagentRowView, type Event } from "../../contract";
+import { type SubagentRowView } from "../../contract";
 import { ClaudeHead } from "../agent/head";
 import { capabilitiesOf } from "../agent/capabilities";
 import { AgyAcpAdapter } from "../agent/agy-workers";
 import { AgyAcpHead } from "../agent/agy-acp-head";
 import { CodexHead, CodexThreads, type HeadItem } from "../agent/codex";
-import type { StreamItem } from "../agent/stream";
 import { isWorkerHost, isWorkerType, type WorkerHost, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
 import { ClaudeWorkerAdapter, type ClaudeWorkersOptions, ClaudeWorkers, DEFAULT_CLAUDE_WORKER_LIMIT, claudeWorkersFile } from "../agent/claude-workers";
-import { hostKind, type ApprovalAnswerer, type HostFacts, type StartupHost } from "../agent-registry";
-import type { BackgroundKind } from "../background-tasks";
+import { hostKind, type HostFacts, type StartupHost } from "../agent-registry";
 import type { Bot, Status } from "../bot";
 import { COMPONENT_USAGE_TOOL, LIST_MODELS_TOOL, WORKER_DEFAULT_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
 import { HTML_PREVIEW_TOOL } from "../../contract/html-render";
@@ -27,90 +25,32 @@ import { isBrowserTool } from "../../browser-bot";
 import { runBrowserTool } from "../browser-tools";
 import { CallInWorkBook, type CallInRelay, type TurnEnd } from "../call-in-work";
 import { UNLISTED_COMPONENTS, componentRoles, ownLine } from "../components/library";
-import type { ComponentsContext } from "../components/service";
 import { ENGINES, type Engine } from "../heads";
-import { connectionErrorLine, isConnectionError } from "../network-resume";
 import { isNoteTool, runNoteTool } from "../note-tools";
 import { ARCHIVE_SEARCH_TOOL, searchArchive } from "../app-tools/archive-search";
 import { APP_SETTINGS_TOOL, runAppSettings } from "../app-tools/app-settings";
 import { APP_RESTART_BOT_TOOL, runRestartBot } from "../app-tools/restart-bot";
 import { TICKET_TOOL } from "../../contract/tickets";
 import { archiveEntry } from "../briefing";
-import type { BotPrompts } from "../prompts";
 import { pluginWorkerState, startPluginWorker, type WorkerPort } from "../orchestration/plugin-workers";
-import type { BotStore } from "../store/bot-store";
 import { newId, toSwiftDate, type ChatRecord, type StepRecord } from "../store/records";
-import type { SubagentHistory } from "../store/subagent-store";
-import { toolCount, type SubagentBook, type SubagentRecord, jobOf } from "../subagents";
-import type { RequestEvent } from "../token-speed";
+import { type SubagentRecord, jobOf } from "../subagents";
 import { totalTokens } from "../usage";
-import { resumableRun, resumeRefusal, Satellites, WorkerCore, WorkerLedger, workerNoteLine, workerNoteTail, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
+import {
+  resumableRun, resumeRefusal, Satellites, WorkerCore, WorkerLedger, workerNoteLine, workerNoteTail, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote,
+} from "../worker-core";
 import { ledgerAtStart, projectWorker } from "../worker-projection";
 import { deliverWorkerReport } from "./worker-report";
 import { BotContext } from "./context";
-import { NO_LONGER_NEEDED, type AgentHead, type BotOptions, type SessionStart, type Turn } from "./types";
-import { subagentView } from "./view-functions";
+import { BotWorkerWaits } from "./worker-waits";
+import { NO_LONGER_NEEDED, type AgentHead, type Turn } from "./types";
 import { ticketsOf } from "./tickets";
-export class BotWorkers {
+export class BotWorkers extends BotWorkerWaits {
   private readonly routedTools: RoutedWorkerTools;
-  constructor(private readonly host: Bot, private readonly ctx: BotContext = new BotContext(host)) {
+  constructor(protected readonly host: Bot, protected readonly ctx: BotContext = new BotContext(host)) {
+    super();
     this.routedTools = new RoutedWorkerTools(host);
   }
-
-  private get options(): BotOptions { return this.ctx.options; }
-  private get store(): BotStore { return this.ctx.store; }
-  private get engine(): Engine { return this.ctx.engine; }
-  private get subagents(): SubagentBook { return this.ctx.subagents; }
-  private get owner(): Bot { return this.ctx.owner; }
-  private get members(): Bot[] { return this.ctx.members; }
-  private get id() { return this.ctx.id; }
-  private get profile() { return this.ctx.profile; }
-  private log(line: string) { this.ctx.log(line); }
-  private emit(event: Event) { this.host.emit(event); }
-
-  private get records() { return this.host.records; }
-  private get headsSettings() { return this.host.headsSettings; }
-  private get problem() { return this.host.problem; }
-  private get head() { return this.host.head; }
-  private get outage() { return this.host.outage; }
-  private get tidying() { return this.host.tidying; }
-  private get turn() { return this.host.turn; }
-  private get queue() { return this.host.queue; }
-  private get approvals() { return this.host.approvals; }
-  private get session() { return this.host.session; }
-  private get shuttingDown() { return this.host.shuttingDown; }
-  private get turns() { return this.host.turns; }
-  private get swapHold() { return this.host.swapHold; }
-  private get speaker() { return this.host.views.speaker; }
-  private get commandFolder() { return this.host.commandFolder; }
-  private get context(): ComponentsContext | null { return this.host.cards.context; }
-  private get inHeadSubagents() { return this.host.tasks.inHeadSubagents; }
-  /** The words name what the restart waits for: the chips of workers in a process of their own are not it. */
-  private get backgroundWorkRunning() { return this.host.tasks.headBackgroundWorkRunning; }
-  private persist(soon = false) { this.host.persist(soon); }
-  private messageView(record: ChatRecord) { return this.host.messageView(record); }
-  private changed(record: ChatRecord) { this.host.changed(record); }
-  private updated() { this.host.updated(); }
-  private rowsChanged(force = false) { this.host.subagentRowBook.rowsChanged(force); }
-  private saveSubagents(progress = false, changed?: SubagentRecord) { this.host.saveSubagents(progress, changed); }
-  private subagentHistory(subagent: SubagentRecord): SubagentHistory { return this.host.views.subagentHistory(subagent); }
-  private routeWorkerApproval(head: ApprovalAnswerer, item: Extract<StreamItem, { kind: "permission" }>) { return this.host.routeWorkerApproval(head, item); }
-  private prompts(): BotPrompts { return this.host.prompts(); }
-  private sessionStart(resume: boolean, prompts: BotPrompts): SessionStart { return this.host.headRun.sessionStart(resume, prompts); }
-  private emitSteps(turn: Turn) { this.host.emitSteps(turn); }
-  private recordOutage(arg: Parameters<Bot["progress"]["recordOutage"]>[0]) { this.host.progress.recordOutage(arg); }
-  private addBackgroundTask(id: string, kind: BackgroundKind, title: string) { this.host.addBackgroundTask(id, kind, title); }
-  private endSubagentTasks(ownerId: string) { this.host.tasks.endSubagentTasks(ownerId); }
-  private endBackground(id: string, status: string, summary: string | null) { this.host.endBackground(id, status, summary); }
-  private checkSettingsHold() { this.host.checkSettingsHold(); }
-  private noteProgressOf(item: HeadItem) { this.host.progress.noteProgressOf(item); }
-  private noteRequest(event: RequestEvent) { this.host.views.noteRequest(event); }
-  private scheduleIdle() { this.host.headRun.scheduleIdle(); }
-  private ownComponents() { return this.host.cards.ownComponents(); }
-  private ask(head: AgentHead, item: Extract<StreamItem, { kind: "permission" }>, turn: Turn | null) { this.host.ask(head, item, turn); }
-  private noteToolCall(item: Extract<StreamItem, { kind: "toolUse" }>) { this.host.questions.noteToolCall(item); }
-  private showDenial(denial: Extract<StreamItem, { kind: "permissionDenied" }>) { this.host.questions.showDenial(denial); }
-  private settle(id: string, answer: string, deny: boolean) { this.host.settle(id, answer, deny); }
 
   // ---- Moved from `Bot` ----
   /**
@@ -348,7 +288,8 @@ export class BotWorkers {
         env: { ...base.env, ...worker.env }, workerNotify: worker.workerNotify, workerWait: worker.workerWait, browser: worker.browser, extraTools: worker.extraTools,
       }, { ...handlers,
         onItem: item => {
-          if (item.kind === "inserted" || item.kind === "init" || item.kind === "delta" || item.kind === "result" || item.kind === "permission" || item.kind === "permissionCancelled" || item.kind === "usage" || item.kind === "textBlock" || item.kind === "toolUse" || item.kind === "toolResult") handlers.onItem(item);
+          if (item.kind === "inserted" || item.kind === "init" || item.kind === "delta" || item.kind === "result" || item.kind === "permission"
+            || item.kind === "permissionCancelled" || item.kind === "usage" || item.kind === "textBlock" || item.kind === "toolUse" || item.kind === "toolResult") handlers.onItem(item);
         } });
       return {
         start() { head.start(); if (!head.pid) throw new Error("Codex worker did not start."); worker.processStarted?.(head.pid); },
@@ -720,81 +661,6 @@ export class BotWorkers {
     return record ? resumableRun({ ...record, state: workerState(record) }) : null;
   }
 
-  // ---- Worker waits (app_wait): what the bot's wait routines ask of its workers ----
-
-  private waitHolder(engine: Engine, id: string) {
-    return this.members.find((bot) => bot.engine === engine && bot.subagents.get(id)) ?? this.members.find((bot) => bot.subagents.get(id));
-  }
-
-  /** Where the worker a wait routine is for stands: still in the run that asked, waiting, moved on, or unknown. */
-  waitingWorker(engine: Engine, id: string, routine: string): "running" | "waiting" | "dropped" | "gone" {
-    const record = this.waitHolder(engine, id)?.workers.workerViews.get(id);
-    if (!record) return "gone";
-    if (record.wait?.routine !== routine) return record.status === "running" ? "running" : "dropped";
-    // A report on its way to the coordinator goes first: a wake now would start a run that drops it.
-    return record.status === "running" || record.cleanup === "pending" || record.report.state === "pending" || record.report.state === "dispatching" ? "running" : "waiting";
-  }
-
-  /** Every member's workers that wait. */
-  waitingWorkers(): { engine: Engine; id: string; routine: string }[] {
-    return this.members.flatMap((bot) => [...bot.workers.workerViews.values()]
-      .filter((record) => record.wait && record.status !== "running")
-      .map((record) => ({ engine: bot.engine, id: record.id, routine: record.wait!.routine })));
-  }
-
-  /** What a fresh worker is told of the one that waited. */
-  waitingTask(engine: Engine, id: string): { name: string; group?: string; instructions: string } | null {
-    const record = this.waitHolder(engine, id)?.workers.workerViews.get(id);
-    return record ? { name: record.name, ...(record.group ? { group: record.group } : {}), instructions: record.instructions } : null;
-  }
-
-  /** Resumes it in its own session ("cold": its cache window has passed; "gone": it cannot be; "dropped": it moved on). */
-  async wakeWorker(engine: Engine, id: string, routine: string, words: string): Promise<"sent" | "busy" | "cold" | "gone" | "dropped"> {
-    const state = this.waitingWorker(engine, id, routine);
-    if (state !== "waiting") return state === "running" ? "busy" : state;
-    try {
-      const sent = await this.commandWorker(id, { kind: "message", text: words });
-      if (sent.ok) return "sent";
-      if ("cold" in sent && sent.cold) return "cold";
-      this.log(`worker ${id}: not woken after its wait: ${sent.reason}`);
-      return "busy" in sent && sent.busy ? "busy" : "gone";
-    } catch (error) {
-      this.log(`worker ${id}: not woken after its wait: ${(error as Error).message}`);
-      return "gone";
-    }
-  }
-
-  /** Ends its wait with no resume, its report going to its owner with `note` in front. False: no core holds that wait. */
-  async endWorkerWait(engine: Engine, id: string, note: string, routine?: string): Promise<boolean> {
-    const holder = this.waitHolder(engine, id);
-    const record = holder?.workers.workerViews.get(id);
-    if (!holder || !record?.wait || (routine && record.wait.routine !== routine)) return false;
-    try {
-      const host = holder.workers.reachWorkerHost(id);
-      return host ? await host.stopWorker(id, note) : false;
-    } catch (error) {
-      this.log(`worker ${id}: its wait could not be ended: ${(error as Error).message}`);
-      return false;
-    }
-  }
-
-  /** Its wait was checked: the row says when. */
-  workerWaitChecked(engine: Engine, id: string, routine: string, at: number, broken: boolean): void {
-    const holder = this.waitHolder(engine, id);
-    const row = holder?.subagents.get(id);
-    if (!holder || row?.wait?.routine !== routine) return;
-    row.wait = { ...row.wait, lastCheck: toSwiftDate(at), broken };
-    holder.workers.subagentChanged(row, false, false);
-  }
-
-  /** The host of one of this member's workers, its Codex or Antigravity head woken for it when it sleeps. */
-  reachWorkerHost(id: string): WorkerHost | null {
-    const host = this.workerHostFor(id, true);
-    if (host || capabilitiesOf(this.engine).workersRunIn !== "head" || !isWorkerType(this.subagents.get(id)?.type)) return host;
-    this.host.ensureHead();
-    return this.workerHostFor(id);
-  }
-
   /** A worker another bot owns ended a run: its report goes to the registry, which hands it to the owner. */
   workerReported(item: Extract<HeadItem, { kind: "workerReport" }>) {
     const port = this.options.agents;
@@ -807,154 +673,6 @@ export class BotWorkers {
     const port = this.options.agents;
     if (port?.note) { port.note(this.hostFacts(), { nativeId: item.id, run: item.run, kind: item.noteKind, name: item.name, message: item.message, files: item.files, ...(item.stillRunning ? { stillRunning: true as const } : {}) }); return; }
     this.log(`worker ${item.id} sent a note for an owner, but there is no registry: it was dropped`);
-  }
-
-  /** Subagent bookkeeping (subagents.json). True when the item was the subagent's own (not the turn's). */
-  onSubagentItem(item: HeadItem): boolean {
-    switch (item.kind) {
-      case "toolUse":
-        if (this.subagents.toolUse(item)) this.host.subagentChanged(this.subagents.get(item.parent ?? item.id));
-        return item.parent !== null;
-      case "toolResult": {
-        const wasRunning = this.subagents.get(item.id)?.status === "running";
-        if (this.subagents.toolResult(item)) {
-          // A nested Agent result changes both the parent's tool step and the child's record.
-          this.host.subagentRowBook.markDirty(item.id);
-          this.host.subagentChanged(this.subagents.get(item.parent ?? item.id));
-        }
-        if (wasRunning && this.subagents.get(item.id)?.status !== "running") this.host.subagentEnded(item.id);
-        // The call that started it (not a SendMessage call's result) came back with claude's connection error.
-        if (this.subagents.get(item.id)?.id === item.id) this.noteSubagentEnd(item.id, item.output);
-        return item.parent !== null;
-      }
-      case "subagentRuntime":
-        if (this.subagents.runtime(item.id, item.runtime, item.model)) this.host.subagentChanged(this.subagents.get(item.id), true);
-        return true;
-      case "subagentWaitingOn":
-        if (this.subagents.waitingOn(item.id, item.on)) this.host.subagentChanged(this.subagents.get(item.id), true);
-        return true;
-      case "subagentOutput":
-        if (this.subagents.output(item.id, item.counter, item.tokens)) this.host.subagentChanged(this.subagents.get(item.id), true);
-        return true;
-      case "subagentExecution":
-        if (this.subagents.execution(item.id, item.execution)) this.host.subagentChanged(this.subagents.get(item.id));
-        return true;
-      case "subagentText":
-        if (this.subagents.text(item.parent, item.text)) this.host.subagentChanged(this.subagents.get(item.parent), true);
-        return true;
-      case "subagentUser":
-        if (this.subagents.said(item.parent, item.text, item.from)) this.host.subagentChanged(this.subagents.get(item.parent), true);
-        return true;
-      case "subagentStarted":
-        // Initial ownership comes from the Agent call, never from whichever turn is now visible.
-        if (this.subagents.started(item, undefined, isWorkerType(item.type) ? this.jobOfTurn() : undefined)) this.host.subagentChanged(this.subagents.get(item.id));
-        if (item.background) this.addBackgroundTask(this.subagents.get(item.id)?.id ?? item.id, "agent", item.description);
-        // A worker started for a bot's @: its news goes back to that bot (`callInWork`).
-        if (isWorkerType(item.type)) this.linkCallInWork(item.id, item.execution?.run, item.interruptedRun);
-        // A worker for handed-over work: its report carries the hand-back.
-        if (capabilitiesOf(this.engine).workersRunIn === "head" && this.turn?.conducted && this.turn.handoffId && (item.type === "codex-worker" || item.type === "agy-worker" || item.type === "ccb-core:component-editor")) {
-          this.managedTaskHandoffs.set(item.id, this.turn.handoffId);
-        }
-        return true;
-      case "subagentEnded": {
-        const known = this.subagents.get(item.id)?.id ?? this.subagents.list.find(child=>child.agentID===item.id)?.id;
-        // A worker's chip is its ledger's (`projectWorker`); other background work ends here.
-        if (!isWorkerType((known ? this.subagents.get(known) : undefined)?.type)) this.endBackground(known ?? item.id, item.status, item.summary);
-        const ended = this.subagents.ended(item);
-        // A notification says more than the error, so a failed one counts if any line is it.
-        if (known && (item.status.toLowerCase() === "failed" || item.status.toLowerCase() === "error" || this.cutOffByNetwork.has(known) || isConnectionError(item.summary ?? ""))) {
-          this.noteSubagentEnd(known, connectionErrorLine(item.summary ?? ""));
-        }
-        if (ended) {
-          this.host.subagentEnded(ended.id);
-          this.host.subagentChanged(ended);
-        }
-        return true;
-      }
-      case "subagentWaiting":
-        return true;
-      default:
-        return false;
-    }
-  }
-
-  /** Earlier runs of a resumed subagent are immutable once a run ends; cache them per (record, runs count). */
-  private readonly earlierRunsCache = new WeakMap<SubagentRecord, { count: number; runs: SubagentHistory["runs"] }>();
-  /** Last step-visible state emitted for a top-level subagent (`turn.steps` / `message.updated`), keyed by subagent id. */
-  private readonly stepViewStamp = new Map<string, string>();
-
-  private earlierRuns(subagent: SubagentRecord): SubagentHistory["runs"] {
-    const count = subagent.runs ?? 0;
-    if (!count) return [];
-    const cached = this.earlierRunsCache.get(subagent);
-    if (cached && cached.count === count) return cached.runs;
-    try {
-      const runs = this.store.readSubagentSteps(subagent.id).runs;
-      this.earlierRunsCache.set(subagent, { count, runs });
-      return runs;
-    } catch (error) {
-      this.log(`subagent ${subagent.id} steps cannot be read: ${String(error)}`);
-      return [];
-    }
-  }
-
-  /** It changed: saved, its view sent, and the step that sent it (status, count) drawn again. */
-  subagentChanged(subagent: SubagentRecord | undefined, progress = false, redrawLine = true) {
-    if (!subagent) return;
-    this.saveSubagents(progress && subagent.status === "running", subagent);
-    if (!subagent.parentID) this.options.agents?.observed(this.hostFacts(), subagent, this.workerViews.get(subagent.id));
-    this.rowsChanged();
-    // The current run's tail is in memory; earlier runs (immutable once ended) are cached per run count.
-    const live = subagent.runs ? { runs: this.earlierRuns(subagent), steps: subagent.steps } : undefined;
-    this.emit({ type: "subagent.updated", botId: this.id, subagent: subagentView(subagent, this.speaker, this.subagents, this.engine, live, this.resumeRunOf(subagent.id)) });
-    const top = subagent.parentID ? this.subagents.get(subagent.parentID) ?? subagent : subagent;
-    const turnStep = this.turn?.steps.findLast((step) => step.id === top.id);
-    let record: ChatRecord | undefined;
-    let recStep: StepRecord | undefined;
-    if (redrawLine) {
-      for (let i = this.records.length - 1, seen = 0; i >= 0 && seen < 80; i--, seen++) {
-        const candidate = this.records[i]!;
-        if (candidate === this.turn?.record) continue;
-        const found = candidate.steps?.findLast((step) => step.id === top.id);
-        if (found) { record = candidate; recStep = found; break; }
-      }
-    }
-    if (!turnStep && !recStep) return;
-    // Skip emitting `turn.steps` / `message.updated` when nothing the step chip shows changed (so EventTap coalescing holds, CS-19).
-    const sat = this.subagents.satelliteOf?.(top.id);
-    const stamp = `${turnStep ? `t:${this.turn!.id}:${turnStep.done ? 1 : 0}:${turnStep.failed ? 1 : 0}` : ""}|${recStep ? `m:${record!.id}:${recStep.done ? 1 : 0}:${recStep.failed ? 1 : 0}` : ""}|${top.description}|${top.status}|${toolCount(top)}|${top.wait ? 1 : 0}|${sat ? `${sat.place}:${sat.state}` : ""}`;
-    if (this.stepViewStamp.get(top.id) === stamp) return;
-    if (this.stepViewStamp.size > 500) this.stepViewStamp.clear();
-    this.stepViewStamp.set(top.id, stamp);
-    if (turnStep && this.turn) this.emitSteps(this.turn);
-    if (record) this.emit({ type: "message.updated", botId: this.id, message: this.messageView(record) });
-  }
-
-  /** A subagent ended: the step that sent it is done, and a silent turn will have to say what came of it. */
-  subagentEnded(id: string) {
-    const subagent = this.subagents.get(id);
-    if (!subagent) return;
-    if (!subagent.parentID) this.options.agents?.ended(this.hostFacts(), subagent, this.workerViews.get(subagent.id));
-    // One another bot owns: its news is that bot's (its report is routed there), so no turn of this head reports it.
-    const moved = !subagent.parentID && (this.options.agents?.movedOut(this.engine).has(subagent.id) ?? false);
-    this.endSubagentTasks(subagent.id);
-    const mark = (steps: StepRecord[] | undefined) => {
-      const step = steps?.findLast((candidate) => candidate.id === id);
-      if (!step) return false;
-      step.done = true;
-      step.failed = subagent.status === "failed";
-      return true;
-    };
-    if (!mark(this.turn?.steps)) {
-      for (let i = this.records.length - 1; i >= Math.max(0, this.records.length - 80); i--) {
-        if (mark(this.records[i]!.steps)) { this.persist(true); break; }
-      }
-    }
-    if (moved) { /* routed to its owner */ }
-    else if (this.turn && this.turn.origin !== "tidy") this.turn.ended.push(id);
-    else this.turns.subagentEnded(id);
-    if (!this.turn && !this.queue.length && !this.tidying) this.scheduleIdle();
-    this.checkSettingsHold();
   }
 
   /** Whether this turn hands its work back now (`takeHandback`): not while a worker it started for the hand-off owns it. */
@@ -971,14 +689,6 @@ export class BotWorkers {
   forgetReturnRoutes(handoffId?: string) {
     for (const [task, id] of [...this.managedTaskHandoffs]) if (!handoffId || id === handoffId) this.managedTaskHandoffs.delete(task);
     if (handoffId) this.managedHandbacks.delete(handoffId); else this.managedHandbacks.clear();
-  }
-
-  /** A subagent's call returned or it ended with claude's connection error: then it waits for the network like the bot. */
-  noteSubagentEnd(id: string, text: string) {
-    const subagent = this.subagents.get(id);
-    if (!subagent || subagent.status === "running" || !(this.cutOffByNetwork.has(id) || isConnectionError(text))) return;
-    this.cutOffByNetwork.delete(id);
-    this.recordOutage({ subagents: [id] });
   }
 
   /** Words for the work that holds a model/effort restart back (the queue card). */

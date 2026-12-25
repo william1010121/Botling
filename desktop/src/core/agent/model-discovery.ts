@@ -27,7 +27,8 @@ export function normalizeModels(engine: ModelEngine, values: unknown, defaultId?
     const id = engine === 'claude' ? m.value : engine === 'agy' ? m.modelId : (m.model ?? m.id);
     if (!validId(id) || seen.has(id)) return [];
     seen.add(id);
-    const effort = engine === 'claude' ? m.supportedEffortLevels : engine === 'codex' ? (Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts.map((e: any) => e?.reasoningEffort) : null) : null;
+    const effort = engine === 'claude' ? m.supportedEffortLevels
+      : engine === 'codex' ? (Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts.map((e: any) => e?.reasoningEffort) : null) : null;
     return [{ id, name: String(m.displayName ?? m.name ?? id).slice(0, 200), isDefault: m.isDefault === true || id === defaultId || (engine === 'claude' && id === 'default'), efforts: Array.isArray(effort) ? effort.filter((e: unknown): e is string => typeof e === 'string').slice(0, 10) : null }];
   }).slice(0, 200);
 }

@@ -9,9 +9,10 @@ import { workerModelOrHead } from "../../contract/worker-default-model";
 import { CodexRequestTracker } from "../token-speed";
 import { type ClaudeRestartOutcome } from '../claude-restart';
 import { RESTART_NOTE } from '../restart-continuation';
+import { CodexSessionMonitors } from "./codex-session-monitors";
 import { monitorHandback } from "./monitor-policy";
 import { isolatedGitOwnership, type IsolatedGitOwnership } from "./isolated-git";
-import { type WorkerDependency, codexEffort, type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, MAX_HANDOFF, isolatedGitOwners, shell, handbackFallback, firstLine, message, key, json, ADOPTED_RUN, syncResult } from "./codex-types";
+import { type WorkerDependency, codexEffort, type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, MAX_HANDOFF, isolatedGitOwners, handbackFallback, firstLine, key, json, ADOPTED_RUN, syncResult } from "./codex-types";
 import { RESOLVED_WORKER_DEFAULTS, type CodexThreadAdapter, codexToolCompleted } from "./codex-thread";
 import { reply } from "./codex-head";
 import { randomUUID } from "node:crypto";
@@ -24,8 +25,7 @@ import { isBotTool, LIST_MODELS_TOOL, WORKER_DEFAULT_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import { workspaceRead, textPage } from "../app-tools/read";
 import { appRoutinesCall } from "../routines";
-import { bounded, isActive as monitorActive, MONITOR_OUTPUT_LIMIT, monitorPayload, monitorSummary, type CommandMonitor } from "./monitors";
-import { toSwiftDate } from "../store/records";
+import { monitorPayload, type CommandMonitor } from "./monitors";
 import { minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
 import { activeReportRefs, activeReportState, codexReportPayload, type CodexReport } from "./codex-report";
 import { isReportWriter, STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type ReportRef, type WorkerReport } from "../worker-core";
@@ -60,7 +60,7 @@ export interface CodexTurnsHost {
   closeApprovals(matches: (approval: Approval) => boolean, deny?: boolean): CodexOutput[];
 }
 
-export class CodexSessionTurns {
+export class CodexSessionTurns extends CodexSessionMonitors {
   private nextId = 1;
   private tokensAtTurnStart: TokenUsage = noTokens();
   private startingTools = new Map<string, string>();
@@ -72,7 +72,7 @@ export class CodexSessionTurns {
   nextTask: string | null = null;
   private readWorkspace?: ReturnType<typeof workspaceRead>;
 
-  constructor(private readonly host: CodexTurnsHost) {}
+  constructor(protected readonly host: CodexTurnsHost) { super(); }
 
   prepareWorkspaceRead() {
     if (this.managed && !this.config.workerNotify) this.readWorkspace = workspaceRead(this.config.cwd);
@@ -80,27 +80,24 @@ export class CodexSessionTurns {
 
   // ------------------------------------------------------------------------------------------
   // The bridge: what this half borrows from CodexSession, one forwarder per name (the whole interface between the halves)
-  private get config() { return this.host.config; }
   private get core() { return this.host.core; }
   private get threads() { return this.host.threads; }
   private get editor() { return this.host.editor; }
   private get calls() { return this.host.calls; }
   private get completedTurns() { return this.host.completedTurns; }
   private get restartPending() { return this.host.restartPending; }
-  private get monitors() { return this.host.monitors; }
   private get changedFiles() { return this.host.changedFiles; }
   private get inbox() { return this.host.inbox; }
   private get out() { return this.host.out; }
   private get tokensTotal() { return this.host.tokensTotal; }
   private get finishing() { return this.host.finishing; }
   private get hasManagedWork() { return this.host.hasManagedWork; }
-  private get monitorRecords() { return this.host.monitorRecords; }
   private get managed() { return this.host.managed; }
-  private get threadId() { return this.host.threadId; }
+  protected get threadId() { return this.host.threadId; }
   private set threadId(value: string | null) { this.host.threadId = value; }
-  private get turn() { return this.host.turn; }
+  protected get turn() { return this.host.turn; }
   private set turn(value: Turn | null) { this.host.turn = value; }
-  private get stopped() { return this.host.stopped; }
+  protected get stopped() { return this.host.stopped; }
   private set stopped(value: boolean) { this.host.stopped = value; }
   private get restartCoordinatorPending() { return this.host.restartCoordinatorPending; }
   private set restartCoordinatorPending(value: boolean) { this.host.restartCoordinatorPending = value; }
@@ -319,102 +316,7 @@ export class CodexSessionTurns {
     return this.item({ kind: "result", ok, text: ok ? text : "", error: ok ? "" : text, subtype: ok ? "success" : "error", how });
   }
 
-  // Command monitors and routines
-  private monitorTool(tool: string, args: any): { payload: unknown; success: boolean; out: CodexOutput[] } {
-    const command = typeof args.command === "string" ? args.command : null;
-    if (tool === "app_monitor_start" && command !== null && command.trim() && Buffer.byteLength(command) <= 16_384 && !command.includes("\0")) {
-      // Keep every unacknowledged report; prune only settled history.
-      if (this.monitors.size >= 128) {
-        const oldest = [...this.monitors.values()].filter((m) => !monitorActive(m) && (m.wake === "delivered" || m.wake === "suppressed")).sort((a, b) => a.createdAt - b.createdAt)[0];
-        if (oldest) this.monitors.delete(oldest.id);
-      }
-      if (this.monitors.size >= 128 || [...this.monitors.values()].filter(monitorActive).length >= 16) {
-        return { payload: { error: "Monitor limit reached; cancel active monitors or resolve pending results." }, success: false, out: [] };
-      }
-      const id = randomUUID().toLowerCase();
-      const record: CommandMonitor = { id, owner: (this.config.ownerSession ?? "").toUpperCase(), ownerRole: "coordinator", threadId: this.threadId ?? undefined, turnId: this.turn?.id ?? undefined, command, cwd: this.config.cwd, state: "awaitingApproval", stdout: "", stderr: "", detail: "", wake: "none", createdAt: toSwiftDate() };
-      this.monitors.set(id, record);
-      return {
-        payload: monitorPayload(record), success: true, out: [
-          this.item({ kind: "toolUse", id, tool: "Monitor", title: `Monitor ${firstLine(command)}`, detail: command, parent: null, input: { command } }),
-          this.item({ kind: "permission", requestId: `monitor:${id}`, tool: "Monitored command", summary: `${command}\n\nWorking directory: ${record.cwd}\nWorkspace sandbox; network disabled. Completion wakes this Codex bot once.`, input: {} }),
-          ...this.pendingChanged(),
-        ],
-      };
-    }
-    const monitorId = typeof args.monitor_id === "string" ? args.monitor_id : null;
-    if (tool === "app_monitor_status") {
-      if (monitorId !== null) {
-        const record = this.monitors.get(monitorId);
-        return record ? { payload: monitorPayload(record), success: true, out: [] } : { payload: { error: "Unknown monitor_id for this owner." }, success: false, out: [] };
-      }
-      return { payload: { monitors: this.monitorRecords.map(monitorSummary) }, success: true, out: [] };
-    }
-    if (tool === "app_monitor_cancel" && monitorId !== null && this.monitors.has(monitorId)) {
-      const out = this.cancelMonitors(new Set([monitorId]));
-      return { payload: monitorPayload(this.monitors.get(monitorId)!), success: true, out };
-    }
-    return { payload: { error: "Invalid monitor arguments. Use command (nonempty, at most 16384 bytes), or an owned monitor_id." }, success: false, out: [] };
-  }
-
-  approveMonitor(id: string, allow: boolean): CodexOutput[] {
-    const record = this.monitors.get(id);
-    if (this.stopped || !record || record.state !== "awaitingApproval") return [];
-    if (!allow) return this.cancelMonitors(new Set([id]));
-    record.state = "running";
-    // Standalone command/exec does not inherit the thread's sandbox: it is said explicitly, so the
-    // user's own full-access or network settings never take over.
-    return [
-      this.request("command/exec", {
-        command: shell(record.command), cwd: record.cwd, processId: id, disableTimeout: true, outputBytesCap: MONITOR_OUTPUT_LIMIT,
-        sandboxPolicy: { type: "workspaceWrite", writableRoots: [...new Set([this.config.cwd, ...(this.config.writableRoots ?? [])])].sort(), networkAccess: false },
-      }, { kind: "monitorCommand", id }),
-      ...this.pendingChanged(),
-    ];
-  }
-
-  completeMonitor(id: string, result: any, error: any): CodexOutput[] {
-    const record = this.monitors.get(id);
-    if (!record || (record.state !== "running" && record.state !== "cancelling") || this.stopped) return [];
-    const exit = typeof result?.exitCode === "number" ? result.exitCode : null;
-    if (exit === null) delete record.exitCode; else record.exitCode = exit;
-    record.stdout = bounded(typeof result?.stdout === "string" ? result.stdout : "");
-    record.stderr = bounded(typeof result?.stderr === "string" ? result.stderr : "");
-    const cancelled = record.state === "cancelling";
-    record.state = cancelled ? "cancelled" : !error && exit === 0 ? "succeeded" : "failed";
-    record.detail = error ? bounded(message(error)) : exit === null ? "No exit status was returned." : "";
-    record.endedAt = toSwiftDate();
-    record.wake = cancelled ? "suppressed" : "pending";
-    const out: CodexOutput[] = [this.item({ kind: "monitorEnded", id, output: json(monitorPayload(record)), failed: record.state !== "succeeded" })];
-    if (!this.turn) out.push(...this.next());
-    out.push(...this.pendingChanged());
-    return out;
-  }
-
-  /** Cancels monitors (all, or `ids`) and suppresses their wake; a running one is asked to end (`command/exec/terminate`). */
-  cancelMonitors(ids?: Set<string>): CodexOutput[] {
-    const out: CodexOutput[] = [];
-    for (const record of this.monitorRecords) {
-      if (ids && !ids.has(record.id)) continue;
-      const monitor = this.monitors.get(record.id)!;
-      // Naming a monitor also clears a callback whose outcome is uncertain; nothing is run or sent again.
-      if (!monitorActive(monitor) && monitor.wake !== "pending" && !(ids && monitor.wake === "uncertain")) continue;
-      monitor.wake = "suppressed";
-      if (!monitorActive(monitor) || monitor.state === "cancelling") continue;
-      const running = monitor.state === "running";
-      monitor.state = running ? "cancelling" : "cancelled";
-      if (running) delete monitor.endedAt; else monitor.endedAt = toSwiftDate();
-      monitor.detail = "Cancellation requested; completion wake suppressed. Side effects may have occurred. Termination is unconfirmed until a terminal result arrives.";
-      if (running) {
-        out.push(this.request("command/exec/terminate", { processId: monitor.id }, { kind: "other" }));
-      } else {
-        out.push(this.item({ kind: "permissionCancelled", requestId: `monitor:${monitor.id}` }));
-        out.push(this.item({ kind: "monitorEnded", id: monitor.id, output: "Monitor cancelled before execution; wake suppressed.", failed: true }));
-      }
-    }
-    return [...out, ...this.pendingChanged()];
-  }
-
+  // Routines
   /** `app_routines`: this bot's schedules, through the same store as the app's clock. */
   private routinesTool(args: Record<string, unknown>): { payload: unknown; success: boolean } {
     return appRoutinesCall(this.config.routinesFile, args, "codex");
