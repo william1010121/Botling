@@ -81,10 +81,17 @@ describe("the per-turn runner (Phase 0)", () => {
       onDelta: (piece) => { text += piece; },
       onFinish: (result) => { outcome = result; },
     });
-    turn.start("per turn");
-    await until(() => outcome);
-    expect(outcome).toEqual({ status: "done", text: "You said: per turn" });
-    expect(text).toBe("You said: per turn");
+    try {
+      turn.start("per turn");
+      await until(() => outcome);
+      expect(outcome).toEqual({ status: "done", text: "You said: per turn" });
+      expect(text).toBe("You said: per turn");
+    } finally {
+      // The result line can arrive before the CLI exits, and the runner then ends its tree without awaiting it
+      // (which lazy-loads Effect). stop() shares that terminate, so nothing is still loading after the test.
+      await turn.stop();
+      await turn.exited;
+    }
   });
 });
 
