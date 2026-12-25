@@ -10,6 +10,7 @@ import type { SubagentRuntime, SubagentExecution, PreviousRunEnd } from "../suba
 import { scheduleResult, type ScheduleResult } from "../session-schedules";
 import { isConnectionLoss } from "../network-resume";
 import { passingApiError } from "../api-retry";
+import { z } from "zod";
 
 /** A queued message's states on claude's stdout (`command_lifecycle`): the last four are its end. */
 export const COMMAND_STATES = ["queued", "started", "completed", "cancelled", "discarded", "refused"] as const;
@@ -191,6 +192,9 @@ function resultText(content: unknown): string {
   return "";
 }
 
+const ShellTask = z.object({ tool_use_id: z.string(), task_id: z.string() });
+const MovedTask = ShellTask.pick({ task_id: true });
+
 /** The items one stream-json line stands for (none for a line that is not JSON). */
 export function parseLine(line: string): StreamItem[] {
   let message: any;
@@ -210,9 +214,8 @@ export function parseLine(line: string): StreamItem[] {
         if (type === "local_bash" && message.is_backgrounded === true && typeof message.tool_use_id === "string") {
           return [{ kind: "backgroundStarted", id: message.tool_use_id, description, monitor: false }];
         }
-        if (type === "local_bash" && message.is_backgrounded === false && typeof message.tool_use_id === "string" && typeof message.task_id === "string") {
-          return [{ kind: "shellStarted", id: message.tool_use_id, taskId: message.task_id, description }];
-        }
+        const shell = type === "local_bash" && message.is_backgrounded === false ? ShellTask.safeParse(message).data : undefined;
+        if (shell) return [{ kind: "shellStarted", id: shell.tool_use_id, taskId: shell.task_id, description }];
         // A Monitor on a socket or an MCP server (not claude's own ambient sockets).
         if ((type === "monitor_ws" || type === "monitor_mcp") && message.ambient !== true && typeof message.tool_use_id === "string") {
           return [{ kind: "backgroundStarted", id: message.tool_use_id, description, monitor: true }];
@@ -228,7 +231,8 @@ export function parseLine(line: string): StreamItem[] {
         }];
       }
       if (message.subtype === "task_updated") {
-        return message.patch?.is_backgrounded === true && typeof message.task_id === "string" ? [{ kind: "shellMoved", taskId: message.task_id }] : [];
+        const moved = message.patch?.is_backgrounded === true ? MovedTask.safeParse(message).data : undefined;
+        return moved ? [{ kind: "shellMoved", taskId: moved.task_id }] : [];
       }
       if (message.subtype === "permission_denied") {
         // Only the classifier's; deny rules, modes and safety checks stand. The tool result after it says whether it was a block.

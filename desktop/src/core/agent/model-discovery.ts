@@ -12,6 +12,8 @@ import { ndjsonLines } from './ndjson';
 import { JsonRpcError, JsonRpcPeer, stdioTransport } from './jsonrpc-peer';
 import type { ModelDiscovery, ModelEngine, DiscoveredModel } from '../../contract/model-discovery';
 import { EFFORT_LEVELS } from '../../contract/efforts';
+import { z } from 'zod';
+import { ignore } from '../error-text';
 
 type Obj = Record<string, any>;
 // Discovery replies are a model catalog; a line past 2 MB is not one.
@@ -19,16 +21,21 @@ const MAX_LINE_BYTES = 2 * 1024 * 1024;
 export const MODEL_SOURCES = { claude: 'Claude Code initialization', codex: 'Codex app-server model/list', agy: 'Antigravity ACP session/new' };
 export const discoveryFailure = (engine: ModelEngine, status: ModelDiscovery['status'], message: string): ModelDiscovery => ({ status, models: [], source: MODEL_SOURCES[engine], message });
 const validId = (id: unknown): id is string => typeof id === 'string' && id.length <= 200 && /^(?!-)[A-Za-z0-9_.:/-]+$/.test(id);
+/** One model as an engine advertises it: each engine fills its own of these. */
+interface Advertised {
+  hidden?: unknown; value?: unknown; modelId?: unknown; model?: unknown; id?: unknown; displayName?: unknown; name?: unknown; isDefault?: unknown;
+  supportedEffortLevels?: unknown; supportedReasoningEfforts?: unknown;
+}
 export function normalizeModels(engine: ModelEngine, values: unknown, defaultId?: string): DiscoveredModel[] {
   if (!Array.isArray(values)) return [];
   const seen = new Set<string>();
-  return values.flatMap((m: any): DiscoveredModel[] => {
+  return values.flatMap((m: Advertised | null | undefined): DiscoveredModel[] => {
     if (!m || m.hidden === true) return [];
     const id = engine === 'claude' ? m.value : engine === 'agy' ? m.modelId : (m.model ?? m.id);
     if (!validId(id) || seen.has(id)) return [];
     seen.add(id);
     const effort = engine === 'claude' ? m.supportedEffortLevels
-      : engine === 'codex' ? (Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts.map((e: any) => e?.reasoningEffort) : null) : null;
+      : engine === 'codex' ? (Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts.map((e: { reasoningEffort?: unknown } | null | undefined) => e?.reasoningEffort) : null) : null;
     return [{ id, name: String(m.displayName ?? m.name ?? id).slice(0, 200), isDefault: m.isDefault === true || id === defaultId || (engine === 'claude' && id === 'default'), efforts: Array.isArray(effort) ? effort.filter((e: unknown): e is string => typeof e === 'string').slice(0, 10) : null }];
   }).slice(0, 200);
 }
@@ -200,11 +207,16 @@ export interface ModelListOptions {
 }
 interface Kept { stamp: string; at: number; tried: number; result: ModelDiscovery }
 
+const KeptList = z.object({ status: z.literal('ready'), source: z.string(), message: z.string(), models: z.array(z.unknown()) });
+const KeptModel = z.object({ id: z.custom<string>(validId), name: z.string(), isDefault: z.boolean(), efforts: z.array(z.string()).nullable() });
+const KeptEntry = z.object({ key: z.string(), stamp: z.string(), result: z.unknown() });
+
 /** A list read back from the file: only a whole `ready` one. Fields another build added are left out. */
-function keptResult(value: any): ModelDiscovery | null {
-  if (!value || value.status !== 'ready' || typeof value.source !== 'string' || typeof value.message !== 'string' || !Array.isArray(value.models)) return null;
-  const models = value.models.filter((m: any) => m && validId(m.id) && typeof m.name === 'string' && typeof m.isDefault === 'boolean' && (m.efforts === null || (Array.isArray(m.efforts) && m.efforts.every((e: unknown) => typeof e === 'string'))));
-  return { status: 'ready', models: models.slice(0, 200).map((m: any) => ({ id: m.id, name: m.name, isDefault: m.isDefault, efforts: m.efforts })), source: value.source, message: value.message };
+function keptResult(value: unknown): ModelDiscovery | null {
+  const list = KeptList.safeParse(value).data;
+  if (!list) return null;
+  const models = list.models.flatMap((m) => KeptModel.safeParse(m).data ?? []);
+  return { status: 'ready', models: models.slice(0, 200), source: list.source, message: list.message };
 }
 
 /**
@@ -220,15 +232,16 @@ export function modelDiscoveryService(query: (engine: ModelEngine, folder: strin
   if (file) {
     try {
       for (const entry of JSON.parse(readFileSync(file, 'utf8')).lists.slice(-MAX_KEPT)) {
-        const result = keptResult(entry?.result);
+        const saved = KeptEntry.safeParse(entry).data;
+        const result = saved ? keptResult(saved.result) : null;
         // Read back, a list counts as old: it shows at once and is looked at again.
-        if (result && typeof entry.key === 'string' && typeof entry.stamp === 'string') kept.set(entry.key, { stamp: entry.stamp, at: -Infinity, tried: -Infinity, result });
+        if (saved && result) kept.set(saved.key, { stamp: saved.stamp, at: -Infinity, tried: -Infinity, result });
       }
-    } catch { /* No file yet, or not ours: the engines are asked. */ }
+    } catch (error) { ignore('model-discovery: no kept lists file, or not ours; the engines are asked', error); }
   }
   const save = () => {
     if (!file) return;
-    try { writeFileAtomic(file, JSON.stringify({ lists: [...kept].map(([key, { stamp, result }]) => ({ key, stamp, result })) })); } catch { /* Kept in memory only. */ }
+    try { writeFileAtomic(file, JSON.stringify({ lists: [...kept].map(([key, { stamp, result }]) => ({ key, stamp, result })) })); } catch (error) { ignore('model-discovery: lists kept in memory only', error); }
   };
   const ask = (engine: ModelEngine, folder: string, key: string, stamp: string) => {
     const running = `${key}\n${stamp}`;

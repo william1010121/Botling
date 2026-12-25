@@ -24,6 +24,7 @@ import type { BotProfile } from "../store/workspace";
 import type { Bot, Status } from "../bot";
 import type { WorkerCoreOptions } from "../worker-core/core";
 import type { OrchestrationRules } from "../orchestration/default-rules";
+import type { ApprovalAnswerer } from "../agent-registry";
 
 export interface SessionStart {
   sessionId: string;
@@ -335,7 +336,7 @@ export interface Approval {
   requestId: string;
   tool: string;
   input: Record<string, unknown>;
-  head: AgentHead;
+  head: ApprovalAnswerer;
   timer: NodeJS.Timeout;
   expires: number;
 }

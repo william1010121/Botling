@@ -330,7 +330,7 @@ export class WorkerLives {
     else { r.run += 1; delete r.segment; }
     Object.assign(r, { status: "running", report: noReport(), runStartedAt: this.now(), endedAt: null });
     delete r.interruptedBy;
-    // Only the wake ends a wait: any other run carries it. The wake's words are read at the run's end if the session
+    // Only the wake ends a wait; any other run carries it. The wake's words are read at the run's end if the session
     // turns out to be gone, so the owner then gets what the check said.
     if (r.wait) r.engineData.outlivedWait = true;
     if (words.startsWith(WAIT_WAKE_LEAD)) { delete r.wait; r.engineData.waitWake = words; }

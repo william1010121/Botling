@@ -29,6 +29,7 @@ import type { EngineCli } from "./plugins";
 import { childEnvironment } from "./agent/runner";
 import { resolveExecutable } from "./process/executable";
 import { ROUTINE_TICK_MS } from "./routines";
+import { capabilitiesOf } from "./agent/capabilities";
 
 type Env = Record<string, string | undefined>;
 
@@ -182,7 +183,9 @@ function queryModelsFor(env: Env, dataDir: string) {
   const stamp = (engine: "claude" | "codex" | "agy") => {
     let command = "";
     try {
-      command = (engine === "agy" ? agyRuntimeChoice(readSettings(Layout.settings(dataDir))).effective : cliCommand(env, engine)) ?? "";
+      command = (capabilitiesOf(engine).runtimeFromSettings
+        ? agyRuntimeChoice(readSettings(Layout.settings(dataDir))).effective
+        : cliCommand(env, engine as keyof typeof cliTools)) ?? "";
       const file = resolveExecutable(command, childEnvironment());
       const stat = statSync(file);
       return `${file}:${stat.mtimeMs}:${stat.size}`;

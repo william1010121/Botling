@@ -19,7 +19,7 @@ export abstract class CodexSessionMonitors {
   protected get monitors() { return this.host.monitors; }
   protected get monitorRecords() { return this.host.monitorRecords; }
 
-  protected monitorTool(tool: string, args: any): { payload: unknown; success: boolean; out: CodexOutput[] } {
+  protected monitorTool(tool: string, args: Record<string, unknown>): { payload: unknown; success: boolean; out: CodexOutput[] } {
     const command = typeof args.command === "string" ? args.command : null;
     if (tool === "app_monitor_start" && command !== null && command.trim() && Buffer.byteLength(command) <= 16_384 && !command.includes("\0")) {
       // Keep every unacknowledged report; prune only settled history.

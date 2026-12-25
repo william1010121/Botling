@@ -1,6 +1,8 @@
 // A worker's wait (app_wait): a worker that started a long job hands the check to the app and ends its run. The app
 // runs the check as a wait routine (routine-wait.ts, no model call), then wakes that worker in its own session with what
 // the check printed. This file holds what the ledger keeps of it and the tool's arguments.
+import { z } from "zod";
+import { anyNumber } from "../any-number";
 
 /** What a worker's record keeps while the app waits for it. */
 export interface WorkerWait {
@@ -62,11 +64,16 @@ export function parseWaitArgs(args: Record<string, unknown>, now: number): WaitR
   return { label, command, cron: every === 60 ? "0 * * * *" : `*/${every} * * * *`, until: now + max * 60_000, ...(handover ? { handover } : {}) };
 }
 
+const SavedWait = z.object({
+  routine: z.string().min(1), label: z.string(), until: z.number(),
+  run: anyNumber.catch(0), handover: z.string().min(1).optional().catch(undefined),
+});
+
 /** A saved `wait`, or undefined when it is not one. */
 export function readWorkerWait(value: unknown): WorkerWait | undefined {
-  const w = value as Partial<WorkerWait> | null | undefined;
-  return w && typeof w === "object" && typeof w.routine === "string" && w.routine && typeof w.label === "string" && typeof w.until === "number" && Number.isFinite(w.until)
-    ? { routine: w.routine, label: w.label.slice(0, 200), until: w.until, run: typeof w.run === "number" ? w.run : 0,
-      ...(typeof w.handover === "string" && w.handover ? { handover: w.handover.slice(0, 1_000) } : {}) }
+  const w = SavedWait.safeParse(value).data;
+  return w
+    ? { routine: w.routine, label: w.label.slice(0, 200), until: w.until, run: w.run,
+      ...(w.handover ? { handover: w.handover.slice(0, 1_000) } : {}) }
     : undefined;
 }

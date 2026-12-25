@@ -4,6 +4,8 @@
 // tag and bot is kept on disk until the plugin is loaded, and then handed over (once) in the order they came.
 import { existsSync, readFileSync } from "node:fs";
 import { writeFileAtomic } from "../durable/atomic";
+import { z } from "zod";
+import { anyNumber } from "../any-number";
 
 export interface HeldTag {
   bot: { id: string; name: string; role: "main" | "manager" | "bot"; awake: boolean };
@@ -20,6 +22,12 @@ export const HELD_BODY_MAX = 600_000;
 export const HELD_DAYS = 30;
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const HeldBot = z.object({ id: z.string() });
+// The bot is checked for its id and kept as it was saved, whatever else it holds.
+const HeldEntry = z.object({
+  bot: z.custom<HeldTag["bot"]>((value) => HeldBot.safeParse(value).success),
+  tag: z.string(), body: z.string(), attributes: z.unknown(), at: anyNumber.catch(0),
+});
 
 export class PendingTags {
   private held: Record<string, HeldTag[]> = {};
@@ -32,9 +40,10 @@ export class PendingTags {
       for (const [plugin, list] of Object.entries(raw)) {
         if (!Array.isArray(list)) continue;
         const kept = list.flatMap((entry): HeldTag[] => {
-          if (!isObject(entry) || !isObject(entry.bot) || typeof entry.bot.id !== "string" || typeof entry.tag !== "string" || typeof entry.body !== "string") return [];
-          const attributes = isObject(entry.attributes) ? Object.fromEntries(Object.entries(entry.attributes).filter((pair): pair is [string, string] => typeof pair[1] === "string")) : {};
-          return [{ bot: entry.bot as unknown as HeldTag["bot"], tag: entry.tag, attributes, body: entry.body.slice(0, HELD_BODY_MAX), at: typeof entry.at === "number" ? entry.at : 0 }];
+          const saved = HeldEntry.safeParse(entry).data;
+          if (!saved) return [];
+          const attributes = isObject(saved.attributes) ? Object.fromEntries(Object.entries(saved.attributes).filter((pair): pair is [string, string] => typeof pair[1] === "string")) : {};
+          return [{ bot: saved.bot, tag: saved.tag, attributes, body: saved.body.slice(0, HELD_BODY_MAX), at: saved.at }];
         });
         if (kept.length) this.held[plugin] = kept.slice(-HELD_MOST);
       }

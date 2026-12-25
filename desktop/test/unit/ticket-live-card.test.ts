@@ -184,6 +184,7 @@ describe("a card on a ticket", () => {
     const shown = async (tickets: BotTickets) => (await tickets.pane({ type: "tickets.pane", botId: "bot-a", do: "watch" })).cards?.map(each => [each.key, each.renderId]);
     const tickets = new BotTickets(foreign(app.host));
     await expect(tool(tickets, { action: "pin", id: "T-09", card })).rejects.toThrow("no ticket");
+    for (const card of [undefined, 1]) await expect(tool(tickets, { action: "pin", id: "T-01", card })).rejects.toThrow("pin needs card");
     await expect(tool(tickets, { action: "pin", id: "T-01", card })).resolves.toEqual({ pinned: "T-01" });
     expect(await shown(new BotTickets(foreign(app.host)))).toEqual([["T-01", card]]);
     await tool(tickets, { action: "change", ops: [{ op: "renumber", map: { "T-01": "T-07" } }] });

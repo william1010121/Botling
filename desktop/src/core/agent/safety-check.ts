@@ -1,7 +1,7 @@
 // Claude Code asks about some commands even with permissions bypassed (`decision_reason_type: "safetyCheck"`). With
 // the user's full permission on, the removal checks are answered without a card (user decision 2026-12-24): a
 // dangerous removal goes back to the model to be rewritten, a command the check merely cannot read runs. The reasons
-// are claude's own words (read from 2.1.357): any other wording, or any other check, keeps the card.
+// are claude's own words (read from 2.1.357). Any other wording, or any other check, keeps the card.
 
 export type RemovalCheck = "dangerous" | "unread";
 

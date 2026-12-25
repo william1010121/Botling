@@ -4,14 +4,14 @@
 import { arrivalLeadNote, folderAgreed, folderRefused } from "./prompt-arch/notes";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Bot } from "./bot";
 import type { ComponentLibrary } from "./components/library";
 import { OLDER_PREVIEW_ABOUTS, OLDER_PREVIEW_TEMPLATES, PREVIEW_ABOUT, PREVIEW_TEMPLATE } from "./components/builtins";
 import { PAGE_COMPONENT } from "./preview-url";
-import { writeFileAtomic } from "./durable/atomic";
+import { replaceFile, writeFileAtomic } from "./durable/atomic";
 import { componentEditorAgent, pluginGuide } from "./maintainer-text";
 import { GUIDE_FOLDER, pluginGuideFiles } from "./plugin-guide-text";
 import { isMigratedName } from "./plugins/catalog";
@@ -181,7 +181,7 @@ export class LibraryGit {
     const back = () => { this.run(["reset", "-q", "--", path]); };
     try {
       if (existsSync(target)) {
-        if (earlier) renameSync(target, aside);
+        if (earlier) replaceFile(target, aside);
         else cpSync(target, aside, { recursive: true, verbatimSymlinks: true });
       }
     } catch { back(); return failed; }
@@ -194,7 +194,7 @@ export class LibraryGit {
     }
     if (problem !== null && existsSync(aside)) {
       rmSync(target, { recursive: true, force: true });
-      renameSync(aside, target);
+      replaceFile(aside, target);
       back();
     }
     rmSync(aside, { recursive: true, force: true });

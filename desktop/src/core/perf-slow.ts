@@ -1,6 +1,8 @@
 // One log line for a single main-thread job that took more than 50 ms (export, store saves, snapshot assembly, tap
 // flush), in the `perf … {json}` shape of server/loop-timing.ts, which sets the log. Numbers, file names and ids only:
 // never chat content. Costs two clock reads when nothing is slow.
+import { ignore } from "./error-text";
+
 export const SLOW_PERF_MS = 50;
 
 export type SlowPerfWhat =
@@ -20,5 +22,5 @@ export function slowPerf(what: SlowPerfWhat, began: number, detail?: Record<stri
   if (durationMs <= SLOW_PERF_MS || !sink) return;
   try {
     sink(`perf slow ${JSON.stringify({ what, durationMs: Math.round(durationMs), ...detail, atMs: performance.timeOrigin + began })}`);
-  } catch { /* a measurement never fails the job it measured */ }
+  } catch (error) { ignore("perf-slow: a measurement never fails the job it measured", error); }
 }

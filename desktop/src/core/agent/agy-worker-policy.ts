@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { obj, str, type Obj } from "./agy-acp-wire";
+import { z } from "zod";
 
 // What an app-managed Antigravity WORKER may do. The head (main chat) is not governed here: it keeps `ACP_TOOLS` (agy-acp-wire.ts) and
 // its own `agyBypassPermissions` choice. Everything that decides a worker's permission mode and native tool inventory is in
@@ -174,7 +175,8 @@ export function isSupportedAcpServer(agentInfo: unknown): "1.4" | "1.5" | null {
   if (!agentInfo || typeof agentInfo !== "object") return null;
   const info = agentInfo as { name?: unknown; version?: unknown };
   if (info.name === "antigravity-acp" && info.version === ACP_VERSION_14) return "1.4";
-  const minor = info.name === "Antigravity ACP Server" && typeof info.version === "string" ? /^1\.(\d+)\.\d+/.exec(info.version)?.[1] : undefined;
+  const version = z.string().safeParse(info.version).data;
+  const minor = info.name === "Antigravity ACP Server" && version !== undefined ? /^1\.(\d+)\.\d+/.exec(version)?.[1] : undefined;
   return minor !== undefined && Number(minor) >= 5 ? "1.5" : null;
 }
 

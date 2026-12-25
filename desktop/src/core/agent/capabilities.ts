@@ -35,6 +35,8 @@ export interface EngineCapabilities {
   toolResultImages: boolean;
   /** Changing the advertised tab inventory can keep the provider conversation. */
   toolInventoryKeepsSession: boolean;
+  /** The engine's program is the runtime chosen in settings (`agy-runtime-settings.ts`), not an env path or a name on PATH (`core-process.ts` model list stamp). */
+  runtimeFromSettings: boolean;
   /** App-managed workers run on this engine (the Antigravity release gate `agyWorkerRuntimeEnabled`). */
   appWorkers: boolean;
   /**
@@ -109,6 +111,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     asksForPlugins: true, // bot/decisions.ts handleRequests (only agy is refused)
     toolResultImages: true, // Claude SDK MCP tool results accept image blocks
     toolTransport: "mcp", // claude-workers.ts CLAUDE_APP_SERVER / CLAUDE_APP_TOOLS
+    runtimeFromSettings: false, // core-process.ts cliCommand
     appWorkers: true, // always on
     workersRunIn: "own-process", // bot/workers.ts:745 (workerHost getter: claude → claudeWorkerHost)
     pluginWorkers: true, // bot/workers.ts:297 (when claudeWorkersOn())
@@ -142,6 +145,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     asksForPlugins: true, // bot/decisions.ts handleRequests
     toolResultImages: true, // codex-generated/v2/DynamicToolCallOutputContentItem.ts
     toolTransport: "dynamicTools", // codex-session-rpc.ts:588-600, codex-thread.ts:308
+    runtimeFromSettings: false, // core-process.ts cliCommand
     appWorkers: true, // always on
     workersRunIn: "head", // bot/workers.ts:745 (head.workerHost), codex-head.ts:457
     pluginWorkers: true, // bot/workers.ts:297, :301 (head session core)
@@ -175,6 +179,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     isolatedGit: false, // isolated-git.ts is Codex only
     asksForPlugins: false, // bot/decisions.ts handleRequests refuses <plugin> from Antigravity; prompts/v2.ts leaves <plugin> out of its actions
     toolTransport: "mcp", // agy-mcp.ts (AgyMcpBridge)
+    runtimeFromSettings: true, // core-process.ts, agy-runtime-settings.ts
     appWorkers: true, // agy-capabilities.ts (the source-only release gate, now read from here)
     workersRunIn: "head", // bot/workers.ts:745 (head.workerHost), agy-workers.ts:370
     pluginWorkers: false, // bot/workers.ts:297 refuses
