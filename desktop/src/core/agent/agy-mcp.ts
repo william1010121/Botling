@@ -114,6 +114,8 @@ export class AgyMcpBridge {
   /** Status files of backgrounded commands: a folder of the bridge's own that its sandboxed commands cannot write. */
   private jobs: string | undefined;
   private readonly commandWaitMs: number;
+  /** A worker's bridge closes with its run, and its commands with it (the coordinator's outlives its turns). */
+  private readonly worker: boolean;
   private stopped = false;
   private epoch = 0;
   private pendingApprovals = new Map<string, (allow: boolean) => void>();
@@ -135,6 +137,7 @@ export class AgyMcpBridge {
     /** More environment for its commands: a worker's mark (process/leftovers.ts). */
     private commandEnv: Record<string, string> = {},
   ) {
+    this.worker = isWorker;
     // Already resolved by the caller (agyCommandWaitMs); a bad value keeps the plain wait, and it never exceeds it.
     this.commandWaitMs = typeof commandWaitMs === 'number' && Number.isFinite(commandWaitMs) && commandWaitMs > 0
       ? Math.min(commandWaitMs, AGY_COMMAND_WAIT_MS) : AGY_COMMAND_WAIT_MS;
@@ -449,7 +452,8 @@ export class AgyMcpBridge {
           : 'Its status file could not be written; check for its effects instead.';
         resolve({exitCode:null,running:true,job:id,pid:child.pid,...(job.file?{statusFile:job.file}:{}),
           output:`Command still running in background after ${secs}s (job ${id}, pid ${child.pid}); it was not stopped. ${look} `
-            +`Do other work meanwhile; Stop cancels it.\n--- output so far (head and tail) ---\n${result()}`});
+            +(this.worker ? `It stops when this run ends (your final report, or app_wait), so stay in this run: until it has ended, check on it after a short sleep. ` : 'Do other work meanwhile; ')
+            +`Stop cancels it.\n--- output so far (head and tail) ---\n${result()}`});
       };
       let timer=setTimeout(background,this.commandWaitMs);
       const hurry=()=>{this.hurries.delete(hurry);clearTimeout(timer);timer=setTimeout(background,Math.max(0,started+agyCommandYield.graceMs-Date.now()));};
