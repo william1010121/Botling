@@ -376,17 +376,16 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
   }
 
   /** `ended` of a run that is over: the worker takes it (inside its window) or its owner does, once. */
-  private handOn(id: string, proc: Proc, ended: string, cold: boolean, resume: boolean, stopped = false) {
+  private handOn(id: string, proc: Proc, ended: string, cold: boolean, resume: boolean) {
     const r = proc.record, host = this.host;
     if (!r || !host) return;
     proc.owed.add(ended);
     this.watch(id, proc);
-    const worker = { id, name: r.name, group: r.group, task: r.instructions }, stops = proc.stops ?? 0;
-    const isStopped = () => stopped || (proc.stops ?? 0) > stops;
-    // An offer can be held up (a report in line, a wait): by then the cache may be cold, or the worker stopped.
+    const worker = { id, name: r.name, group: r.group, task: r.instructions };
+    // An offer can be held up (a report in line, a wait): by then the cache may be cold.
     const warm = () => Date.now() - (proc.idleSince ?? 0) <= (this.window(proc) ?? 0);
-    handLate(host, id, () => workerLateNote(worker, ended, cold, isStopped()),
-      resume ? () => (!isStopped() && warm() ? workerEndedNote(ended) : undefined) : undefined,
+    handLate(host, id, (stopped) => workerLateNote(worker, ended, cold, stopped),
+      resume ? () => (warm() ? workerEndedNote(ended) : undefined) : undefined,
       () => this.closed, () => { proc.owed.delete(ended); this.watch(id, proc); });
   }
 
@@ -653,10 +652,9 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     if (!proc) return { cleaned: true };
     // Stopped on purpose: what still runs ends with it; an end already held for its report is still handed on.
     const ended = proc.late.splice(0);
-    proc.stops = (proc.stops ?? 0) + 1;
     proc.background.clear();
     proc.commands.clear();
-    if (ended.length) this.handOn(r.id, proc, ended.join("\n"), false, false, true);
+    if (ended.length) this.handOn(r.id, proc, ended.join("\n"), false, false);
     else this.watch(r.id, proc);
     proc.run = undefined;
     proc.held = undefined;

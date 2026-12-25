@@ -44,8 +44,6 @@ export interface Proc {
   owed: Set<string>;
   /** What the core was last told it watches. */
   watched?: string;
-  /** How often it was stopped: a late note still being offered then says so. */
-  stops?: number;
   /** Its shell commands running in the foreground, by task: words for the worker move them to the background. */
   foreground: Map<string, { toolUseId: string; title: string }>;
   /** The tool calls of its Monitor tool: a Monitor on a command starts a background shell task, told apart by its call. */

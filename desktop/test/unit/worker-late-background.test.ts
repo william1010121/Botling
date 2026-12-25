@@ -245,6 +245,33 @@ describe("handing over without losing or repeating", () => {
     expect(core.get(task_id)!.report.state).toBe("acknowledged");
   });
 
+  it("a late note whose delivery failed twice is still carried by the next one", async () => {
+    let core!: WorkerCore, queue = false;
+    const offered: { text: string; extra: any }[] = [];
+    const host: any = { turns: { turn: null, draining: null, next() {} }, group: { deliverTo: (_e: any, text: string, _u: any, extra: any) => { offered.push({ text, extra }); return { done: new Promise(() => {}) }; } },
+      workers: { callInWork: { relay: () => undefined }, hostFacts: () => ({ engine: "claude" }), pluginBehind: () => ({}) } };
+    const { h, task_id, head } = await open({ core: (options) => core = new WorkerCore({ ...options, store: ledger(),
+      port: { ack: "none", deliver: (r) => (!queue ? "taken" : deliverWorkerReport(host, core, r, reportTag(r, "none")) ? "queued" : "busy") } }) });
+    start(h, head, "a", "first"); start(h, head, "b", "second");
+    longAgo(h, task_id);
+    h.result(head, "Both running.");
+    await wait(WINDOW + 1);
+    queue = true;
+    end(h, head, "a", "AAA-DONE");
+    await wait();
+    offered[0]!.extra.prepareReport().settle(false);
+    await wait();
+    h.workers.redeliver();
+    await wait();
+    offered.at(-1)!.extra.prepareReport().settle(false);
+    await wait();
+    expect(core.get(task_id)!.report.state).toBe("unresolved");
+    end(h, head, "b", "BBB-DONE");
+    await wait(LATE_RETRY_MS * 2);
+    expect(core.get(task_id)!.report.text).toContain("AAA-DONE");
+    expect(core.get(task_id)!.report.text).toContain("BBB-DONE");
+  });
+
   it("an end in a run with its own app_wait reaches the owner after the wait, not the parked report", async () => {
     let core!: WorkerCore;
     const { h, task_id, head } = await open({ core: (options) => core = new WorkerCore({ ...options, store: ledger(), waits: { create: () => "routine-1", cancel() {} } }) });
@@ -286,6 +313,62 @@ describe("handing over without losing or repeating", () => {
     h.say(head, { kind: "delta", text: "another turn" });
     await wait(WINDOW + 1);
     expect(head.handlers.onBackgroundWake!(notice("bg1", "done"))).toBe(false);
+  });
+});
+
+describe("a stopped worker", () => {
+  const at = () => join(mkdtempSync(join(tmpdir(), "late-ledger-")), "workers.json");
+  async function parked(file = at(), dir?: string) {
+    let core!: WorkerCore;
+    const options: Parameters<typeof claudeHarness>[1] = { core: (o, legacy) => core = new WorkerCore({ ...o, store: new WorkerLedger(file, legacy), waits: { create: () => "routine-1", cancel() {} } }) };
+    const x = await open(options, dir);
+    start(x.h, x.head, "a", "first");
+    await core.registerWait(x.task_id, { label: "remote job", command: "true", handover: "collect x" });
+    x.h.result(x.head, "Waiting.");
+    await wait(1_000);
+    return { ...x, core, options, file };
+  }
+
+  for (const [how, ends] of [["stopWorker", "before"], ["stopWorker", "after"], ["cancel", "before"]] as const) {
+    it(`parked in app_wait, ${how}, its command ending ${ends} that inside the window: not resumed, and said to be stopped`, async () => {
+      const { h, task_id, head, core } = await parked();
+      if (ends === "before") end(h, head, "a", "AAA-DONE");
+      await wait();
+      await core[how](task_id);
+      await wait();
+      if (ends === "after") end(h, head, "a", "AAA-DONE");
+      await wait(LATE_RETRY_MS * 3);
+      expect(h.heads.flatMap((x) => x.sent.map((s) => s.text)).join("\n")).not.toContain("AAA-DONE");
+      const told = h.reports.filter((r) => r.text.includes("AAA-DONE"));
+      expect(told).toHaveLength(1);
+      expect(told[0]!.text).toContain("This worker was stopped");
+      expect(told[0]!.text).not.toContain("Start a fresh worker");
+    });
+  }
+
+  it("stays stopped over a restart, until a later message runs it again", async () => {
+    const first = await parked();
+    await first.core.stopWorker(first.task_id);
+    await first.h.workers.close();
+    const h = claudeHarness(first.h.dir, { keepAliveFor: () => WINDOW, ...first.options });
+    made.push(h.workers);
+    expect(h.workers.core.get(first.task_id)!.engineData.stopped).toBe(true);
+    await h.workers.sendToWorker(first.task_id, "go on");
+    expect(h.workers.core.get(first.task_id)!.engineData.stopped).toBeUndefined();
+  });
+
+  it("a wait that ends by itself is no stop; an end held up past the window then goes to the owner, without a wake", async () => {
+    const { h, task_id, head, core } = await parked();
+    end(h, head, "a", "AAA-DONE");
+    await wait(WINDOW + LATE_RETRY_MS);
+    core.releaseWait(task_id, "routine-1", "the wait is over");
+    await wait(LATE_RETRY_MS * 3);
+    expect(head.sent).toHaveLength(1);
+    const told = h.reports.filter((r) => r.text.includes("AAA-DONE"));
+    expect(told).toHaveLength(1);
+    expect(told[0]!.text).toContain("It was not resumed.");
+    expect(told[0]!.text).toContain("Start a fresh worker");
+    expect(core.get(task_id)!.engineData.stopped).toBeUndefined();
   });
 });
 

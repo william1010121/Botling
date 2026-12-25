@@ -15,19 +15,19 @@ export interface Watched { running: string[]; ended: string[] }
 /** The worker core, as an adapter hands a late result to it (`WorkerCore.watching` / `lateWork`). */
 export interface LateHost {
   watching(id: string, watched: Watched | null): void;
-  lateWork(id: string, note: string, resume?: string): boolean | Promise<boolean>;
+  lateWork(id: string, note: string | ((stopped: boolean) => string), resume?: string): boolean | Promise<boolean>;
 }
 /** How soon a result its worker's core could not take (at work, its report being handed over) is offered again. */
 export const LATE_RETRY_MS = 5_000;
 
 /** Hands `note` over once, offered again until taken; `done` runs then. `closed`: stop (the watched record says it at the next start). */
-export function handLate(host: LateHost, id: string, note: string | (() => string), resume: string | (() => string | undefined) | undefined, closed: () => boolean, done: () => void): void {
+export function handLate(host: LateHost, id: string, note: string | ((stopped: boolean) => string), resume: string | (() => string | undefined) | undefined, closed: () => boolean, done: () => void): void {
   const again = () => { setTimeout(offer, LATE_RETRY_MS).unref?.(); };
   const offer = () => {
     if (closed()) return;
     try {
       // Read at each offer: what is true can change while it waits.
-      const taken = host.lateWork(id, typeof note === "function" ? note() : note, typeof resume === "function" ? resume() : resume);
+      const taken = host.lateWork(id, note, typeof resume === "function" ? resume() : resume);
       if (taken instanceof Promise) void taken.then((ok) => (ok ? done() : again()), again);
       else if (taken) done(); else again();
     } catch { again(); }

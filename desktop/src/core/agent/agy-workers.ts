@@ -116,15 +116,23 @@ export class AgyAcpAdapter implements WorkerAdapter {
   /** Where a background command's late end goes (the core; set by the facade once it exists). */
   host?:LateHost;
   private closed=false;
-  /** Per worker: how often it was stopped (a late note still being offered then says so). */
-  private stops=new Map<string,number>();
+  /** Per worker: ends handed to its core and not taken yet. */
+  private owed=new Map<string,Set<string>>();
+  /** Tells the core what it would lose if the app went away now: what its run under way watches, and what is not taken yet. */
+  private watch(id:string){
+    const run=this.runs.get(id),live=run&&!run.ended&&run.windowMs!==null?run:undefined;
+    const running=live?.head?.backgroundCommands?.running().map(c=>c.command.slice(0,200))??[];
+    const ended=[...live?.late??[],...this.owed.get(id)??[]];
+    this.host?.watching(id,running.length||ended.length?{running,ended}:null);
+  }
   /** Ends that no report of its run can carry: to the owner, kept in the record until taken. */
-  private handOn(record:Readonly<WorkerLedgerRecord>,ended:string[],stopped=false){
+  private handOn(record:Readonly<WorkerLedgerRecord>,ended:string[]){
     const host=this.host;
-    if(!ended.length||!host){host?.watching(record.id,null);return;}
-    const before=this.stops.get(record.id)??0;
-    host.watching(record.id,{running:[],ended});
-    handLate(host,record.id,()=>lateReport(record,ended,stopped||(this.stops.get(record.id)??0)>before),undefined,()=>this.closed,()=>host.watching(record.id,null));
+    if(!ended.length||!host){this.watch(record.id);return;}
+    const text=ended.join('\n'),owed=this.owed.get(record.id)??new Set<string>();
+    this.owed.set(record.id,owed.add(text));
+    this.watch(record.id);
+    handLate(host,record.id,stopped=>lateReport(record,[text],stopped),undefined,()=>this.closed,()=>{owed.delete(text);this.watch(record.id);});
   }
   /**
    * `processStartTime`: a process's start time (identity); a replay maps its recorded processes. `item`: the head's item
@@ -193,7 +201,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
         end=end.how==='normal'?{...end,finalText:last?`${note}\n\nIts last report:\n${last}`:note}:{...end,error:`${end.error??''}\n\n${note}`.trim()};
         live.late=[];
       }
-      if(waits)this.handOn(record,live.late.splice(0));else this.host?.watching(record.id,null);
+      if(waits)this.handOn(record,live.late.splice(0));else this.watch(record.id);
       // Unread words go to its next run (a stopped run's go nowhere: stop() ends it without this).
       if(live.offered.size){this.carried.set(record.id,[...this.carried.get(record.id)??[],...live.offered.values()]);live.offered.clear();}
       handle.emit({type:'end',end});};
@@ -290,11 +298,11 @@ export class AgyAcpAdapter implements WorkerAdapter {
     if(!unread&&(live.late.length||ended.length)&&live.windowMs!==null&&Date.now()-(live.idleSince??Date.now())>live.windowMs){
       live.late.push(...ended.map(c=>endedLines(`${JSON.stringify(c.command.slice(0,200))}: exit ${c.code??'unknown'}`,null,c.statusFile?outputTail(c.statusFile,LATE_TAIL):null)));
       if(!running.length){live.finish({how:'normal',finalText:null,error:null,detail:'background late'});return true;}
-      this.host?.watching(live.record.id,{running:running.map(c=>c.command.slice(0,200)),ended:[...live.late]});
+      this.watch(live.record.id);
       live.handle.emit({type:'textBreak'});live.handle.emit({type:'waitingOn',on:{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0}});
       return true;
     }
-    if(live.windowMs!==null&&running.length)this.host?.watching(live.record.id,{running:running.map(c=>c.command.slice(0,200)),ended:[]});
+    if(live.windowMs!==null&&running.length)this.watch(live.record.id);
     if(unread){
       const taken=[...live.offered];live.offered.clear();
       if(!this.prompt(live,taken.map(([,words])=>words).join('\n\n')))for(const [id,words] of taken)live.offered.set(id,words);
@@ -380,8 +388,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const live=this.runs.get(record.id);
     if(live){live.ended=true;live.approvals.clear();clearTimeout(live.limit);
       // Ends already kept for its report are still handed on; what still runs ends with the stop.
-      this.stops.set(record.id,(this.stops.get(record.id)??0)+1);
-      this.handOn(record,live.late.splice(0),true);
+      this.handOn(record,live.late.splice(0));
     }
     return {cleaned:await this.terminate(record)};
   }

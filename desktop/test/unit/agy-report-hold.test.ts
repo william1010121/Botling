@@ -10,6 +10,7 @@ import {AgyAcpHead,agyInsertTiming} from '../../src/core/agent/agy-acp-head';
 import {AGY_WAIT_WHILE_RUNNING,agyCommandYield} from '../../src/core/agent/agy-mcp';
 import {AgyWorkers,agyBackgroundHold} from '../../src/core/agent/agy-workers';
 import {WorkerCore,type WorkerCoreFactory} from '../../src/core/worker-core';
+import {WAIT_WAKE_LEAD} from '../../src/core/prompt-arch/notes';
 import {until} from '../helpers';
 
 const platform=Object.getOwnPropertyDescriptor(process,'platform')!;
@@ -320,4 +321,34 @@ describe('an Antigravity worker with a command in the background',()=>{
   // Offered again every few seconds; a report in the coordinator's line is read before the end is added to it.
   await until(()=>{h.accept();return core.get(id)!.report.text!.includes('status: exited 0');},{what:'the late end',timeout:20_000});
  },30_000);
+ /** A late end held behind the run's own app_wait, offered and not yet taken. */
+ const behindWait=async()=>{
+  let core!:WorkerCore;
+  const h=await setup(600_000,options=>core=new WorkerCore({...options,waits:{create:()=>'routine-1',cancel(){}}}));
+  const id=h.manager.list()[0]!.id;
+  await core.registerWait(id,{label:'remote job',command:'true',handover:'collect x'});
+  const a=await h.background('a');
+  h.end('waiting');
+  const now=Date.now.bind(Date),clock=vi.spyOn(Date,'now').mockImplementation(()=>now()+600_001);
+  try{a.go();await until(()=>h.state()!=='running',{what:'the run to end'});}finally{clock.mockRestore();}
+  return {h,id,core};
+ };
+
+ it('keeps an end not taken yet in the record when a later run ends',async()=>{
+  const {h,id,core}=await behindWait();
+  await core.sendToWorker(id,`${WAIT_WAKE_LEAD}is over)`);
+  await h.prompted(2);
+  h.end('collected');
+  await until(()=>h.state()!=='running',{what:'the woken run to end'});
+  expect(JSON.stringify(core.get(id)!.engineData.watched)).toContain('status: exited 0');
+ },30_000);
+
+ it('stopped while such an end still waits: said to be stopped, not to be started again',async()=>{
+  const {h,id,core}=await behindWait();
+  await core.stopWorker(id);
+  await until(()=>{h.accept();return core.get(id)!.report.text!.includes('status: exited 0');},{what:'the late end',timeout:20_000});
+  expect(core.get(id)!.report.text).toContain('This worker was stopped');
+  expect(core.get(id)!.report.text).not.toContain('Start a fresh worker');
+ },30_000);
 });
+
