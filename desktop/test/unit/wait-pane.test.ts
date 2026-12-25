@@ -97,6 +97,37 @@ it("once open does not close when the bot replies or a wait ends while workers r
   expect(folded()).toBe(false);
 });
 
+it("after an answer with no rows, a later worker only at work is a chip again, and a new wait opens the pane", () => {
+  const panel = new TicketPanel(box);
+  answer(panel, [row()]);
+  expect(folded()).toBe(false);
+  // A worker that ended lately keeps the chat asking with nothing counted (renderer/payload.ts).
+  answer(panel, []);
+  expect(pane().hidden).toBe(true);
+  answer(panel, [idle()]);
+  expect(folded()).toBe(true);
+  expect(document.body.className).toBe("");
+  answer(panel, []);
+  answer(panel, [row()]);
+  expect(folded()).toBe(false);
+});
+
+it("keeps an open pane through a short gap of a turn at work, a late answer and another chat's empty one", () => {
+  const panel = new TicketPanel(box);
+  answer(panel, [row()], { working: true });
+  answer(panel, [], { working: true });
+  answer(panel, [idle()], { working: true });
+  expect(folded()).toBe(false);
+  // Counted again before the rows are answered: the empty answer still held says nothing of them.
+  answer(panel, [], { working: true });
+  update(panel, state({ rows: 1, real: 0 }));
+  panel.setWaits("B", [idle()]);
+  expect(folded()).toBe(false);
+  answer(panel, [], { botID: "C" });
+  answer(panel, [idle()]);
+  expect(folded()).toBe(false);
+});
+
 it("keeps a fold you made, also for a new wait and a new page, apart from the ticket pane's", () => {
   const press = () => pane().querySelector<HTMLButtonElement>(".ticket-head button")!.click();
   const tickets = { ticketMode: true, tickets: { items: [], target: null, picked: false, running: [] } };
