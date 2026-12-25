@@ -22,6 +22,7 @@ afterEach(async()=>{
  Object.assign(agyBackgroundHold,saved.hold);Object.assign(agyCommandYield,saved.yield);Object.assign(agyInsertTiming,saved.insert);
 });
 const alive=(pid:number)=>{try{process.kill(pid,0);return true;}catch{return false;}};
+// CS-08: fixed delay kept — it proves that a run has NOT ended after its limit's time, so there is no event to wait for.
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 const gated=(n:string)=>`echo $$ > ${n}.pid; while [ ! -f ${n}.go ]; do sleep 0.02; done; echo ok > ${n}.done`;
 
@@ -270,6 +271,6 @@ describe('an Antigravity worker with a command in the background',()=>{
   await h.call('run_command',{command:'true'});
   h.end('nothing to wait for');
   await h.reported();
-  expect(h.prompts).toHaveLength(1);expect(h.reports[0]).toContain('nothing to wait for');expect(h.waitingLines()).toEqual([]);
+  expect(h.prompts).toHaveLength(1);expect(h.reports[0]).toContain('nothing to wait for');expect(h.waitingLines()).toEqual([null]);
  });
 });

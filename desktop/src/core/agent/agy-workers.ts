@@ -92,8 +92,6 @@ export class AgyAcpAdapter implements WorkerAdapter {
   /** Words go into a run at its next tool result (AgyAcpHead.offerInsert); what it ends before reading opens its next run. */
   readonly steersRunning=true;
   private runs=new Map<string,AgyRun>();
-  /** Workers whose row last said "waiting for a command": events after Stop are dropped, so their next run clears it. */
-  private waitShown=new Set<string>();
   /** Per worker: words its last run ended before reading. */
   private carried=new Map<string,string[]>();
   private readonly defaults: () => { model: string | null; effort: string | null };
@@ -167,7 +165,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
       if(live.offered.size){this.carried.set(record.id,[...this.carried.get(record.id)??[],...live.offered.values()]);live.offered.clear();}
       handle.emit({type:'end',end});};
     live.finish=end;
-    this.showWait(live,null);
+    // An earlier run's waiting line (events after Stop are dropped); a row without one does not change.
+    handle.emit({type:'waitingOn',on:null});
     const carried=this.carried.get(record.id);this.carried.delete(record.id);
     if(carried?.length)words=`${CARRIED_NOTE}\n${carried.join('\n\n')}\n\n${words}`;
     this.lastEffort=chosen.effort;this.lastModel=chosen.model;
@@ -232,7 +231,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
   /** The next prompt of a run held for its commands, in the same session. */
   private prompt(live:AgyRun,words:string){
     live.turn=true;live.sawText=false;live.closed=true;
-    this.showWait(live,null);live.handle.emit({type:'textBreak'});
+    live.handle.emit({type:'waitingOn',on:null});live.handle.emit({type:'textBreak'});
     try{live.head!.send(words,randomUUID());}catch{/* Its process is gone: onExit ends the run. */}
   }
   /**
@@ -255,7 +254,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
       this.prompt(live,running.length?agyCommandsGoOn(list,running.map(c=>`- ${JSON.stringify(c.command.slice(0,200))}: pid ${c.pid}`).join('\n')):agyCommandsEnded(list));
     }else{
       // What the turn said shows now, not when the next prompt starts.
-      live.handle.emit({type:'textBreak'});this.showWait(live,{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0});
+      live.handle.emit({type:'textBreak'});live.handle.emit({type:'waitingOn',on:{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0}});
     }
     return true;
   }
@@ -268,11 +267,6 @@ export class AgyAcpAdapter implements WorkerAdapter {
     live.limit=setTimeout(()=>{if(!live.ended&&!live.turn)live.finish({how:'normal',finalText:this.stoppedNote(live),error:null,detail:'background limit'});},
       Math.max(0,Math.min(...running.map(c=>c.since))+agyBackgroundHold.maxMs-Date.now()));
     live.limit.unref?.();
-  }
-  private showWait(live:AgyRun,on:Extract<WorkerEvent,{type:'waitingOn'}>['on']){
-    const id=live.record.id;
-    if(on)this.waitShown.add(id);else if(!this.waitShown.delete(id))return;
-    live.handle.emit({type:'waitingOn',on});
   }
   /** The report of a run whose commands reached the limit: its last words, and what the app stops with it. */
   private stoppedNote(live:AgyRun):string|null{
