@@ -17,7 +17,7 @@ import { AgyWorkers, agyWorkerHost } from "./agy-workers";
 import type { WorkerInfo, WorkerOwner, WorkerOwnerResult, WorkerSendResult } from "./workers";
 import type { HeadItem } from "./codex";
 import type { ChartResources } from "../chart-skill";
-import { AgyMcpBridge, verifyAgyFileHelper } from "./agy-mcp";
+import { AgyMcpBridge, verifyAgyFileHelper, type AgyBackgroundCommands } from "./agy-mcp";
 import { agySpawnArgs, buildAgy15PolicyHooks, isAgy15Command, resolveAgyFileHelper } from "./agy-worker-policy";
 import { waitForExit } from "../process/supervision";
 import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type TerminateResult } from "../process/tree";
@@ -64,6 +64,11 @@ export class AgyAcpHead implements HeadAdapter {
   /** Words offered into the turn under way, for its next tool result; `insertOpen` while a turn can still take them. */
   private inserts: { id: string; text: string }[] = [];
   private insertOpen = false;
+  private commandEnded?: () => void;
+  /** What its run_command left running (agy-workers.ts holds a worker's report for it). */
+  readonly backgroundCommands: AgyBackgroundCommands = {
+    running: () => this.bridge?.backgroundRunning() ?? [], takeEnded: () => this.bridge?.takeEnded() ?? [], onEnd: listener => { this.commandEnded = listener; },
+  };
   private insertTimer?: ReturnType<typeof setTimeout>;
   /** Words taken for a cancel-and-resend (`insertStalled`), and the cancelled attempt's end, held back from the app. */
   private restarting?: { texts: string[]; result?: HeadItem };
@@ -299,6 +304,8 @@ export class AgyAcpHead implements HeadAdapter {
       this.config.worker === true && this.config.env?.[MARK_ENV] ? { [MARK_ENV]: this.config.env[MARK_ENV] } : {},
     );
     this.bridge.attach = () => this.takeInserts();
+    this.bridge.onCommandEnd = () => this.commandEnded?.();
+    this.bridge.wordsWaiting = () => this.insertOpen && !this.stopped && this.inserts.length > 0;
     return this.bridge.start().then(server => [server]);
   }
   send(text: string, uuid: string, images: string[] = [], options: { chart?: ChartResources } = {}) {
@@ -396,13 +403,14 @@ export class AgyAcpHead implements HeadAdapter {
   }
   /**
    * Words for the turn under way (your message while it works; a worker's app_send_message): they ride on its next tool
-   * result, once (`inserted` with `id` says they did). false: no turn can take them now. A turn that ends without
+   * result (a waiting run_command answers early for them, its command going on in the background), once (`inserted` with `id` says they did). false: no turn can take them now. A turn that ends without
    * another tool call drops them, unsaid: the sender's own queue keeps them for the next turn.
    */
   offerInsert(id: string, text: string): boolean {
     if (!this.insertOpen || this.stopped || !text.trim()) return false;
     this.inserts.push({ id, text });
     if (!this.insertTimer) this.armInsertTimer(agyInsertTiming.waitMs);
+    this.bridge?.hurryCommands();
     return true;
   }
   private armInsertTimer(ms: number) {

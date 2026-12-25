@@ -77,8 +77,15 @@ export function agyCommandWaitMs(windowMs: number | null | undefined): number {
   if (typeof windowMs !== 'number' || !Number.isFinite(windowMs) || windowMs <= 0) return AGY_COMMAND_WAIT_MS;
   return Math.max(AGY_COMMAND_WAIT_MIN_MS, Math.min(AGY_COMMAND_WAIT_MS, windowMs - 10_000));
 }
+/** A command hurried by waiting words still gets this long from its start, so a short one answers with its own output. Mutable for tests only. */
+export const agyCommandYield = { graceMs: 2_000, beatMs: 5_000 };
 /** A command run_command left running in the background: its status file, rewritten (head and tail of its output) as it goes. */
 export interface AgyCommandResult { exitCode: number | null; output: string; running?: true; job?: string; pid?: number; statusFile?: string }
+/** A background command: still running, and (ended, not yet told to the model) how it ended. */
+export interface AgyRunningCommand { command: string; since: number; pid: number }
+export interface AgyEndedCommand { command: string; code: number | null; statusFile?: string }
+export interface AgyBackgroundCommands { running(): AgyRunningCommand[]; takeEnded(): AgyEndedCommand[]; onEnd(listener: () => void): void }
+export const AGY_WAIT_WHILE_RUNNING = 'A command of yours is still running in the background, and app_wait would end this run and stop it. Nothing is waiting: end your turn instead, and the app tells you when the command ends. Or, if you no longer need it, stop it first (run_command `kill -- -<pid>`, its pid is in that command\'s result) and then call app_wait.';
 export const AGY_APP_TOOLS: AgyTool[] = appTools('agy');
 export const AGY_AUTO_ALLOWED_TOOLS = new Set(['app_handoff','app_send_message','app_task_checkpoint','app_cancel_task','app_reconcile_report']);
 const canonical = (v: any): string => v && typeof v === 'object' ? Array.isArray(v) ? '['+v.map(canonical).join(',')+']' : '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}' : JSON.stringify(v);
@@ -112,6 +119,8 @@ export class AgyMcpBridge {
   /** Status files of backgrounded commands: a folder of the bridge's own that its sandboxed commands cannot write. */
   private jobs: string | undefined;
   private readonly commandWaitMs: number;
+  /** A worker's bridge closes with its run, so its report waits for its commands (agy-workers.ts); a coordinator's outlives its turns. */
+  private readonly worker: boolean;
   private stopped = false;
   private epoch = 0;
   private pendingApprovals = new Map<string, (allow: boolean) => void>();
@@ -133,6 +142,7 @@ export class AgyMcpBridge {
     /** More environment for its commands: a worker's mark (process/leftovers.ts). */
     private commandEnv: Record<string, string> = {},
   ) {
+    this.worker = isWorker;
     // Already resolved by the caller (agyCommandWaitMs); a bad value keeps the plain wait, and it never exceeds it.
     this.commandWaitMs = typeof commandWaitMs === 'number' && Number.isFinite(commandWaitMs) && commandWaitMs > 0
       ? Math.min(commandWaitMs, AGY_COMMAND_WAIT_MS) : AGY_COMMAND_WAIT_MS;
@@ -195,6 +205,17 @@ export class AgyMcpBridge {
   }
   /** Words to add to a tool result of the turn under way (`AgyAcpHead.offerInsert`); none: undefined. */
   attach?: () => string | undefined;
+  /** Whether words wait for a tool result (`AgyAcpHead`): a command then does not sit out its soft wait. */
+  wordsWaiting?: () => boolean;
+  private hurries = new Set<() => void>();
+  /** A worker's backgrounded commands, by job: at work, and ended without the model having read so. */
+  private running = new Map<string, AgyRunningCommand>();
+  private ended = new Map<string, AgyEndedCommand>();
+  onCommandEnd?: () => void;
+  backgroundRunning() { return [...this.running.values()]; }
+  takeEnded() { const all = [...this.ended.values()]; this.ended.clear(); return all; }
+  /** Words arrived: each waiting command answers now (it keeps running), so they ride on its result. */
+  hurryCommands() { for (const hurry of [...this.hurries]) hurry(); }
   private calls = 0;
   /** A tool call is at work (its result, when it comes, carries any offered words). */
   get busy() { return this.calls > 0; }
@@ -324,9 +345,13 @@ export class AgyMcpBridge {
     }
     if (name === 'app_wait') {
       if (!this.wait) throw new Error('Only an app-managed worker can use app_wait.');
+      // The run would end, and a command of its own with it: checked again after the approval.
+      const busy = () => { if (this.running.size) throw new Error(AGY_WAIT_WHILE_RUNNING); };
+      busy();
       // Its check is a command the app will run: the same approval as run_command (a grant, or a turn with full permission).
       if (grants.length) { grants.shift(); this.grants.set(key,grants); }
       else if (!(this.fullTurn && this.fullPermissionActive()) && (!(await this.requestApproval(name,args)) || this.stopped)) throw new Error('The user did not approve the check command. Nothing is waiting.');
+      busy();
       return this.wait(args);
     }
     if (AGY_AUTO_ALLOWED_TOOLS.has(name)) {
@@ -411,7 +436,7 @@ export class AgyMcpBridge {
     return new Promise(resolve=>{
       // Bounded memory: first half of the cap, a rolling tail, and a count of what fell between.
       const half=Math.floor(AGY_OUTPUT_CAP/2);let head='',tail='',dropped=0,ended=false;
-      let job:{id:string;file:string;timer?:ReturnType<typeof setTimeout>}|undefined;
+      let job:{id:string;file:string;timer?:ReturnType<typeof setTimeout>;beat?:ReturnType<typeof setInterval>}|undefined;
       const result=()=>capHeadTail(head+tail,AGY_OUTPUT_CAP,dropped);
       const status=(code:number|null|'running')=>`status: ${code==='running'?'running':`exited ${code===null?'(no exit code)':code}`}\npid: ${child.pid}\n`
         +`elapsed: ${Math.round((Date.now()-started)/1000)}s\ncommand: ${JSON.stringify(command).slice(0,500)}\n--- output (head and tail) ---\n${result()}`;
@@ -429,21 +454,33 @@ export class AgyMcpBridge {
       child.child.stdout.setEncoding('utf8');child.child.stderr.setEncoding('utf8');
       child.child.stdout.on('data',capture);child.child.stderr.on('data',capture);
       // Soft wait: past it the command keeps running (Stop and close still end it); the call answers now with where to look.
-      const timer=setTimeout(()=>{
+      // Words waiting (hurry) end the wait early, the same way.
+      const background=()=>{
+        this.hurries.delete(hurry);
         if(ended)return;
         const id=randomUUID();
         try{this.jobs??=realpathSync.native(mkdtempSync(join(tmpdir(),'botling-agy-jobs-')));}catch(error){ignore('agy-mcp: command status folder',error);}
         job={id,file:this.jobs?join(this.jobs,`${id}.txt`):''};writeStatus('running');
+        if(this.worker)this.running.set(id,{command,since:started,pid:child.pid});
+        // A silent command's status file still says how long it has run.
+        job.beat=setInterval(()=>writeStatus('running'),agyCommandYield.beatMs);
         const secs=Math.round((Date.now()-started)/1000);
         const look=job.file&&existsSync(job.file)
           ? `Its output and exit code go to ${job.file}; check it with run_command \`cat '${job.file}'\` (first line "status: running" until it ends, then "status: exited <code>").`
           : 'Its status file could not be written; check for its effects instead.';
         resolve({exitCode:null,running:true,job:id,pid:child.pid,...(job.file?{statusFile:job.file}:{}),
           output:`Command still running in background after ${secs}s (job ${id}, pid ${child.pid}); it was not stopped. ${look} `
-            +`Do other work meanwhile; Stop cancels it.\n--- output so far (head and tail) ---\n${result()}`});
-      },this.commandWaitMs);
-      const finish=(code:number|null)=>{if(ended)return;ended=true;clearTimeout(timer);if(job?.timer)clearTimeout(job.timer);
-        void child.terminate({graceMs:500}).finally(()=>{this.commands.delete(child);writeStatus(code);resolve({exitCode:code,output:result()});});};
+            +(this.worker ? 'You need not wait or poll for it: you may end your turn, and the app then holds your report (up to about 50 minutes) and tells you when the command ends. ' : 'Do other work meanwhile; ')
+            +`Stop cancels it.\n--- output so far (head and tail) ---\n${result()}`});
+      };
+      let timer=setTimeout(background,this.commandWaitMs);
+      const hurry=()=>{this.hurries.delete(hurry);clearTimeout(timer);timer=setTimeout(background,Math.max(0,started+agyCommandYield.graceMs-Date.now()));};
+      this.hurries.add(hurry);
+      if(this.wordsWaiting?.())hurry();
+      const finish=(code:number|null)=>{if(ended)return;ended=true;clearTimeout(timer);this.hurries.delete(hurry);if(job?.timer)clearTimeout(job.timer);if(job?.beat)clearInterval(job.beat);
+        void child.terminate({graceMs:500}).finally(()=>{this.commands.delete(child);writeStatus(code);
+          if(job&&this.running.delete(job.id)){this.ended.set(job.id,{command,code,...(job.file?{statusFile:job.file}:{})});this.onCommandEnd?.();}
+          resolve({exitCode:code,output:result()});});};
       child.child.once('error',()=>finish(null));child.child.once('close',finish);
     });
   }
