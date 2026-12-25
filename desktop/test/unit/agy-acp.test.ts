@@ -336,8 +336,8 @@ describe('agy per-turn reply reminder',()=>{
   }
  });
  it.each(['claude','codex'] as const)('is not in the turn text the %s CLI receives',async engine=>{
-  const dir=tempDir('agy-reminder-wire'),wire=join(dir,'wire.jsonl');
-  vi.stubEnv('FAKE_CLAUDE_INPUT',wire);vi.stubEnv('FAKE_CODEX_INPUT',wire);
+  const dir=tempDir('agy-reminder-wire'),wires={claude:join(dir,'claude.jsonl'),codex:join(dir,'codex.jsonl')},wire=wires[engine];
+  vi.stubEnv('FAKE_CLAUDE_INPUT',wires.claude);vi.stubEnv('FAKE_CODEX_INPUT',wires.codex);
   const core=new Core({...coreProcessOptions({dataDir:join(dir,'data'),outDir:join(desktop,'out'),node:null,app:null,sealer:null,
    env:{BOTLING_AGENT:'fake',BOTLING_FAKE_CLI:fakeCli,BOTLING_FAKE_CODEX:fakeCodex,BOTLING_AGY_ACP_PATH:'',BOTLING_BUILTIN_PLUGINS:join(dir,'no-plugins'),BOTLING_ROUTINE_TICK_MS:'0',BOTLING_QUIT_TIDY_MS:'0'},
    emit(){},log(){}}),plugins:null});
