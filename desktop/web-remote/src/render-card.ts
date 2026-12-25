@@ -196,12 +196,12 @@ export class RenderCards {
   lineBody(line: RenderLine, chatKey: string, read: ReadRender, shown: ReadonlySet<string> = new Set(), away = false,
     cardOf?: (ref: RemoteCardRef) => HTMLElement): HTMLElement[] {
     // A bot's words are Markdown. The user's own, the app's notices and relay notes (as on the desktop) stay as written.
-    const words = (text: string) => textEl(text, line.role === "bot", line.state === "streaming");
+    const words = (text: string) => textEl(text, line.role === "bot", line.state === "streaming", line.role === "user");
     if (!line.renders?.length && !line.cards?.length) return [words(line.text)];
     const parts = placeRenders(line);
     return parts.map((part, index) => {
       // Only the last part of a line can still be half written.
-      if ("text" in part) return index === parts.length - 1 ? words(part.text) : textEl(part.text, line.role === "bot", false);
+      if ("text" in part) return index === parts.length - 1 ? words(part.text) : textEl(part.text, line.role === "bot", false, line.role === "user");
       if ("card" in part) return cardOf ? cardOf(part.card) : textEl(part.card.name, false, false);
       // A kept chat with no connection: a place holder (chart documents are never kept), not a card that would wait.
       if (away && !this.kept.has(`${chatKey}/${part.ref.id}`)) {
@@ -369,9 +369,10 @@ export class RenderCards {
   }
 }
 
-function textEl(text: string, formatted: boolean, streaming: boolean): HTMLElement {
+/** `math`: words shown as written still have the user's formulas typeset. */
+function textEl(text: string, formatted: boolean, streaming: boolean, math = false): HTMLElement {
   const el = document.createElement("div");
   el.className = formatted ? "text md" : "text";
-  el.append(...(formatted ? markdown(text, streaming) : typed(text)));
+  el.append(...(formatted ? markdown(text, streaming) : typed(text, math)));
   return el;
 }

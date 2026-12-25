@@ -588,6 +588,9 @@ The list's search field finds bots by name as before, and under them the lines t
   takes all of them or none (a half-finished deployment is tried again later), in a cache of its own, then takes over and
   drops the old one. The page asks for a new version at each start and return to the front; once a new one has taken
   over it loads again the next time it is hidden, or at its next start.
+- The formula files (`katex.js`, `katex.css`, `fonts/`) are listed apart (`LAZY`): each is kept the first time the page
+  asks for it, and a new version takes along those already kept. On a phone's very first visit the worker may not yet
+  control the page when they are asked for; they are then kept at the next formula.
 - A relay put back to a version without `sw.js` (404): the page unregisters the worker and drops its cache.
 - The relay serves the page files with `Cache-Control: no-cache`, a weak `ETag` (304 when unchanged) and gzip.
 - **First deployment: the relay must be redeployed** (it serves the page). A phone with the old page gets the new one at
@@ -785,6 +788,23 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
   the shape's own colour, no engine mark, no step.
 - Chat text, the notes for the computer and a bot's "doing" show `` `code` `` and `**bold**` (code first, one line each), built as
   text nodes and elements, never parsed as HTML; other Markdown (lists, tables, images) stays as written.
+
+## Formulas
+
+- Which parts are formulas is one rule set with the Mac (`builtin-plugins/ccb-latex/src/delimiters.ts`): `$…$`,
+  `\(…\)`, `$$…$$`, `\[…\]`, in replies, question texts, steps of work and the user's own words. Code stays code, a
+  price or a shell variable stays as it is, a formula not closed yet stays text, and so does one on lines of its own
+  with words after its closing mark. A bot list preview shows formulas as their source.
+- The page draws each as its source in a span (`web-remote/src/math.ts`) and typesets it in place once `katex.js`,
+  `katex.css` and the woff2 fonts have come: asked for only when the first formula appears, from the page's own origin
+  (CSP: `font-src 'self'` is the one addition). A formula KaTeX cannot read, or one with no KaTeX, stays as its source;
+  so does one over 10,000 characters or nested too deep to lay out safely (`katex-view.ts`).
+- KaTeX writes its sizes through the DOM, which `style-src 'self'` allows. It also writes a `style` attribute on a few
+  drawings (`\vec`, `\oiint`, `\pmb`'s MathML): the browser refuses it and reports a violation; `katex-view.ts` sets
+  the drawing's width again.
+- A display formula, or an inline one with a piece wider than its line, scrolls sideways in its own box. A copied or
+  quoted selection holds the TeX.
+- Check: `npm run build && node web-remote/measure/math.mjs <folder>` (headless Chrome through a real relay).
 
 ## The settings page (this phone only)
 

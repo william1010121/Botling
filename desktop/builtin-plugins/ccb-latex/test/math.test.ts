@@ -43,6 +43,11 @@ describe("LaTeX in bot replies", () => {
     expect(html).toContain("$x$");
   });
 
+  it("leaves a price before a code span's dollars", () => {
+    expect(inlineCount(renderMarkdown("價格 $5 和 $10 不是公式，`$x$` 是程式"))).toBe(0);
+    expect(inlineCount(renderPlainWithMath("$5 and `$x$`"))).toBe(1);
+  });
+
   it("shows a broken formula without breaking the message", () => {
     const html = renderMarkdown("broken $\\frac{1}{$ and more text");
     expect(html).toContain("and more text");
@@ -82,6 +87,16 @@ describe("LaTeX in bot replies", () => {
     expect(videos[0].controls).toBe(true);
     expect(videos[0].preload).toBe("metadata");
     expect(videos[0].getAttribute("aria-label")).toBe("demo");
+  });
+});
+
+describe("shell variables and empty brackets", () => {
+  it("are not formulas", () => {
+    for (const text of ["$HOME/$USER", "${HOME}/bin:${PATH}", "$PATH 與 [文件](https://example.com/?x=$)", "\\(  \\) 與 \\[ \\]"]) {
+      for (const html of [renderMarkdown(text), renderPlainWithMath(text)]) expect(inlineCount(html) + displayCount(html) + (html.match(/class="katex"/g) ?? []).length, text).toBe(0);
+    }
+    expect(renderMarkdown("$PATH 與 [文件](https://example.com/?x=$)")).toContain('data-url="https://example.com/?x=$"');
+    expect(inlineCount(renderMarkdown("設$x$為解，$y$。($a$)"))).toBe(3);
   });
 });
 

@@ -3,13 +3,11 @@ import type MarkdownIt from "markdown-it";
 import type StateBlock from "markdown-it/lib/rules_block/state_block.mjs";
 import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
 import { escapeHTML } from "../../../../Web/src/util";
+import { closingDollar, formulas } from "./delimiters";
 
-/**
- * LaTeX in messages: `$…$` and `\(…\)` inline, `$$…$$` and `\[…\]` on their own.
- * Single dollars follow Pandoc's rule so prices are left alone: the opening `$` must have a
- * non-space right after it, and the closing `$` a non-space right before it and no digit right
- * after it. `\$` is a plain dollar sign. Code is never touched.
- */
+export { closingDollar };
+
+/** LaTeX in messages (the delimiters are delimiters.ts). `\$` is a plain dollar sign. Code is never touched. */
 export function renderMath(tex: string, display: boolean): string {
   const html = katex.renderToString(tex, {
     displayMode: display,
@@ -21,59 +19,14 @@ export function renderMath(tex: string, display: boolean): string {
   return display ? `<div class="math-display">${html}</div>` : `<span class="math-inline">${html}</span>`;
 }
 
-/** The index of the `$` that closes an inline formula opened at `open`, or -1. */
-export function closingDollar(src: string, open: number): number {
-  const first = src[open + 1];
-  if (first === undefined || /\s/.test(first)) return -1;
-  let at = open + 1;
-  for (;;) {
-    at = src.indexOf("$", at);
-    if (at === -1) return -1;
-    const before = src[at - 1];
-    const after = src[at + 1] ?? "";
-    if (before !== "\\" && !/\s/.test(before) && !/[0-9]/.test(after) && at > open + 1) return at;
-    at += 1;
-  }
-}
-
 function inlineMath(state: StateInline, silent: boolean): boolean {
-  const src = state.src;
-  const start = state.pos;
-  const char = src[start];
-
-  // \( … \) and \[ … \]
-  if (char === "\\" && (src[start + 1] === "(" || src[start + 1] === "[")) {
-    const display = src[start + 1] === "[";
-    const close = src.indexOf(display ? "\\]" : "\\)", start + 2);
-    if (close === -1) return false;
-    if (!silent) {
-      const token = state.push(display ? "math_display" : "math_inline", "", 0);
-      token.content = src.slice(start + 2, close);
-    }
-    state.pos = close + 2;
-    return true;
-  }
-  if (char !== "$") return false;
-
-  // $$ … $$ inside a line: shown on its own line.
-  if (src[start + 1] === "$") {
-    const close = src.indexOf("$$", start + 2);
-    if (close === -1 || src.slice(start + 2, close).trim() === "") return false;
-    if (!silent) {
-      const token = state.push("math_display", "", 0);
-      token.content = src.slice(start + 2, close);
-    }
-    state.pos = close + 2;
-    return true;
-  }
-
-  const close = closingDollar(src, start);
-  if (close === -1) return false;
+  const found = formulas(state.src)(state.pos);
+  if (!found) return false;
   if (!silent) {
-    const token = state.push("math_inline", "", 0);
-    token.content = src.slice(start + 1, close);
+    const token = state.push(found.display ? "math_display" : "math_inline", "", 0);
+    token.content = found.tex;
   }
-  state.pos = close + 1;
+  state.pos = found.end;
   return true;
 }
 
@@ -143,7 +96,7 @@ export function renderPlainWithMath(text: string): string {
     if (char === "\\" && (text[i + 1] === "(" || text[i + 1] === "[")) {
       const display = text[i + 1] === "[";
       const close = text.indexOf(display ? "\\]" : "\\)", i + 2);
-      if (close !== -1) {
+      if (close !== -1 && text.slice(i + 2, close).trim() !== "") {
         html += renderMath(text.slice(i + 2, close), display);
         i = close + 2;
         continue;

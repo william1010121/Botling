@@ -179,6 +179,15 @@ summary::-webkit-details-marker { display: none; }
 .q.md > * { margin-bottom: 4px; }
 .q.md > :last-child { margin-bottom: 0; }
 .q.md :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; margin-top: 0; }
+/* Formulas (math.ts): the source as written until typeset. A wide one scrolls in its own box, never the page. */
+.math { position: relative; white-space: pre-wrap; }
+.math[data-math="display"] { display: block; }
+.math[data-done] { white-space: normal; overflow-wrap: normal; word-break: normal; }
+/* Room inside the box for what reaches past a formula's lines (a scroll box cuts it), taken back outside it. */
+.math[data-done][data-math="display"], .math[data-wide] { display: block; box-sizing: border-box; max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 6px 2px; margin: -6px 0; -webkit-overflow-scrolling: touch; }
+.md > .math[data-done] { margin: -6px 0 2px; }
+.math .katex-display { margin: 0; }
+.math[data-bad] { color: var(--error); }
 .md blockquote { padding-left: 12px; border-left: 2px solid var(--line); color: var(--muted); }
 .md hr { border: 0; height: 1px; background: var(--line); margin: 8px 0; }
 .md a, .waiting-text a { color: var(--link); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
@@ -270,6 +279,8 @@ summary::-webkit-details-marker { display: none; }
 .lines > * { flex: none; }
 .line { min-width: 0; border-radius: 18px; transition: background .4s; }
 .line .bubble { padding: 10px 14px; border-radius: 20px; background: var(--bubble); min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: calc(16px * var(--chat-scale, 1)); line-height: calc(24px * var(--chat-scale, 1)); transition: background .4s; }
+/* A formula does not break as words do: without this its width would be the bubble's, off the screen. */
+.line .bubble { max-width: 100%; }
 /* No face beside a line (the chat's head has it): a reply starts at the gutter and uses the whole width; who speaks
    shows by the user's lines, to the right and narrower. */
 .line.role-user { align-self: flex-end; max-width: 85%; margin-bottom: 4px; }
@@ -277,7 +288,7 @@ summary::-webkit-details-marker { display: none; }
 .line.role-notice { align-self: center; }
 .line.role-notice .bubble { background: none; padding: 0 8px; color: var(--faint); font-size: 12px; line-height: 16px; text-align: center; }
 .line.role-error .bubble { border: 1px solid var(--error); color: var(--error); font-size: calc(14px * var(--chat-scale, 1)); line-height: calc(20px * var(--chat-scale, 1)); }
-.line.streaming .text:not(.md)::after, .line.streaming .text.md > p:last-child::after { content: " …"; color: var(--muted); }
+.line.streaming .text:not(.md, .mord)::after, .line.streaming .text.md > p:last-child::after { content: " …"; color: var(--muted); }
 .line.streaming .text.md:not(:has(> p:last-child))::after { content: "…"; display: block; color: var(--muted); }
 /* A jump's highlight is a brief hint: held a moment, then faded to the line's own look (the class stays on the line).
    A step to the same line again starts it anew: app.ts takes the class off and scrolls, which settles the style. */

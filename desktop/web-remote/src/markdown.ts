@@ -3,14 +3,17 @@
 // A small parser of its own instead of the desktop's markdown-it (Web/src/markdown.ts), which would about double the
 // page's script on a bad network. It covers what replies use: paragraphs (a line break stays one), headings, bullet,
 // numbered, nested and task lists, tables, fenced and indented code, block quotes, rules, bold, italic, strikethrough,
-// code and links, with the desktop's CJK-friendly emphasis. Anything else, raw HTML and math included, stays as written.
+// code and links, with the desktop's CJK-friendly emphasis, and formulas by the Mac's delimiter rules (math.ts typesets
+// them). Anything else, raw HTML included, stays as written.
 // Links open only http(s), in a new tab; another link (file://, a path) is its name as text, and a picture its caption.
 // A link to a file a device may read is that text in a marked span, which files.ts turns into its chip or picture.
 //
 // Replies are long at times and arrive half written: every scan here is linear (or has a fixed cap), and nesting stops
 // at `DEPTH`.
 
+import { formulas } from "../../builtin-plugins/ccb-latex/src/delimiters";
 import { destination, fileKind, isFileLink, linkHash } from "../../src/remote/file-links";
+import { mathNode } from "./math";
 
 const DEPTH = 8;
 /** A table wider than this stays text (each missing cell of a row would be made up: rows × columns nodes). */
@@ -74,10 +77,62 @@ function tableAt(lines: string[], at: number): string[] | null {
   return marks.map((mark) => mark.endsWith(":") ? (mark.startsWith(":") ? "center" : "right") : "");
 }
 
+/** Per block of lines: where the closing `$$` or `\]` was last found, so many openers with none are read once. */
+const closers = new WeakMap<string[], Map<string, { from: number; at: number }>>();
+
+/** Per block of lines: closing lines with words after them, which open nothing themselves. */
+const spent = new WeakMap<string[], Set<number>>();
+
+function lineWith(lines: string[], closer: string, from: number): number {
+  let found = closers.get(lines);
+  if (!found) closers.set(lines, found = new Map());
+  const known = found.get(closer);
+  if (known && from >= known.from && (known.at === -1 || from <= known.at)) return known.at;
+  let at = from;
+  while (at < lines.length && !lines[at]!.includes(closer)) at++;
+  if (at === lines.length) at = -1;
+  found.set(closer, { from, at });
+  return at;
+}
+
+/**
+ * The formula on lines of its own that `lines[at]` opens with `$$` or `\[` (as the desktop's math.ts), else null: one
+ * not closed yet is words. So is one with words after its closing mark: they would be lost, and the mark may well be
+ * some code's (`tmp.$$`).
+ */
+function mathAt(lines: string[], at: number): { tex: string; source: string; next: number } | null {
+  const first = lines[at]!.trimStart();
+  const opener = first.startsWith("$$") ? "$$" : first.startsWith("\\[") ? "\\[" : null;
+  if (!opener || indentOf(lines[at]!) >= 4 || spent.get(lines)?.has(at)) return null;
+  const closer = opener === "$$" ? "$$" : "\\]";
+  const rest = first.slice(2);
+  const same = rest.indexOf(closer);
+  let tex: string, next = at + 1;
+  if (same !== -1) {
+    // Words after it: read with the line's words.
+    if (rest.slice(same + 2).trim() !== "") return null;
+    tex = rest.slice(0, same);
+  } else {
+    const end = lineWith(lines, closer, at + 1);
+    if (end === -1) return null;
+    const last = lines[end]!.trimStart();
+    const stop = last.indexOf(closer);
+    if (last.slice(stop + 2).trim() !== "") {
+      const known = spent.get(lines);
+      if (known) known.add(end);
+      else spent.set(lines, new Set([end]));
+      return null;
+    }
+    tex = [rest, ...lines.slice(at + 1, end).map((line) => line.trimStart()), last.slice(0, stop)].join("\n");
+    next = end + 1;
+  }
+  return tex.trim() === "" ? null : { tex, source: `${opener}${tex}${closer}`, next };
+}
+
 /** Whether `lines[at]` starts a block of its own, ending a paragraph before it. */
 function interrupts(lines: string[], at: number): boolean {
   const line = lines[at]!;
-  if (FENCE.test(line) || HEADING.test(line) || QUOTE.test(line) || isRule(line)) return true;
+  if (FENCE.test(line) || HEADING.test(line) || QUOTE.test(line) || isRule(line) || mathAt(lines, at)) return true;
   const item = ITEM.exec(line);
   // As CommonMark: a numbered list cuts a paragraph only from 1 (「…，共\n2026. 」 stays a sentence), an empty item never.
   if (item && item[1]!.length <= 3 && item[4] && (!/\d/.test(item[2]!) || parseInt(item[2]!, 10) === 1)) return true;
@@ -218,6 +273,12 @@ function blockNodes(lines: string[], depth: number): Node[] {
       out.push(code(body.join("\n")));
       continue;
     }
+    const math = mathAt(lines, i);
+    if (math) {
+      out.push(mathNode(math.tex, true, math.source));
+      i = math.next;
+      continue;
+    }
     const heading = HEADING.exec(line);
     if (heading) {
       let words = (heading[2] ?? "").trimEnd();
@@ -332,7 +393,8 @@ function nameOf(url: string): string {
 
 /**
  * One block's words: **bold**, *italic*, ~~struck~~, `code`, links and picture captions; a newline is a line break.
- * `links: false` for text inside a button (a preview): a link is its words.
+ * `links: false` for text inside a button (a preview): a link is its words, and a formula its source (typeset in one
+ * line of a row, it would cover what is beside it).
  */
 export function inline(text: string, links = true): Node[] {
   const out = document.createElement("div");
@@ -371,10 +433,20 @@ export function inline(text: string, links = true): Node[] {
   const bracketAt: number[] = [];
   const lastLink = text.lastIndexOf("](");
   const autolink = /<(https?:\/\/[^\s<>]{1,2048})>/iy;
+  const formulaAt = formulas(text);
 
   for (let i = 0; i < text.length;) {
     const char = text[i]!;
-    if (char === "\\" && i + 1 < text.length && /[!-/:-@[-`{-~]/.test(text[i + 1]!)) {
+    // Before the escapes: `\(` opens a formula. Nothing inside one is read as emphasis.
+    const formula = char === "$" || char === "\\" ? formulaAt(i) : null;
+    if (formula) {
+      const source = text.slice(i, formula.end);
+      if (links) {
+        flush();
+        out.append(mathNode(formula.tex, formula.display, source));
+      } else words += source;
+      i = formula.end;
+    } else if (char === "\\" && i + 1 < text.length && /[!-/:-@[-`{-~]/.test(text[i + 1]!)) {
       words += text[i + 1];
       i += 2;
     } else if (char === "\n") {
@@ -401,13 +473,10 @@ export function inline(text: string, links = true): Node[] {
       }
       i = end === undefined ? i + length : end + length;
     } else if (char === "$") {
-      // Math stays as written: nothing in it is read as emphasis.
+      // No formula starts here: a `$$` is passed whole, or its second `$` would open one of its own.
       const length = text[i + 1] === "$" ? 2 : 1;
-      const end = text.indexOf("$".repeat(length), i + length);
-      const math = end > i + length && (length === 2 || (!SPACE.test(text[i + 1]!) && !SPACE.test(text[end - 1]!) && !/\d/.test(text[end + 1] ?? "")));
-      const stop = math ? end + length : i + length;
-      words += text.slice(i, stop);
-      i = stop;
+      words += "$".repeat(length);
+      i += length;
     } else if (char === "<") {
       autolink.lastIndex = i;
       const match = autolink.exec(text);
