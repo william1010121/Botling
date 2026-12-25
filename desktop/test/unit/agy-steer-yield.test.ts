@@ -29,6 +29,7 @@ async function setup({full=true,worker=true}={}){
  const cwd=join(dir,'workspace'),home=join(dir,'profile');mkdirSync(cwd);mkdirSync(home);
  const items:any[]=[],waits:unknown[]=[];
  const head=new AgyAcpHead({command:'/never-spawned',cwd,acpHome:home,sessionId:'owner',resume:false,worker,canStartReport:()=>true,
+  workerNotify:()=>({}),
   workerWait:async(args:Record<string,unknown>)=>{waits.push(args);return {waiting:true};}},{onItem(item:any){items.push(item);},onExit(){}});
  heads.push(head);
  await (head as any).connectTools(cwd,home);
