@@ -5,6 +5,8 @@ import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 
 /** The hook's block reason: the empty result the CLI gives for a blocked turn carries it, so it is not taken for a report. */
 export const HELD_WAKE_REASON = "Botling holds this background notice (its result goes on without this worker's turn).";
+/** Whether a result is that empty one (a report that merely quotes the reason is not). */
+export const isHeldWake = (text: string) => text.startsWith("UserPromptSubmit operation blocked by hook") && text.includes(HELD_WAKE_REASON);
 /** How much of a command's output the note shows. */
 const TAIL = 1_500;
 

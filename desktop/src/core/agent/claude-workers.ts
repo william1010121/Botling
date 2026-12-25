@@ -27,7 +27,7 @@ import type { HeadItem } from "./codex";
 import { isHaikuModel } from "./engine-layer";
 import type { AppToolSpec, HeadConfig, HeadHandlers } from "./head";
 import { commandEnded, type StreamItem } from "./stream";
-import { endedLines, endNotices, handLate, HELD_WAKE_REASON, type LateHost } from "./late-background";
+import { endedLines, endNotices, handLate, isHeldWake, type LateHost } from "./late-background";
 import { neverFinishedNote, stillRunningNote, unreadWordsNote, workerEndedNote, workerLateNote } from "../prompt-arch/notes";
 import type { WaitingOn } from "../worker-core/events";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
@@ -421,7 +421,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const proc = this.procs.get(id);
     if (!proc || proc.head !== head || this.closed) return;
     // A blocked background notice ends in an empty result of its own: no turn ran, so it ends no run.
-    if (item.kind === "result" && item.text.includes(HELD_WAKE_REASON)) {
+    if (item.kind === "result" && isHeldWake(item.text)) {
       const hold = proc.monitorHold, run = proc.run;
       if (!hold || !run) return;
       hold.turn = false;

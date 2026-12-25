@@ -245,6 +245,13 @@ it("with no window set for the model, a command's end is left to claude as befor
   expect(h.workers.core.get(task_id)!.engineData.watched).toBeUndefined();
 });
 
+it("a report that quotes the block reason is still a report", async () => {
+  const { h, head } = await open();
+  h.result(head, `The hook answers: ${HELD_WAKE_REASON}`);
+  await wait();
+  expect(h.reports).toHaveLength(1);
+});
+
 it("only claude's own notice of a tracked command is ever held", async () => {
   const { h, head } = await open();
   start(h, head, "bg1", "batch");
