@@ -112,6 +112,16 @@ module.exports = {
     description: "Botling 3: bots that work in your projects.",
     executableName: "botling3",
   },
+  // Setting `depends` replaces electron-builder's default list, so that list (26.17.0, FpmTarget.getDefaultDepends) is
+  // repeated here, plus libgbm1 and ALSA, without which the app does not start on a minimal system. Ubuntu 24.04 and
+  // Debian 13 renamed libasound2 to libasound2t64, and apt refuses the old name there (several packages provide it). The
+  // other renamed ones (libgtk-3-0, libatspi2.0-0) have a single provider, so their old names still resolve.
+  deb: {
+    depends: [
+      "libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0",
+      "libgbm1", "libasound2t64 | libasound2",
+    ],
+  },
   // electron-builder's default puts `--no-sandbox` in the AppImage's desktop entry, so a menu launch would never have the
   // sandbox. Its AppRun still adds the switch itself where user namespaces are restricted.
   appImage: { executableArgs: [] },

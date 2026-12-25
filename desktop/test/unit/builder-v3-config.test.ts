@@ -70,6 +70,8 @@ describe("Botling 3 unified electron-builder config", () => {
     expect(cfg.linux).toMatchObject({ target: [{ target: "AppImage" }, { target: "deb" }], executableName: "botling3" });
     // Not electron-builder's default ["--no-sandbox"] in the AppImage's desktop entry (AppRun adds it only where needed).
     expect(cfg.appImage).toEqual({ executableArgs: [] });
+    // Without these two the .deb's app does not start on a minimal system; libasound2 is libasound2t64 on newer releases.
+    expect(cfg.deb.depends).toEqual(expect.arrayContaining(["libgbm1", "libasound2t64 | libasound2", "libgtk-3-0"]));
   });
 
   it("points extraMetadata.main at the file build.mjs writes for main-v3", () => {
