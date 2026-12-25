@@ -231,7 +231,8 @@ export class TicketPanel {
     if (botID !== this.state?.botID || rows === null) return;
     // A peek that comes late says nothing of output: the open pane keeps what a full read already gave.
     this.waits = !this.open ? rows : rows.map(row => {
-      const read = row.unread ? this.waits?.find(old => old.id === row.id && !old.unread) : undefined;
+      // The same id waiting for something else has none of the old output.
+      const read = row.unread ? this.waits?.find(old => old.id === row.id && !old.unread && JSON.stringify(old.on) === JSON.stringify(row.on)) : undefined;
       if (!read) return row;
       const { unread: _, ...now } = row;
       const { line, output, changedAt, stalled } = read;

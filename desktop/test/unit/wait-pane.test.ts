@@ -142,6 +142,15 @@ it("claims nothing about output from a peek, and a late peek does not take a ful
   expect(document.querySelector(".wait-since")!.textContent).toContain("Possibly stuck");
 });
 
+it("drops the old output when the same row now waits for something else", () => {
+  const panel = new TicketPanel(box);
+  const other = row({ on: { type: "command", text: "npm run eval" }, unread: true, output: undefined, line: undefined, changedAt: undefined });
+  answer(panel, [row({ stalled: true })]);
+  panel.setWaits("B", [other]);
+  expect(document.querySelector(".wait-row")!.textContent).toContain("npm run eval");
+  expect(document.querySelector(".wait-line, .wait-since")).toBeNull();
+});
+
 it("is not on the read-only excerpt", () => {
   const chat = { ...state({ rows: 1, real: 1 }), messages: [] } as ChatState;
   expect(excerptState(chat, [], () => null).waits).toBeUndefined();
