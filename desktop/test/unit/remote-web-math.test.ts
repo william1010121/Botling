@@ -219,11 +219,15 @@ describe("remote page formulas: typesetting", () => {
   it("refuses a formula's own definitions, whose expansion no limit bounds", async () => {
     await loaded();
     for (const tex of ["\\def\\a#1{#1#1}\\a{x}", "\\gdef\\a{x}", "\\edef\\a{x}", "\\xdef\\a{x}", "\\global\\def\\a{x}", "\\let\\a=x", "\\futurelet\\a\\b c",
-      "\\newcommand\\a{x}", "\\renewcommand\\frac{x}", "\\providecommand{\\a}{x}", "x\\\\\\def\\a{x}"]) {
+      "\\newcommand\\a{x}", "\\renewcommand\\frac{x}", "\\providecommand{\\a}{x}", "x\\\\\\def\\a{x}",
+      // With `\` as \verb's delimiter, the first backslash of what looks like a row break closes it: a real \def follows.
+      "\\verb\\x\\\\def\\a{y}\\a", "\\verb\\x\\\\gdef\\a{y}\\a",
+      // The price of reading no TeX here: a row break with the word right after it is refused too.
+      "\\begin{matrix}a\\\\let\\\\def\\end{matrix}"]) {
       expect(reply(`$${tex}$`).querySelector(".math[data-bad]"), tex).not.toBeNull();
     }
-    // A row break before a word, and a command that only starts like one, define nothing.
-    for (const tex of ["\\begin{matrix}a\\\\let\\\\def\\end{matrix}", "\\leftarrow"]) {
+    // Commands that only start alike, and ordinary row breaks, define nothing.
+    for (const tex of ["\\leftarrow \\left(x\\right)", "\\begin{matrix}a\\\\b\\\\ let\\end{matrix}"]) {
       expect(reply(`$${tex}$`).querySelector(".math[data-done]"), tex).not.toBeNull();
     }
   });

@@ -8,10 +8,12 @@ import katex from "katex";
  */
 const LONG = 5_000;
 /**
- * A definition of the formula's own (not after a `\\` row break). What it expands to has no bound that `LONG` or
- * `maxExpand` (which counts calls, not what they produce) gives: 2,100 characters can hold Chrome for 15 s.
+ * A definition of the formula's own, wherever those letters are written. What it expands to has no bound that `LONG` or
+ * `maxExpand` (which counts calls, not what they produce) gives: 2,100 characters can hold Chrome for 15 s. No telling
+ * a `\\` row break apart: `\verb` can take `\` as its delimiter and leave a real `\def` behind it. So a row break with
+ * one of these words right after it stays as source too.
  */
-const DEFINES = /(?<!\\)(?:\\\\)*\\(?:[egx]?def|let|futurelet|(?:new|renew|provide)command)(?![a-zA-Z@])/;
+const DEFINES = /\\(?:[egx]?def|let|futurelet|(?:new|renew|provide)command)(?![a-zA-Z@])/;
 /**
  * The most elements one inside another a typeset formula may have. Chrome's tab crashes laying out some 128 roots or
  * fractions inside each other (from about 760 elements deep); half of that, as other phones' limits are not measured.
