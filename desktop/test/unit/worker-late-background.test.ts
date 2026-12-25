@@ -324,8 +324,11 @@ describe("a stopped worker", () => {
     const x = await open(options, dir);
     start(x.h, x.head, "a", "first");
     await core.registerWait(x.task_id, { label: "remote job", command: "true", handover: "collect x" });
+    // Past the report's hold for the command: the run ends now, parked on its wait.
+    claudeProc(x.h.workers, x.task_id).background.get("a")!.since = Date.now() - (BACKGROUND_WAIT_CAP_MS + 120_000);
     x.h.result(x.head, "Waiting.");
     await wait(1_000);
+    expect(core.get(x.task_id)!.status).not.toBe("running");
     return { ...x, core, options, file };
   }
 
