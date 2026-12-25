@@ -1,6 +1,6 @@
 name: Botling release candidate
 
-# Two release lines, macOS arm64 only, packaged with `npm run dist:mac`: Botling 3 (tag `v3.x.y-v3`, channel `v3`) and
+# Two release lines, macOS arm64 (`npm run dist:mac`) and Linux x64 + arm64 (`npm run dist:linux`, AppImage and deb, unsigned): Botling 3 (tag `v3.x.y-v3`, channel `v3`) and
 # Botling 4 (tag `v4.x.y-v4`, channel `v4`). The channel is `v<major>` of desktop/package.json (desktop/release-channel.cjs,
 # the one place; release-check.mjs --print-plan hands it to the jobs below as `track`). The `-v<major>` suffix is the update
 # channel: installed apps follow their own line's channel, and electron-updater only takes a release whose tag ends in it; it
@@ -177,10 +177,73 @@ jobs:
             desktop/dist/SHA256SUMS.txt
             desktop/dist/SOURCE_COMMIT.txt
 
+  linux:
+    # One runner per architecture: node-pty (the terminal plugin) has no Linux prebuild, so `npm ci` compiles it here.
+    needs: plan
+    if: ${{ inputs.run_id == '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      BOTLING_RELEASE_BUILD: '1'
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Check stable tag and production profile
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            node scripts/release-check.mjs --tag "$REF_NAME"
+          else
+            node scripts/release-check.mjs
+          fi
+      - run: npm ci --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund --prefix ../Web
+      - name: Package the Linux AppImage and deb, and the update feed (never publishes)
+        run: npm run dist:linux
+      - name: Check the installers, the update feed and the compiled terminal module
+        run: |
+          node scripts/release-check.mjs --artifacts dist --platform linux --arch "$ARCH"
+          find dist -path '*unpacked/resources/builtin-plugins/botling.terminal/node_modules/node-pty/build/Release/pty.node' | grep .
+      - name: Record checksums
+        run: |
+          VERSION=$(node -p 'require("./package.json").version')
+          cd dist
+          sha256sum Botling-3-"$VERSION"-linux-* *-linux*.yml > "SHA256SUMS-linux-$ARCH.txt"
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Botling-3-${{ env.RELEASE_VERSION }}-linux-${{ matrix.arch }}-candidate
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            desktop/dist/*.AppImage
+            desktop/dist/*.deb
+            desktop/dist/*-linux*.yml
+            desktop/dist/SHA256SUMS-linux-*.txt
+
   publish:
     # Attaches the artifacts to the release for the tag as a pre-release draft. Runs for a tag push, or for a
     # dispatch with tag + run_id. A plain branch dispatch only builds.
-    needs: [plan, candidate]
+    needs: [plan, candidate, linux]
     if: >-
       ${{ !cancelled() && !failure() &&
       (github.ref_type == 'tag' || (inputs.tag != '' && inputs.run_id != '')) }}
@@ -211,6 +274,8 @@ jobs:
       - name: Check the assets match the tag
         run: |
           FILES="Botling-3-$VERSION-mac-arm64.zip Botling-3-$VERSION-mac-arm64.dmg $TRACK-mac.yml SHA256SUMS.txt"
+          FILES="$FILES Botling-3-$VERSION-linux-x86_64.AppImage Botling-3-$VERSION-linux-amd64.deb $TRACK-linux.yml SHA256SUMS-linux-x64.txt"
+          FILES="$FILES Botling-3-$VERSION-linux-arm64.AppImage Botling-3-$VERSION-linux-arm64.deb $TRACK-linux-arm64.yml SHA256SUMS-linux-arm64.txt"
           for f in latest-mac.yml latest-linux.yml latest.yml; do
             [ ! -e "$RUNNER_TEMP/assets/$f" ] || { echo "::error::A $TRACK release must not hold $f"; exit 1; }
           done
@@ -221,7 +286,7 @@ jobs:
         run: |
           SHA=$(git rev-parse HEAD)
           TITLE="Botling $VERSION"
-          SIGNING="The macOS (Apple silicon) build is Developer ID signed and notarized. Botling ${TRACK#v} installs update from it."
+          SIGNING="The macOS (Apple silicon) build is Developer ID signed and notarized. Botling ${TRACK#v} installs update from it. The Linux builds (x64 and arm64, AppImage and deb) are not signed; an AppImage needs libfuse2."
           {
             awk -v v="$VERSION" '$0 ~ "^## " v "$" {f=1; next} /^## /{f=0} f' CHANGELOG.md
             echo

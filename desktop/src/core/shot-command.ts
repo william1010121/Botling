@@ -80,3 +80,18 @@ export function installShotWrapper(command: readonly string[], dirs: readonly st
 export function shotCommand(command: readonly string[], dirs: readonly string[]): string {
   return installShotWrapper(command, dirs) ?? `env -u ELECTRON_RUN_AS_NODE ${command.map(shellQuote).join(" ")} --component-shot`;
 }
+
+/**
+ * The sandbox switch this process was started with, for every second copy of the app it starts or writes a command for.
+ * A Linux AppImage's AppRun adds `--no-sandbox` where user namespaces are restricted (Ubuntu 24.04), and a copy started
+ * without it aborts.
+ */
+export const sandboxFlags = (argv: readonly string[] = process.argv): string[] => (argv.includes("--no-sandbox") ? ["--no-sandbox"] : []);
+
+/**
+ * `shotCommand` for this app itself. The window (main/main.ts) and botlingd (main-v3/main.ts) write the same script file, so
+ * both take their words from here: `appArgs` is the app folder in a development build.
+ */
+export function selfShotCommand(execPath: string, appArgs: readonly string[], dirs: readonly string[], argv?: readonly string[]): string {
+  return shotCommand([execPath, ...appArgs, ...sandboxFlags(argv)], dirs);
+}

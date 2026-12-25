@@ -4,6 +4,7 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
+import { sandboxFlags } from "../core/shot-command";
 import { dirname, join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -109,12 +110,13 @@ export function botlingdLaunchEnv(
 export function botlingdLaunchSpec(
   env: Record<string, string | undefined>,
   paths: ServerPaths,
-  options: { packaged?: boolean; execPath?: string; script?: string } = {},
+  options: { packaged?: boolean; execPath?: string; script?: string; argv?: readonly string[] } = {},
 ): { program: string; args: string[]; env: Record<string, string> } {
   const packaged = options.packaged ?? isPackagedElectron();
   const program = options.execPath ?? process.execPath;
   const launchEnv = botlingdLaunchEnv(env, paths, { packaged });
-  if (packaged) return { program, args: ["--botlingd", "start"], env: launchEnv };
+  const sandbox = sandboxFlags(options.argv);
+  if (packaged) return { program, args: [...sandbox, "--botlingd", "start"], env: launchEnv };
   if (!options.script) throw new Error("botlingd script path is required when unpackaged");
   return { program, args: [options.script, "start"], env: launchEnv };
 }

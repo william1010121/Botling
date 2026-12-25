@@ -8,14 +8,14 @@ release is a `v<version>` tag and is published as GitHub's Latest; a Botling 3 r
 installs stay on `v3` and never see it. The app keeps the name "Botling 3" for 4.0.0 (product name, app id and data
 folder unchanged).
 
-## Unreleased
-
-- **The main bot's Whiteboard tab is gone.** The built-in `botling.whiteboard` plugin was removed, with the `<whiteboard>` picture tag: the main bot opens on Chat, an old `<whiteboard>` tag stays hidden, and its stored data is left on disk. Research Board, pins and the chat's board layout are unchanged.
-
 ## 4.0.0
 
 - **4.x has its own update channel.** A 4.x release is a `v4.x.y-v4` tag and its update feed is `v4-mac.yml`. Installed 3.x apps stay on the `v3` channel and will not update themselves to 4.x; the first 4.x install is manual, and a 4.x app then follows `v4`.
-- **The app is still called "Botling 3".** The product name, app id and data folder are unchanged, so your bots and settings carry over; the 4.0.0 download is `Botling-3-4.0.0-mac-arm64.zip`.
+- **The app is still called "Botling 3".** The product name, app id and data folder are unchanged, so if you use 3.x, your bots and settings carry over. The macOS download is `Botling-3-4.0.0-mac-arm64.dmg`.
+- **If you use 2.x:** 4.0.0 starts empty. It does not import your 2.x bots or chats. The 2.x data folder is left untouched. On Linux, the 4.0.0 `.deb` replaces an installed 2.x `.deb`; to read your old data after that, you need to install the 2.6.0 `.deb` again.
+- **No Windows installer** in this version.
+- **Linux downloads.** AppImage and `.deb` for x64 and arm64, unsigned. The AppImage needs `libfuse2`. On Ubuntu 24.04 the AppImage runs without the Chromium sandbox, so use the `.deb` there.
+- **The main bot's Whiteboard tab is gone.** The built-in `botling.whiteboard` plugin was removed, with the `<whiteboard>` picture tag: the main bot opens on Chat, an old `<whiteboard>` tag stays hidden, and its stored data is left on disk. Research Board, pins and the chat's board layout are unchanged.
 - **Routine schedules read the same way everywhere.** The task list and the routine chip now share one cron reader, so a malformed schedule (for example `*/0 * * * *` or `0x5`) is left as written instead of being described as "Every 0 min" or fired.
 - **Plugin host and Codex/Claude connections are stricter about their input.** Output lines are read with one reader that skips blank lines, caps each line (Codex model list: 8 MiB), and answers a request it does not know with "Method not found" instead of dropping the skills probe.
 - **Plugin API:** the `cards.*` methods are declared once in a table; the plugin API version is unchanged.

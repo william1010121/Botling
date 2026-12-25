@@ -67,7 +67,9 @@ describe("Botling 3 unified electron-builder config", () => {
     expect(cfg.files).toContain("!out/satellite/**/*");
     expect(cfg.win).toBeUndefined();
     expect(cfg.nsis).toBeUndefined();
-    expect(cfg.linux).toBeUndefined();
+    expect(cfg.linux).toMatchObject({ target: [{ target: "AppImage" }, { target: "deb" }], executableName: "botling3" });
+    // Not electron-builder's default ["--no-sandbox"] in the AppImage's desktop entry (AppRun adds it only where needed).
+    expect(cfg.appImage).toEqual({ executableArgs: [] });
   });
 
   it("points extraMetadata.main at the file build.mjs writes for main-v3", () => {
@@ -87,14 +89,14 @@ describe("Botling 3 unified electron-builder config", () => {
     expect(loadFreshConfig().directories.output).toBe("/tmp/botling-test-dist");
   });
 
-  it("package.json points at main-v3, drops botlingDevTrial, and keeps macOS packaging scripts", () => {
+  it("package.json points at main-v3, drops botlingDevTrial, and keeps the macOS and Linux packaging scripts", () => {
     const pkg = JSON.parse(readFileSync(join(desktopRoot, "package.json"), "utf8"));
     expect(pkg.main).toBe("out/main-v3/main.cjs");
     expect(pkg.botlingDevTrial).toBeUndefined();
     expect(pkg.scripts["dist:mac"]).toBe("node scripts/package.mjs --mac");
     expect(pkg.scripts["dist:dir"]).toBe("node scripts/package.mjs --dir");
     expect(pkg.scripts["dist:win"]).toBeUndefined();
-    expect(pkg.scripts["dist:linux"]).toBeUndefined();
+    expect(pkg.scripts["dist:linux"]).toBe("node scripts/package.mjs --linux");
   });
 
   it("a Botling 3 release build requires a stable 3.x.y package.json version; local builds are not gated", async () => {

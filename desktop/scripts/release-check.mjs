@@ -12,8 +12,9 @@
 //                                                      the CI workflow's runs for that commit (gh run list --commit <sha>
 //                                                      --workflow ci.yml --json databaseId,status,conclusion,headSha,createdAt):
 //                                                      fails unless there is one and it has finished with success
-//   node scripts/release-check.mjs --artifacts <dir> --platform mac
-//                                                      the installers and the update feed (v<major>-mac.yml) that
+//   node scripts/release-check.mjs --artifacts <dir> --platform mac|linux [--arch x64|arm64]
+//                                                      the installers and the update feed (v<major>-mac.yml,
+//                                                      v<major>-linux.yml, v<major>-linux-arm64.yml) that
 //                                                      electron-updater reads are all there, and the feed's
 //                                                      checksums match the files
 import { createHash } from 'node:crypto';
@@ -108,12 +109,17 @@ export function checkCiGreen(sha, runs) {
   return newest.databaseId;
 }
 
-/** What electron-builder writes (electron-builder.config.cjs: artifactName Botling-3-..., publish channel v<major> → v<major>-mac.yml). */
-export function assetNames(version, platform = 'mac') {
-  if (platform !== 'mac') throw new Error(`Botling releases only macOS so far, not ${platform}`);
+/** What electron-builder writes (electron-builder.config.cjs: artifactName Botling-3-..., publish channel v<major> → the feeds
+ * v<major>-mac.yml, v<major>-linux.yml (x64) and v<major>-linux-arm64.yml). `arch` matters on Linux only; an AppImage names
+ * x64 `x86_64` and a .deb `amd64`. */
+export function assetNames(version, platform = 'mac', arch = 'x64') {
+  if (platform !== 'mac' && platform !== 'linux') throw new Error(`Botling releases only macOS and Linux, not ${platform}`);
   const channel = releaseChannel(version);
   if (channel === null) throw new Error(`Cannot tell the release line from version ${version}`);
-  return { feed: `${channel}-mac.yml`, files: [`Botling-3-${version}-mac-arm64.zip`, `Botling-3-${version}-mac-arm64.dmg`] };
+  if (platform === 'mac') return { feed: `${channel}-mac.yml`, files: [`Botling-3-${version}-mac-arm64.zip`, `Botling-3-${version}-mac-arm64.dmg`] };
+  if (arch !== 'x64' && arch !== 'arm64') throw new Error(`Unknown Linux architecture ${arch}`);
+  const [image, deb] = arch === 'x64' ? ['x86_64', 'amd64'] : ['arm64', 'arm64'];
+  return { feed: `${channel}-linux${arch === 'x64' ? '' : '-arm64'}.yml`, files: [`Botling-3-${version}-linux-${image}.AppImage`, `Botling-3-${version}-linux-${deb}.deb`] };
 }
 
 /** The fields of a v<major>-mac.yml that matter here: its version and each file's url and sha512 (electron-builder writes plain YAML). */
@@ -129,10 +135,10 @@ export function parseFeed(text) {
 }
 
 /** Throws unless the feed names this version and every file it lists is in `read`'s folder with the checksum it states. */
-export function checkFeed(feedText, version, platform, read) {
+export function checkFeed(feedText, version, platform, read, arch) {
   const { version: feedVersion, files } = parseFeed(feedText);
   if (feedVersion !== version) throw new Error(`Update feed is for ${feedVersion}, not ${version}`);
-  const expected = assetNames(version, platform).files.filter((name) => !name.endsWith('.dmg'));
+  const expected = assetNames(version, platform, arch).files.filter((name) => !name.endsWith('.dmg'));
   for (const name of expected) if (!files.some((file) => file.url === name)) throw new Error(`Update feed does not list ${name}`);
   for (const file of files) {
     const bytes = read(file.url);
@@ -173,10 +179,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (args.includes('--artifacts')) {
       const dir = value('--artifacts'), platform = value('--platform');
       if (!dir || dir.startsWith('--')) throw new Error('--artifacts needs a directory');
-      if (!platform) throw new Error('--artifacts needs --platform mac');
-      const names = assetNames(version, platform);
+      if (!platform) throw new Error('--artifacts needs --platform mac or linux');
+      const arch = value('--arch');
+      const names = assetNames(version, platform, arch);
       for (const name of names.files) if (!statSync(join(resolve(dir), name)).isFile() || statSync(join(resolve(dir), name)).size <= 0) throw new Error(`${name} is missing or empty`);
-      checkFeed(readFileSync(join(resolve(dir), names.feed), 'utf8'), version, platform, name => readFileSync(join(resolve(dir), name)));
+      checkFeed(readFileSync(join(resolve(dir), names.feed), 'utf8'), version, platform, name => readFileSync(join(resolve(dir), name)), arch);
     }
     console.log(`Botling ${version}: requested release checks passed`);
   }

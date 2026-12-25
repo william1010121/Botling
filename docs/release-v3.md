@@ -38,8 +38,15 @@ both cases. The app's own version stays `3.2.2` (or `4.0.0`); only the tag carri
 
 ## What the build is
 
-- macOS arm64 only: `Botling-3-<v>-mac-arm64.zip`, `.dmg`, `<channel>-mac.yml` (`v3-mac.yml` or `v4-mac.yml`), `SHA256SUMS.txt` (`artifactName` in
-  `desktop/electron-builder.config.cjs`; `assetNames` in `release-check.mjs`). No Windows or Linux build, no
+- Linux x64 and arm64 (unsigned): `Botling-3-<v>-linux-{x86_64,arm64}.AppImage`, `Botling-3-<v>-linux-{amd64,arm64}.deb`,
+  `<channel>-linux.yml`, `<channel>-linux-arm64.yml`, `SHA256SUMS-linux-{x64,arm64}.txt`. Built by `npm run dist:linux` on one
+  runner per architecture. An AppImage needs `libfuse2`; where user namespaces are restricted (Ubuntu 24.04) it runs
+  without the Chromium sandbox (electron-builder's AppRun), while the `.deb` installs an AppArmor profile that allows it.
+  The AppImage's desktop entry carries no `--no-sandbox` (`appImage.executableArgs: []`).
+  `botlingd service install` run from an AppImage is not supported (the unit would point at the temporary mount); no UI offers it.
+  The `.deb` package is `botling-desktop`, the same name 2.x used, so installing it replaces an installed 2.x `.deb`.
+- macOS arm64: `Botling-3-<v>-mac-arm64.zip`, `.dmg`, `<channel>-mac.yml` (`v3-mac.yml` or `v4-mac.yml`), `SHA256SUMS.txt` (`artifactName` in
+  `desktop/electron-builder.config.cjs`; `assetNames` in `release-check.mjs`). No Windows build, no
   `botling-agent` assets (that stack is gone). The artifact prefix `Botling-3-` stays on 4.x (the app is still named "Botling 3").
 - Packaged with `npm run dist:mac` (`node scripts/package.mjs --mac`), configured by `desktop/electron-builder.config.cjs`
   (the only builder config). `npm run dist:dir` builds the unpacked app only (`--dir`). `package.mjs` still accepts
