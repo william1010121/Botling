@@ -32,7 +32,11 @@ export class AfterListen {
     this.job = this.released.then(async () => {
       for (const timer of this.timers.splice(0)) clearTimeout(timer);
       await work();
-    }).catch((error) => { log(`after listen: ${String((error as Error)?.message ?? error)}`); });
+    }).catch(async (error) => {
+      // Loaded here: nothing of it belongs on the start-up path.
+      const { errorText } = await import("../core/error-text");
+      log(`after listen: ${errorText(error)}`);
+    });
   }
 
   /** A `chat.snapshot` answer has left this process. */

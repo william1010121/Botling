@@ -4,6 +4,7 @@
 // the app's dictionaries (`say`).
 import { useEffect, useRef, useState } from "react";
 import { Kept, useLastAnswer } from "./last-answer";
+import { errorText } from "../core/error-text";
 import type { PluginStoreEntryView, PluginStoreView } from "../contract";
 import type { Client } from "./client";
 import { say } from "./shortcut-labels";
@@ -30,7 +31,7 @@ export function usePluginStore(client: Client, initial: PluginStoreView | null =
   };
   // (A view handed in, by tests, is not replaced by the first answer.)
   const answer = useLastAnswer(client, "plugins.store", () => initial ? ask(5).then(() => initial) : ask(5), isStoreView,
-    { onError: (why, shown) => { if (shown && why !== null) setFailure(String((why as Error)?.message ?? why)); } });
+    { onError: (why, shown) => { if (shown && why !== null) setFailure(errorText(why)); } });
   const { take } = answer;
   useEffect(() => {
     alive.current = true;
