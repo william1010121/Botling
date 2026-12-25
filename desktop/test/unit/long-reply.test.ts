@@ -213,26 +213,45 @@ describe("long replies (a height that depends on the fold)", () => {
 
   it("keeps the user's expand and collapse, and the toggle, near the threshold", async () => {
     const { toggle, heights, settle } = await nearThreshold("loop-2");
+    heights.open = 340; // the open layout, under the threshold
     toggle.click();
-    heights.open = 340;
     expect(settle()).toEqual(Array(6).fill("open+toggle"));
     toggle.click();
     expect(settle()).toEqual(Array(6).fill("folded+toggle"));
   });
 
-  it("measures again after a real window resize or when the text got shorter", async () => {
-    const width = window.innerWidth;
-    try {
-      const resize = await nearThreshold("loop-3");
-      resize.heights.open = resize.heights.folded = 200;
-      window.innerWidth = width + 300;
-      expect(resize.settle(2)).toEqual(["open", "open"]);
+  it("takes the folded height to shrink from, not the open one, also after the user collapses it", async () => {
+    const { toggle, heights, settle } = await nearThreshold("loop-3");
+    heights.open = 200; // never read: it is folded
+    expect(settle(2)).toEqual(["folded+toggle", "folded+toggle"]);
+    heights.open = 500;
+    toggle.click();
+    expect(settle(2)).toEqual(["open+toggle", "open+toggle"]);
+    toggle.click();
+    expect(settle()).toEqual(Array(6).fill("folded+toggle"));
+  });
 
-      const shorter = await nearThreshold("loop-4");
-      shorter.heights.open = shorter.heights.folded = 200;
-      shorter.wrap.querySelector(".markdown")!.textContent = "短";
-      expect(shorter.settle(2)).toEqual(["open", "open"]);
-    } finally { window.innerWidth = width; }
+  it("unfolds once when a wider window makes it shorter, then settles folded again if it still measures tall", async () => {
+    const { heights, settle } = await nearThreshold("loop-6");
+    heights.folded = 300;
+    expect(settle()).toEqual(["open", ...Array(5).fill("folded+toggle")]);
+  });
+
+  it("stays folded with its button when late content grows and shrinks back", async () => {
+    const { heights, settle } = await nearThreshold("loop-7");
+    heights.folded = 600;
+    expect(settle(2)).toEqual(["folded+toggle", "folded+toggle"]);
+    heights.folded = 340;
+    expect(settle(2)).toEqual(["folded+toggle", "folded+toggle"]);
+  });
+
+  it("unfolds, with no button, when its content shrinks under the same text (a chart drawn over its source)", async () => {
+    const { wrap, heights, settle } = await nearThreshold("loop-4");
+    const text = wrap.textContent;
+    heights.open = heights.folded = 180;
+    expect(settle(2)).toEqual(["open", "open"]);
+    expect(wrap.textContent).toBe(text);
+    expect(wrap.classList.contains("long-reply")).toBe(false);
   });
 
   it("stays folded while the text grows", async () => {

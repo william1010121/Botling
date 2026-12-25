@@ -63,6 +63,13 @@ export function longReply(content: HTMLElement, messageId: string, forceOpen = f
   toggle.hidden = true;
   toggle.setAttribute("aria-expanded", "false");
 
+  // Folding changes the layout the height was measured in (a board's scrollbar goes and the words get wider), so the
+  // folded reply may measure short, unfold, and measure tall again, for ever. So a long reply unfolds only when it also
+  // measures shorter than it did right after it was last folded or opened: its content shrank (a chart drawn over its
+  // source, a card closed) or got wider. Scroll heights are whole pixels: the same layout gives the same number.
+  let shownHeight = Infinity; // Infinity: not long
+  const measureHeight = () => Math.max(wrap.scrollHeight, content.scrollHeight);
+
   const show = (open: boolean) => {
     wrap.classList.toggle("collapsed", !open);
     toggle.setAttribute("aria-expanded", String(open));
@@ -74,6 +81,7 @@ export function longReply(content: HTMLElement, messageId: string, forceOpen = f
     if (open) opened.add(messageId);
     else opened.delete(messageId);
     show(open);
+    shownHeight = measureHeight(); // another layout: a fresh height to shrink from
   });
 
   wrap.append(content);
@@ -81,21 +89,17 @@ export function longReply(content: HTMLElement, messageId: string, forceOpen = f
   box.className = "long-reply-box";
   box.append(wrap, toggle);
 
-  // Folding changes the layout the height was measured in (a board's scrollbar goes and the words get wider, a bubble's
-  // column widens), so the folded reply may measure short, unfold, and measure tall again, for ever. Once tall it stays
-  // tall until something from outside that loop changes: the window's width, or less text.
-  let tallAt: { width: number; length: number } | null = null;
   const measure = () => {
     if (!wrap.isConnected) return;
-    const height = Math.max(wrap.scrollHeight, content.scrollHeight);
+    const height = measureHeight();
     // A reply with no measured height never folds (shouldFoldHeight), so its fold height is not looked up: the style
     // read costs a computed-style pass per row, and a page of rows mounted at once (history paging) pays it per row.
     const tall = height > 0 && shouldFoldHeight(height, resolveFoldPx(wrap));
-    const length = content.textContent?.length ?? 0;
-    if (!tall && tallAt && tallAt.width === window.innerWidth && length >= tallAt.length) return;
-    tallAt = tall ? { width: window.innerWidth, length } : null;
+    if (!tall && height >= shownHeight) return;
+    const wasLong = wrap.classList.contains("long-reply");
     wrap.classList.toggle("long-reply", tall);
     if (!tall) {
+      shownHeight = Infinity;
       wrap.classList.remove("collapsed");
       toggle.hidden = true;
       toggle.setAttribute("aria-expanded", "false");
@@ -103,6 +107,9 @@ export function longReply(content: HTMLElement, messageId: string, forceOpen = f
     }
     toggle.hidden = false;
     show(opened.has(messageId));
+    // Just folded: read now, with the fold on. The observer may not fire for the fold, and by its next call a chart may
+    // have been drawn.
+    shownHeight = wasLong ? Math.min(shownHeight, height) : measureHeight();
   };
 
   requestAnimationFrame(measure);
