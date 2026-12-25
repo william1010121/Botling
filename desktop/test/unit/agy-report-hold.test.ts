@@ -350,5 +350,24 @@ describe('an Antigravity worker with a command in the background',()=>{
   expect(core.get(id)!.report.text).toContain('This worker was stopped');
   expect(core.get(id)!.report.text).not.toContain('Start a fresh worker');
  },30_000);
-});
 
+ it('a late end the owner has taken leaves the record',async()=>{
+  const {h,id,core}=await behindWait();
+  expect(JSON.stringify(core.get(id)!.engineData.watched)).toContain('status: exited 0');
+  core.releaseWait(id,'routine-1','the wait is over');
+  await until(()=>{h.accept();return core.get(id)!.report.text!.includes('status: exited 0');},{what:'the late end',timeout:20_000});
+  await until(()=>core.get(id)!.engineData.watched===undefined,{what:'the taken end to leave the record'});
+ },30_000);
+
+ it('stopped while its command runs: the record no longer watches it',async()=>{
+  let core!:WorkerCore;
+  const h=await setup(600_000,options=>core=new WorkerCore(options));
+  const id=h.manager.list()[0]!.id;
+  const a=await h.background('a');
+  h.end('waiting');
+  expect(core.get(id)!.engineData.watched).toMatchObject({running:[expect.stringContaining('a.go')]});
+  await h.stop();
+  await until(()=>!alive(a.pid),{what:'the command to end'});
+  expect(core.get(id)!.engineData.watched).toBeUndefined();
+ },30_000);
+});
