@@ -2,29 +2,28 @@ import { switchPerf, type SwitchTrace } from "./switch-perf";
 import { TicketPanel } from "./tickets";
 import { setLanguage, t } from "./i18n";
 import { post } from "./bridge";
-import { buildNear, detailReply, keepFrames, releaseFrames } from "./components";
+import { buildNear, keepFrames, releaseFrames } from "./components";
 import { parkCards, restoreCards } from "./card-park";
-import { startTaskTicks, taskOutput } from "./tasks";
 import { Composer, sendFile } from "./composer";
 import { showExcerpt } from "./excerpt";
-import { extensions, jumpTo, messageElement, refreshRetryNote, replyTools, refreshThinkNote, typingElement, updateTypingElement } from "./messages";
-import { fillSubagentBar, subagentLiveElement, subagentMessageElement } from "./subagent";
+import { jumpTo, messageElement, refreshRetryNote, replyTools, refreshThinkNote, typingElement, updateTypingElement } from "./messages";
+import { subagentLiveElement, subagentMessageElement } from "./subagent";
 import { showMainSpeed } from "./subagent-speed";
 import { handleMediaClicks } from "./lightbox";
 import { installLinkMenu, setLinkMenu } from "./link-menu";
-import { PluginHost, type PluginSpec } from "./plugins";
+import { PluginHost } from "./plugins";
 import type { ChatState, Draft, MessageView, StatePatch, PaneCardView } from "./types";
 import { applyPatch } from "./patch";
-import { escapeHTML } from "./util";
 import { installImeGuard } from "./ime";
 import { watchFileDrops } from "./drops";
-import { setWindowVisible } from "./visible";
 import { animateSeenArrivals, setSeenHeads } from "./heads";
 import { redrawKeepingMedia } from "./media-keep";
 import { applyChatStyle } from "./chat-style";
 import { groupBoards, markLatest, watchBoards } from "./turns";
 import { firstRow, isBoard, lastRow, nextRow, prevRow, unitId } from "./rows";
 import { BoardFollow, boardTakesWheel, type BoardPlace } from "./board-follow";
+import { showSubagentHeader, slot } from "./page-elements";
+import { installPageApi } from "./page-api";
 
 // Before anything listens for keys: an input method's Return never reaches a page handler.
 installImeGuard(window);
@@ -458,7 +457,7 @@ class Chat {
       }
       before = row;
     }
-    this.showSubagentHeader(state);
+    showSubagentHeader(state);
     showMainSpeed(state, this.list);
     this.plugins.chatState(state);
     this.composer.update(state);
@@ -654,27 +653,6 @@ class Chat {
     this.composer.answerWithSaved(ack);
   }
 
-  /**
-   * Watching a subagent: a bar on top saying whose it is, what runs it and how it is doing, with
-   * the way back. There is nothing to type to a subagent, so the input box goes away meanwhile.
-   */
-  private showSubagentHeader(state: ChatState): void {
-    let bar = document.getElementById("subagent-bar");
-    document.body.classList.toggle("watching", !!state.subagent);
-    const slot = document.getElementById("composer-slot");
-    if (slot) slot.hidden = !!state.subagent;
-    if (!state.subagent) {
-      bar?.remove();
-      return;
-    }
-    if (!bar) {
-      bar = document.createElement("header");
-      bar.id = "subagent-bar";
-      document.body.prepend(bar);
-    }
-    fillSubagentBar(bar, state.subagent);
-  }
-
   private render(message: MessageView, state: ChatState): HTMLElement {
     const element = state.subagent ? subagentMessageElement(message) : this.unsentElement(message, state) ?? messageElement(message, state.components, state.botID, this.board);
     if (!message.stamp) return element;
@@ -756,113 +734,4 @@ class Chat {
   }
 }
 
-/** An element of the page by id, made before the element `before` (default: the input box) when the page has none. */
-function slot(id: string, tag: string, before = "composer-slot"): HTMLElement {
-  const found = document.getElementById(id);
-  if (found) return found;
-  const made = document.createElement(tag);
-  made.id = id;
-  const composer = document.getElementById(before);
-  if (composer) composer.before(made);
-  else document.body.append(made);
-  return made;
-}
-
-declare global {
-  interface Window {
-    ccb: {
-      setState(state: ChatState, trace?: SwitchTrace): void;
-      /** The drafts the app kept, by chat: sent once when the page loads. */
-      setDrafts(drafts: Record<string, Draft>): void;
-      draftToKeep(): Draft;
-      /** A block quoted into chat `botID`'s input box (after its draft, the caret at the end); false: nothing written. */
-      quote(botID: string, text: string, focus: boolean): boolean;
-      /** The floating report's "bring into chat": `words` into chat `botID`'s input box, the next message on `ticket`. */
-      ticketAsk(botID: string, ticket: string, words: string): void;
-      /** Goes to line `id` of chat `botID` once that chat shows (a plugin's botling.openChat(botId, messageId)). */
-      jumpTo(botID: string, id: string): void;
-      answerWithSaved(ack: { botID: string; requestID: number; chosen: string }): void;
-      answerFailed(ack: { botID: string; messageID: string; words: string[] }): void;
-      patchState(patch: StatePatch): void;
-      setPlugins(specs: PluginSpec[]): Promise<void>;
-      runCommand(id: string): void;
-      /** A command a key asks for, run here if a web part registered it (else false: the app page runs it). */
-      runLocalCommand(id: string): boolean;
-      showPanel(key: string): void;
-      hostReply(callID: number, ok: boolean, value: unknown): void;
-      previewReply(request?: string): void;
-      approvalReply(requestId: number, allowed: boolean): void;
-      pluginEvent(plugin: string, event: string, data: unknown): void;
-      detailReply(requestID: number, ok: boolean, value: string): void;
-      ticketCards(botID: string, cards: PaneCardView[]): void;
-      taskOutput(messageID: string, taskID: string, text: string, failed?: boolean): void;
-      focus(): void;
-      /** Whether the app's window is shown (not minimized, hidden or fully covered). */
-      setWindowVisible(visible: boolean): void;
-    };
-  }
-}
-
-const chat = new Chat();
-
-/**
- * Panel mode (`chat.html?panel=plugin/id`): the same page in the right column, showing one
- * plugin's panel instead of the chat. The panel is drawn as soon as its plugin registers it.
- */
-let panelWanted: string | null = new URLSearchParams(location.search).get("panel");
-let panelDispose: (() => void) | null = null;
-if (panelWanted) document.body.classList.add("panel-mode");
-
-function showPanel(key: string): void {
-  panelWanted = key;
-  drawPanel();
-}
-
-function drawPanel(): void {
-  if (!panelWanted) return;
-  const entry = extensions.panels.get(panelWanted);
-  let root = document.getElementById("panel-root");
-  if (!root) {
-    root = document.createElement("div");
-    root.id = "panel-root";
-    document.body.append(root);
-  }
-  if (!entry) {
-    root.innerHTML = `<p class="panel-empty">${escapeHTML(t("panel.notReady"))}</p>`;
-    return;
-  }
-  panelDispose?.();
-  root.replaceChildren();
-  const result = extensions.guard(entry.plugin, () => entry.render(root!));
-  panelDispose = typeof result === "function" ? result : null;
-}
-chat.plugins.onPanels = () => drawPanel();
-
-window.ccb = {
-  setState: (state, trace) => chat.setState(state, false, trace),
-  setDrafts: (drafts) => chat.setDrafts(drafts),
-  draftToKeep: () => chat.draftToKeep(),
-  quote: (botID, text, focus) => chat.quote(botID, text, focus),
-  ticketAsk: (botID, ticket, words) => chat.ticketAsk(botID, ticket, words),
-  jumpTo: (botID, id) => chat.jumpTo(botID, id),
-  answerWithSaved: (ack) => chat.answerWithSaved(ack),
-  answerFailed: (ack) => chat.answerFailed(ack),
-  patchState: (patch) => {
-    chat.patchState(patch);
-  },
-  setPlugins: (specs) => chat.plugins.sync(specs),
-  runCommand: (id) => chat.plugins.execute(id),
-  runLocalCommand: (id) => chat.plugins.runLocal(id),
-  hostReply: (callID, ok, value) => chat.plugins.hostReply(callID, ok, value),
-  previewReply: request => request === undefined ? chat.plugins.previewRuns.clear() : chat.plugins.previewRuns.settle(request),
-  approvalReply: (requestId, allowed) => chat.plugins.approvalReply(requestId, allowed),
-  pluginEvent: (plugin, event, data) => chat.plugins.pluginEvent(plugin, event, data),
-  detailReply: (requestID, ok, value) => detailReply(requestID, ok, value),
-  ticketCards: (botID, cards) => chat.ticketCards(botID, cards),
-  taskOutput: (messageID, taskID, text, failed) => taskOutput(messageID, taskID, text, failed),
-  showPanel: (key) => showPanel(key),
-  focus: () => chat.focus(),
-  setWindowVisible: (visible) => setWindowVisible(visible),
-};
-startTaskTicks();
-post({ type: "ready" });
+installPageApi(new Chat());
