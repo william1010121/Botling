@@ -21,15 +21,15 @@
 // is a contract event body this build does not know is taken anyway (`tolerateBatch`), as the agent never reads those
 // bodies; refusing it ended the session and replayed the same batch from the same cursor forever.
 import { DATA_MANIFEST } from "../contract/html-render";
-import { z } from "zod";
 import type { BotSettingsView, BotView, ChatSnapshot, Command, MessageView, ResultOf, WaitingView } from "../contract";
 import type { ModelDiscovery } from "../contract/model-discovery";
 import { FeLink, systemClock, type Dial, type FeLinkEvent, type FeStorage, type OutboxItem } from "../fe-link";
 import {
-  BATCH_ENTRIES_LIMIT, Entry, ENTRY_KINDS, EntryHash, Hlc, LogId, ProtocolEntryEvent, Seq, Slot, slotKey, StreamId,
-  type Message, type Target, WELCOME_BOTS_ONLY, WELCOME_CHAT_SEARCH, WELCOME_HELD_LINES, WELCOME_UPLOADS,
+  slotKey, type Target, WELCOME_BOTS_ONLY, WELCOME_CHAT_SEARCH, WELCOME_HELD_LINES, WELCOME_UPLOADS,
 } from "../protocol";
 import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
+import { noteOnce, tolerateBatch } from "./batch-tolerance";
+import { finalOf, lastOwnStep, NO_UPLOADS, recordOf } from "./outcomes";
 import { botOfBody, Kept, KEPT_MS, withBot } from "./kept";
 import { PREFS_LIFE_MS, type PrefsCommand, type PrefsPort } from "./prefs";
 import type { RemoteEngine } from "./wire";
@@ -40,13 +40,13 @@ declare const __BOTLING_BUILD_VERSION__: string;
 const FE_VERSION = typeof __BOTLING_BUILD_VERSION__ === "string" ? __BOTLING_BUILD_VERSION__ : (require("../../package.json") as { version: string }).version;
 
 export const REMOTE_DEVICE_ID = "remote-v1";
+export { finalOf, lastOwnStep, tolerateBatch };
 /** How long an action waits for botlingd's outcome before the device is told `pending` (it asks for a receipt later). */
 const OUTCOME_WAIT_MS = 15_000;
 /** Bot streams followed at once for change notices and card bases. */
 const FOLLOW_LIMIT = 8;
 /** The most line keys `chat.open` takes in `have` (contract/commands.ts): a page of very short lines has more. */
 const HAVE_KEYS = 5_000;
-const NO_UPLOADS = "This computer's Botling is too old to take pictures (update the app)";
 /** Change notices are coalesced to at most one per this many ms. */
 const NOTICE_MS = 500;
 
@@ -707,50 +707,6 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   }
 }
 
-const PROTOCOL_KINDS: ReadonlySet<string> = new Set(ProtocolEntryEvent.options.map((option) => option.shape.type.value));
-
-/** An entry with its envelope checked as `Entry` does, its body only as an object (a contract body is not read). */
-const LooseEntry = z.strictObject({
-  stream: StreamId, logId: LogId, seq: Seq.min(1), hlc: Hlc,
-  kind: z.string().min(1).max(64).refine((kind) => ENTRY_KINDS.has(kind), { message: "unknown entry kind" }),
-  body: z.record(z.string(), z.unknown()), slot: Slot.optional(), hash: EntryHash,
-});
-const LooseBatch = z.strictObject({
-  t: z.literal("batch"), stream: StreamId, logId: LogId, from: Seq.min(1), to: Seq.min(1), prevHash: EntryHash,
-  entries: z.array(LooseEntry).min(1).max(BATCH_ENTRIES_LIMIT), more: z.boolean(),
-});
-
-const textDecoder = new TextDecoder("utf-8", { fatal: true });
-
-/**
- * A `batch` this build's check refused, taken when its only faults are in contract event bodies (another build's
- * fields or values): the envelope, the batch's cover and order, and every protocol entry (command outcomes and skips,
- * which the link reads) are checked in full. Anything else, or any other message, is null (the session ends).
- */
-export function tolerateBatch(frame: string | Uint8Array): (Message & { t: "batch" }) | null {
-  let value: unknown;
-  try { value = JSON.parse(typeof frame === "string" ? frame : textDecoder.decode(frame)); } catch { return null; }
-  const parsed = LooseBatch.safeParse(value);
-  if (!parsed.success) return null;
-  const batch = parsed.data;
-  if (batch.to - batch.from + 1 !== batch.entries.length) return null;
-  for (const [index, entry] of batch.entries.entries()) {
-    if (entry.stream !== batch.stream || entry.logId !== batch.logId || entry.seq !== batch.from + index) return null;
-    if ("type" in entry.body) return null;
-    if (PROTOCOL_KINDS.has(entry.kind) && !Entry.safeParse(entry).success) return null;
-  }
-  return batch as unknown as Message & { t: "batch" };
-}
-
-const noted = new Set<string>();
-/** One log line per distinct text (a refused frame repeats once a second while botlingd keeps sending it). */
-function noteOnce(log: ((text: string) => void) | undefined, text: string): void {
-  const line = text.replace(/[\u0000-\u001f\u007f]/g, " ");
-  if (!log || noted.has(line) || noted.size > 200) return;
-  noted.add(line);
-  log(line);
-}
-
 /** The page's lines in order from those sent and those held, by the server's keys; null when one is in neither. */
 function rebuilt(answer: ChatSnapshot, held: Map<string, MessageView>): { messages: MessageView[]; byKey: Map<string, MessageView> } | null {
   const keys = answer.lineKeys;
@@ -771,39 +727,3 @@ function rebuilt(answer: ChatSnapshot, held: Map<string, MessageView>): { messag
 const NOT_NOW = "this settings change may not be sent now";
 
 const isPrefs = (cmd: Command): boolean => cmd.type === "settings.set" || cmd.type === "bot.configure" || cmd.type === "heads.answerWith";
-
-function recordOf(item: OutboxItem): OutboxRecord {
-  const action = actionOf(item.cmd);
-  return {
-    slot: slotKey(item.slot), movedFrom: item.movedFrom ? slotKey(item.movedFrom) : null,
-    print: action ? actionPrint(action) : null, outcome: item.outcome ? finalOf(item) : null, createdAt: item.createdAt, n: item.slot.n,
-  };
-}
-
-export function finalOf(item: OutboxItem): Final {
-  const outcome = item.outcome!;
-  const answers = item.cmd.type === "chat.answer" || item.cmd.type === "chat.choose";
-  if (outcome.kind === "applied") {
-    // Words or a pick the core did not take (the question closed meanwhile): not done, so they are not lost.
-    if (answers && (outcome.result as { accepted?: unknown } | undefined)?.accepted === false) {
-      return { state: "failed", error: { code: "already_answered", message: "This question was already answered." } };
-    }
-    const result = outcome.result as { messageId?: unknown } | undefined;
-    // chat.send's result names the reply line (server/intents/handlers.ts); the user's own line carries the slot.
-    return { state: "done", ...(item.cmd.type === "chat.send" && typeof result?.messageId === "string" ? { replyId: result.messageId } : {}) };
-  }
-  // A stop for a turn that ended is refused `changed`: nothing is wrong, there was nothing left to stop.
-  if (outcome.kind === "refused" && item.cmd.type === "turn.stop" && outcome.reason === "changed") return { state: "failed", error: { code: "finished", message: "That reply already finished." } };
-  // Answered on the computer or by another device first.
-  if (answers && outcome.kind === "refused" && outcome.reason === "changed" && outcome.detail?.endsWith("is closed")) return { state: "failed", error: { code: "already_answered", message: "This question was already answered." } };
-  if (item.cmd.type === "chat.choose" && outcome.kind === "skipped") return { state: "failed", error: { code: "unavailable", message: "Botling did not answer in time; it will not be sent again. See the card in the chat." } };
-  if (item.unsendable === NO_UPLOADS) return { state: "failed", error: { code: "uploads_unsupported", message: `${NO_UPLOADS}; nothing was sent.` } };
-  if (outcome.kind === "refused") return { state: "failed", error: { code: "forbidden", message: (outcome.detail ?? `Refused (${outcome.reason}).`).slice(0, 400) } };
-  return { state: "failed", error: { code: "unavailable", message: `Not done (${outcome.kind}).` } };
-}
-
-/** A worker's last step of its own: the newest step that is not the owner's words still queued for it (null: none). */
-export function lastOwnStep(steps: ReadonlyArray<{ title: string; queued?: boolean }>): string | null {
-  for (let i = steps.length - 1; i >= 0; i--) if (!steps[i]!.queued) return steps[i]!.title;
-  return null;
-}
