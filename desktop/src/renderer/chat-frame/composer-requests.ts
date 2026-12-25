@@ -4,6 +4,7 @@ import { ignore } from '../../core/error-text';
 import { DeliveryUncertain, type DeliveryResult } from '../../../../Web/src/composer-host';
 export const ACCEPTANCE_TIMEOUT_MS = 30_000;
 const JOURNAL_KEY = 'botling.composerDeliveries.v1';
+const isStoredSend = guard(z.looseObject({ requestID: z.string().max(80), botID: z.string().max(160), type: z.literal('send') }));
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
 export interface Delivery { requestID: string; botID: string; type: string; uncertain: boolean }
 interface Pending {
@@ -21,8 +22,7 @@ export class ComposerRequests {
     try {
       const records: unknown = JSON.parse(storage?.getItem(JOURNAL_KEY) ?? '[]');
       if (Array.isArray(records)) for (const record of records.slice(0, 128)) {
-        if (record && typeof record.requestID === 'string' && record.requestID.length <= 80 &&
-          typeof record.botID === 'string' && record.botID.length <= 160 && record.type === 'send') {
+        if (isStoredSend(record)) {
           // Sends only: nothing waits on an earlier document's attachment requests, and they would pile up to the limit.
           this.journal.set(record.requestID, { requestID: record.requestID, botID: record.botID, type: record.type, uncertain: true });
         }

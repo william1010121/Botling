@@ -40,6 +40,8 @@ import type { ActLimits, AllowCommand, DaemonChat, DaemonFinal, DaemonLook, Daem
 import { BOARD_PLUGIN, type PinAction, type PinOutcome } from "./widgets";
 
 declare const __BOTLING_BUILD_VERSION__: string;
+const isText = guard(z.string());
+
 const FE_VERSION = typeof __BOTLING_BUILD_VERSION__ === "string" ? __BOTLING_BUILD_VERSION__ : (require("../../package.json") as { version: string }).version;
 
 export const REMOTE_DEVICE_ID = "remote-v1";
@@ -465,7 +467,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     const answer = await this.read({ type: "chat.htmlRender", botId, messageId, renderId }) as { html: string | null; split?: unknown };
     // A document given in parts is far past a device's one frame: not fetched.
     if (answer.split !== undefined) return { tooLarge: true };
-    const html = typeof answer.html === "string" ? Buffer.from(answer.html, "base64").toString("utf8") : null;
+    const html = isText(answer.html) ? Buffer.from(answer.html, "base64").toString("utf8") : null;
     // Data files are read on this computer only: a device gets the same answer as for a document too big for it.
     return html?.includes(DATA_MANIFEST) ? { tooLarge: true } : html;
   }

@@ -15,6 +15,8 @@ import { PluginRow } from "../protocol/table-rows";
 import { BundleRefusedError, bundleMatches, webRefOf, type BundleFetcher } from "../contract/bundle-ref";
 
 const PLUGIN_NAME = /^[a-z0-9][a-z0-9._-]{0,213}$/;
+const isSource = guard(z.string().min(1));
+const isPluginName = guard(z.string().regex(PLUGIN_NAME));
 
 /** What a row says about a plugin's web part: the code it is and the reference, or null (no such row, no reference). */
 export function rowWeb(rows: ReadonlyMap<string, unknown> | undefined, name: string): { ref: string; key: string } | null {
@@ -106,8 +108,8 @@ export async function fillSources(
   const whole = await Promise.all(specs.map(async (spec: unknown) => {
     const { sourceRef: ref, ...rest } = (spec ?? {}) as { sourceRef?: unknown; name?: unknown; source?: unknown };
     if (typeof ref !== "string") return spec;
-    let text = typeof rest.source === "string" && rest.source !== "" ? rest.source : held.get(ref);
-    if (text === undefined && fetch && typeof rest.name === "string" && PLUGIN_NAME.test(rest.name)) {
+    let text = isSource(rest.source) ? rest.source : held.get(ref);
+    if (text === undefined && fetch && isPluginName(rest.name)) {
       try {
         const read = await fetch({ plugin: rest.name, ref });
         if (await bundleMatches(read, ref)) text = read;

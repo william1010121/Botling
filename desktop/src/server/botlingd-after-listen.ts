@@ -1,7 +1,6 @@
 // Start-up work the window's first view does not need (the `plugin:` rows' first sync, the 2.x exports): run after the
 // socket listens and after the first front end has its first `chat.snapshot`, so neither keeps the window empty.
 // Held work is never dropped: a stop or a plugin admin request releases it at once and waits for it.
-
 export interface AfterListenOptions {
   /** Released when no front end has connected this long after listening (a headless server). */
   noFrontEndMs: number;

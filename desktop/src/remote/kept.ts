@@ -1,5 +1,7 @@
 // An answer botlingd gave, used again until botlingd says it changed (daemon-port.ts, docs/remote-v1.md "Kept reads").
+import { z } from "zod";
 import type { BotView } from "../contract";
+import { guard } from "../contract/guard";
 
 /** How long a kept answer is used at most: what botlingd changes without telling is read again after this. */
 export const KEPT_MS = 60_000;
@@ -46,14 +48,18 @@ export function withBot(bots: BotView[], bot: BotView): BotView[] | undefined {
   return next;
 }
 
+// What the agent reads of a bot's view. Loose: another build's extra fields stay. Numbers as `typeof` had them (any number).
+const anyNumber = z.custom<number>((value) => typeof value === "number");
+const ReadBot = z.looseObject({
+  id: z.string(), name: z.string(), role: z.string(), avatar: z.string(), folder: z.string(), phase: z.string(),
+  subagentRows: z.array(z.looseObject({ id: z.string(), title: z.string() })),
+  working: z.boolean(), unread: anyNumber, approvals: anyNumber,
+  problem: z.string().nullable(), job: z.string().nullable(),
+});
+const isReadBot = guard(ReadBot) as (value: unknown) => value is BotView;
+
 /** A `bot.updated` body's view when it has what the agent reads of one (another build wrote it, unchecked); else null. */
 export function botOfBody(body: unknown): BotView | null {
-  const bot = (body as { bot?: unknown } | null)?.bot as Record<string, unknown> | null | undefined;
-  if (!bot || typeof bot !== "object") return null;
-  const words = ["id", "name", "role", "avatar", "folder", "phase"].every((key) => typeof bot[key] === "string");
-  const rows = Array.isArray(bot.subagentRows) && bot.subagentRows.every((row) => !!row && typeof row === "object"
-    && typeof (row as Record<string, unknown>).id === "string" && typeof (row as Record<string, unknown>).title === "string");
-  const rest = typeof bot.working === "boolean" && typeof bot.unread === "number" && typeof bot.approvals === "number"
-    && (bot.problem === null || typeof bot.problem === "string") && (bot.job === null || typeof bot.job === "string");
-  return words && rows && rest ? bot as unknown as BotView : null;
+  const bot = (body as { bot?: unknown } | null)?.bot;
+  return isReadBot(bot) ? bot : null;
 }

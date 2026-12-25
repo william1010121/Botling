@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { guard } from "../../contract/guard";
 import { isChatDiagramId } from "../../contract/chat-diagram";
 import { HTML_PARTS_LIMIT, HTML_RENDER_ID, isPassingError, type HtmlSplit } from "../../contract/html-render";
 import { forwardChatDiagram } from "./diagram-transport";
@@ -38,6 +40,10 @@ import { focusComposer, runPluginCommand } from "../rail-parts";
 import { runIfDiscuss } from "../discuss";
 import { leaveMarks } from "../app-shared";
 import { setComponentTokens } from "../../../../Web/src/component-tokens";
+
+// What the chat page says, checked a field at a time. Numbers as `typeof` had them (any number).
+const isText = guard(z.string());
+const isNumber = guard(z.custom<number>((value) => typeof value === "number"));
 
 /** The reused chat page, in a frame. */
 // A floating and a parent chat share the same controls. Order Stop after the outstanding Start response.
@@ -462,14 +468,14 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "openExternal":
         case "openURL":
         case "revealFile":
-          if (chat && typeof action.url === "string" && action.url) void client.request({ type: "link.open",
+          if (chat && isText(action.url) && action.url) void client.request({ type: "link.open",
             ...(action.type === "openExternal" || message.linkExternal === true ? { external: true } : {}),
             ...(message.reportPreview === true && action.type === "openURL" ? {preview: true} : {}),
             ...(action.type === "revealFile" ? { reveal: true } : {}),
             ...(cardImageOf(action.shown) ? { cardImage: cardImageOf(action.shown)! } : {}),
             source: message.linkSource === "user" ? "user" : "component",
-            ...(typeof message.linkMessageId === "string" ? {messageId:message.linkMessageId} : {}),
-            ...(typeof message.linkPinId === "string" ? {pinId:message.linkPinId} : {}), botId: chat.botId, url: action.url.slice(0, 8_000) }).then(result => {
+            ...(isText(message.linkMessageId) ? {messageId:message.linkMessageId} : {}),
+            ...(isText(message.linkPinId) ? {pinId:message.linkPinId} : {}), botId: chat.botId, url: action.url.slice(0, 8_000) }).then(result => {
             if (!result.previewURL || store.getChatView().chat?.botId !== chat.botId) return;
             if (excerptRef.current) excerptRef.current.onReport(result.previewURL); else setReport({botId: chat.botId, url: result.previewURL});
           }).catch(onError);
@@ -478,21 +484,21 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         // view. Only the user's own press of the button counts (shim.ts marks it "user"); any other sender of the action (a
         // component's postMessage) is dropped here, and main refuses `report` from anything but a user's press.
         case "openReport":
-          if (chat && message.linkSource === "user" && typeof action.url === "string" && action.url) void client.request({
+          if (chat && message.linkSource === "user" && isText(action.url) && action.url) void client.request({
             type: "link.open", report: true, source: "user", botId: chat.botId, url: action.url.slice(0, 8_000) }).then(result => {
             if (!result.previewURL || store.getChatView().chat?.botId !== chat.botId) return;
             if (excerptRef.current) excerptRef.current.onReport(result.previewURL); else setReport({botId: chat.botId, url: result.previewURL});
           }).catch(onError);
           return;
         case "excerptJump":
-          if (typeof action.messageID === "string") excerptRef.current?.onJump(action.messageID);
+          if (isText(action.messageID)) excerptRef.current?.onJump(action.messageID);
           return;
         case "excerptHeight":
-          if (typeof action.height === "number" && action.height > 0) excerptRef.current?.onHeight(Math.ceil(action.height));
+          if (isNumber(action.height) && action.height > 0) excerptRef.current?.onHeight(Math.ceil(action.height));
           return;
         // A ticket step's small report, floating over the window (Web/src/ticket-step.ts): from the user's own click only.
         case "openTicketStep": {
-          if (!chat || message.linkSource !== "user" || typeof action.ticket !== "string" || typeof action.step !== "string") return;
+          if (!chat || message.linkSource !== "user" || !isText(action.ticket) || !isText(action.step)) return;
           const tickets = store.getChatView().bots.find(candidate => candidate.id === chat.botId)?.tickets;
           if (!ticketSteps(tickets, action.ticket).some(step => step.id === action.step)) return;
           // From a reply shown in the floating window: its ticket's chart switches that window, and no second one opens.

@@ -1,5 +1,6 @@
 // The chat's offline HTML attachments and their component template.
 import { z } from "zod";
+import { guard } from "./guard";
 
 export const HTML_RENDER_TOOL = "html_render";
 /** html_render's sentence on ticket charts. Added at the end, so a Codex thread started without it still resumes (codex-head.ts). */
@@ -61,13 +62,12 @@ export type HtmlRenderRef = z.infer<typeof HtmlRenderRef>;
 
 /** What a document too long for one frame is made of; every part of it carries the same three. */
 export interface HtmlSplit { parts: number; bytes: number; sha256: string }
-export function isHtmlSplit(value: unknown): value is HtmlSplit {
-  const split = value as HtmlSplit | null;
-  return !!split && typeof split === "object" && Object.keys(split).length === 3
-    && Number.isInteger(split.bytes) && split.bytes > HTML_PART_BYTES && split.bytes <= CHAT_HTML_DOCUMENT_LIMIT
-    && split.parts === Math.ceil(split.bytes / HTML_PART_BYTES)
-    && typeof split.sha256 === "string" && HTML_RENDER_ID.test(split.sha256);
-}
+const HtmlSplitShape = z.strictObject({
+  parts: z.number(),
+  bytes: z.number().int().gt(HTML_PART_BYTES).max(CHAT_HTML_DOCUMENT_LIMIT),
+  sha256: z.string().regex(HTML_RENDER_ID),
+}).refine((split) => split.parts === Math.ceil(split.bytes / HTML_PART_BYTES));
+export const isHtmlSplit: (value: unknown) => value is HtmlSplit = guard<HtmlSplit>(HtmlSplitShape);
 
 /**
  * A card shown from a successful html_preview, only while its turn runs (core/bot/html-drafts.ts). `slot` names the card on the
