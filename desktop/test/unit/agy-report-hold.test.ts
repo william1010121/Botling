@@ -22,6 +22,7 @@ afterEach(async()=>{
  Object.assign(agyBackgroundHold,saved.hold);Object.assign(agyCommandYield,saved.yield);Object.assign(agyInsertTiming,saved.insert);
 });
 const alive=(pid:number)=>{try{process.kill(pid,0);return true;}catch{return false;}};
+const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 const gated=(n:string)=>`echo $$ > ${n}.pid; while [ ! -f ${n}.go ]; do sleep 0.02; done; echo ok > ${n}.done`;
 
 async function setup(){
@@ -36,7 +37,7 @@ async function setup(){
   (head as any).start=()=>{
    void (head as any).connectTools(cwd,config.acpHome!);
    (head as any).protocol={fullPermissionActive:true,interrupt(){},close(){},
-    send:(text:string)=>{(head as any).bridge.beginTurn();prompts.push(text);return new Promise<boolean>(r=>{pending=r;});}};
+    send:(text:string)=>{(head as any).bridge.beginTurn();prompts.push(text);(head as any).protocolItem({kind:'init',sessionId:'conversation'});return new Promise<boolean>(r=>{pending=r;});}};
   };
   return head;
  });
@@ -53,17 +54,20 @@ async function setup(){
   const text=await result;
   return {pid,statusFile:JSON.parse(text.split('\n{')[0]!.split('\n')[0]!).statusFile as string,go:()=>writeFileSync(file(`${n}.go`),''),done:()=>existsSync(file(`${n}.done`))};
  };
- /** The turn under way ends normally, saying `text`. */
- const end=(text:string)=>{const r=pending!;pending=undefined;
+ /** The turn under way ends (normally unless `how` says), saying `text`. */
+ const end=(text:string,how:'normal'|'error'='normal')=>{const r=pending!;pending=undefined;
   if(text)(head as any).protocolItem({kind:'delta',text});
-  (head as any).protocolItem({kind:'result',ok:true,how:'normal',text:'',error:'',subtype:'end_turn'});r(true);};
+  (head as any).protocolItem({kind:'result',ok:how==='normal',how,text:'',error:how==='normal'?'':'it broke',subtype:'end_turn'});r(true);};
  const state=()=>manager.list()[0]!.state;
  const prompted=(n:number)=>until(()=>prompts.length>=n,{what:`prompt ${n}`});
  const reported=()=>until(()=>reports.length,{what:'the report'});
  const say=(message:string)=>manager.tool('app_send_message',{task_id:task.task_id,run:1,message});
  const stop=()=>manager.tool('app_cancel_task',{task_id:task.task_id,run:1});
+ const bridgeNow=bridge;
+ /** What the worker's row was last told it waits for. */
+ const waitingLines=()=>items.filter(i=>i.kind==='subagentWaitingOn').map(i=>i.on);
  await prompted(1);
- return {manager,prompts,reports,items,call,background,end,state,prompted,reported,say,stop,head:()=>head};
+ return {manager,prompts,reports,items,bridge:bridgeNow,waitingLines,call,background,end,state,prompted,reported,say,stop,head:()=>head};
 }
 
 describe('an Antigravity worker with a command in the background',()=>{
@@ -144,21 +148,119 @@ describe('an Antigravity worker with a command in the background',()=>{
   a.go();
  });
 
- it('is told of a command that ended during its turn, unless it has read the status file since',async()=>{
+ it('is told of a command that ended during its turn, though it read the status file',async()=>{
   const h=await setup();
   const a=await h.background('a');
   a.go();
-  await until(()=>/^status: exited/.test(readFileSync(a.statusFile,'utf8'))&&!(h.head() as any).bridge.backgroundRunning().length,{what:'a to end'});
+  await until(()=>!h.bridge().backgroundRunning().length,{what:'a to end'});
+  expect(await h.call('run_command',{command:`cat '${a.statusFile}'`})).toContain('status: exited 0');
   h.end('still running, I think');
   expect(h.state()).toBe('running');
   await h.prompted(2);
+  h.end('it built');
+  await h.reported();
+  expect(h.prompts).toHaveLength(2);expect(h.reports[0]).toContain('it built');
+ });
+
+ it('counts the limit from the oldest command still running',async()=>{
+  agyBackgroundHold.maxMs=4_000;
+  const h=await setup();
+  const started=Date.now();
+  const a=await h.background('a');
+  await sleep(2_000);
   const b=await h.background('b');
+  h.end('both at work');
+  a.go();
+  await h.prompted(2);
+  h.end('b goes on');
+  // Past the first command's limit, within the second's.
+  await sleep(started+4_800-Date.now());
+  expect(h.reports).toEqual([]);expect(h.state()).toBe('running');expect(alive(b.pid)).toBe(true);
+  await h.reported();
+  expect(h.reports[0]).toContain('did not finish');expect(h.reports[0]).toContain('b.pid');
+  expect(alive(b.pid)).toBe(false);
+ });
+
+ it('is told when one command ends while another runs, each once',async()=>{
+  const h=await setup();
+  const a=await h.background('a'),b=await h.background('b');
+  h.end('both at work');
+  a.go();
+  await h.prompted(2);
+  expect(h.prompts[1]).toContain(a.statusFile);expect(h.prompts[1]).toContain('Still running');
+  expect(h.prompts[1]).toContain(`pid ${b.pid}`);expect(h.prompts[1]).toContain('kill -- -<pid>');
+  expect(h.prompts[1]).not.toContain('then give your final report');expect(alive(b.pid)).toBe(true);
+  h.end('a built, b goes on');
+  expect(h.state()).toBe('running');expect(h.reports).toEqual([]);expect(h.prompts).toHaveLength(2);
   b.go();
-  await until(()=>!(h.head() as any).bridge.backgroundRunning().length,{what:'b to end'});
-  expect(await h.call('run_command',{command:`cat '${b.statusFile}'`})).toContain('status: exited 0');
+  await h.prompted(3);
+  expect(h.prompts[2]).toContain(b.statusFile);expect(h.prompts[2]).not.toContain(a.statusFile);
+  expect(h.prompts[2]).toContain('then give your final report');
   h.end('both built');
   await h.reported();
-  expect(h.prompts).toHaveLength(2);expect(h.reports[0]).toContain('both built');
+  expect(h.reports).toHaveLength(1);expect(h.prompts).toHaveLength(3);
+ });
+
+ it.each(['the limit','Stop'])('shows no old waiting line in the run after %s',async cause=>{
+  if(cause==='the limit')agyBackgroundHold.maxMs=800;
+  const h=await setup();
+  await h.background('a');
+  h.end('waiting');
+  expect(h.waitingLines().at(-1)).toMatchObject({kind:'command'});
+  if(cause==='Stop')await h.stop();else await h.reported();
+  await h.say('and now?');
+  await h.prompted(2);
+  expect(h.waitingLines().at(-1)).toBeNull();
+ });
+
+ it('stopped by the limit during a turn: the turn finishes, then the report says so',async()=>{
+  agyBackgroundHold.maxMs=800;
+  const h=await setup();
+  const a=await h.background('a');
+  h.end('waiting');
+  await h.say('how is it going?');
+  await h.prompted(2);
+  await sleep(1_200);
+  expect(h.reports).toEqual([]);expect(alive(a.pid)).toBe(true);
+  h.end('nearly there');
+  await h.reported();
+  expect(h.reports[0]).toContain('nearly there');expect(h.reports[0]).toContain('did not finish');
+  expect(alive(a.pid)).toBe(false);expect(h.prompts).toHaveLength(2);
+ });
+
+ it('a turn that fails while held ends the run and the command',async()=>{
+  const h=await setup();
+  const a=await h.background('a');
+  h.end('waiting');
+  await h.say('how is it going?');
+  await h.prompted(2);
+  h.end('','error');
+  await h.reported();
+  await until(()=>!alive(a.pid),{what:'the command to end'});
+  expect(a.done()).toBe(false);expect(h.prompts).toHaveLength(2);
+ });
+
+ it('is refused app_wait when a command went to the background while its approval was open',async()=>{
+  const h=await setup();
+  const protocol=(h.head() as any).protocol;
+  protocol.fullPermissionActive=false;
+  const waiting=h.call('app_wait',{label:'x',command:'true'});
+  await until(()=>h.bridge().pendingApprovals.size===1,{what:'the approval card'});
+  protocol.fullPermissionActive=true;
+  const a=await h.background('a');
+  h.bridge().answer([...h.bridge().pendingApprovals.keys()][0],true);
+  expect(await waiting).toBe(AGY_WAIT_WHILE_RUNNING);
+  expect(alive(a.pid)).toBe(true);
+ });
+
+ it('can stop the command as the app_wait refusal says, and then wait',async()=>{
+  const h=await setup();
+  const a=await h.background('a');
+  expect(await h.call('app_wait',{label:'x',command:'true'})).toContain('kill -- -<pid>');
+  await h.call('run_command',{command:`kill -- -${a.pid}`});
+  await until(()=>!h.bridge().backgroundRunning().length,{what:'the command to be gone'});
+  expect(alive(a.pid)).toBe(false);
+  expect(await h.call('app_wait',{label:'x',command:'true'})).not.toBe(AGY_WAIT_WHILE_RUNNING);
  });
 
  it('with no background command ends with its turn, as before',async()=>{
@@ -166,6 +268,6 @@ describe('an Antigravity worker with a command in the background',()=>{
   await h.call('run_command',{command:'true'});
   h.end('nothing to wait for');
   await h.reported();
-  expect(h.prompts).toHaveLength(1);expect(h.reports[0]).toContain('nothing to wait for');
+  expect(h.prompts).toHaveLength(1);expect(h.reports[0]).toContain('nothing to wait for');expect(h.waitingLines()).toEqual([]);
  });
 });
