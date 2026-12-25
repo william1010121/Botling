@@ -15,7 +15,7 @@ import { errorText, SessionCommands, type RequestTiming } from "./session-comman
 import { ownTableFrame, type SessionHost, type SessionOptions } from "./session-types";
 
 export const REQ_ALSO: ReadonlySet<CommandType> = new Set<CommandType>([
-  "chat.read", "chat.shown", "doctor.run", "worker.cwd", "link.authorize", "plugins.linkTarget", "plugins.loaded", "plugins.failed", "plugins.notice",
+  "chat.read", "chat.shown", "link.authorize", "plugins.linkTarget", "plugins.loaded", "plugins.failed", "plugins.notice",
   "plugins.secret",
 ]);
 /**

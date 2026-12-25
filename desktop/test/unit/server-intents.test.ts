@@ -5,8 +5,9 @@ import { Command } from "../../src/contract";
 import { ENTRY_BYTES_LIMIT, readSnap } from "../../src/server/log";
 import { cutNote, effectCheckpointSink, fitBody, readFullText } from "../../src/server/effects";
 import { COMMAND_ROUTES, legacyTable } from "../../src/server/intents";
-import { servedAsReq } from "../../src/server/session";
-import type { StreamId } from "../../src/protocol";
+import { REQ_ALSO, servedAsReq } from "../../src/server/session";
+import { COMMAND_SCOPES, type CmdBody, type StreamId } from "../../src/protocol";
+import { EPOCH_A } from "./server-slots-harness";
 import { cursorAt, effectRows, entriesOf, harness, kinds, outcomeOf, type Harness } from "./server-intents-harness";
 
 let open: Harness[] = [];
@@ -333,6 +334,28 @@ describe("legacy apply", () => {
     expect(outcomeOf(await h.send(bind, { n: 1 }))).toMatchObject({ kind: "applied", result: { tab } });
     expect(run).toHaveBeenCalledExactlyOnceWith(bind);
     expect(kinds(h.db, h.serverStream)).toContain("cmd.applied");
+  });
+
+  it.each([
+    ["worker.cwd", { type: "worker.cwd", botId: "B1", id: "W1" }, { cwd: "/work" }],
+    ["doctor.run", { type: "doctor.run", includeLatest: false }, { checks: [] }],
+  ] as const)("serves %s as a read with the same scope, and still answers an old front end that sends it as a command", async (type, cmd, result) => {
+    expect(COMMAND_ROUTES[type]).toEqual({ kind: "read" });
+    expect(servedAsReq(type)).toBe(true);
+    expect(REQ_ALSO.has(type)).toBe(false);
+    expect(COMMAND_SCOPES[type]).toBe("machine");
+    const h = await start();
+    const run = vi.spyOn(h.engine, "run").mockResolvedValue(result);
+    const target = "botId" in cmd ? `bot:${cmd.botId}` : h.serverStream;
+    const body = (n: number, via?: { plugin: string; codeHash: string }) => ({
+      slot: { origin: "desktop", originEpoch: EPOCH_A, target, n }, floor: 1, inc: h.inc, cmd, ...(via ? { via } : {}),
+    }) as unknown as CmdBody;
+    // What the session does with a `cmd` of a read route (session-commands.ts).
+    expect(outcomeOf(await h.runtime.legacy.receive(body(1), { scope: "local" }))).toMatchObject({ kind: "applied", result });
+    expect(run).toHaveBeenCalledOnce();
+    // The grant check of a plugin's command does not depend on the route kind.
+    expect(outcomeOf(await h.runtime.legacy.receive(body(2, { plugin: "no.such", codeHash: "a".repeat(64) }), { scope: "local" }))).toMatchObject({ kind: "refused", reason: "grant" });
+    expect(run).toHaveBeenCalledOnce();
   });
 
   it("runs the core handler once, then stores its events and the receipt together", async () => {
