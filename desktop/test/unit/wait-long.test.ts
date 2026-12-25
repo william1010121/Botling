@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BotView } from "../../src/contract";
 import { MONITOR_HOLD_MS } from "../../src/core/agent/claude-worker-proc";
-import { BotWaits, type WaitsHost } from "../../src/core/bot/waiting-rows";
+import { BotWaits } from "../../src/core/bot/waiting-rows";
 import { toSwiftDate } from "../../src/core/store/records";
 import { chatState } from "../../src/renderer/payload";
 import { claudeHarness, type FakeHead } from "../claude-workers-fake";
@@ -36,7 +36,7 @@ function pane(h: Harness, id: string, tasks: object[] = []) {
   return new BotWaits({
     records: tasks.length ? [{ id: "reply", backgroundTasks: tasks }] : [], subagentRowBook: { subagentRows: row },
     members: [{ claudeWorkerHost: h.workers, subagents: { get: () => undefined, waitOutputOf: () => undefined, satelliteOf: () => undefined } }],
-  } as unknown as WaitsHost);
+  } as never);
 }
 /** The hold's cap runs out: the report goes, the command runs on. */
 async function reported() {
@@ -127,7 +127,7 @@ it("after a restart an old record (titles only) leaves no row, and says what it 
 it("the chat keeps asking for the rows for a day after a worker ended, since only the answer knows", () => {
   const now = new Date(1_800_000_000_000);
   const row = (endedAt: number | null) => ({ id: "w", title: "w", status: "completed", head: "claude", startedAt: 0, endedAt, unsettledAt: null, settled: false, prompt: "" });
-  const bot = (endedAt: number | null) => ({ id: "B", name: "Main", role: "main", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [row(endedAt)] }) as unknown as BotView;
+  const bot = (endedAt: number | null) => ({ id: "B", name: "Main", role: "main", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [row(endedAt)] }) as never as BotView;
   const chat = { botId: "B", messages: [], running: null, live: [], runs: [], heads: null };
   expect(chatState(bot(now.getTime() - 3_600_000), chat, now).state.waits).toEqual({ rows: 0, real: 0 });
   expect(chatState(bot(now.getTime() - 25 * 3_600_000), chat, now).state.waits).toBeUndefined();

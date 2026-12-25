@@ -16,6 +16,11 @@ export function commandTitles(proc: Proc): string[] {
   return [...proc.background.values()].filter((task) => task.kind !== "agent").map((task) => task.title);
 }
 
+/** The oldest command or Monitor its process still runs: what the pane lists for a worker that has reported. */
+export function oldestCommand(proc: Proc | undefined) {
+  return proc && [...proc.background.values()].filter((task) => task.kind !== "agent").sort((a, b) => a.since - b.since)[0];
+}
+
 /** Tells the core what it would lose if the app went away now (only with the late path on). */
 export function watchLate(context: LateContext, id: string, proc: Proc): void {
   if (!context.host || context.closed()) return;

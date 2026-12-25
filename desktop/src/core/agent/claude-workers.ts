@@ -29,7 +29,7 @@ import { isHaikuModel } from "./engine-layer";
 import type { AppToolSpec, HeadConfig, HeadHandlers } from "./head";
 import { commandEnded, type StreamItem } from "./stream";
 import { isHeldWake, type LateHost } from "./late-background";
-import { commandTitles, handOn, heldWords, lateReportText, lateWake, lostNotes, watchLate, type LateContext } from "../worker-core/claude-late";
+import { commandTitles, handOn, heldWords, lateReportText, lateWake, lostNotes, oldestCommand, watchLate, type LateContext } from "../worker-core/claude-late";
 import type { WaitingOn } from "../worker-core/events";
 import { backgroundOutputFile } from "../background-work";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
@@ -364,7 +364,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     return configured !== null && Number.isFinite(configured) && configured > 0 ? configured : null;
   }
 
-  private commandTitles(proc: Proc): string[] { return commandTitles(proc); }
+  stillRunning(id: string) { return this.closed ? undefined : oldestCommand(this.procs.get(id)); }
 
   private get late(): LateContext {
     return { host: this.host, closed: () => this.closed, window: (proc) => this.window(proc) };
@@ -550,7 +550,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       lost = [];
     }
     let finalText = result.ok ? result.text : kept ? earlierReportText(kept) : null;
-    const running = this.window(proc) === null ? [] : this.commandTitles(proc);
+    const running = this.window(proc) === null ? [] : commandTitles(proc);
     if (proc.late.length || lost.length || running.length) finalText = lateReportText(proc, finalText, lost, running);
     if (proc.record) this.watch(proc.record.id, proc);
     run.emit({ type: "end", end: {
@@ -564,7 +564,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     proc.head = undefined;
     proc.finishing = undefined;
     // What goes with the process: commands still running, and words sent into it that it never read.
-    const running = this.closed || this.window(proc) === null ? [] : this.commandTitles(proc);
+    const running = this.closed || this.window(proc) === null ? [] : commandTitles(proc);
     const lost = lostNotes(running, this.closed ? [] : [...proc.queued.values()]);
     proc.background.clear();
     proc.commands.clear();
@@ -708,7 +708,7 @@ export class ClaudeWorkers implements WorkerHost {
   readonly steersRunning = true;
   /** The shared core that holds these workers (state, runs, reports, approvals). */
   readonly core: WorkerCore;
-  private readonly adapter: ClaudeWorkerAdapter;
+  readonly adapter: ClaudeWorkerAdapter;
 
   constructor(
     options: ClaudeWorkersOptions,

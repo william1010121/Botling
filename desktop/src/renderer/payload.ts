@@ -349,7 +349,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
     // Codex waiting to try a refused request again: the typing bubble says so (`retry-note`).
     retrying: runs.length > 0 && bot.codexRetry ? { ...bot.codexRetry } : null,
     waitingForWorkers: runs.length === 0 && !answering && bot.subagents > 0,
-    ...waiting(bot, chat.messages),
+    ...waiting(bot, chat.messages, now),
     // Call-ins not answered yet, by name: shown whether or not the chat's own bot is at work.
     callIns: (bot.callIns ?? []).map((call) => ({ name: bots.find((other) => other.id === call.id)?.name ?? "A bot", state: call.state })),
     answeringIn: bot.answeringIn ? bots.find((other) => other.id === bot.answeringIn)?.name ?? "another bot" : null,
@@ -393,17 +393,22 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
   return { state, extras };
 }
 
+const ASK_AFTER_END_MS = 24 * 3_600_000;
+
 /**
  * What the right pane counts (core/bot/waiting-rows.ts lists the same): workers running or waiting and the bot's own
- * running commands and Monitors; `real`: those that wait for something, which alone open the pane by itself.
+ * running commands and Monitors; `real`: those that wait for something, which alone open the pane by itself. A worker
+ * that reported may have left a command running, which only the answer knows: with nothing else to count, a day after a
+ * worker ended still counts as "ask" (0 rows).
  */
-function waiting(bot: BotView, messages: readonly MessageView[]): { waits?: { rows: number; real: number } } {
+function waiting(bot: BotView, messages: readonly MessageView[], now: Date): { waits?: { rows: number; real: number } } {
   const workers = bot.subagentRows.filter((row) => !row.subBot && (row.status === "running" || row.wait));
   const listed = new Set(workers.map((row) => row.id));
   const commands = messages.flatMap((message) => message.backgroundTasks ?? []).filter((task) =>
     task.status === "running" && (task.kind === "command" || task.kind === "monitor") && !(task.owner && listed.has(task.owner.id))).length;
   const rows = workers.length + commands;
-  return rows ? { waits: { rows, real: commands + workers.filter((row) => row.status !== "running"
+  const ask = rows > 0 || bot.subagentRows.some((row) => !row.subBot && row.endedAt !== null && now.getTime() - row.endedAt < ASK_AFTER_END_MS);
+  return ask ? { waits: { rows, real: commands + workers.filter((row) => row.status !== "running"
     || (row.waitingOn && row.waitingOn.kind !== "apiRetry" && row.waitingOn.kind !== "process")).length } } : {};
 }
 

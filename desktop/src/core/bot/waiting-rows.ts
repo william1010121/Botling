@@ -76,7 +76,17 @@ export class BotWaits {
     const found: { row: WaitRow; file?: string }[] = [];
     const workers = new Set<string>();
     for (const worker of this.bot.subagentRowBook.subagentRows()) {
-      if (worker.subBot || (worker.status !== "running" && !worker.wait)) continue;
+      if (worker.subBot) continue;
+      if (worker.status !== "running" && !worker.wait) {
+        // It has reported, and a command of its own still runs: asked of the live process, so a stored record makes no row.
+        // Claude's only: Antigravity ends its commands with the run.
+        const left = this.bot.members.map(one => one.claudeWorkerHost?.adapter.stillRunning(worker.id)).find(Boolean);
+        if (!left) continue;
+        workers.add(worker.id);
+        found.push({ row: { id: worker.id, kind: "worker", name: cleanLine(worker.title, 200), startedAt: left.since, real: true,
+          on: { type: left.kind === "monitor" ? "monitor" : "command", text: cleanLine(left.title) } }, ...(left.outputFile ? { file: left.outputFile } : {}) });
+        continue;
+      }
       workers.add(worker.id);
       const member = this.bot.members.find(one => one.subagents.get(worker.id));
       const record = member?.subagents.get(worker.id);

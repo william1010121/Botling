@@ -11,7 +11,7 @@ import {AGY_WAIT_WHILE_RUNNING,agyCommandYield} from '../../src/core/agent/agy-m
 import {AgyWorkers,agyBackgroundHold} from '../../src/core/agent/agy-workers';
 import {WorkerCore,type WorkerCoreFactory} from '../../src/core/worker-core';
 import {WAIT_WAKE_LEAD} from '../../src/core/prompt-arch/notes';
-import {BotWaits,type WaitsHost} from '../../src/core/bot/waiting-rows';
+import {BotWaits} from '../../src/core/bot/waiting-rows';
 import {until} from '../helpers';
 
 const platform=Object.getOwnPropertyDescriptor(process,'platform')!;
@@ -378,7 +378,7 @@ describe("the pane's rows of an Antigravity worker", () => {
   const h=await setup();
   const id=h.manager.list()[0]!.id;
   const waits=new BotWaits({records:[],members:[{subagents:{get:()=>undefined,waitOutputOf:()=>undefined,satelliteOf:()=>undefined}}],
-   subagentRowBook:{subagentRows:()=>[{id,title:'build',status:h.state()==='running'?'running':'completed',startedAt:0}]}} as unknown as WaitsHost);
+   subagentRowBook:{subagentRows:()=>[{id,title:'build',status:h.state()==='running'?'running':'completed',startedAt:0}]}} as never);
   const a=await h.background('a');
   h.end('still building');
   expect((await waits.rows(true)).map(row=>row.id)).toEqual([id]);
