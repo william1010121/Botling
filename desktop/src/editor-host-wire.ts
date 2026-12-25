@@ -3,6 +3,9 @@ import {isPreviewRequest,validCardPreviewFields} from './contract/card-preview';
 import {isChatDiagram,isChatDiagramId} from './contract/chat-diagram';
 import {isChatHtmlBase64,isHtmlSplit} from './contract/html-render';
 import {FILE_DATA_LIMIT} from './contract/editor-card';
+import {guard,stringUpTo} from './contract/guard';
+const text=(max:number)=>guard(stringUpTo(max).min(1));
+const botId=text(160),messageId=text(4000),ticketId=text(16),ticketWords=text(2000),quoteText=text(200_000);
 export const INLINE_VISUAL_URLS = ["botling-chat://chat/plotly.html", "botling-chat://chat/block.html"];
 export const isInlineVisualUrl = (url: string) => INLINE_VISUAL_URLS.includes(url);
 export const PASSIVE_CHAT_QUERY = "passiveChat=1";
@@ -82,17 +85,17 @@ const messageGuards: Record<Direction, Record<string, MessageGuard>> = {
   // A plugin frame's quote for the native chat's input box (the Note's 問, renderer/composer-quote.ts askChatToQuote).
   // The answer goes up as an action. Text is limited by the frame protocol's QUOTE_MAX (200 000 characters).
   composerQuote: value => keys(value,['botling','requestID','botID','text','focus'])&&Number.isSafeInteger(value.requestID)&&value.requestID>=1
-   &&typeof value.botID==='string'&&value.botID.length>0&&value.botID.length<=160&&typeof value.text==='string'&&value.text.length>0&&value.text.length<=200_000&&typeof value.focus==='boolean',
+   &&botId(value.botID)&&quoteText(value.text)&&typeof value.focus==='boolean',
   // A plugin frame's botling.openChat(botId, messageId). The id follows frame-protocol's ARG_MAX (4 000 characters).
-  jumpTo: value => keys(value,['botling','botID','messageID'])&&typeof value.botID==='string'&&value.botID.length>0&&value.botID.length<=160
-   &&typeof value.messageID==='string'&&value.messageID.length>0&&value.messageID.length<=4000,
+  jumpTo: value => keys(value,['botling','botID','messageID'])&&botId(value.botID)
+   &&messageId(value.messageID),
   // The cards pinned in the ticket pane, the answer to its watch (ChatFrame.tsx, Web/src/tickets.ts setCards).
-  ticketCards: value => keys(value,['botling','botID','cards'])&&typeof value.botID==='string'&&value.botID.length>0&&value.botID.length<=160
+  ticketCards: value => keys(value,['botling','botID','cards'])&&botId(value.botID)
    &&Array.isArray(value.cards)&&value.cards.length<=300&&value.cards.every(card=>object(card)&&keys(card,['key','messageId','renderId','rev'])
    &&Object.values(card).every(field=>typeof field==='string'&&field.length<=200)),
   // The floating small report's "bring into chat" (renderer/TicketReport.tsx): a ticket id and the quote naming it.
-  ticketAsk: value => keys(value,['botling','botID','ticket','words'])&&typeof value.botID==='string'&&value.botID.length>0&&value.botID.length<=160
-   &&typeof value.ticket==='string'&&value.ticket.length>0&&value.ticket.length<=16&&typeof value.words==='string'&&value.words.length>0&&value.words.length<=2000,
+  ticketAsk: value => keys(value,['botling','botID','ticket','words'])&&botId(value.botID)
+   &&ticketId(value.ticket)&&ticketWords(value.words),
   // The floating chat (renderer/FloatingChat.tsx, chat-frame/float-chrome.ts): the panel's header (null: none).
   floatChrome: value => {
    const chrome=value.chrome;if(!keys(value,['botling','chrome']))return false;if(chrome===null)return true;
@@ -101,8 +104,8 @@ const messageGuards: Record<Direction, Record<string, MessageGuard>> = {
     &&(chrome.face===null||typeof chrome.face==='string'&&chrome.face.startsWith('data:image/')&&chrome.face.length<=4*1024*1024);
   },
   // A card's pick or typed answer did not land (chat-frame/ChatFrame.tsx): the typed words go back to the card.
-  answerFailed: value => keys(value,['botling','botID','messageID','words'])&&typeof value.botID==='string'&&value.botID.length>0&&value.botID.length<=160
-   &&typeof value.messageID==='string'&&value.messageID.length>0&&value.messageID.length<=4000&&Array.isArray(value.words)&&value.words.length<=16&&value.words.every(word=>typeof word==='string'),
+  answerFailed: value => keys(value,['botling','botID','messageID','words'])&&botId(value.botID)
+   &&messageId(value.messageID)&&Array.isArray(value.words)&&value.words.length<=16&&value.words.every(word=>typeof word==='string'),
   // A plugin command that a chat web part registered, run from the app page (App.tsx runPluginCommand).
   runCommand: value => keys(value,['botling','id'])&&typeof value.id==='string'&&/^[A-Za-z0-9_.:-]{1,200}$/.test(value.id),
   previewReply: value => keys(value,['botling','request'])&&isPreviewRequest(value.request),

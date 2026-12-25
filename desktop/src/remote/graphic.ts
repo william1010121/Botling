@@ -3,16 +3,20 @@
 // here (`bot.configure` with that one field), never from the device's frame. As in prefs.ts: the change names what the
 // page showed (`was`), the device and its scope are checked again right before the write, and it is never applied late
 // (the same outbox path). Nothing is offered that the Mac's composer does not offer (Web/src/composer-submit.ts).
+import { z } from "zod";
 import type { BotView } from "../contract";
+import { guard } from "../contract/guard";
 import type { CallResult, DaemonOutcome } from "./gateway";
 import type { PrefsHost } from "./prefs";
 import type { GraphicField, RemoteError, RemoteGraphic } from "./wire";
+
+const isFlag = guard(z.boolean());
 
 /** The mode as the bot list says it: `on` absent when the chat has none to show. */
 export function graphicOf(bot: Pick<BotView, "graphicMode" | "graphicModeBlocked" | "polishedMode" | "slidesMode">): RemoteGraphic {
   const blocked = bot.graphicModeBlocked;
   return {
-    ...(typeof bot.graphicMode === "boolean" ? { on: bot.graphicMode } : {}),
+    ...(isFlag(bot.graphicMode) ? { on: bot.graphicMode } : {}),
     ...(blocked === "readOnly" || blocked === "unsupported" ? { blocked } : {}),
     ...(bot.polishedMode === true ? { polished: true as const } : {}),
     ...(bot.slidesMode === true ? { slides: true as const } : {}),

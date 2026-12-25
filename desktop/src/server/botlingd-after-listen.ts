@@ -1,7 +1,6 @@
 // Start-up work the window's first view does not need (the `plugin:` rows' first sync, the 2.x exports): run after the
 // socket listens and after the first front end has its first `chat.snapshot`, so neither keeps the window empty.
 // Held work is never dropped: a stop or a plugin admin request releases it at once and waits for it.
-
 export interface AfterListenOptions {
   /** Released when no front end has connected this long after listening (a headless server). */
   noFrontEndMs: number;
@@ -32,7 +31,11 @@ export class AfterListen {
     this.job = this.released.then(async () => {
       for (const timer of this.timers.splice(0)) clearTimeout(timer);
       await work();
-    }).catch((error) => { log(`after listen: ${String((error as Error)?.message ?? error)}`); });
+    }).catch(async (error) => {
+      // Loaded here: nothing of it belongs on the start-up path.
+      const { errorText } = await import("../core/error-text");
+      log(`after listen: ${errorText(error)}`);
+    });
   }
 
   /** A `chat.snapshot` answer has left this process. */

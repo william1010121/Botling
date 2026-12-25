@@ -13,12 +13,16 @@
 // would replace the computer's own list of visible pins.
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
+import { z } from "zod";
+import { guard } from "../contract/guard";
 import type { ActLimits, CallResult } from "./gateway";
 import { fail } from "./lines";
 import {
   MAX_WIDGET_BYTES, MAX_WIDGET_CHUNK, MAX_WIDGETS, type RemoteWidget, type RemoteWidgetPart, type RemoteWidgetRefresh, type RemoteWidgets,
   type RemoteWidgetSummary,
 } from "./wire";
+
+const isNumber = guard(z.custom<number>((value) => typeof value === "number"));
 
 export const BOARD_PLUGIN = "botling.board";
 /** A pin is not run again from a device sooner than this. */
@@ -211,7 +215,7 @@ export class Widgets {
       return outcome.code === "revoked" ? fail("revoked", "This device is no longer paired with this host.") : offline();
     }
     const result = record(outcome.result);
-    if (id === undefined) return result && typeof result.ran === "number" && result.ran > 0 ? answer("started", ids) : answer("nothing");
+    if (id === undefined) return result && isNumber(result.ran) && result.ran > 0 ? answer("started", ids) : answer("nothing");
     // Its request names the command: dropped here.
     if (result?.needsApproval) return answer("needs_approval", ids);
     return result?.accepted === true ? answer("started", ids) : answer("not_run", ids);

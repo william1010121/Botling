@@ -1,6 +1,10 @@
+import { z } from 'zod';
+import { guard, stringUpTo } from '../../contract/guard';
+import { ignore } from '../../core/error-text';
 import { DeliveryUncertain, type DeliveryResult } from '../../../../Web/src/composer-host';
 export const ACCEPTANCE_TIMEOUT_MS = 30_000;
 const JOURNAL_KEY = 'botling.composerDeliveries.v1';
+const isStoredSend = guard(z.looseObject({ requestID: stringUpTo(80), botID: stringUpTo(160), type: z.literal('send') }));
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
 export interface Delivery { requestID: string; botID: string; type: string; uncertain: boolean }
 interface Pending {
@@ -18,13 +22,12 @@ export class ComposerRequests {
     try {
       const records: unknown = JSON.parse(storage?.getItem(JOURNAL_KEY) ?? '[]');
       if (Array.isArray(records)) for (const record of records.slice(0, 128)) {
-        if (record && typeof record.requestID === 'string' && record.requestID.length <= 80 &&
-          typeof record.botID === 'string' && record.botID.length <= 160 && record.type === 'send') {
+        if (isStoredSend(record)) {
           // Sends only: nothing waits on an earlier document's attachment requests, and they would pile up to the limit.
           this.journal.set(record.requestID, { requestID: record.requestID, botID: record.botID, type: record.type, uncertain: true });
         }
       }
-    } catch { /* Storage is optional; drafts and outcomes still remain in memory. */ }
+    } catch (error) { ignore("composer journal: not read, outcomes stay in memory", error); }
   }
   unknown(botID?: string): Delivery[] { return [...this.journal.values()].filter(item => item.uncertain && (botID === undefined || item.botID === botID)); }
   request(action: { type: string; botID: string; [key: string]: unknown }, late?: (result: DeliveryResult) => void): Promise<void> {
@@ -73,6 +76,6 @@ export class ComposerRequests {
     try {
       if (this.journal.size) this.storage?.setItem(JOURNAL_KEY, JSON.stringify([...this.journal.values()]));
       else this.storage?.removeItem(JOURNAL_KEY);
-    } catch { /* Storage may be unavailable or full. */ }
+    } catch (error) { ignore("composer journal: storage unavailable or full", error); }
   }
 }

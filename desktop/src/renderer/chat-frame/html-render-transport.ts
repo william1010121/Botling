@@ -1,8 +1,11 @@
+import { z } from "zod";
+import { guard } from "../../contract/guard";
 import { setHtmlRenderCard } from "../../../../Web/src/html-render-card";
 import { TransientRead } from "../../../../Web/src/transient-read";
 import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO, htmlDataUrl, isChatHtmlBase64, isHtmlSplit, offlineDocument, type HtmlSplit } from "../../contract/html-render";
 import { fromShell, onTransportDisconnect, toShell } from "./transport";
 
+const isText = guard(z.string());
 interface Answer { html: string; split?: HtmlSplit }
 
 const decode = (base64: string) => Uint8Array.from(atob(base64), char => char.charCodeAt(0));
@@ -69,7 +72,7 @@ export function installHtmlRenderTransport(): void {
       if (!isHtmlSplit(first.split)) return null;
       return joined(first.split, async part => {
         const answer = await request(botID, messageID, renderID, part);
-        return typeof answer.html === "string" && isHtmlSplit(answer.split) ? { html: answer.html, split: answer.split } : null;
+        return isText(answer.html) && isHtmlSplit(answer.split) ? { html: answer.html, split: answer.split } : null;
       });
     },
     // A data file comes straight from disk on the chat's own origin, past the frames; a Blob goes to the card without a copy.

@@ -20,6 +20,9 @@
 // botlingd may be another build than this agent (the installed app against the repo's build): a batch whose only fault
 // is a contract event body this build does not know is taken anyway (`tolerateBatch`), as the agent never reads those
 // bodies; refusing it ended the session and replayed the same batch from the same cursor forever.
+import { z } from "zod";
+import { guard } from "../contract/guard";
+import { ignore } from "../core/error-text";
 import { DATA_MANIFEST } from "../contract/html-render";
 import type { BotSettingsView, BotView, ChatSnapshot, Command, MessageView, ResultOf, WaitingView } from "../contract";
 import type { ModelDiscovery } from "../contract/model-discovery";
@@ -37,6 +40,8 @@ import type { ActLimits, AllowCommand, DaemonChat, DaemonFinal, DaemonLook, Daem
 import { BOARD_PLUGIN, type PinAction, type PinOutcome } from "./widgets";
 
 declare const __BOTLING_BUILD_VERSION__: string;
+const isText = guard(z.string());
+
 const FE_VERSION = typeof __BOTLING_BUILD_VERSION__ === "string" ? __BOTLING_BUILD_VERSION__ : (require("../../package.json") as { version: string }).version;
 
 export const REMOTE_DEVICE_ID = "remote-v1";
@@ -462,7 +467,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     const answer = await this.read({ type: "chat.htmlRender", botId, messageId, renderId }) as { html: string | null; split?: unknown };
     // A document given in parts is far past a device's one frame: not fetched.
     if (answer.split !== undefined) return { tooLarge: true };
-    const html = typeof answer.html === "string" ? Buffer.from(answer.html, "base64").toString("utf8") : null;
+    const html = isText(answer.html) ? Buffer.from(answer.html, "base64").toString("utf8") : null;
     // Data files are read on this computer only: a device gets the same answer as for a document too big for it.
     return html?.includes(DATA_MANIFEST) ? { tooLarge: true } : html;
   }
@@ -533,7 +538,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     const writing = this.writing;
     if (!writing || writing.cmd !== cmd || Date.now() > writing.until) return NOT_NOW;
     let allowed = false;
-    try { allowed = writing.allowed(); } catch { /* fail closed */ }
+    try { allowed = writing.allowed(); } catch (error) { ignore("remote: permission check failed, the change is not sent", error); }
     if (!allowed) { writing.revoked = true; return NOT_NOW; }
     writing.sent = true;
     return null;
@@ -580,7 +585,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     stored(key);
     if (item.outcome) return finalOf(item);
     return new Promise<DaemonOutcome>((resolve) => {
-      // Given up, it has an outcome (`skipped`): the journal and this waiter hear it as any other.
+      // Given up, it has an outcome (`skipped`): the journal and this waiter hear it like any other.
       const life = limits ? setTimeout(() => { void this.link.giveUp(item.slot).catch(() => undefined); }, limits.lifeMs) : null;
       life?.unref?.();
       const timer = setTimeout(() => { this.waiters.delete(key); resolve({ state: "pending", slot: key }); }, this.options.outcomeWaitMs ?? OUTCOME_WAIT_MS);

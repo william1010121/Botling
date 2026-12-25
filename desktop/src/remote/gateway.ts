@@ -8,18 +8,19 @@
 // a bot's own line links (files.ts), never a path a device names. `bot.settings` / `bot.configure` / `bot.pin` /
 // `bot.idle` read and change a fixed few choices of one bot (prefs.ts). `allow.read` / `allow.run` allow the command a component waits for (allow.ts). Not here at all:
 // plugin and install approvals, any other file, any other setting, plugins, adding or removing bots, shell, anything of the machine.
+import type { z } from "zod";
 import type { BotView, MessageView, UploadRef, WaitingView } from "../contract";
 import { actionPrint, type RemoteAction } from "./action";
-import { Allow, type AllowArgs } from "./allow";
+import { Allow } from "./allow";
 import { approvalCard, approvalOpen } from "./approval";
 import { inScope, type DeviceRecord, type DeviceStore } from "./devices";
 import { FileReads, type FileReadArgs } from "./files";
 import { markRead } from "./mark-read";
 import { chatOlder, lineBefore } from "./older";
 import { chatSearch } from "./search";
-import { ChatCards, pinnedCards, type CardPinArgs, type CardArgs } from "./chat-cards";
+import { ChatCards, pinnedCards } from "./chat-cards";
 import { renderGet } from "./render";
-import { workRead, type WorkArgs } from "./worklog";
+import { workRead } from "./worklog";
 import { Widgets, type PinAction, type PinOutcome, type WidgetCaller } from "./widgets";
 import type { Journal } from "./journal";
 import { setGraphic } from "./graphic";
@@ -32,7 +33,7 @@ import type { DaemonChat, DaemonLook, DaemonOutcome, DaemonPort } from "./daemon
 import { answerOf, askedKey, fitBotList, oneLine, remoteBot, shownRows, userWroteAt, lastSentence } from "./list-views";
 import {
   FEATURES, FEATURES_UPLOADS, fitsOneFrame, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
-  type GraphicField, type PrefField, type RemoteAllowTarget, type RemoteEngine, type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
+  type GraphicField, type PrefField, type RemoteEngine, type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
 } from "./wire";
 
 export type { ActLimits, AllowCommand, DaemonChat, DaemonFinal, DaemonLook, DaemonOutcome, DaemonPort, DaemonWorker, OutboxRecord } from "./daemon-types";
@@ -65,6 +66,8 @@ const CHUNK_SCOPE_MS = 10_000;
  * that never expire still count (the app's own count of a bot's approvals leaves them out) and what the row says.
  */
 type Cards = { seen: string; at: number; turn: number; lasting: number; ask?: NonNullable<RemoteBot["ask"]> };
+/** A checked call: each operation with what its schema (`OpArgs`) gives. */
+type RemoteCall = { [Op in RemoteOp]: { op: Op; args: z.infer<(typeof OpArgs)[Op]> } }[RemoteOp];
 export type CallResult = { ok: true; result: unknown } | { ok: false; error: RemoteError };
 
 export interface GatewayOptions {
@@ -215,14 +218,15 @@ export class RemoteGateway {
     const parsed = OpArgs[op as RemoteOp].safeParse(args ?? {});
     if (!parsed.success) return fail("bad_request", `Bad arguments for ${op}.`);
     try {
-      return await this.dispatch(device, op as RemoteOp, parsed.data as never);
+      return await this.dispatch(device, { op, args: parsed.data } as RemoteCall);
     } catch (error) {
       this.options.log?.(`remote: ${op} failed: ${error instanceof Error ? error.message : String(error)}`);
       return fail("unavailable", "The Botling server did not answer.");
     }
   }
 
-  private async dispatch(device: DeviceRecord, op: RemoteOp, args: Record<string, unknown>): Promise<CallResult> {
+  private async dispatch(device: DeviceRecord, call: RemoteCall): Promise<CallResult> {
+    const { op, args } = call;
     switch (op) {
       case "host.info": {
         const info: HostInfo = { hostId: this.options.hostId, hostName: this.options.hostName, daemon: this.options.daemon.state(), rev: this.rev };
@@ -257,7 +261,7 @@ export class RemoteGateway {
             return !now ? "revoked" : inScope(now, bot) ? "ok" : "gone";
           } } : null;
         },
-      }, args as unknown as WorkArgs);
+      }, args);
       case "render.get": return renderGet({
         daemon: this.options.daemon,
         sees: async (botId) => (await this.visibleBots(device)).some((bot) => bot.id === botId),
@@ -280,11 +284,11 @@ export class RemoteGateway {
       case "upload.begin": case "upload.chunk": return this.upload(device, op, args);
       case "file.read": return this.fileReads?.read(device, args as FileReadArgs) ?? fail("forbidden", "file.read is not available remotely.");
       case "bot.settings": case "bot.configure": case "bot.pin": case "bot.idle": case "bot.graphic": case "bot.answer": return this.prefs(device, op, args);
-      case "card.read": return this.chatCards.read(this.widgetCaller(device), args as unknown as CardArgs);
-      case "card.part": return this.chatCards.part(this.widgetCaller(device), args as unknown as Parameters<ChatCards["part"]>[1]);
-      case "card.pin": return this.chatCards.pin(this.widgetCaller(device, true), args as unknown as CardPinArgs);
-      case "allow.read": return this.allow.read(this.widgetCaller(device, true), args as unknown as RemoteAllowTarget);
-      case "allow.run": return this.allow.run(this.widgetCaller(device, true), args as unknown as AllowArgs);
+      case "card.read": return this.chatCards.read(this.widgetCaller(device), args);
+      case "card.part": return this.chatCards.part(this.widgetCaller(device), args);
+      case "card.pin": return this.chatCards.pin(this.widgetCaller(device, true), args);
+      case "allow.read": return this.allow.read(this.widgetCaller(device, true), args);
+      case "allow.run": return this.allow.run(this.widgetCaller(device, true), args);
       case "widgets.read": return this.widgets.read(this.widgetCaller(device), args.botId as string);
       case "widgets.part": return this.widgets.part(this.widgetCaller(device), args as Parameters<Widgets["part"]>[1]);
       case "widgets.refresh": return this.widgets.refresh(this.widgetCaller(device, true), args.botId as string, args.id as string | undefined);
