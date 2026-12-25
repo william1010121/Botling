@@ -583,7 +583,7 @@ export class DaemonLink implements DaemonPort, PrefsPort {
     stored(key);
     if (item.outcome) return finalOf(item);
     return new Promise<DaemonOutcome>((resolve) => {
-      // Given up, it has an outcome (`skipped`): the journal and this waiter hear it as any other.
+      // Given up, it has an outcome (`skipped`): the journal and this waiter hear it like any other.
       const life = limits ? setTimeout(() => { void this.link.giveUp(item.slot).catch(() => undefined); }, limits.lifeMs) : null;
       life?.unref?.();
       const timer = setTimeout(() => { this.waiters.delete(key); resolve({ state: "pending", slot: key }); }, this.options.outcomeWaitMs ?? OUTCOME_WAIT_MS);

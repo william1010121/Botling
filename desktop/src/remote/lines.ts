@@ -114,7 +114,7 @@ export function actionFor(op: ActionOp, botId: string, args: Record<string, unkn
   if (op === "chat.send") return { op, botId, text: args.text as string, ...(uploads.length ? { uploads } : {}), ...(args.to ? { to: args.to as "claude" | "codex" | "agy" } : {}) };
   if (op === "turn.stop") return { op, botId, turnId: args.turnId as string };
   const messageId = args.messageId as string;
-  // botlingd takes an approval's pick as any other: what differs is what the gateway checks and how long it may wait.
+  // botlingd takes an approval's pick like any other: what differs is what the gateway checks and how long it may wait.
   if (op === "chat.choose" || op === "approval.answer") return { op: "chat.choose", botId, messageId, index: args.index as number };
   const picks = args.picks as Pick_[] | undefined;
   if (!picks) return { op, botId, messageId, text: args.text as string };
