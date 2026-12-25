@@ -14,23 +14,23 @@ const platform=Object.getOwnPropertyDescriptor(process,'platform')!;
 beforeAll(()=>{Object.defineProperty(process,'platform',{...platform,value:'darwin'});});
 afterAll(()=>{Object.defineProperty(process,'platform',platform);});
 const heads:AgyAcpHead[]=[],dirs:string[]=[];
-const savedGrace=agyCommandYield.graceMs,savedInsert={...agyInsertTiming};
+const savedYield={...agyCommandYield},savedInsert={...agyInsertTiming};
 afterEach(async()=>{
  await Promise.all(heads.splice(0).map(h=>h.terminate()));
  for(const d of dirs.splice(0))rmSync(d,{recursive:true,force:true});
- agyCommandYield.graceMs=savedGrace;Object.assign(agyInsertTiming,savedInsert);
+ Object.assign(agyCommandYield,savedYield);Object.assign(agyInsertTiming,savedInsert);
 });
 const settle=()=>new Promise<void>(r=>setImmediate(r));
 type Reply={words:string;ran:{exitCode:number|null;output:string;running?:boolean;statusFile?:string}};
 
-async function setup({full=true,worker=true}={}){
+async function setup({full=true,worker=true,wait=true}={}){
  agyInsertTiming.waitMs=600_000;
  const dir=mkdtempSync(join(tmpdir(),'agy-yield-'));dirs.push(dir);
  const cwd=join(dir,'workspace'),home=join(dir,'profile');mkdirSync(cwd);mkdirSync(home);
  const items:any[]=[],waits:unknown[]=[];
  const head=new AgyAcpHead({command:'/never-spawned',cwd,acpHome:home,sessionId:'owner',resume:false,worker,canStartReport:()=>true,
   workerNotify:()=>({}),
-  workerWait:async(args:Record<string,unknown>)=>{waits.push(args);return {waiting:true};}},{onItem(item:any){items.push(item);},onExit(){}});
+  ...(wait?{workerWait:async(args:Record<string,unknown>)=>{waits.push(args);return {waiting:true};}}:{})},{onItem(item:any){items.push(item);},onExit(){}});
  heads.push(head);
  await (head as any).connectTools(cwd,home);
  const bridge=(head as any).bridge;
@@ -118,4 +118,29 @@ it('words run nothing that is not approved: an unapproved command is refused, a 
  h.head.answer(request.requestId,false,{});
  expect((await waiting).isError).toBe(true);
  expect(h.waits).toEqual([]);
+});
+
+it.each([
+ ['a worker with app_wait',{},true],['a worker without app_wait',{wait:false},true],['the coordinator',{worker:false},false],
+])('the backgrounded result of %s says what becomes of the command',async(_who,options,held)=>{
+ agyCommandYield.graceMs=0;
+ const h=await setup(options);
+ const call=h.call(gated('a'));
+ h.head.offerInsert('m1','how is it going');
+ const {output}=(await call).ran;
+ expect(output.includes('You need not wait or poll for it: you may end your turn, and the app then holds your report (up to about 50 minutes) and tells you when the command ends. Stop cancels it.')).toBe(held);
+ expect(output.includes('Do other work meanwhile; Stop cancels it.')).toBe(!held);
+ expect(output).not.toContain('app_wait');
+ writeFileSync(h.file('go'),'');
+});
+
+it('the status file of a silent background command goes on counting',async()=>{
+ agyCommandYield.graceMs=0;agyCommandYield.beatMs=100;
+ const h=await setup();
+ const call=h.call(gated('a'));
+ h.head.offerInsert('m1','how is it going');
+ const path=(await call).ran.statusFile!;
+ expect(await until(()=>/elapsed: [1-9]\d*s/.test(readFileSync(path,'utf8')),{what:'elapsed to move'})).toBe(true);
+ writeFileSync(h.file('go'),'');
+ await h.exited(path);
 });

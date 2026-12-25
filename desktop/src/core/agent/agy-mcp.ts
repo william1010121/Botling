@@ -78,7 +78,7 @@ export function agyCommandWaitMs(windowMs: number | null | undefined): number {
   return Math.max(AGY_COMMAND_WAIT_MIN_MS, Math.min(AGY_COMMAND_WAIT_MS, windowMs - 10_000));
 }
 /** A command hurried by waiting words still gets this long from its start, so a short one answers with its own output. Mutable for tests only. */
-export const agyCommandYield = { graceMs: 2_000 };
+export const agyCommandYield = { graceMs: 2_000, beatMs: 5_000 };
 /** A command run_command left running in the background: its status file, rewritten (head and tail of its output) as it goes. */
 export interface AgyCommandResult { exitCode: number | null; output: string; running?: true; job?: string; pid?: number; statusFile?: string }
 export const AGY_APP_TOOLS: AgyTool[] = appTools('agy');
@@ -114,7 +114,7 @@ export class AgyMcpBridge {
   /** Status files of backgrounded commands: a folder of the bridge's own that its sandboxed commands cannot write. */
   private jobs: string | undefined;
   private readonly commandWaitMs: number;
-  /** A worker's bridge closes with its run, and its commands with it (the coordinator's outlives its turns). */
+  /** A worker's bridge closes with its run, so its report waits for its commands (agy-workers.ts); a coordinator's outlives its turns. */
   private readonly worker: boolean;
   private stopped = false;
   private epoch = 0;
@@ -421,7 +421,7 @@ export class AgyMcpBridge {
     return new Promise(resolve=>{
       // Bounded memory: first half of the cap, a rolling tail, and a count of what fell between.
       const half=Math.floor(AGY_OUTPUT_CAP/2);let head='',tail='',dropped=0,ended=false;
-      let job:{id:string;file:string;timer?:ReturnType<typeof setTimeout>}|undefined;
+      let job:{id:string;file:string;timer?:ReturnType<typeof setTimeout>;beat?:ReturnType<typeof setInterval>}|undefined;
       const result=()=>capHeadTail(head+tail,AGY_OUTPUT_CAP,dropped);
       const status=(code:number|null|'running')=>`status: ${code==='running'?'running':`exited ${code===null?'(no exit code)':code}`}\npid: ${child.pid}\n`
         +`elapsed: ${Math.round((Date.now()-started)/1000)}s\ncommand: ${JSON.stringify(command).slice(0,500)}\n--- output (head and tail) ---\n${result()}`;
@@ -446,20 +446,22 @@ export class AgyMcpBridge {
         const id=randomUUID();
         try{this.jobs??=realpathSync.native(mkdtempSync(join(tmpdir(),'botling-agy-jobs-')));}catch(error){ignore('agy-mcp: command status folder',error);}
         job={id,file:this.jobs?join(this.jobs,`${id}.txt`):''};writeStatus('running');
+        // A silent command's status file still says how long it has run.
+        job.beat=setInterval(()=>writeStatus('running'),agyCommandYield.beatMs);
         const secs=Math.round((Date.now()-started)/1000);
         const look=job.file&&existsSync(job.file)
           ? `Its output and exit code go to ${job.file}; check it with run_command \`cat '${job.file}'\` (first line "status: running" until it ends, then "status: exited <code>").`
           : 'Its status file could not be written; check for its effects instead.';
         resolve({exitCode:null,running:true,job:id,pid:child.pid,...(job.file?{statusFile:job.file}:{}),
           output:`Command still running in background after ${secs}s (job ${id}, pid ${child.pid}); it was not stopped. ${look} `
-            +(this.worker ? `It stops when this run ends (your final report, or app_wait), so stay in this run: until it has ended, check on it after a short sleep. ` : 'Do other work meanwhile; ')
+            +(this.worker ? 'You need not wait or poll for it: you may end your turn, and the app then holds your report (up to about 50 minutes) and tells you when the command ends. ' : 'Do other work meanwhile; ')
             +`Stop cancels it.\n--- output so far (head and tail) ---\n${result()}`});
       };
       let timer=setTimeout(background,this.commandWaitMs);
       const hurry=()=>{this.hurries.delete(hurry);clearTimeout(timer);timer=setTimeout(background,Math.max(0,started+agyCommandYield.graceMs-Date.now()));};
       this.hurries.add(hurry);
       if(this.wordsWaiting?.())hurry();
-      const finish=(code:number|null)=>{if(ended)return;ended=true;clearTimeout(timer);this.hurries.delete(hurry);if(job?.timer)clearTimeout(job.timer);
+      const finish=(code:number|null)=>{if(ended)return;ended=true;clearTimeout(timer);this.hurries.delete(hurry);if(job?.timer)clearTimeout(job.timer);if(job?.beat)clearInterval(job.beat);
         void child.terminate({graceMs:500}).finally(()=>{this.commands.delete(child);writeStatus(code);resolve({exitCode:code,output:result()});});};
       child.child.once('error',()=>finish(null));child.child.once('close',finish);
     });
