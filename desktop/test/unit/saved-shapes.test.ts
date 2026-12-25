@@ -27,7 +27,7 @@ describe("a held reply tag read back", () => {
 
   it.each([
     ["not an object", [entry]], ["no bot", { ...entry, bot: undefined }], ["a bot list", { ...entry, bot: [] }],
-    ["a numeric bot id", { ...entry, bot: { id: 1 } }], ["no tag", { ...entry, tag: undefined }], ["a numeric body", { ...entry, body: 1 }],
+    ["a numeric bot id", { ...entry, bot: { id: 1 } }], ["no tag", { ...entry, tag: undefined }], ["a numeric tag", { ...entry, tag: 1 }], ["a numeric body", { ...entry, body: 1 }],
   ])("drops one with %s", (_name, value) => expect(read(value)).toEqual([]));
 
   it("reads a missing or odd time as 0, which is past keeping", () => {
@@ -67,6 +67,7 @@ describe("shell task frames", () => {
     expect(frame(started)).toEqual([{ kind: "shellStarted", id: "u", taskId: "k", description: "d" }]);
     expect(frame({ ...started, task_id: 1 })).toEqual([]);
     expect(frame({ ...started, tool_use_id: undefined })).toEqual([]);
+    expect(frame({ ...started, tool_use_id: 1 })).toEqual([]);
   });
 
   it("reports a move only for a text task id", () => {
@@ -84,7 +85,9 @@ describe("a kept model list", () => {
     const models = [{ ...good, newer: 1 }, { ...good, id: "n", efforts: null }, { ...good, name: 1 }, { ...good, isDefault: "no" },
       { ...good, efforts: [1] }, { ...good, efforts: undefined }, { ...good, id: "-bad" }, null];
     const result = { status: "ready", source: "s", message: "", models };
-    writeFileSync(file, JSON.stringify({ lists: [null, { key: 1, stamp: "", result }, { key: "codex:/x", stamp: "", result }] }));
+    writeFileSync(file, JSON.stringify({ lists: [null, { key: 1, stamp: "", result }, { key: "codex:/x", stamp: "", result },
+      // A key that is not text is not one, even where it would read like the entry above.
+      { key: ["codex:/x"], stamp: "", result: { ...result, models: [{ ...good, id: "other" }] } }] }));
     const query = async (): Promise<ModelDiscovery> => ({ status: "error", models: [], source: "s", message: "no" });
     const list = await modelDiscoveryService(query, { file })("codex", "/x");
     expect(list).toStrictEqual({ status: "ready", models: [good, { ...good, id: "n", efforts: null }], source: "s", message: "" });

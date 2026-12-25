@@ -122,7 +122,7 @@ const ToolAnswerBlock = z.object({ type: z.literal("tool_result"), tool_use_id: 
 /** The fields of a stream frame that `trackForeground` reads. */
 interface ForegroundFrame {
   type?: string; subtype?: string; state?: string; command_uuid?: unknown; task_type?: string; is_backgrounded?: boolean;
-  tool_use_id: string; parent_tool_use_id?: string | null; message?: { content?: unknown };
+  tool_use_id?: string; parent_tool_use_id?: string | null; message?: { content?: unknown };
 }
 /** The PreToolUse hook that keeps every session but Maintainer's out of the browser's site tools folder. */
 export const SITE_TOOLS_GUARD_HOOK = "botling-site-tools-guard";
@@ -456,7 +456,7 @@ export class ClaudeHead implements HeadAdapter {
   private trackForeground(message: ForegroundFrame | null | undefined) {
     if (message?.type === "result") { this.foregroundAgents.clear(); this.foregroundShells.clear(); return; }
     if (message?.type === "command_lifecycle" && message.state !== "queued") { this.unreadNow.delete(String(message.command_uuid).toLowerCase()); return; }
-    if (message?.type === "system" && message.subtype === "task_started" && message.task_type === "local_bash" && message.is_backgrounded === false && this.foregroundShells.has(message.tool_use_id)) {
+    if (message?.type === "system" && message.subtype === "task_started" && message.task_type === "local_bash" && message.is_backgrounded === false && message.tool_use_id !== undefined && this.foregroundShells.has(message.tool_use_id)) {
       if (!this.unreadNow.size) { this.foregroundShells.set(message.tool_use_id, true); return; }
       this.foregroundShells.delete(message.tool_use_id);
       this.background(message.tool_use_id);

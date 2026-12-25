@@ -44,6 +44,8 @@ describe("a message sent now", () => {
     t.receive(agentCall("toolu_C"));
     t.receive(toolResult("toolu_C"));
     t.receive(agentCall("toolu_D", {}, "toolu_X"));
+    // Only a call the assistant made counts: the same block in a user frame is not one.
+    t.receive({ ...agentCall("toolu_H"), type: "user" });
     await t.settle();
     t.head.send("hi", "u3", [], { now: true });
     expect(t.writes).toEqual([expect.objectContaining({ type: "user", uuid: "u3", priority: "now" })]);
