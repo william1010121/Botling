@@ -422,6 +422,11 @@ export const NOTE_AGY_INSERT = "(App: The user sent this message while you work.
 /** kind: worker-note.tail */
 export const NOTE_AGY_CARRIED = '(App: Messages sent to you while your last run was at work, which it ended before reading:)';
 
+/** kind: worker-note.tail */
+export function agyCommandsEnded(list: string): string {
+  return `(App: The background command you left running has ended; how is listed below. Check its output if you need to, then give your final report.)\n${list}`;
+}
+
 // ---- maintainer ------------------------------------------------------------
 /** kind: maintainer.plugin */
 export function pluginAllowed(name: string): string {
@@ -813,6 +818,7 @@ export const NOTE_KINDS = {
   workerWaitNote: "watch-alert",
   workerColdNote: "watch-alert",
   NOTE_AGY_CARRIED: "worker-note.tail",
+  agyCommandsEnded: "worker-note.tail",
   NOTE_AGY_INSERT: "worker-note.tail",
   NOTE_AGY_RESTART: "worker-note.tail",
   NOTE_AGY_WORKER_INSERT: "worker-note.tail",

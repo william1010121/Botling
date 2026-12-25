@@ -40,6 +40,7 @@
     "agentsHandedToYou": { "args": [["«lines»"]], "sha": "15a7f71eccd7e947" },
     "agyHandoff": { "args": [["«memory»"]], "sha": "2fc8327db840008a" },
     "agyTidy": { "args": [["«memory»"]], "sha": "dc8113e008e2092e" },
+    "agyCommandsEnded": { "args": [["- x"]], "sha": "689f84f457504758" },
     "agyWorkersBusy": { "args": [[3,"«names»"],[1,"«names»"],[0,"«names»"]], "sha": "72c080dcd85c0300" },
     "allowedAutoMode": { "args": [["«what»"]], "sha": "90c44978728ab824" },
     "allowedCodex": { "args": [["«what»"]], "sha": "db0836a40c6770a6" },

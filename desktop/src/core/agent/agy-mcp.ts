@@ -81,6 +81,11 @@ export function agyCommandWaitMs(windowMs: number | null | undefined): number {
 export const agyCommandYield = { graceMs: 2_000, beatMs: 5_000 };
 /** A command run_command left running in the background: its status file, rewritten (head and tail of its output) as it goes. */
 export interface AgyCommandResult { exitCode: number | null; output: string; running?: true; job?: string; pid?: number; statusFile?: string }
+/** A background command: still running, and (ended, not yet told to the model) how it ended. */
+export interface AgyRunningCommand { command: string; since: number }
+export interface AgyEndedCommand { command: string; code: number | null; statusFile?: string }
+export interface AgyBackgroundCommands { running(): AgyRunningCommand[]; takeEnded(): AgyEndedCommand[]; onEnd(listener: () => void): void }
+export const AGY_WAIT_WHILE_RUNNING = 'A command of yours is still running in the background, and app_wait would end this run and stop it. Nothing is waiting: end your turn instead, and the app tells you when the command ends.';
 export const AGY_APP_TOOLS: AgyTool[] = appTools('agy');
 export const AGY_AUTO_ALLOWED_TOOLS = new Set(['app_handoff','app_send_message','app_task_checkpoint','app_cancel_task','app_reconcile_report']);
 const canonical = (v: any): string => v && typeof v === 'object' ? Array.isArray(v) ? '['+v.map(canonical).join(',')+']' : '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}' : JSON.stringify(v);
@@ -203,6 +208,12 @@ export class AgyMcpBridge {
   /** Whether words wait for a tool result (`AgyAcpHead`): a command then does not sit out its soft wait. */
   wordsWaiting?: () => boolean;
   private hurries = new Set<() => void>();
+  /** A worker's backgrounded commands, by job: at work, and ended without the model having read so. */
+  private running = new Map<string, AgyRunningCommand>();
+  private ended = new Map<string, AgyEndedCommand>();
+  onCommandEnd?: () => void;
+  backgroundRunning() { return [...this.running.values()]; }
+  takeEnded() { const all = [...this.ended.values()]; this.ended.clear(); return all; }
   /** Words arrived: each waiting command answers now (it keeps running), so they ride on its result. */
   hurryCommands() { for (const hurry of [...this.hurries]) hurry(); }
   private calls = 0;
@@ -334,9 +345,13 @@ export class AgyMcpBridge {
     }
     if (name === 'app_wait') {
       if (!this.wait) throw new Error('Only an app-managed worker can use app_wait.');
+      // The run would end, and a command of its own with it: checked again after the approval.
+      const busy = () => { if (this.running.size) throw new Error(AGY_WAIT_WHILE_RUNNING); };
+      busy();
       // Its check is a command the app will run: the same approval as run_command (a grant, or a turn with full permission).
       if (grants.length) { grants.shift(); this.grants.set(key,grants); }
       else if (!(this.fullTurn && this.fullPermissionActive()) && (!(await this.requestApproval(name,args)) || this.stopped)) throw new Error('The user did not approve the check command. Nothing is waiting.');
+      busy();
       return this.wait(args);
     }
     if (AGY_AUTO_ALLOWED_TOOLS.has(name)) {
@@ -446,6 +461,7 @@ export class AgyMcpBridge {
         const id=randomUUID();
         try{this.jobs??=realpathSync.native(mkdtempSync(join(tmpdir(),'botling-agy-jobs-')));}catch(error){ignore('agy-mcp: command status folder',error);}
         job={id,file:this.jobs?join(this.jobs,`${id}.txt`):''};writeStatus('running');
+        if(this.worker)this.running.set(id,{command,since:started});
         // A silent command's status file still says how long it has run.
         job.beat=setInterval(()=>writeStatus('running'),agyCommandYield.beatMs);
         const secs=Math.round((Date.now()-started)/1000);
@@ -462,7 +478,11 @@ export class AgyMcpBridge {
       this.hurries.add(hurry);
       if(this.wordsWaiting?.())hurry();
       const finish=(code:number|null)=>{if(ended)return;ended=true;clearTimeout(timer);this.hurries.delete(hurry);if(job?.timer)clearTimeout(job.timer);if(job?.beat)clearInterval(job.beat);
-        void child.terminate({graceMs:500}).finally(()=>{this.commands.delete(child);writeStatus(code);resolve({exitCode:code,output:result()});});};
+        void child.terminate({graceMs:500}).finally(()=>{this.commands.delete(child);writeStatus(code);
+          // A later command that names an ended one's status file has read how it ended.
+          for(const [id,done] of this.ended)if(done.statusFile&&command.includes(done.statusFile))this.ended.delete(id);
+          if(job&&this.running.delete(job.id)){this.ended.set(job.id,{command,code,...(job.file?{statusFile:job.file}:{})});this.onCommandEnd?.();}
+          resolve({exitCode:code,output:result()});});};
       child.child.once('error',()=>finish(null));child.child.once('close',finish);
     });
   }
