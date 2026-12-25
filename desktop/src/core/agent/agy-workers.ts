@@ -219,7 +219,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const live=this.runs.get(record.id);
     if(!live||live.ended||!live.head?.offerInsert)return false;
     // Held with no turn under way: the words are its next prompt, at once.
-    if(live.held&&!live.turn){this.prompt(live,words);return true;}
+    if(live.held&&!live.turn){if(!this.prompt(live,words))live.offered.set(randomUUID(),words);return true;}
     const id=randomUUID();
     // Held, a turn that cannot take them now is followed by them.
     if(!live.head.offerInsert(id,words)&&!live.held)return false;
@@ -229,10 +229,12 @@ export class AgyAcpAdapter implements WorkerAdapter {
   /** Whether its run under way can take words now. */
   canSteer(id:string):boolean{const live=this.runs.get(id);return !!live&&!live.ended&&!!live.head?.offerInsert;}
   /** The next prompt of a run held for its commands, in the same session. */
-  private prompt(live:AgyRun,words:string){
+  private prompt(live:AgyRun,words:string):boolean{
     live.turn=true;live.sawText=false;live.closed=true;
     live.handle.emit({type:'waitingOn',on:null});live.handle.emit({type:'textBreak'});
-    try{live.head!.send(words,randomUUID());}catch{/* Its process is gone: onExit ends the run. */}
+    // False: its process is gone (onExit, after cleanup, ends the run): a caller holding the user's words keeps them in
+    // `offered`, which that end carries into the next run.
+    try{live.head!.send(words,randomUUID());return true;}catch{return false;}
   }
   /**
    * A turn ended normally (or a command ended with none under way). True: the run goes on, so nothing is cleaned up,
@@ -247,7 +249,10 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const ended=unread?[]:commands.takeEnded();
     if(!unread&&!running.length&&!ended.length)return false;
     live.held=true;this.arm(live);
-    if(unread){const words=[...live.offered.values()].join('\n\n');live.offered.clear();this.prompt(live,words);}
+    if(unread){
+      const taken=[...live.offered];live.offered.clear();
+      if(!this.prompt(live,taken.map(([,words])=>words).join('\n\n')))for(const [id,words] of taken)live.offered.set(id,words);
+    }
     else if(ended.length){
       const list=ended.map(c=>`- ${JSON.stringify(c.command.slice(0,200))}: exit ${c.code??'unknown'}${c.statusFile?`, status file ${c.statusFile}`:''}`).join('\n');
       live.told=live.told?`${live.told}\n${list}`:list;

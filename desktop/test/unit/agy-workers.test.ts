@@ -596,3 +596,50 @@ it('app_wait goes to the app with the head\'s ask, and not from a plugin\'s work
  start({id:'33333333-3333-4333-8333-333333333333',startedBy:{plugin:'p',hash:'h'}});
  expect(config!.workerWait).toBeUndefined();
 });
+
+// The agy process died while the run is held for a background command: send() throws at once, onExit comes only after
+// cleanup. A follow-up in that gap is answered "delivered", so the next run has to open with it.
+function withHeldDeath(h:ReturnType<typeof harness>){
+ withInsert(h);
+ const adapter=agyWorkersInternals(h.m).adapter,original=adapter.factory,death={dead:false};
+ adapter.factory=(config,handlers)=>{
+  const head=original(config,handlers),send=head.send.bind(head),offer=head.offerInsert!.bind(head);
+  head.send=(text,uuid)=>{if(death.dead&&h.starts.length===1)throw Error('ACP not running.');send(text,uuid);};
+  head.offerInsert=(id,text)=>!(death.dead&&h.starts.length===1)&&offer(id,text);
+  return Object.assign(head,{backgroundCommands:{running:()=>h.starts.length===1?[{command:'long job',pid:1,since:Date.now()}]:[],takeEnded:()=>[],onEnd(){}}});
+ };
+ return death;
+}
+const turnEnd={kind:'result',ok:true,text:'waiting',error:'',subtype:'end_turn'} as const;
+const died={code:1,signal:null,stderr:'',expected:false,silent:false};
+async function nextRunWords(h:ReturnType<typeof harness>,id:string){
+ await settle();h.m.beginReport(id,1);await h.m.tool('app_task_checkpoint',{task_id:id,run:1,outcome:'blocked',evidence:'fixture report reviewed; next authorized step explicit'});
+ await h.m.tool('app_send_message',{task_id:id,run:1,message:'next'});
+ return h.starts[1]!.sent[0][0] as string;
+}
+const times=(text:string,part:string)=>text.split(part).length-1;
+it('words sent to a held run whose process just died open its next run, once and in order',async()=>{
+ const h=harness(),death=withHeldDeath(h),a=await h.m.tool('app_handoff',{instructions:'task'}),w=h.starts[0]!;
+ w.h.onItem(turnEnd);death.dead=true;
+ for(const message of ['first: see /tmp/shot.png','second words'])expect(await h.m.tool('app_send_message',{task_id:a.task_id,run:1,message})).toMatchObject({accepted:true,run:1});
+ w.h.onExit(died);
+ const words=await nextRunWords(h,a.task_id);
+ expect(times(words,'first: see /tmp/shot.png')).toBe(1);expect(times(words,'second words')).toBe(1);
+ expect(words.indexOf('first:')).toBeLessThan(words.indexOf('second words'));expect(words.indexOf('second words')).toBeLessThan(words.lastIndexOf('next'));
+});
+it('words offered before the process died, taken for its next prompt at the turn end, open its next run',async()=>{
+ const h=harness(),death=withHeldDeath(h),a=await h.m.tool('app_handoff',{instructions:'task'}),w=h.starts[0]!;
+ for(const message of ['first words','second words'])await h.m.tool('app_send_message',{task_id:a.task_id,run:1,message});
+ death.dead=true;w.h.onItem(turnEnd);w.h.onExit(died);
+ const words=await nextRunWords(h,a.task_id);
+ expect(times(words,'first words')).toBe(1);expect(times(words,'second words')).toBe(1);
+ expect(words.indexOf('first words')).toBeLessThan(words.indexOf('second words'));
+});
+it('words kept from a dead process are dropped when the run is cancelled on purpose',async()=>{
+ const h=harness(),death=withHeldDeath(h),a=await h.m.tool('app_handoff',{instructions:'task'}),w=h.starts[0]!;
+ w.h.onItem(turnEnd);death.dead=true;
+ await h.m.tool('app_send_message',{task_id:a.task_id,run:1,message:'stale words'});
+ expect(await h.m.cancelTask(a.task_id)).toBe(true);w.h.onExit({...died,expected:true});await settle();
+ expect(await h.m.continueTask(a.task_id,'fresh start')).toMatchObject({ok:true});
+ expect(h.starts[1]!.sent[0][0]).not.toContain('stale words');
+});
