@@ -67,7 +67,7 @@ it("lists running workers that wait for nothing after those that wait, with thei
 
 it("lists the bot's own running commands and Monitors, not those a listed worker owns, nor agents", async () => {
   const output = file("t.output", "50%\r75%\n");
-  const task = { kind: "command", title: "Run the sweep", detail: "python sweep.py", status: "running", startedAt: toSwiftDate(new Date(NOW - 5_000)) };
+  const task = { kind: "command", title: "Run the sweep", detail: "python sweep.py", status: "running", startedAt: toSwiftDate(NOW - 5_000) };
   const records = [{ id: "reply", backgroundTasks: [
     { ...task, id: "t1", outputFile: output }, { ...task, id: "t2", status: "completed" }, { ...task, id: "t3", kind: "agent" },
     { ...task, id: "t4", owner: { id: "w", label: "w" } }, { ...task, id: "t5", kind: "monitor", title: "watch" },
