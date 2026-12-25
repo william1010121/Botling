@@ -27,6 +27,7 @@ const app = any({
   isReady: () => false,
   whenReady: () => new Promise(() => {}),
   requestSingleInstanceLock: () => process.env.PROBE_LOCK === "1",
+  hasSingleInstanceLock: () => process.env.PROBE_LOCK === "1",
 });
 const electron = any({ app });
 process.resourcesPath = process.env.PROBE_APP_DATA;
