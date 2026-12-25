@@ -188,6 +188,22 @@ describe("uploads through the gateway", () => {
     expect(await t.call("upload.begin", { uploadId: ID, ...about(jpeg(100)) })).toMatchObject({ ok: false, error: { code: "revoked" } });
   });
 
+  it("takes no piece for a bot the device's scope lost while the bot list was being read, or since", async () => {
+    const narrow = (t: ReturnType<typeof gatewayWith>) => {
+      const narrowed = { ...t.devices.current(t.device.id)!, bots: ["B2"] };
+      t.devices.current = () => narrowed;
+    };
+    const during = gatewayWith();
+    during.daemon.bots = async () => { narrow(during); return during.daemon.bots_; };
+    expect(await during.call("upload.begin", { uploadId: ID, ...about(jpeg(100)) })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    // A piece soon after begin goes by the bot list just read: the scope still counts.
+    const since = gatewayWith();
+    const bytes = jpeg(100);
+    expect(await since.call("upload.begin", { uploadId: ID, ...about(bytes) })).toMatchObject({ ok: true });
+    narrow(since);
+    expect(await since.call("upload.chunk", { uploadId: ID, offset: 0, data: piece(bytes, 0, 100) })).toMatchObject({ ok: false, error: { code: "not_found" } });
+  });
+
   it("says features 3 only while botlingd takes pictures, and sends none to one that does not", async () => {
     const t = gatewayWith();
     t.takes.now = null;
@@ -259,7 +275,7 @@ describe("the agent's link and a botlingd without uploads", () => {
     await until(() => server.copies.length === 1, { what: "the first copy" });
     server.views = {};
     server.kill();
-    expect(await outcome).toMatchObject({ state: "failed" });
+    expect(await outcome).toMatchObject({ state: "failed", error: { code: "uploads_unsupported" } });
     expect(server.copies).toHaveLength(1);
   }, 30_000);
 });
