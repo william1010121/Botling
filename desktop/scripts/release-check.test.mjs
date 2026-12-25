@@ -245,6 +245,18 @@ test('the command line checks a 4.x package against v4 tags and v4-mac.yml, and 
   assert.notEqual(runIn(root4, '--artifacts', mkDist({ 'Botling-3-4.0.0-mac-arm64.zip': zip, 'Botling-3-4.0.0-mac-arm64.dmg': 'dmg', 'v3-mac.yml': feed3('4.0.0') }), '--platform', 'mac').status, 0);
 });
 
+test('the command line takes --arch: an arm64 Linux build is checked against its own files and v4-linux-arm64.yml', () => {
+  const root4 = mkRoot(pkg4, lock4);
+  const names = ['Botling-3-4.0.0-linux-arm64.AppImage', 'Botling-3-4.0.0-linux-arm64.deb'];
+  const sha = createHash('sha512').update(zip).digest('base64');
+  const feed = `version: 4.0.0\nfiles:\n${names.map(name => `  - url: ${name}\n    sha512: ${sha}\n`).join('')}`;
+  const dist = mkDist({ [names[0]]: zip, [names[1]]: zip, 'v4-linux-arm64.yml': feed });
+  const ok = runIn(root4, '--artifacts', dist, '--platform', 'linux', '--arch', 'arm64');
+  assert.equal(ok.status, 0, ok.stderr);
+  // Without --arch the x64 files are looked for, and this folder has none.
+  assert.notEqual(runIn(root4, '--artifacts', dist, '--platform', 'linux').status, 0);
+});
+
 test('package.mjs validates a stable 3.x.y or 4.x.y version on release builds', () => {
   const release = { BOTLING_RELEASE_BUILD: '1' };
   assert.doesNotThrow(() => assertV3ReleaseVersion(['--mac'], release, '3.2.3'));

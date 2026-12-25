@@ -8,6 +8,7 @@
 import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { sandboxFlags } from "./sandbox-flags";
 
 export const SHOT_WRAPPER = "botling-component-shot";
 
@@ -79,4 +80,12 @@ export function installShotWrapper(command: readonly string[], dirs: readonly st
 /** What a bot's shell runs for a shot: the script's path when one could be written, else the long command (bash only). */
 export function shotCommand(command: readonly string[], dirs: readonly string[]): string {
   return installShotWrapper(command, dirs) ?? `env -u ELECTRON_RUN_AS_NODE ${command.map(shellQuote).join(" ")} --component-shot`;
+}
+
+/**
+ * `shotCommand` for this app itself. The window (main/main.ts) and botlingd (main-v3/main.ts) write the same script file, so
+ * both take their words from here: `appArgs` is the app folder in a development build.
+ */
+export function selfShotCommand(execPath: string, appArgs: readonly string[], dirs: readonly string[], argv?: readonly string[]): string {
+  return shotCommand([execPath, ...appArgs, ...sandboxFlags(argv)], dirs);
 }

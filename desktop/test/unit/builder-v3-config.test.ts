@@ -68,6 +68,8 @@ describe("Botling 3 unified electron-builder config", () => {
     expect(cfg.win).toBeUndefined();
     expect(cfg.nsis).toBeUndefined();
     expect(cfg.linux).toMatchObject({ target: [{ target: "AppImage" }, { target: "deb" }], executableName: "botling3" });
+    // Not electron-builder's default ["--no-sandbox"] in the AppImage's desktop entry (AppRun adds it only where needed).
+    expect(cfg.appImage).toEqual({ executableArgs: [] });
   });
 
   it("points extraMetadata.main at the file build.mjs writes for main-v3", () => {

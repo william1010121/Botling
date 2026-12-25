@@ -112,5 +112,8 @@ module.exports = {
     description: "Botling 3: bots that work in your projects.",
     executableName: "botling3",
   },
+  // electron-builder's default puts `--no-sandbox` in the AppImage's desktop entry, so a menu launch would never have the
+  // sandbox. Its AppRun still adds the switch itself where user namespaces are restricted.
+  appImage: { executableArgs: [] },
   artifactName: "Botling-3-${version}-${os}-${arch}.${ext}",
 };

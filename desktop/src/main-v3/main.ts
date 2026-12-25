@@ -8,7 +8,8 @@
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { shotCommand, shotWrapperDirs } from "../core/shot-command";
+import { selfShotCommand, shotWrapperDirs } from "../core/shot-command";
+import { sandboxFlags } from "../core/sandbox-flags";
 import { scrubEnvironment } from "../main/packaged";
 import type { ServerCliOptions } from "../server/main";
 import { electronUtilityOf, isPackagedElectron, loadElectron, type ElectronMainLike } from "../server/packaged-electron";
@@ -37,14 +38,18 @@ export function packagedAppId(root = resolve(__dirname, "..", "..")): string | u
  * which with the RunAsNode fuse off starts the Botling 3 window instead. Always this build's own (scrubbed or inherited
  * values are replaced).
  */
-export function setPackagedSelfCommands(env: Record<string, string | undefined>, execPath: string, wrapperDirs?: readonly string[], argv: readonly string[] = process.argv): void {
-  // The same `--no-sandbox` this process was started with (server-client.ts botlingdLaunchSpec).
-  const flags = argv.includes("--no-sandbox") ? ["--no-sandbox"] : [];
-  const self = [`env -u ELECTRON_RUN_AS_NODE '${execPath.replaceAll("'", "'\\''")}'`, ...flags].join(" ");
+export function setPackagedSelfCommands(
+  env: Record<string, string | undefined>,
+  execPath: string,
+  wrapperDirs?: readonly string[],
+  argv: readonly string[] = process.argv,
+): void {
+  const self = [`env -u ELECTRON_RUN_AS_NODE '${execPath.replaceAll("'", "'\\''")}'`, ...sandboxFlags(argv)].join(" ");
   env.BOTLING_APP_COMMAND = self;
   env.BOTLING_CHECK_COMMAND = `${self} --check-plugin`;
   // A path to a script, not the command: a bot's zsh does not split a variable (core/shot-command.ts).
-  env.BOTLING_SHOT_COMMAND = shotCommand([execPath, ...flags], wrapperDirs ?? shotWrapperDirs({ dataDir: env.BOTLING_SERVER_DATA_DIR, home: env.HOME || homedir(), tmp: tmpdir(), uid: process.getuid?.() }));
+  const dirs = wrapperDirs ?? shotWrapperDirs({ dataDir: env.BOTLING_SERVER_DATA_DIR, home: env.HOME || homedir(), tmp: tmpdir(), uid: process.getuid?.() });
+  env.BOTLING_SHOT_COMMAND = selfShotCommand(execPath, [], dirs, argv);
 }
 
 /**

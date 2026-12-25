@@ -12,7 +12,8 @@ import { homedir, tmpdir } from "node:os";
 import { isRequested as isShotRequested, withProbe } from "../core/component-shot";
 import { runShot, SHOT_HTML, SHOT_JS } from "./shot";
 import { shotPluginFile, shotWebSpecs } from "../core/shot-plugins";
-import { shotCommand, shotWrapperDirs } from "../core/shot-command";
+import { selfShotCommand, shotWrapperDirs } from "../core/shot-command";
+import { sandboxFlags } from "../core/sandbox-flags";
 import { scrubEnvironment } from "./packaged";
 import {configureHiddenApp,hidden} from "./hidden-mode";
 import { permissionAllowed } from "./permissions";
@@ -349,12 +350,12 @@ function coreEnvironment(): Record<string, string> {
   env.BOTLING_UPDATE_PENDING = "0";
   // Maintainer's component-shot command: this build in shot mode (1.x: "'<botling>' --component-shot").
   const quoted = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
-  const self = `env -u ELECTRON_RUN_AS_NODE ${quoted(process.execPath)}${app.isPackaged ? "" : ` ${quoted(root)}`}`;
+  const self = `env -u ELECTRON_RUN_AS_NODE ${quoted(process.execPath)}${app.isPackaged ? "" : ` ${quoted(root)}`}${sandboxFlags().map((flag) => ` ${flag}`).join("")}`;
   // A path to a script that runs it (core/shot-command.ts): a bot's zsh would not split a command held in a variable.
   // Not written by a shot itself (it starts no core and must leave no files).
   env.BOTLING_SHOT_COMMAND ??= shotMode
     ? `${self} --component-shot`
-    : (shotCommandText ??= shotCommand([process.execPath, ...(app.isPackaged ? [] : [root])], shotWrapperDirs({ dataDir, home: process.env.HOME || homedir(), tmp: tmpdir(), uid: process.getuid?.() })));
+    : (shotCommandText ??= selfShotCommand(process.execPath, app.isPackaged ? [] : [root], shotWrapperDirs({ dataDir, home: process.env.HOME || homedir(), tmp: tmpdir(), uid: process.getuid?.() })));
   // And its plugin check (1.x: "'<botling>' --check-plugin"); a packaged build cannot run Electron as Node.
   env.BOTLING_CHECK_COMMAND ??= `${self} --check-plugin`;
   // The app itself, for the commands shipped plugins give the bots (`agentCommands`; a guide stays in its plugin, outside app.asar).

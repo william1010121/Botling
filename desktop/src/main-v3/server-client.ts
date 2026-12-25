@@ -4,6 +4,7 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
+import { sandboxFlags } from "../core/sandbox-flags";
 import { dirname, join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -114,9 +115,7 @@ export function botlingdLaunchSpec(
   const packaged = options.packaged ?? isPackagedElectron();
   const program = options.execPath ?? process.execPath;
   const launchEnv = botlingdLaunchEnv(env, paths, { packaged });
-  // Linux AppImage: where user namespaces are restricted (Ubuntu 24.04) AppRun gives the window `--no-sandbox`, and a
-  // second Electron process without it aborts at start, so botlingd gets the same switch.
-  const sandbox = (options.argv ?? process.argv).includes("--no-sandbox") ? ["--no-sandbox"] : [];
+  const sandbox = sandboxFlags(options.argv);
   if (packaged) return { program, args: [...sandbox, "--botlingd", "start"], env: launchEnv };
   if (!options.script) throw new Error("botlingd script path is required when unpackaged");
   return { program, args: [options.script, "start"], env: launchEnv };

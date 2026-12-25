@@ -5,8 +5,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  SHOT_WRAPPER, UNQUOTED_SAFE, installShotWrapper, shellQuote, shotCommand, shotWrapperDirs, shotWrapperScript,
-} from "../../src/core/shot-command";
+  SHOT_WRAPPER, UNQUOTED_SAFE, installShotWrapper, shellQuote, shotCommand, shotWrapperDirs, shotWrapperScript,, selfShotCommand } from "../../src/core/shot-command";
 import { setPackagedSelfCommands } from "../../src/main-v3/main";
 import { tempDir } from "../helpers";
 
@@ -134,4 +133,22 @@ describe("the packaged botlingd", () => {
     expect(env.BOTLING_CHECK_COMMAND).toBe("env -u ELECTRON_RUN_AS_NODE '/tmp/app/botling3' --no-sandbox --check-plugin");
     expect(readFileSync(env.BOTLING_SHOT_COMMAND!, "utf8")).toContain(`'/tmp/app/botling3' '--no-sandbox' --component-shot "$@"`);
   });
+
+  // The window and botlingd write one script file; after a window is reopened it writes last (main/main.ts).
+  it.each([[["--no-sandbox"]], [[]]])("the window's write leaves botlingd's script as it was (argv %j)", (flags) => {
+    const root = tempDir("shot-wrapper-both");
+    const dirs = [join(root, "bin")];
+    const argv = ["/tmp/app/botling3", ...flags];
+    const env: Record<string, string | undefined> = {};
+    setPackagedSelfCommands(env, "/tmp/app/botling3", dirs, argv);
+    const written = readFileSync(env.BOTLING_SHOT_COMMAND!, "utf8");
+    expect(selfShotCommand("/tmp/app/botling3", [], dirs, argv)).toBe(env.BOTLING_SHOT_COMMAND);
+    expect(readFileSync(env.BOTLING_SHOT_COMMAND!, "utf8")).toBe(written);
+    expect(written.includes("--no-sandbox")).toBe(flags.length > 0);
+    const main = readFileSync(join(__dirname, "../../src/main/main.ts"), "utf8");
+    expect(main).toContain("selfShotCommand(process.execPath, app.isPackaged ? [] : [root]");
+    expect(main).not.toContain("shotCommand([");
+    expect(main).toContain("${sandboxFlags()");
+  });
 });
+
