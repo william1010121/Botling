@@ -81,12 +81,19 @@ export function longReply(content: HTMLElement, messageId: string, forceOpen = f
   box.className = "long-reply-box";
   box.append(wrap, toggle);
 
+  // Folding changes the layout the height was measured in (a board's scrollbar goes and the words get wider, a bubble's
+  // column widens), so the folded reply may measure short, unfold, and measure tall again, for ever. Once tall it stays
+  // tall until something from outside that loop changes: the window's width, or less text.
+  let tallAt: { width: number; length: number } | null = null;
   const measure = () => {
     if (!wrap.isConnected) return;
     const height = Math.max(wrap.scrollHeight, content.scrollHeight);
     // A reply with no measured height never folds (shouldFoldHeight), so its fold height is not looked up: the style
     // read costs a computed-style pass per row, and a page of rows mounted at once (history paging) pays it per row.
     const tall = height > 0 && shouldFoldHeight(height, resolveFoldPx(wrap));
+    const length = content.textContent?.length ?? 0;
+    if (!tall && tallAt && tallAt.width === window.innerWidth && length >= tallAt.length) return;
+    tallAt = tall ? { width: window.innerWidth, length } : null;
     wrap.classList.toggle("long-reply", tall);
     if (!tall) {
       wrap.classList.remove("collapsed");
