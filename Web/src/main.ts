@@ -203,7 +203,7 @@ class Chat {
   private clearList(): void {
     parkCards(this.list);
     releaseFrames(this.list);
-    this.list.innerHTML = "";
+    this.list.replaceChildren();
     this.drawn.clear();
     this.typing.clear();
     if (this.thinkTimer) { clearInterval(this.thinkTimer); this.thinkTimer = null; }
@@ -832,7 +832,7 @@ function drawPanel(): void {
     return;
   }
   panelDispose?.();
-  root.innerHTML = "";
+  root.replaceChildren();
   const result = extensions.guard(entry.plugin, () => entry.render(root!));
   panelDispose = typeof result === "function" ? result : null;
 }

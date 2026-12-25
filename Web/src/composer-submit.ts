@@ -122,13 +122,13 @@ export class ComposerSubmit {
       this.replyBar.querySelector(".close")!.addEventListener("click", () => post({ type: "cancelReply" }));
     } else {
       this.replyBar.hidden = true;
-      this.replyBar.innerHTML = "";
+      this.replyBar.replaceChildren();
     }
 
     this.drawChips();
     this.hasFiles = state.pendingFiles.length > 0;
     this.filesRow.hidden = !this.hasFiles;
-    this.filesRow.innerHTML = "";
+    this.filesRow.replaceChildren();
     for (const file of state.pendingFiles) {
       const item = document.createElement("div");
       item.className = "pending";
