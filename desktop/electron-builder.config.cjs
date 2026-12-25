@@ -101,5 +101,16 @@ module.exports = {
     writeUpdateInfo: false,
     contents: [{ x: 150, y: 180, type: "file" }, { x: 450, y: 180, type: "link", path: "/Applications" }],
   },
+  // One architecture per build machine (no arch list): node-pty (the terminal plugin) has no Linux prebuild and is
+  // compiled by `npm ci` for the machine it runs on, so arm64 is built on an arm64 runner.
+  linux: {
+    target: [{ target: "AppImage" }, { target: "deb" }],
+    icon: join(assets, "AppIcon.png"),
+    category: "Development",
+    maintainer: "william1010121",
+    synopsis: "Bots that work in your projects",
+    description: "Botling 3: bots that work in your projects.",
+    executableName: "botling3",
+  },
   artifactName: "Botling-3-${version}-${os}-${arch}.${ext}",
 };
