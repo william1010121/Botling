@@ -331,6 +331,7 @@ export class WorkerLives {
     delete r.interruptedBy;
     // Only the wake ends a wait: any other run carries it. The wake's words are read at the run's end if the session
     // turns out to be gone, so the owner then gets what the check said.
+    if (r.wait) r.engineData.outlivedWait = true;
     if (words.startsWith(WAIT_WAKE_LEAD)) { delete r.wait; r.engineData.waitWake = words; }
     this.queued.delete(r.id);
     const hadActiveReport = this.activeReports.get(r.id) === before.run;

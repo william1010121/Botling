@@ -236,7 +236,8 @@ export class BotHead {
    * resume it (interrupted by the restart whose hand-over no head has taken yet, or in the old journal's hand-over). The coordinator's
    * own turn the restart cut off (`restartProviderTurn`, not yet taken up by a head) holds it too: only this thread can continue it
    * (`restartCoordinatorRead`), and a new thread would drop the queued message as "Restart continuation paused". A Claude worker
-   * is its own process and seen from any session: nothing is held. CS-19 shortcut: a report already delivered (waiting for a
+   * is its own process and seen from any session: nothing is held, nor for a worker that waits (app_wait: every later
+   * conversation sees it). CS-19 shortcut: a report already delivered (waiting for a
    * checkpoint decision), an unresolved one and a crash's interruption hold nothing, so a stuck record never pins a session for good.
    */
   sessionHoldsWork(): boolean {
