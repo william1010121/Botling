@@ -14,7 +14,9 @@ export const EDITOR_CHANNEL={up:'botling:editor:up',down:'botling:editor:down',b
 export interface EditorStamp {surfaceId:string;documentGeneration:string}
 export interface EditorPacket {stamp:EditorStamp;message:unknown}
 const object=(v:unknown):v is Record<string,any>=>!!v&&typeof v==='object'&&!Array.isArray(v);
-export function isEditorStamp(v:unknown):v is EditorStamp {return object(v)&&Object.keys(v).length===2&&['surfaceId','documentGeneration'].every(k=>typeof v[k]==='string'&&/^[A-Za-z0-9-]{1,80}$/.test(v[k]));}
+export function isEditorStamp(v:unknown):v is EditorStamp {
+  return object(v)&&Object.keys(v).length===2&&['surfaceId','documentGeneration'].every(k=>typeof v[k]==='string'&&/^[A-Za-z0-9-]{1,80}$/.test(v[k]));
+}
 export function editorPreloadAllowed(mainFrame:boolean,url:string,argv:string[]):boolean {return mainFrame&&url===EDITOR_URL&&argv.includes(EDITOR_ARGUMENT);}
 function bounded(value:unknown,limit:number):boolean {try{const text=JSON.stringify(value);return typeof text==='string'&&new TextEncoder().encode(text).length<=limit;}catch{return false;}}
 /** A pasted or dropped file the page read (`addFileData`): its base64 may be up to the contract's

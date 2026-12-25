@@ -145,12 +145,14 @@ export function callInStillAnswering(name: string, since: string): string {
 
 /** kind: call-in.answer */
 export function guestCardAnswer(host: string): string {
-  return `(App: The user's message below answers the card you posted in ${host}'s chat when you were called in there. You were at work, so it comes here, into your own chat: take it into what you are doing and answer here.)`;
+  return `(App: The user's message below answers the card you posted in ${
+    host}'s chat when you were called in there. You were at work, so it comes here, into your own chat: take it into what you are doing and answer here.)`;
 }
 
 /** kind: call-in.answer */
 export function relayedAnswer(callee: string): string {
-  return `(App: The user's message below answers the card ${callee} posted in this chat on your @ request. ${callee}'s own card shows the same answer, but it was not handed it as a turn: carry on with the user's request yourself, and tell it with @ and its name only if it has to act on the answer.)`;
+  return `(App: The user's message below answers the card ${callee} posted in this chat on your @ request. ${
+    callee}'s own card shows the same answer, but it was not handed it as a turn: carry on with the user's request yourself, and tell it with @ and its name only if it has to act on the answer.)`;
 }
 
 /** kind: call-in.result */
@@ -399,7 +401,8 @@ export const NOTE_ADOPTED_RUN = "(App: this worker's turn completed before the a
 
 /** kind: restart */
 export function restartInterruptedWorkers(taskIds: readonly string[]): string {
-  return `(App: Worker tasks interrupted by the restart: ${JSON.stringify(taskIds)}. Each had a pending approval, tool execution, or unconfirmed delivery. Reconcile the original tasks before deciding how to proceed.)`;
+  return `(App: Worker tasks interrupted by the restart: ${
+    JSON.stringify(taskIds)}. Each had a pending approval, tool execution, or unconfirmed delivery. Reconcile the original tasks before deciding how to proceed.)`;
 }
 
 // ---- worker-note -----------------------------------------------------------

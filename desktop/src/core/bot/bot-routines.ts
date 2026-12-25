@@ -28,7 +28,8 @@ const WAIT_HANDOVER_TRIES = 3;
 const COLD_TASK_SHOWN = 2_000;
 
 /** What `BotRoutines` borrows from the `Bot` it belongs to: exactly these members. */
-export type RoutinesHost = Readonly<Pick<Bot, "readOnly" | "problem" | "shuttingDown" | "notice" | "add" | "deliverTo" | "waitingWorker" | "wakeWorker" | "waitingTask" | "endWorkerWait" | "workerWaitChecked" | "waitingWorkers">> & {
+export type RoutinesHost = Readonly<Pick<Bot, "readOnly" | "problem" | "shuttingDown" | "notice" | "add" | "deliverTo"
+  | "waitingWorker" | "wakeWorker" | "waitingTask" | "endWorkerWait" | "workerWaitChecked" | "waitingWorkers">> & {
   readonly group: { prepareDelivery(...args: Parameters<Bot["group"]["prepareDelivery"]>): () => unknown };
 };
 

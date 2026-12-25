@@ -133,7 +133,8 @@ function cutComponents(whole: Record<string, unknown>, limit: number): void {
  */
 export function fitBody(kind: string, body: Record<string, unknown>, limit = BODY_BYTES_LIMIT): Fitted {
   // Fast path for step-heavy updates: walk newest steps first without serializing or cloning discarded history.
-  if (kind === "subagent.updated" && body.subagent && typeof body.subagent === "object" && Array.isArray((body.subagent as Record<string, unknown>).steps) && ((body.subagent as Record<string, unknown>).steps as unknown[]).length > 0) {
+  if (kind === "subagent.updated" && body.subagent && typeof body.subagent === "object"
+    && Array.isArray((body.subagent as Record<string, unknown>).steps) && ((body.subagent as Record<string, unknown>).steps as unknown[]).length > 0) {
     const subagent = { ...(body.subagent as Record<string, unknown>) };
     const copy: Record<string, unknown> = { ...body, subagent };
     if (cutSteps(copy, subagent, limit)) return { body, full: null, dropped: false };

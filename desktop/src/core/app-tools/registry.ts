@@ -3,7 +3,8 @@
 // routines (app_routines, every engine), monitors and app_archive_search (a grep of the chat archive for the Codex and Antigravity heads; a Claude head Greps it itself).
 // A worker gets one tool of its own, app_notify_owner (`workerAppTools`): a note to the bot that
 // started it while it keeps working. Coordinators and workers alike get the browser tools and html_preview (a worker's form
-// names no html_render); the Note tools (app_note_*) go to every coordinator, their three read tools to workers too. Each engine gets them over its own transport: Claude's in-process MCP server (head.ts
+// names no html_render); the Note tools (app_note_*) go to every coordinator, their three read tools to workers too.
+// Each engine gets them over its own transport: Claude's in-process MCP server (head.ts
 // `appMcp`) and the agy bridge (agy-mcp.ts `AgyMcpBridge.tools`) take MCP tools, Codex takes dynamic tools on
 // `thread/start` (codex.ts `MANAGED_TOOLS`).
 //
@@ -506,7 +507,8 @@ function noteTools(): AppToolDef[] {
   ];
 }
 const NOTE_READ_TOOL_NAMES: readonly AppToolName[] = ["app_note_outline", "app_note_read", "app_note_search"];
-const NOTE_TOOL_NAMES: readonly AppToolName[] = [...NOTE_READ_TOOL_NAMES, "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch"];
+const NOTE_TOOL_NAMES: readonly AppToolName[] = [
+  ...NOTE_READ_TOOL_NAMES, "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch"];
 
 /**
  * The in-app browser tools (phase 2, browser-bot.ts): every engine's coordinators and workers, the same words. They

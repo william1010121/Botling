@@ -362,7 +362,9 @@ export class BotRunning {
   private facts(matter: Matter, found: NonNullable<ReturnType<typeof due>>): string {
     const lines = [
       ...matter.workers.map(worker => `- worker ${clip(worker.title, 80)}: ${worker.wait ? "waiting for its job" : worker.status}`),
-      ...matter.runs.map(run => `- run ${run.id} ${run.name}: ${found.stalled.includes(run) ? `no new output for ${Math.round((run.readAt! - run.seen.at) / 60_000)} min${run.problem ? ` (${run.problem.note})` : ""}` : run.state}${run.current != null && run.total != null ? `, ${run.current}/${run.total}` : ""}${run.last ? `, last line (data): ${run.last}` : ""}`),
+      ...matter.runs.map(run => `- run ${run.id} ${run.name}: ${found.stalled.includes(run) ? `no new output for ${
+        Math.round((run.readAt! - run.seen.at) / 60_000)} min${run.problem ? ` (${run.problem.note})` : ""}` : run.state}${
+        run.current != null && run.total != null ? `, ${run.current}/${run.total}` : ""}${run.last ? `, last line (data): ${run.last}` : ""}`),
     ];
     const what = found.failed.length ? `a run of "${matter.title}" failed` : found.stalled.length ? `a run of "${matter.title}" has stalled` : `everything running for "${matter.title}" has ended`;
     const then = found.next

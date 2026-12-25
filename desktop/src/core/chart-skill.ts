@@ -113,7 +113,8 @@ function readBundledFile(path: string): string {
 export function chartMcpNote(tool: string, key: string, prefix: string): string {
   return appNote([
     `To read chart skill files, use the Botling MCP tool ${tool} with ${key} set to "${prefix}recipe:<ID>" for a recipe or "${prefix}fixture:<ID>" for its HTML or JSON example.`,
-    `Other readable selectors: the recipe catalogue "${prefix}catalogue:index", the chart lessons "${prefix}lessons:chart", and the polished and slides drawing methods "${prefix}method:polished" (references/polished.md) and "${prefix}method:slides" (references/slides.md).`,
+    `Other readable selectors: the recipe catalogue "${prefix}catalogue:index", the chart lessons "${
+      prefix}lessons:chart", and the polished and slides drawing methods "${prefix}method:polished" (references/polished.md) and "${prefix}method:slides" (references/slides.md).`,
     'If the recipe points to a different <ID>-<variant>.json, append ":<variant>" to the fixture selector.',
     'If it links to matrix-geometry.md, append ":geometry" to the recipe selector.',
   ].join(" "));
