@@ -327,6 +327,22 @@ describe("golden transcripts of an unchanged Bot", () => {
     check("plugin reload", r);
   });
 
+  it("shutdown waits for the other head to close: it has not finished while that one is still closing", async () => {
+    const r = rig("claude", { engines: ["claude", "codex"] });
+    const peer = r.b.peers[0]!;
+    const close = peer.shutdown.bind(peer);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    vi.spyOn(peer, "shutdown").mockImplementation(async (options) => { await held; await close(options); });
+    let finished = false;
+    const closing = r.b.shutdown({ tidy: false }).then(() => { finished = true; });
+    await flush();
+    expect(finished).toBe(false);
+    release();
+    await closing;
+    expect(finished).toBe(true);
+  });
+
   it("shutdown with a queue: the waiting messages and the set-aside turn are dropped before the head is stopped", async () => {
     const r = rig("agy");
     r.b.send("first"); await r.sent(0, 1);
