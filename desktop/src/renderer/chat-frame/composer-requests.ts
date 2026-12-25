@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { guard } from '../../contract/guard';
+import { guard, stringUpTo } from '../../contract/guard';
 import { ignore } from '../../core/error-text';
 import { DeliveryUncertain, type DeliveryResult } from '../../../../Web/src/composer-host';
 export const ACCEPTANCE_TIMEOUT_MS = 30_000;
 const JOURNAL_KEY = 'botling.composerDeliveries.v1';
-const isStoredSend = guard(z.looseObject({ requestID: z.string().max(80), botID: z.string().max(160), type: z.literal('send') }));
+const isStoredSend = guard(z.looseObject({ requestID: stringUpTo(80), botID: stringUpTo(160), type: z.literal('send') }));
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
 export interface Delivery { requestID: string; botID: string; type: string; uncertain: boolean }
 interface Pending {

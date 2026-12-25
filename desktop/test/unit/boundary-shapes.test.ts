@@ -72,6 +72,23 @@ describe("the editor wire", () => {
       for (const bad of ["", text(limit + 1), 1, undefined]) expect(ok({ ...message, [field]: bad }), field).toBe(false);
     }
   });
+
+  // The limits are of `.length` (UTF-16 units): an emoji is two, so half as many of them as the limit fit.
+  it.each(messages)("%s counts an emoji as two characters", (botling, fields, limits) => {
+    const message = { botling, ...fields };
+    for (const [field, limit] of Object.entries(limits)) {
+      expect(ok({ ...message, [field]: "😀".repeat(limit / 2) }), field).toBe(true);
+      expect(ok({ ...message, [field]: "😀".repeat(limit / 2 + 1) }), field).toBe(false);
+    }
+    if ("ticket" in limits) expect(ok({ ...message, ticket: "😀".repeat(9) })).toBe(false);
+  });
+});
+
+it("counts an emoji as two characters in a journalled send's ids", () => {
+  const send = { requestID: "😀".repeat(40), botID: "😀".repeat(80), type: "send" };
+  const stored = [send, { ...send, requestID: "😀".repeat(41) }, { ...send, botID: "😀".repeat(81) }];
+  const storage = { getItem: () => JSON.stringify(stored), setItem: vi.fn(), removeItem: vi.fn() };
+  expect(new ComposerRequests(() => true, () => {}, storage).unknown()).toEqual([{ ...send, uncertain: true }]);
 });
 
 it("restores only well-shaped sends from the composer journal", () => {
