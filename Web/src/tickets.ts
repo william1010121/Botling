@@ -361,6 +361,8 @@ export class TicketPanel {
     const tickets = state.ticketMode === true && !state.subagent;
     const probing = this.probing;
     if (!probing && !state.subagent) { this.live.delete(state.botID); this.waits = null; this.waitList.clear(); }
+    // Nothing left: the pane forgets that it opened by itself. Not at a turn's short gap, nor on an answer older than the count.
+    if (!state.subagent && !state.working && !state.waits?.rows && this.waits?.length === 0) this.live.delete(state.botID);
     // The answer says what is at work and what really waits; the chat's count only says when to ask.
     const atWork = probing && this.waits?.length ? { rows: this.waits.length, real: this.waits.filter(row => row.real).length } : undefined;
     const shown = tickets || !!atWork;
