@@ -10,8 +10,7 @@ import type { Core } from "../core/server";
 import { CORE_EXIT_DATA_DIR_IN_USE, DataDirLock, LOCK_CHECK_MS } from "../core/store/data-dir-lock";
 import { backupCheckMs, DailyBackups, removeFutureDailyBackups } from "./backup-schedule";
 import { BOTLINGD_VERSION, DataDirInUseError, type BotlingdOptions } from "./botlingd-config";
-import { AfterListen } from "./botlingd-after-listen";
-import { builtInRowsCurrent, makeDaemonLifetime, openIdentity, recoverContent, startContent, startCore, startRuntime, startSessions, type DaemonLifetime } from "./botlingd-start";
+import { makeDaemonLifetime, openIdentity, recoverContent, startContent, startCore, startRuntime, startSessions, type DaemonLifetime } from "./botlingd-start";
 import { makeLater, type StartContext, type StoreStage } from "./botlingd-start-context";
 import { DbBotStores } from "./botstore";
 import { ContentService } from "./content";
@@ -156,6 +155,7 @@ export class Botlingd {
       attached.attachWorkers(workers);
     }
     // Each phase takes the stages before it and returns one named stage; the next object is built from them (no cast).
+    const { AfterListen } = yield* fromPromise(() => import("./botlingd-after-listen"));
     const afterListen = new AfterListen(options.deferAfterListen);
     const base: StoreStage<Botlingd> = { options, env, paths, log, later, lock, store, satellite, afterListen };
     const identity = yield* clock.measure("start", "identity", fromPromise(() => openIdentity(base)));
@@ -166,7 +166,8 @@ export class Botlingd {
     yield* clock.measure("start", "content recovery", recoverContent(withRuntime));
     const rest = clock.measure("start", "plugin rows and exports", startContent(withRuntime, lifetime));
     // Built-ins held back by missing or old rows: sync before any front end can ask them (a phone's pin, say).
-    const early = afterListen.holds && !builtInRowsCurrent(withRuntime);
+    const early = afterListen.holds
+      && !(yield* fromPromise(() => import("./built-in-rows"))).builtInRowsCurrent(withRuntime);
     if (early) yield* rest;
     const sessions = yield* clock.measure("start", "sessions", Effect.sync(() => startSessions(withRuntime)));
     const s: Ctx = { ...withRuntime, ...sessions };
