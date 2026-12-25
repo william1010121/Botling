@@ -12,10 +12,12 @@ folder unchanged).
 
 - **Large pasted pictures and files attach at full quality.** They used to fail with a Retry button.
 - **You can write while a long command runs.** A message reaches a Claude bot or worker, or an Antigravity worker, without waiting for the command to finish.
+- **A message sent to an Antigravity worker whose process just died is kept** for its next run.
 - **An open choices card no longer narrows the reply around it.**
 - **Long replies no longer keep opening and folding.**
 - **Research tickets.** A new tab for research questions, with live cards, an evolution chart and a report that opens in a floating window.
 - **Formulas on the phone page** are now typeset.
+- **The phone page no longer freezes on a formula that defines its own macros.** Such a formula, or one over 5,000 characters, shows as its source.
 - **4.x has its own update channel.** A 4.x release is a `v4.x.y-v4` tag and its update feed is `v4-mac.yml`. Installed 3.x apps stay on the `v3` channel and will not update themselves to 4.x; the first 4.x install is manual, and a 4.x app then follows `v4`.
 - **The app is still called "Botling 3".** The product name, app id and data folder are unchanged, so if you use 3.x, your bots and settings carry over. The macOS download is `Botling-3-4.0.0-mac-arm64.dmg`.
 - **If you use 2.x:** 4.0.0 starts empty. It does not import your 2.x bots or chats. The 2.x data folder is left untouched. On Linux, the 4.0.0 `.deb` replaces an installed 2.x `.deb`; to read your old data after that, you need to install the 2.6.0 `.deb` again.
