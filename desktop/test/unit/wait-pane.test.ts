@@ -22,7 +22,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 const state = (waits: { rows: number; real: number } | undefined, more: object = {}) =>
-  ({ botID: "B", messages: [], ...(waits ? { waits } : {}), ...more }) as ChatState;
+  ({ botID: "B", messages: [], ...(waits ? { waits } : {}), ...more }) as Partial<ChatState> as ChatState;
 const update = (panel: TicketPanel, next: ChatState) => panel.update(next, document.createElement("div"));
 const pane = () => document.querySelector<HTMLElement>(".ticket-panel")!;
 const folded = () => pane().classList.contains("folded");
