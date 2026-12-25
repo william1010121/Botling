@@ -204,20 +204,37 @@ describe("remote page formulas: typesetting", () => {
   it("keeps the source of a formula too long or too deep to lay out", async () => {
     await loaded();
     const nest = (open: string, n: number) => `$${open.repeat(n)}x${"}".repeat(n)}$`;
-    for (const source of [nest("\\sqrt{", 140), nest("\\frac{1}{", 150), `$${"a+".repeat(5_000)}a$`]) {
+    // Either side of the length limit, as text: a few elements, so the case costs the test's DOM next to nothing.
+    const long = (length: number) => `$\\text{${"a".repeat(length - "\\text{}".length)}}$`;
+    for (const source of [nest("\\sqrt{", 140), nest("\\frac{1}{", 150), long(5_001)]) {
       const math = reply(source).querySelector(".math")!;
       expect(math.getAttribute("data-bad"), source.slice(0, 12)).toBe("");
       expect(math.textContent).toBe(source);
     }
-    for (const source of [nest("\\sqrt{", 40), nest("\\frac{1}{", 40), `$${"a+".repeat(4_999)}a$`]) {
+    for (const source of [nest("\\sqrt{", 40), nest("\\frac{1}{", 40), long(5_000)]) {
       expect(reply(source).querySelector(".math[data-done]"), source.slice(0, 12)).not.toBeNull();
     }
   });
 
-  it("stops a macro that expands too often and caps what TeX sizes itself", async () => {
+  it("refuses a formula's own definitions, whose expansion no limit bounds", async () => {
     await loaded();
-    const many = reply(`$\\def\\a{x}${"\\a".repeat(1_001)}$`);
-    expect(many.querySelector(".math[data-bad]")).not.toBeNull();
+    for (const tex of ["\\def\\a#1{#1#1}\\a{x}", "\\gdef\\a{x}", "\\edef\\a{x}", "\\xdef\\a{x}", "\\global\\def\\a{x}", "\\let\\a=x", "\\futurelet\\a\\b c",
+      "\\newcommand\\a{x}", "\\renewcommand\\frac{x}", "\\providecommand{\\a}{x}", "x\\\\\\def\\a{x}",
+      // With `\` as \verb's delimiter, the first backslash of what looks like a row break closes it: a real \def follows.
+      "\\verb\\x\\\\def\\a{y}\\a", "\\verb\\x\\\\gdef\\a{y}\\a",
+      // The price of reading no TeX here: a row break with the word right after it is refused too.
+      "\\begin{matrix}a\\\\let\\\\def\\end{matrix}"]) {
+      expect(reply(`$${tex}$`).querySelector(".math[data-bad]"), tex).not.toBeNull();
+    }
+    // Commands that only start alike, and ordinary row breaks, define nothing.
+    for (const tex of ["\\leftarrow \\left(x\\right)", "\\begin{matrix}a\\\\b\\\\ let\\end{matrix}"]) {
+      expect(reply(`$${tex}$`).querySelector(".math[data-done]"), tex).not.toBeNull();
+    }
+  });
+
+  it("stops macros that expand too often and caps what TeX sizes itself", async () => {
+    await loaded();
+    expect(reply(`$${"\\iff".repeat(600)}$`).querySelector(".math[data-bad]")).not.toBeNull();
     const huge = reply("$\\rule{9999em}{1em}$").querySelector(".katex-html")!.innerHTML;
     expect(huge).toContain("50em");
     expect(huge).not.toContain("9999em");

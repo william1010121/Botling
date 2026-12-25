@@ -798,7 +798,8 @@ from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy
 - The page draws each as its source in a span (`web-remote/src/math.ts`) and typesets it in place once `katex.js`,
   `katex.css` and the woff2 fonts have come: asked for only when the first formula appears, from the page's own origin
   (CSP: `font-src 'self'` is the one addition). A formula KaTeX cannot read, or one with no KaTeX, stays as its source;
-  so does one over 10,000 characters or nested too deep to lay out safely (`katex-view.ts`).
+  so does one over 5,000 characters, one that defines macros (`\def`, `\newcommand`, `\let` …: what they expand to has
+  no bound) or one nested too deep to lay out safely (`katex-view.ts`).
 - KaTeX writes its sizes through the DOM, which `style-src 'self'` allows. It also writes a `style` attribute on a few
   drawings (`\vec`, `\oiint`, `\pmb`'s MathML): the browser refuses it and reports a violation; `katex-view.ts` sets
   the drawing's width again.
