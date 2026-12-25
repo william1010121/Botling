@@ -112,7 +112,7 @@ export class BotWaits {
     // What really waits comes first.
     found.sort((a, b) => Number(b.row.real) - Number(a.row.real));
     const shown = found.slice(0, ROW_LIMIT);
-    if (peek) return shown.map(({ row }) => row);
+    if (peek) return shown.map(({ row }) => ({ ...row, unread: true as const }));
     await Promise.all(shown.map(async ({ row, file }) => { if (file) await this.output(row, file); }));
     const kept = new Set(shown.map(({ row, file }) => `${row.id}\n${file}`));
     for (const key of this.seen.keys()) if (!kept.has(key)) this.seen.delete(key);

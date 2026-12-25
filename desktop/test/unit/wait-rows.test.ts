@@ -158,6 +158,7 @@ it("reads no output when only the rows are asked for", async () => {
   const [row] = await new BotWaits(host([waiting("a")], { files: { a: output } }), () => NOW).rows(true);
   expect(row).not.toHaveProperty("line");
   expect(row).not.toHaveProperty("output");
+  expect(row).toMatchObject({ unread: true });
 });
 
 it("takes only the end of a file: words before the last 8 KiB are not read", async () => {

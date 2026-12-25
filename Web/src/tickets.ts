@@ -229,7 +229,14 @@ export class TicketPanel {
   /** The answer to `waitRows`; a read that failed keeps the last one. */
   setWaits(botID: string, rows: readonly WaitRow[] | null): void {
     if (botID !== this.state?.botID || rows === null) return;
-    this.waits = rows;
+    // A peek that comes late says nothing of output: the open pane keeps what a full read already gave.
+    this.waits = !this.open ? rows : rows.map(row => {
+      const read = row.unread ? this.waits?.find(old => old.id === row.id && !old.unread) : undefined;
+      if (!read) return row;
+      const { unread: _, ...now } = row;
+      const { line, output, changedAt, stalled } = read;
+      return { ...now, ...(line ? { line } : {}), ...(output ? { output } : {}), ...(changedAt !== undefined ? { changedAt } : {}), ...(stalled ? { stalled } : {}) };
+    });
     this.draw();
   }
 

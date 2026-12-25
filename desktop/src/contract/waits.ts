@@ -3,7 +3,7 @@
 
 /** One row. `real`: it waits for something (a command, a Monitor, a check, a retry); a worker just at work is not. */
 export interface WaitRow {
-  /** The worker's id, or `task:<message id>:<task id>` for one of the bot's own background commands. */
+  /** The worker's id, or `task:<task.id>` for one of the bot's own background commands. */
   id: string;
   kind: "worker" | "command";
   name: string;
@@ -16,6 +16,8 @@ export interface WaitRow {
   line?: string;
   /** The engine reported an output file and it could be read. */
   output?: true;
+  /** From a `peek`: the output was not looked at, so nothing is known of it. */
+  unread?: true;
   /** Since when the output has not changed (ms); absent when that is not known. */
   changedAt?: number;
   stalled?: true;

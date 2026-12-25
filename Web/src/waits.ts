@@ -93,7 +93,7 @@ export class WaitList {
       const line = el("div", "wait-line", row.line);
       line.title = row.line;
       parts.push(line);
-    } else if (row.on.type === "command" || row.on.type === "monitor") {
+    } else if (!row.unread && (row.on.type === "command" || row.on.type === "monitor")) {
       parts.push(el("div", "wait-none", t(row.output ? "waits.noOutputYet" : "waits.noOutput")));
     }
     const words = since(row, Date.now());

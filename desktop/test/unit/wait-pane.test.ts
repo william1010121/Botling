@@ -130,6 +130,18 @@ it("shows no pane before an answer, and keeps the last rows when a read fails", 
   expect(document.querySelector(".wait-row")!.textContent).toContain("epoch 3/10");
 });
 
+it("claims nothing about output from a peek, and a late peek does not take a full read away", () => {
+  const panel = new TicketPanel(box);
+  const peeked = row({ unread: true, output: undefined, line: undefined, changedAt: undefined });
+  answer(panel, [peeked]);
+  expect(folded()).toBe(false);
+  expect(document.querySelector(".wait-line, .wait-none, .wait-since")).toBeNull();
+  panel.setWaits("B", [row({ stalled: true })]);
+  panel.setWaits("B", [peeked]);
+  expect(document.querySelector(".wait-line")!.textContent).toBe("epoch 3/10");
+  expect(document.querySelector(".wait-since")!.textContent).toContain("Possibly stuck");
+});
+
 it("is not on the read-only excerpt", () => {
   const chat = { ...state({ rows: 1, real: 1 }), messages: [] } as ChatState;
   expect(excerptState(chat, [], () => null).waits).toBeUndefined();

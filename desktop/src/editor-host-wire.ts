@@ -95,7 +95,7 @@ const messageGuards: Record<Direction, Record<string, MessageGuard>> = {
    &&Object.values(card).every(field=>typeof field==='string'&&field.length<=200)),
   // The right pane's rows (ChatFrame.tsx, Web/src/waits.ts): words and times about this chat's own workers and commands.
   waitRows: value => keys(value,['botling','botID','rows'])&&botId(value.botID)&&(value.rows===null
-   ||Array.isArray(value.rows)&&value.rows.length<=60&&value.rows.every(row=>object(row)&&keys(row,['id','kind','name','real','on','startedAt','line','output','changedAt','stalled','lastCheck','broken'])
+   ||Array.isArray(value.rows)&&value.rows.length<=60&&value.rows.every(row=>object(row)&&keys(row,['id','kind','name','real','on','startedAt','line','output','unread','changedAt','stalled','lastCheck','broken'])
    &&typeof row.id==='string'&&typeof row.name==='string'&&object(row.on))),
   // The floating small report's "bring into chat" (renderer/TicketReport.tsx): a ticket id and the quote naming it.
   ticketAsk: value => keys(value,['botling','botID','ticket','words'])&&botId(value.botID)
