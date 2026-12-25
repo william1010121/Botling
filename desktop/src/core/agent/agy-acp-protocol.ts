@@ -17,6 +17,7 @@ import { agy15PermissionAction, agyWorkerEnabledTools, extractBotlingToolName, c
 import { isBotTool } from "../bot-tools";
 import { ACP_TOOLS, AGY_CONVERSATION_GONE, AGY_SIGN_IN_FAILURE, agyUnsupportedFailure, json, obj, str, type Obj } from "./agy-acp-wire";
 import { JsonRpcPeer, JsonRpcTimeoutError } from "./jsonrpc-peer";
+import { ignore } from "../error-text";
 
 const ACP_CLOSED = "ACP connection closed.";
 
@@ -156,7 +157,7 @@ export class AgyAcpProtocol {
     const server = checkAcpServer(init);
     if ("found" in server) {
       let language: string | undefined;
-      try { language = this.config.language?.(); } catch { /* English */ }
+      try { language = this.config.language?.(); } catch (error) { ignore("agy-acp: no saved language, the message is in English", error); }
       throw new Error(agyUnsupportedFailure(server.found, language));
     }
     const { version } = server;
