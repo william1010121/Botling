@@ -2,6 +2,9 @@ import { HtmlPreviewOutput } from "../app-tools/html-preview";
 import { capabilitiesOf } from "./capabilities";
 import { ClaudeRequestTracker } from "../token-speed";
 import { BACKGROUND_CAP_HOOK, backgroundCapDecision } from "./background-cap";
+import { HELD_WAKE_REASON } from "./late-background";
+
+const BACKGROUND_WAKE_HOOK = "botling-background-wake";
 import { BOT_FILES_GREP_HOOK, BOT_FILES_GREP_MATCHER, botFilesGrepDecision } from "./bot-files-grep";
 import { claudeAutoRiskSettings } from "./auto-risk-policy";
 import { siteToolsGuardDecision } from "../site-tools-guard";
@@ -242,6 +245,8 @@ export interface HeadHandlers {
   onExit(exit: HeadExit): void;
   /** An app tool call (`HeadConfig.appMcp`): its result (JSON-able), or a thrown error the model reads. */
   onAppTool?(name: string, args: Record<string, unknown>): Promise<unknown>;
+  /** A prompt claude is about to run (`UserPromptSubmit`; its own background notices are prompts too). true: not this one. */
+  onBackgroundWake?(prompt: unknown): boolean;
 }
 
 export class ClaudeHead implements HeadAdapter {
@@ -334,8 +339,9 @@ export class ClaudeHead implements HeadAdapter {
       const hooks = [...(guard ? [{ matcher: "^(Agent|Task)$", hookCallbackIds: [AGENT_GUARD_HOOK] }] : []),
         ...(siteTools ? [{ matcher: "^(Edit|Write|MultiEdit|NotebookEdit|Bash)$", hookCallbackIds: [SITE_TOOLS_GUARD_HOOK] }] : []),
         ...(bgCap ? [{ matcher: "^(Bash|Monitor)$", hookCallbackIds: [BACKGROUND_CAP_HOOK] }, { matcher: BOT_FILES_GREP_MATCHER, hookCallbackIds: [BOT_FILES_GREP_HOOK] }] : [])];
+      const wake = !this.config.harmless && this.handlers.onBackgroundWake ? { UserPromptSubmit: [{ hookCallbackIds: [BACKGROUND_WAKE_HOOK] }] } : {};
       this.write({ type: "control_request", request_id: this.monitorInit, request: { subtype: "initialize",
-        ...(hooks.length ? { hooks: { PreToolUse: hooks } } : {}), ...(app ? { sdkMcpServers: [app.server] } : {}) } });
+        ...(hooks.length ? { hooks: { PreToolUse: hooks, ...wake } } : {}), ...(app ? { sdkMcpServers: [app.server] } : {}) } });
     }
     // Ahead of any input: what waits for the policy above is written only once claude answers it.
     if (rules.length) this.allow(rules);
@@ -379,6 +385,13 @@ export class ClaudeHead implements HeadAdapter {
       this.controls.delete(message.response.request_id);
       clearTimeout(control.timer);
       control.resolve(message.response.subtype === "success");
+      return;
+    }
+    if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === BACKGROUND_WAKE_HOOK) {
+      // A failure here lets claude run the prompt: nothing is ever dropped for it.
+      let held = false;
+      try { held = this.handlers.onBackgroundWake?.(message.request.input?.prompt) === true; } catch { held = false; }
+      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: held ? { decision: "block", reason: HELD_WAKE_REASON } : {} } });
       return;
     }
     if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === AGENT_GUARD_HOOK) {

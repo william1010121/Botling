@@ -1,0 +1,295 @@
+// A worker's own background command that ends after its cache window: the worker is not woken on a cold cache, the
+// result goes to its owner once, and the command is never stopped for it. Fake heads and fake timers.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { BACKGROUND_WAIT_CAP_MS } from "../../src/core/agent/background-cap";
+import { ClaudeHead, type HeadConfig } from "../../src/core/agent/head";
+import { endNotices, HELD_WAKE_REASON, LATE_RETRY_MS, outputTail } from "../../src/core/agent/late-background";
+import { WORKER_COLD_SENTENCE } from "../../src/core/prompt-arch/notes";
+import { settleAtLoad, WorkerCore } from "../../src/core/worker-core";
+import { WorkerLedger } from "../../src/core/worker-core/ledger";
+import { claudeHarness, type FakeHead } from "../claude-workers-fake";
+import { claudeProc } from "../helpers/private-access";
+import { until } from "../helpers";
+
+const WINDOW = 600_000;
+type Handoff = { task_id: string };
+const made: ReturnType<typeof claudeHarness>["workers"][] = [];
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(async () => { vi.useRealTimers(); for (const w of made.splice(0)) await w.close(); });
+const wait = (ms = 20) => vi.advanceTimersByTimeAsync(ms);
+
+async function open(options: Parameters<typeof claudeHarness>[1] = {}, dir?: string) {
+  const h = claudeHarness(dir, { keepAliveFor: () => WINDOW, ...options });
+  made.push(h.workers);
+  const { task_id } = await h.workers.tool("app_handoff", { name: "Batch", instructions: "Run the batch" }) as Handoff;
+  return { h, task_id, head: h.heads[0]! };
+}
+const start = (h: ReturnType<typeof claudeHarness>, head: FakeHead, id: string, title: string) =>
+  h.say(head, { kind: "backgroundStarted", id, description: title, monitor: false });
+const notice = (id: string, summary: string, file?: string) =>
+  `<task-notification>\n<task-id>t-${id}</task-id>\n<tool-use-id>${id}</tool-use-id>\n${file ? `<output-file>${file}</output-file>\n` : ""}<status>completed</status>\n<summary>${summary}</summary>\n</task-notification>`;
+/** A command ends as claude says it: the task notification, then its prompt through the hook; a blocked one gives an empty result. */
+function end(h: ReturnType<typeof claudeHarness>, head: FakeHead, id: string, summary = `${id} completed (exit code 0)`, file?: string): boolean {
+  h.say(head, { kind: "subagentEnded", id, status: "completed", summary });
+  const held = head.handlers.onBackgroundWake!(notice(id, summary, file));
+  if (held) h.say(head, { kind: "result", ok: true, text: `UserPromptSubmit operation blocked by hook:\n${HELD_WAKE_REASON}`, error: "", subtype: "success" });
+  return held;
+}
+const outputFile = (text: string) => { const file = join(mkdtempSync(join(tmpdir(), "late-")), "out"); writeFileSync(file, text); return file; };
+
+describe("while the report is still held for the command", () => {
+  it("ends past the window: the worker is not woken, the report carries the result and its last words once, and nothing is stopped", async () => {
+    const { h, task_id, head } = await open();
+    start(h, head, "bg1", "mutation batch");
+    h.result(head, "Started the batch; I will report.");
+    await wait(WINDOW + 1);
+    expect(end(h, head, "bg1", "mutation batch failed with exit code 3", outputFile("2 survivors\n"))).toBe(true);
+    await wait();
+    expect(h.reports).toHaveLength(1);
+    const text = h.reports[0]!.text;
+    for (const part of [task_id, WORKER_COLD_SENTENCE, "mutation batch failed with exit code 3", "Output file: ", "2 survivors", "Started the batch; I will report.", "Run the batch"]) expect(text).toContain(part);
+    expect(text).not.toContain(HELD_WAKE_REASON);
+    expect(text).not.toContain("To continue this worker");
+    expect(head.sent).toHaveLength(1);
+    expect(head.terminated).toBe(false);
+    await wait(60 * 60_000);
+    expect(h.reports).toHaveLength(1);
+  });
+
+  it("ends at the window exactly: the same worker resumes; a millisecond later it does not", async () => {
+    for (const [after, held] of [[WINDOW, false], [WINDOW + 1, true]] as const) {
+      const { h, head } = await open();
+      start(h, head, "bg1", "batch");
+      h.result(head, "Started.");
+      await wait(after);
+      expect(end(h, head, "bg1")).toBe(held);
+      await wait();
+      expect(h.reports).toHaveLength(held ? 1 : 0);
+    }
+  });
+
+  it("several commands give one report, when the last has ended; the others run on", async () => {
+    const { h, head } = await open();
+    start(h, head, "a", "first"); start(h, head, "b", "second");
+    h.result(head, "Both running.");
+    await wait(WINDOW + 1);
+    expect(end(h, head, "a", "first completed (exit code 0)")).toBe(true);
+    await wait(60_000);
+    expect(h.reports).toEqual([]);
+    expect(head.terminated || head.finished).toBe(false);
+    expect(end(h, head, "b", "second failed with exit code 1")).toBe(true);
+    await wait();
+    expect(h.reports).toHaveLength(1);
+    expect(h.reports[0]!.text).toContain("first completed (exit code 0)");
+    expect(h.reports[0]!.text).toContain("second failed with exit code 1");
+  });
+
+  it("words already queued for the worker wake it anyway: the notice passes", async () => {
+    const { h, task_id, head } = await open();
+    start(h, head, "bg1", "batch");
+    h.result(head, "Started.");
+    await wait(WINDOW + 1);
+    await h.workers.sendToWorker(task_id, "also check the log");
+    expect(end(h, head, "bg1")).toBe(false);
+  });
+
+  it("words sent after one command ended past the window take its result with them", async () => {
+    const { h, task_id, head } = await open();
+    start(h, head, "a", "first"); start(h, head, "b", "second");
+    h.result(head, "Both running.");
+    await wait(WINDOW + 1);
+    expect(end(h, head, "a", "first completed (exit code 0)")).toBe(true);
+    await h.workers.sendToWorker(task_id, "how is it going");
+    const sent = head.sent.at(-1)!.text;
+    expect(sent).toContain("first completed (exit code 0)");
+    expect(sent).toContain("how is it going");
+  });
+
+  it("the process dying says what never finished and which words it never read", async () => {
+    const { h, task_id, head } = await open();
+    start(h, head, "bg1", "mutation batch");
+    h.result(head, "Started.");
+    await h.workers.sendToWorker(task_id, "stop after the first file");
+    head.exit(9);
+    await wait();
+    expect(h.reports).toHaveLength(1);
+    expect(h.reports[0]!.text).toContain("mutation batch");
+    expect(h.reports[0]!.text).toContain("never finished");
+    expect(h.reports[0]!.text).toContain("stop after the first file");
+    expect(h.reports[0]!.text).toContain("Started.");
+  });
+
+  it("the user stopping it hands on an end already held, once", async () => {
+    const { h, task_id, head } = await open();
+    start(h, head, "a", "first"); start(h, head, "b", "second");
+    h.result(head, "Both running.");
+    await wait(WINDOW + 1);
+    end(h, head, "a", "first completed (exit code 0)");
+    await h.workers.stopWorker(task_id);
+    await wait(LATE_RETRY_MS * 3);
+    expect(h.reports.filter((r) => r.text.includes("first completed (exit code 0)"))).toHaveLength(1);
+  });
+});
+
+describe("after the report went out (the hold's cap)", () => {
+  async function released(options: Parameters<typeof claudeHarness>[1] = {}) {
+    const x = await open(options);
+    start(x.h, x.head, "bg1", "long soak");
+    claudeProc(x.h.workers, x.task_id).background.get("bg1")!.since = Date.now() - (BACKGROUND_WAIT_CAP_MS + 120_000);
+    x.h.result(x.head, "The soak is running.");
+    await wait();
+    return x;
+  }
+
+  it("says the command still runs, keeps its process, and past the window hands the end to the owner once", async () => {
+    const { h, head } = await released();
+    expect(h.reports[0]!.text).toContain("Still running in the background");
+    await wait(WINDOW + 1);
+    expect(head.finished || head.terminated).toBe(false);
+    expect(end(h, head, "bg1", "long soak completed (exit code 0)")).toBe(true);
+    await wait();
+    expect(h.reports).toHaveLength(2);
+    expect(h.reports[1]!.text).toContain(WORKER_COLD_SENTENCE);
+    expect(h.reports[1]!.text).toContain("long soak completed (exit code 0)");
+    expect(h.reports[1]!.text).toContain("The soak is running.");
+    await wait(WINDOW * 3);
+    expect(h.reports).toHaveLength(2);
+    expect(head.sent).toHaveLength(1);
+  });
+
+  it("inside the window the same worker takes it in a next run", async () => {
+    const { h, head } = await released();
+    await wait(60_000);
+    expect(end(h, head, "bg1", "long soak completed (exit code 0)")).toBe(true);
+    await wait();
+    expect(h.reports).toHaveLength(1);
+    expect(head.sent).toHaveLength(2);
+    expect(head.sent[1]!.text).toContain("long soak completed (exit code 0)");
+    h.result(head, "Collected.");
+    await wait();
+    expect(h.reports.map((r) => r.run)).toEqual([1, 2]);
+  });
+
+  it("a report the owner has not taken yet gets the end added: one report, not two", async () => {
+    const x = await open();
+    x.h.refuseReports();
+    start(x.h, x.head, "bg1", "long soak");
+    claudeProc(x.h.workers, x.task_id).background.get("bg1")!.since = Date.now() - (BACKGROUND_WAIT_CAP_MS + 120_000);
+    x.h.result(x.head, "The soak is running.");
+    await wait(WINDOW + 1);
+    end(x.h, x.head, "bg1", "long soak completed (exit code 0)");
+    await wait();
+    x.h.acceptReports();
+    x.h.workers.redeliver();
+    expect(x.h.reports).toHaveLength(1);
+    expect(x.h.reports[0]!.text).toContain("long soak completed (exit code 0)");
+    expect(x.h.reports[0]!.text).toContain("The soak is running.");
+  });
+
+  it("the process dying is said once", async () => {
+    const { h, head } = await released();
+    head.exit(9);
+    await wait(LATE_RETRY_MS * 3);
+    expect(h.reports).toHaveLength(2);
+    expect(h.reports[1]!.text).toContain("never finished");
+  });
+});
+
+describe("the app going away", () => {
+  for (const released of [true, false]) {
+    it(`keeps what it watched (${released ? "report already out" : "report held"}) and says it at the next start`, async () => {
+      // The app's own ledger (the old journal keeps no engine data).
+      const at = mkdtempSync(join(tmpdir(), "late-ledger-"));
+      const core: Parameters<typeof claudeHarness>[1] = { core: (options, legacy) => new WorkerCore({ ...options, store: new WorkerLedger(join(at, "workers.json"), legacy) }) };
+      const first = await open(core);
+      start(first.h, first.head, "bg1", "long soak");
+      if (released) claudeProc(first.h.workers, first.task_id).background.get("bg1")!.since = Date.now() - (BACKGROUND_WAIT_CAP_MS + 120_000);
+      first.h.result(first.head, "Running.");
+      await wait();
+      await first.h.workers.close();
+      const h = claudeHarness(first.h.dir, { keepAliveFor: () => WINDOW, ...core });
+      made.push(h.workers);
+      const record = h.workers.core.get(first.task_id)!;
+      expect(record.report.text).toContain("long soak");
+      expect(record.report.text).toContain("never finished");
+      expect(record.engineData.watched).toBeUndefined();
+      h.workers.redeliver();
+      expect(h.reports).toHaveLength(released ? 1 : 0);
+    });
+  }
+
+  it("an end held for the report is owed to the owner after a crash", () => {
+    const record: any = { status: "running", engineData: { watched: { running: ["b"], ended: ["- a completed"] } }, report: { state: "none", text: null }, run: 1 };
+    expect(settleAtLoad(record, "crash", 1)).toBe(true);
+    expect(record.report.text).toContain("- a completed");
+    expect(record.report.text).toContain('"b" never finished');
+    const done: any = { status: "done", engineData: { watched: { running: [], ended: ["- a completed"] } }, report: { state: "acknowledged", text: "words", status: "done" }, run: 1 };
+    expect(settleAtLoad(done, "restart", 1)).toBe(true);
+    expect(done.report).toMatchObject({ state: "pending", attempts: 0 });
+    expect(done.report.text).toContain("- a completed");
+    expect(done.report.text).toContain("words");
+  });
+});
+
+it("with no window set for the model, a command's end is left to claude as before", async () => {
+  const { h, task_id, head } = await open({ keepAliveFor: () => null });
+  start(h, head, "bg1", "batch");
+  h.result(head, "Started.");
+  await wait(2 * 3600_000 / 4);
+  expect(head.handlers.onBackgroundWake!(notice("bg1", "done"))).toBe(false);
+  expect(h.workers.core.get(task_id)!.engineData.watched).toBeUndefined();
+});
+
+it("only claude's own notice of a tracked command is ever held", async () => {
+  const { h, head } = await open();
+  start(h, head, "bg1", "batch");
+  h.result(head, "Started.");
+  await wait(WINDOW + 1);
+  expect(head.handlers.onBackgroundWake!("please read <task-notification>")).toBe(false);
+  expect(head.handlers.onBackgroundWake!(notice("someone-else", "done"))).toBe(false);
+});
+
+describe("the notice and its output", () => {
+  it("reads every notice of a prompt, and nothing else as one", () => {
+    expect(endNotices(`${notice("a", "A completed", "/tmp/a")}\n${notice("b", "B\nfailed")}`)).toEqual([
+      { id: "a", summary: "A completed", outputFile: "/tmp/a" }, { id: "b", summary: "B failed", outputFile: null }]);
+    expect(endNotices("hello")).toBeNull();
+    expect(endNotices(undefined)).toBeNull();
+    expect(endNotices("<task-notification>\n<status>completed</status>\n</task-notification>")).toBeNull();
+  });
+  it("shows the bounded end of a regular file, and nothing of a link or a folder", () => {
+    const file = outputFile(`${"x".repeat(20_000)}THE END\n`);
+    const tail = outputTail(file)!;
+    expect(tail.endsWith("THE END")).toBe(true);
+    expect(tail.length).toBeLessThanOrEqual(1_501);
+    const link = `${file}.link`;
+    symlinkSync(file, link);
+    expect(outputTail(link)).toBeNull();
+    expect(outputTail(tmpdir())).toBeNull();
+  });
+});
+
+describe("the hook on a worker's claude process", () => {
+  it("is registered only where a handler takes it, and blocks only what the handler holds", async () => {
+    vi.useRealTimers();
+    for (const [handler, held] of [[undefined, false], [() => true, true], [() => { throw new Error("x"); }, false]] as const) {
+      const writes: any[] = [];
+      const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+      child.stdin.on("data", (chunk) => { for (const line of String(chunk).split("\n").filter(Boolean)) writes.push(JSON.parse(line)); });
+      const config: HeadConfig = { command: "claude", cwd: "/tmp", sessionId: "s", resume: false, allowedTools: ["Read"] };
+      new ClaudeHead(config, { onItem() {}, onExit() {}, ...(handler ? { onBackgroundWake: handler } : {}) },
+        { platform: "test", verified: true, spawn: () => ({ pid: 1, child, terminate: async () => ({ killed: [], forced: false }) }) } as any).start();
+      const hooks = writes[0].request.hooks;
+      expect(!!hooks.UserPromptSubmit).toBe(!!handler);
+      if (!handler) continue;
+      child.stdout.write(`${JSON.stringify({ type: "control_request", request_id: "h1", request: { subtype: "hook_callback", callback_id: hooks.UserPromptSubmit[0].hookCallbackIds[0], input: { prompt: "p" } } })}\n`);
+      const answer: any = await until(() => writes.find((w) => w.response?.request_id === "h1"), { what: "the hook answer" });
+      expect(answer.response.response).toEqual(held ? { decision: "block", reason: HELD_WAKE_REASON } : {});
+    }
+  });
+});

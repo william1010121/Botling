@@ -26,13 +26,13 @@ const alive=(pid:number)=>{try{process.kill(pid,0);return true;}catch{return fal
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 const gated=(n:string)=>`echo $$ > ${n}.pid; while [ ! -f ${n}.go ]; do sleep 0.02; done; echo ok > ${n}.done`;
 
-async function setup(){
+async function setup(window?:number){
  agyCommandYield.graceMs=0;agyInsertTiming.waitMs=600_000;
  const dir=mkdtempSync(join(tmpdir(),'agy-hold-'));dirs.push(dir);
  const cwd=join(dir,'workspace'),home=join(dir,'profile');mkdirSync(cwd);mkdirSync(home);
  const prompts:string[]=[],reports:string[]=[],items:any[]=[];
  let head!:AgyAcpHead,pending:((ok:boolean)=>void)|undefined;
- const manager=new AgyWorkers({command:'/never-spawned',cwd,acpHome:home,sessionId:'owner',resume:false},item=>{items.push(item);},(_id,text)=>{reports.push(text);},(config,handlers)=>{
+ const manager=new AgyWorkers({command:'/never-spawned',cwd,acpHome:home,sessionId:'owner',resume:false,...(window?{cacheWindowMs:()=>window}:{})},item=>{items.push(item);},(_id,text)=>{reports.push(text);},(config,handlers)=>{
   mkdirSync(config.acpHome!,{recursive:true});
   head=new AgyAcpHead(config,handlers as any);
   (head as any).start=()=>{
@@ -273,4 +273,21 @@ describe('an Antigravity worker with a command in the background',()=>{
   await h.reported();
   expect(h.prompts).toHaveLength(1);expect(h.reports[0]).toContain('nothing to wait for');expect(h.waitingLines()).toEqual([null]);
  });
+ it('past its cache window the model is not woken: one report carries the result, once nothing runs',async()=>{
+  const h=await setup(600_000);
+  const a=await h.background('a'),b=await h.background('b');
+  h.end('both running');
+  const now=Date.now.bind(Date),clock=vi.spyOn(Date,'now').mockImplementation(()=>now()+600_001);
+  try{
+   a.go();
+   await until(()=>h.bridge().backgroundRunning().length===1,{what:'the first command to end'});
+   expect(alive(b.pid)).toBe(true);expect(h.reports).toEqual([]);
+   b.go();
+   await h.reported();
+  }finally{clock.mockRestore();}
+  expect(h.prompts).toHaveLength(1);
+  expect(h.reports).toHaveLength(1);
+  for(const part of ['cache has gone cold',a.statusFile,b.statusFile,'both running','build it'])expect(h.reports[0]).toContain(part);
+  expect(a.done()&&b.done()).toBe(true);
+ },30_000);
 });

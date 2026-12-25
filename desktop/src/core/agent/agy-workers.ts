@@ -7,7 +7,8 @@
 // over <acpHome>/workers.json (AgyLegacyStore).
 import { workerModelOrHead } from "../../contract/worker-default-model";
 import { effortForModel } from "../../contract/efforts";
-import { agyCommandsEnded, agyCommandsGoOn, NOTE_AGY_CARRIED } from "../prompt-arch/notes";
+import { agyCommandsEnded, agyCommandsGoOn, NOTE_AGY_CARRIED, neverFinishedNote, workerEndedNote, workerLateNote } from "../prompt-arch/notes";
+import { endedLines, handLate, type LateHost } from "./late-background";
 import {composeAgyWorkerStandalone} from '../prompt-arch/compose';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
@@ -58,6 +59,10 @@ interface AgyRun {
   turn:boolean;text:string;closed:boolean;
   /** Set once the run is held for its background commands; `limit`: the timer of the oldest one still running. */
   held?:boolean;limit?:ReturnType<typeof setTimeout>;
+  /** Its model's worker cache window (null: none set), and when its last turn ended. */
+  windowMs:number|null;idleSince?:number;
+  /** Commands that ended past the window: the model is not woken for them; they go out with the report. */
+  late:string[];
   /** How the background commands ended, as told to the model. */
   told?:string;finish(end:RunEnd):void;
   /** The model and effort it started with (model null: Antigravity's default, until ACP names it). */
@@ -67,6 +72,7 @@ const CARRIED_NOTE=NOTE_AGY_CARRIED;
 
 /** How long a report waits for background commands, from the oldest one's start: Claude workers' cap. Mutable for tests only. */
 export const agyBackgroundHold={maxMs:MONITOR_HOLD_MS};
+const lateReport=(r:Readonly<WorkerLedgerRecord>,ended:readonly string[])=>workerLateNote({id:r.id,name:r.name,group:r.group,task:r.instructions},ended.join('\n'),true);
 const AGY_WORKER_EFFORTS=['low','medium','high','xhigh'];
 /**
  * The model and effort an Antigravity worker starts with: the bot's choice for its workers (`workerChoice`), else the
@@ -105,6 +111,9 @@ export class AgyAcpAdapter implements WorkerAdapter {
   notify?:(id:string,args:Record<string,unknown>)=>unknown;
   /** app_wait from a worker's run (its core's `registerWait`; `ask`: the engine did not ask the user itself). */
   wait?:(id:string,args:Record<string,unknown>,ask:boolean)=>Promise<unknown>;
+  /** Where a background command's late end goes (the core; set by the facade once it exists). */
+  host?:LateHost;
+  private closed=false;
   /**
    * `processStartTime`: a process's start time (identity); a replay maps its recorded processes. `item`: the head's item
    * sink, told a worker's conversation once ACP names it (after the run's opening items, which had none).
@@ -158,10 +167,19 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const base=this.defaults();
     const over=this.handoffOverride(record);
     const chosen=this.runsOn(workerEngine,over.model??base.model,over.effort??base.effort);
-    const live:AgyRun={record,handle,approvals:new Map(),sawText:false,ended:false,offered:new Map(),model:chosen.model,effort:chosen.effort,turn:true,text:'',closed:false,finish:()=>{}};
+    const live:AgyRun={windowMs:null,late:[],record,handle,approvals:new Map(),sawText:false,ended:false,offered:new Map(),model:chosen.model,effort:chosen.effort,turn:true,text:'',closed:false,finish:()=>{}};
     this.runs.set(record.id,live);
     const current=()=>this.runs.get(record.id)===live&&!live.ended;
     const end=(end:RunEnd)=>{if(!current())return;live.ended=true;live.approvals.clear();clearTimeout(live.limit);
+      // Ends the model was not woken for, and (the process gone) commands that never finished.
+      const lost=end.how==='exited'&&live.windowMs!==null?live.head?.backgroundCommands?.running()??[]:[];
+      if(live.late.length||lost.length){
+        const note=[live.late.length?lateReport(record,live.late):null,lost.length?neverFinishedNote(lost.map(c=>c.command.slice(0,200))):null].filter(Boolean).join('\n\n');
+        const last=end.finalText??live.text;
+        end=end.how==='normal'?{...end,finalText:last?`${note}\n\nIts last report:\n${last}`:note}:{...end,error:`${end.error??''}\n\n${note}`.trim()};
+        live.late=[];
+      }
+      this.host?.watching(record.id,null);
       // Unread words go to its next run (a stopped run's go nowhere: stop() ends it without this).
       if(live.offered.size){this.carried.set(record.id,[...this.carried.get(record.id)??[],...live.offered.values()]);live.offered.clear();}
       handle.emit({type:'end',end});};
@@ -175,6 +193,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
     // Its mode is read now, not taken from the coordinator's start: a change in Settings reaches the next worker (agy-worker-policy.ts).
     // Its run_command answers "still running in background" 10 s inside its model's cache window (a bad source: no window).
     let windowMs:number|null=null;try{windowMs=this.config.cacheWindowMs?.(workerEngine,chosen.model)??null;}catch{windowMs=null;}
+    live.windowMs=windowMs!==null&&Number.isFinite(windowMs)&&windowMs>0?windowMs:null;
     const env={...this.config.env,[MARK_ENV]:workerMark(record.id)};
     const config:AgyConfig={...this.config,env,worker:true,workerEngine,model:chosen.model,effort:chosen.effort,bypassPermissions:agyWorkerBypass(this.config),
       commandWaitMs:agyCommandWaitMs(windowMs),
@@ -232,6 +251,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
   canSteer(id:string):boolean{const live=this.runs.get(id);return !!live&&!live.ended&&!!live.head?.offerInsert;}
   /** The next prompt of a run held for its commands, in the same session. */
   private prompt(live:AgyRun,words:string):boolean{
+    // Words wake it anyway: ends kept for its report go with them.
+    if(live.late.length){words=`${workerEndedNote(live.late.join('\n'))}\n\n${words}`;live.late=[];}
     live.turn=true;live.sawText=false;live.closed=true;
     live.handle.emit({type:'waitingOn',on:null});live.handle.emit({type:'textBreak'});
     // False: its process is gone (onExit, after cleanup, ends the run): a caller holding the user's words keeps them in
@@ -251,6 +272,15 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const ended=unread?[]:commands.takeEnded();
     if(!unread&&!running.length&&!ended.length)return false;
     live.held=true;this.arm(live);
+    // Past its cache window the model is not woken: what ended goes to its owner with the report, once nothing runs.
+    if(!unread&&(live.late.length||ended.length)&&live.windowMs!==null&&Date.now()-(live.idleSince??Date.now())>live.windowMs){
+      live.late.push(...ended.map(c=>endedLines(`${JSON.stringify(c.command.slice(0,200))}: exit ${c.code??'unknown'}`,c.statusFile??null)));
+      if(!running.length){live.finish({how:'normal',finalText:null,error:null,detail:'background late'});return true;}
+      this.host?.watching(live.record.id,{running:running.map(c=>c.command.slice(0,200)),ended:[...live.late]});
+      live.handle.emit({type:'textBreak'});live.handle.emit({type:'waitingOn',on:{kind:'command',title:running[0]!.command.slice(0,200),since:running[0]!.since,queued:0}});
+      return true;
+    }
+    if(live.windowMs!==null&&running.length)this.host?.watching(live.record.id,{running:running.map(c=>c.command.slice(0,200)),ended:[]});
     if(unread){
       const taken=[...live.offered];live.offered.clear();
       if(!this.prompt(live,taken.map(([,words])=>words).join('\n\n')))for(const [id,words] of taken)live.offered.set(id,words);
@@ -312,7 +342,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
         // The report is the run's last text block (decision D1); a head that gave its words only here gets them as one block.
         if(!live.sawText&&item.text.trim()){live.text=item.text;emit({type:'textWhole',text:item.text,phase:null});}
         const how=item.how??(item.ok?'normal':'error');
-        live.turn=false;
+        live.turn=false;live.idleSince=Date.now();
         if(how==='normal'&&this.goesOn(live))return;
         // Told how its commands ended and silent since (a refused tool): the older words must not stand alone.
         const silent=live.told&&!live.sawText&&!item.text.trim()?`${live.text}\n\n(The background command has ended since:\n${live.told})`.trim():null;
@@ -334,7 +364,13 @@ export class AgyAcpAdapter implements WorkerAdapter {
   }
   async stop(record:Readonly<WorkerLedgerRecord>){
     const live=this.runs.get(record.id);
-    if(live){live.ended=true;live.approvals.clear();clearTimeout(live.limit);}
+    if(live){live.ended=true;live.approvals.clear();clearTimeout(live.limit);
+      // Ends already kept for its report are still handed on; what still runs ends with the stop.
+      const ended=live.late.splice(0),host=this.host;
+      if(ended.length&&host){host.watching(record.id,{running:[],ended});
+        handLate(host,record.id,lateReport(record,ended),undefined,()=>this.closed,()=>host.watching(record.id,null));}
+      else host?.watching(record.id,null);
+    }
     return {cleaned:await this.terminate(record)};
   }
   /** Its run ended: its process group is ended and checked before the report goes out. */
@@ -391,6 +427,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
     return {model,effort:engine==='agy'?effortForModel('agy',model,effort):effort};
   }
   async close(){
+    this.closed=true;
     const results=await Promise.allSettled([...this.runs.values()].map(async live=>{
       live.ended=true;clearTimeout(live.limit);
       // WorkerCore collects adapter failures. Retain an unconfirmed head so the
@@ -422,6 +459,7 @@ export class AgyWorkers {
       port:{ack:'checkpoint',deliver:(r,text)=>{report(r.id,text,r.run);return 'queued';}}};
     this.core=core?.({...options,sessionScoped:true},{agy:{acpHome,sessionId:config.sessionId}})??new WorkerCore(options);
     this.adapter.wait=(id,args,ask)=>this.core.registerWait(id,args,{ask});
+    this.adapter.host=this.core;
     this.adapter.notify=(id,args)=>({...this.core.notifyOwner(id,args),message:'Sent to your owner. Keep working; an answer, if any, reaches this run at your next tool call.'});
     this.core.redeliver();
   }

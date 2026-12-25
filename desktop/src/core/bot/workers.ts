@@ -180,6 +180,7 @@ export class BotWorkers extends BotWorkerWaits {
     });
     for (const adapter of extra) {
       adapter.notify = (id, args) => core.notifyOwner(id, args);
+      adapter.host = core;
       // A Claude worker is asked about app_wait by its CLI; an ACP or Codex one is told whether the app must ask.
       if (adapter instanceof ClaudeWorkerAdapter) adapter.wait = (id, args) => core.registerWait(id, args);
       else adapter.wait = (id, args, ask) => core.registerWait(id, args, { ask });
