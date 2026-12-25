@@ -77,6 +77,7 @@ describe("after the report went out", () => {
 
   it("goes away when the process ends", async () => {
     const { h, task_id, head } = await reported();
+    expect(await pane(h, task_id).rows(true)).toHaveLength(1);
     head.exit(1);
     await wait();
     expect(await pane(h, task_id).rows(true)).toEqual([]);
@@ -90,13 +91,12 @@ describe("after the report went out", () => {
 
   it("running again it is one running row, and stopping it takes the row away", async () => {
     const { h, task_id } = await reported();
-    h.workers.beginReport(task_id, 1);
-    h.workers.finishReport(task_id, 1, true);
+    expect((await pane(h, task_id).rows(true)).map(row => row.real)).toEqual([true]);
     await h.workers.sendToWorker(task_id, "how is it going");
     await wait();
     expect(h.workers.core.get(task_id)!.status).toBe("running");
     expect((await pane(h, task_id).rows(true)).map(row => row.id)).toEqual([task_id]);
-    await h.workers.core.stopWorker(task_id);
+    await h.workers.stopWorker(task_id);
     await wait(5_000);
     expect(await pane(h, task_id).rows(true)).toEqual([]);
   });
