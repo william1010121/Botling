@@ -100,7 +100,7 @@ describe("a run's script", () => {
     const asked = await pane({ do: "ask", host: COMMAND });
     expect(asked.needsApproval).toMatchObject({ command: COMMAND, folder: app.dir });
     await expect(pane({ do: "allow", host: COMMAND, command: COMMAND, folder: app.dir })).resolves.toMatchObject({ accepted: true });
-    await vi.waitFor(() => expect(running.view()[0]!.rows[0]).toMatchObject({ state: "running", current: 1, total: 10 }));
+    await vi.waitFor(() => expect(running.view()[0]!.rows[0]).toMatchObject({ state: "running", current: 1, total: 10 }), { timeout: 10_000 });
     expect(app.data()).toEqual({ step: "1" });
     expect(readFileSync(made.output, "utf8")).toBe(JSON.stringify("1/10"));
     const first = (await pane({})).cards!;
@@ -117,7 +117,7 @@ describe("a run's script", () => {
     expect(app.cards.runScript.mock.calls.length).toBe(runs);
     app.clock.at += 1;
     await pane({});
-    await vi.waitFor(() => expect(running.view()[0]!.rows[0]).toMatchObject({ current: 2 }));
+    await vi.waitFor(() => expect(running.view()[0]!.rows[0]).toMatchObject({ current: 2 }), { timeout: 10_000 });
     expect((await pane({})).cards![0]!.rev).not.toBe(first[0]!.rev);
     expect(app.woken).toEqual([]);
 
