@@ -215,7 +215,7 @@ it("names a working worker's command by its description, keeps the command, and 
   expect(row).toMatchObject({ real: false, on: { type: "working", text: "Run all 144 runs" }, command: "R=/tmp/x; ssh box run", said: "Running the sweep now; the table comes next." });
   expect(row!.progress).toBeUndefined();
   // The call that registers the progress command does not take the headline.
-  book.toolUse({ id: "p1", tool: "mcp__botling__app_progress", title: "mcp__botling__app_progress ls | wc -l", parent: "a", input: {} });
+  book.toolUse({ id: "p1", tool: "mcp__botling__app_progress", title: "mcp__botling__app_progress ls | wc -l", detail: "ls | wc -l", parent: "a", input: {} });
   expect((await waits.rows())[0]!.on.text).toBe("Run all 144 runs");
   book.progressed("a", { label: "runs done", command: "c", progress: { current: 55, total: 144, percent: 38.2 } });
   [row] = await waits.rows();

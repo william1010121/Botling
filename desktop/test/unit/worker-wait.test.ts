@@ -734,7 +734,7 @@ describe("a worker's app_progress", () => {
       emit() {}, log() {}, idleMs: 600_000, approvalTimeoutMs: 1000, interruptGraceMs: 10 });
     try {
       const core = bot.workers.workerCore({ adapters: [new Adapter()], port: { ack: "none", deliver: () => "taken" }, sink: { item: () => {} },
-        ownerSessionId: () => "coord", log: () => {} } as never);
+        ownerSessionId: () => "coord", log: () => {} } as never, {});
       const seen: [number, boolean][] = [];
       await coreWaits(core).progress!.check("echo 1/2", (pid, alive) => { seen.push([pid, alive]); });
       expect(recorded).toEqual([seen[0]![0]]);
