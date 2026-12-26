@@ -274,7 +274,7 @@ describe("botlingd with held start-up work", () => {
   it("after an app update writes only the built-ins' rows before listening; the rest waits for the first view", async () => {
     const { dataDir, held, pluginRows } = await synced();
     // A row of a plugin no longer installed: only a full sync may remove it.
-    sql(dataDir, (db) => db.prepare("INSERT INTO rows (stream, key, rev, body, deleted, at) SELECT stream, 'plugin:gone', rev, body, 0, at FROM rows WHERE key = 'plugin:botling.board'").run());
+    sql(dataDir, (db) => db.prepare("INSERT INTO rows (stream, key, rev, body, deleted) SELECT stream, 'plugin:gone', rev, body, 0 FROM rows WHERE key = 'plugin:botling.board'").run());
     const gone = () => sql(dataDir, (db) => Number((db.prepare("SELECT count(*) AS n FROM rows WHERE key = 'plugin:gone' AND deleted = 0").get() as { n: number }).n));
     makeBoardStale(dataDir);
     // A bundle only another plugin's row could name: the built-ins' write must not prune it.

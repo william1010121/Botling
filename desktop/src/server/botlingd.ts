@@ -178,7 +178,7 @@ export class Botlingd {
         yield* clock.measure("start", "built-in plugin rows", fromPromise(() => rows.syncBuiltInRows(withRuntime)));
       }
       if (early === "all") yield* rest;
-    } else log("start: plugin rows: not held, synced right after listen");
+    }
     const sessions = yield* clock.measure("start", "sessions", Effect.sync(() => startSessions(withRuntime)));
     const s: Ctx = { ...withRuntime, ...sessions };
 
