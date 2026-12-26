@@ -34,6 +34,7 @@ import { PASSIVE_CHAT_QUERY } from "../../editor-host-wire";
 import { CHAT_ORIGIN, CHAT_PAGE, CHAT_FRAME_ALLOW, CHAT_SANDBOX, CHAT_TARGET, type FrameMessage, type ShellMessage } from "./protocol";
 import { newSinceMark, withNewSince } from "../sub-bot-nav";
 import { askOwnerText, askReference, type AskWorker } from "../worker-panel";
+import { readQuotedRow } from "../../contract/quoted-row";
 import { currentSource, runChatCard } from "../card-approval";
 import { FloatingChat, floatChatMessage, resendFloatChrome } from "../FloatingChat";
 import { focusComposer, runPluginCommand } from "../rail-parts";
@@ -126,10 +127,10 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     const reply = replyingRef.current;
     if (reply?.botId === chat.botId) {
       const line = chat.messages.find((message) => message.id === reply.id);
-      if (line) quoted = { id: line.id, who: line.role === "user" ? "Reply to yourself" : `Reply to ${bot.name}`, preview: (line.text.split("\n").find(Boolean) ?? "").slice(0, 60) };
+      if (line) quoted = { id: line.id, who: line.role === "user" ? "Reply to yourself" : `Reply to ${bot.name}`, preview: (((line.role === "user" && readQuotedRow(line.text)?.words) || line.text).split("\n").find(Boolean) ?? "").slice(0, 60) };
     }
     // "Ask <owner>" under a worker in the main area: the worker as the input box's reference (the same bar, its × drops it).
-    if (!quoted && askRef.current?.botId === chat.botId) quoted = askReference(askRef.current.worker, askRef.current.ownerName);
+    if (!quoted && askRef.current?.botId === chat.botId) quoted = askReference(askRef.current.worker, askRef.current.ownerName, current.settings?.effectiveLanguage ?? null);
     let { state, extras } = current.subagent && !only ? subagentState(bot, current.subagent) : chatState(bot, chat, new Date(), quoted, {
       components: current.components, look: current.settings?.botLook ?? "original",
       lang: current.settings?.effectiveLanguage ?? null, chatAvatarSize: current.settings?.chatAvatarSize ?? null, chatStyle: chatStyleSetting(current.settings), bots: current.bots,
@@ -358,7 +359,9 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           // A worker reference ("Ask <owner>", or a quoted waiting row) and no reply: the words go to this bot naming it.
           const referred = !reply && askRef.current?.botId === botId ? askRef.current : null;
           // A quoted row is something to say words about: without any, nothing goes.
-          if (referred?.worker.shown !== undefined && !action.text.trim()) { composerReply(false, "Type what you want first."); return; }
+          if (referred?.worker.shown !== undefined && !action.text.trim()) {
+            composerReply(false, store.getView().settings?.effectiveLanguage === "zh-Hant" ? "請先打你想說的話。" : "Type what you want first."); return;
+          }
           const about = action.text.trim() ? referred : null;
           const text = about ? askOwnerText(about.worker, action.text) : action.text;
           void client.request({ type: "chat.send", botId, text, ...(reply ? { replyTo: reply } : {}), ...to }).then(result => {

@@ -2,6 +2,7 @@ import { isHistoricalInline } from "../../../Web/src/historical-inline";
 // The chat page from Web/src (the Swift app's chat surface) draws a `ChatState`, which the Swift
 // side builds in ChatPayload.swift. Here the same state is built from the contract's views, so the
 // page runs unchanged; optional fields it does not receive are treated as absent.
+import { readQuotedRow } from "../contract/quoted-row";
 import { isMaintainer, type BotView, type ChatDecoration, type ComponentInfoView, type DisplayView, type HeadsView, type MessageView, type PluginsView, type RoutineView, type SubagentView } from "../contract";
 import type { ChartOverlayView as WebChartOverlay, ComponentInfo, DisplayView as WebDisplay, PinSize, DecorationView, ChatState, ChoiceView as WebChoice, FileView, HandoffView, MessageView as WebMessage, StepView as WebStep, TaskChipView } from "../../../Web/src/types";
 import type { ChatView } from "./store";
@@ -272,6 +273,8 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
     const steps = run ? (message.text ? run.live : []) : message.steps;
     const htmlRenders = cardsOf(message, run?.drafts);
     const guest = guestOf(message);
+    // A quoted waiting row: your bubble shows the words you typed, the row as a quote above them.
+    const quoted = message.role === "user" ? readQuotedRow(message.text) : null;
     if (message.role === "bot" && message.sourceId && !guest) {
       // Said by a bot since removed.
       return { id: message.id, role: message.role, text: message.text, stamp: stamp(rows, index, now), avatar: faceOf(message.engine), choices, chosen: message.chosen ?? null, answer: message.answer ?? null, ignoredAt: message.ignoredAt,
@@ -281,7 +284,8 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
       id: message.id,
       role: message.role,
       // Ticket mode's filing line is taken out of a finished reply by the core; a streaming one hides it here.
-      text: message.role === "bot" && message.state === "failed" && !message.text ? "(The reply did not finish.)"
+      ...(quoted ? { quotedRow: { name: quoted.name, rows: quoted.rows } } : {}),
+      text: quoted ? quoted.words : message.role === "bot" && message.state === "failed" && !message.text ? "(The reply did not finish.)"
         : bot.ticketMode && message.state === "streaming" ? message.text.replace(TICKET_LINE_WRITING, "") : message.text,
       stamp: stamp(rows, index, now),
       avatar: guest ? guestFace(guest, message.engine) : message.role === "bot" ? faceOf(message.engine) : message.role === "notice" ? faceOf(null) : null,

@@ -127,6 +127,7 @@ button { font: inherit; color: inherit; }
   border: none; background: transparent; color: var(--faint); font-size: 12px; cursor: pointer;
 }
 .quote span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.quote.open span { white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
 
 /* The handed-over line itself, not the row around it (which has the class "relay" too). */
 .relay:not(.row) {

@@ -30,8 +30,8 @@ const other: BotView = { ...bot, id: "other", name: "Other", role: "bot" };
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); document.body.replaceChildren(); });
 
-async function frameOf(passive = false) {
-  const line: MessageView = { id: "m1", role: "bot", text: "Started it.", time: "2026-12-27T00:00:00.000Z" };
+async function frameOf(passive = false, more: Partial<MessageView> = {}) {
+  const line: MessageView = { id: "m1", role: "bot", text: "Started it.", time: "2026-12-27T00:00:00.000Z", ...more };
   const store = new WorkspaceStore(async (botId = bot.id): Promise<ResultOf<"chat.snapshot">> => {
     return { epoch: "test", seq: 0, bots: [bot, other], imported: null, components: {},
       plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
@@ -78,7 +78,7 @@ async function frameOf(passive = false) {
   const sent = () => commands.filter(cmd => cmd.type === "chat.send");
   const select = (botId: string) => act(async () => { await store.select(botId); });
   const done = () => act(async () => root.unmount());
-  return { say, shows, sent, commands, select, settle, done };
+  return { say, shows, sent, commands, select, settle, done, preview: () => bar?.preview };
 }
 
 const trainer = { type: "quoteWaiting", id: "w1", name: "Trainer", shown: "Waiting for a command · npm run train\nNewest output: epoch 3/10" };
@@ -144,6 +144,15 @@ it("does not mix with a reply to a message: each replaces the other", async () =
   await shows(null);
   await say({ type: "send", text: "hi" });
   expect(sent()).toEqual([{ type: "chat.send", botId: bot.id, text: "hi" }]);
+  await done();
+});
+
+it("previews a reply to a line that quoted a row by the words typed", async () => {
+  const text = `About your worker "Trainer" (w1): 停掉它\n\n${head}\n> Waiting for a command`;
+  const { say, shows, preview, done } = await frameOf(false, { role: "user", text });
+  await say({ type: "reply", messageID: "m1" });
+  await shows("Reply to yourself");
+  expect(preview()).toBe("停掉它");
   await done();
 });
 

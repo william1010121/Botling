@@ -1,5 +1,6 @@
 import { HTML_RENDERS_PER_LINE, HtmlRenderRef } from "../../contract/html-render";
 // The functions that turn a bot's records into what the contract shows (moved out of bot.ts, M7-S15): chat lines, steps, subagents, permission text and the small helpers they share.
+import { readQuotedRow } from "../../contract/quoted-row";
 import { readImages } from "../read-images";
 import { backgroundTaskView } from "../background-work";
 import { resolve as resolvePathOf } from "node:path";
@@ -41,7 +42,9 @@ export const turnCommandId = (turn: Turn) => (turn.userId ?? turn.messageId).toL
 
 /** `Bot.preview(of:)`: a line's first line, ≤ 60 characters (what a reply to it quotes). */
 export function preview(record: ChatRecord): string {
-  const line = withoutRenderMarkers(record.text).split(/[\n\r\u2028\u2029]+/).find((part) => part.length > 0) ?? decodeURIComponent(record.attachments?.[0]?.url.split("/").pop() ?? "");
+  // A line that quoted a waiting row is previewed by the words you typed.
+  const said = (record.role === "user" && readQuotedRow(record.text)?.words) || record.text;
+  const line = withoutRenderMarkers(said).split(/[\n\r\u2028\u2029]+/).find((part) => part.length > 0) ?? decodeURIComponent(record.attachments?.[0]?.url.split("/").pop() ?? "");
   return characterCount(line) > 60 ? `${characterPrefix(line, 60)}…` : line;
 }
 

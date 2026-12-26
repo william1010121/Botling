@@ -95,6 +95,8 @@ export interface MessageView {
   attachments: FileView[] | null;
   replyTo: string | null;
   replyPreview: string | null;
+  /** Your line quoted a waiting row: `text` is your words alone, this is what it showed (one fact a line). */
+  quotedRow?: { name: string; rows: string[] };
   /** A notice that can open the project it came from. */
   openable: boolean;
   /** Who said it, shown above the bubble (the group chat). */

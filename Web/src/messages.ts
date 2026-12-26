@@ -509,6 +509,19 @@ function replyButton(message: MessageView): HTMLElement {
   return button;
 }
 
+/** The waiting row your line quoted, in the reply quote's look; a press shows all it showed, and again folds it. */
+function rowQuote({ name, rows }: NonNullable<MessageView["quotedRow"]>): HTMLElement {
+  const quote = document.createElement("button");
+  quote.className = "quote";
+  quote.innerHTML = `${replyIcon}<span></span>`;
+  const words = quote.querySelector("span")!;
+  const short = `${name} · ${rows[0] ?? ""}`, full = [name, ...rows].join("\n");
+  words.textContent = short;
+  quote.title = full;
+  quote.addEventListener("click", () => { words.textContent = quote.classList.toggle("open") ? full : short; });
+  return quote;
+}
+
 function userBody(message: MessageView): HTMLElement {
   const body = document.createElement("div");
   body.className = "user-body";
@@ -535,6 +548,7 @@ function userBody(message: MessageView): HTMLElement {
     quote.addEventListener("click", () => jumpTo(target));
     body.append(quote);
   }
+  if (message.quotedRow) body.append(rowQuote(message.quotedRow));
   if (message.attachments?.length) body.append(attachmentStrip(message.attachments));
   const text = extensions.userText.reduce((shown, { plugin, handler }) => extensions.guard(plugin, () => handler(shown)) ?? shown, message.text);
   if (text) {

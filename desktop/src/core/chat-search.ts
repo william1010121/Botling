@@ -2,6 +2,7 @@
 // chats held in memory (no index). botlingd's one event loop runs it, so it gives the loop back every `SLICE_MS`, stops
 // reading once `limit` newer lines are found and one more is known of, and stops when a later search under the same `key` supersedes it.
 import type { MessageView, ResultOf } from "../contract";
+import { readQuotedRow } from "../contract/quoted-row";
 import { withoutRenderMarkers } from "./bot/view-functions";
 import type { ChatRecord } from "./store/records";
 
@@ -48,7 +49,10 @@ export class ChatSearch {
         if (!needle.test(record.text)) continue;
         // As the reader of the chat is given it.
         const view = chat.view(record);
-        const text = withoutRenderMarkers(view.text.slice(0, SEARCHED_CHARS));
+        // A quoted waiting row is drawn as its name, its first fact and your words: those are what is searched.
+        const quoted = view.role === "user" ? readQuotedRow(view.text) : null;
+        const given = quoted ? [quoted.name, quoted.rows[0], quoted.words].join(" · ") : view.text;
+        const text = withoutRenderMarkers(given.slice(0, SEARCHED_CHARS));
         const found = needle.exec(text);
         if (!found) continue;
         if (older) { more = true; break; }
