@@ -3367,12 +3367,13 @@ describe("remote v1 page: a running worker's progress", () => {
     app.openChat("B1");
     await flush();
     expect(head(root)).toEqual(["1 running · 1 waiting", "remote job1/4"]);
-    expect(root.querySelector('.crew-bar [aria-label="Waiting"]')).not.toBeNull();
+    expect(root.querySelector('.crew-bar [title="Waiting"]')).not.toBeNull();
     expect(rows(root)).toEqual([["w1", null], ["h1", "remote job1/4"]]);
     const held = root.querySelectorAll(".crew .log")[1]!;
-    expect(held.querySelector('.log-lead [aria-label="Waiting"]')).not.toBeNull();
+    expect(held.querySelector('.log-lead [title="Waiting"]')).not.toBeNull();
     expect(held.querySelector(".log-head.running")).toBeNull();
-    expect(root.querySelector(".work")!.textContent).not.toContain("2");
+    // The pill is the one running worker's, by name: the waiting one is not in it.
+    expect(root.querySelector(".work-text")!.textContent).toBe("w1");
     // Alone, and with no numbers: its label, and a head that claims nothing is running.
     workers = [workers[1]!];
     progress = null;

@@ -795,6 +795,7 @@ summary::-webkit-details-marker { display: none; }
 /* The first known progress on the workers' head line, while the list is closed: what is left of the line. */
 .crew-bar { display: flex; flex: 1; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; margin-left: 4px; font-size: 12px; line-height: 16px; color: var(--muted); container-type: inline-size; }
 .crew[open] > summary .crew-bar { display: none; }
+.crew-bar > span[title]:not([class]) { display: inline-flex; flex: none; }
 .crew-bar > .log-progress-label { flex: 1; max-width: none; text-align: right; }
 .crew-bar > .log-progress-track { flex: 0 0 64px; }
 @container (max-width: 160px) { .crew-bar > .log-progress-label { display: none; } }

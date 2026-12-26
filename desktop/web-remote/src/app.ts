@@ -1384,13 +1384,13 @@ export class RemoteApp {
       const at = known(worker);
       return this.logs.of({ hostId: host.pairing.hostId, botId: bot.id, workerId: worker.id, label: worker.title, running: worker.status === "running",
         progress: at, ...(waits && !at ? { note: worker.held } : {}),
-        icon: waits ? svg(ICON.clock, T.waitingWord) : worker.status === "running" ? h("span", { class: "log-mark running", "aria-hidden": "true" }) : svg(worker.status === "completed" ? ICON.check : ICON.cross, worker.status),
+        icon: waits ? h("span", { title: T.waitingWord }, svg(ICON.clock, T.waitingWord)) : worker.status === "running" ? h("span", { class: "log-mark running", "aria-hidden": "true" }) : svg(worker.status === "completed" ? ICON.check : ICON.cross, worker.status),
         after: h("span", { class: "log-meta" }, engineIcon(worker.engine), h("span", { class: "elapsed" }, this.elapsed((waits ? this.now() : worker.endedAt ?? this.now()) - worker.startedAt))),
         ...(worker.status === "running" || waits ? {} : { closed: () => this.render() }) }).el;
     });
     const first = workers.find((worker) => worker.status === "running" && known(worker)) ?? workers.find((worker) => known(worker));
     const bar = first ? progressBar({ ...known(first)!, label: known(first)!.label ?? first.title }, first.title, "crew-bar",
-      ...(first.status === "running" ? [] : [svg(ICON.clock, T.waitingWord)])) : null;
+      ...(first.status === "running" ? [] : [h("span", { title: T.waitingWord }, svg(ICON.clock, T.waitingWord))])) : null;
     const words = running && held ? T.mixed(running, held) : running ? T.crew(running) : held ? T.held(held) : T.workers;
     const fold = this.fold(`${host.pairing.hostId}/${bot.id}/crew`, false, [svg(ICON.right, T.workers), h("span", { class: "fold-label" }, words), ...(bar ? [bar] : [])], rows, "crew");
     // Closing the part lets an ended one go, too.
