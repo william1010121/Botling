@@ -1,4 +1,4 @@
-// Remote v1 (docs/remote-v1.md): how far a bot's running workers are, for the phone's list of them. The same read as the
+// Remote v1 (docs/remote-v1.md): how far a bot's running and waiting workers are, for the phone's list of them. The same read as the
 // desktop's pane (`waits.view`, core/bot/waiting-rows.ts, which parses the numbers); only a worker's id, its
 // app_progress label and the numbers leave the computer: never a command, a path or a line of output.
 import type { BotView } from "../contract";
@@ -19,9 +19,11 @@ export function progressOf(rows: readonly WaitRow[], workers: ReadonlySet<string
   for (const row of rows) {
     const at = row.progress;
     if (row.kind !== "worker" || !workers.has(row.id) || !at || !count(at.percent)) continue;
+    const label = row.label ?? (row.on.type === "check" ? row.on.text : "");
     out.push({ id: row.id.slice(0, 200), percent: Math.min(100, at.percent),
       ...(count(at.current) && count(at.total) && at.total > 0 ? { current: at.current, total: at.total } : {}),
-      ...(row.label ? { label: row.label.slice(0, LABEL_CHARS) } : {}) });
+      // An `app_wait` check's numbers count what its wait is named for.
+      ...(label ? { label: label.slice(0, LABEL_CHARS) } : {}) });
   }
   return out;
 }
@@ -32,9 +34,9 @@ export class WorkerProgress {
 
   constructor(private readonly daemon: DaemonPort, private readonly now: () => number = Date.now, private readonly log?: (message: string) => void) {}
 
-  /** A bot's running workers' progress. None running: nothing is read. A read that fails is none, never an error. */
+  /** The progress of a bot's workers that run or wait for a job. None: nothing is read. A read that fails is none, never an error. */
   async of(bot: BotView): Promise<RemoteProgress[]> {
-    const workers = new Set(shownRows(bot.subagentRows).filter((row) => row.status === "running").map((row) => row.id));
+    const workers = new Set(shownRows(bot.subagentRows).filter((row) => row.status === "running" || row.wait).map((row) => row.id));
     if (!workers.size || !this.daemon.waitRows) return [];
     const now = this.now();
     for (const [id, seen] of this.kept) if (now - seen.at >= PROGRESS_TTL_MS) this.kept.delete(id);

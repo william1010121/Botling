@@ -8,6 +8,8 @@ import { h, svg, sync } from "./dom";
 export interface Step { id: string; kind: "tool" | "text" | "subagent" | "message"; title: string; state: "running" | "done" | "failed"; worker?: boolean }
 export interface WorkAnswer { botId: string; steps: Step[]; more: boolean; running: boolean; task?: string; report?: string | null }
 
+export type Progress = { percent: number; current?: number; total?: number; label?: string };
+
 /** What one list is of. */
 export interface LogSpec {
   hostId: string; botId: string;
@@ -15,7 +17,9 @@ export interface LogSpec {
   /** The head line, and what stands before and after its words. */
   label: string; icon?: Node | null; after?: Node | null;
   /** How far it is, when known: a bar under the head, shown whether the list is open or not. */
-  progress?: { percent: number; current?: number; total?: number; label?: string };
+  progress?: Progress;
+  /** Said under the head where there is no bar. */
+  note?: string;
   /** Its work is under way: a spinner on the head, and the list is read again while open. */
   running: boolean;
   /** The user closed the list by its head. */
@@ -46,15 +50,15 @@ const AGAIN = "M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7";
 
 const mark = (state: Step["state"]) => h("span", { class: `log-mark ${state}`, "aria-hidden": "true" });
 
-/** Its label, a bar and its figure (`1/146`, else `40%`). */
-function progressBar(at: NonNullable<LogSpec["progress"]>, name: string): HTMLElement {
+/** Its label, a bar and its figure (`1/146`, else `40%`). `name` names the bar when there is no label. */
+export function progressBar(at: Progress, name: string, cls = "log-progress", ...lead: Node[]): HTMLElement {
   const percent = Math.min(100, Math.max(0, at.percent));
   const figure = at.total !== undefined && at.current !== undefined ? `${at.current}/${at.total}` : `${Math.floor(percent)}%`;
   const fill = h("span", { class: "log-progress-fill" });
   fill.style.width = `${percent}%`;
   const track = h("span", { class: "log-progress-track", role: "progressbar", "aria-label": at.label ?? name, "aria-valuemin": "0", "aria-valuemax": "100",
     "aria-valuenow": String(Math.floor(percent)), "aria-valuetext": figure }, fill);
-  return h("div", { class: "log-progress" }, at.label ? h("span", { class: "log-progress-label", title: at.label }, at.label) : null, track, h("span", { class: "log-progress-figure" }, figure));
+  return h("span", { class: cls }, ...lead, at.label ? h("span", { class: "log-progress-label", title: at.label }, at.label) : null, track, h("span", { class: "log-progress-figure" }, figure));
 }
 
 class Log {
@@ -96,7 +100,8 @@ class Log {
     sync(this.lead, spec.icon ? [spec.icon] : []);
     sync(this.tail, spec.after ? [spec.after] : []);
     this.bar?.remove();
-    this.bar = spec.progress ? progressBar(spec.progress, spec.label) : null;
+    this.bar = spec.progress ? progressBar(spec.progress, spec.label)
+      : spec.note ? h("span", { class: "log-progress" }, h("span", { class: "log-progress-label alone", title: spec.note }, spec.note)) : null;
     if (this.bar) this.head.after(this.bar);
     // It finished while open: one more read brings how (once the page is drawn, and only if the list is shown).
     if (this.open && this.wasRunning && !spec.running) {

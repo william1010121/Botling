@@ -509,18 +509,25 @@ The list's search field finds bots by name as before, and under them the lines t
 - A reply with steps has a line above it ("Worked · 5 steps"; the running one shows its newest step) that opens in place
   into the list, and closes again; the work pill's words do the same for the running reply, or open the bot's workers
   when no reply is running. Under the chat, the bot's running workers (one that waits on something is running) each open
-  into their steps and report. An ended one, failed and cancelled too, is not listed, and with none running there is no
-  workers part; one whose list is open when it ends stays until that list or the part is closed, or the chat left. An
+  into their steps and report. An ended one, failed and cancelled too, is not listed (one waiting for its job is, below), and with
+  none running or waiting there is no workers part; one whose list is open when it ends stays until that list or the part is closed, or the chat left. An
   ended worker's steps and report stay reachable through the list of the reply that started it.
   Read only: no stop or message to a worker.
-- **A worker's progress.** A running worker in that list whose progress is known has a bar under its line, its label
-  and figure (`1/146`, else `40%`), shown without opening its steps; one without looks as before. The figures are the
-  desktop pane's (`waits.view`: `app_progress`, else the command's output file), sent in `chat.read` as
-  `progress: [{id, percent, current?, total?, label?}]`: a running worker's id, its `app_progress` label and numbers,
-  never a command, path or output (`remote/progress.ts`). Read only for a chat read (not `peek`) of a bot in scope with
-  a worker running, at most once in 5 s a bot; a failed read sends none. No poll of its own: it moves with the chat's
-  reads and pushes (a quiet chat: about 30 s). A worker that waits under `app_wait` has ended and is not listed. An older
-  agent sends none; an older page ignores it.
+- **A worker's progress.** A running or waiting worker in that list whose progress is known has a bar under its line,
+  its label and figure (`1/146`, else `40%`), shown without opening its steps; one without looks as before. While the
+  list is closed (as it starts) its head line carries one such bar: the newest running worker that has progress, else the
+  newest waiting one (label, else the worker's name; the label is left out where the line has no room). The figures are
+  the desktop pane's (`waits.view`: `app_progress`, else the `app_wait` check or the command's output file), sent in
+  `chat.read` as `progress: [{id, percent, current?, total?, label?}]`: a worker's id, its `app_progress` or `app_wait`
+  label and numbers, never a command, path or output (`remote/progress.ts`). Read only for a chat read (not `peek`) of a
+  bot in scope with a worker running or waiting, at most once in 5 s a bot; a failed read sends none. No poll of its own:
+  it moves with the chat's reads and pushes (a quiet chat: about 30 s). An older agent sends none; an older page ignores
+  it.
+- **A worker waiting for its job** (`app_wait`: its run ended and a check will resume it) is listed with the running
+  ones, with a clock instead of the spinner and its wait's label. `bots.list` marks it `held: <label>` and leaves
+  `status` as the run ended (the desktop's rule: not running, with a wait), so an older page lists it nowhere. It is in
+  no running count (the pill, the bot's row); the list's head says `2 running · 1 waiting` or `1 worker waiting`. A long
+  list drops finished workers before it, and it is kept past the 30.
 - One drawing for both (`web-remote/src/worklog.ts`): a box of at most 40% of the screen that scrolls by itself and
   follows new steps while at its foot, so steps coming in move neither the composer nor the chat once it is full. Nothing
   is read before a list is opened; an open list of running work is read again every 3 s while the page is visible.

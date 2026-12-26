@@ -291,6 +291,11 @@ export interface RemoteWorker {
   engine: "claude" | "codex" | "agy" | null;
   /** A running worker's last step (≤ 200 chars); null: finished, not read, or none yet. */
   step: string | null;
+  /**
+   * Its run ended and it waits for a job (`app_wait`): the wait's label (≤ 80 chars). `status` says how the run ended,
+   * so an older page lists it nowhere. Absent: not waiting (or an older agent).
+   */
+  held?: string;
 }
 export interface RemoteBot {
   id: string; name: string; role: "main" | "manager" | "bot"; avatar: string; parent: string | null;

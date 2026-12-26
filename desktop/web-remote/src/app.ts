@@ -76,12 +76,12 @@ import { VisualMode } from "./graphic";
 import type { UpdateResult } from "./update";
 import { chatAddress, parseChatAddress, type ChatAt } from "./address";
 import { WorkPill, type Work } from "./work";
-import { WorkLogs, type LogSpec, type WorkAnswer } from "./worklog";
+import { WorkLogs, type LogSpec, type WorkAnswer, progressBar } from "./worklog";
 import { CHAT_ICON, WIDGET_WORDS, WIDGETS_ICON, WidgetsPanel, type WidgetsDeps } from "./widgets";
 
 // The host's views (copies of desktop/src/remote/wire.ts's, kept here so the page bundles nothing of the desktop app).
 // The newer fields are optional here: an older host agent does not send them.
-export interface RemoteWorker { id: string; title: string; status: string; startedAt: number; endedAt: number | null; waiting: string | null; engine?: string | null; step?: string | null }
+export interface RemoteWorker { id: string; title: string; status: string; startedAt: number; endedAt: number | null; waiting: string | null; engine?: string | null; step?: string | null; /** It waits for a job (`app_wait`): the wait's label. */ held?: string }
 export interface RemoteBot {
   id: string; name: string; role: string; avatar: string; parent: string | null; phase: string; working: boolean; unread: number; approvals?: number; problem: string | null; job: string | null; doing: string | null; workers: RemoteWorker[];
   pinned?: boolean; color?: string | null; maintainer?: boolean; lastAt?: string | null; last?: string;
@@ -277,7 +277,7 @@ const T = zh ? {
   offlineDraft: "目前離線，沒有送出；已存成草稿", unconfirmed: "已送出、尚未確認", checking: "查回執中…", notDelivered: "沒有送達，文字留在草稿",
   answered: "已回答", over: "已不在等待回答", earlierAsk: "較早的提問", earlierAnswer: "若還沒回答，請在電腦上回答", pairTitle: "與這台電腦配對", deviceName: "裝置名稱", pairBtn: "配對", pairing: "配對中…", noHosts: "還沒有配對的電腦。在電腦上執行 pair，把它給的連結貼到上面。加到主畫面的 Botling 和 Safari 不共用配對，要各自配對一次。",
   pairNew: "配對一台電腦", pastePlaceholder: "貼上配對連結", badLink: "這不是配對連結；請貼上電腦 pair 給的整個連結", addHost: "加入電腦", listFailed: "讀不到 bot 清單", listCut: "清單太長，部分 worker 或待回答項目只在電腦上看得到",
-  searchAll: "搜尋 bot 和訊息", seekFailed: "讀不到那則訊息，請在電腦上看", messages: "訊息", searching: "搜尋中", onlyPictures: "只能拖放照片", searchFailed: "搜尋失敗", moreHits: "只列出最新的結果", seeking: "讀取到那則訊息（點一下回到最新）", nextBot: "下一個等你的 bot：", workers: "workers", worked: (n: number) => `工作了 ${n} 步`, steps: "步驟", crew: (running: number) => `${running} 個 worker 執行中`, logWords: { earlier: "更早的步驟", loading: "讀取步驟", failed: "讀不到步驟", retry: "重試", offline: "離線中，連上後可看步驟", empty: "沒有步驟", task: "交辦內容", report: "回報" }, hosts: "電腦", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看", olderOffline: "離線中，連上後可看更早的訊息", olderFailed: "讀不到更早的訊息", olderLoading: "讀取更早的訊息", showFull: "顯示完整回報", hideFull: "隱藏完整回報",
+  searchAll: "搜尋 bot 和訊息", seekFailed: "讀不到那則訊息，請在電腦上看", messages: "訊息", searching: "搜尋中", onlyPictures: "只能拖放照片", searchFailed: "搜尋失敗", moreHits: "只列出最新的結果", seeking: "讀取到那則訊息（點一下回到最新）", nextBot: "下一個等你的 bot：", workers: "workers", worked: (n: number) => `工作了 ${n} 步`, steps: "步驟", crew: (running: number) => `${running} 個 worker 執行中`, held: (held: number) => `${held} 個 worker 等待中`, mixed: (running: number, held: number) => `${running} 個執行中 · ${held} 個等待中`, waitingWord: "等待中", logWords: { earlier: "更早的步驟", loading: "讀取步驟", failed: "讀不到步驟", retry: "重試", offline: "離線中，連上後可看步驟", empty: "沒有步驟", task: "交辦內容", report: "回報" }, hosts: "電腦", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看", olderOffline: "離線中，連上後可看更早的訊息", olderFailed: "讀不到更早的訊息", olderLoading: "讀取更早的訊息", showFull: "顯示完整回報", hideFull: "隱藏完整回報",
   removeHost: "移除", failed: "沒有完成", running: "執行中", check: "查回執",
   unknownReceipt: "電腦還沒有這個動作的紀錄；仍未確認，不會自動重送", resendSame: "以同一請求再送", forget: "不再追蹤",
   answeredElsewhere: "這題已在電腦或其他裝置回答，畫面已更新", notAnswerable: "這題請在電腦上處理", notFound: "找不到這個 bot 或這一題",
@@ -304,7 +304,7 @@ const T = zh ? {
   offlineDraft: "Offline: nothing was sent; kept as a draft", unconfirmed: "Sent, not confirmed yet", checking: "Checking its receipt…", notDelivered: "Not delivered; the words are back in the draft",
   answered: "Answered", over: "No longer waiting", earlierAsk: "Earlier question", earlierAnswer: "If not answered yet, answer it on the computer", pairTitle: "Pair with this computer", deviceName: "Device name", pairBtn: "Pair", pairing: "Pairing…", noHosts: "No paired computers yet. Run pair on a computer and paste the link it gives above. A Home Screen Botling keeps its own pairings, apart from Safari: pair each once.",
   pairNew: "Pair a computer", pastePlaceholder: "Paste the pairing link", badLink: "Not a pairing link; paste the whole link pair printed on the computer", addHost: "Add a computer", listFailed: "Could not read the bot list", listCut: "The list is long: some workers or waiting items show only on the computer",
-  searchAll: "Search bots and messages", seekFailed: "Could not reach that message; see it on the computer", messages: "Messages", searching: "Searching", onlyPictures: "Only pictures can be dropped here", searchFailed: "Search failed", moreHits: "Only the newest results are listed", seeking: "Reading back to that message (tap for the latest)", nextBot: "Next bot waiting for you:", workers: "workers", worked: (n: number) => `Worked · ${n} ${n === 1 ? "step" : "steps"}`, steps: "Steps", crew: (running: number) => `${running} ${running === 1 ? "worker" : "workers"} running`, logWords: { earlier: "Earlier steps", loading: "Loading steps", failed: "Could not load the steps", retry: "Retry", offline: "Offline: steps load once connected", empty: "No steps", task: "Task", report: "Report" }, hosts: "Computers", cut: "(too long; cut here)", more: "Older lines are on the computer", olderOffline: "Offline: older lines load once connected", olderFailed: "Could not load older lines", olderLoading: "Loading older lines", showFull: "Show the full report", hideFull: "Hide the full report",
+  searchAll: "Search bots and messages", seekFailed: "Could not reach that message; see it on the computer", messages: "Messages", searching: "Searching", onlyPictures: "Only pictures can be dropped here", searchFailed: "Search failed", moreHits: "Only the newest results are listed", seeking: "Reading back to that message (tap for the latest)", nextBot: "Next bot waiting for you:", workers: "workers", worked: (n: number) => `Worked · ${n} ${n === 1 ? "step" : "steps"}`, steps: "Steps", crew: (running: number) => `${running} ${running === 1 ? "worker" : "workers"} running`, held: (held: number) => `${held} ${held === 1 ? "worker" : "workers"} waiting`, mixed: (running: number, held: number) => `${running} running · ${held} waiting`, waitingWord: "Waiting", logWords: { earlier: "Earlier steps", loading: "Loading steps", failed: "Could not load the steps", retry: "Retry", offline: "Offline: steps load once connected", empty: "No steps", task: "Task", report: "Report" }, hosts: "Computers", cut: "(too long; cut here)", more: "Older lines are on the computer", olderOffline: "Offline: older lines load once connected", olderFailed: "Could not load older lines", olderLoading: "Loading older lines", showFull: "Show the full report", hideFull: "Hide the full report",
   removeHost: "Remove", failed: "Not done", running: "Running", check: "Check",
   unknownReceipt: "The computer has no record of it yet; still unconfirmed, never resent on its own", resendSame: "Send again (same request)", forget: "Stop tracking",
   answeredElsewhere: "Already answered on the computer or another device; updated", notAnswerable: "Handle this one on the computer", notFound: "That bot or question is not there",
@@ -1364,7 +1364,7 @@ export class RemoteApp {
   private crewOf(host: HostState, bot: RemoteBot): RemoteWorker[] {
     const reading = this.folds.get(`${host.pairing.hostId}/${bot.id}/crew`) === true;
     return bot.workers.filter((worker) => {
-      if (worker.status === "running") return true;
+      if (worker.status === "running" || worker.held !== undefined) return true;
       const log = this.logs.find(host.pairing.hostId, bot.id, `w:${worker.id}`);
       if (reading && log?.open) return true;
       log?.toggle(false);
@@ -1372,17 +1372,27 @@ export class RemoteApp {
     }).sort((a, b) => b.startedAt - a.startedAt);
   }
 
-  /** Those workers: each opens to its steps and its report. */
+  /** Those workers: each opens to its steps and its report. Closed, the head line carries the first known progress. */
   private crewFold(host: HostState, bot: RemoteBot, workers: RemoteWorker[], progress?: RemoteChat["progress"]): Node[] {
     const running = runningOf(bot).length;
-    const ended = workers.length > running;
-    const rows = workers.map((worker) => this.logs.of({ hostId: host.pairing.hostId, botId: bot.id, workerId: worker.id, label: worker.title, running: worker.status === "running",
-      // An ended one's last numbers say nothing of it now.
-      progress: worker.status === "running" ? progress?.find((item) => item.id === worker.id) : undefined,
-      icon: worker.status === "running" ? h("span", { class: "log-mark running", "aria-hidden": "true" }) : svg(worker.status === "completed" ? ICON.check : ICON.cross, worker.status),
-      after: h("span", { class: "log-meta" }, engineIcon(worker.engine), h("span", { class: "elapsed" }, this.elapsed((worker.endedAt ?? this.now()) - worker.startedAt))),
-      ...(worker.status === "running" ? {} : { closed: () => this.render() }) }).el);
-    const fold = this.fold(`${host.pairing.hostId}/${bot.id}/crew`, false, [svg(ICON.right, T.workers), h("span", { class: "fold-label" }, running ? T.crew(running) : T.workers)], rows, "crew");
+    const held = workers.filter((worker) => worker.status !== "running" && worker.held !== undefined).length;
+    const ended = workers.length > running + held;
+    // An ended one's last numbers say nothing of it now.
+    const known = (worker: RemoteWorker) => worker.status === "running" || worker.held !== undefined ? progress?.find((item) => item.id === worker.id) : undefined;
+    const rows = workers.map((worker) => {
+      const waits = worker.status !== "running" && worker.held !== undefined;
+      const at = known(worker);
+      return this.logs.of({ hostId: host.pairing.hostId, botId: bot.id, workerId: worker.id, label: worker.title, running: worker.status === "running",
+        progress: at, ...(waits && !at ? { note: worker.held } : {}),
+        icon: waits ? svg(ICON.clock, T.waitingWord) : worker.status === "running" ? h("span", { class: "log-mark running", "aria-hidden": "true" }) : svg(worker.status === "completed" ? ICON.check : ICON.cross, worker.status),
+        after: h("span", { class: "log-meta" }, engineIcon(worker.engine), h("span", { class: "elapsed" }, this.elapsed((waits ? this.now() : worker.endedAt ?? this.now()) - worker.startedAt))),
+        ...(worker.status === "running" || waits ? {} : { closed: () => this.render() }) }).el;
+    });
+    const first = workers.find((worker) => worker.status === "running" && known(worker)) ?? workers.find((worker) => known(worker));
+    const bar = first ? progressBar({ ...known(first)!, label: known(first)!.label ?? first.title }, first.title, "crew-bar",
+      ...(first.status === "running" ? [] : [svg(ICON.clock, T.waitingWord)])) : null;
+    const words = running && held ? T.mixed(running, held) : running ? T.crew(running) : held ? T.held(held) : T.workers;
+    const fold = this.fold(`${host.pairing.hostId}/${bot.id}/crew`, false, [svg(ICON.right, T.workers), h("span", { class: "fold-label" }, words), ...(bar ? [bar] : [])], rows, "crew");
     // Closing the part lets an ended one go, too.
     if (ended) fold.querySelector("summary")!.addEventListener("click", () => queueMicrotask(() => this.render()));
     return [fold];
@@ -3485,7 +3495,7 @@ export class RemoteApp {
     if (!away.length && !approvals && !problem && !crew.length) return null;
     const note = (words: Child[]) => h("div", { class: "problem" }, svg(ICON.lock, T.onComputer), h("span", {}, ...words));
     return {
-      sig: JSON.stringify([away.map((item) => item.question ?? item.text), approvals, problem, crew.map((worker) => [worker.id, worker.status, worker.title, worker.endedAt]), crew.length ? chat?.progress ?? null : null]),
+      sig: JSON.stringify([away.map((item) => item.question ?? item.text), approvals, problem, crew.map((worker) => [worker.id, worker.status, worker.title, worker.endedAt, worker.held]), crew.length ? chat?.progress ?? null : null]),
       nodes: () => [
         ...(problem ? [note([problem])] : []),
         ...(approvals ? [note([`${approvals} ${T.approvals}`])] : []),

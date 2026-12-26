@@ -2,10 +2,13 @@
 import type { BotView, MessageView } from "../contract";
 import type { DaemonChat, DaemonLook } from "./daemon-types";
 import { graphicOf } from "./graphic";
-import { fitsOneFrame, type RemoteBot, type RemoteBotList, type RemoteChat } from "./wire";
+import { fitsOneFrame, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteWorker } from "./wire";
 
 /** A row's last sentence is at most this long. */
 const LAST_CHARS = 80;
+
+/** Running, or waiting for its job (`app_wait`): not a finished one. */
+const atWork = (worker: RemoteWorker) => worker.status === "running" || worker.held !== undefined;
 
 /**
  * A bot list that does not fit one `d` would be refused whole (`too_large`) and the page would show no bot at all, so
@@ -18,9 +21,9 @@ export function fitBotList(list: RemoteBotList): RemoteBotList {
   for (const [keep, idleOnly] of [[3, true], [10, false], [3, false], [0, false]] as const) {
     for (const bot of list.bots) {
       if (idleOnly && !bot.idle) continue;
-      const finished = bot.workers.filter((worker) => worker.status !== "running");
+      const finished = bot.workers.filter((worker) => !atWork(worker));
       const kept = new Set(keep ? finished.slice(-keep) : []);
-      bot.workers = bot.workers.filter((worker) => worker.status === "running" || kept.has(worker));
+      bot.workers = bot.workers.filter((worker) => atWork(worker) || kept.has(worker));
     }
     if (fitsOneFrame(list)) return list;
   }
@@ -46,12 +49,14 @@ export function fitBotList(list: RemoteBotList): RemoteBotList {
 }
 
 /**
- * A bot's workers, at most 30, in their order (oldest first): every running one, then the newest finished ones. A child
+ * A bot's workers, at most 30, in their order (oldest first): every running one, then those waiting for a job
+ * (`app_wait`), then the newest finished ones. A child
  * chat's row is not a worker (always "running"; renderer/worker-panel.ts `workerRowsOf` drops it too).
  */
 export function shownRows(all: BotView["subagentRows"]): BotView["subagentRows"] {
   const rows = all.filter((row) => !row.subBot);
-  const keep = new Set([...rows.filter((row) => row.status === "running"), ...rows.filter((row) => row.status !== "running").reverse()].slice(0, 30));
+  const rank = (row: BotView["subagentRows"][number]) => row.status === "running" ? 0 : row.wait ? 1 : 2;
+  const keep = new Set([...rows].reverse().sort((a, b) => rank(a) - rank(b)).slice(0, 30));
   return rows.filter((row) => keep.has(row));
 }
 
@@ -83,6 +88,8 @@ export function remoteBot(bot: BotView, doing: string | null, look: DaemonLook |
       id: row.id.slice(0, 200), title: row.title.slice(0, 200), status: row.status, startedAt: row.startedAt, endedAt: row.endedAt,
       waiting: row.waitingOn ? row.waitingOn.title.slice(0, 200) : null,
       engine: row.workerEngine ?? row.pick?.engine ?? row.head ?? null, step: steps.get(`${bot.id}/${row.id}`) ?? null,
+      // The desktop's rule (renderer/payload.ts `waiting`): not running, with a wait.
+      ...(row.status !== "running" && row.wait ? { held: oneLine(row.wait.label).slice(0, 80) } : {}),
     })),
     ...placeOf(bot, look), color: held && held.avatar === bot.avatar && HEX.test(held.color) ? held.color : null,
     maintainer: bot.maintainer === true, lastAt: bot.lastActivity ?? null,

@@ -9,7 +9,8 @@ import { DeviceStore, sha256hex, type DeviceScope } from "../../src/remote/devic
 import { RemoteGateway, type CallResult } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
 import { PROGRESS_TTL_MS } from "../../src/remote/progress";
-import type { RemoteChat } from "../../src/remote/wire";
+import { fitBotList, remoteBot } from "../../src/remote/list-views";
+import type { RemoteBotList, RemoteChat, RemoteWorker } from "../../src/remote/wire";
 import { FakeDaemon, fakeBot, line } from "../remote-fakes";
 
 const worker = (id: string, status = "running") => ({ id, title: id, status, head: "claude", startedAt: 1, endedAt: null, unsettledAt: null, settled: false, prompt: "" });
@@ -51,6 +52,29 @@ describe("remote v1 workers' progress", () => {
     expect(got.progress).toEqual([{ id: "w1", percent: 100 / 146, current: 1, total: 146, label: "cases" }]);
     expect(JSON.stringify(got)).not.toContain("secret");
     expect(reads).toEqual(["B1"]);
+  });
+
+  it("lists a worker waiting for its job apart from the finished ones, with its wait's numbers, and keeps it past the 30", async () => {
+    const { read, daemon, rows, gateway, device } = setup();
+    const held = { ...worker("h1", "completed"), wait: { label: "remote job", until: 2, lastCheck: null } };
+    const finished = Array.from({ length: 40 }, (_, i) => worker(`f${i}`, "completed"));
+    daemon.bots_ = [fakeBot("B1", "alpha", { subagentRows: [held, ...finished] as never })];
+    rows.now = [wait("h1", { real: true, on: { type: "check", text: "remote job" }, progress: { percent: 25, current: 1, total: 4 } })];
+    expect(chatOf(await read()).progress).toEqual([{ id: "h1", percent: 25, current: 1, total: 4, label: "remote job" }]);
+    const list = await gateway.call(device.id, "bots.list", {});
+    const workers = (list as { result: RemoteBotList }).result.bots[0]!.workers;
+    expect(workers).toHaveLength(30);
+    expect(workers[0]).toMatchObject({ id: "h1", status: "completed", held: "remote job" });
+    expect(workers.filter((item) => item.held !== undefined)).toHaveLength(1);
+  });
+
+  it("drops finished workers from a list too long for one frame before one that waits", () => {
+    const row = (id: string, over: Partial<RemoteWorker>): RemoteWorker => ({ id, title: "工".repeat(200), status: "completed", startedAt: 1, endedAt: 2, waiting: null, engine: "claude", step: null, ...over });
+    const bots = Array.from({ length: 60 }, (_, b) => ({ ...remoteBot(fakeBot(`B${b}`, "x"), null, null, new Map()),
+      workers: [row("h", { held: "job" }), ...Array.from({ length: 29 }, (_, i) => row(`f${i}`, {}))] }));
+    const fitted = fitBotList({ hostId: "H1", rev: 1, bots, waiting: [] });
+    expect(fitted.bots.every((bot) => bot.workers[0]!.id === "h")).toBe(true);
+    expect(fitted.bots[0]!.workers.length).toBeLessThan(30);
   });
 
   it("reads once within its time, then again", async () => {

@@ -3336,8 +3336,51 @@ describe("remote v1 page: a running worker's progress", () => {
     progress = null;
     await app.readChat();
     await flush();
-    expect(root.querySelector(".log-progress")).toBeNull();
+    expect(root.querySelector(".log-progress, .crew-bar")).toBeNull();
     expect(rows(root)).toHaveLength(3);
+  });
+
+  const head = (root: HTMLElement) => [root.querySelector(".crew > summary .fold-label")!.textContent, root.querySelector(".crew > summary .crew-bar")?.textContent ?? null];
+
+  it("says the first known progress on the closed list's head line, and nothing more when none is known", async () => {
+    let progress: unknown = [{ id: "w2", percent: 40 }, { id: "w3", percent: 5, label: "later" }];
+    const { app, root } = await opened(() => progress);
+    expect(root.querySelector<HTMLDetailsElement>(".crew")!.open).toBe(false);
+    // The newest worker that has one, under its own name where it has no label.
+    expect(head(root)).toEqual(["3 workers running", "w240%"]);
+    progress = null;
+    await app.readChat();
+    await flush();
+    expect(head(root)).toEqual(["3 workers running", null]);
+    expect(root.querySelector(".crew > summary")!.children).toHaveLength(2);
+  });
+
+  it("lists a worker waiting for its job as waiting, with its label and bar, and never counts it as running", async () => {
+    let workers = [worker("w1"), worker("h1", { status: "completed", endedAt: 2, held: "remote job" }), worker("old", { status: "completed", endedAt: 2 })];
+    let progress: unknown = [{ id: "h1", percent: 25, current: 1, total: 4, label: "remote job" }];
+    const auto = (op: string): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [{ ...bot("B1", "alpha"), workers }], waiting: [] } }
+      : op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines: [], ...(progress ? { progress } : {}) } } : defaultAuto(op);
+    const { app, root, host } = mount(new MemoryKeyValue(), { auto: () => auto });
+    host().work = true;
+    host().options.onState?.("live");
+    await app.loadHost(app.hosts.get("H1")!);
+    app.openChat("B1");
+    await flush();
+    expect(head(root)).toEqual(["1 running · 1 waiting", "remote job1/4"]);
+    expect(root.querySelector('.crew-bar [aria-label="Waiting"]')).not.toBeNull();
+    expect(rows(root)).toEqual([["w1", null], ["h1", "remote job1/4"]]);
+    const held = root.querySelectorAll(".crew .log")[1]!;
+    expect(held.querySelector('.log-lead [aria-label="Waiting"]')).not.toBeNull();
+    expect(held.querySelector(".log-head.running")).toBeNull();
+    expect(root.querySelector(".work")!.textContent).not.toContain("2");
+    // Alone, and with no numbers: its label, and a head that claims nothing is running.
+    workers = [workers[1]!];
+    progress = null;
+    await app.loadHost(app.hosts.get("H1")!);
+    await app.readChat();
+    await flush();
+    expect(head(root)).toEqual(["1 worker waiting", null]);
+    expect(rows(root)).toEqual([["h1", "remote job"]]);
   });
 });
 
