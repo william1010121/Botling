@@ -3392,7 +3392,7 @@ describe("remote v1 page: a running worker's progress", () => {
     await flush();
     root.querySelector<HTMLElement>(".crew .log-head")!.click();
     await flush();
-    workers = [workers[0]!, { ...workers[1]!, held: "job B" }];
+    workers = [workers[0]!, worker("h1", { status: "completed", endedAt: 2, held: "job B" })];
     await again();
     expect(rows(root)).toEqual([["w1", "40%"], ["h1", "job B"]]);
     workers = [worker("w1", { status: "completed", endedAt: 3 }), workers[1]!];
