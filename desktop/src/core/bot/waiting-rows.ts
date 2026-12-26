@@ -116,7 +116,7 @@ export class BotWaits {
           on: { type: on.kind === "monitorRunning" ? "monitor" : on.kind, text: cleanLine(on.title) } }, ...(file ? { file } : {}) });
       } else {
         const step = record?.steps.findLast(one => one.kind !== "text" && one.kind !== "message" && !!one.title.trim());
-        const about = step && notes?.described?.step === step.id ? notes.described.words : undefined;
+        const about = notes?.described && notes.described.step === step?.id ? notes.described.words : undefined;
         const command = step?.tool === "Bash" && !step.done && step.detail ? { command: cleanLine(step.detail) } : {};
         // A sub-agent the bot itself put in the background is something it waits for; a worker of its own is just at work.
         const awaited = agents.has(worker.id) && !isWorkerType(record?.type);
