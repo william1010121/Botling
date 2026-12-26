@@ -35,17 +35,22 @@ async function frameOf(passive = false, more: Partial<MessageView> = {}) {
   const store = new WorkspaceStore(async (botId = bot.id): Promise<ResultOf<"chat.snapshot">> => {
     return { epoch: "test", seq: 0, bots: [bot, other], imported: null, components: {},
       plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
-      chat: { botId, messages: botId === bot.id ? [line] : [], running: null, live: [], runs: [], heads: null, pendingFiles: [{ id: "f", name: "a.png", kind: "image" }] } };
+      chat: { botId, messages: botId === bot.id ? [line] : [{ ...line, id: "m2" }], running: null, live: [], runs: [], heads: null, pendingFiles: [{ id: "f", name: "a.png", kind: "image" }] } };
   });
   await store.select(bot.id);
   let respond: (message: unknown) => void = () => {};
+  // While held, chat.send gets no answer until the test gives one.
+  let held: ((failed?: boolean) => void)[] | null = null;
   const commands: { type: string; [key: string]: unknown }[] = [];
   const client = new Client({ protocol: PROTOCOL_VERSION, subscribe(fn) { respond = fn; return () => {}; },
     post(envelope) {
       const { id, cmd } = RequestEnvelope.parse(envelope);
       commands.push(cmd);
-      queueMicrotask(() => respond({ v: PROTOCOL_VERSION, id, ok: true,
-        result: cmd.type === "chat.send" ? { messageId: "m", turnId: "t" } : { specs: [] } }));
+      const answer = (failed?: boolean) => respond(failed
+        ? { v: PROTOCOL_VERSION, id, ok: false, error: { code: "core_unavailable", message: "gone" } }
+        : { v: PROTOCOL_VERSION, id, ok: true, result: cmd.type === "chat.send" ? { messageId: "m", turnId: "t" } : { specs: [] } });
+      if (cmd.type === "chat.send" && held) held.push(answer);
+      else queueMicrotask(() => answer());
     },
   });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -78,7 +83,14 @@ async function frameOf(passive = false, more: Partial<MessageView> = {}) {
   const sent = () => commands.filter(cmd => cmd.type === "chat.send");
   const select = (botId: string) => act(async () => { await store.select(botId); });
   const done = () => act(async () => root.unmount());
-  return { say, shows, sent, commands, select, settle, done, preview: () => bar?.preview };
+  const hold = () => { held = []; };
+  const release = async (failed?: boolean) => {
+    const waiting = held ?? [];
+    held = null;
+    await act(async () => { for (const answer of waiting) answer(failed); });
+    await settle();
+  };
+  return { say, shows, sent, commands, select, settle, done, hold, release, preview: () => bar?.preview };
 }
 
 const trainer = { type: "quoteWaiting", id: "w1", name: "Trainer", shown: "Waiting for a command · npm run train\nNewest output: epoch 3/10" };
@@ -164,6 +176,59 @@ it("belongs to its bot's chat: another chat neither shows nor sends it", async (
   await shows(null);
   await say({ type: "send", text: "hi" });
   expect(sent()).toEqual([{ type: "chat.send", botId: other.id, text: "hi" }]);
+  await done();
+});
+
+it("× drops this chat's reference and leaves another chat's reply", async () => {
+  const { say, shows, select, done } = await frameOf();
+  await say(trainer);
+  await select(other.id);
+  await say({ type: "reply", messageID: "m2" });
+  await select(bot.id);
+  await shows("About Trainer");
+  await say({ type: "cancelReply" });
+  await shows(null);
+  await select(other.id);
+  await shows("Reply to Other");
+  await done();
+});
+
+it("× drops this chat's reply and leaves another chat's reference", async () => {
+  const { say, shows, sent, select, done } = await frameOf();
+  await select(other.id);
+  await say(trainer);
+  await select(bot.id);
+  await say({ type: "reply", messageID: "m1" });
+  await shows("Reply to Project");
+  await say({ type: "cancelReply" });
+  await shows(null);
+  await select(other.id);
+  await shows("About Trainer");
+  await say({ type: "send", text: "停掉它" });
+  expect(sent()[0]!.text).toMatch(/^About your worker "Trainer" \(w1\): 停掉它\n/);
+  await done();
+});
+
+it("keeps the reference when the send fails", async () => {
+  const { say, shows, sent, hold, release, done } = await frameOf();
+  await say(trainer);
+  hold();
+  await say({ type: "send", text: "停掉它" });
+  await release(true);
+  await shows("About Trainer");
+  await say({ type: "send", text: "停掉它" });
+  expect(sent()[1]).toEqual(sent()[0]);
+  await done();
+});
+
+it("keeps a row quoted while a send is under way", async () => {
+  const { say, shows, hold, release, done } = await frameOf();
+  await say(trainer);
+  hold();
+  await say({ type: "send", text: "停掉它" });
+  await say(sweep);
+  await release();
+  await shows("About Sweep");
   await done();
 });
 

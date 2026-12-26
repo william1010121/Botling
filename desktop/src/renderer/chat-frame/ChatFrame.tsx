@@ -421,8 +421,9 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           }
           return;
         case "cancelReply":
-          if (!replyingRef.current && askRef.current) onAskDone?.();
-          setReplying(null);
+          // Only what this chat's bar shows (its reply, else its reference): another chat's stays.
+          if (replyingRef.current && replyingRef.current.botId === chat?.botId) setReplying(null);
+          else if (askRef.current && askRef.current.botId === chat?.botId) onAskDone?.();
           return;
         case "taskOutput": {
           if (!chat || typeof action.messageID !== "string" || typeof action.taskID !== "string") return;

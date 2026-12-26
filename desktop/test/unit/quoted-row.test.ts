@@ -3,6 +3,7 @@
 // the row as a quote above them, in the bubble and on the board, and it previews and searches as those words.
 import { describe, expect, it } from "vitest";
 import { messageElement } from "../../../Web/src/messages";
+import { BRIEF, withBriefing } from "../../builtin-plugins/botling.pin-area/src/model";
 import type { BotView, MessageView } from "../../src/contract";
 import { quotedRowText, readQuotedRow } from "../../src/contract/quoted-row";
 import { preview } from "../../src/core/bot/view-functions";
@@ -35,9 +36,16 @@ describe("the format", () => {
   });
 
   it("reads a worker with an agent id and a command, whatever their names hold", () => {
-    expect(readQuotedRow(askOwnerText({ ...worker, agentId: "ag-7", title: 'Fix "a (b): c" @x' }, "why?"))).toEqual({ name: 'Fix "a (b): c" @x', rows, words: "why?" });
+    expect(readQuotedRow(askOwnerText({ ...worker, agentId: "ag-7", title: 'Fix "a (b): c" @x' }, "why?"))).toEqual({ name: "Fix 'a (b): c' @x", rows, words: "why?" });
     expect(readQuotedRow(quotedRowText({ name: "Sweep\nnow", ids: "r:t", command: true, shown: "Waiting", question: " stop " })))
       .toEqual({ name: "Sweep now", rows: ["Waiting"], words: "stop" });
+  });
+
+  it.each([
+    ["a worker", askOwnerText({ ...worker, title: 'Check "retry" (v2): timeouts' }, "why?"), "Check 'retry' (v2): timeouts"],
+    ["a command", quotedRowText({ name: 'echo "a" (task 1): b', ids: "r:t", command: true, shown: "Waiting", question: "why?" }), "echo 'a' (task 1): b"],
+  ])("reads back the name of %s with quotes and brackets in it, the quotes as '", (_kind, text, name) => {
+    expect(readQuotedRow(text)).toMatchObject({ name, words: "why?" });
   });
 
   it.each([
@@ -61,6 +69,19 @@ describe("the format", () => {
 it("is drawn from the stored text alone: your words, and the row beside them; a bot's line is left alone", () => {
   expect(drawn(sent)).toMatchObject({ text: "幫它加進度條", quotedRow: { name: "Trainer", rows } });
   expect(drawn(sent, "bot")).toMatchObject({ text: sent });
+});
+
+// botling.pin-area's beforeSend adds its note after the message before the core stores it.
+it("reads the words and the row back from a line the Pin Area's briefing was added to", () => {
+  const brief = `${BRIEF}\np-0001「A」進行中 · x\n（以最後一則現況為準。）`;
+  const stored = withBriefing(sent, brief);
+  expect(stored.endsWith(`\n\n${brief}`)).toBe(true);
+  expect(readQuotedRow(stored)).toEqual({ name: "Trainer", rows, words: "幫它加進度條" });
+  expect(drawn(stored)).toMatchObject({ text: "幫它加進度條", quotedRow: { name: "Trainer", rows } });
+  // one you typed stays yours: as typed with no briefing, and as withBriefing rewrites it with one
+  const words = `look\n\n${BRIEF}\nmine`;
+  expect(drawn(askOwnerText(worker, words)).text).toBe(words);
+  expect(drawn(withBriefing(askOwnerText(worker, words), brief))).toMatchObject({ text: "look\n\n〔 Pin 區現況 〕\nmine", quotedRow: { rows } });
 });
 
 it.each([["bubble", false], ["board", true]])("shows the quote above your words in the %s style, all of it on a press", (_style, board) => {
