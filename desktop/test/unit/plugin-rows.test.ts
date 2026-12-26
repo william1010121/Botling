@@ -257,6 +257,16 @@ describe("M5-13b: reconcilePluginRows and pluginsDigestOf", () => {
       t.db.close();
     });
 
+    it("migrate: a partial write never runs the pass, so it neither records an approval nor uses the pass up", async () => {
+      const t = setup("plugin-rows-trust-partial");
+      await t.writer.submit((tx) => reconcilePluginRows(tx, t.stream, t.installed(), 1_000));
+      await t.writer.submit((tx) => reconcilePluginRows(tx, t.stream, t.installed(), 2_000, { partial: true, trust: "migrate" }));
+      expect((readRowBody(t.db, t.stream, "plugin:old.tool") as PluginRow).grants).toEqual({});
+      expect(t.metaFlag()).toBeUndefined();
+      await t.writer.close();
+      t.db.close();
+    });
+
     it("migrate: a plugin that is new in this sync, and a bot-written row, get no record", async () => {
       const t = setup("plugin-rows-trust-new");
       // new: no previous row at all

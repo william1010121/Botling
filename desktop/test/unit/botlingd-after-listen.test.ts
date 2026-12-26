@@ -9,7 +9,7 @@ import { FeLink, MemoryFeStorage, systemClock } from "../../src/fe-link";
 import { unixDial } from "../../src/fe-link/unix-dial";
 import { AdminClient } from "../../src/server/admin-client";
 import { AfterListen } from "../../src/server/botlingd-after-listen";
-import { builtInRowsCurrent } from "../../src/server/built-in-rows";
+import { builtInRowsCurrent, rowsSyncedBefore, syncBuiltInRows } from "../../src/server/built-in-rows";
 import { Botlingd } from "../../src/server/botlingd";
 import { MIN_FE_VERSION } from "../../src/server/botlingd-start";
 import { SessionCommands, type SessionLink } from "../../src/server/session/session-commands";
@@ -311,9 +311,28 @@ describe("botlingd with held start-up work", () => {
     sql(dataDir, (db) => db.prepare("DELETE FROM meta WHERE key = 'plugin.trust.v1'").run());
     makeBoardStale(dataDir);
     const lines: string[] = [];
-    await held((line) => lines.push(line));
+    const daemon = await held((line) => lines.push(line));
     expect(lines).toContain("start: plugin rows: builtInRowsCurrent=false early=all");
     expect(pluginRows()).toBe(1);
+    // The full sync has run and is not also held: a stop does not run it again, so a row removed now stays away.
+    sql(dataDir, (db) => db.prepare("DELETE FROM rows WHERE key = 'plugin:late'").run());
+    await daemon.stop();
+    expect(pluginRows()).toBe(0);
+  });
+
+  it("counts a folder whose sync record cannot be read as never synced", () => {
+    const content = { hub: { reader: () => { throw new Error("closed"); } } } as unknown as Parameters<typeof rowsSyncedBefore>[0];
+    expect(rowsSyncedBefore(content)).toBe(false);
+  });
+
+  it("logs a failed built-ins write instead of throwing", async () => {
+    const log = vi.fn();
+    const content = {
+      paths: { dataDir: "unused" }, log, core: { plugins: { registry: { plugins: [] } } },
+      runtime: { scope: { submit: () => Promise.reject(new Error("disk")) } },
+    } as unknown as Parameters<typeof syncBuiltInRows>[0];
+    await expect(syncBuiltInRows(content)).resolves.toBeUndefined();
+    expect(log).toHaveBeenCalledWith("built-in plugin rows: disk");
   });
 
   it("counts a built-in whose folder cannot be hashed as not current", () => {
