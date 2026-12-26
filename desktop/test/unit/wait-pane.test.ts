@@ -8,6 +8,7 @@ import { TicketPanel } from "../../../Web/src/tickets";
 import type { Action, ChatState } from "../../../Web/src/types";
 import type { WaitRow } from "../../src/contract/waits";
 import { excerptState } from "../../src/renderer/chat-frame/excerpt-state";
+import { postToChat } from "../../src/renderer/editor-surface";
 
 const box = { text: "", setText() {}, append() {}, focus() {} };
 let posted: Action[] = [];
@@ -345,4 +346,19 @@ it("keeps the chip as it was without a number to show", () => {
   expect(far()).toBeNull();
   expect(pane().classList.contains("counted")).toBe(false);
   expect(pane().innerHTML).toBe(plain);
+});
+
+it("says so when the shell's bridge refuses a message for the chat page, not while it is unbound", () => {
+  const said = vi.spyOn(console, "error").mockImplementation(() => {});
+  let stamp: object | null = {};
+  Object.defineProperty(window, "botling", { value: { editorHost: { current: () => stamp, post: () => false } }, configurable: true });
+  try {
+    postToChat({ botling: "waitRows", botID: "B", rows: null });
+    expect(said.mock.calls).toEqual([["Botling chat bridge refused a waitRows message"]]);
+    stamp = null;
+    postToChat({ botling: "waitRows", botID: "B", rows: null });
+    expect(said).toHaveBeenCalledTimes(1);
+  } finally {
+    delete (window as { botling?: unknown }).botling;
+  }
 });
