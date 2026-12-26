@@ -165,15 +165,22 @@ export class SessionCommands {
     return turn;
   }
 
+  /** The code of the `waits.view` failures now running, "" after a success: asked every few seconds, one line each run. */
+  private waitsFailed = "";
+
   private async run(req: string, cmd: Command): Promise<void> {
     const timing = { started: performance.now(), traceId: "switchTrace" in cmd ? cmd.switchTrace : undefined };
     try {
       const result = await this.host.engine.run(cmd);
+      if (cmd.type === "waits.view") this.waitsFailed = "";
       this.sendRes({ t: "res", req, ok: true, result: result ?? null }, cmd.type, timing);
     } catch (error) {
       const wire = error instanceof ContractError ? error.toWire() : { code: "internal" as const, message: errorText(error).slice(0, 2_000) };
       // The pane keeps quiet about a failed read, so it is written down here.
-      if (cmd.type === "waits.view") this.host.log(`waits.view failed (${wire.code}): ${wire.message.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 300)}`);
+      if (cmd.type === "waits.view" && this.waitsFailed !== wire.code) {
+        this.waitsFailed = wire.code;
+        this.host.log(`waits.view failed (${wire.code}): ${wire.message.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 300)}`);
+      }
       this.sendRes({ t: "res", req, ok: false, error: wire }, cmd.type, timing);
     }
   }

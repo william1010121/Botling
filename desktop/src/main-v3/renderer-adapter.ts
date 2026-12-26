@@ -211,10 +211,7 @@ export class RendererAdapter {
     }
     if (this.stopped) return closingAnswer();
     if (cmd.type === "plugins.web") return { ok: true, result: await this.pluginsWebAnswer() };
-    const result = await this.options.link.request(cmd).catch((error: unknown) => {
-      if (cmd.type === "waits.view") this.auditReadFailure(cmd.type, error);
-      throw error;
-    });
+    const result = await this.options.link.request(cmd);
     if (cmd.type === "plugins.panel") {
       try {
         return { ok: true, result: await panelByRef(result, this.bySource(), cmd.name, this.webKeys) };
@@ -573,7 +570,7 @@ export class RendererAdapter {
     }
   }
 
-  private auditReadFailure(command: "chat.open" | "chat.meta" | "waits.view", error: unknown): void {
+  private auditReadFailure(command: "chat.open" | "chat.meta", error: unknown): void {
     const code = (error as { wire?: WireError } | null)?.wire?.code;
     const kind = code ?? (error instanceof Error ? error.name : "unknown");
     this.audit(`${command}: read failed (${kind.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64)})`);
