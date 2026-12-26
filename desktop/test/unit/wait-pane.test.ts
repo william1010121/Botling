@@ -217,3 +217,28 @@ it("adds the details to ticket mode's own worker row and lists nothing twice", (
   expect(document.querySelector(".run-row .wait-ask")).toBeTruthy();
   expect([...document.querySelectorAll<HTMLElement>(".wait-row")].map(each => each.dataset.wait)).toEqual(["task:r:t"]);
 });
+
+it("shows a wait's label, a bar with its numbers and the worker's last words, the command only in the tooltip", () => {
+  const panel = new TicketPanel(box);
+  answer(panel, [row({ on: { type: "check", text: "288 runs on 5090-1" }, output: undefined, line: undefined, changedAt: undefined, lastCheck: Date.now() - 120_000,
+    progress: { current: 93, total: 288, percent: 32.3 }, said: "I collect the angles next.", command: "ssh 5090-1 ./check.sh" })]);
+  const what = document.querySelector<HTMLElement>(".wait-what")!;
+  expect(what.textContent).toBe("288 runs on 5090-1");
+  expect(what.title).toBe("ssh 5090-1 ./check.sh");
+  expect(document.querySelector<HTMLElement>(".wait-progress .run-bar i")!.style.width).toBe("32.3%");
+  expect(document.querySelector(".wait-count")!.textContent).toBe("93 / 288");
+  expect(document.querySelector(".wait-said")!.textContent).toBe("I collect the angles next.");
+  expect(document.querySelector(".wait-row")!.textContent).not.toContain("ssh 5090-1");
+});
+
+it("says there is no progress, or that it could not be read, and draws no bar", () => {
+  const panel = new TicketPanel(box);
+  answer(panel, [row({ on: { type: "working", text: "Run all 144 runs" }, command: "ssh box run", output: undefined, line: undefined, changedAt: undefined })]);
+  expect(document.querySelector(".wait-row")!.textContent).toContain("No progress info");
+  expect(document.querySelector(".run-bar")).toBeNull();
+  answer(panel, [row({ label: "runs done", unreadable: true })]);
+  expect(document.querySelector(".wait-row")!.textContent).toContain("Progress could not be read");
+  expect(document.querySelector(".wait-row")!.textContent).not.toContain("No progress info");
+  expect(document.querySelector(".wait-what")!.textContent).toBe("runs done");
+  expect(document.querySelector(".run-bar")).toBeNull();
+});

@@ -607,7 +607,7 @@ describe("Codex head: app-managed workers", () => {
     const workerStart = handed.params("thread/start");
     expect(workerStart).toMatchObject({ cwd: "/tmp/bot", approvalPolicy: "on-request", sandbox: "workspace-write", developerInstructions: expect.stringContaining("You are a worker."), model: "gpt-worker", config: { "features.multi_agent": false, "agents.enabled": false } });
     // A worker thread's dynamic tools: a note to its owner, the browser, the Note's read tools and html_preview.
-    expect(workerStart.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_notify_owner", "app_wait", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
+    expect(workerStart.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_notify_owner", "app_wait", "app_progress", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
     expect(session.workerRecords).toMatchObject([{ id: task, name: "Parser", run: 1, wasActive: true, reportPending: false }]);
     // The same request again (a retry) gets the same receipt and starts nothing.
     expect(new Out(session.receive(JSON.stringify({ method: "item/tool/call", id: serverId, params: { threadId: COORD, turnId: "t1", callId: `call-${serverId}`, tool: "app_handoff", arguments: { instructions: "Build the parser\nwith tests", name: "Parser" } } }))).writes[0]).toEqual(handed.writes[0]);
@@ -1144,6 +1144,17 @@ describe("Codex head: app_wait asks", () => {
     session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
     session.receive(call(COORD, "t1"));
     expect(workerWait).toHaveBeenCalledWith(wait, !bypass);
+    await session.core.close();
+  });
+
+  it.each([{ bypass: false }, { bypass: true }])("app_progress goes the same way (%j)", async ({ bypass }) => {
+    const workerWait = vi.fn(async () => ({}));
+    const session = new CodexSession(config({ bypassPermissions: bypass, asyncOutput: () => {}, workerNotify: () => ({}), workerWait }));
+    ready(session);
+    session.send("Train");
+    session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+    session.receive(call(COORD, "t1").replace('"app_wait"', '"app_progress"'));
+    expect(workerWait).toHaveBeenCalledWith(wait, !bypass, "app_progress");
     await session.core.close();
   });
 });

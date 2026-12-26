@@ -48,7 +48,7 @@ describe("a Claude worker's run", () => {
     expect(r).toMatchObject({ accepted: true, run: 1 });
     const head = h.heads[0]!;
     expect(head.config).toMatchObject({ cwd: h.cwd, resume: false, model: "sonnet", persistSession: true });
-    expect(head.config.appMcp?.tools.map((tool: { name: string }) => tool.name)).toEqual(["app_notify_owner", "app_wait", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
+    expect(head.config.appMcp?.tools.map((tool: { name: string }) => tool.name)).toEqual(["app_notify_owner", "app_wait", "app_progress", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
     expect(head.config.sessionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(head.config.sessionId).not.toBe("coordinator");
     expect(head.config.systemPrompt).toBe(composeClaudeWorker({ waits: true, workingFolder: h.cwd }).text);
@@ -456,7 +456,9 @@ describe("agent definitions", () => {
     expect(h.heads[0]!.config).toMatchObject({ model: "haiku", tools: ["Read", "Grep"] });
     // No Bash, so no app_wait (it runs a shell command), in the tools or the prompt.
     expect(h.heads[0]!.config.appMcp?.tools.map((tool: { name: string }) => tool.name)).not.toContain("app_wait");
+    expect(h.heads[0]!.config.appMcp?.tools.map((tool: { name: string }) => tool.name)).not.toContain("app_progress");
     expect(h.heads[0]!.config.systemPrompt).not.toContain("app_wait");
+    expect(h.heads[0]!.config.systemPrompt).not.toContain("app_progress");
     expect(h.heads[0]!.config.systemPrompt).toBe(composeClaudeWorker({ waits: false, workingFolder: h.cwd, agentDefinition: "You review code carefully." }).text);
     await h.workers.tool("app_handoff", { instructions: "Quick", subagent_type: "reviewer", model: "opus" });
     expect(h.heads[1]!.config.model).toBe("opus");

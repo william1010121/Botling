@@ -31,7 +31,7 @@ function host(rows: Row[], options: { files?: Record<string, string>; steps?: Re
     records: options.records ?? [],
     subagentRowBook: { subagentRows: () => rows },
     members: [{ ...(options.turn ? { turn: { tasks: options.turn } } : {}), subagents: { get: (id: string) => records.get(id), waitOutputOf: (record: { id: string }) => options.files?.[record.id],
-      satelliteOf: (id: string) => id === options.satellite ? { name: "box" } : undefined } }],
+      satelliteOf: (id: string) => id === options.satellite ? { name: "box" } : undefined, notesOf: () => undefined } }],
   } as unknown as WaitsHost;
 }
 const waiting = (id: string, more: object = {}): Row => ({ id, title: id, status: "running", startedAt: NOW - 3_600_000,
@@ -75,7 +75,7 @@ it("lists the bot's own running commands and Monitors, not those a listed worker
   ] }];
   const found = await new BotWaits(host([{ id: "w", title: "W", status: "running", startedAt: NOW }], { records }), () => NOW).rows();
   expect(found.map(row => row.id)).toEqual(["task:t1", "task:t5", "w"]);
-  expect(found[0]).toMatchObject({ kind: "command", name: "Run the sweep", real: true, startedAt: NOW - 5_000, line: "75%", on: { type: "command", text: "python sweep.py" } });
+  expect(found[0]).toMatchObject({ kind: "command", name: "Run the sweep", real: true, startedAt: NOW - 5_000, line: "75%", on: { type: "command", text: "" }, command: "python sweep.py", progress: { percent: 75 } });
   expect(found[1]!.output).toBeUndefined();
 });
 
@@ -175,4 +175,58 @@ it("does not wait on a FIFO reported as an output file", async () => {
   // Lets a blocked open go, so a failure here ends the test run too.
   if (!done) closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
   expect(done).toBe(true);
+});
+
+/** A bot whose one member is a real book, as the running app's. */
+const booked = (book: SubagentBook, rows: Row[]) => ({ records: [], subagentRowBook: { subagentRows: () => rows }, members: [{ subagents: book }] }) as unknown as WaitsHost;
+const record = (more: object) => ({ id: "a", description: "a", prompt: "", status: "running", background: true, startedAt: 0, steps: [], ...more });
+
+it("shows what app_wait's check last printed: its numbers, the worker's last words and the check command", async () => {
+  const book = new SubagentBook([record({ status: "completed", wait: { routine: "r", label: "288 runs", until: 1 } }) as never]);
+  book.text("a", "Submitted. I collect the angles next.");
+  book.checked("a", { routine: "r", command: "ssh box ./check.sh", output: "warming\n\x1b[32mrunning 93/288\x1b[0m\n", broken: false });
+  const rows: Row[] = [{ id: "a", title: "A", status: "completed", startedAt: NOW, wait: { routine: "r", label: "288 runs", lastCheck: NOW - 1 } }];
+  const [row] = await new BotWaits(booked(book, rows), () => NOW).rows();
+  expect(row).toMatchObject({ on: { type: "check", text: "288 runs" }, progress: { current: 93, total: 288, percent: 32.3 },
+    said: "Submitted. I collect the angles next.", command: "ssh box ./check.sh" });
+  expect(row!.line).toBeUndefined();
+  // No numbers: the line itself, and no bar.
+  book.checked("a", { routine: "r", command: "c", output: "still running\n", broken: false });
+  let [next] = await new BotWaits(booked(book, rows), () => NOW).rows();
+  expect(next).toMatchObject({ line: "still running" });
+  expect(next!.progress).toBeUndefined();
+  // A check that could not run, or one of an earlier wait, leaves no number.
+  for (const check of [{ routine: "r", output: "1/2\n", broken: true }, { routine: "old", output: "1/2\n", broken: false }]) {
+    book.checked("a", { command: "c", ...check });
+    [next] = await new BotWaits(booked(book, rows), () => NOW).rows();
+    expect(next!.progress).toBeUndefined();
+  }
+});
+
+it("names a working worker's command by its description, keeps the command, and adds the progress it registered", async () => {
+  const book = new SubagentBook([record({}) as never]);
+  book.text("a", "Running the sweep now; the table comes next.");
+  book.toolUse({ id: "s1", tool: "Bash", title: "Run R=/tmp/x; ssh box", detail: "R=/tmp/x; ssh box run", parent: "a",
+    input: { command: "R=/tmp/x; ssh box run", description: "Run all 144 runs" } });
+  const rows: Row[] = [{ id: "a", title: "A", status: "running", startedAt: NOW }];
+  const waits = new BotWaits(booked(book, rows), () => NOW);
+  let [row] = await waits.rows();
+  expect(row).toMatchObject({ real: false, on: { type: "working", text: "Run all 144 runs" }, command: "R=/tmp/x; ssh box run", said: "Running the sweep now; the table comes next." });
+  expect(row!.progress).toBeUndefined();
+  book.progressed("a", { label: "runs done", command: "c", progress: { current: 55, total: 144, percent: 38.2 } });
+  [row] = await waits.rows();
+  expect(row).toMatchObject({ label: "runs done", progress: { current: 55, total: 144, percent: 38.2 } });
+  book.progressed("a", { label: "runs done", command: "c", failed: true });
+  [row] = await waits.rows();
+  expect(row).toMatchObject({ unreadable: true });
+  expect(row!.progress).toBeUndefined();
+  book.progressed("a", null);
+  [row] = await waits.rows();
+  expect(row!.label).toBeUndefined();
+});
+
+it("reads the progress a command's own output file shows", async () => {
+  const output = file("p.output", "epoch 1\n[55/144] done\n");
+  const [row] = await new BotWaits(host([waiting("a")], { files: { a: output } }), () => NOW).rows();
+  expect(row).toMatchObject({ progress: { current: 55, total: 144, percent: 38.2 }, line: "[55/144] done" });
 });

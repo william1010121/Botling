@@ -35,7 +35,7 @@ function pane(h: Harness, id: string, tasks: object[] = []) {
   };
   return new BotWaits({
     records: tasks.length ? [{ id: "reply", backgroundTasks: tasks }] : [], subagentRowBook: { subagentRows: row },
-    members: [{ claudeWorkerHost: h.workers, subagents: { get: () => undefined, waitOutputOf: () => undefined, satelliteOf: () => undefined } }],
+    members: [{ claudeWorkerHost: h.workers, subagents: { get: () => undefined, waitOutputOf: () => undefined, notesOf: () => undefined, satelliteOf: () => undefined } }],
   } as never);
 }
 /** The hold's cap runs out: the report goes, the command runs on. */

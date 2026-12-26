@@ -24,14 +24,16 @@ const ARGS = { label: "job", command: "cat state.txt" };
 
 describe("app_wait permissions", () => {
   it("Claude: never pre-allowed, and its card offers no Always", () => {
-    const config = { command: "claude", cwd: "/w", sessionId: "s", resume: false, allowedTools: [], appMcp: { server: "botling", tools: [{ name: "app_wait" }, { name: "app_notify_owner" }] } } as unknown as HeadConfig;
+    const config = { command: "claude", cwd: "/w", sessionId: "s", resume: false, allowedTools: [], appMcp: { server: "botling", tools: [{ name: "app_wait" }, { name: "app_progress" }, { name: "app_notify_owner" }] } } as unknown as HeadConfig;
     const args = headArguments(config);
     const allowed = args[args.indexOf("--allowedTools") + 1]!;
     expect(allowed).toContain("mcp__botling__app_notify_owner");
     expect(allowed).not.toContain("app_wait");
+    expect(allowed).not.toContain("app_progress");
     const events = new ClaudeStreamEvents();
     const card = (tool: string) => events.event({ kind: "permission", requestId: "p", tool, summary: "", input: {} });
     expect(card("mcp__botling__app_wait")).toMatchObject({ noAlways: true });
+    expect(card("mcp__botling__app_progress")).toMatchObject({ noAlways: true });
     expect(card("Bash")).not.toHaveProperty("noAlways");
   });
 
@@ -65,10 +67,26 @@ describe("app_wait permissions", () => {
     expect(closing.waited).toEqual([]);
   });
 
+  it("Antigravity: app_progress asks like app_wait, and clearing runs nothing so it asks nobody", async () => {
+    const asked = bridge();
+    const denied = expect(asked.b.invoke("app_progress", ARGS)).rejects.toThrow("did not approve");
+    expect(asked.cards).toHaveLength(1);
+    asked.b.answer(asked.cards[0]!, false);
+    await denied;
+    expect(asked.waited).toEqual([]);
+    asked.b.grant("botling_app_progress", ARGS);
+    await asked.b.invoke("app_progress", ARGS);
+    await asked.b.invoke("app_progress", {});
+    expect([asked.cards.length, asked.waited]).toEqual([1, [ARGS, {}]]);
+  });
+
   it("Antigravity and Codex do not offer it to a worker that cannot wait", () => {
     expect(bridge().b.tools.map((tool) => tool.name)).toContain("app_wait");
     expect(bridge({ waits: false }).b.tools.map((tool) => tool.name)).not.toContain("app_wait");
     expect(codexWorkerTools(undefined).map((tool) => tool.name)).toContain("app_wait");
     expect(codexWorkerTools(undefined, false).map((tool) => tool.name)).not.toContain("app_wait");
+    expect(bridge().b.tools.map((tool) => tool.name)).toContain("app_progress");
+    expect(bridge({ waits: false }).b.tools.map((tool) => tool.name)).not.toContain("app_progress");
+    expect(codexWorkerTools(undefined, false).map((tool) => tool.name)).not.toContain("app_progress");
   });
 });

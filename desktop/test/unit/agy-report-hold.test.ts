@@ -377,7 +377,7 @@ describe("the pane's rows of an Antigravity worker", () => {
  it('has one row while the run is held for its command, and none once it reported: the command went with the run',async()=>{
   const h=await setup();
   const id=h.manager.list()[0]!.id;
-  const waits=new BotWaits({records:[],members:[{subagents:{get:()=>undefined,waitOutputOf:()=>undefined,satelliteOf:()=>undefined}}],
+  const waits=new BotWaits({records:[],members:[{subagents:{get:()=>undefined,waitOutputOf:()=>undefined,notesOf:()=>undefined,satelliteOf:()=>undefined}}],
    subagentRowBook:{subagentRows:()=>[{id,title:'build',status:h.state()==='running'?'running':'completed',startedAt:0}]}} as never);
   const a=await h.background('a');
   h.end('still building');

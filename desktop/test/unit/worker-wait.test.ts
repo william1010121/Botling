@@ -1,7 +1,7 @@
 // app_wait: a worker hands a long job to the app and ends its run; the app checks it (the wait-routine machinery,
 // with no model call) and resumes that worker in its own session. Run here end to end: the real WorkerCore, the real
 // BotRoutines and BotWorkers sides of a wait, the real routine store and a real check command.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir, until } from "../helpers";
@@ -10,10 +10,11 @@ import { BotRoutines, type RoutinesHost } from "../../src/core/bot/bot-routines"
 import { BotWorkers } from "../../src/core/bot/workers";
 import { ScheduledRoutineStore } from "../../src/core/routines";
 import {
-  parseWaitArgs, WorkerCore,
-  type CoordinatorPort, type RunHandle, type WorkerAdapter, type WorkerEvent, type WorkerLedgerRecord, type WorkerStore,
+  parseWaitArgs, PROGRESS_EVERY_MS, WorkerCore,
+  type CoordinatorPort, type ProgressReading, type RunHandle, type WorkerAdapter, type WorkerEvent, type WorkerLedgerRecord, type WorkerStore,
 } from "../../src/core/worker-core";
 import { drainMicrotasks } from "../helpers/wait-c";
+import type { WatchResult } from "../../src/core/routine-watch";
 import { routineWatches } from "../helpers/private-access";
 
 const MINUTE = 60_000;
@@ -58,6 +59,10 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore(), session
   const hooks: { session?: string; window?: number; queue?: boolean; creator?: "agy"; delivered?: string[]; wake?: RoutinesHost["wakeWorker"]; end?: RoutinesHost["endWorkerWait"] } = {};
   const port: CoordinatorPort = { ack: "none", deliver: (_r, text) => { if (hooks.queue) return "queued"; reports.push(text); return "taken"; } };
   let core!: WorkerCore;
+  /** app_progress: the checks the app ran (each answered by the test) and what the pane was told. */
+  const checks: { command: string; answer: (output: string, more?: Partial<WatchResult>) => Promise<void> }[] = [];
+  const shown: [string, ProgressReading | null][] = [];
+  const waitChecked: unknown[][] = [];
   let routines!: BotRoutines;
   let n = 0;
   const bot = { engine: "claude" as const, subagents: { get: () => ({ type: "claude-worker" }) }, workerHostFor: () => core } as Record<string, unknown>;
@@ -74,6 +79,15 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore(), session
     waits: {
       create: (worker, request) => routines.createWorkerWait(hooks.creator ?? "claude", worker, request, folder),
       cancel: (routine) => routines.cancelWorkerWait(routine),
+      progress: {
+        check: (command) => new Promise<WatchResult>((resolve) => {
+          checks.push({ command, answer: async (output, more = {}) => {
+            resolve({ exit: 0, timedOut: false, output, ranAt: 5, ...more });
+            await drainMicrotasks();
+          } });
+        }),
+        shown: (id, reading) => { shown.push([id, reading]); },
+      },
     },
   });
   const host: RoutinesHost = {
@@ -85,7 +99,7 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore(), session
     waitingTask: (...args) => workers.waitingTask(...args),
     wakeWorker: (...args) => (hooks.wake ?? workers.wakeWorker.bind(workers))(...args),
     endWorkerWait: (...args) => (hooks.end ?? workers.endWorkerWait.bind(workers))(...args),
-    workerWaitChecked() {},
+    workerWaitChecked: (...args) => { waitChecked.push(args); },
   };
   routines = new BotRoutines(host, ctx({
     options: { deferStartup: true, ledger: { record() {}, forget() {} } },
@@ -120,7 +134,7 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore(), session
     return task_id;
   };
   writeFileSync(join(folder, "state.txt"), "epoch 3\n");
-  return { hooks, core, routines, workers, adapter, events, reports, toBot, store, folder, scheduled, tick, waiting, state: (words: string) => writeFileSync(join(folder, "state.txt"), words) };
+  return { checks, shown, waitChecked, hooks, core, routines, workers, adapter, events, reports, toBot, store, folder, scheduled, tick, waiting, state: (words: string) => writeFileSync(join(folder, "state.txt"), words) };
 }
 
 describe("a worker's app_wait", () => {
@@ -131,6 +145,8 @@ describe("a worker's app_wait", () => {
     expect(h.reports).toEqual([]);
     await h.tick();
     expect(h.adapter.starts).toHaveLength(1);
+    // What the check printed goes to the row.
+    expect(h.waitChecked.at(-1)).toEqual(["claude", id, expect.any(String), expect.any(Number), false, "epoch 3\n", "cat state.txt"]);
     h.state("DONE: model saved\n");
     await h.tick();
     expect(h.adapter.starts).toHaveLength(2);
@@ -608,4 +624,86 @@ describe("the check that runs", () => {
     record(plugin, other.task_id).startedBy = { plugin: "p", hash: "h" };
     await expect(plugin.core.registerWait(other.task_id, { label: "job", command: "cat state.txt" })).rejects.toThrow("not available");
   });
+});
+
+describe("a worker's app_progress", () => {
+  const ARGS = { label: "runs done", command: "ls done | wc -l" };
+  const working = async () => {
+    const h = app();
+    const { task_id: id } = await h.core.handoff("claude-process", { instructions: "Sweep", name: "Sweeper" });
+    const last = () => h.shown.at(-1)![1];
+    return { h, id, last };
+  };
+  const later = () => vi.advanceTimersByTimeAsync(PROGRESS_EVERY_MS);
+
+  async function timed(body: () => Promise<void>) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try { await body(); } finally { vi.useRealTimers(); }
+  }
+
+  it("runs at once and again a minute after each check ends, never two at a time", () => timed(async () => {
+    const { h, id, last } = await working();
+    await h.core.registerProgress(id, ARGS);
+    expect(h.checks.map((each) => each.command)).toEqual([ARGS.command]);
+    expect(last()).toEqual(ARGS);
+    await vi.advanceTimersByTimeAsync(10 * PROGRESS_EVERY_MS);
+    expect(h.checks).toHaveLength(1);
+    await h.checks[0]!.answer("finished 55/144\n");
+    expect(last()).toEqual({ ...ARGS, checkedAt: 5, line: "finished 55/144", progress: { current: 55, total: 144, percent: 38.2 } });
+    await later();
+    expect(h.checks).toHaveLength(2);
+  }));
+
+  it("a failed or timed-out check says so and keeps no old number", () => timed(async () => {
+    const { h, id, last } = await working();
+    await h.core.registerProgress(id, ARGS);
+    await h.checks[0]!.answer("1/2\n");
+    await later();
+    await h.checks[1]!.answer("1/2\n", { exit: 255 });
+    expect(last()).toEqual({ ...ARGS, checkedAt: 5, failed: true });
+    await later();
+    await h.checks[2]!.answer("1/2\n", { exit: null, timedOut: true });
+    expect(last()).toEqual({ ...ARGS, checkedAt: 5, failed: true });
+  }));
+
+  it("a new one replaces it after its check has ended; no command clears it", () => timed(async () => {
+    const { h, id, last } = await working();
+    await h.core.registerProgress(id, ARGS);
+    const other = { label: "epochs", command: "tail -1 log" };
+    await h.core.registerProgress(id, other);
+    expect(h.checks).toHaveLength(1);
+    await h.checks[0]!.answer("9/9\n");
+    expect(last()).toEqual(other);
+    expect(h.checks.map((each) => each.command)).toEqual([ARGS.command, other.command]);
+    await h.checks[1]!.answer("1/3\n");
+    await h.core.registerProgress(id, {});
+    expect(last()).toBeNull();
+    await later();
+    expect(h.checks).toHaveLength(2);
+  }));
+
+  it.each(["ends", "is stopped"])("is gone when the run %s", (how) => timed(async () => {
+    const { h, id, last } = await working();
+    await h.core.registerProgress(id, ARGS);
+    await h.checks[0]!.answer("1/3\n");
+    if (how === "ends") h.adapter.handles.get(id)!.emit(done("Done."));
+    else await h.core.stopWorker(id);
+    await drainMicrotasks();
+    expect(last()).toBeNull();
+    await later();
+    expect(h.checks).toHaveLength(1);
+    await expect(h.core.registerProgress(id, ARGS)).rejects.toThrow("not under way");
+  }));
+
+  it("where the app must ask, a denial runs nothing", () => timed(async () => {
+    const { h, id } = await working();
+    const refused = expect(h.core.registerProgress(id, ARGS, { ask: true })).rejects.toThrow("did not approve");
+    await drainMicrotasks();
+    const card = (h.events as { kind?: string; requestId?: string }[]).find((each) => each.kind === "permission")!;
+    expect(card).toMatchObject({ tool: "Progress check" });
+    h.core.answer(card.requestId!, false, {});
+    await refused;
+    expect(h.checks).toEqual([]);
+    expect(h.shown).toEqual([]);
+  }));
 });
