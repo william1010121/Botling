@@ -4,13 +4,13 @@
 // All of it is drawn from ChatState.tickets, except the pinned cards: the answer to the pane's watch names those (they are
 // not stored with the view), and a card on screen is kept through redraws, so its page never loads again.
 // The pane also lists what is at work now (waits.ts), with ticket mode off too: then only that, only while there is
-// something, opening by itself only when something waits.
+// something, opening by itself only when something waits or a worker registered how far it is.
 import { STATE_GROUPS, ticketTree } from "./ticket-groups";
 import { post } from "./bridge";
 import { composerHost, type ModelChange } from "./composer-host";
 import { htmlDataChanged, htmlRenderCard } from "./html-render-card";
 import { addGlyph, el, icon, iconButton, stateIcons } from "./inline-card";
-import { WaitList } from "./waits";
+import { chipProgress, WaitList } from "./waits";
 import { t } from "./i18n";
 import { openTicketStep, setPinnedTickets } from "./ticket-step";
 import { jumpTo } from "./message-body";
@@ -365,10 +365,11 @@ export class TicketPanel {
     // Nothing left: the pane forgets that it opened by itself. Not at a turn's short gap, nor on an answer older than the count.
     if (!state.subagent && !state.working && !state.waits?.rows && this.waits?.length === 0) this.live.delete(state.botID);
     // The answer says what is at work and what really waits; the chat's count only says when to ask.
-    const atWork = probing && this.waits?.length ? { rows: this.waits.length, real: this.waits.filter(row => row.real).length } : undefined;
+    // `opens`: what waits, or has a registered progress (`label`) you asked to see.
+    const atWork = probing && this.waits?.length ? { rows: this.waits.length, opens: this.waits.some(row => row.real || row.label) } : undefined;
     const shown = tickets || !!atWork;
     const running = tickets ? state.tickets?.running ?? [] : [];
-    if (atWork && !tickets && atWork.real > 0 && !this.chosenFolded) this.live.add(state.botID);
+    if (atWork && !tickets && atWork.opens && !this.chosenFolded) this.live.add(state.botID);
     this.root.hidden = !shown;
     document.body.classList.toggle("tickets-open", shown && !this.folded);
     // With ticket mode off the folded pane is a small chip over the corner: nothing in the chat moves.
@@ -413,12 +414,14 @@ export class TicketPanel {
     this.drawn = drawn;
     this.root.classList.toggle("folded", this.folded);
     this.root.classList.toggle("chip", this.folded && !tickets);
+    const far = this.folded && !tickets ? chipProgress(this.waits ?? []) : null;
+    this.root.classList.toggle("counted", !!far);
     if (this.folded && !tickets) {
       const open = this.button("clock", t("waits.title"), () => this.fold(false));
       const count = el("span", "ticket-count live", String(atWork!.rows));
       count.title = t("waits.count", { count: atWork!.rows });
       addGlyph(count, stateIcons.running, "afterbegin");
-      this.root.replaceChildren(open, count);
+      this.root.replaceChildren(open, count, ...(far ? [far] : []));
       this.shownCards.clear();
       this.matters.clear();
       this.asked = null;
