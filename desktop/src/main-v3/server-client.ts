@@ -27,8 +27,11 @@ export interface CoreClientOptions {
   /** The server can answer requests after the handshake, including on reattach. */
   onAttached?: () => void;
   audit: (entry: string) => void;
-  /** Startup milestones: "core.spawn" (the process is up) and "core.ready" (its first message). Each call may repeat. */
-  milestone?: (name: "core.spawn" | "core.ready") => void;
+  /**
+   * Startup milestones: "core.spawn" (the socket opened), "core.ready" (the server's welcome), "snapshot.sent" and
+   * "snapshot.received" (a `chat.snapshot` asked of the server and answered). Each call may repeat.
+   */
+  milestone?: (name: "core.spawn" | "core.ready" | "snapshot.sent" | "snapshot.received") => void;
   /** The core found another Botling core on its data folder and exited: it is not restarted. */
   dataDirInUse?: () => void;
   /** Seals or opens a plugin secret (safeStorage); throws when it cannot. */
@@ -268,7 +271,7 @@ export class ServerClient {
     const bundles = this.deps.bundles === null ? undefined : this.deps.bundles
       ? this.deps.bundles(port)
       : localBundleFetcher(this.paths.serverDir);
-    const adapter = new RendererAdapter({ link: port, emit: (envelope) => this.options.onEvent(envelope), clock: this.clock, audit: this.options.audit, ...(bundles ? { bundles } : {}) });
+    const adapter = new RendererAdapter({ link: port, emit: (envelope) => this.options.onEvent(envelope), clock: this.clock, audit: this.options.audit, ...(bundles ? { bundles } : {}), ...(this.options.milestone ? { milestone: this.options.milestone } : {}) });
     yield* Effect.addFinalizer(() => Effect.sync(() => adapter.stop()));
     const scope = yield* Effect.scope;
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());

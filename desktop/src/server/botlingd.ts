@@ -165,10 +165,20 @@ export class Botlingd {
     const withRuntime = { ...withCore, ...runtimeStage };
     yield* clock.measure("start", "content recovery", recoverContent(withRuntime));
     const rest = clock.measure("start", "plugin rows and exports", startContent(withRuntime, lifetime));
-    // Built-ins held back by missing or old rows: sync before any front end can ask them (a phone's pin, say).
-    const early = afterListen.holds
-      && !(yield* fromPromise(() => import("./built-in-rows"))).builtInRowsCurrent(withRuntime);
-    if (early) yield* rest;
+    // Built-ins held back by missing or old rows (a first start, the first start after an app update) are written before
+    // any front end can ask them (a phone's pin, say): only their rows after an update, the whole sync on a folder never
+    // synced (built-in-rows.ts).
+    let early: "none" | "built-ins" | "all" = "none";
+    if (afterListen.holds) {
+      const rows = yield* fromPromise(() => import("./built-in-rows"));
+      const current = rows.builtInRowsCurrent(withRuntime);
+      if (!current) early = rows.rowsSyncedBefore(withRuntime) ? "built-ins" : "all";
+      log(`start: plugin rows: builtInRowsCurrent=${current} early=${early}`);
+      if (early === "built-ins") {
+        yield* clock.measure("start", "built-in plugin rows", fromPromise(() => rows.syncBuiltInRows(withRuntime)));
+      }
+      if (early === "all") yield* rest;
+    } else log("start: plugin rows: not held, synced right after listen");
     const sessions = yield* clock.measure("start", "sessions", Effect.sync(() => startSessions(withRuntime)));
     const s: Ctx = { ...withRuntime, ...sessions };
 
@@ -180,7 +190,7 @@ export class Botlingd {
     yield* clock.measure("start", "listen", Botlingd.listenAll(s, daemon, lifetime, began));
     // The plugin rows and the 2.x exports: the window's first view needs neither (botlingd-after-listen.ts).
     if (!afterListen.holds) yield* rest;
-    else if (!early) {
+    else if (early !== "all") {
       // A stop runs what is still held before anything closes (a bot's plugin write keeps its author).
       yield* lifetime.finalize("afterListen", "held start-up work", () => afterListen.now());
       afterListen.hold(() => runPromise(rest), () => s.server.open.length, log);

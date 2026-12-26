@@ -10,6 +10,7 @@ export interface Bridge {
   protocol: number;
   post(envelope: unknown, via?: RequestVia): void;
   subscribe(listener: (message: unknown) => void): () => void;
+  startupMark?(name: "snapshot.renderer" | "snapshot.painted"): void;
 }
 
 export class RequestFailed extends Error {
