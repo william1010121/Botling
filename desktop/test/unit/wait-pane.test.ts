@@ -214,7 +214,7 @@ it("marks a command's row as a command, and says a progress that could not be re
   posted = [];
   document.querySelector<HTMLButtonElement>(".wait-ask")!.click();
   expect(posted).toEqual([{ type: "quoteWaiting", id: "task:r:t", name: "Sweep", command: true,
-    shown: "Waiting for a command · npm run train\nProgress could not be read" }]);
+    shown: "Waiting for a command · npm run train\nruns done Progress could not be read" }]);
 });
 
 it("adds the details to ticket mode's own worker row and lists nothing twice", () => {
