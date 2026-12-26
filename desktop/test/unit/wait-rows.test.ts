@@ -236,6 +236,13 @@ it("shows what a progress command printed without a total, not the output file's
   expect(row).toMatchObject({ label: "runs done", line: "55", output: true });
 });
 
+it("carries a registered label and progress in a peek, for the closed pane's chip", async () => {
+  const progress = { current: 1, total: 146, percent: 0.7 };
+  const notes = { a: { progress: { label: "main runs", command: "c", progress } } };
+  const [row] = await new BotWaits(host([{ id: "a", title: "A", status: "running", startedAt: NOW }], { notes }), () => NOW).rows(true);
+  expect(row).toMatchObject({ unread: true, real: false, label: "main runs", progress });
+});
+
 it("takes numbers from the last lines only", () => {
   expect(rowProgress("Downloading 100%\nunpacked\ntraining\nstill training\n")).toEqual({ line: "still training" });
   expect(rowProgress("[3/10]\nloss 0.2\n\n\n").progress).toMatchObject({ current: 3, total: 10 });
