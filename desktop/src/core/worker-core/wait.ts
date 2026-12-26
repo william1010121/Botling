@@ -3,6 +3,7 @@
 // the check printed. This file holds what the ledger keeps of it and the tool's arguments.
 import { z } from "zod";
 import { anyNumber } from "../any-number";
+import type { ProgressReading, ProgressRequest, ProgressRun } from "./progress-check";
 
 /** What a worker's record keeps while the app waits for it. */
 export interface WorkerWait {
@@ -31,7 +32,12 @@ export interface WorkerWaits {
   /** Persists the wait; returns its routine id. Throws the refusal (nothing saved). */
   create(worker: { id: string; run: number }, request: WaitRequest): string;
   cancel(routine: string): void;
+  /** app_progress: the same runner and folder as a wait's check, and where its readings go (null: there are none). */
+  progress?: { check: ProgressRun; shown(worker: string, reading: ProgressReading | null): void };
 }
+
+/** The worker tools whose command the app runs: asked about, never "always", and given only to a worker that can wait. */
+export const WAIT_TOOLS: ReadonlySet<string> = new Set(["app_wait", "app_progress"]);
 
 export const WAIT_DEFAULT_EVERY = 5;
 export const WAIT_DEFAULT_MINUTES = 24 * 60;
@@ -43,9 +49,19 @@ export const WAIT_REGISTERED = "The app is waiting now and costs nothing meanwhi
   + "your report and your hand-over to your owner for a fresh worker. "
   + "Another message meanwhile does not end the wait; a new app_wait replaces it.";
 
-function line(value: unknown, name: string, max: number): string {
+/** What a worker reads of its app_progress. */
+export const PROGRESS_REGISTERED = "The app runs it about once a minute while this run lasts and shows the user what it prints. Carry on.";
+export const PROGRESS_CLEARED = "Cleared: no progress command is running.";
+
+/** app_progress's arguments, checked; null: clear it. */
+export function parseProgressArgs(args: Record<string, unknown>): ProgressRequest | null {
+  if (!args.command) return null;
+  return { label: line(args.label, "label", 80, "Nothing changed."), command: line(args.command, "command", 1_000, "Nothing changed.") };
+}
+
+function line(value: unknown, name: string, max: number, nothing = "Nothing is waiting."): string {
   const text = typeof value === "string" ? value.trim() : "";
-  if (!text || text.length > max || /[\p{Cc}\u2028\u2029]/u.test(text)) throw new Error(`${name} must be one nonempty line of at most ${max} characters. Nothing is waiting.`);
+  if (!text || text.length > max || /[\p{Cc}\u2028\u2029]/u.test(text)) throw new Error(`${name} must be one nonempty line of at most ${max} characters. ${nothing}`);
   return text;
 }
 

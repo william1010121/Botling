@@ -1,5 +1,6 @@
 import { tabMcpTools } from "../app-tools/tab-tools";
 // Claude worker agent definitions, role instructions and launch options.
+import { WAIT_TOOLS } from "../worker-core/wait";
 import { workerModelOrHead } from "../../contract/worker-default-model";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -21,7 +22,7 @@ export const CLAUDE_APP_SERVER = "botling";
 export const CLAUDE_APP_TOOLS: AppToolSpec[] = appTools("claude");
 /** The same server for the hidden native-subagent fallback (no app workers): only app_routines and app_component_usage (the head Greps its chat archive itself). */
 export const CLAUDE_ROUTINE_TOOLS: AppToolSpec[] = CLAUDE_APP_TOOLS.filter((tool) => tool.name === "app_routines" || tool.name === "app_component_usage");
-/** The same server inside a worker: app_notify_owner (a note to the bot that started it) and app_wait. */
+/** The same server inside a worker: app_notify_owner (a note to the bot that started it), app_wait and app_progress. */
 export const CLAUDE_WORKER_TOOLS: AppToolSpec[] = workerAppTools("claude");
 
 /** The deny reason the coordinator reads if a native Agent/Task call still gets through (head.ts `agentGuard`). */
@@ -114,9 +115,9 @@ export function claudeWorkerLaunch(options: ClaudeAdapterOptions, r: Readonly<Wo
   // designated it (`artifact: true`, a haiku worker: `prepare`). The tool leaves `--allowedTools` and, in headArguments, is disallowed.
   // Checked again here (the model may have changed since the handoff): only a haiku worker keeps it.
   const artifact = base.engineLayer === true && r.engineData.artifact === true && isHaikuModel(claudeWorkerModel(options, r, base));
-  // app_wait runs a shell command: a definition whose tools leave out Bash does not get it.
+  // app_wait and app_progress run a shell command: a definition whose tools leave out Bash does not get them.
   const listed = options.workerTools?.() ?? CLAUDE_WORKER_TOOLS;
-  const workerTools = def?.tools && !def.tools.includes("Bash") ? listed.filter((tool) => tool.name !== "app_wait") : listed;
+  const workerTools = def?.tools && !def.tools.includes("Bash") ? listed.filter((tool) => !WAIT_TOOLS.has(tool.name)) : listed;
   const config: HeadConfig = {
     ...base, ...(base.engineLayer ? { keepArtifact: artifact, allowedTools: artifact ? [...base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL), ARTIFACT_TOOL] : base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL) } : {}), cwd: options.cwd(), sessionId, resume: r.engineData.sessionStarted === true, forkSession: false, persistSession: true,
     model: claudeWorkerModel(options, r, base), effort: claudeWorkerEffort(options, r, base),

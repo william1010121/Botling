@@ -112,7 +112,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
   /** app_notify_owner from a worker's run (its core's `notifyOwner`, set by the facade once the core exists). */
   notify?:(id:string,args:Record<string,unknown>)=>unknown;
   /** app_wait from a worker's run (its core's `registerWait`; `ask`: the engine did not ask the user itself). */
-  wait?:(id:string,args:Record<string,unknown>,ask:boolean)=>Promise<unknown>;
+  wait?:(id:string,args:Record<string,unknown>,ask:boolean,tool?:"app_progress")=>Promise<unknown>;
   /** Where a background command's late end goes (the core; set by the facade once it exists). */
   host?:LateHost;
   private closed=false;
@@ -224,8 +224,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
       // Its one app tool: a note to its owner, only from this run while it is under way.
       ...(notify?{workerNotify:(args:Record<string,unknown>)=>{if(!current())throw new Error("This worker's run is not under way: say it in your final report instead.");return notify(record.id,args);}}:{}),
       // Its wait for a long job (not a plugin's worker). `ask`: its head could not ask (Codex's dynamic tool), so the app does.
-      ...(wait&&!record.startedBy?{workerWait:async(args:Record<string,unknown>,ask?:boolean)=>{
-        if(!current())throw new Error("This worker's run is not under way. Nothing is waiting.");return wait(record.id,args,ask===true);}}:{}),
+      ...(wait&&!record.startedBy?{workerWait:async(args:Record<string,unknown>,ask?:boolean,tool?:"app_progress")=>{
+        if(!current())throw new Error("This worker's run is not under way. Nothing is waiting.");return wait(record.id,args,ask===true,tool);}}:{}),
       processStarted:pid=>{
       // A process the app cannot identify could outlive it unseen: refused (the head then stops it).
       if(!current())throw Error('Stale worker process registration.');
@@ -480,7 +480,7 @@ export class AgyWorkers {
     const options:WorkerCoreOptions={store,sink:{item:emit},adapters:[this.adapter],ownerSessionId:()=>config.sessionId,pendingSignal:true,log:()=>undefined,
       port:{ack:'checkpoint',deliver:(r,text)=>{report(r.id,text,r.run);return 'queued';}}};
     this.core=core?.({...options,sessionScoped:true},{agy:{acpHome,sessionId:config.sessionId}})??new WorkerCore(options);
-    this.adapter.wait=(id,args,ask)=>this.core.registerWait(id,args,{ask});
+    this.adapter.wait=(id,args,ask,tool)=>tool?this.core.registerProgress(id,args,{ask}):this.core.registerWait(id,args,{ask});
     this.adapter.host=this.core;
     this.adapter.notify=(id,args)=>({...this.core.notifyOwner(id,args),message:'Sent to your owner. Keep working; an answer, if any, reaches this run at your next tool call.'});
     this.core.redeliver();

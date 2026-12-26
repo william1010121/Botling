@@ -29,7 +29,8 @@ import { noReport, whenDone as then, WorkerLives, type Live } from "./lives";
 import { WorkerOperations, type Maybe } from "./operations";
 import { parseWorkerNote, stillRunningMessage, wireStatus, workerNoteText, type ReportRef, type WorkerNote, type WorkerReport, REPORT_LIMIT } from "./report";
 import { reportOwed, workerState, type WorkerStatus } from "./status";
-import { parseWaitArgs, WAIT_REGISTERED } from "./wait";
+import { startProgressCheck } from "./progress-check";
+import { parseProgressArgs, parseWaitArgs, PROGRESS_CLEARED, PROGRESS_REGISTERED, WAIT_REGISTERED } from "./wait";
 import type { Watched } from "../agent/late-background";
 import { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
 import { ranModel, refuseColdCache, type RanModelSources } from "./cache-window";
@@ -328,6 +329,32 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
     r.wait = { routine, label: request.label, until: request.until, run, ...(request.handover ? { handover: request.handover } : {}) };
     this.save();
     return { waiting: true, label: request.label, until: new Date(request.until).toISOString(), message: WAIT_REGISTERED };
+  }
+
+  /**
+   * app_progress from worker `id`'s run under way, asked as app_wait is (`ask`). Its command replaces the run's earlier
+   * one, and none clears it; it stops when the run ends (`RunHost.unwatch`).
+   */
+  async registerProgress(id: string, args: Record<string, unknown>, options: { ask?: boolean } = {}): Promise<{ message: string }> {
+    const r = this.records.get(id);
+    const live = this.lives.get(id);
+    const tool = this.options.waits?.progress;
+    if (!r || r.status !== "running" || !live || live.done) throw new Error("This worker's run is not under way. Nothing changed.");
+    if (!tool || r.startedBy) throw new Error("app_progress is not available to this worker.");
+    const request = parseProgressArgs(args);
+    const run = r.run;
+    if (request && options.ask && !(await this.askCard(r, live, "Progress check", `${request.label}\n${request.command}`, { command: request.command })))
+      throw new Error("The user did not approve the progress command. Nothing changed.");
+    if (this.closed || this.records.get(id) !== r || r.run !== run || r.status !== "running" || live.done) throw new Error("This worker's run is not under way. Nothing changed.");
+    const replaced = live.progress?.();
+    if (!request) {
+      delete live.progress;
+      tool.shown(id, null);
+      return { message: PROGRESS_CLEARED };
+    }
+    const stop = startProgressCheck(request, tool.check, (reading) => tool.shown(id, reading), replaced);
+    live.progress = () => { delete live.progress; const over = stop(); tool.shown(id, null); return over; };
+    return { message: PROGRESS_REGISTERED };
   }
 
   /** An approval card of the app's own for worker `r`; false when denied or the run ended first. */

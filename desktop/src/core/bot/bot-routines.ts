@@ -518,7 +518,7 @@ export class BotRoutines {
       if (!fresh?.wait || fresh.state !== "pending") return;
       let { wait, wake } = nextWaitState(fresh.wait, result, startedAt);
       if (fresh.wait.resume) {
-        this.host.workerWaitChecked(fresh.creatorEngine ?? this.mainHead(), wait.worker!, job.id, result.ranAt, wait.result === "broken");
+        this.host.workerWaitChecked(fresh.creatorEngine ?? this.mainHead(), wait.worker!, job.id, result.ranAt, wait.result === "broken", result.output, command);
         if (wake) await this.wakeWaitingWorker(fresh, command, wait, wake, result);
         else this.scheduledStore!.recordCheck(job.id, wait);
         this.routinesChanged();

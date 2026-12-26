@@ -1,5 +1,6 @@
 import { tabMcpTools, type TabMcpTool } from "../app-tools/tab-tools";
 // Codex head: the types, the tool tables and the small helpers `codex.ts` shares (moved out of codex.ts, M7-S10a).
+import { WAIT_TOOLS } from "../worker-core/wait";
 import { NOTE_ADOPTED_RUN } from "../prompt-arch/notes";
 import type { IsolatedGitOwnership } from "./isolated-git";
 import { activity, type StreamItem } from "./stream";
@@ -98,7 +99,7 @@ export interface WorkerRecord {
 export interface CodexConfig {
   extraTools?: readonly TabMcpTool[];
   workerNotify?: (args: Record<string, unknown>) => unknown;
-  workerWait?: (args: Record<string, unknown>, ask?: boolean) => Promise<unknown>;
+  workerWait?: (args: Record<string, unknown>, ask?: boolean, tool?: "app_progress") => Promise<unknown>;
   asyncOutput?: (outputs: CodexOutput[]) => void;
   /**
    * Graphic mode for a turn this head starts itself (a worker's report, which never passes the bot's `Delivery.compose`):
@@ -198,9 +199,9 @@ export function managedSignature(inventory: ManagedInventory = {}): string {
   return JSON.stringify({ tools: [...MANAGED_TOOLS, ...codexDynamicTools(tabMcpTools(inventory.extraTools))], revision: inventory.tabToolStamp ?? null });
 }
 
-/** `waits` false: a worker whose app_wait would always be refused (a plugin's) is not offered it. */
+/** `waits` false: a worker whose app_wait and app_progress would always be refused (a plugin's) is not offered it. */
 export function codexWorkerTools(extraTools: readonly TabMcpTool[] | undefined, waits = true) {
-  return [...WORKER_TOOLS.filter(tool => waits || tool.name !== "app_wait"), ...codexDynamicTools(tabMcpTools(extraTools, true))];
+  return [...WORKER_TOOLS.filter(tool => waits || !WAIT_TOOLS.has(String(tool.name))), ...codexDynamicTools(tabMcpTools(extraTools, true))];
 }
 
 /** A worker thread's base dynamic tools, fixed at thread start. */

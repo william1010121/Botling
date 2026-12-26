@@ -9,6 +9,8 @@
 // Every step and run boundary goes to `sink`, which the store appends.
 
 // Dates are Swift dates (seconds since 2001); keys 2.0 does not know are kept on each record.
+import { cleanLine, rowProgress } from "./live-sources/progress";
+import type { ProgressReading } from "./worker-core/progress-check";
 import { rowPromptPreview, type SatelliteHostView, type WaitingOnView } from "../contract";
 import { addSample, readTotals, type RequestEvent, type SpeedTotals } from "./token-speed";
 import type { Launch } from "./agent/stream";
@@ -71,6 +73,12 @@ export function exclusiveOutputTokens(records: SubagentRecord[]): ReadonlyMap<Su
     const exclusive = list.length > 0 && list.every(key => /^(thread|message):.+/.test(key) && owners.get(key) === record);
     return [record, exclusive ? reportedOutputTokens(record) : null];
   }));
+}
+
+export interface RowNotes {
+  check?: { routine: string; command: string; line?: string; progress?: import("../contract/waits").WaitProgress };
+  progress?: ProgressReading;
+  described?: { step: string; words: string };
 }
 
 export interface SubagentWait { routine: string; label: string; until: number; lastCheck?: number; broken?: boolean }
@@ -213,6 +221,8 @@ export class SubagentBook {
    * (shared-core spec 3.5). Off until the bot projects the ledger (S4b).
    */
   workerProjection = false;
+  /** For the waiting pane, kept in memory only: what each one's app_wait check and app_progress last said, and its latest Bash call's description. */
+  private readonly notes = new Map<string, RowNotes>();
 
   constructor(public list: SubagentRecord[] = [], private retained: () => ReadonlySet<string> = () => new Set()) {}
 
@@ -260,6 +270,8 @@ export class SubagentBook {
       const owner = this.get(item.parent);
       if (owner) {
         this.push(owner, { id: item.id, kind: isSubagent ? "subagent" : "tool", tool: item.tool, title: item.title, detail: item.detail, failed: false, done: false });
+        const about = item.tool === "Bash" && typeof item.input.description === "string" ? cleanLine(item.input.description) : "";
+        if (about) this.note(owner.id).described = { step: item.id, words: about };
         changed = true;
       }
     }
@@ -420,6 +432,24 @@ export class SubagentBook {
   /** The output file of what it waits for, when its engine reported one. */
   waitOutputOf(subagent: SubagentRecord): string | undefined {
     return subagent.status === "running" ? this.waits.get(subagent.id)?.outputFile : undefined;
+  }
+
+  private note(id: string): RowNotes {
+    let note = this.notes.get(id);
+    if (!note) this.notes.set(id, note = {});
+    return note;
+  }
+
+  notesOf(id: string): Readonly<RowNotes> | undefined { return this.notes.get(id); }
+
+  /** Its app_wait check ran (`broken`: it could not). */
+  checked(id: string, check: { routine: string; command: string; output: string; broken: boolean }): void {
+    this.note(id).check = { routine: check.routine, command: cleanLine(check.command), ...(check.broken ? {} : rowProgress(check.output)) };
+  }
+
+  progressed(id: string, reading: ProgressReading | null): void {
+    if (reading) this.note(id).progress = reading;
+    else delete this.note(id).progress;
   }
 
   /** A finished request of this child, into its running token-speed sums (see token-speed.ts). */

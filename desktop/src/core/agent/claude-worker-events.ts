@@ -34,8 +34,8 @@ export class ClaudeStreamEvents {
       case "permission":
         return { type: "permission", nativeId: item.requestId, tool: item.tool, summary: item.summary, input: item.input,
           ...(item.safetyCheck ? { safetyCheck: item.safetyCheck } : {}), ...(item.fullPermission ? { fullPermission: true } : {}),
-          // An "always" rule for app_wait would cover any command it is given later.
-          ...(item.noAlways || item.tool.endsWith("__app_wait") ? { noAlways: true } : {}) };
+          // An "always" rule for app_wait or app_progress would cover any command it is given later.
+          ...(item.noAlways || /__app_(wait|progress)$/.test(item.tool) ? { noAlways: true } : {}) };
       case "permissionCancelled": return { type: "permissionCancelled", nativeId: item.requestId };
       case "permissionDenied": return { type: "permissionDenied", toolUseId: item.toolUseId, tool: item.tool, reason: item.reason, confirmed: item.confirmed };
       case "connectionLost": return { type: "connectionLost" };

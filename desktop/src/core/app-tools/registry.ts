@@ -21,7 +21,7 @@ import {
 export type AppToolProvider = "claude" | "agy" | "codex";
 export type AppToolName = "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
   | "app_routines" | "app_monitor_start" | "app_monitor_status" | "app_monitor_cancel"
-  | HtmlVisualTool | "app_read" | typeof ARCHIVE_SEARCH_TOOL | "app_list_models" | "app_worker_default" | "app_notify_owner" | "app_wait" | "app_component_usage"
+  | HtmlVisualTool | "app_read" | typeof ARCHIVE_SEARCH_TOOL | "app_list_models" | "app_worker_default" | "app_notify_owner" | "app_wait" | "app_progress" | "app_component_usage"
   | "app_browser_tabs" | "app_browser_open" | "app_browser_requests" | "app_browser_extract"
   | "app_note_outline" | "app_note_read" | "app_note_search"
   | "app_note_edit" | "app_note_insert" | "app_note_delete" | "app_note_move" | "app_note_split" | "app_note_merge" | "app_note_branch"
@@ -447,6 +447,7 @@ const APP_TOOLS: readonly AppToolDef[] = [
   } },
   { name: "app_notify_owner", forms: notifyForms() },
   { name: "app_wait", forms: waitForms() },
+  { name: "app_progress", forms: progressForms() },
   { name: "app_component_usage", forms: componentUsageForms() },
   { name: "app_tickets", forms: { claude: ticketsForm(), agy: ticketsForm(), codex: ticketsForm() } },
   ...browserTools(),
@@ -570,6 +571,18 @@ function waitForms(): Partial<Record<AppToolProvider, ToolForm>> {
   return { claude: form, agy: form, codex: form };
 }
 
+/** app_progress, a worker's own: the app runs a progress command for the waiting pane (worker-core/progress-check.ts). */
+function progressForms(): Partial<Record<AppToolProvider, ToolForm>> {
+  const form: ToolForm = {
+    description: "Show the user how far a long job is. Call it before starting a command you stay on that will run over 2 minutes "
+      + "(for a job you leave, use app_wait). command is a one-line read-only check the app runs in your working folder "
+      + "about once a minute while this run lasts, with no model call: print done/total (for example 55/144) or a percent. "
+      + "label says what is counted. A new call replaces it; no command clears it.",
+    params: ["label", "command"], required: [],
+  };
+  return { claude: form, agy: form, codex: form };
+}
+
 /**
  * app_component_usage (2026-11-11, components on demand; 2026-11-21, list mode): omit `name` or pass "*" / "" to get a
  * 1-line-per-component summary of the bot's own and shared library components; pass a specific component name to read
@@ -616,7 +629,7 @@ export function supportsHtmlReplies(provider: AppToolProvider): boolean {
  * The tools an app-managed worker gets (never a coordinator): app_notify_owner, the browser tools, the Note read tools and
  * html_preview in its worker form (2026-12-15: a ticket worker checks its report cards as it draws them; html_render stays the coordinator's).
  */
-export const WORKER_APP_TOOLS: readonly AppToolName[] = ["app_notify_owner", "app_wait", ...BROWSER_TOOL_NAMES, ...NOTE_READ_TOOL_NAMES, HTML_PREVIEW_TOOL];
+export const WORKER_APP_TOOLS: readonly AppToolName[] = ["app_notify_owner", "app_wait", "app_progress", ...BROWSER_TOOL_NAMES, ...NOTE_READ_TOOL_NAMES, HTML_PREVIEW_TOOL];
 /** A worker's own form of a tool, where it differs from the coordinator's. */
 const WORKER_FORMS: Partial<Record<AppToolName, Record<AppToolProvider, ToolForm>>> = {
   [HTML_PREVIEW_TOOL]: { claude: htmlPreviewWorkerForm("claude"), codex: htmlPreviewWorkerForm("codex"), agy: htmlPreviewWorkerForm("agy") },

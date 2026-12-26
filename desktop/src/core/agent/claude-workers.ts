@@ -148,8 +148,8 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
   private closed = false;
   /** app_notify_owner from a worker's process (its core's `notifyOwner`, set by the facade once the core exists). */
   notify?: (id: string, args: Record<string, unknown>) => unknown;
-  /** app_wait from a worker's process: the CLI asked the user about the call itself (it is not pre-allowed). */
-  wait?: (id: string, args: Record<string, unknown>) => Promise<unknown>;
+  /** app_wait, or `tool` app_progress, from a worker's process: the CLI asked the user about the call itself (it is not pre-allowed). */
+  wait?: (id: string, args: Record<string, unknown>, tool?: "app_progress") => Promise<unknown>;
   /** Where a background command's late end goes (the core; set by the facade once it exists). */
   host?: LateHost;
 
@@ -239,10 +239,10 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
           if (!this.options.browser) throw new Error("That tool is not available here.");
           return this.options.browser(name, args, "worker");
         }
-        const tool = name === "app_notify_owner" ? this.notify : name === "app_wait" ? this.wait : undefined;
+        const tool = name === "app_notify_owner" ? this.notify : name === "app_wait" || name === "app_progress" ? this.wait : undefined;
         if (!tool) throw new Error(`Unknown app tool ${name}.`);
         if (this.procs.get(r.id)?.head !== head) throw new Error("This worker's run is not under way: say it in your final report instead.");
-        return tool.call(this, r.id, args);
+        return name === "app_progress" ? this.wait!(r.id, args, name) : tool.call(this, r.id, args);
       },
     };
     const head: ClaudeWorkerHead = this.factory(config, handlers);
@@ -732,7 +732,7 @@ export class ClaudeWorkers implements WorkerHost {
       log: (line) => options.log?.(line),
     };
     this.core = options.core?.(core, { claudeFile: options.file }) ?? new WorkerCore(core);
-    this.adapter.wait = (id, args) => this.core.registerWait(id, args);
+    this.adapter.wait = (id, args, tool) => tool ? this.core.registerProgress(id, args) : this.core.registerWait(id, args);
     this.adapter.host = this.core;
     this.adapter.notify = (id, args) => ({ ...this.core.notifyOwner(id, args), message: "Sent to your owner. Keep working; an answer, if any, joins this run as a message." });
   }

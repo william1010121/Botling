@@ -2,6 +2,7 @@
 // Tried on the newest line first, and on each line in this order: a JSON object, a tqdm bar, steps `x/y`, a percent.
 // A whole file that is one JSON object is read as JSON. Nothing recognized: the last two lines.
 import type { LiveProgress } from "../../contract/live-source";
+import type { WaitProgress } from "../../contract/waits";
 
 /** Lines looked at, newest first. */
 const SCAN_LINES = 200;
@@ -143,4 +144,15 @@ export function readProgress(text: string): LiveProgress {
     if (found) return { ...found, lines };
   }
   return { kind: "tail", current: null, total: null, percent: null, detail: null, lines };
+}
+
+/** What a check or an output file says for a row of the waiting pane: its last line, and how far the job is if it says. */
+export function rowProgress(output: string): { line?: string; progress?: WaitProgress } {
+  const found = readProgress(output);
+  const line = found.lines.at(-1);
+  return {
+    ...(line ? { line } : {}),
+    ...(found.percent === null ? {} : { progress: { percent: found.percent,
+      ...(found.current !== null && found.total !== null ? { current: found.current, total: found.total } : {}) } }),
+  };
 }

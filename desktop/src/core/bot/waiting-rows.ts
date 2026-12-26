@@ -7,7 +7,7 @@ import type { WaitRow } from "../../contract/waits";
 import { isWorkerType } from "../agent/workers";
 import type { Bot } from "../bot";
 import type { BackgroundTask } from "../background-tasks";
-import { cleanLine, tailLines } from "../live-sources/progress";
+import { cleanLine, rowProgress, tailLines } from "../live-sources/progress";
 import { fromSwiftDate } from "../store/records";
 import { STALL_MS } from "./running";
 
@@ -20,7 +20,7 @@ const SHOW_AFTER_MS = 60_000;
 const STATUS_HEADER = "status: ";
 const STATUS_MARKER = "--- output (head and tail) ---\n";
 
-interface Tail { line: string; mark: string; modified: number; rewritten: boolean }
+interface Tail { line: string; progress: WaitRow["progress"]; mark: string; modified: number; rewritten: boolean }
 
 /** The end of `path`: a regular file, not a link, never blocking. Null: it cannot be read. */
 async function readTail(path: string): Promise<Tail | null> {
@@ -42,7 +42,7 @@ async function readTail(path: string): Promise<Tail | null> {
       if (at >= 0) text = text.slice(at + STATUS_MARKER.length);
     }
     const line = tailLines(text).map(each => cleanLine(each)).findLast(Boolean) ?? "";
-    return { line, mark: createHash("sha1").update(text).digest("hex"), modified: info.mtimeMs, rewritten };
+    return { line, progress: rowProgress(text).progress, mark: createHash("sha1").update(text).digest("hex"), modified: info.mtimeMs, rewritten };
   } catch {
     return null;
   } finally {
@@ -83,7 +83,8 @@ export class BotWaits {
         const left = this.bot.members.map(one => one.claudeWorkerHost?.adapter.stillRunning(worker.id)).find(Boolean);
         if (!left) continue;
         workers.add(worker.id);
-        found.push({ row: { id: worker.id, kind: "worker", name: cleanLine(worker.title, 200), startedAt: left.since, real: true,
+        const last = this.bot.members.find(one => one.subagents.get(worker.id))?.subagents.get(worker.id)?.steps.findLast(one => one.kind === "text" && !!one.title.trim());
+        found.push({ row: { id: worker.id, kind: "worker", name: cleanLine(worker.title, 200), startedAt: left.since, real: true, ...(last ? { said: cleanLine(last.title) } : {}),
           on: { type: left.kind === "monitor" ? "monitor" : "command", text: cleanLine(left.title) } }, ...(left.outputFile ? { file: left.outputFile } : {}) });
         continue;
       }
@@ -92,20 +93,34 @@ export class BotWaits {
       const record = member?.subagents.get(worker.id);
       const base = { id: worker.id, kind: "worker" as const, name: cleanLine(worker.title, 200), startedAt: worker.startedAt };
       const on = worker.status === "running" ? worker.waitingOn : undefined;
+      const notes = member?.subagents.notesOf(worker.id);
+      const words = record?.steps.findLast(one => one.kind === "text" && !!one.title.trim());
+      const said = words ? { said: cleanLine(words.title) } : {};
       if (worker.status !== "running" && worker.wait) {
-        found.push({ row: { ...base, real: true, on: { type: "check", text: cleanLine(worker.wait.label) },
+        // A check of an earlier wait says nothing of this one.
+        const check = notes?.check && notes.check.routine === record?.wait?.routine ? notes.check : undefined;
+        found.push({ row: { ...base, ...said, real: true, on: { type: "check", text: cleanLine(worker.wait.label) },
+          ...(check?.command ? { command: check.command } : {}),
+          ...(check?.progress ? { progress: check.progress } : check?.line ? { line: check.line } : {}),
           ...(worker.wait.lastCheck !== null ? { lastCheck: worker.wait.lastCheck } : {}), ...(worker.wait.broken ? { broken: true as const } : {}) } });
-      } else if (on) {
+        continue;
+      }
+      const registered = worker.status === "running" ? notes?.progress : undefined;
+      const progress = registered ? { label: cleanLine(registered.label, 80), command: cleanLine(registered.command),
+        ...(registered.failed ? { unreadable: true as const } : {}), ...(registered.progress ? { progress: registered.progress } : {}) } : {};
+      if (on) {
         // A satellite's worker reports a path on its own machine: never read here.
         const file = record && !member!.subagents.satelliteOf?.(worker.id) ? member!.subagents.waitOutputOf(record) : undefined;
         // A retry and an earlier process ending are only listed: they do not open the pane by themselves.
-        found.push({ row: { ...base, startedAt: on.since, real: on.kind !== "apiRetry" && on.kind !== "process",
+        found.push({ row: { ...base, ...said, ...progress, startedAt: on.since, real: on.kind !== "apiRetry" && on.kind !== "process",
           on: { type: on.kind === "monitorRunning" ? "monitor" : on.kind, text: cleanLine(on.title) } }, ...(file ? { file } : {}) });
       } else {
-        const step = record?.steps.findLast(one => !!one.title.trim());
+        const step = record?.steps.findLast(one => one.kind !== "text" && one.kind !== "message" && !!one.title.trim());
+        const about = step && notes?.described?.step === step.id ? notes.described.words : undefined;
+        const command = step?.tool === "Bash" && !step.done && step.detail ? { command: cleanLine(step.detail) } : {};
         // A sub-agent the bot itself put in the background is something it waits for; a worker of its own is just at work.
         const awaited = agents.has(worker.id) && !isWorkerType(record?.type);
-        found.push({ row: { ...base, real: awaited, on: { type: awaited ? "agent" : "working", text: step ? cleanLine(step.title) : "" } } });
+        found.push({ row: { ...base, ...said, ...command, ...progress, real: awaited, on: { type: awaited ? "agent" : "working", text: about ?? (step ? cleanLine(step.title) : "") } } });
       }
     }
     for (const task of tasks) {
@@ -115,8 +130,10 @@ export class BotWaits {
       // A Monitor's chip names its owner session for diagnosis (bot/tasks.ts): a row says the description alone.
       const title = (task.title ?? "").replace(/^Coordinator monitor: /, ""), detail = (task.detail ?? "").replace(/^Owner session: \S*\n?/, "");
       const monitor = task.kind === "monitor";
+      // Its description is the row's name; the command itself stays in the tooltip.
       found.push({ row: { id: `task:${task.id}`, kind: "command", name: cleanLine(title || detail, 200), real: true,
-        on: { type: task.kind, text: monitor ? "" : cleanLine(detail || title) }, startedAt: Math.round(fromSwiftDate(task.startedAt)) },
+        ...(!monitor && detail ? { command: cleanLine(detail) } : {}),
+        on: { type: task.kind, text: monitor || title ? "" : cleanLine(detail) }, startedAt: Math.round(fromSwiftDate(task.startedAt)) },
         ...(task.outputFile ? { file: task.outputFile } : {}) });
     }
     // What really waits comes first.
@@ -135,6 +152,8 @@ export class BotWaits {
     const now = this.now();
     row.output = true;
     if (tail.line) row.line = tail.line;
+    // What the worker's own progress command says goes first, also when it could not be read.
+    if (tail.progress && !row.label) row.progress = tail.progress;
     let changed: number | undefined = tail.modified;
     if (tail.rewritten) {
       const key = `${row.id}\n${path}`, before = this.seen.get(key);

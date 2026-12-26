@@ -5,6 +5,7 @@ import { isTabTool } from "../app-tools/tab-tools";
 // this class reaches them through the bridge block below, one forwarder per name, over `CodexTurnsHost` (the shape
 // `CodexSession` has, so no import cycle). Its own state (the call counter, tool receipts, the pending flag, the report
 // hand-over flag and the next task id) is declared here.
+import { WAIT_TOOLS } from "../worker-core/wait";
 import { workerModelOrHead } from "../../contract/worker-default-model";
 import { CodexRequestTracker } from "../token-speed";
 import { type ClaudeRestartOutcome } from '../claude-restart';
@@ -412,6 +413,7 @@ export class CodexSessionTurns extends CodexSessionMonitors {
       const wait = this.config.workerWait;
       // Codex asks nobody about a dynamic tool: the app asks, unless this thread runs unsandboxed and unasked anyway.
       if (tool === "app_wait" && wait) return replay() ?? awaitWorkerTool(() => wait(args, this.config.bypassPermissions !== true));
+      if (tool === "app_progress" && wait) return replay() ?? awaitWorkerTool(() => wait(args, this.config.bypassPermissions !== true, "app_progress"));
       if (tool && isBotTool(tool) && codexWorkerTools(this.config.extraTools).some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
       return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
     }
@@ -434,11 +436,12 @@ export class CodexSessionTurns extends CodexSessionMonitors {
       // The bot tools (the user's browser pane, the Note): the coordinator's or a worker's call, answered by the bot.
       return [{ kind: "browser", rpcId, tool, args, ...(params.threadId !== this.threadId ? { worker: true } : {}) }];
     }
-    if (tool === "app_wait") {
+    if (tool && WAIT_TOOLS.has(tool)) {
       const requester = params.threadId !== this.threadId ? this.threads.requester(params.threadId) : null;
-      if (!requester) return [{ kind: "write", value: reply({ error: "Only an app-managed worker can use app_wait." }, false) }];
+      if (!requester) return [{ kind: "write", value: reply({ error: `Only an app-managed worker can use ${tool}.` }, false) }];
       // Codex asks nobody about a dynamic tool: the app asks, unless this thread runs unsandboxed and unasked anyway.
-      return replay() ?? awaitWorkerTool(async () => ({ ...await this.core.registerWait(requester.id, args, { ask: this.config.bypassPermissions !== true }) }));
+      const ask = this.config.bypassPermissions !== true;
+      return replay() ?? awaitWorkerTool(async () => ({ ...await (tool === "app_wait" ? this.core.registerWait(requester.id, args, { ask }) : this.core.registerProgress(requester.id, args, { ask })) }));
     }
     if (tool === "app_notify_owner") {
       // A worker's note to its owner (never the coordinator's tool): its run goes on.

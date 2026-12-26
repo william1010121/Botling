@@ -41,6 +41,28 @@ function since(row: WaitRow, now: number): string {
   return row.stalled ? t("waits.stalled", { time }) : now - row.changedAt < 60_000 ? t("waits.fresh") : t("waits.quiet", { time });
 }
 
+/** The row's main line: what its numbers count; else a check's label, which its glyph already calls one; else `what`. */
+function headline(row: WaitRow): string {
+  return row.label || (row.on.type === "check" && row.on.text) || what(row);
+}
+
+/** A bar with its numbers, or a quiet word that there are none or that they could not be read. */
+function progress(row: WaitRow): HTMLElement | null {
+  if (row.unreadable) return el("div", "wait-since stalled", t("waits.progressUnreadable"));
+  if (row.progress) {
+    const { current, total, percent } = row.progress;
+    const line = el("div", "wait-progress"), bar = el("div", "run-bar"), fill = el("i");
+    fill.style.width = `${Math.min(100, Math.max(0, percent))}%`;
+    bar.append(fill);
+    line.append(bar, el("small", "wait-count", current !== undefined && total !== undefined ? `${current} / ${total}` : `${percent}%`));
+    return line;
+  }
+  // Only where a job runs; a command with no output to read already says that.
+  const job = row.on.type === "monitor" || row.on.type === "command" && (!!row.line || !!row.output)
+    || row.on.type === "check" && row.lastCheck !== undefined && !row.broken || row.on.type === "working" && !!row.command;
+  return job && !row.unread ? el("div", "wait-none", t("waits.noProgress")) : null;
+}
+
 /** The question the ask button sends; the output is quoted as data. */
 export function askMessage(row: WaitRow): string {
   const asked = t("waits.askMessage", { name: row.name, what: what(row) });
@@ -87,14 +109,21 @@ export class WaitList {
 
   /** The lines under a row's name: what it waits for, its newest output, and how fresh that is. */
   details(row: WaitRow): HTMLElement[] {
-    const parts = [el("div", "wait-what", what(row))];
-    parts[0]!.title = what(row);
+    const parts = [el("div", "wait-what", headline(row))];
+    parts[0]!.title = row.command ?? headline(row);
+    const far = progress(row);
+    if (far) parts.push(far);
     if (row.line) {
       const line = el("div", "wait-line", row.line);
       line.title = row.line;
       parts.push(line);
     } else if (!row.unread && (row.on.type === "command" || row.on.type === "monitor")) {
       parts.push(el("div", "wait-none", t(row.output ? "waits.noOutputYet" : "waits.noOutput")));
+    }
+    if (row.said) {
+      const said = el("div", "wait-said", row.said);
+      said.title = row.said;
+      parts.push(said);
     }
     const words = since(row, Date.now());
     if (words) parts.push(el("div", row.stalled || row.broken ? "wait-since stalled" : "wait-since", words));

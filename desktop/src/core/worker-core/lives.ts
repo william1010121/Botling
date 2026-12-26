@@ -37,6 +37,8 @@ export interface Live {
   approvals: Map<string, Record<string, unknown>>;
   /** Cards the app asked itself (app_wait), by native id: their answer goes here, not to the adapter. */
   asked?: Map<string, (allow: boolean) => void>;
+  /** app_progress: stops this run's progress command. */
+  progress?: () => Promise<void>;
   /** Approvals the user denied in this run (the report's note, decision D2). */
   denied: number;
   /** Waiting for a slot (`maxRunning`): the words it starts with. */
@@ -480,6 +482,8 @@ export class WorkerLives {
   }
 
   unwatch(live: Live) {
+    // `watch` re-arms through here too: only a run that is over loses its progress command.
+    if (live.done) void live.progress?.();
     if (live.still) clearTimeout(live.still);
     live.still = undefined;
   }

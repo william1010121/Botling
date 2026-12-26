@@ -1,5 +1,6 @@
 import { tabMcpTools, type TabMcpTool } from "../app-tools/tab-tools";
 // Built-in, loopback-only tool transport. No external plugin installation or credentials.
+import { WAIT_TOOLS } from "../worker-core/wait";
 import { chartMcpNote, type ChartResources } from "../chart-skill";
 import type { StreamItem } from './stream';
 import { executableEnvironment } from '../process/executable';
@@ -138,7 +139,7 @@ export class AgyMcpBridge {
     private onToolEvent?: (item: StreamItem) => void, extraRoots: string[] = [], private notify?: (args: Args) => unknown,
     private browser?: (name: BotToolName, args: Args) => Promise<unknown>, private routines?: (args: Args) => unknown,
     appToolOptions: AppToolOptions = {}, extraTools: readonly TabMcpTool[] = [], isWorker = false, commandWaitMs?: number,
-    private wait?: (args: Args) => Promise<unknown>,
+    private wait?: (args: Args, ask?: boolean, tool?: "app_progress") => Promise<unknown>,
     /** More environment for its commands: a worker's mark (process/leftovers.ts). */
     private commandEnv: Record<string, string> = {},
   ) {
@@ -151,7 +152,7 @@ export class AgyMcpBridge {
     // Worker transport is deliberately unavailable until live isolation/recovery validation.
     const baseTools = delegate && agyWorkerRuntimeEnabled()
       ? appTools('agy', appToolOptions)
-      : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy').filter(tool => wait || tool.name !== 'app_wait')] : AGY_LOCAL_TOOLS;
+      : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy').filter(tool => wait || !WAIT_TOOLS.has(tool.name))] : AGY_LOCAL_TOOLS;
     // Direct mode (no app workers): the chart tools and app_archive_search, answered by the bot like the others.
     const directVisualTool = !isWorker && browser && baseTools === AGY_LOCAL_TOOLS
       ? AGY_APP_TOOLS.filter(tool => isHtmlVisualTool(tool.name) || tool.name === ARCHIVE_SEARCH_TOOL) : [];
@@ -343,16 +344,19 @@ export class AgyMcpBridge {
       if (!this.notify) throw new Error('Only an app-managed worker can use app_notify_owner.');
       return this.notify(args);
     }
-    if (name === 'app_wait') {
-      if (!this.wait) throw new Error('Only an app-managed worker can use app_wait.');
+    if (WAIT_TOOLS.has(name)) {
+      if (!this.wait) throw new Error(`Only an app-managed worker can use ${name}.`);
+      const waits = name === 'app_wait';
       // The run would end, and a command of its own with it: checked again after the approval.
-      const busy = () => { if (this.running.size) throw new Error(AGY_WAIT_WHILE_RUNNING); };
+      const busy = () => { if (waits && this.running.size) throw new Error(AGY_WAIT_WHILE_RUNNING); };
       busy();
       // Its check is a command the app will run: the same approval as run_command (a grant, or a turn with full permission).
+      // app_progress with no command runs nothing.
+      if (!waits && !args.command) return this.wait(args, false, 'app_progress');
       if (grants.length) { grants.shift(); this.grants.set(key,grants); }
-      else if (!(this.fullTurn && this.fullPermissionActive()) && (!(await this.requestApproval(name,args)) || this.stopped)) throw new Error('The user did not approve the check command. Nothing is waiting.');
+      else if (!(this.fullTurn && this.fullPermissionActive()) && (!(await this.requestApproval(name,args)) || this.stopped)) throw new Error(waits ? 'The user did not approve the check command. Nothing is waiting.' : 'The user did not approve the progress command. Nothing changed.');
       busy();
-      return this.wait(args);
+      return waits ? this.wait(args) : this.wait(args, false, 'app_progress');
     }
     if (AGY_AUTO_ALLOWED_TOOLS.has(name)) {
       if(!agyWorkerRuntimeEnabled() || !this.delegate)throw new Error('Workers unavailable.');

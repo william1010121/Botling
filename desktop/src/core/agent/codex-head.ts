@@ -154,7 +154,7 @@ export interface CodexHeadConfig extends ManagedInventory {
   workerInstructions: string | null;
   workerNotify?: (args: Record<string, unknown>) => unknown;
   /** A standalone Codex worker's app_wait. */
-  workerWait?: (args: Record<string, unknown>, ask?: boolean) => Promise<unknown>;
+  workerWait?: (args: Record<string, unknown>, ask?: boolean, tool?: "app_progress") => Promise<unknown>;
   workerInstructionsFor?: () => string;
   model?: string | null;
   workerModel?: string | null;

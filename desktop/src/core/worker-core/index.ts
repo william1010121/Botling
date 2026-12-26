@@ -29,4 +29,5 @@ export {
 } from "./core";
 export { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
 export { hasVisibleContent, type TurnContent } from "./visible";
+export * from "./progress-check";
 export * from "./wait";

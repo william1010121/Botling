@@ -1,4 +1,5 @@
 import { HtmlPreviewOutput } from "../app-tools/html-preview";
+import { WAIT_TOOLS } from "../worker-core/wait";
 import { capabilitiesOf } from "./capabilities";
 import { ClaudeRequestTracker } from "../token-speed";
 import { BACKGROUND_CAP_HOOK, backgroundCapDecision } from "./background-cap";
@@ -148,7 +149,7 @@ export function claudeSessionPermissionConfig(session: { autoMode?: boolean; all
 
 /** claude's arguments for a long-lived head (cf. `ClaudeAgentProcess.arguments`). */
 /** App tools that run a command of the model's choosing: asked about like any command, never pre-allowed. */
-const ASKED_APP_TOOLS: ReadonlySet<string> = new Set(["app_wait"]);
+const ASKED_APP_TOOLS: ReadonlySet<string> = WAIT_TOOLS;
 
 export function headArguments(config: HeadConfig): string[] {
   const args = [

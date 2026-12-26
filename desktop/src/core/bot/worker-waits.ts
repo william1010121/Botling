@@ -3,6 +3,7 @@ import type { WorkerHost, WorkerSendResult } from "../agent/workers";
 import { isWorkerType } from "../agent/workers";
 import { capabilitiesOf } from "../agent/capabilities";
 import type { Engine } from "../heads";
+import type { ProgressReading } from "../worker-core/progress-check";
 import { toSwiftDate } from "../store/records";
 import { BotSubagentItems } from "./subagent-items";
 
@@ -70,11 +71,19 @@ export abstract class BotWorkerWaits extends BotSubagentItems {
     }
   }
 
-  /** Its wait was checked: the row says when. */
-  workerWaitChecked(engine: Engine, id: string, routine: string, at: number, broken: boolean): void {
+  /** What its app_progress command said, for its row in the pane. */
+  workerProgress(engine: Engine, id: string, reading: ProgressReading | null): void {
+    const holder = this.waitHolder(engine, id);
+    const row = holder?.subagents.get(id);
+    if (row) holder!.subagents.progressed(row.id, reading);
+  }
+
+  /** Its wait was checked: the row says when, and what the check printed. */
+  workerWaitChecked(engine: Engine, id: string, routine: string, at: number, broken: boolean, output: string, command: string): void {
     const holder = this.waitHolder(engine, id);
     const row = holder?.subagents.get(id);
     if (!holder || row?.wait?.routine !== routine) return;
+    holder.subagents.checked(row.id, { routine, command, output, broken });
     row.wait = { ...row.wait, lastCheck: toSwiftDate(at), broken };
     holder.workers.subagentChanged(row, false, false);
   }

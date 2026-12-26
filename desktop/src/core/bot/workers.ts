@@ -1,4 +1,5 @@
 import { RoutedWorkerTools } from "./routed-tools";
+import { runWatch } from "../routine-watch";
 import { isTabTool } from "../app-tools/tab-tools";
 import { isHistoricalInline } from "../../../../Web/src/historical-inline";
 // BotWorkers (M7-S49): app-managed workers, worker ledger projection, call-in work routes, and subagent item bookkeeping.
@@ -159,8 +160,15 @@ export class BotWorkers extends BotWorkerWaits {
       projected: (record) => this.projectWorker(record),
       note: (note, text) => this.host.workerNote(note, text),
       waits: {
-        create: (worker, request) => this.host.createWorkerWait(coordinator, worker, request, this.owner.options.worktree?.()?.cwd ?? this.commandFolder),
+        create: (worker, request) => this.host.createWorkerWait(coordinator, worker, request, this.waitFolder()),
         cancel: (routine) => this.host.cancelWorkerWait(routine),
+        progress: {
+          check: (command, onPid) => runWatch(command, this.waitFolder(), undefined, (pid, alive) => {
+            if (alive) this.options.ledger.record(pid); else this.options.ledger.forget(pid);
+            onPid(pid, alive);
+          }),
+          shown: (id, reading) => this.workerProgress(coordinator, id, reading),
+        },
       },
       closeReason: () => (this.swapHold ? "restart" : "quit"),
       log: (line) => this.log(line),
@@ -182,13 +190,16 @@ export class BotWorkers extends BotWorkerWaits {
       adapter.notify = (id, args) => core.notifyOwner(id, args);
       adapter.host = core;
       // A Claude worker is asked about app_wait by its CLI; an ACP or Codex one is told whether the app must ask.
-      if (adapter instanceof ClaudeWorkerAdapter) adapter.wait = (id, args) => core.registerWait(id, args);
-      else adapter.wait = (id, args, ask) => core.registerWait(id, args, { ask });
+      if (adapter instanceof ClaudeWorkerAdapter) adapter.wait = (id, args, tool) => tool ? core.registerProgress(id, args) : core.registerWait(id, args);
+      else adapter.wait = (id, args, ask, tool) => tool ? core.registerProgress(id, args, { ask }) : core.registerWait(id, args, { ask });
     }
     satellite.bind(core);
     queueMicrotask(() => core.projectAll());
     return core;
   };
+
+  /** Where a worker's app_wait and app_progress commands run. */
+  private waitFolder(): string { return this.owner.options.worktree?.()?.cwd ?? this.commandFolder; }
 
   /** Whether this bot's Claude subagents are app-managed workers (the default) or native Agent calls (settings.json `claudeWorkers: "native"`). */
   claudeWorkersOn(): boolean {
