@@ -52,7 +52,7 @@
  },
  {
   "name": "app_send_message",
-  "description": "Send words to one of your workers by task_id: joined into its run while it works, or the start of its next run (same session, same task) once it has reported. Its next report comes as an app message.",
+  "description": "Send words to one of your workers by task_id: joined into its run while it works, or the start of its next run (same session, same task) once it has reported. Its next report comes as an app message. To let the user see a worker's progress, ask that worker to register it with its app_progress tool: the app then draws the bar on its row in the waiting pane, with no card, component or script.",
   "inputSchema": {
    "type": "object",
    "properties": {

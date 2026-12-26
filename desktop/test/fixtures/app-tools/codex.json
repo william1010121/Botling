@@ -261,7 +261,7 @@
  {
   "type": "function",
   "name": "app_send_message",
-  "description": "Send a follow-up within the same worker task/session; never append a new independent deliverable. Busy workers receive steering; idle workers start a new turn. Returns acceptance, not the completed result. Continue other eligible dispatches and required report decisions before ending the dispatch phase. Only continuation of the active report task_id resolves that report.",
+  "description": "Send a follow-up within the same worker task/session; never append a new independent deliverable. Busy workers receive steering; idle workers start a new turn. Returns acceptance, not the completed result. Continue other eligible dispatches and required report decisions before ending the dispatch phase. Only continuation of the active report task_id resolves that report. To let the user see a worker's progress, ask that worker to register it with its app_progress tool: the app then draws the bar on its row in the waiting pane, with no card, component or script.",
   "inputSchema": {
    "type": "object",
    "properties": {

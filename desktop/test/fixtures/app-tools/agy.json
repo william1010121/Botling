@@ -112,7 +112,7 @@
  },
  {
   "name": "app_send_message",
-  "description": "Send words to an existing worker task by task_id and run: a busy worker reads them at its next tool call (if its run ends first, at the start of its next run); an idle worker starts its next run. Does not authorize a new deliverable.",
+  "description": "Send words to an existing worker task by task_id and run: a busy worker reads them at its next tool call (if its run ends first, at the start of its next run); an idle worker starts its next run. Does not authorize a new deliverable. To let the user see a worker's progress, ask that worker to register it with its app_progress tool: the app then draws the bar on its row in the waiting pane, with no card, component or script.",
   "inputSchema": {
    "type": "object",
    "properties": {

@@ -462,6 +462,16 @@ describe("Codex head: app_read", () => {
     expect(threads.isManaged("s", "t")).toBe(false);
   });
 
+  it("a thread stamped before app_send_message named app_progress still resumes", () => {
+    const threads = new CodexThreads(tempDir("codex-send-progress-stamp"));
+    const before = JSON.stringify(JSON.parse(MANAGED_TOOL_SIGNATURE).map((tool: any) => tool.name !== "app_send_message" ? tool
+      : { ...tool, description: tool.description.slice(0, tool.description.indexOf(" To let the user see")) }));
+    expect(before).not.toContain("app_progress");
+    mkdirSync(threads.folder, { recursive: true });
+    writeFileSync(join(threads.folder, "s.managed"), JSON.stringify({ thread: "t", tools: before }));
+    expect(threads.isManaged("s", "t")).toBe(true);
+  });
+
   it("reads and pages Unicode text, accepts in-folder absolute paths, and lists a directory", () => {
     const { cwd, read } = fixture();
     mkdirSync(join(cwd, "src"));
