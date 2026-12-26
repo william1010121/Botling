@@ -675,6 +675,16 @@ describe("a worker's app_progress", () => {
     await later();
     await h.checks[5]!.answer("", { exit: 1 });
     expect(last()).toEqual({ ...ARGS, checkedAt: 5 });
+    // A command that never works is not tried every 15 seconds for the whole run.
+    await h.core.registerProgress(id, ARGS);
+    await drainMicrotasks();
+    for (const at of [6, 7, 8]) {
+      await h.checks[at]!.answer("", { exit: 1 });
+      await vi.advanceTimersByTimeAsync(PROGRESS_FIRST_MS);
+    }
+    expect(h.checks).toHaveLength(9);
+    await vi.advanceTimersByTimeAsync(PROGRESS_EVERY_MS - PROGRESS_FIRST_MS);
+    expect(h.checks).toHaveLength(10);
   }));
 
   it("looks every 15 seconds until a first number is read, then every minute", () => timed(async () => {

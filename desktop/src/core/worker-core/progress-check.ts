@@ -44,7 +44,7 @@ export function startProgressCheck(request: ProgressRequest, run: ProgressRun, s
     failures = read ? 0 : failures + 1;
     counted ||= !!read?.progress || /\d/.test(read?.line ?? "");
     show({ ...request, ...(result ? { checkedAt: result.ranAt } : {}), ...read, ...(failures >= FAILURES_SAID ? { failed: true as const } : {}) });
-    timer = setTimeout(() => { busy = check(); }, counted ? PROGRESS_EVERY_MS : PROGRESS_FIRST_MS);
+    timer = setTimeout(() => { busy = check(); }, counted || failures >= FAILURES_SAID ? PROGRESS_EVERY_MS : PROGRESS_FIRST_MS);
     timer.unref?.();
   };
   show({ ...request });
