@@ -389,6 +389,12 @@ function ticketsForm(): ToolForm {
   };
 }
 
+/**
+ * app_send_message's words on a worker's progress bar, for every coordinator (app_progress is the worker's own tool).
+ * A Codex thread stamped before them still resumes (codex-head.ts).
+ */
+export const SEND_PROGRESS_NOTE = " To let the user see a worker's progress, ask that worker to register it with its app_progress tool: the app then draws the bar on its row in the waiting pane, with no card, component or script.";
+
 const APP_TOOLS: readonly AppToolDef[] = [
   { name: ARCHIVE_SEARCH_TOOL, forms: { codex: archiveSearchForm, agy: archiveSearchForm } },
   { name: "app_read", forms: { codex: {
@@ -405,11 +411,11 @@ const APP_TOOLS: readonly AppToolDef[] = [
       params: ["instructions", "name", "group", "engine", "role", "isolated_git", "effort", "model", "host"], required: ["instructions"] },
   } },
   { name: "app_send_message", forms: {
-    claude: { description: "Send words to one of your workers by task_id: joined into its run while it works, or the start of its next run (same session, same task) once it has reported. Its next report comes as an app message.",
+    claude: { description: "Send words to one of your workers by task_id: joined into its run while it works, or the start of its next run (same session, same task) once it has reported. Its next report comes as an app message." + SEND_PROGRESS_NOTE,
       params: ["task_id", "message", "run"], required: ["task_id", "message"] },
-    agy: { description: "Send words to an existing worker task by task_id and run: a busy worker reads them at its next tool call (if its run ends first, at the start of its next run); an idle worker starts its next run. Does not authorize a new deliverable.",
+    agy: { description: "Send words to an existing worker task by task_id and run: a busy worker reads them at its next tool call (if its run ends first, at the start of its next run); an idle worker starts its next run. Does not authorize a new deliverable." + SEND_PROGRESS_NOTE,
       params: ["task_id", "run", "message"], required: ["task_id", "run", "message"] },
-    codex: { description: "Send a follow-up within the same worker task/session; never append a new independent deliverable. Busy workers receive steering; idle workers start a new turn. Returns acceptance, not the completed result. Continue other eligible dispatches and required report decisions before ending the dispatch phase. Only continuation of the active report task_id resolves that report.",
+    codex: { description: "Send a follow-up within the same worker task/session; never append a new independent deliverable. Busy workers receive steering; idle workers start a new turn. Returns acceptance, not the completed result. Continue other eligible dispatches and required report decisions before ending the dispatch phase. Only continuation of the active report task_id resolves that report." + SEND_PROGRESS_NOTE,
       params: ["task_id", "message"], required: ["task_id", "message"] },
   } },
   { name: "app_cancel_task", forms: {
