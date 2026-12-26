@@ -3355,6 +3355,20 @@ describe("remote v1 page: a running worker's progress", () => {
     expect(root.querySelector(".crew > summary")!.children).toHaveLength(2);
   });
 
+  it("puts a running worker's progress on the closed head line before that of a waiting one listed above it", async () => {
+    const workers = [worker("r1", { startedAt: 1 }), worker("h1", { startedAt: 2, status: "completed", endedAt: 3, held: "remote job" })];
+    const auto = (op: string): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [{ ...bot("B1", "alpha"), workers }], waiting: [] } }
+      : op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines: [], progress: [{ id: "h1", percent: 80, label: "job" }, { id: "r1", percent: 10, label: "cases" }] } } : defaultAuto(op);
+    const { app, root, host } = mount(new MemoryKeyValue(), { auto: () => auto });
+    host().work = true;
+    host().options.onState?.("live");
+    await app.loadHost(app.hosts.get("H1")!);
+    app.openChat("B1");
+    await flush();
+    expect(rows(root).map((row) => row[0])).toEqual(["h1", "r1"]);
+    expect(head(root)[1]).toBe("cases10%");
+  });
+
   it("writes new numbers into the drawn bars, keeping the list's own nodes", async () => {
     let progress: unknown = [{ id: "w1", percent: 25, current: 1, total: 4, label: "cases" }];
     const { app, root } = await opened(() => progress);

@@ -14,7 +14,7 @@ export const PROGRESS_WAIT_MS = 1_000;
 /** Numbers older than this are not said. */
 export const PROGRESS_RECENT_MS = 60_000;
 /** Nothing is asked this long after a read failed: an older botlingd ends the session at a command it does not know. */
-export const PROGRESS_REST_MS = 5 * 60_000;
+export const PROGRESS_REST_MS = 60_000;
 const LABEL_CHARS = 80;
 
 const count = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;

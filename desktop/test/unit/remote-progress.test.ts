@@ -94,7 +94,7 @@ describe("remote v1 workers' progress", () => {
     expect(reads).toEqual([]);
   });
 
-  it("keeps the chat as it was when the read fails or gives nothing, and asks again only minutes after a failure", async () => {
+  it("keeps the chat as it was when the read fails or gives nothing, and asks again only a minute after a failure", async () => {
     const { read, daemon, rows, reads, clock } = setup();
     const good = daemon.waitRows;
     daemon.waitRows = async () => { throw new Error("unknown command"); };

@@ -522,7 +522,7 @@ The list's search field finds bots by name as before, and under them the lines t
   label and numbers, never a command, path or output (`remote/progress.ts`). Read only for a chat read (not `peek`) of a
   bot in scope with a worker running or waiting, at most once in 5 s a bot. A chat waits at most 1 s for it: a later
   answer leaves the chat with the last numbers under 60 s old, or none, and serves the next read. A failed read sends
-  none, and nothing is asked again for 5 minutes (an older botlingd ends the session at `waits.view`). No poll of its
+  none, and nothing is asked again for 1 minute (an older botlingd ends the session at `waits.view`). No poll of its
   own: it moves with the chat's reads and pushes (a quiet chat: about 30 s); new numbers are written into the drawn bars.
   An older agent sends none; an older page ignores it.
 - **A worker waiting for its job** (`app_wait`: its run ended and a check will resume it) is listed with the running
