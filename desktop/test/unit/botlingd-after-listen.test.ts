@@ -1,7 +1,7 @@
 // Start-up work held until the window has its first view (botlingd-after-listen.ts): the plugin rows' first sync and the
 // 2.x exports. What is held must still run: after the first snapshot, for a plugin admin request, and before a stop.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +9,7 @@ import { FeLink, MemoryFeStorage, systemClock } from "../../src/fe-link";
 import { unixDial } from "../../src/fe-link/unix-dial";
 import { AdminClient } from "../../src/server/admin-client";
 import { AfterListen } from "../../src/server/botlingd-after-listen";
-import { builtInRowsCurrent } from "../../src/server/built-in-rows";
+import { builtInRowsCurrent, rowsSyncedBefore, syncBuiltInRows } from "../../src/server/built-in-rows";
 import { Botlingd } from "../../src/server/botlingd";
 import { MIN_FE_VERSION } from "../../src/server/botlingd-start";
 import { SessionCommands, type SessionLink } from "../../src/server/session/session-commands";
@@ -197,8 +197,9 @@ describe("a plugin tool between listen and the first sync, after the plugin's co
     expect(JSON.parse(row.body).codeHash).toBe(oldHash);
   });
 
-  // A built-in runs only at the hash its row was written for, so between listen and the first sync after an app update its
-  // program part is held back. None offers bot tools; one that did would leave a routine's session without them there.
+  // A built-in runs only at the hash its row was written for. After an app update its row is written before listening;
+  // should that write fail, its program part is held back until the full sync. None offers bot tools; one that did would
+  // leave a routine's session without them there.
   it("no shipped built-in offers bot tools", () => {
     const builtins = join(desktop, "builtin-plugins");
     const offering = readdirSync(builtins).filter((name) => {
@@ -236,8 +237,8 @@ describe("botlingd with held start-up work", () => {
     writeFileSync(join(late, "web.js"), "export const activate = () => {}");
     const lateRows = () => sql(dataDir, (db) => Number((db.prepare("SELECT count(*) AS n FROM rows WHERE key = 'plugin:late' AND deleted = 0").get() as { n: number }).n));
     /** A server that holds its work until a view or a request asks for it (the timers are far away). */
-    const held = async () => {
-      const daemon = await Botlingd.start({ ...options, deferAfterListen: { noFrontEndMs: 60_000, settleMs: 0, maxMs: 60_000 } });
+    const held = async (log: (line: string) => void = options.log) => {
+      const daemon = await Botlingd.start({ ...options, log, deferAfterListen: { noFrontEndMs: 60_000, settleMs: 0, maxMs: 60_000 } });
       cleanups.push(() => daemon.stop());
       return daemon;
     };
@@ -266,12 +267,72 @@ describe("botlingd with held start-up work", () => {
     expect(boardHash(dataDir)).toBe(shippedBoardHash(daemon));
   });
 
-  it("syncs before listening when a built-in changed since the last run, as after an app update", async () => {
+  const stale = "0".repeat(64);
+  const makeBoardStale = (dataDir: string) => sql(dataDir, (db) =>
+    db.prepare("UPDATE rows SET body = json_set(body, '$.codeHash', ?) WHERE key = 'plugin:botling.board'").run(stale));
+
+  it("after an app update writes only the built-ins' rows before listening; the rest waits for the first view", async () => {
     const { dataDir, held, pluginRows } = await synced();
-    sql(dataDir, (db) => db.prepare("UPDATE rows SET body = json_set(body, '$.codeHash', ?) WHERE key = 'plugin:botling.board'").run("0".repeat(64)));
-    const daemon = await held();
+    // A row of a plugin no longer installed: only a full sync may remove it.
+    sql(dataDir, (db) => db.prepare("INSERT INTO rows (stream, key, rev, body, deleted) SELECT stream, 'plugin:gone', rev, body, 0 FROM rows WHERE key = 'plugin:botling.board'").run());
+    const gone = () => sql(dataDir, (db) => Number((db.prepare("SELECT count(*) AS n FROM rows WHERE key = 'plugin:gone' AND deleted = 0").get() as { n: number }).n));
+    makeBoardStale(dataDir);
+    // A bundle only another plugin's row could name: the built-ins' write must not prune it.
+    const otherBundle = join(dataDir, "plugin-bundles", "a".repeat(64));
+    writeFileSync(otherBundle, "other");
+    const lines: string[] = [];
+    const daemon = await held((line) => lines.push(line));
+    expect(lines).toContain("start: plugin rows: builtInRowsCurrent=false early=built-ins");
+    expect(existsSync(otherBundle)).toBe(true);
     expect(boardHash(dataDir)).toBe(shippedBoardHash(daemon));
+    expect([pluginRows(), gone()]).toEqual([0, 1]);
+    await until(() => daemon.core.plugins.hostFor("botling.board").runs("botling.board"), { what: "board program part" });
+    const link = await FeLink.open({
+      storage: new MemoryFeStorage(), dial: unixDial({ path: daemon.paths.socket }), deviceId: "desktop",
+      feVersion: MIN_FE_VERSION, clock: systemClock, token: daemon.token,
+    });
+    cleanups.push(() => link.close());
+    link.start();
+    await until(() => link.status.attached, { what: "attach" });
+    await link.request({ type: "chat.snapshot" });
+    await until(() => pluginRows() === 1 && gone() === 0, { what: "full sync" });
+  });
+
+  it("on a normal boot writes nothing before listening, and says so", async () => {
+    const { held, pluginRows } = await synced();
+    const lines: string[] = [];
+    await held((line) => lines.push(line));
+    expect(lines).toContain("start: plugin rows: builtInRowsCurrent=true early=none");
+    expect(pluginRows()).toBe(0);
+  });
+
+  it("syncs everything before listening when the folder was never synced", async () => {
+    const { dataDir, held, pluginRows } = await synced();
+    sql(dataDir, (db) => db.prepare("DELETE FROM meta WHERE key = 'plugin.trust.v1'").run());
+    makeBoardStale(dataDir);
+    const lines: string[] = [];
+    const daemon = await held((line) => lines.push(line));
+    expect(lines).toContain("start: plugin rows: builtInRowsCurrent=false early=all");
     expect(pluginRows()).toBe(1);
+    // The full sync has run and is not also held: a stop does not run it again, so a row removed now stays away.
+    sql(dataDir, (db) => db.prepare("DELETE FROM rows WHERE key = 'plugin:late'").run());
+    await daemon.stop();
+    expect(pluginRows()).toBe(0);
+  });
+
+  it("counts a folder whose sync record cannot be read as never synced", () => {
+    const content = { hub: { reader: () => { throw new Error("closed"); } } } as unknown as Parameters<typeof rowsSyncedBefore>[0];
+    expect(rowsSyncedBefore(content)).toBe(false);
+  });
+
+  it("logs a failed built-ins write instead of throwing", async () => {
+    const log = vi.fn();
+    const content = {
+      paths: { dataDir: "unused" }, log, core: { plugins: { registry: { plugins: [] } } },
+      runtime: { scope: { submit: () => Promise.reject(new Error("disk")) } },
+    } as unknown as Parameters<typeof syncBuiltInRows>[0];
+    await expect(syncBuiltInRows(content)).resolves.toBeUndefined();
+    expect(log).toHaveBeenCalledWith("built-in plugin rows: disk");
   });
 
   it("counts a built-in whose folder cannot be hashed as not current", () => {

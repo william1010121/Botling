@@ -6,7 +6,11 @@
 //
 // Main's milestones: process.entry, app.ready (whenReady), recovery.done, core.spawn, core.ready (the
 // core's first message), window.loaded (the shell's document), snapshot.first (the first chat.snapshot
-// answered to a page), window.shown (first paint: the window revealed). The core adds core.loaded (its
+// answered to a page), window.shown (first paint: the window revealed). Between core.ready and
+// snapshot.first: snapshot.request (the page's first chat.snapshot reached main), snapshot.sent and
+// snapshot.received (asked of the server, its answer back in main); after it: snapshot.replied (handed to
+// the page's IPC), snapshot.renderer (the page has the answer), snapshot.painted (two frames after the page
+// showed it; the chat frame's own drawing is not included). The core adds core.loaded (its
 // bots and their chats read: `BOTLING_STARTUP_LOG`), with its own process's start as origin.
 import { appendFile, mkdirSync, statSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";

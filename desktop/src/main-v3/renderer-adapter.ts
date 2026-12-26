@@ -472,7 +472,9 @@ export class RendererAdapter {
         const held = this.base && this.componentsStamp ? this.componentsStamp : null;
         const eventsBefore = this.componentEvents;
         const sent = performance.now();
+        this.options.milestone?.("snapshot.sent");
         const answer = await this.options.link.request({ type: "chat.snapshot", ...(botId ? { botId } : {}), ...(held ? { haveComponents: held } : {}) }) as Snapshot;
+        this.options.milestone?.("snapshot.received");
         linkReqMs += performance.now() - sent;
         const { epoch: _epoch, seq: _seq, chat, componentsStamp, componentsUnchanged, ...rest } = answer;
         // Left out because this adapter holds that version: the list it holds stays (it is what the events kept up to date).

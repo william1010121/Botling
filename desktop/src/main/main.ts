@@ -57,6 +57,7 @@ import { attachmentLine, attachmentTarget, cardImageToken, deletedProbeResponse,
 import { PROTOCOL_VERSION, type EventEnvelope, type ResultOf, type UpdateView } from "../contract";
 import { createMainCommandTable } from "./commands/registry";
 import { createPostHandler } from "./commands/post";
+import { createStartupMarkHandler } from "./commands/startup-report";
 import { APP_ORIGIN, createAppFrameGuard } from "./commands/origin";
 import { createHiddenWindow, createSessionHardener, runStartup, startupPlan } from "./startup";
 
@@ -461,6 +462,7 @@ const commands = createMainCommandTable({
   core, note, openedResults, openedReleases, storageDrags, linkDrags, updater, announce, withInstallRequest, restartWithContinuation,
   browserFor, addPage, markdownStyles: markdownPageStyles, reportTheme: () => reportTheme, appDark, reportPageScript: reportPageScript(builtinPluginsDir),
 });
+ipcMain.on("botling:startup-mark", createStartupMarkHandler({ appContents, note, mark: (name) => startup.mark(name) }));
 ipcMain.on("botling:post", createPostHandler({
   appContents, note, core, commands, shotMode,
   shotWebSpecs: () => shotWebSpecs(builtinPluginsDir),

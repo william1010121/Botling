@@ -90,10 +90,13 @@ export function createPostHandler(deps: PostHandlerDeps): (event: PostEvent, raw
       );
       return;
     }
+    // Startup timing: the app page's first ask, when the answer is ready, and when it is handed to the page's IPC.
+    if (cmd.type === "chat.snapshot") deps.milestone("snapshot.request");
     const coreRequest = core.request as (cmd: Command, id?: string, via?: { plugin: string }) => Promise<ResponseEnvelope>;
     void (validVia ? coreRequest.call(core, cmd, scoped(id), validVia) : core.request(cmd, scoped(id))).then((response) => {
       if (cmd.type === "chat.snapshot") deps.milestone("snapshot.first", { ok: response.ok });
       reply({ ...response, id });
+      if (cmd.type === "chat.snapshot") deps.milestone("snapshot.replied");
     });
   };
 }

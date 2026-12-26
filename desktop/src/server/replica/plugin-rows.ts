@@ -54,6 +54,11 @@ export interface InstalledFromRegistryOptions {
 }
 
 export interface ReconcilePluginRowsOptions {
+  /**
+   * `installed` is only some of the installed plugins (a start's built-ins-only write, built-in-rows.ts): no row of a
+   * plugin left out is tombstoned, and the one-time trust pass is left to the next full sync.
+   */
+  partial?: boolean;
   log?: (line: string) => void;
   onWritten?: (key: string, rev: number) => void;
   /**
@@ -191,6 +196,8 @@ export interface PluginHashCacheOptions {
   bundlesDir?: string;
   /** Plugin data root (`<dataDir>/plugin-data`); non-built-ins with non-empty data ask `"write"`. */
   dataRoot?: string;
+  /** False: a read of only some plugins, which must not prune the others' bundles. Default true. */
+  prune?: boolean;
 }
 
 interface CachedPluginHash {
@@ -209,6 +216,7 @@ export class PluginHashCache {
   private readonly statFolder: (folder: string) => string | null;
   private readonly dataRoot: string | undefined;
   private readonly bundlesDir: string | undefined;
+  private readonly prune: boolean;
   private cache = new Map<string, CachedPluginHash>();
 
   constructor(options: PluginHashCacheOptions = {}) {
@@ -216,6 +224,7 @@ export class PluginHashCache {
     this.statFolder = options.statSignature ?? folderStatSignature;
     this.dataRoot = options.dataRoot;
     this.bundlesDir = options.bundlesDir;
+    this.prune = options.prune !== false;
   }
 
   /** Stat-only signature across `plugins`; returns null if any plugin folder could not be stat-scanned. */
@@ -288,7 +297,7 @@ export class PluginHashCache {
     }
     this.cache = nextCache;
     // New bundles were kept: those no row names any more go (an old version of a web part).
-    if (published && this.bundlesDir) pruneWebBundles(this.bundlesDir, new Set(out.flatMap((input) => (input.files ? [input.files.web] : []))));
+    if (this.prune && published && this.bundlesDir) pruneWebBundles(this.bundlesDir, new Set(out.flatMap((input) => (input.files ? [input.files.web] : []))));
     return out;
   }
 }
@@ -371,7 +380,7 @@ export function reconcilePluginRows(
   const digestEntries: Array<{ name: string; codeHash: string }> = [];
   const skipped: string[] = [];
   let written = 0;
-  const trustPass = options.trust !== undefined && tx.prepare("SELECT 1 AS x FROM meta WHERE key = ?").get(TRUST_MIGRATION_KEY) === undefined;
+  const trustPass = !options.partial && options.trust !== undefined && tx.prepare("SELECT 1 AS x FROM meta WHERE key = ?").get(TRUST_MIGRATION_KEY) === undefined;
 
   for (const plugin of installed) {
     if (plugin.name.length > 64) {
@@ -450,7 +459,8 @@ export function reconcilePluginRows(
   if (trustPass && installed.length > 0) tx.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING").run(TRUST_MIGRATION_KEY, String(now));
 
   let tombstoned = 0;
-  for (const row of tx.prepare("SELECT key FROM rows WHERE stream = ? AND key LIKE 'plugin:%' AND deleted = 0").all(stream)) {
+  const rows = options.partial ? [] : tx.prepare("SELECT key FROM rows WHERE stream = ? AND key LIKE 'plugin:%' AND deleted = 0").all(stream);
+  for (const row of rows) {
     const key = String(row.key);
     if (activeKeys.has(key)) continue;
     const rev = deleteRow(tx, stream, key, now);

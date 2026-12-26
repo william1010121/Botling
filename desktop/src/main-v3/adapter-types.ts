@@ -54,6 +54,8 @@ export interface RendererAdapterOptions {
   /** "connecting" / "offline" / "catching up" show only after this long (default 400 ms). */
   noticeDelayMs?: number;
   audit?: (text: string) => void;
+  /** Startup timing: the `chat.snapshot` asked of the server, and its answer. Called each time; the first one counts. */
+  milestone?: (name: "snapshot.sent" | "snapshot.received") => void;
   /**
    * M7-09b: reads a plugin's web bundle by the content reference its row names (renderer/shell/row-loader.ts `ticketBundleFetcher`).
    * With it, `plugins.web` and `plugins.panel` answer a plugin whose row names a bundle with that bundle's code; without it (or for a
