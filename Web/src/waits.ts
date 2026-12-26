@@ -109,7 +109,7 @@ export class WaitList {
 
   /** The lines under a row's name: what it waits for, its newest output, and how fresh that is. */
   details(row: WaitRow): HTMLElement[] {
-    const parts = [el("div", "wait-what", headline(row))];
+    const parts: HTMLElement[] = [el("div", "wait-what", headline(row))];
     parts[0]!.title = row.command ?? headline(row);
     const far = progress(row);
     if (far) parts.push(far);

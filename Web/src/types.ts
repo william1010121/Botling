@@ -597,4 +597,13 @@ export interface WaitRow {
   /** app_wait: when its check last ran; `broken`: that check itself could not run. */
   lastCheck?: number;
   broken?: true;
+  /** From the worker's app_progress, else its app_wait check or the command's output file. */
+  progress?: { current?: number; total?: number; percent: number };
+  /** app_progress: what its numbers count, and `unreadable` when its command could not be run. */
+  label?: string;
+  unreadable?: true;
+  /** The command behind the row, for its tooltip. */
+  command?: string;
+  /** The worker's latest words. */
+  said?: string;
 }
