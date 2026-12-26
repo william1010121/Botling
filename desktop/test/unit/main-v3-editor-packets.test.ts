@@ -9,7 +9,7 @@ import { EDITOR_CHANNEL } from "../../src/editor-host-wire";
 import { chatState } from "../../src/renderer/payload";
 import { installEditorPacketFilter, ROUTINE_CHIP_STARTED, steadyEditorPacket, type IpcMainLike } from "../../src/main-v3/editor-packets";
 
-const bot = { id: "B", name: "main", role: "main", avatar: "circle", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null } as unknown as BotView;
+const bot = { id: "B", name: "main", role: "main", avatar: "circle", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, subagentRows: [], problem: null, heads: ["claude"], job: null } as unknown as BotView;
 const routine = { id: "r-daily", kind: "recurring", task: "Write the daily summary", title: "Daily summary", schedule: "Every day 08:15", cron: "15 8 * * *", status: "enabled", next: "2026-11-15T08:15:00.000Z" } as unknown as RoutineView;
 const messages: MessageView[] = [
   { id: "u1", role: "user", text: "Show me the clip", time: "2026-11-14T09:00:00.000Z" },
