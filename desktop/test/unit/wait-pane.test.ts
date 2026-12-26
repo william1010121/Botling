@@ -8,6 +8,7 @@ import { TicketPanel } from "../../../Web/src/tickets";
 import type { Action, ChatState } from "../../../Web/src/types";
 import type { WaitRow } from "../../src/contract/waits";
 import { excerptState } from "../../src/renderer/chat-frame/excerpt-state";
+import { postToChat } from "../../src/renderer/editor-surface";
 
 const box = { text: "", setText() {}, append() {}, focus() {} };
 let posted: Action[] = [];
@@ -277,4 +278,87 @@ it("an open pane's bar stays through a peek, but not past what a progress comman
   answer(panel, [row({ label: "runs done", progress: bar })]);
   panel.setWaits("B", [{ ...peeked, label: "runs done" }]);
   expect(document.querySelector(".wait-count")).toBeNull();
+});
+
+// A registered progress is something to see (2026-12-27: 「他寫進度條登記了。但是我沒看到啊」): the worker is only at work,
+// so nothing "waits", yet its bar must not sit unseen behind the clock chip.
+const bar = (current: number, total: number) => ({ current, total, percent: Math.round(1000 * current / total) / 10 });
+const counted = (current: number, more: Partial<WaitRow> = {}) => idle({ label: "main runs", command: "ls | wc -l", progress: bar(current, 146), ...more });
+const unfold = () => pane().querySelector<HTMLButtonElement>("button")!.click();
+const fold = () => pane().querySelector<HTMLButtonElement>(".ticket-head button")!.click();
+const far = () => pane().querySelector<HTMLElement>(".wait-chip-far");
+
+it("opens by itself for a running worker with a registered progress, also from a peek", () => {
+  const panel = new TicketPanel(box);
+  answer(panel, [idle()]);
+  expect(folded()).toBe(true);
+  answer(panel, [counted(1, { unread: true })]);
+  expect(folded()).toBe(false);
+  expect(document.body.classList.contains("tickets-open")).toBe(true);
+  expect(document.querySelector(".wait-count")!.textContent).toBe("1 / 146");
+  // Still not something that waits.
+  expect(document.querySelector(".wait-row.real")).toBeNull();
+});
+
+it("stays folded once you fold it, through new progress and a new page", () => {
+  const panel = new TicketPanel(box);
+  answer(panel, [counted(1)]);
+  fold();
+  answer(panel, [counted(2)]);
+  answer(panel, [counted(3), idle({ id: "w3" })]);
+  expect(folded()).toBe(true);
+  answer(panel, []);
+  answer(panel, [counted(4)]);
+  expect(folded()).toBe(true);
+  document.body.innerHTML = "";
+  const again = new TicketPanel(box);
+  answer(again, [counted(5)]);
+  expect(folded()).toBe(true);
+});
+
+it("shows on the folded chip how far the first row with a progress is, updated by a peek, naming the job", () => {
+  const panel = new TicketPanel(box);
+  answer(panel, [counted(1)]);
+  fold();
+  expect(far()!.textContent).toBe("1/146");
+  expect(far()!.title).toBe("main runs · 1 / 146");
+  panel.setWaits("B", [idle({ id: "w3" }), counted(2, { unread: true }), counted(90, { id: "w4", label: "other" })]);
+  expect(far()!.textContent).toBe("2/146");
+  // Too long for the chip, or no total: a whole percent.
+  panel.setWaits("B", [counted(1, { progress: bar(1234, 3000) })]);
+  expect(far()!.textContent).toBe("41%");
+  panel.setWaits("B", [counted(1, { progress: { percent: 39.6 } })]);
+  expect(far()!.textContent).toBe("39%");
+  expect(far()!.title).toBe("main runs · 39.6%");
+  unfold();
+  expect(far()).toBeNull();
+});
+
+it("keeps the chip as it was without a number to show", () => {
+  const panel = new TicketPanel(box);
+  answer(panel, [idle()]);
+  const plain = pane().innerHTML;
+  expect(pane().classList.contains("counted")).toBe(false);
+  answer(panel, [counted(1)]);
+  fold();
+  expect(pane().classList.contains("counted")).toBe(true);
+  panel.setWaits("B", [idle({ label: "main runs", unreadable: true })]);
+  expect(far()).toBeNull();
+  expect(pane().classList.contains("counted")).toBe(false);
+  expect(pane().innerHTML).toBe(plain);
+});
+
+it("says so when the shell's bridge refuses a message for the chat page, not while it is unbound", () => {
+  const said = vi.spyOn(console, "error").mockImplementation(() => {});
+  let stamp: object | null = {};
+  Object.defineProperty(window, "botling", { value: { editorHost: { current: () => stamp, post: () => false } }, configurable: true });
+  try {
+    postToChat({ botling: "waitRows", botID: "B", rows: null });
+    expect(said.mock.calls).toEqual([["Botling chat bridge refused a waitRows message"]]);
+    stamp = null;
+    postToChat({ botling: "waitRows", botID: "B", rows: null });
+    expect(said).toHaveBeenCalledTimes(1);
+  } finally {
+    delete (window as { botling?: unknown }).botling;
+  }
 });

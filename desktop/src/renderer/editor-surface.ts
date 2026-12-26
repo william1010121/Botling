@@ -10,7 +10,11 @@ export const nativeEditor = (): EditorBridge | undefined =>
 /** Business messages use the authenticated native pair when present, even while unbound. */
 export function postToChat(message: ShellMessage): void {
   const bridge = nativeEditor();
-  if (bridge) { bridge.post(packChatAvatars(message)); return; }
+  if (bridge) {
+    // Refused while bound, the message is gone and the page shows nothing of it: say which kind (never what it held).
+    if (!bridge.post(packChatAvatars(message)) && bridge.current()) console.error(`Botling chat bridge refused a ${message.botling} message`);
+    return;
+  }
   (document.getElementById("chat-frame") as HTMLIFrameElement | null)?.contentWindow?.postMessage(message, CHAT_TARGET);
 }
 

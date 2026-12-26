@@ -120,6 +120,28 @@ describe("plugins.web for a front end that has not taken the last answer", () =>
   });
 });
 
+describe("a waits.view that fails", () => {
+  // The window keeps its last rows on a failed read and says nothing, so the server's log is where it shows.
+  it("is logged once while it keeps failing the same way, and again after a success", async () => {
+    let fails = true;
+    const { socket, session, log } = open(async () => { if (fails) throw new TypeError("no rows\nfor you"); return { waits: [] }; });
+    const ask = async (req: string) => {
+      socket.feed({ t: "req", req, cmd: { type: "waits.view", botId: "6A0B1C2D-0000-0000-0000-000000000001" } } as never);
+      await socket.until(() => socket.frames().some((frame) => frame.t === "res" && frame.req === req), `the answer to ${req}`);
+    };
+    const line = "waits.view failed (internal): no rows for you";
+    await ask("v1");
+    await ask("v2");
+    expect(log).toEqual([line]);
+    fails = false;
+    await ask("v3");
+    fails = true;
+    await ask("v4");
+    expect(log).toEqual([line, line]);
+    session.close();
+  });
+});
+
 describe("a req answer over the frame limit", () => {
   it("goes as res.parts the front end joins into the very answer (plugins.web as the demo had it)", async () => {
     const result = bigSpecs();

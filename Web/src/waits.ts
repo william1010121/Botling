@@ -47,6 +47,17 @@ function headline(row: WaitRow): string {
 const amount = ({ current, total, percent }: NonNullable<WaitRow["progress"]>) =>
   current !== undefined && total !== undefined ? `${current} / ${total}` : `${percent}%`;
 
+/** The folded pane's figure: the first row with a progress, as done/total where that fits the chip, else a percent. */
+export function chipProgress(rows: readonly WaitRow[]): HTMLElement | null {
+  const row = rows.find(each => each.progress);
+  if (!row?.progress) return null;
+  const { current, total, percent } = row.progress;
+  const counts = current !== undefined && total !== undefined ? `${current}/${total}` : "";
+  const made = el("small", "wait-chip-far", counts && counts.length <= 7 ? counts : `${Math.floor(percent)}%`);
+  made.title = `${row.label ?? row.name} · ${amount(row.progress)}`;
+  return made;
+}
+
 /**
  * One line: what the worker's progress command counts, then a bar with its numbers or that they could not be read. With
  * neither and no such command, a quiet word that there is no progress.
