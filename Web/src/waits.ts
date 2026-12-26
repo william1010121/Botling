@@ -41,22 +41,40 @@ function since(row: WaitRow, now: number): string {
   return row.stalled ? t("waits.stalled", { time }) : now - row.changedAt < 60_000 ? t("waits.fresh") : t("waits.quiet", { time });
 }
 
-/** The row's main line: what its numbers count; else a check's label, which its glyph already calls one; else `what`. */
+/** The row's main line: what it does now; a check's label, which its glyph already calls one. */
 function headline(row: WaitRow): string {
-  return row.label || (row.on.type === "check" && row.on.text) || what(row);
+  return (row.on.type === "check" && row.on.text) || what(row);
 }
 
-/** A bar with its numbers, or a quiet word that there are none or that they could not be read. */
+/**
+ * One line: what the worker's progress command counts, then a bar with its numbers or that they could not be read. With
+ * neither and no such command, a quiet word that there is no progress.
+ */
 function progress(row: WaitRow): HTMLElement | null {
-  if (row.unreadable) return el("div", "wait-since stalled", t("waits.progressUnreadable"));
+  const counted: HTMLElement[] = [];
+  if (row.label) {
+    const label = el("small", "wait-label", row.label);
+    label.title = row.command ?? row.label;
+    counted.push(label);
+  }
+  const line = () => {
+    const made = el("div", "wait-progress");
+    made.append(...counted);
+    return made;
+  };
+  if (row.unreadable) {
+    counted.push(el("small", "wait-count stalled", t("waits.progressUnreadable")));
+    return line();
+  }
   if (row.progress) {
     const { current, total, percent } = row.progress;
-    const line = el("div", "wait-progress"), bar = el("div", "run-bar"), fill = el("i");
+    const bar = el("div", "run-bar"), fill = el("i");
     fill.style.width = `${Math.min(100, Math.max(0, percent))}%`;
     bar.append(fill);
-    line.append(bar, el("small", "wait-count", current !== undefined && total !== undefined ? `${current} / ${total}` : `${percent}%`));
-    return line;
+    counted.push(bar, el("small", "wait-count", current !== undefined && total !== undefined ? `${current} / ${total}` : `${percent}%`));
+    return line();
   }
+  if (counted.length) return line();
   // Only where a job runs; a command with no output to read already says that.
   const job = row.on.type === "monitor" || row.on.type === "command" && (!!row.line || !!row.output)
     || row.on.type === "check" && row.lastCheck !== undefined && !row.broken || row.on.type === "working" && !!row.command;
@@ -110,7 +128,8 @@ export class WaitList {
   /** The lines under a row's name: what it waits for, its newest output, and how fresh that is. */
   details(row: WaitRow): HTMLElement[] {
     const parts: HTMLElement[] = [el("div", "wait-what", headline(row))];
-    parts[0]!.title = row.command ?? headline(row);
+    // With a progress command, `command` is that one: its label carries it.
+    parts[0]!.title = row.label ? headline(row) : row.command ?? headline(row);
     const far = progress(row);
     if (far) parts.push(far);
     if (row.line) {

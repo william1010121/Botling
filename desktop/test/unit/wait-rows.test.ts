@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { BotView } from "../../src/contract";
 import { BotWaits, type WaitsHost } from "../../src/core/bot/waiting-rows";
+import { rowProgress } from "../../src/core/live-sources/progress";
 import { STALL_MS } from "../../src/core/bot/running";
 import { SubagentBook } from "../../src/core/subagents";
 import { toSwiftDate } from "../../src/core/store/records";
@@ -25,13 +26,13 @@ const file = (name: string, text: string, modified = NOW) => {
 };
 
 interface Row { id: string; title: string; status: string; startedAt: number; waitingOn?: object; wait?: object; subBot?: string }
-function host(rows: Row[], options: { files?: Record<string, string>; steps?: Record<string, string>; satellite?: string; records?: object[]; turn?: object[]; types?: Record<string, string> } = {}) {
+function host(rows: Row[], options: { files?: Record<string, string>; steps?: Record<string, string>; satellite?: string; records?: object[]; turn?: object[]; types?: Record<string, string>; notes?: Record<string, object> } = {}) {
   const records = new Map(rows.map(row => [row.id, { id: row.id, status: row.status, type: options.types?.[row.id], steps: options.steps?.[row.id] ? [{ title: options.steps[row.id] }] : [] }]));
   return {
     records: options.records ?? [],
     subagentRowBook: { subagentRows: () => rows },
     members: [{ ...(options.turn ? { turn: { tasks: options.turn } } : {}), subagents: { get: (id: string) => records.get(id), waitOutputOf: (record: { id: string }) => options.files?.[record.id],
-      satelliteOf: (id: string) => id === options.satellite ? { name: "box" } : undefined, notesOf: () => undefined } }],
+      satelliteOf: (id: string) => id === options.satellite ? { name: "box" } : undefined, notesOf: (id: string) => options.notes?.[id] } }],
   } as unknown as WaitsHost;
 }
 const waiting = (id: string, more: object = {}): Row => ({ id, title: id, status: "running", startedAt: NOW - 3_600_000,
@@ -213,6 +214,9 @@ it("names a working worker's command by its description, keeps the command, and 
   let [row] = await waits.rows();
   expect(row).toMatchObject({ real: false, on: { type: "working", text: "Run all 144 runs" }, command: "R=/tmp/x; ssh box run", said: "Running the sweep now; the table comes next." });
   expect(row!.progress).toBeUndefined();
+  // The call that registers the progress command does not take the headline.
+  book.toolUse({ id: "p1", tool: "mcp__botling__app_progress", title: "mcp__botling__app_progress ls | wc -l", parent: "a", input: {} });
+  expect((await waits.rows())[0]!.on.text).toBe("Run all 144 runs");
   book.progressed("a", { label: "runs done", command: "c", progress: { current: 55, total: 144, percent: 38.2 } });
   [row] = await waits.rows();
   expect(row).toMatchObject({ label: "runs done", progress: { current: 55, total: 144, percent: 38.2 } });
@@ -223,6 +227,19 @@ it("names a working worker's command by its description, keeps the command, and 
   book.progressed("a", null);
   [row] = await waits.rows();
   expect(row!.label).toBeUndefined();
+});
+
+it("shows what a progress command printed without a total, not the output file's tail", async () => {
+  const output = file("q.output", "compiling\n");
+  const notes = { a: { progress: { label: "runs done", command: "c", line: "55" } } };
+  const [row] = await new BotWaits(host([waiting("a")], { files: { a: output }, notes }), () => NOW).rows();
+  expect(row).toMatchObject({ label: "runs done", line: "55", output: true });
+});
+
+it("takes numbers from the last lines only", () => {
+  expect(rowProgress("Downloading 100%\nunpacked\ntraining\nstill training\n")).toEqual({ line: "still training" });
+  expect(rowProgress("[3/10]\nloss 0.2\n\n\n").progress).toMatchObject({ current: 3, total: 10 });
+  expect(rowProgress('{\n "step": 2,\n "total": 8,\n "a": 1,\n "b": 2\n}\n').progress).toMatchObject({ current: 2, total: 8 });
 });
 
 it("reads the progress a command's own output file shows", async () => {

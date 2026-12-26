@@ -239,6 +239,32 @@ it("says there is no progress, or that it could not be read, and draws no bar", 
   answer(panel, [row({ label: "runs done", unreadable: true })]);
   expect(document.querySelector(".wait-row")!.textContent).toContain("Progress could not be read");
   expect(document.querySelector(".wait-row")!.textContent).not.toContain("No progress info");
-  expect(document.querySelector(".wait-what")!.textContent).toBe("runs done");
+  expect(document.querySelector(".wait-label")!.textContent).toBe("runs done");
   expect(document.querySelector(".run-bar")).toBeNull();
+});
+
+it("keeps the current step as the headline: a registered label goes with its numbers, or with the printed line", () => {
+  const panel = new TicketPanel(box);
+  const now = { on: { type: "working", text: "Write the report" } as const, label: "runs done", command: "ls done | wc -l", output: undefined, changedAt: undefined };
+  answer(panel, [row({ ...now, line: undefined, progress: { current: 55, total: 144, percent: 38.2 } })]);
+  expect(document.querySelector(".wait-what")!.textContent).toBe("Write the report");
+  expect(document.querySelector<HTMLElement>(".wait-what")!.title).toBe("Write the report");
+  expect(document.querySelector(".wait-progress .wait-label")!.textContent).toBe("runs done");
+  expect(document.querySelector<HTMLElement>(".wait-label")!.title).toBe("ls done | wc -l");
+  answer(panel, [row({ ...now, line: "55" })]);
+  expect(document.querySelector(".wait-label")!.textContent).toBe("runs done");
+  expect(document.querySelector(".wait-line")!.textContent).toBe("55");
+  expect(document.querySelector(".wait-row")!.textContent).not.toContain("No progress info");
+});
+
+it("an open pane's bar stays through a peek, but not past what a progress command says", () => {
+  const panel = new TicketPanel(box);
+  const bar = { current: 1, total: 4, percent: 25 };
+  const peeked = row({ unread: true, output: undefined, line: undefined, changedAt: undefined });
+  answer(panel, [row({ progress: bar })]);
+  panel.setWaits("B", [peeked]);
+  expect(document.querySelector(".wait-count")!.textContent).toBe("1 / 4");
+  answer(panel, [row({ label: "runs done", progress: bar })]);
+  panel.setWaits("B", [{ ...peeked, label: "runs done" }]);
+  expect(document.querySelector(".wait-count")).toBeNull();
 });

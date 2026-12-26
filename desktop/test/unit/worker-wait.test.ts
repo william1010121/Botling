@@ -2,20 +2,26 @@
 // with no model call) and resumes that worker in its own session. Run here end to end: the real WorkerCore, the real
 // BotRoutines and BotWorkers sides of a wait, the real routine store and a real check command.
 import { describe, expect, it, vi } from "vitest";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir, until } from "../helpers";
+import { Bot } from "../../src/core/bot";
+import { mainProfile } from "../../src/core/store/workspace";
+import { botPrompts } from "../../src/core/prompts";
+import type { ProcessLedger } from "../../src/core/process/ledger";
+import { fake } from "../helpers/typed-fakes";
+import { runWatch } from "../../src/core/routine-watch";
 import { BotContext } from "../../src/core/bot/context";
 import { BotRoutines, type RoutinesHost } from "../../src/core/bot/bot-routines";
 import { BotWorkers } from "../../src/core/bot/workers";
 import { ScheduledRoutineStore } from "../../src/core/routines";
 import {
-  parseWaitArgs, PROGRESS_EVERY_MS, WorkerCore,
+  parseWaitArgs, PROGRESS_EVERY_MS, PROGRESS_FIRST_MS, startProgressCheck, WorkerCore,
   type CoordinatorPort, type ProgressReading, type RunHandle, type WorkerAdapter, type WorkerEvent, type WorkerLedgerRecord, type WorkerStore,
 } from "../../src/core/worker-core";
 import { drainMicrotasks } from "../helpers/wait-c";
 import type { WatchResult } from "../../src/core/routine-watch";
-import { routineWatches } from "../helpers/private-access";
+import { coreWaits, routineWatches } from "../helpers/private-access";
 
 const MINUTE = 60_000;
 const done = (finalText: string): WorkerEvent => ({ type: "end", end: { how: "normal", finalText, error: null, detail: "success" } });
@@ -654,17 +660,89 @@ describe("a worker's app_progress", () => {
     expect(h.checks).toHaveLength(2);
   }));
 
-  it("a failed or timed-out check says so and keeps no old number", () => timed(async () => {
+  it("a failed check keeps no old number, and only the third in a row says it could not be read", () => timed(async () => {
     const { h, id, last } = await working();
     await h.core.registerProgress(id, ARGS);
     await h.checks[0]!.answer("1/2\n");
+    for (const [at, more] of [[1, { exit: 255 }], [2, { exit: null, timedOut: true }], [3, { exit: 1 }]] as const) {
+      await later();
+      await h.checks[at]!.answer("1/2\n", more);
+      expect(last()).toEqual(at < 3 ? { ...ARGS, checkedAt: 5 } : { ...ARGS, checkedAt: 5, failed: true });
+    }
     await later();
-    await h.checks[1]!.answer("1/2\n", { exit: 255 });
-    expect(last()).toEqual({ ...ARGS, checkedAt: 5, failed: true });
+    await h.checks[4]!.answer("2/2\n");
+    expect(last()).toMatchObject({ progress: { current: 2 } });
     await later();
-    await h.checks[2]!.answer("1/2\n", { exit: null, timedOut: true });
-    expect(last()).toEqual({ ...ARGS, checkedAt: 5, failed: true });
+    await h.checks[5]!.answer("", { exit: 1 });
+    expect(last()).toEqual({ ...ARGS, checkedAt: 5 });
   }));
+
+  it("looks every 15 seconds until a first number is read, then every minute", () => timed(async () => {
+    const { h, id } = await working();
+    await h.core.registerProgress(id, ARGS);
+    await h.checks[0]!.answer("", { exit: 1 });
+    await vi.advanceTimersByTimeAsync(PROGRESS_FIRST_MS - 1);
+    expect(h.checks).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await h.checks[1]!.answer("starting\n");
+    await vi.advanceTimersByTimeAsync(PROGRESS_FIRST_MS);
+    await h.checks[2]!.answer("55\n");
+    await vi.advanceTimersByTimeAsync(PROGRESS_FIRST_MS);
+    expect(h.checks).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(PROGRESS_EVERY_MS - PROGRESS_FIRST_MS);
+    expect(h.checks).toHaveLength(4);
+  }));
+
+  it("stopping it ends the check under way and its whole process group", async () => {
+    let pid = 0;
+    const stop = startProgressCheck({ label: "x", command: "sleep 30; echo 1/2" },
+      (command, onPid) => runWatch(command, tempDir("progress-kill"), undefined, (each, alive) => { if (alive) pid = each; onPid(each, alive); }), () => {});
+    await until(() => pid > 0);
+    const from = Date.now();
+    await stop();
+    expect(Date.now() - from).toBeLessThan(3000);
+    await until(() => { try { process.kill(-pid, 0); return false; } catch { return true; } });
+  }, 10_000);
+
+  it("refuses a plugin's worker", async () => {
+    const h = app();
+    const { task_id: id } = await h.core.handoff("claude-process", { instructions: "Sweep", name: "Sweeper" }, { plugin: "design-duel", hash: "0a1b2c3d4e5f" });
+    await expect(h.core.registerProgress(id, ARGS)).rejects.toThrow("not available");
+    expect(h.checks).toEqual([]);
+  });
+
+  it("the run stopped right after the user allows: refused, nothing checked", async () => {
+    const { h, id } = await working();
+    const refused = expect(h.core.registerProgress(id, ARGS, { ask: true })).rejects.toThrow("not under way");
+    await drainMicrotasks();
+    const card = (h.events as { kind?: string; requestId?: string }[]).find((each) => each.kind === "permission")!;
+    h.core.answer(card.requestId!, true, {});
+    const stopped = h.core.stopWorker(id);
+    await refused;
+    await stopped;
+    expect(h.checks).toEqual([]);
+  });
+
+  it("a check's process group is on the ledger while it runs", async () => {
+    const folder = tempDir("progress-ledger"), profile = mainProfile(folder);
+    mkdirSync(profile.storeDir, { recursive: true });
+    writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine: "claude" }));
+    const recorded: number[] = [], forgotten: number[] = [];
+    const bot = new Bot({ profile, deferStartup: true, ledger: fake<ProcessLedger>({ record: (pid) => { recorded.push(pid); }, forget: (pid) => { forgotten.push(pid); } }),
+      headConfig(_p, config) { return { ...config, command: "/never-spawn", cwd: folder, allowedTools: [] }; },
+      prompts: (engine, heads) => botPrompts({ profile, engine, heads }),
+      emit() {}, log() {}, idleMs: 600_000, approvalTimeoutMs: 1000, interruptGraceMs: 10 });
+    try {
+      const core = bot.workers.workerCore({ adapters: [new Adapter()], port: { ack: "none", deliver: () => "taken" }, sink: { item: () => {} },
+        ownerSessionId: () => "coord", log: () => {} } as never);
+      const seen: [number, boolean][] = [];
+      await coreWaits(core).progress!.check("echo 1/2", (pid, alive) => { seen.push([pid, alive]); });
+      expect(recorded).toEqual([seen[0]![0]]);
+      expect(forgotten).toEqual(recorded);
+    } finally {
+      await bot.shutdown({ tidy: false }).catch(() => {});
+    }
+  });
 
   it("a new one replaces it after its check has ended; no command clears it", () => timed(async () => {
     const { h, id, last } = await working();

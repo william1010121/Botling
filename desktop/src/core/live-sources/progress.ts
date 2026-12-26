@@ -146,9 +146,18 @@ export function readProgress(text: string): LiveProgress {
   return { kind: "tail", current: null, total: null, percent: null, detail: null, lines };
 }
 
+/** Lines a row of the waiting pane takes numbers from, so an old "Downloading 100%" does not stay as progress. */
+const ROW_LINES = 3;
+
+function isJson(text: string): boolean {
+  try { JSON.parse(text); return true; } catch { return false; }
+}
+
 /** What a check or an output file says for a row of the waiting pane: its last line, and how far the job is if it says. */
 export function rowProgress(output: string): { line?: string; progress?: WaitProgress } {
-  const found = readProgress(output);
+  // A file that is one JSON object is read whole.
+  const found = readProgress(isJson(output.trim()) ? output
+    : output.split(/\r\n|\r|\n/).filter((line) => line.replace(ANSI, "").trim()).slice(-ROW_LINES).join("\n"));
   const line = found.lines.at(-1);
   return {
     ...(line ? { line } : {}),

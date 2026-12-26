@@ -11,7 +11,7 @@ import type { OrchestrationRulesBook } from "../../src/core/orchestration/plugin
 import type { OrchestrationWorld, PluginWorkers } from "../../src/core/orchestration/plugin-workers";
 import type { Core } from "../../src/core/server";
 import type { CoreSend } from "../../src/core/server/send";
-import type { WorkerCore } from "../../src/core/worker-core";
+import type { WorkerCore, WorkerWaits } from "../../src/core/worker-core";
 import { foreign } from "./typed-fakes";
 
 /** The live process record of one Claude worker (`ClaudeWorkers.adapter.procs`); the worker must have one. */
@@ -67,4 +67,9 @@ export function routineWatches(routines: BotRoutines): ReadonlySet<string> {
 /** `RemoteApp.clearBottom`, `.cards` and `.files` are `private`. */
 export function remoteAppPrivates(app: RemoteApp): { clearBottom(): number; cards: { onResize(resize: () => void): void }; files: object } {
   return foreign<{ clearBottom(): number; cards: { onResize(resize: () => void): void }; files: object }>(app);
+}
+
+/** The waits a `WorkerCore` was made with: the app's side of app_wait and app_progress. */
+export function coreWaits(core: WorkerCore): WorkerWaits {
+  return foreign<{ options: { waits: WorkerWaits } }>(core).options.waits;
 }

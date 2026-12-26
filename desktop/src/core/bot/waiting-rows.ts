@@ -107,7 +107,9 @@ export class BotWaits {
       }
       const registered = worker.status === "running" ? notes?.progress : undefined;
       const progress = registered ? { label: cleanLine(registered.label, 80), command: cleanLine(registered.command),
-        ...(registered.failed ? { unreadable: true as const } : {}), ...(registered.progress ? { progress: registered.progress } : {}) } : {};
+        ...(registered.failed ? { unreadable: true as const } : {}),
+        // With no number to draw, what the command printed is shown as it is.
+        ...(registered.progress ? { progress: registered.progress } : registered.line ? { line: registered.line } : {}) } : {};
       if (on) {
         // A satellite's worker reports a path on its own machine: never read here.
         const file = record && !member!.subagents.satelliteOf?.(worker.id) ? member!.subagents.waitOutputOf(record) : undefined;
@@ -115,7 +117,8 @@ export class BotWaits {
         found.push({ row: { ...base, ...said, ...progress, startedAt: on.since, real: on.kind !== "apiRetry" && on.kind !== "process",
           on: { type: on.kind === "monitorRunning" ? "monitor" : on.kind, text: cleanLine(on.title) } }, ...(file ? { file } : {}) });
       } else {
-        const step = record?.steps.findLast(one => one.kind !== "text" && one.kind !== "message" && !!one.title.trim());
+        // Registering a progress command is no step to show: its title is that raw command.
+        const step = record?.steps.findLast(one => one.kind !== "text" && one.kind !== "message" && !!one.title.trim() && !one.tool?.endsWith("app_progress"));
         const about = notes?.described && notes.described.step === step?.id ? notes.described.words : undefined;
         const command = step?.tool === "Bash" && !step.done && step.detail ? { command: cleanLine(step.detail) } : {};
         // A sub-agent the bot itself put in the background is something it waits for; a worker of its own is just at work.
@@ -151,8 +154,8 @@ export class BotWaits {
     if (!tail) return;
     const now = this.now();
     row.output = true;
-    if (tail.line) row.line = tail.line;
     // What the worker's own progress command says goes first, also when it could not be read.
+    if (tail.line && !(row.label && row.line)) row.line = tail.line;
     if (tail.progress && !row.label) row.progress = tail.progress;
     let changed: number | undefined = tail.modified;
     if (tail.rewritten) {

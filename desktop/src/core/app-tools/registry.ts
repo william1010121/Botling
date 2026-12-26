@@ -574,10 +574,10 @@ function waitForms(): Partial<Record<AppToolProvider, ToolForm>> {
 /** app_progress, a worker's own: the app runs a progress command for the waiting pane (worker-core/progress-check.ts). */
 function progressForms(): Partial<Record<AppToolProvider, ToolForm>> {
   const form: ToolForm = {
-    description: "Show the user how far a long job is. Call it before starting a command you stay on that will run over 2 minutes "
-      + "(for a job you leave, use app_wait). command is a one-line read-only check the app runs in your working folder "
-      + "about once a minute while this run lasts, with no model call: print done/total (for example 55/144) or a percent. "
-      + "label says what is counted. A new call replaces it; no command clears it.",
+    description: "Show the user how far a long job you stay on is (for one you leave, use app_wait). Call it before starting "
+      + "a command that will run over 2 minutes, and with no command once that job is over. command is a one-line "
+      + "read-only check the app runs in your working folder while this run lasts, with no model call: print done/total "
+      + "(for example 55/144) or a percent. label says what is counted. A new call replaces the earlier one.",
     params: ["label", "command"], required: [],
   };
   return { claude: form, agy: form, codex: form };

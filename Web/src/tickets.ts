@@ -234,8 +234,10 @@ export class TicketPanel {
       const read = row.unread ? this.waits?.find(old => old.id === row.id && !old.unread && JSON.stringify(old.on) === JSON.stringify(row.on)) : undefined;
       if (!read) return row;
       const { unread: _, ...now } = row;
-      const { line, output, changedAt, stalled } = read;
-      return { ...now, ...(line ? { line } : {}), ...(output ? { output } : {}), ...(changedAt !== undefined ? { changedAt } : {}), ...(stalled ? { stalled } : {}) };
+      const { line, progress, output, changedAt, stalled } = read;
+      // What the peek itself says is newer; with a progress command, its number comes from that alone.
+      return { ...now, ...(line && !now.line ? { line } : {}), ...(progress && !now.progress && !now.label ? { progress } : {}),
+        ...(output ? { output } : {}), ...(changedAt !== undefined ? { changedAt } : {}), ...(stalled ? { stalled } : {}) };
     });
     this.draw();
   }

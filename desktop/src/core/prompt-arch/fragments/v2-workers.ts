@@ -37,9 +37,10 @@ const WORKER_NOTIFY_ACTION =
   '- app_notify_owner: interim note to coordinator only—kind "report" for milestones/ready files (full paths in files), kind "question" when an answer changes work (carry on meanwhile). No chatter; final message is your report.';
 
 const WORKER_WAIT_WORK =
-  "A job that takes more than a few minutes: never sleep or poll for it. "
-  + "Elsewhere or detached: start it, give app_wait a check and a handover a fresh worker could use, and end your turn. "
-  + "One you stay on: first give app_progress a command that prints how far it is.";
+  "A job over 2 minutes that you stay on: before starting it, give app_progress a command that prints how far it is, "
+  + "and call app_progress with no command once the job is over. A job that takes more than a few minutes elsewhere or "
+  + "detached: start it, give app_wait a check and a handover a fresh worker could use, and end your turn; never sleep "
+  + "or poll for it.";
 
 // ---------------------------------------------------------------------------
 // 1. Codex & Antigravity workers (PromptContext-driven fragments in ALL_FRAGMENTS)
