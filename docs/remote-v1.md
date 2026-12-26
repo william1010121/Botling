@@ -520,9 +520,11 @@ The list's search field finds bots by name as before, and under them the lines t
   the desktop pane's (`waits.view`: `app_progress`, else the `app_wait` check or the command's output file), sent in
   `chat.read` as `progress: [{id, percent, current?, total?, label?}]`: a worker's id, its `app_progress` or `app_wait`
   label and numbers, never a command, path or output (`remote/progress.ts`). Read only for a chat read (not `peek`) of a
-  bot in scope with a worker running or waiting, at most once in 5 s a bot; a failed read sends none. No poll of its own:
-  it moves with the chat's reads and pushes (a quiet chat: about 30 s). An older agent sends none; an older page ignores
-  it.
+  bot in scope with a worker running or waiting, at most once in 5 s a bot. A chat waits at most 1 s for it: a later
+  answer leaves the chat with the last numbers under 60 s old, or none, and serves the next read. A failed read sends
+  none, and nothing is asked again for 5 minutes (an older botlingd ends the session at `waits.view`). No poll of its
+  own: it moves with the chat's reads and pushes (a quiet chat: about 30 s); new numbers are written into the drawn bars.
+  An older agent sends none; an older page ignores it.
 - **A worker waiting for its job** (`app_wait`: its run ended and a check will resume it) is listed with the running
   ones, with a clock instead of the spinner and its wait's label. `bots.list` marks it `held: <label>` and leaves
   `status` as the run ended (the desktop's rule: not running, with a wait), so an older page lists it nowhere. It is in

@@ -50,15 +50,33 @@ const AGAIN = "M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7";
 
 const mark = (state: Step["state"]) => h("span", { class: `log-mark ${state}`, "aria-hidden": "true" });
 
-/** Its label, a bar and its figure (`1/146`, else `40%`). `name` names the bar when there is no label. */
-export function progressBar(at: Progress, name: string, cls = "log-progress", ...lead: Node[]): HTMLElement {
+/**
+ * Its label, a bar and its figure (`1/146`, else `40%`). `name` names the bar when there is no label; `titled` shows that
+ * name where the label would be.
+ */
+export function progressBar(at: Progress, id: string, name: string, titled: boolean, cls = "log-progress", ...lead: Node[]): HTMLElement {
+  const fill = h("span", { class: "log-progress-fill" });
+  const track = h("span", { class: "log-progress-track", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" }, fill);
+  const bar = h("span", { class: cls, "data-progress": id }, ...lead, titled || at.label ? h("span", { class: "log-progress-label" }) : null, track, h("span", { class: "log-progress-figure" }));
+  bar.dataset.name = name;
+  fillProgress(bar, at);
+  return bar;
+}
+
+/** New numbers into a bar already drawn: only what differs is written, so what holds focus or a selection stays. */
+export function fillProgress(bar: HTMLElement, at: Progress): void {
   const percent = Math.min(100, Math.max(0, at.percent));
   const figure = at.total !== undefined && at.current !== undefined ? `${at.current}/${at.total}` : `${Math.floor(percent)}%`;
-  const fill = h("span", { class: "log-progress-fill" });
-  fill.style.width = `${percent}%`;
-  const track = h("span", { class: "log-progress-track", role: "progressbar", "aria-label": at.label ?? name, "aria-valuemin": "0", "aria-valuemax": "100",
-    "aria-valuenow": String(Math.floor(percent)), "aria-valuetext": figure }, fill);
-  return h("span", { class: cls }, ...lead, at.label ? h("span", { class: "log-progress-label", title: at.label }, at.label) : null, track, h("span", { class: "log-progress-figure" }, figure));
+  const set = (el: Element, value: string) => { if (el.textContent !== value) el.textContent = value; };
+  const name = at.label ?? bar.dataset.name!;
+  const label = bar.querySelector<HTMLElement>(".log-progress-label");
+  if (label) { set(label, name); label.title = name; }
+  set(bar.querySelector(".log-progress-figure")!, figure);
+  bar.querySelector<HTMLElement>(".log-progress-fill")!.style.width = `${percent}%`;
+  const track = bar.querySelector('[role="progressbar"]')!;
+  track.setAttribute("aria-label", name);
+  track.setAttribute("aria-valuenow", String(Math.floor(percent)));
+  track.setAttribute("aria-valuetext", figure);
 }
 
 class Log {
@@ -100,7 +118,7 @@ class Log {
     sync(this.lead, spec.icon ? [spec.icon] : []);
     sync(this.tail, spec.after ? [spec.after] : []);
     this.bar?.remove();
-    this.bar = spec.progress ? progressBar(spec.progress, spec.label)
+    this.bar = spec.progress ? progressBar(spec.progress, spec.workerId!, spec.label, false)
       : spec.note ? h("span", { class: "log-progress" }, h("span", { class: "log-progress-label alone", title: spec.note }, spec.note)) : null;
     if (this.bar) this.head.after(this.bar);
     // It finished while open: one more read brings how (once the page is drawn, and only if the list is shown).

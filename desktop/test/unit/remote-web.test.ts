@@ -3355,6 +3355,52 @@ describe("remote v1 page: a running worker's progress", () => {
     expect(root.querySelector(".crew > summary")!.children).toHaveLength(2);
   });
 
+  it("writes new numbers into the drawn bars, keeping the list's own nodes", async () => {
+    let progress: unknown = [{ id: "w1", percent: 25, current: 1, total: 4, label: "cases" }];
+    const { app, root } = await opened(() => progress);
+    const nodes = () => [".chat-foot", ".crew", ".crew > summary", ".crew > summary .crew-bar", ".crew .log-progress", ".crew .log-head"].map((at) => root.querySelector(at));
+    const before = nodes();
+    progress = [{ id: "w1", percent: 50, current: 2, total: 4, label: "files" }];
+    await app.readChat();
+    await flush();
+    expect(nodes().every((node, i) => node !== null && node === before[i])).toBe(true);
+    expect(head(root)[1]).toBe("files2/4");
+    expect(rows(root).find((row) => row[0] === "w1")).toEqual(["w1", "files2/4"]);
+    expect([...root.querySelectorAll<HTMLElement>(".log-progress-fill")].map((el) => el.style.width)).toEqual(["50%", "50%"]);
+    expect(root.querySelector('.crew [role="progressbar"]')!.getAttribute("aria-valuetext")).toBe("2/4");
+    // A label gone: drawn anew, the head bar under the worker's name.
+    progress = [{ id: "w1", percent: 75 }];
+    await app.readChat();
+    await flush();
+    expect(head(root)[1]).toBe("w175%");
+    expect(rows(root).find((row) => row[0] === "w1")).toEqual(["w1", "75%"]);
+  });
+
+  it("shows no numbers of a worker that ended while its list is open, and follows a change of what a worker waits for", async () => {
+    let workers = [worker("w1"), worker("h1", { status: "completed", endedAt: 2, held: "job A" })];
+    const auto = (op: string): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [{ ...bot("B1", "alpha"), workers }], waiting: [] } }
+      : op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines: [], progress: [{ id: "w1", percent: 40 }] } }
+      : op === "work.read" ? { ok: true, result: { botId: "B1", steps: [], more: false, running: false } } : defaultAuto(op);
+    const { app, root, host } = mount(new MemoryKeyValue(), { auto: () => auto });
+    host().work = true;
+    host().options.onState?.("live");
+    await app.loadHost(app.hosts.get("H1")!);
+    app.openChat("B1");
+    await flush();
+    const again = async () => { await app.loadHost(app.hosts.get("H1")!); await app.readChat(); await flush(); };
+    root.querySelector<HTMLElement>(".crew > summary")!.click();
+    await flush();
+    root.querySelector<HTMLElement>(".crew .log-head")!.click();
+    await flush();
+    workers = [workers[0]!, { ...workers[1]!, held: "job B" }];
+    await again();
+    expect(rows(root)).toEqual([["w1", "40%"], ["h1", "job B"]]);
+    workers = [worker("w1", { status: "completed", endedAt: 3 }), workers[1]!];
+    await again();
+    expect(rows(root)).toEqual([["w1", null], ["h1", "job B"]]);
+    expect(root.querySelector(".crew-bar")).toBeNull();
+  });
+
   it("lists a worker waiting for its job as waiting, with its label and bar, and never counts it as running", async () => {
     let workers = [worker("w1"), worker("h1", { status: "completed", endedAt: 2, held: "remote job" }), worker("old", { status: "completed", endedAt: 2 })];
     let progress: unknown = [{ id: "h1", percent: 25, current: 1, total: 4, label: "remote job" }];

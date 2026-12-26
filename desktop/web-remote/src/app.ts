@@ -76,7 +76,7 @@ import { VisualMode } from "./graphic";
 import type { UpdateResult } from "./update";
 import { chatAddress, parseChatAddress, type ChatAt } from "./address";
 import { WorkPill, type Work } from "./work";
-import { WorkLogs, type LogSpec, type WorkAnswer, progressBar } from "./worklog";
+import { WorkLogs, type LogSpec, type WorkAnswer, progressBar, fillProgress } from "./worklog";
 import { CHAT_ICON, WIDGET_WORDS, WIDGETS_ICON, WidgetsPanel, type WidgetsDeps } from "./widgets";
 
 // The host's views (copies of desktop/src/remote/wire.ts's, kept here so the page bundles nothing of the desktop app).
@@ -1389,7 +1389,7 @@ export class RemoteApp {
         ...(worker.status === "running" || waits ? {} : { closed: () => this.render() }) }).el;
     });
     const first = workers.find((worker) => worker.status === "running" && known(worker)) ?? workers.find((worker) => known(worker));
-    const bar = first ? progressBar({ ...known(first)!, label: known(first)!.label ?? first.title }, first.title, "crew-bar",
+    const bar = first ? progressBar(known(first)!, first.id, first.title, true, "crew-bar",
       ...(first.status === "running" ? [] : [h("span", { title: T.waitingWord }, svg(ICON.clock, T.waitingWord))])) : null;
     const words = running && held ? T.mixed(running, held) : running ? T.crew(running) : held ? T.held(held) : T.workers;
     const fold = this.fold(`${host.pairing.hostId}/${bot.id}/crew`, false, [svg(ICON.right, T.workers), h("span", { class: "fold-label" }, words), ...(bar ? [bar] : [])], rows, "crew");
@@ -3408,7 +3408,14 @@ export class RemoteApp {
       nodes.push(kept(`\u0000out/${mine.key}`, sig, sig, () => this.outgoingView(mine, host)));
     }
     const foot = end === all.length ? this.chatFoot(chat, bot, host) : null;
-    if (foot) nodes.push(kept("\u0000foot", foot.sig, foot.sig, () => h("div", { class: "chat-foot" }, ...foot.nodes())));
+    if (foot) {
+      const el = kept("\u0000foot", foot.sig, foot.sig, () => h("div", { class: "chat-foot" }, ...foot.nodes()));
+      for (const bar of el.querySelectorAll<HTMLElement>("[data-progress]")) {
+        const at = chat?.progress?.find((item) => item.id === bar.dataset.progress);
+        if (at) fillProgress(bar, at);
+      }
+      nodes.push(el);
+    }
     for (const id of [...this.drawn.keys()]) if (!used.has(id)) this.drawn.delete(id);
     // Only what changed is moved: a line left in place keeps its chart frames loaded (a frame moved loads again).
     const list = this.el.lines;
@@ -3495,7 +3502,11 @@ export class RemoteApp {
     if (!away.length && !approvals && !problem && !crew.length) return null;
     const note = (words: Child[]) => h("div", { class: "problem" }, svg(ICON.lock, T.onComputer), h("span", {}, ...words));
     return {
-      sig: JSON.stringify([away.map((item) => item.question ?? item.text), approvals, problem, crew.map((worker) => [worker.id, worker.status, worker.title, worker.endedAt, worker.held]), crew.length ? chat?.progress ?? null : null]),
+      sig: JSON.stringify([away.map((item) => item.question ?? item.text), approvals, problem, crew.map((worker) => {
+        // Which bars there are, not their numbers: those are written into the drawn ones (`fillProgress`).
+        const at = chat?.progress?.find((item) => item.id === worker.id);
+        return [worker.id, worker.status, worker.title, worker.endedAt, worker.held, at ? [at.label !== undefined] : null];
+      })]),
       nodes: () => [
         ...(problem ? [note([problem])] : []),
         ...(approvals ? [note([`${approvals} ${T.approvals}`])] : []),
