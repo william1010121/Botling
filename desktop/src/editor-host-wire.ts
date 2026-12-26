@@ -4,6 +4,7 @@ import {isChatDiagram,isChatDiagramId} from './contract/chat-diagram';
 import {isChatHtmlBase64,isHtmlSplit} from './contract/html-render';
 import {FILE_DATA_LIMIT} from './contract/editor-card';
 import {guard,stringUpTo} from './contract/guard';
+import type {WaitRow} from './contract/waits';
 const text=(max:number)=>guard(stringUpTo(max).min(1));
 const botId=text(160),messageId=text(4000),ticketId=text(16),ticketWords=text(2000),quoteText=text(200_000);
 export const INLINE_VISUAL_URLS = ["botling-chat://chat/plotly.html", "botling-chat://chat/block.html"];
@@ -41,6 +42,10 @@ type Direction = 'up' | 'down';
 type MessageGuard = true | ((value: Record<string,any>) => boolean);
 const barFrame=(v:unknown)=>v==='compact'||v==='expanded';
 const keys=(v:Record<string,any>,allowed:string[])=>Object.keys(v).every(key=>allowed.includes(key));
+
+// Every field of a row, by the type: one left out here drops the whole answer, and the pane shows nothing.
+const WAIT_ROW_KEYS=Object.keys({id:true,kind:true,name:true,real:true,on:true,startedAt:true,line:true,output:true,unread:true,changedAt:true,stalled:true,
+  lastCheck:true,broken:true,progress:true,label:true,unreadable:true,command:true,said:true} satisfies Record<keyof WaitRow,true>);
 
 const messageGuards: Record<Direction, Record<string, MessageGuard>> = {
  up: {
@@ -96,7 +101,7 @@ const messageGuards: Record<Direction, Record<string, MessageGuard>> = {
   // The right pane's rows (ChatFrame.tsx, Web/src/waits.ts): words and times about this chat's own workers and commands.
   waitRows: value => keys(value,['botling','botID','rows'])&&botId(value.botID)&&(value.rows===null
    ||Array.isArray(value.rows)&&value.rows.length<=60&&value.rows.every(row=>object(row)&&
-     keys(row,['id','kind','name','real','on','startedAt','line','output','unread','changedAt','stalled','lastCheck','broken'])
+     keys(row,WAIT_ROW_KEYS)
    &&typeof row.id==='string'&&typeof row.name==='string'&&object(row.on))),
   // The floating small report's "bring into chat" (renderer/TicketReport.tsx): a ticket id and the quote naming it.
   ticketAsk: value => keys(value,['botling','botID','ticket','words'])&&botId(value.botID)

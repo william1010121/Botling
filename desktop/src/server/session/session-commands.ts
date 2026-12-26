@@ -172,6 +172,8 @@ export class SessionCommands {
       this.sendRes({ t: "res", req, ok: true, result: result ?? null }, cmd.type, timing);
     } catch (error) {
       const wire = error instanceof ContractError ? error.toWire() : { code: "internal" as const, message: errorText(error).slice(0, 2_000) };
+      // The pane keeps quiet about a failed read, so it is written down here.
+      if (cmd.type === "waits.view") this.host.log(`waits.view failed (${wire.code}): ${wire.message.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 300)}`);
       this.sendRes({ t: "res", req, ok: false, error: wire }, cmd.type, timing);
     }
   }
