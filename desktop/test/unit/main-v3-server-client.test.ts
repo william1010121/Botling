@@ -56,6 +56,8 @@ describe("server client", () => {
     await flush();
     expect(server.received[0]).toMatchObject({ t: "hello", deviceId: "desktop", token: "t".repeat(32) });
     expect(milestones).toEqual(["core.spawn", "core.ready"]);
+    await c.request({ type: "chat.snapshot" }, "w1.4");
+    expect(milestones).toEqual(["core.spawn", "core.ready", "snapshot.sent", "snapshot.received"]);
     expect(await c.request({ type: "settings.get" }, "w1.5")).toEqual({ v: expect.any(Number), id: "w1.5", ok: true, result: { read: "settings.get" } });
     expect(await c.call({ type: "settings.get" })).toEqual({ read: "settings.get" });
     expect(await c.prepareRestart()).toBe(false);

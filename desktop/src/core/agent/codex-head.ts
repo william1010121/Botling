@@ -7,6 +7,7 @@ import { claudeConfigFolder } from "../claude-files";
 import { HEAD_CAPABILITIES, type HeadAdapter } from "./head-adapter";
 import { inspectClaudeRestart } from "../claude-restart";
 import { HTML_RENDER_CHART, HTML_RENDER_TOOL } from "../../contract/html-render";
+import { SEND_PROGRESS_NOTE } from "../app-tools/registry";
 import { MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE, managedSignature,
   type ManagedInventory, type HeadItem, type CodexOutput, type WorkerDependency, type WorkerRecord } from "./codex-types";
 import { CodexSession } from "./codex";
@@ -41,7 +42,8 @@ const withoutTickets = (signature: string) => {
   type Tool = { name: string; description?: string };
   const made = JSON.parse(signature) as Tool[] | { tools: Tool[] };
   const kept = (tools: Tool[]) => tools.filter(tool => tool.name !== "app_tickets")
-    .map(tool => tool.name === HTML_RENDER_TOOL && tool.description ? { ...tool, description: tool.description.replace(HTML_RENDER_CHART, "") } : tool);
+    .map(tool => tool.name === HTML_RENDER_TOOL && tool.description ? { ...tool, description: tool.description.replace(HTML_RENDER_CHART, "") }
+      : tool.name === "app_send_message" && tool.description ? { ...tool, description: tool.description.replace(SEND_PROGRESS_NOTE, "") } : tool);
   return JSON.stringify(Array.isArray(made) ? kept(made) : { ...made, tools: kept(made.tools) });
 };
 

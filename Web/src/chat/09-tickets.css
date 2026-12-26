@@ -82,6 +82,8 @@ body.tickets-folded { padding-right: 36px; }
 .run-bar i { display: block; height: 100%; background: var(--link); }
 /* What is at work now (waits.ts). */
 .ticket-panel.folded.chip { top: 8px; right: 8px; bottom: auto; width: 32px; padding: 4px 0; border: 1px solid var(--line); border-radius: 10px; }
+.ticket-panel.folded.chip.counted { width: auto; min-width: 32px; padding: 4px 3px; }
+.wait-chip-far { font-size: 10px; line-height: 14px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wait-row { flex-shrink: 0; margin: 4px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-size: 12px; min-width: 0; }
 .wait-row.stalled { border-color: var(--orange); }
 .wait-row.opens, .run-row.opens { cursor: pointer; }

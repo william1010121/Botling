@@ -45,6 +45,8 @@ contextBridge.exposeInMainWorld("botling", Object.freeze({
   }) } : {}),
   ...(process.isMainFrame&&process.argv.includes("--botling-editor-shell=1")?{editorHost:editorBridge(ipcRenderer,"shell")} : {}),
   platform: process.platform,
+  // Startup timing (startup-marks.ts): main takes only the names it lists.
+  ...(process.isMainFrame ? { startupMark: (name: string) => ipcRenderer.send("botling:startup-mark", name) } : {}),
   post(envelope: unknown, via?: { plugin: string }) {
     if (via !== undefined) ipcRenderer.send("botling:post", envelope, via);
     else ipcRenderer.send("botling:post", envelope);

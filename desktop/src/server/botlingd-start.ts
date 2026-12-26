@@ -335,7 +335,8 @@ export const recoverContent = Effect.fn("Botlingd.recoverContent")(function* (s:
 
 /**
  * One `plugin:<name>` row per installed plugin, kept current (`later.syncPlugins`) with a 60 s poll; then the 2.x exports.
- * Runs after the sessions listen (botlingd-after-listen.ts) when `builtInRowsCurrent` (built-in-rows.ts): until it has, the rows are the last
+ * Runs after the sessions listen (botlingd-after-listen.ts) when `builtInRowsCurrent`, or when only the built-ins' rows were written
+ * before listening (built-in-rows.ts, after an app update): until it has, the other rows are the last
  * run's, so a plugin whose files changed since is still asked about by its old hash, and `syncPlugins` calls do nothing (the
  * first sync is full).
  */

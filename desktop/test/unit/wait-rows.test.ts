@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { BotView } from "../../src/contract";
+import type { WaitRow } from "../../src/contract/waits";
+import { editorMessageAllowed } from "../../src/editor-host-wire";
 import { BotWaits, type WaitsHost } from "../../src/core/bot/waiting-rows";
 import { rowProgress } from "../../src/core/live-sources/progress";
 import { STALL_MS } from "../../src/core/bot/running";
@@ -236,6 +238,13 @@ it("shows what a progress command printed without a total, not the output file's
   expect(row).toMatchObject({ label: "runs done", line: "55", output: true });
 });
 
+it("carries a registered label and progress in a peek, for the closed pane's chip", async () => {
+  const progress = { current: 1, total: 146, percent: 0.7 };
+  const notes = { a: { progress: { label: "main runs", command: "c", progress } } };
+  const [row] = await new BotWaits(host([{ id: "a", title: "A", status: "running", startedAt: NOW }], { notes }), () => NOW).rows(true);
+  expect(row).toMatchObject({ unread: true, real: false, label: "main runs", progress });
+});
+
 it("takes numbers from the last lines only", () => {
   expect(rowProgress("Downloading 100%\nunpacked\ntraining\nstill training\n")).toEqual({ line: "still training" });
   expect(rowProgress("[3/10]\nloss 0.2\n\n\n").progress).toMatchObject({ current: 3, total: 10 });
@@ -246,4 +255,31 @@ it("reads the progress a command's own output file shows", async () => {
   const output = file("p.output", "epoch 1\n[55/144] done\n");
   const [row] = await new BotWaits(host([waiting("a")], { files: { a: output } }), () => NOW).rows();
   expect(row).toMatchObject({ progress: { current: 55, total: 144, percent: 38.2 }, line: "[55/144] done" });
+});
+
+// The window hands the answer to its chat page over the shell's bridge, which drops a whole message holding a field it
+// does not list. It listed the first rows' fields only, so one worker's latest words emptied the pane: no clock at all
+// (2026-12-27: 「我現在也沒有看到小時鐘」).
+const crosses = (rows: readonly object[]) => editorMessageAllowed("down", { botling: "waitRows", botID: "B", rows });
+
+it("lets every field a row may hold through the shell's bridge to the chat page", () => {
+  const full: Required<WaitRow> = { id: "w1", kind: "worker", name: "Trainer", real: true, on: { type: "check", text: "288 runs" }, startedAt: NOW,
+    line: "55", output: true, unread: true, changedAt: NOW, stalled: true, lastCheck: NOW, broken: true,
+    progress: { current: 55, total: 144, percent: 38.2 }, label: "runs done", unreadable: true, command: "ls | wc -l", said: "Next: angles." };
+  for (const [field, value] of Object.entries(full)) {
+    const base = { id: "w1", kind: "worker", name: "Trainer", real: true, on: full.on, startedAt: NOW };
+    expect(crosses([{ ...base, [field]: value }]), field).toBe(true);
+  }
+  expect(crosses([full])).toBe(true);
+  expect(crosses([{ ...full, secret: "x" }])).toBe(false);
+});
+
+it("lets the rows of a waiting worker and a working one through the bridge, as read", async () => {
+  const notes = { b: { progress: { label: "main runs", command: "c", progress: { current: 1, total: 146, percent: 0.7 } } } };
+  const rows = await new BotWaits(host([
+    { id: "a", title: "A", status: "waiting", startedAt: NOW, wait: { label: "two checks", lastCheck: NOW, broken: false } },
+    { id: "b", title: "B", status: "running", startedAt: NOW },
+  ], { notes }), () => NOW).rows(true);
+  expect(rows).toMatchObject([{ lastCheck: NOW }, { label: "main runs", progress: { current: 1 }, command: "c" }]);
+  expect(crosses(rows)).toBe(true);
 });
