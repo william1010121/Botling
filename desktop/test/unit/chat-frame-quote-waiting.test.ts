@@ -31,9 +31,8 @@ const other: BotView = { ...bot, id: "other", name: "Other", role: "bot" };
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); document.body.replaceChildren(); });
 
 async function frameOf(passive = false) {
-  const line = { id: "m1", role: "bot", text: "Started it.", createdAt: 1 } as unknown as MessageView;
-  const store = new WorkspaceStore(async (request): Promise<ResultOf<"chat.snapshot">> => {
-    const botId = (request as { botId?: string }).botId ?? bot.id;
+  const line: MessageView = { id: "m1", role: "bot", text: "Started it.", time: "2026-12-27T00:00:00.000Z" };
+  const store = new WorkspaceStore(async (botId = bot.id): Promise<ResultOf<"chat.snapshot">> => {
     return { epoch: "test", seq: 0, bots: [bot, other], imported: null, components: {},
       plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
       chat: { botId, messages: botId === bot.id ? [line] : [], running: null, live: [], runs: [], heads: null, pendingFiles: [{ id: "f", name: "a.png", kind: "image" }] } };

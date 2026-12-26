@@ -101,7 +101,6 @@ button.wait-name { cursor: pointer; }
 .wait-count.stalled { color: var(--orange); }
 .wait-said { margin-top: 3px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .wait-since.stalled { color: var(--orange); }
-.wait-ask:disabled { opacity: .4; cursor: default; }
 .wait-more { flex-basis: 100%; min-width: 0; margin-left: 19px; }
 
 /* A pinned card (tickets.ts): the chart at the pane's width. One that cannot be drawn leaves only the row above it. */

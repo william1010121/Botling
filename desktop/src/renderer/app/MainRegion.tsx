@@ -37,7 +37,7 @@ export interface MainRegionProps {
   fail: (failure: unknown) => void;
   setError: (message: string | null) => void;
   askAbout: ComponentProps<typeof ChatFrame>["askAbout"];
-  setAskAbout: (about: null) => void;
+  setAskAbout: (about: NonNullable<ComponentProps<typeof ChatFrame>["askAbout"]> | null) => void;
 }
 
 /** The chat column (header, Chat / tab / Storage switch, the tab or Storage page, the chat frame): `botling.chat`'s contribution to `app/main`. */
@@ -69,7 +69,7 @@ export function MainRegion({ client, store, view, bot, tab, storageOn, topBar, a
         onOpenChat={onOpenChat}
         bubbleBot={!active.bot && bot && !paneOpen && (!(tab || storageOn) || noteDocked || !floatMemory.preview.docked) ? bot : null}
         look={view.settings?.botLook ?? "original"} stripLine={stripLine}
-        askAbout={active.bot ? null : askAbout} onAskDone={() => setAskAbout(null)} />
+        askAbout={askAbout} onAskAbout={setAskAbout} onAskDone={() => setAskAbout(null)} />
       </>
       </ChatBody>
       {workerBar}

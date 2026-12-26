@@ -48,7 +48,7 @@ const isNumber = guard(z.custom<number>((value) => typeof value === "number"));
 /** The reused chat page, in a frame. */
 // A floating and a parent chat share the same controls. Order Stop after the outstanding Start response.
 
-export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, askAbout = null, onAskDone, bubbleBot = null, look = "original", stripLine = "", passive = false, excerpt }: { client: Client; store: WorkspaceStore; onError: (failure: unknown) => void; onSent: () => void;
+export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, askAbout = null, onAskAbout, onAskDone, bubbleBot = null, look = "original", stripLine = "", passive = false, excerpt }: { client: Client; store: WorkspaceStore; onError: (failure: unknown) => void; onSent: () => void;
   /** A plugin's `ccb.page.openChat`: show that bot's chat (at that line, when given). The app page checks the bot. */
   onOpenChat?: (botId: string, messageId?: string) => void;
   /** An additional chat in the shell uses its own iframe and leaves focus where it is. */
@@ -62,6 +62,8 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
    * browser pane would show its page over the report. */
   bubbleBot?: BotView | null; look?: "original" | "cute";
   askAbout?: { botId: string; worker: AskWorker; ownerName: string } | null; onAskDone?: () => void;
+  /** A waiting row quoted from the pane becomes that reference. */
+  onAskAbout?: (about: { botId: string; worker: AskWorker; ownerName: string }) => void;
   onAsk: (view: ApprovalAskView, approve: import("../../contract").Command, done?: (allowed: boolean) => void) => void }) {
   const [report, setReport] = useState<{botId: string; url: string} | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -212,8 +214,6 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     // A frame's calls (saves, Detail commands, its chip) are paced: 20 at once, then 10 a second.
     // Workers whose Resume is still unanswered: a second press sends nothing.
     const resuming = new Set<string>();
-    // Rows whose question is still on its way: a second press sends nothing.
-    const asking = new Set<string>();
     const buckets = new Map<string, { tokens: number; at: number }>();
     const paced = (key: string) => {
       const now = Date.now();
@@ -355,13 +355,17 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           const botId = typeof action.botID === "string" ? action.botID : chat.botId;
           const reply = replyingRef.current?.botId === botId ? replyingRef.current.id : undefined;
           const to = action.to === "agy" || action.to === "claude" || action.to === "codex" ? { to: action.to as "agy" | "claude" | "codex" } : {};
-          // A worker reference ("Ask <owner>") and no reply: the words go to this bot naming the worker.
-          const about = !reply && action.text.trim() && askRef.current?.botId === botId ? askRef.current : null;
+          // A worker reference ("Ask <owner>", or a quoted waiting row) and no reply: the words go to this bot naming it.
+          const referred = !reply && askRef.current?.botId === botId ? askRef.current : null;
+          // A quoted row is something to say words about: without any, nothing goes.
+          if (referred?.worker.shown !== undefined && !action.text.trim()) { composerReply(false, "Type what you want first."); return; }
+          const about = action.text.trim() ? referred : null;
           const text = about ? askOwnerText(about.worker, action.text) : action.text;
           void client.request({ type: "chat.send", botId, text, ...(reply ? { replyTo: reply } : {}), ...to }).then(result => {
             if (result.stoppedBy) { composerReply(false, `Plugin ${result.stoppedBy} stopped the message.`); return; }
             onSent();
-            if (about) onAskDone?.();
+            // A row quoted while this was on its way stays.
+            if (about && askRef.current === about) onAskDone?.();
             setReplying(current => current?.botId === botId && current.id === reply ? null : current);
             composerReply(true);
           }).catch(composerFailure);
@@ -407,7 +411,11 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           return;
         }
         case "reply":
-          if (chat && typeof action.messageID === "string") setReplying({ botId: chat.botId, id: action.messageID });
+          if (chat && typeof action.messageID === "string") {
+            // A quoted row and a message reply do not mix.
+            if (askRef.current?.botId === chat.botId && askRef.current.worker.shown !== undefined) onAskDone?.();
+            setReplying({ botId: chat.botId, id: action.messageID });
+          }
           return;
         case "cancelReply":
           if (!replyingRef.current && askRef.current) onAskDone?.();
@@ -578,16 +586,15 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
             .then(result => postToChat({ botling: "waitRows", botID: botId, rows: result.waits }), () => postToChat({ botling: "waitRows", botID: botId, rows: null }));
           return;
         }
-        // Its ask button: an ordinary message of yours to this chat's bot; the input box's waiting files stay there.
-        case "askWaiting": {
-          if (!chat || passive || typeof action.id !== "string" || typeof action.text !== "string" || !action.text.trim()) return;
-          const botId = chat.botId, key = `${botId}:${action.id.slice(0, 200)}`;
-          if (asking.has(key) || !paced(`askWaiting:${key}`)) return;
-          asking.add(key);
-          void client.request({ type: "chat.send", botId, text: action.text.slice(0, 2_000), noCallIns: true, ...(chat.pendingFiles?.length ? { keepFiles: true as const } : {}) }).then((result) => {
-            if (result.stoppedBy) { onError(new Error(`Plugin ${result.stoppedBy} stopped the message.`)); return; }
-            onSent();
-          }).catch(onError).finally(() => asking.delete(key));
+        // Its quote button: the row becomes the input box's reference; nothing is sent.
+        case "quoteWaiting": {
+          if (!chat || passive || typeof action.id !== "string" || !action.id || typeof action.name !== "string" || typeof action.shown !== "string") return;
+          const botId = chat.botId, owner = store.getChatView().bots.find((candidate) => candidate.id === botId);
+          if (!owner) return;
+          onAskAbout?.({ botId, ownerName: owner.name, worker: { id: action.id.slice(0, 200), title: action.name.slice(0, 200),
+            shown: action.shown.slice(0, 2_000), ...(action.command === true ? { command: true as const } : {}) } });
+          setReplying(null);
+          setTimeout(focusComposer, 0);
           return;
         }
         case "componentSave":

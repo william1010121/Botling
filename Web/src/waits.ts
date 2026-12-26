@@ -1,14 +1,11 @@
 // The right pane's rows of what is at work now (`waits.view`): a worker or one of the bot's commands, what it waits for,
-// the newest line of its output, how long it has run and since when nothing new came, and a button that asks the bot
-// about it. Drawn inside the ticket pane (tickets.ts), with ticket mode on or off.
+// the newest line of its output, how long it has run and since when nothing new came, and a button that quotes the
+// row into the input box. Drawn inside the ticket pane (tickets.ts), with ticket mode on or off.
 import { formatDuration } from "../../desktop/src/contract/duration";
 import type { WaitRow } from "./types";
 import { post } from "./bridge";
 import { language, t } from "./i18n";
 import { addGlyph, el, icon, iconButton, stateIcons } from "./inline-card";
-
-/** How long after a press the button stays off when no message of yours has shown up. */
-const ASK_HOLD_MS = 15_000;
 
 const span = (ms: number) => formatDuration(Math.max(0, ms), { style: "rounded", lang: language() });
 
@@ -46,6 +43,10 @@ function headline(row: WaitRow): string {
   return (row.on.type === "check" && row.on.text) || what(row);
 }
 
+/** A progress in numbers. */
+const amount = ({ current, total, percent }: NonNullable<WaitRow["progress"]>) =>
+  current !== undefined && total !== undefined ? `${current} / ${total}` : `${percent}%`;
+
 /**
  * One line: what the worker's progress command counts, then a bar with its numbers or that they could not be read. With
  * neither and no such command, a quiet word that there is no progress.
@@ -67,11 +68,11 @@ function progress(row: WaitRow): HTMLElement | null {
     return line();
   }
   if (row.progress) {
-    const { current, total, percent } = row.progress;
+    const { percent } = row.progress;
     const bar = el("div", "run-bar"), fill = el("i");
     fill.style.width = `${Math.min(100, Math.max(0, percent))}%`;
     bar.append(fill);
-    counted.push(bar, el("small", "wait-count", current !== undefined && total !== undefined ? `${current} / ${total}` : `${percent}%`));
+    counted.push(bar, el("small", "wait-count", amount(row.progress)));
     return line();
   }
   if (counted.length) return line();
@@ -81,28 +82,24 @@ function progress(row: WaitRow): HTMLElement | null {
   return job && !row.unread ? el("div", "wait-none", t("waits.noProgress")) : null;
 }
 
-/** The question the ask button sends; the output is quoted as data. */
-export function askMessage(row: WaitRow): string {
-  const asked = t("waits.askMessage", { name: row.name, what: what(row) });
-  return row.line ? `${asked}\n${t("waits.askOutput")}\n> ${row.line.slice(0, 200)}` : asked;
+/** What the row shows now, one fact a line: what goes with your words when you quote it. */
+function shown(row: WaitRow): string {
+  const far = row.unreadable ? t("waits.progressUnreadable") : row.progress ? amount(row.progress) : "";
+  const counted = [row.label, far].filter(Boolean).join(" ");
+  return [
+    what(row),
+    counted && (row.unreadable ? counted : t("waits.quoteProgress", { value: counted })),
+    row.line && t("waits.quoteOutput", { line: row.line.slice(0, 200) }),
+    row.said && t("waits.quoteSaid", { words: row.said.slice(0, 200) }),
+    since(row, Date.now()),
+  ].filter(Boolean).join("\n");
 }
 
 export class WaitList {
   /** Each row on screen, kept while nothing it shows changes (so a button keeps the cursor). */
   private readonly shown = new Map<string, { key: string; element: HTMLElement }>();
-  /** Rows asked about: your newest line then, and when. */
-  private readonly asked = new Map<string, { after: string; at: number }>();
-  /** Your newest line in the chat now: a new one ends the hold. */
-  lastYours = "";
-
   clear(): void {
     this.shown.clear();
-    this.asked.clear();
-  }
-
-  private held(id: string): boolean {
-    const asked = this.asked.get(id);
-    return !!asked && asked.after === this.lastYours && Date.now() - asked.at < ASK_HOLD_MS;
   }
 
   /** A press on a worker's row opens the worker, as its row in the worker list does. */
@@ -114,15 +111,10 @@ export class WaitList {
     });
   }
 
-  askButton(row: WaitRow): HTMLButtonElement {
-    const button = iconButton("message", t("waits.ask"), () => {
-      if (this.held(row.id)) return;
-      this.asked.set(row.id, { after: this.lastYours, at: Date.now() });
-      button.disabled = true;
-      post({ type: "askWaiting", id: row.id, text: askMessage(row) });
-    }, "ticket-icon wait-ask");
-    button.disabled = this.held(row.id);
-    return button;
+  /** Puts the row in the input box as a reference; nothing is sent. */
+  quoteButton(row: WaitRow): HTMLButtonElement {
+    return iconButton("reply", t("waits.quote"), () => post({ type: "quoteWaiting", id: row.id, name: row.name,
+      ...(row.kind === "command" ? { command: true as const } : {}), shown: shown(row) }), "ticket-icon wait-ask");
   }
 
   /** The lines under a row's name: what it waits for, its newest output, and how fresh that is. */
@@ -154,7 +146,7 @@ export class WaitList {
   }
 
   row(row: WaitRow): HTMLElement {
-    const key = JSON.stringify([row, this.elapsed(row), since(row, Date.now()), this.held(row.id), language()]);
+    const key = JSON.stringify([row, this.elapsed(row), since(row, Date.now()), language()]);
     const known = this.shown.get(row.id);
     if (known?.key === key) return known.element;
     const element = el("div", `wait-row${row.real ? " real" : ""}${row.stalled ? " stalled" : ""}`);
@@ -167,7 +159,7 @@ export class WaitList {
     const name = el(row.kind === "worker" ? "button" : "span", "wait-name", row.name);
     if (name instanceof HTMLButtonElement) name.type = "button";
     name.title = row.name;
-    top.append(mark, name, el("small", "run-value", this.elapsed(row)), this.askButton(row));
+    top.append(mark, name, el("small", "run-value", this.elapsed(row)), this.quoteButton(row));
     element.append(top, ...this.details(row));
     this.opens(element, row);
     this.shown.set(row.id, { key, element });

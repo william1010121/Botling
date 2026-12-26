@@ -543,7 +543,8 @@ export type Action =
   | { type: "componentSave"; messageID: string; index: number; data: string }
   /** Ticket mode's pane: it is showing 在跑 (watch), or the user pressed one of its buttons. */
   | { type: "waitRows"; peek?: true }
-  | { type: "askWaiting"; id: string; text: string }
+  /** A waiting row quoted into the input box: `shown` is what it showed, one fact a line. */
+  | { type: "quoteWaiting"; id: string; name: string; command?: true; shown: string }
   | { type: "ticketPane"; do: "watch" | "dismiss" | "unfile" | "split" | "allow" | "open"; reply?: string; row?: string; host?: string }
   | { type: "pluginError"; name: string; message: string }
   | { type: "pluginNotice"; name: string; text: string }

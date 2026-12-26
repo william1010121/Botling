@@ -202,7 +202,6 @@ export class TicketPanel {
       this.waits = null; this.waitList.clear(); this.waitsKnown = "";
     }
     this.state = state;
-    this.waitList.lastYours = state.messages?.findLast(message => message.role === "user")?.id ?? "";
     this.label(list);
     this.draw();
   }
@@ -409,7 +408,7 @@ export class TicketPanel {
     const drawn = JSON.stringify([items, running, this.folded, this.opened, this.failed, state.botID,
       [...this.cards.values()].map(card => [card.key, card.renderId, card.messageId]),
       running.length ? Math.floor(Date.now() / 60_000) : 0,
-      tickets, atWork, atWork ? this.waits : null, atWork ? [Math.floor(Date.now() / WATCH_MS), this.waitList.lastYours] : 0]);
+      tickets, atWork, atWork ? this.waits : null, atWork ? Math.floor(Date.now() / WATCH_MS) : 0]);
     if (drawn === this.drawn) return;
     this.drawn = drawn;
     this.root.classList.toggle("folded", this.folded);
@@ -523,7 +522,7 @@ export class TicketPanel {
       if (wait) {
         const more = el("div", "wait-more");
         more.append(...this.waitList.details(wait));
-        line.append(this.waitList.askButton(wait), more);
+        line.append(this.waitList.quoteButton(wait), more);
         this.waitList.opens(line, wait);
       }
       parts.push(line);
