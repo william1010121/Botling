@@ -786,6 +786,11 @@ summary::-webkit-details-marker { display: none; }
 .log-meta .icon { width: 13px; height: 13px; }
 .log-head.running .log-lead:empty { display: inline-flex; }
 .log-head.running .log-lead:empty::before, .log-mark.running, .log-note .spinner { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--blue); animation: spin .8s linear infinite; display: inline-block; flex: none; }
+.log-progress { display: flex; align-items: center; gap: 8px; min-width: 0; margin: -3px 0 5px 34px; font-size: 12px; line-height: 16px; color: var(--muted); }
+.log-progress-label { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-progress-track { flex: 1; min-width: 48px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--strong-line); }
+.log-progress-fill { display: block; height: 100%; background: var(--blue); }
+.log-progress-figure { flex: none; font-variant-numeric: tabular-nums; }
 .log-body { display: flex; flex-direction: column; gap: 8px; margin: 2px 0 6px 5px; padding-left: 12px; border-left: 1px solid var(--line); min-width: 0; }
 .log-body[hidden] { display: none; }
 .log-box { display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; min-width: 0; }

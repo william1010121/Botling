@@ -104,7 +104,7 @@ export function isEarlier(item: RemoteWaiting, now: number): boolean {
 }
 export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
 export interface RemoteLine { h?: string; id: string; role: string; text: string; time: string; state: string | null; cut: boolean; work?: number; choices?: RemoteChoice[]; chosen?: number | null; questions?: Array<{ question: string; options: RemoteChoice[] }>; picked?: number[] | null; answerable?: boolean; elsewhere?: true; approval?: RemoteApproval; closed?: string; approvalCut?: true; lasts?: true; renders?: RenderRef[]; cards?: RemoteCardRef[]; attachments?: Array<{ name: string; kind: string }> }
-export interface RemoteChat { widgets?: RemoteWidgetSummary; pinned?: Array<{ name: string; waits?: true; id?: string }>; botId: string; lines: RemoteLine[]; more: boolean; from?: string; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null; answer?: { engines: RemoteEngine[]; to: RemoteEngine } }
+export interface RemoteChat { widgets?: RemoteWidgetSummary; pinned?: Array<{ name: string; waits?: true; id?: string }>; botId: string; lines: RemoteLine[]; more: boolean; from?: string; running: { turnId: string; replyId: string; steps: string[]; since?: string } | null; answer?: { engines: RemoteEngine[]; to: RemoteEngine }; progress?: Array<{ id: string; percent: number; current?: number; total?: number; label?: string }> }
 /** A bot list or chat as the host answered it: an entry may be only the hash of one the page holds. */
 type Same = { h: string; same?: true };
 interface Receipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: { code: string; message: string } }
@@ -1373,10 +1373,12 @@ export class RemoteApp {
   }
 
   /** Those workers: each opens to its steps and its report. */
-  private crewFold(host: HostState, bot: RemoteBot, workers: RemoteWorker[]): Node[] {
+  private crewFold(host: HostState, bot: RemoteBot, workers: RemoteWorker[], progress?: RemoteChat["progress"]): Node[] {
     const running = runningOf(bot).length;
     const ended = workers.length > running;
     const rows = workers.map((worker) => this.logs.of({ hostId: host.pairing.hostId, botId: bot.id, workerId: worker.id, label: worker.title, running: worker.status === "running",
+      // An ended one's last numbers say nothing of it now.
+      progress: worker.status === "running" ? progress?.find((item) => item.id === worker.id) : undefined,
       icon: worker.status === "running" ? h("span", { class: "log-mark running", "aria-hidden": "true" }) : svg(worker.status === "completed" ? ICON.check : ICON.cross, worker.status),
       after: h("span", { class: "log-meta" }, engineIcon(worker.engine), h("span", { class: "elapsed" }, this.elapsed((worker.endedAt ?? this.now()) - worker.startedAt))),
       ...(worker.status === "running" ? {} : { closed: () => this.render() }) }).el);
@@ -3483,12 +3485,12 @@ export class RemoteApp {
     if (!away.length && !approvals && !problem && !crew.length) return null;
     const note = (words: Child[]) => h("div", { class: "problem" }, svg(ICON.lock, T.onComputer), h("span", {}, ...words));
     return {
-      sig: JSON.stringify([away.map((item) => item.question ?? item.text), approvals, problem, crew.map((worker) => [worker.id, worker.status, worker.title, worker.endedAt])]),
+      sig: JSON.stringify([away.map((item) => item.question ?? item.text), approvals, problem, crew.map((worker) => [worker.id, worker.status, worker.title, worker.endedAt]), crew.length ? chat?.progress ?? null : null]),
       nodes: () => [
         ...(problem ? [note([problem])] : []),
         ...(approvals ? [note([`${approvals} ${T.approvals}`])] : []),
         ...away.map((item) => note([h("span", { class: "waiting-text" }, ...inline(plain(item.question ?? item.text), false)), h("span", { class: "waiting-where" }, T.onComputer)])),
-        ...(bot && crew.length ? this.crewFold(host, bot, crew) : []),
+        ...(bot && crew.length ? this.crewFold(host, bot, crew, chat?.progress) : []),
       ],
     };
   }

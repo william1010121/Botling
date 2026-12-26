@@ -3303,6 +3303,44 @@ describe("remote v1 page: a reply's and a worker's steps", () => {
   });
 });
 
+describe("remote v1 page: a running worker's progress", () => {
+  const worker = (id: string, over: Record<string, unknown> = {}) => ({ id, title: id, status: "running", startedAt: 1, endedAt: null, waiting: null, engine: "claude", step: null, ...over });
+
+  async function opened(progress: () => unknown) {
+    const auto = (op: string): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [{ ...bot("B1", "alpha"), workers: [worker("w1"), worker("w2"), worker("w3", { startedAt: 0 })] }], waiting: [] } }
+      : op === "chat.read" ? { ok: true, result: { botId: "B1", more: false, running: null, lines: [], ...(progress() ? { progress: progress() } : {}) } } : defaultAuto(op);
+    const page = mount(new MemoryKeyValue(), { auto: () => auto });
+    page.host().work = true;
+    page.host().options.onState?.("live");
+    await page.app.loadHost(page.app.hosts.get("H1")!);
+    page.app.openChat("B1");
+    await flush();
+    return page;
+  }
+  const rows = (root: HTMLElement) => [...root.querySelectorAll(".crew .log")].map((el) => [el.querySelector(".log-label")!.textContent, el.querySelector(".log-progress")?.textContent ?? null]);
+
+  it("shows the label and figure of each worker that has one, without reading its steps, and follows the next read", async () => {
+    let progress: unknown = [{ id: "w1", percent: 100 / 146, current: 1, total: 146, label: "cases" }, { id: "w2", percent: 40.6 }];
+    const { app, root, host } = await opened(() => progress);
+    root.querySelector<HTMLElement>(".crew > summary")!.click();
+    await flush();
+    expect(rows(root)).toEqual([["w1", "cases1/146"], ["w2", "40%"], ["w3", null]]);
+    expect(root.querySelector<HTMLElement>(".log-progress-fill")!.style.width).toBe(`${100 / 146}%`);
+    expect(root.querySelector('[role="progressbar"]')!.getAttribute("aria-valuetext")).toBe("1/146");
+    expect(host().ops("work.read")).toHaveLength(0);
+    progress = [{ id: "w1", percent: 50, current: 73, total: 146, label: "cases" }];
+    await app.readChat();
+    await flush();
+    expect(rows(root)).toEqual([["w1", "cases73/146"], ["w2", null], ["w3", null]]);
+    // Nothing known (a failed read, an older agent): the list as before.
+    progress = null;
+    await app.readChat();
+    await flush();
+    expect(root.querySelector(".log-progress")).toBeNull();
+    expect(rows(root)).toHaveLength(3);
+  });
+});
+
 describe("remote v1 page: lists of steps while the page is read again", () => {
   const reply = { id: "r1", role: "bot", text: "Done.", time: "", state: "done", cut: false, work: 2 };
   const steps = [{ id: "a", kind: "tool", title: "Read notes.md", state: "done" }, { id: "b", kind: "tool", title: "Run tests", state: "done" }];

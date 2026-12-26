@@ -31,6 +31,7 @@ import { known, LiveLines } from "./live";
 import { reconcile } from "./reconcile";
 import type { DaemonChat, DaemonLook, DaemonOutcome, DaemonPort } from "./daemon-types";
 import { answerOf, askedKey, fitBotList, oneLine, remoteBot, shownRows, userWroteAt, lastSentence } from "./list-views";
+import { WorkerProgress } from "./progress";
 import {
   FEATURES, FEATURES_UPLOADS, fitsOneFrame, OpArgs, REMOTE_OPS, type ActionReceipt, type HostInfo, type RemoteBot, type RemoteBotList, type RemoteChat, type RemoteChoice,
   type GraphicField, type PrefField, type RemoteEngine, type RemoteError, type RemoteLine, type RemoteOp, type RemoteQuestion, type RemoteWaiting,
@@ -122,6 +123,7 @@ export class RemoteGateway {
   private prefsTail: Promise<unknown> = Promise.resolve();
   private readonly widgets: Widgets;
   private readonly chatCards: ChatCards;
+  private readonly progress: WorkerProgress;
   private readonly allow: Allow;
 
   constructor(private readonly options: GatewayOptions) {
@@ -131,6 +133,7 @@ export class RemoteGateway {
       older: (botId, messageId, before) => lineBefore(options.daemon, botId, messageId, before),
     });
     this.liveLines = new LiveLines(options.daemon);
+    this.progress = new WorkerProgress(options.daemon, options.now, options.log);
     this.widgets = new Widgets(options.daemon, options.now);
     this.chatCards = new ChatCards(options.daemon, this.widgets);
     this.allow = new Allow(options.daemon, this.chatCards);
@@ -549,7 +552,9 @@ export class RemoteGateway {
     const after = this.options.devices.current(device.id);
     if (!after) return fail("revoked", "This device is no longer paired with this host.");
     if (!bot || !inScope(after, bot)) return fail("not_found", "No such bot on this host.");
-    const chat = peek ? await this.options.daemon.peek!(botId) : await this.options.daemon.chat(botId);
+    // Only for a chat on screen: a read ahead asks nothing more.
+    const [chat, progress] = await Promise.all([peek ? this.options.daemon.peek!(botId) : this.options.daemon.chat(botId),
+      peek ? [] : this.progress.of(bot)]);
     const current = this.options.devices.current(device.id);
     if (!current) return fail("revoked", "This device is no longer paired with this host.");
     if (!inScope(current, bot)) return fail("not_found", "No such bot on this host.");
@@ -565,6 +570,7 @@ export class RemoteGateway {
       botId, ...(widgets ? { widgets } : {}), ...(pinned.length ? { pinned } : {}), lines: have ? known(lines, have) as RemoteLine[] : lines, more: chat.history?.hasMore === true || chat.messages.length > lines.length,
       ...answerOf(chat.heads),
       running: chat.running ? { turnId: chat.running.turnId, replyId: chat.running.messageId, steps: chat.live.slice(-3).map((step) => step.title.slice(0, 200)) } : null,
+      ...(progress.length ? { progress } : {}),
     };
     const since = view.running ? chat.messages.find((message) => message.id === view.running!.replyId)?.time : undefined;
     if (view.running && since) view.running.since = since;

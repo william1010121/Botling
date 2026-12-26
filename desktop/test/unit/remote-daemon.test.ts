@@ -102,7 +102,7 @@ function recordingDial(socketPath: string): { dial: Dial; inbound: string[]; out
 }
 
 /** The reads and actions the agent may ask botlingd for: nine reads, one mark (`chat.read`), four actions, three bot setting writes, nothing else. */
-const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:chat.htmlRender", "req:chat.history", "req:chat.read", "req:chat.search", "req:bot.settings", "req:engine.models", "cmd:settings.set", "cmd:bot.configure", "cmd:heads.answerWith", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer", "cmd:turn.stop"]);
+const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "req:settings.get", "req:subagent.view", "req:waits.view", "req:chat.htmlRender", "req:chat.history", "req:chat.read", "req:chat.search", "req:bot.settings", "req:engine.models", "cmd:settings.set", "cmd:bot.configure", "cmd:heads.answerWith", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer", "cmd:turn.stop"]);
 
 /** What the agent may send botlingd: session frames only, never admin, content or shell answers. */
 const AGENT_SENDS = new Set(["hello", "sub", "unsub", "ack", "history", "live.resync", "cmd", "cancel", "req", "ping", "bye"]);
@@ -792,6 +792,10 @@ describe("remote v1 on a real botlingd", () => {
     // The list asked botlingd for that worker's last step, and botlingd answers the agent's read of it.
     expect(wire.commands).toContain("req:subagent.view");
     await expect(port.lastStep(MAIN, worker.id)).resolves.not.toBeUndefined();
+    // The open chat asks for that worker's progress, and botlingd answers that read too.
+    expect(await gateway.call(device.id, "chat.read", { botId: MAIN })).toMatchObject({ ok: true });
+    expect(wire.commands).toContain("req:waits.view");
+    await expect(port.waitRows(MAIN)).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ id: worker.id, kind: "worker" })]));
     expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
   }, 120_000);
 

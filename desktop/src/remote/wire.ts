@@ -406,6 +406,8 @@ export interface RemoteRenderRef { id: string; title: string; height: number | n
 export interface UploadState { received: number; done: boolean }
 /** `render.get`'s answer: the chart's offline HTML document as botlingd stored it. */
 export interface RemoteRenderDoc { botId: string; id: string; html: string }
+/** How far a running worker is: its app_progress label and the numbers, nothing else of the computer's. */
+export interface RemoteProgress { id: string; percent: number; current?: number; total?: number; label?: string }
 export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean;
   /** A bot with two or more engines: those on for it, and the one new messages go to. Absent: one engine. */
   answer?: { engines: RemoteEngine[]; to: RemoteEngine };
@@ -416,6 +418,8 @@ export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean;
   from?: string;
   /** The turn under way (started, not just queued): its id, its reply line, its last few steps. */
   running: { turnId: string; replyId: string; steps: string[]; /** When its reply line began (ISO-8601), if it has one yet. */ since?: string } | null;
+  /** Its running workers whose progress is known. Absent: none known (or an older agent). */
+  progress?: RemoteProgress[];
   /** It has pinned widgets that can be drawn (the header button). Absent: none. */
   widgets?: RemoteWidgetSummary;
   /** The components pinned on this bot, by name (`waits`: its command waits to be allowed; `id`: that pin's). Absent: none. */

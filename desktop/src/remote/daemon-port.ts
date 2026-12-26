@@ -1,9 +1,9 @@
 // Remote v1 (docs/remote-v1.md): the host agent's link to the running botlingd, over botlingd's own local socket and
 // token (0600, same user), through the front-end link (src/fe-link) as any local front end does. Its hello names device
 // `remote-v1`, never `desktop`, so botlingd never takes it for the window (no `shell.*` asks reach it) and its commands
-// carry their own slot origin. It sends only what the gateway asks: seven reads (`chat.history` for older lines, `chat.snapshot` for the bot list,
+// carry their own slot origin. It sends only what the gateway asks: eight reads (`chat.history` for older lines, `chat.snapshot` for the bot list,
 // `waiting.list`, `chat.open`, `chat.htmlRender` for one chart a line names, and for the phone's bot list `settings.get`
-// (pins, the Idle group, face colours) and `subagent.view` (a running worker's last step)) as `req`, one mark (`chat.read`, a chat's unread count to 0), and four actions (`chat.send`,
+// (pins, the Idle group, face colours) `subagent.view` (a running worker's last step) and `waits.view` (its progress)) as `req`, one mark (`chat.read`, a chat's unread count to 0), and four actions (`chat.send`,
 // `chat.choose`, `chat.answer`, `turn.stop`) as slots in
 // its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. For one bot's
 // settings (prefs.ts) it also reads `bot.settings` and `engine.models`, and writes `bot.configure`, `heads.answerWith`
@@ -22,6 +22,7 @@
 // bodies; refusing it ended the session and replayed the same batch from the same cursor forever.
 import { z } from "zod";
 import { guard } from "../contract/guard";
+import type { WaitRow } from "../contract/waits";
 import { ignore } from "../core/error-text";
 import { DATA_MANIFEST } from "../contract/html-render";
 import type { BotSettingsView, BotView, ChatSnapshot, Command, MessageView, ResultOf, WaitingView } from "../contract";
@@ -438,6 +439,10 @@ export class DaemonLink implements DaemonPort, PrefsPort {
   async lastStep(botId: string, workerId: string): Promise<string | null> {
     const view = await this.read({ type: "subagent.view", botId, subagentId: workerId }) as { subagent: { steps: Array<{ title: string; queued?: boolean }> } };
     return lastOwnStep(view.subagent.steps);
+  }
+
+  async waitRows(botId: string): Promise<WaitRow[]> {
+    return (await this.read({ type: "waits.view", botId }) as { waits: WaitRow[] }).waits;
   }
 
   /** Whether the botlingd attached now takes `chat.search`; null while none is attached. */

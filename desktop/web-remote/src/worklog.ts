@@ -14,6 +14,8 @@ export interface LogSpec {
   messageId?: string; workerId?: string;
   /** The head line, and what stands before and after its words. */
   label: string; icon?: Node | null; after?: Node | null;
+  /** How far it is, when known: a bar under the head, shown whether the list is open or not. */
+  progress?: { percent: number; current?: number; total?: number; label?: string };
   /** Its work is under way: a spinner on the head, and the list is read again while open. */
   running: boolean;
   /** The user closed the list by its head. */
@@ -44,6 +46,17 @@ const AGAIN = "M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7";
 
 const mark = (state: Step["state"]) => h("span", { class: `log-mark ${state}`, "aria-hidden": "true" });
 
+/** Its label, a bar and its figure (`1/146`, else `40%`). */
+function progressBar(at: NonNullable<LogSpec["progress"]>, name: string): HTMLElement {
+  const percent = Math.min(100, Math.max(0, at.percent));
+  const figure = at.total !== undefined && at.current !== undefined ? `${at.current}/${at.total}` : `${Math.floor(percent)}%`;
+  const fill = h("span", { class: "log-progress-fill" });
+  fill.style.width = `${percent}%`;
+  const track = h("span", { class: "log-progress-track", role: "progressbar", "aria-label": at.label ?? name, "aria-valuemin": "0", "aria-valuemax": "100",
+    "aria-valuenow": String(Math.floor(percent)), "aria-valuetext": figure }, fill);
+  return h("div", { class: "log-progress" }, at.label ? h("span", { class: "log-progress-label", title: at.label }, at.label) : null, track, h("span", { class: "log-progress-figure" }, figure));
+}
+
 class Log {
   readonly el: HTMLElement;
   private readonly head: HTMLButtonElement;
@@ -55,6 +68,7 @@ class Log {
   /** The box's lines by name (a step's by its id), kept: a read changes only what changed. */
   private lines = new Map<string, HTMLElement>();
   private report: { text: string; el: HTMLElement } | null = null;
+  private bar: HTMLElement | null = null;
   /** It finished, and how has not been read yet. */
   private stale = false;
   private steps: Step[] = [];
@@ -81,6 +95,9 @@ class Log {
     this.head.classList.toggle("running", spec.running);
     sync(this.lead, spec.icon ? [spec.icon] : []);
     sync(this.tail, spec.after ? [spec.after] : []);
+    this.bar?.remove();
+    this.bar = spec.progress ? progressBar(spec.progress, spec.label) : null;
+    if (this.bar) this.head.after(this.bar);
     // It finished while open: one more read brings how (once the page is drawn, and only if the list is shown).
     if (this.open && this.wasRunning && !spec.running) {
       this.stale = true;

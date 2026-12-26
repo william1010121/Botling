@@ -1,4 +1,5 @@
 // The gateway's side of botlingd: what it asks and what it gets (daemon-port.ts implements it; unit tests fake it).
+import type { WaitRow } from "../contract/waits";
 import type { BotView, Command, HeadsView, MessageView, WaitingView, StepView, SubagentView, ResultOf } from "../contract";
 import type { RemoteAction } from "./action";
 import type { PrefsPort } from "./prefs";
@@ -74,6 +75,8 @@ export interface DaemonPort extends Partial<PrefsPort> {
   searches?(): boolean | null;
   /** A worker's own view (botlingd's `subagent.view`); null: the bot has no such worker. */
   worker(botId: string, workerId: string): Promise<DaemonWorker | null>;
+  /** A bot's running work with its progress (botlingd's `waits.view`); absent: this port reads none. */
+  waitRows?(botId: string): Promise<WaitRow[]>;
   /** A chart's stored HTML (botlingd's `chat.htmlRender`, by the line that names it), or null when botlingd has none. */
   htmlRender(botId: string, messageId: string, renderId: string): Promise<string | null | { tooLarge: true }>;
   /**
