@@ -1,5 +1,5 @@
-// The ask button's message on its way (`chat.send` with keepFiles and noCallIns): the input box's files stay, no "@name"
-// it quotes calls a bot in, and the pane's read stays a read.
+// `chat.send` with keepFiles and noCallIns (the waiting files stay, no "@name" calls a bot in), and the pane's read
+// stays a read.
 import { expect, it, vi } from "vitest";
 import { Command } from "../../src/contract";
 import { CoreCommands } from "../../src/core/server/commands";

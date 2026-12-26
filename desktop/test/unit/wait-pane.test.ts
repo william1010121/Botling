@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The pane's rows of what is at work (Web/src/waits.ts in tickets.ts): with ticket mode off it opens by itself only when
-// something waits, stays while anything is at work, keeps a fold you made, and asks the bot once.
+// something waits, stays while anything is at work, keeps a fold you made, and each row can be quoted into the input box.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as bridge from "../../../Web/src/bridge";
 import { setLanguage } from "../../../Web/src/i18n";
@@ -187,24 +187,34 @@ it("is not on the read-only excerpt", () => {
   expect(excerptState(chat, [], () => null).waits).toBeUndefined();
 });
 
-it("asks the bot once, naming the worker and quoting its output, and opens the worker on a press", () => {
-  const panel = new TicketPanel(box);
-  answer(panel, [row({ stalled: true })]);
-  expect(document.querySelector(".wait-row")!.textContent).toContain("Possibly stuck");
-  const ask = document.querySelector<HTMLButtonElement>(".wait-ask")!;
-  expect(ask.title).toBe("Ask the bot what this is doing");
-  expect(ask.getAttribute("aria-label")).toBe(ask.title);
+it("quotes the row on a press, sending nothing and leaving the box alone, and opens the worker on a press elsewhere", () => {
+  const touched = vi.fn();
+  const panel = new TicketPanel({ ...box, setText: touched, append: touched });
+  answer(panel, [row({ stalled: true, progress: { current: 93, total: 288, percent: 32.3 }, label: "runs done", said: "Next: angles." })]);
+  const quote = document.querySelector<HTMLButtonElement>(".wait-ask")!;
+  expect(quote.title).toBe("Quote this");
+  expect(quote.getAttribute("aria-label")).toBe(quote.title);
   posted = [];
-  ask.click(); ask.click();
-  expect(posted).toHaveLength(1);
-  expect(posted[0]).toMatchObject({ type: "askWaiting", id: "w1" });
-  const text = (posted[0] as { text: string }).text;
-  expect(text).toContain("“Trainer”");
-  expect(text).toContain("npm run train");
-  expect(text).toContain("> epoch 3/10");
+  quote.click();
+  expect(quote.disabled).toBe(false);
+  expect(posted).toEqual([{ type: "quoteWaiting", id: "w1", name: "Trainer", shown: expect.any(String) }]);
+  expect((posted[0] as { shown: string }).shown.split("\n")).toEqual([
+    "Waiting for a command · npm run train", "Progress: runs done 93 / 288", "Newest output: epoch 3/10", "Latest words: Next: angles.",
+    expect.stringContaining("Possibly stuck"),
+  ]);
+  expect(touched).not.toHaveBeenCalled();
   posted = [];
   document.querySelector<HTMLElement>(".wait-what")!.click();
   expect(posted).toEqual([{ type: "openSubagent", id: "w1" }]);
+});
+
+it("marks a command's row as a command, and says a progress that could not be read", () => {
+  const panel = new TicketPanel(box);
+  answer(panel, [row({ id: "task:r:t", kind: "command", name: "Sweep", label: "runs done", unreadable: true, line: undefined, changedAt: undefined })]);
+  posted = [];
+  document.querySelector<HTMLButtonElement>(".wait-ask")!.click();
+  expect(posted).toEqual([{ type: "quoteWaiting", id: "task:r:t", name: "Sweep", command: true,
+    shown: "Waiting for a command · npm run train\nProgress could not be read" }]);
 });
 
 it("adds the details to ticket mode's own worker row and lists nothing twice", () => {
