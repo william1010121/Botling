@@ -16,6 +16,8 @@ const ASK_EVERY_MS = 30 * 60_000;
 const PROGRESS_EVERY_MS = 700;
 /** The core answers from memory; this is how soon a card posted or answered in chat shows on the button. */
 const BUILD_EVERY_MS = 3_000;
+/** A release restart quits within seconds; a window still here after this did not restart. */
+const RESTARTING_LIMIT_MS = 60_000;
 
 /** `key`: the card the popover is about ("release" for a newer release). */
 type Ask = { key: string; version: string; workers: number; turns: number; warnings: DevInstallWarning[] };
@@ -34,6 +36,8 @@ export function useUpdate(client: Client, enabled = true): Update {
   const [devError, setDevError] = useState<string | null>(null);
   const [local, setLocal] = useState<UpdateLocal>({ downloading: false, error: null, failedStep: null });
   const [ask, setAsk] = useState<Ask | null>(null);
+  const [restarting, setRestarting] = useState<string | null>(null);
+  const lastDev = useRef<DevInstallView | null>(null);
   const alive = useRef(true);
   const busy = useRef(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -43,7 +47,10 @@ export function useUpdate(client: Client, enabled = true): Update {
   /** The waiting build and what runs now, or null when the server cannot say (the button then offers no build). */
   const askBuild = useCallback(async (): Promise<DevInstallView | null> => {
     let next: DevInstallView | null = null;
-    try { next = (await client.request({ type: "devInstall.view" })) ?? null; } catch { next = null; }
+    try { next = (await client.request({ type: "devInstall.view" })) ?? null; }
+    // The server stops for an install before the window goes: keep saying "updating" until its time limit.
+    catch { const last = lastDev.current; next = last?.installing && Date.now() < last.installing.until ? last : null; }
+    lastDev.current = next;
     if (alive.current) setDev(next);
     return next;
   }, [client]);
@@ -62,7 +69,13 @@ export function useUpdate(client: Client, enabled = true): Update {
     return () => clearInterval(timer);
   }, [local.downloading, askRelease]);
 
-  const entry = enabled ? combinedEntry(updateEntry(view, local), dev, devError) : { kind: "none" as const };
+  useEffect(() => {
+    if (restarting === null) return;
+    const timer = setTimeout(() => setRestarting(null), RESTARTING_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, [restarting]);
+
+  const entry = enabled ? combinedEntry(updateEntry(view, local), dev, devError, restarting) : { kind: "none" as const };
   // A popover about a card answered or replaced meanwhile closes: its warnings were that card's.
   const shown = entry.kind === "build" ? entry.cardId
     : entry.kind === "error" && entry.retry === "install" ? dev?.pending?.cardId ?? null
@@ -74,10 +87,11 @@ export function useUpdate(client: Client, enabled = true): Update {
     try { const next = await client.request({ type: "updates.stage" }); if (alive.current) setView(next); setLocal({ downloading: false, error: null, failedStep: null }); }
     catch (failure) { if (alive.current) setLocal({ downloading: false, error: (failure as Error).message, failedStep: "download" }); }
   };
-  const restart = async () => {
+  const restart = async (version: string) => {
     setLocal({ downloading: false, error: null, failedStep: null });
+    setRestarting(version);
     try { await client.request({ type: "updates.restart" }); }
-    catch (failure) { if (alive.current) setLocal({ downloading: false, error: (failure as Error).message, failedStep: "restart" }); }
+    catch (failure) { if (alive.current) { setRestarting(null); setLocal({ downloading: false, error: (failure as Error).message, failedStep: "restart" }); } }
   };
   const install = async (cardId: string) => {
     setDevError(null);
@@ -100,7 +114,7 @@ export function useUpdate(client: Client, enabled = true): Update {
       return;
     }
     if (alive.current) setAsk(null);
-    if (build) await install(pending!.cardId); else await restart();
+    if (build) await install(pending!.cardId); else await restart((target as { version: string }).version);
   };
   const once = (work: () => Promise<void>) => {
     if (busy.current) return;
@@ -116,7 +130,7 @@ export function useUpdate(client: Client, enabled = true): Update {
       if (entry.kind === "available" || (entry.kind === "error" && entry.retry === "download")) once(download);
       else if (entry.kind === "build" || entry.kind === "ready" || entry.kind === "error") once(() => restartPress(entry, null));
     },
-    confirm: () => { if (entry.kind !== "none" && ask) once(() => restartPress(entry, ask.key)); },
+    confirm: () => { if (entry.kind !== "none" && entry.kind !== "updating" && ask) once(() => restartPress(entry, ask.key)); },
     close: () => setAsk(null),
   };
 }
@@ -136,11 +150,12 @@ export function UpdateButton({ update, lang, compact = false }: { update: Update
   if (entry.kind === "none") return null;
   const words = updateWords(lang);
   const label = updateLabel(lang, entry);
-  const title = entry.kind === "error" ? entry.message : entry.kind === "downloading" ? `${words.downloading} ${entry.version}` : words.to(entry.version);
+  const title = entry.kind === "error" ? entry.message : entry.kind === "downloading" ? `${words.downloading} ${entry.version}`
+    : entry.kind === "updating" ? `${words.updating} ${entry.version}` : words.to(entry.version);
   const percent = entry.kind === "downloading" ? entry.percent : null;
   return (
     <div ref={root} className={`rail-update${compact ? " compact" : ""}`}>
-      <button type="button" className={`rail-update-button${entry.kind === "error" ? " error" : ""}`} disabled={entry.kind === "downloading"}
+      <button type="button" className={`rail-update-button${entry.kind === "error" ? " error" : ""}`} disabled={entry.kind === "downloading" || entry.kind === "updating"}
         title={compact && entry.kind !== "error" ? `${label} · ${entry.version}` : title} aria-label={compact ? label : undefined}
         aria-haspopup="dialog" aria-expanded={ask !== null} onClick={update.press}>
         <Icon name={entry.kind === "ready" ? "uturn" : "download"} size={13} />{!compact && <span>{label}</span>}

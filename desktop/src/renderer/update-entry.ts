@@ -10,7 +10,8 @@ export type UpdateEntry =
   | { kind: "downloading"; version: string; percent: number | null }
   | { kind: "ready"; version: string }
   | { kind: "error"; version: string; message: string; retry: "download" | "restart" | "install" }
-  | { kind: "build"; version: string; cardId: string };
+  | { kind: "build"; version: string; cardId: string }
+  | { kind: "updating"; version: string };
 
 export interface UpdateLocal { downloading: boolean; error: string | null; failedStep: "download" | "restart" | null }
 
@@ -26,10 +27,13 @@ export function updateEntry(view: UpdateView | null, local: UpdateLocal): Update
 }
 
 /**
- * The one entry the button shows. A waiting developer build comes before a release, except while a release is being
- * downloaded or has just failed (that stays on screen until it is through).
+ * The one entry the button shows. An install or release restart under way comes first. A waiting developer build comes
+ * before a release, except while a release is being downloaded or has just failed (that stays on screen until it is through).
+ * `restarting`: the release version this window asked to restart into.
  */
-export function combinedEntry(release: UpdateEntry, dev: DevInstallView | null, devError: string | null): UpdateEntry {
+export function combinedEntry(release: UpdateEntry, dev: DevInstallView | null, devError: string | null, restarting: string | null = null, now = Date.now()): UpdateEntry {
+  if (dev?.installing && now < dev.installing.until) return { kind: "updating", version: dev.installing.version };
+  if (restarting !== null) return { kind: "updating", version: restarting };
   const pending = dev?.pending;
   if (!pending || release.kind === "downloading" || release.kind === "error") return release;
   if (devError) return { kind: "error", version: pending.version, message: devError, retry: "install" };
@@ -42,7 +46,7 @@ export function needsConfirm(dev: DevInstallView | null, warnings: readonly DevI
 }
 
 const EN = {
-  update: "Update", downloading: "Downloading", ready: "Restart", error: "Retry", go: "Update and restart", close: "Close",
+  update: "Update", updating: "Updating…", downloading: "Downloading", ready: "Restart", error: "Retry", go: "Update and restart", close: "Close",
   to: (v: string) => `Update to ${v}`,
   workers: (n: number) => (n === 1 ? "1 running worker will be interrupted" : `${n} running workers will be interrupted`),
   turns: (n: number) => (n === 1 ? "1 bot is in a turn" : `${n} bots are in a turn`),
@@ -53,7 +57,7 @@ const EN = {
   } satisfies Record<DevInstallWarning, string>,
 };
 const ZH: typeof EN = {
-  update: "更新", downloading: "下載中", ready: "重啟更新", error: "重試更新", go: "更新並重啟", close: "關閉",
+  update: "更新", updating: "更新中…", downloading: "下載中", ready: "重啟更新", error: "重試更新", go: "更新並重啟", close: "關閉",
   to: (v) => `更新至 ${v}`,
   workers: (n) => `${n} 個執行中的 worker 會被中斷`,
   turns: (n) => `${n} 個 bot 正在回合中`,
@@ -69,6 +73,7 @@ export function updateLabel(lang: string | null | undefined, entry: UpdateEntry)
     case "available": case "build": return text.update;
     case "downloading": return entry.percent === null ? text.downloading : `${entry.percent}%`; // the row is narrow: the number says it
     case "ready": return text.ready;
+    case "updating": return text.updating;
     case "error": return text.error;
     default: return "";
   }

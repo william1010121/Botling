@@ -40,7 +40,7 @@ describe("updateEntry", () => {
 });
 
 describe("combinedEntry", () => {
-  const dev = { pending: { cardId: "C1", version: "4.0.0 (abc1234)", warnings: [] }, workers: 0, turns: 0 };
+  const dev = { pending: { cardId: "C1", version: "4.0.0 (abc1234)", warnings: [] }, installing: null, workers: 0, turns: 0 };
   it("a waiting developer build comes before a release, but not over a release that is downloading or failed", () => {
     expect(combinedEntry({ kind: "none" }, dev, null)).toEqual({ kind: "build", version: "4.0.0 (abc1234)", cardId: "C1" });
     expect(combinedEntry({ kind: "available", version: "4.1.0" }, dev, null).kind).toBe("build");
@@ -48,15 +48,27 @@ describe("combinedEntry", () => {
     expect(combinedEntry({ kind: "error", version: "4.1.0", message: "x", retry: "download" }, dev, null).kind).toBe("error");
   });
   it("without a waiting build the release entry stands, and a failed press shows only while the card waits", () => {
-    expect(combinedEntry({ kind: "none" }, { pending: null, workers: 3, turns: 1 }, "offline")).toEqual({ kind: "none" });
+    expect(combinedEntry({ kind: "none" }, { pending: null, installing: null, workers: 3, turns: 1 }, "offline")).toEqual({ kind: "none" });
     expect(combinedEntry({ kind: "none" }, null, null)).toEqual({ kind: "none" });
     expect(combinedEntry({ kind: "none" }, dev, "offline")).toEqual({ kind: "error", version: "4.0.0 (abc1234)", message: "offline", retry: "install" });
   });
 });
 
+describe("updating", () => {
+  const none = { kind: "none" } as const;
+  it("an install under way or a release restart comes before everything, until the install's time limit", () => {
+    const dev = { pending: null, installing: { version: "v", until: 100 }, workers: 0, turns: 0 };
+    expect(combinedEntry(none, dev, null, null, 99)).toEqual({ kind: "updating", version: "v" });
+    expect(combinedEntry(none, dev, null, null, 100)).toEqual(none);
+    expect(combinedEntry({ kind: "ready", version: "4.1.0" }, null, null, "4.1.0")).toEqual({ kind: "updating", version: "4.1.0" });
+    expect(updateLabel("en", { kind: "updating", version: "v" })).toBe("Updating…");
+    expect(updateLabel("zh-Hant", { kind: "updating", version: "v" })).toBe("更新中…");
+  });
+});
+
 describe("needsConfirm", () => {
   it("asks for a running worker, a turn or a warning, and for nothing else", () => {
-    const quiet = { pending: null, workers: 0, turns: 0 };
+    const quiet = { pending: null, installing: null, workers: 0, turns: 0 };
     expect(needsConfirm(quiet, [])).toBe(false);
     expect(needsConfirm({ ...quiet, workers: 1 }, [])).toBe(true);
     expect(needsConfirm({ ...quiet, turns: 1 }, [])).toBe(true);

@@ -14,7 +14,7 @@ const client = {
     sent.push(cmd);
     if (cmd.type === "updates.check") return null;
     if (cmd.type === "devInstall.view") return dev;
-    if (cmd.type === "devInstall.install") { dev = { ...dev, pending: null }; return { accepted: true }; }
+    if (cmd.type === "devInstall.install") { dev = { ...dev, pending: null, installing: { version: dev.pending!.version, until: Date.now() + 1_000_000 } }; return { accepted: true }; }
     throw new Error(cmd.type);
   },
 } as never;
@@ -44,22 +44,27 @@ describe("the Update button for a developer build", () => {
   const click = (element: Element) => act(async () => (element as HTMLButtonElement).click());
 
   it("is not there without a waiting build", async () => {
-    dev = { pending: null, workers: 2, turns: 1 };
+    dev = { pending: null, installing: null, workers: 2, turns: 1 };
     await mount();
     expect(button()).toBeNull();
   });
 
-  it("installs with one press when nothing runs and the card has no warning, then goes away", async () => {
-    dev = { pending: pending(), workers: 0, turns: 0 };
+  it("installs with one press when nothing runs and the card has no warning, then says it is updating", async () => {
+    dev = { pending: pending(), installing: null, workers: 0, turns: 0 };
     await mount();
     await click(button()!);
     expect(installs()).toEqual([{ type: "devInstall.install", cardId: "C1" }]);
     expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(button()!.textContent).toBe("Updating…");
+    expect(button()!.disabled).toBe(true);
+    // The install did not go ahead (the plugin said so in chat): the button goes back to what the core says.
+    dev = { pending: null, installing: null, workers: 0, turns: 0 };
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
     expect(button()).toBeNull();
   });
 
   it("asks first with running workers and a warning, and Close presses nothing", async () => {
-    dev = { pending: pending({ warnings: ["bots"] }), workers: 2, turns: 0 };
+    dev = { pending: pending({ warnings: ["bots"] }), installing: null, workers: 2, turns: 0 };
     await mount();
     await click(button()!);
     const dialog = () => host.querySelector('[role="dialog"]');
@@ -74,20 +79,20 @@ describe("the Update button for a developer build", () => {
   });
 
   it("does not press a card that replaced the one the popover was about", async () => {
-    dev = { pending: pending(), workers: 1, turns: 0 };
+    dev = { pending: pending(), installing: null, workers: 1, turns: 0 };
     await mount();
     await click(button()!);
-    dev = { pending: pending({ cardId: "C2", warnings: ["bots"] }), workers: 1, turns: 0 };
+    dev = { pending: pending({ cardId: "C2", warnings: ["bots"] }), installing: null, workers: 1, turns: 0 };
     await click(host.querySelector("button.go")!);
     expect(installs()).toEqual([]);
     expect(host.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("goes away when the card is answered in chat", async () => {
-    dev = { pending: pending(), workers: 0, turns: 0 };
+    dev = { pending: pending(), installing: null, workers: 0, turns: 0 };
     await mount();
     expect(button()!.textContent).toBe("Update");
-    dev = { pending: null, workers: 0, turns: 0 };
+    dev = { pending: null, installing: null, workers: 0, turns: 0 };
     await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
     expect(button()).toBeNull();
   });

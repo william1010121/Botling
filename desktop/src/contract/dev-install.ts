@@ -14,6 +14,8 @@ export type DevInstallMeta = z.infer<typeof DevInstallMeta>;
 export interface DevInstallView {
   /** The card still waiting for an answer (null: none); `cardId` is its line in the main bot's chat. */
   pending: (DevInstallMeta & { cardId: string }) | null;
+  /** An install card was confirmed and nothing has said it failed: the app is about to quit. `until` (ms) is when to stop believing that. */
+  installing: { version: string; until: number } | null;
   /** What a restart now would interrupt: workers running, and bots in a turn. */
   workers: number;
   turns: number;

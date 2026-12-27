@@ -3,16 +3,34 @@
 // button presses the card's own first button (`Bot.choose`), so there is one install path and one answer.
 //
 // Kept in memory, like the card's own callback: after a restart the card is closed, so nothing waits.
+//
+// Once a card is confirmed, "installing" holds until the app quits, so the button can say so. It ends early when the
+// install does not go ahead: botling.dev says why in the main bot's chat (a card without choices), or the core cancels
+// the restart. The time limit is for a failure nobody reports.
 import type { DevInstallMeta, DevInstallView } from "../../contract/dev-install";
 import { isOpenQuestion } from "../store/records";
 import type { Bot } from "../bot";
 
+/** Longer than copying and checking a build takes. */
+export const INSTALLING_LIMIT_MS = 5 * 60_000;
+
 export class DevInstallRequest {
+  private installing: { version: string; until: number } | null = null;
   private offered: (DevInstallMeta & { cardId: string }) | null = null;
 
   /** A newer card replaces the one before: the older build does not come back to the button when this one is answered. */
   offer(cardId: string, meta: DevInstallMeta): void {
     this.offered = { cardId, version: meta.version, warnings: [...meta.warnings] };
+  }
+
+  /** The card was answered, in the chat or by the button (`index` 0: install). */
+  answered(meta: DevInstallMeta, index: number): void {
+    if (index === 0) this.installing = { version: meta.version, until: Date.now() + INSTALLING_LIMIT_MS };
+  }
+
+  /** The install does not go ahead: the button goes back to what the chat says. */
+  stopped(): void {
+    this.installing = null;
   }
 
   private pending(main: Bot | null) {
@@ -26,10 +44,12 @@ export class DevInstallRequest {
     let workers = 0;
     let turns = 0;
     for (const bot of bots) {
+      // `running` leaves out a worker parked in app_wait (its turn ended; a restart does not interrupt it).
       workers += bot.members.reduce((n, member) => n + member.subagents.running.length, 0);
       if (bot.members.some((member) => member.working)) turns += 1;
     }
-    return { pending: this.pending(main), workers, turns };
+    const installing = this.installing && Date.now() < this.installing.until ? this.installing : null;
+    return { pending: this.pending(main), installing, workers, turns };
   }
 
   /** The card's "Install and restart". Refused (`accepted: false`) unless that very card still waits. */
