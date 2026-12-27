@@ -16,6 +16,8 @@ export interface Watched { running: string[]; ended: string[]; report?: string }
 /** The worker core, as an adapter hands a late result to it (`WorkerCore.watching` / `lateWork`). */
 export interface LateHost {
   watching(id: string, watched: Watched | null): void;
+  /** A note to the owner of a worker still at work (`WorkerCore.tellOwner`); false: not taken. */
+  tellOwner(id: string, message: string): boolean;
   lateWork(id: string, note: string | ((stopped: boolean) => string), resume?: string): boolean | Promise<boolean>;
 }
 /** How soon a result its worker's core could not take (at work, its report being handed over) is offered again. */
