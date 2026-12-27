@@ -36,7 +36,6 @@ let running = false;
 function resetHooks() {
   configureNotes({});
   setNoteBots(() => []);
-  
   setPluginTags([]);
 }
 

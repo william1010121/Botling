@@ -130,7 +130,7 @@ export class CodexThreads {
 // The process
 
 export interface CodexHeadConfig extends ManagedInventory {
-  /** The bot tools (core/bot-tools.ts: the browser pane, the Note): the coordinator's and its workers'. */
+  /** The bot tools (core/bot-tools.ts: the Note and the other app-state tools): the coordinator's and its workers'. */
   browser?: BotToolRunner;
   restartWorkers?: WorkerRecord[];
   /** After an explicit restart (its time): the workers the ledger says it interrupted are checked and resumed. */

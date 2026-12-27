@@ -79,8 +79,6 @@
 .shell.browser-mini > .chat-pane { order: 2; flex: 0 0 380px; border-left: 1px solid var(--line); }
 .shell.browser-mini > .chat-pane .board-switch-bar { display: none; }
 
-/* A bot reading a browser tab (phase 2): its face and a quiet word in the tab. */
-
 /* The dividers between the window's columns (ColumnDivider.tsx, column-resize.ts): a zero-width flex child on the
    boundary whose grab strip (::before, HANDLE = 6px plus the 1px border) reaches into its own column only, never over
    the native chat (#chat-frame) or the browser's page (.bp-page, inset by the same 6px). A thin blue line on hover. */

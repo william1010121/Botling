@@ -616,7 +616,7 @@ describe("Codex head: app-managed workers", () => {
     expect(handed.of("managedPending")).toEqual([{ kind: "managedPending", pending: true }]);
     const workerStart = handed.params("thread/start");
     expect(workerStart).toMatchObject({ cwd: "/tmp/bot", approvalPolicy: "on-request", sandbox: "workspace-write", developerInstructions: expect.stringContaining("You are a worker."), model: "gpt-worker", config: { "features.multi_agent": false, "agents.enabled": false } });
-    // A worker thread's dynamic tools: a note to its owner, the browser, the Note's read tools and html_preview.
+    // A worker thread's dynamic tools: a note to its owner, app_wait and app_progress, the Note's read tools and html_preview.
     expect(workerStart.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_notify_owner", "app_wait", "app_progress", "app_note_outline", "app_note_read", "app_note_search", "html_preview"]);
     expect(session.workerRecords).toMatchObject([{ id: task, name: "Parser", run: 1, wasActive: true, reportPending: false }]);
     // The same request again (a retry) gets the same receipt and starts nothing.

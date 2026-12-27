@@ -233,7 +233,7 @@ const core = new CoreClient({
     }
     app.quit();
   },
-  app: async (op, args): Promise<{ ok: boolean; file?: string; error?: string }> => {
+  app: async (op): Promise<{ ok: boolean; file?: string; error?: string }> => {
     if (op === "quit") {
       // An install of a developer build (the script outside the app waits for it to quit), or in Botling 3 a quit from
       // macOS that reached botlingd (the same app bundle) and is passed on here (server/shell-bridge.ts answerSystemQuit).

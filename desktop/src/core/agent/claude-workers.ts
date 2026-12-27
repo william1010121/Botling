@@ -108,7 +108,7 @@ export interface ClaudeWorkersOptions {
   extraDirs?(): readonly string[];
   /** The site tools folder these workers may not write (site-tools-guard.ts); none for Maintainer's. */
   siteToolsFolder?(): string | null | undefined;
-  /** The bot tools (core/bot-tools.ts: the browser pane, the Note), answered by this bot; absent: they answer that they are not available. */
+  /** The bot tools (core/bot-tools.ts: the Note and the other app-state tools), answered by this bot; absent: they answer that they are not available. */
   browser?: BotToolRunner;
   home?: string;
   /** The core's log lines (a run's verdict, a failed delivery). */

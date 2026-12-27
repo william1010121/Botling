@@ -20,7 +20,7 @@ export interface AgyConfig {
   workerWait?: (args: Record<string, unknown>, ask?: boolean, tool?: "app_progress") => Promise<unknown>;
   /** The orchestration rules its workers' own instructions come from, read as each worker starts (M7-O04); absent: core's defaults. */
   rules?: () => OrchestrationRules;
-  /** The bot tools (core/bot-tools.ts: the browser pane, the Note), answered by this bot; its workers inherit it. */
+  /** The bot tools (core/bot-tools.ts: the Note and the other app-state tools), answered by this bot; its workers inherit it. */
   browser?: BotToolRunner;
   /** The coordinator's app_routines (bot.ts `routinesTool`): its result, or a thrown error. Workers never get it. */
   routines?: (args: Record<string, unknown>) => unknown;

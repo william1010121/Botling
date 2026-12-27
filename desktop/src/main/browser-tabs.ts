@@ -28,7 +28,7 @@ export interface BrowserTabsOptions {
   create(botId: string, tabId: string): TabPage;
   /** A bot's tabs changed (`reveal`: a link opened for it). */
   onChange(state: BrowserBotState, reveal: boolean): void;
-  /** A page was made or is about to go (for later phases that attach to it). */
+  /** A page was made or is about to go. */
   onPage?(event: "created" | "destroyed", tab: Tab): void;
   /** The file: URL of the local PDF a tab at `url` shows when that is another address (BrowserTabInfo `fileUrl`). */
   fileUrl?(url: string): string | null;
@@ -147,7 +147,7 @@ export class BrowserTabs {
   tab(botId: string, tabId: string): Tab | null {
     return this.bots.get(botId)?.tabs.find((tab) => tab.id === tabId) ?? null;
   }
-  /** The page of a tab (for later phases: a debugger on its web contents). */
+  /** The page of a tab. */
   pageOf(botId: string, tabId: string): TabPage | null { return this.tab(botId, tabId)?.page ?? null; }
   /** The tab on screen now, if any. */
   visible(): Tab | null { return this.onScreen; }
