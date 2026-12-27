@@ -329,10 +329,11 @@ describe("worker processes", () => {
 
 describe("only the user's window may call them", () => {
   it("admin scope, never a plugin's, and no command adds an entry", () => {
-    expect(USER_ONLY_COMMAND_TYPES).toEqual(["bot.alwaysAllowed", "bot.alwaysAllowed.remove", "tickets.pane"]);
+    expect(USER_ONLY_COMMAND_TYPES).toEqual(["bot.alwaysAllowed", "bot.alwaysAllowed.remove", "tickets.pane", "devInstall.view", "devInstall.install"]);
     for (const type of USER_ONLY_COMMAND_TYPES) {
       expect(RENDERER_COMMANDS.has(type)).toBe(true);
-      expect(COMMAND_SCOPES[type]).toBe(type === "tickets.pane" ? "manage" : "admin");
+      const installs = type.startsWith("devInstall.");
+      expect(COMMAND_SCOPES[type]).toBe(installs ? "machine" : type === "tickets.pane" ? "manage" : "admin");
       expect(CommandTypeEnum.options).not.toContain(type);
       // Declared and granted by name, and it is still refused.
       const row = foreign<Parameters<typeof grantAllows>[0]>({ name: "my.plugin", builtin: false, enabled: true, codeHash: "a".repeat(64), author: "user",
@@ -340,7 +341,7 @@ describe("only the user's window may call them", () => {
         grants: { ["a".repeat(64)]: { tier: "write", reads: [], requests: [type], grantedBy: "user", at: 1 } } });
       const command = fakeCommand({ type, botId: "main", entry: "Edit" });
       expect(grantAllows(row, { plugin: "my.plugin", codeHash: "a".repeat(64) }, command, "this Mac"))
-        .toEqual({ ok: false, detail: "Always allowed entries are managed only by the user in this machine's window." });
+        .toEqual({ ok: false, detail: installs ? "Updates are installed only by the user in this machine's window." : "Always allowed entries are managed only by the user in this machine's window." });
     }
     expect(COMMAND_ROUTES["bot.alwaysAllowed"].kind).toBe("read");
     expect(COMMAND_ROUTES["bot.alwaysAllowed.remove"].kind).toBe("legacy");
