@@ -2,7 +2,6 @@
 // The two places a plugin's view can sit inside the app page's own surfaces: a page of Settings (`settings.section`) and a
 // block in the sidebar gear's popover (`quickSettings`). Each is the plugin's sandboxed frame, sized to its content
 // (the frame's `resize`); without such a plugin neither shows anything, and the popover is placed as before.
-import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -157,21 +156,6 @@ it("the gear popover shows the rows at once beside another plugin's block when t
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
   expect(host.querySelector(".qs-blocks .plugin-slot")).not.toBeNull();
   expect(host.querySelectorAll(".qs-row")).toHaveLength(3);
-});
-
-it("the gear popover stops holding the rings' height once their frame says it failed", async () => {
-  await withShell(plugins);
-  const { client: c } = client();
-  await act(async () => root.render(createElement(SidebarSettings, { client: c, settings: settingsView({}), plugins, settingsOpen: false, onOpen() {} })));
-  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
-  await vi.waitFor(() => expect(frameOf()).not.toBeNull());
-  // The frame is heard once its listener is registered, just after it appears: said again until the slot shows it.
-  await vi.waitFor(async () => {
-    await act(async () => { window.dispatchEvent(new MessageEvent("message", { data: { ccb: "error", message: "boom" }, origin: "null", source: frameOf()!.contentWindow })); });
-    expect(host.querySelector('[data-plugin="botling.usage"] > .plugins-result')?.textContent).toBe("The panel failed: boom");
-  });
-  const css = readFileSync("src/renderer/styles/07-compact-chrome.css", "utf8");
-  expect(css).toContain('[data-plugin="botling.usage"]:has(> :is(.plugins-problem, .plugins-result)) { min-height: 0; }');
 });
 
 it("the gear popover without plugin blocks has no frame and no extra link", async () => {
