@@ -1,7 +1,8 @@
 import { ShellOverlay } from "./ShellOverlay";
-// The sidebar's bottom icons (compact chrome): the Settings gear and the ☀ quick settings popover. The popover holds value+▾ rows (chat style,
-// appearance, title bar: `QuickRow`), "More switches…" (the 1.x gear's plugin blocks, developer mode, plugin pages, the engine setup alert)
-// and the link to all settings. Permissions remain the engine's own.
+// The sidebar's bottom icons (compact chrome): the Settings gear and the ☀ quick settings popover. The popover opens on the plugins'
+// blocks (the usage rings), then the engine setup alert and a failed change. "More switches…" shows the value+▾ rows (chat style,
+// appearance, title bar: `QuickRow`), developer mode and the plugin pages; with no block to show, the rows are there from the start.
+// The link to all settings is at the foot. Permissions remain the engine's own.
 import { shortcutLabel } from "./shortcut-labels";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { DoctorView, PluginsView, SettingsView } from "../contract";
@@ -79,7 +80,8 @@ export function SidebarSettings({ client, settings, plugins, doctor, compact = f
     panel.current?.querySelector<HTMLElement>("select:not(:disabled), input:not(:disabled), button")?.focus();
     const outside = (event: PointerEvent) => { if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false); };
     // Pointer events inside the chat iframe do not bubble to the shell.
-    const frameFocus = () => { if (document.activeElement instanceof HTMLIFrameElement) setOpen(false); };
+    // A plugin block's own frame is inside the popover: a press in it (the rings' retry) does not close it.
+    const frameFocus = () => { if (document.activeElement instanceof HTMLIFrameElement && !root.current?.contains(document.activeElement)) setOpen(false); };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -115,16 +117,20 @@ export function SidebarSettings({ client, settings, plugins, doctor, compact = f
         {attention && <span className="doctor-dot" role="img" aria-label="Claude Code needs attention" style={{ position: "absolute", right: 2, top: 2, width: 7, height: 7, borderRadius: "50%", background: "var(--error)", pointerEvents: "none" }} />}
       </button>
       {open && <ShellOverlay revealImmediately><div ref={panel} id={id} className="sidebar-settings-popover quick-settings" role="dialog" aria-label="Quick settings" style={position}>
-        <QuickRow label={words.chatStyle} value={shown?.chatStyle ?? "bubble"} disabled={!shown || saving} onChange={(value) => void change({ key: "chatStyle", value })}
-          options={[{ value: "bubble", label: words.bubble, icon: "bubble" }, { value: "board", label: words.board, icon: "grid" }]} />
-        <QuickRow label={words.appearance} value={shown?.appTheme ?? "dark"} disabled={!shown || saving} onChange={(value) => void change({ key: "appTheme", value })}
-          options={[{ value: "dark", label: words.dark }, { value: "light", label: words.light }, { value: "system", label: words.system }]} />
-        <QuickRow label={words.titleBar} value={shown?.titleBar ?? "auto"} disabled={!shown || saving} onChange={(value) => void change({ key: "titleBar", value })}
-          options={[{ value: "auto", label: words.titleAuto }, { value: "always", label: words.titleAlways }]} />
+        {quickBlocks.length > 0 && <div className="qs-blocks">
+          {quickBlocks.map((block) => <SlotFrame key={`${block.plugin}/${block.id}`} client={client} plugin={block.plugin} view={block.id} title={block.title} fontSize={14} />)}
+        </div>}
+        {(more || quickBlocks.length === 0) && <>
+          <QuickRow label={words.chatStyle} value={shown?.chatStyle ?? "bubble"} disabled={!shown || saving} onChange={(value) => void change({ key: "chatStyle", value })}
+            options={[{ value: "bubble", label: words.bubble, icon: "bubble" }, { value: "board", label: words.board, icon: "grid" }]} />
+          <QuickRow label={words.appearance} value={shown?.appTheme ?? "dark"} disabled={!shown || saving} onChange={(value) => void change({ key: "appTheme", value })}
+            options={[{ value: "dark", label: words.dark }, { value: "light", label: words.light }, { value: "system", label: words.system }]} />
+          <QuickRow label={words.titleBar} value={shown?.titleBar ?? "auto"} disabled={!shown || saving} onChange={(value) => void change({ key: "titleBar", value })}
+            options={[{ value: "auto", label: words.titleAuto }, { value: "always", label: words.titleAlways }]} />
+        </>}
         {attention && <div className="sidebar-settings-links qs-links qs-attention"><button type="button" style={{ color: "var(--error)" }} onClick={() => openSection("setup")}>Claude Code needs attention<span>Engine setup ›</span></button></div>}
         {problem && <p className="settings-problem" role="alert">{problem}</p>}
         {more && <div className="qs-more">
-          {quickBlocks.map((block) => <SlotFrame key={`${block.plugin}/${block.id}`} client={client} plugin={block.plugin} view={block.id} title={block.title} fontSize={14} />)}
           <label className="sidebar-settings-switch">
             <span>Develop Botling itself</span>
             <input type="checkbox" role="switch" aria-label="Develop Botling itself" checked={shown?.developerMode ?? false} disabled={!shown || saving}

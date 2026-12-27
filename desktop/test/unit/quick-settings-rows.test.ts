@@ -69,7 +69,7 @@ describe("the quick settings popover", () => {
     return request;
   }
 
-  it("has Chat style, Appearance and Title bar rows with their defaults (Chat style shows an icon, its name the tooltip), and the link to all settings", async () => {
+  it("with no plugin block, has Chat style, Appearance and Title bar rows with their defaults (Chat style shows an icon, its name the tooltip), and the link to all settings", async () => {
     await open();
     const rows = [...host.querySelectorAll(".qs-row")].map((row) => [row.querySelector(".qs-label")?.textContent, row.querySelector<HTMLElement>("select")?.title || row.querySelector(".qs-current")?.textContent]);
     expect(rows).toEqual([["Chat style", "Bubble"], ["Appearance", "Dark"], ["Title bar", "Auto-hide"]]);

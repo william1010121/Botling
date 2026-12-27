@@ -85,13 +85,17 @@ it("the gear popover draws each quickSettings block above the switch, links to t
   await act(async () => root.render(createElement(SidebarSettings, { client: c, settings: settingsView({}), plugins, settingsOpen: false, onOpen })));
   expect(frameOf()).toBeNull();
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
-  expect(frameOf()).toBeNull(); // the plugins' blocks are under "More switches…"
-  await act(async () => host.querySelector<HTMLButtonElement>(".qs-more-toggle")!.click());
+  // The blocks open the popover; the rows, the switch and the links wait for "More switches…".
+  expect(host.querySelector(".qs-blocks .plugin-slot")).not.toBeNull();
+  expect(host.querySelector(".qs-row")).toBeNull();
+  expect(host.querySelector('[role="switch"]')).toBeNull();
+  expect(document.activeElement).toBe(host.querySelector(".qs-more-toggle"));
   await vi.waitFor(() => expect(frameOf()).not.toBeNull());
   expect(requests).toContainEqual({ type: "plugins.panel", name: "meter", panel: "meter.rings" });
+  await act(async () => host.querySelector<HTMLButtonElement>(".qs-more-toggle")!.click());
+  const order = [...host.querySelector(".sidebar-settings-popover")!.children].map((child) => child.className);
+  expect(order).toEqual(["qs-blocks", "qs-row", "qs-row", "qs-row", "qs-more", "qs-foot"]);
   const popover = host.querySelector(".sidebar-settings-popover .qs-more")!;
-  const order = [...popover.children].map((child) => child.className || child.tagName.toLowerCase());
-  expect(order.indexOf("plugin-slot")).toBeLessThan(order.indexOf("sidebar-settings-switch"));
   const link = [...popover.querySelectorAll("button")].find((button) => button.textContent?.startsWith("Meter by bot"))!;
   const labels = [...popover.querySelectorAll(".sidebar-settings-links button")].map((button) => button.textContent);
   expect(labels.indexOf(link.textContent)).toBe(1); // after Plugins, before Developer settings
@@ -99,11 +103,37 @@ it("the gear popover draws each quickSettings block above the switch, links to t
   expect(onOpen).toHaveBeenLastCalledWith("meter/meter.page");
 });
 
+it("the gear popover keeps a failed change in view when the rows are folded away, and stays open for a press inside a block's frame", async () => {
+  await withShell(plugins);
+  const { client: c } = client();
+  const failing = { ...c, request: (cmd: any) => cmd.type === "settings.set" ? Promise.reject(new Error("Settings could not be saved")) : c.request(cmd) } as typeof c;
+  await act(async () => root.render(createElement(SidebarSettings, { client: failing, settings: settingsView({}), plugins, settingsOpen: false, onOpen() {} })));
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
+  const toggle = () => act(async () => host.querySelector<HTMLButtonElement>(".qs-more-toggle")!.click());
+  await toggle();
+  await act(async () => host.querySelector<HTMLInputElement>('[role="switch"]')!.click());
+  await toggle();
+  expect(host.querySelector(".qs-row")).toBeNull();
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("Settings could not be saved");
+  await vi.waitFor(() => expect(frameOf()).not.toBeNull());
+  const focused = vi.spyOn(document, "activeElement", "get");
+  focused.mockReturnValue(frameOf());
+  await act(async () => { window.dispatchEvent(new Event("blur")); });
+  expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+  focused.mockReturnValue(document.createElement("iframe")); // the chat page's frame
+  await act(async () => { window.dispatchEvent(new Event("blur")); });
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  focused.mockRestore();
+});
+
 it("the gear popover without plugin blocks has no frame and no extra link", async () => {
   await withShell();
   const { client: c } = client();
   await act(async () => root.render(createElement(SidebarSettings, { client: c, settings: settingsView({}), plugins: null, settingsOpen: false, onOpen() {} })));
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
+  // With no block to show, the rows are there from the start: the popover is never nearly empty.
+  expect(host.querySelectorAll(".qs-row")).toHaveLength(3);
+  expect(host.querySelector(".qs-blocks")).toBeNull();
   await act(async () => host.querySelector<HTMLButtonElement>(".qs-more-toggle")!.click());
   expect(frameOf()).toBeNull();
   expect([...host.querySelectorAll(".sidebar-settings-links button")].map((button) => button.textContent)).toHaveLength(2); // Plugins, Developer settings (All settings is the foot's link)
