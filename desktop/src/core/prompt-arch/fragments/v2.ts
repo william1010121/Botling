@@ -441,7 +441,7 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.bot-job", section: "bot", when: (ctx) => (ctx.input.profile.job ?? "") !== "", text: (ctx) => `Job: ${ctx.input.profile.job}` },
   { id: "v2.bot-instructions-file", section: "bot", when: (ctx) => !!ctx.desktop?.profile.instructionsFile, text: (ctx) => instructionsFileLine(ctx.desktop!.profile.instructionsFile!) },
   { id: "v2.bot-instructions", section: "bot", when: (ctx) => ctx.kind !== "maintainer" && (ctx.input.profile.instructions ?? "") !== "", text: (ctx) => `The user's instructions for this bot:\n${ctx.input.profile.instructions!}` },
-  // M8b: the very last line of the text, after every shared and cacheable part and the user's own words: only a bot given extra skills by name has it (special-skills.ts).
   { id: "v2.machine", section: "bot", when: (ctx) => !!ctx.input.machine, text: (ctx) => machineInstructions(ctx.input.machine!) },
+  // M8b: the very last line of the text, after every shared and cacheable part and the user's own words: only a bot given extra skills by name has it (special-skills.ts).
   { id: "v2.bot-skills", section: "bot", when: (ctx) => ctx.engine === "claude" && safeSpecialSkills(ctx.desktop?.profile.specialSkills).length > 0, text: (ctx) => specialSkillsText(ctx.desktop!.profile.specialSkills!) },
 ];

@@ -356,6 +356,28 @@ describe("a satellite worker is told that satellite's instructions", () => {
     await vi.waitFor(() => expect(plain.of("peer.worker.start")).toHaveLength(1));
     expect(plain.of("peer.worker.start")[0]!.instructions).toBe("do the thing");
   });
+
+  it("the largest brief that still fits with the largest instructions is sent; one unit more is refused with the reason, nothing sent", async () => {
+    const rule = "規".repeat(4_000);
+    const room = 64_000 - `${machineInstructions(rule)}\n\n---\n\n`.length;
+    const start = async (brief: string) => {
+      const bridge = new SatelliteWorkersBridge({ serverId: SERVER, log: () => undefined });
+      const parts = new FakeSatellites();
+      parts.auto = () => ({ worker: "w1", created: true });
+      bridge.attach(parts);
+      const bot = botCore(bridge, new MemoryStore(), { value: true, machine: () => rule });
+      bridge.open();
+      await headHandoff(bot.core, { instructions: brief, host: "box/repo" });
+      return { parts, port: bot.port };
+    };
+    const fits = await start("字".repeat(room));
+    await vi.waitFor(() => expect(fits.parts.of("peer.worker.start")).toHaveLength(1));
+    expect(fits.parts.of("peer.worker.start")[0]!.instructions).toHaveLength(64_000);
+    const over = await start("字".repeat(room + 1));
+    await vi.waitFor(() => expect(over.port.delivered).toHaveLength(1));
+    expect(over.port.delivered[0]!.text).toMatch(/machine prompt, this is 1 characters over the 64000 limit/);
+    expect(over.parts.of("peer.worker.start")).toHaveLength(0);
+  });
 });
 
 describe("R08's fixed layout for the link", () => {

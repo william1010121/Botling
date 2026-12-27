@@ -21,6 +21,7 @@
 import { machineInstructions } from "../prompt-arch/machine-words";
 import { createHash } from "node:crypto";
 import { z, type ZodType } from "zod";
+import { MAX_WORDS } from "./core-types";
 import {
   Command, PeerCancelResult, PeerEventBody, PeerInterruptedBody, PeerNoteBody, PeerReportBody, PeerSendResult, PeerStartResult, PeerStatusResult,
   PEER_STATUS_MAX, type SatelliteHostView,
@@ -384,6 +385,13 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
   /** Sends this run's start (or follow-up) once every check passes now; its answer settles the run's phase. */
   private async dispatch(att: Attached): Promise<void> {
     if (!this.mayGo(att)) return;
+    // The satellite's worker core takes at most MAX_WORDS: a brief that fit here but not with its instructions heading it
+    // is refused with the reason (there, a follow-up's refusal reads as "the worker has ended").
+    const words = this.words(att);
+    if (words !== att.words && words.length > MAX_WORDS) {
+      this.end(att, { how: "error", finalText: null, detail: "too long", error: `Not sent: headed by that satellite's machine prompt, this is ${words.length - MAX_WORDS} characters over the ${MAX_WORDS} limit. Shorten it and send it again.` });
+      return;
+    }
     att.phase = "sending";
     try {
       const cmd = this.command(att);
