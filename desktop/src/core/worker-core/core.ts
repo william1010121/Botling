@@ -27,7 +27,7 @@ import type { WorkerAdapterKind, WorkerEvent } from "./events";
 import type { WorkerLedgerRecord } from "./ledger";
 import { noReport, whenDone as then, WorkerLives, type Live } from "./lives";
 import { WorkerOperations, type Maybe } from "./operations";
-import { parseWorkerNote, stillRunningMessage, wireStatus, workerNoteText, type ReportRef, type WorkerNote, type WorkerReport, REPORT_LIMIT } from "./report";
+import { NOTE_LIMIT, parseWorkerNote, stillRunningMessage, wireStatus, workerNoteText, type ReportRef, type WorkerNote, type WorkerReport, REPORT_LIMIT } from "./report";
 import { reportOwed, workerState, type WorkerStatus } from "./status";
 import { startProgressCheck, type SavedProgress } from "./progress-check";
 import { parseProgressArgs, parseWaitArgs, PROGRESS_CLEARED, PROGRESS_REGISTERED, WAIT_REGISTERED, type WorkerWaits } from "./wait";
@@ -430,6 +430,18 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
     else if (r.engineData.watched) delete r.engineData.watched;
     else return;
     this.save();
+  }
+
+  /** The app's own note from a run still under way (claude-late.ts `tellHeld`): a note, so nothing about the run ends. */
+  tellOwner(id: string, message: string): boolean {
+    const r = this.records.get(id);
+    if (!r || this.closed || r.status !== "running") return false;
+    const taken = this.toOwner(r, { id: r.id, run: r.run, engine: r.engine, name: r.name, kind: "report", files: [],
+      message: message.length > NOTE_LIMIT ? `${message.slice(0, NOTE_LIMIT - 100)}\n… (cut here; the final report carries all of it)` : message });
+    // Its owner just heard from it: the still-running clock (which says "no report yet") starts again.
+    const live = this.lives.get(r.id);
+    if (taken && live?.still) this.runs.watch(r, live);
+    return taken;
   }
 
   /**
