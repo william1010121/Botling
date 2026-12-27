@@ -811,6 +811,22 @@ describe("one downward gesture carries on from a board's end into the page, and 
     wheel(older, 100, 116);
     expect(tops()).toEqual([100, 300, 0]);
   });
+
+  it("stops moving the page once the next flick scrolls another board that the page brought under the pointer", () => {
+    const { older, newest, boxes, wheel, tops } = setup();
+    wheel(older, 100, 0);
+    boxes.older.top = 300;
+    wheel(older, 100, 16); // carried to the page
+    wheel(newest, 40, 100); // the next flick: not yet seen to be the newest board's
+    boxes.newest.top = 40; // the browser's own
+    wheel(newest, 40, 116);
+    boxes.newest.top = 80;
+    wheel(newest, 40, 132);
+    expect(tops()).toEqual([140, 300, 80]);
+    boxes.newest.top = 300; // at its end: the rest goes to the page
+    wheel(newest, 40, 148);
+    expect(tops()).toEqual([180, 300, 300]);
+  });
 });
 
 describe("the stylesheets: what the board's look depends on (parsed into rules; nothing is opened)", () => {

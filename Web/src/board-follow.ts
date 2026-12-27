@@ -22,8 +22,8 @@ const distance = (board: HTMLElement) => board.scrollHeight - board.scrollTop - 
 /** Wheel turns this close together (ms) are one gesture: what Chromium allows a wheel without gesture phases. */
 const gestureGap = 500;
 
-/** A downward gesture: the board it started in (null: the page's), and where the page and the newest board were left. */
-interface Gesture { at: number; board: HTMLElement | null; pageTop: number; pageHeight: number; newestTop: number }
+/** A downward gesture: the board it started in (null: the page's), where the page and the newest board were left, and the board last under the pointer. */
+interface Gesture { at: number; board: HTMLElement | null; pageTop: number; pageHeight: number; newestTop: number; over: Element | null; overTop: number }
 
 /** Whether something smaller than a board under the pointer (a long command, a text area) can still scroll down: then the turn is its own. */
 function innerTakesWheel(target: EventTarget | null, page: HTMLElement): boolean {
@@ -83,9 +83,15 @@ export class BoardFollow {
       this.gesture = null;
       return;
     }
-    if (!this.gesture || event.timeStamp - this.gesture.at > gestureGap) this.gesture = { at: 0, board: wheelBoard(event), pageTop: page.scrollTop, pageHeight: page.scrollHeight, newestTop: newest.scrollTop };
+    if (!this.gesture || event.timeStamp - this.gesture.at > gestureGap) this.gesture = { at: 0, board: wheelBoard(event), pageTop: page.scrollTop, pageHeight: page.scrollHeight, newestTop: newest.scrollTop, over: null, overTop: 0 };
     const gesture = this.gesture;
     gesture.at = event.timeStamp;
+    // Another board under the pointer has moved: Chromium is scrolling it (the next flick started on it inside the pause, and the page had
+    // brought it there), so the turns are that board's now and the page is not moved as well.
+    const over = event.target instanceof Element ? event.target.closest(".board") : null;
+    if (over instanceof HTMLElement && over === gesture.over && over !== gesture.board && Math.abs(over.scrollTop - gesture.overTop) > 1) gesture.board = over;
+    gesture.over = over;
+    gesture.overTop = over?.scrollTop ?? 0;
     // A board taken off the page while the gesture runs (an older window paged away) is still where Chromium holds it: it has no room, so on.
     const board = gesture.board;
     // Another height: rows were put in or taken out, and the page was moved to keep your place, not by the gesture.
@@ -102,6 +108,7 @@ export class BoardFollow {
       if (Math.abs(newest.scrollTop - gesture.newestTop) > 1) { gesture.board = newest; return; }
       newest.scrollTop += event.deltaY;
       gesture.newestTop = newest.scrollTop;
+      if (over === newest) gesture.overTop = newest.scrollTop;
     }
   }
 
