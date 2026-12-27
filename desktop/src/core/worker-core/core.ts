@@ -112,6 +112,9 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
     this.runs.progress.set(id, { saved, stop: () => { const over = stop(); tool.shown(id, null); return over; } });
   }
 
+  /** Ends every progress command it runs, for good: another core (or the app's end) takes over. */
+  stopProgress() { this.runs.settleProgress(true); }
+
   protected now() { return this.options.now?.() ?? Effect.runSync(Clock.currentTimeMillis); }
   private save() {
     this.options.store.save([...this.records.values()]);

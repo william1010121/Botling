@@ -912,6 +912,40 @@ describe("a worker's app_progress", () => {
     }
   });
 
+  it("a Codex bot runs it from the ledger, one command across its heads' cores, never a plugin's, and shutdown leaves none", async () => {
+    const folder = tempDir("progress-cores"), profile = mainProfile(folder);
+    mkdirSync(profile.storeDir, { recursive: true });
+    writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine: "codex" }));
+    const saved = (n: number, more: object = {}) => ({ v: 3, id: `00000000-0000-4000-8000-00000000000${n}`,
+      engine: "codex", adapter: "codex-thread", name: "Trainer", instructions: "Train", ownerSessionId: "coord", run: 1, status: "done",
+      report: { state: "none", text: "", status: "done", attempts: 0 }, engineData: {},
+      wait: { routine: `r${n}`, label: "job", until: Date.now() + MINUTE, run: 1, progress: { label: "runs", command: "sleep 30", folder } }, ...more });
+    writeFileSync(join(profile.storeDir, "worker-ledger.json"), JSON.stringify({ v: 3, imported: [],
+      records: [saved(1), saved(2, { startedBy: { plugin: "design-duel", hash: "0a1b2c3d4e5f" } })] }));
+    const running = new Set<number>(), started: number[] = [];
+    const bot = new Bot({ profile, deferStartup: true, ledger: fake<ProcessLedger>({ record: (pid) => { running.add(pid); started.push(pid); }, forget: (pid) => { running.delete(pid); } }),
+      headConfig(_p, config) { return { ...config, command: "/never-spawn", cwd: folder, allowedTools: [] }; },
+      prompts: (engine, heads) => botPrompts({ profile, engine, heads }),
+      emit() {}, log() {}, idleMs: 600_000, approvalTimeoutMs: 1000, interruptGraceMs: 10 });
+    try {
+      // No head yet.
+      expect(started).toHaveLength(1);
+      /** A Codex head's core: its sleeping head leaves it unclosed. */
+      const head = () => bot.workers.workerCore({ adapters: [Object.assign(new Adapter(), { kind: "codex-thread", engine: "codex" })],
+        port: { ack: "none", deliver: () => "taken" }, sink: { item: () => {} }, ownerSessionId: () => "coord", log: () => {} } as never, {});
+      for (const nth of [2, 3]) {
+        head();
+        await until(() => started.length === nth && running.size === 1);
+        expect([...running]).toEqual([started.at(-1)]);
+      }
+      await bot.shutdown({ tidy: false });
+      await until(() => running.size === 0);
+      expect(started).toHaveLength(3);
+    } finally {
+      await bot.shutdown({ tidy: false }).catch(() => {});
+    }
+  }, 10_000);
+
   it("a new one replaces it after its check has ended; no command clears it", () => timed(async () => {
     const { h, id, last } = await working();
     await h.core.registerProgress(id, ARGS);

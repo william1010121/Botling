@@ -1,5 +1,5 @@
 import { RoutedWorkerTools } from "./routed-tools";
-import { startProgressCheck, type ProgressStop } from "../worker-core/progress-check";
+import { startProgressCheck } from "../worker-core/progress-check";
 import { runWatch } from "../routine-watch";
 import { isTabTool } from "../app-tools/tab-tools";
 import { isHistoricalInline } from "../../../../Web/src/historical-inline";
@@ -147,7 +147,8 @@ export class BotWorkers extends BotWorkerWaits {
    */
   readonly workerCore: WorkerCoreFactory = (options, legacy) => {
     const coordinator = options.adapters[0]!.engine;
-    // The core runs what its waiting workers registered from here on.
+    // The core runs what its waiting workers registered from here on: what ran it before (with no head, or in an
+    // earlier head's core, which a Codex head's sleep leaves unclosed) stops.
     this.stopHeadProgress();
     const extra = ENGINES.filter(engine => engine !== coordinator)
       .map(engine => this.foreignAdapter(engine, options.ownerSessionId, options.sink.item));
@@ -195,6 +196,7 @@ export class BotWorkers extends BotWorkerWaits {
       else adapter.wait = (id, args, ask, tool) => tool ? core.registerProgress(id, args, { ask }) : core.registerWait(id, args, { ask });
     }
     satellite.bind(core);
+    if (capabilitiesOf(coordinator).workersRunIn === "head") this.headProgress.push(() => core.stopProgress());
     queueMicrotask(() => core.projectAll());
     return core;
   };
@@ -209,7 +211,8 @@ export class BotWorkers extends BotWorkerWaits {
     });
   }
 
-  private headProgress: ProgressStop[] = [];
+  /** Stops what a head bot's waiting workers have running: the stand-in's commands, or its latest head core's. */
+  private headProgress: (() => void)[] = [];
 
   /** A Codex or Antigravity core comes only with its head: until then, what its waiting workers registered runs here. */
   restoreHeadProgress() {
@@ -219,11 +222,11 @@ export class BotWorkers extends BotWorkerWaits {
       const stop = startProgressCheck({ label: saved.label, command: saved.command },
         (command, onPid) => this.progressCheck(command, onPid, saved.folder ?? this.waitFolder()),
         (reading) => this.workerProgress(this.engine, record.id, reading));
-      this.headProgress.push(() => { const over = stop(); this.workerProgress(this.engine, record.id, null); return over; });
+      this.headProgress.push(() => { void stop(); this.workerProgress(this.engine, record.id, null); });
     }
   }
 
-  stopHeadProgress() { for (const stop of this.headProgress.splice(0)) void stop(); }
+  stopHeadProgress() { for (const stop of this.headProgress.splice(0)) stop(); }
 
   /** Whether this bot's Claude subagents are app-managed workers (the default) or native Agent calls (settings.json `claudeWorkers: "native"`). */
   claudeWorkersOn(): boolean {
