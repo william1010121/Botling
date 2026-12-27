@@ -374,6 +374,8 @@ export interface PaneCardView { key: string; messageId: string; renderId: string
 export interface RunningMatterView { matter: string; title: string; rows: RunningRowView[] }
 
 export interface ChatState {
+  /** Drawn from the app's copy on disk before its server answered: the box takes typing, nothing is sent. */
+  offline?: boolean;
   /** A few lines shown to read (the floating report's replies): no input box, each reply with a way to it in the chat. */
   excerpt?: boolean;
   /** A worker's view drawn in the floating worker window, to read: the window has its own header. */

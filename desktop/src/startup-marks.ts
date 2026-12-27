@@ -6,7 +6,10 @@
 //
 // Main's milestones: process.entry, app.ready (whenReady), recovery.done, core.spawn, core.ready (the
 // core's first message), window.loaded (the shell's document), snapshot.first (the first chat.snapshot
-// answered to a page), window.shown (first paint: the window revealed). Between core.ready and
+// answered to a page), window.shown (first paint: the window revealed, once the shell has drawn).
+// Before the server is attached: snapshot.offline (the page was answered from disk; snapshot.first/painted then time
+// that view), snapshot.live (the first live answer). snapshot.received carries the frames and bytes that arrived since
+// snapshot.sent and the longest this process's event loop was held meanwhile (mainLoopMaxMs). Between core.ready and
 // snapshot.first: snapshot.request (the page's first chat.snapshot reached main), snapshot.sent and
 // snapshot.received (asked of the server, its answer back in main); after it: snapshot.replied (handed to
 // the page's IPC), snapshot.renderer (the page has the answer), snapshot.painted (two frames after the page

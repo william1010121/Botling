@@ -269,18 +269,36 @@ function buildNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady
  };
  owner.once('closed',dispose);contents.once('render-process-gone',gone);contents.once('destroyed',dispose);
  const ready=Promise.all([ownerReady,contents.loadURL(EDITOR_URL)]).then(()=>{if(closed||owner.isDestroyed())throw new Error('Editor owner closed before binding');host.loaded=true;return bindOwner()!;});
- const revealWhenReady=async(hidden:boolean)=>{
+ /** `painted`: the shell has drawn its first frame; with it the window shows at once, without the chat. */
+ const revealWhenReady=async(hidden:boolean,painted?:Promise<unknown>)=>{
   let timer:ReturnType<typeof setTimeout>|undefined;
   // Core boot, update recovery or the first snapshot can fail independently of the shell.
   // Never let those dependencies (or editor disposal) suppress the window indefinitely.
-  const inputReady=await Promise.race([initial,new Promise<false>(resolve=>{timer=setTimeout(()=>resolve(false),3000);})]);
+  const late=new Promise<false>(resolve=>{timer=setTimeout(()=>resolve(false),3000);});
+  const shell=painted?.then(()=>false,()=>false);
+  const inputReady=await Promise.race([initial,late,...(shell?[shell]:[])]);
   clearTimeout(timer);
   if(owner.isDestroyed()||hidden)return false;
-  const ownInput=inputReady&&!closed&&laidOut&&initialized&&!contents.isDestroyed();
+  const usable=()=>!closed&&laidOut&&initialized&&!contents.isDestroyed();
+  const ownInput=inputReady&&usable();
   if(ownInput)contents.focus();
   owner.show();
   if(ownInput)contents.focus();
+  // The box takes the keyboard when the chat arrives, unless the user has used the window or left it meanwhile.
+  else if(!inputReady&&!closed)focusWhenReady(usable);
   return true;
+ };
+ const focusWhenReady=(usable:()=>boolean)=>{
+  let touched=false;
+  const key=()=>{touched=true;};
+  const pointer=(_event:unknown,input:{type:string})=>{if(input.type==='mouseDown')touched=true;};
+  ownerContents.on('before-input-event',key);ownerContents.on('input-event',pointer);
+  void initial.then(ready=>{
+   if(ownerContents.isDestroyed())return;
+   ownerContents.removeListener('before-input-event',key);ownerContents.removeListener('input-event',pointer);
+   // Focusing a WebContents brings its window forward: only within the app's focused window.
+   if(ready&&!touched&&usable()&&!owner.isDestroyed()&&owner.isFocused()&&!pageHasKeys())contents.focus();
+  });
  };
 
  // Only main starts this navigation; any other main-frame navigation of the editor still disposes it.

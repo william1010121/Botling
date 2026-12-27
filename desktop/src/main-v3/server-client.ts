@@ -4,6 +4,7 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
+import { monitorEventLoopDelay, type IntervalHistogram } from "node:perf_hooks";
 import { sandboxFlags } from "../core/shot-command";
 import { dirname, join } from "node:path";
 import * as Effect from "effect/Effect";
@@ -29,9 +30,12 @@ export interface CoreClientOptions {
   audit: (entry: string) => void;
   /**
    * Startup milestones: "core.spawn" (the socket opened), "core.ready" (the server's welcome), "snapshot.sent" and
-   * "snapshot.received" (a `chat.snapshot` asked of the server and answered). Each call may repeat.
+   * "snapshot.received" (a `chat.snapshot` asked of the server and answered), "snapshot.offline" (a view read from disk
+   * answered instead) and "snapshot.live" (the first live answer). Each call may repeat. "snapshot.received" says what
+   * arrived between asking and answering, and how long this process's own event loop was held at most: a long transfer
+   * with a short hold was waiting on the server's side.
    */
-  milestone?: (name: "core.spawn" | "core.ready" | "snapshot.sent" | "snapshot.received") => void;
+  milestone?: (name: "core.spawn" | "core.ready" | "snapshot.offline" | "snapshot.sent" | "snapshot.received" | "snapshot.live", detail?: Record<string, number>) => void;
   /** The core found another Botling core on its data folder and exited: it is not restarted. */
   dataDirInUse?: () => void;
   /** Seals or opens a plugin secret (safeStorage); throws when it cannot. */
@@ -46,6 +50,7 @@ export interface CoreClientOptions {
    */
   app?: (op: AppOp, args: Record<string, string>) => Promise<{ ok: boolean; file?: string; error?: string; data?: unknown }>;
 }
+import { offlineSource } from "./offline-snapshot";
 import { oldServerRefusal } from "./adapter-types";
 import { RendererAdapter, type LinkPort } from "./renderer-adapter";
 import { BundleRefusedError, MAX_BUNDLE_BYTES, type BundleFetcher } from "../contract/bundle-ref";
@@ -271,7 +276,8 @@ export class ServerClient {
     const bundles = this.deps.bundles === null ? undefined : this.deps.bundles
       ? this.deps.bundles(port)
       : localBundleFetcher(this.paths.serverDir);
-    const adapter = new RendererAdapter({ link: port, emit: (envelope) => this.options.onEvent(envelope), clock: this.clock, audit: this.options.audit, ...(bundles ? { bundles } : {}), ...(this.options.milestone ? { milestone: this.options.milestone } : {}) });
+    const offline = offlineSource(this.paths.serverDir, join(dirname(this.paths.feStorage), "last-shown.json"), this.options.env.BOTLING_LANGUAGES);
+    const adapter = new RendererAdapter({ offline, link: port, emit: (envelope) => this.options.onEvent(envelope), clock: this.clock, audit: this.options.audit, ...(bundles ? { bundles } : {}), ...(this.options.milestone ? { milestone: (name) => this.milestone(name) } : {}) });
     yield* Effect.addFinalizer(() => Effect.sync(() => adapter.stop()));
     const scope = yield* Effect.scope;
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
@@ -295,12 +301,36 @@ export class ServerClient {
     if (!this.stopped) link.start();
   });
 
+  /** What arrived while the first snapshot was on its way. */
+  private transfer: { frames: number; bytes: number; delay: IntervalHistogram } | null = null;
+  private measured = false;
+
+  private milestone(name: "snapshot.offline" | "snapshot.sent" | "snapshot.received" | "snapshot.live"): void {
+    if (name === "snapshot.sent" && !this.measured) {
+      this.measured = true;
+      const delay = monitorEventLoopDelay({ resolution: 10 });
+      delay.enable();
+      this.transfer = { frames: 0, bytes: 0, delay };
+    }
+    if (name === "snapshot.received" && this.transfer) {
+      const { frames, bytes, delay } = this.transfer;
+      this.transfer = null;
+      delay.disable();
+      this.options.milestone?.(name, { frames, bytes, mainLoopMaxMs: Math.round(delay.max / 1e6) });
+      return;
+    }
+    this.options.milestone?.(name);
+  }
+
   private async openLink(): Promise<FeLink> {
     const readToken = this.deps.readToken ?? (() => this.readTokenFile());
     const baseDial = this.deps.dial ?? unixDial({ path: this.paths.socket, onError: (error) => this.onDialError(error) });
     const dial: Dial = (handlers) => baseDial({
       open: () => { this.options.milestone?.("core.spawn"); handlers.open(); },
-      frame: handlers.frame,
+      frame: (frame) => {
+        if (this.transfer) { this.transfer.frames += 1; this.transfer.bytes += frame.length; }
+        handlers.frame(frame);
+      },
       close: handlers.close,
     });
     const storage = this.deps.storage ? await this.deps.storage() : await this.defaultStorage();

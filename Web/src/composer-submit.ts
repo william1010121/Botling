@@ -27,6 +27,8 @@ export class ComposerSubmit {
   private graphicMode?: boolean;
   /** Why it cannot be turned on here now; an on mode can still be turned off. */
   private graphicBlocked?: GraphicBlocked;
+  /** The chat shown is the copy read before the server answered. */
+  private offline = false;
 
   constructor(host: Composer) {
     this.host = host;
@@ -89,6 +91,8 @@ export class ComposerSubmit {
   update(state: ChatState): void {
     this.setWords();
     this.switchDraft(state.botID);
+    this.offline = state.offline === true;
+    if (!this.offline && this.submissionStates.get(state.botID)?.text === t("composer.notConnected")) this.submissionStates.delete(state.botID);
     const unknown = composerHost?.uncertainSend?.(state.botID);
     if (unknown && !this.sending.has(state.botID)) this.submissionStates.set(state.botID, { text: new DeliveryUncertain(unknown).message, uncertain: unknown });
     this.drawSubmissionStatus();
@@ -194,6 +198,12 @@ export class ComposerSubmit {
 
   /** Sends what is typed (and any files). Returns true so Return does not also add a line. */
   submit(buttonToggle = false): boolean {
+    // Nothing leaves the box before the server is there; what is typed stays.
+    if (this.offline) {
+      if (this.draftKey) this.submissionStates.set(this.draftKey, { text: t("composer.notConnected") });
+      this.drawSubmissionStatus();
+      return true;
+    }
     // A model change still being saved (the Answer-with pickers or the ⚙ popover) settles before the next turn goes out.
     if (this.draftKey && (this.models.blocked(this.draftKey) || this.session.blocked(this.draftKey))) return false;
     let text = this.text;
@@ -399,8 +409,8 @@ export class ComposerSubmit {
   refreshSend(): void {
     const key = this.draftKey;
     const busy = !!key && (this.sending.has(key) || this.models.blocked(key) || this.session.blocked(key));
-    this.graphicButton.disabled = !this.canToggleGraphic() || !key || busy || !!this.submissionStates.get(key)?.uncertain;
-    this.sendButton.disabled = busy || (this.text.trim() === "" && !this.hasFiles && !(this.chips.get(key ?? "") ?? []).some((entry) => !entry.chip.standing));
+    this.graphicButton.disabled = this.offline || !this.canToggleGraphic() || !key || busy || !!this.submissionStates.get(key)?.uncertain;
+    this.sendButton.disabled = this.offline || busy || (this.text.trim() === "" && !this.hasFiles && !(this.chips.get(key ?? "") ?? []).some((entry) => !entry.chip.standing));
   }
 
   /** A plugin's chip in the chat open now; it stays with that chat's draft until sent or removed. */

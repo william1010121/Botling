@@ -55,13 +55,15 @@ export interface RendererAdapterOptions {
   noticeDelayMs?: number;
   audit?: (text: string) => void;
   /** Startup timing: the `chat.snapshot` asked of the server, and its answer. Called each time; the first one counts. */
-  milestone?: (name: "snapshot.sent" | "snapshot.received") => void;
+  milestone?: (name: "snapshot.offline" | "snapshot.sent" | "snapshot.received" | "snapshot.live") => void;
   /**
    * M7-09b: reads a plugin's web bundle by the content reference its row names (renderer/shell/row-loader.ts `ticketBundleFetcher`).
    * With it, `plugins.web` and `plugins.panel` answer a plugin whose row names a bundle with that bundle's code; without it (or for a
    * row with no reference, or a bundle that cannot be had) the server's own source stays.
    */
   bundles?: BundleFetcher;
+  /** The bot list and last chat from disk, answered before the server is first attached (offline-snapshot.ts). */
+  offline?: import("./offline-snapshot").OfflineSource;
 }
 
 /**

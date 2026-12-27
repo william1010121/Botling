@@ -75,3 +75,16 @@ it('an on-screen keyboard\'s letters (no key code) do not count as a physical ke
   key({ key: 'Enter', code: '', keyCode: 13 });
   expect(send).not.toHaveBeenCalled();
 });
+
+it('before the server is connected, Return and the button send nothing and the text stays', () => {
+  const send = setup();
+  composer!.update({ ...state(), offline: true });
+  key({ key: 'Enter', code: 'Enter', keyCode: 13 });
+  expect(send).not.toHaveBeenCalled();
+  expect(composer!.text).toBe('first line');
+  expect(document.querySelector<HTMLButtonElement>('.send')!.disabled).toBe(true);
+  composer!.update(state());
+  expect(composer!.text).toBe('first line');
+  key({ key: 'Enter', code: 'Enter', keyCode: 13 });
+  expect(send).toHaveBeenCalledTimes(1);
+});

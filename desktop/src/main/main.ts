@@ -222,7 +222,7 @@ const core = new CoreClient({
     if (entry.startsWith("perf adapter.snap ")) switchTiming.record("adapter.snap", JSON.parse(entry.slice("perf adapter.snap ".length)));
     else note(entry);
   },
-  milestone: (name) => startup.mark(name),
+  milestone: (name, detail) => startup.mark(name, detail),
   // Another Botling owns this data folder (its core holds core/core.lock): this app is the extra one.
   // It quits rather than run a window on nobody's data; the other one keeps the folder.
   dataDirInUse: () => {
@@ -562,11 +562,13 @@ function createWindow() {
   browserHosts.set(id, createBrowserHost(window, { note, shortcuts: () => bindingsFor(shortcutOverrides), noExternal: process.env.BOTLING_NO_EXTERNAL === "1", tools: siteToolStore(), ...(process.env.BOTLING_SITE_TOOL_SAVE_DIR ? { saveFolder: process.env.BOTLING_SITE_TOOL_SAVE_DIR } : {}) }));
   window.on("closed", () => { appContents.delete(id); browserHosts.delete(id); if (mainWindow === window) mainWindow = null; });
   window.webContents.once('did-finish-load',()=>startup.mark('window.loaded'));
+  // Fired for a hidden window too, once the shell's first frame is drawn.
+  const painted=new Promise<void>(resolve=>window.once('ready-to-show',()=>resolve()));
   const ownerReady=window.loadURL(`${APP_ORIGIN}/index.html`);
   const editor=prepareNativeEditorHost(window,root,ownerReady,preloadDir,{onDroppedFile:droppedFile,background:()=>windowBackground(appDark()),note,
     clipboardIncoming:join(core.paths.serverDir,"incoming")});
-  const opening=editor.revealWhenReady(hidden);
-  // First paint: the window revealed (with the chat's input ready, or after the reveal gate's timeout).
+  const opening=editor.revealWhenReady(hidden,painted);
+  // First paint: the window revealed (once the shell has painted; the chat fills in after).
   void opening.then(shown=>{if(shown)startup.mark('window.shown');},()=>{});
   openingWindows.set(window,opening);
   void opening.catch(error=>note(`native editor initialization failed: ${String(error)}`));
