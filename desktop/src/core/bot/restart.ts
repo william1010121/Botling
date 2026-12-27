@@ -26,7 +26,7 @@ import type { BotContext } from "./context";
 import { displayName, type Engine } from "../heads";
 import { CONTINUE_NOTE, ticketOf, workerNoteOf, type SwapEntry, type SwapQueued } from "../hot-swap";
 import { PLUGINS_RESTART, type AgentHead, type BotOptions, type Origin, type Turn } from "./types";
-import { RESEND_WAITING, RESTART_NOTE, restartPausedNotice, type RestartEntry } from "../restart-continuation";
+import { RESTART_NOTE, resendWaitingLabel, restartPausedNotice, type RestartEntry } from "../restart-continuation";
 import { newId, toSwiftDate } from "../store/records";
 import type { BotStore } from "../store/bot-store";
 import type { SubagentBook } from "../subagents";
@@ -588,10 +588,11 @@ export class BotRestart {
     const waiting = (entry.queued ?? []).filter((saved) => ["user", "app", "background"].includes(saved.origin));
     const own = (userId: string) => this.owner.records.find((record) => record.id === userId && record.role === "user")?.text ?? null;
     const offered = waiting.length > 0 && !this.owner.readOnly && !!this.botFor(entry.engine);
-    const text = restartPausedNotice(entry, reason, own, offered);
+    const language = this.options.language?.();
+    const text = restartPausedNotice(entry, reason, own, offered, language);
     if (!offered) return this.appNotice(text);
     let sent = false;
-    return this.appNotice(text, [{ label: RESEND_WAITING, recommended: true }], (index) => {
+    return this.appNotice(text, [{ label: resendWaitingLabel(language), recommended: true }], (index) => {
       if (index !== 0 || sent) return;
       sent = true;
       const bot = this.botFor(entry.engine);

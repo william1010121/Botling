@@ -48,11 +48,11 @@ interface RestartIntent { v: 1; id: string; phase: "preparing" | "ready"; entrie
 /** The reason recorded and shown when delivering an entry threw; the thrown value itself is only logged by class. */
 const DELIVERY_STOPPED = "Restart continuation stopped. Inspect the original conversation before retrying.";
 
-function logDeliveryFailure(cause: unknown): void {
+function logDeliveryFailure(cause: unknown, log: (line: string) => void): void {
   try {
     const kind = cause instanceof Error ? cause.constructor.name : "NonError";
     const errorClass = /^[A-Za-z_$][\w$]{0,63}$/.test(kind) ? kind : "Error";
-    logCore(`Restart continuation delivery failed (${errorClass}).`);
+    log(`Restart continuation delivery failed (${errorClass}).`);
   } catch { /* Diagnostics must not interrupt recovery. */ }
 }
 
@@ -82,27 +82,36 @@ function pauseReason(intent: RestartIntent, entry: RestartEntry, now: number): s
  * provider may start with the app's notes (2026-11-09: "(App: In this chat, after your last reply, …" hid the user's
  * line). `offered`: the chat offers to send them now as they were.
  */
-export function restartPausedNotice(entry: RestartEntry, reason: string, own?: (userId: string) => string | null, offered = false): string {
-  const head = `Restart continuation paused (${entry.engine}, ${entry.botId}): ${reason}`;
+export function restartPausedNotice(entry: RestartEntry, reason: string, own?: (userId: string) => string | null, offered = false, language?: string): string {
+  const zh = language === "zh-Hant";
+  const why = reason === DELIVERY_STOPPED ? "接回原本的對話時失敗" : reason.replace(/[.。]\s*$/, "");
+  const head = zh
+    ? `重啟後沒有自動接續：${why}。為了避免同一件事做兩次，我沒有自動重送任何指令。請先看一下上面最後的回覆和已產生的檔案；如果還沒做完，直接傳「繼續未完成的工作」就可以。`
+    : `Restart continuation paused: ${reason}`;
   const waiting = entry.queued ?? [];
   if (!waiting.length) return head;
   const clip = (text: string, limit: number) => text.length > limit ? `${text.slice(0, limit)}…` : text;
   const shown = waiting.slice(0, 5).map((q) => {
-    if (q.tabRequestId) return "- a research ticket submission";
+    if (q.tabRequestId) return zh ? "- 一則研究工單" : "- a research ticket submission";
     const words = q.words.replace(/\s+/g, " ").trim();
     const task = /^<app_task_result\b[^>]*\btask_id="([^"]+)"/.exec(words)?.[1];
-    if (/^<app_task_result\b/.test(words)) return `- a worker's report${task ? ` (task ${task})` : ""}`;
+    if (/^<app_task_result\b/.test(words)) return zh ? "- 一份 worker 的回報" : `- a worker's report${task ? ` (task ${task})` : ""}`;
     const yours = q.origin === "user" && q.userId ? own?.(q.userId)?.replace(/\s+/g, " ").trim() : undefined;
-    if (yours) return `- your message "${clip(yours, 300)}"`;
+    if (yours) return zh ? `- 你的訊息「${clip(yours, 300)}」` : `- your message "${clip(yours, 300)}"`;
+    if (zh) return `- ${q.origin === "user" ? "你的訊息" : "一則 App 訊息"}「${clip(words, 80)}」`;
     return `- ${q.origin === "user" ? "your message" : "an app message"} "${clip(words, 80)}"`;
   });
-  if (waiting.length > shown.length) shown.push(`- and ${waiting.length - shown.length} more`);
+  if (waiting.length > shown.length) shown.push(zh ? `- 另外還有 ${waiting.length - shown.length} 則` : `- and ${waiting.length - shown.length} more`);
+  if (zh) {
+    const ask = offered ? `按「${resendWaitingLabel(language)}」就會照原樣送出，或自行重新傳送還需要的內容` : "請重新傳送還需要的內容";
+    return `${head}\n有 ${waiting.length} 則訊息還在排隊，沒有送出；${ask}：\n${shown.join("\n")}`;
+  }
   const ask = offered ? "pick “Send them now” to send them as they were, or send again what is still needed" : "send again what is still needed";
   return `${head}\n${waiting.length === 1 ? "This message was" : `These ${waiting.length} messages were`} waiting and were not sent; ${ask}:\n${shown.join("\n")}`;
 }
 
 /** The notice's offer for the messages that waited behind a paused entry. */
-export const RESEND_WAITING = "Send them now";
+export const resendWaitingLabel = (language?: string) => language === "zh-Hant" ? "現在送出" : "Send them now";
 
 function validEntry(e: RestartEntry): boolean {
   return !!e && typeof e.botId === "string" && ["claude", "codex", "agy"].includes(e.engine)
@@ -129,7 +138,7 @@ function validEntry(e: RestartEntry): boolean {
 /** A claim is durable before provider I/O. A crash after claim requires reconciliation, never retry. */
 export class RestartJournal {
   private readonly file: string;
-  constructor(dataDir: string) { this.file = join(dataDir, RESTART_FILE); }
+  constructor(dataDir: string, private readonly log: (line: string) => void = (line) => logCore(line)) { this.file = join(dataDir, RESTART_FILE); }
 
   private read(): RestartIntent | null {
     if (!existsSync(this.file)) return null;
@@ -188,7 +197,7 @@ export class RestartJournal {
           try {
             deliver(entry);
           } catch (cause) {
-            logDeliveryFailure(cause);
+            logDeliveryFailure(cause, this.log);
             reason = entry.blocked = DELIVERY_STOPPED;
           }
           if (!reason) {

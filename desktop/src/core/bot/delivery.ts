@@ -202,7 +202,8 @@ export class BotDelivery {
         this.owner.appNotice("Tab tools changed. They load when this bot's current work ends, or restart the bot to load them now.");
       }
     }
-    const brief = waking && this.briefing;
+    // `fresh`: a new conversation whose head was started before this message (a restart's recovery) still owes its briefing.
+    const brief = (waking || fresh) && this.briefing;
     try {
       let words = this.compose(turn, brief);
       if (tabToolsWait) words = `${tabToolsPendingNote((this.options.tabTools?.() ?? []).map((tool) => tool.name).join(", ") || "none")}\n\n${words}`;

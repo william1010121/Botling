@@ -240,7 +240,7 @@ export class BotHead {
    * conversation sees it). CS-19 shortcut: a report already delivered (waiting for a
    * checkpoint decision), an unresolved one and a crash's interruption hold nothing, so a stuck record never pins a session for good.
    */
-  sessionHoldsWork(): boolean {
+  sessionHoldsWork(keepsSessionKey = false): boolean {
     if (capabilitiesOf(this.engine).workersRunIn !== "head") return false;
     if (this.restartProviderTurn) return true;
     if (this.restartWorkerRecords?.some((w) => w.wasActive || w.reportPending)) return true;
@@ -248,6 +248,8 @@ export class BotHead {
     const since = this.restartWorkersSince;
     for (const r of this.host.workers.workerViews.values()) {
       if ((r.ownerSessionId ?? "").toLowerCase() !== owner) continue;
+      // A replacement under the same app session key (a new Codex thread) still sees a Claude worker and its report.
+      if (keepsSessionKey && r.adapter === "claude-process") continue;
       if (r.status === "running" || r.status === "new" || r.report.state === "pending" || r.report.state === "dispatching") return true;
       if (since !== undefined && r.status === "interrupted" && r.interruptedBy === "restart" && (r.endedAt ?? 0) >= since) return true;
     }
@@ -362,6 +364,16 @@ export class BotHead {
     this.retiringTabHead = undefined;
   }
 
+  /** The tools changed: the next head is a new conversation, said in the chat, and its first message carries the wake briefing. */
+  private replaceForChangedTools() {
+    this.owner.appNotice("This bot's tools changed. This message will start a new conversation. The previous conversation is still in your chat history.");
+    if (capabilitiesOf(this.engine).toolTransport === "dynamicTools") {
+      // Keep the app session key so CodexThreads.save records the replaced provider thread in its lineage.
+      this.briefing = true;
+    } else this.newSession();
+    this.startedFresh = true;
+  }
+
   ensureHead(): AgentHead {
     this.requireEngineRoute(this.engine, this.owner.engine);
     if (this.retiringAcp) {
@@ -384,15 +396,7 @@ export class BotHead {
     const toolsChanged = tabToolStamp !== this.session.tabToolStamp;
     const capability = capabilitiesOf(this.engine);
     if (this.session.started && toolsChanged && !capability.toolInventoryKeepsSession && !this.restartRecovery) {
-      this.owner.appNotice("This bot's tools changed. This message will start a new conversation. The previous conversation is still in your chat history.");
-      if (capability.toolTransport === "dynamicTools") {
-        // Keep the app session key so CodexThreads.save records the replaced provider thread in its lineage.
-        this.briefing = true;
-        this.startedFresh = true;
-      } else {
-        this.newSession();
-        this.startedFresh = true;
-      }
+      this.replaceForChangedTools();
     }
     const prompts = this.prompts();
     // claude keeps the system prompt a session was created with (--resume ignores a new one): when the app's
@@ -441,10 +445,19 @@ export class BotHead {
       if (this.restartRecovery && config.resume) {
         const thread = config.threads.thread(config.sessionId);
         if (!thread || (config.workerInstructions && !config.threads.isManaged(config.sessionId, thread, { extraTools, tabToolStamp }))) {
+          // Read before restartResumed() drops the restart's records.
+          const refuse = !thread || this.sessionHoldsWork(true);
           this.host.restarts.restartResumed();
           this.host.restarts.recoveryEnded();
-          this.freshSessionAsked();
-          throw new Error("Mixed Codex conversation mapping unavailable; identity retained, no replacement or replay.");
+          if (refuse) {
+            this.freshSessionAsked();
+            throw new Error("Mixed Codex conversation mapping unavailable; identity retained, no replacement or replay.");
+          }
+          // Nothing only the old thread can reach: an ordinary tool change.
+          this.replaceForChangedTools();
+          if (tabToolStamp) this.session.tabToolStamp = tabToolStamp;
+          else delete this.session.tabToolStamp;
+          return this.ensureHead();
         }
       }
       const restartWorkers=this.restartWorkerRecords;

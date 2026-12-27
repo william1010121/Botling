@@ -421,12 +421,12 @@ export class Core {
     // Started by a core hot swap: the old core's sessions go on, and what waited there is delivered.
     this.coreSwap.adoptSwap();
     marks.lap("adopt swap");
-    try { new RestartJournal(this.options.dataDir).recover(entry => {
+    try { new RestartJournal(this.options.dataDir, line => this.log(line)).recover(entry => {
       const bot=this.bots.get(entry.botId);if(!bot)throw Error("Original bot unavailable.");bot.adoptRestart(entry);
     }, (entry,reason) => {
       const bot=this.bots.get(entry.botId);
       try { bot?.retainRestartIdentity(entry); } catch(error) { this.log(`restart identity: ${String(error)}`); }
-      if (bot) bot.restartPaused(entry, reason); else this.mainBot()?.appNotice(restartPausedNotice(entry, reason));
+      if (bot) bot.restartPaused(entry, reason); else this.mainBot()?.appNotice(restartPausedNotice(entry, reason, undefined, false, this.language()));
       this.log(`restart ${entry.botId}: ${reason}`);
     }); } catch(error){
       this.log(String(error));
