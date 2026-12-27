@@ -37,10 +37,10 @@ it('retains a single native surface while dialogs, Web/hidden layout and resizin
  const root=createRoot(overlayHost);(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
  await act(async()=>root.render(shellPortal(createElement('aside',{style:{pointerEvents:'none'}},'Unnamed hover portal'))));
  expect(shell.send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.layout,{stamp,bounds:box,occluded:true});
- await act(async()=>root.render(createElement(ShellOverlay,{hover:true},createElement('aside',null,'Tip'))));
+ await act(async()=>root.render(createElement(ShellOverlay,{hover:true,children:createElement('aside',null,'Tip')})));
  expect(shell.send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.layout,{stamp,bounds:box,occluded:true,hoverOnly:true});
  // A dialog over the tip: the cover is no longer by hover alone.
- await act(async()=>root.render([createElement(ShellOverlay,{hover:true,key:'tip'},createElement('aside',null,'Tip')),createElement(ShellOverlay,{key:'dialog'},createElement('article',null,'Dialog'))]));
+ await act(async()=>root.render([createElement(ShellOverlay,{hover:true,key:'tip',children:createElement('aside',null,'Tip')}),createElement(ShellOverlay,{key:'dialog',children:createElement('article',null,'Dialog')})]));
  expect(shell.send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.layout,{stamp,bounds:box,occluded:true});
  await act(async()=>root.render(createElement(ShellOverlay,null,createElement('article',null,'Custom expanded report'))));
  expect(shell.send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.layout,{stamp,bounds:box,occluded:true});
