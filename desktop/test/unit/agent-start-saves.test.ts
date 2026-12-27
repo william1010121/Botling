@@ -83,6 +83,9 @@ describe("AgentRegistry.startProjection", () => {
     await turn();
     expect(saves.mock.calls.length).toBe(1);
     expect(statesOnDisk(dir)).toHaveLength(10);
+    registry.startProjection(() => {}); // nothing owed after that write
+    await turn();
+    expect(saves.mock.calls.length).toBe(1);
     registry.observe(host, sub("a0", { status: "failed" }));
     expect(saves.mock.calls.length).toBe(2);
     expect(statesOnDisk(dir)).toContain("a0:failed");
