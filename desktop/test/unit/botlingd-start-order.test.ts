@@ -24,7 +24,7 @@ const EXPECTED_START: string[] = [
   // CoreEngine (startCore, before the Core): makes the folder the phone's pictures wait in and sweeps it hourly.
   "files +common-skills +remote-uploads",
   "interval 3600000",
-  "files +agents.json +component-editor.json +main +plugins",
+  "files +agents.json +claude-shell-env.sh +component-editor.json +main +plugins",
   "interval 60000",
   "interval 15000",
   "interval 20000",
