@@ -181,12 +181,13 @@ function buildNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady
   if(value.occluded===true){
    restoreKeys=false;
    if(!occluded)wasFocused=contents.isFocused();
+   // The keyboard goes to the shell as the cover starts, so an Esc before the snapshot is decoded reaches the overlay.
+   // It is asked before the view hides (hiding takes first responder from it), and only within the app's focused
+   // window: focusing a WebContents brings its window forward.
+   if((!occluded||value.revealImmediately===true)&&owner.isVisible()&&owner.isFocused()&&contents.isFocused())owner.webContents.focus();
    // Quick settings must be usable before capture/PNG decode (or the 1s capture budget).
    // The snapshot fills the background asynchronously; other overlays keep their handoff.
-   if(value.revealImmediately===true){
-    view.setVisible(false);
-    if(owner.isVisible()&&contents.isFocused())owner.webContents.focus();
-   }
+   if(value.revealImmediately===true)view.setVisible(false);
    if(!occluded){occluded=true;laidOut=false;stopSnapshots();invalidateSnapshot();}
    else if(boundsChanged)invalidateSnapshot();
   }else{
