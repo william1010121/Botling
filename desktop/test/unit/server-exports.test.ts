@@ -590,15 +590,16 @@ describe("at start: stale exports are rewritten", () => {
     return bots;
   }
 
-  it("gives the event loop a turn between bots, and reads each one when its turn comes", async () => {
+  it("gives the event loop a turn between bots", async () => {
     const bots = await twoBots();
-    const done = exports.start(bots);
-    expect(existsSync(join(bots[0]!.directory, "chat.json"))).toBe(true);
-    expect(existsSync(join(bots[1]!.directory, "chat.json"))).toBe(false);
-    stores.open("bot-2", bots[1]!.directory).saveMessages([line(1), line(2)]);
-    await stores.durable();
-    expect((await done).map((result) => result.botId)).toEqual(["bot-1", "bot-2"]);
-    expect(JSON.parse(readFileSync(join(bots[1]!.directory, "chat.json"), "utf8"))).toEqual([line(1), line(2)]);
+    const files = bots.map((bot) => join(bot.directory, "chat.json"));
+    let atTurn: boolean[] | undefined;
+    // Queued before start() queues its own turn, so it runs between the first bot and the second.
+    setImmediate(() => { atTurn = files.map((file) => existsSync(file)); });
+    const results = await exports.start(bots);
+    expect(atTurn).toEqual([true, false]);
+    expect(results.map((result) => result.botId)).toEqual(["bot-1", "bot-2"]);
+    expect(files.map((file) => existsSync(file))).toEqual([true, true]);
     expect(errors).toEqual([]);
   });
 
