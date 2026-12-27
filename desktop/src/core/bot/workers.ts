@@ -1,4 +1,5 @@
 import { RoutedWorkerTools } from "./routed-tools";
+import { startProgressCheck, type ProgressStop } from "../worker-core/progress-check";
 import { runWatch } from "../routine-watch";
 import { isTabTool } from "../app-tools/tab-tools";
 import { isHistoricalInline } from "../../../../Web/src/historical-inline";
@@ -146,6 +147,8 @@ export class BotWorkers extends BotWorkerWaits {
    */
   readonly workerCore: WorkerCoreFactory = (options, legacy) => {
     const coordinator = options.adapters[0]!.engine;
+    // The core runs what its waiting workers registered from here on.
+    this.stopHeadProgress();
     const extra = ENGINES.filter(engine => engine !== coordinator)
       .map(engine => this.foreignAdapter(engine, options.ownerSessionId, options.sink.item));
     const satellite = Satellites.adapterFor(coordinator, this.ctx);
@@ -163,10 +166,8 @@ export class BotWorkers extends BotWorkerWaits {
         create: (worker, request) => this.host.createWorkerWait(coordinator, worker, request, this.waitFolder()),
         cancel: (routine) => this.host.cancelWorkerWait(routine),
         progress: {
-          check: (command, onPid) => runWatch(command, this.waitFolder(), undefined, (pid, alive) => {
-            if (alive) this.options.ledger.record(pid); else this.options.ledger.forget(pid);
-            onPid(pid, alive);
-          }),
+          folder: () => this.waitFolder(),
+          check: (command, onPid, folder) => this.progressCheck(command, onPid, folder ?? this.waitFolder()),
           shown: (id, reading) => this.workerProgress(coordinator, id, reading),
         },
       },
@@ -200,6 +201,29 @@ export class BotWorkers extends BotWorkerWaits {
 
   /** Where a worker's app_wait and app_progress commands run. */
   private waitFolder(): string { return this.owner.options.worktree?.()?.cwd ?? this.commandFolder; }
+
+  private progressCheck(command: string, onPid: (pid: number, alive: boolean) => void, folder: string) {
+    return runWatch(command, folder, undefined, (pid, alive) => {
+      if (alive) this.options.ledger.record(pid); else this.options.ledger.forget(pid);
+      onPid(pid, alive);
+    });
+  }
+
+  private headProgress: ProgressStop[] = [];
+
+  /** A Codex or Antigravity core comes only with its head: until then, what its waiting workers registered runs here. */
+  restoreHeadProgress() {
+    for (const record of this.workerViews.values()) {
+      const saved = record.wait?.progress;
+      if (!saved || record.status === "running" || record.startedBy) continue;
+      const stop = startProgressCheck({ label: saved.label, command: saved.command },
+        (command, onPid) => this.progressCheck(command, onPid, saved.folder ?? this.waitFolder()),
+        (reading) => this.workerProgress(this.engine, record.id, reading));
+      this.headProgress.push(() => { const over = stop(); this.workerProgress(this.engine, record.id, null); return over; });
+    }
+  }
+
+  stopHeadProgress() { for (const stop of this.headProgress.splice(0)) void stop(); }
 
   /** Whether this bot's Claude subagents are app-managed workers (the default) or native Agent calls (settings.json `claudeWorkers: "native"`). */
   claudeWorkersOn(): boolean {
@@ -600,6 +624,7 @@ export class BotWorkers extends BotWorkerWaits {
       const workers = this.ensureClaudeWorkers();
       setTimeout(() => { if (!this.shuttingDown) workers.redeliver(); }, 0).unref?.();
     }
+    if (capabilitiesOf(this.engine).workersRunIn === "head") this.restoreHeadProgress();
   }
 
   /** This head's app-managed workers, whatever the engine (workers.ts): its Codex or Antigravity head, or its Claude workers. */

@@ -3,7 +3,7 @@
 // the check printed. This file holds what the ledger keeps of it and the tool's arguments.
 import { z } from "zod";
 import { anyNumber } from "../any-number";
-import type { ProgressReading, ProgressRequest, ProgressRun } from "./progress-check";
+import type { ProgressReading, ProgressRequest, ProgressRun, SavedProgress } from "./progress-check";
 
 /** What a worker's record keeps while the app waits for it. */
 export interface WorkerWait {
@@ -15,6 +15,8 @@ export interface WorkerWait {
   /** The run that asked: only that run's end holds its report back. */
   run: number;
   handover?: string;
+  /** Its app_progress registration, run again after a restart. */
+  progress?: SavedProgress;
 }
 
 /** app_wait's arguments, checked. */
@@ -33,7 +35,13 @@ export interface WorkerWaits {
   create(worker: { id: string; run: number }, request: WaitRequest): string;
   cancel(routine: string): void;
   /** app_progress: the same runner and folder as a wait's check, and where its readings go (null: there are none). */
-  progress?: { check: ProgressRun; shown(worker: string, reading: ProgressReading | null): void };
+  progress?: {
+    /** Where a check registered now runs. */
+    folder?(): string;
+    /** `folder`: a restored registration's own. */
+    check(command: string, onPid: Parameters<ProgressRun>[1], folder?: string): ReturnType<ProgressRun>;
+    shown(worker: string, reading: ProgressReading | null): void;
+  };
 }
 
 /** The worker tools whose command the app runs: asked about, never "always", and given only to a worker that can wait. */
@@ -83,6 +91,8 @@ export function parseWaitArgs(args: Record<string, unknown>, now: number): WaitR
 const SavedWait = z.object({
   routine: z.string().min(1), label: z.string(), until: z.number(),
   run: anyNumber.catch(0), handover: z.string().min(1).optional().catch(undefined),
+  progress: z.object({ label: z.string().min(1).max(80), command: z.string().min(1).max(1_000), folder: z.string().min(1).optional() })
+    .optional().catch(undefined),
 });
 
 /** A saved `wait`, or undefined when it is not one. */
@@ -90,6 +100,6 @@ export function readWorkerWait(value: unknown): WorkerWait | undefined {
   const w = SavedWait.safeParse(value).data;
   return w
     ? { routine: w.routine, label: w.label.slice(0, 200), until: w.until, run: w.run,
-      ...(w.handover ? { handover: w.handover.slice(0, 1_000) } : {}) }
+      ...(w.handover ? { handover: w.handover.slice(0, 1_000) } : {}), ...(w.progress ? { progress: w.progress } : {}) }
     : undefined;
 }

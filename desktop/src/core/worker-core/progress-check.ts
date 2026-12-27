@@ -1,5 +1,6 @@
 // app_progress: a worker registers a read-only command that prints how far its job is, and the app runs it (no model call)
-// for the waiting pane while that run lasts, and on while the app waits for its job (app_wait). Kept in memory only.
+// for the waiting pane while that run lasts, and on while the app waits for its job (app_wait). Kept in memory; the wait
+// keeps a copy of the registration, so it runs again after a restart.
 import { killTree } from "../process/kill-tree";
 import { rowProgress } from "../live-sources/progress";
 import type { WatchResult } from "../routine-watch";
@@ -13,6 +14,9 @@ export const PROGRESS_FIRST_MS = 15_000;
 const FAILURES_SAID = 3;
 
 export interface ProgressRequest { label: string; command: string }
+
+/** A registration as the worker's wait keeps it: `folder` is where it ran when it was registered. */
+export interface SavedProgress extends ProgressRequest { folder?: string }
 
 /** What the pane is told: nothing but the label until a check has ended; `failed`: the last few could not run. */
 export interface ProgressReading extends ProgressRequest {

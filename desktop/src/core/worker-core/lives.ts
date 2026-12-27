@@ -2,6 +2,7 @@
 // slots. It owns `lives` (the run under way on each worker), `queued` (reports the port holds) and `activeReports`; the
 // core keeps the records, the options, `closed`, the task gates and the app tools,
 // and lends them through `LivesHost`.
+import type { ProgressStop, SavedProgress } from "./progress-check";
 import { sweepWorker } from "../process/leftovers";
 import { WAIT_WAKE_LEAD } from "../prompt-arch/notes";
 import * as Effect from "effect/Effect";
@@ -103,8 +104,8 @@ export class WorkerLives {
   /** The synchronous port can call back into the core before returning its disposition. */
   private readonly delivering = new Set<WorkerLedgerRecord["report"]>();
   private reportRetryTimer: NodeJS.Timeout | null = null;
-  /** app_progress: stops each worker's progress command. By worker, as it outlives a run that leaves a wait. */
-  readonly progress = new Map<string, () => Promise<void>>();
+  /** app_progress: each worker's progress command. By worker, as it outlives a run that leaves a wait. */
+  readonly progress = new Map<string, { saved: SavedProgress; stop: ProgressStop }>();
 
   constructor(private host: LivesHost) {}
 
@@ -486,7 +487,7 @@ export class WorkerLives {
    * save of the records, so every way a run or a wait can end comes through here.
    */
   settleProgress(all = false) {
-    for (const [id, stop] of this.progress) {
+    for (const [id, { stop }] of this.progress) {
       const r = this.records.get(id);
       if (!all && r && (r.status === "running" || r.wait)) continue;
       this.progress.delete(id);

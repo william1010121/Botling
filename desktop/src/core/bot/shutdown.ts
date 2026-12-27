@@ -31,6 +31,7 @@ export async function shutdownBot(bot: Bot, { tidy = true }: { tidy?: boolean } 
     const ended = await Promise.race([last.exited.then(() => true), sleep(1_000).then(() => false)]);
     if (!ended) await last.terminate(1_000);
   }
+  bot.workers.stopHeadProgress();
   // Its Claude workers end with the app: one at work is interrupted, to be resumed later (claude-workers.ts).
   await bot.claudeWorkerHost?.close().catch((error) => bot.log(`claude workers: close failed: ${(error as Error).message}`));
   const partnerError = await partner;

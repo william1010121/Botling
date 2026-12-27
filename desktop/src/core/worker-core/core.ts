@@ -29,8 +29,8 @@ import { noReport, whenDone as then, WorkerLives, type Live } from "./lives";
 import { WorkerOperations, type Maybe } from "./operations";
 import { parseWorkerNote, stillRunningMessage, wireStatus, workerNoteText, type ReportRef, type WorkerNote, type WorkerReport, REPORT_LIMIT } from "./report";
 import { reportOwed, workerState, type WorkerStatus } from "./status";
-import { startProgressCheck } from "./progress-check";
-import { parseProgressArgs, parseWaitArgs, PROGRESS_CLEARED, PROGRESS_REGISTERED, WAIT_REGISTERED } from "./wait";
+import { startProgressCheck, type SavedProgress } from "./progress-check";
+import { parseProgressArgs, parseWaitArgs, PROGRESS_CLEARED, PROGRESS_REGISTERED, WAIT_REGISTERED, type WorkerWaits } from "./wait";
 import type { Watched } from "../agent/late-background";
 import { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
 import { ranModel, refuseColdCache, type RanModelSources } from "./cache-window";
@@ -93,6 +93,23 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
       this.records.set(record.id, record);
     }
     if (changed) this.save();
+    this.restoreProgress();
+  }
+
+  /** A worker still waiting gets back the progress command it registered before the app went away. */
+  private restoreProgress() {
+    const tool = this.options.waits?.progress;
+    if (!tool) return;
+    for (const r of this.records.values()) {
+      const saved = r.wait?.progress;
+      if (saved && r.status !== "running" && !r.startedBy) this.startProgress(r.id, tool, saved, saved.folder);
+    }
+  }
+
+  private startProgress(id: string, tool: NonNullable<WorkerWaits["progress"]>, saved: SavedProgress, folder?: string, after?: Promise<void>) {
+    const stop = startProgressCheck({ label: saved.label, command: saved.command }, (command, onPid) => tool.check(command, onPid, folder),
+      (reading) => tool.shown(id, reading), after);
+    this.runs.progress.set(id, { saved, stop: () => { const over = stop(); tool.shown(id, null); return over; } });
   }
 
   protected now() { return this.options.now?.() ?? Effect.runSync(Clock.currentTimeMillis); }
@@ -327,7 +344,9 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
     if (this.closed || this.records.get(id) !== r || r.run !== run || r.status !== "running" || live.done) throw new Error("This worker's run is not under way. Nothing is waiting.");
     const routine = waits.create({ id, run }, request);
     if (r.wait) waits.cancel(r.wait.routine);
-    r.wait = { routine, label: request.label, until: request.until, run, ...(request.handover ? { handover: request.handover } : {}) };
+    const progress = this.runs.progress.get(id)?.saved;
+    r.wait = { routine, label: request.label, until: request.until, run, ...(request.handover ? { handover: request.handover } : {}),
+      ...(progress ? { progress } : {}) };
     this.save();
     return { waiting: true, label: request.label, until: new Date(request.until).toISOString(), message: WAIT_REGISTERED };
   }
@@ -347,14 +366,18 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
     if (request && options.ask && !(await this.askCard(r, live, "Progress check", `${request.label}\n${request.command}`, { command: request.command })))
       throw new Error("The user did not approve the progress command. Nothing changed.");
     if (this.closed || this.records.get(id) !== r || r.run !== run || r.status !== "running" || live.done) throw new Error("This worker's run is not under way. Nothing changed.");
-    const replaced = this.runs.progress.get(id)?.();
+    const replaced = this.runs.progress.get(id)?.stop();
     if (!request) {
       this.runs.progress.delete(id);
       tool.shown(id, null);
+      if (r.wait?.progress) { delete r.wait.progress; this.save(); }
       return { message: PROGRESS_CLEARED };
     }
-    const stop = startProgressCheck(request, tool.check, (reading) => tool.shown(id, reading), replaced);
-    this.runs.progress.set(id, () => { const over = stop(); tool.shown(id, null); return over; });
+    const folder = tool.folder?.();
+    const saved: SavedProgress = { ...request, ...(folder ? { folder } : {}) };
+    this.startProgress(id, tool, saved, undefined, replaced);
+    // A wait an earlier run left, or one asked for before this, keeps the newest registration.
+    if (r.wait) { r.wait.progress = saved; this.save(); }
     return { message: PROGRESS_REGISTERED };
   }
 
