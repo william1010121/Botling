@@ -246,6 +246,11 @@ export class AgentRegistry {
   private listeners: ((record: AgentRecord, previous: AgentRecord | null) => void)[] = [];
   /** It had no agents.json when it was loaded (the first start with the registry). */
   readonly fresh: boolean;
+  /** Start projections waiting to run together (`startProjection`). */
+  private projections: (() => void)[] = [];
+  /** They are running: what `observe` would write at once is owed, and written once when they are done. */
+  private projecting = false;
+  private owed = false;
 
   constructor(private readonly store: AgentStore | null, private readonly clock: () => number = Date.now) {
     const file = store?.load() ?? null;
@@ -271,7 +276,31 @@ export class AgentRegistry {
   get pendingMoves(): readonly MoveIntent[] { return this.moves; }
 
   /**
-   * Upserts from the host book; returns the record. A state change is saved at once, progress within 250 ms. `worker`:
+   * A worker core's first projection of its workers. Those queued in one turn (every bot's, at start) run together and
+   * what `observe` finds in them is written once, at the end: the file is written whole and synced, on the server's only
+   * thread. Dying before that write loses nothing: what `observe` takes comes from the host books and worker ledgers,
+   * already on disk, and the next start reads them again. Everything else (a move, a report) is still written at once.
+   */
+  startProjection(task: () => void): void {
+    this.projections.push(task);
+    if (this.projections.length > 1) return;
+    queueMicrotask(() => {
+      this.projecting = true;
+      try {
+        for (const run of this.projections.splice(0)) { try { run(); } catch { /* the caller logs; the others still run */ } }
+      } finally {
+        this.projecting = false;
+        if (this.owed) {
+          // A failed write stays owed: the next save writes the whole registry.
+          try { this.save(true); } catch (error) { this.store?.log(`agents.json save failed: ${(error as Error).message}`); }
+        }
+      }
+    });
+  }
+
+  /**
+   * Upserts from the host book; returns the record. A state change is saved at once (during `startProjection`, when
+   * that is done), progress within 250 ms. `worker`:
    * an app-managed worker's ledger record, whose state it takes (reportPending, unresolved as failed, …).
    */
   observe(host: HostFacts, rec: SubagentRecord, worker?: LedgerView): AgentRecord {
@@ -281,7 +310,9 @@ export class AgentRegistry {
     if (!previous) {
       const made = this.make(host, rec, now, worker);
       this.put(made);
-      this.save(true);
+      this.trim(true);
+      // A finished one past the retention goes again at once (every start, for each worker left out): nothing to write.
+      if (this.records.has(made.id)) this.saveObserved(true);
       this.changed(made, null);
       return made;
     }
@@ -310,7 +341,7 @@ export class AgentRegistry {
     if (JSON.stringify(before) === JSON.stringify(previous)) return previous;
     previous.updatedAt = now;
     previous.rev++;
-    this.save(stateChanged || reopened);
+    this.saveObserved(stateChanged || reopened);
     this.changed(previous, before);
     return previous;
   }
@@ -648,13 +679,24 @@ export class AgentRegistry {
     for (const listener of this.listeners) { try { listener(record, previous); } catch { /* a listener never stops the registry */ } }
   }
 
+  /** `observe`'s save: one that would be written at once waits for the end of a start projection. */
+  private saveObserved(sync: boolean): void {
+    if (!sync || !this.projecting) return this.save(sync);
+    this.trim(true);
+    this.owed = true;
+  }
+
+  /** A state change (`sync`) may have finished an agent: the finished ones are counted then; progress only when far over. */
+  private trim(sync: boolean): void {
+    if (this.records.size > (sync ? FINISHED_KEEP : AGENTS_CAP)) this.prune(this.clock());
+  }
+
   /** Writes now (`sync`) or within 250 ms. */
   save(sync: boolean): void {
-    // A state change (`sync`) may have finished an agent: the finished ones are counted then; progress only when far over.
-    if (this.records.size > (sync ? FINISHED_KEEP : AGENTS_CAP)) this.prune(this.clock());
+    this.trim(sync);
     if (!this.store) return;
     const file = (): AgentsFile => ({ format: AGENTS_FORMAT, agents: this.all, moves: this.moves });
-    if (sync) this.store.save(file());
+    if (sync) { this.store.save(file()); this.owed = false; }
     else this.store.saveSoon(file);
   }
 
@@ -667,6 +709,8 @@ export interface AgentPort {
   observed(host: HostFacts, rec: SubagentRecord, worker?: LedgerView): void;
   ended(host: HostFacts, rec: SubagentRecord, worker?: LedgerView): void;
   retained(engine: AgentEngine): ReadonlySet<string>;
+  /** A worker core's first projection, run with the others' so that agents.json is written once (`AgentRegistry.startProjection`). */
+  startProjection?(task: () => void): void;
   movedOut(engine: AgentEngine): ReadonlyMap<string, { agentId: string; owner: BotRef; ownerName: string; muted: boolean }>;
   movedInRows(): import("../contract").SubagentRowView[];
   settle(ownerBotId: string, nativeId: string, settled: boolean): { changed: boolean } | null;
