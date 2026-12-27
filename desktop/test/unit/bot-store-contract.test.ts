@@ -250,6 +250,25 @@ describe("DbBotStore", () => {
     await hosts.close();
   });
 
+  it("a setting saved with the value it has commits nothing; a changed one is written", async () => {
+    const db = await server(), { backend, runs } = counting(db), hosts = new DbBotStores(backend);
+    const store = hosts.open("bot", folder());
+    // A bot with no row reads as "{}": its first save still makes the row.
+    store.saveSetting("unread", undefined);
+    await store.durable();
+    expect(runs).toEqual(["INSERT"]);
+    store.saveSetting("heads", { engines: ["claude"] });
+    await store.durable();
+    runs.length = 0;
+    store.saveSetting("heads", { engines: ["claude"] });
+    await store.durable();
+    expect(runs).toEqual([]);
+    store.saveSetting("heads", { engines: ["claude", "codex"] });
+    await store.durable();
+    expect(runs).toEqual(["INSERT"]);
+    await hosts.close();
+  });
+
   it("an unchanged subagent entry is not rewritten; changedIds limits what is re-encoded", async () => {
     const db = await server(), { backend, runs } = counting(db), hosts = new DbBotStores(backend);
     const store = hosts.open("bot", folder());

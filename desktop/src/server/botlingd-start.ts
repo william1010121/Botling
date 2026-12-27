@@ -386,7 +386,7 @@ export const startContent = Effect.fn("Botlingd.startContent")(function* (s: Con
   yield* lifetime.acquire("pluginPoll", Effect.sync(() =>
     setInterval(() => { void later.syncPlugins.get()(); }, PLUGIN_POLL_MS).unref()
   ), "plugin poll", (timer) => clearInterval(timer));
-  exports.start([...opened.entries()].map(([botId, directory]) => ({ botId, directory })));
+  yield* fromPromise(() => exports.start([...opened.entries()].map(([botId, directory]) => ({ botId, directory }))));
   marks.lap("2.x exports compared and rewritten");
 });
 
