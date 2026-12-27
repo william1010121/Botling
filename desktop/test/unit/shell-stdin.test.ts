@@ -4,7 +4,7 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 vi.mock('../../src/core/agent/agy-capabilities',()=>({agyWorkerRuntimeEnabled:()=>false}));
 import {spawn} from 'node:child_process';
-import {chmodSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {chmodSync,existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {AgyMcpBridge} from '../../src/core/agent/agy-mcp';
@@ -24,9 +24,12 @@ function folder(){
  return dir;
 }
 
-/** As Claude Code runs a Bash command: the CLAUDE_ENV_FILE script, then the command, in one shell whose stdin stays open. */
-function asClaudeBash(command:string,cwd:string,env:Record<string,string>):Promise<{ended:boolean;output:string}>{
- const child=spawn('/bin/sh',['-c','if [ -n "$CLAUDE_ENV_FILE" ]; then . "$CLAUDE_ENV_FILE"; fi\neval "$1"','sh',command],{cwd,env,detached:true});
+/**
+ * As Claude Code runs a Bash command: the shell snapshot (`snapshot`: the user's aliases), the CLAUDE_ENV_FILE script,
+ * then the command, in one shell whose stdin stays open.
+ */
+function asClaudeBash(command:string,cwd:string,env:Record<string,string>,shell='/bin/sh',snapshot=''):Promise<{ended:boolean;output:string}>{
+ const child=spawn(shell,['-c',`${snapshot}\nif [ -n "$CLAUDE_ENV_FILE" ]; then . "$CLAUDE_ENV_FILE"; fi\neval "$1"`,'sh',command],{cwd,env,detached:true});
  let output='';child.stdout.on('data',chunk=>{output+=chunk;});
  return new Promise(done=>{
   const limit=setTimeout(()=>{process.kill(-child.pid!,'SIGKILL');done({ended:false,output});},5_000);
@@ -40,6 +43,21 @@ describe('stdin of the commands an engine runs',()=>{
   const env=claudeEnvironment({CLAUDE_ENV_FILE:undefined});
   const command="cat <<'EOF'\nfrom-heredoc\nEOF\necho from-pipe | cat\ncat < input.txt\n./fake-reader";
   expect(await asClaudeBash(command,dir,env)).toEqual({ended:true,output:'from-heredoc\nfrom-pipe\nfrom-file\nreader-done\n'});
+ });
+
+ // Covers the script's effect on aliases set before it, in `sh -c`, `bash -c` with expand_aliases and `zsh -c` (those
+ // present on the host). The CLI's real snapshot and command line are not run here.
+ it('claude: a user alias for ls or ll is dropped, so a bare ls lists the folder',async()=>{
+  const dir=folder();closeShellStdin(dir);
+  const env=claudeEnvironment({CLAUDE_ENV_FILE:undefined});
+  const aliases='alias ls=./fake-reader\nalias ll=./fake-reader';
+  for(const shell of ['/bin/sh','/bin/bash','/bin/zsh'].filter(path=>existsSync(path))){
+   const snapshot=shell.endsWith('bash')?`shopt -s expand_aliases\n${aliases}`:aliases;
+   const listed=await asClaudeBash('ls',dir,env,shell,snapshot);
+   expect(listed,shell).toEqual({ended:true,output:'claude-shell-env.sh\nfake-reader\ninput.txt\nprivate-profile\n'});
+   const long=await asClaudeBash('ll',dir,env,shell,snapshot);
+   expect(long.output,shell).toMatch(/^-.* input\.txt$/m);
+  }
  });
 
  it('claude: a CLAUDE_ENV_FILE that is already set is kept',()=>{

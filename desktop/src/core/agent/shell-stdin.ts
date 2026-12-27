@@ -3,6 +3,10 @@
 // to the background for good. The CLI runs the CLAUDE_ENV_FILE script in each command's shell before the command, so
 // one `exec` there ends stdin for all of it; the command's own heredocs, pipes and redirects still replace it. The
 // command the user sees and the permission rules match is unchanged.
+//
+// The same script drops a user's `ls` and `ll` aliases: with no path, eza reads names from a stdin that is not a
+// terminal, so on an ended one a bare `ls` prints nothing and a bot takes the folder for empty. `ll` becomes `ls -l`
+// rather than "command not found". It runs after the shell snapshot, and only in Claude Code's command shells.
 import { join } from "node:path";
 import { writeFileAtomic } from "../durable/atomic";
 
@@ -11,7 +15,7 @@ let file: string | null = null;
 /** Writes the script in the app's data folder; every claude this process starts from then on runs it. */
 export function closeShellStdin(dataDir: string): void {
   const path = join(dataDir, "claude-shell-env.sh");
-  writeFileAtomic(path, "exec </dev/null\n");
+  writeFileAtomic(path, "exec </dev/null\nunalias ls 2>/dev/null || true\nalias ll='ls -l'\n");
   file = path;
 }
 
