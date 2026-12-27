@@ -1,8 +1,9 @@
-// Claude Code gives a Bash command /dev/null as stdin, except when the command holds a heredoc: then fd 0 is an open
-// socket (2.1.358), and whatever later reads it (eza under a user's `ls` alias) hangs until the call times out and goes
-// to the background for good. The CLI runs the CLAUDE_ENV_FILE script in each command's shell before the command, so
-// one `exec` there ends stdin for all of it; the command's own heredocs, pipes and redirects still replace it. The
-// command the user sees and the permission rules match is unchanged.
+// Claude Code gives a Bash command /dev/null as stdin, except when the command holds a heredoc or an input redirect of
+// its own (`cat </dev/null; ls`): then the rest of it has an open socket on fd 0 (2.1.358), and whatever later reads it
+// (eza under a user's `ls` alias) hangs until the call times out and goes to the background for good. The CLI runs the
+// CLAUDE_ENV_FILE script in each command's shell before the command, so one `exec` there ends stdin for all of it; the
+// command's own heredocs, pipes and redirects still replace it. The command the user sees and the permission rules match
+// is unchanged.
 //
 // The same script drops a user's `ls` and `ll` aliases: with no path, eza reads names from a stdin that is not a
 // terminal, so on an ended one a bare `ls` prints nothing and a bot takes the folder for empty. `ll` becomes `ls -l`
