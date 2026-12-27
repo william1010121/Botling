@@ -69,6 +69,23 @@ it('a native child with no checkpoint does not block the main bot entry',()=>{
  const [entry]=Bot.prototype.restartEntries.call(foreign<Bot>(owner));
  expect(entry.blocked).toBeUndefined();expect(entry.continue).toBe(true);
 });
+it('an Antigravity head is told, in a turn of its own, of the Claude workers with no result coming',()=>{
+ const cut=(id:string,more:object={})=>({id,adapter:'claude-process',status:'interrupted',interruptedBy:'restart',engineData:{},report:{state:'none'},...more});
+ const words:string[]=[],order:string[]=[];
+ const bot={queue:[] as unknown[],commandFolder:'/work',engine:'agy',profile:{},newTurn:(_origin:string,text:string)=>{words.push(text);return {};},
+   next:vi.fn(),ensureHead:vi.fn(()=>{order.push(`head with ${bot.queue.length} queued`);}),
+   restartedWorkers:()=>[cut('cut-task'),cut('held-task',{report:{state:'pending'}}),cut('waiting-task',{wait:{}})]};
+ const entry={botId:'chat',engine:'agy' as const,sessionId:'parent',continue:false,queued:[],restartedAt:1};
+ Bot.prototype.adoptRestart.call(foreign<Bot>({retainRestartIdentity:()=>bot}),entry);
+ expect(words).toHaveLength(1);
+ expect(words[0]).toContain('cut-task');expect(words[0]).toContain('app_send_message');
+ expect(words[0]).not.toContain('held-task');expect(words[0]).not.toContain('waiting-task');
+ expect(order).toEqual(['head with 0 queued']);expect(bot.next).toHaveBeenCalledOnce();
+ // A refused recovery sends nothing.
+ bot.queue.length=0;bot.next.mockClear();bot.ensureHead.mockImplementation(()=>{throw Error('refused');});
+ expect(()=>Bot.prototype.adoptRestart.call(foreign<Bot>({retainRestartIdentity:()=>bot}),entry)).toThrow('refused');
+ expect(bot.queue).toEqual([]);expect(bot.next).not.toHaveBeenCalled();
+});
 it('running Claude app workers (own processes) do not block the coordinator; their task ids go into its continuation note',()=>{
  const children=[{id:'worker-task',type:'claude-worker',status:'running',prompt:'Look up the API',description:'Research',steps:[]}];
  const turn={id:'turn',messageId:'message',userId:null,origin:'app',open:true,reply:{text:'Handed off.'},steps:[{id:'t1',kind:'tool',done:true,failed:false}]};

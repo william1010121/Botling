@@ -240,26 +240,63 @@ it.each(["interrupted worker", "held report"])("continues in a new thread when t
   expect(await finished(b, next.turnId)).toMatchObject({ status: "done", text: "Message after the restart" });
   const sent = f.calls().filter(call => call.thread === fresh && call.text.includes("Message after the restart"));
   expect(sent).toHaveLength(1);
-  expect(sent[0]!.text).toContain("Saved context from before the restart");
-  expect(sent[0]!.text).toContain("Earlier chat context");
+  if (kind === "held report") {
+    expect(sent[0]!.text).toContain("Saved context from before the restart");
+    expect(sent[0]!.text).toContain("Earlier chat context");
+  }
   expect(starts()).toHaveLength(2);
   expect(JSON.stringify(await b.chat())).not.toMatch(PAUSED);
   expect(f.calls().filter(call => call.kind === "resume")).toEqual([]);
   // The message's own briefing quotes the recent chat, where the head's reply to the report now stands.
   if (kind === "held report") expect(held().filter(call => !call.text.includes("Message after the restart"))).toHaveLength(1);
   // An interrupted Claude worker of a Codex head is not announced (bot/restart.ts `claudeWorkers`): a gap apart from this.
-  else expect(f.calls().filter(call => call.thread === fresh && call.text.includes(worker.id))).toEqual([]);
+  // Told once, in the new thread's first turn, which carries the wake briefing.
+  else {
+    const told = f.calls().filter(call => call.text.includes(worker.id) && call.text.includes("interrupted by the restart"));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ thread: fresh, kind: "turn" });
+    expect(told[0]!.text).toContain("Saved context from before the restart");
+    expect(f.calls().find(call => call.thread === fresh && call.kind === "turn")).toEqual(told[0]);
+  }
+  if (kind === "held report") expect(f.calls().filter(call => call.text.includes("App worker task IDs interrupted by the restart"))).toEqual([]);
 });
 
-it.each(["Codex worker at work", "Codex worker owing a report", "own turn cut off"])("still refuses a changed tool list while the old thread holds work (%s)", async (kind) => {
+it.each(["idle", "own turn cut off"])("tells a Codex head once of its Claude worker the restart cut off, tool list unchanged (%s)", async (kind) => {
+  const f = fixture();
+  const { a, worker } = await withClaudeWorker(f);
+  if (kind === "idle") await prepare(a);
+  else { await startRestart(a); await a.kill(); }
+  const original = f.calls().find(call => call.kind === "coordinator-start")!.thread;
+
+  const b = f.boot();
+  const told = () => f.calls().filter(call => call.text.includes(worker.id) && call.text.includes("interrupted by the restart"));
+  await until(() => told().length, { what: "the head hears of the interrupted Claude worker" });
+  await until(() => b.of("turn.finished")[0], { what: "the head goes on" });
+  // A later message has its own turn: whatever the restart queued has been sent by then.
+  const next = await send(b, "/say Message after the restart");
+  expect(await finished(b, next.turnId)).toMatchObject({ status: "done", text: "Message after the restart" });
+  expect(told()).toHaveLength(1);
+  expect(told()[0]).toMatchObject({ thread: original, kind: "turn" });
+  expect(told()[0]!.text).toContain("app_send_message");
+  expect(f.calls().filter(call => call.text.includes("explicitly approved restarting"))).toHaveLength(kind === "idle" ? 0 : 1);
+  expect(f.calls().filter(call => call.kind === "coordinator-start")).toHaveLength(1);
+  expect(JSON.stringify(await b.chat())).not.toMatch(PAUSED);
+});
+
+it.each(["Codex worker at work", "Codex worker mid-tool", "Codex worker owing a report", "own turn cut off"])("still refuses a changed tool list while the old thread holds work (%s)", async (kind) => {
   const f = fixture();
   const { a, worker } = await withClaudeWorker(f);
   let codex: { id: string } | undefined;
   if (kind !== "own turn cut off") {
-    const handoff = await send(a, `/worker ${kind === "Codex worker at work" ? "/slowworker" : "finished evidence"}`);
+    const task = kind === "Codex worker at work" ? "/slowworker" : kind === "Codex worker mid-tool" ? "/holdtool" : "finished evidence";
+    const handoff = await send(a, `/worker ${task}`);
     await finished(a, handoff.turnId);
     codex = await until(() => ledgerRecords(f.dir).find(r => r.engine === "codex" && r.conversationId
-      && (kind === "Codex worker at work" ? r.status === "running" : r.report.state === "acknowledged")), { what: "Codex worker" });
+      && (kind === "Codex worker owing a report" ? r.report.state === "acknowledged" : r.status === "running")), { what: "Codex worker" });
+    if (kind === "Codex worker mid-tool") await until(() => {
+      const path = join(f.dir, "provider", `${(codex as any).conversationId}.json`);
+      return existsSync(path) && readFileSync(path, "utf8").includes('"type":"commandExecution"');
+    }, { what: "unfinished worker tool" });
     await prepare(a);
   } else {
     await startRestart(a);

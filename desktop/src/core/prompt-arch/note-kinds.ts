@@ -97,6 +97,7 @@ export const NOTE_KINDS_BUT_LEADS = {
   nativeChildRecovery: "restart",
   nativeChildrenLost: "restart",
   restartInterruptedWorkers: "restart",
+  restartInterruptedAppWorkers: "restart",
   restartedNote: "restart",
   tabToolsPendingNote: "restart",
   NOTE_RESUME: "resume",
