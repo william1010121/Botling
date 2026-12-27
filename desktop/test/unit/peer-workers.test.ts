@@ -7,7 +7,7 @@
 //   of satellite.json) while the start awaits its transaction → refused, nothing started, the key forgotten (CS-02);
 // - engine / model / effort against the satellite's own catalog;
 // - text fields that are names reach the worker's prompt as one clean line (L-004);
-// - a satellite worker's tools are `app_notify_owner` only (no `app_browser_*`, no `host`, no Note tools), and its
+// - a satellite worker's tools are `app_notify_owner` only (no `host`, no Note tools), and its
 //   rendered prompt names no app tool it lacks (CS-18).
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -305,19 +305,19 @@ describe("R10: engine and model against the satellite's own catalog", () => {
 });
 
 describe("R10: what a satellite worker is given", () => {
-  it("its tools: app_notify_owner only (no app_browser_*, no host, no Note tools); its prompt names no app tool it lacks (CS-18)", async () => {
+  it("its tools: app_notify_owner only (no host, no Note tools); its prompt names no app tool it lacks (CS-18)", async () => {
     const world = await setUp();
     await start(world);
     const config = world.heads[0]!.config;
     const names = (config.appMcp?.tools ?? []).map((tool) => tool.name);
     expect(names).toEqual(["app_notify_owner"]);
     expect(SATELLITE_WORKER_TOOLS.map((tool) => tool.name)).toEqual(["app_notify_owner"]);
-    expect(JSON.stringify(config.appMcp)).not.toMatch(/app_browser_|"host"|app_note_|app_handoff/);
+    expect(JSON.stringify(config.appMcp)).not.toMatch(/"host"|app_note_|app_handoff/);
     const prompt = config.systemPrompt ?? "";
     expect(prompt.length).toBeGreaterThan(0);
     const named = new Set(prompt.match(/\bapp_[a-z_]+\b/g) ?? []);
     for (const tool of named) expect(names, `the prompt names ${tool}`).toContain(tool);
-    expect(prompt).not.toMatch(/app_browser|\bhost\b.*parameter/);
+    expect(prompt).not.toMatch(/\bhost\b.*parameter/);
   });
 
   it("the bot's worker permission setting from start reaches the worker", async () => {

@@ -17,7 +17,7 @@ import type { HostCommand, HostTiming } from "../plugins/host-client";
 import type { Sealer } from "../plugins/secrets";
 
 /** What the core asks of main (self-update.ts, plugins/app-seam.ts). */
-export type AppOp = "screenshot" | "quit" | "installRelease" | "browser";
+export type AppOp = "screenshot" | "quit" | "installRelease";
 export interface AppAnswer { ok: boolean; file?: string; error?: string; plan?: unknown; data?: unknown }
 
 export interface CoreOptions {

@@ -50,14 +50,13 @@ describe("the drop rule", () => {
     expect(parseBrowserUp({ type: "openFiles", botId: "b 1", paths: ["/a/x.pdf"] })).toBeNull();
   });
   it("a drop onto a web page the page did not take (its file: navigation): a PDF opens in a new tab", () => {
-    expect(fileNavigation(pathToFileURL(pdf).href, "https://example.com/upload", false)).toBe("open");
-    expect(fileNavigation(pathToFileURL(pdf).href, "", false)).toBe("open");
+    expect(fileNavigation(pathToFileURL(pdf).href, "https://example.com/upload")).toBe("open");
+    expect(fileNavigation(pathToFileURL(pdf).href, "")).toBe("open");
   });
-  it("refuses anything else local: a non-PDF, a PDF's own link to a file, during a bot's extraction", () => {
-    expect(fileNavigation("file:///etc/passwd", "https://example.com/", false)).toBe("refuse");
-    expect(fileNavigation("file:///tmp/a.png", "https://example.com/", false)).toBe("refuse");
-    expect(fileNavigation(pathToFileURL(pdf).href, "file:///Users/me/other.pdf", false)).toBe("refuse");
-    expect(fileNavigation(pathToFileURL(pdf).href, "https://example.com/", true)).toBe("refuse");
+  it("refuses anything else local: a non-PDF, a PDF's own link to a file", () => {
+    expect(fileNavigation("file:///etc/passwd", "https://example.com/")).toBe("refuse");
+    expect(fileNavigation("file:///tmp/a.png", "https://example.com/")).toBe("refuse");
+    expect(fileNavigation(pathToFileURL(pdf).href, "file:///Users/me/other.pdf")).toBe("refuse");
   });
 });
 

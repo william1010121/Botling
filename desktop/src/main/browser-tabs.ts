@@ -2,8 +2,7 @@
 // WebContentsView in the app, browser-host.ts; a stand-in in tests). Only the active tab of the bot the app page
 // shows is on screen, where the app page says (`layout`); every other page is hidden but keeps running.
 //
-// Kept free of Electron so it can be tested; browser-host.ts gives it real pages. Later phases (a bot reading a
-// page's network traffic) attach to a tab's page through `pageOf` / `onPage`: the manager owns the tab list only.
+// Kept free of Electron so it can be tested; browser-host.ts gives it real pages. The manager owns the tab list only.
 import { BROWSER_MAX_TABS, type BrowserBotState, type BrowserRect, type BrowserTabInfo } from "../browser-wire";
 
 /** What a tab needs from its page. */
@@ -193,7 +192,7 @@ export class BrowserTabs {
   private info(tab: Tab): BrowserTabInfo {
     // Worked out from the address each time, so it never outlives the PDF the tab was on.
     const fileUrl = this.options.fileUrl?.(tab.url) ?? null;
-    return { id: tab.id, url: tab.url, title: tab.title, favicon: tab.favicon, loading: tab.loading, canGoBack: tab.canGoBack, canGoForward: tab.canGoForward, ...(tab.crashed ? { crashed: true } : {}), ...(tab.reading ? { reading: true } : {}), ...(fileUrl ? { fileUrl } : {}) };
+    return { id: tab.id, url: tab.url, title: tab.title, favicon: tab.favicon, loading: tab.loading, canGoBack: tab.canGoBack, canGoForward: tab.canGoForward, ...(tab.crashed ? { crashed: true } : {}), ...(fileUrl ? { fileUrl } : {}) };
   }
   private emit(botId: string, reveal: boolean): void {
     this.options.onChange(this.state(botId), reveal);

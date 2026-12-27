@@ -171,9 +171,9 @@ describe("ShellBridge", () => {
     const first: ShellWindow = { send: () => true };
     const second: ShellWindow = { send: () => true };
     shell.attach(first);
-    const one = shell.request("browser");
+    const one = shell.request("screenshot");
     shell.attach(second);
-    const two = shell.request("browser");
+    const two = shell.request("screenshot");
     const three = shell.request("screenshot");
     shell.attach(first); // A repeated attach still owns its in-flight request.
     shell.detach(second);
@@ -190,7 +190,7 @@ describe("ShellBridge", () => {
     const shell = new ShellBridge();
     const window = { send: () => true };
     shell.attach(window);
-    const regular = shell.request("browser");
+    const regular = shell.request("screenshot");
     const install = shell.request("installRelease");
     vi.advanceTimersByTime(29_999);
     expect(vi.getTimerCount()).toBe(2);
@@ -210,10 +210,10 @@ describe("ShellBridge", () => {
     const failure = new Error("send interrupted");
     const send = vi.fn().mockReturnValueOnce(false).mockImplementationOnce(() => { throw failure; });
     shell.attach({ send });
-    await expect(shell.request("browser")).resolves.toEqual({
+    await expect(shell.request("screenshot")).resolves.toEqual({
       ok: false, error: "The Botling 3 window closed before it answered.",
     });
-    await expect(shell.request("browser")).rejects.toBe(failure);
+    await expect(shell.request("screenshot")).rejects.toBe(failure);
     expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -13,6 +13,7 @@ import { appTools, workerAppTools } from "../../src/core/app-tools/registry";
 import { CLAUDE_APP_TOOLS } from "../../src/core/agent/claude-workers";
 import { AGY_APP_TOOLS, AgyMcpBridge } from "../../src/core/agent/agy-mcp";
 import { MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE } from "../../src/core/agent/codex";
+import { isBotTool } from "../../src/core/bot-tools";
 
 const golden = (name: string) => readFileSync(join(__dirname, "../fixtures/app-tools", `${name}.json`), "utf8");
 const pretty = (value: unknown) => JSON.stringify(value, null, 1) + "\n";
@@ -20,6 +21,20 @@ const dirs: string[] = [];
 afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
 
 describe("app tools, byte for byte", () => {
+  it("gives no engine's coordinator or worker a browser tool, and a bridge refuses a stale call of one", async () => {
+    const engines = ["claude", "codex", "agy"] as const;
+    const lists = [...engines.flatMap(engine => [appTools(engine), appTools(engine, { satellites: [] }), workerAppTools(engine)]), CLAUDE_APP_TOOLS, AGY_APP_TOOLS, MANAGED_TOOLS];
+    for (const list of lists) expect(list.map(tool => tool.name).filter(name => name.startsWith("app_browser_"))).toEqual([]);
+    for (const name of ["app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract"]) expect(isBotTool(name), name).toBe(false);
+    const cwd = mkdtempSync(join(tmpdir(), "botling-no-browser-tools-"));
+    dirs.push(cwd);
+    const home = join(cwd, "private-profile");
+    mkdirSync(home);
+    const bridge = new AgyMcpBridge(cwd, home);
+    try { await expect(bridge.invoke("app_browser_tabs", {})).rejects.toThrow("Unsupported tool."); }
+    finally { await bridge.close(); }
+  });
+
   it("advertises the same HTML attachment tool to every coordinator, including direct Antigravity", async () => {
     const name = "html_render";
     const preview = "html_preview";
@@ -195,6 +210,6 @@ describe("app tools, byte for byte", () => {
   it("Codex's dynamic tools and their signature", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("d57389a80be5576714c9b9692187df12e86f8955262604d689a8140c4cb7b749");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("09d85171a61fc0f28b91d318c769c09331c02b82db8859a3f03bb63f7120c0f0");
   });
 });

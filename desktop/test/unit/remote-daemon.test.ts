@@ -5,9 +5,9 @@
 // (read only when a change notice naming the bot came after the send, never by polling, the first read's own
 // subscription notice waited out first); an ordinary choice is answered once (a repeated key gets the same receipt, another key
 // is refused, botlingd shows one pick); revoking ends the device at once; botlingd never takes the agent for the window.
-// Capability boundary, from the frames on the agent's own botlingd socket: its hello names device `remote-v1`; a bot
-// asked (from the device) to read the window's browser is told no window is attached, and botlingd never sends the
-// agent a `shell.*` (or `content.*`) frame; the agent only ever sends session frames (hello, sub, cmd, req, …) and only
+// Capability boundary, from the frames on the agent's own botlingd socket: its hello names device `remote-v1`; with only
+// the agent attached an app op (a screenshot) is told no window is attached, and botlingd never sends the agent a
+// `shell.*` (or `content.*`) frame; the agent only ever sends session frames (hello, sub, cmd, req, …) and only
 // six reads (the bot list adds pins and colours, `settings.get`, and running workers' last steps, `subagent.view`; a
 // chart a line names, `chat.htmlRender`)
 // and four actions as commands; a device asking for `admin`, `content.*`, `shell.done`, raw `cmd`/`req` or
@@ -23,7 +23,7 @@
 // Charts: a chart the bot drew (html_render) is named by its line in `chat.read` and given by `render.get` as botlingd
 // stored it (read by `chat.htmlRender`, by that line); an id no line names is refused with nothing read; after the
 // revocation it is refused too.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../../../relay/src/config";
@@ -37,8 +37,10 @@ import { HostLink } from "../../src/remote/host-link";
 import { Journal } from "../../src/remote/journal";
 import type { ActionReceipt, RemoteBot, RemoteBotList, RemoteBotSettings, RemoteChat, RemoteLine, RemoteOlder, RemoteFound, RemoteRenderDoc } from "../../src/remote/wire";
 import { HostConnection, pair } from "../../web-remote/src/client";
-import { BotlingdProcess, mainBotOf, ScriptClient, testRoot } from "../botlingd-harness";
-import { until } from "../helpers";
+import { Botlingd } from "../../src/server/botlingd";
+import { NO_WINDOW_ERROR } from "../../src/server/shell-bridge";
+import { BotlingdProcess, botlingdEnv, mainBotOf, ScriptClient, testRoot } from "../botlingd-harness";
+import { desktop, until } from "../helpers";
 import type { MessageOf } from "../../src/protocol";
 
 const root = testRoot("remote-daemon");
@@ -124,6 +126,26 @@ async function readOnNotices<T>(notices: Array<string[] | null>, from: number, b
 }
 
 describe("remote v1 on a real botlingd", () => {
+  // In-process, so the server's shell bridge can be asked what the core would ask it.
+  it("is not the window: with only the phone's agent attached, an app op finds no window and no shell.* reaches the agent", async () => {
+    const dataDir = join(root, "no-window");
+    mkdirSync(dataDir, { recursive: true });
+    const server = await Botlingd.start({
+      env: botlingdEnv(dataDir, { BOTLING_SERVER_PORT: "off", BOTLING_SERVER_BACKUP_CHECK_MS: "0" }),
+      outDir: join(desktop, "out"), log: () => {}, stopSelf: () => {},
+    });
+    closers.push(() => server.stop());
+    const wire = recordingDial(join(dataDir, "botlingd.sock"));
+    const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial: wire.dial, token: () => server.token, outcomeWaitMs: 30_000 });
+    closers.push(() => port.close());
+    port.start();
+    await until(() => port.state() === "live", { timeout: 30_000, what: "daemon link live" });
+    expect(JSON.parse(wire.first.raw!)).toMatchObject({ t: "hello", deviceId: "remote-v1" });
+    expect(server.shell.hasWindow).toBe(false);
+    await expect(server.shell.appBridge().request("screenshot")).resolves.toEqual({ ok: false, error: NO_WINDOW_ERROR });
+    expect(wire.inbound.filter((type) => type.startsWith("shell."))).toEqual([]);
+  }, 60_000);
+
   it("pairs, lists bots, sends and gets the reply, answers a choice once, and revokes", async () => {
     const { daemon, MAIN } = await botlingd();
 
@@ -200,17 +222,8 @@ describe("remote v1 on a real botlingd", () => {
     }, { timeout: 30_000, every: 300, what: "the pick shown" });
     expect(after.answerable).toBe(false);
 
-    // Not the window: the agent's hello names device `remote-v1`; a bot asking for the window's browser (a harmless
-    // read of its tabs, sent from the device as an ordinary message) is told no window is attached, and botlingd sends
-    // the agent no `shell.*` ask for it.
+    // The agent's hello names device `remote-v1` (that it is not taken for the window: the next test).
     expect(JSON.parse(wire.first.raw!)).toMatchObject({ t: "hello", deviceId: "remote-v1" });
-    const asked = await conn.call<ActionReceipt>("chat.send", { botId: MAIN, text: "/apptool app_browser_tabs {}", key: "e2e-send-0003" });
-    expect(asked, JSON.stringify(asked)).toMatchObject({ ok: true, result: { state: "done" } });
-    const toolReply = await until(async () => {
-      const read = await conn.call<RemoteChat>("chat.read", { botId: MAIN });
-      return read.ok ? read.result.lines.find((l) => l.role === "bot" && l.text.startsWith("Tool ") && l.state === "done") ?? null : null;
-    }, { timeout: 60_000, every: 300, what: "the tool's answer" });
-    expect(toolReply.text).toMatch(/^Tool (error|answer): [\s\S]*no Botling 3 window is attached/);
     expect(daemon.log).not.toMatch(/cannot send/);
     // The device asks for what the remote channel does not carry: refused at the gateway, nothing reaches botlingd.
     const cmdsBefore = wire.outbound.filter((type) => type === "cmd").length;

@@ -5,7 +5,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { hostOf, type BrowserBotState, type BrowserTabInfo } from "../browser-wire";
 import { isMaintainer, type BotView } from "../contract";
-import { faceURL } from "./avatars";
 import { FloatingChat } from "./FloatingChat";
 import { browserStore, postBrowser, useBrowser } from "./browser-state";
 import { askForToolText } from "../browser-site-tools";
@@ -197,7 +196,6 @@ export function BrowserPane({ bot, state, full, look, miniChat, onMiniChat, line
             onAuxClick={(event) => { if (event.button === 1) postBrowser({ type: "close", botId, tabId: tab.id }); }}>
             <TabIcon tab={tab} />
             <span className="bp-tab-label">{tab.crashed ? `${hostOf(tab.url)} (stopped)` : tabLabel(tab)}</span>
-            {tab.reading && <span className="bp-tab-reading" title={`${bot.name} is reading this page`}><img src={faceURL(bot, look, { working: true })} alt="" />reading</span>}
             <button type="button" className="bp-tab-close" aria-label={`Close ${hostOf(tab.url)}`} onClick={(event) => { event.stopPropagation(); postBrowser({ type: "close", botId, tabId: tab.id }); }}>{ICONS.close()}</button>
           </div>
         ))}

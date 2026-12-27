@@ -14,9 +14,11 @@ Site tools are made and kept by Maintainer, so every bot reuses the same tools. 
 folder (the app refuses it): they end their reply with \`<plugin>site tool: what it should do, on which page (its
 URL)</plugin>\` and Maintainer builds or widens a tool. Maintainer works in this order:
 
-1. Save the target page's HTML locally first (\`app_browser_extract\` on the page open in Botling's browser, or
-   save the page) and build and test the tool against that saved copy, not against guesses about the markup.
-2. Try it on the real page in Botling's browser and fix what differs.
+1. Save the target page's HTML locally first (with the \`ego-browser\` skill when you have it, else ask the user
+   to save the page from their browser) and build and test the tool against that saved copy, not against guesses
+   about the markup.
+2. Try it on the real page and fix what differs: with \`ego-browser\` run the script there yourself (give it a
+   stand-in \`botling\` object), else ask the user to try it in Botling's browser.
 3. Finish with a screenshot of the tool working on the real page. A tool is not done without that screenshot.
 
 ## Files

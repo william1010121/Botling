@@ -33,8 +33,6 @@ import { createBrowserHost, type BrowserHost } from "./browser-host";
 import { SiteToolStore } from "./site-tools";
 import { SITE_TOOLS_GUIDE_TEXT } from "./site-tools-guide";
 import { SITE_TOOLS_FOLDER } from "../core/site-tools-guard";
-import { BrowserBotHost } from "./browser-bot-host";
-import { parseBrowserBotRequest } from "../browser-bot";
 import { BROWSER_CHANNEL, parseBrowserUp } from "../browser-wire";
 import { previewResponse } from "../server/content/serve-file";
 import { reportNeedsMark, resolveReportTheme, themeHtml, type ReportTheme } from "./report-theme";
@@ -235,14 +233,7 @@ const core = new CoreClient({
     }
     app.quit();
   },
-  app: async (op, args): Promise<{ ok: boolean; file?: string; error?: string; data?: unknown }> => {
-    if (op === "browser") {
-      // A bot's tool on the in-app browser (browser-bot.ts): its own pane's tabs only.
-      let request: ReturnType<typeof parseBrowserBotRequest> = null;
-      try { request = parseBrowserBotRequest(JSON.parse(args.request ?? "")); } catch { /* refused below */ }
-      if (!request) return { ok: false, error: "Refused: not a browser request." };
-      return browserBot.answer(request);
-    }
+  app: async (op, args): Promise<{ ok: boolean; file?: string; error?: string }> => {
     if (op === "quit") {
       // An install of a developer build (the script outside the app waits for it to quit), or in Botling 3 a quit from
       // macOS that reached botlingd (the same app bundle) and is passed on here (server/shell-bridge.ts answerSystemQuit).
@@ -376,11 +367,6 @@ function siteToolStore(): SiteToolStore {
   }
   return siteTools;
 }
-/** The bot tools on the browser (browser-bot-host.ts): the main window's first, then the others. */
-const browserBot = new BrowserBotHost(() => {
-  const first = mainWindow && !mainWindow.isDestroyed() ? browserFor(mainWindow.webContents) : null;
-  return [...(first ? [first] : []), ...[...browserHosts.values()].filter((host) => host !== first)].map((host) => host.bot);
-});
 function broadcast(event: EventEnvelope) {
   // A removed bot's browser tabs go with it.
   if (event.event.type === "bot.removed") for (const host of browserHosts.values()) host.closeBot(event.event.botId);

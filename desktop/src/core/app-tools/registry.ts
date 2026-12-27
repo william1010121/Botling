@@ -22,7 +22,6 @@ export type AppToolProvider = "claude" | "agy" | "codex";
 export type AppToolName = "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
   | "app_routines" | "app_monitor_start" | "app_monitor_status" | "app_monitor_cancel"
   | HtmlVisualTool | "app_read" | typeof ARCHIVE_SEARCH_TOOL | "app_list_models" | "app_worker_default" | "app_notify_owner" | "app_wait" | "app_progress" | "app_component_usage"
-  | "app_browser_tabs" | "app_browser_open" | "app_browser_requests" | "app_browser_extract"
   | "app_note_outline" | "app_note_read" | "app_note_search"
   | "app_note_edit" | "app_note_insert" | "app_note_delete" | "app_note_move" | "app_note_split" | "app_note_merge" | "app_note_branch"
   | "app_settings" | "app_restart_bot" | "app_tickets";
@@ -111,19 +110,6 @@ const PARAMS = {
   every_minutes: () => ({ type: "integer", minimum: 1, maximum: 60, description: "Check at each multiple of this many minutes within the hour (default 5)." }),
   max_minutes: () => ({ type: "integer", minimum: 1, maximum: 20160, description: "The deadline, from now (default 1440)." }),
   files: () => ({ type: "array", items: text, maxItems: 20, description: "Full paths of files the note is about (a plan, a progress file, a result)." }),
-  // The in-app browser tools (browser-bot.ts, core/browser-tools.ts).
-  tab_id: () => ({ type: "string", description: "A tab of your browser pane, from app_browser_tabs (e.g. t3). Default: the tab the user has selected." }),
-  url: () => ({ type: "string", description: "An http(s) address." }),
-  url_contains: () => ({ type: "string", description: "Only requests whose URL contains this text (case does not matter)." }),
-  resource_type: () => ({ type: "string", description: "Only this DevTools resource type: document, xhr (Fetch/XHR), script, stylesheet, image, font, media, websocket, other." }),
-  method: () => ({ type: "string", description: "Only this HTTP method (GET, POST, …)." }),
-  limit: () => ({ type: "integer", minimum: 1, maximum: 200, description: "The newest this many matching requests (default 50)." }),
-  include_bodies: () => ({ type: "boolean", description: "Include response bodies (text; base64 for binary). Default false." }),
-  unmasked_headers: () => ({ type: "boolean", description: "Show Cookie, Set-Cookie and Authorization values instead of <masked>. Only when the user asked for them." }),
-  what: () => ({ type: "string", enum: ["tables", "text", "links", "selector", "script"], description: "tables: every <table> as headers + rows (default); text: the page's visible text; links: every link; selector: the elements matching selector; script: your own read-only script." }),
-  selector: () => ({ type: "string", description: "A CSS selector (what: selector)." }),
-  script: () => ({ type: "string", description: "what: script. The body of an async function run in the page (an isolated world, sees the DOM): return JSON-able data, e.g. return [...document.querySelectorAll('.price')].map(e => e.textContent). Read-only: clicking, submitting, typing, navigation and network calls are refused." }),
-  save_as: () => ({ type: "string", enum: ["json", "csv", "txt"], description: "Save the full result to a file (csv: rows or the first table) and get its path; give the user that path as a link in your reply. Large results are saved anyway." }),
   // The Note tools (note-tools.ts): a bot's Note by cell id.
   bot: () => ({ type: "string", description: "Whose Note: a bot of this project, by name or id. Default: your own." }),
   ids: () => ({ type: "array", items: text, maxItems: 200, description: "Cell or branch ids (from app_note_outline)." }),
@@ -456,7 +442,6 @@ const APP_TOOLS: readonly AppToolDef[] = [
   { name: "app_progress", forms: progressForms() },
   { name: "app_component_usage", forms: componentUsageForms() },
   { name: "app_tickets", forms: { claude: ticketsForm(), agy: ticketsForm(), codex: ticketsForm() } },
-  ...browserTools(),
   ...noteTools(),
   { name: "app_settings", forms: { claude: appSettingsForm, agy: appSettingsForm, codex: appSettingsForm } },
   { name: "app_restart_bot", forms: { claude: restartBotForm, agy: restartBotForm, codex: restartBotForm } },
@@ -516,30 +501,6 @@ function noteTools(): AppToolDef[] {
 const NOTE_READ_TOOL_NAMES: readonly AppToolName[] = ["app_note_outline", "app_note_read", "app_note_search"];
 const NOTE_TOOL_NAMES: readonly AppToolName[] = [
   ...NOTE_READ_TOOL_NAMES, "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch"];
-
-/**
- * The in-app browser tools (phase 2, browser-bot.ts): every engine's coordinators and workers, the same words. They
- * read only the user's own browser pane beside this bot's chat (its tabs, their captured traffic, the page) and may
- * open a page there; they never click, type or submit.
- */
-function browserTools(): AppToolDef[] {
-  const same = (form: ToolForm): Partial<Record<AppToolProvider, ToolForm>> => ({ claude: form, agy: form, codex: form });
-  return [
-    { name: "app_browser_tabs", forms: same({
-      description: "List the tabs open in the user's in-app browser pane beside your chat: tab_id, url, title, which one is selected, and how many network requests were captured. The pane is the user's own browser (their sign-ins); you read it, you do not drive it.",
-      params: [] }) },
-    { name: "app_browser_open", forms: same({
-      description: "Open an http(s) address in a tab of the user's browser pane beside your chat (it shows the pane; an open tab on that address is selected instead). Its network traffic is captured from then on, for app_browser_requests. Returns tab_id; the page loads in the background.",
-      params: ["url"], required: ["url"] }) },
-    { name: "app_browser_requests", forms: same({
-      description: "Read the network requests a tab of the user's browser pane made (captured in the background since the tab opened, the latest 500): method, URL, type, status, request and response headers, post data, and response bodies with include_bodies. Filter with url_contains, resource_type, method, limit. Cookie, Set-Cookie and Authorization are masked unless unmasked_headers. Use it to find a site's API and build a tool on it. save_as json saves everything to a file.",
-      params: ["tab_id", "url_contains", "resource_type", "method", "limit", "include_bodies", "unmasked_headers", "save_as"] }) },
-    { name: "app_browser_extract", forms: same({
-      description: "Read data from the page in a tab of the user's browser pane: its tables, visible text, links, the elements matching a CSS selector, or your own read-only script's result (JSON). Nothing on the page is clicked, typed or submitted. Data the user should get (a table, a CSV) goes to a file with save_as; link that file in your reply.",
-      params: ["tab_id", "what", "selector", "script", "save_as"] }) },
-  ];
-}
-const BROWSER_TOOL_NAMES: readonly AppToolName[] = ["app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract"];
 
 /**
  * app_routines: this bot's schedules (routines.ts `appRoutinesCall`). Every engine's coordinator gets it with the same
@@ -615,10 +576,10 @@ function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
 const PROVIDER_TOOLS: Record<AppToolProvider, readonly AppToolName[]> = {
   claude: [
     "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default",
-    "app_component_usage", "app_tickets", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS,
+    "app_component_usage", "app_tickets", ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS,
   ],
-  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default", "app_component_usage", "app_tickets", ARCHIVE_SEARCH_TOOL, ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
-  codex: ["app_read", ARCHIVE_SEARCH_TOOL, "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_worker_default", "app_component_usage", "app_tickets", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
+  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_worker_default", "app_component_usage", "app_tickets", ARCHIVE_SEARCH_TOOL, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
+  codex: ["app_read", ARCHIVE_SEARCH_TOOL, "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_worker_default", "app_component_usage", "app_tickets", ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
 };
 
 /** Whether a provider's head Greps its chat archive itself: app_archive_search is only for the heads with no Grep of their own. */
@@ -632,10 +593,10 @@ export function supportsHtmlReplies(provider: AppToolProvider): boolean {
 }
 
 /**
- * The tools an app-managed worker gets (never a coordinator): app_notify_owner, the browser tools, the Note read tools and
+ * The tools an app-managed worker gets (never a coordinator): app_notify_owner, app_wait and app_progress, the Note read tools and
  * html_preview in its worker form (2026-12-15: a ticket worker checks its report cards as it draws them; html_render stays the coordinator's).
  */
-export const WORKER_APP_TOOLS: readonly AppToolName[] = ["app_notify_owner", "app_wait", "app_progress", ...BROWSER_TOOL_NAMES, ...NOTE_READ_TOOL_NAMES, HTML_PREVIEW_TOOL];
+export const WORKER_APP_TOOLS: readonly AppToolName[] = ["app_notify_owner", "app_wait", "app_progress", ...NOTE_READ_TOOL_NAMES, HTML_PREVIEW_TOOL];
 /** A worker's own form of a tool, where it differs from the coordinator's. */
 const WORKER_FORMS: Partial<Record<AppToolName, Record<AppToolProvider, ToolForm>>> = {
   [HTML_PREVIEW_TOOL]: { claude: htmlPreviewWorkerForm("claude"), codex: htmlPreviewWorkerForm("codex"), agy: htmlPreviewWorkerForm("agy") },

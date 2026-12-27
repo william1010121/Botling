@@ -30,7 +30,7 @@ export function fileLabel(url: string): string | null {
 }
 
 /** As 2.x, and a PDF tab (now a content URL) may not open another local file either. */
-export function fileNavigation(url: string, from: string, extracting: boolean): "open" | "refuse" {
+export function fileNavigation(url: string, from: string): "open" | "refuse" {
   if (from.startsWith("botling-content:")) return "refuse";
-  return base.fileNavigation(url, from, extracting);
+  return base.fileNavigation(url, from);
 }

@@ -23,8 +23,6 @@ import { HTML_PREVIEW_TOOL } from "../../contract/html-render";
 import { DEFAULT_REPORT_WRITER } from "../../contract/research-tickets";
 import { workerCacheWindowMs } from "../../contract/worker-cache-window";
 import { workerPreview } from "./worker-preview";
-import { isBrowserTool } from "../../browser-bot";
-import { runBrowserTool } from "../browser-tools";
 import { CallInWorkBook, type CallInRelay, type TurnEnd } from "../call-in-work";
 import { UNLISTED_COMPONENTS, componentRoles, ownLine } from "../components/library";
 import { ENGINES, type Engine } from "../heads";
@@ -355,8 +353,7 @@ export class BotWorkers extends BotWorkerWaits {
     if (name === COMPONENT_USAGE_TOOL) return this.componentUsage(args, caller);
     if (name === HTML_PREVIEW_TOOL && caller === "worker") return workerPreview(args, { project: this.profile.folder, artifacts: this.ctx.paths.artifacts,
       worktree: this.owner.options.worktree?.()?.cwd, theme: this.options.htmlPreviewTheme?.() ?? "dark", live: () => !this.shuttingDown });
-    if (!isBrowserTool(name)) throw new Error(`Unknown app tool ${name}.`);
-    return runBrowserTool(name, args, { botId: this.owner.profile.id, folder: this.owner.profile.folder });
+    throw new Error(`Unknown app tool ${name}.`);
   }
 
   /**

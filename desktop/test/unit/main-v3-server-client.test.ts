@@ -101,11 +101,10 @@ describe("server client", () => {
     expect(applyAppearance.mock.calls).toEqual([[{ appTheme: "light" }], [{ appTheme: "system" }]]);
   });
 
-  it("serves shell.screenshot / browser / install / quit with the 2.x app ops and answers shell.done", async () => {
+  it("serves shell.screenshot / install / quit with the 2.x app ops and answers shell.done; an older server's shell.browser is refused", async () => {
     const server = new FakeServer();
-    const app = vi.fn<AppFn>(async (op, args) => {
+    const app = vi.fn<AppFn>(async (op) => {
       if (op === "screenshot") return { ok: true, file: "/shots/window.png" };
-      if (op === "browser") return { ok: true, data: { echoed: JSON.parse(args.request) } };
       if (op === "installRelease") return { ok: false, error: "no newer release" };
       return { ok: true };
     });
@@ -118,10 +117,10 @@ describe("server client", () => {
     server.send({ t: "shell.install", req: "s3" });
     server.send({ t: "shell.quit", req: "s4" });
     await flush();
-    expect(app.mock.calls).toEqual([["screenshot", {}], ["browser", { request: "{\"op\":\"tabs\"}" }], ["installRelease", {}], ["quit", {}]]);
+    expect(app.mock.calls).toEqual([["screenshot", {}], ["installRelease", {}], ["quit", {}]]);
     expect(dones(server)).toEqual([
       { t: "shell.done", req: "s1", ok: true, file: "/shots/window.png" },
-      { t: "shell.done", req: "s2", ok: true, data: { echoed: { op: "tabs" } } },
+      { t: "shell.done", req: "s2", ok: false, error: "Bots can no longer use Botling's browser; restart Botling to finish updating." },
       { t: "shell.done", req: "s3", ok: false, error: "no newer release" },
       { t: "shell.done", req: "s4", ok: true },
     ]);

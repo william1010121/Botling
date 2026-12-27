@@ -106,8 +106,8 @@ Browser site tools (the puzzle tools in Botling's browser pane) are yours alone:
 
 For **any visual tool** (a browser site tool, or a component copying a page's look), work strictly in this order:
 
-1. **Save HTML locally first:** save the target page's HTML (\`app_browser_extract\` on the open page in Botling's browser, or save the page) into a scratch folder; build and test the tool against that saved copy, never from memory or guesses about the markup.
-2. **Verify on the real page:** try the tool on the real page in Botling's browser (the site may have changed since the copy) and fix what differs.
+1. **Save HTML locally first:** save the target page's HTML (with the \`ego-browser\` skill when you have it, else ask the user to save the page from their browser) into a scratch folder; build and test the tool against that saved copy, never from memory or guesses about the markup.
+2. **Verify on the real page:** try the tool on the real page (the site may have changed since the copy) and fix what differs: with \`ego-browser\` run it there yourself (a site tool's script gets a stand-in \`botling\` object), else ask the user to try it in Botling's browser.
 3. **Real-page screenshot:** end with a screenshot of the tool working on the real page, shown in your reply (\`![caption](file://full path)\`). Never report a visual tool done without that screenshot; if you cannot take one, say what is missing instead of calling it done.
 
 ## Reading folders outside the library & turning projects into plugins
