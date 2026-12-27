@@ -65,6 +65,12 @@ describe('stdin of the commands an engine runs',()=>{
   expect(claudeEnvironment({CLAUDE_ENV_FILE:'/their/env.sh'}).CLAUDE_ENV_FILE).toBe('/their/env.sh');
  });
 
+ it('claude: a script that cannot be written does not throw, and no CLAUDE_ENV_FILE is named',()=>{
+  const dir=folder();mkdirSync(join(dir,'claude-shell-env.sh'));
+  expect(()=>closeShellStdin(dir)).not.toThrow();
+  expect(claudeEnvironment({CLAUDE_ENV_FILE:undefined}).CLAUDE_ENV_FILE).toBeUndefined();
+ });
+
  it('antigravity: run_command gives a reader an end of input',async()=>{
   const dir=folder();
   // Full permission runs /bin/sh without the macOS sandbox, so this runs on the Linux test host too.
