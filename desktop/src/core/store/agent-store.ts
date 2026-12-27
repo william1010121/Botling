@@ -46,7 +46,7 @@ export class AgentStore {
   private timer: NodeJS.Timeout | null = null;
   private latest: (() => AgentsFile) | null = null;
 
-  constructor(dataDir: string, private readonly log: (line: string) => void = () => {}) {
+  constructor(dataDir: string, readonly log: (line: string) => void = () => {}) {
     this.file = join(dataDir, "agents.json");
   }
 

@@ -89,6 +89,7 @@ export class CoreAgents {
       approval: (host, nativeId, item, head) => this.agentApproval(host, nativeId, item, head),
       approvalCancelled: (_host, requestId) => { for (const bot of this.host.bots.values()) bot.questions.settleWorkerApproval(requestId); },
       retained: (engine) => this.agents.retained(id, engine),
+      startProjection: (task) => this.agents.startProjection(task),
       movedOut: (engine) => new Map([...this.agents.movedOut(id, engine)].map(([nativeId, record]) => [nativeId, {
         agentId: record.id, owner: { botId: record.owner.botId, engine: record.owner.engine }, ownerName: this.agentBotName(record.owner.botId), muted: record.relay.muted,
       }])),

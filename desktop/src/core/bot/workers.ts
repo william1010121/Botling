@@ -195,7 +195,9 @@ export class BotWorkers extends BotWorkerWaits {
     }
     satellite.bind(core);
     if (capabilitiesOf(coordinator).workersRunIn === "head") this.headProgress.push(() => core.stopProgress());
-    queueMicrotask(() => core.projectAll());
+    const project = () => { try { core.projectAll(); } catch (error) { this.log(`worker projection: ${(error as Error).message}`); } };
+    if (this.options.agents?.startProjection) this.options.agents.startProjection(project);
+    else queueMicrotask(project);
     return core;
   };
 
