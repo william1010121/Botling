@@ -42,6 +42,7 @@ vi.mock("../../src/core/agent/codex", async (original) => {
 vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
 vi.mock("../../src/core/agent/agy-acp-head", async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { AgyAcpHead: class extends fixture.Head { readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; } }; });
 import { Bot } from "../../src/core/bot";
+import { parseLine } from "../../src/core/agent/stream";
 import type { BotOptions } from "../../src/core/bot/types";
 import { CACHE_TTL_MS, WARM_WINDOW_MS } from "../../src/core/network-resume";
 import { mainProfile } from "../../src/core/store/workspace";
@@ -84,6 +85,24 @@ async function answered(r: ReturnType<typeof rig>, words = "first") {
   await flush();
   r.peek.finishTurn(r.peek.turn, "done");
 }
+
+describe("claude's result for a task notification no turn ran for", () => {
+  it("does not end the turn of the message sent with a resume", async () => {
+    const r = rig();
+    r.b.send("Carry on");
+    await waitFor("the message to reach the head", () => fixture.heads.at(-1)?.sent.length === 1);
+    await flush();
+    const head = fixture.heads.at(-1), turn = r.peek.turn;
+    const say = (line: object) => { for (const item of parseLine(JSON.stringify(line))) head.handlers.onItem(item); };
+    // claude 2.1.358, before it starts our message on a resumed session.
+    say({ type: "result", subtype: "success", is_error: false, num_turns: 0, result: "", origin: { kind: "task-notification" } });
+    await flush();
+    expect(r.peek.turn).toBe(turn);
+    expect(turn.open).toBe(true);
+    say({ type: "result", subtype: "success", is_error: false, num_turns: 1, result: "Done." });
+    await waitFor("the turn to end", () => !turn.open);
+  });
+});
 
 describe("the sleep after a restart's recovery", () => {
   it("a claude head that went to sleep wakes in a NEW session even when a restart's recovery was on", async () => {
