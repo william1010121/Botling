@@ -48,6 +48,7 @@ export function needsConfirm(dev: DevInstallView | null, warnings: readonly DevI
 const EN = {
   update: "Update", updating: "Updating…", downloading: "Downloading", ready: "Restart", error: "Retry", go: "Update and restart", close: "Close",
   to: (v: string) => `Update to ${v}`,
+  unseen: "Running work cannot be checked",
   workers: (n: number) => (n === 1 ? "1 running worker will be interrupted" : `${n} running workers will be interrupted`),
   turns: (n: number) => (n === 1 ? "1 bot is in a turn" : `${n} bots are in a turn`),
   warnings: {
@@ -59,6 +60,7 @@ const EN = {
 const ZH: typeof EN = {
   update: "更新", updating: "更新中…", downloading: "下載中", ready: "重啟更新", error: "重試更新", go: "更新並重啟", close: "關閉",
   to: (v) => `更新至 ${v}`,
+  unseen: "無法確認是否有工作正在執行",
   workers: (n) => `${n} 個執行中的 worker 會被中斷`,
   turns: (n) => `${n} 個 bot 正在回合中`,
   warnings: { bots: "它改了 bot 收到的指示或可做的事", unknown: "無法顯示 bot 可做的事有沒有改變", dirty: "它是用未提交的變更建置的" },

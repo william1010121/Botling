@@ -20,7 +20,7 @@ const BUILD_EVERY_MS = 3_000;
 const RESTARTING_LIMIT_MS = 60_000;
 
 /** `key`: the card the popover is about ("release" for a newer release). */
-type Ask = { key: string; version: string; workers: number; turns: number; warnings: DevInstallWarning[] };
+type Ask = { key: string; version: string; workers: number; turns: number; warnings: DevInstallWarning[]; unseen: boolean };
 export interface Update {
   entry: UpdateEntry;
   /** The popover's content while it is open. */
@@ -33,7 +33,8 @@ export interface Update {
 export function useUpdate(client: Client, enabled = true): Update {
   const [view, setView] = useState<UpdateView | null>(null);
   const [dev, setDev] = useState<DevInstallView | null>(null);
-  const [devError, setDevError] = useState<string | null>(null);
+  /** A press that failed, and the card it was on: a newer card does not inherit it. */
+  const [devError, setDevError] = useState<{ cardId: string; message: string } | null>(null);
   const [local, setLocal] = useState<UpdateLocal>({ downloading: false, error: null, failedStep: null });
   const [ask, setAsk] = useState<Ask | null>(null);
   const [restarting, setRestarting] = useState<string | null>(null);
@@ -75,7 +76,7 @@ export function useUpdate(client: Client, enabled = true): Update {
     return () => clearTimeout(timer);
   }, [restarting]);
 
-  const entry = enabled ? combinedEntry(updateEntry(view, local), dev, devError, restarting) : { kind: "none" as const };
+  const entry = enabled ? combinedEntry(updateEntry(view, local), dev, devError && devError.cardId === dev?.pending?.cardId ? devError.message : null, restarting) : { kind: "none" as const };
   // A popover about a card answered or replaced meanwhile closes: its warnings were that card's.
   const shown = entry.kind === "build" ? entry.cardId
     : entry.kind === "error" && entry.retry === "install" ? dev?.pending?.cardId ?? null
@@ -96,7 +97,7 @@ export function useUpdate(client: Client, enabled = true): Update {
   const install = async (cardId: string) => {
     setDevError(null);
     try { await client.request({ type: "devInstall.install", cardId }); }
-    catch (failure) { if (alive.current) setDevError((failure as Error).message); }
+    catch (failure) { if (alive.current) setDevError({ cardId, message: (failure as Error).message }); }
     await askBuild();
   };
 
@@ -108,9 +109,10 @@ export function useUpdate(client: Client, enabled = true): Update {
     // The card was answered or replaced since the button or the popover was drawn: the button shows what is there now; nothing is pressed.
     if (build && (!pending || (target.kind === "build" && pending.cardId !== target.cardId) || (confirmed !== null && confirmed !== pending.cardId))) return;
     const warnings = build ? pending!.warnings : [];
-    if (confirmed === null && needsConfirm(now, warnings)) {
+    // What runs cannot be read: a release restart says so first instead of going ahead as if nothing ran.
+    if (confirmed === null && (now === null || needsConfirm(now, warnings))) {
       const key = build ? pending!.cardId : "release";
-      if (alive.current) setAsk({ key, version: (target as { version: string }).version, workers: now?.workers ?? 0, turns: now?.turns ?? 0, warnings });
+      if (alive.current) setAsk({ key, version: (target as { version: string }).version, workers: now?.workers ?? 0, turns: now?.turns ?? 0, warnings, unseen: now === null });
       return;
     }
     if (alive.current) setAsk(null);
@@ -166,6 +168,7 @@ export function UpdateButton({ update, lang, compact = false }: { update: Update
           <p className="rail-update-version">{words.to(ask.version)}</p>
           {ask.workers > 0 && <p>{words.workers(ask.workers)}</p>}
           {ask.turns > 0 && <p>{words.turns(ask.turns)}</p>}
+          {ask.unseen && <p>{words.unseen}</p>}
           {ask.warnings.map((warning) => <p key={warning} className="rail-update-warning">{words.warnings[warning]}</p>)}
           <div className="rail-update-actions">
             <button type="button" className="go" onClick={update.confirm}>{words.go}</button>

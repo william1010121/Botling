@@ -60,6 +60,21 @@ describe("a developer build waiting for the user", () => {
     expect(picked.mock.calls).toEqual([[1]]);
   });
 
+  it("is not offered or pressed once its line is closed or nothing waits for the pick", async () => {
+    const { main, card, handle } = open();
+    const picked = vi.fn();
+    const closed = card(picked, "a");
+    main.records.find((record) => record.id === closed)!.ignoredAt = "now";
+    expect((await handle({ type: "devInstall.view" })).pending).toBeNull();
+    expect(await handle({ type: "devInstall.install", cardId: closed })).toEqual({ accepted: false });
+    const unheard = card(picked, "b");
+    main.appQuestions.delete(unheard);
+    expect((await handle({ type: "devInstall.view" })).pending).toBeNull();
+    expect(await handle({ type: "devInstall.install", cardId: unheard })).toEqual({ accepted: false });
+    expect(picked).not.toHaveBeenCalled();
+    expect(main.records.find((record) => record.id === unheard)?.chosen).toBeUndefined();
+  });
+
   it("is replaced by a newer card: the older one is not pressed, and does not come back", async () => {
     const { card, handle } = open();
     const older = vi.fn(), newer = vi.fn();
