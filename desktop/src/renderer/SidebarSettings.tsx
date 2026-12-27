@@ -1,7 +1,7 @@
 import { ShellOverlay } from "./ShellOverlay";
 // The sidebar's bottom icons (compact chrome): the Settings gear and the ☀ quick settings popover. The popover opens on the plugins'
 // blocks (the usage rings), then the engine setup alert and a failed change. "More switches…" shows the value+▾ rows (chat style,
-// appearance, title bar: `QuickRow`), developer mode and the plugin pages; with no block to show, the rows are there from the start.
+// appearance, title bar: `QuickRow`), developer mode and the plugin pages; with no usage block to show, the rows are there from the start.
 // The link to all settings is at the foot. Permissions remain the engine's own.
 import { shortcutLabel } from "./shortcut-labels";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -10,6 +10,7 @@ import { Client, RequestFailed } from "./client";
 import type { SettingsSection } from "./Settings";
 import { Icon, type IconName } from "./icons";
 import { SlotFrame } from "./Plugins";
+import { FRAME_ESCAPE } from "./TicketReport";
 import { usePluginSettings } from "./settings-feed";
 import { chromeWords } from "./chrome-text";
 import type { SettingsChange } from "../contract";
@@ -82,16 +83,22 @@ export function SidebarSettings({ client, settings, plugins, doctor, compact = f
     // Pointer events inside the chat iframe do not bubble to the shell.
     // A plugin block's own frame is inside the popover: a press in it (the rings' retry) does not close it.
     const frameFocus = () => { if (document.activeElement instanceof HTMLIFrameElement && !root.current?.contains(document.activeElement)) setOpen(false); };
+    const close = () => { setOpen(false); trigger.current?.focus(); };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
-      setOpen(false);
-      trigger.current?.focus();
+      close();
     };
+    // From inside a block's frame this page hears no key (main says so), and no event when focus goes on to another frame.
+    const watch = setInterval(frameFocus, 250);
+    window.addEventListener(FRAME_ESCAPE, close);
     document.addEventListener("pointerdown", outside, true);
     window.addEventListener("keydown", escape);
     window.addEventListener("blur", frameFocus);
-    return () => { document.removeEventListener("pointerdown", outside, true); window.removeEventListener("keydown", escape); window.removeEventListener("blur", frameFocus); };
+    return () => {
+      clearInterval(watch); window.removeEventListener(FRAME_ESCAPE, close);
+      document.removeEventListener("pointerdown", outside, true); window.removeEventListener("keydown", escape); window.removeEventListener("blur", frameFocus);
+    };
   }, [open]);
 
   const openSection = (section?: SettingsSection) => { setOpen(false); onOpen(section); };
@@ -107,6 +114,8 @@ export function SidebarSettings({ client, settings, plugins, doctor, compact = f
   const developer = (value: boolean) => change({ key: "developerMode", value });
 
   const attention = doctor?.needsAttention === true;
+  // Another plugin's block alone does not fold the rows away: only the usage rings take their place.
+  const usage = quickBlocks.some((block) => block.plugin === "botling.usage");
   return (
     <div className={`sidebar-settings${compact ? " compact" : ""}`} ref={root}>
       {!compact && <button type="button" className={`strip-gear settings-gear${settingsOpen ? " on" : ""}`} title={`${words.settings} (${shortcutLabel("settings")})`} aria-label={words.settings}
@@ -120,7 +129,7 @@ export function SidebarSettings({ client, settings, plugins, doctor, compact = f
         {quickBlocks.length > 0 && <div className="qs-blocks">
           {quickBlocks.map((block) => <SlotFrame key={`${block.plugin}/${block.id}`} client={client} plugin={block.plugin} view={block.id} title={block.title} fontSize={14} />)}
         </div>}
-        {(more || quickBlocks.length === 0) && <>
+        {(more || !usage) && <>
           <QuickRow label={words.chatStyle} value={shown?.chatStyle ?? "bubble"} disabled={!shown || saving} onChange={(value) => void change({ key: "chatStyle", value })}
             options={[{ value: "bubble", label: words.bubble, icon: "bubble" }, { value: "board", label: words.board, icon: "grid" }]} />
           <QuickRow label={words.appearance} value={shown?.appTheme ?? "dark"} disabled={!shown || saving} onChange={(value) => void change({ key: "appTheme", value })}

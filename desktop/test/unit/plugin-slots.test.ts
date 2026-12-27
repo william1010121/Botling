@@ -2,6 +2,7 @@
 // The two places a plugin's view can sit inside the app page's own surfaces: a page of Settings (`settings.section`) and a
 // block in the sidebar gear's popover (`quickSettings`). Each is the plugin's sandboxed frame, sized to its content
 // (the frame's `resize`); without such a plugin neither shows anything, and the popover is placed as before.
+import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -10,13 +11,15 @@ import { settingsView } from "../../src/core/settings";
 import type { Client } from "../../src/renderer/client";
 import { SettingsSheet } from "../../src/renderer/Settings";
 import { SidebarSettings } from "../../src/renderer/SidebarSettings";
+import { FRAME_ESCAPE } from "../../src/renderer/TicketReport";
 import { panelPage } from "../../src/renderer/panel-page";
 import { loadSettingsShell, type SettingsShell } from "../settings-shell";
 
 const plugins: PluginsView = {
   plugins: [], broken: [], host: { running: true, problem: null }, secretsProblem: null,
   settingsSections: [{ plugin: "meter", id: "meter.page", title: "Meter", terms: "quota rings", after: "engines", link: "Meter by bot" }],
-  quickSettings: [{ plugin: "meter", id: "meter.rings", title: "Rings" }],
+  // The usage block is what folds the rows away; meter is another plugin's block beside it.
+  quickSettings: [{ plugin: "botling.usage", id: "botling.usage.quota", title: "Subscription usage" }, { plugin: "meter", id: "meter.rings", title: "Rings" }],
 };
 // Settings and the gear draw from the settings plugin's slots (M7-02d): each test loads the plugin and, when it wants plugin pages
 // and blocks, hands the plugin list to the feed as the shell does. The `plugins` prop alone shows no plugin's page.
@@ -90,8 +93,8 @@ it("the gear popover draws each quickSettings block above the switch, links to t
   expect(host.querySelector(".qs-row")).toBeNull();
   expect(host.querySelector('[role="switch"]')).toBeNull();
   expect(document.activeElement).toBe(host.querySelector(".qs-more-toggle"));
+  await vi.waitFor(() => expect(requests).toContainEqual({ type: "plugins.panel", name: "meter", panel: "meter.rings" }));
   await vi.waitFor(() => expect(frameOf()).not.toBeNull());
-  expect(requests).toContainEqual({ type: "plugins.panel", name: "meter", panel: "meter.rings" });
   await act(async () => host.querySelector<HTMLButtonElement>(".qs-more-toggle")!.click());
   const order = [...host.querySelector(".sidebar-settings-popover")!.children].map((child) => child.className);
   expect(order).toEqual(["qs-blocks", "qs-row", "qs-row", "qs-row", "qs-more", "qs-foot"]);
@@ -124,6 +127,48 @@ it("the gear popover keeps a failed change in view when the rows are folded away
   await act(async () => { window.dispatchEvent(new Event("blur")); });
   expect(host.querySelector('[role="dialog"]')).toBeNull();
   focused.mockRestore();
+});
+
+it("the gear popover closes on Escape heard inside a block's frame, and when focus goes on from that frame to another one", async () => {
+  await withShell(plugins);
+  const { client: c } = client();
+  await act(async () => root.render(createElement(SidebarSettings, { client: c, settings: settingsView({}), plugins, settingsOpen: false, onOpen() {} })));
+  const sun = host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!;
+  await act(async () => sun.click());
+  await act(async () => { window.dispatchEvent(new Event(FRAME_ESCAPE)); });
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(sun);
+  await act(async () => sun.click());
+  await vi.waitFor(() => expect(frameOf()).not.toBeNull());
+  const focused = vi.spyOn(document, "activeElement", "get");
+  focused.mockReturnValue(frameOf());
+  await act(async () => { window.dispatchEvent(new Event("blur")); });
+  focused.mockReturnValue(document.createElement("iframe")); // no event says so
+  await vi.waitFor(async () => { await act(async () => {}); expect(host.querySelector('[role="dialog"]')).toBeNull(); });
+  focused.mockRestore();
+});
+
+it("the gear popover shows the rows at once beside another plugin's block when there is no usage block", async () => {
+  const others = { ...plugins, quickSettings: plugins.quickSettings!.filter((block) => block.plugin !== "botling.usage") } as typeof plugins;
+  expect(others.quickSettings!.length).toBeGreaterThan(0);
+  await withShell(others);
+  const { client: c } = client();
+  await act(async () => root.render(createElement(SidebarSettings, { client: c, settings: settingsView({}), plugins: others, settingsOpen: false, onOpen() {} })));
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
+  expect(host.querySelector(".qs-blocks .plugin-slot")).not.toBeNull();
+  expect(host.querySelectorAll(".qs-row")).toHaveLength(3);
+});
+
+it("the gear popover stops holding the rings' height once their frame says it failed", async () => {
+  await withShell(plugins);
+  const { client: c } = client();
+  await act(async () => root.render(createElement(SidebarSettings, { client: c, settings: settingsView({}), plugins, settingsOpen: false, onOpen() {} })));
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
+  await vi.waitFor(() => expect(frameOf()).not.toBeNull());
+  await act(async () => { window.dispatchEvent(new MessageEvent("message", { data: { ccb: "error", message: "boom" }, origin: "null", source: frameOf()!.contentWindow })); });
+  expect(host.querySelector('[data-plugin="botling.usage"] > .plugins-result')?.textContent).toBe("The panel failed: boom");
+  const css = readFileSync("src/renderer/styles/07-compact-chrome.css", "utf8");
+  expect(css).toContain('[data-plugin="botling.usage"]:has(> :is(.plugins-problem, .plugins-result)) { min-height: 0; }');
 });
 
 it("the gear popover without plugin blocks has no frame and no extra link", async () => {
