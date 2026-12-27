@@ -3,6 +3,8 @@
 // bottom (4px) it follows; a wheel turned up over it, or dragging its scrollbar up 80px or more, stops it; back at the bottom starts it again. Only the newest board follows (the last child
 // of the list, when no line of yours comes after it); an older board stays where you left it. The state is per board (a WeakMap), so a board
 // scrolled up is not the next one's business. The page's own follow is untouched: scroll events do not bubble, so the page never sees these.
+// One downward gesture does not stop at a board's end (`carry`): Chromium keeps a whole wheel gesture on the box it started in, so what a box
+// cannot use is passed on by hand, a board to the page, the page to the newest board.
 import { isBoard } from "./rows";
 
 /** How far from the bottom (px) still counts as being at it when scrolling up (the page's `bottomSlack`). */
@@ -16,6 +18,20 @@ interface Follow { stuck: boolean; top: number }
 export interface BoardPlace { row: Element; top: number }
 
 const distance = (board: HTMLElement) => board.scrollHeight - board.scrollTop - board.clientHeight;
+
+/** Wheel turns this close together (ms) are one gesture: what Chromium allows a wheel without gesture phases. */
+const gestureGap = 500;
+
+/** A downward gesture: the board it started in (null: the page's, or no longer a board's), and where the page was left. */
+interface Gesture { at: number; board: HTMLElement | null; pageTop: number; newestTop: number }
+
+/** Whether something smaller than a board under the pointer (a long command, a text area) can still scroll down: then the turn is its own. */
+function innerTakesWheel(target: EventTarget | null, page: HTMLElement): boolean {
+  for (let box = target instanceof Element ? target : null; box && box !== page; box = box.parentElement) {
+    if (box instanceof HTMLElement && !isBoard(box) && distance(box) > 1 && /auto|scroll/.test(getComputedStyle(box).overflowY)) return true;
+  }
+  return false;
+}
 
 /**
  * Whether a wheel turn over a board is the board's own: it can still scroll that way. At its edge, over no board, or over one with no room to
@@ -38,6 +54,7 @@ export class BoardFollow {
   private readonly states = new WeakMap<HTMLElement, Follow>();
   private watcher: ResizeObserver | null = null;
   private watching: HTMLElement | null = null;
+  private gesture: Gesture | null = null;
 
   constructor(private readonly list: HTMLElement) {
     // Capture: a scroll does not bubble.
@@ -49,6 +66,40 @@ export class BoardFollow {
       const board = event.deltaY < 0 ? wheelBoard(event) : null;
       if (board) this.state(board).stuck = false;
     }, { passive: true });
+    // On the page, not the list: a turn in the margin beside the boards counts too.
+    const page = list.closest<HTMLElement>("#scroller");
+    page?.addEventListener("wheel", (event) => this.carry(event, page), { passive: true });
+  }
+
+  /**
+   * Passes on what a downward turn's own box cannot use. A gesture that started in a board stays that board's for Chromium even at its end, so
+   * the page is moved for it; once the page is at its end too, the newest board takes the turn (Chromium keeps a gesture that started on the
+   * page there). Nothing is prevented, so nothing is scrolled twice: the page moving by itself shows that Chromium has it (a new gesture), and it
+   * is left to it. Upward turns are never passed on.
+   */
+  private carry(event: WheelEvent, page: HTMLElement): void {
+    const newest = this.newest();
+    if (!newest || event.deltaY <= 0 || event.ctrlKey || Math.abs(event.deltaX) > event.deltaY || innerTakesWheel(event.target, page)) {
+      this.gesture = null;
+      return;
+    }
+    if (!this.gesture || event.timeStamp - this.gesture.at > gestureGap) this.gesture = { at: 0, board: wheelBoard(event), pageTop: page.scrollTop, newestTop: newest.scrollTop };
+    const gesture = this.gesture;
+    gesture.at = event.timeStamp;
+    const board = gesture.board?.isConnected ? gesture.board : null;
+    // Still scrolling inside the board it started in.
+    if (board && distance(board) > 1) { gesture.pageTop = page.scrollTop; return; }
+    if (distance(page) > 1) {
+      if (!board) return;
+      if (Math.abs(page.scrollTop - gesture.pageTop) > 1) { gesture.board = null; return; }
+      page.scrollTop += event.deltaY;
+      gesture.pageTop = page.scrollTop;
+    } else if (board !== newest && distance(newest) > 1) {
+      // Moved by itself: Chromium is scrolling it (a new gesture started on it).
+      if (Math.abs(newest.scrollTop - gesture.newestTop) > 1) { gesture.board = newest; return; }
+      newest.scrollTop += event.deltaY;
+      gesture.newestTop = newest.scrollTop;
+    }
   }
 
   /** The board that follows: the list's last child, when it is a board. */
