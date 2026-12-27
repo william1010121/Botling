@@ -11,7 +11,8 @@ export const isHeldWake = (text: string) => text.startsWith("UserPromptSubmit op
 const TAIL = 1_500;
 
 /** What the app keeps in a worker's record while its background commands matter past its turn: after a restart it is said, not lost. */
-export interface Watched { running: string[]; ended: string[] }
+/** `report`: the finished report still held for that work, ready to be said as it is. */
+export interface Watched { running: string[]; ended: string[]; report?: string }
 /** The worker core, as an adapter hands a late result to it (`WorkerCore.watching` / `lateWork`). */
 export interface LateHost {
   watching(id: string, watched: Watched | null): void;

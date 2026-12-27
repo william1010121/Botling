@@ -57,8 +57,8 @@ export interface Proc {
     result: Extract<StreamItem, { kind: "result" }>; timer?: ReturnType<typeof setTimeout>;
     /** A turn is under way since that report (the Monitor's wake turn, or a steered one): its result ends the run, not the timer. */
     turn?: boolean;
-    /** What the timer waits for: the oldest live Monitor's cap, or the grace for a wake turn. */
-    on?: "cap" | "grace";
+    /** What the timer waits for: the oldest live Monitor's cap, the commands' quiet time, or the grace for a wake turn. */
+    on?: "cap" | "grace" | "quiet";
   };
   /**
    * The oldest Monitor's cap ran out while a turn was under way: the run's report has been
@@ -100,6 +100,9 @@ export function clearApiRetry(proc: Proc) {
 export const BACKGROUND_HOLDS_MS = 6 * 3600_000;
 /** A Monitor holds its worker's report back no longer than the background cap (background-cap.ts) and a minute. */
 export const MONITOR_HOLD_MS = BACKGROUND_WAIT_CAP_MS + 60_000;
+/** A command (not a Monitor) whose output file has not changed for this long no longer holds the report: it may never end
+ * (2026-12-27: `ls` as eza reading an open stdin). The command runs on; its end goes the late path. */
+export const QUIET_HOLD_MS = 10 * 60_000;
 /** After its last Monitor ended, the model is woken by it: the report waits this long for that turn to start (BOTLING_MONITOR_GRACE_MS: tests). */
 export const monitorWakeGraceMs = () => { const ms = Number(process.env.BOTLING_MONITOR_GRACE_MS); return Number.isFinite(ms) && ms > 0 ? ms : 30_000; };
 

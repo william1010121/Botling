@@ -1,7 +1,8 @@
 // The late path of a Claude worker's own background commands (late-background.ts): what the core is told it watches, the
 // notes its report and its owner get, and the blocked wake turn. Here, not in claude-workers.ts: the notes are
 // prompt-arch's, which core/agent does not import.
-import type { Proc } from "../agent/claude-worker-proc";
+import { earlierReportText, type Proc } from "../agent/claude-worker-proc";
+import { REPORT_LIMIT } from "./report";
 import { endedLines, endNotices, handLate, type LateHost } from "../agent/late-background";
 import { neverFinishedNote, stillRunningNote, unreadWordsNote, workerEndedNote, workerLateNote } from "../prompt-arch/notes";
 
@@ -24,8 +25,12 @@ export function oldestCommand(proc: Proc | undefined) {
 /** Tells the core what it would lose if the app went away now (only with the late path on). */
 export function watchLate(context: LateContext, id: string, proc: Proc): void {
   if (!context.host || context.closed()) return;
-  const watched = context.window(proc) === null ? null : { running: commandTitles(proc), ended: [...proc.late, ...proc.owed] };
-  const key = watched && (watched.running.length || watched.ended.length) ? JSON.stringify(watched) : undefined;
+  // A report held for its background work is kept whether the late path is on or off: nobody has had it.
+  const text = proc.monitorHold?.result.text;
+  const report = text ? earlierReportText(text).slice(0, REPORT_LIMIT) : undefined;
+  const on = context.window(proc) !== null;
+  const watched = { running: on ? commandTitles(proc) : [], ended: on ? [...proc.late, ...proc.owed] : [], ...(report ? { report } : {}) };
+  const key = watched.running.length || watched.ended.length || report ? JSON.stringify(watched) : undefined;
   if (key === proc.watched) return;
   proc.watched = key;
   context.host.watching(id, key ? watched : null);
