@@ -47,7 +47,6 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "bots.remove": intent,
   "settings.set": intent,
   "plugin.grant": intent,
-  "devInstall.install": intent,
 
   // Reads.
   "project.files": read,
@@ -133,6 +132,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "plugins.loaded": legacy("a plugin web part's start report (memory only)", "none", "reported again"),
   "plugins.failed": legacy("a plugin web part's failure report (memory only)", "none", "reported again"),
   "plugins.notice": legacy("a plugin web part's notice (shown, not kept)", "low", "the notice shows twice"),
+  "devInstall.install": legacy("the sidebar's Update button: presses the waiting install card (the core's own answer path)", "none", "refused: the card is answered"),
   "agy.runtime.install": legacy(ASYNC, "low", "installs the same runtime again"),
   "projects.add": legacy("adds a project bot from a folder; rare, " + OUTSIDE, "low", "answers added: false (the project is there)"),
   "subagent.settle": legacy("a worker's settled flag; not on the M1 path", "none", SAME),

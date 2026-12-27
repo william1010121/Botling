@@ -97,7 +97,7 @@ describe("<install-build> from a bot's reply", () => {
     tag("install-build", DEV, { path: fakeApp(join(root, "dist"), "Botling 2", { BotlingGitCommit: "bbbbbbb2222", BotlingGitDirty: "1" }) });
     await vi.waitFor(() => expect(picks).toHaveLength(1));
     // The repository of this fixture is not there, so git cannot compare the two commits: the button asks first.
-    expect(offers).toEqual([{ version: "2.0.1 (bbbbbbb)", warnings: ["dirty", "unknown"] }]);
+    expect(offers).toEqual([{ version: "2.0.1 (bbbbbbb, uncommitted changes)", warnings: ["dirty", "unknown"] }]);
   });
 
   it("a confirmed card writes the script and starts it through the app; Not now starts nothing", async () => {
