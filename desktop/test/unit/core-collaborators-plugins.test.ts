@@ -158,7 +158,7 @@ describe("CorePluginWorld on PluginWorldHost", () => {
       components: { library: { rescan: calls.rescan }, images: {} },
       componentsTick: calls.componentsTick,
       createPluginBot: vi.fn(),
-      developerProject: () => null,
+      developerProject: () => null, devInstall: { offer: vi.fn() },
       epoch: "epoch-1",
       event: calls.event,
       followClaudeParts: calls.followClaudeParts,
