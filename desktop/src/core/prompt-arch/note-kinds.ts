@@ -116,6 +116,7 @@ export const NOTE_KINDS_BUT_LEADS = {
   workerLateNote: "watch-alert",
   workerEndedNote: "watch-alert",
   stillRunningNote: "watch-alert",
+  stillHeldNote: "watch-alert",
   neverFinishedNote: "interrupted",
   unreadWordsNote: "interrupted",
   NOTE_AGY_CARRIED: "worker-note.tail",
