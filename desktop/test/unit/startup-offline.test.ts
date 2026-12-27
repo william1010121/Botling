@@ -26,6 +26,7 @@ function data(lines: unknown[] = [LINE(1)]) {
   writeFileSync(join(root, "projects.json"), JSON.stringify([{ id: PROJECT, name: "Synthetic", avatar: "circle", folder: root }]));
   writeFileSync(join(root, "projects", PROJECT, "chat.json"), JSON.stringify(lines));
   writeFileSync(join(root, "settings.json"), JSON.stringify({ languageChoice: "zh-Hant" }));
+  writeFileSync(join(root, "last-shown.json"), JSON.stringify({ botId: PROJECT, mainId: "M-0" }));
   return { root, state: join(root, "last-shown.json"), chat: join(root, "projects", PROJECT, "chat.json") };
 }
 
@@ -45,8 +46,10 @@ it("reads the list and the newest lines, with nothing left to pick or approve", 
   expect([open.choices, open.approval, open.state]).toEqual([undefined, undefined, undefined]);
 });
 
-it("remembers ids only, and shows that chat next time", () => {
+it("shows nothing until a launch has told it the ids, then that chat; it keeps ids only", () => {
   const { root, state } = data();
+  rmSync(state);
+  expect(offlineSource(root, state).snapshot()).toBeNull();
   offlineSource(root, state).remember({ botId: PROJECT, mainId: "M-1" });
   expect(JSON.parse(readFileSync(state, "utf8"))).toEqual({ botId: PROJECT, mainId: "M-1" });
   const answer = offlineSource(root, state).snapshot()!;

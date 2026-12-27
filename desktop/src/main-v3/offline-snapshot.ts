@@ -6,7 +6,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync, statSync, writ
 import type { BotView, MessageView } from "../contract";
 import { messageView } from "../core/bot/view-functions";
 import { savedLanguage } from "../core/prompts";
-import { MAIN_BOT_ID, isChatRecord, isProjectRecord, swiftDateISO } from "../core/store/records";
+import { isChatRecord, isProjectRecord, swiftDateISO } from "../core/store/records";
 import { Layout, mainProfile, projectProfile, type BotProfile } from "../core/store/workspace";
 import { NOTICE_ID, type Snapshot } from "./adapter-types";
 
@@ -17,11 +17,12 @@ const MAX_LIST_BYTES = 8 * 1024 * 1024;
 const BOT_ID = /^[A-Za-z0-9-]{1,64}$/;
 const MAINTAINER_NAME = "Maintainer";
 
-/** Ids only: the chat on screen last, and which two rows projects.json does not hold. */
+/** Ids only: the chat on screen last, and which two rows projects.json does not hold. Without it there is no cached
+ * view: the server's main bot id is its own, and a guessed one would be replaced on attach, hiding a typed draft. */
 export interface LastShown { botId: string; mainId?: string; maintainerId?: string }
 
 export interface OfflineSource {
-  /** Null: nothing to show (a new data folder, unreadable files); the page then waits for the server as before. */
+  /** Null: nothing to show (no launch has reached the server yet, unreadable files); the page then waits for it. */
   snapshot(botId?: string): Snapshot | null;
   remember(value: LastShown): void;
 }
@@ -92,18 +93,18 @@ export function offlineSource(serverDir: string, stateFile: string, systemLangua
     snapshot(botId) {
       try {
         const projects = readJSONFile(Layout.projectsFile(serverDir), MAX_LIST_BYTES);
-        if (!Array.isArray(projects)) return null;
         const last = lastShown();
-        const main = mainProfile(serverDir, last?.mainId ?? MAIN_BOT_ID);
+        if (!Array.isArray(projects) || !last?.mainId) return null;
+        const main = mainProfile(serverDir, last.mainId);
         const profiles = [main, ...projects.filter(isProjectRecord)
           .filter((project) => BOT_ID.test(project.id) && !project.retired)
           .map((project) => projectProfile(serverDir, project))];
-        const maintainerId = last?.maintainerId;
+        const maintainerId = last.maintainerId;
         if (maintainerId && !profiles.some((profile) => profile.id === maintainerId)) {
           profiles.push({ ...main, id: maintainerId, name: MAINTAINER_NAME, role: "manager", storeDir: Layout.bot(serverDir, maintainerId), folder: Layout.bot(serverDir, maintainerId) });
         }
         const bots = profiles.map((profile) => row(profile, profile.id === maintainerId));
-        const wanted = botId ?? last?.botId;
+        const wanted = botId ?? last.botId;
         const newest = () => [...bots].filter((bot) => !bot.parent).sort((a, b) => (b.lastActivity ?? "").localeCompare(a.lastActivity ?? ""))[0]?.id;
         const chatId = wanted && profiles.some((profile) => profile.id === wanted) ? wanted : botId ? undefined : newest();
         const shown = profiles.find((profile) => profile.id === chatId);
