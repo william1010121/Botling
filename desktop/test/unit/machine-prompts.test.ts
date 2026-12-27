@@ -62,6 +62,8 @@ describe("the store", () => {
     writeFileSync(file, JSON.stringify({ local: "mac", satellites: { satA: 3, satB: "b" }, later: { a: 1 } }));
     expect(readMachinePrompts(dir)).toEqual({ local: "mac", satellites: { satB: "b" } });
     setMachinePrompt(dir, undefined, "new");
+    writeFileSync(join(dir, "machine-prompts.json"), JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), satellites: { satB: "b", satC: "x".repeat(MACHINE_PROMPT_MAX + 1) } }));
+    expect(machinePromptFor(dir, "satC")).toBe("");
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ local: "new", later: { a: 1 }, satellites: { satB: "b" } });
     writeFileSync(file, "{ not json");
     expect(readMachinePrompts(dir)).toEqual({ local: "", satellites: {} });
