@@ -13,7 +13,7 @@ export { apply };
 export type { ChatView, RunState, WorkspaceView };
 
 /** Only inputs used by the selected chat page; sidebar activity is deliberately excluded. */
-export type ChatRenderView = Pick<WorkspaceView, "chat" | "subagent" | "settings" | "components" | "resyncs" | "bots" | "plugins"> & { libraryVersion: number };
+export type ChatRenderView = Pick<WorkspaceView, "chat" | "subagent" | "settings" | "components" | "resyncs" | "bots" | "plugins" | "offline"> & { libraryVersion: number };
 
 // Worker progress changes the selected bot's sidebar row on every step. Compare only
 // its chat inputs before invalidating the expensive history conversion. Keep unknown/new
@@ -106,9 +106,9 @@ export class WorkspaceStore {
     }) ? previous.bots : view.bots;
     if (previous && previous.chat === view.chat && previous.subagent === view.subagent
       && previous.settings === view.settings && previous.libraryVersion === this.libraryVersion
-      && previous.resyncs === view.resyncs && previous.bots === bots && previous.plugins === view.plugins) return previous;
+      && previous.resyncs === view.resyncs && previous.bots === bots && previous.plugins === view.plugins && previous.offline === view.offline) return previous;
     return this.chatView = { chat: view.chat, subagent: view.subagent, settings: view.settings,
-      components: view.components, libraryVersion: this.libraryVersion, resyncs: view.resyncs, bots, plugins: view.plugins };
+      components: view.components, libraryVersion: this.libraryVersion, resyncs: view.resyncs, bots, plugins: view.plugins, offline: view.offline };
   };
 
   subscribeChat = (listener: () => void) => {
@@ -268,7 +268,7 @@ export class WorkspaceStore {
       const plugins = sameEpoch && this.view.plugins !== null && snapshot.plugins !== undefined
         && JSON.stringify(snapshot.plugins) === JSON.stringify(this.view.plugins)
         ? this.view.plugins : snapshot.plugins ?? null;
-      this.set({ ready: true, bots: snapshot.bots, imported: snapshot.imported, chat, subagent, resyncs: this.view.resyncs + 1, components: unchanged ? this.view.components : snapshot.components ?? {}, plugins, settings: snapshot.settings ?? this.view.settings, doctor: snapshot.doctor ?? this.view.doctor, waiting: snapshot.waiting ?? this.view.waiting, coreSwap: null, pluginPanel: panelFor(this.view.pluginPanel, snapshot.plugins) });
+      this.set({ ready: true, bots: snapshot.bots, imported: snapshot.imported, chat, subagent, resyncs: this.view.resyncs + 1, components: unchanged ? this.view.components : snapshot.components ?? {}, plugins, settings: snapshot.settings ?? this.view.settings, doctor: snapshot.doctor ?? this.view.doctor, waiting: snapshot.waiting ?? this.view.waiting, offline: snapshot.offline, coreSwap: null, pluginPanel: panelFor(this.view.pluginPanel, snapshot.plugins) });
     } catch (error) {
       // A failed obsolete request must not discard a later user's selection.
       if (generation !== this.selectionGeneration) return;

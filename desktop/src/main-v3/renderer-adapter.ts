@@ -81,6 +81,10 @@ export class RendererAdapter {
   private everAttached = false;
   /** A snapshot was answered, so the renderer holds an epoch to keep in step with. */
   private served = false;
+  /** A snapshot read from disk is on screen and the server has not been attached yet: nothing can be sent. */
+  private offlineShown = false;
+  /** The chat that snapshot showed: the first live one asks for the same. */
+  private offlineBot: string | null = null;
   private readonly attachWaiters = new Set<(attached: boolean) => void>();
   private stopped = false;
   private unsubscribe: (() => void) | null = null;
@@ -174,6 +178,10 @@ export class RendererAdapter {
           return await this.pluginCall(cmd, validVia);
         }
         return await this.command(cmd, validVia);
+      }
+      // Cached lines are only for reading: nothing is queued from them, and the page keeps what was typed.
+      if (this.offlineShown && cmd.type !== "chat.snapshot" && !READ_COMMANDS.has(cmd.type)) {
+        return { ok: false, error: { code: "core_unavailable", message: "Not sent: not connected to the Botling server yet." } };
       }
       if (cmd.type === "chat.snapshot") return { ok: true, result: await this.snapshot(cmd.botId, cmd.haveComponents, cmd.switchTrace) };
       if (cmd.type === "chat.history") return { ok: true, result: await this.history(cmd) };
@@ -437,6 +445,18 @@ export class RendererAdapter {
    * holds, and the renderer's copy is left out of the answer when both are the same version (the list is 750 KB of templates).
    */
   async snapshot(botId?: string, haveComponents?: string, traceId?: string): Promise<Snapshot> {
+    if (!this.everAttached && !this.base && this.options.offline) {
+      const cached = this.options.offline.snapshot(botId);
+      if (cached) {
+        this.offlineShown = true;
+        this.offlineBot = cached.chat?.botId ?? null;
+        this.options.milestone?.("snapshot.offline");
+        return cached;
+      }
+    }
+    // The first live answer keeps the chat the cached one showed.
+    const fromOffline = !botId && !this.base && !!this.offlineBot;
+    if (fromOffline) botId = this.offlineBot!;
     const started = performance.now();
     const generation = ++this.snapshotGeneration;
     const epoch = this.epoch;
@@ -488,6 +508,11 @@ export class RendererAdapter {
           fresh = true;
         }
       } catch (error) {
+        // The cached chat's bot is gone: the server picks.
+        if (fromOffline && (error as { wire?: WireError })?.wire?.code === "not_found") {
+          this.offlineBot = null;
+          return await this.snapshot(undefined, haveComponents, traceId);
+        }
         if (botId && generation === this.snapshotGeneration && (error as { wire?: WireError })?.wire?.code === "not_found") {
           this.emitEvent({ type: "bot.removed", botId });
           throw error;
@@ -516,7 +541,17 @@ export class RendererAdapter {
       linkReqMs: Math.round(linkReqMs), totalMs: Math.round(performance.now() - started),
     })}`);
     this.served = true;
+    if (fresh) this.options.milestone?.("snapshot.live");
+    this.rememberShown();
     return this.snapshotAnswer(chat, haveComponents);
+  }
+
+  /** For the next launch's cached view: ids only. */
+  private rememberShown(): void {
+    if (!this.options.offline || !this.shown || !this.base) return;
+    const mainId = this.base.bots.find((bot) => bot.role === "main")?.id;
+    const maintainerId = this.base.bots.find((bot) => bot.maintainer)?.id;
+    this.options.offline.remember({ botId: this.shown, ...(mainId ? { mainId } : {}), ...(maintainerId ? { maintainerId } : {}) });
   }
 
   private canSwitch(botId: string): boolean {
@@ -708,7 +743,10 @@ export class RendererAdapter {
     if (attached) {
       for (const done of this.attachWaiters) done(true);
       // The renderer's view may be behind on what changed while detached: a new epoch makes it take a fresh snapshot.
-      if (!this.wasAttached && this.everAttached && this.served) this.bumpEpoch();
+      // The first attach after a cached snapshot does the same, and lets commands through.
+      const cached = this.offlineShown;
+      this.offlineShown = false;
+      if (cached || (!this.wasAttached && this.everAttached && this.served)) this.bumpEpoch();
       this.everAttached = true;
     } else this.invalidatePluginsWeb();
     this.wasAttached = attached;

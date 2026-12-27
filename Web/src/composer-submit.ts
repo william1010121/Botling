@@ -27,6 +27,8 @@ export class ComposerSubmit {
   private graphicMode?: boolean;
   /** Why it cannot be turned on here now; an on mode can still be turned off. */
   private graphicBlocked?: GraphicBlocked;
+  /** The chat shown is the copy read before the server answered. */
+  private offline = false;
 
   constructor(host: Composer) {
     this.host = host;
@@ -62,6 +64,9 @@ export class ComposerSubmit {
   private get chipPreview(): HTMLElement { return this.host["chipPreview"]; }
   private get answerRow(): HTMLElement { return this.host["answerRow"]; }
   private get submissionStatus(): HTMLElement { return this.host["submissionStatus"]; }
+  private get connecting(): HTMLElement { return this.host["connecting"]; }
+  private get connectingText(): HTMLElement { return this.host["connectingText"]; }
+  private get plus(): HTMLButtonElement { return this.host["plus"]; }
   private get sendButton(): HTMLButtonElement { return this.host["sendButton"]; }
   private get mentions(): Mention[] { return this.host["mentions"]; }
   private set mentions(value: Mention[]) { this.host["mentions"] = value; }
@@ -89,6 +94,7 @@ export class ComposerSubmit {
   update(state: ChatState): void {
     this.setWords();
     this.switchDraft(state.botID);
+    this.showOffline(state.offline === true);
     const unknown = composerHost?.uncertainSend?.(state.botID);
     if (unknown && !this.sending.has(state.botID)) this.submissionStates.set(state.botID, { text: new DeliveryUncertain(unknown).message, uncertain: unknown });
     this.drawSubmissionStatus();
@@ -185,6 +191,16 @@ export class ComposerSubmit {
     }, failed);
   }
 
+  private showOffline(offline: boolean): void {
+    // The words stay as they are once a try to send has put the longer ones there.
+    if (offline !== this.offline || !offline) this.connectingText.textContent = t("composer.connecting");
+    this.offline = offline;
+    this.connecting.hidden = !offline;
+    this.root.classList.toggle("offline", offline);
+    this.plus.disabled = offline;
+    this.refreshSend();
+  }
+
   /** The user edited the open chat's box: a change inside the text on its way makes it new words. */
   edited(changes: ChangeSet): void {
     const sent = this.draftKey ? this.unedited.get(this.draftKey) : undefined;
@@ -194,6 +210,11 @@ export class ComposerSubmit {
 
   /** Sends what is typed (and any files). Returns true so Return does not also add a line. */
   submit(buttonToggle = false): boolean {
+    // Nothing leaves the box before the server is there; what is typed stays.
+    if (this.offline) {
+      this.connectingText.textContent = this.connecting.title = t("composer.notConnected");
+      return true;
+    }
     // A model change still being saved (the Answer-with pickers or the ⚙ popover) settles before the next turn goes out.
     if (this.draftKey && (this.models.blocked(this.draftKey) || this.session.blocked(this.draftKey))) return false;
     let text = this.text;
@@ -399,8 +420,8 @@ export class ComposerSubmit {
   refreshSend(): void {
     const key = this.draftKey;
     const busy = !!key && (this.sending.has(key) || this.models.blocked(key) || this.session.blocked(key));
-    this.graphicButton.disabled = !this.canToggleGraphic() || !key || busy || !!this.submissionStates.get(key)?.uncertain;
-    this.sendButton.disabled = busy || (this.text.trim() === "" && !this.hasFiles && !(this.chips.get(key ?? "") ?? []).some((entry) => !entry.chip.standing));
+    this.graphicButton.disabled = this.offline || !this.canToggleGraphic() || !key || busy || !!this.submissionStates.get(key)?.uncertain;
+    this.sendButton.disabled = this.offline || busy || (this.text.trim() === "" && !this.hasFiles && !(this.chips.get(key ?? "") ?? []).some((entry) => !entry.chip.standing));
   }
 
   /** A plugin's chip in the chat open now; it stays with that chat's draft until sent or removed. */

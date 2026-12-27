@@ -138,12 +138,13 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     if (!quoted && askRef.current?.botId === chat.botId) quoted = askReference(askRef.current.worker, askRef.current.ownerName, current.settings?.effectiveLanguage ?? null);
     let { state, extras } = watched ? subagentState(bot, watched) : current.subagent && !only ? subagentState(bot, current.subagent) : chatState(bot, chat, new Date(), quoted, {
       components: current.components, look: current.settings?.botLook ?? "original",
-      lang: current.settings?.effectiveLanguage ?? null, chatAvatarSize: current.settings?.chatAvatarSize ?? null, chatStyle: chatStyleSetting(current.settings), bots: current.bots,
+      lang: current.settings?.effectiveLanguage ?? current.offline?.lang ?? null, chatAvatarSize: current.settings?.chatAvatarSize ?? null, chatStyle: chatStyleSetting(current.settings), bots: current.bots,
       // Developer mode with Botling's source among the projects: replies get "not right" (`feedback`).
       feedback: !!current.settings?.developerMode && current.bots.some((candidate) => candidate.id === current.settings?.developerProject && candidate.role === "manager"),
       // The chat's menus are what the kernel slots of `botling.chat` hold (chat-slot.ts).
       plugins: chatPlugins(current.plugins),
     });
+    if (current.offline) state = { ...state, offline: true };
     if (lines) state = excerptState(state, lines, stamp, chartRef.current);
     if (watched) state = { ...state, peek: true, lang: current.settings?.effectiveLanguage ?? null };
     // Back in a project bot from its child chat: "New while you were in Release" over what came meanwhile.

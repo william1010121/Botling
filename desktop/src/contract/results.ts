@@ -120,6 +120,8 @@ export interface Results {
     botsOnly?: true;
     /** Advertises the narrow reads without changing the v1 wire schema or sending unknown commands to older servers. */
     chatReads?: true;
+    /** Window-main only: the bot list and chat as the files on disk had them, shown until botlingd answers (main-v3/offline-snapshot.ts). Nothing can be sent meanwhile. */
+    offline?: { lang: "en" | "zh-Hant" };
     plugins?: PluginsView; settings?: SettingsView; doctor?: DoctorView; waiting?: WaitingView };
   "chat.open": ChatSnapshot;
   "chat.meta": ChatMeta;

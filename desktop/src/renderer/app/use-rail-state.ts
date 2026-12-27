@@ -22,7 +22,7 @@ export function useRailState(client: Client, view: WorkspaceView, web: WebChrome
   // Bots whose colours clash get the least clashing one (avatars.ts); before any face below is drawn.
   // Once settled a colour is held in settings.json `botColors`, so nothing later moves it.
   const heldColors = setBotColors(view.bots, layout.pinnedBots, view.settings?.botColors);
-  const heldToWrite = view.settings && !web && view.bots.length > 0 && !sameHeldColors(view.settings.botColors, heldColors) ? heldColors : null;
+  const heldToWrite = view.settings && !view.offline && !web && view.bots.length > 0 && !sameHeldColors(view.settings.botColors, heldColors) ? heldColors : null;
   useEffect(() => {
     if (heldToWrite) void client.request({ type: "settings.set", change: { key: "botColors", value: heldToWrite } }).catch(() => {});
   }, [client, heldToWrite]);

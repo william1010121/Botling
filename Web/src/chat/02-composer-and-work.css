@@ -57,7 +57,13 @@ button.primary:disabled { opacity: 0.4; cursor: default; }
 /* Under the text: + and "Answer with" on the left, send on the right. */
 /* Its boxes are 32px with a 16px icon: half the inset puts the icon where the text of the rows above starts. */
 .composer-tools { display: flex; align-items: center; gap: 8px; padding: 0 calc(var(--chat-inset) / 2) 8px; flex-wrap: wrap; }
-.composer-gap { flex: 1; }
+.composer-gap { flex: 1; display: flex; justify-content: flex-end; min-width: 0; }
+/* Before the server answers: a quiet line in the toolbar's free space; send and + look off. */
+.composer-connecting { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.composer-connecting[hidden] { display: none; }
+.composer-connecting > .spinner { flex: none; width: 12px; height: 12px; margin: 0; }
+.composer-connecting > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.composer.offline .send:disabled, .composer.offline .plus:disabled { opacity: .35; cursor: default; }
 /* "Answer with", in a bot with two heads: Both / Claude / Codex as one segmented control */
 .answer-with {
   display: inline-flex; align-items: center; gap: 2px; height: var(--control-h); padding: 2px; flex: none;

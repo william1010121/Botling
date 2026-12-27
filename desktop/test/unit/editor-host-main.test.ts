@@ -94,6 +94,20 @@ it('keeps the opening window hidden until both the native editor state and its l
 });
 
 
+it.each(['untouched','used','background'])('shows once the shell has painted and gives the chat the keyboard later only in an %s window',async mode=>{
+ const f=fixture(),stamp=await f.ready,contents=f.view.webContents,shell=f.owner.webContents;
+ f.owner.isFocused=()=>mode!=='background';
+ await f.revealWhenReady(false,Promise.resolve());
+ expect(f.owner.show).toHaveBeenCalledTimes(1);expect(contents.focus).not.toHaveBeenCalled();
+ if(mode==='used')shell.emit('input-event',{},{type:'mouseDown'});
+ ipcMain.emit(EDITOR_CHANNEL.up,{sender:contents,senderFrame:contents.mainFrame},{stamp,message:{botling:'hostObservation',chatId:'main',revision:1,intentEpoch:0}});
+ ipcMain.emit(EDITOR_CHANNEL.layout,{sender:shell,senderFrame:shell.mainFrame},{stamp,bounds:{x:200,y:60,width:600,height:600}});
+ await new Promise(resolve=>setImmediate(resolve));
+ expect(contents.focus).toHaveBeenCalledTimes(mode==='untouched'?1:0);
+ expect(shell.listenerCount('input-event')).toBe(0);
+});
+
+
 it.each(['hidden','closed'])('never reveals or focuses an opening owner that is %s',async mode=>{
  const f=fixture(),stamp=await f.ready,contents=f.view.webContents;
  const reveal=f.revealWhenReady(mode==='hidden');

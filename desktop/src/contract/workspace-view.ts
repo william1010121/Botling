@@ -50,6 +50,8 @@ export interface WorkspaceView {
   doctor?: DoctorView | null;
   /** What waits on you across the bots, and managers' "In progress" (the right panel). */
   waiting: WaitingView;
+  /** Set while the view was read from disk and the server has not answered yet (main-v3/offline-snapshot.ts): read only. */
+  offline?: { lang: "en" | "zh-Hant" };
   /** The core is being replaced by a newer build (a fresh snapshot from the new core clears it). */
   coreSwap?: "draining" | "updating" | null;
   /** A plugin panel its program part opened (`ui.openView`), until closed. */

@@ -75,3 +75,25 @@ it('an on-screen keyboard\'s letters (no key code) do not count as a physical ke
   key({ key: 'Enter', code: '', keyCode: 13 });
   expect(send).not.toHaveBeenCalled();
 });
+
+it('before the server is connected, Return and the button send nothing and the text stays', () => {
+  const send = setup();
+  composer!.update({ ...state(), offline: true });
+  key({ key: 'Enter', code: 'Enter', keyCode: 13 });
+  expect(send).not.toHaveBeenCalled();
+  expect(composer!.text).toBe('first line');
+  expect(document.querySelector<HTMLButtonElement>('.send')!.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('.plus')!.disabled).toBe(true);
+  const status = document.querySelector<HTMLElement>('.composer-connecting')!;
+  expect(status.hidden).toBe(false);
+  // Another state while still offline keeps what the try to send said.
+  const said = status.textContent;
+  composer!.update({ ...state(), offline: true });
+  expect(status.textContent).toBe(said);
+  composer!.update(state());
+  expect(status.hidden).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('.plus')!.disabled).toBe(false);
+  expect(composer!.text).toBe('first line');
+  key({ key: 'Enter', code: 'Enter', keyCode: 13 });
+  expect(send).toHaveBeenCalledTimes(1);
+});
