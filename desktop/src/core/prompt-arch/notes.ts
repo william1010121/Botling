@@ -440,6 +440,11 @@ export function restartInterruptedWorkers(taskIds: readonly string[]): string {
     JSON.stringify(taskIds)}. Each had a pending approval, tool execution, or unconfirmed delivery. Reconcile the original tasks before deciding how to proceed.)`;
 }
 
+/** kind: restart */
+export function restartInterruptedAppWorkers(taskIds: readonly string[]): string {
+  return `(App: App worker task IDs interrupted by the restart (nothing was replayed; continue any that are still needed with app_send_message to the same task_id, do not create replacements): ${taskIds.join(", ")})`;
+}
+
 // ---- worker-note -----------------------------------------------------------
 /** kind: worker-note.tail */
 export const NOTE_OVERTAKEN = "(App: this worker has since finished, and its final report was already given to you. The note below is older: anything it asks or says is under way may be settled.)";

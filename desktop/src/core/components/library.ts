@@ -142,6 +142,8 @@ export function safeName(name: string): string {
 export interface HistoryGit {
   readonly folder: string;
   hasPrevious(path: string): boolean;
+  /** `hasPrevious` of many paths at once; null when each has to be asked alone. */
+  hasPreviousAll?(paths: string[]): Map<string, boolean> | null;
   revert(path: string, label: string): string | null;
 }
 
@@ -304,8 +306,21 @@ export class ComponentLibrary {
     return path.startsWith(base) ? path.slice(base.length) : null;
   }
 
+  /** Nothing is known yet: git is asked about every component together. */
+  private fillPrevious() {
+    const paths = new Map<string, string>();
+    for (const name of this.names) {
+      const path = this.gitPath(name);
+      if (path) paths.set(name, path);
+    }
+    let answers: Map<string, boolean> | null | undefined;
+    try { answers = this.git?.hasPreviousAll?.([...paths.values()]); } catch { return; }
+    if (answers) for (const [name, path] of paths) this.previous.set(name, answers.get(path) ?? false);
+  }
+
   /** There is an earlier version in git to go back to (`hasPrevious`); asked once per change. */
   hasPrevious(name: string): boolean {
+    if (!this.previous.size) this.fillPrevious();
     const known = this.previous.get(name);
     if (known !== undefined) return known;
     const path = this.gitPath(name);

@@ -108,6 +108,7 @@ export class CoreBotOptions {
       headConfig: options.headConfig,
       bundledSkillsRoot: options.skills?.bundledRoot,
       htmlPreviewTheme: () => settingsView(settingsNow()).appTheme,
+      language: () => this.host.language(),
       engineModels: options.engineModels,
       agyConfig: options.agyConfig ? (p, config) => options.agyConfig!(p, { ...config, rules: () => this.host.orchestrationRules(), language: () => this.host.language() }) : options.agyConfig,
       orchestrationRules: () => this.host.orchestrationRules(),

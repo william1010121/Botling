@@ -387,11 +387,20 @@ export class Core {
   private pluginsStarting: Promise<void> | null = null;
   private pluginsWanted = false;
 
-  /** Opens the sealed secrets and starts the plugin programs, once (`deferPluginStart` holds it until this call). */
+  /** Opens the sealed secrets and starts the plugin programs, once (`deferPluginStart` holds it, and the start's Doctor check, until this call). */
   startPlugins(): Promise<void> {
     // An update candidate that is not committed yet runs no plugin program: `activate` starts them then.
     if (!this.activated) { this.pluginsWanted = true; return Promise.resolve(); }
-    return this.pluginsStarting ??= this.plugins.start().catch((error) => this.log(`plugins: ${(error as Error).message}`));
+    if (!this.pluginsStarting) {
+      // Held with the plugin programs: the start check verifies signatures synchronously, and is only a status view.
+      if (this.options.deferPluginStart) this.checkAtStart();
+      this.pluginsStarting = this.plugins.start().catch((error) => this.log(`plugins: ${(error as Error).message}`));
+    }
+    return this.pluginsStarting;
+  }
+
+  private checkAtStart() {
+    if (this.options.doctor) void this.doctor.run(false).catch(() => this.log("Doctor check failed."));
   }
 
   activate() {
@@ -400,7 +409,7 @@ export class Core {
     // Held before anything here can begin a turn (restart recovery does): such a turn waits for the start (`startPending`).
     if (this.options.deferPluginStart) this.plugins.holdStart(() => void this.startPlugins());
     const marks = new PhaseMarks(this.options.phaseLog, "core activate");
-    if (this.options.doctor) void this.doctor.run(false).catch(() => this.log("Doctor check failed."));
+    if (!this.options.deferPluginStart) this.checkAtStart();
     const slowestBots = new Slowest(5);
     for (const bot of this.bots.values()) {
       const began = performance.now();
@@ -412,12 +421,12 @@ export class Core {
     // Started by a core hot swap: the old core's sessions go on, and what waited there is delivered.
     this.coreSwap.adoptSwap();
     marks.lap("adopt swap");
-    try { new RestartJournal(this.options.dataDir).recover(entry => {
+    try { new RestartJournal(this.options.dataDir, line => this.log(line)).recover(entry => {
       const bot=this.bots.get(entry.botId);if(!bot)throw Error("Original bot unavailable.");bot.adoptRestart(entry);
     }, (entry,reason) => {
       const bot=this.bots.get(entry.botId);
       try { bot?.retainRestartIdentity(entry); } catch(error) { this.log(`restart identity: ${String(error)}`); }
-      if (bot) bot.restartPaused(entry, reason); else this.mainBot()?.appNotice(restartPausedNotice(entry, reason));
+      if (bot) bot.restartPaused(entry, reason); else this.mainBot()?.appNotice(restartPausedNotice(entry, reason, undefined, false, this.language()));
       this.log(`restart ${entry.botId}: ${reason}`);
     }); } catch(error){
       this.log(String(error));

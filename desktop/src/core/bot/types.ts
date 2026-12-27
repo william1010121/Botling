@@ -80,6 +80,8 @@ export interface BotOptions {
   /** Trusted bundled skills location, used to rebuild a chart reader on Core recovery. */
   bundledSkillsRoot?: string;
   htmlPreviewTheme?: () => "light" | "dark" | "system";
+  /** The app's language now, for the notices it writes in the chat. */
+  language?: () => string;
   /** How to run its Codex head (null: Codex is not available here). */
   codexConfig?: ((profile: BotProfile, session: SessionStartCodex) => CodexHeadConfig) | null;
   /** The instructions for this bot's head (settings may change between wakes). */

@@ -14,7 +14,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { nativeRestartContext } from "../claude-restart";
 import { chartForKind, type ChartKind } from "../chart-skill";
-import { restartInterruptedWorkers } from "../prompt-arch/notes";
+import { restartInterruptedAppWorkers, restartInterruptedWorkers } from "../prompt-arch/notes";
 import { claudeConfigFolder } from "../claude-files";
 import { capabilitiesOf } from "../agent/capabilities";
 import { HEAD_CAPABILITIES } from "../agent/head-adapter";
@@ -26,7 +26,7 @@ import type { BotContext } from "./context";
 import { displayName, type Engine } from "../heads";
 import { CONTINUE_NOTE, ticketOf, workerNoteOf, type SwapEntry, type SwapQueued } from "../hot-swap";
 import { PLUGINS_RESTART, type AgentHead, type BotOptions, type Origin, type Turn } from "./types";
-import { RESEND_WAITING, RESTART_NOTE, restartPausedNotice, type RestartEntry } from "../restart-continuation";
+import { RESTART_NOTE, resendWaitingLabel, restartPausedNotice, type RestartEntry } from "../restart-continuation";
 import { newId, toSwiftDate } from "../store/records";
 import type { BotStore } from "../store/bot-store";
 import type { SubagentBook } from "../subagents";
@@ -588,10 +588,11 @@ export class BotRestart {
     const waiting = (entry.queued ?? []).filter((saved) => ["user", "app", "background"].includes(saved.origin));
     const own = (userId: string) => this.owner.records.find((record) => record.id === userId && record.role === "user")?.text ?? null;
     const offered = waiting.length > 0 && !this.owner.readOnly && !!this.botFor(entry.engine);
-    const text = restartPausedNotice(entry, reason, own, offered);
+    const language = this.options.language?.();
+    const text = restartPausedNotice(entry, reason, own, offered, language);
     if (!offered) return this.appNotice(text);
     let sent = false;
-    return this.appNotice(text, [{ label: RESEND_WAITING, recommended: true }], (index) => {
+    return this.appNotice(text, [{ label: resendWaitingLabel(language), recommended: true }], (index) => {
       if (index !== 0 || sent) return;
       sent = true;
       const bot = this.botFor(entry.engine);
@@ -623,13 +624,20 @@ export class BotRestart {
     const restarted = bot.restartedWorkers(entry);
     // Older Bot ports carry only the queue. Workers on the current port also receive their checkpoint.
     bot.restarts?.restartAdopted(entry.workers, entry.restartedAt, entry.providerTurnId);
-    // The coordinator's own app workers (own processes) are told; a Codex head's workers the app reconciles itself.
-    const ownWorkers=[...(entry.claudeWorkers ?? []), ...restarted.filter(r=>r.adapter==="claude-process").map(r=>r.id)];
+    // Claude app workers (own processes) are told to the coordinator; its head's own workers the app reconciles itself.
+    // A Codex or Antigravity head hears only of those with no result coming: a held report says it itself, a waiting one wakes.
+    const headRun = capabilitiesOf(bot.engine).workersRunIn === "head";
+    const ownWorkers=[...(entry.claudeWorkers ?? []), ...restarted.filter(r=>r.adapter==="claude-process" && (!headRun || (r.report.state === "none" && !r.wait))).map(r=>r.id)];
+    const continues = entry.continue && (!HEAD_CAPABILITIES[entry.engine].confirmsRestartTurn || !!entry.providerTurnId?.trim());
+    // With no continuation to carry them, such a head gets a turn of its own for them. The head starts before anything is
+    // queued: a refused recovery throws here, and nothing is sent.
+    const tell = headRun && !continues && ownWorkers.length > 0;
+    if (tell) bot.ensureHead();
     const interrupted = restarted.filter(r => r.engineData.restartSafe === false).map(r => r.id);
     const reconciled=[...(entry.workers ?? []).map(w=>w.id), ...restarted.filter(r=>r.adapter!=="claude-process" && r.engineData.restartSafe!==false).map(r=>r.id)];
     const nativeContext=entry.nativeChildren?.length?nativeRestartContext(entry.nativeChildren,{cwd:entry.nativeCwd??bot.commandFolder,configDir:entry.nativeConfigDir,sessionId:entry.sessionId!}):"";
     const pending: Turn[] = [];
-    if (entry.continue && (!HEAD_CAPABILITIES[entry.engine].confirmsRestartTurn || entry.providerTurnId?.trim())) {
+    if (continues) {
       const chart = this.restoreChart(entry.chart);
       const continuation = chart ? `${chart.note}\n\n${RESTART_NOTE}` : RESTART_NOTE;
       const turn=bot.newTurn(entry.userId ? "user" : "app",continuation+nativeContext+(reconciled.length ? "\nExisting worker task IDs (the app reconciles these; do not create replacements): "+reconciled.join(", ") : "")
@@ -664,6 +672,11 @@ export class BotRestart {
       const report = bot.newTurn("app", restartInterruptedWorkers(interrupted), null);
       report.retried = true;
       pending.push(report);
+    }
+    if (tell) {
+      const note = bot.newTurn("app", restartInterruptedAppWorkers(ownWorkers), null);
+      note.retried = true;
+      pending.push(note);
     }
     for (const turn of pending) bot.queue.push(turn);
     if (bot.queue.length) bot.next();

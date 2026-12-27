@@ -423,77 +423,188 @@ describe("the app going away", () => {
 // its finished report was held for it, and the app's restart then dropped it.
 describe("a held report behind a command that says nothing more", () => {
   const QUIET = 10 * 60_000;
+  /** One slot: a second worker waits for this one's run to be over, as anything that depends on it does. */
   async function held(options: Parameters<typeof claudeHarness>[1] = {}, file: string | null = outputFile("skipped by capacity\n"), monitor = false) {
-    const x = await open(options);
+    const notes: { id: string; text: string }[] = [];
+    const taking = { notes: true };
+    let core!: WorkerCore;
+    const at = mkdtempSync(join(tmpdir(), "late-ledger-"));
+    const all: Parameters<typeof claudeHarness>[1] = { maxRunning: 1,
+      core: (o, legacy) => core = new WorkerCore({ ...o, store: new WorkerLedger(join(at, "workers.json"), legacy),
+        note: (note, text) => { if (!taking.notes) return false; notes.push({ id: note.id, text }); return true; } }), ...options };
+    const x = await open(all);
     x.h.say(x.head, { kind: "backgroundStarted", id: "bg1", description: "build the zip", monitor });
     if (file) x.h.say(x.head, { kind: "toolResult", id: "bg1", output: "", failed: false, launch: { outputFile: file } } as any);
+    await x.h.workers.tool("app_handoff", { name: "Next", instructions: "Use the zip" });
     x.h.result(x.head, "Done: the zip is written.");
     await wait();
     expect(x.h.reports).toEqual([]);
-    return { ...x, file };
+    expect(x.h.heads).toHaveLength(1);
+    return { ...x, file, notes, taking, core, options: all };
   }
+  const notReleased = (x: Awaited<ReturnType<typeof held>>) => {
+    expect(x.h.reports).toEqual([]);
+    expect(x.h.heads).toHaveLength(1);
+    expect(x.core.get(x.task_id)!.status).toBe("running");
+  };
 
-  it("sends the report once the output has been quiet, without stopping the command, and still hands its end on", async () => {
-    const { h, head } = await held();
+  it("tells the owner the report once the output has been quiet, and releases nothing that waits for the worker", async () => {
+    const x = await held();
     await wait(QUIET - 60_000);
-    expect(h.reports).toEqual([]);
+    expect(x.notes).toEqual([]);
     await wait(120_000);
-    expect(h.reports).toHaveLength(1);
-    expect(h.reports[0]!.text).toContain("Done: the zip is written.");
-    expect(h.reports[0]!.text).toContain("Still running in the background");
-    expect(head.terminated || head.finished).toBe(false);
-    end(h, head, "bg1", "build killed");
-    await wait(LATE_RETRY_MS * 3);
-    expect([...h.reports.slice(1).map((r) => r.text), ...head.sent.slice(1).map((s) => s.text)].join("\n")).toContain("build killed");
+    expect(x.notes).toHaveLength(1);
+    for (const part of [x.task_id, "Done: the zip is written.", "still running", "build the zip", "incomplete"]) expect(x.notes[0]!.text).toContain(part);
+    notReleased(x);
+    expect(x.head.terminated || x.head.finished).toBe(false);
+    await wait(QUIET * 2);
+    expect(x.notes).toHaveLength(1);
+    notReleased(x);
   });
 
-  it("keeps waiting for a command that still prints", async () => {
-    const { h, file } = await held();
+  it("an app that goes away after the note hands the report on once at the next start, as one nobody has had", async () => {
+    const x = await held();
+    await wait(QUIET + 60_000);
+    expect(x.notes).toHaveLength(1);
+    await x.h.workers.close();
+    const h = claudeHarness(x.h.dir, x.options);
+    made.push(h.workers);
+    const record = h.workers.core.get(x.task_id)!;
+    expect(record.status).toBe("interrupted");
+    // Not "none": a restart does not also list this worker as having no result (bot/restart.ts `adoptRestart`).
+    expect(record.report.state).toBe("pending");
+    h.workers.redeliver();
+    await wait(LATE_RETRY_MS * 3);
+    h.workers.redeliver();
+    const reports = h.reports.filter((report) => report.text.includes("Done: the zip is written."));
+    expect(reports).toHaveLength(1);
+    expect(reports[0]!.text.split("Done: the zip is written.")).toHaveLength(2);
+    expect(x.notes).toHaveLength(1);
+  });
+
+  it("the command's real end past the window releases it, and reaches the owner once", async () => {
+    const x = await held();
+    await wait(QUIET + 60_000);
+    expect(end(x.h, x.head, "bg1", "build killed")).toBe(true);
+    await wait(LATE_RETRY_MS * 3);
+    expect(x.h.reports).toHaveLength(1);
+    expect(x.h.reports[0]!.text.split("build killed")).toHaveLength(2);
+    expect(x.h.reports[0]!.text).toContain("Done: the zip is written.");
+    expect(x.h.heads).toHaveLength(2);
+    expect(x.notes).toHaveLength(1);
+  });
+
+  it("the command ending inside the window after the note wakes the worker, and one report releases what waits", async () => {
+    const x = await held({ keepAliveFor: () => 60 * 60_000 });
+    await wait(QUIET + 60_000);
+    expect(x.notes).toHaveLength(1);
+    expect(end(x.h, x.head, "bg1", "build done")).toBe(false);
+    notReleased(x);
+    x.h.say(x.head, { kind: "init", sessionId: "" });
+    x.h.result(x.head, "The zip is verified.");
+    await wait(QUIET * 2);
+    expect(x.h.reports).toHaveLength(1);
+    expect(x.h.reports[0]!.text.split("Done: the zip is written.")).toHaveLength(2);
+    expect(x.h.reports[0]!.text).toContain("The zip is verified.");
+    expect(x.h.heads).toHaveLength(2);
+    expect(x.notes).toHaveLength(1);
+  });
+
+  it("an owner that never takes the note does not keep the report past the long cap", async () => {
+    const x = await held();
+    x.taking.notes = false;
+    await wait(BACKGROUND_WAIT_CAP_MS + 120_000);
+    expect(x.h.reports).toHaveLength(1);
+    expect(x.h.heads).toHaveLength(2);
+  });
+
+  it("the long cap releases it, saying the command still runs", async () => {
+    const x = await held();
+    await wait(BACKGROUND_WAIT_CAP_MS + 120_000);
+    expect(x.h.reports).toHaveLength(1);
+    expect(x.h.reports[0]!.text).toContain("Still running in the background");
+    expect(x.h.heads).toHaveLength(2);
+    expect(x.head.terminated).toBe(false);
+  });
+
+  it("stopping the worker releases it, and no note or held report follows", async () => {
+    const x = await held();
+    await x.h.workers.stopWorker(x.task_id);
+    await wait(QUIET * 2);
+    expect(x.notes).toEqual([]);
+    expect(x.h.heads).toHaveLength(2);
+    expect(JSON.stringify(x.core.get(x.task_id)!.engineData.watched ?? null)).not.toContain("Done: the zip is written.");
+  });
+
+  it("offers the note again when the owner cannot take it", async () => {
+    const x = await held();
+    x.taking.notes = false;
+    await wait(QUIET + 60_000);
+    x.taking.notes = true;
+    await wait(LATE_RETRY_MS * 2);
+    expect(x.notes).toHaveLength(1);
+    notReleased(x);
+  });
+
+  it("words queued for the worker go first; its next report is told after a new quiet time", async () => {
+    const x = await held();
+    await x.h.workers.sendToWorker(x.task_id, "also check the log");
+    await wait(QUIET + 60_000);
+    expect(x.notes).toEqual([]);
+    x.h.say(x.head, { kind: "command", id: x.head.sent.at(-1)!.uuid, state: "started" });
+    x.h.say(x.head, { kind: "init", sessionId: "" });
+    x.h.result(x.head, "The log is clean.");
+    await wait(QUIET + 60_000);
+    expect(x.notes).toHaveLength(1);
+    expect(x.notes[0]!.text).toContain("Done: the zip is written.");
+    expect(x.notes[0]!.text).toContain("The log is clean.");
+    notReleased(x);
+  });
+
+  it("tells it also when the command's later end would not be handed on (late path off)", async () => {
+    const x = await held({ keepAliveFor: () => null });
+    await wait(QUIET + 60_000);
+    expect(x.notes).toHaveLength(1);
+    notReleased(x);
+  });
+
+  it("says nothing while the command still prints", async () => {
+    const x = await held();
     for (let i = 0; i < 4; i++) {
       await wait(QUIET / 2);
-      utimesSync(file!, new Date(Date.now()), new Date(Date.now()));
+      utimesSync(x.file!, new Date(Date.now()), new Date(Date.now()));
     }
-    expect(h.reports).toEqual([]);
+    expect(x.notes).toEqual([]);
     await wait(QUIET + 60_000);
-    expect(h.reports).toHaveLength(1);
+    expect(x.notes).toHaveLength(1);
   });
 
-  for (const [what, options, file, monitor] of [
-    ["a Monitor", {}, outputFile("watching\n"), true],
-    ["a command whose output cannot be read", {}, null, false],
-    ["a command whose end nothing would take", { keepAliveFor: () => null }, outputFile("x\n"), false],
+  for (const [what, file, monitor] of [
+    ["a Monitor", outputFile("watching\n"), true],
+    ["a command whose output cannot be read", null, false],
   ] as const) {
-    it(`keeps holding for ${what}`, async () => {
-      const { h } = await held(options, file, monitor);
+    it(`says nothing for ${what}`, async () => {
+      const x = await held({}, file, monitor);
       await wait(QUIET * 2);
-      expect(h.reports).toEqual([]);
+      expect(x.notes).toEqual([]);
+      notReleased(x);
     });
   }
 
   for (const late of ["on", "off"] as const) {
-    it(`the app going away while it is held keeps the report for the owner (late path ${late})`, async () => {
-      const at = mkdtempSync(join(tmpdir(), "late-ledger-"));
-      const options: Parameters<typeof claudeHarness>[1] = { ...(late === "off" ? { keepAliveFor: () => null } : {}),
-        core: (o, legacy) => new WorkerCore({ ...o, store: new WorkerLedger(join(at, "workers.json"), legacy) }) };
-      const first = await held(options);
+    it(`the app going away after the note keeps the run interrupted and the report for the owner (late path ${late})`, async () => {
+      const first = await held(late === "off" ? { keepAliveFor: () => null } : {});
+      await wait(QUIET + 60_000);
       await first.h.workers.close();
-      const h = claudeHarness(first.h.dir, { keepAliveFor: () => WINDOW, ...options });
+      const h = claudeHarness(first.h.dir, { keepAliveFor: () => WINDOW, ...first.options });
       made.push(h.workers);
       h.workers.redeliver();
       expect(h.workers.core.get(first.task_id)!.status).toBe("interrupted");
-      expect(h.reports).toHaveLength(1);
-      expect(h.reports[0]!.text).toContain("Done: the zip is written.");
+      const own = h.reports.filter((report) => report.id === first.task_id);
+      expect(own).toHaveLength(1);
+      expect(own[0]!.text).toContain("Done: the zip is written.");
     });
   }
-
-  it("a stopped worker leaves no held report to be said later", async () => {
-    let core!: WorkerCore;
-    const at = mkdtempSync(join(tmpdir(), "late-ledger-"));
-    const { h, task_id } = await held({ core: (o, legacy) => core = new WorkerCore({ ...o, store: new WorkerLedger(join(at, "workers.json"), legacy) }) });
-    await h.workers.stopWorker(task_id);
-    await wait();
-    expect(JSON.stringify(core.get(task_id)!.engineData.watched ?? null)).not.toContain("Done: the zip is written.");
-  });
 });
 
 /** The options the bot builds from the user's saved `workerCacheWindow`. */
