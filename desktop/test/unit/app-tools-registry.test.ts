@@ -23,8 +23,15 @@ afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: t
 describe("app tools, byte for byte", () => {
   it("gives no engine's coordinator or worker a browser tool, and a bridge refuses a stale call of one", async () => {
     const engines = ["claude", "codex", "agy"] as const;
-    const lists: ReadonlyArray<ReadonlyArray<{ name: string }>> = [...engines.flatMap(engine => [appTools(engine), appTools(engine, { satellites: true }), workerAppTools(engine)]), CLAUDE_APP_TOOLS, AGY_APP_TOOLS, MANAGED_TOOLS];
-    for (const list of lists) expect(list.map(tool => tool.name).filter(name => name.startsWith("app_browser_"))).toEqual([]);
+    const namesOf = (list: ReadonlyArray<object>): string[] => list.map(tool => (tool as { name: string }).name);
+    const lists: string[][] = [
+      ...engines.flatMap(engine => [namesOf(appTools(engine)), namesOf(appTools(engine, { satellites: true })), namesOf(workerAppTools(engine))]),
+      namesOf(CLAUDE_APP_TOOLS), namesOf(AGY_APP_TOOLS), namesOf(MANAGED_TOOLS),
+    ];
+    for (const names of lists) {
+      expect(names.length).toBeGreaterThan(0);
+      expect(names.filter(name => name.startsWith("app_browser_"))).toEqual([]);
+    }
     for (const name of ["app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract"]) expect(isBotTool(name), name).toBe(false);
     const cwd = mkdtempSync(join(tmpdir(), "botling-no-browser-tools-"));
     dirs.push(cwd);
