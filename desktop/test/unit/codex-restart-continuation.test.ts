@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CoreHarness, MAIN } from "../core-harness";
 import { ledgerRecords, tempDir, until } from "../helpers";
@@ -171,4 +171,106 @@ it.each(["/holdtool", "/holdapproval"])("isolates an unsafe worker (%s) and cont
   expect(inputs.filter(call => call.kind === "turn" && call.text.split("\n\n").includes("queued after restart"))).toHaveLength(1);
   expect(inputs.filter(isInterruptedReport)).toHaveLength(1);
   expect(inputs.filter(call => [worker.conversationId, completed.conversationId].includes(call.thread) && call.kind === "worker")).toHaveLength(2);
+});
+
+/** Rewrites one record of the member's worker ledger (the core is down), as a later load would have left it. */
+function editLedger(dir: string, id: string, edit: (record: any) => void) {
+  for (const name of readdirSync(dir, { recursive: true }) as string[]) {
+    if (!name.endsWith("worker-ledger.json")) continue;
+    const ledger = JSON.parse(readFileSync(join(dir, name), "utf8"));
+    const record = ledger.records.find((r: any) => r.id === id);
+    if (!record) continue;
+    edit(record);
+    writeFileSync(join(dir, name), JSON.stringify(ledger));
+  }
+}
+const owes = (text: string) => (record: any) => {
+  record.report = { state: "pending", text, status: "done", attempts: 0 };
+  record.engineData.outlivedWait = true;
+};
+
+/** A Codex head that handed work to a Claude app worker (its own process), with that worker at work. */
+async function withClaudeWorker(f: ReturnType<typeof fixture>) {
+  const a = f.boot();
+  const prior = await send(a, "Earlier chat context");
+  await finished(a, prior.turnId);
+  const handoff = await send(a, "/claude-worker /slow");
+  await finished(a, handoff.turnId);
+  const worker = await until(() => ledgerRecords(f.dir).find(r => r.engine === "claude" && r.status === "running" && r.conversationId),
+    { what: "Claude worker at work" });
+  writeFileSync(join(f.dir, "main", "memory.md"), "Saved context from before the restart");
+  return { a, worker };
+}
+async function prepare(core: CoreHarness) {
+  core.post({ botling: "prepareRestart", id: 900 });
+  expect(await until(() => core.responses.get(900 as unknown as string), { what: "restart checkpoint" })).toMatchObject({ ok: true });
+  await core.kill();
+}
+function changeToolList(f: ReturnType<typeof fixture>) {
+  const mapping = join(f.dir, "codex-threads", f.entry().sessionId.toLowerCase());
+  const thread = readFileSync(mapping, "utf8").trim();
+  writeFileSync(`${mapping}.managed`, JSON.stringify({ thread, tools: "obsolete tool signature" }));
+  return thread;
+}
+const PAUSED = /Restart continuation|重啟後沒有自動接續|Mixed Codex/;
+
+// 2026-12-27: a build removed four browser tools; an idle Codex head with only a Claude worker interrupted was paused.
+it.each(["interrupted worker", "held report"])("continues in a new thread when the tool list changed and the old one holds no work (%s)", async (kind) => {
+  const f = fixture();
+  const { a, worker } = await withClaudeWorker(f);
+  await prepare(a);
+  expect(f.entry()).toMatchObject({ continue: false });
+  const original = changeToolList(f);
+  if (kind === "held report") editLedger(f.dir, worker.id, owes("HELD-REPORT evidence"));
+
+  const b = f.boot();
+  await until(() => ["dispatched", "blocked"].includes(f.entry().state), { what: "restart recovery" });
+  expect(f.entry().state).toBe("dispatched");
+  const starts = () => f.calls().filter(call => call.kind === "coordinator-start").map(call => call.thread);
+  await until(() => starts().length === 2, { what: "the new coordinator thread" });
+  const fresh = starts()[1]!;
+  expect(fresh).not.toBe(original);
+  const held = () => f.calls().filter(call => call.text.includes("HELD-REPORT evidence"));
+  if (kind === "held report") {
+    await until(() => held().length, { what: "the held report" });
+    await until(() => ledgerRecords(f.dir).find(r => r.id === worker.id)?.report.state === "acknowledged", { what: "the report settled" });
+  }
+
+  const next = await send(b, "/say Message after the restart");
+  expect(await finished(b, next.turnId)).toMatchObject({ status: "done", text: "Message after the restart" });
+  const sent = f.calls().filter(call => call.thread === fresh && call.text.includes("Message after the restart"));
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.text).toContain("Saved context from before the restart");
+  expect(sent[0]!.text).toContain("Earlier chat context");
+  expect(starts()).toHaveLength(2);
+  expect(JSON.stringify(await b.chat())).not.toMatch(PAUSED);
+  expect(f.calls().filter(call => call.kind === "resume")).toEqual([]);
+  if (kind === "held report") expect(held()).toHaveLength(1);
+  // An interrupted Claude worker of a Codex head is not announced (bot/restart.ts `claudeWorkers`): a gap apart from this.
+  else expect(f.calls().filter(call => call.thread === fresh && call.text.includes(worker.id))).toEqual([]);
+});
+
+it.each(["Codex worker at work", "Codex worker owing a report", "own turn cut off"])("still refuses a changed tool list while the old thread holds work (%s)", async (kind) => {
+  const f = fixture();
+  const { a, worker } = await withClaudeWorker(f);
+  let codex: { id: string } | undefined;
+  if (kind !== "own turn cut off") {
+    const handoff = await send(a, `/worker ${kind === "Codex worker at work" ? "/slowworker" : "finished evidence"}`);
+    await finished(a, handoff.turnId);
+    codex = await until(() => ledgerRecords(f.dir).find(r => r.engine === "codex" && r.conversationId
+      && (kind === "Codex worker at work" ? r.status === "running" : r.report.state === "acknowledged")), { what: "Codex worker" });
+    await prepare(a);
+  } else {
+    await startRestart(a);
+    await a.kill();
+  }
+  const original = changeToolList(f);
+  editLedger(f.dir, worker.id, owes("HELD-REPORT evidence"));
+  if (kind === "Codex worker owing a report") editLedger(f.dir, codex!.id, owes("CODEX-REPORT evidence"));
+  const before = f.calls().length;
+
+  const b = f.boot();
+  await until(async () => PAUSED.test(JSON.stringify(await b.chat())), { what: "refusal in chat" });
+  expect(f.calls().slice(before)).toEqual([]);
+  expect(f.calls().filter(call => call.kind === "coordinator-start").map(call => call.thread)).toEqual([original]);
 });

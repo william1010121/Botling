@@ -14,6 +14,7 @@
 //   /tool <command> — asks to run <command>; says whether it was allowed
 //   /component-editor <task> — hands <task> to Maintainer's Claude component editor
 //   /worker <task>  — hands <task> to an app-managed worker (app_handoff) and ends its turn
+//   /claude-worker <task> — the same, to a Claude worker
 //   /choices        — asks with a <choices> block
 //   /monitor <cmd>  — asks the app to run <cmd> as a monitored command (app_monitor_start) and ends its turn;
 //                     the app's app_monitor_result wakes it: "Monitor <status>, exit <code>: <stdout>"
@@ -211,7 +212,7 @@ async function coordinatorTurn(thread, turn, text) {
     say(thread, turn, peer ? "<no-reply/>" : `I take it: ${said.last.slice(solo[0].length)}`);
     return complete(thread, turn);
   }
-  const match = /^\/(say|slow|tool|worker|component-editor|editor-message|choices|monitor|routine|ratelimit|html-render)\b\s*/.exec(said.last);
+  const match = /^\/(say|slow|tool|worker|claude-worker|component-editor|editor-message|choices|monitor|routine|ratelimit|html-render)\b\s*/.exec(said.last);
   const directive = match?.[1] ?? null;
   const rest = match ? said.last.slice(match[0].length) : said.all;
   if (directive === "slow") {
@@ -296,8 +297,8 @@ After`);
     say(thread, turn, "Sent to the same editor.");
     return complete(thread, turn);
   }
-  if (directive === "worker" || directive === "component-editor") {
-    const receipt = await ask("item/tool/call", { threadId: thread, turnId: turn, callId: `call_${randomUUID().slice(0, 8)}`, tool: "app_handoff", arguments: { ...(directive === "component-editor" ? { role: "component-editor" } : {}), instructions: rest || "Do the work", name: (rest || "Do the work").split("\n")[0].slice(0, 30) } });
+  if (directive === "worker" || directive === "claude-worker" || directive === "component-editor") {
+    const receipt = await ask("item/tool/call", { threadId: thread, turnId: turn, callId: `call_${randomUUID().slice(0, 8)}`, tool: "app_handoff", arguments: { ...(directive === "component-editor" ? { role: "component-editor" } : {}), ...(directive === "claude-worker" ? { engine: "claude" } : {}), instructions: rest || "Do the work", name: (rest || "Do the work").split("\n")[0].slice(0, 30) } });
     const task = JSON.parse(receipt?.contentItems?.[0]?.text ?? "{}").task_id;
     say(thread, turn, task ? "A worker has it." : `The hand-off failed: ${receipt?.contentItems?.[0]?.text ?? ""}`);
     return complete(thread, turn);
