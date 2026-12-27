@@ -722,6 +722,80 @@ describe("BoardFollow: the newest board stays on its bottom while a reply stream
 const selectorsOf = (rules: CssRule[]): string[] => rules.flatMap((rule) => rule.selectors);
 
 
+describe("one downward gesture carries on from a board's end into the page, and from the page's end into the newest board", () => {
+  /** The numbers jsdom does not have, with a scrollTop that stays in range. */
+  const box = (element: HTMLElement, height: number, shown: number, top = 0) => {
+    const state = { top };
+    Object.defineProperty(element, "scrollHeight", { configurable: true, get: () => height });
+    Object.defineProperty(element, "clientHeight", { configurable: true, get: () => shown });
+    Object.defineProperty(element, "scrollTop", { configurable: true, get: () => state.top, set: (value: number) => { state.top = Math.max(0, Math.min(value, height - shown)); } });
+    return state;
+  };
+  /** A page with 500px left to scroll, over an older and a newest board with 300px of their own each. */
+  const setup = () => {
+    const page = document.createElement("main");
+    page.id = "scroller";
+    const list = listOf(`${U("u1")}${B("a")}${U("u2")}${B("b")}`);
+    page.append(list);
+    document.body.append(page);
+    groupBoards(list);
+    new BoardFollow(list);
+    const [older, newest] = [...list.querySelectorAll<HTMLElement>(".board")] as [HTMLElement, HTMLElement];
+    const boxes = { page: box(page, 900, 400), older: box(older, 600, 300), newest: box(newest, 600, 300) };
+    const wheel = (target: Element, deltaY: number, at: number, extra: WheelEventInit = {}) => {
+      const event = new WheelEvent("wheel", { bubbles: true, deltaY, ...extra });
+      Object.defineProperty(event, "timeStamp", { value: at });
+      target.dispatchEvent(event);
+    };
+    const tops = () => [boxes.page.top, boxes.older.top, boxes.newest.top];
+    return { page, older, newest, boxes, wheel, tops };
+  };
+  afterEach(() => { document.body.innerHTML = ""; });
+
+  it("moves the page once the board the gesture started in is at its end, then the newest board", () => {
+    const { older, boxes, wheel, tops } = setup();
+    wheel(older, 100, 0); // the board's own: the browser scrolls it
+    expect(tops()).toEqual([0, 0, 0]);
+    boxes.older.top = 300;
+    wheel(older, 100, 16);
+    expect(tops()).toEqual([100, 300, 0]);
+    wheel(older, 400, 32);
+    wheel(older, 120, 48);
+    expect(tops()).toEqual([500, 300, 120]);
+  });
+
+  it("gives a gesture from the margin to the newest board when the page is at its end", () => {
+    const { page, boxes, wheel, tops } = setup();
+    boxes.page.top = 500;
+    wheel(page, 80, 0);
+    wheel(page, 80, 16);
+    expect(tops()).toEqual([500, 0, 160]);
+  });
+
+  it("adds nothing where the browser scrolls by itself: a new gesture on a board at its end, an upward turn, a sideways one", () => {
+    const { page, older, boxes, wheel, tops } = setup();
+    boxes.older.top = 300;
+    wheel(older, 100, 0); // started at the board's end: the browser gives it to the page
+    wheel(older, 100, 16);
+    expect(tops()).toEqual([0, 300, 0]);
+    boxes.page.top = 500;
+    wheel(page, -100, 1000);
+    wheel(page, 10, 1016, { deltaX: 90 });
+    wheel(page, 100, 1032, { ctrlKey: true });
+    expect(tops()).toEqual([500, 300, 0]);
+  });
+
+  it("leaves the page to the browser once it moves by itself (a new gesture inside the pause)", () => {
+    const { older, boxes, wheel, tops } = setup();
+    wheel(older, 100, 0);
+    boxes.older.top = 300;
+    boxes.page.top = 100; // the browser's own
+    wheel(older, 100, 100);
+    wheel(older, 100, 116);
+    expect(tops()).toEqual([100, 300, 0]);
+  });
+});
+
 describe("the stylesheets: what the board's look depends on (parsed into rules; nothing is opened)", () => {
   const cssRules = parseCssRules(readChatCss());
   const boardRules = parseCssRules(readFileSync(join(__dirname, "../../../Web/src/chat/07-notes-board.css"), "utf8"));
