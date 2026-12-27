@@ -236,6 +236,8 @@ it.each(["interrupted worker", "held report"])("continues in a new thread when t
     await until(() => ledgerRecords(f.dir).find(r => r.id === worker.id)?.report.state === "acknowledged", { what: "the report settled" });
   }
 
+  // The app's own turn (the note, or the held report) is over, so the message gets one of its own.
+  await until(() => b.of("turn.finished")[0], { what: "the app's own turn" });
   const next = await send(b, "/say Message after the restart");
   expect(await finished(b, next.turnId)).toMatchObject({ status: "done", text: "Message after the restart" });
   const sent = f.calls().filter(call => call.thread === fresh && call.text.includes("Message after the restart"));
