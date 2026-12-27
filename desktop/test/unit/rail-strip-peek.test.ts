@@ -5,8 +5,9 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RailStrip } from "../../src/renderer/App";
-import { subBotsOf } from "../../src/renderer/Rail";
-import { shellOverlayActive, subscribeShellOverlays } from "../../src/renderer/ShellOverlay";
+import { PeekCard, subBotsOf } from "../../src/renderer/Rail";
+import { peekCard } from "../../src/renderer/rail-idle";
+import { shellOverlayActive, shellOverlayHoverOnly, subscribeShellOverlays } from "../../src/renderer/ShellOverlay";
 import type { BotView, SubagentRowView } from "../../src/contract";
 
 const base: BotView = { id: "p1", name: "botling", role: "manager", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 1, problem: null, heads: ["claude"], job: null, subagentRows: [] };
@@ -144,5 +145,20 @@ describe("folded column peek", () => {
     await act(async () => { row.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(peek()).toBeNull();
     expect(document.activeElement).toBe(face("p1"));
+  });
+});
+
+describe("the open column's status card", () => {
+  it("is an overlay by hover alone: it leaves the keyboard in the chat", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    await act(async () => root.render(createElement(PeekCard, {
+      bot: parent, card: peekCard(parent, bots, { items: [], doing: {} }, 3),
+      anchor: { top: 100, right: 248 }, now: 3, focusFirst: false, onOpenChat() {}, onOpenAgent() {}, onSubBotMenu() {}, onClose() {},
+    })));
+    expect(shellOverlayHoverOnly()).toBe(true);
+    await act(async () => root.unmount());
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
   });
 });

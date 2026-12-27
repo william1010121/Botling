@@ -56,7 +56,7 @@ export function TopBar({ mode, strip, children }: { mode: TitleBarMode; strip: R
       {!always && <div className="topbar-strip">{strip}</div>}
       {/* No reveal-at-once: the native chat stays on screen until its picture is painted under the bar (editor-host.ts), so a hover never
           blanks the chat; and the bar covers only its own box, so the browser page beside the chat column stays on screen. */}
-      <ShellOverlay active={!always && open} area={barArea}>
+      <ShellOverlay hover active={!always && open} area={barArea}>
         <div ref={full} className={`topbar-full${always ? " drag" : ""}`}>{children}</div>
       </ShellOverlay>
     </div>

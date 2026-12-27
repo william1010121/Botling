@@ -213,7 +213,7 @@ export function RailStrip({ bots, pinned, idle = [], look, shown, waiting, onSel
           );
         })}
       </nav>
-      <ShellOverlay active={tip !== null}>{null}</ShellOverlay>
+      <ShellOverlay hover active={tip !== null}>{null}</ShellOverlay>
       <div className="strip-add">
         <button type="button" className="strip-plus" title="Add a project or a bot" aria-label="Add a project or a bot" aria-expanded={adding} onClick={() => setAdding(!adding)}><Icon name="plus" size={13} /></button>
         {adding && (

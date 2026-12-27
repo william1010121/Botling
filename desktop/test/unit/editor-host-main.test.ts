@@ -36,8 +36,8 @@ const asFrame=(value:object)=>foreign<EditorFrame>(value);
 const viewOptions=(view:object)=>foreign<{webPreferences:Record<string,unknown>}>(Reflect.get(view,'options'));
 const clickArgs:ClickArgs=[foreign<MenuItem>({}),undefined,foreign<ClickArgs[2]>({})];
 function fixture(ownerReady:Promise<void>=Promise.resolve(),options:Parameters<typeof prepareNativeEditorHost>[4]={}){
- const contents=Object.assign(new EventEmitter(),{id:1,mainFrame:{url:'app://botling/index.html',parent:null},isDestroyed:()=>false,send:vi.fn(),focus:vi.fn(),getZoomFactor:():number=>1});
- const owner=Object.assign(new EventEmitter(),{webContents:contents,isVisible:():boolean=>false,isFocused:():boolean=>false,isDestroyed:():boolean=>false,getContentBounds:()=>({x:0,y:0,width:1120,height:820}),contentView:{addChildView:vi.fn(),removeChildView:vi.fn()},focus:vi.fn(),show:vi.fn()});
+ const contents=Object.assign(new EventEmitter(),{id:1,mainFrame:{url:'app://botling/index.html',parent:null},isDestroyed:()=>false,send:vi.fn(),focus:vi.fn(),isFocused:vi.fn(()=>false),getZoomFactor:():number=>1});
+ const owner=Object.assign(new EventEmitter(),{webContents:contents,isVisible:():boolean=>false,isFocused:():boolean=>false,isDestroyed:():boolean=>false,getContentBounds:()=>({x:0,y:0,width:1120,height:820}),contentView:{children:[] as unknown[],addChildView:vi.fn(),removeChildView:vi.fn()},focus:vi.fn(),show:vi.fn()});
  const result=prepareNativeEditorHost(asOwner(owner),'/Volumes/My-SSD/synthetic/desktop',ownerReady,undefined,options);disposers.push(result.dispose);return{owner,...result};
 }
 it('creates only a sandboxed separate native root with narrow preload, no focus/reveal, and rejects navigation escapes',async()=>{
@@ -404,7 +404,7 @@ it('keeps Quick settings revealed after capture failure and rejects forged immed
  ipcMain.emit(EDITOR_CHANNEL.layout,{sender:f.view.webContents,senderFrame:f.view.webContents.mainFrame},{stamp:f.stamp,bounds:f.bounds,occluded:true,revealImmediately:true});
  expect(visibility).not.toHaveBeenCalled();
  f.capture.mockRejectedValueOnce(new Error('capture unavailable'));
- f.owner.isVisible=()=>true;
+ f.owner.isVisible=()=>true;f.owner.isFocused=()=>true;
  vi.mocked(f.view.webContents.isFocused).mockReturnValue(true);
  f.layout({revealImmediately:true});await Promise.resolve();
  expect(visibility).toHaveBeenLastCalledWith(false);
@@ -412,6 +412,73 @@ it('keeps Quick settings revealed after capture failure and rejects forged immed
  expect(f.snapshots()).toHaveLength(0);
  f.layout({occluded:false});
  expect(visibility).toHaveBeenLastCalledWith(true);
+});
+
+// AppKit moves first responder to the window when the focused view hides, so neither page gets keys (Esc on a dialog
+// opened from the chat was lost): the shell is handed the keyboard as the cover starts, while the chat still has it.
+it.each([false,true])('a cover hands the keyboard from the focused chat to the shell before the chat hides (immediate=%s)',async revealImmediately=>{
+ const f=await snapshotFixture();f.layout({occluded:false});
+ const contents=f.view.webContents,shellFocus=vi.mocked(f.owner.webContents.focus);
+ let chatFocused=true;const order:string[]=[];
+ vi.mocked(contents.isFocused).mockImplementation(()=>chatFocused);
+ f.owner.isVisible=()=>true;f.owner.isFocused=()=>true;
+ vi.mocked(f.view.setVisible).mockImplementation(visible=>{order.push(`visible:${visible}`);if(!visible)chatFocused=false;});
+ shellFocus.mockImplementation(()=>{order.push('shell');chatFocused=false;vi.mocked(f.owner.webContents.isFocused).mockReturnValue(true);});
+ vi.mocked(contents.focus).mockImplementation(()=>{order.push('chat');chatFocused=true;});
+ f.layout({revealImmediately});
+ // Before any decoded snapshot: an Esc pressed right after the overlay opens reaches the shell.
+ expect(order).toEqual(revealImmediately?['shell','visible:false']:['shell']);
+ f.layout({revealImmediately,bounds:{...f.bounds,width:590}});
+ expect(shellFocus).toHaveBeenCalledOnce();
+ order.length=0;
+ f.layout({occluded:false});
+ expect(order).toEqual(['visible:true','chat']);
+});
+
+it.each([false,true])('a cover leaves the keyboard alone when the window is not focused or the chat does not have it (immediate=%s)',async revealImmediately=>{
+ const f=await snapshotFixture();f.layout({occluded:false});
+ const isFocused=vi.mocked(f.view.webContents.isFocused),shellFocus=vi.mocked(f.owner.webContents.focus);
+ f.owner.isVisible=()=>true;
+ // Another app is in front: focusing the shell would bring this window forward.
+ isFocused.mockReturnValue(true);f.owner.isFocused=()=>false;
+ f.layout({revealImmediately});f.layout({occluded:false});
+ // A field of the shell or a web page beside the chat has the keyboard.
+ isFocused.mockReturnValue(false);f.owner.isFocused=()=>true;
+ f.layout({revealImmediately});
+ expect(shellFocus).not.toHaveBeenCalled();
+});
+
+it('a cover by hover alone leaves the keyboard in the chat until its snapshot hides it, and a dialog over it then gets the keyboard',async()=>{
+ const f=await snapshotFixture();f.layout({occluded:false});
+ const shellFocus=vi.mocked(f.owner.webContents.focus),shellHasKeys=vi.mocked(f.owner.webContents.isFocused);
+ let chatFocused=true;
+ vi.mocked(f.view.webContents.isFocused).mockImplementation(()=>chatFocused);
+ f.owner.isVisible=()=>true;f.owner.isFocused=()=>true;
+ // As AppKit does: a hidden view loses first responder to the window, so neither page has the keys.
+ vi.mocked(f.view.setVisible).mockImplementation(visible=>{if(!visible)chatFocused=false;});
+ f.layout({hoverOnly:true});f.layout({hoverOnly:true,bounds:{...f.bounds,width:590}});
+ expect(shellFocus).not.toHaveBeenCalled();expect(chatFocused).toBe(true);
+ await turn();
+ ipcMain.emit(EDITOR_CHANNEL.layout,f.event,{stamp:f.stamp,snapshotReady:f.snapshots().at(-1)![1].revision});
+ expect(chatFocused).toBe(false);expect(shellFocus).not.toHaveBeenCalled();
+ // A dialog opens over the hover overlay.
+ shellFocus.mockImplementation(()=>{shellHasKeys.mockReturnValue(true);});
+ f.layout();
+ expect(shellFocus).toHaveBeenCalledOnce();
+ f.layout({bounds:{...f.bounds,width:580}});
+ expect(shellFocus).toHaveBeenCalledOnce();
+});
+
+it.each(['a web page beside the chat has the keyboard','the window is not focused','the chat never had it'])('a dialog over a hover cover takes nothing when %s',async why=>{
+ const f=await snapshotFixture();f.layout({occluded:false});
+ let chatFocused=why!=='the chat never had it';
+ vi.mocked(f.view.webContents.isFocused).mockImplementation(()=>chatFocused);
+ f.owner.isVisible=()=>true;f.owner.isFocused=()=>true;
+ f.layout({hoverOnly:true});chatFocused=false;
+ if(why==='the window is not focused')f.owner.isFocused=()=>false;
+ if(why==='a web page beside the chat has the keyboard')f.owner.contentView.children.push({webContents:{isFocused:()=>true}});
+ f.layout();
+ expect(f.owner.webContents.focus).not.toHaveBeenCalled();
 });
 
 it('a dropped file reaches the core only from the bound editor root, by an absolute path',async()=>{

@@ -37,6 +37,11 @@ it('retains a single native surface while dialogs, Web/hidden layout and resizin
  const root=createRoot(overlayHost);(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
  await act(async()=>root.render(shellPortal(createElement('aside',{style:{pointerEvents:'none'}},'Unnamed hover portal'))));
  expect(shell.send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.layout,{stamp,bounds:box,occluded:true});
+ await act(async()=>root.render(createElement(ShellOverlay,{hover:true,children:createElement('aside',null,'Tip')})));
+ expect(shell.send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.layout,{stamp,bounds:box,occluded:true,hoverOnly:true});
+ // A dialog over the tip: the cover is no longer by hover alone.
+ await act(async()=>root.render([createElement(ShellOverlay,{hover:true,key:'tip',children:createElement('aside',null,'Tip')}),createElement(ShellOverlay,{key:'dialog',children:createElement('article',null,'Dialog')})]));
+ expect(shell.send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.layout,{stamp,bounds:box,occluded:true});
  await act(async()=>root.render(createElement(ShellOverlay,null,createElement('article',null,'Custom expanded report'))));
  expect(shell.send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.layout,{stamp,bounds:box,occluded:true});
  await act(async()=>root.unmount());(globalThis as any).IS_REACT_ACT_ENVIRONMENT=false;
@@ -78,7 +83,7 @@ it('mounts App with a placeholder, routes state/send through the authenticated p
   const face=host.querySelector<HTMLElement>('.strip-bot')!;
   await act(async()=>face.dispatchEvent(new MouseEvent('mouseover',{bubbles:true})));
   expect(host.querySelector('.strip-peek')).not.toBeNull();
-  expect(shell.send.mock.calls.at(-1)).toMatchObject([EDITOR_CHANNEL.layout,{occluded:true}]);
+  expect(shell.send.mock.calls.at(-1)).toMatchObject([EDITOR_CHANNEL.layout,{occluded:true,hoverOnly:true}]);
   // The peek closes on a grace timer: only setTimeout is faked, so the timer is made by the mouseout and fired inside act (no state change between act calls).
   vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
   try{

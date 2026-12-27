@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { desktop } from "../helpers";
 import { attentionChips, createHoverGate, engineDots, fullBarShown, headerIcon, HIDE_DELAY_MS, popoverHeld, titleBarMode } from "../../src/renderer/title-bar";
 import { AttentionChips, TopBar } from "../../src/renderer/TopBar";
-import { shellOverlayActive, shellOverlayRevealImmediately } from "../../src/renderer/ShellOverlay";
+import { shellOverlayActive, shellOverlayHoverOnly, shellOverlayRevealImmediately } from "../../src/renderer/ShellOverlay";
 import type { BotView, SubagentRowView } from "../../src/contract";
 
 const base: BotView = { id: "a", name: "botling", role: "manager", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
@@ -176,6 +176,8 @@ describe("TopBar", () => {
     await enter();
     expect(shellOverlayActive()).toBe(true);
     expect(shellOverlayRevealImmediately()).toBe(false);
+    // Brought up by hovering alone, so it leaves the keyboard in the chat.
+    expect(shellOverlayHoverOnly()).toBe(true);
     // The chat column under the bar (it starts below the 24 px strip): covered.
     expect(shellOverlayActive({ x: 240, y: 24, width: 600, height: 700 })).toBe(true);
     // Only the shadow reaches it (a chat pushed down by a banner): still covered.
