@@ -72,6 +72,13 @@ describe("the Update button for a developer build", () => {
     expect(button()).toBeNull();
   });
 
+  it("sends one install for a double press", async () => {
+    dev = { pending: pending(), installing: null, workers: 0, turns: 0 };
+    await mount();
+    await act(async () => { button()!.click(); button()!.click(); });
+    expect(installs()).toHaveLength(1);
+  });
+
   it("asks first with running workers and a warning, and Close presses nothing", async () => {
     dev = { pending: pending({ warnings: ["bots"] }), installing: null, workers: 2, turns: 0 };
     await mount();

@@ -1,6 +1,7 @@
 // botling.dev's program part: the tags and the developer project's changes drive the same swap steps the core used to (swap.test.ts
 // holds those steps): the card, the install script and its state, `installAndRestart`, the screenshot, the briefing's bytes.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../../../test/helpers";
@@ -98,6 +99,24 @@ describe("<install-build> from a bot's reply", () => {
     await vi.waitFor(() => expect(picks).toHaveLength(1));
     // The repository of this fixture is not there, so git cannot compare the two commits: the button asks first.
     expect(offers).toEqual([{ version: "2.0.1 (bbbbbbb, uncommitted changes)", warnings: ["dirty", "unknown"] }]);
+  });
+
+  it("a build that changes what bots are told makes the Update button ask first", async () => {
+    const root = tempDir("dev-plugin-sensitive");
+    const repo = join(root, "repo");
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } }).trim();
+    mkdirSync(join(repo, "src", "core"), { recursive: true });
+    git("init", "-q");
+    git("commit", "-qm", "zero", "--allow-empty");
+    const zero = git("rev-parse", "HEAD");
+    writeFileSync(join(repo, "src", "core", "prompts.ts"), "export const rule = 1;\n");
+    git("add", "-A"); git("commit", "-qm", "prompts");
+    const { program, offers, picks, tag } = setup(root);
+    fakeApp(join(root, "Applications"), "Botling 2", { BotlingGitCommit: zero });
+    await program.start();
+    tag("install-build", DEV, { path: fakeApp(join(root, "dist"), "Botling 2", { BotlingGitCommit: git("rev-parse", "HEAD") }) });
+    await vi.waitFor(() => expect(picks).toHaveLength(1));
+    expect(offers).toEqual([expect.objectContaining({ warnings: ["bots"] })]);
   });
 
   it("a confirmed card writes the script and starts it through the app; Not now starts nothing", async () => {
