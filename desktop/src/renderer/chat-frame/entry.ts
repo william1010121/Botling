@@ -18,6 +18,7 @@ import "./composer-bar";
 import { installInputRecovery } from "./input-focus";
 import "../../../../Web/src/main";
 import { installEscapeStop } from "./escape-stop";
+import { pressRow } from "./press-row";
 import { mountFloatChrome } from "./float-chrome";
 import { t } from "../../../../Web/src/i18n";
 import { EditorView } from "@codemirror/view";
@@ -193,10 +194,7 @@ fromShell(message => {
   } else if (message.botling === "waitRows") {
     window.ccb.waitRows(message.botID, message.rows);
   } else if (message.botling === "pressRow") {
-    const row = document.elementFromPoint(message.x, message.y)?.closest(".wait-ask") ? null
-      : document.elementFromPoint(message.x, message.y)?.closest<HTMLElement>(".wait-row.opens");
-    if (row) row.click();
-    else toShell({ botling: "action", action: { type: "peekMissed" } });
+    if (!pressRow(message.x, message.y)) toShell({ botling: "action", action: { type: "peekMissed" } });
   } else if (message.botling === "detailReply") {
     window.ccb.detailReply(message.requestID, message.ok, message.value);
   }

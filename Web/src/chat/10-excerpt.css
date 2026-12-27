@@ -14,3 +14,5 @@ body.excerpt .excerpt-jump:hover, body.excerpt .excerpt-jump:focus-visible { bac
 
 /* A worker's view in the floating worker window: its header is the window's, and nothing in it acts. */
 body.peek #subagent-bar, body.peek #top-area, body.peek #pin-area, body.peek .subagent-open { display: none !important; }
+/* A nested worker's card goes nowhere from here: no hand, no hover. */
+body.peek .subagent-card { pointer-events: none; }

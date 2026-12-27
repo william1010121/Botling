@@ -8,6 +8,7 @@ import { PROTOCOL_VERSION, RequestEnvelope, type BotView, type ResultOf, type Su
 import type { WaitRow } from "../../src/contract/waits";
 import { editorMessageAllowed } from "../../src/editor-host-wire";
 import { ChatFrame } from "../../src/renderer/chat-frame/ChatFrame";
+import { pressRow } from "../../src/renderer/chat-frame/press-row";
 import { CHAT_ORIGIN, type ShellMessage } from "../../src/renderer/chat-frame/protocol";
 import { Client } from "../../src/renderer/client";
 import { FRAME_ESCAPE } from "../../src/renderer/TicketReport";
@@ -160,14 +161,14 @@ it("shows another row's worker in the same window, and closes on its button, Esc
   await act(async () => { window.dispatchEvent(new Event(FRAME_ESCAPE)); });
   expect(view.dialog()).toBeNull();
   // Beside the window over the chat page: the page is asked what is there, and closes it when no row is.
-  vi.spyOn(document.querySelector("iframe#chat-frame")!, "getBoundingClientRect").mockReturnValue({ left: 100, top: 50, right: 900, bottom: 650 } as DOMRect);
+  vi.spyOn(document.querySelector("iframe#chat-frame")!, "getBoundingClientRect").mockReturnValue({ left: 100, top: 50, right: 900, bottom: 650, width: 800, height: 600 } as DOMRect);
   await view.peek("w1");
   await view.press(view.dialog()!.querySelector(".ticket-report-panel header")!);
   expect(view.dialog()).not.toBeNull();
   const backdrop = view.dialog()!.querySelector(".worker-window-backdrop")!;
   await view.press(backdrop, { clientX: 850, clientY: 90 });
   const asked = view.down.filter(message => message.botling === "pressRow").at(-1)!;
-  expect(asked).toEqual({ botling: "pressRow", x: 750, y: 40 });
+  expect(asked).toEqual({ botling: "pressRow", x: 750 / 800, y: 40 / 600 });
   expect(editorMessageAllowed("down", asked)).toBe(true);
   expect(view.dialog()).not.toBeNull();
   await view.page({ type: "peekMissed" });
@@ -176,4 +177,23 @@ it("shows another row's worker in the same window, and closes on its button, Esc
   await view.peek("w1");
   await view.press(view.dialog()!.querySelector(".worker-window-backdrop")!, { clientX: 20, clientY: 20 });
   expect(view.dialog()).toBeNull();
+});
+
+it("presses the worker row at that fraction of the page, in either pane, and nothing on a row's own button", () => {
+  vi.stubGlobal("innerWidth", 400);
+  vi.stubGlobal("innerHeight", 200);
+  for (const [row, button] of [["wait-row", "wait-ask"], ["run-row", "ticket-icon"]] as const) {
+    document.body.innerHTML = `<div class="${row} opens"><span></span><button class="${button}"></button></div>`;
+    const pressed = vi.fn();
+    document.querySelector(`.${row}`)!.addEventListener("click", pressed);
+    const at = vi.fn(() => document.querySelector("span"));
+    document.elementFromPoint = at;
+    expect(pressRow(0.75, 0.5)).toBe(true);
+    expect(at).toHaveBeenCalledWith(300, 100);
+    expect(pressed).toHaveBeenCalledOnce();
+    document.elementFromPoint = () => document.querySelector("button");
+    expect(pressRow(0.75, 0.5)).toBe(false);
+    expect(pressed).toHaveBeenCalledOnce();
+  }
+  delete (document as { elementFromPoint?: unknown }).elementFromPoint;
 });

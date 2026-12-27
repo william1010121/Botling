@@ -805,7 +805,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       onPressOutside={(x, y) => {
         // Another worker's row under the press shows that worker; anything else closes the window (the page says so).
         const box = (placeholder.current ?? frame.current)?.getBoundingClientRect();
-        if (box && x >= box.left && x < box.right && y >= box.top && y < box.bottom) postToChat({ botling: "pressRow", x: x - box.left, y: y - box.top });
+        if (box && x >= box.left && x < box.right && y >= box.top && y < box.bottom) postToChat({ botling: "pressRow", x: (x - box.left) / box.width, y: (y - box.top) / box.height });
         else close();
       }}
       draw={worker => <ChatFrame passive client={client} store={store} onError={onError} onSent={onSent} onAsk={onAsk}
