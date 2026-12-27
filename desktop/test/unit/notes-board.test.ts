@@ -785,6 +785,23 @@ describe("one downward gesture carries on from a board's end into the page, and 
     expect(tops()).toEqual([500, 300, 0]);
   });
 
+  it("goes on when the board it started in is taken off the page and the page is moved to keep your place", () => {
+    const { page, older, boxes, wheel } = setup();
+    let height = 900;
+    Object.defineProperty(page, "scrollHeight", { configurable: true, get: () => height });
+    wheel(older, 100, 0);
+    boxes.older.top = 300;
+    wheel(older, 100, 16);
+    // An older window paged away: the board is gone, the page is taller and was moved.
+    Object.defineProperty(older, "scrollHeight", { configurable: true, get: () => 0 });
+    Object.defineProperty(older, "clientHeight", { configurable: true, get: () => 0 });
+    older.remove();
+    height = 950;
+    boxes.page.top = 40;
+    wheel(page, 100, 32);
+    expect(boxes.page.top).toBe(140);
+  });
+
   it("leaves the page to the browser once it moves by itself (a new gesture inside the pause)", () => {
     const { older, boxes, wheel, tops } = setup();
     wheel(older, 100, 0);

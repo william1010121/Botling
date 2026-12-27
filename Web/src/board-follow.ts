@@ -22,8 +22,8 @@ const distance = (board: HTMLElement) => board.scrollHeight - board.scrollTop - 
 /** Wheel turns this close together (ms) are one gesture: what Chromium allows a wheel without gesture phases. */
 const gestureGap = 500;
 
-/** A downward gesture: the board it started in (null: the page's, or no longer a board's), and where the page was left. */
-interface Gesture { at: number; board: HTMLElement | null; pageTop: number; newestTop: number }
+/** A downward gesture: the board it started in (null: the page's), and where the page and the newest board were left. */
+interface Gesture { at: number; board: HTMLElement | null; pageTop: number; pageHeight: number; newestTop: number }
 
 /** Whether something smaller than a board under the pointer (a long command, a text area) can still scroll down: then the turn is its own. */
 function innerTakesWheel(target: EventTarget | null, page: HTMLElement): boolean {
@@ -83,10 +83,13 @@ export class BoardFollow {
       this.gesture = null;
       return;
     }
-    if (!this.gesture || event.timeStamp - this.gesture.at > gestureGap) this.gesture = { at: 0, board: wheelBoard(event), pageTop: page.scrollTop, newestTop: newest.scrollTop };
+    if (!this.gesture || event.timeStamp - this.gesture.at > gestureGap) this.gesture = { at: 0, board: wheelBoard(event), pageTop: page.scrollTop, pageHeight: page.scrollHeight, newestTop: newest.scrollTop };
     const gesture = this.gesture;
     gesture.at = event.timeStamp;
-    const board = gesture.board?.isConnected ? gesture.board : null;
+    // A board taken off the page while the gesture runs (an older window paged away) is still where Chromium holds it: it has no room, so on.
+    const board = gesture.board;
+    // Another height: rows were put in or taken out, and the page was moved to keep your place, not by the gesture.
+    if (page.scrollHeight !== gesture.pageHeight) { gesture.pageHeight = page.scrollHeight; gesture.pageTop = page.scrollTop; }
     // Still scrolling inside the board it started in.
     if (board && distance(board) > 1) { gesture.pageTop = page.scrollTop; return; }
     if (distance(page) > 1) {
