@@ -1,5 +1,5 @@
 import { packChatAvatars } from "./chat-avatar-wire";
-import { shellOverlayActive, shellOverlayRevealImmediately, subscribeShellOverlays } from "./ShellOverlay";
+import { shellOverlayActive, shellOverlayHoverOnly, shellOverlayRevealImmediately, subscribeShellOverlays } from "./ShellOverlay";
 import type { editorBridge } from "../preload/editor-bridge";
 import { CHAT_TARGET, type ShellMessage } from "./chat-frame/protocol";
 
@@ -31,12 +31,13 @@ export function observeEditorLayout(element: HTMLElement, bridge: EditorBridge, 
     // Only an overlay over the chat's own box covers it (the title bar's box, ShellOverlay.tsx); one elsewhere leaves it on screen.
     const occluded = shellOverlayActive(bounds ?? undefined);
     const revealImmediately = shellOverlayRevealImmediately(bounds ?? undefined);
+    const hoverOnly = shellOverlayHoverOnly(bounds ?? undefined);
     // Floating over a page (FloatingChat.tsx), the native chat is drawn as a panel with rounded corners.
     const rounded = !!bounds && element.classList.contains("chat-floating");
-    const key = JSON.stringify({bounds, occluded, revealImmediately, rounded, stamp: bridge.current()});
+    const key = JSON.stringify({bounds, occluded, revealImmediately, rounded, hoverOnly, stamp: bridge.current()});
     if (key === previous) return;
     previous = key;
-    bridge.layout(bounds, occluded, revealImmediately, rounded);
+    bridge.layout(bounds, occluded, revealImmediately, rounded, hoverOnly);
   };
   const observer = new ResizeObserver(update);
   observer.observe(element);

@@ -160,6 +160,8 @@ function buildNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady
   }catch{/* A crash may have disposed this view; shell reveal must remain independent. */}
   finally{captureInFlight=false;scheduleSnapshot();}
  };
+ /** Another native view of this window (a web page beside the chat) has the keyboard. */
+ const pageHasKeys=()=>owner.contentView.children.some(child=>child!==view&&(child as Partial<WebContentsView>).webContents?.isFocused());
  const layout=(event:IpcMainEvent,value:any)=>{
   if(boundary.receiver('down',event,value?.stamp)!==contents)return;
   if(value.snapshotReady!==undefined){
@@ -181,10 +183,12 @@ function buildNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady
   if(value.occluded===true){
    restoreKeys=false;
    if(!occluded)wasFocused=contents.isFocused();
-   // The keyboard goes to the shell as the cover starts, so an Esc before the snapshot is decoded reaches the overlay.
-   // It is asked before the view hides (hiding takes first responder from it), and only within the app's focused
-   // window: focusing a WebContents brings its window forward.
-   if((!occluded||value.revealImmediately===true)&&owner.isVisible()&&owner.isFocused()&&contents.isFocused())owner.webContents.focus();
+   // A press or a key opened this cover: the keyboard goes to the shell at once, so an Esc before the snapshot is
+   // decoded reaches the overlay. An overlay that hovering alone brought up leaves typing (and composition) alone.
+   // It is asked before the view hides (hiding takes first responder from it, so a later cover takes the keyboard the
+   // chat had if neither page holds it now), and only within the app's focused window: focusing a WebContents brings
+   // its window forward.
+   if(value.hoverOnly!==true&&owner.isVisible()&&owner.isFocused()&&(contents.isFocused()||(wasFocused&&!ownerContents.isFocused()&&!pageHasKeys())))owner.webContents.focus();
    // Quick settings must be usable before capture/PNG decode (or the 1s capture budget).
    // The snapshot fills the background asynchronously; other overlays keep their handoff.
    if(value.revealImmediately===true)view.setVisible(false);
@@ -196,7 +200,7 @@ function buildNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady
    stopSnapshots();occluded=false;view.setVisible(true);snapshot(null);laidOut=true;checkInitial();
    if(restoreFocus&&owner.isFocused())contents.focus();
    // Only within the app's own focused window, and never out of a field of the shell or of a web page beside it.
-   if(restoreKeys){restoreKeys=false;if(owner.isFocused()&&!ownerContents.isFocused()&&!owner.contentView.children.some(child=>child!==view&&(child as Partial<WebContentsView>).webContents?.isFocused()))contents.focus();}
+   if(restoreKeys){restoreKeys=false;if(owner.isFocused()&&!ownerContents.isFocused()&&!pageHasKeys())contents.focus();}
   }
  };
 

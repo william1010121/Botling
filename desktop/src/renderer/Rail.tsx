@@ -407,7 +407,7 @@ export function PeekCard({ bot, card, anchor, now, focusFirst, onOpenChat, onOpe
   }, [onClose]);
   const subs = card.subBots.length;
   return (
-    <ShellOverlay><div ref={box} className="rail-peek" role="dialog" aria-label={`${bot.name} status`} data-bot={bot.id} style={{ top: y, left: anchor.right + 8 }}
+    <ShellOverlay hover><div ref={box} className="rail-peek" role="dialog" aria-label={`${bot.name} status`} data-bot={bot.id} style={{ top: y, left: anchor.right + 8 }}
       onPointerEnter={onPointerIn}
       // Off to a sub bot's "⋯" menu or its Close dialog: the card stays until that is done.
       onPointerLeave={() => { if (!document.querySelector(".sub-bot-menu, .dialog-backdrop")) onPointerOut?.(); }}>
