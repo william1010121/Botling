@@ -110,6 +110,9 @@ const PARAMS = {
   every_minutes: () => ({ type: "integer", minimum: 1, maximum: 60, description: "Check at each multiple of this many minutes within the hour (default 5)." }),
   max_minutes: () => ({ type: "integer", minimum: 1, maximum: 20160, description: "The deadline, from now (default 1440)." }),
   files: () => ({ type: "array", items: text, maxItems: 20, description: "Full paths of files the note is about (a plan, a progress file, a result)." }),
+  // Names several tools take, each with its own schema (`schemas`).
+  limit: () => ({ type: "integer", minimum: 1 }),
+  script: () => text,
   // The Note tools (note-tools.ts): a bot's Note by cell id.
   bot: () => ({ type: "string", description: "Whose Note: a bot of this project, by name or id. Default: your own." }),
   ids: () => ({ type: "array", items: text, maxItems: 200, description: "Cell or branch ids (from app_note_outline)." }),
