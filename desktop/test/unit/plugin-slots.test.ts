@@ -165,8 +165,11 @@ it("the gear popover stops holding the rings' height once their frame says it fa
   await act(async () => root.render(createElement(SidebarSettings, { client: c, settings: settingsView({}), plugins, settingsOpen: false, onOpen() {} })));
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
   await vi.waitFor(() => expect(frameOf()).not.toBeNull());
-  await act(async () => { window.dispatchEvent(new MessageEvent("message", { data: { ccb: "error", message: "boom" }, origin: "null", source: frameOf()!.contentWindow })); });
-  expect(host.querySelector('[data-plugin="botling.usage"] > .plugins-result')?.textContent).toBe("The panel failed: boom");
+  // The frame is heard once its listener is registered, just after it appears: said again until the slot shows it.
+  await vi.waitFor(async () => {
+    await act(async () => { window.dispatchEvent(new MessageEvent("message", { data: { ccb: "error", message: "boom" }, origin: "null", source: frameOf()!.contentWindow })); });
+    expect(host.querySelector('[data-plugin="botling.usage"] > .plugins-result')?.textContent).toBe("The panel failed: boom");
+  });
   const css = readFileSync("src/renderer/styles/07-compact-chrome.css", "utf8");
   expect(css).toContain('[data-plugin="botling.usage"]:has(> :is(.plugins-problem, .plugins-result)) { min-height: 0; }');
 });
