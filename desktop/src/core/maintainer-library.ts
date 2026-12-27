@@ -128,11 +128,15 @@ export class LibraryGit {
   private prepared = false;
   constructor(readonly folder: string, readonly git: string | null = locateGit()) {}
 
+  private spawn(git: string, args: string[]) {
+    return spawnSync(git, ["-c", "user.name=Botling", "-c", "user.email=ccb@localhost", "-c", "commit.gpgsign=false", ...args], {
+      cwd: this.folder, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeout: 60_000, maxBuffer: 64 * 1024 * 1024,
+    });
+  }
+
   run(args: string[]): { ok: boolean; output: string } {
     if (!this.git) return { ok: false, output: "git not found." };
-    const result = spawnSync(this.git, ["-c", "user.name=Botling", "-c", "user.email=ccb@localhost", "-c", "commit.gpgsign=false", ...args], {
-      cwd: this.folder, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeout: 60_000,
-    });
+    const result = this.spawn(this.git, args);
     return { ok: result.status === 0, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() };
   }
 
@@ -152,6 +156,62 @@ export class LibraryGit {
     if (!this.git || !existsSync(join(this.folder, ".git"))) return false;
     const count = this.commits(path).length;
     return count >= 2 || (count >= 1 && this.isDirty(path));
+  }
+
+  /**
+   * `hasPrevious` of every path at once, with one `git log` and at most one `git status`. Null when that can't be
+   * answered exactly, and each path is to be asked alone: git failed or warned, or the history has a merge (`log --
+   * <path>` then leaves out commits of a side whose changes to the path were not kept).
+   */
+  hasPreviousAll(paths: string[]): Map<string, boolean> | null {
+    const git = this.git;
+    if (!git || !existsSync(join(this.folder, ".git"))) return null;
+    const output = (args: string[]) => {
+      const result = this.spawn(git, args);
+      return result.status === 0 && !result.stderr ? result.stdout : null;
+    };
+    // macOS git writes names precomposed, whatever the folder listing gave.
+    const spelled = (path: string) => process.platform === "darwin" ? path.normalize("NFC") : path;
+    const wanted = new Set(paths.map(spelled));
+    /** The asked paths that are `file` or a folder it is in. */
+    const holding = (file: string) => {
+      const parts = spelled(file).split("/");
+      return parts.map((_, i) => parts.slice(0, i + 1).join("/")).filter((path) => wanted.has(path));
+    };
+    // Each commit: "\x01<hash> <parents>", then "\n<file>" and more files, every one ended by a NUL.
+    const log = output(["log", "--format=%x01%H %P", "-z", "--name-only", "--no-renames", "--no-show-signature"]);
+    if (log === null) return null;
+    const count = new Map<string, number>();
+    let touched = new Set<string>();
+    const tally = () => { for (const path of touched) count.set(path, (count.get(path) ?? 0) + 1); touched = new Set(); };
+    let first = false;
+    for (const field of log.split("\0")) {
+      if (field.startsWith("\x01")) {
+        tally();
+        if (field.trimEnd().split(" ").length > 2) return null;
+        first = true;
+        continue;
+      }
+      for (const path of holding(first ? field.replace(/^\n/, "") : field)) touched.add(path);
+      first = false;
+    }
+    tally();
+    // Only a single version needs to know of changes not committed.
+    const dirty = new Set<string>();
+    if ([...count.values()].includes(1)) {
+      const status = output(["status", "--porcelain", "-z", "--no-renames"]);
+      if (status === null) return null;
+      for (const entry of status.split("\0").filter(Boolean)) {
+        const file = entry.slice(3);
+        // "folder/": all of an untracked folder, and so everything asked about inside it.
+        if (file.endsWith("/")) for (const path of wanted) if (`${path}/`.startsWith(spelled(file))) dirty.add(path);
+        for (const path of holding(file.replace(/\/$/, ""))) dirty.add(path);
+      }
+    }
+    return new Map(paths.map((path) => {
+      const key = spelled(path), versions = count.get(key) ?? 0;
+      return [path, versions >= 2 || (versions === 1 && dirty.has(key))];
+    }));
   }
 
   /**
