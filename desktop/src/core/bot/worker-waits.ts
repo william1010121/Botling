@@ -3,6 +3,7 @@ import type { WorkerHost, WorkerSendResult } from "../agent/workers";
 import { isWorkerType } from "../agent/workers";
 import { capabilitiesOf } from "../agent/capabilities";
 import type { Engine } from "../heads";
+import type { WaitProgress } from "../../contract/waits";
 import type { ProgressReading } from "../worker-core/progress-check";
 import { toSwiftDate } from "../store/records";
 import { BotSubagentItems } from "./subagent-items";
@@ -76,6 +77,15 @@ export abstract class BotWorkerWaits extends BotSubagentItems {
     const holder = this.waitHolder(engine, id);
     const row = holder?.subagents.get(id);
     if (row) holder!.subagents.progressed(row.id, reading);
+  }
+
+  /** Whether its job reads complete, by its app_progress or by its wait's own last check: it may still be finishing. */
+  workerJobFull(engine: Engine, id: string, routine: string): boolean {
+    const holder = this.waitHolder(engine, id);
+    const row = holder?.subagents.get(id);
+    const notes = row && holder!.subagents.notesOf(row.id);
+    const full = (read?: WaitProgress) => !!read && (read.total === undefined ? read.percent >= 100 : read.total > 0 && read.current! >= read.total);
+    return full(notes?.progress?.progress) || (notes?.check?.routine === routine && full(notes.check.progress));
   }
 
   /** Its wait was checked: the row says when, and what the check printed. */

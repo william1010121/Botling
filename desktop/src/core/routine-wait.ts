@@ -16,6 +16,8 @@ import { fromSwiftDate, toSwiftDate } from "./store/records";
 export const WAIT_BROKEN_LIMIT = 3;
 /** Past the deadline a check runs at once; one whose wake could not be handed over is tried again only after this long. */
 export const WAIT_RETRY_MS = 5 * 60_000;
+/** How often a worker's wait whose job reads complete is checked. */
+export const WAIT_FULL_EVERY_MS = 60_000;
 /** How much of the output's tail the bot is shown. */
 const SHOWN_OUTPUT = 1_500;
 

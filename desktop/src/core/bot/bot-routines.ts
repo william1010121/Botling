@@ -12,7 +12,7 @@ import {
   appRoutinesCall, CronSchedule, DAILY_SUMMARY, RoutineFile, routine, ScheduledRoutineStore, dueTime, fromRoutineRuns, legacyRoutineLines, routineDivider, routinePrompt,
   routineStatus, routineTitle, scheduledRoutine, type Routine, type ScheduledRoutine,
 } from "../routines";
-import { nextWaitState, WAIT_RETRY_MS, waitPrompt, waitState, workerColdPrompt, workerWaitPrompt, type RoutineWait, type WaitOutcome } from "../routine-wait";
+import { nextWaitState, WAIT_FULL_EVERY_MS, WAIT_RETRY_MS, waitPrompt, waitState, workerColdPrompt, workerWaitPrompt, type RoutineWait, type WaitOutcome } from "../routine-wait";
 import type { WaitRequest } from "../worker-core";
 import { fromRoutineLast, lastTime, type LastRun } from "../routine-last";
 import { fromRoutineWatches, nextWatchState, runWatch, watchCommand, watchLine, watchPrompt, type WatchResult, type WatchState } from "../routine-watch";
@@ -29,7 +29,7 @@ const COLD_TASK_SHOWN = 2_000;
 
 /** What `BotRoutines` borrows from the `Bot` it belongs to: exactly these members. */
 export type RoutinesHost = Readonly<Pick<Bot, "readOnly" | "problem" | "shuttingDown" | "notice" | "add" | "deliverTo"
-  | "waitingWorker" | "wakeWorker" | "waitingTask" | "endWorkerWait" | "workerWaitChecked" | "waitingWorkers">> & {
+  | "waitingWorker" | "wakeWorker" | "waitingTask" | "endWorkerWait" | "workerWaitChecked" | "workerJobFull" | "waitingWorkers">> & {
   readonly group: { prepareDelivery(...args: Parameters<Bot["group"]["prepareDelivery"]>): () => unknown };
 };
 
@@ -416,7 +416,8 @@ export class BotRoutines {
     for (const job of scheduled) {
       try {
         this.releaseStuck(job);
-        if (dueTime(job, now) === null) continue;
+        const early = this.checksEarly(job, now);
+        if (dueTime(job, now) === null && !early) continue;
         if (job.wait) {
           // A worker's run still under way: its check waits for that run to end, its occurrence unused.
           if (job.wait.resume && this.host.waitingWorker(job.creatorEngine!, job.wait.worker!, job.id) === "running") continue;
@@ -425,10 +426,11 @@ export class BotRoutines {
           // Past the deadline it stays due until it ends: a failed hand-over must not rerun the check on every tick.
           const late = fromSwiftDateMs(job.wait.until) <= now;
           if (late && now - (this.waitLastChecks.get(job.id) ?? -Infinity) < WAIT_RETRY_MS) continue;
-          const claimed = this.scheduledStore!.claimCheck(job.id, now);
+          // An early check uses up no occurrence of the schedule.
+          const claimed = early ? job : this.scheduledStore!.claimCheck(job.id, now);
           if (!claimed) continue;
           if (late) this.waitLastChecks.set(job.id, now);
-          void this.startWait(claimed, now);
+          void this.startWait(claimed, now, early);
           continue;
         }
         const claimed = this.scheduledStore!.claim(job.id, now);
@@ -448,6 +450,17 @@ export class BotRoutines {
     // A job the bot wrote into routines.cron (or Codex's app_routines) shows in its chat without waiting for it to run.
     const view = this.routinesView(now);
     if (ran || this.routineError !== before || routinesKey(view) !== this.routinesShown) this.routinesChanged(view);
+  }
+
+  /**
+   * A worker's wait whose job reads complete is checked about once a minute, between the times its schedule gives: the check
+   * still says whether it is done. Not once a hand-over has failed, whose tries keep to the schedule, nor past the deadline.
+   */
+  private checksEarly(job: ScheduledRoutine, now: number): boolean {
+    const wait = job.wait;
+    if (!wait?.resume || job.state !== "pending" || dueTime(job, now) !== null || this.waitHandoverTries.has(job.id)) return false;
+    if (wait.checkedAt !== undefined && now - fromSwiftDateMs(wait.checkedAt) < WAIT_FULL_EVERY_MS) return false;
+    return this.host.workerJobFull(job.creatorEngine ?? this.mainHead(), wait.worker!, job.id);
   }
 
   /** A routine whose time came: a watch's command runs in the app (the bot is woken only when it fails); any other is dispatched. */
@@ -505,7 +518,7 @@ export class BotRoutines {
    * Runs a wait's check (routine-wait.ts). Done, failed or overdue wakes the bot once and ends the routine: it is `claimed`
    * before the hand-over, so a crash in between leaves `delivery_uncertain` and nothing is sent twice.
    */
-  startWait(job: ScheduledRoutine, startedAt: number) {
+  startWait(job: ScheduledRoutine, startedAt: number, early = false) {
     const command = watchCommand(job.task);
     if (!command || this.watchesRunning.has(job.id)) return;
     this.watchesRunning.add(job.id);
@@ -517,6 +530,11 @@ export class BotRoutines {
       const fresh = this.scheduledStore!.load().find((candidate) => candidate.id === job.id);
       if (!fresh?.wait || fresh.state !== "pending") return;
       let { wait, wake } = nextWaitState(fresh.wait, result, startedAt);
+      // An early check that could not run is not one of the "in a row": a short outage is no nearer to broken for them.
+      if (early && wait.result === "broken") {
+        wait = { ...wait, broken: fresh.wait.broken, told: fresh.wait.told };
+        wake = null;
+      }
       if (fresh.wait.resume) {
         this.host.workerWaitChecked(fresh.creatorEngine ?? this.mainHead(), wait.worker!, job.id, result.ranAt, wait.result === "broken", result.output, command);
         if (wake) await this.wakeWaitingWorker(fresh, command, wait, wake, result);
