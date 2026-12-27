@@ -181,7 +181,6 @@ export class RendererAdapter {
       }
       // Cached lines are only for reading: nothing is queued from them, and the page keeps what was typed.
       if (this.offlineShown && cmd.type !== "chat.snapshot" && !READ_COMMANDS.has(cmd.type)) {
-        if (cmd.type === "chat.shown") return { ok: true, result: null };
         return { ok: false, error: { code: "core_unavailable", message: "Not sent: not connected to the Botling server yet." } };
       }
       if (cmd.type === "chat.snapshot") return { ok: true, result: await this.snapshot(cmd.botId, cmd.haveComponents, cmd.switchTrace) };

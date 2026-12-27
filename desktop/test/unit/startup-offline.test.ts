@@ -93,7 +93,8 @@ it("holds commands until the first attach, then asks the server for the same cha
   expect(first).toMatchObject({ ok: true, result: { epoch: "offline", offline: {} } });
   const refused = await adapter.request({ type: "chat.send", botId: PROJECT, text: "hello" });
   expect(refused).toMatchObject({ ok: false, error: { code: "core_unavailable" } });
-  expect(await adapter.request({ type: "chat.shown", botId: PROJECT, view: "chat", tab: null })).toEqual({ ok: true, result: null });
+  // A read waits for the server instead: the page's "shown" is delivered, not dropped.
+  const shown = adapter.request({ type: "chat.shown", botId: PROJECT, view: "chat", tab: null });
   expect(submit).not.toHaveBeenCalled();
   expect(request).not.toHaveBeenCalled();
 
@@ -102,6 +103,7 @@ it("holds commands until the first attach, then asks the server for the same cha
   // The new epoch is what makes the page ask again.
   expect(events.length).toBeGreaterThan(0);
   expect(events[0]).not.toBe("offline");
+  expect((await shown).ok).toBe(true);
   const live = await adapter.request({ type: "chat.snapshot" });
   expect(request).toHaveBeenCalledWith({ type: "chat.snapshot", botId: PROJECT });
   expect(live.ok && (live.result as ResultOf<"chat.snapshot">).offline).toBeFalsy();
