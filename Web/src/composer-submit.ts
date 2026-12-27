@@ -64,6 +64,9 @@ export class ComposerSubmit {
   private get chipPreview(): HTMLElement { return this.host["chipPreview"]; }
   private get answerRow(): HTMLElement { return this.host["answerRow"]; }
   private get submissionStatus(): HTMLElement { return this.host["submissionStatus"]; }
+  private get connecting(): HTMLElement { return this.host["connecting"]; }
+  private get connectingText(): HTMLElement { return this.host["connectingText"]; }
+  private get plus(): HTMLButtonElement { return this.host["plus"]; }
   private get sendButton(): HTMLButtonElement { return this.host["sendButton"]; }
   private get mentions(): Mention[] { return this.host["mentions"]; }
   private set mentions(value: Mention[]) { this.host["mentions"] = value; }
@@ -91,8 +94,7 @@ export class ComposerSubmit {
   update(state: ChatState): void {
     this.setWords();
     this.switchDraft(state.botID);
-    this.offline = state.offline === true;
-    if (!this.offline && this.submissionStates.get(state.botID)?.text === t("composer.notConnected")) this.submissionStates.delete(state.botID);
+    this.showOffline(state.offline === true);
     const unknown = composerHost?.uncertainSend?.(state.botID);
     if (unknown && !this.sending.has(state.botID)) this.submissionStates.set(state.botID, { text: new DeliveryUncertain(unknown).message, uncertain: unknown });
     this.drawSubmissionStatus();
@@ -189,6 +191,16 @@ export class ComposerSubmit {
     }, failed);
   }
 
+  private showOffline(offline: boolean): void {
+    // The words stay as they are once a try to send has put the longer ones there.
+    if (offline !== this.offline || !offline) this.connectingText.textContent = t("composer.connecting");
+    this.offline = offline;
+    this.connecting.hidden = !offline;
+    this.root.classList.toggle("offline", offline);
+    this.plus.disabled = offline;
+    this.refreshSend();
+  }
+
   /** The user edited the open chat's box: a change inside the text on its way makes it new words. */
   edited(changes: ChangeSet): void {
     const sent = this.draftKey ? this.unedited.get(this.draftKey) : undefined;
@@ -200,8 +212,7 @@ export class ComposerSubmit {
   submit(buttonToggle = false): boolean {
     // Nothing leaves the box before the server is there; what is typed stays.
     if (this.offline) {
-      if (this.draftKey) this.submissionStates.set(this.draftKey, { text: t("composer.notConnected") });
-      this.drawSubmissionStatus();
+      this.connectingText.textContent = this.connecting.title = t("composer.notConnected");
       return true;
     }
     // A model change still being saved (the Answer-with pickers or the ⚙ popover) settles before the next turn goes out.

@@ -76,6 +76,9 @@ export class Composer {
   private readonly sending = new Set<string>();
   private readonly submissionStates = new Map<string, { text: string; uncertain?: string }>();
   private readonly submissionStatus = document.createElement("div");
+  /** Shown while the chat is the copy read before the server answered. */
+  private readonly connecting = document.createElement("span");
+  private readonly connectingText = document.createElement("span");
   /**
    * "Answer with" in the box's toolbar, between + and send: Both / Claude / Codex as one
    * segmented control; the app saves its choice for this bot.
@@ -170,6 +173,12 @@ export class Composer {
     this.answerRow.hidden = true;
     const gap = document.createElement("span");
     gap.className = "composer-gap";
+    // Inside the gap, so showing and dropping it moves nothing.
+    this.connecting.className = "composer-connecting";
+    this.connecting.setAttribute("role", "status");
+    this.connecting.hidden = true;
+    this.connecting.append(el("span", "spinner"), this.connectingText);
+    gap.append(this.connecting);
     row.append(editorHost);
     tools.append(plus, this.submitPart.graphicGroup, this.tickets.button, this.tickets.target, this.tickets.clear, this.answerRow, gap, this.session.button, this.sendButton);
     this.mentionList = document.createElement("div");

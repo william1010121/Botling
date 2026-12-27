@@ -47,6 +47,7 @@ export const messages: Record<keyof typeof en, Word> = {
   "composer.removeFile": "移除 {name}",
   // composer.ts, more
   "composer.answerWith": "回答者",
+  "composer.connecting": "連線中…",
   "composer.notConnected": "還沒連上，輸入的內容會留著。",
   "composer.library": "元件庫",
   "messages.queued": "排隊中",

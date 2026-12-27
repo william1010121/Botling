@@ -2,18 +2,21 @@
 // server already keeps (projects.json and each bot's exported chat.json, src/server/exports). Read only, and no
 // chat content is written anywhere; the one file written here holds bot ids. The answer is marked `offline`, so
 // the page holds sending until a live snapshot replaces it.
-import { closeSync, constants, fstatSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { BotView, MessageView } from "../contract";
 import { messageView } from "../core/bot/view-functions";
 import { savedLanguage } from "../core/prompts";
+import { settingsView, type RawSettings } from "../core/settings";
 import { isChatRecord, isProjectRecord, swiftDateISO } from "../core/store/records";
 import { Layout, mainProfile, projectProfile, type BotProfile } from "../core/store/workspace";
-import { NOTICE_ID, type Snapshot } from "./adapter-types";
+import type { Snapshot } from "./adapter-types";
 
 /** The newest lines of the shown chat: more than a screenful, and quick to draw. */
 export const OFFLINE_LINES = 60;
 const MAX_CHAT_BYTES = 64 * 1024 * 1024;
 const MAX_LIST_BYTES = 8 * 1024 * 1024;
+const TAIL_BYTES = 16 * 1024;
 const BOT_ID = /^[A-Za-z0-9-]{1,64}$/;
 const MAINTAINER_NAME = "Maintainer";
 
@@ -55,15 +58,34 @@ function languageOf(settings: unknown, system: string): "en" | "zh-Hant" {
 function staticLine(value: unknown): MessageView[] {
   if (!isChatRecord(value)) return [];
   try {
-    const { choices: _choices, chosen: _chosen, answer: _answer, questions: _questions, picks: _picks, approval: _approval, state: _state, backgroundTasks: _tasks, ...line } = messageView(value);
+    const { choices: _choices, chosen: _chosen, answer: _answer, questions: _questions, picks: _picks, approval: _approval, state, backgroundTasks: _tasks, ...line } = messageView(value);
+    // The reply under way has nothing to read yet: no empty bubble.
+    if (state === "streaming" && !line.text.trim() && !line.attachments?.length) return [];
+    // A step saved unfinished would turn like one at work.
+    if (line.steps) line.steps = line.steps.map((step) => ({ ...step, done: true }));
     return [line];
   } catch {
     return [];
   }
 }
 
+/** The newest line's time, as the live list orders by it, read from the end of the file only (there are many bots). */
 function lastActivity(profile: BotProfile): string | null {
-  try { return statSync(`${profile.storeDir}/chat.json`).mtime.toISOString(); } catch { return null; }
+  let fd: number | null = null;
+  try {
+    fd = openSync(`${profile.storeDir}/chat.json`, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return null;
+    const tail = Buffer.alloc(Math.min(stat.size, TAIL_BYTES));
+    const text = tail.toString("utf8", 0, readSync(fd, tail, 0, tail.length, stat.size - tail.length));
+    // A key has bare quotes; the same words inside a line's text are escaped.
+    const date = [...text.matchAll(/"date":(\d+(?:\.\d+)?)/g)].at(-1)?.[1];
+    return date ? swiftDateISO(Number(date)) : stat.mtime.toISOString();
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
 }
 
 function row(profile: BotProfile, maintainer: boolean): BotView {
@@ -101,7 +123,8 @@ export function offlineSource(serverDir: string, stateFile: string, systemLangua
           .map((project) => projectProfile(serverDir, project))];
         const maintainerId = last.maintainerId;
         if (maintainerId && !profiles.some((profile) => profile.id === maintainerId)) {
-          profiles.push({ ...main, id: maintainerId, name: MAINTAINER_NAME, role: "manager", storeDir: Layout.bot(serverDir, maintainerId), folder: Layout.bot(serverDir, maintainerId) });
+          // As core/maintainer.ts makes it.
+          profiles.push({ ...main, id: maintainerId, name: MAINTAINER_NAME, role: "manager", avatar: "diamond", storeDir: Layout.bot(serverDir, maintainerId), folder: join(serverDir, "plugins") });
         }
         const bots = profiles.map((profile) => row(profile, profile.id === maintainerId));
         const wanted = botId ?? last.botId;
@@ -112,12 +135,15 @@ export function offlineSource(serverDir: string, stateFile: string, systemLangua
         const records = readJSONFile(`${shown.storeDir}/chat.json`, MAX_CHAT_BYTES);
         if (!Array.isArray(records)) return null;
         const messages = records.slice(-OFFLINE_LINES).flatMap(staticLine);
-        const at = records.at(-1) as { date?: unknown } | undefined;
-        messages.push({ id: NOTICE_ID, role: "notice", text: "Connecting to the Botling server…", time: swiftDateISO(typeof at?.date === "number" ? at.date : 0) });
+        // The settings too: without them the window draws the default look, and the whole page changes when the server answers.
+        const saved = readJSONFile(Layout.settings(serverDir), MAX_LIST_BYTES);
+        const raw = saved && typeof saved === "object" && !Array.isArray(saved) ? saved as RawSettings : {};
+        const lang = languageOf(raw, systemLanguages);
         return {
           epoch: "offline", seq: 0, bots, imported: null, components: {},
           chat: { botId: shown.id, messages, running: null, live: [], runs: [], heads: null },
-          offline: { lang: languageOf(readJSONFile(Layout.settings(serverDir), MAX_LIST_BYTES), systemLanguages) },
+          settings: settingsView(raw, lang),
+          offline: { lang },
         };
       } catch {
         return null;

@@ -37,13 +37,50 @@ it("reads the list and the newest lines, with nothing left to pick or approve", 
   const answer = offlineSource(root, state).snapshot()!;
   expect(answer.offline).toEqual({ lang: "zh-Hant" });
   expect(answer.bots.map((bot) => bot.name)).toEqual(["Main bot", "Synthetic"]);
+  // The newest line's own time, not the file's: the list keeps its order when the server answers.
+  expect(answer.bots[1]!.lastActivity).toBe(new Date(Date.UTC(2001, 0, 1) + 1999 * 1000).toISOString());
   expect(answer.chat!.botId).toBe(PROJECT);
   const messages = answer.chat!.messages;
-  expect(messages).toHaveLength(OFFLINE_LINES + 1);
-  expect(messages.at(-1)!.role).toBe("notice");
-  const open = messages.at(-2)!;
+  // Only stored lines: the state of the connection is not drawn as one.
+  expect(messages).toHaveLength(OFFLINE_LINES);
+  const open = messages.at(-1)!;
   expect(open.text).toBe("line 999");
   expect([open.choices, open.approval, open.state]).toEqual([undefined, undefined, undefined]);
+});
+
+it("draws the saved look, and nothing as still at work", () => {
+  const step = { id: "s1", kind: "tool", title: "Bash", failed: false, done: false };
+  const { root, state } = data([LINE(1, { steps: [step] }), LINE(2, { text: "", state: "streaming" })]);
+  writeFileSync(join(root, "settings.json"), JSON.stringify({ languageChoice: "zh-Hant", chatStyle: "board", appTheme: "light" }));
+  const answer = offlineSource(root, state).snapshot()!;
+  expect(answer.settings).toMatchObject({ chatStyle: "board", appTheme: "light", effectiveLanguage: "zh-Hant" });
+  expect(answer.chat!.messages.map((line) => line.text)).toEqual(["line 1"]);
+  expect(answer.chat!.messages[0]!.steps!.map((one) => one.done)).toEqual([true]);
+});
+
+it("leaves out retired and removed bots, and takes no path from the state file", () => {
+  const { root, state } = data();
+  const retired = "22222222-2222-4222-8222-222222222222";
+  writeFileSync(join(root, "projects.json"), JSON.stringify([
+    { id: PROJECT, name: "Synthetic", avatar: "circle", folder: root },
+    { id: retired, name: "Old", avatar: "circle", folder: root, retired: "2026-01-01" },
+    { id: "../outside", name: "Elsewhere", avatar: "circle", folder: root },
+  ]));
+  writeFileSync(state, JSON.stringify({ botId: retired, mainId: "M-0", maintainerId: "../outside" }));
+  const answer = offlineSource(root, state).snapshot()!;
+  expect(answer.bots.map((bot) => bot.id)).toEqual(["M-0", PROJECT]);
+  expect(answer.chat!.botId).toBe(PROJECT);
+});
+
+it("waits for the server when a file is half written or larger than it reads", () => {
+  const { root, state, chat } = data();
+  writeFileSync(chat, JSON.stringify([LINE(1)]).slice(0, -5));
+  expect(offlineSource(root, state).snapshot(PROJECT)).toBeNull();
+  writeFileSync(chat, `${" ".repeat(64 * 1024 * 1024)}${JSON.stringify([LINE(1)])}`);
+  expect(offlineSource(root, state).snapshot(PROJECT)).toBeNull();
+  writeFileSync(chat, JSON.stringify([LINE(1)]));
+  writeFileSync(join(root, "projects.json"), "[{");
+  expect(offlineSource(root, state).snapshot(PROJECT)).toBeNull();
 });
 
 it("shows nothing until a launch has told it the ids, then that chat; it keeps ids only", () => {
@@ -111,5 +148,29 @@ it("holds commands until the first attach, then asks the server for the same cha
   expect(request).toHaveBeenCalledWith({ type: "chat.snapshot", botId: PROJECT });
   expect(live.ok && (live.result as ResultOf<"chat.snapshot">).offline).toBeFalsy();
   expect(marks).toEqual(["snapshot.offline", "snapshot.sent", "snapshot.received", "snapshot.live"]);
+  adapter.stop();
+});
+
+it("lets the server pick when the cached chat's bot is gone by the time it answers", async () => {
+  const { root, state } = data();
+  let status = initialConn(0);
+  let emit!: (event: FeLinkEvent) => void;
+  const request = vi.fn(async (cmd: Command) => {
+    if (cmd.type === "chat.snapshot" && cmd.botId) throw Object.assign(new Error("gone"), { wire: { code: "not_found", message: "gone" } });
+    return { epoch: "server", seq: 0, imported: null, components: {}, bots: [], chat: null } satisfies ResultOf<"chat.snapshot">;
+  });
+  const port = {
+    get status() { return status; }, server: "srv1", views: null,
+    on: (listener: (event: FeLinkEvent) => void) => { emit = listener; return () => {}; },
+    subscribe: vi.fn(), unsubscribe: vi.fn(), request, submit: vi.fn(), pending: () => [], cursor: () => null,
+    dismiss: async () => {}, dismissRestored: () => {}, dropCache: async () => {}, history: vi.fn(),
+  } as unknown as LinkPort;
+  const adapter = new RendererAdapter({ link: port, clock: new FakeClock(), emit: () => {}, offline: offlineSource(root, state) });
+  adapter.start();
+  await adapter.request({ type: "chat.snapshot" });
+  status = connReduce(status, { type: "welcome", catching: false }, 0);
+  emit({ type: "state", status });
+  expect((await adapter.request({ type: "chat.snapshot" })).ok).toBe(true);
+  expect(request.mock.calls.map(([cmd]) => cmd)).toEqual([{ type: "chat.snapshot", botId: PROJECT }, { type: "chat.snapshot" }]);
   adapter.stop();
 });

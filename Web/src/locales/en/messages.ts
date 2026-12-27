@@ -47,6 +47,7 @@ export const messages = {
   "composer.removeFile": "Remove {name}",
   // composer.ts, more
   "composer.answerWith": "Answer with",
+  "composer.connecting": "Connecting…",
   "composer.notConnected": "Not connected yet. Your text stays here.",
   "composer.library": "library",
   "messages.queued": "Queued",
