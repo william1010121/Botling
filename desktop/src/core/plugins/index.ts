@@ -74,6 +74,8 @@ export class Plugins {
   /** Start is held by the caller (`holdStart`): what has not started is "starting", not "held". */
   private startHeld = false;
   private announceTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Shut down: a host that registers on its way out is announced to nobody (the database is closing). */
+  private closed = false;
   /** Enabled plugins whose program part is held back by mayRunServerPart. */
   heldBack = new Set<string>();
   /** Reply tags whose plugin was not loaded yet, kept until it is (pending-tags.ts). */
@@ -487,7 +489,7 @@ export class Plugins {
    * library, and at start a host per plugin registers within a few seconds.
    */
   private announceSoon() {
-    if (this.announceTimer) return;
+    if (this.closed || this.announceTimer) return;
     this.announceTimer = setTimeout(() => this.announce(), ANNOUNCE_GATHER_MS);
     this.announceTimer.unref?.();
   }
@@ -506,6 +508,7 @@ export class Plugins {
   }
 
   async shutdown() {
+    this.closed = true;
     if (this.announceTimer) clearTimeout(this.announceTimer);
     this.announceTimer = null;
     this.notes.close();
