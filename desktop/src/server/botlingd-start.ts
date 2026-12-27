@@ -187,6 +187,8 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
     }),
     // Satellite mode: no routine clock and no quiet-run reminders, so no head starts by itself (design P).
     ...(satellite?.coreOptions() ?? {}),
+    // With a window expected, plugin programs start after its first view (botlingd.ts `startPlugins`).
+    ...(options.deferAfterListen ? { deferPluginStart: true } : {}),
     deferTurn,
     ...(satelliteWorkers ? { satelliteWorkers } : {}),
     mainBotId: ids.main,
@@ -384,7 +386,7 @@ export const startContent = Effect.fn("Botlingd.startContent")(function* (s: Con
   yield* lifetime.acquire("pluginPoll", Effect.sync(() =>
     setInterval(() => { void later.syncPlugins.get()(); }, PLUGIN_POLL_MS).unref()
   ), "plugin poll", (timer) => clearInterval(timer));
-  exports.start([...opened.entries()].map(([botId, directory]) => ({ botId, directory })));
+  yield* fromPromise(() => exports.start([...opened.entries()].map(([botId, directory]) => ({ botId, directory }))));
   marks.lap("2.x exports compared and rewritten");
 });
 

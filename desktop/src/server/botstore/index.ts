@@ -311,6 +311,9 @@ export class DbBotStore implements BotStore {
     if (value === undefined) delete settings[key];
     else settings[key] = value;
     const text = JSON.stringify(settings);
+    // Unchanged settings commit nothing: every start saves each bot's heads again, and a commit re-exports its files.
+    // ("{}" is also what a bot with no row reads as, so that one is still written.)
+    if (text === this.state.settings && text !== "{}") return;
     const botId = this.botId;
     this.state.settings = text;
     const unread = this.loadUnread(), model = this.loadModel();

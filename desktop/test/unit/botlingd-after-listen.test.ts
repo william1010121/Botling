@@ -189,6 +189,8 @@ describe("a plugin tool between listen and the first sync, after the plugin's co
     expect(folderHash(packageDir)).not.toBe(oldHash);
     const daemon = await Botlingd.start({ ...options, deferAfterListen: { noFrontEndMs: 60_000, settleMs: 0, maxMs: 60_000 } });
     cleanups.push(() => daemon.stop());
+    // No front end here, and the start is held: what botlingd does after a first snapshot, done by hand.
+    void daemon.core.startPlugins();
     await until(() => daemon.core.plugins.hostFor(PLUGIN).runs(PLUGIN), { what: "program part" });
     await expect(daemon.core.bots.get(OWNER)!.botTool("tab_progress_overview", {}, "worker")).resolves.toEqual({ answer: "new" });
     const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
@@ -286,7 +288,8 @@ describe("botlingd with held start-up work", () => {
     expect(existsSync(otherBundle)).toBe(true);
     expect(boardHash(dataDir)).toBe(shippedBoardHash(daemon));
     expect([pluginRows(), gone()]).toEqual([0, 1]);
-    await until(() => daemon.core.plugins.hostFor("botling.board").runs("botling.board"), { what: "board program part" });
+    // Its program part is held with the rest until the first view has left.
+    expect(daemon.core.plugins.hostFor("botling.board").runs("botling.board")).toBe(false);
     const link = await FeLink.open({
       storage: new MemoryFeStorage(), dial: unixDial({ path: daemon.paths.socket }), deviceId: "desktop",
       feVersion: MIN_FE_VERSION, clock: systemClock, token: daemon.token,
@@ -296,6 +299,7 @@ describe("botlingd with held start-up work", () => {
     await until(() => link.status.attached, { what: "attach" });
     await link.request({ type: "chat.snapshot" });
     await until(() => pluginRows() === 1 && gone() === 0, { what: "full sync" });
+    await until(() => daemon.core.plugins.hostFor("botling.board").runs("botling.board"), { what: "board program part" });
   });
 
   it("on a normal boot writes nothing before listening, and says so", async () => {
@@ -380,10 +384,12 @@ describe("botlingd with held start-up work", () => {
     expect(answer.plugins.length).toBeGreaterThan(0);
   });
 
-  it("a stop runs what is still held", async () => {
+  it("a stop runs what is still held, and starts no plugin program only to end it", async () => {
     const { daemon, pluginRows } = await start();
+    const startPlugins = vi.spyOn(daemon.core, "startPlugins");
     expect(pluginRows()).toBe(0);
     await daemon.stop();
+    expect(startPlugins).not.toHaveBeenCalled();
     expect(pluginRows()).toBeGreaterThan(0);
   });
 });

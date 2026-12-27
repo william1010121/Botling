@@ -36,6 +36,14 @@ export interface CoreOptions {
   htmlMcpHome?: string;
   /** Update candidate: startup writes are snapshotted; external work waits for commit. */
   deferStartup?: boolean;
+  /**
+   * Plugin programs start only when `startPlugins` is called (botlingd: after the window has its first view), or when you
+   * send a message or use a plugin first. Until then every plugin reads as starting, and none of its program runs; a turn
+   * begun meanwhile is sent once they have loaded (`Plugins.startPending`).
+   */
+  deferPluginStart?: boolean;
+  /** The bounds of that wait (tests shorten them). */
+  heldStartBounds?: { releaseMs: number; loadMs: number };
   /** How long a bot answering in another chat waits for a busy one and may take (tests shorten it; 1.x's `groupTiming`). */
   groupTiming?: typeof GROUP_TIMING;
   /** How to run a bot's head for a session. */

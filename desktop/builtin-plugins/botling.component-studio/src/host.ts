@@ -19,7 +19,10 @@ export async function activate(api: BotlingApi, options: Options = {}) {
     log: (line) => console.error(`component studio: ${line}`),
     ...(options.timing ? { timing: options.timing } : {}),
   });
-  await desk.load().catch((error) => console.error(`component studio: ${(error as Error).message}`));
+  // Not awaited: it reads every chat's specs and draws their chips, round trip after round trip, and the shared host
+  // loads the plugins after this one only when this returns. It is the desk's first step, so every tag, event and press
+  // below waits behind it (`desk.run`).
+  void desk.load().catch((error) => console.error(`component studio: ${(error as Error).message}`));
 
   api.subscriptions.push(
     // A bot's <suggest-component name="…">draft</suggest-component>: a chip under its reply.

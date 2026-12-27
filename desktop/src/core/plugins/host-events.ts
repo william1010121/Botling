@@ -40,6 +40,7 @@ export interface HostEventsHost {
   command(id: string, from?: "frame" | "chat", name?: string, args?: string[]): Promise<unknown>;
   contributions(): Contribution[];
   hostFor(name: string): PluginHostClient;
+  startPending(urgent?: boolean): Promise<void> | null;
   known(name: string): InstalledPlugin;
   orderedHosts(): PluginHostClient[];
   // The members moved here, which the moved bodies call through `this`.
@@ -70,6 +71,9 @@ export function isReadOnlyPluginCall(plugins: Pick<HostEventsHost, "registry" | 
  * claims (one realm), so the plugin must at least have a web part there.
  */
 export async function call(this: HostEventsHost, name: string, method: string, params: unknown, from: "frame" | "chat"): Promise<unknown> {
+  // A web part may ask its program part before a held start has run: what may run is decided by that start, then checked.
+  const held = this.startPending(true);
+  if (held) await held;
   const plugin = this.known(name);
   if (!plugin.enabled || plugin.failure || !plugin.manifest.ccb?.web) throw new ContractError("conflict", `Plugin "${name}" is not on.`);
   if (this.heldBack.has(name)) throw new ContractError("conflict", SERVER_PART_HELD_NOTICE);

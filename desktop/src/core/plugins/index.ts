@@ -55,6 +55,15 @@ export type { BotInfo, AppQuestion, AppAnswer, PluginStatusItem, PluginChat, Mes
 export { SERVER_PART_HELD_NOTICE } from "./snapshot";
 export { BOT_INSTRUCTIONS_LIMIT, type PluginBotExtras, type PluginEventName } from "./request-params";
 
+/**
+ * The bounds of a held start (`holdStart`): what waits for it starts it itself after `releaseMs` (botlingd releases it by
+ * then, `maxMs`), and waits `loadMs` more at most for the hosts' first load.
+ */
+export const HELD_START_BOUNDS = { releaseMs: 15_000, loadMs: 20_000 };
+
+/** How long a host's registration waits for others before the plugin view is built and sent once for all of them. */
+const ANNOUNCE_GATHER_MS = 200;
+
 export class Plugins {
   readonly registry: PluginRegistry;
   readonly host: PluginHostClient;
@@ -68,6 +77,17 @@ export class Plugins {
   readonly dataRoot: string;
   private readonly snapshotRoot: string;
   private started = false;
+  /** Start is held by the caller (`holdStart`): what has not started is "starting", not "held". */
+  private startHeld = false;
+  /** Set with `startHeld`: starts now (the caller's memoized start). */
+  private startNow: (() => void) | null = null;
+  /** The held start is behind: its hosts have loaded, or the wait for them was given up. Nothing waits from then on. */
+  private startWaitOver = false;
+  /** What plugins would have heard while the start was held: no host is there to keep it yet. Told at the start. */
+  private heldEvents: { name: PluginEventName; data: unknown }[] = [];
+  private announceTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Shut down: a host that registers on its way out is announced to nobody (the database is closing). */
+  private closed = false;
   /** Enabled plugins whose program part is held back by mayRunServerPart. */
   heldBack = new Set<string>();
   /** Reply tags whose plugin was not loaded yet, kept until it is (pending-tags.ts). */
@@ -130,14 +150,60 @@ export class Plugins {
     this.syncReplyTags();
   }
 
+  /** `start` comes later: a view made meanwhile does not hash every plugin folder to guess which would be held back. */
+  holdStart(startNow: () => void) {
+    this.startHeld = true;
+    this.startNow = startNow;
+  }
+
+  /**
+   * For what needs a program part, its tools or a secret (a turn about to be sent, your message's hooks, a plugin
+   * command): null when there is nothing to wait for, else a promise that resolves once the held start has run and the
+   * hosts have loaded (bounded, `HELD_START_BOUNDS`). `urgent` (you are waiting) starts it now; otherwise it starts at
+   * its usual time, so a turn resumed at start does not put the plugin load in front of the window's first view.
+   */
+  startPending(urgent = false): Promise<void> | null {
+    if (!this.startHeld || this.startWaitOver || this.closed) return null;
+    if (this.started && !this.orderedHosts().some((client) => client.loading)) {
+      this.startWaitOver = true;
+      return null;
+    }
+    if (urgent) this.startNow?.();
+    return this.waitForStart();
+  }
+
+  private async waitForStart(): Promise<void> {
+    const { releaseMs, loadMs } = this.options.heldStartBounds ?? HELD_START_BOUNDS;
+    const began = Date.now();
+    let startedAt: number | null = null;
+    while (!this.closed && !this.startWaitOver) {
+      const now = Date.now();
+      if (this.started) {
+        startedAt ??= now;
+        if (!this.orderedHosts().some((client) => client.loading) || now - startedAt >= loadMs) break;
+      } else if (now - began >= releaseMs) {
+        this.startNow?.();
+        // A start that never gets as far as its hosts ends the wait too.
+        if (now - began >= releaseMs + loadMs) break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    this.startWaitOver = true;
+  }
+
   /** Opens the sealed secrets, then starts the host for the plugins that are on. */
   async start() {
     const marks = new PhaseMarks(this.options.phaseLog, "plugins.start", undefined, 100);
     await this.secrets.load();
     marks.lap("sealed secrets load");
+    // Shut down while the secrets were opened: no host is started only to be left behind.
+    if (this.closed) return;
     this.started = true;
     this.sync();
+    for (const { name, data } of this.heldEvents.splice(0)) for (const client of this.orderedHosts()) client.event(name, data);
     marks.lap("sync (snapshots, host start)");
+    // Views made while the start was held call nothing held back: the windows are told what the sync decided.
+    if (this.startHeld) this.announceSoon();
   }
 
   /**
@@ -197,7 +263,7 @@ export class Plugins {
     };
     client.onRegistered = () => {
       this.followWorkspace();
-      this.announce();
+      this.announceSoon();
       this.replayHeld();
       this.workersPickUp();
     };
@@ -462,11 +528,27 @@ export class Plugins {
       this.notes.unwatch((data as { botId: string }).botId);
       if (this.markedTabs.forget((data as { botId: string }).botId)) this.announce();
     }
+    if (this.startHeld && !this.started && !this.closed) {
+      this.heldEvents.push({ name, data });
+      if (this.heldEvents.length > 100) this.heldEvents.shift();
+    }
     for (const client of this.orderedHosts()) client.event(name, data);
   }
 
   announce() {
+    if (this.announceTimer) clearTimeout(this.announceTimer);
+    this.announceTimer = null;
     this.options.world.changed(this.view());
+  }
+
+  /**
+   * One `announce` for the hosts that register close together: each builds the whole view and rescans the component
+   * library, and at start a host per plugin registers within a few seconds.
+   */
+  private announceSoon() {
+    if (this.closed || this.announceTimer) return;
+    this.announceTimer = setTimeout(() => this.announce(), ANNOUNCE_GATHER_MS);
+    this.announceTimer.unref?.();
   }
 
   /** Whether some plugin listens for workspace changes now; the world is told when that changes. */
@@ -483,6 +565,9 @@ export class Plugins {
   }
 
   async shutdown() {
+    this.closed = true;
+    if (this.announceTimer) clearTimeout(this.announceTimer);
+    this.announceTimer = null;
     this.notes.close();
     // Clients log unconfirmed exit and keep their PID ledger entry for recovery. Core shutdown
     // still finishes, just as when a host is retired while the app is running.
@@ -501,12 +586,14 @@ export class Plugins {
 
   view(): PluginsView {
     const sharedRegistered = new Set(this.host.running ? this.host.commands : []);
+    // Read once: each call reads every enabled plugin's manifest from disk.
+    const contributions = this.contributions();
     return {
       plugins: this.registry.plugins.slice(0, 200).map((plugin) => {
         const ccb = plugin.manifest.ccb;
         const parts = (["web", "host", "claude"] as const).filter((part) => ccb?.[part]);
         const heldBack = plugin.enabled && !plugin.failure && !!ccb?.host
-          && (this.started ? this.heldBack.has(plugin.manifest.name) : !this.serverPartAllowed(plugin));
+          && (this.started ? this.heldBack.has(plugin.manifest.name) : !this.startHeld && !this.serverPartAllowed(plugin));
         const failure = plugin.failure ?? (heldBack ? SERVER_PART_HELD_NOTICE : null);
         const grant = this.options.pluginGrant?.(plugin.manifest.name) ?? null;
         const asks = this.options.pluginAsks?.(plugin.manifest.name) ?? null;
@@ -548,10 +635,10 @@ export class Plugins {
         problem: this.orderedHosts().map((client) => client.problem).find(Boolean)?.slice(0, 2_000) ?? null,
       },
       secretsProblem: this.secrets.problem?.slice(0, 2_000) ?? null,
-      ...commandSurfaces(this.contributions()),
+      ...commandSurfaces(contributions),
       ...(() => { const componentTokens = this.registry.componentTokens(); return Object.keys(componentTokens).length ? { componentTokens } : {}; })(),
-      ...viewSurfaces(this.contributions(), (name) => this.registry.hasWebPart(name), (plugin, view) => this.markedTabs.bots(plugin, view)),
-      ...(this.tilesInView ? tileView(this.contributions()) : {}),
+      ...viewSurfaces(contributions, (name) => this.registry.hasWebPart(name), (plugin, view) => this.markedTabs.bots(plugin, view)),
+      ...(this.tilesInView ? tileView(contributions) : {}),
       takeover: this.takeover ? { plugin: this.takeover.plugin, view: this.takeover.view, botId: this.takeover.botId, wide: this.takeover.wide } : null,
     };
   }
@@ -615,6 +702,9 @@ export class Plugins {
    * buttons, keys, / menu and menus (no `from`) run any; `args` are what a menu passes (its bot, its message).
    */
   async command(id: string, from?: "frame" | "chat", name?: string, args: string[] = []): Promise<unknown> {
+    // Before the checks, which are then made on what is there now.
+    const held = this.startPending(true);
+    if (held) await held;
     if (from === "frame" && !(name && id.startsWith(`${name}.`))) throw new ContractError("forbidden", `A frame of "${name ?? "?"}" may not run "${id}".`);
     if (from === "chat" && !this.registry.plugins.some((plugin) => plugin.enabled && !plugin.failure && plugin.manifest.ccb?.web && id.startsWith(`${plugin.manifest.name}.`))) {
       throw new ContractError("forbidden", `The chat page may not run "${id}" (no web part of its plugin runs there).`);
@@ -635,6 +725,8 @@ export class Plugins {
    * names, else null). Only a command offered there, on a tab its `when` matches.
    */
   async tabCommand(id: string, tab: { botId: string; tabId: string; url: string }): Promise<unknown> {
+    const held = this.startPending(true);
+    if (held) await held;
     const offered = ofKind(this.contributions(), "menu").some((entry) => entry.menu === "browser/tab" && entry.command === id && entry.plugin && id.startsWith(`${entry.plugin}.`) && tabMatches(entry.when, tab.url));
     if (!offered) throw new ContractError("forbidden", `"${id}" is not offered for this browser tab.`);
     const host = this.commandHost(id);
@@ -656,6 +748,8 @@ export class Plugins {
    * that message. `path`: the local file, for a file: URL or an absolute path (undefined for a web link).
    */
   async linkCommand(id: string, link: { botId: string; messageId: string; url: string }): Promise<unknown> {
+    const held = this.startPending(true);
+    if (held) await held;
     const address = chatLinkAddress(link.url);
     const offered = address !== null && ofKind(this.contributions(), "menu").some((entry) => entry.menu === "chat/link" && entry.command === id && id.startsWith(`${entry.plugin}.`) && tabMatches(entry.when, address));
     if (!offered) throw new ContractError("forbidden", `"${id}" is not offered for this link.`);

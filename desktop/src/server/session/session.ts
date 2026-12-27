@@ -44,6 +44,7 @@ export class Session extends SessionCore implements ShellWindow {
   protected kind: SessionKind = LOCAL_KIND;
   /** Set with `kind.peer` by an admitted peer hello: the `welcome.peer` and the standing each request is checked by. */
   private peer: { welcome: PeerWelcome; grant: PeerGrant } | null = null;
+  private snapshotTimed = false;
   /** A peer session's reader of its `peer:` stream (R11), made at its first `sub`. */
   private peerReader: PeerStreamReader | null = null;
   private readonly splitter = new FrameSplitter();
@@ -74,9 +75,17 @@ export class Session extends SessionCore implements ShellWindow {
     const sent = super.sendRes(...args);
     const [message, command] = args;
     if (sent && message.ok && command === "chat.snapshot" && this.kind.local) {
-      // Told once the answer has left this process: at once when the socket kept up, else when its buffer has drained.
-      if (this.socket.writableNeedDrain) this.socket.once("drain", () => this.host.viewSent?.());
-      else this.host.viewSent?.();
+      // Told once the answer has left this process: at once when the socket kept up, else when its buffer has drained
+      // ("sent" in `perf req.timing` only means queued here; a local socket takes 8 KB at a time).
+      const queuedAt = performance.now();
+      const drained = () => {
+        const ms = Math.round(performance.now() - queuedAt);
+        if (!this.snapshotTimed || ms >= 30) this.host.log(`perf snapshot drained ${JSON.stringify({ req: message.req, ms })}`);
+        this.snapshotTimed = true;
+        this.host.viewSent?.();
+      };
+      if (this.socket.writableNeedDrain) this.socket.once("drain", drained);
+      else drained();
     }
     return sent;
   }

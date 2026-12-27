@@ -250,6 +250,25 @@ describe("DbBotStore", () => {
     await hosts.close();
   });
 
+  it("a setting saved with the value it has commits nothing; a changed one is written", async () => {
+    const db = await server(), { backend, runs } = counting(db), hosts = new DbBotStores(backend);
+    const store = hosts.open("bot", folder());
+    // A bot with no row reads as "{}": its first save still makes the row.
+    store.saveSetting("unread", undefined);
+    await store.durable();
+    expect(runs).toEqual(["INSERT"]);
+    store.saveSetting("heads", { engines: ["claude"] });
+    await store.durable();
+    runs.length = 0;
+    store.saveSetting("heads", { engines: ["claude"] });
+    await store.durable();
+    expect(runs).toEqual([]);
+    store.saveSetting("heads", { engines: ["claude", "codex"] });
+    await store.durable();
+    expect(runs).toEqual(["INSERT"]);
+    await hosts.close();
+  });
+
   it("an unchanged subagent entry is not rewritten; changedIds limits what is re-encoded", async () => {
     const db = await server(), { backend, runs } = counting(db), hosts = new DbBotStores(backend);
     const store = hosts.open("bot", folder());
@@ -304,6 +323,8 @@ describe("DbBotStore", () => {
     store.saveSetting("unread", 2);
     await expect(store.durable()).rejects.toThrow("disk full");
     expect(() => store.saveMessages([line(1)])).toThrow("disk full");
+    // The value that was never committed, saved again, is not mistaken for an unchanged one.
+    expect(() => store.saveSetting("unread", 2)).toThrow("disk full");
     expect(() => hosts.open("bot", folder()).saveHead({ sessionId: "s", started: true })).toThrow("disk full");
     // Other bots are not affected.
     fail = false;

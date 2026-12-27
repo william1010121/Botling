@@ -15,7 +15,7 @@
 //     have committed;
 //   - at `close`: what waits for a timer, and what failed last time;
 //   - at start (`start`): every export whose file differs from server.db (missing, older, or edited by hand) is
-//     rewritten.
+//     rewritten, one bot per event loop turn, so front ends are answered meanwhile.
 // A file is rewritten only when its content changed since this exporter last wrote or checked it.
 //
 // The files are derived: nothing in Botling reads them back, and server.db stays the source of truth. A part that
@@ -27,7 +27,7 @@
 // instead of through `SubagentStore`, removing a subagent no longer deletes any leftover subagents/<id>.jsonl on disk,
 // and an old-format subagents.json is overwritten in place without creating a .bak file.
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { Event as ContractEvent } from "../../contract";
 import { replaceFile } from "../../core/durable/atomic";
@@ -216,10 +216,15 @@ export class BotExports {
     return result;
   }
 
-  /** At start: compares every bot's exports with server.db and rewrites those that differ. */
-  start(bots: Iterable<{ botId: string; directory: string }>): ExportResult[] {
+  /**
+   * At start: compares every bot's exports with server.db and rewrites those that differ. All bots together take
+   * seconds, so the event loop is given a turn between two; each bot is read from what is committed when its turn comes.
+   */
+  async start(bots: Iterable<{ botId: string; directory: string }>): Promise<ExportResult[]> {
     const results: ExportResult[] = [];
-    for (const { botId, directory } of bots) {
+    for (const [at, { botId, directory }] of [...bots].entries()) {
+      if (at) await new Promise((next) => setImmediate(next));
+      if (this.closed) break;
       const entry = this.entry(botId, directory);
       if (!entry) continue;
       entry.written.clear(); // know nothing: compare with the files themselves
@@ -300,6 +305,11 @@ function wanted(file: ExportFile, committed: CommittedBot, exists: () => boolean
   return (file === "chat.json" || file === "subagents.json") && exists() ? [] : null;
 }
 
+/** Whether the file's text is exactly `text`; false when it is missing or unreadable. */
+function holds(path: string, text: string): boolean {
+  try { return readFileSync(path, "utf8") === text; } catch { return false; }
+}
+
 /** The payload a file on disk holds, as JSON (subagents.json: its entries); undefined when missing or unreadable. */
 function onDisk(path: string, file: ExportFile): string | undefined {
   try {
@@ -327,9 +337,10 @@ function writeExport(entry: BotEntry, file: ExportFile, committed: CommittedBot)
       : value;
   const text = JSON.stringify(payload);
   const hash = digest(text);
-  const current = known ?? (readDisk() !== undefined ? digest(readDisk()!) : undefined);
-  if (hash === current) { entry.written.set(file, hash); return false; }
   const out = file === "subagents.json" ? `{"format":"${INDEX_FORMAT}","subagents":${text}}` : text;
+  // Nothing known yet (a start): a file holding the very bytes this would write needs no parse to be found current.
+  const current = known ?? (holds(path, out) ? hash : readDisk() !== undefined ? digest(readDisk()!) : undefined);
+  if (hash === current) { entry.written.set(file, hash); return false; }
   writeDerivedAtomic(path, out);
   entry.written.set(file, hash);
   return true;

@@ -194,6 +194,8 @@ export interface PluginsOptions {
   mayRunServerPart?: (name: string, codeHash: string) => boolean;
   /** Botling 3 (M5-18b): run each non-built-in plugin's program part in its own host process (2.x: shared host). */
   separateHosts?: boolean;
+  /** The bounds of a held start's wait (`HELD_START_BOUNDS`; tests shorten them). */
+  heldStartBounds?: { releaseMs: number; loadMs: number };
   /** Botling 3's server only (2.x leaves it unset): the grant tier at this plugin's running hash, or null to omit. */
   pluginGrant?: (name: string) => "none" | "read" | "request" | "write" | null;
   /** Botling 3's server only: what this plugin asks at its running hash (`PluginView.asks`), or null to omit. */

@@ -229,6 +229,11 @@ export class PluginHostClient {
     if (this.running) this.write({ method: "reply", params: { bot, text } });
   }
 
+  /** Meant to run something and not yet loaded (and not given up on): a load is on its way. */
+  get loading(): boolean {
+    return this.specs.length > 0 && !this.running && !this.loadExhausted && !this.stopping && !this.problem;
+  }
+
   /** Whether the host runs `plugin` now (it has loaded it, and a tag or call for it is heard). */
   runs(plugin: string): boolean {
     return this.running && this.loaded.has(plugin);

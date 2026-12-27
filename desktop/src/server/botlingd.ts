@@ -123,7 +123,7 @@ export class Botlingd {
       satellite = new SatelliteMode({ dataDir: paths.dataDir, outDir: options.outDir, log });
     }
     const { observeLoopTiming } = yield* fromPromise(() => import("./loop-timing"));
-    yield* lifetime.acquire("loopTiming", fromPromise(async () => observeLoopTiming(log)), "loop timing", (stop) => stop());
+    yield* lifetime.acquire("loopTiming", fromPromise(async () => observeLoopTiming(log, paths.dataDir)), "loop timing", (stop) => stop());
     const later = makeLater<Botlingd>();
     const clock = new PhaseClock(log, START_PHASE_LOG_MS);
     const began = Date.now();
@@ -190,10 +190,16 @@ export class Botlingd {
     yield* clock.measure("start", "listen", Botlingd.listenAll(s, daemon, lifetime, began));
     // The plugin rows and the 2.x exports: the window's first view needs neither (botlingd-after-listen.ts).
     if (!afterListen.holds) yield* rest;
-    else if (early !== "all") {
-      // A stop runs what is still held before anything closes (a bot's plugin write keeps its author).
-      yield* lifetime.finalize("afterListen", "held start-up work", () => afterListen.now());
-      afterListen.hold(() => runPromise(rest), () => s.server.open.length, log);
+    else {
+      // A stop runs what is still held before anything closes (a bot's plugin write keeps its author), but starts no
+      // plugin program only to end it.
+      let stopping = false;
+      yield* lifetime.finalize("afterListen", "held start-up work", () => { stopping = true; return afterListen.now(); });
+      afterListen.hold(async () => {
+        const plugins = stopping ? undefined : s.core.startPlugins();
+        if (early !== "all") await runPromise(rest);
+        await plugins;
+      }, () => s.server.open.length, log);
     }
     return daemon;
   });

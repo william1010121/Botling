@@ -387,9 +387,21 @@ export class Core {
     if (!options.deferStartup) this.activate();
   }
 
+  private pluginsStarting: Promise<void> | null = null;
+  private pluginsWanted = false;
+
+  /** Opens the sealed secrets and starts the plugin programs, once (`deferPluginStart` holds it until this call). */
+  startPlugins(): Promise<void> {
+    // An update candidate that is not committed yet runs no plugin program: `activate` starts them then.
+    if (!this.activated) { this.pluginsWanted = true; return Promise.resolve(); }
+    return this.pluginsStarting ??= this.plugins.start().catch((error) => this.log(`plugins: ${(error as Error).message}`));
+  }
+
   activate() {
     if (this.activated) return;
     this.activated = true;
+    // Held before anything here can begin a turn (restart recovery does): such a turn waits for the start (`startPending`).
+    if (this.options.deferPluginStart) this.plugins.holdStart(() => void this.startPlugins());
     const marks = new PhaseMarks(this.options.phaseLog, "core activate");
     if (this.options.doctor) void this.doctor.run(false).catch(() => this.log("Doctor check failed."));
     const slowestBots = new Slowest(5);
@@ -425,7 +437,7 @@ export class Core {
     // Botling 3: only once a window stayed attached to this botlingd (`windowHeld`).
     try { confirmHealthyWhen(options.dataDir, options.app?.windowHeld, undefined, (line) => this.log(line)); } catch (error) { this.log(`self-update: ${(error as Error).message}`); }
     marks.lap("self-update check");
-    void this.plugins.start().catch((error) => this.log(`plugins: ${(error as Error).message}`));
+    if (!this.options.deferPluginStart || this.pluginsWanted) void this.startPlugins();
     marks.lap("plugins.start call");
     if (options.pluginCatalog?.autoRefresh) this.pluginStore.startup();
     // Checking a wall-clock time every 15 s (rather than sleeping until it) survives the computer

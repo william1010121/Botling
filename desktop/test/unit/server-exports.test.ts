@@ -2,16 +2,20 @@
 // and tasks.json written from server.db in the 2.x format and place. The golden tests drive the same chat through 2.x's
 // FileBotStore and through DbBotStore + exports and compare the files; the timing tests use a fake clock (nothing
 // sleeps): debounce after commit, at once at turn end, and stale files rewritten at start.
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Event as ContractEvent } from "../../src/contract";
 import { FileBotStore, type BotStore } from "../../src/core/store/bot-store";
 import { HISTORY_LIMIT, type ChatRecord } from "../../src/core/store/records";
 import { setSlowPerfLog, slowPerf } from "../../src/core/perf-slow";
+import { runPromise } from "../../src/core/effect/runtime";
 import { DbBotStores, readCommittedBot } from "../../src/server/botstore";
 import { BotlingdEngine } from "../../src/server/botlingd-engine";
+import { startContent } from "../../src/server/botlingd-start";
+import { makeLater } from "../../src/server/botlingd-start-context";
 import type { TurnEngine } from "../../src/server/effects";
 import { BotExports, botExportCallbacks, EXPORT_FILES, type ExportResult } from "../../src/server/exports";
 import type { Clock, TimerHandle } from "../../src/server/live/clock";
@@ -139,7 +143,7 @@ it("does not recreate a retired directory on a pending export, late commit, or s
   await stores.settled(botId);
   clock.advance(500);
   expect(await exports.turnEnded(botId, directory)).toBeNull();
-  expect(exports.start([{ botId, directory }])).toEqual([]);
+  expect(await exports.start([{ botId, directory }])).toEqual([]);
   expect(existsSync(directory)).toBe(false);
   expect(errors).toEqual([]);
 });
@@ -346,7 +350,7 @@ describe("when exports are written", () => {
     await close();
     await open();
     // start() ran without bot-late (opened afterwards).
-    expect(exports.start([])).toEqual([]);
+    expect(await exports.start([])).toEqual([]);
     const late = stores.open("bot-late", dir);
     late.saveMessages([line(1), line(2)]); // only marks chat.json dirty, not specs.json
     await stores.durable();
@@ -377,7 +381,7 @@ describe("when exports are written", () => {
       onError: (_botId, error) => flakyErrors.push(error),
     });
     try {
-      expect(flaky.start([{ botId: "bot-1", directory: dir }])).toEqual([]);
+      expect(await flaky.start([{ botId: "bot-1", directory: dir }])).toEqual([]);
       expect(flakyErrors).toHaveLength(1);
       expect(readFileSync(join(dir, "specs.json"), "utf8")).toBe("");
       // Next commit touches only a non-exported setting (part = null), yet every file is still dirty and gets repaired.
@@ -571,13 +575,86 @@ describe("at start: stale exports are rewritten", () => {
 
     const fresh = new BotExports({ openReader: () => server.openReader(), clock });
     try {
-      const started = fresh.start([{ botId: "bot-1", directory: dir }]);
+      const started = await fresh.start([{ botId: "bot-1", directory: dir }]);
       expect(started).toEqual([{ botId: "bot-1", written: ["chat.json", "subagents.json", "specs.json"] }]);
       expectSameExports(twoX, dir);
       // A second start finds everything current.
-      expect(fresh.start([{ botId: "bot-1", directory: dir }])).toEqual([{ botId: "bot-1", written: [] }]);
+      expect(await fresh.start([{ botId: "bot-1", directory: dir }])).toEqual([{ botId: "bot-1", written: [] }]);
       expect(clock.pending).toBe(0); // at start: written at once, no timer
     } finally { fresh.close(); }
+  });
+
+  /** Two bots with one line each, committed, and a second exporter that knows nothing about their files. */
+  async function twoBots() {
+    await close();
+    await open({ wire: false });
+    const bots = ["bot-1", "bot-2"].map((botId) => ({ botId, directory: temp("botling-exports-start-") }));
+    for (const { botId, directory } of bots) stores.open(botId, directory).saveMessages([line(1)]);
+    await stores.durable();
+    return bots;
+  }
+
+  it("gives the event loop a turn between bots", async () => {
+    const bots = await twoBots();
+    const files = bots.map((bot) => join(bot.directory, "chat.json"));
+    let atTurn: boolean[] | undefined;
+    // Queued before start() queues its own turn, so it runs between the first bot and the second.
+    setImmediate(() => { atTurn = files.map((file) => existsSync(file)); });
+    const results = await exports.start(bots);
+    expect(atTurn).toEqual([true, false]);
+    expect(results.map((result) => result.botId)).toEqual(["bot-1", "bot-2"]);
+    expect(files.map((file) => existsSync(file))).toEqual([true, true]);
+    expect(errors).toEqual([]);
+  });
+
+  it("closed between two bots, start() stops without an error", async () => {
+    const bots = await twoBots();
+    const done = exports.start(bots);
+    exports.close();
+    expect((await done).map((result) => result.botId)).toEqual(["bot-1"]);
+    expect(existsSync(join(bots[1]!.directory, "chat.json"))).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  it("one bot failing at start does not stop the others, and close tries it again", async () => {
+    const bots = await twoBots();
+    const blocked = join(bots[0]!.directory, "chat.json");
+    mkdirSync(blocked); // a folder where the file goes: the write fails
+    expect((await exports.start(bots)).map((result) => result.botId)).toEqual(["bot-2"]);
+    expect(errors).toHaveLength(1);
+    rmSync(blocked, { recursive: true });
+    exports.close();
+    expect(JSON.parse(readFileSync(blocked, "utf8"))).toEqual([line(1)]);
+  });
+
+  // A stop waits for the start-up work (`afterListen`), so startContent must not be done before the exports are.
+  it("startContent is done only when the exports are", async () => {
+    let exported!: () => void, asked!: () => void;
+    const started = new Promise<void>((resolve) => { asked = resolve; });
+    const stage = {
+      log: () => undefined, later: makeLater(), opened: new Map(), pendingBotWrites: new Map(),
+      core: { plugins: { registry: { plugins: [] } } },
+      runtime: { scope: { submit: async () => undefined } },
+      feeds: {}, pluginHashCache: { statSignature: () => null }, readInstalledPlugins: () => [],
+      exports: { start: () => new Promise<void>((resolve) => { exported = resolve; asked(); }) },
+    };
+    const lifetime = { acquire: (_stage: string, make: Effect.Effect<NodeJS.Timeout>) => Effect.map(make, (timer) => clearInterval(timer)) };
+    let done = false;
+    const running = runPromise(startContent(stage as never, lifetime as never)).then(() => { done = true; });
+    await started;
+    await new Promise((next) => setImmediate(next));
+    expect(done).toBe(false);
+    exported();
+    await running;
+    expect(done).toBe(true);
+  });
+
+  it("a file with the same content in other formatting is left as it is", async () => {
+    const [bot] = await twoBots();
+    const file = join(bot!.directory, "chat.json"), pretty = JSON.stringify([line(1)], null, 2);
+    writeFileSync(file, pretty);
+    expect(await exports.start([bot!])).toEqual([{ botId: "bot-1", written: [] }]);
+    expect(readFileSync(file, "utf8")).toBe(pretty);
   });
 
   it("the files are never read back: a hand edit changes nothing stored and the next export replaces it", async () => {

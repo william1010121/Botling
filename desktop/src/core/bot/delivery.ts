@@ -91,6 +91,12 @@ export class BotDelivery {
     // A stopped turn's head may still be ending it: its result line must not land in this turn.
     while (this.draining) await this.draining.promise;
     if (this.turn !== turn || !turn.open) return;
+    // A start that holds the plugin programs (botlingd): the session needs their tools and their secrets.
+    const plugins = this.options.pluginsPending?.();
+    if (plugins) {
+      await plugins;
+      if (this.turn !== turn || !turn.open || this.host.shuttingDown) return;
+    }
     if (this.host.headRun.tabRetirementPending) {
       try { await this.host.headRun.finishTabRetirement(); }
       catch {
