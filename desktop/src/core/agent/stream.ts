@@ -83,7 +83,12 @@ export type StreamItem =
    */
   | { kind: "result"; ok: boolean; text: string; error: string; subtype: string; how?: RunEnd["how"]; failedTools?: number;
       /** A failed turn's API error that passes (api-retry.ts: a Cloudflare block, an overload, a 5xx): worth trying again. */
-      apiPassing?: boolean }
+      apiPassing?: boolean;
+      /**
+       * No turn ran for it: claude ends a task notification it read on `--resume` with an empty success before it starts
+       * the message it was sent (2.1.358). It ends no run and no turn.
+       */
+      noTurn?: boolean }
   /** The session's cost so far (dollars; Codex: 0) and this turn's tokens (Phase 5c, 1.x's `.usage`). */
   | { kind: "usage"; totalCost: number; tokens: TokenUsage }
   /** One finished model request (the shared token-speed definition): scope null is the head turn, a string a subagent. */
@@ -349,9 +354,10 @@ export function parseLine(line: string): StreamItem[] {
       const text = typeof message.result === "string" ? message.result : "";
       const error = failed ? String(message.result ?? message.subtype ?? "The agent reported an error.").slice(0, 2_000) : "";
       const passing = failed && passingApiError(typeof message.api_error_status === "number" ? message.api_error_status : null, error);
+      const noTurn = !failed && !text && message.num_turns === 0 && message.origin?.kind === "task-notification";
       return [...(usage ? [{ kind: "usage" as const, ...usage }] : []), {
         kind: "result" as const, ok: !failed, how: failed ? "error" as const : "normal" as const, text, subtype: String(message.subtype ?? ""),
-        error, ...(passing ? { apiPassing: true } : {}),
+        error, ...(passing ? { apiPassing: true } : {}), ...(noTurn ? { noTurn: true } : {}),
       }];
     }
     default:

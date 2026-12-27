@@ -437,8 +437,8 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
   private onItem(id: string, head: ClaudeWorkerHead, item: StreamItem) {
     const proc = this.procs.get(id);
     if (!proc || proc.head !== head || this.closed) return;
-    // A blocked background notice ends in an empty result of its own: no turn ran, so it ends no run.
-    if (item.kind === "result" && isHeldWake(item.text)) {
+    // A blocked background notice, or one read on `--resume`, ends in an empty result of its own: no turn ran, so it ends no run.
+    if (item.kind === "result" && (item.noTurn || isHeldWake(item.text))) {
       const hold = proc.monitorHold, run = proc.run;
       if (!hold || !run) return;
       hold.turn = false;
