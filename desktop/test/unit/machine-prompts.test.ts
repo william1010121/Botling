@@ -165,7 +165,7 @@ describe("Settings → Machine prompt", () => {
     document.body.append(element);
     const root = createRoot(element);
     const sent: Record<string, any>[] = [];
-    const client = fakeClient({ request: ((command: Record<string, any>) => { sent.push(command); return answer(command); }) as any });
+    const client = fakeClient((command) => { sent.push(command); return answer(command); });
     await act(async () => { root.render(createElement(MachinePromptSettings, { client, lang: "en", satellitesOn })); });
     const area = () => element.querySelector("textarea")!;
     const button = (label: string) => element.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
